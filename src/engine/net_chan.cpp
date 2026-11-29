@@ -13,6 +13,7 @@
 #include "engine_apiproxy.h"
 #include "cmd.h"
 
+#include <climits>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -28,6 +29,10 @@
 #define MAX_FRAGMENTS 25000
 #define MAX_FRAG_LENGTH 2048
 #define MAX_FRAG_OFFSET 16384
+
+// The high word of a fragment ID is its sequence number. The low word is the count.
+static constexpr int FragmentNumberShift = 16;
+static constexpr unsigned int FragmentCountMask = 0xffff;
 
 extern cvar_t sv_lan;
 extern cvar_t sv_lan_rate;
@@ -671,44 +676,44 @@ qboolean Netchan_Process( netchan_t* chan )
 	if ( !fragmented )
 		return TRUE;
 
-	for ( i = 0; i < MAX_STREAMS; i++ )
-	{
-		if ( !frag_message[i] )
-			continue;
+    for (i = 0; i < MAX_STREAMS; i++) {
+        if (!frag_message[i]) {
+            continue;
+        }
 
-		if ( fragid[i] )
-		{
-			pbuf = Netchan_FindBufferById( &chan->incomingbufs[i], fragid[i], TRUE );
-			if ( pbuf )
-			{
-				SZ_Clear( &pbuf->frag_message );
-				SZ_Write( &pbuf->frag_message, net_message.data + msg_readcount + frag_offset[i], frag_length[i] );
-				if ( pbuf->frag_message.flags & FSB_OVERFLOWED )
-				{
-					if ( chan != &cls.netchan )
-						chan->message.flags |= FSB_OVERFLOWED;
-					return FALSE;
-				}
-			}
-			else
-				Con_Printf( "Netchan_Process:  Couldn't allocate or find buffer %i\n", fragid[i] >> 16 );
+        if (fragid[i]) {
+            pbuf = Netchan_FindBufferById(&chan->incomingbufs[i], fragid[i], TRUE);
+            if (pbuf) {
+                SZ_Clear(&pbuf->frag_message);
+                SZ_Write(&pbuf->frag_message, net_message.data + msg_readcount + frag_offset[i], frag_length[i]);
+                if (pbuf->frag_message.flags & FSB_OVERFLOWED) {
+                    Netchan_FlushIncoming(chan, i);
+                    if (chan != &cls.netchan) {
+                        chan->message.flags |= FSB_OVERFLOWED;
+                    }
+                    return FALSE;
+                }
+            } else {
+                Con_Printf("Netchan_Process:  Couldn't allocate or find buffer %i\n", fragid[i] >> FragmentNumberShift);
+            }
 
-			// Count # of incoming bufs we've queued? are we done?
-			Netchan_CheckForCompletion( chan, i, fragid[i] & 0xffff );
-		}
+            Netchan_CheckForCompletion(chan, i, fragid[i] & FragmentCountMask);
+        }
 
-		// Rearrange incoming data to not have the frag stuff in the middle of it
-		wpos = msg_readcount + frag_offset[i];
-		rpos = wpos + frag_length[i];
-		len = net_message.cursize - rpos;
-		for ( j = 0; j < len; j++ )
-			net_message.data[wpos + j] = net_message.data[rpos + j];
+        // Remove this fragment from the packet before processing the remaining payload.
+        wpos = msg_readcount + frag_offset[i];
+        rpos = wpos + frag_length[i];
+        len = net_message.cursize - rpos;
+        for (j = 0; j < len; j++) {
+            net_message.data[wpos + j] = net_message.data[rpos + j];
+        }
 
-		net_message.cursize -= frag_length[i];
+        net_message.cursize -= frag_length[i];
 
-		for ( j = i + 1; j < MAX_STREAMS; j++ )
-			frag_offset[j] -= frag_length[i];
-	}
+        for (j = i + 1; j < MAX_STREAMS; j++) {
+            frag_offset[j] -= frag_length[i];
+        }
+    }
 
 	// Is there anything left to process?
 	return net_message.cursize > 16;
@@ -878,274 +883,214 @@ Netchan_FlushIncoming
 
 ==============================
 */
-void Netchan_FlushIncoming( netchan_t* chan, int stream )
-{
-	fragbuf_t *p, *n;
-
-	SZ_Clear( &net_message );
-	msg_readcount = 0;
-
-	p = chan->incomingbufs[stream];
-	while ( p )
-	{
-		n = p->next;
-		Mem_Free( p );
-		p = n;
-	}
-
-	chan->incomingready[stream] = FALSE;
-	chan->incomingbufs[stream] = NULL;
+void Netchan_FlushIncoming(netchan_t* chan, int stream) {
+    SZ_Clear(&net_message);
+    msg_readcount = 0;
+    Netchan_ClearFragbufs(&chan->incomingbufs[stream]);
+    chan->incomingready[stream] = FALSE;
 }
 
-qboolean Netchan_CopyFileFragments( netchan_t* chan )
-{
-	fragbuf_t *p, *n;
-	char filename[MAX_PATH];
-	char compressor[32];
-	char filedir[MAX_PATH];
-	char* pszFileName;
-	qboolean bCompressed;
-	unsigned int uncompressedSize;
-	unsigned int filesize;
-	int nsize;
-	int pos;
-	byte* data;
-	char* buffer;
-	char* uncompressed;
-	FileHandle_t handle;
+qboolean Netchan_CopyFileFragments(netchan_t* chan) {
+    if (!chan->incomingready[FRAG_FILE_STREAM]) {
+        return FALSE;
+    }
 
-	if ( !chan->incomingready[FRAG_FILE_STREAM] )
-		return FALSE;
+    const fragbuf_t* first = chan->incomingbufs[FRAG_FILE_STREAM];
+    if (!first) {
+        Con_Printf("Netchan_CopyFileFragments: Called with no fragments readied\n");
+        chan->incomingready[FRAG_FILE_STREAM] = FALSE;
+        return FALSE;
+    }
 
-	p = chan->incomingbufs[FRAG_FILE_STREAM];
-	if ( !p )
-	{
-		Con_Printf( "Netchan_CopyFileFragments:  Called with no fragments readied\n" );
-		chan->incomingready[FRAG_FILE_STREAM] = FALSE;
-		return FALSE;
-	}
+    const int firstSize = first->frag_message.cursize;
+    if (firstSize < 0 || firstSize > first->frag_message.maxsize || firstSize > net_message.maxsize) {
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	SZ_Clear( &net_message );
-	MSG_BeginReading();
-	SZ_Write( &net_message, p->frag_message.data, p->frag_message.cursize );
+    SZ_Clear(&net_message);
+    MSG_BeginReading();
+    SZ_Write(&net_message, first->frag_message.data, firstSize);
 
-	Q_strncpy( filename, MSG_ReadString(), sizeof( filename ) - 1 );
-	filename[sizeof( filename ) - 1] = 0;
+    char filename[MAX_PATH];
+    Q_strncpy_s(filename, MSG_ReadString(), sizeof(filename));
 
-	Q_strncpy( compressor, MSG_ReadString(), sizeof( compressor ) - 1 );
-	compressor[sizeof( compressor ) - 1] = 0;
+    constexpr int CompressorNameBytes = 32;
+    char compressor[CompressorNameBytes];
+    Q_strncpy_s(compressor, MSG_ReadString(), sizeof(compressor));
+    const bool compressed = _stricmp(compressor, "bz2") == 0;
+    const int declaredSize = MSG_ReadLong();
+    if (msg_badread || (compressed && declaredSize <= 0)) {
+        Con_Printf("Invalid file fragment header\n");
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	bCompressed = _stricmp( compressor, "bz2" ) == 0;
-	uncompressedSize = MSG_ReadLong();
+    const bool customResource = filename[0] == '!';
+    const bool serverActive = Host_IsServerActive();
+    if (!g_bIsDedicatedServer && !serverActive && !cl_allow_download.value) {
+        Con_Printf("File fragment received but cl_allow_download set to 0, ignoring\n");
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	if ( !g_bIsDedicatedServer && !Host_IsServerActive() && !cl_allow_download.value )
-	{
-		Con_Printf( "File fragment received but cl_allow_download set to 0, ignoring\n" );
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return FALSE;
-	}
+    if (!filename[0]) {
+        Con_Printf("File fragment received with no filename\n");
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	if ( Q_strlen( filename ) <= 0 )
-	{
-		Con_Printf( "File fragment received with no filename\nFlushing input queue\n" );
-		// Clear out bufs
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return FALSE;
-	}
+    if (Q_strstr(filename, "..")) {
+        Con_Printf("File fragment received with relative path, ignoring\n");
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	if ( Q_strstr( filename, ".." ) )
-	{
-		Con_Printf( "File fragment received with relative path, ignoring\n" );
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return FALSE;
-	}
+    if (!customResource && (!IsSafeFileToDownload(filename) || serverActive)) {
+        Con_Printf("File fragment received with bad path, ignoring\n");
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	if ( filename[0] != '!' && !IsSafeFileToDownload( filename ) )
-	{
-		Con_Printf( "File fragment received with bad path, ignoring\n" );
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return FALSE;
-	}
+    if (!customResource && FS_FileExists(filename)) {
+        Con_Printf("Can't download %s, already exists\n", filename);
+        Q_strncpy_s(chan->incomingfilename, filename, sizeof(chan->incomingfilename));
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return TRUE;
+    }
 
-	if ( Host_IsServerActive() && filename[0] != '!' )
-	{
-		Con_Printf( "File fragment received with bad path, ignoring (2)\n" );
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return FALSE;
-	}
+    // The file header lives in the first fragment. The filesystem uses signed byte counts.
+    const int headerSize = msg_readcount;
+    int fileSize = firstSize - headerSize;
+    for (const fragbuf_t* part = first->next; part; part = part->next) {
+        const int partSize = part->frag_message.cursize;
+        if (partSize < 0 || partSize > part->frag_message.maxsize || partSize > INT_MAX - fileSize) {
+            Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+            return FALSE;
+        }
+        fileSize += partSize;
+    }
 
-	Q_strncpy( chan->incomingfilename, filename, sizeof( chan->incomingfilename ) - 1 );
-	chan->incomingfilename[sizeof( chan->incomingfilename ) - 1] = 0;
+    char* buffer = static_cast<char*>(Mem_Malloc(static_cast<size_t>(fileSize) + 1));
+    if (!buffer) {
+        Con_Printf("Buffer allocation failed for file %s\n", filename);
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
+    }
 
-	if ( filename[0] != '!' && FS_FileExists( filename ) )
-	{
-		Con_Printf( "Can't download %s, already exists\n", filename );
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return TRUE;
-	}
+    int offset = 0;
+    int skip = headerSize;
+    for (const fragbuf_t* part = first; part; part = part->next) {
+        const int partSize = part->frag_message.cursize - skip;
+        Q_memcpy(buffer + offset, part->frag_message.data + skip, partSize);
+        offset += partSize;
+        skip = 0;
+    }
+    buffer[fileSize] = '\0';
+    Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
 
-	// Create file from buffers
-	nsize = 0;
-	while ( p )
-	{
-		nsize += p->frag_message.cursize;
-		if ( p == chan->incomingbufs[FRAG_FILE_STREAM] )
-			nsize -= msg_readcount;
-		p = p->next;
-	}
+    if (compressed) {
+        const auto expectedSize = static_cast<unsigned int>(declaredSize);
+        char* uncompressed = static_cast<char*>(Mem_Malloc(expectedSize));
+        unsigned int actualSize = expectedSize;
+        Con_DPrintf("Decompressing file %s (%d -> %d bytes)\n", filename, fileSize, declaredSize);
+        if (!uncompressed ||
+            BZ2_bzBuffToBuffDecompress(uncompressed, &actualSize, buffer, fileSize, 1, 0) != BZ_OK ||
+            actualSize != expectedSize) {
+            Con_Printf("Decompression failed for %s\n", filename);
+            Mem_Free(uncompressed);
+            Mem_Free(buffer);
+            return FALSE;
+        }
+        Mem_Free(buffer);
+        buffer = uncompressed;
+        fileSize = declaredSize;
+    }
 
-	buffer = (char*)Mem_ZeroMalloc( nsize + 1 );
-	if ( !buffer )
-	{
-		Con_Printf( "Buffer allocation failed on %i bytes\n", nsize + 1 );
-		// Clear out bufs
-		Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-		return FALSE;
-	}
-
-	p = chan->incomingbufs[FRAG_FILE_STREAM];
-	pos = 0;
-	while ( p )
-	{
-		n = p->next;
-
-		data = p->frag_message.data;
-		// First message has the file name, don't write that into the data stream, just write the rest of the actual data
-		if ( p == chan->incomingbufs[FRAG_FILE_STREAM] )
-		{
-			p->frag_message.cursize -= msg_readcount;
-			data += msg_readcount;
-		}
-
-		Q_memcpy( buffer + pos, data, p->frag_message.cursize );
-		pos += p->frag_message.cursize;
-
-		Mem_Free( p );
-		p = n;
-	}
-
-	filesize = pos;
-
-	if ( bCompressed )
-	{
-		uncompressed = (char*)Mem_Malloc( uncompressedSize );
-		Con_DPrintf( "Decompressing file %s (%d -> %d)\n", filename, nsize, (int)uncompressedSize );
-		BZ2_bzBuffToBuffDecompress( uncompressed, &uncompressedSize, buffer, nsize, 1, 0 );
-		Mem_Free( buffer );
-		filesize = uncompressedSize;
-		buffer = uncompressed;
-	}
-
-	if ( filename[0] == '!' )
-	{
-		if ( chan->tempbuffer )
-		{
-			Con_DPrintf( "Netchan_CopyFragments:  Freeing holdover tempbuffer\n" );
-			Mem_Free( chan->tempbuffer );
-		}
-		chan->tempbuffer = buffer;
-		chan->tempbuffersize = filesize;
-	}
-	else
-	{
-		strncpy( filedir, filename, sizeof( filedir ) );
-		COM_FixSlashes( filedir );
-#if defined( _WIN32 )
-		pszFileName = strrchr( filedir, '\\' );
+    if (customResource) {
+        Mem_Free(chan->tempbuffer);
+        chan->tempbuffer = buffer;
+        chan->tempbuffersize = fileSize;
+    } else {
+        char filedir[MAX_PATH];
+        Q_strncpy_s(filedir, filename, sizeof(filedir));
+        COM_FixSlashes(filedir);
+#if defined(_WIN32)
+        char* basename = std::strrchr(filedir, '\\');
 #else
-		pszFileName = strrchr( filedir, '/' );
+        char* basename = std::strrchr(filedir, '/');
 #endif
-		if ( pszFileName )
-		{
-			*pszFileName = 0;
-			FS_CreateDirHierarchy( filedir, "GAMEDOWNLOAD" );
-		}
+        if (basename) {
+            *basename = '\0';
+            FS_CreateDirHierarchy(filedir, "GAMEDOWNLOAD");
+        }
 
-		handle = FS_OpenPathID( filename, "wb", "GAMEDOWNLOAD" );
-		if ( !handle )
-		{
-			Con_Printf( "File open failed %s\n", filename );
-			Netchan_FlushIncoming( chan, FRAG_FILE_STREAM );
-			return FALSE;
-		}
+        FileHandle_t handle = FS_OpenPathID(filename, "wb", "GAMEDOWNLOAD");
+        if (!handle) {
+            Con_Printf("File open failed %s\n", filename);
+            Mem_Free(buffer);
+            return FALSE;
+        }
 
-		Sys_Printf( "COM_WriteFile: %s\n", filename );
-		FS_Write( buffer, filesize, 1, handle );
-		FS_Close( handle );
+        Sys_Printf(const_cast<char*>("COM_WriteFile: %s\n"), filename);
+        FS_Write(buffer, fileSize, 1, handle);
+        FS_Close(handle);
+        Mem_Free(buffer);
+    }
 
-		Mem_Free( buffer );
-	}
-
-	SZ_Clear( &net_message );
-	msg_readcount = 0;
-
-	chan->incomingbufs[FRAG_FILE_STREAM] = NULL;
-	// Reset flag
-	chan->incomingready[FRAG_FILE_STREAM] = FALSE;
-
-	return TRUE;
+    Q_strncpy_s(chan->incomingfilename, filename, sizeof(chan->incomingfilename));
+    return TRUE;
 }
 
 #ifdef _MSC_VER
 #pragma warning( suppress: 6262 )
 #endif
-qboolean Netchan_CopyNormalFragments( netchan_t* chan )
-{
-	static const char hdr[] = "BZ2";
-	fragbuf_t *p, *n;
-	qboolean success;
-	char uncompressed[65536];
-	unsigned int uncompressedSize;
+qboolean Netchan_CopyNormalFragments(netchan_t* chan) {
+    if (!chan->incomingready[FRAG_NORMAL_STREAM]) {
+        return FALSE;
+    }
 
-	if ( !chan->incomingready[FRAG_NORMAL_STREAM] )
-		return FALSE;
+    const fragbuf_t* first = chan->incomingbufs[FRAG_NORMAL_STREAM];
+    if (!first) {
+        Con_Printf("Netchan_CopyNormalFragments: Called with no fragments readied\n");
+        chan->incomingready[FRAG_NORMAL_STREAM] = FALSE;
+        return FALSE;
+    }
 
-	p = chan->incomingbufs[FRAG_NORMAL_STREAM];
-	if ( !p )
-	{
-		Con_Printf( "Netchan_CopyNormalFragments:  Called with no fragments readied\n" );
-		chan->incomingready[FRAG_NORMAL_STREAM] = FALSE;
-		return FALSE;
-	}
+    SZ_Clear(&net_message);
+    MSG_BeginReading();
+    for (const fragbuf_t* part = first; part; part = part->next) {
+        const int partSize = part->frag_message.cursize;
+        if (partSize < 0 || partSize > part->frag_message.maxsize || !SZ_HasSpace(&net_message, partSize)) {
+            Netchan_FlushIncoming(chan, FRAG_NORMAL_STREAM);
+            return FALSE;
+        }
+        SZ_Write(&net_message, part->frag_message.data, partSize);
+    }
+    Netchan_ClearFragbufs(&chan->incomingbufs[FRAG_NORMAL_STREAM]);
+    chan->incomingready[FRAG_NORMAL_STREAM] = FALSE;
 
-	success = TRUE;
+    constexpr char CompressionHeader[] = "BZ2";
+    constexpr int HeaderSize = sizeof(CompressionHeader);
+    if (net_message.cursize >= HeaderSize &&
+        std::memcmp(net_message.data, CompressionHeader, HeaderSize) == 0) {
+        constexpr int MaxReassembledMessageBytes = 65536;
+        char uncompressed[MaxReassembledMessageBytes];
+        unsigned int uncompressedSize = net_message.maxsize < MaxReassembledMessageBytes
+            ? net_message.maxsize : MaxReassembledMessageBytes;
+        char* compressed = reinterpret_cast<char*>(net_message.data + HeaderSize);
+        const int compressedSize = net_message.cursize - HeaderSize;
+        if (compressedSize == 0 ||
+            BZ2_bzBuffToBuffDecompress(uncompressed, &uncompressedSize, compressed, compressedSize, 1, 0) != BZ_OK) {
+            SZ_Clear(&net_message);
+            return FALSE;
+        }
 
-	SZ_Clear( &net_message );
-	MSG_BeginReading();
+        std::memcpy(net_message.data, uncompressed, uncompressedSize);
+        net_message.cursize = static_cast<int>(uncompressedSize);
+    }
 
-	while ( p )
-	{
-		n = p->next;
-
-		if ( success )
-		{
-			if ( SZ_HasSpace( &net_message, p->frag_message.cursize ) )
-				SZ_Write( &net_message, p->frag_message.data, p->frag_message.cursize );
-			else
-			{
-				SZ_Clear( &net_message );
-				success = FALSE;
-			}
-		}
-
-		Mem_Free( p );
-		p = n;
-	}
-
-	if ( !memcmp( net_message.data, hdr, sizeof( hdr ) ) )
-	{
-		uncompressedSize = sizeof( uncompressed );
-		BZ2_bzBuffToBuffDecompress( uncompressed, &uncompressedSize, (char*)( net_message.data + sizeof( hdr ) ),
-			net_message.cursize - sizeof( hdr ), 1, 0 );
-		memcpy( net_message.data, uncompressed, uncompressedSize );
-		net_message.cursize = uncompressedSize;
-	}
-
-	chan->incomingbufs[FRAG_NORMAL_STREAM] = NULL;
-	// Reset flag
-	chan->incomingready[FRAG_NORMAL_STREAM] = FALSE;
-
-	return success;
+    return net_message.cursize > 0;
 }
 
 int Netchan_CreateFileFragments( qboolean, netchan_t* chan, char* filename )
@@ -1593,43 +1538,18 @@ Netchan_AddBufferToList
 
 ==============================
 */
-void Netchan_AddBufferToList( fragbuf_t** pplist, fragbuf_t* pbuf )
-{
-	fragbuf_t *p, *n;
+void Netchan_AddBufferToList(fragbuf_t** list, fragbuf_t* fragment) {
+    fragment->next = nullptr;
+    if (!list) {
+        return;
+    }
 
-	pbuf->next = NULL;
-
-	if ( !pplist )
-		return;
-
-	if ( !*pplist )
-	{
-		*pplist = pbuf;
-		return;
-	}
-
-	p = *pplist;
-	while ( 1 )
-	{
-		n = p->next; // Next item in list
-
-		if ( !n )
-		{
-			p->next = pbuf;
-			return;
-		}
-
-		if ( (unsigned short)( (unsigned int)pbuf->bufferid >> 16 )
-			 < (unsigned short)( (unsigned int)n->bufferid >> 16 ) )
-		{
-			// Insert here
-			pbuf->next = n->next;
-			p->next = pbuf;
-			return;
-		}
-
-		p = n;
-	}
+    const auto number = static_cast<unsigned int>(fragment->bufferid) >> FragmentNumberShift;
+    while (*list && (static_cast<unsigned int>((*list)->bufferid) >> FragmentNumberShift) <= number) {
+        list = &(*list)->next;
+    }
+    fragment->next = *list;
+    *list = fragment;
 }
 
 /*
