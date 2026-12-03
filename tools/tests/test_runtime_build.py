@@ -102,7 +102,7 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/outputs.txt" CONTENT
                     expected = ['/analyze', '/analyze:external-'] if data['target'] in ('gameui', 'hlds') else []
                     self.assertEqual(flags, expected, data['target'] + '/' + source['path'])
 
-    def test_decoder_staging_and_distribution_materials_require_opt_in(self):
+    def test_decoder_staging_and_distribution_materials_follow_option(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source'
             build = Path(directory) / 'build'
@@ -119,7 +119,8 @@ add_library(consumer STATIC stub.c)
 cse_link_mpg123(consumer Release)
 file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/decoder.txt" CONTENT "$<TARGET_FILE:libmpg123>")
 ''')
-            self.run_cmake('-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
+            self.run_cmake('-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+                           '-DCSE_STAGE_DISTRIBUTION_MATERIALS=OFF')
             self.run_cmake('--build', build, '--target', 'consumer', '--parallel', '2')
             decoder = Path((build / 'decoder.txt').read_text())
             self.assertEqual(decoder.parent, output)

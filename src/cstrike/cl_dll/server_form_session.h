@@ -20,11 +20,20 @@ struct View {
     std::uint32_t menuRequest{};
 };
 
+enum class QueueResult {
+    // Stale or duplicate token; the server has already retired it.
+    Ignored,
+    Queued,
+    // Accepted during the quiet period after a user dismissal and not displayed. The caller reports the token
+    // as closed so the server does not keep the instance open.
+    Suppressed,
+};
+
 class Presentation {
 public:
     using Time = std::chrono::steady_clock::time_point;
 
-    bool Queue(View view, Time now);
+    QueueResult Queue(View view, Time now);
     View TakeReady(Time now);
     void Cancel(std::uint32_t token);
     void Dismiss(Time now);

@@ -22,6 +22,7 @@ resource/layout evidence; it does not establish pixel equivalence for every
 represented shader branch.
 
 `compile_fxc.py` uses the existing pinned Windows SDK10.0.26100.0 FXC executable
+(found under `WindowsSdkDir` or `ProgramFiles(x86)`, or passed with `--fxc <path>`)
 with warnings-as-errors and separate Release O3 / Debug Od+Zi, vs_5_1/ps_5_1.
 It writes new output directories only, records compiler/source/container hashes
 and preserves diagnostics. No shader compiler/provider upgrade is performed.

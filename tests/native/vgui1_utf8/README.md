@@ -54,8 +54,8 @@ From the repository root:
 ```sh
 cmake -S tests/native/vgui1_utf8 -B build/vgui1-utf8 -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
-  -DCSE_FREETYPE_PREFIX=/Users/mmalakhouski/Documents/GitHub/CounterStrikeExtended/build/native-third-party/macos14/cse-arm64-macos \
-  -DCSE_HL_GAME='/Users/mmalakhouski/Library/Application Support/Steam/steamapps/common/Half-Life'
+  -DCSE_FREETYPE_PREFIX="$PWD/build/native-third-party/macos14/cse-arm64-macos" \
+  -DCSE_HL_GAME=<half-life-install>
 cmake --build build/vgui1-utf8 --parallel 2
 ctest --test-dir build/vgui1-utf8 --output-on-failure
 ```

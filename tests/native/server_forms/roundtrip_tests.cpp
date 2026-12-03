@@ -116,6 +116,25 @@ unsigned Connect(forms::Session& client, server::Session& peer, const server::Bu
         (std::uint32_t{open.bytes[4]} << 16) | (std::uint32_t{open.bytes[5]} << 24);
     assert(peer.Action(bundle, token, 1, "", 31.0f) == &bundle.front());
     assert(!peer.Action(bundle, token - 1, 1, "", 32.0f));
+
+    // The player closes the form, and a show sent before the server processed that close arrives during the
+    // client's quiet period. The client closes the suppressed instance so the server does not keep it open.
+    forms::Presentation presentation;
+    const forms::Presentation::Time dismissed{};
+    assert(presentation.Queue({token, 1}, dismissed) == forms::QueueResult::Queued);
+    presentation.TakeReady(dismissed);
+    presentation.Dismiss(dismissed);
+    assert(peer.Show(bundle, "shop"));
+    const auto reopen = peer.Tick(bundle, 33.0f);
+    assert(reopen.size == 6 && reopen.bytes[0] == static_cast<std::uint8_t>(forms::Op::Show));
+    const std::uint32_t crossed = reopen.bytes[2] | (reopen.bytes[3] << 8) |
+        (std::uint32_t{reopen.bytes[4]} << 16) | (std::uint32_t{reopen.bytes[5]} << 24);
+    assert(!peer.Action(bundle, token, 0, "", 33.1f));
+    assert(presentation.Queue({crossed, 1}, dismissed + std::chrono::milliseconds(100)) ==
+           forms::QueueResult::Suppressed);
+    assert(!peer.Action(bundle, crossed, 0, "", 33.2f));
+    assert(!peer.Action(bundle, crossed, 1, "", 33.3f));
+    assert(!peer.Hide());
     return chunks;
 }
 

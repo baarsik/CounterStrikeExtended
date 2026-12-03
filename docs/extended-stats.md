@@ -83,11 +83,26 @@ native bool:cse_is_supported(index);
 ```
 
 Setters and synchronization return 1 on success and raise native errors for invalid
-or disconnected players. Bots can be stat subjects. Nonpositive health invokes the
-game DLL's normal client-kill path; positive health does not respawn dead players.
-Negative armor is an error. Synchronization republishes actual entity fields after
-changes made through another API. Calls from message hooks queue setters and transmission until
-a safe server frame; this also defers the game DLL kill path and its messages.
+or disconnected players. Bots can be stat subjects. Positive health does not respawn
+dead players. Negative armor is an error. Synchronization republishes actual entity
+fields after changes made through another API.
+
+Nonpositive health kills a living player through the game DLL's client-kill path. The
+module clears the player's one-second suicide cooldown (`CBasePlayer::m_fNextSuicideTime`
+from AMXX's `common.games` gamedata) for this call and restores it afterwards, so the
+kill is not ignored after a recent suicide and the player's own `kill` command keeps
+its cooldown. If that gamedata entry is unavailable, the module logs this at load and
+kills remain subject to the cooldown. A player who is not alive (`deadflag` other than
+`DEAD_NO` or health at most 0), which includes observers and players who have not
+joined a team, is not killed again; the call returns 1 without side effects. Otherwise
+the setter returns 1 only if the player is dead afterwards and raises a native error
+when the kill is refused, for example by a game DLL hook or by the cooldown when the
+gamedata entry is unavailable.
+
+Calls from message hooks queue setters and transmission until a safe server frame; this
+also defers the kill path and its messages. A deferred call returns 1 when queued; the
+already-dead guard applies when the queue runs, and a refused deferred kill is not
+reported.
 
 `cse_is_supported(index)` reports recognized **CSE identity**, independently of Ex
 protocol support. Invalid/disconnected clients, bots, HLTV proxies, unanswered or

@@ -36,6 +36,8 @@ python3 tests/native/textentry_clipboard/run_mac.py --repo "$PWD" --out /path/to
 Use `--owner cs` for the second real declaration and `--sanitize` for ASan/UBSan.
 `whole_tu.py` compiles all six real consumers and new helper memberships in R/D.
 `run_windows.py` consumes pinned actual Ninja recipes in an isolated VM directory;
+pass `--fixture-source-root <producing-checkout>/src` with the POSIX `src` path that
+the macOS fixture run embedded in the artifact's `windows-source` files;
 ARM64 uses a labeled component profile, not an owning ARM64 full-build claim.
 `whole_windows.py` preserves all existing Win32/x64 caller policies and adds Sync
 only to the helper. No production warning/sanitizer suppression is introduced.

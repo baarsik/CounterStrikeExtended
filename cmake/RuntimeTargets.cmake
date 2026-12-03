@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/Localization.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/ZBot.cmake")
 
 option(CSE_RELEASE_DIAGNOSTICS "Generate Release debug symbols and linker maps" OFF)
-option(CSE_STAGE_DISTRIBUTION_MATERIALS "Stage dependency license/source materials for distribution" OFF)
+option(CSE_STAGE_DISTRIBUTION_MATERIALS "Stage dependency license/source materials for distribution" ON)
 # Independent test/dependency projects keep their outputs in their own build tree.
 if(NOT DEFINED CSE_OUTPUT_DIRECTORY)
   set(CSE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime/$<CONFIG>")

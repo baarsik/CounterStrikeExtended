@@ -5,10 +5,16 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 option(CSE_ARCHIVE_OLD "Reproduce pinned original owner" OFF)
 option(CSE_ARCHIVE_SANITIZE "Enable scoped address/undefined sanitizers" OFF)
-set(CSE_ARCHIVE_OLD_SOURCE "${CSE_ROOT}/build/save-archive-20261111/old-host_cmd.cpp" CACHE FILEPATH "Pinned old source")
+set(CSE_ARCHIVE_OLD_SOURCE "" CACHE FILEPATH "Pinned original host_cmd.cpp required by CSE_ARCHIVE_OLD")
 set(owner "${CSE_ROOT}/src/engine/host_cmd.cpp")
 set(old_arg)
 if(CSE_ARCHIVE_OLD)
+    if(NOT CSE_ARCHIVE_OLD_SOURCE OR NOT EXISTS "${CSE_ARCHIVE_OLD_SOURCE}")
+        message(FATAL_ERROR
+            "CSE_ARCHIVE_OLD=ON requires -DCSE_ARCHIVE_OLD_SOURCE=<path> naming the pinned original host_cmd.cpp; "
+            "see tests/native/save_archive/README.md for how to extract it (current value: "
+            "'${CSE_ARCHIVE_OLD_SOURCE}')")
+    endif()
     set(owner "${CSE_ARCHIVE_OLD_SOURCE}")
     set(old_arg --old)
 endif()

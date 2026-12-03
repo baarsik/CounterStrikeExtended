@@ -16,11 +16,13 @@ parser.add_argument('--repo', type=Path, required=True)
 parser.add_argument('--packet', type=Path, required=True)
 parser.add_argument('--profile', choices=['release', 'debug'], required=True)
 parser.add_argument('--sanitizers', action='store_true')
+parser.add_argument('--predecessor', type=Path, required=True,
+                    help='Admitted predecessor cache with <profile>/compile_commands.json and controller-frozen-runtime/')
 args = parser.parse_args()
 repo = args.repo.resolve()
 packet = args.packet.resolve()
 packet.mkdir(exist_ok=False, parents=True)
-predecessor = Path('/Users/mmalakhouski/Library/Caches/CounterStrikeExtended/CodexQualification/gameplay-mouse-20261110/final')
+predecessor = args.predecessor.resolve()
 cache = predecessor / args.profile
 entries = json.loads((cache / 'compile_commands.json').read_text())
 entries = [entry for entry in entries if '/vgui2.dir/' in entry.get('output', '')]

@@ -95,12 +95,24 @@ bool ServerState::SetHealth(int index, std::int32_t amount, bool defer) {
         slots_[index].pending.push_back({Stat::Health, amount});
         return true;
     }
+    bool applied = true;
     if (amount > 0) {
         host_.AssignHealth(index, static_cast<float>(amount));
     } else {
-        host_.Kill(index);
+        applied = ApplyKill(index);
     }
-    return PublishStats(index, true);
+    const bool published = PublishStats(index, true);
+    return applied && published;
+}
+
+bool ServerState::ApplyKill(int index) {
+    if (!host_.ReadPlayer(index).alive) {
+        // Already dead or dying: a second death would repeat death notices, scoring and drops.
+        return true;
+    }
+    host_.Kill(index);
+    // The game DLL can refuse the kill (observer, unjoined player or a hook); report the actual outcome.
+    return !host_.ReadPlayer(index).alive;
 }
 
 bool ServerState::SetArmor(int index, std::int32_t amount, bool defer) {
@@ -164,7 +176,7 @@ void ServerState::Frame(double now, bool automatic, bool messageOpen) {
                 } else if (operation.amount > 0) {
                     host_.AssignHealth(index, static_cast<float>(operation.amount));
                 } else {
-                    host_.Kill(index);
+                    ApplyKill(index);
                 }
             }
             emitting_ = false;

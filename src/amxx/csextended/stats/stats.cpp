@@ -17,6 +17,8 @@ static int HealthExId = 0;
 static int ArmorExId = 0;
 static bool Active = false;
 static cvar_t AutoObserver = {const_cast<char*>("cse_extstats_auto"), const_cast<char*>("1"), 0, 1, nullptr};
+// Byte offset of CBasePlayer::m_fNextSuicideTime from AMXX's CStrike gamedata; zero when unavailable.
+static int SuicideTimeOffset = 0;
 
 Player ReadEntityPlayer(int index) {
     Player result;
@@ -55,7 +57,21 @@ class EngineHost final : public ServerHost {
         MF_GetPlayerEdict(index)->v.armorvalue = amount;
     }
     void Kill(int index) override {
-        gpGamedllFuncs->dllapi_table->pfnClientKill(MF_GetPlayerEdict(index));
+        edict_t* entity = MF_GetPlayerEdict(index);
+        float* suicideTime = nullptr;
+        if (SuicideTimeOffset > 0 && entity->pvPrivateData) {
+            suicideTime = reinterpret_cast<float*>(static_cast<char*>(entity->pvPrivateData) + SuicideTimeOffset);
+        }
+        // ClientKill ignores requests during the player's one-second suicide cooldown and then starts a new
+        // one. Clear it for this administrative kill and restore it so the player's own command is unaffected.
+        const float savedSuicideTime = suicideTime ? *suicideTime : 0.0f;
+        if (suicideTime) {
+            *suicideTime = 0.0f;
+        }
+        gpGamedllFuncs->dllapi_table->pfnClientKill(entity);
+        if (suicideTime) {
+            *suicideTime = savedSuicideTime;
+        }
     }
     void Query(int index, const char* name, int request) override {
         if (g_engfuncs.pfnQueryClientCvarValue2) {
@@ -102,6 +118,26 @@ class EngineHost final : public ServerHost {
 
 static EngineHost Host;
 ServerState State(Host);
+
+static void ResolveSuicideTimeOffset() {
+    constexpr std::size_t ErrorBytes = 256;
+    SuicideTimeOffset = 0;
+    IGameConfigManager* manager = MF_GetConfigManager();
+    IGameConfig* config = nullptr;
+    char error[ErrorBytes] = {};
+    if (!manager || !manager->LoadGameConfigFile("common.games", &config, error, sizeof(error)) || !config) {
+        MF_Log("Extended stats: gamedata unavailable (%s); kills honor the suicide cooldown", error);
+        return;
+    }
+    TypeDescription field;
+    if (config->GetOffsetByClass("CBasePlayer", "m_fNextSuicideTime", &field) &&
+        field.fieldType == FieldType::FIELD_FLOAT && field.fieldOffset > 0) {
+        SuicideTimeOffset = field.fieldOffset;
+    } else {
+        MF_Log("Extended stats: CBasePlayer::m_fNextSuicideTime offset unavailable; kills honor the suicide cooldown");
+    }
+    manager->CloseGameConfigFile(config);
+}
 
 static void ResolveLegacyMessages() {
     HealthId = GET_USER_MSG_ID(PLID, "Health", nullptr);
@@ -151,6 +187,7 @@ void StatsAttach() {
     MF_AddNatives(Natives);
     g_engfuncs.pfnCVarRegister(&AutoObserver);
     GET_HOOK_TABLES(PLID, &HookedEngine, nullptr, nullptr);
+    ResolveSuicideTimeOffset();
 }
 
 void StatsServerActivate() {

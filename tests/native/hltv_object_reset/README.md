@@ -21,12 +21,12 @@ qualify full World initialization/shutdown, cache lookup algorithms or runtime n
 Example Mac commands, from repository root:
 
 ```sh
-ART=/Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/hltv-object-reset-v1
+ART=<artifact-dir>/hltv-object-reset-v1
 python3 tests/native/hltv_object_reset/run_mac.py --recipes "$ART/actual-tu-red.json" --output "$ART/recheck"
 python3 tests/native/hltv_object_reset/verify_source.py --before "$ART/before" --output "$ART/source-recheck.json"
 python3 tests/native/hltv_object_reset/compile_tus.py \
-  --release-database /Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/macos-runtime-policy-release/compile_commands.json \
-  --debug-database /Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/macos-runtime-policy-debug/compile_commands.json \
+  --release-database <artifact-dir>/macos-runtime-policy-release/compile_commands.json \
+  --debug-database <artifact-dir>/macos-runtime-policy-debug/compile_commands.json \
   --output "$ART/tus-recheck"
 ```
 

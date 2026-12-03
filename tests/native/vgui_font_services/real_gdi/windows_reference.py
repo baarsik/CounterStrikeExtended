@@ -11,6 +11,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--inputs', type=Path, required=True)
 p.add_argument('--workspace', type=Path, required=True)
 p.add_argument('--output', type=Path, required=True)
+p.add_argument('--game-root', type=Path, required=True, help='Installed Half-Life directory containing valve/')
 a = p.parse_args()
 source = a.workspace / 'source'
 assert not source.exists()
@@ -19,7 +20,7 @@ manifest = json.loads((a.inputs / 'source-hashes.json').read_text())
 for name, expected in manifest.items():
     assert hashlib.sha256((source / name).read_bytes()).hexdigest() == expected
 rows = []
-font = r'C:\Program Files (x86)\Steam\steamapps\common\Half-Life\valve\resource\marlett.ttf'
+font = str(a.game_root / 'valve' / 'resource' / 'marlett.ttf')
 for arch, machine in [('x86', 0x14c), ('x64', 0x8664), ('arm64', 0xaa64)]:
     initialized = subprocess.run(['cmd.exe', '/d', '/u', '/c',
         r'call C:\BuildTools\2026\Common7\Tools\VsDevCmd.bat -no_logo -host_arch=arm64 -arch=' + arch + ' && set'],

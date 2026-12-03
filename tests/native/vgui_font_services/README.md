@@ -17,7 +17,8 @@ ID-1/reset quirks and existing platform borrower lifetime. It does not load or
 call the real GDI font provider; all six PE import inventories omit GDI32.
 Resource handles in this fixture are controlled owned tokens, not OS handles.
 
-windows_reference.py freezes its input source and builds/runs x86/x64/ARM64
+windows_reference.py (`--game-root <half-life-install>` selects the installed
+`valve/resource/marlett.ttf`) freezes its input source and builds/runs x86/x64/ARM64
 Release/Debug with /W4 /WX, keeping compiler environments in RAM. It does not
 operate a desktop. The actual game-file inventory is a separate read-only ART
 script; font and atlas bytes are hashed in place, not copied into the repository.

@@ -2,13 +2,13 @@
 
 This fixture loads the actual owning `vgui2.dylib` and `filesystem_stdio.dylib` and links the actual hlds controls objects. Configure the retained owning build first; it must use the source-built pinned SDL dependency, its original per-file policies, and export compilation commands. Build `hlds` far enough to compile the controls owners. The two Task 3 sources may still prevent the final hlds link.
 
-Stage retained platform resources into a separate owned directory, including `resource/TrackerScheme.res`, the platform images and WAV files, and the retained `Admin` resource directory. When the platform scheme assumes Windows' Marlett symbol font, supply the existing game's `valve/resource/marlett.ttf` as `resource/marlett.ttf` in that isolated stage. Preserve source/copy hashes and the font's embedded license notice. No game assets are distributed by this test directory.
+Stage retained platform resources into a separate owned directory, including `resource/TrackerScheme.res`, the platform images and WAV files, and the retained `Admin` resource directory. When the platform scheme assumes Windows' Marlett symbol font, supply the existing game's `valve/resource/marlett.ttf` as `resource/marlett.ttf` in that isolated stage. Preserve source/copy hashes and the font's embedded license notice. No game assets are distributed by this test directory. `CSE_RESOURCE_ROOT` must name that stage (configure fails if `resource/TrackerScheme.res` is missing there); it has no default.
 
 ```sh
 cmake -S tests/native/vgui2_standalone -B build/vgui2-standalone-debug -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCSE_OWNER_BUILD="$PWD/build/dedicated-graph-debug" \
-  -DCSE_RESOURCE_ROOT="$PWD/build/vgui2-standalone-assets"
+  -DCSE_RESOURCE_ROOT=<resource-stage>
 cmake --build build/vgui2-standalone-debug
 ctest --test-dir build/vgui2-standalone-debug --output-on-failure
 ```
@@ -26,7 +26,7 @@ For controller-owned physical Cocoa acceptance, unset `SDL_VIDEODRIVER`, `SDL_RE
 ```sh
 build/vgui2-standalone-debug/control_tests \
   "$PWD/build/dedicated-graph-debug/runtime/Debug" \
-  "$PWD/build/vgui2-standalone-assets" cocoa
+  <resource-stage> cocoa
 ```
 
 The two retained Frames contain Unicode-enabled TextEntry, buttons, checkbox and ComboBox/Menu controls. The fixture prints native window geometry, SDL event identities/coordinates/modifiers, VGUI focus, TextEntry callbacks and changed text. Cocoa mode also reads each SDL window's documented native pointer and logs `isVisible`/`parentWindow`; it rejects a hidden SDL window that remains natively visible for ten frames. These are fixture diagnostics, not a new public HWND capability. It never polls SDL independently of the production surface. Exit with **Quit both windows**, close both retained Frames, or use the native application Quit action. A `PASS cocoa` exit establishes graceful cleanup only; it is not proof that physical interaction, clipboard, density, resize or focus passed. Capture those observations separately. Freeze the executable, complete runtime and resource stage before handing it to the controller.

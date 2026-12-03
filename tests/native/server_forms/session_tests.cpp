@@ -28,21 +28,24 @@ int main() {
     using namespace std::chrono_literals;
     Presentation ui;
     const Time start{};
-    assert(ui.Queue({1, 1}, start));
+    assert(ui.Queue({1, 1}, start) == QueueResult::Queued);
     assert(ui.TakeReady(start).token == 1);
-    assert(ui.Queue({2, 2}, start + 50ms));
+    assert(ui.Queue({2, 2}, start + 50ms) == QueueResult::Queued);
     assert(!ui.TakeReady(start + 100ms).token);
-    assert(ui.Queue({3, 3}, start + 150ms));
+    assert(ui.Queue({3, 3}, start + 150ms) == QueueResult::Queued);
     assert(ui.TakeReady(start + 250ms).token == 3);
-    assert(!ui.Queue({2, 2}, start + 300ms));
+    assert(ui.Queue({2, 2}, start + 300ms) == QueueResult::Ignored);
     ui.Dismiss(start + 400ms);
-    assert(ui.Queue({4, 1}, start + 450ms));
+    // A show inside the quiet period is reported as suppressed so the client can close it on the server.
+    assert(ui.Queue({4, 1}, start + 450ms) == QueueResult::Suppressed);
+    assert(ui.Queue({4, 1}, start + 460ms) == QueueResult::Ignored);
     assert(!ui.TakeReady(start + 1300ms).token);
-    assert(ui.Queue({5, 1}, start + 1300ms));
-    ui.Cancel(5);
+    assert(ui.Queue({5, 1}, start + 1149ms) == QueueResult::Suppressed);
+    assert(ui.Queue({6, 1}, start + 1150ms) == QueueResult::Queued);
+    ui.Cancel(6);
     assert(!ui.TakeReady(start + 1300ms).token);
     ui.Dismiss(start + 1400ms);
-    assert(ui.Queue({6, 1, 42}, start + 1500ms));
+    assert(ui.Queue({7, 1, 42}, start + 1500ms) == QueueResult::Queued);
     assert(ui.TakeReady(start + 1500ms).menuRequest == 42);
 
     Session session;

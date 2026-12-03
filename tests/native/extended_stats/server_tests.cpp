@@ -26,6 +26,8 @@ struct Engine : ServerHost {
     std::vector<Packet> packets;
     std::vector<Probe> probes;
     int kills = 0;
+    // Models ClientKill returning early, e.g. during the suicide cooldown or for an observer.
+    bool refuseKill = false;
     std::function<void(const Packet&)> onEmit;
     std::vector<Packet> legacy;
     int MaxPlayers() const override {
@@ -41,6 +43,9 @@ struct Engine : ServerHost {
         players[i].armor = value;
     }
     void Kill(int i) override {
+        if (refuseKill) {
+            return;
+        }
         players[i].alive = false;
         players[i].health = 0;
         ++kills;
@@ -148,6 +153,26 @@ int main(int, char** argv) {
         Identify(state, host, 1);
         state.Frame(0.1, false, false);
         Check(host.Has(1, 1, Stat::Health, 0), "death published");
+    } else if (test == "refused_kill") {
+        host.refuseKill = true;
+        Check(!state.SetHealth(1, 0), "refused kill reports failure");
+        Check(host.players[1].alive, "refused kill leaves the player alive");
+        host.refuseKill = false;
+        Check(state.SetHealth(1, -5) && !host.players[1].alive, "accepted kill reports success");
+    } else if (test == "dead_kill_guard") {
+        Check(state.SetHealth(1, 0) && host.kills == 1, "living player killed");
+        Check(state.SetHealth(1, 0) && host.kills == 1, "dead player is not killed again");
+        host.Add(2);
+        // ReadEntityPlayer reports health at most zero as not alive even before deadflag changes.
+        host.players[2].health = 0;
+        host.players[2].alive = false;
+        Check(state.SetHealth(2, -1) && host.kills == 1, "dying player with zero health is not killed again");
+        host.Add(3);
+        state.Connect(3, 0);
+        state.SetHealth(3, 0, true);
+        host.players[3].alive = false;
+        state.Frame(0.1, false, false);
+        Check(host.kills == 1, "deferred kill skips a player who died before the safe frame");
     } else if (test == "identity_vs_protocol") {
         Check(!state.IsCseClient(1), "pending identity false");
         const auto identity = host.probes.front();

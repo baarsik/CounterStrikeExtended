@@ -24,7 +24,7 @@ python3 tests/native/engine_memory/run_mutations.py \
 ```
 
 The final packet is under
-`/Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/engine-memory-boundary-v1`.
+`<artifact-dir>/engine-memory-boundary-v1`.
 Its source/stage manifests pin the reference inputs and all compiler identities.
 `run_windows_component.py` is a headless VM script with explicit stage, output,
 protected-header and owned-work directory arguments; its exact invocation and

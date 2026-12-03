@@ -93,7 +93,7 @@ for a separate sanitizer build. `CSE_MIXER_MISSING_BASELINE=ON` selects an
 explicitly failing test baseline only, never a product provider.
 
 The final index is `voice-mixer-v1/implementation-v1/packet.json` under
-`/Users/mmalakhouski/.codex/artifacts/cse-native64-20261108`.
+`<artifact-dir>`.
 The actual runtime is macOS 27.0.1; deployment is 14.0, not a macOS14 runtime
 receipt. This component does not qualify real HAL properties/driver metadata,
 physical permissions/devices, driver-specific stereo/source layouts, Steam

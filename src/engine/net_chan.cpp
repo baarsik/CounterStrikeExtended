@@ -12,6 +12,7 @@
 #include "protocol.h"
 #include "engine_apiproxy.h"
 #include "cmd.h"
+#include "net_chan_fragments.h"
 
 #include <climits>
 #include <cstdarg>
@@ -26,13 +27,8 @@
 
 #define MAX_RELIABLE_FRAG_PAYLOAD 1200
 
-#define MAX_FRAGMENTS 25000
-#define MAX_FRAG_LENGTH 2048
-#define MAX_FRAG_OFFSET 16384
-
-// The high word of a fragment ID is its sequence number. The low word is the count.
-static constexpr int FragmentNumberShift = 16;
-static constexpr unsigned int FragmentCountMask = 0xffff;
+static_assert(netchan_fragments::StreamCount == MAX_STREAMS, "fragment validation must cover every stream");
+static_assert(MAX_PATH <= netchan_fragments::FilenameBytes, "file header limits must cover the filename buffer");
 
 extern cvar_t sv_lan;
 extern cvar_t sv_lan_rate;
@@ -682,6 +678,15 @@ qboolean Netchan_Process( netchan_t* chan )
         }
 
         if (fragid[i]) {
+            // Every fragment of one series carries the same count. A different count starts a new
+            // series, so drop the stale one instead of mixing fragments or growing the queue.
+            const fragbuf_t* queued = chan->incomingbufs[i];
+            if (queued && netchan_fragments::Count(static_cast<unsigned int>(queued->bufferid)) !=
+                    netchan_fragments::Count(fragid[i])) {
+                Netchan_ClearFragbufs(&chan->incomingbufs[i]);
+                chan->incomingready[i] = FALSE;
+            }
+
             pbuf = Netchan_FindBufferById(&chan->incomingbufs[i], fragid[i], TRUE);
             if (pbuf) {
                 SZ_Clear(&pbuf->frag_message);
@@ -694,10 +699,11 @@ qboolean Netchan_Process( netchan_t* chan )
                     return FALSE;
                 }
             } else {
-                Con_Printf("Netchan_Process:  Couldn't allocate or find buffer %i\n", fragid[i] >> FragmentNumberShift);
+                Con_Printf("Netchan_Process:  Couldn't allocate or find buffer %i\n",
+                    netchan_fragments::Number(fragid[i]));
             }
 
-            Netchan_CheckForCompletion(chan, i, fragid[i] & FragmentCountMask);
+            Netchan_CheckForCompletion(chan, i, netchan_fragments::Count(fragid[i]));
         }
 
         // Remove this fragment from the packet before processing the remaining payload.
@@ -915,8 +921,7 @@ qboolean Netchan_CopyFileFragments(netchan_t* chan) {
     char filename[MAX_PATH];
     Q_strncpy_s(filename, MSG_ReadString(), sizeof(filename));
 
-    constexpr int CompressorNameBytes = 32;
-    char compressor[CompressorNameBytes];
+    char compressor[netchan_fragments::CompressorNameBytes];
     Q_strncpy_s(compressor, MSG_ReadString(), sizeof(compressor));
     const bool compressed = _stricmp(compressor, "bz2") == 0;
     const int declaredSize = MSG_ReadLong();
@@ -969,6 +974,14 @@ qboolean Netchan_CopyFileFragments(netchan_t* chan) {
             return FALSE;
         }
         fileSize += partSize;
+    }
+
+    // The declared size is read from the wire, so bound it before allocating the decompression target.
+    const int maxFileSize = netchan_fragments::MaxFileBytes(customResource);
+    if ((compressed && declaredSize > maxFileSize) || (!compressed && fileSize > maxFileSize)) {
+        Con_Printf("File fragment for %s exceeds %d bytes, ignoring\n", filename, maxFileSize);
+        Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
+        return FALSE;
     }
 
     char* buffer = static_cast<char*>(Mem_Malloc(static_cast<size_t>(fileSize) + 1));
@@ -1074,7 +1087,7 @@ qboolean Netchan_CopyNormalFragments(netchan_t* chan) {
     constexpr int HeaderSize = sizeof(CompressionHeader);
     if (net_message.cursize >= HeaderSize &&
         std::memcmp(net_message.data, CompressionHeader, HeaderSize) == 0) {
-        constexpr int MaxReassembledMessageBytes = 65536;
+        constexpr int MaxReassembledMessageBytes = static_cast<int>(netchan_fragments::MaxReassembledMessageBytes);
         char uncompressed[MaxReassembledMessageBytes];
         unsigned int uncompressedSize = net_message.maxsize < MaxReassembledMessageBytes
             ? net_message.maxsize : MaxReassembledMessageBytes;
@@ -1512,24 +1525,26 @@ fragbuf_t* Netchan_FindBufferById( fragbuf_t** pplist, int id, qboolean allocate
 	return pbuf;
 }
 
-qboolean Netchan_Validate( netchan_t*, qboolean* frag_message, unsigned int* fragid, int* frag_offset,
-	int* frag_length )
-{
-	int i;
+qboolean Netchan_Validate(netchan_t* chan, qboolean* frag_message, unsigned int* fragid, int* frag_offset,
+    int* frag_length) {
+    if (msg_badread) {
+        return FALSE;
+    }
 
-	for ( i = 0; i < MAX_STREAMS; i++ )
-	{
-		if ( !frag_message[i] )
-			continue;
+    int present[MAX_STREAMS];
+    std::uint32_t ids[MAX_STREAMS];
+    int offsets[MAX_STREAMS];
+    int lengths[MAX_STREAMS];
+    for (int stream = 0; stream < MAX_STREAMS; ++stream) {
+        present[stream] = frag_message[stream];
+        ids[stream] = fragid[stream];
+        offsets[stream] = frag_offset[stream];
+        lengths[stream] = frag_length[stream];
+    }
 
-		if ( fragid[i] >> 16 > MAX_FRAGMENTS || (unsigned short)fragid[i] > MAX_FRAGMENTS )
-			return FALSE;
-
-		if ( (unsigned int)frag_length[i] > MAX_FRAG_LENGTH || (unsigned int)frag_offset[i] > MAX_FRAG_OFFSET )
-			return FALSE;
-	}
-
-	return TRUE;
+    const bool serverReceiving = chan != &cls.netchan;
+    return netchan_fragments::ValidateHeaders(present, ids, offsets, lengths, msg_readcount, net_message.cursize,
+        serverReceiving) ? TRUE : FALSE;
 }
 
 /*
@@ -1544,8 +1559,8 @@ void Netchan_AddBufferToList(fragbuf_t** list, fragbuf_t* fragment) {
         return;
     }
 
-    const auto number = static_cast<unsigned int>(fragment->bufferid) >> FragmentNumberShift;
-    while (*list && (static_cast<unsigned int>((*list)->bufferid) >> FragmentNumberShift) <= number) {
+    const auto number = netchan_fragments::Number(static_cast<unsigned int>(fragment->bufferid));
+    while (*list && netchan_fragments::Number(static_cast<unsigned int>((*list)->bufferid)) <= number) {
         list = &(*list)->next;
     }
     fragment->next = *list;

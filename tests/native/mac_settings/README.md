@@ -104,8 +104,8 @@ product domain before any preferences call. No product-domain API is called by t
 These commands explicitly execute the isolated persistent fixture; the component results above do not cover them:
 
 ```sh
-python3 tests/native/mac_settings/run_persistent_fixture.py --executable "$PWD/build/mac-settings-release/mac_settings_persistent" --evidence /Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/mac-settings-persistent-release-v1 --run-reviewed-owned-preferences-fixture
-python3 tests/native/mac_settings/run_persistent_fixture.py --executable "$PWD/build/mac-settings-debug/mac_settings_persistent" --evidence /Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/mac-settings-persistent-debug-v1 --run-reviewed-owned-preferences-fixture
+python3 tests/native/mac_settings/run_persistent_fixture.py --executable "$PWD/build/mac-settings-release/mac_settings_persistent" --evidence <artifact-dir>/mac-settings-persistent-release-v1 --run-reviewed-owned-preferences-fixture
+python3 tests/native/mac_settings/run_persistent_fixture.py --executable "$PWD/build/mac-settings-debug/mac_settings_persistent" --evidence <artifact-dir>/mac-settings-persistent-debug-v1 --run-reviewed-owned-preferences-fixture
 ```
 
 Each run generates a fresh UUID domain, records executable hash and child PIDs, writes controlled values,

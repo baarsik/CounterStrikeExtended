@@ -31,7 +31,8 @@ cse_link_sdl3(probe Release)
 file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/provider.txt" CONTENT "$<TARGET_FILE:SDL3::SDL3-shared>")
 ''')
             configure = subprocess.run(['cmake', '-S', str(source), '-B', str(build), '-G', 'Ninja',
-                                        '-DCMAKE_BUILD_TYPE=Release'], capture_output=True, text=True)
+                                        '-DCMAKE_BUILD_TYPE=Release', '-DCSE_STAGE_DISTRIBUTION_MATERIALS=OFF'],
+                                       capture_output=True, text=True)
             self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
             result = subprocess.run(['cmake', '--build', str(build), '--target', 'probe', '--parallel', '6'],
                                     capture_output=True, text=True)

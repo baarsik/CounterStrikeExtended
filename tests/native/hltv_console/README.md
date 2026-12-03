@@ -23,7 +23,7 @@ controlled functions; signal-lifetime checks also install/restore real handlers 
 Run from the repository root with the pinned command inventory from the evidence packet:
 
 ```sh
-ART=/Users/mmalakhouski/.codex/artifacts/cse-native64-20261108/hltv-console-v1
+ART=<artifact-dir>/hltv-console-v1
 python3 tests/native/hltv_console/run_backend.py --commands "$ART/actual-tu-red.json" --output "$ART/backend-recheck"
 python3 tests/native/hltv_console/run_helpers.py --commands "$ART/actual-tu-red.json" --output "$ART/helper-recheck"
 python3 tests/native/hltv_console/compile_tus.py --pinned-recipes "$ART/actual-tu-red.json" --output "$ART/tus-recheck"
