@@ -1,7 +1,9 @@
 #include "server_form_cache.h"
 
+#include <algorithm>
 #include <fstream>
 #include <utility>
+#include <vector>
 
 namespace cse::forms {
 namespace {
@@ -25,16 +27,74 @@ bool Missing(const fs::path& path) {
     return fs::symlink_status(path, error).type() == fs::file_type::not_found;
 }
 
-bool HasCapacity(const fs::path& path, unsigned limit) {
+constexpr std::size_t kDigestHexDigits = 2 * sizeof(Digest);
+constexpr std::string_view kWebPExtension = ".webp";
+constexpr std::string_view kRgbaExtension = ".rgba";
+
+// Inspects native names so that unrelated entries with unconvertible names cannot throw.
+bool IsDigestHex(const fs::path& name) {
+    const auto& text = name.native();
+    return text.size() == kDigestHexDigits && std::all_of(text.begin(), text.end(), [](auto character) {
+        return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
+    });
+}
+
+// Eviction only removes names this cache creates: endpoint folders and published images, never temporary
+// files of a concurrent store, symbolic links or unrelated entries.
+bool IsEndpointFolder(const fs::path& path) {
+    return IsDigestHex(path.filename()) && IsDirectory(path);
+}
+
+bool IsCachedImage(const fs::path& path) {
+    const auto extension = path.extension();
+    const bool image = extension == fs::path(kWebPExtension) || extension == fs::path(kRgbaExtension);
+    return image && IsDigestHex(path.stem()) && IsPlainFile(path);
+}
+
+// Records a use so that least-recently-used eviction keeps entries that reconnecting clients still load.
+void Touch(const fs::path& path) {
     std::error_code error;
-    fs::directory_iterator entry(path, error);
-    unsigned count = 0;
+    fs::last_write_time(path, fs::file_time_type::clock::now(), error);
+}
+
+// Ensures room for one new entry, removing the least recently used evictable entries when the directory is full.
+bool MakeRoom(const fs::path& directory, unsigned limit, bool (*evictable)(const fs::path&)) {
+    std::vector<std::pair<fs::file_time_type, fs::path>> candidates;
+    std::size_t count = 0;
+    std::error_code error;
+    fs::directory_iterator entry(directory, error);
     for (; !error && entry != fs::directory_iterator(); entry.increment(error)) {
-        if (++count >= limit) {
+        ++count;
+        const auto& path = entry->path();
+        std::error_code timeError;
+        const auto time = fs::last_write_time(path, timeError);
+        if (!timeError && evictable(path)) {
+            candidates.emplace_back(time, path);
+        }
+    }
+    if (error) {
+        return false;
+    }
+    if (count < limit) {
+        return true;
+    }
+    const std::size_t excess = count - limit + 1;
+    if (candidates.size() < excess) {
+        return false;
+    }
+    std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(excess), candidates.end());
+    for (std::size_t index = 0; index < excess; ++index) {
+        const auto& path = candidates[index].second;
+        // Recheck immediately before removal; remove_all deletes links inside a folder without following them.
+        if (!evictable(path)) {
+            return false;
+        }
+        fs::remove_all(path, error);
+        if (error) {
             return false;
         }
     }
-    return !error;
+    return true;
 }
 
 bool Directory(const fs::path& path) {
@@ -46,7 +106,7 @@ bool Directory(const fs::path& path) {
 }
 
 std::string CacheName(AssetKind kind, const Digest& digest) {
-    return EncodeHex(digest.data(), digest.size()) + (IsWebPImage(kind) ? ".webp" : ".rgba");
+    return EncodeHex(digest.data(), digest.size()) + std::string(IsWebPImage(kind) ? kWebPExtension : kRgbaExtension);
 }
 
 bool SameProof(const Digest& expected, const Digest& received) {
@@ -86,6 +146,8 @@ std::optional<Image> AssetCache::Load(
     if (!ParseImage(kind, bytes, image)) {
         return std::nullopt;
     }
+    Touch(path);
+    Touch(scope_);
     return image;
 }
 
@@ -93,7 +155,7 @@ void AssetCache::Store(AssetKind kind, const Digest& digest, const Nonce& nonce,
     Image image;
     if (!IsPersistentImage(kind) || !ParseImage(kind, bytes, image) || Hash(bytes) != digest ||
         !root_.is_absolute() || !Directory(root_) ||
-        (!IsDirectory(scope_) && (!HasCapacity(root_, kMaxCachedPeers) || !Directory(scope_)))) {
+        (!IsDirectory(scope_) && (!MakeRoom(root_, kMaxCachedPeers, IsEndpointFolder) || !Directory(scope_)))) {
         return;
     }
     const auto filename = CacheName(kind, digest);
@@ -101,7 +163,7 @@ void AssetCache::Store(AssetKind kind, const Digest& digest, const Nonce& nonce,
     if (!Missing(path) && !IsPlainFile(path)) {
         return;
     }
-    if (Missing(path) && !HasCapacity(scope_, kMaxCachedImagesPerPeer)) {
+    if (Missing(path) && !MakeRoom(scope_, kMaxCachedImagesPerPeer, IsCachedImage)) {
         return;
     }
     const auto partial = scope_ / (filename + "." + EncodeHex(nonce.data(), nonce.size()) + ".tmp");
@@ -117,6 +179,7 @@ void AssetCache::Store(AssetKind kind, const Digest& digest, const Nonce& nonce,
         fs::rename(partial, path, error);
     }
     fs::remove(partial, error);
+    Touch(scope_);
 }
 
 } // namespace cse::forms

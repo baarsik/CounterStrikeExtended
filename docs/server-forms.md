@@ -38,6 +38,8 @@ public cse_forms_action(player, const form[], control, const value[]) {
 
 `cse_forms_show` returns true when a form and all its images are ready and the show was queued. `cse_forms_ready` reports when synchronization has finished. Use `cse_forms_hide(player)` to dismiss a queued or displayed form. A client dismissal invalidates the open instance.
 
+Clients display at most one new form every 250 ms; a newer show replaces one still waiting for its slot. After the player closes a form, the client ignores ordinary shows for 750 ms so that a show sent before the server processed the close, or a plugin that reopens a form immediately, cannot bring it back. The client answers each show it ignores this way with a close for that instance, exactly as if the player had closed it, so the server does not keep a form it believes is displayed. Closes never call `cse_forms_action`; show the form again after the quiet period if it must be displayed. Stock menu replacements answer a request from the player and are not affected by the quiet period.
+
 ## Replace stock menus
 
 Register each replacement in `plugin_precache` after precaching its layout. The same registration applies in VGUI and old-style menu modes.
@@ -128,7 +130,7 @@ Convert old `.form` layouts to `.xaml` and keep using the same bare name in Pawn
 
 Forms and session images live in memory and are discarded on map reset, disconnect, or server switch. Demo recording omits server-form messages. Persistent images use a private application cache outside GoldSrc's game search paths. CSE derives each cache namespace from the connected network endpoint, derives filenames from SHA-256 digests, and requires proof over the entire image using a fresh challenge before reusing a cached file. The server protocol has no cache listing or file upload operation. A successful proof requires the same bytes even if another operator later uses the same endpoint.
 
-Only validated images enter the persistent cache. WebP images are transferred and cached as compressed files and decoded to RGBA for display. The cache holds up to 32 images per endpoint and 128 endpoint namespaces. When the cache is full or unavailable, downloaded images remain usable in memory. The form renderer accepts the controls listed above and treats captions and image references as data. Each submission uses the current form instance, a declared control index and a validated value. An AMXX plugin remains responsible for gameplay permissions.
+Only validated images enter the persistent cache. WebP images are transferred and cached as compressed files and decoded to RGBA for display. The cache holds up to 32 images per endpoint and 128 endpoint namespaces. Loading a cached image refreshes the modification time of the file and its endpoint folder. When a namespace is full, storing a new image removes the least recently used images in it; when the namespace limit is reached, a new endpoint removes the least recently used endpoint folder. Eviction only removes digest-named images and endpoint folders that the cache created, never symbolic links, temporary files or other entries. When the cache cannot make room or is unavailable, downloaded images remain usable in memory. The form renderer accepts the controls listed above and treats captions and image references as data. Each submission uses the current form instance, a declared control index and a validated value. An AMXX plugin remains responsible for gameplay permissions.
 
 ## Developer checks
 

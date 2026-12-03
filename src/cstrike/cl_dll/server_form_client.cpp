@@ -26,6 +26,8 @@ constexpr unsigned kShowBytes = 6;
 constexpr unsigned kHideBytes = 5;
 constexpr unsigned kMenuShowBytes = kShowBytes + sizeof(std::uint32_t);
 constexpr auto kMenuReplyTimeout = std::chrono::seconds(1);
+// Control index zero in cseform_action closes the instance without invoking the plugin's action forward.
+constexpr unsigned kCloseControl = 0;
 
 struct MenuTarget {
     StockMenu menu{};
@@ -105,6 +107,11 @@ bool GenerateNonce(Nonce& nonce) {
 
 void Send(std::string command) {
     gEngfuncs.pfnServerCmd(command.data());
+}
+
+void SendAction(std::uint32_t token, unsigned control, std::string_view value) {
+    auto encoded = value.empty() ? "-" : EncodeHex(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+    Send("cseform_action " + std::to_string(token) + " " + std::to_string(control) + " " + encoded);
 }
 
 std::uint32_t ReadToken(std::string_view packet, unsigned index) {
@@ -195,8 +202,11 @@ void HandleShow(std::string_view packet, bool menuShow) {
     const View view{ReadToken(packet, 2), static_cast<std::uint8_t>(packet[1]),
                     menuShow ? ReadToken(packet, kShowBytes) : 0};
     const auto now = Clock::now();
-    if ((menuShow && !MatchesMenuRequest(view, now)) || !client.session.FindForm(view.id) ||
-        !client.presentation.Queue(view, now)) {
+    if ((menuShow && !MatchesMenuRequest(view, now)) || !client.session.FindForm(view.id)) {
+        return;
+    }
+    const auto queued = client.presentation.Queue(view, now);
+    if (queued == QueueResult::Ignored) {
         return;
     }
     if (!menuShow) {
@@ -204,6 +214,12 @@ void HandleShow(std::string_view packet, bool menuShow) {
     }
     // The server has retired the visible instance. Keep the latest replacement until the display interval ends.
     ClearVisibleForm();
+    if (queued == QueueResult::Suppressed) {
+        // The user dismissed a form moments ago, so this show crossed the dismissal or would reopen a form the
+        // user just closed. Close the new instance as the user did instead of leaving the server waiting on it.
+        SendAction(view.token, kCloseControl, {});
+        return;
+    }
     PresentPending(now);
 }
 
@@ -324,12 +340,11 @@ void SendFormAction(std::uint32_t token, unsigned control, std::string_view valu
     if (!form || (control ? !ValidAction(*form, control, value) : !value.empty())) {
         return;
     }
-    if (!control) {
+    if (control == kCloseControl) {
         ClearVisibleForm();
         client.presentation.Dismiss(Clock::now());
     }
-    auto encoded = value.empty() ? "-" : EncodeHex(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
-    Send("cseform_action " + std::to_string(token) + " " + std::to_string(control) + " " + encoded);
+    SendAction(token, control, value);
 }
 
 } // namespace cse::forms

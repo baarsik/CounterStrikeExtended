@@ -23,13 +23,18 @@ unsigned Word(std::string_view packet, unsigned offset) {
 
 } // namespace
 
-bool Presentation::Queue(View view, Time now) {
+QueueResult Presentation::Queue(View view, Time now) {
     if (!view.token || view.token <= lastToken_) {
-        return false;
+        return QueueResult::Ignored;
     }
     lastToken_ = view.token;
-    pending_ = !view.menuRequest && now < suppressedUntil_ ? View{} : view;
-    return true;
+    // Menu replies answer an explicit request from this client, so they bypass the dismissal quiet period.
+    if (!view.menuRequest && now < suppressedUntil_) {
+        pending_ = {};
+        return QueueResult::Suppressed;
+    }
+    pending_ = view;
+    return QueueResult::Queued;
 }
 
 View Presentation::TakeReady(Time now) {
