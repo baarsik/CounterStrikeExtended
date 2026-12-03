@@ -65,6 +65,6 @@ endforeach()
 
 foreach(case native-noop-primitive-refusal native-palette-snapshot native-startup-arrays native-startup-playlist native-list-namespace native-callback-failure native-ensure-failure
     native-transcolor-brush native-transcolor-studio native-transcolor-sprite
-    native-front-draw-refusal native-install native-list-clear-refusal native-alias-ownership native-commands native-zero-clear-frame native-zero-clear-list native-zero-clear-primitive native-indexed native-indexed-index native-indexed-nontriangle native-indexed-quota native-indexed-list native-readback native-failure)
+    native-front-draw-refusal native-install native-list-clear-refusal native-alias-ownership native-commands native-zero-clear-frame native-zero-clear-list native-zero-clear-primitive native-indexed native-indexed-index native-indexed-nontriangle native-indexed-quota native-indexed-list native-readback native-failure native-ignored-calls native-capacity-flush)
     add_test(NAME render-dispatch-${case} COMMAND render_dispatch_tests ${case})
 endforeach()

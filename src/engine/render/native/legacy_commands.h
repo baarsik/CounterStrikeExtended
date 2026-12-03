@@ -114,6 +114,9 @@ public:
     const std::vector<DrawPacket>& Draws() const {
         return draws_;
     }
+    std::size_t FrameVertices() const {
+        return frameVertices_;
+    }
     bool InPrimitive() const {
         return begin_ || compileBegin_;
     }

@@ -181,6 +181,8 @@ void		GLFinishHud();
 //
 void		AllowFog( int allowed );
 int			SignbitsForPlane( mplane_s* plane );
+// Server far plane (sv_zmax) usable by glFrustum and the sky box; falls back to the sv_zmax default.
+double		R_ServerFarPlane();
 
 extern "C" qboolean R_UseLegacyRender();
 

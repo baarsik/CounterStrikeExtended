@@ -892,6 +892,42 @@ void ScalarFrames() {
     recorder.Abort();
 }
 
+// IgnoreCall drops whole rejected calls but still fails frames whose capture state is inconsistent.
+void RejectionPolicies() {
+    Command fog = Make(Op::FogDensity);
+    fog.values[0] = std::numeric_limits<double>::infinity();
+    FrameRecorder latched;
+    Begin(latched);
+    Check(latched.Submit(fog) == Status::InvalidValue, "nonfinite fog density rejected");
+    CheckFailedSeal(latched, Status::InvalidValue);
+
+    FrameLimits limits;
+    limits.capture.drawPackets = 1;
+    FrameRecorder ignoring(limits, TextureCapture::AllBindings, RejectionPolicy::IgnoreCall);
+    Begin(ignoring);
+    Check(ignoring.Submit(fog) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
+        ignoring.State().raster.fogDensity == 1 && ignoring.RejectedCalls() == 1,
+        "ignored fog density left state and frame intact");
+    Command offset = Make(Op::PolygonOffset);
+    offset.values[0] = std::numeric_limits<double>::quiet_NaN();
+    Check(ignoring.Submit(offset) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok,
+        "nonfinite polygon offset ignored");
+    Check(ignoring.Submit(Make(Op::End)) == Status::InvalidOperation && ignoring.CaptureStatus() == Status::Ok,
+        "end without begin ignored");
+    Check(!ignoring.NearCapacity(kTriangleVertices), "empty frame has capacity");
+    Send(ignoring, Geometry());
+    Check(ignoring.NearCapacity(kTriangleVertices), "full packet quota reported before the next draw");
+    Check(ignoring.Submit(Geometry()) == Status::LimitExceeded && ignoring.CaptureStatus() == Status::Ok,
+        "atomic quota rejection drops only that draw");
+    Send(ignoring, Make(Op::Begin, static_cast<std::uint32_t>(Primitive::Triangles)));
+    Command vertex = Make(Op::Vertex);
+    Send(ignoring, vertex);
+    Check(ignoring.Submit(Make(Op::End)) == Status::LimitExceeded && ignoring.CaptureStatus() == Status::LimitExceeded,
+        "end leaving its primitive open still fails the frame");
+    CheckFailedSeal(ignoring, Status::LimitExceeded);
+    ignoring.Abort();
+}
+
 int main(int argc, char** argv) {
     Check(argc == 2, "one frame case required");
     const std::string name = argv[1];
@@ -918,6 +954,8 @@ int main(int argc, char** argv) {
         Persistent();
     } else if (name == "allocation-failure") {
         AllocationFailure();
+    } else if (name == "rejection-policies") {
+        RejectionPolicies();
     } else {
         Check(false, "unknown frame case");
     }

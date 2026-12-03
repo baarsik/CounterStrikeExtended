@@ -168,6 +168,7 @@ struct MetalSession::Impl {
     }
 
     bool reportedNonfinite = false;
+    bool reportedUnsupportedDraw = false;
     bool diagnosticsEnabled = false;
     RenderFrameCounters counters;
     FILE* diagnosticsFile = nullptr;
@@ -283,6 +284,8 @@ struct MetalSession::Impl {
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
         bool depthAttachment = true;
         bool exceedsTextureBudget = false;
+        // Set when the failing draw's own content cannot be represented; the device is unaffected.
+        bool unsupportedDraw = false;
     };
 
     static bool SameDrawState(const Draw& first, const Draw& second) {
@@ -807,6 +810,7 @@ struct MetalSession::Impl {
         entry.object = object;
         entry.palette = palette;
         if (!PrepareMetalTexture(*object, palette, entry.data, error)) {
+            pending.unsupportedDraw = true;
             return nullptr;
         }
         for (const auto& image : entry.data.levels) {
@@ -923,6 +927,7 @@ struct MetalSession::Impl {
     bool Prepare(const DrawPacket& packet, Draw& draw, Preparation& pending, std::string& error,
         MetalGeometryOwnership ownership) {
         if (!PrepareMetalDrawInto(packet, draw.data, error, ownership)) {
+            pending.unsupportedDraw = true;
             return false;
         }
         if (draw.data.discardedNonfinite && !reportedNonfinite) {
@@ -961,6 +966,7 @@ struct MetalSession::Impl {
                     base->second->internal == InternalFormat::ColorIndex8;
                 if (bound && indexed && !sharedPalette) {
                     error = "Indexed texture requires enabled shared texture palette; per-texture palettes are unsupported";
+                    pending.unsupportedDraw = true;
                     return false;
                 }
                 const std::shared_ptr<const SharedPalette> noPalette;
@@ -1610,9 +1616,23 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
                 exceedsBudget = pending.exceedsTextureBudget;
                 return false;
             }
-        } else if (!state.Prepare(frame.draws[event.drawIndex], draw, pending, error, MetalGeometryOwnership::Borrow)) {
-            exceedsBudget = pending.exceedsTextureBudget;
-            return false;
+        } else {
+            pending.unsupportedDraw = false;
+            if (!state.Prepare(frame.draws[event.drawIndex], draw, pending, error, MetalGeometryOwnership::Borrow)) {
+                exceedsBudget = pending.exceedsTextureBudget;
+                if (exceedsBudget || !pending.unsupportedDraw) {
+                    return false;
+                }
+                // OpenGL would draw this packet; dropping it keeps the rest of the frame.
+                if (!state.reportedUnsupportedDraw) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Metal skipped an unsupported draw: %s (reported once)",
+                        error.c_str());
+                    state.reportedUnsupportedDraw = true;
+                }
+                error.clear();
+                draws.pop_back();
+                continue;
+            }
         }
         if ((!draw.mesh && draw.data.Vertices().empty()) ||
             draw.data.raster.viewport[2] == 0 || draw.data.raster.viewport[3] == 0 ||

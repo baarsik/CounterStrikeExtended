@@ -264,10 +264,11 @@ int main(int argc, char** argv) {
     CHECK(BackendReadPixels(true, 47, 31, 1, 1, 4, 1, pixel.data()));
     CHECK(pixel[2] == 255);
     CseRenderDeleteTextures(1, &texture);
-    // Re-entering the frame lifecycle cannot discard a failed primitive to recover silently.
+    // A nested glBegin is ignored as an OpenGL error. Re-entering the frame lifecycle still cannot
+    // discard the unfinished primitive to recover silently.
     CseRenderBegin(GL_TRIANGLES);
     CseRenderBegin(GL_TRIANGLES);
-    CHECK(!BackendUploadSucceeded());
+    CHECK(BackendUploadSucceeded());
     bool failurePreserved = false;
     try {
         BeginBackendFrame(16, 16);

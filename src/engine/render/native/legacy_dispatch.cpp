@@ -1,6 +1,8 @@
 #include "legacy_dispatch.h"
+#include "surface_mesh.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -93,6 +95,7 @@ using cse::render::ScalarCommand;
 using cse::render::Op;
 using cse::render::MatrixMode;
 using cse::render::Capability;
+using cse::render::RejectionPolicy;
 
 constexpr std::uint32_t kInvalidArgument = std::numeric_limits<std::uint32_t>::max();
 constexpr GLfloat kByteColorMaximum = 255.0f;
@@ -191,6 +194,7 @@ cse::render::ReadbackStage readTarget = cse::render::ReadbackStage::SceneColor;
 const char* operationContext = "Native dispatch";
 const char* failedOperation = nullptr;
 bool nativeDither = true;
+std::uint64_t loggedRejections = 0;
 
 bool Native() {
     return installed && currentDispatchMode == DispatchMode::Native;
@@ -199,7 +203,8 @@ bool Native() {
 GLenum selectTextureBase = kTexture0Sgis;
 GLenum textureCoordinateBase = kTexture0Sgis;
 
-void Refuse(Status reason = Status::InvalidOperation) {
+// Latches the first failure; the owner cannot continue the frame.
+void Poison(Status reason = Status::InvalidOperation) {
     if (failure == Status::Ok) {
         failure = reason;
         failedOperation = operationContext;
@@ -212,15 +217,60 @@ void Refuse(Status reason = Status::InvalidOperation) {
     }
 }
 
+bool IgnoresRejectedCalls() {
+    return Native() && failure == Status::Ok && recorder && recorder->Rejection() == RejectionPolicy::IgnoreCall;
+}
+
+// Drops one call that changed no captured state, as an OpenGL error would, when the recorder allows it.
+void RejectCall(Status reason) {
+    if (!IgnoresRejectedCalls()) {
+        Poison(reason);
+        return;
+    }
+    // Enough to identify a misbehaving caller without flooding the log every frame.
+    constexpr std::uint64_t kLoggedRejections = 16;
+    ++loggedRejections;
+    if (loggedRejections <= kLoggedRejections) {
+        std::fprintf(stderr, "Metal renderer: ignored invalid %s call (status %u)%s\n", operationContext,
+            static_cast<unsigned>(reason),
+            loggedRejections == kLoggedRejections ? "; further calls are not logged" : "");
+    }
+}
+
 bool EnsureNativeRecording() {
     if (!Native() || failure != Status::Ok) {
         return failure == Status::Ok;
     }
     if (!nativeBridge.ensureRecording(nativeBridge.user)) {
-        Refuse();
+        Poison();
         return false;
     }
     return true;
+}
+
+// A refusal after the recorder poisoned its frame is a frame failure, never a dropped call.
+void Refuse(Status reason = Status::InvalidOperation) {
+    // Invalid calls can arrive between frames, before any capture opened one. Opening it first
+    // distinguishes an idle recorder from a poisoned frame; an open failure poisons by itself.
+    if (IgnoresRejectedCalls() && !EnsureNativeRecording()) {
+        return;
+    }
+    if (!recorder || recorder->CaptureStatus() != Status::Ok) {
+        Poison(reason);
+        return;
+    }
+    RejectCall(reason);
+}
+
+// Submits the open partial frame before a draw that could exceed the per-frame capture quotas.
+void ReserveNativeCapacity(std::size_t vertices) {
+    if (!Native() || failure != Status::Ok || !nativeBridge.flush || !recorder || !recorder->AtFrameBoundary()) {
+        return;
+    }
+    const auto drawVertices = std::min(vertices, recorder->Limits().capture.verticesPerDraw);
+    if (recorder->NearCapacity(drawVertices) && !nativeBridge.flush(nativeBridge.user)) {
+        Poison();
+    }
 }
 
 bool Capturing() {
@@ -329,9 +379,9 @@ void CaptureOwned(Operation operation) {
     try {
         operation();
     } catch (const std::bad_alloc&) {
-        Refuse(Status::LimitExceeded);
+        Poison(Status::LimitExceeded);
     } catch (const std::length_error&) {
-        Refuse(Status::LimitExceeded);
+        Poison(Status::LimitExceeded);
     }
 }
 
@@ -512,6 +562,7 @@ void CaptureArrays(GLenum mode, GLint first, GLsizei count) {
             return;
         }
         const auto vertices = static_cast<std::size_t>(count);
+        ReserveNativeCapacity(vertices);
         const auto& limits = recorder->Limits().capture;
         if (vertices > cse::render::kMaximumVertices || vertices > limits.verticesPerDraw ||
             vertices > limits.frameVertices) {
@@ -610,7 +661,7 @@ bool CanQuery() {
         return false;
     }
     if (!installed || !recorder || failure != Status::Ok) {
-        Refuse();
+        Poison();
         return false;
     }
     const auto status = recorder->CaptureStatus();
@@ -933,6 +984,7 @@ bool InstallNativeDispatch(FrameRecorder* selectedRecorder, const LegacyNativeBr
     nativeBridge = bridge;
     failure = Status::Ok;
     failedOperation = nullptr;
+    loggedRejections = 0;
     installed = true;
     RefreshLegacyDispatchReferences();
     error.clear();
@@ -959,6 +1011,7 @@ Status SubmitNativeIndexed(const std::vector<Vertex>& vertices, const std::vecto
     if (!Native()) {
         return Status::InvalidOperation;
     }
+    ReserveNativeCapacity(std::max(vertices.size(), indices.size()));
     CaptureOwned([&] {
         if (vertices.empty()) {
             if (!indices.empty()) {
@@ -1013,6 +1066,7 @@ Status SubmitNativeQuad(const std::array<Vertex, 4>& vertices) {
     if (!Native()) {
         return Status::InvalidOperation;
     }
+    ReserveNativeCapacity(vertices.size());
     CaptureOwned([&] {
         const auto result = recorder->SubmitQuad(vertices);
         if (result != Status::Ok) {
@@ -1026,6 +1080,9 @@ Status SubmitNativeSurface(const std::shared_ptr<const SurfaceMesh>& mesh, float
     operationContext = "SubmitNativeSurface";
     if (!Native()) {
         return Status::InvalidOperation;
+    }
+    if (mesh) {
+        ReserveNativeCapacity(std::max(mesh->Vertices().size(), mesh->Indices().size()));
     }
     CaptureOwned([&] {
         const auto result = recorder->SubmitSurface(mesh, scroll, detail);
@@ -1116,6 +1173,8 @@ void APIENTRY CseRenderAlphaFunc(GLenum function, GLclampf reference) {
 
 void APIENTRY CseRenderBegin(GLenum mode) {
     operationContext = __func__;
+    // Vertex count is unknown until glEnd; reserve room for the largest single primitive.
+    ReserveNativeCapacity(std::numeric_limits<std::size_t>::max());
     CaptureValues(Op::Begin, {}, Argument(mode, kPrimitives));
     if (CanForward(driverReferences.Begin != nullptr)) {
         driverReferences.Begin(mode);
@@ -1138,6 +1197,9 @@ void APIENTRY CseRenderClear(GLbitfield mask) {
             if ((mask & ~kSupportedMask) != 0) {
                 Refuse(Status::InvalidValue);
                 return;
+            }
+            if (mask) {
+                ReserveNativeCapacity(0);
             }
             if (!CanMutateNativeState() || !mask) {
                 return;
@@ -1988,9 +2050,11 @@ void APIENTRY CseRenderReadPixels(GLint x, GLint y, GLsizei width, GLsizei heigh
             Refuse(Status::InvalidValue);
             return;
         }
+        // The bridge seals the frame first, reports its reason and records device failures itself;
+        // a rejected rectangle or missing image leaves the output untouched, as a failed glReadPixels does.
         if (!nativeBridge.readPixels(nativeBridge.user, x, y, width, height, static_cast<unsigned>(components),
-            static_cast<unsigned>(alignment), pixels)) {
-            Refuse();
+            static_cast<unsigned>(alignment), pixels) && !IgnoresRejectedCalls()) {
+            Poison();
         }
         return;
     }

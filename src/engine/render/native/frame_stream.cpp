@@ -7,8 +7,8 @@
 namespace cse {
 namespace render {
 
-FrameRecorder::FrameRecorder(FrameLimits limits, TextureCapture capture)
-    : limits_(limits), recorder_(limits.capture, capture) {
+FrameRecorder::FrameRecorder(FrameLimits limits, TextureCapture capture, RejectionPolicy rejection)
+    : limits_(limits), recorder_(limits.capture, capture), rejection_(rejection) {
 }
 
 Status FrameRecorder::Gate() const {
@@ -28,6 +28,20 @@ Status FrameRecorder::Fail(Status status) {
         failure_ = status;
     }
     return failure_;
+}
+
+Status FrameRecorder::Reject(Status status) {
+    if (rejection_ != RejectionPolicy::IgnoreCall) {
+        return Fail(status);
+    }
+    ++rejectedCalls_;
+    return status;
+}
+
+bool FrameRecorder::NearCapacity(std::size_t vertices) const {
+    const auto& capture = limits_.capture;
+    return active_ && (recorder_.Draws().size() >= capture.drawPackets ||
+        vertices > capture.frameVertices - recorder_.FrameVertices() || events_.size() >= limits_.events);
 }
 
 Status FrameRecorder::Refuse(Status reason) {
@@ -59,7 +73,7 @@ Status FrameRecorder::Submit(const Command& command) {
     }
     try {
         const auto firstDraw = recorder_.Draws().size();
-        return AppendDrawEvents(firstDraw, recorder_.Submit(command));
+        return AppendDrawEvents(firstDraw, recorder_.Submit(command), command.op);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }
@@ -72,15 +86,18 @@ Status FrameRecorder::SubmitScalar(const ScalarCommand& command) {
     }
     try {
         const auto firstDraw = recorder_.Draws().size();
-        return AppendDrawEvents(firstDraw, recorder_.SubmitScalar(command));
+        return AppendDrawEvents(firstDraw, recorder_.SubmitScalar(command), command.op);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }
 }
 
-Status FrameRecorder::AppendDrawEvents(std::size_t firstDraw, Status result) {
+Status FrameRecorder::AppendDrawEvents(std::size_t firstDraw, Status result, Op op) {
     if (result != Status::Ok) {
-        return Fail(result);
+        // Only whole-call rejections are dropped. Display-list replay can stop part-way through its
+        // commands, and a glEnd refused for frame quotas keeps its primitive open for a retry.
+        const bool transactional = op != Op::CallList && !(op == Op::End && recorder_.InPrimitive());
+        return transactional && recorder_.Draws().size() == firstDraw ? Reject(result) : Fail(result);
     }
     const auto drawCount = recorder_.Draws().size();
     if (drawCount - firstDraw > limits_.events - events_.size()) {
@@ -107,7 +124,7 @@ Status FrameRecorder::SubmitQuad(const std::array<Vertex, 4>& vertices) {
         const auto firstDraw = recorder_.Draws().size();
         const auto result = recorder_.SubmitQuad(vertices);
         if (result != Status::Ok) {
-            return Fail(result);
+            return Reject(result);
         }
         if (recorder_.Draws().size() == firstDraw) {
             return Status::Ok;
@@ -128,7 +145,8 @@ Status FrameRecorder::SubmitIndexed(const std::vector<Vertex>& vertices,
     }
     try {
         const auto firstDraw = recorder_.Draws().size();
-        return AppendDrawEvents(firstDraw, recorder_.SubmitIndexed(vertices, indices, perVertexColor));
+        const auto result = recorder_.SubmitIndexed(vertices, indices, perVertexColor);
+        return AppendDrawEvents(firstDraw, result, Op::DrawNative);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }
@@ -142,7 +160,7 @@ Status FrameRecorder::SubmitTextureUpload(TextureTarget target, const TextureUpl
     }
     try {
         const auto submitted = recorder_.SubmitTextureUpload(target, upload, subimage, pixels, bytes);
-        return submitted == Status::Ok ? Status::Ok : Fail(submitted);
+        return submitted == Status::Ok ? Status::Ok : Reject(submitted);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }
@@ -157,7 +175,7 @@ Status FrameRecorder::SubmitSurface(const std::shared_ptr<const SurfaceMesh>& me
         const auto firstDraw = recorder_.Draws().size();
         const auto result = recorder_.SubmitSurface(mesh, scroll, detail);
         if (result != Status::Ok) {
-            return Fail(result);
+            return Reject(result);
         }
         FrameEvent event;
         event.drawIndex = firstDraw;
@@ -198,16 +216,16 @@ Status FrameRecorder::Clear(const ClearEvent& clear) {
         return status;
     }
     if (!recorder_.AtFrameBoundary()) {
-        return Fail(Status::InvalidOperation);
+        return Reject(Status::InvalidOperation);
     }
     constexpr std::uint32_t kClearMask = kClearColor | kClearDepth | kClearStencil;
     if (!clear.mask || (clear.mask & ~kClearMask) != 0 || !std::isfinite(clear.depth) ||
         clear.depth < 0 || clear.depth > 1 || clear.scissor[2] < 0 || clear.scissor[3] < 0) {
-        return Fail(Status::InvalidValue);
+        return Reject(Status::InvalidValue);
     }
     for (const auto component : clear.color) {
         if (!std::isfinite(component)) {
-            return Fail(Status::InvalidValue);
+            return Reject(Status::InvalidValue);
         }
     }
     FrameEvent event;
@@ -301,7 +319,8 @@ Status FrameRecorder::BeginList(std::uint32_t id, bool execute) {
         return status;
     }
     try {
-        return Fail(recorder_.BeginList(id, execute));
+        const auto result = recorder_.BeginList(id, execute);
+        return result == Status::Ok ? Status::Ok : Reject(result);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }
@@ -324,7 +343,8 @@ Status FrameRecorder::DeleteList(std::uint32_t id) {
     if (status != Status::Ok) {
         return status;
     }
-    return Fail(recorder_.DeleteList(id));
+    const auto result = recorder_.DeleteList(id);
+    return result == Status::Ok ? Status::Ok : Reject(result);
 }
 
 Status FrameRecorder::GenerateLists(std::size_t count, std::uint32_t& first) {
@@ -333,7 +353,8 @@ Status FrameRecorder::GenerateLists(std::size_t count, std::uint32_t& first) {
         return status;
     }
     try {
-        return Fail(recorder_.GenerateLists(count, first));
+        const auto result = recorder_.GenerateLists(count, first);
+        return result == Status::Ok ? Status::Ok : Reject(result);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }
@@ -345,7 +366,8 @@ Status FrameRecorder::GenerateTextures(std::size_t count, std::vector<std::uint3
         return status;
     }
     try {
-        return Fail(recorder_.GenerateTextures(count, names));
+        const auto result = recorder_.GenerateTextures(count, names);
+        return result == Status::Ok ? Status::Ok : Reject(result);
     } catch (const std::bad_alloc&) {
         return Fail(Status::LimitExceeded);
     }

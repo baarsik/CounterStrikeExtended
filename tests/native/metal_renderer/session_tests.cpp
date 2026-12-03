@@ -1559,7 +1559,8 @@ int main() {
     frame.draws[0] = textured;
     frame.draws[0].resources[0].texture2D = indexed;
     frame.draws[0].palette = paletteRed;
-    CHECK(!session.Render(frame, error));
+    // Per-texture palettes are unsupported: the draw is skipped and the rest of the frame renders.
+    CHECK(session.Render(frame, error) && error.empty());
     frame.draws[0].sharedTexturePalette = true;
     CHECK(session.Render(frame, error));
     frame.draws[0].palette = paletteGreen;
@@ -1580,9 +1581,12 @@ int main() {
     CHECK(session.Render(frame, error));
     CHECK(session.ReadPixels(8, 8, 1, 1, 4, 1, rgba.data(), error));
     CHECK(rgba[0] == 0 && rgba[1] == 255);
+    // An unsupported later draw is skipped without discarding the earlier draw in the segment.
+    frame.draws[0].palette = paletteRed;
     frame.draws[1].sharedTexturePalette = false;
-    CHECK(!session.Render(frame, error));
-    CHECK(error.find("enabled shared texture palette") != std::string::npos);
+    CHECK(session.Render(frame, error) && error.empty());
+    CHECK(session.ReadPixels(8, 8, 1, 1, 4, 1, rgba.data(), error));
+    CHECK(rgba[0] == 255 && rgba[1] == 0);
     frame.events.pop_back();
     frame.draws.pop_back();
     // Reversed depth range is exercised by the engine's z-trick owner.

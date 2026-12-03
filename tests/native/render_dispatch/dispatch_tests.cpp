@@ -676,6 +676,10 @@ int main(int argc, char** argv) {
         NativeReadback();
     } else if (name == "native-failure") {
         NativeFailure();
+    } else if (name == "native-ignored-calls") {
+        NativeIgnoredCalls();
+    } else if (name == "native-capacity-flush") {
+        NativeCapacityFlush();
     } else if (RunT2bCase(name)) {
         // Additive T2b cases; existing bodies and assertions above remain unchanged.
     } else {

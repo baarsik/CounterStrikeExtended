@@ -8,6 +8,15 @@ visible geometry. Bad transforms discard only packets using them; restoring the 
 Structural errors, invalid indices and storage limits remain errors. The first numeric discard is
 logged once per Metal session.
 
+The production recorder uses `RejectionPolicy::IgnoreCall`. An invalid legacy call that leaves capture
+state unchanged is dropped, as OpenGL ignores it: for example `glEnd` without `glBegin`, a matrix stack
+underflow, an unknown query, or a server-supplied frustum, fog or polygon-offset value that is invalid
+or not finite. The first rejections are logged. Display-list replay failures, a `glEnd` that cannot close
+its primitive, allocation failures and device errors still fail the frame. Before a draw that could
+exceed the per-frame packet, vertex or event quota, capture submits the open partial frame. Replay skips
+a draw whose texture or state cannot be represented on Metal, logs it once, and keeps the rest of the frame.
+CPU capture fixtures keep the default `RejectionPolicy::Latch`.
+
 `metal-nonfinite-geometry` covers the CPU topology and attribute cases. `metal-session-device`
 compares full images of clean and mixed-invalid draws for indexed and nonindexed GPU submissions.
 Shared effect input, simulation and pool-reuse checks live in [effects_safety](../effects_safety/README.md).

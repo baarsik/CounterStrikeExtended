@@ -1,10 +1,15 @@
 struct NativeFixture {
+    explicit NativeFixture(FrameLimits limits = {}, RejectionPolicy rejection = RejectionPolicy::Latch)
+        : frame(limits, TextureCapture::AllBindings, rejection) {
+    }
+
     FrameRecorder frame;
     std::uint64_t serial = 0;
     std::vector<FrameSnapshot> submitted;
     bool allowEnsure = true;
     bool allowSync = true;
     int reads = 0;
+    int flushes = 0;
 
     static bool Ensure(void* user) {
         auto& self = *static_cast<NativeFixture*>(user);
@@ -49,14 +54,28 @@ struct NativeFixture {
         return true;
     }
 
-    void Install() {
+    static bool Flush(void* user) {
+        ++static_cast<NativeFixture*>(user)->flushes;
+        return Finish(user);
+    }
+
+    void Install(bool partialFlush = false) {
         std::string error;
         LegacyNativeBridge bridge;
         bridge.user = this;
         bridge.ensureRecording = &Ensure;
         bridge.finish = &Finish;
         bridge.readPixels = &Read;
+        bridge.flush = partialFlush ? &Flush : nullptr;
         Check(InstallNativeDispatch(&frame, bridge, error), error.c_str());
+    }
+
+    std::size_t SubmittedDraws() const {
+        std::size_t draws = 0;
+        for (const auto& snapshot : submitted) {
+            draws += snapshot.draws.size();
+        }
+        return draws;
     }
 };
 
@@ -282,6 +301,73 @@ void NativeFailure() {
     qglGetString(GL_EXTENSIONS);
     qglFinish();
     Check(LegacyDispatchDiagnostic() == original && events.empty(), "sticky native failure hidden or forwarded");
+}
+
+void Triangle() {
+    qglBegin(GL_TRIANGLES);
+    qglVertex3f(0, 0, 0);
+    qglVertex3f(1, 0, 0);
+    qglVertex3f(0, 1, 0);
+    qglEnd();
+}
+
+// Production ignores invalid calls as OpenGL does, including server-supplied projection and fog values.
+void NativeIgnoredCalls() {
+    ResetDriver();
+    NativeFixture native(FrameLimits{}, RejectionPolicy::IgnoreCall);
+    native.Install();
+    // Before any capture opens a frame.
+    qglHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+    Check(qglGetString(GL_VERSION) == nullptr && LegacyDispatchStatus() == Status::Ok &&
+        native.frame.CaptureStatus() == Status::Ok, "invalid call between frames poisoned capture");
+    qglFogf(GL_FOG_DENSITY, 0.25f);
+    qglPolygonOffset(1, 2);
+    qglMatrixMode(GL_PROJECTION);
+    qglLoadIdentity();
+    const auto projection = native.frame.State().Matrix(MatrixMode::Projection).values;
+    qglEnd();
+    qglPopMatrix();
+    qglEnable(GL_LIGHTING);
+    GLfloat unknown[16] = {};
+    constexpr GLenum kUnsupportedQuery = GL_LIGHT0;
+    qglGetFloatv(kUnsupportedQuery, unknown);
+    qglFrustum(-1, 1, -1, 1, 4, 0);
+    qglFrustum(-1, 1, -1, 1, 4, 4);
+    qglFogf(GL_FOG_DENSITY, std::numeric_limits<GLfloat>::infinity());
+    qglFogf(GL_FOG_END, std::numeric_limits<GLfloat>::quiet_NaN());
+    qglPolygonOffset(std::numeric_limits<GLfloat>::infinity(), 1);
+    const auto& raster = native.frame.State().raster;
+    Check(LegacyDispatchStatus() == Status::Ok && native.frame.CaptureStatus() == Status::Ok,
+        "invalid native calls poisoned the frame");
+    // The unknown query is rejected by dispatch before reaching the recorder.
+    Check(native.frame.RejectedCalls() == 8, "recorder did not count each dropped call");
+    Check(native.frame.State().Matrix(MatrixMode::Projection).values == projection && raster.fogDensity == 0.25f &&
+        raster.fogEnd == 1 && raster.polygonOffset[0] == 1 && raster.polygonOffset[1] == 2,
+        "ignored calls changed captured state");
+    qglMatrixMode(GL_MODELVIEW);
+    Triangle();
+    qglFinish();
+    Check(native.submitted.size() == 1 && native.submitted[0].draws.size() == 1 && events.empty(),
+        "frame after ignored calls was not submitted");
+}
+
+// A frame that would exceed its packet quota is submitted in parts instead of failing.
+void NativeCapacityFlush() {
+    ResetDriver();
+    FrameLimits limits;
+    constexpr std::size_t kPacketsPerSegment = 2;
+    constexpr std::size_t kTriangles = 5;
+    limits.capture.drawPackets = kPacketsPerSegment;
+    NativeFixture native(limits, RejectionPolicy::IgnoreCall);
+    native.Install(true);
+    for (std::size_t triangle = 0; triangle < kTriangles; ++triangle) {
+        Triangle();
+    }
+    qglFinish();
+    Check(LegacyDispatchStatus() == Status::Ok && native.frame.RejectedCalls() == 0,
+        "partial frame flush rejected a draw");
+    Check(native.flushes == 2 && native.submitted.size() == 3 && native.SubmittedDraws() == kTriangles,
+        "packet quota was not handled by partial submission");
 }
 
 void NativeAliasOwnership() {
