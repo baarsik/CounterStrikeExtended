@@ -2,16 +2,35 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
+
+# The compiler identity below is pinned to this installed Windows SDK release.
+PINNED_SDK_VERSION = '10.0.26100.0'
+
+
+def default_compiler():
+    sdk_root = os.environ.get('WindowsSdkDir')
+    if not sdk_root:
+        program_files = os.environ.get('ProgramFiles(x86)')
+        if not program_files:
+            return None
+        sdk_root = str(Path(program_files) / 'Windows Kits' / '10')
+    return Path(sdk_root) / 'bin' / PINNED_SDK_VERSION / 'x64' / 'fxc.exe'
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--fxc', type=Path,
+                        help='fxc.exe from Windows SDK ' + PINNED_SDK_VERSION + ' (default: discovered from '
+                             'WindowsSdkDir or ProgramFiles(x86))')
     args = parser.parse_args()
-    compiler = Path(r'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\fxc.exe')
+    compiler = args.fxc or default_compiler()
+    if compiler is None or not compiler.is_file():
+        parser.error('fxc.exe from Windows SDK ' + PINNED_SDK_VERSION + ' not found; pass --fxc')
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     expected = '3c1d8f3aa0d1c970732f14d61d3a4b5dfa8ca4b7c81d567643f39f6cef412010'
     assert sha(compiler) == expected, 'Pinned installed SDK FXC identity changed'

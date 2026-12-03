@@ -13,6 +13,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--art", type=Path, required=True)
 parser.add_argument("--work", type=Path, required=True)
 parser.add_argument("--headers", type=Path, required=True)
+parser.add_argument("--fixture-source-root", required=True,
+                    help="Absolute POSIX src/ path embedded in the artifact's windows-source fixtures "
+                         "(the producing run_mac.py --repo value followed by /src)")
 args = parser.parse_args()
 art = args.art.resolve()
 work = args.work.resolve()
@@ -106,7 +109,7 @@ for cpu in ["x86", "x64", "arm64"]:
                 if source.suffix not in [".cpp", ".inc"]:
                     continue
                 text = source.read_text(encoding="latin1")
-                mac_root = "/Users/mmalakhouski/Documents/GitHub/CounterStrikeExtended/src"
+                mac_root = args.fixture_source_root.rstrip("/")
                 text = text.replace(mac_root + "/common/TextEntryClipboard.h",
                                     (stage / "src/common/TextEntryClipboard.h").as_posix())
                 text = text.replace(mac_root, sdk.as_posix())

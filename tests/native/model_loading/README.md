@@ -14,7 +14,7 @@ An optional read-only asset corpus can run through the same controlled boundarie
 
 ```sh
 python3 tests/native/model_loading/run_tests.py build/runtime-macos-arm64-release \
-  --assets '/Users/mmalakhouski/Library/Application Support/Steam/steamapps/common/Half-Life'
+  --assets <half-life-install>
 ```
 
 Only IDST and IDSP records are loaded; sequence-group MDLs have a different identifier and are skipped. Assets are never copied into the repository.

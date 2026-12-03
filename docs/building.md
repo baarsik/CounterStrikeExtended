@@ -186,7 +186,7 @@ SDL3 and mpg123.
 | `CSE_BUILD_A3D` | ON | Build the A3D adapter |
 | `CSE_HARDWARE_ONLY` | OFF | Build the hardware engine and its dependencies only |
 | `CSE_RELEASE_DIAGNOSTICS` | OFF | Generate Release debug symbols and linker maps |
-| `CSE_STAGE_DISTRIBUTION_MATERIALS` | OFF | Copy selected provider notices and source archives into `licenses/` |
+| `CSE_STAGE_DISTRIBUTION_MATERIALS` | ON | Copy selected provider notices and source archives into `licenses/` |
 | `CSE_SDL3_FROM_SOURCE` | OFF for x86; ON in native runtime presets | Build pinned SDL3 from source instead of using the bundled x86 binary |
 
 For example, to omit standalone broadcasting and A3D:
@@ -229,8 +229,12 @@ diagnostics go under `symbols/<Configuration>/` in the build directory.
 Release produces no debug symbols, maps or incremental-link files by default.
 
 Binary distributions require the notices and source materials described in
-[licensing](licensing.md). The distribution-materials option copies bundled
-mpg123 and libwebp materials; other components retain their own requirements.
+[licensing](licensing.md). `CSE_STAGE_DISTRIBUTION_MATERIALS` is ON by default
+and copies the bundled source-built SDL3, mpg123 and libwebp notices and source
+archives, the ReGameDLL licenses and, for AMXX packages, Expat materials into
+`licenses/` beside the runtime. Pass `-DCSE_STAGE_DISTRIBUTION_MATERIALS=OFF`
+only for local builds that will not be redistributed; other components retain
+their own requirements.
 
 ## Bundled media dependencies
 

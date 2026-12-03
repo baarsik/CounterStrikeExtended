@@ -12,7 +12,11 @@ target_compile_features(surface_tests PRIVATE cxx_std_17)
 target_include_directories(surface_tests PRIVATE "${CSE_ROOT}/src/vgui2/src/public"
   "${CSE_ROOT}/src/public")
 add_test(NAME standalone_surface_present COMMAND surface_tests "${CSE_OWNER_BUILD}/runtime/${CMAKE_BUILD_TYPE}/vgui2.dylib")
-set(CSE_RESOURCE_ROOT "${CSE_ROOT}/build/vgui2-standalone-assets" CACHE PATH "Isolated retained platform resources")
+set(CSE_RESOURCE_ROOT "" CACHE PATH "Isolated retained platform resources")
+if(NOT EXISTS "${CSE_RESOURCE_ROOT}/resource/TrackerScheme.res")
+  message(FATAL_ERROR "Set CSE_RESOURCE_ROOT to the staged platform resource directory containing "
+    "resource/TrackerScheme.res; see tests/native/vgui2_standalone/README.md (current value: '${CSE_RESOURCE_ROOT}')")
+endif()
 set(owner_objects "${CSE_OWNER_BUILD}/targets/hlds/CMakeFiles/hlds.dir/__/__/__/src")
 file(GLOB control_objects "${owner_objects}/vgui2/controls/*.o")
 foreach(source IN ITEMS controls.cpp interface.cpp mem.c KeyValues.cpp utlbuffer.cpp utlsymbol.cpp MemPool.cpp)

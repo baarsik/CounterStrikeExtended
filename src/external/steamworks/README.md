@@ -4,10 +4,11 @@ The Source SDK headers here come from Valve's commit
 `be57e3d01ac7d7aa6a2cacbfef187c0b46616db0`, `src/public/steam`.
 Keep their copyright notices and exact upstream baselines intact. Document any explicitly approved active-header patch below.
 
-[Source SDK provenance](../../evidence/steamworks-source-sdk-origin-r1.json) and
-[reference header provenance](../../evidence/steamworks-reference-origin-r1.json)
-record source/reference files and hashes. Verify used interfaces against the target;
-header availability does not establish Steam runtime or unused-helper parity.
+The per-file Source SDK and reference-header hash records are not retained in this
+repository; the commit above identifies the Source SDK baseline, and the hashes below
+and in [browser header provenance](server-browser-provenance.json) cover the files they name.
+Verify used interfaces against the target; header availability does not establish
+Steam runtime or unused-helper parity.
 
 The added [isteamuser.h](https://raw.githubusercontent.com/ValveSoftware/source-sdk-2013/be57e3d01ac7d7aa6a2cacbfef187c0b46616db0/src/public/steam/isteamuser.h)
 has SHA-256 `2d93e98fdfd50551a2c53f0c3fcb3e90bbe4f135683db7005fc018f8074c36c5`.

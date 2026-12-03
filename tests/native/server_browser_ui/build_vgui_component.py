@@ -13,7 +13,8 @@ parser.add_argument('--repo', type=Path, required=True)
 parser.add_argument('--packet', type=Path, required=True)
 parser.add_argument('--profile', choices=['release', 'debug'], required=True)
 parser.add_argument('--sanitizers', action='store_true')
-parser.add_argument('--recipe-cache', type=Path, help='Current owning CMake build with compile_commands.json')
+parser.add_argument('--recipe-cache', type=Path, required=True,
+                    help='Current owning CMake build directory with compile_commands.json')
 parser.add_argument('--sdl-library', type=Path, help='SDL library matching the owning packet')
 parser.add_argument('--driver', choices=['vgui', 'module', 'translation_fit', 'interface_options', 'options_voice', 'live_localization', 'label_layout', 'zbot_layout'], default='vgui')
 parser.add_argument('--label-variant', choices=('shared', 'cs'), default='shared',
@@ -28,8 +29,7 @@ subprocess.run(['python3', str(repo / 'tools/build_localization.py'),
     '--language-header', str(packet / 'extracted/InterfaceLanguages.generated.inc')], check=True)
 if args.driver in ('translation_fit', 'interface_options', 'options_voice'):
     shutil.copytree(repo / 'src/deploy/platform', packet / 'resources/platform', dirs_exist_ok=True)
-cache = Path('/Users/mmalakhouski/Library/Caches/CounterStrikeExtended/CodexQualification/gameplay-mouse-20261110/final') / args.profile
-cache = args.recipe_cache.resolve() if args.recipe_cache else cache
+cache = args.recipe_cache.resolve()
 all_entries = json.loads((cache / 'compile_commands.json').read_text())
 entries = all_entries
 entries = [entry for entry in entries if '/gameui.dir/' in entry.get('output', '')]

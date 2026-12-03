@@ -71,10 +71,13 @@ To reproduce the original defect without changing any production source:
 ```sh
 mkdir -p build/save-archive-20261111
 git show baddde12b3924e6a04adaaf0c01946f557f96703:GoldSrc-SDK/engine/host_cmd.cpp > build/save-archive-20261111/old-host_cmd.cpp
-cmake -S tests/native/save_archive -B build/save-archive-20261111/save-archive-red -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSE_ARCHIVE_OLD=ON
+OLD_SOURCE="$PWD/build/save-archive-20261111/old-host_cmd.cpp"
+cmake -S tests/native/save_archive -B build/save-archive-20261111/save-archive-red -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSE_ARCHIVE_OLD=ON \
+  -DCSE_ARCHIVE_OLD_SOURCE="$OLD_SOURCE"
 cmake --build build/save-archive-20261111/save-archive-red --parallel 1
 ctest --test-dir build/save-archive-20261111/save-archive-red --parallel 1 --output-on-failure -R 'old-1024-(writer|reader)'
-cmake -S tests/native/save_archive -B build/save-archive-20261111/save-archive-red-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCSE_ARCHIVE_OLD=ON -DCSE_ARCHIVE_SANITIZE=ON
+cmake -S tests/native/save_archive -B build/save-archive-20261111/save-archive-red-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCSE_ARCHIVE_OLD=ON -DCSE_ARCHIVE_SANITIZE=ON \
+  -DCSE_ARCHIVE_OLD_SOURCE="$OLD_SOURCE"
 cmake --build build/save-archive-20261111/save-archive-red-asan --parallel 1
 ctest --test-dir build/save-archive-20261111/save-archive-red-asan --parallel 1 --output-on-failure -R old-1024-short
 ```
@@ -85,8 +88,9 @@ uses padded find-name storage solely to isolate the wrong-width failure. The sep
 ASan `short` test uses an actual ten-byte heap string and exposes the original 1024-byte
 padding overread. GREEN writer tests use short heap strings throughout.
 
-The source archive path may be overridden with `CSE_ARCHIVE_OLD_SOURCE`, but its digest
-must still match. No original save, game asset, device, VM, provider or live application
-is accessed by ordinary CTest cases; the explicit corpus mode only reads its supplied
-file. Windows fixture execution and actual cross-platform
-campaign/global/entity roundtrips remain separate controller gates.
+`CSE_ARCHIVE_OLD=ON` requires `CSE_ARCHIVE_OLD_SOURCE` to name the extracted original
+`host_cmd.cpp` (any location); configure fails with an explanatory message when it is
+unset or missing, and its digest must still match. No original save, game asset,
+device, VM, provider or live application is accessed by ordinary CTest cases; the
+explicit corpus mode only reads its supplied file. Windows fixture execution and actual
+cross-platform campaign/global/entity roundtrips remain separate controller gates.

@@ -96,7 +96,7 @@ All inputs are hash-checked after copying. No live runtime producer is modified.
 
 ## Evidence and integration handoff
 
-Artifact base is `/Users/mmalakhouski/.codex/artifacts/cse-native64-20261108`.
+Artifact base is `<artifact-dir>`.
 The final index is `voice-capture-component-final-packet.json`. Key receipts:
 
 - `voice-capture-component-v3-source-hashes.json`: 442 frozen Windows inputs.

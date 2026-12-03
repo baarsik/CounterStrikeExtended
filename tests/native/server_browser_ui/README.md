@@ -65,7 +65,7 @@ separate controller gates. No native component result alone qualifies deployment
 Position persistence cases are `position-saved`, `position-negative`, `position-offscreen`
 and `position-legacy`. They construct the actual dialog with serialized preferences,
 check workspace clamping, move/save/reload, and reconstruct the dialog. The component
-builder accepts `--recipe-cache /current/owning/cmake/build` and
+builder requires `--recipe-cache /current/owning/cmake/build` and
 `--sdl-library /current/owning/runtime/libSDL3.0.dylib` to avoid stale historical paths.
 The `vgui_tests` driver accepts an optional final read-only game resource search path
 (for example, the original `valve` directory supplying `resource/marlett.ttf`). Run with
