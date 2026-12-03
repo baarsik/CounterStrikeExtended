@@ -6,9 +6,20 @@
 #include "isteamutils.h"
 #include <stdlib.h>
 
+namespace {
+
+constexpr int NoTextureID = -1;
+// Steam avatar handles: 0 means no avatar is known yet, -1 means the image is still downloading.
+constexpr int FirstLoadedAvatarHandle = 1;
+// Avatars are needed, so ask Steam for the full persona rather than only the name.
+constexpr bool RequireNameOnly = false;
+
+} // namespace
+
 CAvatarImage::CAvatarImage( vgui2::IImage* blockedImage, vgui2::IImage* friendImage )
 {
 	m_pBlockedImage = blockedImage;
+	m_iTextureID = NoTextureID;
 	m_Color = Color( 0, 0, 0, 0 );
 	ClearAvatarSteamID();
 	m_pFriendImage = friendImage;
@@ -24,6 +35,7 @@ void CAvatarImage::ClearAvatarSteamID()
 	m_bValid = false;
 	m_bBlockedFriend = false;
 	m_bFriend = false;
+	m_bUserInformationRequested = false;
 	m_nY = 0;
 	m_nX = 0;
 	m_SteamID = CSteamID( 0, k_unSteamUserDefaultInstance, k_EUniverseInvalid, k_EAccountTypeInvalid );
@@ -35,24 +47,48 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamID )
 	if ( SteamFriends() && SteamUtils() )
 	{
 		m_SteamID = steamID;
-		int image = SteamFriends()->GetMediumFriendAvatar( steamID );
-		uint32 width, height;
-		if ( SteamUtils()->GetImageSize( image, &width, &height ) )
-		{
-			unsigned int size = 4 * height * width;
-			unsigned char* rgba = (unsigned char*)malloc( size );
-			if ( SteamUtils()->GetImageRGBA( image, rgba, (int)size ) )
-				InitFromRGBA( rgba, (int)width, (int)height );
-			free( rgba );
-		}
+		RefreshAvatar();
 		UpdateFriendStatus();
 	}
 	return m_bValid;
 }
 
+bool CAvatarImage::RefreshAvatar()
+{
+    if ( m_bValid || !m_SteamID.IsValid() || !SteamFriends() || !SteamUtils() ) {
+        return m_bValid;
+    }
+
+    // Steam only caches avatars of friends and recently seen users; anyone else must be requested first.
+    if ( !m_bUserInformationRequested ) {
+        SteamFriends()->RequestUserInformation( m_SteamID, RequireNameOnly );
+        m_bUserInformationRequested = true;
+    }
+
+    const int image = SteamFriends()->GetMediumFriendAvatar( m_SteamID );
+    if ( image < FirstLoadedAvatarHandle ) {
+        return false;
+    }
+
+    uint32 width = 0;
+    uint32 height = 0;
+    if ( SteamUtils()->GetImageSize( image, &width, &height ) ) {
+        constexpr unsigned int BytesPerPixel = 4;
+        const unsigned int size = BytesPerPixel * height * width;
+        unsigned char* rgba = static_cast<unsigned char*>( malloc( size ) );
+        if ( rgba && SteamUtils()->GetImageRGBA( image, rgba, static_cast<int>( size ) ) ) {
+            InitFromRGBA( rgba, static_cast<int>( width ), static_cast<int>( height ) );
+        }
+        free( rgba );
+    }
+    return m_bValid;
+}
+
 void CAvatarImage::InitFromRGBA( const unsigned char* rgba, int width, int height )
 {
-	m_iTextureID = vgui2::surface()->CreateNewTextureID( true );
+    if ( m_iTextureID == NoTextureID ) {
+        m_iTextureID = vgui2::surface()->CreateNewTextureID( true );
+    }
 	vgui2::surface()->DrawSetTextureRGBA( m_iTextureID, rgba, width, height, true, true );
 	m_Color = Color( 255, 255, 255, 255 );
 	m_nWide = width;

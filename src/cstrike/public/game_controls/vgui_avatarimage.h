@@ -19,6 +19,8 @@ public:
 	~CAvatarImage() override;
 
 	bool SetAvatarSteamID( CSteamID steamID );
+	// Loads the avatar once Steam has it; non-friends are fetched asynchronously, so call this on each refresh.
+	bool RefreshAvatar();
 	void UpdateFriendStatus();
 	void ClearAvatarSteamID();
 	void Paint() override;
@@ -64,6 +66,7 @@ private:
 	bool m_bValid;
 	bool m_bBlockedFriend;
 	bool m_bFriend;
+	bool m_bUserInformationRequested;
 	int m_iAvatarWidth;
 	int m_iAvatarHeight;
 	CSteamID m_SteamID;

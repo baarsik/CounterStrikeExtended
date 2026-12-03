@@ -569,18 +569,34 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
 	CSteamID steamID( player.m_nSteamID );
 	if ( !player.m_nSteamID )
 		return;
-	int avatar = SteamFriends()->GetSmallFriendAvatar( steamID );
-	Avatars& cached = m_iImageAvatars[playerIndex];
-	if ( !m_pImageList->IsValidIndex( cached.m_iImageList ) || cached.m_iImageList == 0 || cached.m_iAvatar != avatar )
-	{
-		int height = GetAvatarHeightForScreenHeight( -1 );
-		cached.m_iAvatar = avatar;
-		CAvatarImage* image = new CAvatarImage( vgui2::scheme()->GetImage( "resource/icon_blocked", true ),
-			vgui2::scheme()->GetImage( "resource/icon_friend_indicator_scoreboard", true ) );
-		image->SetAvatarSize( height, height );
-		image->SetAvatarSteamID( steamID );
-		cached.m_iImageList = m_pImageList->AddImage( image );
-	}
+    // Steam avatar handles: 0 means no avatar is known yet, -1 means the image is still downloading.
+    constexpr int FirstLoadedAvatarHandle = 1;
+    const int avatar = SteamFriends()->GetSmallFriendAvatar( steamID );
+    Avatars& cached = m_iImageAvatars[playerIndex];
+    CAvatarImage* cachedImage = nullptr;
+    if ( cached.m_iImageList != 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) ) {
+        cachedImage = static_cast<CAvatarImage*>( m_pImageList->GetImage( cached.m_iImageList ) );
+    }
+
+    // Non-friends' avatars arrive asynchronously, so keep refreshing the current image while it loads and only
+    // replace it when the slot belongs to another player or the player's loaded avatar changed.
+    const bool samePlayer = cachedImage && cachedImage->m_SteamID == steamID;
+    const bool avatarReplaced = avatar >= FirstLoadedAvatarHandle && cached.m_iAvatar >= FirstLoadedAvatarHandle
+        && cached.m_iAvatar != avatar;
+    if ( samePlayer && !avatarReplaced ) {
+        cachedImage->RefreshAvatar();
+    } else {
+        const int height = GetAvatarHeightForScreenHeight( -1 );
+        CAvatarImage* image = new CAvatarImage( vgui2::scheme()->GetImage( "resource/icon_blocked", true ),
+            vgui2::scheme()->GetImage( "resource/icon_friend_indicator_scoreboard", true ) );
+        image->SetAvatarSize( height, height );
+        image->SetAvatarSteamID( steamID );
+        cached.m_iImageList = m_pImageList->AddImage( image );
+        cached.m_iAvatar = avatar;
+    }
+    if ( avatar >= FirstLoadedAvatarHandle ) {
+        cached.m_iAvatar = avatar;
+    }
 	if ( cached.m_iImageList > 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) )
 	{
 		kv->SetInt( "avatar", cached.m_iImageList );
