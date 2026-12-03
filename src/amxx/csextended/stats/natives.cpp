@@ -4,7 +4,7 @@ namespace cse::extstats {
 
 static cell AMX_NATIVE_CALL SetHealth(AMX* amx, cell* params) {
     if (params[0] < static_cast<cell>(2 * sizeof(cell)) || !State.SetHealth(params[1], params[2], MessageOpen)) {
-        MF_LogError(amx, AMX_ERR_NATIVE, "Invalid player or health setter arguments");
+        MF_LogError(amx, AMX_ERR_NATIVE, "Invalid player or health setter arguments, or the game refused the kill");
         return 0;
     }
     return 1;

@@ -24,6 +24,7 @@ class ServerHost {
     virtual Player ReadPlayer(int index) const = 0;
     virtual void AssignHealth(int index, float amount) = 0;
     virtual void AssignArmor(int index, float amount) = 0;
+    // Runs the game DLL death path; callers verify the outcome with ReadPlayer.
     virtual void Kill(int index) = 0;
     virtual void Query(int index, const char* name, int request) = 0;
     // Recipient zero is the HLTV spectator stream, never a client broadcast.
@@ -69,6 +70,7 @@ class ServerState {
         std::int32_t armor = 0;
     };
     bool Valid(int index) const;
+    bool ApplyKill(int index);
     void SendPair(int recipient, int subject, std::int32_t health, std::int32_t armor);
     ServerHost& host_;
     std::array<Slot, MaxPlayerIndex + 1> slots_{};

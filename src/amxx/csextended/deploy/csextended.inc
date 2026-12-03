@@ -12,8 +12,10 @@
 /**
  * Sets a player's health and queues a HUD update from the actual entity value.
  *
- * @note Nonpositive health invokes the game DLL's normal player death path.
- *       Positive health does not respawn a dead player.
+ * @note Nonpositive health kills a living player through the game DLL's
+ *       client-kill path, bypassing the one-second suicide cooldown without
+ *       consuming it. An already dead player is not killed again. Positive
+ *       health does not respawn a dead player.
  * @note The game stores health as a float. Integers above 16777216 may lose
  *       precision. The client retains the transmitted 32-bit amount, while
  *       the HUD displays at most 99999.
@@ -25,8 +27,10 @@
  * @param health    New health as a signed 32-bit integer. Zero or negative
  *                  values kill the player; positive values set health.
  *
- * @return          1 if the request was accepted.
- * @error           If index is out of range, disconnected, or an HLTV proxy.
+ * @return          1 if the request was applied or deferred. For a kill, 1
+ *                  means the player is dead after the call.
+ * @error           If index is out of range, disconnected, or an HLTV proxy,
+ *                  or if the game refused an immediate kill.
  */
 native cse_set_user_health(index, health);
 

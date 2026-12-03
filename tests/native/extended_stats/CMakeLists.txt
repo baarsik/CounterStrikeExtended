@@ -25,7 +25,8 @@ if(EXISTS "${CSE_ROOT}/src/amxx/csextended/stats/stats_state.cpp")
 endif()
 foreach(scenario IN ITEMS native_setters identity_vs_protocol query_timeout reused_slot_reply completed_query_ids nested_publication
     automatic_changes manual_mode live_mode_toggle lifecycle_force recipient_permissions hltv_stable_snapshot
-    deferred_native_operations publication_reentrancy legacy_manual_refresh)
+    deferred_native_operations publication_reentrancy legacy_manual_refresh
+    refused_kill dead_kill_guard)
   add_test(NAME ${scenario} COMMAND extended_stats_server_tests ${scenario})
 endforeach()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
