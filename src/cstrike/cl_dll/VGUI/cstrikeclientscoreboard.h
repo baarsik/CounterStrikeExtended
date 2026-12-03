@@ -74,7 +74,6 @@ private:
 	enum { CSTRIKE_AVATAR_HEIGHT = 32 };
 	struct Avatars
 	{
-		int m_iAvatar;
 		int m_iImageList;
 	};
 	enum

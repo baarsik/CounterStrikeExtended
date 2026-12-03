@@ -6,9 +6,20 @@
 #include "isteamutils.h"
 #include <stdlib.h>
 
+namespace {
+
+constexpr int NoTextureID = -1;
+// Steam avatar handles: 0 means no avatar is set or the user is not known yet; negative means still downloading.
+constexpr int NoAvatarHandle = 0;
+// Avatars are needed, so ask Steam for the full persona rather than only the name.
+constexpr bool RequireNameOnly = false;
+
+} // namespace
+
 CAvatarImage::CAvatarImage( vgui2::IImage* blockedImage, vgui2::IImage* friendImage )
 {
 	m_pBlockedImage = blockedImage;
+	m_iTextureID = NoTextureID;
 	m_Color = Color( 0, 0, 0, 0 );
 	ClearAvatarSteamID();
 	m_pFriendImage = friendImage;
@@ -24,6 +35,7 @@ void CAvatarImage::ClearAvatarSteamID()
 	m_bValid = false;
 	m_bBlockedFriend = false;
 	m_bFriend = false;
+	m_iAvatarHandle = NoAvatarHandle;
 	m_nY = 0;
 	m_nX = 0;
 	m_SteamID = CSteamID( 0, k_unSteamUserDefaultInstance, k_EUniverseInvalid, k_EAccountTypeInvalid );
@@ -35,24 +47,57 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamID )
 	if ( SteamFriends() && SteamUtils() )
 	{
 		m_SteamID = steamID;
-		int image = SteamFriends()->GetMediumFriendAvatar( steamID );
-		uint32 width, height;
-		if ( SteamUtils()->GetImageSize( image, &width, &height ) )
-		{
-			unsigned int size = 4 * height * width;
-			unsigned char* rgba = (unsigned char*)malloc( size );
-			if ( SteamUtils()->GetImageRGBA( image, rgba, (int)size ) )
-				InitFromRGBA( rgba, (int)width, (int)height );
-			free( rgba );
-		}
+		RefreshAvatar();
 		UpdateFriendStatus();
 	}
 	return m_bValid;
 }
 
+bool CAvatarImage::RefreshAvatar()
+{
+    if ( !m_SteamID.IsValid() || !SteamFriends() || !SteamUtils() ) {
+        return m_bValid;
+    }
+
+    const int image = SteamFriends()->GetMediumFriendAvatar( m_SteamID );
+    if ( image < NoAvatarHandle ) {
+        // Keep the current avatar on screen until its replacement finishes downloading.
+        return m_bValid;
+    }
+    if ( image == NoAvatarHandle ) {
+        // Steam caches only friends and recently seen users, so an unknown user also reports no avatar.
+        // RequestUserInformation fetches such users and returns false only when Steam already has their details,
+        // which means the player really has no avatar.
+        if ( !SteamFriends()->RequestUserInformation( m_SteamID, RequireNameOnly ) ) {
+            m_bValid = false;
+            m_iAvatarHandle = NoAvatarHandle;
+        }
+        return m_bValid;
+    }
+    if ( m_bValid && image == m_iAvatarHandle ) {
+        return true;
+    }
+
+    uint32 width = 0;
+    uint32 height = 0;
+    if ( SteamUtils()->GetImageSize( image, &width, &height ) ) {
+        constexpr unsigned int BytesPerPixel = 4;
+        const unsigned int size = BytesPerPixel * height * width;
+        unsigned char* rgba = static_cast<unsigned char*>( malloc( size ) );
+        if ( rgba && SteamUtils()->GetImageRGBA( image, rgba, static_cast<int>( size ) ) ) {
+            InitFromRGBA( rgba, static_cast<int>( width ), static_cast<int>( height ) );
+            m_iAvatarHandle = image;
+        }
+        free( rgba );
+    }
+    return m_bValid;
+}
+
 void CAvatarImage::InitFromRGBA( const unsigned char* rgba, int width, int height )
 {
-	m_iTextureID = vgui2::surface()->CreateNewTextureID( true );
+    if ( m_iTextureID == NoTextureID ) {
+        m_iTextureID = vgui2::surface()->CreateNewTextureID( true );
+    }
 	vgui2::surface()->DrawSetTextureRGBA( m_iTextureID, rgba, width, height, true, true );
 	m_Color = Color( 255, 255, 255, 255 );
 	m_nWide = width;

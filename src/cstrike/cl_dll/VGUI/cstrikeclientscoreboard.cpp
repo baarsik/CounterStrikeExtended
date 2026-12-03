@@ -569,18 +569,26 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
 	CSteamID steamID( player.m_nSteamID );
 	if ( !player.m_nSteamID )
 		return;
-	int avatar = SteamFriends()->GetSmallFriendAvatar( steamID );
-	Avatars& cached = m_iImageAvatars[playerIndex];
-	if ( !m_pImageList->IsValidIndex( cached.m_iImageList ) || cached.m_iImageList == 0 || cached.m_iAvatar != avatar )
-	{
-		int height = GetAvatarHeightForScreenHeight( -1 );
-		cached.m_iAvatar = avatar;
-		CAvatarImage* image = new CAvatarImage( vgui2::scheme()->GetImage( "resource/icon_blocked", true ),
-			vgui2::scheme()->GetImage( "resource/icon_friend_indicator_scoreboard", true ) );
-		image->SetAvatarSize( height, height );
-		image->SetAvatarSteamID( steamID );
-		cached.m_iImageList = m_pImageList->AddImage( image );
-	}
+    Avatars& cached = m_iImageAvatars[playerIndex];
+    CAvatarImage* cachedImage = nullptr;
+    if ( cached.m_iImageList != 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) ) {
+        cachedImage = static_cast<CAvatarImage*>( m_pImageList->GetImage( cached.m_iImageList ) );
+    }
+
+    // Each slot keeps one image. It follows the player's avatar as Steam downloads or changes it, and is
+    // reassigned when another player takes the slot, since the image list never frees its images.
+    if ( !cachedImage ) {
+        const int height = GetAvatarHeightForScreenHeight( -1 );
+        CAvatarImage* image = new CAvatarImage( vgui2::scheme()->GetImage( "resource/icon_blocked", true ),
+            vgui2::scheme()->GetImage( "resource/icon_friend_indicator_scoreboard", true ) );
+        image->SetAvatarSize( height, height );
+        image->SetAvatarSteamID( steamID );
+        cached.m_iImageList = m_pImageList->AddImage( image );
+    } else if ( cachedImage->m_SteamID != steamID ) {
+        cachedImage->SetAvatarSteamID( steamID );
+    } else {
+        cachedImage->RefreshAvatar();
+    }
 	if ( cached.m_iImageList > 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) )
 	{
 		kv->SetInt( "avatar", cached.m_iImageList );
