@@ -569,36 +569,25 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
 	CSteamID steamID( player.m_nSteamID );
 	if ( !player.m_nSteamID )
 		return;
-    // Steam avatar handles: 0 means no avatar is known yet, -1 means the image is still downloading.
-    constexpr int NoAvatarHandle = 0;
-    constexpr int FirstLoadedAvatarHandle = 1;
-    const int avatar = SteamFriends()->GetSmallFriendAvatar( steamID );
     Avatars& cached = m_iImageAvatars[playerIndex];
     CAvatarImage* cachedImage = nullptr;
     if ( cached.m_iImageList != 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) ) {
         cachedImage = static_cast<CAvatarImage*>( m_pImageList->GetImage( cached.m_iImageList ) );
     }
 
-    // Non-friends' avatars arrive asynchronously, so keep refreshing the current image while it loads and only
-    // replace it when the slot belongs to another player or the player's loaded avatar changed or was removed.
-    // A pending handle keeps the loaded avatar on screen until its replacement finishes downloading.
-    const bool samePlayer = cachedImage && cachedImage->m_SteamID == steamID;
-    const bool hadLoadedAvatar = cached.m_iAvatar >= FirstLoadedAvatarHandle;
-    const bool avatarSettled = avatar >= FirstLoadedAvatarHandle || avatar == NoAvatarHandle;
-    const bool avatarReplaced = hadLoadedAvatar && avatarSettled && cached.m_iAvatar != avatar;
-    if ( samePlayer && !avatarReplaced ) {
-        cachedImage->RefreshAvatar();
-    } else {
+    // Each slot keeps one image. It follows the player's avatar as Steam downloads or changes it, and is
+    // reassigned when another player takes the slot, since the image list never frees its images.
+    if ( !cachedImage ) {
         const int height = GetAvatarHeightForScreenHeight( -1 );
         CAvatarImage* image = new CAvatarImage( vgui2::scheme()->GetImage( "resource/icon_blocked", true ),
             vgui2::scheme()->GetImage( "resource/icon_friend_indicator_scoreboard", true ) );
         image->SetAvatarSize( height, height );
         image->SetAvatarSteamID( steamID );
         cached.m_iImageList = m_pImageList->AddImage( image );
-        cached.m_iAvatar = avatar;
-    }
-    if ( avatar >= FirstLoadedAvatarHandle ) {
-        cached.m_iAvatar = avatar;
+    } else if ( cachedImage->m_SteamID != steamID ) {
+        cachedImage->SetAvatarSteamID( steamID );
+    } else {
+        cachedImage->RefreshAvatar();
     }
 	if ( cached.m_iImageList > 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) )
 	{

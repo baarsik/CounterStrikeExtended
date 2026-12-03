@@ -9,8 +9,8 @@
 namespace {
 
 constexpr int NoTextureID = -1;
-// Steam avatar handles: 0 means no avatar is known yet, -1 means the image is still downloading.
-constexpr int FirstLoadedAvatarHandle = 1;
+// Steam avatar handles: 0 means no avatar is set or the user is not known yet; negative means still downloading.
+constexpr int NoAvatarHandle = 0;
 // Avatars are needed, so ask Steam for the full persona rather than only the name.
 constexpr bool RequireNameOnly = false;
 
@@ -35,7 +35,7 @@ void CAvatarImage::ClearAvatarSteamID()
 	m_bValid = false;
 	m_bBlockedFriend = false;
 	m_bFriend = false;
-	m_bUserInformationRequested = false;
+	m_iAvatarHandle = NoAvatarHandle;
 	m_nY = 0;
 	m_nX = 0;
 	m_SteamID = CSteamID( 0, k_unSteamUserDefaultInstance, k_EUniverseInvalid, k_EAccountTypeInvalid );
@@ -55,19 +55,27 @@ bool CAvatarImage::SetAvatarSteamID( CSteamID steamID )
 
 bool CAvatarImage::RefreshAvatar()
 {
-    if ( m_bValid || !m_SteamID.IsValid() || !SteamFriends() || !SteamUtils() ) {
+    if ( !m_SteamID.IsValid() || !SteamFriends() || !SteamUtils() ) {
         return m_bValid;
     }
 
-    // Steam only caches avatars of friends and recently seen users; anyone else must be requested first.
-    if ( !m_bUserInformationRequested ) {
-        SteamFriends()->RequestUserInformation( m_SteamID, RequireNameOnly );
-        m_bUserInformationRequested = true;
-    }
-
     const int image = SteamFriends()->GetMediumFriendAvatar( m_SteamID );
-    if ( image < FirstLoadedAvatarHandle ) {
-        return false;
+    if ( image < NoAvatarHandle ) {
+        // Keep the current avatar on screen until its replacement finishes downloading.
+        return m_bValid;
+    }
+    if ( image == NoAvatarHandle ) {
+        // Steam caches only friends and recently seen users, so an unknown user also reports no avatar.
+        // RequestUserInformation fetches such users and returns false only when Steam already has their details,
+        // which means the player really has no avatar.
+        if ( !SteamFriends()->RequestUserInformation( m_SteamID, RequireNameOnly ) ) {
+            m_bValid = false;
+            m_iAvatarHandle = NoAvatarHandle;
+        }
+        return m_bValid;
+    }
+    if ( m_bValid && image == m_iAvatarHandle ) {
+        return true;
     }
 
     uint32 width = 0;
@@ -78,6 +86,7 @@ bool CAvatarImage::RefreshAvatar()
         unsigned char* rgba = static_cast<unsigned char*>( malloc( size ) );
         if ( rgba && SteamUtils()->GetImageRGBA( image, rgba, static_cast<int>( size ) ) ) {
             InitFromRGBA( rgba, static_cast<int>( width ), static_cast<int>( height ) );
+            m_iAvatarHandle = image;
         }
         free( rgba );
     }
