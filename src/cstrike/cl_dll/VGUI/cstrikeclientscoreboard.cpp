@@ -570,6 +570,7 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
 	if ( !player.m_nSteamID )
 		return;
     // Steam avatar handles: 0 means no avatar is known yet, -1 means the image is still downloading.
+    constexpr int NoAvatarHandle = 0;
     constexpr int FirstLoadedAvatarHandle = 1;
     const int avatar = SteamFriends()->GetSmallFriendAvatar( steamID );
     Avatars& cached = m_iImageAvatars[playerIndex];
@@ -579,10 +580,12 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
     }
 
     // Non-friends' avatars arrive asynchronously, so keep refreshing the current image while it loads and only
-    // replace it when the slot belongs to another player or the player's loaded avatar changed.
+    // replace it when the slot belongs to another player or the player's loaded avatar changed or was removed.
+    // A pending handle keeps the loaded avatar on screen until its replacement finishes downloading.
     const bool samePlayer = cachedImage && cachedImage->m_SteamID == steamID;
-    const bool avatarReplaced = avatar >= FirstLoadedAvatarHandle && cached.m_iAvatar >= FirstLoadedAvatarHandle
-        && cached.m_iAvatar != avatar;
+    const bool hadLoadedAvatar = cached.m_iAvatar >= FirstLoadedAvatarHandle;
+    const bool avatarSettled = avatar >= FirstLoadedAvatarHandle || avatar == NoAvatarHandle;
+    const bool avatarReplaced = hadLoadedAvatar && avatarSettled && cached.m_iAvatar != avatar;
     if ( samePlayer && !avatarReplaced ) {
         cachedImage->RefreshAvatar();
     } else {
