@@ -646,7 +646,7 @@ void MakeSkyVec( float s, float t, int axis )
 	int j, k;
 	float width;
 
-	width = movevars.zmax * SQRT3INV;
+	width = static_cast<float>( R_ServerFarPlane() * SQRT3INV );
 
 	if ( !( s >= -1 ) )
 		s = -1;

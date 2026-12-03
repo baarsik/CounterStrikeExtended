@@ -159,8 +159,15 @@ Status ValidateScalarArguments(const ScalarCommand& command) {
     default:
         return Status::InvalidValue;
     }
+    // Fog and depth-bias scalars have no primitive-local filtering; server- or cvar-supplied
+    // infinities and NaNs must leave the previous state in place, as an ignored GL call would.
+    const bool requiresFinite = command.op == Op::FogDensity || command.op == Op::FogStart ||
+        command.op == Op::FogEnd || command.op == Op::PolygonOffset;
     for (std::size_t index = 0; index < floats; ++index) {
         const double value = command.values[index];
+        if (requiresFinite && !std::isfinite(value)) {
+            return Status::InvalidValue;
+        }
         if (std::isfinite(value) && std::fabs(value) > std::numeric_limits<float>::max()) {
             return Status::InvalidValue;
         }

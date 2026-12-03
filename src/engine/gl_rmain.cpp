@@ -930,6 +930,20 @@ void R_SetFrustum()
 	}
 }
 
+// glFrustum near plane for the world view.
+constexpr double kNearPlane = 4.0;
+
+double R_ServerFarPlane() {
+    // sv_zmax default.
+    constexpr double kFallbackFarPlane = 4096.0;
+    const double farPlane = movevars.zmax;
+    // glFrustum rejects these server values; the sky box would also collapse or become nonfinite.
+    if (!std::isfinite(farPlane) || farPlane <= 0.0 || farPlane == kNearPlane) {
+        return kFallbackFarPlane;
+    }
+    return farPlane;
+}
+
 /*
 =============
 R_SetupGL
@@ -1005,10 +1019,9 @@ void R_SetupGL()
 	}
 	else
 	{
-		const GLdouble zNear = 4.0;
-		ymax = zNear * tan( fovy * M_PI / 360.0 );
-		zfar = r_refdef.onlyClientDraws ? 16000.0 : movevars.zmax;
-		qglFrustum( -ymax * screenaspect, ymax * screenaspect, -ymax, ymax, zNear, zfar );
+		ymax = kNearPlane * tan( fovy * M_PI / 360.0 );
+		zfar = r_refdef.onlyClientDraws ? 16000.0 : R_ServerFarPlane();
+		qglFrustum( -ymax * screenaspect, ymax * screenaspect, -ymax, ymax, kNearPlane, zfar );
 	}
 
 	if ( mirror )

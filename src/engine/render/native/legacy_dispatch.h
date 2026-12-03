@@ -19,6 +19,9 @@ struct LegacyNativeBridge {
     bool (*finish)(void*) = nullptr;
     // Bottom-first RGB/RGBA U8 output. Arguments after extent are components and pack alignment.
     bool (*readPixels)(void*, int, int, int, int, unsigned, unsigned, void*) = nullptr;
+    // Optional: submits the open partial frame without synchronizing, like finish without the wait.
+    // Native capture calls it at a frame boundary before a draw could exceed the per-frame quotas.
+    bool (*flush)(void*) = nullptr;
     // Explicit native metadata, independent of driver extension/version strings.
     unsigned textureUnits = static_cast<unsigned>(kTextureUnits);
     unsigned maximumTextureSize = static_cast<unsigned>(kTextureDimension);

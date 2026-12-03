@@ -60,9 +60,14 @@ struct FrameLimits {
     std::size_t events = kMaximumDrawPackets * 2;
 };
 
+// Latch poisons the frame on the first refused call (capture fixtures). IgnoreCall follows OpenGL:
+// an invalid call that left recorder state unchanged is dropped and the frame continues.
+enum class RejectionPolicy { Latch, IgnoreCall };
+
 class FrameRecorder {
 public:
-    explicit FrameRecorder(FrameLimits limits = {}, TextureCapture capture = TextureCapture::AllBindings);
+    explicit FrameRecorder(FrameLimits limits = {}, TextureCapture capture = TextureCapture::AllBindings,
+        RejectionPolicy rejection = RejectionPolicy::Latch);
     Status BeginFrame(const FrameInfo& info);
     Status Submit(const Command& command);
     Status SubmitScalar(const ScalarCommand& command);
@@ -78,6 +83,16 @@ public:
     bool AtFrameBoundary() const {
         return recorder_.AtFrameBoundary();
     }
+    RejectionPolicy Rejection() const {
+        return rejection_;
+    }
+    // Calls dropped under IgnoreCall since construction.
+    std::uint64_t RejectedCalls() const {
+        return rejectedCalls_;
+    }
+    // True when an open frame cannot be guaranteed room for one more draw of up to `vertices`
+    // vertices plus its event; the owner can submit the partial frame first.
+    bool NearCapacity(std::size_t vertices) const;
     Status Clear(const ClearEvent& clear);
     Status Readback(const ReadbackEvent& readback);
     Status Seal(FrameSnapshot& output);
@@ -98,14 +113,18 @@ public:
 private:
     Status Gate() const;
     Status Fail(Status status);
+    // Fails the frame unless policy allows dropping this transactional call.
+    Status Reject(Status status);
     Status AppendEvent(const FrameEvent& event);
-    Status AppendDrawEvents(std::size_t firstDraw, Status result);
+    Status AppendDrawEvents(std::size_t firstDraw, Status result, Op op);
     FrameLimits limits_;
     Recorder recorder_;
     FrameInfo info_;
     std::vector<FrameEvent> events_;
     std::uint64_t lastRequestId_ = 0;
     Status failure_ = Status::Ok;
+    RejectionPolicy rejection_ = RejectionPolicy::Latch;
+    std::uint64_t rejectedCalls_ = 0;
     bool active_ = false;
 };
 

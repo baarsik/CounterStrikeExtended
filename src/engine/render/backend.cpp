@@ -67,6 +67,10 @@ bool Finish(void*) {
     return Submit() && session->Finish(failure);
 }
 
+bool Flush(void*) {
+    return Submit();
+}
+
 bool Read(void*, int x, int y, int width, int height, unsigned components, unsigned alignment, void* pixels) {
     return BackendReadPixels(LegacyNativeReadTarget() == ReadbackStage::PresentedColor,
         x, y, width, height, components, alignment, pixels);
@@ -186,7 +190,9 @@ bool InitializeBackend(SDL_Window* window, std::string& error, unsigned samples)
         // SDL reports installed RAM in MiB; unknown values retain the smaller budget.
         limits.capture.textureStorageBytes = SDL_GetSystemRAM() > kBaselineSystemRamMiB ?
             kLargerTextureStorageBytes : kBaselineTextureStorageBytes;
-        recorder = std::make_unique<FrameRecorder>(limits, TextureCapture::SampledBindings);
+        // Invalid legacy calls from engine, client or server-driven paths are ignored as OpenGL ignores them.
+        recorder = std::make_unique<FrameRecorder>(limits, TextureCapture::SampledBindings,
+            RejectionPolicy::IgnoreCall);
         session = std::make_unique<MetalSession>();
         failure.clear();
         recording = false;
@@ -209,6 +215,7 @@ bool InitializeBackend(SDL_Window* window, std::string& error, unsigned samples)
         bridge.ensureRecording = EnsureRecording;
         bridge.finish = Finish;
         bridge.readPixels = Read;
+        bridge.flush = Flush;
         if (!InstallNativeDispatch(recorder.get(), bridge, error)) {
             ShutdownBackend();
             return false;

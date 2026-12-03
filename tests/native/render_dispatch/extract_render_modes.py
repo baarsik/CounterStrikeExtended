@@ -34,7 +34,10 @@ parts.append('void SpriteRenderMode(cl_entity_t* e, const FixtureColor& color) {
              + sprite[start:end] + '\n}')
 
 player = body((root / 'src/engine/webm_video.cpp').read_text(), 'void WebMPlayer::PlayVideo(')
-setup = player[player.index('qglMatrixMode(GL_PROJECTION)'):player.index('qglViewport(')]
+mode_start = player.index('GLint previousMatrixMode')
+mode_end = player.index(';', player.index('qglGetIntegerv(GL_MATRIX_MODE', mode_start)) + 1
+setup = (player[mode_start:mode_end] + '\n    '
+         + player[player.index('qglMatrixMode(GL_PROJECTION)'):player.index('qglViewport(')])
 cleanup = player[player.index('#else', player.index('playback_done:')) + len('#else'):]
 cleanup = cleanup[:cleanup.index('#endif')]
 parts.append('void PlayMovieMatrices(int nWindowW, int nWindowH, GLuint texture) {\n' + setup + cleanup + '\n}')
