@@ -30,6 +30,13 @@
 #define strnicmp strncasecmp
 #endif
 
+namespace {
+// Smoked tabs are flat text with an underline; Options wraps them into rows.
+constexpr int SmokedTabPadding = 16;
+constexpr int SmokedTabGap = 4;
+constexpr int SmokedTabRowHeight = 30;
+} // namespace
+
 namespace vgui2
 {
 class PageTab : public Button
@@ -166,7 +173,7 @@ void PageTab::ApplySchemeSettings( IScheme* scheme )
 	GetSize( wide, tall );
 	int contentWide, contentTall;
 	GetContentSize( contentWide, contentTall );
-	wide = contentWide + (cse::ui::ControlsSmokedGlass() ? smoked::Pixels(16)
+	wide = contentWide + (cse::ui::ControlsSmokedGlass() ? smoked::Pixels(SmokedTabPadding)
         : GetProportionalScaledValue(10));
 	if ( wide < m_bMaxTabWidth )
 		wide = m_bMaxTabWidth;
@@ -628,8 +635,8 @@ void PropertySheet::PerformLayout()
         }
     }
     if (cse::ui::ControlsSmokedGlass() && GetParent() && smoked::OptionsLayout(GetParent()) && _showTabs) {
-        const int gap = smoked::Pixels(4);
-        const int rowHeight = smoked::Pixels(30);
+        const int gap = smoked::Pixels(SmokedTabGap);
+        const int rowHeight = smoked::Pixels(SmokedTabRowHeight);
         const int width = GetWide();
         int x = 0;
         int y = 0;
@@ -641,7 +648,7 @@ void PropertySheet::PerformLayout()
             wchar_t text[256]{};
             tab->GetText(text, 256);
             surface()->GetTextSize(tab->GetFont(), text, contentWidth, contentHeight);
-            const int tabWidth = (std::min)(width, contentWidth + smoked::Pixels(16));
+            const int tabWidth = (std::min)(width, contentWidth + smoked::Pixels(SmokedTabPadding));
             if (x > 0 && x + tabWidth > width) {
                 x = 0;
                 y += rowHeight;

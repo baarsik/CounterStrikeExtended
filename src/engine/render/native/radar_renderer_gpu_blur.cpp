@@ -149,7 +149,7 @@ bool RadarRendererGpu::CaptureSmoked(int x, int y, int width, int height) {
 }
 
 bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::BackdropRect& clip, int width, int height,
-    const ui::BackdropStyle& style, float radius, const RasterState& raster) {
+    const ui::BackdropStyle& style, float radius, const RasterState& raster, float ceiling) {
     impl_->smokedRequested = true;
     const auto access = impl_->session.EffectAccess();
     if (!impl_->smokedCaptured || impl_->capturedSceneWidth != access.width || impl_->capturedSceneHeight != access.height ||
@@ -243,6 +243,8 @@ bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::Backd
     }
     Uniforms uniforms;
     uniforms.effectMode[0] = 5;
+    // The ceiling is a uniform rather than vertex data, so cached panel meshes stay valid for every value.
+    uniforms.effects[3] = std::isfinite(ceiling) && ceiling > 0 ? ui::UnitValue(ceiling) : 0.0f;
     auto mapping = raster;
     mapping.viewport = {{impl_->smokedBlur.originX, impl_->smokedBlur.originY,
         static_cast<int>(impl_->smokedBlur.width), static_cast<int>(impl_->smokedBlur.height)}};

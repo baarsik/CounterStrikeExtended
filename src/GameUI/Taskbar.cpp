@@ -473,9 +473,9 @@ void CGameMenuItem::ApplySchemeSettings( vgui2::IScheme* scheme )
 	if ( m_bRightAligned )
 		SetContentAlignment( vgui2::Label::a_east );
     if (cse::ui::ControlsSmokedGlass()) {
-        SetFont(vgui2::smoked::TextFont(this, scheme,
+        // The menu's Smoked layout places the text; only the font follows the game-menu step here.
+        SetFont(vgui2::smoked::MenuItemFont(this, scheme,
             scheme->GetFontEx("Default", IsProportional(), IsHDProportional())));
-        SetTextInset(vgui2::smoked::Pixels(22), 0);
         m_pHighlight->SetVisible(false);
     }
 
@@ -492,6 +492,7 @@ CGameMenu::CGameMenu( vgui2::Panel* parent, const char* name )
 	m_bAnimatingList = false;
 	m_flListAnimateStartTime = 0;
 	SetMenuItemBlurOffset( 12 );
+    vgui2::smoked::UseMenuMetrics(this, cse::ui::GameMenuMetrics);
 }
 #ifdef _MSC_VER
 #pragma warning( pop )

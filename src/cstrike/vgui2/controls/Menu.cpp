@@ -834,7 +834,7 @@ void Menu::PositionCascadingMenu()
         int screenWide = 0;
         int screenTall = 0;
         surface()->GetScreenSize(screenWide, screenTall);
-        const int gap = smoked::Pixels(6);
+        const int gap = smoked::Pixels(cse::ui::MenuCascadeGap);
         int x = parentX + parentWide + gap + gap;
         if (x + GetWide() > screenWide - gap) {
             x = parentX - GetWide() - gap - gap;
@@ -883,7 +883,7 @@ void Menu::PerformLayout()
         for (int row = 0; row < m_SortedItems.Count(); ++row) {
             MenuItem* item = m_MenuItems[m_SortedItems[row]];
             if (item && m_hItemFont) {
-                item->SetFont(smoked::TextFont(item, scheme()->GetIScheme(GetScheme()), m_hItemFont));
+                item->SetFont(smoked::MenuItemFont(item, scheme()->GetIScheme(GetScheme()), m_hItemFont));
             }
         }
         m_iNumVisibleLines = smoked::MenuVisibleLimit(this, m_iNumVisibleLines);
@@ -902,7 +902,7 @@ void Menu::PerformLayout()
             m_pScroller->SetRange(0, m_SortedItems.Count());
             MakeItemsVisibleInScrollRange();
         }
-        const int scrollWidth = _sizedForScrollBar ? smoked::Pixels(14) : 0;
+        const int scrollWidth = _sizedForScrollBar ? smoked::Pixels(cse::ui::MenuScrollbarWidth) : 0;
         smoked::LayoutMenu(this, m_iFixedWidth, m_iMinimumWidth, scrollWidth);
         _menuWide = GetWide() - scrollWidth;
         _recalculateWidth = false;
@@ -910,7 +910,7 @@ void Menu::PerformLayout()
             PositionCascadingMenu();
         }
         if (m_pScroller->IsVisible()) {
-            const int padding = smoked::Pixels(6);
+            const int padding = smoked::Pixels(smoked::MetricsOf(this).padding);
             m_pScroller->SetRangeWindow(m_iNumVisibleLines);
             m_pScroller->SetRange(0, m_MenuItems.Count());
             m_pScroller->SetBounds(GetWide() - padding - scrollWidth, padding, scrollWidth,
@@ -967,9 +967,6 @@ void Menu::PerformLayout()
 		{
 			item->SetTextInset( m_iCheckImageWidth, 0 );
 		}
-        if (cse::ui::ControlsSmokedGlass()) {
-            item->SetTextInset(smoked::Pixels(item->IsCheckable() ? 40.0f : 22.0f), 0);
-        }
 	}
 
 	if ( m_iFixedWidth != 0 )

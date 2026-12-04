@@ -863,8 +863,10 @@ protected:
         int width = 0;
         int height = 0;
         GetClientArea(x, y, width, height);
-        const int gap = Pixels(8);
-        const int line = Pixels(22);
+        constexpr int InfoGap = 8;
+        constexpr int InfoLineHeight = 22;
+        const int gap = Pixels(InfoGap);
+        const int line = Pixels(InfoLineHeight);
         const int actions = Pixels(cse::ui::ControlHeight);
         const int footer = y + height - actions;
         const auto place = [this](const char *name, int left, int top, int wide, int tall) {
@@ -877,8 +879,10 @@ protected:
         };
         place("ServerText", x, y, width, line);
         const int leftWidth = width * 3 / 5;
-        const int leftLabel = Pixels(92);
-        const int rightLabel = Pixels(96);
+        constexpr int LeftLabelWidth = 92;
+        constexpr int RightLabelWidth = 96;
+        const int leftLabel = Pixels(LeftLabelWidth);
+        const int rightLabel = Pixels(RightLabelWidth);
         const int dataTop = y + line + gap;
         const auto pair = [&](const char *label, const char *value, int left, int top, int total, int labelWidth) {
             place(label, left, top, labelWidth, line);

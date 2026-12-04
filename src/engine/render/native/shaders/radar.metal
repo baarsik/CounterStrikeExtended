@@ -326,6 +326,9 @@ fragment float4 RadarBackdrop(RadarVarying input [[stage_in]], constant RadarUni
     float alpha;
     if (u.effectMode.x == 5) {
         rgb *= input.color.rgb;
+        if (u.effects.w > 0) {
+            rgb = min(rgb, float3(u.effects.w));
+        }
         alpha = input.color.a;
     } else {
         float2 delta = abs(input.screen - u.clip.xy);

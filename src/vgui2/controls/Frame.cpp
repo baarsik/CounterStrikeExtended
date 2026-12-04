@@ -1465,7 +1465,7 @@ void Frame::PerformLayout()
             int contentHeight = 0;
             GetClientArea(contentX, contentY, contentWidth, contentHeight);
             const int controlHeight = smoked::Pixels(cse::ui::ControlHeight);
-            const int messageGap = smoked::Pixels(12);
+            const int messageGap = smoked::Pixels(cse::ui::ContentGap);
             if (Panel* message = FindChildByName("Message", false)) {
                 message->SetBounds(contentX, contentY, contentWidth,
                     (std::max)(0, contentHeight - controlHeight - messageGap));
@@ -1478,7 +1478,7 @@ void Frame::PerformLayout()
                 wchar_t caption[2]{};
                 action->GetText(caption, 2);
                 if (caption[0]) {
-                    const int actionWidth = smoked::Pixels(88);
+                    const int actionWidth = smoked::Pixels(cse::ui::ActionButtonWidth);
                     action->SetBounds(contentX + contentWidth - actionWidth,
                         contentY + contentHeight - controlHeight, actionWidth, controlHeight);
                 }
@@ -1698,7 +1698,7 @@ void Frame::PaintBackground()
     }
 
     if (cse::ui::ControlsSmokedGlass()) {
-        const int inset = smoked::Pixels(20);
+        const int inset = smoked::Pixels(cse::ui::HeaderDividerInset);
         if (_title) {
             _title->SetColor(smoked::ColorOf(cse::ui::Text));
             int clientX = 0;
@@ -1706,15 +1706,16 @@ void Frame::PaintBackground()
             int clientWide = 0;
             int clientTall = 0;
             GetClientArea(clientX, clientY, clientWide, clientTall);
-            int titleX = smoked::Pixels(16);
+            int titleX = smoked::Pixels(cse::ui::WindowInset);
             if (_menuButton->IsVisible()) {
                 int buttonX = 0;
                 int buttonY = 0;
                 _menuButton->GetPos(buttonX, buttonY);
-                titleX = (std::max)(titleX, buttonX + _menuButton->GetWide() + smoked::Pixels(8));
+                titleX = (std::max)(titleX,
+                    buttonX + _menuButton->GetWide() + smoked::Pixels(cse::ui::TitleButtonGap));
             }
             _title->SetPos(titleX, (std::max)(0, (clientY - textTall) / 2));
-            _title->SetSize((std::max)(0, wide - smoked::Pixels(90)), textTall);
+            _title->SetSize((std::max)(0, wide - smoked::Pixels(cse::ui::TitleTrailingReserve)), textTall);
             _title->Paint();
         }
         int clientX = 0;

@@ -1,3 +1,4 @@
+#include "vgui_background_controls.h"
 #include "vgui_smoked_glass.h"
 #include "vgui_style_service.h"
 #include <cassert>
@@ -5,6 +6,40 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+
+namespace {
+// WCAG 2 relative luminance and contrast ratio for 8-bit sRGB channels.
+constexpr double ByteMaximum = 255.0;
+constexpr double LinearThreshold = 0.04045;
+constexpr double LinearSlope = 12.92;
+constexpr double GammaOffset = 0.055;
+constexpr double GammaScale = 1.055;
+constexpr double GammaExponent = 2.4;
+constexpr double RedWeight = 0.2126;
+constexpr double GreenWeight = 0.7152;
+constexpr double BlueWeight = 0.0722;
+constexpr double ContrastFlare = 0.05;
+constexpr double TextContrastFloor = 4.5;
+constexpr double DisabledContrastFloor = 3.0;
+
+double Linear(double channel) {
+    const double value = std::round(channel) / ByteMaximum;
+    return value <= LinearThreshold ? value / LinearSlope
+        : std::pow((value + GammaOffset) / GammaScale, GammaExponent);
+}
+
+double Luminance(const double rgb[3]) {
+    return RedWeight * Linear(rgb[0]) + GreenWeight * Linear(rgb[1]) + BlueWeight * Linear(rgb[2]);
+}
+
+double Contrast(cse::ui::Rgba text, const double surface[3]) {
+    const double foreground[3]{static_cast<double>(text.r), static_cast<double>(text.g),
+        static_cast<double>(text.b)};
+    const double first = Luminance(foreground);
+    const double second = Luminance(surface);
+    return ((std::max)(first, second) + ContrastFlare) / ((std::min)(first, second) + ContrastFlare);
+}
+} // namespace
 
 int CSE_ABI_CALL Style() { return cse::ui::SmokedTacticalGlassVGuiStyle; }
 bool CSE_ABI_CALL Draw(const cse::ui::BackdropRect*, const cse::ui::BackdropRect*,
@@ -33,6 +68,74 @@ int main() {
     assert(!SmokedSchemeColor("TeamTerrorist", {255, 0, 0, 255}, result));
     assert(SmokedSchemeColor("BgColor", {0, 0, 0, 0}, result) && result.a == 0);
     assert(LegacyAlpha(255) == 0 && LegacyAlpha(0) == 255);
+    // The brightest surface the capped backdrop can produce under Glaze still meets the text contrast floors.
+    const double glaze = Glaze.a / ByteMaximum;
+    const double ceiling = SmokedBackdropCeiling * ByteMaximum;
+    const double brightest[3]{ceiling + (Glaze.r - ceiling) * glaze, ceiling + (Glaze.g - ceiling) * glaze,
+        ceiling + (Glaze.b - ceiling) * glaze};
+    assert(Contrast(Text, brightest) >= TextContrastFloor);
+    assert(Contrast(SecondaryText, brightest) >= TextContrastFloor);
+    assert(Contrast(Accent, brightest) >= TextContrastFloor);
+    assert(Contrast(DisabledText, brightest) >= DisabledContrastFloor);
+    assert(SmokedBackdropCeiling < 1.0f - SmokedBackdrop.darkness);
+    constexpr int CompactHeight = 480;
+    constexpr int ReferenceHeight = 1080;
+    constexpr int UltraHighHeight = 2160;
+    assert(PixelScaleForHeight(CompactHeight) == MinimumPixelScale);
+    assert(PixelScaleForHeight(ReferenceHeight) == 1.0f);
+    assert(PixelScaleForHeight(UltraHighHeight) == MaximumPixelScale);
+    static_assert(MinimumBodyTextHeight <= BodyTextHeight && MinimumSmallTextHeight <= SmallTextHeight &&
+        MinimumTitleTextHeight <= TitleTextHeight, "Minimum text heights stay below their reference heights");
+    static_assert(MenuSeparatorHeight < MenuRowHeight && MenuTextInset < MenuCheckTextInset,
+        "Menu separators stay thinner than rows and check marks get their own column");
+    // Dropdowns keep the shared menu tokens exactly; only registered menus change size or focus treatment.
+    static_assert(DropdownMenuMetrics.rowHeight == MenuRowHeight && DropdownMenuMetrics.padding == MenuPadding &&
+        DropdownMenuMetrics.textInset == MenuTextInset && DropdownMenuMetrics.minimumWidth == MenuMinimumWidth &&
+        DropdownMenuMetrics.rowRadius == MenuRowRadius && DropdownMenuMetrics.accentBarInset == MenuAccentBarInset &&
+        DropdownMenuMetrics.textHeight == 0 && !DropdownMenuMetrics.quietFocus, "Dropdown menus are unchanged");
+    static_assert(GameMenuMetrics.quietFocus && GameMenuMetrics.rowHeight > MenuRowHeight &&
+        GameMenuMetrics.textHeight > BodyTextHeight && GameMenuMetrics.textHeight <= TitleTextHeight,
+        "The game menu is one step above dropdowns and no larger than titles");
+    static_assert(GameMenuTextHeight + MenuRowTextPadding <= GameMenuRowHeight &&
+        GameMenuAccentBarInset * 2 < GameMenuRowHeight, "Game menu text and accent bar fit inside a row");
+    static_assert(MenuPressed.a > 0 && MenuPressed.r < Glaze.r, "Pressed rows sink below the glaze");
+    {
+        int menu = 0;
+        ControlsMenuMetrics()[&menu] = &GameMenuMetrics;
+        ForgetControlStyle(&menu);
+        assert(ControlsMenuMetrics().find(&menu) == ControlsMenuMetrics().end());
+    }
+    constexpr int LocalPlayer = 3;
+    constexpr int OtherPlayer = 5;
+    constexpr int ThirdPlayer = 7;
+    constexpr int World = 0;
+    constexpr int NonPlayerVictim = 255;
+    assert(KillfeedRole(LocalPlayer, LocalPlayer, OtherPlayer, World) == KillfeedInvolvement::Credit);
+    assert(KillfeedRole(LocalPlayer, OtherPlayer, ThirdPlayer, LocalPlayer) == KillfeedInvolvement::Credit);
+    assert(KillfeedRole(LocalPlayer, OtherPlayer, LocalPlayer, ThirdPlayer) == KillfeedInvolvement::Death);
+    assert(KillfeedRole(LocalPlayer, LocalPlayer, LocalPlayer, World) == KillfeedInvolvement::Death);
+    assert(KillfeedRole(LocalPlayer, World, LocalPlayer, World) == KillfeedInvolvement::Death);
+    assert(KillfeedRole(LocalPlayer, LocalPlayer, NonPlayerVictim, World) == KillfeedInvolvement::Credit);
+    assert(KillfeedRole(LocalPlayer, OtherPlayer, ThirdPlayer, World) == KillfeedInvolvement::None);
+    assert(KillfeedRole(World, World, World, World) == KillfeedInvolvement::None);
+    constexpr int RowLeft = 900;
+    constexpr int RowTop = 36;
+    constexpr int RowRight = 1180;
+    constexpr int RowHeight = 18;
+    constexpr int RoomyPitch = 36;
+    constexpr int TightPitch = 22;
+    const auto roomy = KillfeedPill(RowLeft, RowTop, RowRight, RowHeight, RoomyPitch, KillfeedPaddingX,
+        KillfeedPaddingY);
+    assert(roomy.x == RowLeft - KillfeedPaddingX && roomy.width == RowRight - RowLeft + KillfeedPaddingX * 2);
+    assert(roomy.y == RowTop - KillfeedPaddingY && roomy.height == RowHeight + KillfeedPaddingY * 2);
+    const auto tight = KillfeedPill(RowLeft, RowTop, RowRight, RowHeight, TightPitch, KillfeedPaddingX,
+        KillfeedPaddingY);
+    assert(tight.height + KillfeedPillSeparation <= TightPitch && tight.y >= RowTop - KillfeedPaddingY);
+    const auto crowded = KillfeedPill(RowLeft, RowTop, RowRight, RowHeight, RowHeight, KillfeedPaddingX,
+        KillfeedPaddingY);
+    assert(crowded.y == RowTop && crowded.height == RowHeight);
+    const auto inverted = KillfeedPill(RowRight, RowTop, RowLeft, -RowHeight, RoomyPitch, -1, -1);
+    assert(inverted.width == 0 && inverted.height >= 0);
     for (int width : {320, 640, 1440, 3840}) {
         const auto rail = SpectatorRail(width, 144, 24);
         for (const auto& rect : {rail.surface, rail.settings, rail.player, rail.health, rail.camera,

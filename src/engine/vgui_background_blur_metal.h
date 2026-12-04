@@ -4,5 +4,5 @@ namespace cse::ui {
 void BeginMetalBackgroundFrame();
 void CaptureMetalBackground(int x, int y, int width, int height);
 bool DrawMetalBackground(const BackdropRect& panel, const BackdropRect& clip, int width, int height,
-    const BackdropStyle& style, float radius = 0);
+    const BackdropStyle& style, float radius = 0, float ceiling = 0);
 }

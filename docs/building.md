@@ -342,7 +342,22 @@ bind the optional `CSEVGuiStyle001` service from `src/public/vgui_style_service.
 absolute screen bounds/parent clipping rather than a VGUI2 handle. Embedded VGUI1 binds the same service
 through the additive `CSE_VGui1BindStyle` entry point and converts its inverse-alpha convention. Existing
 VGUI interfaces, class layouts and virtual slots are unchanged. Standalone tools without the engine
-service retain their existing presentation. Missing blur uses rounded dark fills.
+service retain their existing presentation. Missing blur uses rounded dark fills. The style service
+clamps each channel of the darkened backdrop to `SmokedBackdropCeiling`, so secondary text keeps at least
+4.5:1 and disabled text 3:1 over bright scenes; gradient backgrounds drawn through
+`CSEVGuiBackgroundEffects001` are not clamped. The header also owns the shared Smoked metrics (scale bounds,
+text heights, menu, field and dialog spacing) used by both VGUI2 control copies and VGUI1.
+
+In Smoked Tactical Glass, Counter-Strike killfeed rows the local player took part in get a compact glass
+pill behind the row: an Accent edge for a kill or assist, a neutral edge for a death or suicide. Other rows,
+team colours and the additive weapon sprites are unchanged, and Original draws no pills. The pill shares
+the captured scene with the panels; until that scene is ready (the first frame of a new row) or when the
+renderer cannot blur, the row keeps its Original look instead of an opaque fill.
+
+The GameUI main menu registers its own Smoked menu metrics: 22-pixel text, 48-pixel rows (the Original
+`MenuItemHeight`) and a 320-pixel minimum width at 1080 lines. Its resting and keyboard focus shows only the
+Accent bar; the Selection plate follows the cursor and a pressed row darkens. Dropdowns and other menus keep
+the shared menu tokens, and the Original menu is unchanged.
 
 Live style changes reload schemes children-before-parent, including hidden descendants, preserving
 parent-owned icons and child transparency without replacing panels or clearing input. Explicit VGUI1

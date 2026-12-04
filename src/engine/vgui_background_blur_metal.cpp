@@ -27,13 +27,13 @@ void CaptureMetalBackground(int x, int y, int width, int height) {
     }
 }
 bool DrawMetalBackground(const BackdropRect& panel, const BackdropRect& clip, int width, int height,
-    const BackdropStyle& style, float radius) {
+    const BackdropStyle& style, float radius, float ceiling) {
     auto* session = render::BackendMetalSession();
     if (!session || !render::BackendRecorder()) {
         return false;
     }
     render::FlushBackend();
     return session->RadarEffects(radar::GraphicsGeneration()).DrawSmoked(panel, clip, width, height, style, radius,
-        render::BackendRecorder()->State().raster);
+        render::BackendRecorder()->State().raster, ceiling);
 }
 }

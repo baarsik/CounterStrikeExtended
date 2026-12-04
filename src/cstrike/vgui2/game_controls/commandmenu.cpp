@@ -74,7 +74,8 @@ void CCommandMenu::PositionCommandMenu()
 	if ( y < 0 )
 		y = 0;
     if (cse::ui::ControlsSmokedGlass()) {
-        const int inset = vgui2::smoked::Pixels(64);
+        constexpr int ScreenEdgeInset = 64;
+        const int inset = vgui2::smoked::Pixels(ScreenEdgeInset);
         y = (std::min)((std::max)(0, screenTall - tall - inset), screenTall / 8);
         m_pMenu->SetPos(inset, (std::max)(0, y));
     } else {

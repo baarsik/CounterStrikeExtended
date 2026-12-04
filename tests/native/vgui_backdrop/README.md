@@ -25,9 +25,12 @@ This catches a module that draws the gradient fallback because it never bound th
 These tests do not establish in-game appearance, gameplay performance, interactive settings layout
 or Windows driver compatibility. Owning runtime builds and gameplay checks remain separate.
 
-The style policy fixture pins saved style values, optional API validation, palette ownership, rounded
-geometry and compact spectator rail bounds. Rounded real-GL cases verify that the silhouette stays in
-its original coordinates under parent clipping. The legacy style fixture compiles the actual VGUI1
+The style policy fixture pins saved style values, optional API validation, palette ownership, text
+contrast floors over the brightest capped backdrop, scale bounds, killfeed involvement and pill spacing,
+unchanged dropdown and larger game-menu metrics, rounded geometry and compact spectator rail bounds. The
+real-GL ceiling case checks the clamp for square and rounded panels, its reuse within a frame, an inactive
+ceiling and blend-equation restoration. Rounded real-GL cases verify that the silhouette stays in its
+original coordinates under parent clipping. The legacy style fixture compiles the actual VGUI1
 background owner, material helper and HL scoreboard hover painter; local-player/team, fading killer and
 mute-hover RGB/inverse-alpha survive styling, while literal foreground colors stay producer-owned.
 

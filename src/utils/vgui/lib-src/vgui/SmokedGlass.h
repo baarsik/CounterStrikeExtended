@@ -57,11 +57,8 @@ void Background(vgui::Panel* panel, bool material, cse::ui::Rgba color, Paint pa
     int rootRight = 0;
     int rootBottom = 0;
     root->getAbsExtents(rootX, rootY, rootRight, rootBottom);
-    constexpr float ReferenceHeight = 1080.0f;
-    constexpr float MinimumScale = 0.75f;
-    constexpr float MaximumScale = 1.0f;
     const float radius = (material ? cse::ui::SurfaceRadius : cse::ui::ControlRadius) *
-        (std::clamp)((rootBottom - rootY) / ReferenceHeight, MinimumScale, MaximumScale);
+        cse::ui::PixelScaleForHeight(rootBottom - rootY);
     bool drawn = false;
     if (material) {
         cse::ui::BackdropRect bounds{};

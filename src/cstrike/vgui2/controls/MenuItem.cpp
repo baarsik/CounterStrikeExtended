@@ -356,15 +356,18 @@ void MenuItem::Paint() {
         Button::Paint();
         return;
     }
-    const int inset = smoked::Pixels(16);
+    const auto& metrics = smoked::MetricsOf(GetParentMenu());
     if (smoked::MenuSeparator(this)) {
+        const int inset = smoked::Pixels(metrics.textInset);
         smoked::Fill(inset, GetTall() / 2, (std::max)(0, GetWide() - inset - inset), 1, 0,
             smoked::ColorOf(cse::ui::Edge));
         return;
     }
     const Color foreground = IsEnabled() ? GetButtonFgColor() : GetDisabledFgColor2();
-    if (IsArmed() && IsEnabled()) {
-        smoked::Fill(0, smoked::Pixels(4), smoked::Pixels(3), GetTall() - smoked::Pixels(8),
+    if (IsArmed() && IsEnabled() && !(metrics.quietFocus && IsCursorOver())) {
+        const int barInset = smoked::Pixels(metrics.accentBarInset);
+        const int barHeight = GetTall() - smoked::Pixels(metrics.accentBarInset * 2);
+        smoked::Fill(0, barInset, smoked::Pixels(cse::ui::MenuAccentBarWidth), barHeight,
             0, smoked::ColorOf(cse::ui::Accent));
     }
     int textX = smoked::MenuTextInset(GetParentMenu());
@@ -378,7 +381,7 @@ void MenuItem::Paint() {
         int tall = 0;
         image->GetSize(wide, tall);
         image->Paint();
-        textX += wide + smoked::Pixels(4);
+        textX += wide + smoked::Pixels(cse::ui::MenuImageGap);
     }
     int oldX = 0;
     int oldY = 0;
@@ -389,23 +392,30 @@ void MenuItem::Paint() {
     const Color oldColor = text->GetColor();
     const int tall = surface()->GetFontTall(GetFont());
     text->SetPos(textX, (GetTall() - tall) / 2);
-    text->SetSize((std::max)(0, GetWide() - textX - smoked::Pixels(m_pCascadeMenu ? 30.0f : 16.0f)), tall);
+    const int trailing = smoked::Pixels(m_pCascadeMenu ? cse::ui::MenuCascadeTrailingInset
+        : cse::ui::MenuTrailingInset);
+    text->SetSize((std::max)(0, GetWide() - textX - trailing), tall);
     text->SetColor(foreground);
     text->Paint();
     text->SetColor(oldColor);
     text->SetPos(oldX, oldY);
     text->SetSize(oldWide, oldTall);
     if (m_pCascadeMenu) {
-        const int gutter = smoked::Pixels(24);
+        const int gutter = smoked::Pixels(cse::ui::MenuCascadeGutter);
         smoked::Chevron(gutter, GetTall(), 1, foreground, false, GetWide() - gutter);
     }
     if (m_bCheckable && m_bChecked) {
-        const int x = smoked::Pixels(12);
+        // Check mark: a short down-stroke into a longer up-stroke inside the check column.
+        constexpr int CheckLeft = 12;
+        constexpr int CheckValley = 3;
+        constexpr int CheckRight = 9;
+        constexpr int CheckRise = 4;
+        const int x = smoked::Pixels(CheckLeft);
         const int y = GetTall() / 2;
+        const int valley = smoked::Pixels(CheckValley);
         surface()->DrawSetColor(IsEnabled() ? smoked::ColorOf(cse::ui::Accent) : foreground);
-        surface()->DrawLine(x, y, x + smoked::Pixels(3), y + smoked::Pixels(3));
-        surface()->DrawLine(x + smoked::Pixels(3), y + smoked::Pixels(3), x + smoked::Pixels(9),
-            y - smoked::Pixels(4));
+        surface()->DrawLine(x, y, x + valley, y + valley);
+        surface()->DrawLine(x + valley, y + valley, x + smoked::Pixels(CheckRight), y - smoked::Pixels(CheckRise));
     }
 }
 
@@ -414,8 +424,22 @@ void MenuItem::PaintBackground() {
         Button::PaintBackground();
         return;
     }
-    if (!smoked::MenuSeparator(this) && IsEnabled() && IsArmed()) {
-        smoked::Fill(0, 0, GetWide(), GetTall(), static_cast<float>(smoked::Pixels(4)), smoked::ColorOf(cse::ui::Selection));
+    if (smoked::MenuSeparator(this) || !IsEnabled()) {
+        return;
+    }
+    const auto& metrics = smoked::MetricsOf(GetParentMenu());
+    const float radius = static_cast<float>(smoked::Pixels(metrics.rowRadius));
+    if (!metrics.quietFocus) {
+        if (IsArmed()) {
+            smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::Selection));
+        }
+        return;
+    }
+    // Focus alone is the accent bar drawn by Paint; the plate marks the row under the cursor.
+    if (IsDepressed()) {
+        smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::MenuPressed));
+    } else if (IsArmed() && IsCursorOver()) {
+        smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::Selection));
     }
 }
 

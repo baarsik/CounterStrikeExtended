@@ -383,9 +383,12 @@ void CBottomBar::PaintBackground() {
     smoked::Surface(this, rail.surface);
     const int dividerTop = rail.settings.y + rail.settings.height / 4;
     const int dividerHeight = rail.settings.height / 2;
-    const int inset = smoked::Pixels(22);
+    // Dividers sit in the gaps between the settings, player/health and camera groups.
+    constexpr int GroupDividerInset = 22;
+    constexpr int HealthDividerOffset = 10;
+    const int inset = smoked::Pixels(GroupDividerInset);
     const int dividers[]{rail.settings.x + rail.settings.width + inset,
-        rail.health.x - smoked::Pixels(10), rail.camera.x - inset};
+        rail.health.x - smoked::Pixels(HealthDividerOffset), rail.camera.x - inset};
     for (const int divider : dividers) {
         smoked::Fill(divider, dividerTop, 1, dividerHeight, 0, smoked::ColorOf(cse::ui::Edge));
     }

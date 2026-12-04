@@ -377,7 +377,7 @@ void ComboBox::DoMenuLayout()
         } else {
             LocalToScreen(x, y);
         }
-        const int gap = smoked::Pixels(4);
+        const int gap = smoked::Pixels(cse::ui::ComboDropDownGap);
         if (m_iDirection == UP) {
             y -= GetTall() + m_pDropDown->GetTall() + gap;
         } else {
@@ -560,8 +560,9 @@ void ComboBox::Paint() {
     TextImage label(display.Base());
     label.SetFont(GetFont());
     label.SetColor(IsEnabled() ? GetFgColor() : smoked::ColorOf(cse::ui::DisabledText));
-    const int inset = smoked::Pixels(12);
-    const int arrow = m_pButton->IsVisible() ? smoked::Pixels(32) : inset;
+    const int inset = smoked::Pixels(cse::ui::FieldTextInset);
+    const int arrow = m_pButton->IsVisible()
+        ? smoked::Pixels(cse::ui::ComboButtonSize + cse::ui::ComboButtonInset + cse::ui::ComboButtonInset) : inset;
     const int tall = surface()->GetFontTall(GetFont());
     label.SetPos(inset, (GetTall() - tall) / 2);
     label.SetSize((std::max)(0, GetWide() - inset - arrow), tall);
@@ -581,8 +582,8 @@ void ComboBox::PerformLayout()
 	SetCursor( IsEditable() ? dc_ibeam : dc_arrow );
 	m_pButton->SetEnabled( IsEnabled() );
     if (cse::ui::ControlsSmokedGlass()) {
-        const int inset = smoked::Pixels(4);
-        const int side = smoked::Pixels(24);
+        const int inset = smoked::Pixels(cse::ui::ComboButtonInset);
+        const int side = smoked::Pixels(cse::ui::ComboButtonSize);
         m_pButton->SetBounds(GetWide() - side - inset, inset, side, (std::max)(0, GetTall() - inset - inset));
     }
 	DoMenuLayout();
