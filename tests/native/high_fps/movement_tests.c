@@ -4,6 +4,7 @@
 #include "pm_movevars.h"
 #include "pm_shared.h"
 #include "movement_timing.h"
+#include "player_restrictions.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -15,6 +16,8 @@ void PM_WalkMove(void);
 int PM_FlyMove(void);
 void PM_SpectatorMove(void);
 void PM_CatagorizePosition(void);
+void PM_Duck(void);
+void PM_Jump(void);
 
 static playermove_t movement;
 static movevars_t fixtureMovevars;
@@ -64,6 +67,7 @@ static pmtrace_t RampTrace(float* start, float* end, int flags, int ignore) {
 
 static void ResetMovement(unsigned char milliseconds, int oldCseFlag) {
     memset(&movement, 0, sizeof(movement));
+    memset(&fixtureMovevars, 0, sizeof(fixtureMovevars));
     movement.movetype = MOVETYPE_WALK;
     movement.friction = 1.0f;
     movement.cmd.msec = milliseconds;
@@ -143,6 +147,73 @@ static void CheckSpectatorCoasting(int negotiated, float expectedDistance) {
             "spectator should coast only with ReGameDLL movement 1.0");
 }
 
+static const char* NoTexture(int ground, float* start, float* end) {
+    (void)ground;
+    (void)start;
+    (void)end;
+    return NULL;
+}
+
+static void ResetGroundedPlayer(int restrictions) {
+    const float maxVelocity = 2000.0f;
+
+    ResetMovement(10, 0);
+    fixtureMovevars.maxvelocity = maxVelocity;
+    movement.iuser3 = restrictions;
+    movement.PM_PointContents = EmptyContents;
+    movement.PM_TraceTexture = NoTexture;
+}
+
+static void CheckJumpRestriction(void) {
+    ResetGroundedPlayer(0);
+    movement.cmd.buttons = IN_JUMP;
+    PM_Jump();
+    Require(movement.velocity[2] > 0.0f && (movement.oldbuttons & IN_JUMP), "an unrestricted jump should launch");
+
+    ResetGroundedPlayer(PLAYER_PREVENT_JUMP);
+    movement.cmd.buttons = IN_JUMP;
+    PM_Jump();
+    Require(movement.velocity[2] == 0.0f && movement.onground == 0 && !(movement.oldbuttons & IN_JUMP),
+            "a restricted jump should be ignored without latching the jump button");
+}
+
+static void CheckDuckRestriction(void) {
+    const float forwardMove = 100.0f;
+
+    ResetGroundedPlayer(0);
+    movement.flags = FL_DUCKING;
+    movement.usehull = 1;
+    movement.cmd.buttons = IN_DUCK;
+    movement.oldbuttons = IN_DUCK;
+    movement.cmd.forwardmove = forwardMove;
+    PM_Duck();
+    Require((movement.flags & FL_DUCKING) && movement.cmd.forwardmove < forwardMove,
+            "an unrestricted held duck should stay ducked and slow the player");
+
+    ResetGroundedPlayer(PLAYER_PREVENT_DUCK);
+    movement.flags = FL_DUCKING;
+    movement.usehull = 1;
+    movement.cmd.buttons = IN_DUCK;
+    movement.oldbuttons = IN_DUCK;
+    movement.cmd.forwardmove = forwardMove;
+    PM_Duck();
+    Require(!(movement.flags & FL_DUCKING) && movement.usehull == 0 && movement.cmd.forwardmove == forwardMove,
+            "a restricted duck should stand the player up without the ducking penalty");
+}
+
+static void CheckDoubleDuckRestriction(int restrictions, float expectedZ) {
+    const float standingViewHeight = 17.0f;
+
+    ResetGroundedPlayer(restrictions);
+    movement.bInDuck = true;
+    movement.flDuckTime = 900;
+    movement.oldbuttons = IN_DUCK;
+    PM_Duck();
+    Require(movement.origin[2] == expectedZ && !movement.bInDuck && movement.flDuckTime == 0 &&
+            movement.view_ofs[2] == standingViewHeight,
+            "releasing an unfinished duck should match the server's double-duck rule");
+}
+
 int main(void) {
     const float baseline = RunStamina(10, 1, 0);
     Require(fabsf(baseline - 219.125f) < 0.001f, "expected legacy 100 FPS stamina loss");
@@ -160,4 +231,10 @@ int main(void) {
     CheckGroundSnapping(MOVETYPE_NOCLIP, 1, 1, 15.0f, 0);
     CheckSpectatorCoasting(0, 0.0f);
     CheckSpectatorCoasting(1, 1.0f);
+
+    const float doubleDuckLift = 18.0f;
+    CheckJumpRestriction();
+    CheckDuckRestriction();
+    CheckDoubleDuckRestriction(0, doubleDuckLift);
+    CheckDoubleDuckRestriction(PLAYER_PREVENT_DDUCK, 0.0f);
 }
