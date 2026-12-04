@@ -282,6 +282,49 @@ void ExerciseRoundedSurface() {
     Require(Red(clipped, 41, 13) == Red(result, 41, 13), "Clipping must not move the rounded silhouette");
     blur.Shutdown();
 }
+
+bool Near(int actual, int expected) {
+    constexpr int ByteTolerance = 2;
+    return actual >= expected - ByteTolerance && actual <= expected + ByteTolerance;
+}
+
+void ExerciseCeiling() {
+    // A white world darkened by 0.58 lands at 107; the Smoked ceiling clamps it to 48 for every panel shape.
+    constexpr cse::ui::BackdropStyle Opaque{1, 1, 0.58f};
+    constexpr int CeilingByte = 48;
+    constexpr float Ceiling = CeilingByte / 255.0f;
+    constexpr int UncappedByte = 107;
+    constexpr float InactiveCeiling = 0.9f;
+    constexpr int SampleX = 64;
+    constexpr int SampleY = 48;
+    constexpr float PanelRadius = 8.0f;
+    Scene();
+    glClearColor(1, 1, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    cse::ui::BackgroundBlur blur;
+    const cse::ui::BackdropRect screen{0, 0, Width, Height};
+    const cse::ui::BackdropRect panel{20, 12, 80, 60};
+    blur.Draw(screen, screen, Width, Height, Opaque, 0.0f, Ceiling);
+    blur.BeginFrame();
+    Require(blur.Capture(0, 0, Width, Height), "Ceiling surface must request the shared scene");
+    const auto blendEquation = reinterpret_cast<PFNGLBLENDEQUATIONPROC>(SDL_GL_GetProcAddress("glBlendEquation"));
+    Require(blendEquation != nullptr, "GL blend equation entry point required");
+    blendEquation(GL_FUNC_REVERSE_SUBTRACT);
+    Require(blur.Draw(screen, screen, Width, Height, Opaque), "Uncapped surface must composite");
+    Require(Near(Red(Pixels(), SampleX, SampleY), UncappedByte), "Without a ceiling the tint alone applies");
+    Require(blur.Draw(screen, screen, Width, Height, Opaque, 0.0f, Ceiling), "Capped surface must composite");
+    Require(Near(Red(Pixels(), SampleX, SampleY), CeilingByte), "Ceiling must clamp the darkened backdrop");
+    GLint restoredEquation = 0;
+    glGetIntegerv(GL_BLEND_EQUATION, &restoredEquation);
+    Require(restoredEquation == GL_FUNC_REVERSE_SUBTRACT, "Ceiling pass must restore the blend equation");
+    Require(blur.Draw(panel, screen, Width, Height, Opaque, PanelRadius, Ceiling), "Rounded capped surface");
+    Require(Near(Red(Pixels(), SampleX, SampleY), CeilingByte), "Rounded panels must reuse the clamped image");
+    Require(blur.Draw(screen, screen, Width, Height, Opaque, 0.0f, InactiveCeiling), "Inactive ceiling draw");
+    Require(Near(Red(Pixels(), SampleX, SampleY), UncappedByte), "A ceiling above the tint must not change it");
+    blendEquation(GL_FUNC_ADD);
+    Require(glGetError() == GL_NO_ERROR, "Ceiling path must not generate GL errors");
+    blur.Shutdown();
+}
 } // namespace
 
 int main() {
@@ -297,12 +340,13 @@ int main() {
         ExerciseSceneAlpha();
         ExerciseCallerState();
         ExerciseRoundedSurface();
+        ExerciseCeiling();
         ExerciseFramebuffer(false);
         ExerciseFramebuffer(true);
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();
-        std::puts("Backdrop pixels, gradient, clipping, foreground, demand and lifecycle passed");
+        std::puts("Backdrop pixels, gradient, clipping, foreground, ceiling, demand and lifecycle passed");
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

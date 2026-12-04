@@ -216,9 +216,10 @@ void PropertyDialog::PerformLayout()
 	int x, y, wide, tall;
 	GetClientArea( x, y, wide, tall );
     if (cse::ui::ControlsSmokedGlass() && smoked::OptionsLayout(this)) {
-        const int footer = smoked::Pixels(48);
+        constexpr int FooterHeight = 48;
+        const int footer = smoked::Pixels(FooterHeight);
         const int buttonTall = smoked::Pixels(cse::ui::ControlHeight);
-        const int gap = smoked::Pixels(12);
+        const int gap = smoked::Pixels(cse::ui::ContentGap);
         _propertySheet->SetBounds(x, y, wide, (std::max)(0, tall - footer));
         int right = x + wide;
         for (Button* button : {_applyButton, _cancelButton, _okButton}) {
@@ -228,7 +229,9 @@ void PropertyDialog::PerformLayout()
             int contentWidth = 0;
             int contentHeight = 0;
             button->GetContentSize(contentWidth, contentHeight);
-            const int buttonWide = (std::max)(smoked::Pixels(88), contentWidth + smoked::Pixels(24));
+            constexpr int CaptionPadding = 24;
+            const int buttonWide = (std::max)(smoked::Pixels(cse::ui::ActionButtonWidth),
+                contentWidth + smoked::Pixels(CaptionPadding));
             button->SetBounds(right - buttonWide, y + tall - buttonTall, buttonWide, buttonTall);
             right -= buttonWide + gap;
         }

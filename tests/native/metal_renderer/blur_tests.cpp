@@ -165,4 +165,25 @@ int main() {
         std::cout << (smoked ? "Smoked5" : "radar33") << " max component delta " << maximum << '\n';
         Require(maximum <= kTolerance, "filter differs from independent double/RGBA8 convolution oracle");
     }
+    // The ceiling clamps every channel of the composite; the saturated quadrants show it is active.
+    constexpr int kCeilingByte = 64;
+    constexpr float kCeiling = kCeilingByte / float(kByteMaximum);
+    Require(session.Render(frame, error), error);
+    const cse::ui::BackdropRect panel{0, 0, kSide, kSide};
+    const cse::ui::BackdropStyle style{1, 1, 0};
+    effects.BeginSmokedFrame();
+    Require(!effects.DrawSmoked(panel, panel, kSide, kSide, style, 0, raster, kCeiling), "ceiling capture request");
+    Require(effects.CaptureSmoked(0, 0, kSide, kSide), "ceiling capture");
+    Require(effects.DrawSmoked(panel, panel, kSide, kSide, style, 0, raster, kCeiling), "ceiling draw");
+    std::vector<unsigned char> capped(kSide * kSide * 4);
+    Require(session.ReadPixels(0, 0, kSide, kSide, 4, 1, capped.data(), error), error);
+    int brightest = 0;
+    for (unsigned pixel = 0; pixel < kSide * kSide; ++pixel) {
+        for (unsigned channel = 0; channel < kRgbChannels; ++channel) {
+            brightest = std::max(brightest, int(capped[pixel * 4 + channel]));
+        }
+    }
+    std::cout << "Smoked ceiling brightest component " << brightest << '\n';
+    Require(brightest <= kCeilingByte + kTolerance && brightest >= kCeilingByte - kTolerance,
+        "Smoked ceiling must clamp the saturated scene to the ceiling");
 }

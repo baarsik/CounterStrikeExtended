@@ -255,10 +255,11 @@ void COptionsSubInterface::PerformLayout() {
     m_smokedStyle->SetVisible(smoked);
     if (smoked) {
         using vgui2::smoked::Pixels;
-        const int inset = Pixels(12);
-        const int gap = Pixels(12);
+        constexpr int ContentInset = 12;
+        const int inset = Pixels(ContentInset);
+        const int gap = Pixels(cse::ui::ContentGap);
         const int width = (std::max)(0, GetWide() - inset - inset);
-        const int rowHeight = Pixels(32);
+        const int rowHeight = Pixels(cse::ui::ControlHeight);
         int contentWidth = 0;
         int contentHeight = 0;
         m_uiStyleLabel->GetContentSize(contentWidth, contentHeight);
@@ -272,7 +273,8 @@ void COptionsSubInterface::PerformLayout() {
         for (vgui2::Label* notice : {m_launchOverride, m_saveFailed}) {
             if (notice->IsVisible()) {
                 notice->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
-                top += LayoutNotice(notice, inset, top, width, Pixels(24)) + gap;
+                constexpr int NoticeMinimumHeight = 24;
+                top += LayoutNotice(notice, inset, top, width, Pixels(NoticeMinimumHeight)) + gap;
             }
         }
         m_uiStyleLabel->SetBounds(inset, top, labelWidth, rowHeight);

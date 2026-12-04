@@ -16,7 +16,7 @@ struct Rgba {
 
 inline constexpr Rgba Text{235, 232, 226, 255};
 inline constexpr Rgba SecondaryText{174, 170, 162, 255};
-inline constexpr Rgba DisabledText{108, 115, 118, 255};
+inline constexpr Rgba DisabledText{132, 136, 136, 255};
 inline constexpr Rgba Accent{228, 177, 55, 255};
 inline constexpr Rgba Content{38, 35, 30, 160};
 inline constexpr Rgba SurfaceFallback{43, 39, 33, 255};
@@ -40,8 +40,88 @@ inline constexpr int RadioDiameter = 18;
 inline constexpr int RadioTextGap = 10;
 inline constexpr float SurfaceRadius = 10.0f;
 inline constexpr float ControlRadius = 6.0f;
+
+// Metrics are authored at 1080 lines and scaled between these bounds by every Smoked painter.
+inline constexpr float ReferenceScreenHeight = 1080.0f;
+inline constexpr float MinimumPixelScale = 0.75f;
+inline constexpr float MaximumPixelScale = 1.0f;
+
+// Replacement text heights at the reference density, and the smallest heights scaling may produce.
+inline constexpr int TitleTextHeight = 24;
+inline constexpr int FormTextHeight = 20;
+inline constexpr int BodyTextHeight = 16;
+inline constexpr int SmallTextHeight = 14;
+inline constexpr int MinimumTitleTextHeight = 18;
+inline constexpr int MinimumBodyTextHeight = 12;
+inline constexpr int MinimumSmallTextHeight = 11;
+
+// Shared by both VGUI2 control copies so their menus stay identical.
+inline constexpr int MenuRowHeight = 36;
+inline constexpr int MenuSeparatorHeight = 12;
+inline constexpr int MenuRowTextPadding = 12;
+inline constexpr int MenuPadding = 6;
+inline constexpr int MenuCascadeGap = 6;
+inline constexpr int MenuScreenMargin = 24;
+inline constexpr int MenuScrollbarWidth = 14;
+inline constexpr int MenuWidthPadding = 40;
+inline constexpr int MenuTextInset = 16;
+inline constexpr int MenuCheckTextInset = 34;
+inline constexpr int MenuTrailingInset = 16;
+inline constexpr int MenuCascadeTrailingInset = 30;
+inline constexpr int MenuCascadeGutter = 24;
+inline constexpr int MenuImageGap = 4;
+inline constexpr int MenuRowRadius = 4;
+inline constexpr int MenuAccentBarWidth = 3;
+inline constexpr int MenuAccentBarInset = 4;
+inline constexpr int MenuMinimumWidth = 120;
+
+// Per-menu layout. Dropdowns use the shared menu tokens; the GameUI main menu is a larger step.
+struct MenuMetrics {
+    int rowHeight;
+    int padding;
+    int textInset;
+    int minimumWidth;
+    int rowRadius;
+    int accentBarInset;
+    int textHeight; // Zero keeps the text size chosen by the item's owner.
+    bool quietFocus; // Focus without the cursor shows only the accent bar; the plate follows the cursor.
+};
+
+inline constexpr MenuMetrics DropdownMenuMetrics{MenuRowHeight, MenuPadding, MenuTextInset, MenuMinimumWidth,
+    MenuRowRadius, MenuAccentBarInset, 0, false};
+
+inline constexpr int GameMenuRowHeight = 48; // Matches the Original game menu's MenuItemHeight.
+inline constexpr int GameMenuPadding = 8;
+inline constexpr int GameMenuTextInset = 20;
+inline constexpr int GameMenuMinimumWidth = 320;
+inline constexpr int GameMenuRowRadius = 6;
+inline constexpr int GameMenuAccentBarInset = 10;
+inline constexpr int GameMenuTextHeight = 22;
+inline constexpr MenuMetrics GameMenuMetrics{GameMenuRowHeight, GameMenuPadding, GameMenuTextInset,
+    GameMenuMinimumWidth, GameMenuRowRadius, GameMenuAccentBarInset, GameMenuTextHeight, true};
+
+// Pressed menu rows sink below the glaze instead of brightening.
+inline constexpr Rgba MenuPressed{12, 11, 9, 115};
+
+inline constexpr int ComboButtonSize = 24;
+inline constexpr int ComboButtonInset = 4;
+inline constexpr int ComboDropDownGap = 4;
+inline constexpr int FieldTextInset = 12;
+
+inline constexpr int ContentGap = 12;
+inline constexpr int ActionButtonWidth = 88;
+inline constexpr int HeaderDividerInset = 20;
+// Keeps a window title clear of the close button group at the trailing edge.
+inline constexpr int TitleTrailingReserve = 90;
 inline constexpr BackdropStyle SmokedBackdrop{1.0f, 1.0f, 0.58f};
+// Per-channel ceiling for the darkened backdrop under Glaze. It bounds backdrop luminance near 0.03, so
+// SecondaryText keeps at least 4.5:1 and DisabledText 3:1 over bright scenes; dark scenes are unaffected.
+inline constexpr float SmokedBackdropCeiling = 48.0f / 255.0f;
 inline constexpr int MaximumColor = 255;
+
+inline float PixelScaleForHeight(int screenHeight) {
+    return (std::clamp)(screenHeight / ReferenceScreenHeight, MinimumPixelScale, MaximumPixelScale);
+}
 
 inline int LegacyAlpha(int alpha) {
     return MaximumColor - (std::clamp)(alpha, 0, MaximumColor);
@@ -173,6 +253,41 @@ inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall) {
     result.next = {result.health.x + healthWide + centerGap, y, arrowWide, tall};
     result.camera = {width - margin - cameraWide, y, (std::max)(0, cameraWide - gap), tall};
     return result;
+}
+
+// Killfeed rows the local player took part in get a glass pill behind the row. Credit is a kill or an
+// assist; Death wins for a suicide because the player lost the life. Other rows stay transparent.
+enum class KillfeedInvolvement { None, Credit, Death };
+
+inline constexpr int KillfeedPaddingX = 10;
+inline constexpr int KillfeedPaddingY = 4;
+// Adjacent pills never touch, even when the row pitch is barely taller than the text.
+inline constexpr int KillfeedPillSeparation = 2;
+inline constexpr int KillfeedCreditEdgeAlpha = 140; // Accent at 55%.
+inline constexpr Rgba KillfeedCreditEdge{Accent.r, Accent.g, Accent.b, KillfeedCreditEdgeAlpha};
+
+inline KillfeedInvolvement KillfeedRole(int local, int killer, int victim, int assistant) {
+    if (local <= 0) {
+        return KillfeedInvolvement::None;
+    }
+    if (victim == local) {
+        return KillfeedInvolvement::Death;
+    }
+    if (killer == local || assistant == local) {
+        return KillfeedInvolvement::Credit;
+    }
+    return KillfeedInvolvement::None;
+}
+
+// The row spans [left, right) horizontally and [top, top + height) vertically; pitch is the distance
+// between row tops. Vertical padding shrinks so neighbouring pills keep their separation.
+inline BackdropRect KillfeedPill(int left, int top, int right, int height, int pitch, int paddingX, int paddingY) {
+    height = (std::max)(0, height);
+    paddingX = (std::max)(0, paddingX);
+    const int spare = (std::max)(0, pitch - height - KillfeedPillSeparation) / 2;
+    paddingY = (std::clamp)(paddingY, 0, spare);
+    return {left - paddingX, top - paddingY, (std::max)(0, right - left) + paddingX + paddingX,
+        height + paddingY + paddingY};
 }
 
 inline MaterialRole SmokedRole(const char* className) {

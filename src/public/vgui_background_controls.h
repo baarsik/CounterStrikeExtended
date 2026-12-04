@@ -50,6 +50,13 @@ inline std::map<const void*, MenuLineLimit>& ControlsMenuLimits() {
     static std::map<const void*, MenuLineLimit> limits;
     return limits;
 }
+struct MenuMetrics;
+// Menus that opted into non-dropdown metrics. Owners register once at construction, so binding the
+// background effects does not clear this; panel destruction does.
+inline std::map<const void*, const MenuMetrics*>& ControlsMenuMetrics() {
+    static std::map<const void*, const MenuMetrics*> metrics;
+    return metrics;
+}
 inline bool MenuVisibleRequest(const void* panel, bool state) {
     auto row = ControlsMenuRows().find(panel);
     if (row != ControlsMenuRows().end()) {
@@ -105,6 +112,7 @@ inline void ForgetControlStyle(const void* panel) {
     ControlsSeparators().erase(panel);
     ControlsMenuRows().erase(panel);
     ControlsMenuLimits().erase(panel);
+    ControlsMenuMetrics().erase(panel);
 }
 
 inline const BackgroundEffectsApi*& ControlsBackgroundEffects() {

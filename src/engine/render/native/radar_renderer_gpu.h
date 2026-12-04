@@ -25,8 +25,9 @@ public:
     void BeginSmokedFrame();
     bool SmokedCaptureRequested() const;
     bool CaptureSmoked(int x, int y, int width, int height);
+    // A positive ceiling clamps each channel of the darkened backdrop before compositing.
     bool DrawSmoked(const ui::BackdropRect& panel, const ui::BackdropRect& clip, int width, int height,
-        const ui::BackdropStyle& style, float radius, const RasterState& raster);
+        const ui::BackdropStyle& style, float radius, const RasterState& raster, float ceiling = 0.0f);
     CseRadarResult DrawMaskRing(const CseRadarMaskRingDraw& draw, const RasterState& raster);
     CseRadarResult DrawMapTexture(const CseRadarMapTextureDraw& draw, const RasterState& raster);
     CseRadarResult BuildMapImage(const CseRadarMapImageBuild& build, CseRadarTexture& image);

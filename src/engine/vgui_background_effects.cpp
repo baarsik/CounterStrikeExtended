@@ -1,6 +1,7 @@
 #include "vgui_background_effects.h"
 #include "vgui_background_blur_gl.h"
 #include "../public/vgui_background_effects.h"
+#include "../public/vgui_smoked_glass.h"
 #include "../public/vgui_style_service.h"
 #include "../public/vgui_style.h"
 #include "cvar.h"
@@ -68,10 +69,10 @@ bool CSE_ABI_CALL DrawSurface(const BackdropRect* bounds, const BackdropRect* cl
     g_BaseUISurface.DrawFlushText();
 #if defined(CSE_ENABLE_METAL)
     if (render::UsingMetal()) {
-        return DrawMetalBackground(*bounds, *clip, width, height, *style, radius);
+        return DrawMetalBackground(*bounds, *clip, width, height, *style, radius, SmokedBackdropCeiling);
     }
 #endif
-    return backgroundBlur.Draw(*bounds, *clip, width, height, *style, radius);
+    return backgroundBlur.Draw(*bounds, *clip, width, height, *style, radius, SmokedBackdropCeiling);
 }
 
 StyleApi styleApi{sizeof(StyleApi), StyleApiVersion, CurrentStyle, DrawSurface};

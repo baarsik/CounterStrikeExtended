@@ -179,6 +179,10 @@ struct BackgroundBlur::Impl {
     bool captured = false;
     bool attempted = false;
     bool supported = false;
+    // The scratch target holds the clamped, darkened blur once filtering has finished with it.
+    bool clamped = false;
+    float clampedTint = 0.0f;
+    float clampedCeiling = 0.0f;
 
     void ReleaseTargets() {
         if (gl.deleteFramebuffers) {
@@ -190,6 +194,7 @@ struct BackgroundBlur::Impl {
         width = 0;
         height = 0;
         captured = false;
+        clamped = false;
     }
 
     bool Allocate(int newWidth, int newHeight) {
@@ -250,6 +255,33 @@ struct BackgroundBlur::Impl {
             Quad(-1, -1, 1, 1, offsetX, offsetY, 1 + offsetX, 1 + offsetY);
         }
     }
+
+    // Fixed-function GL cannot clamp in the composite, so darken once into scratch and take a per-channel
+    // minimum there. Every panel drawn with the same tint and ceiling in this frame reuses the result.
+    void Clamp(float tint, float ceiling) {
+        if (clamped && clampedTint == tint && clampedCeiling == ceiling) {
+            return;
+        }
+        GlState saved(gl);
+        const int smallWidth = (width + Downsample - 1) / Downsample;
+        const int smallHeight = (height + Downsample - 1) / Downsample;
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[ScratchTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glViewport(0, 0, smallWidth, smallHeight);
+        glDisable(GL_BLEND);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, textures[BlurTarget]);
+        glColor4f(tint, tint, tint, 1.0f);
+        Quad(-1, -1, 1, 1, 0, 0, 1, 1);
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        gl.blendEquation(GL_MIN);
+        glColor4f(ceiling, ceiling, ceiling, 1.0f);
+        Quad(-1, -1, 1, 1, 0, 0, 1, 1);
+        clamped = true;
+        clampedTint = tint;
+        clampedCeiling = ceiling;
+    }
 };
 
 BackgroundBlur::BackgroundBlur() : impl_(std::make_unique<Impl>()) {}
@@ -257,11 +289,13 @@ BackgroundBlur::~BackgroundBlur() = default;
 
 void BackgroundBlur::BeginFrame() {
     impl_->captured = false;
+    impl_->clamped = false;
 }
 
 bool BackgroundBlur::Capture(int x, int y, int width, int height) {
     Impl& state = *impl_;
     state.captured = false;
+    state.clamped = false;
     const bool requested = state.requested;
     state.requested = false;
     if (!requested || x < 0 || y < 0 || width <= 0 || height <= 0 || !SDL_GL_GetCurrentContext()) {
@@ -307,7 +341,7 @@ bool BackgroundBlur::Capture(int x, int y, int width, int height) {
 }
 
 bool BackgroundBlur::Draw(const BackdropRect& panel, const BackdropRect& clip, int screenWidth, int screenHeight,
-    const BackdropStyle& style, float radius) {
+    const BackdropStyle& style, float radius, float ceiling) {
     Impl& state = *impl_;
     if (panel.width <= 0 || panel.height <= 0 || clip.width <= 0 || clip.height <= 0 ||
         screenWidth <= 0 || screenHeight <= 0) {
@@ -327,13 +361,20 @@ bool BackgroundBlur::Draw(const BackdropRect& panel, const BackdropRect& clip, i
     if (left >= right || top >= bottom) {
         return true;
     }
+    float tint = 1.0f - UnitValue(style.darkness);
+    GLuint source = state.textures[BlurTarget];
+    if (std::isfinite(ceiling) && ceiling > 0.0f && UnitValue(ceiling) < tint) {
+        state.Clamp(tint, UnitValue(ceiling));
+        source = state.textures[ScratchTarget];
+        tint = 1.0f;
+    }
     GlState saved(state.gl);
     glViewport(state.originX, state.originY, state.width, state.height);
     glMatrixMode(GL_PROJECTION);
     glOrtho(0, screenWidth, screenHeight, 0, -1, 1);
     glMatrixMode(GL_MODELVIEW);
     glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, state.textures[BlurTarget]);
+    glBindTexture(GL_TEXTURE_2D, source);
     // Framebuffer alpha is not coverage. Only the panel gradient controls composite opacity.
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
     glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
@@ -348,7 +389,6 @@ bool BackgroundBlur::Draw(const BackdropRect& panel, const BackdropRect& clip, i
     glTexEnvi(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    const float tint = 1.0f - UnitValue(style.darkness);
     const float s0 = static_cast<float>(left) / screenWidth;
     const float s1 = static_cast<float>(right) / screenWidth;
     if (std::isfinite(radius) && radius > 0.0f) {

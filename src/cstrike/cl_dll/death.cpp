@@ -24,6 +24,9 @@
 #include "../public/game_controls/iviewport.h"
 #include "vgui/IScheme.h"
 #include "../../vgui2/controls/controls.h"
+#include "../../vgui2/controls/SmokedGlass.h"
+#include <algorithm>
+#include <cmath>
 
 #define MAX_DEATHNOTICES 4
 
@@ -42,6 +45,7 @@ struct DeathNoticeItem
 	float* VictimColor;
     float* AssistantColor;
 	int iHeadShotId;
+    cse::ui::KillfeedInvolvement involvement;
 };
 
 static int DEATHNOTICE_DISPLAY_TIME = 6;
@@ -65,6 +69,60 @@ float* GetClientColor( int client )
 	default: return g_ColorGrey;
 	}
 }
+
+namespace {
+// HUD rows are laid out in engine screen pixels; the style service and Smoked metrics use VGUI surface
+// pixels. They match in ordinary video modes, but the conversion keeps both spaces honest.
+void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int top, int right, int height,
+    int pitch) {
+    const auto* style = cse::ui::ControlsStyle();
+    if (involvement == cse::ui::KillfeedInvolvement::None || !cse::ui::ControlsSmokedGlass() || !style ||
+        ScreenWidth <= 0 || ScreenHeight <= 0) {
+        return;
+    }
+    int surfaceWide = 0;
+    int surfaceTall = 0;
+    vgui2::surface()->GetScreenSize(surfaceWide, surfaceTall);
+    if (surfaceWide <= 0 || surfaceTall <= 0) {
+        return;
+    }
+    const auto toHudX = [surfaceWide](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * ScreenWidth / surfaceWide));
+    };
+    const auto toHudY = [surfaceTall](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * ScreenHeight / surfaceTall));
+    };
+    const auto pill = cse::ui::KillfeedPill(left, top, right, height, pitch,
+        toHudX(vgui2::smoked::Pixels(cse::ui::KillfeedPaddingX)),
+        toHudY(vgui2::smoked::Pixels(cse::ui::KillfeedPaddingY)));
+    if (pill.width <= 0 || pill.height <= 0) {
+        return;
+    }
+    const int surfaceLeft = static_cast<int>(std::lround(static_cast<double>(pill.x) * surfaceWide / ScreenWidth));
+    const int surfaceTop = static_cast<int>(std::lround(static_cast<double>(pill.y) * surfaceTall / ScreenHeight));
+    const int surfaceRight = static_cast<int>(std::lround(
+        static_cast<double>(pill.x + pill.width) * surfaceWide / ScreenWidth));
+    const int surfaceBottom = static_cast<int>(std::lround(
+        static_cast<double>(pill.y + pill.height) * surfaceTall / ScreenHeight));
+    const cse::ui::BackdropRect bounds{surfaceLeft, surfaceTop, surfaceRight - surfaceLeft, surfaceBottom - surfaceTop};
+    const cse::ui::BackdropRect clip{0, 0, surfaceWide, surfaceTall};
+    const int surfaceRadius = vgui2::smoked::Pixels(cse::ui::ControlRadius);
+    // Until the shared scene has been captured, the row keeps its Original look instead of an opaque fill.
+    if (!style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, static_cast<float>(surfaceRadius))) {
+        return;
+    }
+    const float radius = static_cast<float>(toHudX(surfaceRadius));
+    const auto fill = [&pill](cse::ui::Rgba color) {
+        return [&pill, color](int x0, int y0, int x1, int y1) {
+            gEngfuncs.pfnFillRGBABlend(pill.x + x0, pill.y + y0, x1 - x0, y1 - y0, color.r, color.g, color.b, color.a);
+        };
+    };
+    cse::ui::VisitRoundedFill(pill.width, pill.height, radius, fill(cse::ui::Glaze));
+    const auto edge = involvement == cse::ui::KillfeedInvolvement::Credit ? cse::ui::KillfeedCreditEdge
+        : cse::ui::Edge;
+    cse::ui::VisitRoundedOutline(pill.width, pill.height, radius, fill(edge));
+}
+} // namespace
 
 int CHudDeathNotice::Init()
 {
@@ -163,10 +221,19 @@ int CHudDeathNotice::Draw( float time )
             }
         }
         x -= ConsoleStringLen(visibleRarity);
+        if (!notice.iSuicide) {
+            x -= ConsoleStringLen(notice.szKiller) + m_iDeathTextGap;
+            x -= ConsoleStringLen(visibleAssistant);
+        }
+        // The pill covers the whole row, from the killer (or weapon for a suicide) to the victim's last glyph.
+        int rowHeight = (std::max)(textHeight, gHUD.GetSpriteHeight(id));
+        if (notice.iHeadShotId >= 0) {
+            rowHeight = (std::max)(rowHeight, gHUD.GetSpriteHeight(notice.iHeadShotId));
+        }
+        DrawKillfeedGlass(notice.involvement, x, y, ScreenWidth - m_iDeathNoticeGapRight, rowHeight,
+            m_iDeathNoticeGap);
 		if ( !notice.iSuicide )
 		{
-			x -= ConsoleStringLen( notice.szKiller ) + m_iDeathTextGap;
-            x -= ConsoleStringLen(visibleAssistant);
 			if ( notice.KillerColor )
 				gEngfuncs.pfnDrawSetTextColor( notice.KillerColor[0], notice.KillerColor[1], notice.KillerColor[2] );
             x = DrawConsoleString(x, y, notice.szKiller);
@@ -247,6 +314,9 @@ int CHudDeathNotice::MsgFunc_DeathMsg( const char*, int size, void* buffer )
 	if ( gViewPortInterface )
 		gViewPortInterface->GetAllPlayersInfo();
 	DeathNoticeItem& notice = rgDeathNoticeList[index];
+    const cl_entity_t* local = gEngfuncs.GetLocalPlayer();
+    notice.involvement = cse::ui::KillfeedRole(local ? local->index : 0, killer, victim,
+        extra.present ? extra.assistant : 0);
     // A slot compacted from an older row may still contain optional labels.
     notice.szAssistant[0] = 0;
     notice.szRarity[0] = 0;

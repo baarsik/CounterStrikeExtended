@@ -20,6 +20,7 @@ namespace vgui2 {
 ISurface* surface();
 IPanel* ipanel();
 ISchemeManager* scheme();
+class Menu;
 namespace smoked {
 
 inline Color ColorOf(cse::ui::Rgba color) {
@@ -30,10 +31,7 @@ inline float PixelScale() {
     int width = 0;
     int height = 0;
     surface()->GetScreenSize(width, height);
-    constexpr float ReferenceHeight = 1080.0f;
-    constexpr float MinimumScale = 0.75f;
-    constexpr float MaximumScale = 1.0f;
-    return (std::clamp)(height / ReferenceHeight, MinimumScale, MaximumScale);
+    return cse::ui::PixelScaleForHeight(height);
 }
 
 inline int Pixels(float value) {
@@ -156,26 +154,28 @@ inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title
         selections.erase(panel);
         return original;
     }
-    constexpr int minimumBodyHeight = 12;
-    const int minimumTitleHeight = 18;
-    const int minimumSmallHeight = 11;
+    using cse::ui::MinimumBodyTextHeight;
+    using cse::ui::MinimumSmallTextHeight;
     constexpr int TextVerticalPadding = 2;
     constexpr int NormalWeight = 400;
     constexpr int EmphasisWeight = 600;
     constexpr int FontAntialias = 0x010; // ISurface026's antialiased glyph flag.
     const bool formText = ReadableFormText(panel);
-    const int minimumHeight = title ? minimumTitleHeight : (smallText ? minimumSmallHeight : minimumBodyHeight);
-    int tall = (std::max)(minimumHeight, Pixels(title ? 24.0f : (formText ? 20.0f : (smallText ? 14.0f : 16.0f))));
+    const int minimumHeight = title ? cse::ui::MinimumTitleTextHeight
+        : (smallText ? MinimumSmallTextHeight : MinimumBodyTextHeight);
+    const int referenceHeight = title ? cse::ui::TitleTextHeight : (formText ? cse::ui::FormTextHeight
+        : (smallText ? cse::ui::SmallTextHeight : cse::ui::BodyTextHeight));
+    int tall = (std::max)(minimumHeight, Pixels(static_cast<float>(referenceHeight)));
     if (!title) {
         if (!formText) {
-            tall = (std::min)(tall, (std::max)(minimumSmallHeight, surface()->GetFontTall(original)));
+            tall = (std::min)(tall, (std::max)(MinimumSmallTextHeight, surface()->GetFontTall(original)));
         }
         if (panel->GetTall() > 0) {
-            tall = (std::min)(tall, (std::max)(minimumSmallHeight, panel->GetTall() - TextVerticalPadding));
+            tall = (std::min)(tall, (std::max)(MinimumSmallTextHeight, panel->GetTall() - TextVerticalPadding));
         }
     }
     if (maximumTall > 0) {
-        tall = (std::min)(tall, (std::max)(minimumBodyHeight, maximumTall));
+        tall = (std::min)(tall, (std::max)(MinimumBodyTextHeight, maximumTall));
     }
     struct FontCache {
         std::uint64_t generation = 0;
@@ -227,7 +227,7 @@ void FitCaption(Item* item) {
     constexpr int HorizontalPadding = 8;
     const int availableWidth = (std::max)(1, item->GetWide() - Pixels(HorizontalPadding));
     if (width > availableWidth) {
-        constexpr int MinimumFittedHeight = 12;
+        constexpr int MinimumFittedHeight = cse::ui::MinimumBodyTextHeight;
         const HFont original = static_cast<HFont>(selection->second.original);
         const int fontTall = surface()->GetFontTall(item->GetFont());
         int fittedTall = (std::max)(MinimumFittedHeight,
@@ -248,8 +248,18 @@ void FitCaption(Item* item) {
     }
 }
 
-inline int MenuHeight(Panel*, int original) {
-    return cse::ui::ControlsSmokedGlass() ? Pixels(36.0f) : original;
+inline const cse::ui::MenuMetrics& MetricsOf(const Menu* menu) {
+    const auto& registry = cse::ui::ControlsMenuMetrics();
+    const auto found = menu ? registry.find(menu) : registry.end();
+    return found != registry.end() && found->second ? *found->second : cse::ui::DropdownMenuMetrics;
+}
+
+inline void UseMenuMetrics(const Menu* menu, const cse::ui::MenuMetrics& metrics) {
+    cse::ui::ControlsMenuMetrics()[menu] = &metrics;
+}
+
+inline int MenuHeight(const Menu* menu, int original) {
+    return cse::ui::ControlsSmokedGlass() ? Pixels(static_cast<float>(MetricsOf(menu).rowHeight)) : original;
 }
 
 template<typename Item>
@@ -263,7 +273,7 @@ int MenuWidth(Item* item, int original) {
     int width = 0;
     int height = 0;
     surface()->GetTextSize(item->GetFont(), text, width, height);
-    return (std::max)(original, width) + Pixels(40);
+    return (std::max)(original, width) + Pixels(cse::ui::MenuWidthPadding);
 }
 
 template<typename Item>
@@ -299,8 +309,18 @@ void MenuAvailability(Item* item) {
 
 template<typename Item>
 int MenuRowHeight(Item* item) {
-    return MenuSeparator(item) ? Pixels(12) : (std::max)(Pixels(36),
-        surface()->GetFontTall(item->GetFont()) + Pixels(12));
+    const int rowHeight = Pixels(MetricsOf(item->GetParentMenu()).rowHeight);
+    return MenuSeparator(item) ? Pixels(cse::ui::MenuSeparatorHeight) : (std::max)(rowHeight,
+        surface()->GetFontTall(item->GetFont()) + Pixels(cse::ui::MenuRowTextPadding));
+}
+
+// Menus with their own text step use the title path: it is not capped by the row's current height, and it
+// replaces the candidate even when it is not a scheme text alias, so register only menus with ordinary text.
+template<typename Item>
+HFont MenuItemFont(Item* item, IScheme* scheme, HFont candidate) {
+    const int textHeight = MetricsOf(item->GetParentMenu()).textHeight;
+    return textHeight > 0 ? TextFont(item, scheme, candidate, true, Pixels(static_cast<float>(textHeight)))
+        : TextFont(item, scheme, candidate);
 }
 
 template<typename MenuType>
@@ -344,7 +364,7 @@ int MenuVisibleLimit(MenuType* menu, int current) {
     }
     const int requested = entry == limits.end() || current != entry->second.applied
         ? current : entry->second.requested;
-    int height = Pixels(36);
+    int height = Pixels(MetricsOf(menu).rowHeight);
     for (int row = 0; row < menu->GetItemCount(); ++row) {
         auto* item = menu->GetMenuItem(menu->GetMenuID(row));
         if (item && item->IsVisible()) {
@@ -354,7 +374,7 @@ int MenuVisibleLimit(MenuType* menu, int current) {
     int screenWide = 0;
     int screenTall = 0;
     surface()->GetScreenSize(screenWide, screenTall);
-    const int available = (std::max)(1, (screenTall - Pixels(24)) / height);
+    const int available = (std::max)(1, (screenTall - Pixels(cse::ui::MenuScreenMargin)) / height);
     const int applied = (std::max)(1, (std::min)(requested, available));
     limits[menu] = {requested, applied};
     return applied;
@@ -365,15 +385,16 @@ int MenuTextInset(MenuType* menu) {
     for (int row = 0; row < menu->GetItemCount(); ++row) {
         auto* item = menu->GetMenuItem(menu->GetMenuID(row));
         if (item && item->IsCheckable()) {
-            return Pixels(34);
+            return Pixels(cse::ui::MenuCheckTextInset);
         }
     }
-    return Pixels(16);
+    return Pixels(MetricsOf(menu).textInset);
 }
 
 template<typename MenuType>
 void LayoutMenu(MenuType* menu, int fixedWidth, int minimumWidth, int scrollWidth) {
-    const int padding = Pixels(6);
+    const auto& metrics = MetricsOf(menu);
+    const int padding = Pixels(metrics.padding);
     const int textInset = MenuTextInset(menu);
     int screenWide = 0;
     int screenTall = 0;
@@ -391,11 +412,10 @@ void LayoutMenu(MenuType* menu, int fixedWidth, int minimumWidth, int scrollWidt
         int width = 0;
         int height = 0;
         surface()->GetTextSize(item->GetFont(), text, width, height);
-        const int trailing = item->HasMenu() ? Pixels(30) : Pixels(16);
+        const int trailing = Pixels(item->HasMenu() ? cse::ui::MenuCascadeTrailingInset : cse::ui::MenuTrailingInset);
         contentWide = (std::max)(contentWide, width + textInset + trailing);
     }
-    constexpr int MinimumMenuWidth = 120;
-    int width = fixedWidth > 0 ? fixedWidth : (std::max)({minimumWidth, Pixels(MinimumMenuWidth),
+    int width = fixedWidth > 0 ? fixedWidth : (std::max)({minimumWidth, Pixels(metrics.minimumWidth),
         contentWide + padding + padding + scrollWidth});
     width = (std::min)(width, (std::max)(1, screenWide - padding - padding));
     const int itemWide = (std::max)(0, width - padding - padding - scrollWidth);
@@ -532,13 +552,10 @@ inline void Surface(Panel* panel, const cse::ui::BackdropRect& local,
     clip.width = right - clip.x;
     clip.height = bottom - clip.y;
     const auto* style = cse::ui::ControlsStyle();
-    auto backdrop = cse::ui::SmokedBackdrop;
-    if (role == cse::ui::MaterialRole::Menu) {
-        // The captured world supplies translucency; cover foreground controls behind a popup completely.
-        backdrop.opacityTop = 1.0f;
-        backdrop.opacityBottom = 1.0f;
-    }
-    if (!style || !style->DrawSurface(&bounds, &clip, &backdrop, Radius(panel, role))) {
+    // SmokedBackdrop is fully opaque, so popups cover the foreground controls behind them completely.
+    static_assert(cse::ui::SmokedBackdrop.opacityTop == 1.0f && cse::ui::SmokedBackdrop.opacityBottom == 1.0f,
+        "Smoked surfaces and popup menus rely on an opaque captured-world composite");
+    if (!style || !style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, Radius(panel, role))) {
         const Color fallback = ColorOf(cse::ui::SurfaceFallback);
         Fill(local.x, local.y, bounds.width, bounds.height, Radius(panel, role), fallback);
     }

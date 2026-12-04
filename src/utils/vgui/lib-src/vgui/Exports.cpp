@@ -21,10 +21,8 @@ vgui::Font* cse_vgui1::smoked::TextFont(vgui::Font* original, vgui::Scheme::Sche
     if (!original || !Enabled() || !IsTextFont(role)) {
         return original;
     }
-    constexpr int MinimumTextHeight = 12;
-    constexpr int MaximumTextHeight = 16;
     constexpr int TextWeight = 400;
-    const int tall = (std::clamp)(original->getTall(), MinimumTextHeight, MaximumTextHeight);
+    const int tall = (std::clamp)(original->getTall(), cse::ui::MinimumBodyTextHeight, cse::ui::BodyTextHeight);
     auto& font = legacyFonts[tall];
     if (!font) {
         font = std::make_unique<vgui::Font>("Arial", tall, 0, 0.0f, TextWeight, false, false, false, false);
