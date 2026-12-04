@@ -20,6 +20,7 @@
 #include "pm_defs.h"
 #include "pm_shared.h"
 #include "movement_timing.h"
+#include "player_restrictions.h"
 #include "pm_movevars.h"
 #include "pm_debug.h"
 #include <stdio.h>  // NULL
@@ -1931,6 +1932,42 @@ void PM_FixPlayerCrouchStuck( int direction )
 	VectorCopy( test, pmove->origin ); // Failed
 }
 
+static void PM_UnDuck(void) {
+    // ReGameDLL blocks double-ducking by cancelling an unfinished duck instead of lifting the player.
+    if ((pmove->iuser3 & PLAYER_PREVENT_DDUCK) && (pmove->bInDuck || !(pmove->flags & FL_DUCKING))) {
+        pmove->usehull = 0;
+        pmove->flDuckTime = 0;
+        pmove->bInDuck = false;
+        pmove->view_ofs[2] = VEC_VIEW;
+        return;
+    }
+
+    pmtrace_t trace;
+    vec3_t newOrigin;
+
+    VectorCopy(pmove->origin, newOrigin);
+    if (pmove->onground != -1) {
+        newOrigin[2] += VEC_DUCK_HULL_MIN - VEC_HULL_MIN;
+    }
+    trace = pmove->PM_PlayerTrace(newOrigin, newOrigin, PM_NORMAL, -1);
+    if (trace.startsolid) {
+        return;
+    }
+    pmove->usehull = 0;
+    trace = pmove->PM_PlayerTrace(newOrigin, newOrigin, PM_NORMAL, -1);
+    if (trace.startsolid) {
+        pmove->usehull = 1;
+        return;
+    }
+    pmove->flags &= ~FL_DUCKING;
+    pmove->bInDuck = false;
+    pmove->view_ofs[2] = VEC_VIEW;
+    pmove->flDuckTime = 0;
+    VectorCopy(newOrigin, pmove->origin);
+    pmove->flTimeStepSound = max(0, pmove->flTimeStepSound - 100);
+    PM_CatagorizePosition();
+}
+
 void PM_Duck( void )
 {
 	float time;
@@ -1947,6 +1984,14 @@ void PM_Duck( void )
 	{
 		pmove->oldbuttons &= ~IN_DUCK;
 	}
+
+    // ReGameDLL stands a restricted player up and skips the ducking speed penalty.
+    if (pmove->iuser3 & PLAYER_PREVENT_DUCK) {
+        if (pmove->flags & FL_DUCKING) {
+            PM_UnDuck();
+        }
+        return;
+    }
 
 	if (pmove->dead)
 	{
@@ -2007,33 +2052,7 @@ void PM_Duck( void )
 		}
 		else
 		{
-			pmtrace_t trace;
-			vec3_t newOrigin;
-
-			VectorCopy(pmove->origin, newOrigin);
-			if (pmove->onground != -1)
-			{
-				newOrigin[2] += VEC_DUCK_HULL_MIN - VEC_HULL_MIN;
-			}
-			trace = pmove->PM_PlayerTrace(newOrigin, newOrigin, PM_NORMAL, -1);
-			if (trace.startsolid)
-			{
-				return;
-			}
-			pmove->usehull = 0;
-			trace = pmove->PM_PlayerTrace(newOrigin, newOrigin, PM_NORMAL, -1);
-			if (trace.startsolid)
-			{
-				pmove->usehull = 1;
-				return;
-			}
-			pmove->flags &= ~FL_DUCKING;
-			pmove->bInDuck = false;
-			pmove->view_ofs[2] = VEC_VIEW;
-			pmove->flDuckTime = 0;
-			VectorCopy(newOrigin, pmove->origin);
-			pmove->flTimeStepSound = max(0, pmove->flTimeStepSound - 100);
-			PM_CatagorizePosition();
+			PM_UnDuck();
 		}
 	}
 }
@@ -2503,6 +2522,11 @@ void PM_Jump (void)
 		return;
 	}
 
+    // ReGameDLL ignores a restricted jump without latching IN_JUMP.
+    if (pmove->iuser3 & PLAYER_PREVENT_JUMP) {
+        return;
+    }
+
 	// No more effect
  	if ( pmove->onground == -1 )
 	{
@@ -2924,8 +2948,8 @@ void PM_PlayerMove ( qboolean server )
 	}
 
 	g_onladder = 0;
-	// Don't run ladder code if dead or on a train
-	if ( !pmove->dead && !(pmove->flags & FL_ONTRAIN) )
+	// Don't run ladder code if dead, on a train or restricted from climbing
+	if ( !pmove->dead && !(pmove->flags & FL_ONTRAIN) && !(pmove->iuser3 & PLAYER_PREVENT_CLIMB) )
 	{
 		pLadder = PM_Ladder();
 		if (pLadder)
