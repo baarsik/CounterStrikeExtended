@@ -18,7 +18,6 @@
 #include <cmath>
 #include <cstdlib>
 
-#define MAX_TEMP_ENTITIES 500
 #define SHARD_VOLUME 12.0 // on shard ever n^3 units
 
 extern unsigned short* host_basepal;

@@ -89,6 +89,7 @@ symbols and intermediates stay in the build directory.
 - [Build options, dependencies and output layout](docs/building.md)
 - [Runtime targets and source scope](docs/project-scope.md)
 - [Maintaining CMake targets and inspecting source inventories](docs/build-system.md)
+- [Raised engine limits and their compatibility](docs/engine-limits.md)
 - [Component tests](tests/native/README.md) and [runtime qualification tools](tools/qualification/README.md)
 
 ## Licensing

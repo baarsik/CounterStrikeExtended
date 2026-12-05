@@ -266,9 +266,9 @@ crosses a waterline.
 */
 
 int fatbytes;
-byte fatpvs[1024];
+byte fatpvs[MAX_MAP_LEAFS / ModelVisibility::BitsPerByte];
 int fatpasbytes;
-byte fatpas[1024];
+byte fatpas[MAX_MAP_LEAFS / ModelVisibility::BitsPerByte];
 
 void SV_AddToFatPVS( vec_t* org, mnode_t* node )
 {

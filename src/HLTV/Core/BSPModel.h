@@ -78,8 +78,13 @@ private:
 	unsigned char* DecompressVis( unsigned char* in );
 	void SetParent( mnode_t* node, mnode_t* parent );
 
+	// Matches the engine's visible-leaf limit, MAX_MAP_LEAFS in src/engine/bspfile.h (ValveSoftware/halflife#12).
+	static constexpr int MaximumVisibleLeaves = 16384;
+	static constexpr int BitsPerByte = 8;
+	static constexpr int MaximumVisibilityRowBytes = MaximumVisibleLeaves / BitsPerByte;
+
 	model_t			model{};
-	unsigned char	mod_novis[1024]{};
+	unsigned char	mod_novis[MaximumVisibilityRowBytes]{};
 	unsigned char*	mod_base = NULL;
 	int				r_visframecount = 0;
 	mleaf_t*		currentLeaf = NULL;

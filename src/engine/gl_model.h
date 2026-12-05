@@ -280,7 +280,8 @@ typedef struct
 } aliashdr_t;
 
 // Whole model
-#define MAX_KNOWN_MODELS 1024
+// Headroom above the 1024 client model slots for HUD sprites and temporary-entity models (ValveSoftware/halflife#12).
+#define MAX_KNOWN_MODELS 2048
 
 #define STUDIO_DYNAMIC_LIGHT 0x0100
 #define STUDIO_TRACE_HITBOX 0x0200

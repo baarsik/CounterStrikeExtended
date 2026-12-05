@@ -41,6 +41,7 @@
 #include "delta.h"
 #include "../common/con_nprint.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -210,8 +211,10 @@ model_t* CL_GetModelByIndex( int index )
 	model_t* model;
 	double start;
 
-	if ( index >= MAX_MODELS )
+	if ( index < 0 || index >= MAX_CLIENT_MODELS )
+	{
 		return NULL;
+	}
 
 	model = cl.model_precache[index];
 	if ( !model )
@@ -451,7 +454,7 @@ void CL_ReallocateDynamicData( int maxClients )
 
 	cl_entities = (cl_entity_t*)Mem_ZeroMalloc( sizeof( cl_entity_t ) * cl.max_edicts );
 
-	R_AllocObjects( cl.max_edicts );
+	R_AllocObjects( std::max( cl.max_edicts, MAX_TRANSLUCENT_OBJECTS ) );
 
 	Q_memset( cl.frames, 0, sizeof( frame_t ) * CL_UPDATE_BACKUP );
 }
@@ -521,8 +524,10 @@ qboolean CL_PrecacheResources( void )
 			if ( modelIndex >= cl.model_precache_count )
 			{
 				cl.model_precache_count = modelIndex + 1;
-				if ( cl.model_precache_count > MAX_MODELS )
-					cl.model_precache_count = MAX_MODELS;
+				if ( cl.model_precache_count > MAX_CLIENT_MODELS )
+				{
+					cl.model_precache_count = MAX_CLIENT_MODELS;
+				}
 			}
 
 			if ( p->szFileName[0] == '*' )

@@ -304,7 +304,7 @@ model_t* CL_LoadModel( const char* modelname, int* index )
 
 	g_engdstAddrs.CL_LoadModel( &modelname, &index );
 
-	for ( i = 1; cl.model_precache[i]; i++ )
+	for ( i = 1; i < MAX_CLIENT_MODELS && cl.model_precache[i]; i++ )
 	{
 		if ( !Q_strcasecmp( modelname, cl.model_precache[i]->name ) )
 		{

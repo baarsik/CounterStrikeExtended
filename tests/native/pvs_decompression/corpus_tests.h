@@ -48,7 +48,8 @@ static void RunCorpus(const std::filesystem::path& assets) {
         model->numleafs = world.visleafs;
         const int physical = header.lumps[LUMP_LEAFS].filelen / static_cast<int>(sizeof(dleaf_t));
         const std::size_t logicalBytes = (static_cast<std::size_t>(world.visleafs) + 7) / 8;
-        largePhysical |= physical > MAX_MAP_LEAFS;
+        constexpr int LegacyVisibleLeafLimit = 8192;
+        largePhysical |= physical > LegacyVisibleLeafLimit;
         std::vector<std::vector<byte>> expected;
         constexpr int MaximumCacheCorpusLeaves = 256;
         for (int i = 0; i < physical; ++i) {
