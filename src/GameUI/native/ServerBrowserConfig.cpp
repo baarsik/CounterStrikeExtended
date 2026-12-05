@@ -32,6 +32,8 @@ constexpr char BrowserDirectory[] = "server-browser";
 constexpr char BrowserPathId[] = "SERVERBROWSER";
 constexpr char SettingsFilename[] = "settings.cfg";
 constexpr size_t MaximumConfigBytes = 1024 * 1024;
+// RFC 1035 limits a name to 253 characters as text.
+constexpr size_t MaximumFavoriteHostBytes = 253;
 constexpr int MinimumDimension = 320;
 constexpr int MaximumDimension = 16384;
 constexpr int MaximumRegion = 7;
@@ -79,6 +81,17 @@ Fields EncodeFields(const BrowserSettings& settings, bool includePages = true) {
                 addresses += endpoint;
             }
             fields[prefix + "addresses"] = addresses;
+        }
+        fields["favorite.count"] = std::to_string(settings.favoriteHosts.size());
+        for (size_t index = 0; index < settings.favoriteHosts.size(); ++index) {
+            const auto& favorite = settings.favoriteHosts[index];
+            const std::string prefix = "favorite." + std::to_string(index) + ".";
+            fields[prefix + "app"] = std::to_string(favorite.app);
+            fields[prefix + "host"] = favorite.host;
+            fields[prefix + "port"] = std::to_string(favorite.port);
+            fields[prefix + "ip"] = std::to_string(favorite.address.ip);
+            fields[prefix + "connectionport"] = std::to_string(favorite.address.connectionPort);
+            fields[prefix + "queryport"] = std::to_string(favorite.address.queryPort);
         }
         for (size_t index = 0; index < settings.pages.size(); ++index) {
             BrowserSettings page;
@@ -222,6 +235,36 @@ bool DecodeFields(const Fields& fields, BrowserSettings& settings, bool includeP
         if (!settings.masterservers.Valid()) {
             return false;
         }
+        size_t favorites = 0;
+        if (!Number(fields.at("favorite.count"), favorites, size_t{0}, MaximumFavoriteHosts)) {
+            return false;
+        }
+        settings.favoriteHosts.clear();
+        for (size_t index = 0; index < favorites; ++index) {
+            const std::string prefix = "favorite." + std::to_string(index) + ".";
+            const auto field = [&](const char* name) -> const std::string* {
+                const auto found = fields.find(prefix + name);
+                return found == fields.end() ? nullptr : &found->second;
+            };
+            const auto* app = field("app");
+            const auto* host = field("host");
+            const auto* port = field("port");
+            const auto* ip = field("ip");
+            const auto* connectionPort = field("connectionport");
+            const auto* queryPort = field("queryport");
+            FavoriteHost favorite;
+            constexpr uint16_t MaximumPort = UINT16_MAX;
+            if (!app || !host || !port || !ip || !connectionPort || !queryPort ||
+                !Number(*app, favorite.app, AppId_t{1}, MaximumApp) || !ValidFavoriteHostName(*host) ||
+                !Number(*port, favorite.port, uint16_t{0}, MaximumPort) ||
+                !Number(*ip, favorite.address.ip, uint32_t{1}, uint32_t{UINT32_MAX}) ||
+                !Number(*connectionPort, favorite.address.connectionPort, uint16_t{1}, MaximumPort) ||
+                !Number(*queryPort, favorite.address.queryPort, uint16_t{1}, MaximumPort)) {
+                return false;
+            }
+            favorite.host = *host;
+            settings.favoriteHosts.push_back(std::move(favorite));
+        }
         for (size_t index = 0; index < settings.pages.size(); ++index) {
             BrowserSettings page;
             auto pageFields = EncodeFields(page, false);
@@ -252,6 +295,22 @@ std::string TrimMasterText(std::string_view text) {
     }
     return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
 }
+}
+
+bool ValidFavoriteHostName(std::string_view host) {
+    if (host.empty() || host.size() > MaximumFavoriteHostBytes || host.front() == '.' || host.back() == '.') {
+        return false;
+    }
+    char previous = 0;
+    for (const char character : host) {
+        const bool alphanumeric = (character >= 'a' && character <= 'z') ||
+            (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9');
+        if ((!alphanumeric && character != '-' && character != '.') || (character == '.' && previous == '.')) {
+            return false;
+        }
+        previous = character;
+    }
+    return true;
 }
 
 bool ParseMasterEndpoint(std::string_view text, MasterEndpoint& endpoint) {
@@ -439,7 +498,7 @@ bool ServerBrowserConfig::Load() {
         }
         const size_t equal = line.find('=');
         const auto key = line.substr(0, equal);
-        if (fields.count(key) || key.compare(0, 14, "master.custom.") == 0) {
+        if (fields.count(key) || key.compare(0, 14, "master.custom.") == 0 || key.compare(0, 9, "favorite.") == 0) {
             std::string value;
             if (equal == std::string::npos || !knownSeen.insert(key).second ||
                 !Unescape(std::string_view(line).substr(equal + 1), value)) {

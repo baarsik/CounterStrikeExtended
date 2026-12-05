@@ -112,6 +112,7 @@ struct FavoriteRecord {
     uint32_t flags = 0;
     uint32_t lastPlayed = 0;
 };
+enum class FavoriteMove { Moved, Missing, Failed };
 struct FavoriteReadResult {
     bool ok = false;
     std::vector<FavoriteRecord> records;
@@ -120,6 +121,19 @@ struct FavoriteReadResult {
 struct FavoriteWriteResult {
     bool ok = false;
     std::string error;
+};
+// A favorite added by DNS name (ValveSoftware/halflife#823). Steam stores favorites only as IPv4
+// endpoints, so the browser keeps the name and moves the Steam favorite when the name resolves elsewhere.
+struct FavoriteHost {
+    AppId_t app = 0;
+    std::string host;
+    // As typed; 0 uses the name's SRV record or the default port.
+    uint16_t port = 0;
+    // The endpoint currently stored as the Steam favorite.
+    Address address;
+    bool operator==(const FavoriteHost& other) const {
+        return std::tie(app, host, port, address) == std::tie(other.app, other.host, other.port, other.address);
+    }
 };
 class IFavoriteStore {
 public:
@@ -172,6 +186,10 @@ public:
     Status GetStatus() const;
     bool AddFavorite(AppId_t app, Address address);
     bool RemoveFavorite(AppId_t app, RowKey key);
+    // Moves the favorite flag from one endpoint to another, adding before removing so a failure keeps
+    // the original. keepFrom only adds, for an endpoint another saved name still uses. Missing means
+    // `from` is no longer a favorite, e.g. after removal in Steam, and nothing is added.
+    FavoriteMove MoveFavorite(AppId_t app, Address from, Address to, bool keepFrom = false);
     bool RemoveHistory(AppId_t app, RowKey key);
     // Caller must have observed an accepted connection, never just a connect attempt.
     bool RecordAcceptedConnection(AppId_t app, Address address, uint32_t unixTime);

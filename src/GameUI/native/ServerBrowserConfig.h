@@ -23,6 +23,9 @@ struct BrowserPageSettings {
     bool filtersExpanded = false;
     uint32_t hiddenColumns = 1U << 8; // Original IPAddr visual column.
 };
+inline constexpr size_t MaximumFavoriteHosts = 256;
+// Letters, digits, '-' and '.', without empty labels; the same names Add Server accepts.
+bool ValidFavoriteHostName(std::string_view host);
 struct BrowserSettings {
     MasterserverSettings masterservers;
     ListKind kind = ListKind::Internet;
@@ -36,6 +39,7 @@ struct BrowserSettings {
     bool filtersExpanded = false;
     bool savedSize = false;
     std::array<BrowserPageSettings, BrowserTabKinds.size()> pages;
+    std::vector<FavoriteHost> favoriteHosts;
 };
 struct ConfigStatus {
     bool available = false;

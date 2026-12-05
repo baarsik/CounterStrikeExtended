@@ -369,6 +369,31 @@ void FavoritePreservation() {
     CHECK(!model.GetStatus().actionError.empty());
     CHECK(model.GetStatus().error.empty());
 }
+void FavoriteMoves() {
+    Favorites store;
+    const Address from{0x0a000001U, 27015, 27015};
+    const Address to{0x0a000002U, 27016, 27016};
+    // History stays on the old endpoint; only the favorite flag moves.
+    store.records = {{10, from, k_unFavoriteFlagFavorite | k_unFavoriteFlagHistory, 57}};
+    ServerBrowserModel model({nullptr, &store});
+    CHECK(model.MoveFavorite(10, from, to) == FavoriteMove::Moved);
+    CHECK(store.records.size() == 2 && store.records[0].flags == k_unFavoriteFlagHistory);
+    CHECK(store.records[1].address == to && store.records[1].flags == k_unFavoriteFlagFavorite);
+    CHECK(model.MoveFavorite(10, from, to) == FavoriteMove::Missing);
+    CHECK(model.MoveFavorite(70, to, from) == FavoriteMove::Missing);
+    CHECK(model.MoveFavorite(10, to, to) == FavoriteMove::Moved && store.records[1].flags == k_unFavoriteFlagFavorite);
+    CHECK(model.MoveFavorite(10, to, {}) == FavoriteMove::Failed);
+    // keepFrom adds the new endpoint for a shared old endpoint, but never for a removed one.
+    const Address third{0x0a000003U, 27017, 27017};
+    CHECK(model.MoveFavorite(10, to, third, true) == FavoriteMove::Moved);
+    CHECK(store.records[1].flags == k_unFavoriteFlagFavorite && store.records.back().address == third);
+    CHECK(model.MoveFavorite(10, from, {0x0a000004U, 27018, 27018}, true) == FavoriteMove::Missing);
+    CHECK(store.records.back().address == third);
+    store.failing = true;
+    CHECK(model.MoveFavorite(10, to, from) == FavoriteMove::Failed);
+    // A failed read must never look like a removed favorite.
+    CHECK(store.records[1].flags == k_unFavoriteFlagFavorite);
+}
 void EverySortAndFilter() {
     Provider provider;
     auto first = Server(0x7f000001U, "Zulu");
@@ -828,6 +853,7 @@ int main(int argc, char** argv) {
         ReentrantClose();
         ReentrantViewChange();
         FavoritePreservation();
+        FavoriteMoves();
         ReplacementAndFailure();
         RefreshPartialList();
         RefreshPartialSelection();

@@ -86,6 +86,46 @@ void MasterserverPreferences() {
     config.SetSettings(settings);
     CHECK(!config.Save() && storage.bytes == saved);
 }
+void FavoriteHosts() {
+    MemoryStorage storage;
+    ServerBrowserConfig config(storage);
+    CHECK(config.Load() && config.Settings().favoriteHosts.empty());
+    auto settings = config.Settings();
+    settings.favoriteHosts.push_back({10, "play.example.com", 0, {0x0a000001U, 27015, 27015}});
+    settings.favoriteHosts.push_back({10, "cs-2.example.org", 27016, {0x0a000002U, 27016, 27019}});
+    config.SetSettings(settings);
+    CHECK(config.Save());
+    ServerBrowserConfig restored(storage);
+    CHECK(restored.Load() && restored.Settings().favoriteHosts == settings.favoriteHosts);
+    // A file written before favorite hosts existed has none.
+    const auto saved = storage.bytes;
+    std::string legacy;
+    size_t offset = 0;
+    while (offset < saved.size()) {
+        const size_t next = saved.find('\n', offset) + 1;
+        const std::string line = saved.substr(offset, next - offset);
+        if (line.compare(0, 9, "favorite.") != 0) {
+            legacy += line;
+        }
+        offset = next;
+    }
+    storage.bytes = legacy;
+    ServerBrowserConfig older(storage);
+    CHECK(older.Load() && older.Settings().favoriteHosts.empty());
+    for (const char* bad : {"", "host;quit", "a..b", ".example.com", "example.com.", "host name"}) {
+        CHECK(!ValidFavoriteHostName(bad));
+    }
+    for (const auto& corrupt : {std::pair<std::string, std::string>{"favorite.0.host=play.example.com",
+            "favorite.0.host=play;quit"}, {"favorite.0.ip=167772161", "favorite.0.ip=0"},
+            {"favorite.0.app=10", "favorite.0.app=0"}, {"favorite.count=2", "favorite.count=3"}}) {
+        storage.bytes = saved;
+        const auto at = storage.bytes.find(corrupt.first);
+        CHECK(at != std::string::npos);
+        storage.bytes.replace(at, corrupt.first.size(), corrupt.second);
+        ServerBrowserConfig rejected(storage);
+        CHECK(!rejected.Load());
+    }
+}
 void PositionValidation() {
     MemoryStorage storage;
     storage.missing = false;
@@ -264,11 +304,12 @@ int main(int argc, char** argv) {
         PositionValidation();
         MissingAndRoundTrip();
         MasterserverPreferences();
+        FavoriteHosts();
         OriginalSettingsAndStableTabs();
         UnknownAndFailures();
         RejectKnownStringNul();
         NativeAtomic(std::filesystem::absolute(argv[1]));
-        std::cout << "7 config cases passed\n";
+        std::cout << "8 config cases passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

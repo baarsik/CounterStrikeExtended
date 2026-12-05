@@ -1,5 +1,6 @@
 #include "ServerBrowserDetails.h"
 #include "../../common/server_dns_srv.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <deque>
@@ -171,6 +172,7 @@ struct ServerAddressResolver::State {
     std::thread worker;
     std::atomic<bool> complete{false};
     std::optional<Address> result;
+    std::vector<uint32_t> addresses;
     bool started = false;
     bool closing = false;
 };
@@ -196,6 +198,7 @@ bool ServerAddressResolver::Start(std::string_view text) {
         numeric.connectionPort = input.port;
         numeric.queryPort = input.port;
         state.result = numeric;
+        state.addresses.push_back(numeric.ip);
         state.complete.store(true, std::memory_order_release);
         return true;
     }
@@ -214,14 +217,18 @@ bool ServerAddressResolver::Start(std::string_view text) {
         hints.ai_socktype = SOCK_DGRAM;
         addrinfo *addresses = nullptr;
         if (getaddrinfo(host.c_str(), nullptr, &hints, &addresses) == 0) {
+            bool first = true;
             for (auto *item = addresses; item; item = item->ai_next) {
                 if (item->ai_family == AF_INET && item->ai_addrlen >= sizeof(sockaddr_in)) {
                     const auto *address = reinterpret_cast<const sockaddr_in *>(item->ai_addr);
                     const uint32_t ip = ntohl(address->sin_addr.s_addr);
-                    if (ip) {
+                    if (first && ip) {
                         state.result = Address{ip, port, port};
                     }
-                    break;
+                    first = false;
+                    if (ip && std::find(state.addresses.begin(), state.addresses.end(), ip) == state.addresses.end()) {
+                        state.addresses.push_back(ip);
+                    }
                 }
             }
             freeaddrinfo(addresses);
@@ -236,6 +243,9 @@ bool ServerAddressResolver::Complete() const {
 std::optional<Address> ServerAddressResolver::Result() const {
     return Complete() && !state_->closing ? state_->result : std::nullopt;
 }
+std::vector<uint32_t> ServerAddressResolver::Addresses() const {
+    return Complete() && !state_->closing ? state_->addresses : std::vector<uint32_t>{};
+}
 bool ServerAddressResolver::BeginClose() {
     state_->closing = true;
     if (state_->worker.joinable()) {
@@ -244,6 +254,105 @@ bool ServerAddressResolver::BeginClose() {
         }
         state_->worker.join();
     }
+    return true;
+}
+
+std::string FavoriteHostText(const FavoriteHost &favorite) {
+    return favorite.port ? favorite.host + ':' + std::to_string(favorite.port) : favorite.host;
+}
+
+struct FavoriteHostSync::State {
+    std::deque<FavoriteHost> pending;
+    std::unique_ptr<ServerAddressResolver> resolver;
+    FavoriteHost current;
+    bool closing = false;
+
+    // Applies one finished lookup of current. Returns true when hosts changed.
+    bool Apply(ServerBrowserModel &model, std::vector<FavoriteHost> &hosts, std::optional<Address> result,
+               const std::vector<uint32_t> &addresses) {
+        // The list may have changed during the lookup; the name and typed port identify the record.
+        const auto found = std::find_if(hosts.begin(), hosts.end(), [&](const FavoriteHost &favorite) {
+            return favorite.app == current.app && favorite.host == current.host && favorite.port == current.port;
+        });
+        if (!result || found == hosts.end()) {
+            return false;
+        }
+        auto &record = *found;
+        // The resolver reports the typed or SRV port in both fields. It was the query port that Add Server
+        // probed, so the stored endpoint keeps its own ports, including a connection port the server
+        // advertised, until an SRV record publishes another port.
+        const uint16_t port = result->connectionPort;
+        const bool samePort = !port || port == record.address.queryPort;
+        const Address resolved = samePort ? Address{result->ip, record.address.connectionPort, record.address.queryPort} :
+            Address{result->ip, port, port};
+        if (samePort && std::find(addresses.begin(), addresses.end(), record.address.ip) != addresses.end()) {
+            return false;
+        }
+        // When another name still uses the old endpoint, only add the new one.
+        const bool shared = std::any_of(hosts.begin(), hosts.end(), [&](const FavoriteHost &other) {
+            return &other != &record && other.app == record.app && other.address == record.address;
+        });
+        switch (model.MoveFavorite(record.app, record.address, resolved, shared)) {
+        case FavoriteMove::Moved:
+            record.address = resolved;
+            return true;
+        case FavoriteMove::Missing:
+            // Removed outside the browser, for example in Steam: forget the name as well.
+            hosts.erase(found);
+            return true;
+        case FavoriteMove::Failed:
+            break;
+        }
+        return false;
+    }
+};
+FavoriteHostSync::FavoriteHostSync() : state_(new State) {}
+FavoriteHostSync::~FavoriteHostSync() {
+    if (!BeginClose()) {
+        std::terminate();
+    }
+}
+void FavoriteHostSync::Start(const std::vector<FavoriteHost> &hosts) {
+    if (state_->closing || Running()) {
+        return;
+    }
+    state_->pending.assign(hosts.begin(), hosts.end());
+}
+bool FavoriteHostSync::Pump(ServerBrowserModel &model, std::vector<FavoriteHost> &hosts) {
+    auto &state = *state_;
+    bool changed = false;
+    while (!state.closing) {
+        if (state.resolver) {
+            if (!state.resolver->Complete()) {
+                break;
+            }
+            const auto result = state.resolver->Result();
+            const auto addresses = state.resolver->Addresses();
+            state.resolver->BeginClose();
+            state.resolver.reset();
+            changed = state.Apply(model, hosts, result, addresses) || changed;
+        }
+        if (state.pending.empty()) {
+            break;
+        }
+        state.current = std::move(state.pending.front());
+        state.pending.pop_front();
+        state.resolver.reset(new ServerAddressResolver);
+        state.resolver->Start(FavoriteHostText(state.current));
+    }
+    return changed;
+}
+bool FavoriteHostSync::Running() const {
+    return state_->resolver || !state_->pending.empty();
+}
+bool FavoriteHostSync::BeginClose() {
+    auto &state = *state_;
+    state.closing = true;
+    state.pending.clear();
+    if (state.resolver && !state.resolver->BeginClose()) {
+        return false;
+    }
+    state.resolver.reset();
     return true;
 }
 
