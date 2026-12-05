@@ -20,12 +20,14 @@ ctest --test-dir build/http-download-tests-asan --output-on-failure
 
 `policy_tests` covers cvar clamping, base-URL normalization and percent-encoding, the
 retry classification and HTML rejection matrix, FIFO scheduling with the exact retry
-budget, byte accounting with zero and understated sizes, the windowed speed and time
+budget, retry backoff and its cap, `Retry-After` delay-seconds and IMF-fixdate parsing,
+localized decimal separators, byte accounting with zero and understated sizes, the windowed speed and time
 left, status values and the formatted numbers.
 
 `client_tests` covers request setup (headers, activity timeout, 64-bit context values),
 the concurrency limit, saving and releasing on success, retries after `ioFailure` with an
-invalid payload (resolved by call handle), 503 and send failures, permanent failures for
+invalid payload (resolved by call handle), 503 and send failures, retry waits and
+`Retry-After` (seconds, dates measured from `Date`, the cap and unparsable values), permanent failures for
 404, HTML pages, empty bodies, failed saves and requests that cannot be created, unknown
 and stale completions, `Stop` and `Abandon` with requests in flight, missing Steam HTTP,
 exactly one `retry` per batch, the console summary, and the status, primary and secondary

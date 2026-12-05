@@ -29,6 +29,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE) && defined(CSE_OWNED_STEAM_PROVIDER)
@@ -48,6 +49,7 @@ constexpr const char* kStatusToken = "#CSE_HttpDownload_Status";
 constexpr const char* kStatusNoEtaToken = "#CSE_HttpDownload_StatusNoEta";
 constexpr const char* kKilobytesPerSecondToken = "#CSE_Unit_KBps";
 constexpr const char* kMegabytesPerSecondToken = "#CSE_Unit_MBps";
+constexpr const char* kDecimalSeparatorToken = "#CSE_Number_DecimalSeparator";
 constexpr int kStatusParameters = 5;
 constexpr int kStatusNoEtaParameters = 4;
 constexpr std::size_t kStatusChars = 512;
@@ -106,16 +108,6 @@ private:
     func_t m_function;
 };
 
-// The formatted numbers are ASCII.
-std::wstring Widen(const std::string& ascii) {
-    std::wstring wide;
-    wide.reserve(ascii.size());
-    for (char character : ascii) {
-        wide.push_back(static_cast<wchar_t>(static_cast<unsigned char>(character)));
-    }
-    return wide;
-}
-
 std::string WideToUtf8(const wchar_t* text) {
     std::string utf8;
     char sequence[kMaxUtf8SequenceBytes];
@@ -150,10 +142,14 @@ std::string FormatStatusText(const http_download::StatusValues& status) {
     vgui2::ILocalize* localize = vgui2::localize();
     wchar_t* unitFormat = nullptr;
     wchar_t* statusFormat = nullptr;
+    const wchar_t* decimalSeparator = nullptr;
     if (localize != nullptr) {
         unitFormat = localize->Find(speed.megabytes ? kMegabytesPerSecondToken : kKilobytesPerSecondToken);
         statusFormat = localize->Find(status.etaSeconds.has_value() ? kStatusToken : kStatusNoEtaToken);
+        decimalSeparator = localize->Find(kDecimalSeparatorToken);
     }
+    // An empty view keeps '.', which is also the fallback when the token is missing.
+    const std::wstring_view separator = decimalSeparator != nullptr ? decimalSeparator : L"";
     if (unitFormat == nullptr || statusFormat == nullptr) {
         char fallback[kStatusChars];
         std::snprintf(fallback, sizeof(fallback), "Files left: %s, %s / %s MB, %s %s%s%s", files.c_str(), done.c_str(),
@@ -162,14 +158,14 @@ std::string FormatStatusText(const http_download::StatusValues& status) {
         return fallback;
     }
 
-    const std::wstring wideSpeedValue = Widen(speed.value);
+    const std::wstring wideSpeedValue = http_download::WidenNumber(speed.value, separator);
     wchar_t wideSpeed[kSpeedChars] = {};
     localize->ConstructString(wideSpeed, sizeof(wideSpeed), unitFormat, 1, wideSpeedValue.c_str());
 
-    const std::wstring wideFiles = Widen(files);
-    const std::wstring wideDone = Widen(done);
-    const std::wstring wideTotal = Widen(total);
-    const std::wstring wideEta = Widen(eta);
+    const std::wstring wideFiles = http_download::WidenNumber(files, separator);
+    const std::wstring wideDone = http_download::WidenNumber(done, separator);
+    const std::wstring wideTotal = http_download::WidenNumber(total, separator);
+    const std::wstring wideEta = http_download::WidenNumber(eta, separator);
     wchar_t wideStatus[kStatusChars] = {};
     localize->ConstructString(wideStatus, sizeof(wideStatus), statusFormat,
                               status.etaSeconds.has_value() ? kStatusParameters : kStatusNoEtaParameters,
@@ -307,6 +303,11 @@ public:
     double Now() override {
         using Seconds = std::chrono::duration<double>;
         return std::chrono::duration_cast<Seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    std::int64_t UnixTime() override {
+        using std::chrono::system_clock;
+        return std::chrono::duration_cast<std::chrono::seconds>(system_clock::now().time_since_epoch()).count();
     }
 
     void TrackCall(SteamAPICall_t call) override {

@@ -1,6 +1,8 @@
 #include "http_download_steam.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 #include <limits>
 
 namespace http_download {
@@ -13,6 +15,26 @@ constexpr const char* kCacheControlValue = "no-cache";
 constexpr const char* kUserAgentHeader = "User-Agent";
 // The user agent the stock engine sends.
 constexpr const char* kUserAgentValue = "Half-Life";
+constexpr const char* kRetryAfterHeader = "Retry-After";
+constexpr const char* kDateHeader = "Date";
+// Longer response header values are ignored.
+constexpr uint32 kMaxHeaderBytes = 256;
+constexpr std::size_t kDelayTextBytes = 32;
+
+std::string ReadHeader(ISteamHTTP& http, HTTPRequestHandle handle, const char* name) {
+    uint32 size = 0;
+    if (!http.GetHTTPResponseHeaderSize(handle, name, &size) || size == 0 || size > kMaxHeaderBytes) {
+        return {};
+    }
+    std::vector<uint8> value(size);
+    if (!http.GetHTTPResponseHeaderValue(handle, name, value.data(), size)) {
+        return {};
+    }
+    const char* text = reinterpret_cast<const char*>(value.data());
+    const void* terminator = std::memchr(text, 0, size);
+    const std::size_t length = terminator != nullptr ? static_cast<const char*>(terminator) - text : size;
+    return std::string(text, length);
+}
 
 float ClampPercent(float percent) {
     if (!(percent > 0.0f)) {
@@ -96,7 +118,7 @@ void HttpDownloadClient::Update(int maxActive, int retryBudget) {
 }
 
 void HttpDownloadClient::StartRequests(ISteamHTTP& http, int maxActive) {
-    for (const ActiveRequest& request : m_scheduler.Start(maxActive)) {
+    for (const ActiveRequest& request : m_scheduler.Start(maxActive, m_host.Now())) {
         const std::string url = BuildRequestUrl(m_baseUrl, request.file.gamePath);
         const HTTPRequestHandle handle = http.CreateHTTPRequest(k_EHTTPMethodGET, url.c_str());
         if (handle == INVALID_HTTPREQUEST_HANDLE) {
@@ -164,6 +186,15 @@ void HttpDownloadClient::OnCompleted(const HTTPRequestCompleted_t& result, bool 
         classification = Classify(response, gamePath);
     }
 
+    // Retry-After accompanies a server's own retryable answer, such as 429 or 503.
+    std::optional<double> retryAfter;
+    if (classification.outcome == Outcome::kRetry && !ioFailure && result.m_bRequestSuccessful) {
+        const std::string value = ReadHeader(*http, handle, kRetryAfterHeader);
+        if (!value.empty()) {
+            retryAfter = ParseRetryAfter(value, ReadHeader(*http, handle, kDateHeader), m_host.UnixTime());
+        }
+    }
+
     std::optional<std::uint64_t> savedBytes;
     if (classification.outcome == Outcome::kSaved) {
         const std::uint32_t size = static_cast<std::uint32_t>(body.size());
@@ -175,26 +206,30 @@ void HttpDownloadClient::OnCompleted(const HTTPRequestCompleted_t& result, bool 
     }
 
     http->ReleaseHTTPRequest(handle);
-    FinishRequest(id, classification.outcome, classification.reason, status, savedBytes);
+    FinishRequest(id, classification.outcome, classification.reason, status, savedBytes, retryAfter);
 }
 
 void HttpDownloadClient::FinishRequest(RequestId id, Outcome outcome, FailureReason reason, int status,
-                                       std::optional<std::uint64_t> savedBytes) {
+                                       std::optional<std::uint64_t> savedBytes, std::optional<double> retryAfter) {
     const ActiveRequest* active = m_scheduler.FindActive(id);
     if (active == nullptr) {
         return;
     }
     const std::string gamePath = active->file.gamePath;
     const std::uint32_t advertisedSize = active->file.advertisedSize;
+    const double delay = RetryDelaySeconds(active->file.retriesUsed + 1, retryAfter);
     m_stats.FinishActive(id, advertisedSize, savedBytes);
 
-    switch (m_scheduler.Finish(id, outcome, m_retryBudget)) {
+    switch (m_scheduler.Finish(id, outcome, m_retryBudget, m_host.Now(), retryAfter)) {
         case FinishResult::kSaved:
             m_host.DevPrint("Saved " + gamePath + " from HTTP");
             break;
-        case FinishResult::kRequeued:
-            m_host.DevPrint("Retrying HTTP download of " + gamePath + ": " + FailureText(reason, status));
+        case FinishResult::kRequeued: {
+            char delayText[kDelayTextBytes];
+            std::snprintf(delayText, sizeof(delayText), " in %.1f s", delay);
+            m_host.DevPrint("Retrying HTTP download of " + gamePath + delayText + ": " + FailureText(reason, status));
             break;
+        }
         case FinishResult::kFailed:
             m_stats.RemoveExpected(advertisedSize);
             m_host.Print("HTTP download of " + gamePath + " failed: " + FailureText(reason, status));
@@ -211,7 +246,9 @@ void HttpDownloadClient::FailAllWithoutHttp() {
         const RequestId id = m_scheduler.Active().front().id;
         FinishRequest(id, Outcome::kFailed, FailureReason::kRequestFailed, 0, std::nullopt);
     }
-    for (const ActiveRequest& request : m_scheduler.Start(std::numeric_limits<int>::max())) {
+    // Files waiting for a retry fail too.
+    const double anyTime = std::numeric_limits<double>::infinity();
+    for (const ActiveRequest& request : m_scheduler.Start(std::numeric_limits<int>::max(), anyTime)) {
         FinishRequest(request.id, Outcome::kFailed, FailureReason::kRequestFailed, 0, std::nullopt);
     }
 }

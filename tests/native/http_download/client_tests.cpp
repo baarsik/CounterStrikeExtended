@@ -10,6 +10,7 @@ namespace {
 constexpr int kStatusOk = 200;
 constexpr int kStatusNotFound = 404;
 constexpr int kStatusUnavailable = 503;
+constexpr int kStatusTooManyRequests = 429;
 const std::string kBase = "http://fast.example/cstrike";
 
 struct Fixture {
@@ -170,6 +171,7 @@ void TestIoFailureReleasesAndRetries() {
     CHECK_EQ(f.http.ReleasesOf(first.handle), 1);
     CHECK_EQ(f.http.ReleasesOf(0xDEADu), 0);
     CHECK_EQ(f.host.retries, 0);
+    f.host.now += kRetryBaseDelaySeconds;
     f.client.Update(5, 3);
     CHECK_EQ(f.RequestsFor("maps/a.bsp"), 2);
     CHECK(f.http.requests[1].context != f.http.requests[0].context);
@@ -205,6 +207,7 @@ void TestServerErrorRetriedUntilBudget() {
             break;
         }
         f.Complete(f.Latest("maps/busy.bsp"), kStatusUnavailable);
+        f.host.now += kMaxRetryDelaySeconds;
     }
     // One attempt and exactly two retries.
     CHECK_EQ(f.RequestsFor("maps/busy.bsp"), 3);
@@ -212,6 +215,110 @@ void TestServerErrorRetriedUntilBudget() {
     CHECK_EQ(f.http.Open(), 0);
     CHECK_EQ(f.http.released.size(), 3u);
     CHECK(f.host.Printed("(503)"));
+}
+
+void TestRetryWaits() {
+    Fixture f;
+    f.client.Queue("maps/busy.bsp", 10);
+    f.client.Queue("maps/b.bsp", 10);
+    f.client.Begin();
+    f.host.now = 100.0;
+    f.client.Update(5, 3);
+    f.Succeed("maps/b.bsp", "b");
+    f.Complete(f.Latest("maps/busy.bsp"), kStatusUnavailable);
+
+    // The batch stays open while a file waits, and nothing is requested early.
+    f.client.Update(5, 3);
+    f.host.now = 100.0 + kRetryBaseDelaySeconds / 2;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/busy.bsp"), 1);
+    CHECK(f.client.Running());
+    CHECK_EQ(f.host.retries, 0);
+    CHECK(f.host.statuses.back().filesLeft == 1);
+
+    // Backoff doubles for the second retry.
+    f.host.now = 100.0 + kRetryBaseDelaySeconds;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/busy.bsp"), 2);
+    f.Complete(f.Latest("maps/busy.bsp"), kStatusUnavailable);
+    const double secondFailure = f.host.now;
+    f.host.now = secondFailure + 2 * kRetryBaseDelaySeconds - kRetryBaseDelaySeconds / 4;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/busy.bsp"), 2);
+    f.host.now = secondFailure + 2 * kRetryBaseDelaySeconds;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/busy.bsp"), 3);
+
+    // Stop drops a waiting file without a retry command.
+    f.Complete(f.Latest("maps/busy.bsp"), kStatusUnavailable);
+    CHECK(f.client.Stop());
+    f.host.now += kMaxRetryDelaySeconds;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/busy.bsp"), 3);
+    CHECK_EQ(f.host.retries, 0);
+}
+
+void TestRetryAfter() {
+    // Delay-seconds.
+    Fixture f;
+    f.client.Queue("maps/a.bsp", 10);
+    f.client.Begin();
+    f.client.Update(5, 3);
+    FakeRequest& limited = f.Latest("maps/a.bsp");
+    limited.responseHeaders["Retry-After"] = "5";
+    f.Complete(limited, kStatusTooManyRequests);
+    f.host.now = 4.9;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 1);
+    f.host.now = 5.0;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 2);
+
+    // An HTTP date measured from the response's Date header, ignoring the local clock.
+    FakeRequest& dated = f.Latest("maps/a.bsp");
+    dated.responseHeaders["Retry-After"] = "Sun, 06 Nov 1994 08:49:45 GMT";
+    dated.responseHeaders["Date"] = "Sun, 06 Nov 1994 08:49:37 GMT";
+    f.host.unixTime = 2000000000;
+    f.Complete(dated, kStatusUnavailable);
+    f.host.now = 12.9;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 2);
+    f.host.now = 13.0;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 3);
+
+    // Long waits are capped; an unparsable value falls back to the backoff (fourth retry: 8 x base).
+    FakeRequest& huge = f.Latest("maps/a.bsp");
+    huge.responseHeaders["Retry-After"] = "3600";
+    f.Complete(huge, kStatusUnavailable);
+    f.host.now = 13.0 + kMaxRetryDelaySeconds;
+    f.client.Update(5, 4);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 4);
+    FakeRequest& junk = f.Latest("maps/a.bsp");
+    junk.responseHeaders["Retry-After"] = "later";
+    f.Complete(junk, kStatusUnavailable);
+    const double failedAt = f.host.now;
+    f.host.now = failedAt + 8 * kRetryBaseDelaySeconds - 0.01;
+    f.client.Update(5, 4);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 4);
+    f.host.now = failedAt + 8 * kRetryBaseDelaySeconds;
+    f.client.Update(5, 4);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 5);
+}
+
+void TestRetryAfterIgnoredForFailures() {
+    // A permanent failure is not retried, whatever Retry-After says.
+    Fixture f;
+    f.client.Queue("maps/a.bsp", 10);
+    f.client.Begin();
+    f.client.Update(5, 3);
+    FakeRequest& missing = f.Latest("maps/a.bsp");
+    missing.responseHeaders["Retry-After"] = "1";
+    f.Complete(missing, kStatusNotFound);
+    f.host.now = kMaxRetryDelaySeconds;
+    f.client.Update(5, 3);
+    CHECK_EQ(f.RequestsFor("maps/a.bsp"), 1);
+    CHECK_EQ(f.host.retries, 1);
 }
 
 void TestHtmlRejected() {
@@ -225,7 +332,7 @@ void TestHtmlRejected() {
     f.Succeed("motd.html", "<html>welcome</html>");
     // Some hosts label every file text/html; only the body decides.
     FakeRequest& typed = f.Request("gfx/b.tga");
-    typed.contentType = "text/html; charset=UTF-8";
+    typed.responseHeaders["Content-Type"] = "text/html; charset=UTF-8";
     f.Succeed("gfx/b.tga", "binary");
     f.client.Update(5, 3);
     CHECK_EQ(f.host.files.count("maps/a.bsp"), 0u);
@@ -428,6 +535,7 @@ void TestCreateAndSendFailures() {
     g.client.Begin();
     for (int update = 0; update < 10 && g.client.Running(); ++update) {
         g.client.Update(5, 2);
+        g.host.now += kMaxRetryDelaySeconds;
     }
     // A request that cannot be sent is released and retried within the budget.
     CHECK_EQ(g.RequestsFor("maps/a.bsp"), 3);
@@ -522,6 +630,9 @@ int main() {
     TestIoFailureReleasesAndRetries();
     TestNotFoundFailsWithoutRetry();
     TestServerErrorRetriedUntilBudget();
+    TestRetryWaits();
+    TestRetryAfter();
+    TestRetryAfterIgnoredForFailures();
     TestHtmlRejected();
     TestShortWriteFails();
     TestEmptyBodyFails();

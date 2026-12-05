@@ -123,6 +123,8 @@
         "CSE_HttpDownload_StatusNoEta" "Files left: %s1 · %s2 / %s3 MB · %s4"
         "CSE_Unit_KBps" "%s1 KB/s"
         "CSE_Unit_MBps" "%s1 MB/s"
+        // Decimal separator for the sizes and speeds above.
+        "CSE_Number_DecimalSeparator" "."
 
         // ReGameDLL location chat and radio (mp_location_area_info with mp_chat_loc_fallback 0).
         // Values contain raw chat colour bytes: \x01 normal, \x03 player name, \x04 location.

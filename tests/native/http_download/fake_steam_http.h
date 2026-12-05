@@ -22,7 +22,7 @@ struct FakeRequest {
 
     // Scripted response.
     std::string body;
-    std::string contentType;
+    std::map<std::string, std::string> responseHeaders;
     float progress = 0.0f;
 };
 
@@ -137,11 +137,10 @@ public:
     // Like Steam, the size includes the terminating null.
     bool GetHTTPResponseHeaderSize(HTTPRequestHandle handle, const char* name, uint32* size) override {
         FakeRequest* request = Find(handle);
-        if (request == nullptr || size == nullptr || std::strcmp(name, "Content-Type") != 0 ||
-            request->contentType.empty()) {
+        if (request == nullptr || size == nullptr || request->responseHeaders.count(name) == 0) {
             return false;
         }
-        *size = static_cast<uint32>(request->contentType.size() + 1);
+        *size = static_cast<uint32>(request->responseHeaders[name].size() + 1);
         return true;
     }
 
@@ -151,7 +150,7 @@ public:
         if (!GetHTTPResponseHeaderSize(handle, name, &needed) || size < needed) {
             return false;
         }
-        std::memcpy(buffer, Find(handle)->contentType.c_str(), needed);
+        std::memcpy(buffer, Find(handle)->responseHeaders[name].c_str(), needed);
         return true;
     }
 
@@ -253,6 +252,7 @@ public:
     float secondaryFraction = -1.0f;
     std::string secondaryText;
     double now = 0.0;
+    std::int64_t unixTime = 0;
     bool failWrites = false;
 
     ISteamHTTP* Http() override {
@@ -314,6 +314,10 @@ public:
 
     double Now() override {
         return now;
+    }
+
+    std::int64_t UnixTime() override {
+        return unixTime;
     }
 
     void TrackCall(SteamAPICall_t call) override {

@@ -42,6 +42,8 @@ public:
     virtual void IssueRetry() = 0;
     // Monotonic seconds.
     virtual double Now() = 0;
+    // Wall-clock seconds since the Unix epoch, for Retry-After dates.
+    virtual std::int64_t UnixTime() = 0;
     virtual void TrackCall(SteamAPICall_t call) = 0;
     // Stops delivery of a tracked call's result.
     virtual void UntrackCall(SteamAPICall_t call) = 0;
@@ -104,7 +106,7 @@ private:
 
     void StartRequests(ISteamHTTP& http, int maxActive);
     void FinishRequest(RequestId id, Outcome outcome, FailureReason reason, int status,
-                       std::optional<std::uint64_t> savedBytes);
+                       std::optional<std::uint64_t> savedBytes, std::optional<double> retryAfter = std::nullopt);
     void FailAllWithoutHttp();
     void RefreshProgress(ISteamHTTP* http);
     void FinishBatch();

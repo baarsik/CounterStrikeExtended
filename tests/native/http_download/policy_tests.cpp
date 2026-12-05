@@ -10,6 +10,9 @@ using namespace http_download;
 
 namespace {
 
+// Later than any retry delay, for tests where time does not matter.
+constexpr double kAnyTime = 1e9;
+
 void TestClamping() {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
@@ -138,7 +141,7 @@ void TestSchedulerFifoAndConcurrency() {
     CHECK_EQ(scheduler.TotalFiles(), 7);
     CHECK_EQ(scheduler.QueuedCount(), 7u);
 
-    std::vector<ActiveRequest> started = scheduler.Start(3);
+    std::vector<ActiveRequest> started = scheduler.Start(3, kAnyTime);
     CHECK_EQ(started.size(), 3u);
     CHECK_STR(started[0].file.gamePath, "f0");
     CHECK_STR(started[2].file.gamePath, "f2");
@@ -146,25 +149,25 @@ void TestSchedulerFifoAndConcurrency() {
     CHECK(started[0].id != kInvalidRequestId);
     CHECK(started[0].id != started[1].id);
     CHECK_EQ(scheduler.ActiveCount(), 3u);
-    CHECK_EQ(scheduler.Start(3).size(), 0u);
-    CHECK_EQ(scheduler.Start(0).size(), 0u);
+    CHECK_EQ(scheduler.Start(3, kAnyTime).size(), 0u);
+    CHECK_EQ(scheduler.Start(0, kAnyTime).size(), 0u);
 
-    CHECK(scheduler.Finish(started[1].id, Outcome::kSaved, 3) == FinishResult::kSaved);
-    CHECK(scheduler.Finish(started[1].id, Outcome::kSaved, 3) == FinishResult::kUnknown);
-    CHECK(scheduler.Finish(kInvalidRequestId, Outcome::kSaved, 3) == FinishResult::kUnknown);
+    CHECK(scheduler.Finish(started[1].id, Outcome::kSaved, 3, 0.0) == FinishResult::kSaved);
+    CHECK(scheduler.Finish(started[1].id, Outcome::kSaved, 3, 0.0) == FinishResult::kUnknown);
+    CHECK(scheduler.Finish(kInvalidRequestId, Outcome::kSaved, 3, 0.0) == FinishResult::kUnknown);
     CHECK(scheduler.FindActive(started[1].id) == nullptr);
     CHECK(scheduler.FindActive(started[0].id) != nullptr);
     CHECK_STR(scheduler.Active().front().file.gamePath, "f0");
 
-    std::vector<ActiveRequest> more = scheduler.Start(3);
+    std::vector<ActiveRequest> more = scheduler.Start(3, kAnyTime);
     CHECK_EQ(more.size(), 1u);
     CHECK_STR(more[0].file.gamePath, "f3");
     CHECK_STR(scheduler.Active().back().file.gamePath, "f3");
 
     // A retry goes to the tail behind f4..f6.
-    CHECK(scheduler.Finish(started[0].id, Outcome::kRetry, 3) == FinishResult::kRequeued);
+    CHECK(scheduler.Finish(started[0].id, Outcome::kRetry, 3, 0.0) == FinishResult::kRequeued);
     CHECK_EQ(scheduler.RemainingCount(), 6u);
-    std::vector<ActiveRequest> next = scheduler.Start(10);
+    std::vector<ActiveRequest> next = scheduler.Start(10, kAnyTime);
     CHECK_EQ(next.size(), 4u);
     CHECK_STR(next[0].file.gamePath, "f4");
     CHECK_STR(next[3].file.gamePath, "f0");
@@ -172,7 +175,7 @@ void TestSchedulerFifoAndConcurrency() {
     CHECK(next[3].id != started[0].id);
     CHECK_EQ(scheduler.TotalFiles(), 7);
 
-    CHECK(scheduler.Finish(started[2].id, Outcome::kFailed, 3) == FinishResult::kFailed);
+    CHECK(scheduler.Finish(started[2].id, Outcome::kFailed, 3, 0.0) == FinishResult::kFailed);
     CHECK_EQ(scheduler.FailedFiles(), 1);
     CHECK_EQ(scheduler.FailedPaths().size(), 1u);
     CHECK_STR(scheduler.FailedPaths()[0], "f2");
@@ -184,12 +187,12 @@ int AttemptsUntilFailed(int budget) {
     scheduler.Enqueue("a", 1);
     int attempts = 0;
     for (;;) {
-        std::vector<ActiveRequest> started = scheduler.Start(1);
+        std::vector<ActiveRequest> started = scheduler.Start(1, kAnyTime);
         if (started.empty()) {
             break;
         }
         ++attempts;
-        FinishResult result = scheduler.Finish(started[0].id, Outcome::kRetry, budget);
+        FinishResult result = scheduler.Finish(started[0].id, Outcome::kRetry, budget, 0.0);
         if (result == FinishResult::kFailed) {
             CHECK_EQ(scheduler.FailedFiles(), 1);
             CHECK(scheduler.Empty());
@@ -210,15 +213,101 @@ void TestSchedulerClear() {
     Scheduler scheduler;
     scheduler.Enqueue("a", 1);
     scheduler.Enqueue("b", 1);
-    std::vector<ActiveRequest> started = scheduler.Start(1);
+    std::vector<ActiveRequest> started = scheduler.Start(1, kAnyTime);
     scheduler.Clear();
     CHECK(scheduler.Empty());
     CHECK_EQ(scheduler.TotalFiles(), 0);
-    CHECK(scheduler.Finish(started[0].id, Outcome::kSaved, 3) == FinishResult::kUnknown);
+    CHECK(scheduler.Finish(started[0].id, Outcome::kSaved, 3, 0.0) == FinishResult::kUnknown);
     CHECK_EQ(scheduler.SavedFiles(), 0);
     scheduler.Enqueue("c", 1);
-    std::vector<ActiveRequest> again = scheduler.Start(1);
+    std::vector<ActiveRequest> again = scheduler.Start(1, kAnyTime);
     CHECK(again[0].id > started[0].id);
+}
+
+void TestRetryDelays() {
+    CHECK(RetryDelaySeconds(1, std::nullopt) == kRetryBaseDelaySeconds);
+    CHECK(RetryDelaySeconds(2, std::nullopt) == 2 * kRetryBaseDelaySeconds);
+    CHECK(RetryDelaySeconds(3, std::nullopt) == 4 * kRetryBaseDelaySeconds);
+    CHECK(RetryDelaySeconds(kMaxRetries, std::nullopt) == kMaxRetryDelaySeconds);
+    CHECK(RetryDelaySeconds(1000, std::nullopt) == kMaxRetryDelaySeconds);
+    // Retry-After replaces the backoff, within the cap.
+    CHECK(RetryDelaySeconds(3, 0.0) == 0.0);
+    CHECK(RetryDelaySeconds(1, 7.0) == 7.0);
+    CHECK(RetryDelaySeconds(1, 3600.0) == kMaxRetryDelaySeconds);
+    CHECK(RetryDelaySeconds(1, -5.0) == 0.0);
+}
+
+void TestSchedulerWaitsForRetries() {
+    Scheduler scheduler;
+    scheduler.Enqueue("a", 1);
+    scheduler.Enqueue("b", 1);
+    scheduler.Enqueue("c", 1);
+    std::vector<ActiveRequest> first = scheduler.Start(1, 0.0);
+    CHECK_STR(first[0].file.gamePath, "a");
+    CHECK(scheduler.Finish(first[0].id, Outcome::kRetry, 3, 10.0) == FinishResult::kRequeued);
+    CHECK(!scheduler.Empty());
+
+    // Waiting files are passed over; ready ones start in FIFO order.
+    std::vector<ActiveRequest> next = scheduler.Start(3, 10.0);
+    CHECK_EQ(next.size(), 2u);
+    CHECK_STR(next[0].file.gamePath, "b");
+    CHECK_STR(next[1].file.gamePath, "c");
+    CHECK_EQ(scheduler.Start(3, 10.0 + kRetryBaseDelaySeconds / 2).size(), 0u);
+    CHECK(scheduler.NextReadyTime().value() == 10.0 + kRetryBaseDelaySeconds);
+    std::vector<ActiveRequest> retried = scheduler.Start(3, 10.0 + kRetryBaseDelaySeconds);
+    CHECK_EQ(retried.size(), 1u);
+    CHECK_STR(retried[0].file.gamePath, "a");
+    CHECK(!scheduler.NextReadyTime().has_value());
+
+    // The second retry waits twice as long, or as long as Retry-After says.
+    CHECK(scheduler.Finish(retried[0].id, Outcome::kRetry, 3, 20.0) == FinishResult::kRequeued);
+    CHECK(scheduler.NextReadyTime().value() == 20.0 + 2 * kRetryBaseDelaySeconds);
+    std::vector<ActiveRequest> again = scheduler.Start(3, 30.0);
+    CHECK_EQ(again.size(), 1u);
+    CHECK(scheduler.Finish(again[0].id, Outcome::kRetry, 3, 30.0, 12.0) == FinishResult::kRequeued);
+    CHECK(scheduler.NextReadyTime().value() == 42.0);
+
+    // A waiting file can be forced to start.
+    CHECK_EQ(scheduler.Start(3, kAnyTime).size(), 1u);
+}
+
+void TestHttpDates() {
+    // RFC 9110 example.
+    CHECK_EQ(ParseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT").value(), 784111777);
+    CHECK_EQ(ParseHttpDate("Thu, 01 Jan 1970 00:00:00 GMT").value(), 0);
+    CHECK_EQ(ParseHttpDate("Tue, 29 Feb 2000 23:59:59 GMT").value(), 951868799);
+    CHECK_EQ(ParseHttpDate("Sat, 05 Dec 2026 14:30:00 GMT").value(), 1796481000);
+    CHECK(!ParseHttpDate("").has_value());
+    CHECK(!ParseHttpDate("Sun, 06 Nov 1994 08:49:37 UTC").has_value());
+    CHECK(!ParseHttpDate("Sunday, 06-Nov-94 08:49:37 GMT").has_value());
+    CHECK(!ParseHttpDate("Sun, 06 Foo 1994 08:49:37 GMT").has_value());
+    CHECK(!ParseHttpDate("Sun, 32 Nov 1994 08:49:37 GMT").has_value());
+    CHECK(!ParseHttpDate("Sun, 06 Nov 1994 24:00:00 GMT").has_value());
+    CHECK(!ParseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT ").has_value());
+
+    const std::int64_t now = 784111777;
+    CHECK(ParseRetryAfter("120", "", now).value() == 120.0);
+    CHECK(ParseRetryAfter(" 5 ", "", now).value() == 5.0);
+    CHECK(ParseRetryAfter("0", "", now).value() == 0.0);
+    CHECK(!ParseRetryAfter("", "", now).has_value());
+    CHECK(!ParseRetryAfter("-1", "", now).has_value());
+    CHECK(!ParseRetryAfter("1.5", "", now).has_value());
+    CHECK(!ParseRetryAfter("soon", "", now).has_value());
+    // Huge values saturate instead of overflowing.
+    CHECK(ParseRetryAfter("99999999999999999999999", "", now).value() > kMaxRetryDelaySeconds);
+    // A date is measured from the response's Date header when there is one, else from the local clock.
+    CHECK(ParseRetryAfter("Sun, 06 Nov 1994 08:50:07 GMT", "", now).value() == 30.0);
+    CHECK(ParseRetryAfter("Sun, 06 Nov 1994 08:50:07 GMT", "Sun, 06 Nov 1994 08:50:00 GMT", 0).value() == 7.0);
+    CHECK(ParseRetryAfter("Sun, 06 Nov 1994 08:50:07 GMT", "not a date", now).value() == 30.0);
+    CHECK(ParseRetryAfter("Sun, 06 Nov 1994 08:40:00 GMT", "", now).value() == 0.0);
+}
+
+void TestDecimalSeparator() {
+    CHECK(WidenNumber("1234.5", L",") == L"1234,5");
+    CHECK(WidenNumber("0.0 / 2.5", L",") == L"0,0 / 2,5");
+    CHECK(WidenNumber("12.3", L"") == L"12.3");
+    CHECK(WidenNumber("12.3", L"٫") == L"12٫3");
+    CHECK(WidenNumber("1:02:05", L",") == L"1:02:05");
 }
 
 void TestStatsSizes() {
@@ -340,11 +429,11 @@ void TestStatus() {
     scheduler.Enqueue("b", 0);
     scheduler.Enqueue("c", 0);
     scheduler.Enqueue("d", 0);
-    std::vector<ActiveRequest> started = scheduler.Start(2);
+    std::vector<ActiveRequest> started = scheduler.Start(2, kAnyTime);
     StatusValues status = ComputeStatus(scheduler, stats);
     CHECK_EQ(status.filesLeft, 4);
     CHECK_EQ(status.primaryPoint, 0);
-    scheduler.Finish(started[0].id, Outcome::kSaved, 3);
+    scheduler.Finish(started[0].id, Outcome::kSaved, 3, 0.0);
     stats.FinishActive(started[0].id, 0, 100);
     status = ComputeStatus(scheduler, stats);
     // No sizes known: file-count fallback.
@@ -360,7 +449,7 @@ void TestStatus() {
     sizedStats.AddExpected(300);
     sized.Enqueue("b", 700);
     sizedStats.AddExpected(700);
-    sized.Start(2);
+    sized.Start(2, kAnyTime);
     sizedStats.UpdateActive(sized.Active()[1].id, 350);
     status = ComputeStatus(sized, sizedStats);
     CHECK_EQ(status.primaryPoint, 350);
@@ -370,7 +459,7 @@ void TestStatus() {
     // Every file failed with no sizes known: the finished ratio still reaches the end.
     Scheduler failed;
     failed.Enqueue("a", 0);
-    failed.Finish(failed.Start(1)[0].id, Outcome::kFailed, 0);
+    failed.Finish(failed.Start(1, kAnyTime)[0].id, Outcome::kFailed, 0, 0.0);
     CHECK_EQ(ComputeStatus(failed, TransferStats()).primaryPoint, kProgressResolution);
 }
 
@@ -418,6 +507,10 @@ int main() {
     TestSchedulerFifoAndConcurrency();
     TestSchedulerRetryBudget();
     TestSchedulerClear();
+    TestRetryDelays();
+    TestSchedulerWaitsForRetries();
+    TestHttpDates();
+    TestDecimalSeparator();
     TestStatsSizes();
     TestStatsSpeed();
     TestStatsEtaFinished();

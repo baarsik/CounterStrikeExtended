@@ -30,6 +30,12 @@ constexpr int kDefaultMaxRetries = 3;
 constexpr int kMinRetries = 0;
 constexpr int kMaxRetries = 10;
 
+// A retried file waits kRetryBaseDelaySeconds before its first retry, doubling for each later retry, up to
+// kMaxRetryDelaySeconds. A Retry-After header replaces the backoff and is capped the same way, so a server cannot
+// hold the loading dialog for long.
+constexpr double kRetryBaseDelaySeconds = 1.0;
+constexpr double kMaxRetryDelaySeconds = 30.0;
+
 // A request with no network activity for this long fails with a retryable transport error.
 constexpr std::uint32_t kNetworkActivityTimeoutSeconds = 10;
 
@@ -83,6 +89,21 @@ enum class FailureReason {
 
 const char* DescribeFailure(FailureReason reason);
 
+// The wait before retry number retryNumber (1 for the first retry) of a file.
+double RetryDelaySeconds(int retryNumber, std::optional<double> retryAfterSeconds);
+
+// Seconds since the Unix epoch for an RFC 9110 IMF-fixdate such as "Sun, 06 Nov 1994 08:49:37 GMT". The obsolete
+// RFC 850 and asctime forms are rejected.
+std::optional<std::int64_t> ParseHttpDate(std::string_view text);
+
+// Seconds to wait for a Retry-After value: delay-seconds, or an HTTP date measured from the response's Date header
+// when it parses, otherwise from nowUnixSeconds. Dates in the past give zero.
+std::optional<double> ParseRetryAfter(std::string_view value, std::string_view dateHeader,
+                                      std::int64_t nowUnixSeconds);
+
+// Widens a formatted ASCII number, replacing '.' with the localized decimal separator unless it is empty.
+std::wstring WidenNumber(std::string_view ascii, std::wstring_view decimalSeparator);
+
 struct ResponseInfo {
     bool transportOk = false;
     int status = 0;
@@ -109,6 +130,8 @@ struct QueuedFile {
     std::string gamePath;
     std::uint32_t advertisedSize = 0;
     int retriesUsed = 0;
+    // A retried file does not start before this time.
+    double readyAt = 0.0;
 };
 
 struct ActiveRequest {
@@ -127,11 +150,17 @@ class Scheduler {
 public:
     void Enqueue(std::string gamePath, std::uint32_t advertisedSize);
 
-    // Moves queued files into the active set, oldest first, until maxActive requests are active.
-    std::vector<ActiveRequest> Start(int maxActive);
+    // Moves queued files that are ready at now into the active set, oldest first, until maxActive requests are
+    // active. Files waiting for a retry keep their place.
+    std::vector<ActiveRequest> Start(int maxActive, double now);
 
-    // Ends an active request. kRetry re-queues the file at the tail while it has retries left in retryBudget.
-    FinishResult Finish(RequestId id, Outcome outcome, int retryBudget);
+    // Ends an active request. kRetry re-queues the file at the tail while it has retries left in retryBudget, ready
+    // after RetryDelaySeconds from now.
+    FinishResult Finish(RequestId id, Outcome outcome, int retryBudget, double now,
+                        std::optional<double> retryAfterSeconds = std::nullopt);
+
+    // The earliest time a queued file may start, or empty when nothing is queued.
+    std::optional<double> NextReadyTime() const;
 
     const ActiveRequest* FindActive(RequestId id) const;
 
