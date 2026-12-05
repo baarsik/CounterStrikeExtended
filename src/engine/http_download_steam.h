@@ -1,0 +1,122 @@
+#pragma once
+
+// Steam HTTP client for resource downloads. It maps http_download policy decisions to ISteamHTTP requests and
+// reaches the engine only through HttpDownloadHost, so it can run against a fake ISteamHTTP in native tests.
+// See http_download_policy.h for provenance.
+
+#include "http_download_policy.h"
+#include "../external/steamworks/isteamhttp.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace http_download {
+
+class HttpDownloadHost {
+public:
+    virtual ~HttpDownloadHost() = default;
+
+    // May return null when Steam HTTP is unavailable.
+    virtual ISteamHTTP* Http() = 0;
+
+    virtual bool FileExists(const std::string& gamePath) = 0;
+    // Writes the whole file under GAMEDOWNLOAD, creating directories. A short write removes the partial file and
+    // returns false.
+    virtual bool SaveFile(const std::string& gamePath, const std::uint8_t* data, std::uint32_t size) = 0;
+    virtual bool IsSafePath(const std::string& gamePath) = 0;
+
+    // Lines without a trailing newline.
+    virtual void Print(const std::string& line) = 0;
+    virtual void DevPrint(const std::string& line) = 0;
+
+    virtual void StartProgress(const std::string& label, int points) = 0;
+    virtual void ContinueProgress(int point) = 0;
+    virtual void SetStatus(const StatusValues& status) = 0;
+    virtual void SetSecondary(float fraction, const std::string& text) = 0;
+    virtual void StopProgress() = 0;
+
+    virtual void IssueRetry() = 0;
+    // Monotonic seconds.
+    virtual double Now() = 0;
+    virtual void TrackCall(SteamAPICall_t call) = 0;
+};
+
+// The status line is refreshed at most this often.
+constexpr double kStatusRefreshSeconds = 0.25;
+
+// Longer Content-Type values are ignored.
+constexpr std::uint32_t kMaxContentTypeBytes = 256;
+
+class HttpDownloadClient {
+public:
+    explicit HttpDownloadClient(HttpDownloadHost& host);
+
+    // Stores the normalized base URL, or clears it when the location is unusable.
+    bool SetBaseUrl(std::string_view location);
+
+    bool HasBaseUrl() const {
+        return !m_baseUrl.empty();
+    }
+
+    const std::string& BaseUrl() const {
+        return m_baseUrl;
+    }
+
+    bool Available() const;
+
+    // Skips and reports unsafe paths.
+    bool Queue(const std::string& gamePath, std::uint32_t advertisedSize);
+
+    // Files queued or in flight.
+    std::size_t QueuedCount() const {
+        return m_scheduler.RemainingCount();
+    }
+
+    bool Running() const {
+        return m_running;
+    }
+
+    // Shows the HTTP loading dialog for the queued files. Nothing starts before this.
+    bool Begin();
+
+    // Starts requests, samples progress and finishes the batch, issuing retry once, when nothing is left.
+    void Update(int maxActive, int retryBudget);
+
+    void OnCompleted(const HTTPRequestCompleted_t& result, bool ioFailure);
+
+    // Releases every request and drops the batch without issuing retry.
+    void Stop();
+
+private:
+    struct OpenRequest {
+        RequestId id;
+        HTTPRequestHandle handle;
+    };
+
+    void StartRequests(ISteamHTTP& http, int maxActive);
+    void FinishRequest(RequestId id, Outcome outcome, FailureReason reason, int status,
+                       std::optional<std::uint64_t> savedBytes);
+    void FailAllWithoutHttp();
+    void RefreshProgress(ISteamHTTP* http);
+    void FinishBatch();
+    void ResetBatch();
+    bool OwnsHandle(HTTPRequestHandle handle) const;
+
+    HttpDownloadHost& m_host;
+    Scheduler m_scheduler;
+    TransferStats m_stats;
+    std::vector<OpenRequest> m_open;
+    std::string m_baseUrl;
+    int m_retryBudget = kDefaultMaxRetries;
+    int m_lastPoint = 0;
+    double m_startTime = 0.0;
+    double m_lastStatusTime = 0.0;
+    bool m_statusShown = false;
+    bool m_running = false;
+};
+
+} // namespace http_download
