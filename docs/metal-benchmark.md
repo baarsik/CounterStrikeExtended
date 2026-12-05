@@ -5,6 +5,9 @@ See the [compact-vertex measurements](metal-benchmark-2026-11-21.md) and
 21 November 2026. The
 [window-presentation measurements](metal-window-presentation-benchmark-2026-11-21.md)
 compare titled and borderless Metal replays at the same resolution.
+The [presentation and upload measurements](metal-presentation-benchmark-2026-12-05.md)
+from 5 December 2026 compare scene submission before drawable acquisition and
+texture patching against the previous renderer.
 
 Use an identical Counter-Strike demo and game assets in two **isolated, signed**
 macOS app copies. Overlay each app with the complete Release runtime from its
