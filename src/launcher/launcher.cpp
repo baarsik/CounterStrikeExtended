@@ -738,6 +738,7 @@ static bool RecoverFailedVideoStart()
 
 	const char* engine = registry->ReadString( "EngineDLL", "" );
 	bool accepted;
+	bool retryWindowed = false;
 
 	if ( CaseCompare( engine, kHardwareEngine ) == 0 )
 	{
@@ -750,9 +751,13 @@ static bool RecoverFailedVideoStart()
 		}
 		else
 		{
+			// No other renderer remains, so retry OpenGL in the safest mode: a small window.
+			width = DEFAULT_DISPLAY_WIDTH;
+			height = DEFAULT_DISPLAY_HEIGHT;
+			retryWindowed = true;
 			accepted = AskVideoChange(
 				"The game has detected that the previous attempt to start in OpenGL video mode failed.\n"
-				"The game will now try again at the desktop resolution." );
+				"The game will now try again in a window at 800x600." );
 		}
 	}
 	else
@@ -770,6 +775,10 @@ static bool RecoverFailedVideoStart()
 		return false;
 	}
 
+	if ( retryWindowed )
+	{
+		registry->WriteInt( "ScreenWindowed", 1 );
+	}
 	registry->WriteInt( "DisplayBPP", DISPLAY_BITS_PER_PIXEL );
 	registry->WriteInt( "DisplayHeight", height );
 	registry->WriteInt( "DisplayWidth", width );
