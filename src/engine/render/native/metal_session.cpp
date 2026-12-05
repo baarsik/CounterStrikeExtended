@@ -2472,6 +2472,23 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
                 destinationHeight = std::max(1u, static_cast<unsigned>(widthBySceneHeight / state.width));
             }
         }
+        if (destinationWidth == state.width && destinationHeight == state.height && width == state.width &&
+            height == state.height) {
+            // An unscaled single-sample scene needs an exact copy, which avoids a full-screen render pass.
+            auto* copy = SDL_BeginGPUCopyPass(command);
+            if (copy) {
+                SDL_GPUTextureLocation source{};
+                source.texture = state.color;
+                SDL_GPUTextureLocation destination{};
+                destination.texture = state.presented;
+                SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
+                SDL_EndGPUCopyPass(copy);
+                if (state.diagnosticsEnabled) {
+                    ++state.counters.copyPasses;
+                }
+                return;
+            }
+        }
         SDL_GPUBlitInfo info{};
         info.source.texture = state.color;
         info.source.w = state.width;
