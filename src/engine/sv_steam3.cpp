@@ -1600,6 +1600,8 @@ void Steam_GSTerminateGameConnection()
 
 void Steam_ShutdownClient()
 {
+	// HTTP downloads hold Steam HTTP handles and call results.
+	CL_HTTPShutdown();
 	s_Steam3Client.Shutdown();
 }
 

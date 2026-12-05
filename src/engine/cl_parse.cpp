@@ -923,7 +923,7 @@ void CL_ClearResourceLists()
 	CL_ClearResourceList( &cl.resourcesonhand );
 }
 
-qboolean CL_CheckFile( sizebuf_t* message, char* source )
+qboolean CL_CheckFile( sizebuf_t* message, char* source, int advertisedSize )
 {
 	char filename[MAX_PATH];
 	Q_strncpy( filename, source, sizeof( filename ) - 1 );
@@ -946,7 +946,7 @@ qboolean CL_CheckFile( sizebuf_t* message, char* source )
 		return true;
 	}
 	if ( CL_CanUseHTTPDownload() )
-		CL_QueueHTTPDownload( filename );
+		CL_QueueHTTPDownload( filename, advertisedSize );
 	else
 	{
 		MSG_WriteByte( message, clc_stringcmd );
@@ -993,14 +993,15 @@ void CL_BatchResourceRequest()
 			switch ( resource->type )
 			{
 			case t_sound:
-				onHand =
-					resource->szFileName[0] == '*' || CL_CheckFile( &message, va( "sound/%s", resource->szFileName ) );
+				onHand = resource->szFileName[0] == '*'
+					|| CL_CheckFile( &message, va( "sound/%s", resource->szFileName ), resource->nDownloadSize );
 				break;
 			case t_skin:
 				onHand = true;
 				break;
 			case t_model:
-				onHand = resource->szFileName[0] == '*' || CL_CheckFile( &message, resource->szFileName );
+				onHand = resource->szFileName[0] == '*'
+					|| CL_CheckFile( &message, resource->szFileName, resource->nDownloadSize );
 				break;
 			case t_decal:
 				onHand = HPAK_GetDataPointer( "custom.hpk", resource, nullptr, nullptr );
@@ -1016,7 +1017,7 @@ void CL_BatchResourceRequest()
 				break;
 			case t_generic:
 			case t_eventscript:
-				onHand = CL_CheckFile( &message, resource->szFileName );
+				onHand = CL_CheckFile( &message, resource->szFileName, resource->nDownloadSize );
 				break;
 			default:
 				break;
@@ -1028,12 +1029,10 @@ void CL_BatchResourceRequest()
 	}
 	if ( CL_GetDownloadQueueSize() > 0 )
 	{
-		char downloadUrl[MAX_DOWNLOAD_URL];
-		Q_memcpy( downloadUrl, cl.downloadUrl, sizeof( downloadUrl ) );
 		CL_MarkMapAsUsingHTTPDownload();
+		// The download client keeps its own copy of the location; this disconnect does not stop it.
 		CL_Disconnect();
-		StartLoadingProgressBar( downloadUrl, CL_GetDownloadQueueSize() );
-		SetLoadingProgressBarStatusText( "#GameUI_VerifyingAndDownloading" );
+		CL_BeginHTTPDownloads();
 	}
 	if ( cls.state == ca_disconnected )
 		return;
@@ -1212,6 +1211,7 @@ void CL_ParseResourceLocation()
 		std::strncpy( cl.downloadUrl, location, sizeof( cl.downloadUrl ) );
 		cl.downloadUrl[sizeof( cl.downloadUrl ) - 1] = 0;
 	}
+	CL_SetHTTPDownloadLocation( location );
 	Con_DPrintf( "Using %s as primary download location\n", cl.downloadUrl );
 }
 

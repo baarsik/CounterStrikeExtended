@@ -509,7 +509,7 @@ void		CL_ParseConsistencyInfo();
 void		CL_SendConsistencyInfo( sizebuf_t* message );
 void		CL_BatchResourceRequest();
 qboolean	CL_CheckCRCs( char* map );
-qboolean	CL_CheckFile( sizebuf_t* message, char* source );
+qboolean	CL_CheckFile( sizebuf_t* message, char* source, int advertisedSize );
 int			CL_EstimateNeededResources();
 void		CL_StartResourceDownloading( char* message, qboolean custom );
 qboolean	CL_PrecacheResources();
@@ -523,7 +523,11 @@ void		CL_HTTPStop_f();
 int			CL_GetDownloadQueueSize();
 void		CL_MarkMapAsUsingHTTPDownload();
 int			CL_CanUseHTTPDownload();
-void		CL_QueueHTTPDownload( char* filename );
+void		CL_QueueHTTPDownload( const char* filename, int advertisedSize );
+void		CL_BeginHTTPDownloads();
+void		CL_SetHTTPDownloadLocation( const char* location );
+void		CL_InitHTTPDownloads();
+void		CL_HTTPShutdown();
 
 //
 // cl_ents.c

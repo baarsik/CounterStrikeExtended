@@ -117,6 +117,14 @@
         "CSEStats_SpectatorHealthArmor" "%s1 | Здоровье %s2 | Броня %s3"
         "CSEStats_SpectatorArmor" "%s1 | Броня %s2"
 
+        // HTTP resource download status: files left, MB done, MB total, speed, time left.
+        "CSE_HttpDownload_Status" "Осталось файлов: %s1 · %s2 / %s3 МБ · %s4 · Осталось времени: %s5"
+        "CSE_HttpDownload_StatusNoEta" "Осталось файлов: %s1 · %s2 / %s3 МБ · %s4"
+        "CSE_Unit_KBps" "%s1 КБ/с"
+        "CSE_Unit_MBps" "%s1 МБ/с"
+        // Decimal separator for the sizes and speeds above.
+        "CSE_Number_DecimalSeparator" ","
+
         // ReGameDLL location chat and radio (mp_location_area_info with mp_chat_loc_fallback 0).
         // Values contain raw chat colour bytes: \x01 normal, \x03 player name, \x04 location.
         "Cstrike_Chat_CT_Loc" "(Спецназ) %s1 @ %s3 :  %s2"
