@@ -86,7 +86,6 @@ const char* DescribeFailure(FailureReason reason);
 struct ResponseInfo {
     bool transportOk = false;
     int status = 0;
-    std::string_view contentType;
     // The start of the body. Only the first kHtmlSniffBytes plus a document start are inspected.
     std::string_view body;
     std::uint64_t bodySize = 0;
@@ -97,8 +96,11 @@ struct Classification {
     FailureReason reason = FailureReason::kNone;
 };
 
-bool IsHtmlPath(std::string_view gamePath);
-bool LooksLikeHtml(std::string_view contentType, std::string_view body);
+// HTML and text resources may legitimately start with HTML markup.
+bool IsMarkupAllowedPath(std::string_view gamePath);
+// True when the body starts with an HTML doctype or <html> tag. Content-Type is not used: some hosts label every
+// file text/html.
+bool LooksLikeHtml(std::string_view body);
 
 // kSaved means the body may be written; the write itself can still fail.
 Classification Classify(const ResponseInfo& response, std::string_view gamePath);
@@ -188,6 +190,9 @@ public:
     void Reset();
 
     void AddExpected(std::uint64_t advertisedSize);
+
+    // Drops a permanently failed file's advertised size so it no longer holds back the bar and time left.
+    void RemoveExpected(std::uint64_t advertisedSize);
 
     // Records an active request's progress. Values below the last one for the request are ignored.
     void UpdateActive(RequestId id, std::uint64_t bytes);

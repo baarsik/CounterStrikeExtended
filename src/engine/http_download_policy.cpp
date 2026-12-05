@@ -11,7 +11,6 @@ namespace {
 
 constexpr std::string_view kHttpScheme = "http://";
 constexpr std::string_view kHttpsScheme = "https://";
-constexpr std::string_view kHtmlContentType = "text/html";
 constexpr std::string_view kDoctypeHtml = "<!doctype html";
 constexpr std::string_view kHtmlTag = "<html";
 constexpr std::string_view kUtf8ByteOrderMark = "\xEF\xBB\xBF";
@@ -26,7 +25,8 @@ constexpr int kLastServerErrorStatus = 599;
 constexpr int kSecondsPerMinute = 60;
 constexpr int kSecondsPerHour = 60 * kSecondsPerMinute;
 // The longest duration shown, 99:59:59.
-constexpr double kMaxDurationSeconds = 100.0 * kSecondsPerHour - 1.0;
+constexpr int kMaxDurationHours = 100;
+constexpr double kMaxDurationSeconds = static_cast<double>(kMaxDurationHours) * kSecondsPerHour - 1.0;
 
 constexpr char kHexDigits[] = "0123456789ABCDEF";
 constexpr int kHexDigitBits = 4;
@@ -60,16 +60,6 @@ bool StartsWithIgnoreCase(std::string_view text, std::string_view prefix) {
 
 bool IsHttpSpace(char value) {
     return value == ' ' || value == '\t' || value == '\r' || value == '\n' || value == '\f' || value == '\v';
-}
-
-std::string_view Trim(std::string_view text) {
-    while (!text.empty() && IsHttpSpace(text.front())) {
-        text.remove_prefix(1);
-    }
-    while (!text.empty() && IsHttpSpace(text.back())) {
-        text.remove_suffix(1);
-    }
-    return text;
 }
 
 bool IsUnreserved(unsigned char value) {
@@ -180,7 +170,7 @@ const char* DescribeFailure(FailureReason reason) {
     return "unknown error";
 }
 
-bool IsHtmlPath(std::string_view gamePath) {
+bool IsMarkupAllowedPath(std::string_view gamePath) {
     const std::size_t separator = gamePath.find_last_of("/\\");
     const std::string_view name = separator == std::string_view::npos ? gamePath : gamePath.substr(separator + 1);
     const std::size_t dot = name.rfind('.');
@@ -188,15 +178,11 @@ bool IsHtmlPath(std::string_view gamePath) {
         return false;
     }
     const std::string_view extension = name.substr(dot + 1);
-    return EqualsIgnoreCase(extension, "htm") || EqualsIgnoreCase(extension, "html");
+    return EqualsIgnoreCase(extension, "htm") || EqualsIgnoreCase(extension, "html") ||
+           EqualsIgnoreCase(extension, "txt");
 }
 
-bool LooksLikeHtml(std::string_view contentType, std::string_view body) {
-    const std::string_view mediaType = Trim(contentType.substr(0, contentType.find(';')));
-    if (EqualsIgnoreCase(mediaType, kHtmlContentType)) {
-        return true;
-    }
-
+bool LooksLikeHtml(std::string_view body) {
     if (StartsWithIgnoreCase(body, kUtf8ByteOrderMark)) {
         body.remove_prefix(kUtf8ByteOrderMark.size());
     }
@@ -221,7 +207,7 @@ Classification Classify(const ResponseInfo& response, std::string_view gamePath)
     if (response.bodySize == 0) {
         return {Outcome::kFailed, FailureReason::kEmptyBody};
     }
-    if (!IsHtmlPath(gamePath) && LooksLikeHtml(response.contentType, response.body)) {
+    if (!IsMarkupAllowedPath(gamePath) && LooksLikeHtml(response.body)) {
         return {Outcome::kFailed, FailureReason::kHtmlBody};
     }
     return {Outcome::kSaved, FailureReason::kNone};
@@ -295,6 +281,10 @@ void TransferStats::Reset() {
 
 void TransferStats::AddExpected(std::uint64_t advertisedSize) {
     m_expected += advertisedSize;
+}
+
+void TransferStats::RemoveExpected(std::uint64_t advertisedSize) {
+    m_expected -= std::min(m_expected, advertisedSize);
 }
 
 void TransferStats::UpdateActive(RequestId id, std::uint64_t bytes) {

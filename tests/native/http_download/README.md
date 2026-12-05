@@ -24,12 +24,15 @@ budget, byte accounting with zero and understated sizes, the windowed speed and 
 left, status values and the formatted numbers.
 
 `client_tests` covers request setup (headers, activity timeout, 64-bit context values),
-the concurrency limit, saving and releasing on success, retries after `ioFailure`, 503
-and send failures, permanent failures for 404, HTML pages, empty bodies, short writes and
-requests that cannot be created, unknown and stale completions, `Stop` with requests in
-flight followed by a late completion, missing Steam HTTP, exactly one `retry` per batch,
-the console summary, and the status, primary and secondary progress values.
+the concurrency limit, saving and releasing on success, retries after `ioFailure` with an
+invalid payload (resolved by call handle), 503 and send failures, permanent failures for
+404, HTML pages, empty bodies, failed saves and requests that cannot be created, unknown
+and stale completions, `Stop` and `Abandon` with requests in flight, missing Steam HTTP,
+exactly one `retry` per batch, the console summary, and the status, primary and secondary
+progress values.
 
 Limits: these tests use a synthetic clock and scripted responses. They do not cover
-Steam's HTTP stack, real network stalls, the loading dialog or the engine's file system;
-those are checked manually against a local HTTP server.
+Steam's HTTP stack, real network stalls, the loading dialog, the server/map marks or the
+engine host in `download.cpp`. In particular the fake host's `SaveFile` simulates a failed
+write; the real one (write length and size-after-close checks, partial-file removal) is
+not exercised here. Those are checked manually against a local HTTP server.

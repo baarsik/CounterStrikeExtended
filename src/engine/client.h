@@ -527,6 +527,7 @@ void		CL_QueueHTTPDownload( const char* filename, int advertisedSize );
 void		CL_BeginHTTPDownloads();
 void		CL_SetHTTPDownloadLocation( const char* location );
 void		CL_InitHTTPDownloads();
+void		CL_HTTPShutdown();
 
 //
 // cl_ents.c

@@ -1,8 +1,6 @@
 #include "http_download_steam.h"
 
 #include <algorithm>
-#include <cmath>
-#include <cstring>
 #include <limits>
 
 namespace http_download {
@@ -15,23 +13,6 @@ constexpr const char* kCacheControlValue = "no-cache";
 constexpr const char* kUserAgentHeader = "User-Agent";
 // The user agent the stock engine sends.
 constexpr const char* kUserAgentValue = "Half-Life";
-constexpr const char* kContentTypeHeader = "Content-Type";
-
-std::string ReadContentType(ISteamHTTP& http, HTTPRequestHandle handle) {
-    uint32 size = 0;
-    if (!http.GetHTTPResponseHeaderSize(handle, kContentTypeHeader, &size) || size == 0 ||
-        size > kMaxContentTypeBytes) {
-        return {};
-    }
-    std::vector<uint8> value(size);
-    if (!http.GetHTTPResponseHeaderValue(handle, kContentTypeHeader, value.data(), size)) {
-        return {};
-    }
-    const char* text = reinterpret_cast<const char*>(value.data());
-    const void* terminator = std::memchr(text, 0, size);
-    const std::size_t length = terminator != nullptr ? static_cast<const char*>(terminator) - text : size;
-    return std::string(text, length);
-}
 
 float ClampPercent(float percent) {
     if (!(percent > 0.0f)) {
@@ -134,39 +115,38 @@ void HttpDownloadClient::StartRequests(ISteamHTTP& http, int maxActive) {
             FinishRequest(request.id, Outcome::kRetry, FailureReason::kRequestFailed, 0, std::nullopt);
             continue;
         }
-        m_open.push_back({request.id, handle});
+        m_open.push_back({request.id, handle, call});
         m_host.TrackCall(call);
         m_host.DevPrint("Requesting HTTP download of " + url);
     }
 }
 
-void HttpDownloadClient::OnCompleted(const HTTPRequestCompleted_t& result, bool ioFailure) {
+void HttpDownloadClient::OnCompleted(const HTTPRequestCompleted_t& result, bool ioFailure, SteamAPICall_t call) {
     ISteamHTTP* http = m_host.Http();
     if (http == nullptr) {
         return;
     }
 
-    const RequestId id = result.m_ulContextValue;
-    const auto open = std::find_if(m_open.begin(), m_open.end(), [&](const OpenRequest& request) {
-        return request.id == id && request.handle == result.m_hRequest;
-    });
-    const ActiveRequest* active = open != m_open.end() ? m_scheduler.FindActive(id) : nullptr;
+    // The call handle identifies the request: Steam does not promise a valid payload with an I/O failure.
+    const auto open = std::find_if(m_open.begin(), m_open.end(),
+                                   [call](const OpenRequest& request) { return request.call == call; });
+    const ActiveRequest* active = open != m_open.end() ? m_scheduler.FindActive(open->id) : nullptr;
     if (active == nullptr) {
         // Late or foreign completions never touch a request this client still owns.
-        if (!OwnsHandle(result.m_hRequest)) {
+        if (!ioFailure && !OwnsHandle(result.m_hRequest)) {
             http->ReleaseHTTPRequest(result.m_hRequest);
         }
         return;
     }
 
+    const RequestId id = open->id;
     const HTTPRequestHandle handle = open->handle;
     m_open.erase(open);
     const std::string gamePath = active->file.gamePath;
-    const int status = static_cast<int>(result.m_eStatusCode);
+    const int status = ioFailure ? 0 : static_cast<int>(result.m_eStatusCode);
 
     Classification classification{Outcome::kRetry, FailureReason::kTransport};
     std::vector<uint8> body;
-    std::string contentType;
     bool bodyRead = true;
     if (!ioFailure && result.m_bRequestSuccessful) {
         uint32 bodySize = 0;
@@ -174,13 +154,11 @@ void HttpDownloadClient::OnCompleted(const HTTPRequestCompleted_t& result, bool 
             body.resize(bodySize);
             bodyRead = http->GetHTTPResponseBodyData(handle, body.data(), bodySize);
         }
-        contentType = ReadContentType(*http, handle);
     }
     if (!ioFailure && bodyRead) {
         ResponseInfo response;
         response.transportOk = result.m_bRequestSuccessful;
         response.status = status;
-        response.contentType = contentType;
         response.body = std::string_view(reinterpret_cast<const char*>(body.data()), body.size());
         response.bodySize = body.size();
         classification = Classify(response, gamePath);
@@ -207,7 +185,8 @@ void HttpDownloadClient::FinishRequest(RequestId id, Outcome outcome, FailureRea
         return;
     }
     const std::string gamePath = active->file.gamePath;
-    m_stats.FinishActive(id, active->file.advertisedSize, savedBytes);
+    const std::uint32_t advertisedSize = active->file.advertisedSize;
+    m_stats.FinishActive(id, advertisedSize, savedBytes);
 
     switch (m_scheduler.Finish(id, outcome, m_retryBudget)) {
         case FinishResult::kSaved:
@@ -217,6 +196,7 @@ void HttpDownloadClient::FinishRequest(RequestId id, Outcome outcome, FailureRea
             m_host.DevPrint("Retrying HTTP download of " + gamePath + ": " + FailureText(reason, status));
             break;
         case FinishResult::kFailed:
+            m_stats.RemoveExpected(advertisedSize);
             m_host.Print("HTTP download of " + gamePath + " failed: " + FailureText(reason, status));
             break;
         case FinishResult::kUnknown:
@@ -226,7 +206,7 @@ void HttpDownloadClient::FinishRequest(RequestId id, Outcome outcome, FailureRea
 
 void HttpDownloadClient::FailAllWithoutHttp() {
     // Without Steam HTTP the open handles cannot be released, and no completion will arrive for them.
-    m_open.clear();
+    ReleaseOpen();
     while (!m_scheduler.Active().empty()) {
         const RequestId id = m_scheduler.Active().front().id;
         FinishRequest(id, Outcome::kFailed, FailureReason::kRequestFailed, 0, std::nullopt);
@@ -282,18 +262,14 @@ void HttpDownloadClient::FinishBatch() {
     m_host.IssueRetry();
 }
 
-void HttpDownloadClient::Stop() {
-    ISteamHTTP* http = m_host.Http();
+bool HttpDownloadClient::Stop() {
     for (const OpenRequest& open : m_open) {
         const ActiveRequest* active = m_scheduler.FindActive(open.id);
         if (active != nullptr) {
             m_host.DevPrint("Aborting HTTP download of " + active->file.gamePath);
         }
-        if (http != nullptr) {
-            http->ReleaseHTTPRequest(open.handle);
-        }
     }
-    m_open.clear();
+    ReleaseOpen();
 
     const bool wasRunning = m_running;
     ResetBatch();
@@ -301,6 +277,23 @@ void HttpDownloadClient::Stop() {
         m_host.StopProgress();
         m_host.Print("HTTP downloads stopped.");
     }
+    return wasRunning;
+}
+
+void HttpDownloadClient::Abandon() {
+    ReleaseOpen();
+    ResetBatch();
+}
+
+void HttpDownloadClient::ReleaseOpen() {
+    ISteamHTTP* http = m_host.Http();
+    for (const OpenRequest& open : m_open) {
+        m_host.UntrackCall(open.call);
+        if (http != nullptr) {
+            http->ReleaseHTTPRequest(open.handle);
+        }
+    }
+    m_open.clear();
 }
 
 void HttpDownloadClient::ResetBatch() {

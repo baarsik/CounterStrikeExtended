@@ -56,7 +56,8 @@ constexpr std::size_t kMaxUtf8SequenceBytes = 4;
 
 template <class T, class P> class CMultipleCallResults : public CCallbackBase {
 public:
-    using func_t = void (T::*)(P*, bool);
+    // The call handle identifies the request when an I/O failure leaves the payload invalid.
+    using func_t = void (T::*)(P*, bool, SteamAPICall_t);
 
     CMultipleCallResults(T* object, func_t function)
         : m_object(object), m_function(function) {
@@ -75,8 +76,14 @@ public:
         SteamAPI_RegisterCallResult(this, call);
     }
 
+    void Untrack(SteamAPICall_t call) {
+        if (m_calls.erase(call) != 0) {
+            SteamAPI_UnregisterCallResult(this, call);
+        }
+    }
+
     void Run(void* param) override {
-        (m_object->*m_function)(static_cast<P*>(param), false);
+        (m_object->*m_function)(static_cast<P*>(param), false, 0);
     }
 
     void Run(void* param, bool ioFailure, SteamAPICall_t call) override {
@@ -86,7 +93,7 @@ public:
 #if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE) && defined(CSE_OWNED_STEAM_PROVIDER)
         CseSteamCallResultDelivered(this, call);
 #endif
-        (m_object->*m_function)(static_cast<P*>(param), ioFailure);
+        (m_object->*m_function)(static_cast<P*>(param), ioFailure, call);
     }
 
     int GetCallbackSizeBytes() override {
@@ -180,10 +187,9 @@ public:
         return m_client;
     }
 
-    void OnHTTPRequestCompleted(HTTPRequestCompleted_t* result, bool ioFailure) {
-        if (result != nullptr) {
-            m_client.OnCompleted(*result, ioFailure);
-        }
+    void OnHTTPRequestCompleted(HTTPRequestCompleted_t* result, bool ioFailure, SteamAPICall_t call) {
+        const HTTPRequestCompleted_t empty{};
+        m_client.OnCompleted(result != nullptr ? *result : empty, ioFailure || result == nullptr, call);
     }
 
     bool HasMapBeenDownloadedFromServer(const std::string& serverMapName) const {
@@ -196,13 +202,26 @@ public:
     }
 
     void MarkMapAsDownloadedFromServer(const std::string& serverMapName) {
+        m_batchMark = serverMapName;
         if (!HasMapBeenDownloadedFromServer(serverMapName)) {
             m_downloadedMaps.push_back(serverMapName);
         }
     }
 
+    // An interrupted batch never reached its retry, so its server/map pair may use HTTP again.
+    void UnmarkInterruptedBatch() {
+        for (auto it = m_downloadedMaps.begin(); it != m_downloadedMaps.end(); ++it) {
+            if (_stricmp(it->c_str(), m_batchMark.c_str()) == 0) {
+                m_downloadedMaps.erase(it);
+                break;
+            }
+        }
+        m_batchMark.clear();
+    }
+
     void ClearDownloads() {
         m_downloadedMaps.clear();
+        m_batchMark.clear();
     }
 
     ISteamHTTP* Http() override {
@@ -240,7 +259,8 @@ public:
         const int length = static_cast<int>(size);
         const int written = FS_Write(data, length, 1, file);
         FS_Close(file);
-        if (written != length) {
+        // The size check also catches buffered data that failed to reach the disk when the file was closed.
+        if (written != length || FS_FileSize(gamePath.c_str()) != size) {
             FS_RemoveFile(gamePath.c_str(), kDownloadPathId);
             return false;
         }
@@ -293,10 +313,15 @@ public:
         m_callResults.Track(call);
     }
 
+    void UntrackCall(SteamAPICall_t call) override {
+        m_callResults.Untrack(call);
+    }
+
 private:
     http_download::HttpDownloadClient m_client;
     CMultipleCallResults<DownloadManager, HTTPRequestCompleted_t> m_callResults;
     std::vector<std::string> m_downloadedMaps;
+    std::string m_batchMark;
 };
 
 DownloadManager TheDownloadManager;
@@ -332,13 +357,21 @@ void CL_HTTPUpdate() {
                                        http_download::ClampMaxRetries(http_max_requests_retries.value));
 }
 
+// Keeps the server/map marks of finished batches, so the batch's own retry falls back to UDP.
 void CL_HTTPStop_f() {
-    TheDownloadManager.Client().Stop();
+    if (TheDownloadManager.Client().Stop()) {
+        TheDownloadManager.UnmarkInterruptedBatch();
+    }
 }
 
 void CL_HTTPCancel_f() {
     TheDownloadManager.Client().Stop();
     TheDownloadManager.ClearDownloads();
+}
+
+// Releases requests and call results before the Steam API shuts down. The console and GameUI may already be gone.
+void CL_HTTPShutdown() {
+    TheDownloadManager.Client().Abandon();
 }
 
 int CL_GetDownloadQueueSize() {

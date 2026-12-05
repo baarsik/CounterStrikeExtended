@@ -60,11 +60,10 @@ void TestBuildRequestUrl() {
     CHECK_STR(BuildRequestUrl(base, "a+b&c=d;e"), "http://host/cstrike/a%2Bb%26c%3Dd%3Be");
 }
 
-ResponseInfo Response(bool transportOk, int status, std::string_view body, std::string_view type = {}) {
+ResponseInfo Response(bool transportOk, int status, std::string_view body) {
     ResponseInfo response;
     response.transportOk = transportOk;
     response.status = status;
-    response.contentType = type;
     response.body = body;
     response.bodySize = body.size();
     return response;
@@ -95,15 +94,6 @@ void TestClassification() {
     CheckClass(Classify(Response(true, 600, {}), "maps/a.bsp"), Outcome::kFailed, FailureReason::kHttpStatus);
     CheckClass(Classify(Response(true, 200, {}), "maps/a.bsp"), Outcome::kFailed, FailureReason::kEmptyBody);
 
-    // HTML by content type, with parameters and any case.
-    CheckClass(Classify(Response(true, 200, data, "text/html"), "maps/a.bsp"), Outcome::kFailed,
-               FailureReason::kHtmlBody);
-    CheckClass(Classify(Response(true, 200, data, " Text/HTML; charset=utf-8"), "maps/a.bsp"), Outcome::kFailed,
-               FailureReason::kHtmlBody);
-    CheckClass(Classify(Response(true, 200, data, "text/htmlx"), "maps/a.bsp"), Outcome::kSaved,
-               FailureReason::kNone);
-    CheckClass(Classify(Response(true, 200, data, "application/octet-stream"), "maps/a.bsp"), Outcome::kSaved,
-               FailureReason::kNone);
     // HTML by sniffing, after whitespace and a UTF-8 byte order mark.
     CheckClass(Classify(Response(true, 200, "<!DOCTYPE html><p>404"), "maps/a.bsp"), Outcome::kFailed,
                FailureReason::kHtmlBody);
@@ -119,22 +109,24 @@ void TestClassification() {
     const std::string farHtml = std::string(kHtmlSniffBytes + 1, ' ') + "<html>";
     CheckClass(Classify(Response(true, 200, farHtml), "maps/a.bsp"), Outcome::kSaved, FailureReason::kNone);
 
-    // HTML files may be HTML.
-    CheckClass(Classify(Response(true, 200, "<html>", "text/html"), "motd.html"), Outcome::kSaved,
-               FailureReason::kNone);
-    CheckClass(Classify(Response(true, 200, "<html>", "text/html"), "help\\Page.HTM"), Outcome::kSaved,
+    // HTML and text files may contain HTML.
+    CheckClass(Classify(Response(true, 200, "<html>"), "motd.html"), Outcome::kSaved, FailureReason::kNone);
+    CheckClass(Classify(Response(true, 200, "<html>"), "help\\Page.HTM"), Outcome::kSaved, FailureReason::kNone);
+    CheckClass(Classify(Response(true, 200, "<!DOCTYPE html>"), "readme.TXT"), Outcome::kSaved,
                FailureReason::kNone);
     CheckClass(Classify(Response(true, 200, "<html>"), "page.html.bsp"), Outcome::kFailed, FailureReason::kHtmlBody);
     CheckClass(Classify(Response(true, 200, "<html>"), "html"), Outcome::kFailed, FailureReason::kHtmlBody);
 
     // Status checks win over body checks.
-    CheckClass(Classify(Response(true, 503, "<html>", "text/html"), "maps/a.bsp"), Outcome::kRetry,
+    CheckClass(Classify(Response(true, 503, "<html>"), "maps/a.bsp"), Outcome::kRetry,
                FailureReason::kHttpStatus);
 
-    CHECK(IsHtmlPath("a.htm"));
-    CHECK(IsHtmlPath("a/b.HtMl"));
-    CHECK(!IsHtmlPath("a.xhtml"));
-    CHECK(!IsHtmlPath(".html/a"));
+    CHECK(IsMarkupAllowedPath("a.htm"));
+    CHECK(IsMarkupAllowedPath("a/b.HtMl"));
+    CHECK(IsMarkupAllowedPath("a/b.txt"));
+    CHECK(!IsMarkupAllowedPath("a.xhtml"));
+    CHECK(!IsMarkupAllowedPath(".html/a"));
+    CHECK(!IsMarkupAllowedPath("a.txt.wad"));
     CHECK(std::string(DescribeFailure(FailureReason::kHtmlBody)).size() > 0);
 }
 
@@ -273,7 +265,19 @@ void TestStatsSizes() {
     CHECK_EQ(unknown.Done(), 250u);
     CHECK_EQ(unknown.Total(), 250u);
 
-    // Totals never shrink.
+    // A permanently failed file's size leaves the total, never below what is done.
+    TransferStats failed;
+    failed.AddExpected(300);
+    failed.AddExpected(700);
+    failed.FinishActive(1, 300, 300);
+    failed.RemoveExpected(700);
+    CHECK_EQ(failed.Total(), 300u);
+    CHECK(failed.HasExpectedSize());
+    failed.RemoveExpected(10000);
+    CHECK(!failed.HasExpectedSize());
+    CHECK_EQ(failed.Total(), 300u);
+
+    // Overstated sizes keep the total.
     TransferStats overstated;
     overstated.AddExpected(1000);
     overstated.FinishActive(4, 1000, 10);

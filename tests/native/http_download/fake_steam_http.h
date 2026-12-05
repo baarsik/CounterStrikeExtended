@@ -242,6 +242,7 @@ public:
     std::vector<std::string> printed;
     std::vector<std::string> devPrinted;
     std::vector<SteamAPICall_t> tracked;
+    std::vector<SteamAPICall_t> untracked;
     std::vector<int> points;
     std::vector<http_download::StatusValues> statuses;
     std::string progressLabel;
@@ -317,6 +318,10 @@ public:
 
     void TrackCall(SteamAPICall_t call) override {
         tracked.push_back(call);
+    }
+
+    void UntrackCall(SteamAPICall_t call) override {
+        untracked.push_back(call);
     }
 
     bool Printed(const std::string& fragment) const {

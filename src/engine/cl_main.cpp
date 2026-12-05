@@ -947,8 +947,8 @@ void CL_Connect_f()
 	if ( !server )
 		return;
 
-	// Abort HTTP downloads without issuing retry. The server/map marks stay: the download client's own retry
-	// arrives here as connect, and clearing them would request failed files over HTTP again instead of UDP.
+	// Abort HTTP downloads without issuing retry. A finished batch keeps its server/map mark: the download client's
+	// own retry arrives here as connect, and clearing it would request failed files over HTTP again instead of UDP.
 	CL_HTTPStop_f();
 
 	Q_strncpy( name, server, sizeof( name ) );
@@ -1762,7 +1762,7 @@ cvar_t cl_skipvid = { "cl_skipvid", "0" };
 
 void CL_Disconnect_f()
 {
-	// Only the typed command stops HTTP downloads; CL_Disconnect runs while a download batch starts.
+	// The disconnect command stops HTTP downloads. CL_Disconnect alone does not: it runs as a download batch starts.
 	CL_HTTPStop_f();
 	CL_Disconnect();
 

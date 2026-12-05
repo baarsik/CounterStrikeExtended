@@ -50,7 +50,17 @@ struct Fixture {
         result.m_bRequestSuccessful = transportOk;
         result.m_eStatusCode = static_cast<EHTTPStatusCode>(status);
         result.m_unBodySize = static_cast<uint32>(request.body.size());
-        client.OnCompleted(result, ioFailure);
+        client.OnCompleted(result, ioFailure, request.call);
+    }
+
+    // Steam does not promise a valid payload with an I/O failure; only the call handle identifies the request.
+    void FailIo(const FakeRequest& request) {
+        HTTPRequestCompleted_t garbage{};
+        garbage.m_hRequest = 0xDEADu;
+        garbage.m_ulContextValue = 0xBADC0DEull;
+        garbage.m_bRequestSuccessful = true;
+        garbage.m_eStatusCode = k_EHTTPStatusCode200OK;
+        client.OnCompleted(garbage, true, request.call);
     }
 
     void Succeed(const std::string& suffix, const std::string& body) {
@@ -156,8 +166,9 @@ void TestIoFailureReleasesAndRetries() {
     f.client.Begin();
     f.client.Update(5, 3);
     FakeRequest& first = f.Request("maps/a.bsp");
-    f.Complete(first, 0, true, false);
+    f.FailIo(first);
     CHECK_EQ(f.http.ReleasesOf(first.handle), 1);
+    CHECK_EQ(f.http.ReleasesOf(0xDEADu), 0);
     CHECK_EQ(f.host.retries, 0);
     f.client.Update(5, 3);
     CHECK_EQ(f.RequestsFor("maps/a.bsp"), 2);
@@ -212,16 +223,17 @@ void TestHtmlRejected() {
     f.client.Update(5, 3);
     f.Succeed("maps/a.bsp", "  <!DOCTYPE html><title>Not found</title>");
     f.Succeed("motd.html", "<html>welcome</html>");
+    // Some hosts label every file text/html; only the body decides.
     FakeRequest& typed = f.Request("gfx/b.tga");
     typed.contentType = "text/html; charset=UTF-8";
     f.Succeed("gfx/b.tga", "binary");
     f.client.Update(5, 3);
     CHECK_EQ(f.host.files.count("maps/a.bsp"), 0u);
-    CHECK_EQ(f.host.files.count("gfx/b.tga"), 0u);
+    CHECK_STR(f.host.files["gfx/b.tga"], "binary");
     CHECK_STR(f.host.files["motd.html"], "<html>welcome</html>");
     CHECK_EQ(f.RequestsFor("maps/a.bsp"), 1);
     CHECK(f.host.Printed("HTTP download of maps/a.bsp failed: server returned an HTML page"));
-    CHECK(f.host.Printed("2 files failed"));
+    CHECK(f.host.Printed("1 file failed"));
 }
 
 void TestShortWriteFails() {
@@ -258,26 +270,28 @@ void TestUnknownAndStaleContexts() {
     FakeRequest& request = f.Request("maps/a.bsp");
     request.body = "data";
 
-    // A completion with an unknown context for a handle this client does not own is released and ignored.
+    // A completion for an unknown call naming a handle this client does not own is released and ignored.
     FakeRequest stray;
     stray.handle = 9999;
-    stray.context = 424242;
+    stray.context = request.context;
+    stray.call = 777;
     f.Complete(stray, kStatusOk);
     CHECK_EQ(f.http.ReleasesOf(9999), 1);
     CHECK_EQ(f.host.files.count("maps/a.bsp"), 0u);
 
-    // A completion naming an owned handle with the wrong context is ignored without releasing that handle.
-    FakeRequest wrongContext = request;
-    wrongContext.context = request.context + 1;
-    f.Complete(wrongContext, kStatusOk);
+    // An unknown call naming an owned handle never releases that handle.
+    FakeRequest wrongCall = request;
+    wrongCall.call = request.call + 1;
+    f.Complete(wrongCall, kStatusOk);
     CHECK_EQ(f.http.ReleasesOf(request.handle), 0);
     CHECK_EQ(f.host.files.count("maps/a.bsp"), 0u);
 
-    // Zero is never a request ID.
-    FakeRequest zero;
-    zero.handle = 9998;
-    f.Complete(zero, kStatusOk);
-    CHECK_EQ(f.http.ReleasesOf(9998), 1);
+    // An I/O failure for an unknown call releases nothing: its payload may be invalid.
+    FakeRequest unknownIo;
+    unknownIo.call = 778;
+    f.FailIo(unknownIo);
+    CHECK_EQ(f.http.ReleasesOf(0xDEADu), 0);
+    CHECK_EQ(f.http.ReleasesOf(request.handle), 0);
 
     f.Complete(request, kStatusOk);
     CHECK_EQ(f.http.ReleasesOf(request.handle), 1);
@@ -299,9 +313,12 @@ void TestStopReleasesAndIgnoresLateCompletion() {
     CHECK_EQ(f.http.Open(), 2);
     FakeRequest late = f.Request("maps/a.bsp");
     late.body = "data";
-    f.client.Stop();
+    CHECK(f.client.Stop());
     CHECK_EQ(f.http.Open(), 0);
     CHECK_EQ(f.http.ReleasesOf(late.handle), 1);
+    // Stopped calls no longer deliver results.
+    CHECK_EQ(f.host.untracked.size(), 2u);
+    CHECK_EQ(f.host.untracked[0], f.http.requests[0].call);
     CHECK_EQ(f.host.stops, 1);
     CHECK_EQ(f.host.retries, 0);
     CHECK(!f.client.Running());
@@ -315,7 +332,7 @@ void TestStopReleasesAndIgnoresLateCompletion() {
     CHECK_EQ(f.http.requests.size(), 2u);
 
     // Stop with nothing running does not touch the dialog.
-    f.client.Stop();
+    CHECK(!f.client.Stop());
     CHECK_EQ(f.host.stops, 1);
 
     // A new batch after Stop uses fresh request IDs.
@@ -326,6 +343,33 @@ void TestStopReleasesAndIgnoresLateCompletion() {
     f.Succeed("maps/d.bsp", "d");
     f.client.Update(2, 3);
     CHECK_EQ(f.host.retries, 1);
+}
+
+void TestAbandonIsQuiet() {
+    Fixture f;
+    f.client.Queue("maps/a.bsp", 10);
+    f.client.Begin();
+    f.client.Update(5, 3);
+    const std::size_t printed = f.host.printed.size();
+    f.client.Abandon();
+    CHECK_EQ(f.http.Open(), 0);
+    CHECK_EQ(f.host.untracked.size(), 1u);
+    CHECK_EQ(f.host.stops, 0);
+    CHECK_EQ(f.host.printed.size(), printed);
+    CHECK_EQ(f.host.retries, 0);
+    CHECK(!f.client.Running());
+}
+
+void TestFailedFileLeavesTotal() {
+    Fixture f;
+    f.client.Queue("maps/missing.bsp", 700);
+    f.client.Queue("maps/a.bsp", 300);
+    f.client.Begin();
+    f.client.Update(1, 3);
+    f.Complete(f.Request("maps/missing.bsp"), kStatusNotFound);
+    f.host.now = 1.0;
+    f.client.Update(1, 3);
+    CHECK_EQ(f.host.statuses.back().totalBytes, 300u);
 }
 
 void TestStopBeforeBegin() {
@@ -349,7 +393,7 @@ void TestWithoutSteamHttp() {
     CHECK(!f.client.Running());
     CHECK_EQ(f.host.retries, 1);
     CHECK(f.host.Printed("2 files failed"));
-    f.client.OnCompleted(HTTPRequestCompleted_t{}, false);
+    f.client.OnCompleted(HTTPRequestCompleted_t{}, false, 1);
     f.client.Stop();
     CHECK_EQ(f.host.retries, 1);
 }
@@ -484,6 +528,8 @@ int main() {
     TestUnknownAndStaleContexts();
     TestStopReleasesAndIgnoresLateCompletion();
     TestStopBeforeBegin();
+    TestAbandonIsQuiet();
+    TestFailedFileLeavesTotal();
     TestWithoutSteamHttp();
     TestSteamHttpLostMidBatch();
     TestCreateAndSendFailures();

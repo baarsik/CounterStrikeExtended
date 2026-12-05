@@ -43,13 +43,12 @@ public:
     // Monotonic seconds.
     virtual double Now() = 0;
     virtual void TrackCall(SteamAPICall_t call) = 0;
+    // Stops delivery of a tracked call's result.
+    virtual void UntrackCall(SteamAPICall_t call) = 0;
 };
 
 // The primary point and status line are refreshed at most this often.
 constexpr double kStatusRefreshSeconds = 0.25;
-
-// Longer Content-Type values are ignored.
-constexpr std::uint32_t kMaxContentTypeBytes = 256;
 
 class HttpDownloadClient {
 public:
@@ -86,15 +85,21 @@ public:
     // Starts requests, samples progress and finishes the batch, issuing retry once, when nothing is left.
     void Update(int maxActive, int retryBudget);
 
-    void OnCompleted(const HTTPRequestCompleted_t& result, bool ioFailure);
+    // The call is the tracked SteamAPICall_t; the result payload is not used when ioFailure is set.
+    void OnCompleted(const HTTPRequestCompleted_t& result, bool ioFailure, SteamAPICall_t call);
 
-    // Releases every request and drops the batch without issuing retry.
-    void Stop();
+    // Releases every request and drops the batch without issuing retry. Returns true when a running batch was
+    // interrupted.
+    bool Stop();
+
+    // Like Stop, without console or loading-dialog calls, for Steam shutdown.
+    void Abandon();
 
 private:
     struct OpenRequest {
         RequestId id;
         HTTPRequestHandle handle;
+        SteamAPICall_t call;
     };
 
     void StartRequests(ISteamHTTP& http, int maxActive);
@@ -104,6 +109,7 @@ private:
     void RefreshProgress(ISteamHTTP* http);
     void FinishBatch();
     void ResetBatch();
+    void ReleaseOpen();
     bool OwnsHandle(HTTPRequestHandle handle) const;
 
     HttpDownloadHost& m_host;
