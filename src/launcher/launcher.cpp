@@ -50,8 +50,6 @@ namespace
 
 #define DEFAULT_DISPLAY_WIDTH		800
 #define DEFAULT_DISPLAY_HEIGHT		600
-#define SOFTWARE_DISPLAY_WIDTH		1024
-#define SOFTWARE_DISPLAY_HEIGHT		764
 #define DISPLAY_BITS_PER_PIXEL		32
 #define EXECUTABLE_EXTENSION_LENGTH	( sizeof( ".exe" ) - 1 )
 
@@ -62,11 +60,6 @@ namespace
 #define LAUNCHER_PATH_SEPARATOR		( (char)'\\' )
 
 const char kHardwareEngine[] = "hw.dll";
-#if INTPTR_MAX > INT32_MAX
-const char kSoftwareEngine[] = "swds.dll";
-#else
-const char kSoftwareEngine[] = "sw.dll";
-#endif
 const char kFileSystemModule[] = "filesystem_stdio.dll";
 const char kThisExecutable[] = "hl.exe";
 const char kLauncherMutex[] = "ValveHalfLifeLauncherMutex";
@@ -80,12 +73,10 @@ const char kSteamRegistryKey[] = "Software\\Valve\\Steam";
 
 #if defined(__APPLE__)
 const char kHardwareEngine[] = "hw.dylib";
-const char kSoftwareEngine[] = "swds.dylib";
 const char kFileSystemModule[] = "filesystem_stdio.dylib";
 const char kThisExecutable[] = "hl";
 #else
 const char kHardwareEngine[] = "hw.so";
-const char kSoftwareEngine[] = "sw.so";
 const char kFileSystemModule[] = "filesystem_stdio.so";
 const char kThisExecutable[] = "hl_linux";
 #endif
@@ -164,39 +155,11 @@ void* ModuleSymbol( void* module, const char* name )
 #endif
 }
 
-bool SoftwareRendererRequested() {
-    return cmdline->CheckParm("-soft", nullptr) || cmdline->CheckParm("-software", nullptr);
-}
-
+// The software client renderer has been removed. Older installs may still have
+// a software engine saved as EngineDLL; the hardware engine replaces it.
 const char* SelectEngineDll()
 {
-	const char* stored = registry->ReadString( "EngineDLL", kHardwareEngine );
-	const char* selected = kHardwareEngine;
-
-	if ( CaseCompare( stored, kHardwareEngine ) == 0 )
-	{
-		selected = kHardwareEngine;
-	}
-    else if (CaseCompare(stored, kSoftwareEngine) == 0
-#if defined(__APPLE__) || (defined(_WIN32) && INTPTR_MAX > INT32_MAX)
-        // The engine's retained video settings persist the Win32 renderer names.
-        || CaseCompare(stored, "sw.dll") == 0
-#endif
-    ) {
-        selected = kSoftwareEngine;
-    }
-
-    if (SoftwareRendererRequested()) {
-        selected = kSoftwareEngine;
-    } else if (cmdline->CheckParm("-gl", nullptr) != nullptr || cmdline->CheckParm("-d3d", nullptr) != nullptr
-#if defined(__APPLE__)
-        || cmdline->CheckParm("-metal", nullptr) != nullptr
-#endif
-    ) {
-        selected = kHardwareEngine;
-    }
-
-	return selected;
+	return kHardwareEngine;
 }
 
 #if defined(__APPLE__)
@@ -204,7 +167,7 @@ const char* SelectEngineDll()
 // both the canonical line and native argv for every other requested mode.
 bool ReplacesNativeMode(const char* parameter, const std::vector<std::string>& generated) {
     static const std::vector<std::vector<std::string>> groups{
-        {"-soft", "-software", "-gl", "-d3d", "-metal"},
+        {"-gl", "-d3d", "-metal"},
         {"-sw", "-startwindowed", "-windowed", "-window", "-full", "-fullscreen"},
         {"-w", "-width"},
         {"-h", "-height"}
@@ -237,8 +200,6 @@ void StripLaunchParameters( const char* newCommand )
 		"-window",
 		"-full",
 		"-fullscreen",
-		"-soft",
-		"-software",
 		"-gl",
 		"-d3d",
 #if defined(__APPLE__)
@@ -786,20 +747,18 @@ static bool RecoverFailedVideoStart()
 		}
 		else
 		{
-			registry->WriteString( "EngineDLL", kSoftwareEngine );
 			accepted = AskVideoChange(
 				"The game has detected that the previous attempt to start in OpenGL video mode failed.\n"
-				"The game will now run in software mode." );
-			width = SOFTWARE_DISPLAY_WIDTH;
-			height = SOFTWARE_DISPLAY_HEIGHT;
+				"The game will now try again at the desktop resolution." );
 		}
 	}
 	else
 	{
+		// A software engine saved by an older install is no longer available.
 		registry->WriteString( "EngineDLL", kHardwareEngine );
 		AskVideoChange(
 			"The game has detected that the previous attempt to start in software video mode failed.\n"
-			"The game will now run in OpenGL mode." );
+			"The software renderer has been removed. The game will now run in OpenGL mode." );
 		accepted = true;
 	}
 
@@ -910,13 +869,6 @@ int WINAPI WinMain( _In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPSTR comm
 
         const char* engineDll = SelectEngineDll();
         CSysModule* engineModule = Sys_LoadModule(engineDll);
-#if INTPTR_MAX > INT32_MAX
-        // A client-only runtime may omit the software engine even when an older install saved it.
-        if (!engineModule && engineDll == kSoftwareEngine && !SoftwareRendererRequested()) {
-            engineDll = kHardwareEngine;
-            engineModule = Sys_LoadModule(engineDll);
-        }
-#endif
         registry->WriteString("EngineDLL", engineDll);
 		if ( engineModule != NULL )
 		{
@@ -1126,8 +1078,7 @@ int main( int argc, const char** argv, const char** )
 		SetEngineDLL( &engineDll );
 
 #if defined(CSE_NATIVE_RUNTIME_BOOTSTRAP)
-        const auto selectedImage = std::strcmp(engineDll, kSoftwareEngine) == 0
-            ? cse_mac_runtime::EngineImage::Software : cse_mac_runtime::EngineImage::Hardware;
+        const auto selectedImage = cse_mac_runtime::EngineImage::Hardware;
         if (!cse_mac_runtime::Session::Available(selectedImage)) {
             fputs("Requested native renderer is unavailable in this build.\n", stderr);
             g_pFileSystem->Unmount();

@@ -43,12 +43,11 @@ COptionsSubVideo::COptionsSubVideo( vgui2::Panel* parent ) : BaseClass( parent, 
 	m_pAspectRatio->ActivateItem( m_bStartWidescreen ? widescreen : normal );
 
 #if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-    constexpr int kRendererRows = 3;
-#else
     constexpr int kRendererRows = 2;
+#else
+    constexpr int kRendererRows = 1;
 #endif
     m_pRenderer = new vgui2::ComboBox(this, "Renderer", kRendererRows, false);
-    m_pRenderer->AddItem("#GameUI_Software", nullptr);
     m_pRenderer->AddItem("#GameUI_OpenGL", nullptr);
 #if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
     m_pRenderer->AddItem("Metal", nullptr);
@@ -97,11 +96,8 @@ void COptionsSubVideo::OnResetData()
 //-----------------------------------------------------------------------------
 void COptionsSubVideo::SetCurrentRendererComboItem() {
     m_iStartRenderer = kOpenGLRendererRow;
-    if (!stricmp(m_CurrentSettings.renderer, "software")) {
-        m_iStartRenderer = kSoftwareRendererRow;
-    }
 #if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-    else if (!stricmp(m_CurrentSettings.renderer, "metal")) {
+    if (!stricmp(m_CurrentSettings.renderer, "metal")) {
         m_iStartRenderer = kMetalRendererRow;
     }
 #endif
@@ -139,21 +135,12 @@ void COptionsSubVideo::PrepareResolutionList( bool disallowBadResolutions )
 {
     constexpr int MinimumWidth = 640;
     constexpr int MinimumHeight = 480;
-#if defined(_WIN32)
-    constexpr int MaximumSoftwareWidth = 1599;
-    constexpr int MaximumSoftwareHeight = 1199;
-#else
-    constexpr int MaximumSoftwareWidth = cse_native_software::MaximumWidth;
-    constexpr int MaximumSoftwareHeight = cse_native_software::MaximumHeight;
-#endif
 	vmode_s* modes = NULL;
 	int count = 0;
 	gameuifuncs->GetVideoModes( &modes, &count );
 
 	m_pMode->DeleteAllItems();
 	char text[256];
-	m_pRenderer->GetText( text, sizeof( text ) );
-    const bool software = m_pRenderer->GetActiveItem() == kSoftwareRendererRow;
 	int selectedItem = -1;
 	int itemsAdded = 0;
 	bool foundWidescreen = false;
@@ -162,17 +149,7 @@ void COptionsSubVideo::PrepareResolutionList( bool disallowBadResolutions )
 		vmode_s& mode = modes[i];
 		sprintf( text, "%i x %i", mode.width, mode.height );
         if (disallowBadResolutions && count > 1) {
-            bool belowMinimum = mode.width < MinimumWidth || mode.height < MinimumHeight;
-#if defined(__APPLE__)
-            if (software && m_iStartRenderer == kSoftwareRendererRow &&
-                mode.width == m_OrigSettings.w && mode.height == m_OrigSettings.h) {
-                belowMinimum = false;
-            }
-#endif
-            if (belowMinimum) {
-                continue;
-            }
-            if (software && (mode.width > MaximumSoftwareWidth || mode.height > MaximumSoftwareHeight)) {
+            if (mode.width < MinimumWidth || mode.height < MinimumHeight) {
                 continue;
             }
         }
@@ -305,9 +282,7 @@ void COptionsSubVideo::ApplyVidSettings( bool forceRefresh )
 	{
 		m_pRenderer->GetText( text, sizeof( text ) );
         const int rendererRow = m_pRenderer->GetActiveItem();
-        if (rendererRow == kSoftwareRendererRow) {
-            strcpy(m_CurrentSettings.renderer, "software");
-        } else if (rendererRow == kOpenGLRendererRow) {
+        if (rendererRow == kOpenGLRendererRow) {
             strcpy(m_CurrentSettings.renderer, "gl");
         }
 #if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
