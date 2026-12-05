@@ -73,9 +73,7 @@ struct TestConnection {
 } cls{};
 struct TestCvar { float value; };
 static TestCvar fs_startup_timings{};
-#ifdef TEST_HARDWARE
 static TestCvar fs_perf_warnings{};
-#endif
 static bool noclip_anglehack;
 struct sizebuf_t {};
 struct TestEntity { model_t* model; };
@@ -136,18 +134,8 @@ byte* COM_LoadFile(char* path, int, int* length) {
 void COM_FreeFile(void* file) { --liveFiles; std::free(file); }
 void* Hunk_AllocName(int bytes, const char*) { return std::malloc(bytes); }
 #include "engine_image.h"
-#ifdef TEST_HARDWARE
 qboolean LoadTGA2(char*, byte*, int, int*, int*, qboolean);
 #include "hardware_loaders.inc"
-#else
-struct colorVec { unsigned int r; unsigned int g; unsigned int b; unsigned int a; };
-static bool is15bit;
-constexpr unsigned int COLOR_GREENMASK_555 = 0x03e0;
-constexpr unsigned int COLOR_REDMASK_555 = 0x7c00;
-constexpr unsigned int COLOR_GREENMASK_565 = 0x07e0;
-constexpr unsigned int COLOR_REDMASK_565 = 0xf800;
-#include "software_loaders.inc"
-#endif
 using FileHandle_t = const std::vector<byte>*;
 FileHandle_t FS_Open(const char* path, const char*) {
     const auto file = files.find(path);
@@ -160,7 +148,6 @@ void VGui_LoadBMP(FileHandle_t, byte* pixels, int, int* width, int* height) {
     std::memcpy(pixels, green, sizeof(green));
 }
 static std::map<int, std::vector<byte>> pixels;
-#ifdef TEST_HARDWARE
 static bool IsPowerOfTwo(int value) { return value > 0 && !(value & (value - 1)); }
 constexpr unsigned int SURFACE_PIXEL_BYTES = 4;
 struct Texture {
@@ -232,10 +219,6 @@ void VideoMode_GetCurrentVideoMode(int* width, int* height, int* bpp) {
     *height = 480;
     *bpp = 32;
 }
-#endif
-#ifndef TEST_HARDWARE
-constexpr std::size_t TextureChannels = 4;
-#endif
 struct vgui_texture_t { int id; int wide; int tall; };
 struct TestTextureStore {
     std::map<int, vgui_texture_t> textures;
@@ -272,9 +255,6 @@ public:
     IEngineSurface* _engineSurface;
     int m_iCurrentTexture = 0;
 };
-#ifdef TEST_SOFTWARE
-#define CSE_DEDICATED_ENGINE
-#endif
 using GLuint = unsigned int;
 void qglDeleteTextures(int count, const GLuint* ids) {
     for (int index = 0; index < count; ++index) {
@@ -283,11 +263,7 @@ void qglDeleteTextures(int count, const GLuint* ids) {
 }
 namespace cse_vgui1_native { void ForgetEngineSurface(EngineSurface*) {} }
 #include "policy.inc"
-#ifdef TEST_HARDWARE
 #include "hardware_surface.inc"
-#else
-#include "software_surface.inc"
-#endif
 #include "connection.inc"
 
 static int failures;
@@ -408,14 +384,8 @@ int main() {
         surface.drawSetTexture(10);
         CL_ClearClientState();
         Register();
-#ifdef TEST_HARDWARE
         Check(currenttexture == 10 && gpuBinding == 10, "refresh preserves previously bound hardware ID");
-#else
-        Check(surface._renderPlat->current && surface._renderPlat->current->id == 10,
-              "refresh preserves previously bound software ID");
-#endif
         Check(pixels[1] == red, "changing to unrestricted server restores optional WebP");
-#ifdef TEST_HARDWARE
         surface.drawSetTexture(10);
         currenttexture = 12345;
         qglBindTexture(GL_TEXTURE_2D, 12345);
@@ -456,7 +426,6 @@ int main() {
               "late protected texture insertion preserves renderer GL binding");
         CL_ClearClientState();
         Register();
-#endif
         files.erase("scope.webp");
         surface.drawSetTextureFile(4, "scope", 0, true);
         Check(pixels[4] == blue, "unrestricted pre-download texture caches stock TGA");

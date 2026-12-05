@@ -220,7 +220,7 @@ class CGame {
 };
 CGame g_Game;
 CGame *game = &g_Game;
-#if !defined(CSE_TEST_SOFTWARE)
+#if !defined(CSE_TEST_DEDICATED)
 #include "key_mapping.inc"
 #endif
 #include CSE_LOOP_BODY

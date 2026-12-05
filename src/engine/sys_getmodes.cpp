@@ -563,17 +563,11 @@ extern "C" void VideoMode_SetVideoMode( int width, int height, int bitsPerPixel 
 
 extern "C" void VideoMode_SwitchMode( int hardware, int windowed )
 {
-	if ( hardware )
-	{
-		registry->WriteString( "EngineDLL", "hw.dll" );
-		registry->WriteInt( "EngineD3D", hardware == 2 );
-	}
-	else
-	{
-		registry->WriteString( "EngineDLL", "sw.dll" );
-		registry->WriteInt( "EngineD3D", 0 );
-	}
-	registry->WriteInt( "ScreenWindowed", windowed );
+    constexpr int Direct3DMode = 2;
+    // The software renderer has been removed; only the hardware engine presents a client.
+    registry->WriteString("EngineDLL", "hw.dll");
+    registry->WriteInt("EngineD3D", hardware == Direct3DMode);
+    registry->WriteInt("ScreenWindowed", windowed);
 }
 
 #ifdef _MSC_VER

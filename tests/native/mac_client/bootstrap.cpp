@@ -2,8 +2,6 @@
 #include "native_module.h"
 #include "native_runtime_host.h"
 #include "VGui1HostImageOwner.h"
-#include "SoftwareImageOwner.h"
-#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -18,8 +16,8 @@ void Require(bool condition, const char* message) {
 }
 
 int main(int argc, char** argv) {
-    Require(argc == 2 || argc == 3, "runtime directory and optional engine image");
-    const std::string engine = std::string(argv[1]) + "/" + (argc == 3 ? argv[2] : "hw.dylib");
+    Require(argc == 2, "runtime directory");
+    const std::string engine = std::string(argv[1]) + "/hw.dylib";
     const std::string font = std::string(argv[1]) + "/vgui.dylib";
     Require(cse::socket_lifetime::InitializeProcess(), "explicit executable socket infrastructure before load");
     void* image = cse_platform::LoadModule(engine.c_str(), cse_platform::ModuleFallback::None);
@@ -31,12 +29,6 @@ int main(int argc, char** argv) {
     Require(open && close, "actual engine publishes checked native bootstrap entries");
     cse::socket_lifetime::SocketImageOwner sockets;
     Require(sockets.Open(image, engine.c_str()), "mandatory shared socket owner for actual engine");
-    cse::software_lifetime::ImageOwner software;
-    const bool softwareImage = argc == 3 && std::strcmp(argv[2], "swds.dylib") == 0;
-    if (softwareImage) {
-        Require(software.Open(image, engine.c_str(), cse::software_lifetime::Mode::Client),
-            "bind the mandatory whole-software image owner before root entry");
-    }
     cse_vgui1_host::ImageOwner owner;
     const cse_vgui1_host::AdmittedImageV1 admitted{sizeof(admitted), cse_vgui1_host::AdmittedImageVersion,
         1, image, engine.c_str()};
@@ -62,7 +54,6 @@ int main(int argc, char** argv) {
     Require(owner.Inspect(statistics) == cse_vgui1_host::Result::Ready, "read retained-reference counts");
     Require(statistics.retainedReferences == 1 && statistics.acceptedTransfers >= 1,
         "root callbacks balance extra references while executable retains its anchor");
-    Require(software.Retire(), "complete actual software terminal retirement after independent root cleanup");
     Require(sockets.Retire(), "socket terminal empty proof before final engine anchor release");
     Require(owner.Close() == cse_vgui1_host::Result::Closed, "release executable root after quiescence");
 }

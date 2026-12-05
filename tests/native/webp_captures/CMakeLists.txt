@@ -8,7 +8,6 @@ include("${CSE_ROOT}/cmake/WebPDependency.cmake")
 option(CSE_WEBP_CAPTURE_SANITIZERS "Instrument the production capture paths" OFF)
 set(capture_bodies
   "${CMAKE_CURRENT_BINARY_DIR}/hardware.inc"
-  "${CMAKE_CURRENT_BINARY_DIR}/software.inc"
   "${CMAKE_CURRENT_BINARY_DIR}/client.inc")
 add_custom_command(OUTPUT ${capture_bodies}
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/extract.py"
@@ -16,8 +15,6 @@ add_custom_command(OUTPUT ${capture_bodies}
   DEPENDS extract.py
     "${CSE_SDK_DIR}/engine/gl_screen.cpp"
     "${CSE_SDK_DIR}/engine/gl_vidnt.cpp"
-    "${CSE_SDK_DIR}/engine/screen.cpp"
-    "${CSE_SDK_DIR}/engine/vid_win.cpp"
     "${CSE_SDK_DIR}/engine/cl_main.cpp"
   VERBATIM)
 add_executable(webp_capture_tests capture_tests.cpp ${capture_bodies} "${CSE_SDK_DIR}/common/image_codec.cpp")
@@ -37,7 +34,6 @@ else()
 endif()
 enable_testing()
 foreach(scenario IN ITEMS metal-retained-size metal-no-presentation hardware-screenshot hardware-snapshot hardware-rect hardware-fullscreen hardware-movie
-    software-movie software-screenshot software-565 software-555 client-numbering failed-write failed-flush failed-open
-    software-invalid-stride numbering-exhausted invalid-dimensions client-long-name movie-long-name)
+    client-numbering failed-write failed-flush failed-open numbering-exhausted invalid-dimensions client-long-name movie-long-name)
   add_test(NAME webp-capture-${scenario} COMMAND webp_capture_tests ${scenario})
 endforeach()

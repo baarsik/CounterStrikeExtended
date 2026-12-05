@@ -1,12 +1,11 @@
 #if defined(__APPLE__)
 #include "engine/native_software_lifetime.h"
 #include "engine/native_socket_lifetime.h"
-bool nativeSoftwareClientEntered = false;
 static bool fixtureRunActive = false;
 namespace cse::software_lifetime {
 bool RetireResources(Mode mode) {
     // This controlled leaf contains only the extracted Run entry and private gates, no SDK/UI/device owners.
-    return mode == Mode::Client && !fixtureRunActive;
+    return mode == Mode::Dedicated && !fixtureRunActive;
 }
 }
 #endif
@@ -72,11 +71,7 @@ int RunListenServer(void *, char *base, char *command, char *restart, CreateInte
     std::printf("listen-entered-pending-%d\n", pendingTurns);
     return 0;
 }
-#if CSE_TEST_HARDWARE
 #include "entry_hw.inc"
-#else
-#include "entry_sw.inc"
-#endif
 #if defined(__APPLE__)
 extern "C" __attribute__((visibility("default"))) int CseTestEntryRun(int argc, char **argv) {
     fixtureRunActive = true;

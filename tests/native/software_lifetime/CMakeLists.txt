@@ -8,7 +8,7 @@ foreach(profile IN ITEMS debug release)
   if(profile STREQUAL "release")
     set(profile_argument --release)
   endif()
-  foreach(owner IN ITEMS gate bootstrap terminal_adapter remote_access steam_callbacks provider_close completion_owner vgui_completion)
+  foreach(owner IN ITEMS gate terminal_adapter remote_access steam_callbacks provider_close completion_owner vgui_completion)
     add_test(NAME software-lifetime-${owner}-${profile}
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run_${owner}.py"
         "${CMAKE_CURRENT_BINARY_DIR}/${profile}/${owner}" ${profile_argument})

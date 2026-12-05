@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='cse actual startup ') as temporary:
                 assert (app / 'hl.conf').read_text() == owned_settings, report
             return
         assert result.returncode == 0, report
-        for line in (f'cwd={app}', f'base={app}', f'engine={app}/swds.dylib',
+        for line in (f'cwd={app}', f'base={app}', f'engine={app}/hw.dylib',
                      f'provider={app}/libsteam_api.dylib', 'actual_filesystem_root=read',
                      'windowed=1', 'width=800', 'height=600', 'reached_run=1'):
             assert line in result.stdout.splitlines(), (line, report)
@@ -80,14 +80,14 @@ with tempfile.TemporaryDirectory(prefix='cse actual startup ') as temporary:
     shutil.copy2(app / 'filesystem_stdio.dylib', provider)
     launch('incompatible-provider', '/', expected_error='SteamAPI_Init')
     provider.unlink()
-    engine = app / 'swds.dylib'
+    engine = app / 'hw.dylib'
     original = hashlib.sha256(engine.read_bytes()).hexdigest()
     with engine.open('ab') as image:
         image.write(b'cohort mismatch')
-    launch('modified-software-before-constructors', '/', expected_error='do not match')
+    launch('modified-engine-before-constructors', '/', expected_error='do not match')
     # The provider is still missing: if an engine constructor had run before
     # cohort admission, it would instead have failed with the Steam diagnostic.
     hidden.rename(provider)
-    print(json.dumps({'actual_software_sha256_before_rejection': original,
+    print(json.dumps({'actual_engine_sha256_before_rejection': original,
                       'actual_provider_sha256': hashlib.sha256(provider.read_bytes()).hexdigest()}))
 print('PASS actual startup cwd/provider/cohort/registry and pre-Run shutdown; no SteamAPI_Init')

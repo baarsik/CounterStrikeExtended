@@ -8,10 +8,10 @@ bool RetireResources(Mode) {
 extern "C" __attribute__((visibility("default"))) void SetResourcesReady(bool ready) {
     cse::software_lifetime::resourcesReady = ready;
 }
-extern "C" __attribute__((visibility("default"))) bool EnterClient() {
-    return cse::software_lifetime::Enter(cse::software_lifetime::Mode::Client);
+extern "C" __attribute__((visibility("default"))) bool EnterSession() {
+    return cse::software_lifetime::Enter(cse::software_lifetime::Mode::Dedicated);
 }
-extern "C" __attribute__((visibility("default"))) void LeaveClient() {
+extern "C" __attribute__((visibility("default"))) void LeaveSession() {
     cse::software_lifetime::Leave();
 }
 

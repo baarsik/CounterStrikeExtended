@@ -9,6 +9,9 @@
 #include "brush_model_loading.h"
 #include "loader_fixture.h"
 #include "fat_fixture.h"
+#endif
+// The dedicated engine has no renderer, so only the hardware loader traces light.
+#if !defined(BSP_LOADING_BASELINE) && !defined(CSE_DEDICATED_ENGINE)
 #include "light_trace_fixture.h"
 #endif
 
@@ -383,7 +386,7 @@ static void UnstyledLightSpans() {
 #endif
 }
 
-#if !defined(BSP_LOADING_BASELINE)
+#if !defined(BSP_LOADING_BASELINE) && !defined(CSE_DEDICATED_ENGINE)
 static void UnstyledFaceBlocksLightTrace() {
     constexpr byte NoLightStyles = 255;
     constexpr int NormalLightScale = 256;
@@ -445,7 +448,9 @@ int main(int argc, char** argv) {
     ReviewRegressions();
     UnstyledLightSpans();
 #if !defined(BSP_LOADING_BASELINE)
+#if !defined(CSE_DEDICATED_ENGINE)
     UnstyledFaceBlocksLightTrace();
+#endif
     model_t model{};
     sv.worldmodel = &model;
     vec3_t origin{};

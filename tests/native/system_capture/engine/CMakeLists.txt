@@ -15,7 +15,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ../../gameplay_sh
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../gameplay_shortcuts/engine/extract.py"
     "${CSE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/bodies" COMMAND_ERROR_IS_FATAL ANY)
 enable_testing()
-foreach(mode hw sw)
+foreach(mode hw dedicated)
     add_executable(capture_engine_${mode} capture_tests.cpp
         "${CSE_ROOT}/src/engine/native_mouse_window.cpp"
         "${CSE_ROOT}/src/engine/native_mouse_cocoa.cpp")
@@ -24,8 +24,8 @@ foreach(mode hw sw)
         "${CSE_SDL_INCLUDE}")
     target_compile_definitions(capture_engine_${mode} PRIVATE SDL_STATIC_LIB=1 CSE_SDL_NATIVE_MOUSE_BRIDGE_BUILD=1
         CSE_LOOP_BODY="${mode}_loop.inc")
-    if(mode STREQUAL sw)
-        target_compile_definitions(capture_engine_${mode} PRIVATE CSE_TEST_SOFTWARE=1)
+    if(mode STREQUAL dedicated)
+        target_compile_definitions(capture_engine_${mode} PRIVATE CSE_TEST_DEDICATED=1)
     endif()
     target_compile_options(capture_engine_${mode} PRIVATE -Wall -Wextra -Werror -ffp-model=precise
         -ffp-contract=off -Wno-overriding-option -fno-exceptions -funwind-tables

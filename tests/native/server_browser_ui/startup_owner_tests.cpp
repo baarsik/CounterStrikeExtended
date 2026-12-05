@@ -92,11 +92,7 @@ void ClientDLL_ActivateMouse() {
     Call("mouse");
 }
 
-#if CSE_TEST_HARDWARE
 #include "startup_hw.inc"
-#else
-#include "startup_sw.inc"
-#endif
 
 int main(int argc, char **argv) {
     if (argc != 2) {

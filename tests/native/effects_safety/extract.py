@@ -27,7 +27,7 @@ for filename, functions in selected.items():
                     lambda match: " " * len(match[0]), text, flags=re.S)
     for name in functions:
         matches = list(re.finditer(r'^(?:static )?[\w* ]+\b' + name + r'\s*\([^;]*?\)\s*\{', masked, re.M))
-        # r_part.cpp has inherited software/hardware copies; qualify each body independently.
+        # r_part.cpp may repeat a body across engine branches; select the last (hardware) copy.
         if filename != "r_part.cpp" and len(matches) != 1:
             raise ValueError(f"{filename}: ambiguous/missing {name}: {len(matches)}")
         start = matches[-1].start()

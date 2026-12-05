@@ -24,7 +24,7 @@ optimization = sys.argv[2] if len(sys.argv) > 2 else '-O0'
 assert optimization in ('-O0', '-O2', '-Os')
 command = ['clang++', optimization, '-ffp-model=precise', '-ffp-contract=off', '-Wno-overriding-option', '-std=c++17', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
            '-I' + str(root / 'src/public'), '-I' + str(root / 'src'),
-           '-I' + str(root / 'tests/native/software_video'), str(fixture), str(root / 'src/engine/native_software_lifetime.cpp'),
+           '-I' + str(root / 'tests/native/dedicated_engine'), str(fixture), str(root / 'src/engine/native_software_lifetime.cpp'),
            '-Wl,-export_dynamic', '-o', str(out / 'dedicated_owner_test')]
 sys.path.insert(0, str(root / 'tests/native/socket_lifetime'))
 from linked_owner import arguments

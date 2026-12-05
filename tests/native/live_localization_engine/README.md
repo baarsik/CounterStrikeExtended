@@ -29,7 +29,7 @@ and an already-open unrelated packed-file handle and its byte cursor. A failed
 anchor lookup leaves the active graph unchanged. Literal PACK fixtures are owned
 by the test directory. No personal runtime files are modified.
 
-Center fixtures compile the actual hardware/software renderer print/replace
+Center fixtures compile the actual hardware renderer print/replace
 bodies with controlled session fields. They verify the replacement preserves
 start/expiry timing, rejects mismatched or expired text, preserves a superseding
 literal, works during intermission, recomputes line/erase extents, and bounds

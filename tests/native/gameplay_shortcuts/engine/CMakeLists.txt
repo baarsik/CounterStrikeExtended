@@ -16,7 +16,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract.py
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
     "${CSE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/bodies" COMMAND_ERROR_IS_FATAL ANY)
 enable_testing()
-foreach(mode hw sw)
+foreach(mode hw dedicated)
     add_executable(shortcut_engine_${mode} engine_tests.cpp
         "${CSE_ROOT}/src/engine/native_mouse_window.cpp"
         "${CSE_ROOT}/src/engine/native_mouse_cocoa.cpp")
@@ -25,8 +25,8 @@ foreach(mode hw sw)
         "${CSE_SDL_INCLUDE}")
     target_compile_definitions(shortcut_engine_${mode} PRIVATE SDL_STATIC_LIB=1 CSE_SDL_NATIVE_MOUSE_BRIDGE_BUILD=1
         CSE_LOOP_BODY="${mode}_loop.inc")
-    if(mode STREQUAL sw)
-        target_compile_definitions(shortcut_engine_${mode} PRIVATE CSE_TEST_SOFTWARE=1)
+    if(mode STREQUAL dedicated)
+        target_compile_definitions(shortcut_engine_${mode} PRIVATE CSE_TEST_DEDICATED=1)
     endif()
     target_compile_options(shortcut_engine_${mode} PRIVATE -Wall -Wextra -Werror -ffp-model=precise
         -ffp-contract=off -Wno-overriding-option -fno-exceptions -funwind-tables
@@ -39,7 +39,7 @@ foreach(mode hw sw)
     add_test(NAME shortcut-engine-${mode} COMMAND shortcut_engine_${mode})
 endforeach()
 
-foreach(mode hw sw)
+foreach(mode hw)
     add_executable(shortcut_lifecycle_${mode} lifecycle_tests.cpp
         "${CSE_ROOT}/src/engine/native_mouse_window.cpp"
         "${CSE_ROOT}/src/engine/native_mouse_cocoa.cpp"

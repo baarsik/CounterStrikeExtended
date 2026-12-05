@@ -25,14 +25,14 @@ int main(int argc, char** argv) {
     Dl_info image{};
     assert(dladdr(api, &image));
     owner.imageBase = image.dli_fbase;
-    const auto enter = reinterpret_cast<bool (*)()>(dlsym(owner.anchor, "EnterClient"));
-    const auto leave = reinterpret_cast<void (*)()>(dlsym(owner.anchor, "LeaveClient"));
+    const auto enter = reinterpret_cast<bool (*)()>(dlsym(owner.anchor, "EnterSession"));
+    const auto leave = reinterpret_cast<void (*)()>(dlsym(owner.anchor, "LeaveSession"));
     const auto ready = reinterpret_cast<void (*)(bool)>(dlsym(owner.anchor, "SetResourcesReady"));
     const auto frame = reinterpret_cast<bool (*)()>(dlsym(owner.anchor, "StartFrame"));
     const auto endFrame = reinterpret_cast<void (*)()>(dlsym(owner.anchor, "EndFrame"));
     const auto lateFrame = reinterpret_cast<bool (*)()>(dlsym(owner.anchor, "LateFrameAccepted"));
     assert(enter && leave && ready && !enter());
-    Binding binding{sizeof(Binding), Version + 1, 1, owner.imageBase, &owner, Exclusive, NetworkLog, Mode::Client, 0};
+    Binding binding{sizeof(Binding), Version + 1, 1, owner.imageBase, &owner, Exclusive, NetworkLog, Mode::Dedicated, 0};
     assert(api->bind(&binding) == Result::Invalid);
     binding.version = Version;
     binding.imageBase = &owner;
@@ -46,7 +46,11 @@ int main(int argc, char** argv) {
     binding.networkLog = NetworkLog;
     binding.mode = static_cast<Mode>(0);
     assert(api->bind(&binding) == Result::Invalid);
-    binding.mode = Mode::Client;
+    // Value 1 belonged to the removed software client.
+    constexpr std::uint32_t RetiredClientMode = 1;
+    binding.mode = static_cast<Mode>(RetiredClientMode);
+    assert(api->bind(&binding) == Result::Invalid);
+    binding.mode = Mode::Dedicated;
     assert(api->bind(&binding) == Result::Ready);
     if (frame) {
         assert(endFrame && lateFrame && frame());

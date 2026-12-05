@@ -2,14 +2,14 @@
 # owning-build pair and checks them before either image can execute constructors.
 set(native_cohort_header "${CMAKE_BINARY_DIR}/native-cohort/$<CONFIG>/cse_native_cohort_images.h")
 set(native_cohort_engines hw_engine)
-set(native_software_argument "")
+set(native_dedicated_argument "")
 if(TARGET swds)
   list(APPEND native_cohort_engines swds)
-  set(native_software_argument "-DCSE_SOFTWARE_ENGINE=$<TARGET_FILE:swds>")
+  set(native_dedicated_argument "-DCSE_DEDICATED_ENGINE_IMAGE=$<TARGET_FILE:swds>")
 endif()
 add_custom_command(OUTPUT "${native_cohort_header}"
   COMMAND "${CMAKE_COMMAND}" "-DCSE_ENGINE=$<TARGET_FILE:hw_engine>" "-DCSE_VGUI=$<TARGET_FILE:vgui>"
-    ${native_software_argument} "-DCSE_HEADER=${native_cohort_header}" -P "${CSE_ROOT}/cmake/WriteNativeCohort.cmake"
+    ${native_dedicated_argument} "-DCSE_HEADER=${native_cohort_header}" -P "${CSE_ROOT}/cmake/WriteNativeCohort.cmake"
   DEPENDS ${native_cohort_engines} vgui "${CSE_ROOT}/cmake/WriteNativeCohort.cmake"
   COMMENT "Bind native launcher to the finished engine/VGUI cohort" VERBATIM)
 add_custom_target(cse_native_cohort DEPENDS "${native_cohort_header}")

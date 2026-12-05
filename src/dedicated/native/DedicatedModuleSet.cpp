@@ -42,15 +42,15 @@ bool DedicatedModuleSet::Open(const char* root, bool gui, std::string& error) {
         return false;
 #endif
     }
-    const std::string enginePath = base + "/" + runtime_modules::SoftwareEngine;
+    const std::string enginePath = base + "/" + runtime_modules::DedicatedEngine;
     const std::string fontPath = base + "/" + runtime_modules::Vgui1;
     if (!cse_mac_runtime::Session::Admit(enginePath.c_str(), fontPath.c_str(),
-                                         cse_mac_runtime::EngineImage::Software)) {
+                                         cse_mac_runtime::EngineImage::Dedicated)) {
         error = "Software engine/VGUI cohort mismatch before module constructors";
         return false;
     }
     engineModule_ = cse_mac_runtime::Session::LoadAdmitted(enginePath.c_str(), fontPath.c_str(),
-        cse_mac_runtime::EngineImage::Software, fontModule_);
+        cse_mac_runtime::EngineImage::Dedicated, fontModule_);
     if (!engineModule_) {
         error = "Cannot load admitted software engine";
         return false;

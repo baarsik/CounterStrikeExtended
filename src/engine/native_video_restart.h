@@ -38,8 +38,7 @@ public:
         std::string generated = resumeCommands;
         if (rendererChanged) {
             constexpr int Direct3DRenderer = 2;
-            generated += selectedHardware == 0 ? " -soft" :
-                selectedHardware == Direct3DRenderer ? " -d3d" : selectedMetal ? " -metal" : " -gl";
+            generated += selectedHardware == Direct3DRenderer ? " -d3d" : selectedMetal ? " -metal" : " -gl";
             generated += selectedWindowed ? " -windowed" : " -fullscreen";
         }
         if (sizeChanged) {

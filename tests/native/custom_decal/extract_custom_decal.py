@@ -41,7 +41,7 @@ common = source('engine/common.cpp')
 start = common.index('\nenum\n{\n\tLOADFILE_ZONE') + 1
 end = common.index('\nbyte* COM_LoadHunkFile', start)
 (args.output / 'loader.inc').write_text(common[start:end] + '\n')
-draw = source('engine/draw.cpp')
+draw = source('engine/dedicated_render.cpp')
 gl_draw = source('engine/gl_draw.cpp')
 decals = source('engine/decals.cpp')
 wad = source('engine/wad.cpp')

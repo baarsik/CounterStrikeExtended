@@ -3274,13 +3274,14 @@ void Host_SetRenderer_f() {
         return;
     }
 #endif
-    constexpr int kSoftwareRenderer = 0;
+    if (!Q_strcasecmp(Cmd_Argv(1), "software")) {
+        Con_Printf("The software renderer has been removed.\n");
+        return;
+    }
     constexpr int kHardwareRenderer = 1;
     constexpr int kDirect3DRenderer = 2;
     int hardware = kHardwareRenderer;
-    if (!Q_strcasecmp(Cmd_Argv(1), "software")) {
-        hardware = kSoftwareRenderer;
-    } else if (!Q_strcasecmp(Cmd_Argv(1), "d3d")) {
+    if (!Q_strcasecmp(Cmd_Argv(1), "d3d")) {
         hardware = kDirect3DRenderer;
     }
     const bool windowed = Cmd_Argc() == 3 && !Q_strcasecmp(Cmd_Argv(2), "windowed");

@@ -45,20 +45,8 @@ policy = (root / 'src/engine/image_consistency.cpp').read_text()
 (out / 'image_policy.inc').write_text(policy[policy.index('namespace cse {'):])
 map_source = (root / 'src/engine/gl_rmain.cpp').read_text()
 (out / 'map.inc').write_text(function(map_source, 'model_t* R_LoadMapSprite('))
-for renderer, suffix in (('hardware', 'HW'), ('software', 'SW')):
-    surface = (root / ('src/engine/vgui_EngineSurface' + suffix + '.cpp')).read_text()
-    (out / (renderer + '_surface.inc')).write_text(function(surface, 'void EngineSurface::drawSetTextureFile('))
-software = (root / 'src/engine/r_sky.cpp').read_text()
-software_signatures = ['short PutDitheredRGB(']
-if 'static byte* R_CopyWebPImage(' in software:
-    software_signatures.append('static byte* R_CopyWebPImage(')
-if 'static byte* R_LoadTGAImage(' in software:
-    software_signatures.append('static byte* R_LoadTGAImage(')
-software_signatures += ['byte* R_LoadTGA(', 'qboolean LoadTGA(']
-(out / 'software.inc').write_text('\n\n'.join(function(software, signature) for signature in software_signatures) + '\n')
-software_sky = function(software, 'void R_LoadSkys(') + '\n' + function(software, 'void R_FilterSkyBox(')
-draw = (root / 'src/engine/draw.cpp').read_text()
-(out / 'software_sky.inc').write_text(function(draw, 'void GetRGB(') + '\n' + software_sky)
+surface = (root / 'src/engine/vgui_EngineSurfaceHW.cpp').read_text()
+(out / 'hardware_surface.inc').write_text(function(surface, 'void EngineSurface::drawSetTextureFile('))
 font = (root / 'src/engine/vgui2/BaseUISurface_Font.cpp').read_text()
 font_header = font[font.index('#pragma pack('):font.index('class FontPlatDar')]
 font_signatures = ['FileImageStream_Memory::FileImageStream_Memory(', 'void FileImageStream_Memory::Read(',
@@ -73,10 +61,10 @@ else:
     flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libwebp'], text=True))
 codec = root / 'src/common/image_codec.cpp'
 failures = 0
-for renderer in ('hardware', 'software', 'metal'):
+for renderer in ('hardware', 'metal'):
     command = ['c++', '-std=c++14', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-               '-DTEST_' + ('HARDWARE' if renderer == 'metal' else renderer.upper()), '-I', str(out), '-I', str(root / 'src/common'),
+               '-I', str(out), '-I', str(root / 'src/common'),
                '-I', str(root / 'src/engine'), str(root / 'tests/native/engine_images/loader_tests.cpp')]
     if renderer == 'metal':
         command.append('-DCSE_ENABLE_METAL=1')

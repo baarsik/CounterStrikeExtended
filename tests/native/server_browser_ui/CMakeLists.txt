@@ -15,7 +15,6 @@ set(extracted
     "${generated}/retirement.inc"
     "${generated}/retirement_state.inc"
     "${generated}/startup_hw.inc"
-    "${generated}/startup_sw.inc"
     "${generated}/loader.inc"
     "${generated}/model_fixture.inc"
     "${generated}/owner-extraction.json"
@@ -26,8 +25,6 @@ set(extracted
     "${generated}/baseui_shutdown.inc"
     "${generated}/baseui_surface_retirement.inc"
     "${generated}/entry_hw.inc"
-    "${generated}/entry_sw.inc"
-    "${generated}/listen_sw.inc"
     "${generated}/listen_hw.inc"
     "${generated}/listen_retirement.inc"
     "${generated}/listen_state.inc"
@@ -82,11 +79,9 @@ target_include_directories(browser_loader_owner_tests PRIVATE
     "${sdk}/GameUI" "${sdk}/engine" "${sdk}/vgui2/src/public" "${sdk}/public")
 add_executable(browser_startup_hw_tests startup_owner_tests.cpp)
 target_compile_definitions(browser_startup_hw_tests PRIVATE CSE_TEST_HARDWARE=1)
-add_executable(browser_startup_sw_tests startup_owner_tests.cpp)
-target_compile_definitions(browser_startup_sw_tests PRIVATE CSE_TEST_HARDWARE=0)
 
 foreach(target browser_action_error_tests browser_retirement_owner_tests browser_loader_owner_tests
-        browser_startup_hw_tests browser_startup_sw_tests)
+        browser_startup_hw_tests)
     add_dependencies(${target} extract_browser_ui_owners)
     target_include_directories(${target} PRIVATE "${generated}" "${sdk}/engine" "${sdk}/public")
     if(MSVC)
@@ -115,7 +110,7 @@ foreach(case native-selection internal-factory internal-unload failed-initialize
         external-factory-failure failed-post duplicate-initialize shutdown-reentry unstarted-shutdown)
     add_test(NAME browser_loader_${case} COMMAND browser_loader_owner_tests ${case})
 endforeach()
-foreach(renderer hw sw)
+foreach(renderer hw)
     foreach(case host-return host-flag success)
         add_test(NAME browser_startup_${renderer}_${case} COMMAND browser_startup_${renderer}_tests ${case})
     endforeach()
@@ -223,7 +218,7 @@ if(APPLE)
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CSE_REPO}/tests/native/network_platform/extract_functions.py"
         "${sdk}/engine/net_ws.cpp" "${CMAKE_CURRENT_BINARY_DIR}/socket-network" COMMAND_ERROR_IS_FATAL ANY)
 endif()
-foreach(renderer hw sw)
+foreach(renderer hw)
     if(APPLE)
         add_library(browser_entry_${renderer}_provider SHARED entry_owner_tests.cpp
             "${sdk}/engine/native_software_lifetime.cpp" "${sdk}/engine/native_socket_lifetime.cpp"
@@ -261,7 +256,7 @@ foreach(renderer hw sw)
     endif()
 endforeach()
 
-foreach(renderer hw sw)
+foreach(renderer hw)
     if(APPLE)
         add_library(browser_listen_${renderer}_provider SHARED listen_owner_tests.cpp
             "${sdk}/engine/native_socket_lifetime.cpp"
@@ -295,9 +290,9 @@ foreach(renderer hw sw)
     endforeach()
 endforeach()
 
-foreach(target browser_entry_hw_tests browser_entry_sw_tests browser_listen_hw_tests browser_listen_sw_tests)
+foreach(target browser_entry_hw_tests browser_listen_hw_tests)
     if(MSVC)
-        if(target STREQUAL "browser_entry_hw_tests" OR target STREQUAL "browser_entry_sw_tests")
+        if(target STREQUAL "browser_entry_hw_tests")
             target_compile_options(${target} PRIVATE /W4 /WX /EHa)
         else()
             target_compile_options(${target} PRIVATE /W4 /WX /EHsc)

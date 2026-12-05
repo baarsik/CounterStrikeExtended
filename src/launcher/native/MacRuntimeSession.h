@@ -6,7 +6,7 @@
 
 namespace cse_mac_runtime {
 
-enum class EngineImage { Hardware, Software };
+enum class EngineImage { Hardware, Dedicated };
 
 class Session {
 public:

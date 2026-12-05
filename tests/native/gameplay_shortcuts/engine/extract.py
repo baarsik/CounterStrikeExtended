@@ -21,7 +21,7 @@ def body(start):
 
 assert text.count('void CGame::SleepUntilInput(') == 2
 offset = 0
-for name in ['sw', 'hw']:
+for name in ['dedicated', 'hw']:
     begin = text.index('void CGame::SleepUntilInput(', offset)
     value, offset = body(begin)
     (out / (name + '_loop.inc')).write_text(value)
@@ -39,19 +39,21 @@ value, _ = body(text.index(needle))
 (out / 'capture_context.inc').write_text(value)
 (out / 'pins.json').write_text(json.dumps(dict(source=str(source), source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(), bodies=pins), indent=2)+'\n')
 
-# Complete selected shutdown and listen-owner bodies, with original compile-time branches retained.
-for relative, method, suffix in [
-    ('src/engine/sys_sdlwind.cpp', 'bool CGame::Shutdown()', 'shutdown'),
-    ('src/engine/sys_dll2.cpp', 'int RunListenServer(', 'listen'),
+# Complete selected hardware shutdown and listen-owner bodies, with original compile-time branches retained.
+# The dedicated engine has no listen server; only the hardware engine's copies are selected.
+for relative, method, suffix, skip in [
+    ('src/engine/sys_sdlwind.cpp', 'bool CGame::Shutdown()', 'shutdown', 1),
+    ('src/engine/sys_dll2.cpp', 'int RunListenServer(', 'listen', 0),
 ]:
     text = (root / relative).read_text()
+    assert text.count(method) == skip + 1, (relative, method)
     offset = 0
-    for name in ['sw', 'hw']:
-        begin = text.index(method, offset)
-        value, offset = body(begin)
-        (out / (name + '_' + suffix + '.inc')).write_text(value)
-        pins.append(dict(source=relative, name=name + '-' + suffix,
-                         sha256=hashlib.sha256(value.encode()).hexdigest()))
+    for _ in range(skip):
+        _, offset = body(text.index(method, offset))
+    value, _ = body(text.index(method, offset))
+    (out / ('hw_' + suffix + '.inc')).write_text(value)
+    pins.append(dict(source=relative, name='hw-' + suffix,
+                     sha256=hashlib.sha256(value.encode()).hexdigest()))
 text = (root / 'src/engine/sys_dll2.cpp').read_text()
 begin = text.index('namespace {\nenum class NativeListenShutdownPhase')
 value = text[begin:text.rindex('#endif')]

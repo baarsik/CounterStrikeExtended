@@ -1,5 +1,4 @@
 #include "dedicated/native/DedicatedSession.h"
-#include "launcher/native/MacRuntimeSession.h"
 #include <cstdio>
 #include <cstring>
 #include <mach-o/dyld.h>
@@ -26,7 +25,7 @@ bool CohortUnmapped(int cycle) {
             ++sdkMappings;
         }
     }
-    std::printf("DYLD_AFTER_CLOSE cycle=%d software_font_filesystem=%u steam_sdk=%u\n",
+    std::printf("DYLD_AFTER_CLOSE cycle=%d cohort_filesystem=%u steam_sdk=%u\n",
         cycle, cohortMappings, sdkMappings);
     return absent;
 }
@@ -35,28 +34,10 @@ bool CohortUnmapped(int cycle) {
 int main(int argc, char** argv) {
     constexpr int ModuleCycles = 3;
     const bool moduleOnly = argc == 3 && std::strcmp(argv[1], "--module-only") == 0;
-    const bool clientNoRun = argc == 3 && std::strcmp(argv[1], "--client-no-run") == 0;
     std::uint64_t previousGeneration = 0;
     for (int cycle = 0; cycle < ModuleCycles; ++cycle) {
         std::string error;
-        if (clientNoRun) {
-            cse_mac_runtime::Session session;
-            const std::string enginePath = std::string(argv[2]) + "/swds.dylib";
-            const std::string fontPath = std::string(argv[2]) + "/vgui.dylib";
-            void* image = session.Load(enginePath.c_str(), fontPath.c_str(), cse_mac_runtime::EngineImage::Software);
-            bool adopted = false;
-            if (!image || !session.Open(image, enginePath.c_str(), fontPath.c_str(), adopted)) {
-                if (image && !adopted) {
-                    dlclose(image);
-                }
-                std::fprintf(stderr, "CLIENT_ROOT_OPEN_FAILED cycle=%d\n", cycle);
-                return 5;
-            }
-            if (!session.Close() || !CohortUnmapped(cycle)) {
-                return 6;
-            }
-            std::printf("ACTUAL_CLIENT_ROOT_UNMAPPED cycle=%d no_engine_run=1\n", cycle);
-        } else if (moduleOnly) {
+        if (moduleOnly) {
             cse::dedicated::DedicatedModuleSet modules;
             if (!modules.Open(argv[2], false, error)) {
                 std::fprintf(stderr, "MODULE_OPEN_FAILED cycle=%d: %s\n", cycle, error.c_str());
@@ -89,13 +70,13 @@ int main(int argc, char** argv) {
             std::printf("ACTUAL_SESSION_UNMAPPED cycle=%d\n", cycle);
         }
         std::fflush(stdout);
-        if (moduleOnly || clientNoRun) {
+        if (moduleOnly) {
             const pid_t child = fork();
             if (child < 0) {
                 return 7;
             }
             if (child == 0) {
-                // The actual software cohort is physically absent; all fork callbacks must still be executable-owned.
+                // The actual dedicated cohort is physically absent; all fork callbacks must still be executable-owned.
                 return cse::socket_lifetime::InitializeProcess() ? 8 : 0;
             }
             int status = 0;

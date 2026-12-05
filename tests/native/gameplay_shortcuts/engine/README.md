@@ -3,8 +3,8 @@ the current UI-context predicate, native window owner and Cocoa adapter. SDL,
 engine destinations and native setter results are controlled seams; no window,
 provider callback, keyboard event or game is opened/injected here.
 
-The lifecycle targets also execute the complete selected `RunListenServer` and
-`CGame::Shutdown` bodies, deferred cleanup phases, actual native bootstrap TU and
+The hardware lifecycle target also executes the complete `RunListenServer` and
+hardware `CGame::Shutdown` bodies, deferred cleanup phases, actual native bootstrap TU and
 actual launcher `Session::Close` body. The launcher image-owner calls are counted
 seams, not a real dyld unload. `pthread_main_np` and the worker thread are real.
 

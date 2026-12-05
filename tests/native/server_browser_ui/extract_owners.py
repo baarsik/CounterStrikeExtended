@@ -80,7 +80,6 @@ def main():
             ("engine/sys_dll2.cpp", "Sys_ShutdownGame", 1, 2),
             ("engine/sys_engine.cpp", "CEngine::Unload", 0, 1),
         ],
-        "startup_sw.inc": [("engine/sys_dll2.cpp", "Sys_InitGame", 0, 2)],
         "startup_hw.inc": [("engine/sys_dll2.cpp", "Sys_InitGame", 1, 2)],
         "loader.inc": [
             ("GameUI/VGuiSystemModuleLoader.cpp", "CVGuiSystemModuleLoader::" + name, 0, 1)
@@ -105,15 +104,13 @@ def main():
         ("engine/vgui2/BaseUISurface.cpp", "BaseUISurface::SetEmbeddedPanel", 0, 1),
         ("engine/vgui2/BaseUISurface.cpp", "BaseUISurface::GetEmbeddedPanel", 0, 1),
     ]
-    groups["entry_sw.inc"] = [("engine/sys_dll2.cpp", "CEngineAPI::Run", 0, 2)]
     groups["entry_hw.inc"] = [("engine/sys_dll2.cpp", "CEngineAPI::Run", 1, 2)]
     groups["host_init.inc"] = [("engine/host.cpp", "Host_Init", 0, 1)]
     groups["accepted_connection.inc"] = [
         ("GameUI/GameUI_Interface.cpp", "CGameUI::ConnectToServer", 0, 1),
         ("GameUI/GameUI_Interface.cpp", "CGameUI::DisconnectFromServer", 0, 1),
     ]
-    groups["listen_sw.inc"] = [("engine/sys_dll2.cpp", "RunListenServer", 0, 2)]
-    groups["listen_hw.inc"] = [("engine/sys_dll2.cpp", "RunListenServer", 1, 2)]
+    groups["listen_hw.inc"] = [("engine/sys_dll2.cpp", "RunListenServer", 0, 1)]
     groups["listen_retirement.inc"] = [
         ("engine/sys_dll2.cpp", "cse::BeginNativeListenShutdown", 0, 1),
         ("engine/sys_dll2.cpp", "cse::FinishNativeListenShutdown", 0, 1),

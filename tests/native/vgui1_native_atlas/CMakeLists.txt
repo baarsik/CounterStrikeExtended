@@ -68,13 +68,12 @@ endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CSE_NATIVE_SOURCE_ROOT}/src/engine/vgui_EngineSurfaceHW.cpp"
-    "${CSE_NATIVE_SOURCE_ROOT}/src/engine/vgui_EngineSurfaceSW.cpp"
     "${CSE_NATIVE_SOURCE_ROOT}/src/engine/VGui1NativeRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/extract_retirement.py")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/extract_retirement.py"
     --sdk "${CSE_NATIVE_SOURCE_ROOT}/src" --output "${CMAKE_CURRENT_BINARY_DIR}/retirement"
     COMMAND_ERROR_IS_FATAL ANY)
-foreach(mode hw sw sw_win32)
+foreach(mode hw)
     add_executable(retirement_${mode} retirement.cpp)
     set_target_properties(retirement_${mode} PROPERTIES CXX_STANDARD 17)
     target_include_directories(retirement_${mode} PRIVATE "${CSE_NATIVE_SOURCE_ROOT}/src/engine"
@@ -82,12 +81,6 @@ foreach(mode hw sw sw_win32)
         "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/external/SDL3/include"
         "${CMAKE_CURRENT_BINARY_DIR}/retirement")
     target_compile_options(retirement_${mode} PRIVATE -Wall -Wextra -Werror -fno-exceptions)
-    if(mode STREQUAL "hw")
-        target_compile_definitions(retirement_${mode} PRIVATE CSE_RETIRE_HW)
-    endif()
-    if(mode STREQUAL "sw_win32")
-        target_compile_definitions(retirement_${mode} PRIVATE CSE_SW_WIN32_BRANCH)
-    endif()
     if(CSE_ATLAS_SANITIZERS)
         target_compile_options(retirement_${mode} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
         target_link_options(retirement_${mode} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -121,7 +114,7 @@ if(CSE_ATLAS_TSAN)
     if(CSE_ATLAS_SANITIZERS)
         message(FATAL_ERROR "Run TSan separately from ASan/UBSan")
     endif()
-    foreach(target atlas_font_owner atlas_root_owner atlas_owned_host retirement_hw retirement_sw embedded_adapter)
+    foreach(target atlas_font_owner atlas_root_owner atlas_owned_host retirement_hw embedded_adapter)
         target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=thread)
     endforeach()

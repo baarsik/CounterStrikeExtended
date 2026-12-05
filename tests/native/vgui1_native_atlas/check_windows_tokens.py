@@ -74,7 +74,7 @@ def tokens(path, log):
 
 
 names = ['VGUI_EngineSurfaceWrap.cpp', 'vgui_intwrap.cpp', 'vgui_EngineSurface.cpp',
-         'vgui_EngineSurfaceHW.cpp', 'vgui_EngineSurfaceSW.cpp', 'vgui_EngineSurface.h', 'sys_sdlwind.cpp']
+         'vgui_EngineSurfaceHW.cpp', 'vgui_EngineSurface.h', 'sys_sdlwind.cpp']
 rows = []
 for name in names:
     before = args.before / 'engine' / name

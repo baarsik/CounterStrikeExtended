@@ -148,8 +148,8 @@ bool Session::Available(EngineImage image) noexcept {
     switch (image) {
     case EngineImage::Hardware:
         return cse_native_cohort::EngineSha256[0] != '\0';
-    case EngineImage::Software:
-        return cse_native_cohort::SoftwareEngineSha256[0] != '\0';
+    case EngineImage::Dedicated:
+        return cse_native_cohort::DedicatedEngineSha256[0] != '\0';
     }
     return false;
 }
@@ -158,7 +158,7 @@ bool Session::Admit(const char* enginePath, const char* fontPath, EngineImage im
     if (!Available(image) || CohortAlreadyLoaded()) {
         return false;
     }
-    const char* expected = image == EngineImage::Software ? cse_native_cohort::SoftwareEngineSha256
+    const char* expected = image == EngineImage::Dedicated ? cse_native_cohort::DedicatedEngineSha256
         : cse_native_cohort::EngineSha256;
     return MatchesCohort(enginePath, expected)
         && MatchesCohort(fontPath, cse_native_cohort::VguiSha256);
@@ -172,15 +172,15 @@ void* Session::LoadAdmitted(const char* enginePath, const char* fontPath, Engine
     if (!cse::socket_lifetime::InitializeProcess()) {
         return nullptr;
     }
-    const bool software = image == EngineImage::Software;
-    if (software) {
+    const bool dedicated = image == EngineImage::Dedicated;
+    if (dedicated) {
         // Resolve the font provider's weak allocator edges before the parent is in dyld's load group.
         ownedFont = dlopen(fontPath, RTLD_NOW | RTLD_LOCAL);
         if (!ownedFont) {
             return nullptr;
         }
     }
-    void* engine = dlopen(enginePath, RTLD_NOW | (software ? RTLD_LOCAL : RTLD_GLOBAL));
+    void* engine = dlopen(enginePath, RTLD_NOW | (dedicated ? RTLD_LOCAL : RTLD_GLOBAL));
     if (!engine && ownedFont) {
         dlclose(ownedFont);
         ownedFont = nullptr;

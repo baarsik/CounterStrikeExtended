@@ -43,15 +43,9 @@ partial successful retirement, facade deletion, and pending capture rollback
 with failed host-queue acceptance. These structural work bounds are CPU component
 evidence, not measured game FPS or physical rendering acceptance.
 
-The HW/SW retirement executables extract exact private source bodies and metadata
-owner declarations. HW uses actual CUtlRBTree storage and injected GL/SDL lookup
-entrypoints, with no SDL/GL linkage. SW constructs the complete actual EngineSurface
-with its actual constructor and private render-plat methods; typed unrelated
-virtual bodies abort. It owns real copied pixel arrays and tests unlink/binding/
-array release. Its inherited render-plat allocation is cleaned up ONLY by the
-fixture after the actual destructor; this is not full production SW ownership
-qualification. Legacy Remove/FreeTextures array deletion outside the new native
-font-retirement path remains outside this patch. Private successful name retirement
+The HW retirement executable extracts exact private source bodies and metadata
+owner declarations. It uses actual CUtlRBTree storage and injected GL/SDL lookup
+entrypoints, with no SDL/GL linkage. Private successful name retirement
 is one-shot owned input; Atlas clears each slot and makes public repeated retirement
 idempotent. This does not accept arbitrary or double private-name retirement.
 
