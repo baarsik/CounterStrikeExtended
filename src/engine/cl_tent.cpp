@@ -18,7 +18,8 @@
 #include <cmath>
 #include <cstdlib>
 
-#define MAX_TEMP_ENTITIES 500
+// Raised from 500; temporary entities are client-only (ValveSoftware/halflife#12).
+#define MAX_TEMP_ENTITIES 1024
 #define SHARD_VOLUME 12.0 // on shard ever n^3 units
 
 extern unsigned short* host_basepal;

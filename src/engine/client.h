@@ -28,7 +28,8 @@
 #define MAX_LIGHTSTYLES 64
 #define MAX_STYLESTRING 64
 
-#define MAX_VISEDICTS 512
+// Raised from 512 so the larger temporary-entity pool can be drawn (ValveSoftware/halflife#12).
+#define MAX_VISEDICTS 1024
 #define MAX_BEAMENTS 64
 
 #define CLIENT_DATAGRAM_SIZE 6000
@@ -44,7 +45,11 @@
 #define UPDATE_BACKUP 64
 #define MAX_CLIENTS 32
 #define MAX_EVENT_SCRIPTS 256
+// Server precache limit. Stock clients reject model indices at or above 512, so the server keeps it.
 #define MAX_MODELS 512
+// Client model slots. The stock delta.lst carries modelindex in 10 bits, so a client can accept up to
+// 1024 models without a protocol change; servers still send at most MAX_MODELS (ValveSoftware/halflife#12).
+#define MAX_CLIENT_MODELS 1024
 #define MAX_SOUNDS 512
 #define MAX_CONSISTENCY_FILES 512
 #define MAX_LEVELNAME 40
@@ -381,7 +386,7 @@ typedef struct client_state_s
 
 	int playernum;
 	event_t event_precache[MAX_EVENT_SCRIPTS];
-	model_s* model_precache[MAX_MODELS];
+	model_s* model_precache[MAX_CLIENT_MODELS];
 	int model_precache_count;
 	sfx_s* sound_precache[MAX_SOUNDS];
 	consistency_t consistency_list[MAX_CONSISTENCY_FILES];

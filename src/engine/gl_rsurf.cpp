@@ -1020,7 +1020,7 @@ void R_ReUploadLightmaps()
 	model_t* m;
 	msurface_t* surf;
 
-	for ( j = 1; j < MAX_MODELS; j++ )
+	for ( j = 1; j < MAX_CLIENT_MODELS; j++ )
 	{
 		m = cl.model_precache[j];
 		if ( !m )
@@ -1886,7 +1886,7 @@ void GL_BuildLightmaps()
 	lightmap_bytes = 4;
 	lightmap_used = GL_RGBA;
 
-	for ( j = 1; j < MAX_MODELS; j++ )
+	for ( j = 1; j < MAX_CLIENT_MODELS; j++ )
 	{
 		m = cl.model_precache[j];
 		if ( !m )

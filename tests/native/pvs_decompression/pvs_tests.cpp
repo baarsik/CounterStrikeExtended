@@ -304,10 +304,16 @@ static void RunConsumers() {
     model->leafs = static_cast<mleaf_t*>(Hunk_AllocName(sizeof(mleaf_t) * PhysicalCount, "large"));
     mod_known_info[0].visibility.leafCount = PhysicalCount;
     model->numleafs = MAX_MAP_LEAFS;
-    const byte zeroRow[] = {0, 255, 0, 255, 0, 255, 0, 255, 0, 4};
-    model->visdata = static_cast<byte*>(Hunk_AllocName(sizeof(zeroRow), "zero"));
-    std::memcpy(model->visdata, zeroRow, sizeof(zeroRow));
-    mod_known_info[0].visibility.visBytes = sizeof(zeroRow);
+    // Zero runs covering exactly one maximum logical row.
+    constexpr std::size_t MaximumZeroRun = 255;
+    std::vector<byte> zeroRow;
+    for (std::size_t bytes = 0; bytes < ModelVisibility::MaximumRowBytes; bytes += MaximumZeroRun) {
+        zeroRow.push_back(0);
+        zeroRow.push_back(static_cast<byte>(std::min(MaximumZeroRun, ModelVisibility::MaximumRowBytes - bytes)));
+    }
+    model->visdata = static_cast<byte*>(Hunk_AllocName(static_cast<int>(zeroRow.size()), "zero"));
+    std::memcpy(model->visdata, zeroRow.data(), zeroRow.size());
+    mod_known_info[0].visibility.visBytes = zeroRow.size();
     for (int index = 0; index < PhysicalCount; ++index) {
         model->leafs[index].compressed_vis = model->visdata;
     }

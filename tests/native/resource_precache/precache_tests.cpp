@@ -242,7 +242,7 @@ int main(int argc, char** argv) {
         CheckMixedList();
         return 0;
     }
-    int capacity = MAX_MODELS;
+    int capacity = MAX_CLIENT_MODELS;
     if (mode == "sound" || mode == "missing-sound") {
         capacity = MAX_SOUNDS;
     } else if (mode == "event") {

@@ -53,7 +53,6 @@
 #define SND_SPAWNING ( 1 << 8 ) // we're spawning, used in some cases for ambients
 
 #define MAX_USER_MSG_DATA 192
-#define MAX_MAP_LEAFS 8192
 #define LOADFILE_HEAP 5
 #define STUFFCMD_BUFFER_BYTES 1024
 #define AUTH_ID_BUFFERS 5

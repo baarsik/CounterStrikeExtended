@@ -20,8 +20,8 @@
 #include <cstdio>
 #include <cstdlib>
 
-// Max simultaneous beams
-#define MAX_BEAMS 128
+// Max simultaneous beams; client-only, raised from 128 (ValveSoftware/halflife#12)
+#define MAX_BEAMS 256
 #define MAX_PARTICLES 2048 // default max # of particles at one
 										//  time
 #define ABSOLUTE_MIN_PARTICLES 512 // no fewer than this no matter what's
