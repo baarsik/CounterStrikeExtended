@@ -49,8 +49,11 @@ fields (at most 256 names).
   history on the old endpoint is kept.
 - An endpoint that is still among a name's addresses stays, so round-robin names do
   not move on every refresh. A failed lookup keeps the stored endpoint.
-- Without a typed port or SRV record, the favorite keeps the port it was added with,
-  including a port found by **Test servers**.
+- The typed or SRV port is the query port Add Server probed, so a favorite keeps its
+  stored connection and query ports, including a connection port the server advertised
+  in **Test servers**, until an SRV record publishes another port.
+- When two names share an endpoint, moving one only adds its new endpoint, and only
+  while the old endpoint is still a Steam favorite.
 - The Favorites list shows the name in the Address column and as the server name
   until the server answers.
 - Removing the favorite in the browser forgets the name. A favorite removed in Steam is
