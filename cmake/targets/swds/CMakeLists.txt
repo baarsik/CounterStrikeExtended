@@ -1112,3 +1112,6 @@ if(WIN32)
 else()
   target_link_libraries(swds PRIVATE resolv)
 endif()
+
+# Keep last: launchers pin this image's signed bytes.
+cse_macos_sign_pinned_image(swds)

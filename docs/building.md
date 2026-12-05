@@ -71,6 +71,34 @@ startup video, advanced radar and Original/Smoked UI. Default scene sampling is 
 for reproducible checks, pixel tolerances and measured limits. These checks do not establish
 an FPS improvement across games or machines.
 
+## macOS code signing
+
+`hl` and `hlds` pin the whole-file SHA-256 of `hw.dylib`, `swds.dylib`, `vgui.dylib`,
+`vgui2.dylib` and `filesystem_stdio.dylib`. Re-signing any of them after the build changes
+those bytes, and the launcher then refuses to start with "Native engine/VGUI images do not
+match this launcher's built cohort." To distribute a Developer ID build, sign them during the
+build by passing an identity when configuring, together with the existing provider arguments:
+
+```sh
+cmake --preset runtime-macos-arm64-release -B build/signed-release \
+  -DCSE_MACOS_CODESIGN_IDENTITY="Developer ID Application: Example Name (TEAMID1234)"
+cmake --build build/signed-release --parallel
+```
+
+Each pinned image is signed as the last step of its link, before the cohort headers hash it,
+so the pinned hashes describe the signed files. The browser host, its helpers, its staged
+CEF framework and that framework's libraries are signed with the same identity. Renderer,
+GPU and host processes receive `com.apple.security.cs.allow-jit`; the plugin helper also
+receives Chromium's unsigned-memory and library-validation exceptions. Changing the identity
+or flags relinks and re-signs those targets and regenerates the headers; an up-to-date build
+does not re-sign. `codesign` may ask for Keychain access to the private key, and
+`CSE_MACOS_CODESIGN_TIMESTAMP` needs network access to Apple's timestamp service.
+
+Packaging steps must leave these five images unchanged, and should sign every other binary
+with the same identity, since a hardened-runtime launcher only loads images from its own
+team. An empty identity, the default, keeps the linker's ad-hoc signatures and the ad-hoc
+browser host seals.
+
 ## Presets and outputs
 
 | Release preset | Debug preset | Release build directory | Release runtime output |
@@ -187,6 +215,9 @@ SDL3 and mpg123.
 | `CSE_HARDWARE_ONLY` | OFF | Build the hardware engine and its dependencies only |
 | `CSE_RELEASE_DIAGNOSTICS` | OFF | Generate Release debug symbols and linker maps |
 | `CSE_STAGE_DISTRIBUTION_MATERIALS` | ON | Copy selected provider notices and source archives into `licenses/` |
+| `CSE_MACOS_CODESIGN_IDENTITY` | empty | macOS: sign pinned runtime images and the browser host during the build; see [macOS code signing](#macos-code-signing) |
+| `CSE_MACOS_CODESIGN_HARDENED_RUNTIME` | ON | macOS: add `--options runtime` and browser host entitlements when an identity is set |
+| `CSE_MACOS_CODESIGN_TIMESTAMP` | ON | macOS: request a secure timestamp when an identity is set |
 | `CSE_SDL3_FROM_SOURCE` | OFF for x86; ON in native runtime presets | Build pinned SDL3 from source instead of using the bundled x86 binary |
 
 For example, to omit standalone broadcasting and A3D:
