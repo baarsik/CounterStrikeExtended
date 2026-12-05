@@ -1,9 +1,11 @@
 #include "client_command_history.h"
 #include "crosshair_recovery.h"
+#include "fixed_movement_commands.h"
 #include "goldsrc_frame_timing.h"
 #include "regamedll_movement.h"
 #include "trigger_camera_timing.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -120,10 +122,131 @@ void TestReGameDLLMovementNegotiation() {
     Require(movement.ConsumeReply("cl_pmove_version 1.0\n") && !movement.PredictionEnabled(),
         "reset must discard an outstanding request");
 }
+
+int CountFixedCommands(double framesPerSecond, double seconds, int* busiestFrame, int* idleFrames) {
+    cse::FixedMovementClock clock;
+    const double frameSeconds = 1.0 / framesPerSecond;
+    const int frames = static_cast<int>(seconds * framesPerSecond + 0.5);
+    int total = 0;
+    *busiestFrame = 0;
+    *idleFrames = 0;
+    for (int frame = 0; frame < frames; ++frame) {
+        const int due = clock.Advance(frameSeconds);
+        Require(clock.Remainder() >= 0.0 && clock.Remainder() < cse::FixedMovementCommandSeconds,
+            "the fixed movement remainder should stay below one command");
+        total += due;
+        *busiestFrame = std::max(*busiestFrame, due);
+        if (due == 0) {
+            ++*idleFrames;
+        }
+    }
+    return total;
 }
+
+void TestFixedMovementClock() {
+    constexpr double seconds = 10.0;
+    constexpr int expectedCommands = 1000;
+    constexpr int roundingAllowance = 1;
+    struct RateCase {
+        double framesPerSecond;
+        int busiestFrame;
+        int idleFrames;
+    };
+    // Frames shorter than a command leave idle frames; longer frames send up to two commands.
+    const RateCase cases[] = {
+        {60.0, 2, 0},
+        {144.0, 1, 440},
+        {300.0, 1, 2000},
+        {1000.0, 1, 9000},
+    };
+    for (const RateCase& rate : cases) {
+        int busiestFrame = 0;
+        int idleFrames = 0;
+        const int commands = CountFixedCommands(rate.framesPerSecond, seconds, &busiestFrame, &idleFrames);
+        Require(std::abs(commands - expectedCommands) <= roundingAllowance,
+            "every frame rate should send 100 movement commands per second");
+        Require(busiestFrame == rate.busiestFrame, "unexpected number of commands in one frame");
+        Require(std::abs(idleFrames - rate.idleFrames) <= roundingAllowance, "unexpected number of idle frames");
+    }
+
+    int busiestFrame = 0;
+    int idleFrames = 0;
+    const int hundredFps = CountFixedCommands(100.0, seconds, &busiestFrame, &idleFrames);
+    Require(std::abs(hundredFps - expectedCommands) <= roundingAllowance && busiestFrame <= 2,
+        "100 FPS should send about one command per frame");
+
+    cse::FixedMovementClock hitch;
+    constexpr double longHitchSeconds = 1.0;
+    Require(hitch.Advance(longHitchSeconds) == cse::FixedMovementClock::MaximumCommandsPerFrame,
+        "a long hitch should send at most one frame-time clamp of commands");
+    Require(hitch.Remainder() == 0.0, "a long hitch should not leave a backlog");
+}
+
+usercmd_t FrameInput(unsigned short buttons, float yaw) {
+    usercmd_t frame{};
+    frame.buttons = buttons;
+    frame.viewangles[1] = yaw;
+    frame.forwardmove = 250.0f;
+    return frame;
+}
+
+void TestFixedMovementInput() {
+    cse::FixedMovementInput input;
+    Require(!input.HasInput(), "no input should be pending before the first frame");
+
+    // A scroll-wheel jump lasts one frame; the command sent later must still carry it.
+    input.Sample(FrameInput(IN_JUMP, 0.0f));
+    input.Sample(FrameInput(0, 10.0f));
+    usercmd_t command = input.TakeCommand();
+    Require(command.msec == cse::FixedMovementCommandMilliseconds, "fixed commands should last 10 ms");
+    Require((command.buttons & IN_JUMP) != 0, "a jump between two commands should not be lost");
+    Require(command.viewangles[1] == 10.0f, "movement should use the newest view angles");
+
+    // A second command due in the same frame repeats only what is still held.
+    command = input.TakeCommand();
+    Require((command.buttons & IN_JUMP) == 0, "a released jump should not repeat");
+
+    // A click fires at the angles of the frame where it went down.
+    constexpr unsigned char weaponSlot = 3;
+    usercmd_t click = FrameInput(IN_ATTACK, 20.0f);
+    click.weaponselect = weaponSlot;
+    input.Sample(click);
+    input.Sample(FrameInput(IN_ATTACK, 35.0f));
+    command = input.TakeCommand();
+    Require((command.buttons & IN_ATTACK) != 0 && command.viewangles[1] == 20.0f,
+        "a new click should use the angles where it was pressed");
+    Require(command.weaponselect == weaponSlot, "a weapon selection should reach the next command");
+
+    input.Sample(FrameInput(IN_ATTACK, 40.0f));
+    command = input.TakeCommand();
+    Require(command.viewangles[1] == 40.0f, "held fire should follow the view");
+    Require(command.weaponselect == 0 && command.impulse == 0, "one-shot selections should be sent once");
+
+    input.Reset();
+    Require(!input.HasInput(), "reset should drop pending input");
+}
+
+void TestFixedMovementView() {
+    constexpr double previous = 1.00;
+    constexpr double newest = 1.01;
+    constexpr float tolerance = 0.0001f;
+    Require(std::abs(cse::FixedMovementViewFraction(previous, newest, newest) - 1.0f) < tolerance,
+        "the view should sit on the newest command when it is sent");
+    Require(std::abs(cse::FixedMovementViewFraction(previous, newest, 1.015) - 1.5f) < tolerance,
+        "the view should extrapolate halfway to the next command");
+    Require(cse::FixedMovementViewFraction(previous, newest, 2.0) == 2.0f,
+        "a long stall should not fling the view");
+    Require(cse::FixedMovementViewFraction(newest, newest, 2.0) == 1.0f,
+        "commands at the same time should show the newest one");
+}
+
+} // namespace
 
 int main() {
     TestPredictionHistory();
+    TestFixedMovementClock();
+    TestFixedMovementInput();
+    TestFixedMovementView();
     TestCrosshairRecovery();
     TestStaminaAndCamera();
     TestReGameDLLMovementNegotiation();

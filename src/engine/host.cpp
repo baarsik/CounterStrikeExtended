@@ -420,11 +420,13 @@ qboolean Host_FilterTime( float time )
 		if ( !sv.active && cls.state != ca_disconnected && cls.state != ca_active )
 			fps = BACKGROUND_FRAME_RATE;
 		fps = MINIMUM_FRAME_RATE > fps ? MINIMUM_FRAME_RATE : fps;
-		if ( fps_override.value == 0.0f )
+        // Fixed-rate movement commands keep movement at its 100 FPS behavior, so the frame rate itself needs no cap.
+        const bool capFrameRate = fps_override.value == 0.0f && !CL_UsesFixedMovementRate();
+		if ( capFrameRate )
 			fps = DEFAULT_MAX_FRAME_RATE < fps ? DEFAULT_MAX_FRAME_RATE : fps;
 		if ( cl.maxclients > 1 )
 			fps = MULTIPLAYER_MIN_FRAME_RATE > fps ? MULTIPLAYER_MIN_FRAME_RATE : fps;
-		if ( gl_vsync.value != 0.0f && fps_override.value == 0.0f )
+		if ( gl_vsync.value != 0.0f && capFrameRate )
 			fps = DEFAULT_MAX_FRAME_RATE;
 		if ( !cls.timedemo
 			 && static_cast<float>( sys_timescale.value / static_cast<float>( fps + FRAME_RATE_ROUNDING_BIAS ) )
