@@ -118,6 +118,12 @@
         "CSEStats_SpectatorHealthArmor" "%s1 | Życie %s2 | Pancerz %s3"
         "CSEStats_SpectatorArmor" "%s1 | Pancerz %s2"
 
+        // HTTP resource download status: files left, MB done, MB total, speed, time left.
+        "CSE_HttpDownload_Status" "Pozostałe pliki: %s1 · %s2 / %s3 MB · %s4 · Pozostały czas: %s5"
+        "CSE_HttpDownload_StatusNoEta" "Pozostałe pliki: %s1 · %s2 / %s3 MB · %s4"
+        "CSE_Unit_KBps" "%s1 KB/s"
+        "CSE_Unit_MBps" "%s1 MB/s"
+
         // ReGameDLL location chat and radio (mp_location_area_info with mp_chat_loc_fallback 0).
         // Values contain raw chat colour bytes: \x01 normal, \x03 player name, \x04 location.
         "Cstrike_Chat_CT_Loc" "(Antyterrorysta) %s1 @ %s3 :  %s2"
