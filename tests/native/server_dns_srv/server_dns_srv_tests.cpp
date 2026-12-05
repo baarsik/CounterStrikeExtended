@@ -101,11 +101,18 @@ void Candidates() {
     }
     for (const char* bad : {"", "localhost", "local", "1", "127.0.0.1", "10.0.0", "play.example.com:27015",
             "play.example.com.", ".example.com", "-x.example.com", "a..b", "host;quit.com", "host .com",
-            "host\n.com", "\"host.com\"", "host_name.com"}) {
+            "host\n.com", "\"host.com\"", "host_name.com", "a.-b.com", "a-.example.com",
+            "example.com-"}) {
         Require(!IsSrvCandidate(bad), "invalid or explicit address was an SRV candidate");
     }
-    const std::string longName = std::string(250, 'a') + ".com";
+    std::string longName;
+    for (const char label : {'a', 'b', 'c', 'd', 'e'}) {
+        longName += std::string(60, label) + '.';
+    }
+    longName += "com";
     Require(!IsSrvCandidate(longName), "overlong name was an SRV candidate");
+    Require(!IsSrvCandidate(std::string(64, 'a') + ".com"), "overlong label was an SRV candidate");
+    Require(IsSrvCandidate(std::string(63, 'a') + ".com"), "63-byte label was not an SRV candidate");
 }
 
 void ParseRecords() {

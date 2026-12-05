@@ -35,28 +35,33 @@ uint16_t ReadUint16(const unsigned char* bytes) {
     return static_cast<uint16_t>((bytes[0] << OctetBits) | bytes[1]);
 }
 
-bool IsHostCharacter(unsigned char character) {
+bool IsLabelCharacter(unsigned char character) {
     const bool digit = character >= '0' && character <= '9';
     const bool letter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-    return digit || letter || character == '-' || character == '.';
+    return digit || letter || character == '-';
 }
 
-// A plain host name: the result is typed into console commands, so separators
-// such as ';', quotes and control characters must never pass.
+// A plain host name of RFC 1123 labels: the result is typed into console commands,
+// so separators such as ';', quotes and control characters must never pass.
 bool IsHostName(std::string_view name) {
-    if (name.empty() || name.size() > MaximumHostNameLength || name.front() == '.' || name.front() == '-' ||
-        name.back() == '.') {
+    constexpr size_t MaximumLabelLength = 63;
+    if (name.empty() || name.size() > MaximumHostNameLength) {
         return false;
     }
-    for (size_t index = 0; index < name.size(); ++index) {
-        const auto character = static_cast<unsigned char>(name[index]);
-        if (!IsHostCharacter(character)) {
+    size_t start = 0;
+    while (start <= name.size()) {
+        const size_t dot = name.find('.', start);
+        const size_t end = dot == std::string_view::npos ? name.size() : dot;
+        const std::string_view label = name.substr(start, end - start);
+        if (label.empty() || label.size() > MaximumLabelLength || label.front() == '-' || label.back() == '-') {
             return false;
         }
-        // The last character is not '.', so a '.' always has a successor.
-        if (character == '.' && name[index + 1] == '.') {
-            return false;
+        for (const unsigned char character : label) {
+            if (!IsLabelCharacter(character)) {
+                return false;
+            }
         }
+        start = end + 1;
     }
     return true;
 }
@@ -118,7 +123,8 @@ bool SkipName(const unsigned char* message, size_t size, size_t& offset) {
 }
 
 uint32_t RandomValue() {
-    static std::mt19937 generator(static_cast<uint32_t>(
+    // Lookups run on the engine thread and on server browser resolver threads.
+    thread_local std::mt19937 generator(static_cast<uint32_t>(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     return static_cast<uint32_t>(generator());
 }
