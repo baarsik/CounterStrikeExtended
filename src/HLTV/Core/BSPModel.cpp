@@ -432,7 +432,7 @@ unsigned char* BSPModel::LeafPVS( mleaf_t* leaf )
 
 unsigned char* BSPModel::DecompressVis( unsigned char* in )
 {
-	static unsigned char decompressed[1024];
+	static unsigned char decompressed[MaximumVisibilityRowBytes];
 	unsigned char* out;
 	unsigned char* end;
 	int c;
@@ -1402,6 +1402,14 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 		model.maxs[2] = sub->maxs[2];
 		model.radius = RadiusFromBounds( model.mins, model.maxs );
 		model.numleafs = sub->visleafs;
+	}
+
+	if ( model.numleafs < 0 || model.numleafs > MaximumVisibleLeaves )
+	{
+		m_System->Errorf( "BSPModel::LoadFromBuffer: %s has %i visible leafs (limit %i)", model.name, model.numleafs,
+			MaximumVisibleLeaves );
+		m_System->FreeFile( (unsigned char*)buffer );
+		return false;
 	}
 
 	m_System->FreeFile( (unsigned char*)buffer );

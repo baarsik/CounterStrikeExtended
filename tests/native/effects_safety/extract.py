@@ -14,10 +14,9 @@ selected = {
     "mathlib.cpp": ["Length", "VectorMA", "VectorScale"],
 }
 names = {name for group in selected.values() for name in group}
-parts = [re.search(r'^#define MAX_TEMP_ENTITIES .*$',
-                   (root / "src/engine/cl_tent.cpp").read_text(), re.M)[0]]
-parts.append(re.search(r'^#define NOISE_DIVISIONS .*$',
-                       (root / "src/engine/r_part.cpp").read_text(), re.M)[0])
+# MAX_TEMP_ENTITIES comes from client.h, which the fixture includes.
+parts = [re.search(r'^#define NOISE_DIVISIONS .*$',
+                   (root / "src/engine/r_part.cpp").read_text(), re.M)[0]]
 for array in ["ramp1", "ramp2", "ramp3", "gSparkRamp"]:
     parts.append(re.findall(r'^int ' + array + r'\[.*?;',
                            (root / "src/engine/r_part.cpp").read_text(), re.M)[-1])

@@ -30,6 +30,11 @@
 
 // Raised from 512 so the larger temporary-entity pool can be drawn (ValveSoftware/halflife#12).
 #define MAX_VISEDICTS 1024
+// Raised from 500; temporary entities are client-only (ValveSoftware/halflife#12).
+#define MAX_TEMP_ENTITIES 1024
+// Translucent draw list: every visible entity, plus muzzle flashes that are appended straight from the
+// temporary-entity pool. Sized from both limits so it cannot fill up before either pool does.
+#define MAX_TRANSLUCENT_OBJECTS ( MAX_VISEDICTS + MAX_TEMP_ENTITIES )
 #define MAX_BEAMENTS 64
 
 #define CLIENT_DATAGRAM_SIZE 6000
@@ -45,7 +50,7 @@
 #define UPDATE_BACKUP 64
 #define MAX_CLIENTS 32
 #define MAX_EVENT_SCRIPTS 256
-// Server precache limit. Stock clients reject model indices at or above 512, so the server keeps it.
+// Server precache limit. Stock clients only have 512 model slots, so the server keeps it.
 #define MAX_MODELS 512
 // Client model slots. The stock delta.lst carries modelindex in 10 bits, so a client can accept up to
 // 1024 models without a protocol change; servers still send at most MAX_MODELS (ValveSoftware/halflife#12).

@@ -41,6 +41,7 @@
 #include "delta.h"
 #include "../common/con_nprint.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -453,7 +454,7 @@ void CL_ReallocateDynamicData( int maxClients )
 
 	cl_entities = (cl_entity_t*)Mem_ZeroMalloc( sizeof( cl_entity_t ) * cl.max_edicts );
 
-	R_AllocObjects( cl.max_edicts );
+	R_AllocObjects( std::max( cl.max_edicts, MAX_TRANSLUCENT_OBJECTS ) );
 
 	Q_memset( cl.frames, 0, sizeof( frame_t ) * CL_UPDATE_BACKUP );
 }
