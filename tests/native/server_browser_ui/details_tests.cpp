@@ -189,6 +189,51 @@ int main(int argc, char **argv) {
                 std::this_thread::yield();
             }
             Require(canceled.BeginClose() && !canceled.Result(), "closed resolver leaked late result");
+        } else if (name == "favorite-host-sync") {
+            // A name follows its server: a stale endpoint moves to where "localhost" resolves now.
+            constexpr Address Stale{0x0a000001U, 27015, 27015};
+            constexpr Address Local{0x7f000001U, 27015, 27015};
+            constexpr Address Other{0x0a000002U, 27017, 27018};
+            Favorites favorites;
+            ServerBrowserModel model({nullptr, &favorites});
+            Require(model.AddFavorite(10, Stale) && model.AddFavorite(10, Other), "favorite setup failed");
+            std::vector<FavoriteHost> hosts{{10, "localhost", 0, Stale}, {10, "gone.invalid", 27017, Other}};
+            const auto pass = [&](FavoriteHostSync &sync) {
+                sync.Start(hosts);
+                bool changed = sync.Pump(model, hosts);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (sync.Running() && std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::yield();
+                    changed = sync.Pump(model, hosts) || changed;
+                }
+                Require(!sync.Running(), "favorite host pass did not finish");
+                return changed;
+            };
+            FavoriteHostSync sync;
+            Require(pass(sync), "moved favorite host reported no change");
+            Require(hosts.size() == 2 && hosts[0].address == Local, "favorite host did not follow its name");
+            Require(hosts[1].address == Other, "failed lookup changed the stored endpoint");
+            const auto flags = [&](Address address) {
+                uint32_t value = 0;
+                for (const auto &record : favorites.records) {
+                    value |= record.address == address ? record.flags : 0;
+                }
+                return value;
+            };
+            Require(flags(Local) == k_unFavoriteFlagFavorite && !flags(Stale), "Steam favorite did not move");
+            Require(flags(Other) == k_unFavoriteFlagFavorite, "unresolved favorite was removed");
+            Require(!pass(sync), "an unchanged pass changed favorites");
+            // Removing the favorite elsewhere forgets the name on the next move.
+            hosts[0].address = Stale;
+            Require(pass(sync) && hosts.size() == 1 && hosts[0].host == "gone.invalid",
+                    "favorite removed outside the browser kept its name");
+            // Two names on one endpoint: moving one keeps the other's favorite.
+            hosts = {{10, "localhost", 0, Other}, {10, "gone.invalid", 27017, Other}};
+            Require(pass(sync) && hosts[0].address == Address{Local.ip, 27017, 27018},
+                    "shared endpoint name did not move");
+            Require(flags(Other) == k_unFavoriteFlagFavorite, "shared endpoint lost its favorite");
+            sync.Start(hosts);
+            Require(sync.BeginClose() && !sync.Running(), "favorite host sync did not retire");
         } else if (name == "history-flag") {
             Favorites favorites;
             ServerBrowserModel model({nullptr, &favorites});

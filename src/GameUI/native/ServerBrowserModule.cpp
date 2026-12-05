@@ -136,7 +136,8 @@ public:
             session_->parkedPresentation.Pump(BrowserFrameBudget);
         }
         const bool childrenClosed = !dialog_.Get() || dialog_->BeginClose();
-        if (!parkedModelClosed || !masterserversClosed || !parkedViewClosed || !childrenClosed) {
+        const bool hostsClosed = session_->hostSync.BeginClose();
+        if (!parkedModelClosed || !masterserversClosed || !parkedViewClosed || !childrenClosed || !hostsClosed) {
             return false;
         }
         if (dialog_.Get()) {

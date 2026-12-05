@@ -37,6 +37,7 @@ struct BrowserSession {
     NativeConfigStorage storage;
     ServerBrowserConfig config;
     ServerBrowserConnection connection;
+    FavoriteHostSync hostSync;
     ISteamMatchmakingServers *servers;
     ISteamApps *apps = nullptr;
     BrowserSettings settings;
@@ -45,6 +46,11 @@ struct BrowserSession {
     bool active = false;
     uint32_t dirtySavedLists = k_unFavoriteFlagNone;
     bool AddFavorite(AppId_t app, Address address);
+    // Adds a favorite typed as a DNS name and remembers the name, so later refreshes can follow it.
+    bool AddFavoriteHost(AppId_t app, std::string_view typed, Address address);
+    bool RemoveFavorite(AppId_t app, RowKey key);
+    const FavoriteHost *FavoriteHostFor(AppId_t app, RowKey key) const;
+    void SaveFavoriteHosts();
     BrowserSession(ISteamMatchmakingServers *serverProvider, ISteamMatchmaking *favoriteProvider,
                    IFileSystem *filesystem, IConnectionEngine &engine, AppId_t app, const char *game,
                    std::string preferenceRoot = {}, IFavoriteStore *injectedFavorites = nullptr);
@@ -166,6 +172,7 @@ private:
     bool internetRefreshPending_ = false;
     std::optional<double> internetRefreshedAt_;
     bool transitioning_ = false;
+    bool hostSyncRefresh_ = false;
     bool viewportDirty_ = true;
     bool displayedVACBan_ = false;
     size_t displayedCapacity_ = 0;

@@ -25,6 +25,30 @@ public:
     bool Start(std::string_view text);
     bool Complete() const;
     std::optional<Address> Result() const;
+    // Every IPv4 address the name resolved to, in resolver order; Result uses the first.
+    std::vector<uint32_t> Addresses() const;
+    bool BeginClose();
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// "host" or "host:port", as the name was typed.
+std::string FavoriteHostText(const FavoriteHost &favorite);
+
+// Resolves favorites added by DNS name again, one name at a time, and moves the Steam favorite of a
+// name that now resolves to another endpoint. A failed lookup keeps the stored endpoint, and an
+// endpoint still among a name's addresses is kept, so round-robin names do not move on every pass.
+// Thread-affine like the model; BeginClose must succeed before destruction.
+class FavoriteHostSync final {
+public:
+    FavoriteHostSync();
+    ~FavoriteHostSync();
+    // Queues one pass over hosts. Ignored while a pass is running or after BeginClose.
+    void Start(const std::vector<FavoriteHost> &hosts);
+    // Applies finished lookups. True when hosts changed: the caller saves them and refreshes favorites.
+    bool Pump(ServerBrowserModel &model, std::vector<FavoriteHost> &hosts);
+    bool Running() const;
     bool BeginClose();
 private:
     struct State;

@@ -295,6 +295,61 @@ bool BrowserSession::AddFavorite(AppId_t app, Address address) {
     return added;
 }
 
+bool BrowserSession::AddFavoriteHost(AppId_t app, std::string_view typed, Address address) {
+    if (!AddFavorite(app, address)) {
+        return false;
+    }
+    ServerAddressInput input;
+    Address numeric;
+    if (!ParseServerAddressInput(typed, input) || !ValidFavoriteHostName(input.host) ||
+        ParseAddress(input.host + ":" + std::to_string(DefaultServerPort), numeric)) {
+        return true;
+    }
+    auto &hosts = settings.favoriteHosts;
+    const auto found = std::find_if(hosts.begin(), hosts.end(), [&](const FavoriteHost &favorite) {
+        return favorite.app == app && favorite.host == input.host && favorite.port == input.port;
+    });
+    if (found != hosts.end()) {
+        found->address = address;
+    } else if (hosts.size() < MaximumFavoriteHosts) {
+        hosts.push_back({app, input.host, input.port, address});
+    }
+    SaveFavoriteHosts();
+    return true;
+}
+
+bool BrowserSession::RemoveFavorite(AppId_t app, RowKey key) {
+    const bool removed = model.RemoveFavorite(app, key);
+    auto &hosts = settings.favoriteHosts;
+    const auto end = std::remove_if(hosts.begin(), hosts.end(), [&](const FavoriteHost &favorite) {
+        return favorite.app == app && favorite.address.ip == key.ip &&
+            favorite.address.connectionPort == key.connectionPort;
+    });
+    if (removed && end != hosts.end()) {
+        hosts.erase(end, hosts.end());
+        SaveFavoriteHosts();
+    }
+    return removed;
+}
+
+const FavoriteHost *BrowserSession::FavoriteHostFor(AppId_t app, RowKey key) const {
+    for (const auto &favorite : settings.favoriteHosts) {
+        if (favorite.app == app && favorite.address.ip == key.ip &&
+            favorite.address.connectionPort == key.connectionPort) {
+            return &favorite;
+        }
+    }
+    return nullptr;
+}
+
+void BrowserSession::SaveFavoriteHosts() {
+    // Only the names change here; window and page settings keep their last saved values.
+    BrowserSettings stored = config.Settings();
+    stored.favoriteHosts = settings.favoriteHosts;
+    config.SetSettings(stored);
+    config.Save();
+}
+
 class BrowserViewport : public SlotList {
     DECLARE_CLASS_SIMPLE_NAMED(BrowserViewport, SlotList, "ListPanel");
 
@@ -1306,7 +1361,7 @@ public:
                     address->connectionPort = DefaultServerPort;
                     address->queryPort = DefaultServerPort;
                 }
-                session_.AddFavorite(session_.settings.filters.app, *address);
+                session_.AddFavoriteHost(session_.settings.filters.app, input_, *address);
                 OnClose();
                 return;
             }
@@ -1397,7 +1452,7 @@ protected:
             if (list_->GetSelectedItemsCount()) {
                 const int id = list_->GetSelectedItem(0);
                 const auto found = rows_.find(id);
-                if (found != rows_.end() && session_.AddFavorite(found->second.app, found->second.key)) {
+                if (found != rows_.end() && session_.AddFavoriteHost(found->second.app, input_, found->second.key)) {
                     list_->RemoveItem(id);
                     rows_.erase(found);
                     list_->SetEmptyListText("");
@@ -1885,6 +1940,9 @@ bool ServerBrowserDialog::ChangeTab(int tab) {
 bool ServerBrowserDialog::RefreshPage(ListKind kind, const Filters &filters, bool clearResults) {
     // A notification received inside the provider call belongs to a later refresh.
     session_.dirtySavedLists &= ~SavedListFlag(kind);
+    if (kind == ListKind::Favorites && !hostSyncRefresh_) {
+        session_.hostSync.Start(session_.settings.favoriteHosts);
+    }
     const bool accepted = session_.model.Refresh(kind, filters, clearResults);
     if (kind == ListKind::Internet) {
         internetRefreshPending_ = accepted;
@@ -1908,6 +1966,16 @@ void ServerBrowserDialog::Pump() {
         }
     }
     const auto kind = session_.settings.kind;
+    if (session_.hostSync.Pump(session_.model, session_.settings.favoriteHosts)) {
+        session_.SaveFavoriteHosts();
+        session_.dirtySavedLists |= k_unFavoriteFlagFavorite;
+        if (session_.active && kind == ListKind::Favorites) {
+            // Show the moved endpoints without starting another pass, which a round-robin name could repeat.
+            hostSyncRefresh_ = true;
+            RefreshPage(kind, session_.settings.filters);
+            hostSyncRefresh_ = false;
+        }
+    }
     if (session_.active && (session_.dirtySavedLists & SavedListFlag(kind)) &&
         session_.model.GetStatus().phase != Phase::Refreshing) {
         RefreshPage(kind, session_.settings.filters);
@@ -2064,13 +2132,17 @@ void ServerBrowserDialog::UpdateRows() {
         }
         const auto &row = visible_[slot];
         auto *item = list_->GetItem(slots_[slot]);
-        item->SetString("Name", row.name.empty() ? ConnectionAddress(row.key).c_str() : row.name.c_str());
+        // Favorites added by name show the name they follow instead of the endpoint it resolved to.
+        const FavoriteHost *host = session_.settings.kind == ListKind::Favorites ?
+            session_.FavoriteHostFor(row.app, row.key) : nullptr;
+        const std::string address = host ? FavoriteHostText(*host) : ConnectionAddress(row.key);
+        item->SetString("Name", row.name.empty() ? address.c_str() : row.name.c_str());
         item->SetInt("__cse_literal_Name", 1);
         item->SetInt("__cse_literal_GameDesc", row.responded ? 1 : 0);
         item->SetInt("__cse_literal_Map", 1);
         item->SetString("GameDesc", row.responded ? row.gameDescription.c_str() : "#ServerBrowser_NotResponding");
         item->SetString("Map", row.responded ? row.map.c_str() : "");
-        item->SetString("IPAddr", ConnectionAddress(row.key).c_str());
+        item->SetString("IPAddr", address.c_str());
         constexpr int PasswordImage = 1;
         constexpr int SecureImage = 3;
         item->SetInt("Password", row.responded && row.password ? PasswordImage : 0);
@@ -2476,7 +2548,7 @@ void ServerBrowserDialog::OnCommand(const char *command) {
         }
     } else if (std::strcmp(command, "RemoveFavorite") == 0 || std::strcmp(command, "RemoveFromFavorites") == 0) {
         for (const auto &row : selectedRows) {
-            session_.model.RemoveFavorite(row.app, row.key);
+            session_.RemoveFavorite(row.app, row.key);
         }
         RefreshPage(session_.settings.kind, session_.settings.filters);
     } else if (std::strcmp(command, "RemoveFromHistory") == 0) {

@@ -33,3 +33,26 @@ and on the resolver's worker thread in **Add Server**. Windows uses `DnsQuery_A`
 
 No network protocol changes: the client sends the same packets to the resolved
 address as it would for a typed `host:port`, so stock servers work unchanged.
+
+## Favorites by name
+
+A favorite added in **Add Server** by host name, such as `play.example.com` or
+`play.example.com:27016`, keeps that name
+([ValveSoftware/halflife#823](https://github.com/ValveSoftware/halflife/issues/823)).
+Steam stores favorites only as IPv4 endpoints, so the browser stores the name next to
+the endpoint it resolved to, in `server-browser/settings.cfg` as `favorite.<n>.*`
+fields (at most 256 names).
+
+- Each Favorites refresh resolves every stored name again, with the SRV lookup above
+  when no port was typed. When a name now resolves to another endpoint, the Steam
+  favorite moves there: the new endpoint is added before the old one is removed, and
+  history on the old endpoint is kept.
+- An endpoint that is still among a name's addresses stays, so round-robin names do
+  not move on every refresh. A failed lookup keeps the stored endpoint.
+- Without a typed port or SRV record, the favorite keeps the port it was added with,
+  including a port found by **Test servers**.
+- The Favorites list shows the name in the Address column and as the server name
+  until the server answers.
+- Removing the favorite in the browser forgets the name. A favorite removed in Steam is
+  forgotten the next time its name would move.
+- Numeric addresses are stored by Steam only, as before.
