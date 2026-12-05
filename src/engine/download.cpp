@@ -1,949 +1,361 @@
+// HTTP resource downloads over Steam HTTP.
+//
+// CL_BatchResourceRequest queues every missing resource when the server supplied a download location, marks the
+// server/map pair, disconnects and calls CL_BeginHTTPDownloads. When the batch finishes, the client issues retry;
+// files still missing then fall back to UDP because the marked pair disables HTTP for that connection.
+//
+// The request manager (http_download_steam.cpp and http_download_policy.cpp) ports the behavior of
+// CS-NextClient/NextClient revision 27f2f6729c8c4c663c64b007e823f2df695d6281 (retrieved 2026-12-04),
+// nextclient/engine_mini/src/client/http_download/. Upstream supplied no repository-wide license file at this
+// revision; this note does not add or change its licensing terms.
+
 #include "client.h"
 #include "cmd.h"
 #include "common.h"
 #include "conprint.h"
+#include "controls.h"
+#include "cvar.h"
+#include "filesystem.h"
+#include "server.h"
+#include "unicode_strtools.h"
 #include "vgui_intwrap2.h"
-#include "utlbuffer.h"
-#include "utllinkedlist.h"
-#include "utlvector.h"
+#include "http_download_steam.h"
 #include "../external/steamworks/isteamhttp.h"
 #include "../external/steamworks/steam_api_common.h"
 
-#include <cstdarg>
+#include <chrono>
+#include <climits>
 #include <cstdio>
 #include <cstring>
+#include <set>
+#include <string>
+#include <vector>
 
 #if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE) && defined(CSE_OWNED_STEAM_PROVIDER)
 extern "C" void CseSteamCallResultDelivered(CCallbackBase* callback, SteamAPICall_t call);
 #endif
 
+// Defaults match http_download::kDefaultMaxActiveRequests and kDefaultMaxRetries; values are clamped on use.
+cvar_t http_max_active_requests = { "http_max_active_requests", "5", FCVAR_ARCHIVE };
+cvar_t http_max_requests_retries = { "http_max_requests_retries", "3", FCVAR_ARCHIVE };
 
-#if !defined( _WIN32 )
-#define _snprintf snprintf
-#define _vsnprintf vsnprintf
-#endif
+namespace {
 
-#if defined( _WIN32 ) && !defined( CSE_DEDICATED_ENGINE )
-extern "C" _ACRTIMP void __cdecl _wassert( _In_z_ const wchar_t* expression, _In_z_ const wchar_t* filename,
-	_In_ unsigned int line );
-#endif
+constexpr const char* kDownloadPathId = "GAMEDOWNLOAD";
+constexpr const char* kProgressPhase = "Http";
+constexpr const char* kLocalServerName = "local";
+constexpr const char* kStatusToken = "#CSE_HttpDownload_Status";
+constexpr const char* kStatusNoEtaToken = "#CSE_HttpDownload_StatusNoEta";
+constexpr const char* kKilobytesPerSecondToken = "#CSE_Unit_KBps";
+constexpr const char* kMegabytesPerSecondToken = "#CSE_Unit_MBps";
+constexpr int kStatusParameters = 5;
+constexpr int kStatusNoEtaParameters = 4;
+constexpr std::size_t kStatusChars = 512;
+constexpr std::size_t kSpeedChars = 64;
+constexpr std::size_t kMaxUtf8SequenceBytes = 4;
 
-enum HTTPStatus
-{
-	HTTP_CONNECTING = 0,
-	HTTP_FETCH = 1,
-	HTTP_DONE = 2,
-	HTTP_ABORTED = 3,
-	HTTP_ERROR = 4
-};
-
-enum HTTPError
-{
-	HTTP_ERROR_NONE = 0,
-	HTTP_ERROR_ZERO_LENGTH_FILE = 1,
-	HTTP_ERROR_CONNECTION_CLOSED = 2,
-	HTTP_ERROR_INVALID_URL = 3,
-	HTTP_ERROR_INVALID_PROTOCOL = 4,
-	HTTP_ERROR_CANT_BIND_SOCKET = 5,
-	HTTP_ERROR_CANT_CONNECT = 6,
-	HTTP_ERROR_NO_HEADERS = 7,
-	HTTP_ERROR_FILE_NONEXISTENT = 8,
-	HTTP_ERROR_API = 9,
-	HTTP_ERROR_MAX = 10
-};
-
-struct RequestContext
-{
-	HTTPStatus status;
-	HTTPError error;
-	char baseURL[1024];
-	char gamePath[1024];
-	char serverURL[1024];
-	HTTPRequestHandle hOpenResource;
-};
-
-static_assert( sizeof( RequestContext ) == 3084 );
-
-// Container nodes and callback-tree links are internal native storage, never HTTP/protocol records.
-static_assert(sizeof(void*) != 4 || sizeof(CUtlLinkedList<RequestContext*, unsigned short>) == 28);
-
-namespace SteamHTTPTypes
-{
-
-template <class T, class I, class L> class CUtlRBTree
-{
+template <class T, class P> class CMultipleCallResults : public CCallbackBase {
 public:
-	struct Links_t
-	{
-		I m_Left;
-		I m_Right;
-		I m_Parent;
-		I m_Tag;
-	};
+    using func_t = void (T::*)(P*, bool);
 
-	struct Node_t : Links_t
-	{
-		T m_Data;
-	};
+    CMultipleCallResults(T* object, func_t function)
+        : m_object(object), m_function(function) {
+        m_nCallbackFlags = 0;
+        m_iCallback = P::k_iCallback;
+    }
 
-	explicit CUtlRBTree( L less )
-		: m_LessFunc( less ), m_Root( InvalidIndex() ), m_NumElements( 0 ), m_FirstFree( InvalidIndex() ),
-		  m_TotalElements( 0 ), m_pElements( nullptr )
-	{
-	}
+    ~CMultipleCallResults() {
+        for (SteamAPICall_t call : m_calls) {
+            SteamAPI_UnregisterCallResult(this, call);
+        }
+    }
 
-	~CUtlRBTree()
-	{
-		if ( m_TotalElements > 0 )
-		{
-			I nextFree = InvalidIndex();
-			for ( I index = m_TotalElements - 1;; --index )
-			{
-				m_Elements[index].m_Right = nextFree;
-				m_Elements[index].m_Left = index;
-				nextFree = index;
-				if ( index == 0 )
-					break;
-			}
-			m_FirstFree = 0;
-		}
-		else
-		{
-			m_FirstFree = InvalidIndex();
-		}
-		m_Root = InvalidIndex();
-		m_NumElements = 0;
-	}
+    void Track(SteamAPICall_t call) {
+        m_calls.insert(call);
+        SteamAPI_RegisterCallResult(this, call);
+    }
 
-	static I InvalidIndex()
-	{
-		return static_cast<I>( -1 );
-	}
+    void Run(void* param) override {
+        (m_object->*m_function)(static_cast<P*>(param), false);
+    }
 
-	T& Element( I index )
-	{
-		return m_Elements[index].m_Data;
-	}
-
-	int TotalElements() const
-	{
-		return m_TotalElements;
-	}
-
-	bool IsValidIndex( I index ) const
-	{
-		return index >= 0 && index < m_TotalElements && m_Elements[index].m_Left != index;
-	}
-
-	I Find( const T& key )
-	{
-		I index = m_Root;
-		while ( index != InvalidIndex() )
-		{
-			if ( m_LessFunc( key, m_Elements[index].m_Data ) )
-				index = LeftChild( index );
-			else if ( m_LessFunc( m_Elements[index].m_Data, key ) )
-				index = RightChild( index );
-			else
-				return index;
-		}
-		return InvalidIndex();
-	}
-
-	I Insert( const T& key, bool insertDuplicates )
-	{
-		I parent = InvalidIndex();
-		I index = m_Root;
-		bool left = false;
-		while ( index != InvalidIndex() )
-		{
-			parent = index;
-			if ( m_LessFunc( key, m_Elements[index].m_Data ) )
-			{
-				left = true;
-				index = LeftChild( index );
-			}
-			else
-			{
-				if ( !insertDuplicates && !m_LessFunc( m_Elements[index].m_Data, key ) )
-				{
-					m_Elements[index].m_Data = key;
-					return index;
-				}
-				left = false;
-				index = RightChild( index );
-			}
-		}
-
-		index = AllocNode();
-		Node_t& node = m_Elements[index];
-		node.m_Parent = parent;
-		node.m_Left = InvalidIndex();
-		node.m_Right = InvalidIndex();
-		node.m_Tag = RED;
-		if ( parent == InvalidIndex() )
-			m_Root = index;
-		else if ( left )
-			m_Elements[parent].m_Left = index;
-		else
-			m_Elements[parent].m_Right = index;
-		InsertRebalance( index );
-		++m_NumElements;
-		m_Elements[index].m_Data = key;
-		return index;
-	}
-
-	void Unlink( I elem )
-	{
-		if ( elem == InvalidIndex() )
-			return;
-
-		I y;
-		if ( LeftChild( elem ) == InvalidIndex() || RightChild( elem ) == InvalidIndex() )
-			y = elem;
-		else
-		{
-			y = RightChild( elem );
-			while ( LeftChild( y ) != InvalidIndex() )
-				y = LeftChild( y );
-		}
-
-		I x = LeftChild( y );
-		if ( x == InvalidIndex() )
-			x = RightChild( y );
-
-		int yColor = Tag( y );
-		if ( x != InvalidIndex() )
-			SetParent( x, Parent( y ) );
-		if ( y != m_Root )
-		{
-			if ( y == LeftChild( Parent( y ) ) )
-				SetLeftChild( Parent( y ), x );
-			else
-				SetRightChild( Parent( y ), x );
-		}
-		else
-		{
-			m_Root = x;
-		}
-
-		if ( y != elem )
-		{
-			SetParent( y, Parent( elem ) );
-			if ( elem != m_Root )
-			{
-				if ( elem == LeftChild( Parent( elem ) ) )
-					SetLeftChild( Parent( elem ), y );
-				else
-					SetRightChild( Parent( elem ), y );
-			}
-			else
-			{
-				m_Root = y;
-			}
-			SetLeftChild( y, LeftChild( elem ) );
-			if ( LeftChild( elem ) != InvalidIndex() )
-				SetParent( LeftChild( elem ), y );
-			SetRightChild( y, RightChild( elem ) );
-			if ( RightChild( elem ) != InvalidIndex() )
-				SetParent( RightChild( elem ), y );
-			SetColor( y, Tag( elem ) );
-		}
-
-		if ( yColor == BLACK && x != InvalidIndex() )
-			RemoveRebalance( x );
-	}
-
-	void Free( I elem )
-	{
-		m_Elements[elem].m_Left = elem;
-		m_Elements[elem].m_Right = m_FirstFree;
-		--m_NumElements;
-		m_FirstFree = elem;
-	}
-
-private:
-	enum
-	{
-		RED = 0,
-		BLACK = 1
-	};
-
-	Node_t& Links( I index )
-	{
-		static Node_t sentinel =
-		{
-			{ InvalidIndex(), InvalidIndex(), InvalidIndex(), BLACK },
-			T()
-		};
-		if ( index == InvalidIndex() )
-			return sentinel;
-#if defined( _WIN32 ) && !defined( CSE_DEDICATED_ENGINE ) && !defined( HL25_HW_ENGINE )
-		if ( index < 0 || index >= m_Elements.NumAllocated() )
-			_wassert( L"IsIdxValid(i)", L"engine/download.cpp", __LINE__ );
-#endif
-		return m_Elements[index];
-	}
-
-	I LeftChild( I index )
-	{
-		return Links( index ).m_Left;
-	}
-
-	I RightChild( I index )
-	{
-		return Links( index ).m_Right;
-	}
-
-	I Parent( I index )
-	{
-		return Links( index ).m_Parent;
-	}
-
-	int Tag( I index )
-	{
-		return Links( index ).m_Tag;
-	}
-
-	void SetParent( I index, I parent )
-	{
-		m_Elements[index].m_Parent = parent;
-	}
-
-	void SetLeftChild( I index, I child )
-	{
-		Links( index ).m_Left = child;
-	}
-
-	void SetRightChild( I index, I child )
-	{
-		Links( index ).m_Right = child;
-	}
-
-	void SetColor( I index, int color )
-	{
-		if ( index == InvalidIndex() )
-			return;
-		m_Elements[index].m_Tag = color;
-	}
-
-	I AllocNode()
-	{
-		I index = m_FirstFree;
-		if ( index == InvalidIndex() )
-		{
-			if ( m_TotalElements == m_Elements.NumAllocated() )
-				m_Elements.Grow( 0 );
-			index = m_TotalElements;
-			++m_TotalElements;
-		}
-		else
-		{
-			m_FirstFree = m_Elements[index].m_Right;
-		}
-		m_pElements = m_Elements.Base();
-		return index;
-	}
-
-	void RotateLeft( I index )
-	{
-		I right = RightChild( index );
-		Links( index ).m_Right = LeftChild( right );
-		if ( LeftChild( right ) != InvalidIndex() )
-			SetParent( LeftChild( right ), index );
-		if ( right != InvalidIndex() )
-			SetParent( right, Parent( index ) );
-		if ( index == m_Root )
-			m_Root = right;
-		else if ( index == LeftChild( Parent( index ) ) )
-			SetLeftChild( Parent( index ), right );
-		else
-			SetRightChild( Parent( index ), right );
-		Links( right ).m_Left = index;
-		SetParent( index, right );
-	}
-
-	void RotateRight( I index )
-	{
-		I left = LeftChild( index );
-		Links( index ).m_Left = RightChild( left );
-		if ( RightChild( left ) != InvalidIndex() )
-			SetParent( RightChild( left ), index );
-		if ( left != InvalidIndex() )
-			SetParent( left, Parent( index ) );
-		if ( index == m_Root )
-			m_Root = left;
-		else if ( index == RightChild( Parent( index ) ) )
-			SetRightChild( Parent( index ), left );
-		else
-			SetLeftChild( Parent( index ), left );
-		Links( left ).m_Right = index;
-		SetParent( index, left );
-	}
-
-	void InsertRebalance( I index )
-	{
-		while ( index != m_Root && Tag( Parent( index ) ) == RED )
-		{
-			I parent = Parent( index );
-			I grandparent = Parent( parent );
-			if ( parent == LeftChild( grandparent ) )
-			{
-				I uncle = RightChild( grandparent );
-				if ( Tag( uncle ) == RED )
-				{
-					Links( parent ).m_Tag = BLACK;
-					Links( uncle ).m_Tag = BLACK;
-					Links( grandparent ).m_Tag = RED;
-					index = grandparent;
-				}
-				else
-				{
-					if ( index == RightChild( parent ) )
-					{
-						index = parent;
-						RotateLeft( index );
-						parent = Parent( index );
-						grandparent = Parent( parent );
-					}
-					Links( parent ).m_Tag = BLACK;
-					Links( grandparent ).m_Tag = RED;
-					RotateRight( grandparent );
-				}
-			}
-			else
-			{
-				I uncle = LeftChild( grandparent );
-				if ( Tag( uncle ) == RED )
-				{
-					Links( parent ).m_Tag = BLACK;
-					Links( uncle ).m_Tag = BLACK;
-					Links( grandparent ).m_Tag = RED;
-					index = grandparent;
-				}
-				else
-				{
-					if ( index == LeftChild( parent ) )
-					{
-						index = parent;
-						RotateRight( index );
-						parent = Parent( index );
-						grandparent = Parent( parent );
-					}
-					Links( parent ).m_Tag = BLACK;
-					Links( grandparent ).m_Tag = RED;
-					RotateLeft( grandparent );
-				}
-			}
-		}
-		Links( m_Root ).m_Tag = BLACK;
-	}
-
-	void RemoveRebalance( I elem )
-	{
-		while ( elem != m_Root && Tag( elem ) == BLACK )
-		{
-			I parent = Parent( elem );
-			if ( elem == LeftChild( parent ) )
-			{
-				I sibling = RightChild( parent );
-				if ( Tag( sibling ) == RED )
-				{
-					SetColor( sibling, BLACK );
-					SetColor( parent, RED );
-					RotateLeft( parent );
-					sibling = RightChild( parent );
-				}
-				if ( Tag( LeftChild( sibling ) ) == BLACK && Tag( RightChild( sibling ) ) == BLACK )
-				{
-					SetColor( sibling, RED );
-					elem = parent;
-				}
-				else
-				{
-					if ( Tag( RightChild( sibling ) ) == BLACK )
-					{
-						SetColor( LeftChild( sibling ), BLACK );
-						SetColor( sibling, RED );
-						RotateRight( sibling );
-						sibling = RightChild( parent );
-					}
-					SetColor( sibling, Tag( parent ) );
-					SetColor( parent, BLACK );
-					SetColor( RightChild( sibling ), BLACK );
-					RotateLeft( parent );
-					elem = m_Root;
-				}
-			}
-			else
-			{
-				I sibling = LeftChild( parent );
-				if ( Tag( sibling ) == RED )
-				{
-					SetColor( sibling, BLACK );
-					SetColor( parent, RED );
-					RotateRight( parent );
-					sibling = LeftChild( parent );
-				}
-				if ( Tag( RightChild( sibling ) ) == BLACK && Tag( LeftChild( sibling ) ) == BLACK )
-				{
-					SetColor( sibling, RED );
-					elem = parent;
-				}
-				else
-				{
-					if ( Tag( LeftChild( sibling ) ) == BLACK )
-					{
-						SetColor( RightChild( sibling ), BLACK );
-						SetColor( sibling, RED );
-						RotateLeft( sibling );
-						sibling = LeftChild( parent );
-					}
-					SetColor( sibling, Tag( parent ) );
-					SetColor( parent, BLACK );
-					SetColor( LeftChild( sibling ), BLACK );
-					RotateRight( parent );
-					elem = m_Root;
-				}
-			}
-		}
-		SetColor( elem, BLACK );
-	}
-
-	L m_LessFunc;
-	CUtlMemory<Node_t> m_Elements;
-	I m_Root;
-	I m_NumElements;
-	I m_FirstFree;
-	I m_TotalElements;
-	Node_t* m_pElements;
-};
-}
-
-template <class T> class CDefOps
-{
-public:
-	static bool LessFunc( const T& lhs, const T& rhs )
-	{
-		return lhs < rhs;
-	}
-};
-
-using CallResultTree =
-	SteamHTTPTypes::CUtlRBTree<SteamAPICall_t, int, bool ( * )( const SteamAPICall_t&, const SteamAPICall_t& )>;
-
-static_assert(sizeof(void*) != 4 || sizeof(CallResultTree) == 36);
-
-class DownloadManager;
-
-template <class T, class P> class CMultipleCallResults : public CCallbackBase
-{
-public:
-	using func_t = void ( T::* )( P*, bool );
-
-	CMultipleCallResults( T* object, func_t function )
-		: m_mapAPICalls( CDefOps<SteamAPICall_t>::LessFunc ), m_pObj( object ), m_Func( function )
-	{
-		m_nCallbackFlags = 0;
-		m_iCallback = P::k_iCallback;
-	}
-
-	~CMultipleCallResults()
-	{
-		for ( int index = 0; index < m_mapAPICalls.TotalElements(); ++index )
-		{
-			if ( m_mapAPICalls.IsValidIndex( index ) )
-				SteamAPI_UnregisterCallResult( this, m_mapAPICalls.Element( index ) );
-		}
-	}
-
-	void Track( SteamAPICall_t call )
-	{
-		m_mapAPICalls.Insert( call, true );
-		SteamAPI_RegisterCallResult( this, call );
-	}
-
-	void Run( void* param ) override;
-	void Run( void* param, bool ioFailure, SteamAPICall_t call ) override;
-	int GetCallbackSizeBytes() override;
-
-private:
-	CallResultTree m_mapAPICalls;
-	T* m_pObj;
-	func_t m_Func;
-};
-
-class DownloadManager
-{
-public:
-	typedef CUtlVector<char*> StrVector;
-
-	DownloadManager();
-	~DownloadManager();
-
-	void OnHTTPRequestCompleted( HTTPRequestCompleted_t* callback, bool ioFailure );
-	bool HasMapBeenDownloadedFromServer( const char* serverMapName );
-	void ClearDownloads();
-	void MarkMapAsDownloadedFromServer( const char* serverMapName );
-	void Reset();
-	void Queue( const char* baseURL, const char* gamePath );
-	void CheckActiveDownload();
-	void StartNewDownload();
-	void Update();
-
-	CMultipleCallResults<DownloadManager, HTTPRequestCompleted_t> m_HTTPRequestCompleted;
-	CUtlVector<RequestContext*> m_queuedRequests;
-	CUtlLinkedList<RequestContext*, unsigned short> m_activeRequest;
-	int m_lastPercent;
-	int m_totalRequests;
-	StrVector m_downloadedMaps;
-};
-
-static DownloadManager TheDownloadManager;
-
-static char* DL_SharedVarArgs( const char* format, ... )
-{
-	static char string[4][1024];
-	static int curstring = 0;
-
-	curstring = ( curstring + 1 ) % 4;
-	va_list arguments;
-	va_start( arguments, format );
-	_vsnprintf( string[curstring], sizeof( string[curstring] ), format, arguments );
-	va_end( arguments );
-	return string[curstring];
-}
-
-template <class T, class P> void CMultipleCallResults<T, P>::Run( void* param )
-{
-	( m_pObj->*m_Func )( static_cast<P*>( param ), false );
-}
-
-template <class T, class P> void CMultipleCallResults<T, P>::Run( void* param, bool ioFailure, SteamAPICall_t call )
-{
-	int elem = m_mapAPICalls.Find( call );
-	if ( elem == m_mapAPICalls.InvalidIndex() )
-		return;
-	m_mapAPICalls.Unlink( elem );
-	m_mapAPICalls.Free( elem );
+    void Run(void* param, bool ioFailure, SteamAPICall_t call) override {
+        if (m_calls.erase(call) == 0) {
+            return;
+        }
 #if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE) && defined(CSE_OWNED_STEAM_PROVIDER)
-    CseSteamCallResultDelivered(this, call);
+        CseSteamCallResultDelivered(this, call);
 #endif
-	( m_pObj->*m_Func )( static_cast<P*>( param ), ioFailure );
+        (m_object->*m_function)(static_cast<P*>(param), ioFailure);
+    }
+
+    int GetCallbackSizeBytes() override {
+        return sizeof(P);
+    }
+
+private:
+    std::set<SteamAPICall_t> m_calls;
+    T* m_object;
+    func_t m_function;
+};
+
+// The formatted numbers are ASCII.
+std::wstring Widen(const std::string& ascii) {
+    std::wstring wide;
+    wide.reserve(ascii.size());
+    for (char character : ascii) {
+        wide.push_back(static_cast<wchar_t>(static_cast<unsigned char>(character)));
+    }
+    return wide;
 }
 
-template <class T, class P> int CMultipleCallResults<T, P>::GetCallbackSizeBytes()
-{
-	return sizeof( P );
+std::string WideToUtf8(const wchar_t* text) {
+    std::string utf8;
+    char sequence[kMaxUtf8SequenceBytes];
+    if constexpr (sizeof(wchar_t) == sizeof(uchar16)) {
+        const uchar16* cursor = reinterpret_cast<const uchar16*>(text);
+        while (*cursor != 0) {
+            uchar32 character = 0;
+            bool error = false;
+            const int consumed = Q_UTF16ToUChar32(cursor, character, error);
+            cursor += consumed > 0 ? consumed : 1;
+            utf8.append(sequence, Q_UChar32ToUTF8(character, sequence));
+        }
+    } else {
+        for (const wchar_t* cursor = text; *cursor != 0; ++cursor) {
+            uchar32 character = static_cast<uchar32>(*cursor);
+            if (!Q_IsValidUChar32(character)) {
+                character = '?';
+            }
+            utf8.append(sequence, Q_UChar32ToUTF8(character, sequence));
+        }
+    }
+    return utf8;
 }
 
-DownloadManager::DownloadManager()
-	: m_HTTPRequestCompleted( this, &DownloadManager::OnHTTPRequestCompleted ), m_lastPercent( 0 ), m_totalRequests( 0 )
-{
+std::string FormatStatusText(const http_download::StatusValues& status) {
+    const std::string files = std::to_string(status.filesLeft);
+    const std::string done = http_download::FormatMegabytes(status.doneBytes);
+    const std::string total = http_download::FormatMegabytes(status.totalBytes);
+    const http_download::SpeedText speed = http_download::FormatSpeed(status.bytesPerSecond);
+    const std::string eta = status.etaSeconds.has_value() ? http_download::FormatDuration(*status.etaSeconds) : "";
+
+    vgui2::ILocalize* localize = vgui2::localize();
+    wchar_t* unitFormat = nullptr;
+    wchar_t* statusFormat = nullptr;
+    if (localize != nullptr) {
+        unitFormat = localize->Find(speed.megabytes ? kMegabytesPerSecondToken : kKilobytesPerSecondToken);
+        statusFormat = localize->Find(status.etaSeconds.has_value() ? kStatusToken : kStatusNoEtaToken);
+    }
+    if (unitFormat == nullptr || statusFormat == nullptr) {
+        char fallback[kStatusChars];
+        std::snprintf(fallback, sizeof(fallback), "Files left: %s, %s / %s MB, %s %s%s%s", files.c_str(), done.c_str(),
+                      total.c_str(), speed.value.c_str(), speed.megabytes ? "MB/s" : "KB/s",
+                      eta.empty() ? "" : ", time left: ", eta.c_str());
+        return fallback;
+    }
+
+    const std::wstring wideSpeedValue = Widen(speed.value);
+    wchar_t wideSpeed[kSpeedChars] = {};
+    localize->ConstructString(wideSpeed, sizeof(wideSpeed), unitFormat, 1, wideSpeedValue.c_str());
+
+    const std::wstring wideFiles = Widen(files);
+    const std::wstring wideDone = Widen(done);
+    const std::wstring wideTotal = Widen(total);
+    const std::wstring wideEta = Widen(eta);
+    wchar_t wideStatus[kStatusChars] = {};
+    localize->ConstructString(wideStatus, sizeof(wideStatus), statusFormat,
+                              status.etaSeconds.has_value() ? kStatusParameters : kStatusNoEtaParameters,
+                              wideFiles.c_str(), wideDone.c_str(), wideTotal.c_str(), wideSpeed, wideEta.c_str());
+    return WideToUtf8(wideStatus);
 }
 
-DownloadManager::~DownloadManager()
-{
-	Reset();
-	ClearDownloads();
+class DownloadManager final : public http_download::HttpDownloadHost {
+public:
+    DownloadManager()
+        : m_client(*this), m_callResults(this, &DownloadManager::OnHTTPRequestCompleted) {
+    }
+
+    http_download::HttpDownloadClient& Client() {
+        return m_client;
+    }
+
+    void OnHTTPRequestCompleted(HTTPRequestCompleted_t* result, bool ioFailure) {
+        if (result != nullptr) {
+            m_client.OnCompleted(*result, ioFailure);
+        }
+    }
+
+    bool HasMapBeenDownloadedFromServer(const std::string& serverMapName) const {
+        for (const std::string& downloaded : m_downloadedMaps) {
+            if (_stricmp(serverMapName.c_str(), downloaded.c_str()) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void MarkMapAsDownloadedFromServer(const std::string& serverMapName) {
+        if (!HasMapBeenDownloadedFromServer(serverMapName)) {
+            m_downloadedMaps.push_back(serverMapName);
+        }
+    }
+
+    void ClearDownloads() {
+        m_downloadedMaps.clear();
+    }
+
+    ISteamHTTP* Http() override {
+        return SteamHTTP();
+    }
+
+    bool FileExists(const std::string& gamePath) override {
+        return FS_FileExists(gamePath.c_str()) != 0;
+    }
+
+    bool SaveFile(const std::string& gamePath, const std::uint8_t* data, std::uint32_t size) override {
+        if (size > static_cast<std::uint32_t>(INT_MAX)) {
+            return false;
+        }
+
+        std::vector<char> directory(gamePath.begin(), gamePath.end());
+        directory.push_back(0);
+        COM_FixSlashes(directory.data());
+        char* slash = std::strrchr(directory.data(), '/');
+        char* backslash = std::strrchr(directory.data(), '\\');
+        if (backslash != nullptr && (slash == nullptr || backslash > slash)) {
+            slash = backslash;
+        }
+        if (slash != nullptr) {
+            *slash = 0;
+            FS_CreateDirHierarchy(directory.data(), kDownloadPathId);
+        } else {
+            FS_CreateDirHierarchy(com_empty_string, kDownloadPathId);
+        }
+
+        FileHandle_t file = FS_OpenPathID(gamePath.c_str(), "wb", kDownloadPathId);
+        if (file == nullptr) {
+            return false;
+        }
+        const int length = static_cast<int>(size);
+        const int written = FS_Write(data, length, 1, file);
+        FS_Close(file);
+        if (written != length) {
+            FS_RemoveFile(gamePath.c_str(), kDownloadPathId);
+            return false;
+        }
+        return true;
+    }
+
+    bool IsSafePath(const std::string& gamePath) override {
+        return IsSafeFileToDownload(gamePath.c_str()) != 0;
+    }
+
+    void Print(const std::string& line) override {
+        Con_Printf("%s\n", line.c_str());
+    }
+
+    void DevPrint(const std::string& line) override {
+        Con_DPrintf("%s\n", line.c_str());
+    }
+
+    void StartProgress(const std::string& label, int points) override {
+        StartLoadingProgressBar(label.c_str(), points);
+    }
+
+    void ContinueProgress(int point) override {
+        ContinueLoadingProgressBar(kProgressPhase, point, 0.0f);
+    }
+
+    void SetStatus(const http_download::StatusValues& status) override {
+        SetLoadingProgressBarStatusText(FormatStatusText(status).c_str());
+    }
+
+    void SetSecondary(float fraction, const std::string& text) override {
+        SetSecondaryProgressBar(fraction);
+        SetSecondaryProgressBarText(text.c_str());
+    }
+
+    void StopProgress() override {
+        StopLoadingProgressBar();
+    }
+
+    void IssueRetry() override {
+        Cbuf_AddText("retry\n");
+    }
+
+    double Now() override {
+        using Seconds = std::chrono::duration<double>;
+        return std::chrono::duration_cast<Seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    void TrackCall(SteamAPICall_t call) override {
+        m_callResults.Track(call);
+    }
+
+private:
+    http_download::HttpDownloadClient m_client;
+    CMultipleCallResults<DownloadManager, HTTPRequestCompleted_t> m_callResults;
+    std::vector<std::string> m_downloadedMaps;
+};
+
+DownloadManager TheDownloadManager;
+
+std::string CurrentServerMapName() {
+    return std::string(cls.servername) + ":" + cl.levelname;
 }
 
-void DownloadManager::OnHTTPRequestCompleted( HTTPRequestCompleted_t* callback, bool ioFailure )
-{
-	if ( callback == nullptr || ioFailure )
-		return;
+} // namespace
 
-	unsigned short index = static_cast<unsigned short>( callback->m_ulContextValue );
-	if ( !m_activeRequest.IsValidIndex( index ) )
-		return;
-
-	RequestContext* element = m_activeRequest.Element( index );
-	uint32 bodySize = 0;
-	if ( callback->m_bRequestSuccessful
-		 && ( callback->m_eStatusCode == k_EHTTPStatusCode200OK
-			  || callback->m_eStatusCode == k_EHTTPStatusCode304NotModified )
-		 && SteamHTTP()->GetHTTPResponseBodySize( callback->m_hRequest, &bodySize ) && bodySize != 0 )
-	{
-		CUtlBuffer buffer( 0, static_cast<int>( bodySize ), false );
-		SteamHTTP()->GetHTTPResponseBodyData( callback->m_hRequest, static_cast<uint8*>( buffer.Base() ), bodySize );
-		if ( FS_FileExists( element->gamePath ) == 0 )
-		{
-			char filedir[260];
-			std::strncpy( filedir, element->gamePath, sizeof( filedir ) );
-			COM_FixSlashes( filedir );
-#if defined( _WIN32 )
-			char* slash = std::strrchr( filedir, '\\' );
-#else
-			char* slash = std::strrchr( filedir, '/' );
-#endif
-			if ( slash != nullptr )
-			{
-				*slash = 0;
-				FS_CreateDirHierarchy( filedir, "GAMEDOWNLOAD" );
-			}
-			else
-			{
-				FS_CreateDirHierarchy( com_empty_string, "GAMEDOWNLOAD" );
-			}
-			FileHandle_t file = FS_OpenPathID( element->gamePath, "wb", "GAMEDOWNLOAD" );
-			if ( file != nullptr )
-			{
-				FS_Write( buffer.Base(), static_cast<int>( bodySize ), 1, file );
-				FS_Close( file );
-				Con_DPrintf( "Saved %s%s to disk\n", element->baseURL, element->gamePath );
-			}
-		}
-		element->error = HTTP_ERROR_NONE;
-		element->status = HTTP_DONE;
-		SteamHTTP()->ReleaseHTTPRequest( callback->m_hRequest );
-	}
-	else
-	{
-		Con_DPrintf( "Failed HTTP download of %s%s.\n", element->baseURL, element->gamePath );
-		element->error = HTTP_ERROR_API;
-		element->status = HTTP_ERROR;
-	}
+void CL_InitHTTPDownloads() {
+    Cvar_RegisterVariable(&http_max_active_requests);
+    Cvar_RegisterVariable(&http_max_requests_retries);
 }
 
-bool DownloadManager::HasMapBeenDownloadedFromServer( const char* serverMapName )
-{
-	if ( serverMapName == nullptr )
-		return false;
-	for ( int index = 0; index < m_downloadedMaps.Count(); ++index )
-	{
-		if ( m_downloadedMaps[index] != nullptr && _stricmp( serverMapName, m_downloadedMaps[index] ) == 0 )
-			return true;
-	}
-	return false;
+void CL_SetHTTPDownloadLocation(const char* location) {
+    TheDownloadManager.Client().SetBaseUrl(location != nullptr ? location : "");
 }
 
-void DownloadManager::ClearDownloads()
-{
-	for ( int index = 0; index < m_downloadedMaps.Count(); ++index )
-		delete[] m_downloadedMaps[index];
-	m_downloadedMaps.RemoveAll();
+void CL_QueueHTTPDownload(const char* filename, int advertisedSize) {
+    if (filename == nullptr || std::strcmp(cls.servername, kLocalServerName) == 0) {
+        return;
+    }
+    TheDownloadManager.Client().Queue(filename, advertisedSize > 0 ? static_cast<std::uint32_t>(advertisedSize) : 0);
 }
 
-void DownloadManager::MarkMapAsDownloadedFromServer( const char* serverMapName )
-{
-	if ( serverMapName == nullptr )
-		return;
-	if ( HasMapBeenDownloadedFromServer( serverMapName ) )
-		return;
-
-	std::size_t length = std::strlen( serverMapName );
-	char* copy = new char[length + 1];
-	std::strcpy( copy, serverMapName );
-	m_downloadedMaps.AddToTail( copy );
+void CL_BeginHTTPDownloads() {
+    TheDownloadManager.Client().Begin();
 }
 
-void DownloadManager::Reset()
-{
-	if ( m_activeRequest.Count() != 0 )
-	{
-		unsigned short index = m_activeRequest.Head();
-		while ( index != m_activeRequest.InvalidIndex() )
-		{
-			unsigned short next = m_activeRequest.Next( index );
-			RequestContext* element = m_activeRequest.Element( index );
-			Con_DPrintf( "Aborting download of %s\n", element->gamePath );
-			SteamHTTP()->ReleaseHTTPRequest( element->hOpenResource );
-			delete element;
-			index = next;
-		}
-		m_activeRequest.RemoveAll();
-		StopLoadingProgressBar();
-	}
-
-	for ( int index = 0; index < m_queuedRequests.Count(); ++index )
-		delete m_queuedRequests[index];
-	m_queuedRequests.RemoveAll();
-	m_lastPercent = 0;
-	m_totalRequests = 0;
+void CL_HTTPUpdate() {
+    TheDownloadManager.Client().Update(http_download::ClampMaxActiveRequests(http_max_active_requests.value),
+                                       http_download::ClampMaxRetries(http_max_requests_retries.value));
 }
 
-static void FillRequest( RequestContext* request, const char* baseURL, const char* gamePath )
-{
-	std::memset( request, 0, sizeof( *request ) );
-	request->status = HTTP_CONNECTING;
-	_snprintf( request->baseURL, sizeof( request->baseURL ), "%s", baseURL );
-	_snprintf( request->gamePath, sizeof( request->gamePath ), "%s", gamePath );
-	_snprintf( 
-		request->serverURL, sizeof( request->serverURL ), "%s", NET_AdrToString( cls.netchan.remote_address ) );
+void CL_HTTPStop_f() {
+    TheDownloadManager.Client().Stop();
 }
 
-void DownloadManager::Queue( const char* baseURL, const char* gamePath )
-{
-	if ( std::strcmp( cls.servername, "local" ) == 0 )
-		return;
-
-	++m_totalRequests;
-	RequestContext* request = new RequestContext;
-	m_queuedRequests.AddToTail( request );
-	FillRequest( request, baseURL, gamePath );
+void CL_HTTPCancel_f() {
+    TheDownloadManager.Client().Stop();
+    TheDownloadManager.ClearDownloads();
 }
 
-void CL_QueueHTTPDownload( char* filename )
-{
-	if ( std::strcmp( cls.servername, "local" ) == 0 )
-		return;
-
-	++TheDownloadManager.m_totalRequests;
-	RequestContext* request = new RequestContext;
-	TheDownloadManager.m_queuedRequests.AddToTail( request );
-	FillRequest( request, cl.downloadUrl, filename );
+int CL_GetDownloadQueueSize() {
+    return static_cast<int>(TheDownloadManager.Client().QueuedCount());
 }
 
-void DownloadManager::CheckActiveDownload()
-{
-	CUtlVector<int> finished;
-	unsigned short index = m_activeRequest.Head();
-	bool completedRequest = false;
-	float percentDone = 0.0f;
-	float totalPercent = 0.0f;
-
-	while ( index != m_activeRequest.InvalidIndex() )
-	{
-		RequestContext* element = m_activeRequest.Element( index );
-		unsigned short next = m_activeRequest.Next( index );
-		HTTPStatus status = element->status;
-		if ( status == HTTP_DONE )
-		{
-			if ( element->hOpenResource != 0 )
-			{
-				SetSecondaryProgressBarText( element->gamePath );
-				finished.AddToTail( index );
-			}
-			completedRequest = true;
-		}
-		else if ( status == HTTP_ERROR )
-		{
-			if ( element != nullptr )
-				finished.AddToTail( index );
-			completedRequest = true;
-		}
-		else if ( status == HTTP_FETCH )
-		{
-			SetSecondaryProgressBarText( element->gamePath );
-			if ( element->hOpenResource != 0 )
-			{
-				float newPercent = 0.0f;
-				SteamHTTP()->GetHTTPDownloadProgressPct( element->hOpenResource, &newPercent );
-				totalPercent += 1.0f;
-				percentDone += 0.01f * newPercent;
-			}
-		}
-		index = next;
-	}
-
-	if ( totalPercent > 0.0f )
-		percentDone = percentDone / totalPercent * 100.0f;
-
-	if ( percentDone != static_cast<float>( m_lastPercent ) )
-	{
-		m_lastPercent = static_cast<int>( percentDone );
-		SetSecondaryProgressBar( static_cast<float>( m_lastPercent ) * 0.01f );
-	}
-
-	for ( int finishedIndex = 0; finishedIndex < finished.Count(); ++finishedIndex )
-	{
-		unsigned short activeIndex = static_cast<unsigned short>( finished[finishedIndex] );
-		delete m_activeRequest.Element( activeIndex );
-		m_activeRequest.Remove( activeIndex );
-	}
-
-	if ( completedRequest && m_activeRequest.Count() == 0 && m_queuedRequests.Count() == 0 )
-	{
-		StopLoadingProgressBar();
-		Cbuf_AddText( "retry\n" );
-	}
+int CL_CanUseHTTPDownload() {
+    http_download::HttpDownloadClient& client = TheDownloadManager.Client();
+    if (cl.downloadUrl[0] == 0 || !client.HasBaseUrl() || !client.Available()) {
+        return 0;
+    }
+    if (TheDownloadManager.HasMapBeenDownloadedFromServer(CurrentServerMapName())) {
+        return 0;
+    }
+    return 1;
 }
 
-void DownloadManager::StartNewDownload()
-{
-	if ( m_queuedRequests.Count() == 0 || SteamHTTP() == nullptr )
-		return;
-
-	while ( m_queuedRequests.Count() != 0 && m_activeRequest.Count() <= 4 )
-	{
-		RequestContext* request = m_queuedRequests[0];
-		unsigned short index = m_activeRequest.AddToTail( request );
-		m_queuedRequests.Remove( 0 );
-
-		ContinueLoadingProgressBar( "Http", m_totalRequests - m_queuedRequests.Count(), 0.0f );
-		SetLoadingProgressBarStatusText( "#GameUI_VerifyingAndDownloading" );
-		SetSecondaryProgressBarText( request->gamePath );
-		SetSecondaryProgressBar( 0.0f );
-		Con_DPrintf( "Requesting HTTP download of %s%s.\n", request->baseURL, request->gamePath );
-		m_lastPercent = 0;
-
-		char fullURL[2048];
-		_snprintf( fullURL, sizeof( fullURL ), "%s%s", request->baseURL, request->gamePath );
-		fullURL[sizeof( fullURL ) - 1] = 0;
-		for ( char* cursor = fullURL; *cursor != 0; ++cursor )
-		{
-			if ( *cursor == '\\' )
-				*cursor = '/';
-		}
-
-		request->hOpenResource = SteamHTTP()->CreateHTTPRequest( k_EHTTPMethodGET, fullURL );
-		SteamHTTP()->SetHTTPRequestHeaderValue( request->hOpenResource, "Cache-Control", "no-cache" );
-		SteamHTTP()->SetHTTPRequestHeaderValue( request->hOpenResource, "User-Agent", "Half-Life" );
-		SteamHTTP()->SetHTTPRequestContextValue( request->hOpenResource, index );
-		SteamAPICall_t call = 0;
-		if ( SteamHTTP()->SendHTTPRequest( request->hOpenResource, &call ) )
-		{
-			m_HTTPRequestCompleted.Track( call );
-			request->status = HTTP_FETCH;
-		}
-		else
-		{
-			SteamHTTP()->ReleaseHTTPRequest( request->hOpenResource );
-			request->error = HTTP_ERROR_API;
-			request->status = HTTP_ERROR;
-		}
-	}
-}
-
-void CL_HTTPUpdate()
-{
-	TheDownloadManager.CheckActiveDownload();
-	TheDownloadManager.StartNewDownload();
-}
-
-void DownloadManager::Update()
-{
-	CheckActiveDownload();
-	StartNewDownload();
-}
-
-void CL_HTTPStop_f()
-{
-	TheDownloadManager.Reset();
-}
-
-void CL_HTTPCancel_f()
-{
-	TheDownloadManager.Reset();
-	TheDownloadManager.ClearDownloads();
-}
-
-int CL_GetDownloadQueueSize()
-{
-	return TheDownloadManager.m_queuedRequests.Count();
-}
-
-int CL_CanUseHTTPDownload()
-{
-	if ( cl.downloadUrl[0] == 0 )
-		return 0;
-	if ( TheDownloadManager.HasMapBeenDownloadedFromServer(
-			 DL_SharedVarArgs( "%s:%s", cls.servername, cl.levelname ) ) )
-		return 0;
-	return 1;
-}
-
-void CL_MarkMapAsUsingHTTPDownload()
-{
-	TheDownloadManager.MarkMapAsDownloadedFromServer( DL_SharedVarArgs( "%s:%s", cls.servername, cl.levelname ) );
+void CL_MarkMapAsUsingHTTPDownload() {
+    TheDownloadManager.MarkMapAsDownloadedFromServer(CurrentServerMapName());
 }

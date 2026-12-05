@@ -257,15 +257,16 @@ void HttpDownloadClient::RefreshProgress(ISteamHTTP* http) {
     }
 
     m_stats.Sample(now);
-    const StatusValues status = ComputeStatus(m_scheduler, m_stats);
-    const int point = std::max(m_lastPoint, status.primaryPoint);
-    if (point != m_lastPoint) {
-        m_lastPoint = point;
-        m_host.ContinueProgress(point);
-    }
+    // The engine redraws the loading screen for each primary point and status change, so both are throttled.
     if (!m_statusShown || now - m_lastStatusTime >= kStatusRefreshSeconds) {
         m_statusShown = true;
         m_lastStatusTime = now;
+        const StatusValues status = ComputeStatus(m_scheduler, m_stats);
+        const int point = std::max(m_lastPoint, status.primaryPoint);
+        if (point != m_lastPoint) {
+            m_lastPoint = point;
+            m_host.ContinueProgress(point);
+        }
         m_host.SetStatus(status);
     }
     if (oldestId != kInvalidRequestId) {

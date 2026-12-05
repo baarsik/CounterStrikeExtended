@@ -430,11 +430,15 @@ void TestProgressAndStatus() {
     CHECK(f.host.statuses.back().bytesPerSecond == 250.0);
     CHECK(f.host.statuses.back().etaSeconds.has_value());
 
-    // Status refreshes are throttled.
+    // Status and primary point refreshes are throttled; the secondary bar is not.
     const std::size_t shown = f.host.statuses.size();
+    const std::size_t pointsShown = f.host.points.size();
+    f.Request("maps/big.bsp").progress = 60.0f;
     f.host.now = 2.0 + kStatusRefreshSeconds / 2;
     f.client.Update(2, 3);
     CHECK_EQ(f.host.statuses.size(), shown);
+    CHECK_EQ(f.host.points.size(), pointsShown);
+    CHECK(f.host.secondaryFraction == 0.6f);
 
     // The oldest active request drives the secondary bar once the first finishes.
     f.Succeed("maps/big.bsp", std::string(1000, 'x'));

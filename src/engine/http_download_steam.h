@@ -45,7 +45,7 @@ public:
     virtual void TrackCall(SteamAPICall_t call) = 0;
 };
 
-// The status line is refreshed at most this often.
+// The primary point and status line are refreshed at most this often.
 constexpr double kStatusRefreshSeconds = 0.25;
 
 // Longer Content-Type values are ignored.
