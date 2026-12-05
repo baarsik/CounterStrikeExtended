@@ -51,7 +51,7 @@ with representation-dependent texture fields. A safe real Win32 witness was froz
 rule was added. Native admission rejects that class. Safe noncanonical offsets at or above 40, gaps,
 odd dimensions and palette counts remain supported. No malformed pointer/header bytes are emulated.
 
-`check_legacy_tokens.py` verifies all five edited existing files against frozen Win32 selected tokens,
+`check_legacy_tokens.py` verifies all four edited existing files against frozen Win32 selected tokens,
 including the original Windows SEH body. `run_negative_controls.py` makes isolated imported-body mutations:
 retaining an invalid cache entry, admitting a nonheap hook result and restoring the undersized HW prefix
 must each fail a behavioral assertion. It never edits production or the retained reference.

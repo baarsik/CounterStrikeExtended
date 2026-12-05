@@ -20,7 +20,7 @@ for commands, output roots and feature options.
 | `launcher` | `hl.exe` | Loads the selected engine and filesystem |
 | `hw_engine` | `hw.dll` | Hardware engine, media and provider integration |
 | `hlds` | `hlds.exe` | Dedicated launcher and administration UI |
-| `swds` | `swds.dll` | Dedicated engine and deprecated software client renderer on Windows x64 and macOS |
+| `swds` | `swds.dll` | Dedicated server engine; it contains no client renderer |
 | `cs_client` | `cstrike/cl_dlls/client.dll` | Counter-Strike client and UI |
 | `cs_server` | `cstrike/dlls/mp.dll` | Counter-Strike gameplay, bots, hostages, navigation and movement |
 | `hl_client` | `valve/cl_dlls/client.dll` | Half-Life client and UI |
@@ -78,9 +78,10 @@ preserves the original build/tool documents and notices. Condition Zero shared t
 its target removal did not remove CS gameplay. The original Gunman projects
 referenced source absent from this checkout.
 
-The original `sw.dll` client shared all 187 compile inputs with `swds`. On
-Windows x64 and macOS, `swds` also supplies the deprecated software client renderer,
-which is planned for removal in a future release.
+The original `sw.dll` client shared all 187 compile inputs with `swds`. The
+software rasterizer and its presentation code have since been removed from
+`swds` as well; `src/engine/dedicated_render.cpp` supplies the render-facing
+symbols that shared server code links against.
 
 ## Shared source that remains required
 
@@ -125,10 +126,10 @@ dependencies are not the complete module graph. Provider availability in the
 qualified SDL3 package does not establish redistribution rights; see
 [licensing.md](licensing.md).
 
-The inherited dedicated configuration defines `SW_RENDERER` without explicitly
-defining `SWDS_DLL`; shared source has separate `SWDS_DLL` branches. Its export
-file declares `LIBRARY sw`, and the target suppresses the resulting linker
-warning 4070 while producing `swds.dll`. These settings remain unchanged by
+The dedicated configuration defines `CSE_DEDICATED_ENGINE` (inherited as
+`SW_RENDERER`) without explicitly defining `SWDS_DLL`; shared source has separate
+`SWDS_DLL` branches. Its export file declares `LIBRARY sw`, and the target
+suppresses the resulting linker warning 4070 while producing `swds.dll`. These settings remain unchanged by
 pruning. The dedicated validation does not establish every conditional path.
 
 ## Testing

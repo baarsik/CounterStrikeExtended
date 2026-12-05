@@ -869,7 +869,7 @@ int Host_Init( quakeparms_t* parms )
 #if defined(__APPLE__)
     Host_ResetNativeVideoRestart();
 #endif
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     // Shutdown remains recursive/repeated-call safe until a new session begins.
     hostShutdownStarted = false;
 #endif
@@ -942,7 +942,7 @@ int Host_Init( quakeparms_t* parms )
 			host_basepal[i * PALETTE_COMPONENT_COUNT + 2] = diskPalette[i * DISK_PALETTE_COMPONENT_COUNT];
 			host_basepal[i * PALETTE_COMPONENT_COUNT + 3] = 0;
 		}
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 		GL_Init();
 #endif
 		PM_Init( &g_clmove );
@@ -1002,7 +1002,7 @@ int Host_Init( quakeparms_t* parms )
 
 	Cbuf_InsertText( "exec controller.cfg\n" );
 	Cbuf_InsertText( "exec valve.rc\n" );
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 	if ( cls.state != ca_dedicated )
 		GL_Config();
 #endif

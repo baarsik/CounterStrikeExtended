@@ -38,7 +38,7 @@ public:
     void OnDataChanged();
     void OnButtonChecked(KeyValues* data);
     void PrepareResolutionList(bool disallowBadResolutions);
-    static constexpr int kSoftwareRendererRow = 0;
+    static constexpr int kOpenGLRendererRow = 0;
     struct Settings {
         int windowed = 1;
         int w = 1920;
@@ -46,7 +46,7 @@ public:
     };
     Settings m_OrigSettings;
     Settings m_CurrentSettings;
-    int m_iStartRenderer = kSoftwareRendererRow;
+    int m_iStartRenderer = kOpenGLRendererRow;
     vgui2::CheckButton* m_pWindowed = nullptr;
     CCvarToggleCheckButton* m_pVsync = nullptr;
     vgui2::ComboBox* m_pMode = nullptr;

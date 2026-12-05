@@ -32,7 +32,7 @@ struct MessageMapItem_t
     // Owned native modules share the compiler's member-pointer layout. The explicit
     // Win32 binary layout padding below is not a native storage requirement.
     MessageFunc_t func;
-#elif ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 ) && defined( _M_IX86 )
+#elif ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 ) && defined( _M_IX86 )
 	unsigned int : 32;
 	unsigned int : 32;
 	unsigned int : 32;

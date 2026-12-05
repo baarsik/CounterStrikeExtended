@@ -5,7 +5,7 @@
 #include "sys.h"
 #include "model_visibility.h"
 #include "zone.h"
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
 #endif
 #include <limits>
@@ -94,11 +94,11 @@ void Cache_Free(cache_user_t* user) {
     user->data = nullptr;
 }
 
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 void APIENTRY CseRenderDeleteLists(GLuint, GLsizei) {}
 #endif
 
-#if defined(CSE_ENABLE_METAL) && !defined(SW_RENDERER)
+#if defined(CSE_ENABLE_METAL) && !defined(CSE_DEDICATED_ENGINE)
 namespace cse::render {
 void ClearBackendSurfaceMeshes() {}
 }
@@ -109,7 +109,7 @@ void Sys_Error(const char*, ...) {
 }
 
 #if defined(PVS_BASELINE)
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 void SW_Mod_Init() {}
 #endif
 #else
@@ -353,7 +353,7 @@ static void RunConsumers() {
         assert(!ModelVisibility::BrushLumps(&header, fileBytes));
         header.lumps[lumpIndex] = saved;
     }
-#if defined(SW_RENDERER) && defined(__APPLE__)
+#if defined(CSE_DEDICATED_ENGINE) && defined(__APPLE__)
     model = LoadFixture();
     Mod_ClearAll();
     SW_Mod_Init();

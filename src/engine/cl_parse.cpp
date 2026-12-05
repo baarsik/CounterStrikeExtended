@@ -99,7 +99,7 @@ typedef struct
 static_assert(sizeof(void*) != 4 || sizeof(svc_func_t) == 12);
 static_assert( sizeof( oldcmd_t ) == 12 );
 
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 extern cvar_t gl_zmax;
 extern cvar_t gl_wateramp;
 #endif
@@ -705,7 +705,7 @@ void CL_ParseMovevars()
 	movevars.skyvec_z = MSG_ReadFloat();
 	Q_strncpy( movevars.skyName, MSG_ReadString(), sizeof( movevars.skyName ) - 1 );
 	movevars.skyName[sizeof( movevars.skyName ) - 1] = '\0';
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 	if ( movevars.zmax != gl_zmax.value )
 		Cvar_SetValue( "gl_zmax", movevars.zmax );
 	if ( movevars.waveHeight != gl_wateramp.value )

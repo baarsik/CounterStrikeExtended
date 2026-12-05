@@ -1,6 +1,6 @@
 #pragma once
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "igame.h"
 #include "const.h"
 #include <SDL3/SDL.h>

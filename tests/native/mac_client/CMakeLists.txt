@@ -82,24 +82,6 @@ add_test(NAME mac-client-cohort-rejection COMMAND "${Python3_EXECUTABLE}"
 add_test(NAME mac-client-game-export-isolation COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/game_exports.py" "${CSE_CLIENT_RUNTIME}")
 
-if(EXISTS "${CSE_CLIENT_RUNTIME}/swds.dylib")
-  add_executable(mac_software_font software_font.cpp
-    "${CSE_ROOT}/src/launcher/native/VGui1HostImageOwner.cpp"
-  "${CSE_ROOT}/src/launcher/native/SocketImageOwner.cpp")
-  target_compile_features(mac_software_font PRIVATE cxx_std_17)
-  target_compile_options(mac_software_font PRIVATE -UNDEBUG)
-  target_include_directories(mac_software_font PRIVATE "${CSE_ROOT}/src/engine"
-    "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/launcher/native"
-    "${CSE_ROOT}/src/utils/vgui/lib-src/vgui/include"
-    "${CSE_ROOT}/src/external/SDL3/include")
-  target_link_libraries(mac_software_font PRIVATE "${CSE_CLIENT_RUNTIME}/swds.dylib" "${cse_vgui}")
-  set_target_properties(mac_software_font PROPERTIES BUILD_RPATH "${CSE_CLIENT_RUNTIME}")
-  add_test(NAME mac-software-font COMMAND mac_software_font "${CSE_CLIENT_RUNTIME}")
-  set_tests_properties(mac-software-font PROPERTIES WORKING_DIRECTORY "${CSE_CLIENT_RUNTIME}")
-  add_test(NAME mac-software-root-bootstrap COMMAND mac_client_bootstrap "${CSE_CLIENT_RUNTIME}" swds.dylib)
-  set_tests_properties(mac-software-root-bootstrap PROPERTIES WORKING_DIRECTORY "${CSE_CLIENT_RUNTIME}")
-endif()
-
 add_test(NAME mac-client-cohort-admission COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/cohort_admission.py")
 
@@ -107,6 +89,3 @@ add_test(NAME mac-client-cohort-alias-reuse COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/cohort_alias_reuse.py")
 
 set_target_properties(mac_client_bootstrap PROPERTIES ENABLE_EXPORTS ON)
-if(TARGET mac_software_font)
-  set_target_properties(mac_software_font PROPERTIES ENABLE_EXPORTS ON)
-endif()

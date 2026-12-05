@@ -22,10 +22,6 @@ constexpr qboolean FALSE = 0;
 static std::map<std::string, std::vector<byte>> files;
 static std::vector<void*> hunkAllocations;
 static int liveFileAllocations = 0;
-#ifdef TEST_SOFTWARE
-static bool forbidHunkAllocation = false;
-static bool hunkAllocationAttempted = false;
-#endif
 
 byte* COM_LoadFile(char* path, int, int* length) {
     const auto found = files.find(path);
@@ -47,12 +43,6 @@ void COM_FreeFile(void* file) {
 }
 
 void* Hunk_AllocName(int bytes, const char*) {
-#ifdef TEST_SOFTWARE
-    if (forbidHunkAllocation) {
-        hunkAllocationAttempted = true;
-        throw std::runtime_error("unexpected large hunk allocation");
-    }
-#endif
     void* result = std::malloc(bytes);
     hunkAllocations.push_back(result);
     return result;
@@ -68,18 +58,8 @@ void Sys_Error(const char* message, ...) {
 #include "engine_image.h"
 #endif
 
-#ifdef TEST_HARDWARE
 qboolean LoadTGA2(char*, byte*, int, int*, int*, qboolean);
 #include "hardware.inc"
-#else
-struct colorVec { unsigned int r; unsigned int g; unsigned int b; unsigned int a; };
-static bool is15bit = false;
-constexpr unsigned int COLOR_GREENMASK_555 = 0x03e0;
-constexpr unsigned int COLOR_REDMASK_555 = 0x7c00;
-constexpr unsigned int COLOR_GREENMASK_565 = 0x07e0;
-constexpr unsigned int COLOR_REDMASK_565 = 0xf800;
-#include "software.inc"
-#endif
 
 #include "font.inc"
 
@@ -94,29 +74,13 @@ struct TestTexture { int _wide; int _tall; };
 static TestTexture surfaceTexture;
 static std::vector<byte> surfacePixels;
 static bool textureExists = false;
-#ifdef TEST_SOFTWARE
-using vgui_texture_t = TestTexture;
-struct TestTextureStore {
-    TestTexture* GetTexture(int) { return textureExists ? &surfaceTexture : nullptr; }
-};
-struct TestRenderPlatform {
-    TestTextureStore* textures;
-    TestTexture* current;
-};
-static TestTextureStore textureStore;
-static TestRenderPlatform renderPlatform = {&textureStore, nullptr};
-#else
 static TestTexture* staticGetTextureById(int) { return textureExists ? &surfaceTexture : nullptr; }
 struct TestCvar { float value; };
 static TestCvar fs_perf_warnings = {0};
 static bool IsPowerOfTwo(int value) { return value > 0 && !(value & (value - 1)); }
-#endif
 class IEngineSurface {};
 class EngineSurface : public IEngineSurface {
 public:
-#ifdef TEST_SOFTWARE
-    TestRenderPlatform* _renderPlat = &renderPlatform;
-#endif
     ~EngineSurface() { cse::engine_image::ForgetFileTextures(this); }
     void refreshFileTextures() {}
     void drawSetTextureFile(int id, const char* filename, int hardwareFilter, bool forceReload);
@@ -133,13 +97,8 @@ struct consistency_t { char* filename; int issound; int check_type; };
 struct TestClientState { int num_consistency; consistency_t consistency_list[1]; };
 static TestClientState cl{};
 #include "image_policy.inc"
-#ifdef TEST_HARDWARE
 #include "hardware_surface.inc"
-#else
-#include "software_surface.inc"
-#endif
 
-#ifdef TEST_HARDWARE
 using GLuint = unsigned int;
 #define GL_TEXTURE_2D 1
 #define GL_COLOR_INDEX8_EXT 2
@@ -283,52 +242,7 @@ void R_LoadOverviewSpriteModel(model_t*, byte* data, int horizontal, int vertica
     mapPixels.assign(data, data + horizontal * vertical * 128 * 128 * 4);
 }
 #include "map.inc"
-#endif
 
-#ifdef TEST_SOFTWARE
-using pixel_t = byte;
-struct mvertex_t { float position[3]; };
-struct mplane_t { float normal[3]; float dist; byte type; byte signbits; byte pad[2]; };
-struct texture_t { unsigned int width; unsigned int height; };
-struct mtexinfo_t { float vecs[2][4]; float mipadjust; texture_t* texture; int flags; };
-struct color24 { byte r; byte g; byte b; };
-struct msurface_t {
-    int texturemins[2];
-    int extents[2];
-    mtexinfo_t* texinfo;
-    color24* samples;
-    mplane_t* plane;
-    int flags;
-};
-struct bedge_t { mvertex_t* v[2]; bedge_t* pnext; };
-static const char* suf[6] = {"rt", "bk", "lf", "ft", "up", "dn"};
-static pixel_t* gSkies[6];
-static pixel_t* gFilteredSkies[6];
-static int skytexorder[6] = {0, 2, 1, 3, 4, 5};
-static int gFakePlaneType[6] = {1, -1, -2, 2, 3, -3};
-static msurface_t gFakeSurface[6];
-static texture_t gFakeTex;
-static mtexinfo_t gFakeTexInfo[6];
-static mplane_t gFakePlanes[6];
-static bedge_t gFakeEdges[4];
-static mvertex_t gFakeVerts[4];
-static int gLoadSky = 1;
-static struct { char skyName[32]; } movevars = {"test"};
-static bool filterMode = true;
-static float filterColorRed = 1.0f;
-static float filterColorGreen = 1.0f;
-static float filterColorBlue = 1.0f;
-static float filterBrightness = 1.0f;
-constexpr int SURF_DRAWSKY = 4;
-constexpr int MAX_QPATH = 64;
-#define Q_strcmp strcmp
-#define Q_memset memset
-#define VectorClear(vector) std::memset((vector), 0, 3 * sizeof(float))
-void Cvar_Set(const char*, const char* value) {
-    std::snprintf(movevars.skyName, sizeof(movevars.skyName), "%s", value);
-}
-#include "software_sky.inc"
-#endif
 
 static int failures = 0;
 static void Check(bool condition, const char* message) {
@@ -384,9 +298,6 @@ static void TestLegacyTargaBounds() {
     constexpr int UnknownDimension = -1;
     constexpr std::size_t ImageIdBytes = 3;
     constexpr int RgbaBytes = PixelCount * cse::image::RgbaChannels;
-#ifdef TEST_SOFTWARE
-    constexpr int PackedBytes = PixelCount * sizeof(unsigned short);
-#endif
     const char* path = "bounded-legacy.tga";
     const auto header = [](int imageType, int pixelBits, int width = TestWidth, int height = TestHeight) {
         std::vector<byte> result(HeaderBytes, 0);
@@ -410,23 +321,14 @@ static void TestLegacyTargaBounds() {
         bool loaded = false;
         bool threw = false;
         try {
-#ifdef TEST_HARDWARE
             (void)packed;
             loaded = LoadTGA2(const_cast<char*>(path), output, capacity, &width, &height, fatal) != FALSE;
-#else
-            (void)fatal;
-            loaded = R_LoadTGA(const_cast<char*>(path), output, capacity, &width, &height, !packed) != nullptr;
-#endif
         } catch (const std::runtime_error&) {
             threw = true;
         }
         const std::string description(label);
-#ifdef TEST_HARDWARE
         Check(fatal && !succeeds ? threw : !threw && loaded == succeeds,
               (description + ": preserves the requested failure behavior").c_str());
-#else
-        Check(!threw && loaded == succeeds, (description + ": returns the expected load result").c_str());
-#endif
         Check(liveFileAllocations == allocationsBefore, (description + ": releases the source file").c_str());
         Check(std::all_of(guarded.begin(), guarded.begin() + GuardBytes,
                           [](byte value) { return value == GuardValue; })
@@ -466,11 +368,6 @@ static void TestLegacyTargaBounds() {
     for (std::size_t offset = 3; offset < opaqueRgba.size(); offset += cse::image::RgbaChannels) {
         opaqueRgba[offset] = 255;
     }
-#ifdef TEST_SOFTWARE
-    const std::vector<byte> packed565 = {255, 255, 255, 255, 0, 248, 31, 0, 255, 255, 255, 255};
-    const std::vector<byte> packed555 = {255, 127, 255, 127, 0, 124, 31, 0, 255, 127, 255, 127};
-    is15bit = false;
-#endif
     for (int pixelBits : {RgbBits, RgbaBits}) {
         std::vector<byte> raw = header(RawImageType, pixelBits);
         // Include an image ID so successful ID skipping is covered as well.
@@ -487,16 +384,7 @@ static void TestLegacyTargaBounds() {
         const std::vector<byte>& rawExpected = pixelBits == RgbaBits ? rgba : opaqueRgba;
         checkCase(raw, true, RgbaBytes, rawExpected, "valid raw TGA");
         checkCase(raw, false, RgbaBytes - 1, {}, "raw TGA output is one byte short");
-#ifdef TEST_HARDWARE
         checkCase(raw, false, RgbaBytes - 1, {}, "fatal insufficient output frees its file", false, true);
-#endif
-#ifdef TEST_SOFTWARE
-        checkCase(raw, true, PackedBytes, packed565, "raw TGA packed RGB565", true);
-        checkCase(raw, false, PackedBytes - 1, {}, "raw packed TGA output is one byte short", true);
-        is15bit = true;
-        checkCase(raw, true, PackedBytes, packed555, "raw TGA packed RGB555", true);
-        is15bit = false;
-#endif
         for (std::size_t length = HeaderBytes + ImageIdBytes; length < raw.size(); ++length) {
             checkCase(std::vector<byte>(raw.begin(), raw.begin() + length), false, RgbaBytes, {},
                       "truncated raw TGA pixels");
@@ -511,53 +399,20 @@ static void TestLegacyTargaBounds() {
         rle.push_back(0); // One literal red pixel.
         const std::vector<byte> red = {0, 0, 255, 19};
         rle.insert(rle.end(), red.begin(), red.begin() + pixelBits / BitsPerByte);
-#ifdef TEST_HARDWARE
         checkCase(rle, true, RgbaBytes, rawExpected, "valid cross-row RLE TGA");
-#else
-        checkCase(rle, true, RgbaBytes, packed565, "RLE TGA retains historical packed public output");
-        checkCase(rle, true, PackedBytes, packed565, "RLE public output accepts its exact packed capacity");
-        checkCase(rle, false, PackedBytes - 1, {}, "RLE public output is one byte short");
-        checkCase(rle, true, PackedBytes, packed565, "RLE TGA packed RGB565", true);
-        checkCase(rle, false, PackedBytes - 1, {}, "RLE packed TGA output is one byte short", true);
-        is15bit = true;
-        checkCase(rle, true, PackedBytes, packed555, "RLE TGA packed RGB555", true);
-        is15bit = false;
-#endif
         // Also exercise a literal packet crossing the row boundary.
         std::vector<byte> literal = header(RleImageType, pixelBits);
         literal.push_back(PixelCount - 1);
         literal.insert(literal.end(), raw.begin() + HeaderBytes + ImageIdBytes, raw.end());
-#ifdef TEST_HARDWARE
         checkCase(literal, true, RgbaBytes, rawExpected, "valid cross-row literal TGA packet");
-#else
-        checkCase(literal, true, PackedBytes, packed565, "valid cross-row literal packed TGA packet", true);
-#endif
         // Legacy decoding stops at the final output pixel even for a larger declared packet count.
         std::vector<byte> oversizedFinalPacket = rle;
         oversizedFinalPacket[oversizedFinalPacket.size() - pixelBits / BitsPerByte - 1] = 0x7f;
-#ifdef TEST_HARDWARE
         checkCase(oversizedFinalPacket, true, RgbaBytes, rawExpected, "oversized final literal packet count");
-#else
-        checkCase(oversizedFinalPacket, true, PackedBytes, packed565, "oversized final literal packet count", true);
-        files[path] = rle;
-        const std::size_t hunkCount = hunkAllocations.size();
-        byte* allocated = R_LoadTGA(const_cast<char*>(path), nullptr, 0, nullptr, nullptr, TRUE);
-        Check(allocated && std::memcmp(allocated, packed565.data(), packed565.size()) == 0
-                  && hunkAllocations.size() == hunkCount + 1,
-              "software RLE hunk allocation preserves packed output");
-#endif
         for (const std::vector<byte>* encoded : {&rle, &literal}) {
             for (std::size_t length = HeaderBytes; length < encoded->size(); ++length) {
                 checkCase(std::vector<byte>(encoded->begin(), encoded->begin() + length), false,
                           RgbaBytes, {}, "truncated RLE TGA packet header or pixel");
-#ifdef TEST_SOFTWARE
-                files[path] = std::vector<byte>(encoded->begin(), encoded->begin() + length);
-                const std::size_t hunkCount = hunkAllocations.size();
-                const int fileCount = liveFileAllocations;
-                Check(!R_LoadTGA(const_cast<char*>(path), nullptr, 0, nullptr, nullptr, FALSE)
-                          && hunkAllocations.size() == hunkCount && liveFileAllocations == fileCount,
-                      "truncated RLE stream is rejected and released before hunk allocation");
-#endif
             }
         }
     }
@@ -567,67 +422,16 @@ static void TestLegacyTargaBounds() {
         oversized.resize(HeaderBytes + 2, 0);
         checkCase(oversized, false, RgbaBytes, {}, "oversized TGA dimensions");
     }
-#ifdef TEST_HARDWARE
     for (const std::vector<byte>& malformed : {
              std::vector<byte>(HeaderBytes - 1, 0), truncatedId, header(1, RgbBits),
              header(RawImageType, 16), header(RleImageType, RgbaBits)}) {
         checkCase(malformed, false, RgbaBytes, {}, "fatal TGA failure frees its file", false, true);
     }
-#endif
     files.erase(path);
 }
 
-#ifdef TEST_SOFTWARE
-static void TestHunkPayloadLimit() {
-    constexpr int ReviewedWidth = 65532;
-    constexpr int ReviewedHeight = 16385;
-    constexpr int HeaderBytes = 18;
-    constexpr std::size_t ImageTypeOffset = 2;
-    constexpr std::size_t WidthOffset = 12;
-    constexpr std::size_t HeightOffset = 14;
-    constexpr std::size_t PixelDepthOffset = 16;
-    constexpr int BitsPerByte = 8;
-    constexpr int RleImageType = 10;
-    constexpr int RgbPixelBits = 24;
-    constexpr std::size_t MaximumPacketPixels = 128;
-    constexpr byte RepeatedPacket = 0x80;
-    const std::size_t pixels = static_cast<std::size_t>(ReviewedWidth) * ReviewedHeight;
-    std::vector<byte> encoded(HeaderBytes, 0);
-    encoded[ImageTypeOffset] = RleImageType;
-    encoded[WidthOffset] = static_cast<byte>(ReviewedWidth);
-    encoded[WidthOffset + 1] = static_cast<byte>(ReviewedWidth >> BitsPerByte);
-    encoded[HeightOffset] = static_cast<byte>(ReviewedHeight);
-    encoded[HeightOffset + 1] = static_cast<byte>(ReviewedHeight >> BitsPerByte);
-    encoded[PixelDepthOffset] = RgbPixelBits;
-    for (std::size_t remaining = pixels; remaining;) {
-        const std::size_t count = std::min(remaining, MaximumPacketPixels);
-        encoded.push_back(RepeatedPacket | static_cast<byte>(count - 1));
-        encoded.insert(encoded.end(), {0, 0, 0});
-        remaining -= count;
-    }
-    const char* path = "allocator-boundary.tga";
-    files[path] = std::move(encoded);
-    forbidHunkAllocation = true;
-    hunkAllocationAttempted = false;
-    byte* loaded = nullptr;
-    bool threw = false;
-    const int filesBefore = liveFileAllocations;
-    try {
-        loaded = R_LoadTGA(const_cast<char*>(path), nullptr, 0, nullptr, nullptr, FALSE);
-    } catch (const std::runtime_error&) {
-        threw = true;
-    }
-    forbidHunkAllocation = false;
-    Check(!loaded && !threw && !hunkAllocationAttempted && liveFileAllocations == filesBefore,
-          "software TGA rejects allocator-overhead overflow before hunk allocation and releases its file");
-    files.erase(path);
-}
-#endif
 
 int main() {
-#ifdef TEST_SOFTWARE
-    TestHunkPayloadLimit();
-#endif
     TestLegacyTargaBounds();
     const std::vector<byte> webp = WebPFixture();
     files["legacy.webp"] = webp;
@@ -664,22 +468,6 @@ int main() {
               && std::all_of(tooSmall.begin(), tooSmall.end(), [](byte value) { return value == 0xa5; }),
           "WebP output capacity rejects the image without modifying pixels");
     Check(!Load("invalid.webp", output, width, height), "explicit invalid WebP is rejected");
-#ifdef TEST_SOFTWARE
-    byte* sky = R_LoadTGA(const_cast<char*>("legacy.tga"), nullptr, 0, &width, &height, FALSE);
-    const unsigned short expected565[] = {0xf800, 0x07e0, 0x001f, 0xffff};
-    Check(sky && std::memcmp(sky, expected565, sizeof(expected565)) == 0 && width == 2 && height == 2,
-          "software skybox converts top-down WebP through RGB565 dithering");
-    std::vector<byte> packedOutput(sizeof(expected565), 0);
-    sky = R_LoadTGA(const_cast<char*>("payload.tga"), packedOutput.data(),
-                    static_cast<int>(packedOutput.size()), &width, &height, FALSE);
-    Check(sky == packedOutput.data() && std::memcmp(sky, expected565, sizeof(expected565)) == 0,
-          "software legacy WebP payload respects a caller-owned 16-bit output buffer");
-    is15bit = true;
-    sky = R_LoadTGA(const_cast<char*>("legacy.tga"), nullptr, 0, &width, &height, FALSE);
-    const unsigned short expected555[] = {0x7c00, 0x03e0, 0x001f, 0x7fff};
-    Check(sky && std::memcmp(sky, expected555, sizeof(expected555)) == 0,
-          "software skybox preserves the RGB555 mode");
-#endif
     FileImage fontImage = {};
     FileImageStream_Memory fontStream(const_cast<byte*>(webp.data()), static_cast<int>(webp.size()));
     const std::vector<byte> expectedBgra = {
@@ -737,7 +525,6 @@ int main() {
     surfacePixels.clear();
     surface.drawSetTextureFile(1, "explicit.WEBP", 0, true);
     Check(surfacePixels == expected, "surface accepts an explicit WebP path without appending .tga");
-#ifdef TEST_HARDWARE
     std::vector<byte> skyPixels(TestSkyFacePixels * TestRgbaChannels, 0);
     std::vector<byte> targaSkyPixels(TestSkyFacePixels * TestRgbaChannels, 0);
     for (int pixel = 0; pixel < TestSkyFacePixels; ++pixel) {
@@ -976,127 +763,6 @@ int main() {
     } catch (const std::runtime_error&) {
         Check(false, "map sprite accepts an explicit WebP image and preserves tile pixels");
     }
-#endif
-#ifdef TEST_SOFTWARE
-    for (int fifteenBit = 0; fifteenBit <= 1; ++fifteenBit) {
-        is15bit = fifteenBit != 0;
-        for (unsigned int packed = 0; packed <= USHRT_MAX; ++packed) {
-            const unsigned short stored = static_cast<unsigned short>(packed);
-            short signedPixel;
-            std::memcpy(&signedPixel, &stored, sizeof(signedPixel));
-            colorVec color{};
-            GetRGB(signedPixel, &color);
-            const unsigned int red = fifteenBit ? packed / 1024 % 32 * 8 : packed / 2048 % 32 * 8;
-            const unsigned int green = fifteenBit ? packed / 32 % 32 * 8 : packed / 32 % 64 * 4;
-            Check(color.r == red && color.g == green && color.b == packed % 32 * 8,
-                  "all packed RGB555/RGB565 values preserve the renderer's channel expansion");
-        }
-    }
-    is15bit = false;
-    std::vector<byte> originalSky = TargaFixture(256, 256);
-    for (std::size_t offset = 18; offset < originalSky.size(); offset += 4) {
-        originalSky[offset] = 255;
-        originalSky[offset + 1] = 0;
-        originalSky[offset + 2] = 0;
-    }
-    const char* softwareFaces[] = {"rt", "bk", "lf", "ft", "up", "dn"};
-    for (const char* face : softwareFaces) {
-        files[std::string("gfx/env/test") + face + ".webp"] = webp;
-        files[std::string("gfx/env/test") + face + ".tga"] = originalSky;
-    }
-    R_LoadSkys();
-    Check(gSkies[0] && reinterpret_cast<const unsigned short*>(gSkies[0])[0] == 0x001f,
-          "software sky consumer ignores a tiny WebP sidecar and loads the valid 256x256 TGA");
-    R_FilterSkyBox();
-    Check(gFakeSurface[0].samples && reinterpret_cast<const unsigned short*>(gFakeSurface[0].samples)[65535] == 0x001f,
-          "software sky filtering reads the complete validated 256x256 face");
-    const auto reloadSoftwareSky = []() {
-        std::snprintf(movevars.skyName, sizeof(movevars.skyName), "%s", "test");
-        gLoadSky = TRUE;
-        R_LoadSkys();
-    };
-    const auto checkBlueSoftwareSky = [](const char* message) {
-        constexpr std::size_t SkyPixelCount = 256 * 256;
-        for (pixel_t* face : gSkies) {
-            Check(face && reinterpret_cast<const unsigned short*>(face)[0] == 0x001f, message);
-        }
-        R_FilterSkyBox();
-        for (const msurface_t& surface : gFakeSurface) {
-            Check(surface.samples && reinterpret_cast<const unsigned short*>(surface.samples)[SkyPixelCount - 1]
-                      == 0x001f, message);
-        }
-    };
-    std::vector<byte> nonsquarePixels(128 * 512 * 4, 0);
-    for (std::size_t offset = 0; offset < nonsquarePixels.size(); offset += 4) {
-        nonsquarePixels[offset + 1] = 255;
-        nonsquarePixels[offset + 3] = 255;
-    }
-    const std::vector<byte> nonsquareWebP = WebPFixture(nonsquarePixels, 128, 512);
-    for (const char* face : softwareFaces) {
-        files[std::string("gfx/env/test") + face + ".webp"] = nonsquareWebP;
-    }
-    reloadSoftwareSky();
-    checkBlueSoftwareSky("software sky rejects a nonsquare WebP with the same pixel count and uses the TGA");
-    std::vector<byte> bluePixels(256 * 256 * 4, 0);
-    for (std::size_t offset = 0; offset < bluePixels.size(); offset += 4) {
-        bluePixels[offset + 2] = 255;
-        bluePixels[offset + 3] = 255;
-    }
-    const std::vector<byte> validSkyWebP = WebPFixture(bluePixels, 256, 256);
-    for (const char* face : softwareFaces) {
-        files[std::string("gfx/env/test") + face + ".webp"] = validSkyWebP;
-        files[std::string("gfx/env/test") + face + ".tga"] = TargaFixture(256, 256);
-    }
-    reloadSoftwareSky();
-    checkBlueSoftwareSky("software sky uses valid 256x256 WebP pixels before original TGA pixels");
-    std::vector<byte> redSkyPixels(256 * 256 * 4, 0);
-    for (std::size_t offset = 0; offset < redSkyPixels.size(); offset += 4) {
-        redSkyPixels[offset] = 255;
-        redSkyPixels[offset + 3] = 255;
-    }
-    const std::vector<byte> redSkyWebP = WebPFixture(redSkyPixels, 256, 256);
-    for (const char* face : softwareFaces) {
-        files[std::string("gfx/env/test") + face + ".webp"] = redSkyWebP;
-    }
-    reloadSoftwareSky();
-    R_FilterSkyBox();
-    for (const msurface_t& surface : gFakeSurface) {
-        Check(surface.samples && reinterpret_cast<const unsigned short*>(surface.samples)[65535] == 0xf800,
-              "software WebP sky filtering preserves red pixels with the packed sign bit set");
-    }
-    for (const char* face : softwareFaces) {
-        files.erase(std::string("gfx/env/test") + face + ".webp");
-        files[std::string("gfx/env/test") + face + ".tga"] = TargaFixture();
-        files[std::string("gfx/env/desert") + face + ".tga"] = originalSky;
-    }
-    reloadSoftwareSky();
-    Check(std::strcmp(movevars.skyName, "desert") == 0,
-          "software sky rejects tiny original TGA faces and selects the default sky");
-    checkBlueSoftwareSky("default sky replaces invalid original TGA geometry with complete valid faces");
-    for (const char* face : softwareFaces) {
-        files[std::string("gfx/env/test") + face + ".tga"] = webp;
-    }
-    reloadSoftwareSky();
-    Check(std::strcmp(movevars.skyName, "desert") == 0,
-          "software sky rejects tiny WebP payloads carried under legacy TGA names");
-    checkBlueSoftwareSky("default sky replaces invalid WebP payload geometry with complete valid faces");
-    for (const char* face : softwareFaces) {
-        files[std::string("gfx/env/test") + face + ".webp"] = webp;
-        files[std::string("gfx/env/test") + face + ".tga"] = validSkyWebP;
-    }
-    reloadSoftwareSky();
-    checkBlueSoftwareSky("software sky falls back to a valid WebP payload when its sidecar has invalid geometry");
-    for (const char* face : softwareFaces) {
-        files.erase(std::string("gfx/env/test") + face + ".webp");
-        files[std::string("gfx/env/test") + face + ".tga"] = TargaFixture();
-        files.erase(std::string("gfx/env/desert") + face + ".tga");
-    }
-    reloadSoftwareSky();
-    Check(std::all_of(std::begin(gSkies), std::end(gSkies), [](const pixel_t* face) { return face == nullptr; }),
-          "software sky leaves every face empty when original and default sky geometry are invalid or absent");
-    R_FilterSkyBox();
-    Check(gFakeSurface[0].samples == nullptr, "software filtering safely skips unavailable sky faces");
-#endif
     Check(liveFileAllocations == 0, "all loaded files are released after success and failure");
     for (void* allocation : hunkAllocations) {
         std::free(allocation);

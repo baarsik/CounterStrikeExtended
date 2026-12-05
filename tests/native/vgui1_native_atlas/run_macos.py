@@ -21,7 +21,7 @@ rows = []
 owned_paths = [args.source_root / 'src/engine' / name for name in [
     'VGui1NativeRuntime.h', 'VGui1NativeRuntime.cpp', 'VGui1NativeAtlas.h', 'VGui1NativeAtlas.cpp',
     'VGUI_EngineSurfaceWrap.cpp',
-    'vgui_intwrap.cpp', 'vgui_EngineSurface.cpp', 'vgui_EngineSurfaceHW.cpp', 'vgui_EngineSurfaceSW.cpp',
+    'vgui_intwrap.cpp', 'vgui_EngineSurface.cpp', 'vgui_EngineSurfaceHW.cpp',
     'vgui_EngineSurface.h', 'sys_sdlwind.cpp']]
 text_header = args.source_root / 'src/utils/vgui/lib-src/vgui/common/VGui1TextEncoding.h'
 if text_header.is_file():
@@ -55,7 +55,7 @@ for profile, config, sanitizers in [('release', 'Release', False), ('debug', 'De
     shutil.copy2(build / 'compile_commands.json', args.art / (profile + '-compile-commands.json'))
     shutil.copytree(build / 'retirement', args.art / (profile + '-extracted-retirement'))
     for name in ['atlas_owned_host', 'libatlas_root_owner.dylib', 'libatlas_font_owner.dylib',
-                 'retirement_hw', 'retirement_sw', 'embedded_adapter']:
+                 'retirement_hw', 'embedded_adapter']:
         image = build / name
         shutil.copy2(image, args.art / (profile + '-' + name))
         execute(profile + '-' + name + '-build-version', ['xcrun', 'vtool', '-show-build', image])
@@ -67,7 +67,7 @@ for profile, config, sanitizers in [('release', 'Release', False), ('debug', 'De
 # Actual old/new recipes for all changed existing owner TUs. New private files
 # are explicitly DERIVED from the corresponding real vgui_intwrap owner recipe.
 selected = {'vgui_enginesurfacewrap.cpp', 'vgui_intwrap.cpp', 'vgui_enginesurface.cpp',
-            'vgui_enginesurfacehw.cpp', 'vgui_enginesurfacesw.cpp', 'sys_sdlwind.cpp'}
+            'vgui_enginesurfacehw.cpp', 'sys_sdlwind.cpp'}
 art_root = args.before.parents[1]
 for config in ['release', 'debug']:
     database_path = art_root / ('macos-runtime-policy-' + config) / 'compile_commands.json'

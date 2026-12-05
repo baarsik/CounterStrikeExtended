@@ -43,7 +43,7 @@ public:
         Event("saved_renderer", FixtureSavedRenderer().c_str());
         const auto native = cse_restart::ProcessArguments(*_NSGetArgc(), *_NSGetArgv());
         for (const auto& argument : native) {
-            if (argument == "-soft" || argument == "-gl" || argument == "-metal") {
+            if (argument == "-gl" || argument == "-metal") {
                 Event("native_mode", argument.c_str());
             }
         }

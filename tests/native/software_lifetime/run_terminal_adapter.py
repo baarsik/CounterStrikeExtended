@@ -12,8 +12,6 @@ command += arguments(root, out, '-Os' if '--release' in sys.argv else '-O0')
 run=subprocess.run(command,capture_output=True);(out/'compile.log').write_bytes(run.stdout+run.stderr)
 receipt={'source_sha256':hashlib.sha256(owner.read_bytes()).hexdigest(),'body_sha256':hashlib.sha256(body.encode()).hexdigest(),'command':command,'compile_exit':run.returncode,'runs':[]}
 if not run.returncode:
-    for mode in ['client','client-run','dedicated']:
-        run=subprocess.run([str(out/'terminal_adapter'),mode],capture_output=True);receipt['runs'].append({'mode':mode,'exit':run.returncode});(out/(mode+'.log')).write_bytes(run.stdout+run.stderr);print((run.stdout+run.stderr).decode())
-        if run.returncode: break
+    run=subprocess.run([str(out/'terminal_adapter')],capture_output=True);receipt['runs'].append({'mode':'dedicated','exit':run.returncode});(out/'dedicated.log').write_bytes(run.stdout+run.stderr);print((run.stdout+run.stderr).decode())
 else: print((run.stdout+run.stderr).decode())
 (out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');sys.exit(run.returncode)

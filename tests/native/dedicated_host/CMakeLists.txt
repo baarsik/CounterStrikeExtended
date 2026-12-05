@@ -46,7 +46,7 @@ endforeach()
 set(cohort "${CMAKE_CURRENT_BINARY_DIR}/cohort/cse_native_cohort_images.h")
 add_custom_command(OUTPUT "${cohort}"
   COMMAND "${CMAKE_COMMAND}" "-DCSE_ENGINE=$<TARGET_FILE:fixture_engine>"
-    "-DCSE_SOFTWARE_ENGINE=$<TARGET_FILE:fixture_engine>" "-DCSE_VGUI=$<TARGET_FILE:fixture_font>"
+    "-DCSE_DEDICATED_ENGINE_IMAGE=$<TARGET_FILE:fixture_engine>" "-DCSE_VGUI=$<TARGET_FILE:fixture_font>"
     "-DCSE_HEADER=${cohort}" -P "${SDK}/../cmake/WriteNativeCohort.cmake"
   DEPENDS fixture_engine fixture_font)
 add_executable(session_tests session_tests.cpp "${cohort}"
@@ -71,7 +71,7 @@ add_executable(signal_tests signal_tests.cpp "${SDK}/dedicated/native/Signals.cp
 target_include_directories(signal_tests PRIVATE "${SDK}")
 add_test(NAME signal_partial_install_rollback COMMAND signal_tests)
 add_test(NAME actual_engine_partial_init_retirement COMMAND "${Python3_EXECUTABLE}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../software_video/run_dedicated_owner_test.py"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../dedicated_engine/run_dedicated_owner_test.py"
   "${CMAKE_CURRENT_BINARY_DIR}/actual-owner" "$<IF:$<CONFIG:Release>,-Os,-O0>")
 add_test(NAME physical_slot_negative_control COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/physical_slots.py")
@@ -85,7 +85,7 @@ set_target_properties(fixture_missing_retire PROPERTIES PREFIX "" OUTPUT_NAME sw
 set(missing_cohort "${CMAKE_CURRENT_BINARY_DIR}/missing-cohort/cse_native_cohort_images.h")
 add_custom_command(OUTPUT "${missing_cohort}"
   COMMAND "${CMAKE_COMMAND}" "-DCSE_ENGINE=$<TARGET_FILE:fixture_missing_retire>"
-    "-DCSE_SOFTWARE_ENGINE=$<TARGET_FILE:fixture_missing_retire>" "-DCSE_VGUI=$<TARGET_FILE:fixture_font>"
+    "-DCSE_DEDICATED_ENGINE_IMAGE=$<TARGET_FILE:fixture_missing_retire>" "-DCSE_VGUI=$<TARGET_FILE:fixture_font>"
     "-DCSE_HEADER=${missing_cohort}" -P "${SDK}/../cmake/WriteNativeCohort.cmake"
   COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:fixture_font>" "${CMAKE_CURRENT_BINARY_DIR}/missing-runtime/vgui.dylib"
   DEPENDS fixture_missing_retire fixture_font)
@@ -128,7 +128,7 @@ add_test(NAME actual_startup_command_roundtrip COMMAND "${Python3_EXECUTABLE}"
 # The host fixture uses the production mandatory whole-image gate; only resource owners are controlled.
 foreach(target fixture_engine fixture_missing_retire)
   target_sources(${target} PRIVATE "${SDK}/engine/native_software_lifetime.cpp" "${SDK}/engine/native_socket_lifetime.cpp")
-  target_compile_definitions(${target} PRIVATE SW_RENDERER)
+  target_compile_definitions(${target} PRIVATE CSE_DEDICATED_ENGINE)
 endforeach()
 
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../network_platform/extract_functions.py"

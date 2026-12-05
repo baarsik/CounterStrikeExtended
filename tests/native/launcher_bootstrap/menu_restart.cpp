@@ -120,7 +120,7 @@ struct Control {
         if (activeItem >= 0) {
             return activeItem;
         }
-        return std::strcmp(text, "Metal") == 0 ? 2 : std::strcmp(text, "OpenGL") == 0 ? 1 : 0;
+        return std::strcmp(text, "Metal") == 0 ? 1 : 0;
     }
     void ActivateItemByRow(int row) { activeItem = row; }
     bool IsSelected() {
@@ -135,7 +135,7 @@ public:
         int h = 600;
         int bpp = 16;
         int windowed = 1;
-        char renderer[16] = "software";
+        char renderer[16] = "gl";
     };
     Settings m_CurrentSettings;
     Settings m_OrigSettings;
@@ -143,9 +143,8 @@ public:
     Control* m_pRenderer = nullptr;
     Control* m_pWindowed = nullptr;
     Control* m_pVsync = nullptr;
-    static constexpr int kSoftwareRendererRow = 0;
-    static constexpr int kOpenGLRendererRow = 1;
-    static constexpr int kMetalRendererRow = 2;
+    static constexpr int kOpenGLRendererRow = 0;
+    static constexpr int kMetalRendererRow = 1;
     int m_iStartRenderer = -1;
     void ApplyVidSettings(bool forceRefresh);
     void SetCurrentRendererComboItem();
@@ -220,18 +219,18 @@ int main() {
     std::strcpy(currentMenu.m_CurrentSettings.renderer, "metal");
     std::strcpy(currentMenu.m_OrigSettings.renderer, "metal");
     currentMenu.SetCurrentRendererComboItem();
-    assert(rendererControl.GetActiveItem() == 2);
+    assert(rendererControl.GetActiveItem() == COptionsSubVideo::kMetalRendererRow);
     currentMenu.ApplyVidSettings(false);
     assert(output[0] == '\0');
     assert(std::strcmp(menu_fixture::registry->ReadString("MacVideoRenderer", "unset"), "unset") == 0);
     // Explicit menu choices must override either active backend and save the requested preference.
-    rendererControl.activeItem = 1;
+    rendererControl.activeItem = COptionsSubVideo::kOpenGLRendererRow;
     currentMenu.ApplyVidSettings(false);
     assert(std::strcmp(output, " -gl -windowed -w 800 -h 600") == 0);
     assert(std::strcmp(menu_fixture::registry->ReadString("MacVideoRenderer", ""), "gl") == 0);
     output[0] = '\0';
     currentMenu.m_OrigSettings = currentMenu.m_CurrentSettings;
-    rendererControl.activeItem = 2;
+    rendererControl.activeItem = COptionsSubVideo::kMetalRendererRow;
     cse::render::fixtureMetal = false;
     currentMenu.ApplyVidSettings(false);
     assert(std::strcmp(output, " -metal -windowed -w 800 -h 600") == 0);
@@ -246,7 +245,7 @@ int main() {
 #endif
     cse::render::fixtureMetal = false;
     // Repeated updates retain the final requested value, then drain exactly once.
-    nativeVideoRestart.SetRenderer(0, true);
+    nativeVideoRestart.SetRenderer(1, true, true);
     nativeVideoRestart.SetRenderer(1, false);
     nativeVideoRestart.SetSize(640, 480);
     nativeVideoRestart.SetSize(1024, 768);
@@ -267,15 +266,19 @@ int main() {
     cse::render::fixtureMetal = false;
     // Both actual Host_Init and Host_Shutdown invoke this exact reset body;
     // extraction also checks placement before their session-specific operations.
-    nativeVideoRestart.SetRenderer(0, false);
+    nativeVideoRestart.SetRenderer(1, false);
     nativeVideoRestart.SetSize(1920, 1080);
     Host_ResetNativeVideoRestart();
     Host_Quit_Restart_f();
     assert(output[0] == '\0');
-    // A renderer-only request must not synthesize dimensions, and vice versa.
-    nativeVideoRestart.SetRenderer(0, false);
+    // The removed software renderer is refused without recording a restart request.
+    ClientCommand(const_cast<char*>("_setrenderer software windowed"));
     Host_Quit_Restart_f();
-    assert(std::strcmp(output, " -soft -fullscreen") == 0);
+    assert(output[0] == '\0');
+    // A renderer-only request must not synthesize dimensions, and vice versa.
+    nativeVideoRestart.SetRenderer(1, false);
+    Host_Quit_Restart_f();
+    assert(std::strcmp(output, " -gl -fullscreen") == 0);
     output[0] = '\0';
     nativeVideoRestart.SetSize(INT_MIN, INT_MAX);
     Host_Quit_Restart_f();
@@ -286,9 +289,9 @@ int main() {
     cls.state = ca_active;
     std::strcpy(cls.trueaddress, "loopback");
     std::strcpy(cls.servername, "localhost:27015");
-    nativeVideoRestart.SetRenderer(0, false);
+    nativeVideoRestart.SetRenderer(1, false);
     Host_Quit_Restart_f();
-    assert(std::strcmp(output, " +connect localhost:27015 -soft -fullscreen") == 0);
+    assert(std::strcmp(output, " +connect localhost:27015 -gl -fullscreen") == 0);
     output[0] = '\0';
     sv.active = true;
     svs.maxclients = 1;
@@ -298,8 +301,8 @@ int main() {
     sv.active = false;
     // The shared caller capacity is exact, including NUL. Rejection must not
     // partially overwrite the command, and a retry keeps the pending settings.
-    nativeVideoRestart.SetRenderer(0, false);
-    const std::string addition = " -soft -fullscreen";
+    nativeVideoRestart.SetRenderer(1, false);
+    const std::string addition = " -gl -fullscreen";
     std::fill(std::begin(output), std::end(output), 'x');
     output[sizeof(output) - addition.size()] = '\0';
     const std::string before = output;

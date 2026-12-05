@@ -50,7 +50,7 @@ window and network probes are separate authorized actions, not implied by a buil
 
 | Area | Starting points |
 | --- | --- |
-| CPU, counts and floating point | [CPU](cpu/), [numerics](numerics/), [surface lighting](surface_lighting/), [A3D FP state](a3d_float_state/README.md) |
+| CPU, counts and floating point | [CPU](cpu/), [numerics](numerics/), [A3D FP state](a3d_float_state/README.md) |
 | ABI and module lifetime | [module loading](module_loading/), [game ABI](abi/), [launcher](launcher_bootstrap/README.md) |
 | Save/demo/navigation/archive data | [save callbacks](callbacks/), [canonical archive](save_archive/), [demo](demo/), [navigation](navigation/), [HPAK](hpak_records/README.md) |
 | Bundled decompression | [bzip2 selector bounds and round trips](bzip2_decoder/README.md) |
@@ -58,7 +58,7 @@ window and network probes are separate authorized actions, not implied by a buil
 | Steam and browser | [Steam](steam/), [service lifetime](steam_service/), [server](steam_server/README.md), [CEF](cef_host/README.md) |
 | Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
 | Built Apple Silicon client | [actual-library UI, font and module-load checks](mac_client/README.md) |
-| Software and dedicated | [software video](software_video/README.md), [lifetime](software_lifetime/README.md), [dedicated host](dedicated_host/README.md), [admin](dedicated_admin/README.md), [standalone VGUI](vgui2_standalone/README.md) |
+| Dedicated | [dedicated engine](dedicated_engine/README.md), [lifetime](software_lifetime/README.md), [dedicated host](dedicated_host/README.md), [admin](dedicated_admin/README.md), [standalone VGUI](vgui2_standalone/README.md) |
 | Browser | [model/provider](server_browser/README.md), [actual VGUI/lifetime/original-view cases](server_browser_ui/README.md) |
 | Input and bounded repairs | [gameplay shortcuts](gameplay_shortcuts/README.md), [system capture](system_capture/README.md), [timer](hud_timer/README.md), [notify](console_notify/README.md), [multisource](multisource/README.md), [network](network_platform/README.md), [fragment validation](netchan_fragments/README.md) |
 | Native A3D contract | [buffers](a3d_buffers/README.md), [events/notifications](a3d_notifications/README.md), [resources](a3d_resources/README.md), [device](a3d_device/README.md), [spatial](a3d_spatial/README.md) |
@@ -79,7 +79,6 @@ Use the common configure/build/CTest pattern above with the project directory.
 | --- | --- |
 | `cpu` | Actual CPU discovery and fasttimer bodies; topology, counter units and conversion against an independent clock |
 | `numerics` | `CSE_NUMERIC_SOURCE_DIR` selects current or pinned engine source; compares legacy conversion, angle bytes and cvar strings under their owning FP policies |
-| `surface_lighting` | `CSE_SURFACE_IMPLEMENTATION` selects the implementation; `CSE_SURFACE_REFERENCE_MMX=ON` builds the Win32 reference. Preserve the pinned `expected_pixels.json` corpus/hash before changing expected pixels |
 | `abi`, `callbacks` | ABI/table/callback and selected game-library fixtures; loading real game modules is separate from compile/layout checks |
 | `demo`, `navigation` | Explicit legacy records, bounds and round trips; no full game replay or navigation gameplay acceptance |
 | `module_loading` | `CSE_MODULE_SOURCE_ROOT` selects current/pinned SDK loader sources; actual owning/borrowed loads, factories and repeated leaf reloads |

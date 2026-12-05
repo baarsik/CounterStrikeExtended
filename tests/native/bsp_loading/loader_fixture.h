@@ -2,7 +2,7 @@
 
 #include "client.h"
 #include "sys.h"
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
 #endif
 
@@ -115,7 +115,7 @@ model_t* Mod_FindName(qboolean, const char*) {
     return nullptr;
 }
 
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 int gl_filter_min;
 int GL_LoadTexture(char*, GL_TEXTURETYPE, int, int, byte*, qboolean, int, byte*) {
     return 1;

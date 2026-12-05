@@ -9,15 +9,15 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
     "${CSE_RESOURCE_ENGINE}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 
-foreach(renderer hw sw)
+foreach(renderer hw dedicated)
     add_executable(resource_precache_${renderer} precache_tests.cpp)
     target_compile_features(resource_precache_${renderer} PRIVATE cxx_std_17)
     target_include_directories(resource_precache_${renderer} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_include_directories(resource_precache_${renderer} SYSTEM PRIVATE
         "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/common" "${CSE_ROOT}/src/public"
         "${CSE_ROOT}/src/pm_shared" "${CSE_ROOT}/src/cl_dll" "${CSE_ROOT}/src/utils/vgui/include")
-    if(renderer STREQUAL "sw")
-        target_compile_definitions(resource_precache_${renderer} PRIVATE SW_RENDERER)
+    if(renderer STREQUAL "dedicated")
+        target_compile_definitions(resource_precache_${renderer} PRIVATE CSE_DEDICATED_ENGINE)
     endif()
     if(MSVC)
         target_compile_definitions(resource_precache_${renderer} PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
@@ -35,7 +35,7 @@ foreach(renderer hw sw)
 endforeach()
 
 enable_testing()
-foreach(renderer hw sw)
+foreach(renderer hw dedicated)
     foreach(case sound missing-sound model lazy-model inline-model event bsp decal mixed)
         add_test(NAME ${renderer}-${case} COMMAND resource_precache_${renderer} ${case})
     endforeach()

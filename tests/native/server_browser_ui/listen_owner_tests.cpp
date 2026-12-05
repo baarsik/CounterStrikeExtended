@@ -179,11 +179,7 @@ bool FinishNativeListenShutdown();
 #include "listen_state.inc"
 #include "listen_retirement.inc"
 #endif
-#if CSE_TEST_HARDWARE
 #include "listen_hw.inc"
-#else
-#include "listen_sw.inc"
-#endif
 #if defined(__APPLE__)
 extern "C" __attribute__((visibility("default"))) int CseTestListenRun(int argc, char **argv) {
 #else

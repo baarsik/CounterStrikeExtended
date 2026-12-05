@@ -22,7 +22,6 @@ void Check(bool condition, const char* message) {
 }
 }
 #include "upload_fence.inc"
-#if defined(CSE_RETIRE_HW)
 namespace cse::render {
 bool UsingMetal() {
     return false;
@@ -159,70 +158,3 @@ int main() {
     std::puts("PASS actual HW metadata retirement/upload bodies with injected GL entrypoints");
     return 0;
 }
-#else
-namespace cse::engine_image {
-void ForgetFileTexture(IEngineSurface*, int) {}
-void ForgetFileTextures(EngineSurface*) {}
-}
-namespace {
-EngineSurface* remembered = nullptr;
-}
-namespace cse_vgui1_native {
-void RememberEngineSurface(EngineSurface* surface) noexcept {
-    Check(surface && !remembered, "constructor records actual complete owner");
-    remembered = surface;
-}
-void ForgetEngineSurface(EngineSurface* surface) noexcept {
-    Check(remembered == surface, "destructor forgets exact owner");
-    remembered = nullptr;
-}
-}
-#if defined(CSE_SW_WIN32_BRANCH)
-#undef INTPTR_MAX
-#define INTPTR_MAX INT32_MAX
-#endif
-#include "sw_retirement.inc"
-#include "sw_unrelated.inc"
-namespace {
-template<class Tag, typename Tag::Type Member> struct Access {
-    friend typename Tag::Type Field(Tag) {
-        return Member;
-    }
-};
-struct PlatTag {
-    using Type = EngineSurfaceRenderPlat* EngineSurface::*;
-    friend Type Field(PlatTag);
-};
-template struct Access<PlatTag, &EngineSurface::_renderPlat>;
-}
-int main() {
-    auto* surface = new EngineSurface;
-    auto* plat = surface->*Field(PlatTag{});
-    constexpr int Side = 512;
-    std::array<unsigned char, static_cast<std::size_t>(Side) * Side * 4> pixels{};
-    surface->drawSetTextureRGBA(101, reinterpret_cast<const char*>(pixels.data()), Side, Side, 0, 0);
-    surface->drawSetTexture(101);
-    for (int width : {0, -1, (std::numeric_limits<int>::max)(),
-        (std::numeric_limits<int>::max)() / 4 + 1}) {
-        surface->drawSetTextureRGBA(101, reinterpret_cast<const char*>(pixels.data()), width, 1, 0, 0);
-        Check(plat->current && plat->current->wide == Side && plat->current->tall == Side,
-            "invalid upload preserves the existing bound page without allocation");
-    }
-
-    Check(plat->current && surface->isTextureIdValid(101), "actual SW owned storage and binding");
-    pixels[0] = 19;
-    pixels[2] = 73;
-    surface->drawSetTextureBGRA(101, reinterpret_cast<const char*>(pixels.data()), Side, Side, 0, 0);
-    Check(plat->current == plat->textures->GetTexture(101), "BGRA replacement repairs the bound metadata pointer");
-#if defined(CSE_SW_WIN32_BRANCH)
-    Check(plat->current->prgba[0] == 19 && plat->current->prgba[2] == 73,
-        "Win32 replacement keeps its retained byte interpretation");
-#endif
-    Check(surface->RetireNativeFontPage(101) && plat->current == nullptr && !surface->isTextureIdValid(101),
-        "actual SW retirement unlinks metadata, clears binding and releases array with delete[]");
-    Check(surface->RetireNativeFontPage(101) && !surface->RetireNativeFontPage(0), "idempotent/invalid bounds");
-    delete surface;
-    std::puts("PASS actual SW complete owner and private storage retirement body");
-    return 0;
-}
-#endif

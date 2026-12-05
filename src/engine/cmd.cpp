@@ -11,7 +11,7 @@
 #include "server.h"
 #include "sys.h"
 #include "zone.h"
-#if defined(__APPLE__) && !defined(_WIN32) && defined(SW_RENDERER)
+#if defined(__APPLE__) && !defined(_WIN32) && defined(CSE_DEDICATED_ENGINE)
 #include "../public/native_engine_arguments.h"
 #include <string>
 #endif
@@ -855,7 +855,7 @@ quake -nosound +cmd amlev1
 //-----------------------------------------------------------------------------
 void Cmd_StuffCmds_f()
 {
-#if defined(__APPLE__) && !defined(_WIN32) && defined(SW_RENDERER)
+#if defined(__APPLE__) && !defined(_WIN32) && defined(CSE_DEDICATED_ENGINE)
     if (Cmd_Argc() != 1) {
         Con_Printf("stuffcmds : execute command line parameters\n");
         return;

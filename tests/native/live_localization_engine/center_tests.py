@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise both actual renderer center-print owners without a game/session reset."""
+"""Exercise the actual renderer center-print owner without a game/session reset."""
 import argparse
 from pathlib import Path
 import re
@@ -70,7 +70,7 @@ int main() {
     assert(!SCR_ReplaceCenterText(scr_centerstring, nullptr));
 }
 '''
-for owner in ('screen.cpp', 'gl_screen.cpp'):
+for owner in ('gl_screen.cpp',):
     source = (root / 'src/engine' / owner).read_text(encoding='latin1')
     text = prefix + function(source, 'SCR_CenterPrint') + '\n' + function(source, 'SCR_ReplaceCenterText') + main
     path = out / (owner + '.fixture.cpp')

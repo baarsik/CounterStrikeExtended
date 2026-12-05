@@ -26,7 +26,6 @@ output = Path(sys.argv[2])
 output.mkdir(parents=True, exist_ok=True)
 for variant, screen, video in (
     ("hardware", "gl_screen.cpp", "gl_vidnt.cpp"),
-    ("software", "screen.cpp", "vid_win.cpp"),
 ):
     bodies = f"namespace {variant} {{\n"
     source = (root / "src/engine" / screen).read_text(encoding="latin1")

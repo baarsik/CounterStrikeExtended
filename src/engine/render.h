@@ -50,7 +50,7 @@ extern refdef_t r_refdef;
 extern int r_dointerp;
 extern int r_visframecount;
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 struct texture_s;
 
 extern int					r_blend; // Global blending factor for the current entity
@@ -68,7 +68,7 @@ void		R_DestroyObjects();
 
 int			R_GetStudioBounds( const char* name, float* mins, float* maxs );
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 void		R_ParseParticleEffect();
 #endif
 

@@ -54,7 +54,6 @@ void	SCR_DrawPause();
 void	SCR_DrawLoading();
 void	SCR_SetUpToDrawConsole();
 void	SCR_DrawConsole();
-void	WritePCXfile( char* filename, byte* data, int width, int height, int rowbytes, word* palette );
 void	SCR_EndLoadingPlaque();
 void	SCR_ConnectMsg();
 void	SCR_UpdateScreen();

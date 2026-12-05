@@ -29,9 +29,8 @@ public:
 	void OnApplyChanges() override;
 
 private:
-    static constexpr int kSoftwareRendererRow = 0;
-    static constexpr int kOpenGLRendererRow = 1;
-    static constexpr int kMetalRendererRow = 2;
+    static constexpr int kOpenGLRendererRow = 0;
+    static constexpr int kMetalRendererRow = 1;
 
 	struct CVidSettings
 	{

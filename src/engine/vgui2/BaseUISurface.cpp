@@ -235,7 +235,7 @@ void BaseUISurface::GetMouseDelta(int *x, int *y) {
 
 bool BaseUISurface::SupportsFeature( SurfaceFeature_e feature )
 {
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 	return feature == ESCAPE_KEY && m_bSupportsEsc;
 #else
 	switch ( feature )
@@ -368,7 +368,7 @@ BaseUISurface::BaseUISurface()
         std::abort();
     }
 #endif
-#if !defined(SW_RENDERER) && !defined(__APPLE__)
+#if !defined(CSE_DEDICATED_ENGINE) && !defined(__APPLE__)
     InitializeDefaultCursors();
 #endif
 }
@@ -386,13 +386,13 @@ BaseUISurface::~BaseUISurface()
 
 void BaseUISurface::Init( VPANEL embeddedPanel, IEngineSurface* engineSurface, IHTMLChromeController* chromeController )
 {
-#if defined(__APPLE__) && !defined(SW_RENDERER)
+#if defined(__APPLE__) && !defined(CSE_DEDICATED_ENGINE)
     // CGame owns SDL video. Creating Cocoa cursors in the global constructor can deadlock dyld.
     if (!SDL_WasInit(SDL_INIT_VIDEO)) {
         Sys_Error("Hardware surface initialization requires the game video owner");
     }
 #endif
-#if defined(SW_RENDERER) || defined(__APPLE__)
+#if defined(CSE_DEDICATED_ENGINE) || defined(__APPLE__)
     InitializeDefaultCursors();
 #endif
 	_engineSurface = engineSurface;

@@ -101,5 +101,5 @@ if not options.baseline and not options.heap_only:
     consumer_args = [arg for arg in consumer_args if arg not in ('-DNDEBUG', '-fno-exceptions')]
     for name in ('studio_cache_tests.cpp', 'studio_heap_tests.cpp'):
         subprocess.run(consumer_args + ['-fexceptions', '-fsyntax-only',
-                       str(root / 'tests/native/software_video' / name)], cwd=root, check=True)
+                       str(root / 'tests/native/dedicated_engine' / name)], cwd=root, check=True)
         print('PASS direct loader consumer compilation:', name, flush=True)

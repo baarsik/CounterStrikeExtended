@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     cse::socket_lifetime::SocketImageOwner sockets;
     cse::software_lifetime::ImageOwner software;
     Require(sockets.Open(image, CSE_ENTRY_PROVIDER), "real socket anchor and reverse canonical admission");
-    Require(software.Open(image, CSE_ENTRY_PROVIDER, cse::software_lifetime::Mode::Client),
+    Require(software.Open(image, CSE_ENTRY_PROVIDER, cse::software_lifetime::Mode::Dedicated),
             "genuine software executable owner, never a substitute ownership witness");
     const auto run = reinterpret_cast<int (*)(int, char**)>(dlsym(image, "CseTestEntryRun"));
     Require(run != nullptr, "actual extracted Run entry");

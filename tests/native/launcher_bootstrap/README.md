@@ -16,7 +16,7 @@ ctest --test-dir build/launcher-bootstrap-debug --output-on-failure -V
 
 The bootstrap scenarios and bounded argument-entry checks cover an unrelated working directory,
 Unicode and space-containing executable paths, a path over 260 bytes, relative
-`argv[0]`, explicit game selection, executable alias, software-engine selection,
+`argv[0]`, explicit game selection, executable alias, the retired `-soft` flag loading the hardware engine,
 normal return, unload/restart, borrowed factory queries, retained peer ownership,
 ABI mismatch before any filesystem factory call, and compatible/null-interface
 cleanup. Some scenarios cover several of these properties together. The engine
@@ -66,7 +66,7 @@ It checks no-argument startup from `/` and an unrelated directory, canonical
 symlink aliases, spaces/Unicode, paths over 260 bytes, caller-relative response
 expansion, and executable-owned renderer/window/size settings against conflicting
 caller settings. Controlled OS errors cover executable-path and cwd failures
-before settings mutation. Missing/incompatible providers and modified software
+before settings mutation. Missing/incompatible providers and modified engine
 images fail closed; the latter is rejected before a missing provider could be
 loaded by an engine constructor. This pre-Run fixture does not qualify a real
 LaunchServices menu, live Steam authentication, normal game shutdown or per-user

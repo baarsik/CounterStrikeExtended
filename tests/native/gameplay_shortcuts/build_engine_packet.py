@@ -286,7 +286,7 @@ vgui = Path(next(arg.split('=', 1)[1] for r in baseline['commands'] if r['step']
                  for arg in r['argv'] if arg.startswith('-DCSE_VGUI=')))
 pins[str(vgui)] = sha(vgui)
 run('generate-cohort', ['cmake', '-DCSE_ENGINE=' + str(packet / 'hw.dylib'),
-    '-DCSE_SOFTWARE_ENGINE=' + str(packet / 'swds.dylib'), '-DCSE_VGUI=' + str(vgui),
+    '-DCSE_DEDICATED_ENGINE_IMAGE=' + str(packet / 'swds.dylib'), '-DCSE_VGUI=' + str(vgui),
     '-DCSE_HEADER=' + str(packet / 'cohort/cse_native_cohort_images.h'), '-P', str(repo / 'cmake/WriteNativeCohort.cmake')])
 compile_one('launcher', 'MacRuntimeSession.cpp', True)
 # Original final-v3 launcher session was recompiled outside the cache too.

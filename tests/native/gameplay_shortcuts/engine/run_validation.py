@@ -39,7 +39,7 @@ for profile, build_type, sanitizers in [('release', 'Release', False), ('debug',
         run(name + '-build', ['cmake', '--build', build, '--parallel', '2'])
         run(name + '-test', ['ctest', '--test-dir', build, '--output-on-failure'])
         if suite == 'engine':
-            for binary in ['shortcut_engine_hw', 'shortcut_engine_sw', 'shortcut_lifecycle_hw', 'shortcut_lifecycle_sw']:
+            for binary in ['shortcut_engine_hw', 'shortcut_engine_dedicated', 'shortcut_lifecycle_hw']:
                 run(name + '-' + binary, [build / binary])
         if suite == 'mouse':
             for failure in ['setter', 'postcheck']:

@@ -7,7 +7,7 @@
 
 #include <cstdio>
 #include <cstdlib>
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "../engine/native_software_lifetime.h"
 #include <limits>
 #include <set>
@@ -29,7 +29,7 @@
 namespace {
 struct NativeProvider {
     cse_steam::Provider provider;
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     std::recursive_mutex callbacksMutex;
     std::set<CCallbackBase*> callbacks;
     std::set<std::pair<CCallbackBase*, SteamAPICall_t>> callResults;
@@ -43,7 +43,7 @@ struct NativeProvider {
     cse_steam::ServerTransport serverTransport;
 
     ~NativeProvider() {
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         if (callbacksClosed && !provider.NativeModule()) {
             return;
         }
@@ -66,7 +66,7 @@ struct NativeProvider {
     }
 };
 
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 struct SessionScope {
     explicit SessionScope(NativeProvider& owner) : calls(owner.sessionCalls) {
         ++calls;
@@ -87,7 +87,7 @@ NativeProvider& Owner() {
 #if defined(__APPLE__)
 void FinalizeServerTransport() {
     NativeProvider& owner = Owner();
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     if (owner.callbacksClosed && !owner.provider.NativeModule()) {
         return;
     }
@@ -117,7 +117,7 @@ extern "C" __attribute__((visibility("hidden"))) bool CseSteamRetireServerTransp
 }
 #endif
 
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 extern "C" __attribute__((visibility("hidden"))) void CseSteamCallResultDelivered(CCallbackBase* callback,
     SteamAPICall_t call) {
     auto& owner = Owner();
@@ -160,7 +160,7 @@ S_API void S_CALLTYPE CseSteamModuleInitialize() {
 }
 
 S_API bool S_CALLTYPE SteamAPI_Init() {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callbacksClosed || owner.sessionCalls == (std::numeric_limits<unsigned int>::max)()) {
@@ -176,7 +176,7 @@ S_API bool S_CALLTYPE SteamAPI_Init() {
 }
 
 S_API void S_CALLTYPE SteamAPI_Shutdown() {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& nativeOwner = Owner();
     std::lock_guard<std::recursive_mutex> lock(nativeOwner.callbacksMutex);
     if (nativeOwner.callbacksClosed || nativeOwner.sessionCalls == (std::numeric_limits<unsigned int>::max)()) {
@@ -196,7 +196,7 @@ S_API void S_CALLTYPE SteamAPI_Shutdown() {
         std::_Exit(EXIT_FAILURE);
     }
     owner.provider.Functions().shutdown();
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     owner.clientActive = false;
 #endif
 #else
@@ -205,7 +205,7 @@ S_API void S_CALLTYPE SteamAPI_Shutdown() {
 }
 
 S_API void S_CALLTYPE SteamAPI_RunCallbacks() {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callbacksClosed || owner.callbackPumps == (std::numeric_limits<unsigned int>::max)()) {
@@ -244,7 +244,7 @@ S_API void* S_CALLTYPE SteamInternal_FindOrCreateGameServerInterface(HSteamUser 
 
 S_API bool S_CALLTYPE SteamInternal_GameServer_Init(uint32 ip, uint16 legacySteamPort, uint16 gamePort,
     uint16 queryPort, EServerMode mode, const char* version) {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& nativeOwner = Owner();
     std::lock_guard<std::recursive_mutex> lock(nativeOwner.callbacksMutex);
     if (nativeOwner.callbacksClosed || nativeOwner.sessionCalls == (std::numeric_limits<unsigned int>::max)()) {
@@ -255,7 +255,7 @@ S_API bool S_CALLTYPE SteamInternal_GameServer_Init(uint32 ip, uint16 legacyStea
     if (!Api().initializeServer(ip, legacySteamPort, gamePort, queryPort, mode, version)) {
         return false;
     }
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     nativeOwner.serverActive = true;
 #endif
 #if defined(__APPLE__)
@@ -270,7 +270,7 @@ S_API bool S_CALLTYPE SteamInternal_GameServer_Init(uint32 ip, uint16 legacyStea
         std::fprintf(stderr, "Unable to retain native Steam server transport: %s\n",
             owner.serverTransport.LastError());
         Api().shutdownServer();
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         nativeOwner.serverActive = false;
 #endif
         return false;
@@ -281,7 +281,7 @@ S_API bool S_CALLTYPE SteamInternal_GameServer_Init(uint32 ip, uint16 legacyStea
             std::abort();
         }
         Api().shutdownServer();
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         nativeOwner.serverActive = false;
 #endif
         return false;
@@ -291,7 +291,7 @@ S_API bool S_CALLTYPE SteamInternal_GameServer_Init(uint32 ip, uint16 legacyStea
 }
 
 S_API void S_CALLTYPE SteamGameServer_Shutdown() {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& nativeOwner = Owner();
     std::lock_guard<std::recursive_mutex> lock(nativeOwner.callbacksMutex);
     if (nativeOwner.callbacksClosed || nativeOwner.sessionCalls == (std::numeric_limits<unsigned int>::max)()) {
@@ -300,13 +300,13 @@ S_API void S_CALLTYPE SteamGameServer_Shutdown() {
     SessionScope session(nativeOwner);
 #endif
     Api().shutdownServer();
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     nativeOwner.serverActive = false;
 #endif
 }
 
 S_API void S_CALLTYPE SteamGameServer_RunCallbacks() {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callbacksClosed || owner.callbackPumps == (std::numeric_limits<unsigned int>::max)()) {
@@ -332,7 +332,7 @@ S_API HSteamPipe S_CALLTYPE SteamGameServer_GetHSteamPipe() {
 }
 
 S_API void S_CALLTYPE SteamAPI_RegisterCallback(CCallbackBase* callback, int identifier) {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callbacksClosed) {
@@ -344,7 +344,7 @@ S_API void S_CALLTYPE SteamAPI_RegisterCallback(CCallbackBase* callback, int ide
 }
 
 S_API void S_CALLTYPE SteamAPI_UnregisterCallback(CCallbackBase* callback) {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callbacks.erase(callback) == 0) {
@@ -355,7 +355,7 @@ S_API void S_CALLTYPE SteamAPI_UnregisterCallback(CCallbackBase* callback) {
 }
 
 S_API void S_CALLTYPE SteamAPI_RegisterCallResult(CCallbackBase* callback, SteamAPICall_t call) {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callbacksClosed) {
@@ -367,7 +367,7 @@ S_API void S_CALLTYPE SteamAPI_RegisterCallResult(CCallbackBase* callback, Steam
 }
 
 S_API void S_CALLTYPE SteamAPI_UnregisterCallResult(CCallbackBase* callback, SteamAPICall_t call) {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     auto& owner = Owner();
     std::lock_guard<std::recursive_mutex> lock(owner.callbacksMutex);
     if (owner.callResults.erase(std::make_pair(callback, call)) == 0) {

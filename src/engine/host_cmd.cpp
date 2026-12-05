@@ -3274,13 +3274,14 @@ void Host_SetRenderer_f() {
         return;
     }
 #endif
-    constexpr int kSoftwareRenderer = 0;
+    if (!Q_strcasecmp(Cmd_Argv(1), "software")) {
+        Con_Printf("The software renderer has been removed.\n");
+        return;
+    }
     constexpr int kHardwareRenderer = 1;
     constexpr int kDirect3DRenderer = 2;
     int hardware = kHardwareRenderer;
-    if (!Q_strcasecmp(Cmd_Argv(1), "software")) {
-        hardware = kSoftwareRenderer;
-    } else if (!Q_strcasecmp(Cmd_Argv(1), "d3d")) {
+    if (!Q_strcasecmp(Cmd_Argv(1), "d3d")) {
         hardware = kDirect3DRenderer;
     }
     const bool windowed = Cmd_Argc() == 3 && !Q_strcasecmp(Cmd_Argv(2), "windowed");
@@ -3481,7 +3482,7 @@ int SaveGameSlot( const char* pSaveName, const char* pSaveComment )
 	COM_FixSlashes( name );
 	Con_DPrintf( "Saving game to %s...\n", name );
 
-#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) )
+#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) )
 	if ( Q_strcasecmp( pSaveName, "quick" ) || Q_strcasecmp( pSaveName, "autosave" ) )
 #else
 	if ( Q_stricmp( pSaveName, "quick" ) || Q_stricmp( pSaveName, "autosave" ) )
@@ -3559,7 +3560,7 @@ void Host_Savegame_f()
 
 	COM_DefaultExtension( pszSaveName, ".sav" );
 	pszExt = COM_LastFileExtension( pszSaveName );
-#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) )
+#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) )
 	if ( !pszExt || Q_strcasecmp( pszExt, "sav" ) )
 #else
 	if ( !pszExt || Q_stricmp( pszExt, "sav" ) )

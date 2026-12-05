@@ -137,41 +137,6 @@ void EdictLinks() {
         offsetof(edict_t, pvPrivateData), offsetof(edict_t, v), static_cast<void*>(edicts));
 }
 
-finalvert_t* pfinalverts = nullptr;
-auxvert_t* pauxverts = nullptr;
-float* plightvalues = nullptr;
-auxvert_t auxverts[MAXSTUDIOVERTS]{};
-vec3_t lightvalues[MAXSTUDIOVERTS]{};
-
-#include "actual_studio.inc"
-
-void StudioBuffer() {
-    static_assert(sizeof(finalvert_t) == 32, "Actual final vertex ABI changed");
-    R_StudioVertBuffer();
-    constexpr std::uintptr_t VertexAlignment = 32;
-    Check(pfinalverts != nullptr, "Studio buffer was not selected");
-#if UINTPTR_MAX > UINT32_MAX
-    Check(reinterpret_cast<std::uintptr_t>(pfinalverts) > UINT32_MAX,
-        "Studio buffer address lost high bits");
-#endif
-    Check(reinterpret_cast<std::uintptr_t>(pfinalverts) % VertexAlignment == 0,
-        "Studio buffer is not 32-byte aligned");
-    Check(pauxverts == auxverts && plightvalues == lightvalues[0], "Studio side buffers changed");
-    finalvert_t* original = pfinalverts;
-    for (int index = 0; index < MAXSTUDIOVERTS; ++index) {
-        pfinalverts[index].v[0] = index;
-        pfinalverts[index].flags = MAXSTUDIOVERTS - index;
-    }
-    R_StudioVertBuffer();
-    Check(pfinalverts == original, "Studio buffer lifetime changed");
-    for (int index = 0; index < MAXSTUDIOVERTS; ++index) {
-        Check(pfinalverts[index].v[0] == index && pfinalverts[index].flags == MAXSTUDIOVERTS - index,
-            "Studio vertex span was not retained");
-    }
-    std::printf("studio base=%p vertices=%d vertex-bytes=%zu\n",
-        static_cast<void*>(pfinalverts), MAXSTUDIOVERTS, sizeof(finalvert_t));
-}
-
 // External services of the complete GL_MakeAliasModelDisplayLists method are deterministic fixture bindings.
 struct model_t {
     char name[MAX_QPATH];
@@ -253,8 +218,6 @@ void* Hunk_Alloc(int bytes) {
 }
 
 #include "actual_alias.inc"
-int is15bit = 0;
-#include "actual_flatcolor.inc"
 
 template<typename T>
 void AppendCached(const T& object) {
@@ -368,44 +331,6 @@ void AliasOffsetBounds() {
 #endif
 }
 
-void FlatColor() {
-    struct GoldenCase {
-        std::uint32_t address;
-        int index;
-    };
-    // Keep ordinary Win32 colors and wrap formerly negative remainders into the palette.
-    constexpr GoldenCase Cases[] = {
-        {0x00000000, 0}, {0x0000000f, 0}, {0x00000010, 1}, {0x00000ff0, 0},
-        {0x12345678, 208}, {0x7fffffff, 7}, {0x80000000, 247}, {0x8000000f, 247},
-        {0xfffffff0, 254}, {0xffffffff, 254}, {0x89abcdef, 46}
-    };
-    constexpr int PaletteEntries = 256;
-    constexpr int PaletteComponents = 4;
-    word palette[PaletteEntries * PaletteComponents]{};
-    for (int index = 0; index < PaletteEntries; ++index) {
-        palette[index * PaletteComponents] = static_cast<word>(index);
-        palette[index * PaletteComponents + 1] = static_cast<word>(PaletteEntries - 1 - index);
-        palette[index * PaletteComponents + 2] = static_cast<word>(index);
-    }
-    for (const auto& expected : Cases) {
-        const auto lowAddress = static_cast<std::uintptr_t>(expected.address);
-        const int actual = D_SurfaceFlatColorIndex(reinterpret_cast<const void*>(lowAddress));
-        Check(actual == expected.index, "Flatcolor hash selected the wrong palette entry");
-        Check(actual >= 0 && actual < PaletteEntries, "Flatcolor hash escaped the palette");
-        for (const int packed15bit : {0, 1}) {
-            is15bit = packed15bit;
-            Check(hlRGB(palette, actual) == hlRGB(palette, expected.index),
-                "Flatcolor palette lookup changed the packed color");
-        }
-        std::printf("flatcolor low32=%08x index=%d\n", static_cast<unsigned int>(expected.address), actual);
-#if UINTPTR_MAX > UINT32_MAX
-        constexpr std::uintptr_t HighBits = UINT64_C(0x0000001200000000);
-        Check(D_SurfaceFlatColorIndex(reinterpret_cast<const void*>(HighBits | lowAddress)) == expected.index,
-            "Flatcolor hash incorrectly includes native high address bits");
-#endif
-    }
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -414,8 +339,6 @@ int main(int argc, char** argv) {
         const std::string scenario = argv[1];
         if (scenario == "edict-links") {
             EdictLinks();
-        } else if (scenario == "studio-buffer") {
-            StudioBuffer();
         } else if (scenario == "alias-bytes") {
             AliasFixture(CommandOffset, PoseOffset, false);
         } else if (scenario == "alias-offset-bounds") {
@@ -428,8 +351,6 @@ int main(int argc, char** argv) {
 #else
             std::puts("Win32: every valid in-hunk ptrdiff_t already fits the retained int offset");
 #endif
-        } else if (scenario == "flatcolor") {
-            FlatColor();
         } else {
             throw std::runtime_error("Unknown scenario");
         }

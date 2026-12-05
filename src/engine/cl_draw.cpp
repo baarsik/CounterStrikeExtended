@@ -1,4 +1,4 @@
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "r_local.h"
 #include "draw.h"
 #else
@@ -162,7 +162,7 @@ void SPR_Set( HSPRITE sprite, int r, int g, int b )
 
 	gpSprite = SPR_Pointer( list );
 	if ( gpSprite )
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 		UnpackPalette( gSpritePalette, (word*)( (byte*)gpSprite + gpSprite->paloffset ), r, g, b );
 #else
 		qglColor4f( (float)( r / 255.0 ), (float)( g / 255.0 ), (float)( b / 255.0 ), 1.0f );
@@ -348,20 +348,6 @@ void SetFilterBrightness( float brightness )
 	filterBrightness = brightness;
 }
 
-#if defined( SW_RENDERER )
-void UnpackPalette( unsigned short* dest, unsigned short* source, int r, int g, int b )
-{
-	int red = ( ( (unsigned int)r * 384 ) & 0x1FE00 ) >> 1;
-	int green = ( ( (unsigned int)g * 384 ) & 0x1FE00 ) >> 1;
-	int blue = ( ( (unsigned int)b * 384 ) & 0x1FE00 ) >> 1;
-	for ( int i = 0; i < 256; i++ )
-	{
-		dest[i] = red_64klut[red + source[4 * i]] | green_64klut[green + source[4 * i + 1]]
-			| blue_64klut[blue + source[4 * i + 2]];
-	}
-}
-#else
 void UnpackPalette( unsigned short*, unsigned short*, int, int, int )
 {
 }
-#endif

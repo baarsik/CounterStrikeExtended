@@ -2,12 +2,9 @@
 #if defined(__APPLE__)
 #include "native_socket_lifetime.h"
 #endif
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "native_software_lifetime.h"
 #include "VGui1NativeRuntime.h"
-namespace {
-bool nativeSoftwareClientEntered = false;
-}
 #endif
 #include "native_gameui_retirement.h"
 #include <atomic>
@@ -30,7 +27,7 @@ cse::NativeGameInitState cse::nativeGameInit;
 #include "../public/steam_service.h"
 #endif
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -76,7 +73,6 @@ cse::NativeGameInitState cse::nativeGameInit;
 #if defined(_WIN32)
 #include <eh.h>
 #endif
-#include "surface_backend_config.h"
 #if defined(__APPLE__)
 #include "../public/native_dedicated_lifetime.h"
 #include "../public/native_dedicated_abi.h"
@@ -251,7 +247,6 @@ void	Host_InitializeGameDLL();
 void	Host_GetHostInfo( float* fps, int* nActive, int* unused, int* nMaxPlayers, char* pszMap );
 void	Steam_InitClient();
 void	Steam_ShutdownClient();
-void	VideoMode_Create();
 int		RandomLong( int low, int high );
 
 extern qboolean		g_bIsDedicatedServer;
@@ -263,13 +258,7 @@ extern int			Win32AtLeastV4;
 
 qboolean g_bIsWin95;
 qboolean g_bIsWin98;
-int gHasMMXTechnology;
-void ( *VID_FlipScreen )();
-int ( *D_SurfaceCacheForRes )( int width, int height );
 void ( *Launcher_ConsolePrintf )( char* format, ... );
-CseVideoDC maindc;
-CseVideoContext baseRC;
-CseGLModule g_hOpenGL;
 char*		argv[MAX_NUM_ARGVS];
 qboolean	g_bPrintingKeepAliveDots;
 const char*	szReslistsExt = ".lst";
@@ -293,42 +282,6 @@ CEngineAPI::~CEngineAPI()
 
 CDedicatedServerAPI::~CDedicatedServerAPI()
 {
-}
-
-void Sys_VID_FlipScreen()
-{
-	videomode->FlipScreen();
-}
-
-int Sys_GetSurfaceCacheSize(int width, int height) {
-    constexpr int kMaximumSoftwareWidth = 5120;
-    constexpr int kMaximumSoftwareHeight = 1600;
-    constexpr std::int64_t kCacheBaseBytes = 2953728;
-    constexpr std::int64_t kCacheBytesPerPixel = 6;
-    constexpr std::int64_t kSmallBufferLimit = 64001;
-    constexpr int kSmallSurfaceCacheBytes = 3145728;
-    constexpr int kBytesPerKibibyte = 1024;
-    if (width <= 0 || height <= 0 || width > kMaximumSoftwareWidth || height > kMaximumSoftwareHeight) {
-        return 0;
-    }
-    const int parameter = COM_CheckParm("-surfcachesize");
-    if (parameter) {
-        if (parameter + 1 >= com_argc) {
-            return 0;
-        }
-        char *end = nullptr;
-        const long long kibibytes = std::strtoll(com_argv[parameter + 1], &end, 10);
-        if (end == com_argv[parameter + 1] || *end != '\0' || kibibytes <= 0 ||
-            kibibytes > INT_MAX / kBytesPerKibibyte) {
-            return 0;
-        }
-        return static_cast<int>(kibibytes) * kBytesPerKibibyte;
-    }
-    const std::int64_t pixels = static_cast<std::int64_t>(height) * width;
-    if (sizeof(short) * pixels < kSmallBufferLimit) {
-        return kSmallSurfaceCacheBytes;
-    }
-    return static_cast<int>(kCacheBaseBytes + kCacheBytesPerPixel * pixels);
 }
 
 void Legacy_Sys_Printf( char* format, ... )
@@ -356,19 +309,11 @@ void Legacy_MP3subsys_Resume_Audio()
 
 void Sys_SetupLegacyAPIs()
 {
-	VID_FlipScreen = Sys_VID_FlipScreen;
-	D_SurfaceCacheForRes = Sys_GetSurfaceCacheSize;
 	Launcher_ConsolePrintf = Legacy_Sys_Printf;
 }
 
 void Sys_InitLauncherInterface()
 {
-    gHasMMXTechnology = CsePackedSurfaceLightingAvailable();
-#if defined(_WIN32)
-	g_hOpenGL = GetModuleHandleA( "opengl32.dll" );
-#endif
-	VID_FlipScreen = Sys_VID_FlipScreen;
-	D_SurfaceCacheForRes = Sys_GetSurfaceCacheSize;
 	Launcher_ConsolePrintf = Legacy_Sys_Printf;
 }
 
@@ -720,13 +665,13 @@ void Sys_GetCDKey(char *key, int *length, int *dedicatedServer) {
     }
 }
 
-int Sys_InitGame( char*, char*, void* windowAddress, int dedicatedServer )
+int Sys_InitGame( char*, char*, void*, int dedicatedServer )
 {
 	host_initialized = false;
 	if ( dedicatedServer == 0 )
 	{
-		pmainwindow = (SDL_Window**)windowAddress;
-		videomode->UpdateWindowPosition();
+		// swds hosts only dedicated servers. CEngineAPI::Run refuses the client before it reaches this point.
+		return 0;
 	}
 
 	g_bIsDedicatedServer = dedicatedServer;
@@ -824,222 +769,10 @@ void Sys_ShutdownGame()
 	Sys_Shutdown();
 }
 
-int RunListenServer( void* instance, char* basedir, char* cmdline, char* postRestartCmdLineArgs,
-	CreateInterfaceFn, CreateInterfaceFn filesystemFactory )
-{
-#if defined(__APPLE__)
-    bool nativeReleaseVideo = false;
-    bool nativeShutdownGame = false;
-    bool nativeShutdownVideo = false;
-#endif
-#if INTPTR_MAX > INT32_MAX
-    cse::nativeGameInit = {};
-    cse::ResetNativeHostShutdown();
-#endif
-	static char OrigCmd[1024];
-    g_bIsDedicatedServer = false;
-	g_pPostRestartCmdLineArgs = postRestartCmdLineArgs;
-	Q_strncpy_s( OrigCmd, cmdline, sizeof( OrigCmd ) );
-	TraceInit( "Sys_InitArgv( OrigCmd )", "Sys_ShutdownArgv()", 0 );
-	Sys_InitArgv( OrigCmd );
-	eng->SetQuitting( 0 );
-	registry->Init();
-	Steam_InitClient();
-#if INTPTR_MAX > INT32_MAX
-    cse::nativeGameInit.steamClientInitialized = true;
-#endif
-	TraceInit( "FileSystem_Init(basedir, (void *)filesystemFactory)", "FileSystem_Shutdown()", 0 );
-	int initialized = FileSystem_Init( basedir, filesystemFactory );
-    if (!initialized) {
-#if INTPTR_MAX > INT32_MAX
-        // Filesystem setup can partially bind an interface/image before returning failure.
-        FileSystem_Shutdown();
-        Steam_ShutdownClient();
-        cse::nativeGameInit.steamClientInitialized = false;
-        cse::nativeGameInit.complete = true;
-        registry->Shutdown();
-#endif
-        return initialized;
-    }
-
-	VideoMode_Create();
-	int result = 2;
-	registry->WriteInt( "CrashInitializingVideoMode", 1 );
-	if ( videomode->Init( instance ) )
-	{
-#if defined(__APPLE__)
-        nativeShutdownVideo = true;
-#endif
-		result = 0;
-		registry->WriteInt( "CrashInitializingVideoMode", 0 );
-		if ( game->Init( instance ) )
-		{
-#if defined(__APPLE__)
-            nativeShutdownGame = true;
-#endif
-			result = 2;
-			if ( eng->Load( false, basedir, cmdline ) )
-			{
-				videomode->PlayStartupSequence();
-				for ( ;; )
-				{
-					game->SleepUntilInput( 0 );
-					if (eng->GetQuitting()) {
-#if defined(__APPLE__)
-                        if (!cse::NativeMouseWindowState().Invalidate(nullptr)) {
-                            // Retain this outer engine frame until native dispatch has unwound.
-                            SDL_Delay(1);
-                            continue;
-                        }
-#endif
-                        break;
-                    }
-					eng->Frame();
-				}
-				result = eng->GetQuitting() != 1;
-#if INTPTR_MAX <= INT32_MAX
-                eng->Unload();
-#endif
-			}
-#if INTPTR_MAX > INT32_MAX
-            // Retain this run frame and AudioModuleShutdown until every inner owner has retired.
-            for (;;) {
-                bool retired = false;
-                if (cse::EnterNativeGameUIRetirement()) {
-                    retired = cse::TryUnloadNativeEngine();
-                    cse::LeaveNativeGameUIRetirement();
-                }
-                if (retired) {
-                    break;
-                }
-                constexpr unsigned int RetirementYieldMilliseconds = 1;
-                SDL_Delay(RetirementYieldMilliseconds);
-            }
-#endif
-#if defined(__APPLE__)
-            nativeReleaseVideo = true;
-#else
-			videomode->ReleaseVideo();
-            game->Shutdown();
-#endif
-		}
-#if !defined(__APPLE__)
-        videomode->Shutdown();
-#endif
-    }
-#if !defined(_WIN32)
-    else {
-#if defined(__APPLE__)
-        nativeReleaseVideo = true;
-        nativeShutdownGame = true;
-        nativeShutdownVideo = true;
-#else
-        videomode->ReleaseVideo();
-        game->Shutdown();
-        videomode->Shutdown();
-#endif
-    }
-#endif
-
-#if INTPTR_MAX > INT32_MAX
-    for (;;) {
-        bool retired = false;
-        if (cse::EnterNativeGameUIRetirement()) {
-            retired = cse::TryUnloadNativeEngine();
-            cse::LeaveNativeGameUIRetirement();
-        }
-        if (retired) {
-            break;
-        }
-        constexpr unsigned int RetirementYieldMilliseconds = 1;
-        SDL_Delay(RetirementYieldMilliseconds);
-    }
-#endif
-#if defined(__APPLE__)
-    if (game->GetMainWindow()) {
-        nativeShutdownGame = true;
-        nativeShutdownVideo = true;
-    }
-    bool outerRetired = cse::BeginNativeListenShutdown(nativeReleaseVideo, nativeShutdownGame, nativeShutdownVideo);
-    while (!outerRetired) {
-        constexpr unsigned int RetirementYieldMilliseconds = 1;
-        SDL_Delay(RetirementYieldMilliseconds);
-        outerRetired = cse::FinishNativeListenShutdown();
-    }
-    return result;
-#else
-    TraceShutdown( "FileSystem_Shutdown()", 0 );
-	FileSystem_Shutdown();
-	registry->Shutdown();
-	TraceShutdown( "Sys_ShutdownArgv()", 0 );
-	return result;
-#endif
-}
-
-#if defined(_WIN32)
-static void ExceptionHandler( unsigned int code, EXCEPTION_POINTERS* exception )
-{
-	char message[256];
-	_snprintf( message, sizeof( message ), "hl: %s\n", com_gamedir );
-	SteamAPI_SetMiniDumpComment( message );
-	SteamAPI_WriteMiniDump( code, exception, build_number() );
-}
-
-#endif
-
-int CEngineAPI::Run( void* instance, char* basedir, char* cmdline, char* postRestartCmdLineArgs,
-	CreateInterfaceFn launcherFactory, CreateInterfaceFn filesystemFactory )
-{
-#if defined(__APPLE__)
-    cse::software_lifetime::Entry softwareEntry(cse::software_lifetime::Mode::Client);
-    if (!softwareEntry) {
-        return 0;
-    }
-    nativeSoftwareClientEntered = true;
-#endif
-
-#if INTPTR_MAX > INT32_MAX
-    // Every ordinary return authorizes launcher image unload. Invalid ownership cannot return safely.
-    static std::atomic_flag nativeRunActive = ATOMIC_FLAG_INIT;
-    if (nativeRunActive.test_and_set(std::memory_order_acquire) || !cse::InitializeNativeGameUIHost()) {
-        std::fputs("Fatal native engine Run ownership invariant; active dependencies cannot be unloaded\n", stderr);
-        std::terminate();
-    }
-    struct NativeRunGuard {
-        std::atomic_flag& active;
-        ~NativeRunGuard() {
-            active.clear(std::memory_order_release);
-        }
-    } nativeRunGuard{nativeRunActive};
-#if defined(__APPLE__)
-    while (!cse::FinishNativeListenShutdown()) {
-        constexpr unsigned int RetirementYieldMilliseconds = 1;
-        SDL_Delay(RetirementYieldMilliseconds);
-    }
-#endif
-#endif
-    cse::AudioModuleShutdown audioModuleShutdown;
-	if ( !strstr( cmdline, "-nobreakpad" ) )
-	{
-		char* build = va( "%d", build_number() );
-		SteamAPI_UseBreakpadCrashHandler( build, "Oct  7 2024", "19:00:27", 0, NULL, NULL );
-	}
-#if defined(_WIN32)
-	_set_se_translator( ExceptionHandler );
-#endif
-	try
-	{
-		return RunListenServer( instance, basedir, cmdline, postRestartCmdLineArgs, launcherFactory, filesystemFactory );
-	}
-	catch ( ... )
-	{
-#if INTPTR_MAX > INT32_MAX
-        std::fputs("Fatal native engine exception; unknown partial ownership cannot be safely retired\n", stderr);
-        std::terminate();
-#else
-		return 0;
-#endif
-	}
+int CEngineAPI::Run(void*, char*, char*, char*, CreateInterfaceFn, CreateInterfaceFn) {
+    // The software client renderer was removed; this image only hosts dedicated servers.
+    std::fputs("swds is a dedicated server engine and cannot run the game client.\n", stderr);
+    return 0;
 }
 
 #if defined(__APPLE__)
@@ -1383,19 +1116,13 @@ bool cse::software_lifetime::RetireResources(Mode mode) {
     if (!RetirementInProgress()) {
         return false;
     }
-    if (mode == Mode::Dedicated) {
-        nativeDedicatedServer.ShutdownResources();
-        const auto result = nativeDedicatedServer.Retire(CSE_NATIVE_DEDICATED_LIFETIME_VERSION);
-        if (result != CSE_DEDICATED_RETIRE_READY && result != CSE_DEDICATED_RETIRE_ALREADY_RETIRED) {
-            return false;
-        }
-    } else {
-        // A bound image may be closed without ever entering Run. Establish only
-        // the existing main-thread identity; never invent initialized resources.
-        if ((!nativeSoftwareClientEntered && !cse::InitializeNativeGameUIHost())
-            || !cse::FinishNativeListenShutdown()) {
-            return false;
-        }
+    if (mode != Mode::Dedicated) {
+        return false;
+    }
+    nativeDedicatedServer.ShutdownResources();
+    const auto result = nativeDedicatedServer.Retire(CSE_NATIVE_DEDICATED_LIFETIME_VERSION);
+    if (result != CSE_DEDICATED_RETIRE_READY && result != CSE_DEDICATED_RETIRE_ALREADY_RETIRED) {
+        return false;
     }
     if (host_initialized || videomode || !CDAudio_ShutdownForModuleUnload()) {
         return false;
@@ -1475,7 +1202,6 @@ EXPOSE_SINGLE_INTERFACE( CGameUIFuncs, IGameUIFuncs, "VENGINE_GAMEUIFUNCS_VERSIO
 #if defined(_WIN32)
 #include <eh.h>
 #endif
-#include "surface_backend_config.h"
 #include <clocale>
 #include <cstdint>
 
@@ -1685,7 +1411,6 @@ extern SDL_Window** pmainwindow;
 
 qboolean g_bIsWin95;
 qboolean g_bIsWin98;
-int gHasMMXTechnology;
 void ( *VID_FlipScreen )();
 int ( *D_SurfaceCacheForRes )( int width, int height );
 void ( *Launcher_ConsolePrintf )( char* format, ... );
@@ -1720,7 +1445,7 @@ CDedicatedServerAPI::~CDedicatedServerAPI()
 
 void Sys_VID_FlipScreen()
 {
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
     if (cse::render::UsingMetal()) {
         cse::render::PresentBackendFrame(Cvar_VariableValue("gl_vsync") > 0, COM_CheckParm("-stretchaspect") == 0);
         return;
@@ -1774,7 +1499,6 @@ void Sys_SetupLegacyAPIs()
 
 void Sys_InitLauncherInterface()
 {
-    gHasMMXTechnology = CsePackedSurfaceLightingAvailable();
 #if defined(_WIN32)
 	g_hOpenGL = GetModuleHandleA( "opengl32.dll" );
 #else

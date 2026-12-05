@@ -8,8 +8,6 @@ import tempfile
 runtime = Path(sys.argv[1]).resolve(strict=True)
 message = "Native engine/VGUI images do not match this launcher's built cohort."
 cases = [('hw.dylib', '-gl'), ('vgui.dylib', '-gl')]
-if (runtime / 'swds.dylib').exists():
-    cases += [('swds.dylib', '-soft'), ('vgui.dylib', '-soft')]
 for rejected, mode in cases:
     for missing in (False, True):
         with tempfile.TemporaryDirectory(prefix='cse-cohort-') as directory:

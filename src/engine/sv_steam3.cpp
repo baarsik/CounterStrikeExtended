@@ -1,4 +1,4 @@
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "native_software_lifetime.h"
 #endif
 #if defined(_WIN32)
@@ -84,7 +84,7 @@ struct SteamDebugOutput_t
 static std::vector<SteamDebugOutput_t> g_SteamDebugOutputQueue;
 static std::mutex g_SteamDebugOutputMutex;
 
-#if !defined(__APPLE__) || !defined(SW_RENDERER)
+#if !defined(__APPLE__) || !defined(CSE_DEDICATED_ENGINE)
 static void SteamNetworkingSocketsDebugOutput( ESteamNetworkingSocketsDebugOutputType nType, const char* pszMsg )
 {
 	g_SteamDebugOutputMutex.lock();
@@ -100,7 +100,7 @@ void SetSteamNetworkingSocketsDebugOutputFunction()
 	{
 		SteamNetworkingUtils_SteamAPI()->SetDebugOutputFunction(
 			k_ESteamNetworkingSocketsDebugOutputType_Msg,
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
             cse::software_lifetime::HostNetworkLog());
 #else
             SteamNetworkingSocketsDebugOutput);

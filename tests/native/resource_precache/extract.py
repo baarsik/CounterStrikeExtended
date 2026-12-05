@@ -29,6 +29,6 @@ for name in ("CL_PrecacheResources", "CL_PrecacheBSPModels"):
     parts.extend(bodies)
 (output / "precache.inc").write_text("\n\n".join(parts) + "\n")
 decals = functions((engine / "decals.cpp").read_text(), "Draw_DecalSetName")
-assert len(decals) == 2, "expected both software and hardware decal setters"
+assert len(decals) == 2, "expected both dedicated and hardware decal setters"
 (output / "decal_names.inc").write_text(
-    "#ifdef SW_RENDERER\n" + decals[0] + "\n#else\n" + decals[1] + "\n#endif\n")
+    "#ifdef CSE_DEDICATED_ENGINE\n" + decals[0] + "\n#else\n" + decals[1] + "\n#endif\n")

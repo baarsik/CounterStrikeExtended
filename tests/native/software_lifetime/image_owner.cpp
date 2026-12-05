@@ -12,10 +12,10 @@ int main(int argc, char** argv) {
         void* initial = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
         assert(initial);
         const auto ready = reinterpret_cast<void (*)(bool)>(dlsym(initial, "SetResourcesReady"));
-        const auto enter = reinterpret_cast<bool (*)()>(dlsym(initial, "EnterClient"));
+        const auto enter = reinterpret_cast<bool (*)()>(dlsym(initial, "EnterSession"));
         assert(ready && enter);
         ImageOwner owner;
-        assert(owner.Open(initial, argv[1], Mode::Client));
+        assert(owner.Open(initial, argv[1], Mode::Dedicated));
         assert(dlclose(initial) == 0); // The actual helper's independent anchor remains the real owner.
         assert(owner.Active());
         {

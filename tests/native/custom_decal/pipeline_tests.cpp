@@ -8,7 +8,7 @@
 #if defined(_WIN64) || defined(__LP64__)
 #include "custom_decal_records.h"
 #endif
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
 #endif
 #include <algorithm>
@@ -80,7 +80,7 @@ void Con_Printf(const char*, ...) {
 [[noreturn]] void Sys_Error(const char*, ...) {
     std::abort();
 }
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 void GL_UnloadTexture(char* name) {
     Check(name[0] == '}' && std::strcmp(name + 1, szCustName + 1) == 0, "actual custom unload name");
     ++unloads;
@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
     Check(texture->offsets[0] == mip.offsets[0] + MIP_EXTRASIZE, "actual cached first mip offset");
     const byte* bitmap = cache.data() + texture->offsets[0];
     const byte* palette = cache.data() + MIP_EXTRASIZE + paletteOffset;
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     capturedBitmap.assign(bitmap, bitmap + pixels);
     capturedPalette.assign(palette, palette + PaletteBytes);
     capturedType = texture->name[0] == '{' ? 1 : 3;

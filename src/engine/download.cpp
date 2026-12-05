@@ -13,7 +13,7 @@
 #include <cstdio>
 #include <cstring>
 
-#if defined(__APPLE__) && defined(SW_RENDERER) && defined(CSE_OWNED_STEAM_PROVIDER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE) && defined(CSE_OWNED_STEAM_PROVIDER)
 extern "C" void CseSteamCallResultDelivered(CCallbackBase* callback, SteamAPICall_t call);
 #endif
 
@@ -23,7 +23,7 @@ extern "C" void CseSteamCallResultDelivered(CCallbackBase* callback, SteamAPICal
 #define _vsnprintf vsnprintf
 #endif
 
-#if defined( _WIN32 ) && !defined( SW_RENDERER )
+#if defined( _WIN32 ) && !defined( CSE_DEDICATED_ENGINE )
 extern "C" _ACRTIMP void __cdecl _wassert( _In_z_ const wchar_t* expression, _In_z_ const wchar_t* filename,
 	_In_ unsigned int line );
 #endif
@@ -278,7 +278,7 @@ private:
 		};
 		if ( index == InvalidIndex() )
 			return sentinel;
-#if defined( _WIN32 ) && !defined( SW_RENDERER ) && !defined( HL25_HW_ENGINE )
+#if defined( _WIN32 ) && !defined( CSE_DEDICATED_ENGINE ) && !defined( HL25_HW_ENGINE )
 		if ( index < 0 || index >= m_Elements.NumAllocated() )
 			_wassert( L"IsIdxValid(i)", L"engine/download.cpp", __LINE__ );
 #endif
@@ -626,7 +626,7 @@ template <class T, class P> void CMultipleCallResults<T, P>::Run( void* param, b
 		return;
 	m_mapAPICalls.Unlink( elem );
 	m_mapAPICalls.Free( elem );
-#if defined(__APPLE__) && defined(SW_RENDERER) && defined(CSE_OWNED_STEAM_PROVIDER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE) && defined(CSE_OWNED_STEAM_PROVIDER)
     CseSteamCallResultDelivered(this, call);
 #endif
 	( m_pObj->*m_Func )( static_cast<P*>( param ), ioFailure );

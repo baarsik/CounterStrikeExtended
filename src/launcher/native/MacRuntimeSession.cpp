@@ -135,7 +135,7 @@ bool MatchesCohort(const char* path, const char* expected) noexcept {
 }
 
 Session::~Session() noexcept {
-    if (active_ || entered_ || software_.Active() || sockets_.Active()) {
+    if (active_ || entered_ || sockets_.Active()) {
         std::fputs("Native runtime session exited without quiescent root teardown\n", stderr);
         std::_Exit(EXIT_FAILURE);
     }
@@ -148,8 +148,8 @@ bool Session::Available(EngineImage image) noexcept {
     switch (image) {
     case EngineImage::Hardware:
         return cse_native_cohort::EngineSha256[0] != '\0';
-    case EngineImage::Software:
-        return cse_native_cohort::SoftwareEngineSha256[0] != '\0';
+    case EngineImage::Dedicated:
+        return cse_native_cohort::DedicatedEngineSha256[0] != '\0';
     }
     return false;
 }
@@ -158,7 +158,7 @@ bool Session::Admit(const char* enginePath, const char* fontPath, EngineImage im
     if (!Available(image) || CohortAlreadyLoaded()) {
         return false;
     }
-    const char* expected = image == EngineImage::Software ? cse_native_cohort::SoftwareEngineSha256
+    const char* expected = image == EngineImage::Dedicated ? cse_native_cohort::DedicatedEngineSha256
         : cse_native_cohort::EngineSha256;
     return MatchesCohort(enginePath, expected)
         && MatchesCohort(fontPath, cse_native_cohort::VguiSha256);
@@ -172,15 +172,15 @@ void* Session::LoadAdmitted(const char* enginePath, const char* fontPath, Engine
     if (!cse::socket_lifetime::InitializeProcess()) {
         return nullptr;
     }
-    const bool software = image == EngineImage::Software;
-    if (software) {
+    const bool dedicated = image == EngineImage::Dedicated;
+    if (dedicated) {
         // Resolve the font provider's weak allocator edges before the parent is in dyld's load group.
         ownedFont = dlopen(fontPath, RTLD_NOW | RTLD_LOCAL);
         if (!ownedFont) {
             return nullptr;
         }
     }
-    void* engine = dlopen(enginePath, RTLD_NOW | (software ? RTLD_LOCAL : RTLD_GLOBAL));
+    void* engine = dlopen(enginePath, RTLD_NOW | (dedicated ? RTLD_LOCAL : RTLD_GLOBAL));
     if (!engine && ownedFont) {
         dlclose(ownedFont);
         ownedFont = nullptr;
@@ -189,7 +189,7 @@ void* Session::LoadAdmitted(const char* enginePath, const char* fontPath, Engine
 }
 
 void* Session::Load(const char* enginePath, const char* fontPath, EngineImage image) noexcept {
-    if (active_ || entered_ || software_.Active() || sockets_.Active()) {
+    if (active_ || entered_ || sockets_.Active()) {
         return nullptr;
     }
     return LoadAdmitted(enginePath, fontPath, image, fontPreload_);
@@ -222,18 +222,10 @@ bool Session::Open(void* image, const char* enginePath, const char* fontPath, bo
     if (!sockets_.Open(image, enginePath)) {
         return false;
     }
-    const char* leaf = std::strrchr(enginePath, '/');
-    softwareSelected_ = leaf && std::strcmp(leaf + 1, "swds.dylib") == 0;
-    if (softwareSelected_ && !software_.Open(image, enginePath, cse::software_lifetime::Mode::Client)) {
-        return false;
-    }
     entered_ = owner_.EnterRoot() == cse_vgui1_host::Result::Ready;
     const cse::native_runtime::BindingV1 binding{sizeof(binding), cse::native_runtime::BindingVersion,
         epoch, enginePath, fontPath, owner_.Contract()};
-    const int result = [&]() {
-        cse::software_lifetime::ImageOwner::Call call(SoftwareOwner());
-        return call && entered_ ? open(&binding) : 0;
-    }();
+    const int result = entered_ ? open(&binding) : 0;
     if (result != cse::native_runtime::Ready) {
         std::fprintf(stderr, "Native engine root binding failed (%d)\n", result);
         if (!Close()) {
@@ -247,9 +239,6 @@ bool Session::Open(void* image, const char* enginePath, const char* fontPath, bo
 bool Session::Close() noexcept {
     // This gate closes real whole-module owners first, including the separate embedded-font runtime.
     // The host root lease remains live until after the provider has returned successfully.
-    if (!software_.Retire()) {
-        return false;
-    }
     if (entered_) {
         const int result = close_();
         if (result != cse::native_runtime::Closed) {
@@ -276,7 +265,6 @@ bool Session::Close() noexcept {
         }
         fontPreload_ = nullptr;
     }
-    softwareSelected_ = false;
     return true;
 }
 

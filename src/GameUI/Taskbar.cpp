@@ -770,10 +770,7 @@ void CTaskbar::ApplySchemeSettings( vgui2::IScheme* scheme )
 	m_bUseAnimatedLogo = ModInfo()->BShowAnimatedTitle();
 	if ( m_bUseAnimatedLogo )
 	{
-		char renderer[128];
-		gameuifuncs->GetCurrentRenderer( renderer, sizeof( renderer ), NULL, NULL, NULL );
-		bool scaleImage = strcmp( "software", renderer ) != 0;
-		float scale = scaleImage ? wide / 1024.0f : 1.0f;
+		float scale = wide / 1024.0f;
 		image = vgui2::scheme()->GetImage( "resource/logo", true );
 		int imageWide, imageTall;
 		image->GetContentSize( imageWide, imageTall );
@@ -819,7 +816,7 @@ void CTaskbar::ApplySchemeSettings( vgui2::IScheme* scheme )
 		m_hLogoImage = new vgui2::ImagePanel( GetParent(), "BigGameLogo" );
 		image->SetAdditive( true );
 		m_hLogoImage->SetSize( imageWide, imageTall );
-		m_hLogoImage->SetImage( image, scaleImage );
+		m_hLogoImage->SetImage( image, true );
 		m_hLogoImage->SetPos( (int)m_fLogoImageX, m_nLogoImageY );
 		m_hLogoImage->SetMouseInputEnabled( false );
 		m_hLogoImageBlip = new vgui2::ImagePanel( GetParent(), "BigGameLogoBlip" );
@@ -829,7 +826,7 @@ void CTaskbar::ApplySchemeSettings( vgui2::IScheme* scheme )
 		imageWide = (int)(float)( imageWide * scale );
 		imageTall = (int)(float)( imageTall * scale );
 		m_hLogoImageBlip->SetSize( imageWide, imageTall );
-		m_hLogoImageBlip->SetImage( image, scaleImage );
+		m_hLogoImageBlip->SetImage( image, true );
 		m_hLogoImageBlip->SetPos( (int)m_fLogoImageX, m_nLogoImageY );
 		m_hLogoImageBlip->SetVisible( false );
 		m_hLogoImageBlip->SetMouseInputEnabled( false );
@@ -840,7 +837,7 @@ void CTaskbar::ApplySchemeSettings( vgui2::IScheme* scheme )
 		imageWide = (int)(float)( imageWide * scale );
 		imageTall = (int)(float)( imageTall * scale );
 		m_hLogoImageBlip2->SetSize( imageWide, imageTall );
-		m_hLogoImageBlip2->SetImage( image, scaleImage );
+		m_hLogoImageBlip2->SetImage( image, true );
 		m_hLogoImageBlip2->SetPos( (int)m_fLogoImageX, m_nLogoImageY );
 		m_hLogoImageBlip2->SetVisible( false );
 		m_hLogoImageBlip2->SetMouseInputEnabled( false );
@@ -859,7 +856,7 @@ void CTaskbar::ApplySchemeSettings( vgui2::IScheme* scheme )
 			imageTall = (int)(float)( imageTall * scale );
 			m_nLogoBackgroundImageOffsets[i] = offset;
 			m_hLogoBackgroundImages[i]->SetSize( imageWide, imageTall );
-			m_hLogoBackgroundImages[i]->SetImage( image, scaleImage );
+			m_hLogoBackgroundImages[i]->SetImage( image, true );
 			m_hLogoBackgroundImages[i]->SetPos( startX + offset, m_nLogoBGOffsetY );
 			m_hLogoBackgroundImages[i]->SetMouseInputEnabled( false );
 			offset += imageWide;
@@ -878,7 +875,7 @@ void CTaskbar::ApplySchemeSettings( vgui2::IScheme* scheme )
 			imageTall = (int)(float)( imageTall * scale );
 			m_nLogoBackgroundBlipImageOffsets[i] = offset;
 			m_hLogoBackgroundBlipImages[i]->SetSize( imageWide, imageTall );
-			m_hLogoBackgroundBlipImages[i]->SetImage( image, scaleImage );
+			m_hLogoBackgroundBlipImages[i]->SetImage( image, true );
 			m_hLogoBackgroundBlipImages[i]->SetPos( startX + offset, m_nLogoBGOffsetY );
 			m_hLogoBackgroundBlipImages[i]->SetVisible( false );
 			m_hLogoBackgroundBlipImages[i]->SetMouseInputEnabled( false );

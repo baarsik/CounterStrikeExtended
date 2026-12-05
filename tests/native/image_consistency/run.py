@@ -36,10 +36,6 @@ hardware = (root / 'src/engine/gl_warp.cpp').read_text()
 start = hardware.index('typedef struct _TargaHeader')
 end = hardware.index('static const char* suf[6]', start)
 (out / 'hardware_loaders.inc').write_text(hardware[start:end])
-software = (root / 'src/engine/r_sky.cpp').read_text()
-(out / 'software_loaders.inc').write_text(''.join(function(software, name) for name in (
-    'short PutDitheredRGB(', 'static byte* R_CopyWebPImage(', 'static byte* R_LoadTGAImage(',
-    'byte* R_LoadTGA(', 'qboolean LoadTGA(')))
 main = (root / 'src/engine/cl_main.cpp').read_text()
 parse = (root / 'src/engine/cl_parse.cpp').read_text()
 (out / 'connection.inc').write_text(''.join(function(main, name) for name in (
@@ -49,16 +45,12 @@ parse = (root / 'src/engine/cl_parse.cpp').read_text()
 policy = root / 'src/engine/image_consistency.cpp'
 (out / 'policy.inc').write_text(policy.read_text()[policy.read_text().index('namespace cse {'):] if policy.exists() else '')
 failures = 0
-for renderer, suffix in (('hardware', 'HW'), ('software', 'SW')):
-    surface = (root / f'src/engine/vgui_EngineSurface{suffix}.cpp').read_text()
+for renderer in ('hardware',):
+    surface = (root / 'src/engine/vgui_EngineSurfaceHW.cpp').read_text()
     functions = ''
-    if renderer == 'hardware':
-        functions += function(surface, 'static int SurfaceTexturePowerOfTwo(')
-        functions += function(surface, 'static std::uint32_t* SurfacePadTexture(')
-        destructor = (root / 'src/engine/vgui_EngineSurface.cpp').read_text()
-    else:
-        functions += function(surface, 'bool TextureBytes(')
-        destructor = surface
+    functions += function(surface, 'static int SurfaceTexturePowerOfTwo(')
+    functions += function(surface, 'static std::uint32_t* SurfacePadTexture(')
+    destructor = (root / 'src/engine/vgui_EngineSurface.cpp').read_text()
     functions += function(destructor, 'EngineSurface::~EngineSurface(')
     for name in ('void EngineSurface::drawSetTextureRGBA(', 'void EngineSurface::drawSetTextureBGRA(',
                  'void EngineSurface::drawSetTexture(', 'void EngineSurface::drawSetTextureFile('):
@@ -70,7 +62,7 @@ for renderer, suffix in (('hardware', 'HW'), ('software', 'SW')):
     output = out / f'{renderer}_tests'
     command = ['c++', '-std=c++14', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
                '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer',
-               f'-DTEST_{renderer.upper()}', '-I', str(out), '-I', str(root / 'src/engine'),
+               '-I', str(out), '-I', str(root / 'src/engine'),
                '-I', str(root / 'src/common'), '-I', str(args.webp_include.resolve()),
                str(root / 'tests/native/image_consistency/tests.cpp'), str(root / 'src/common/image_codec.cpp'),
                str(args.webp_library.resolve()), '-o', str(output)]

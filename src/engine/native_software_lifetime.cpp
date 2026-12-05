@@ -21,7 +21,7 @@ Result Bind(const Binding* binding) noexcept {
     Dl_info image{};
     if (!pthread_main_np() || !binding || binding->structBytes != sizeof(Binding) || binding->version != Version ||
         binding->epoch == 0 || !binding->context || binding->reserved != 0 ||
-        (binding->mode != Mode::Client && binding->mode != Mode::Dedicated) ||
+        binding->mode != Mode::Dedicated ||
         dladdr(reinterpret_cast<const void*>(&Bind), &image) == 0 || binding->imageBase != image.dli_fbase) {
         return Result::Invalid;
     }

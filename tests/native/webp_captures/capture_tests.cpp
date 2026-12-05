@@ -145,7 +145,6 @@ void COM_FileBase(const char*, char* base) { std::strcpy(base, mapBase.c_str());
 #define _snprintf snprintf
 #endif
 #include "hardware.inc"
-#include "software.inc"
 #include "client.inc"
 
 void Require(bool condition, const char* explanation) {
@@ -173,11 +172,6 @@ int main(int argc, char** argv) {
         const std::string scenario = argv[1];
         const std::vector<byte> glExpected = {255, 0, 0, 0, 255, 0, 0, 0, 255,
             255, 255, 0, 255, 0, 255, 0, 255, 255};
-        // Padding is deliberately bright to catch rowbytes being mistaken for width * 2.
-        std::vector<word> softwarePixels = {0xf800, 0x07e0, 0x001f, 0xffff, 0xffe0, 0xf81f, 0x07ff, 0xffff};
-        vid.buffer = reinterpret_cast<byte*>(softwarePixels.data());
-        const std::vector<byte> softwareExpected = {248, 0, 0, 0, 252, 0, 0, 0, 248,
-            248, 252, 0, 248, 0, 248, 0, 252, 248};
         if (scenario == "hardware-screenshot") {
             files["HalfLife00.webp"] = {42};
             hardware::SCR_ScreenShot_f();
@@ -218,25 +212,6 @@ int main(int argc, char** argv) {
             hardware::VID_WriteBuffer(nullptr);
             CheckImage("movie00001.webp", glExpected);
             CheckImage("movie00002.webp", glExpected);
-        } else if (scenario == "software-movie") {
-            software::VID_WriteBuffer("movie");
-            software::VID_WriteBuffer(nullptr);
-            CheckImage("movie00001.webp", softwareExpected);
-            CheckImage("movie00002.webp", softwareExpected);
-        } else if (scenario == "software-screenshot") {
-            files["HalfLife00.webp"] = {42};
-            software::SCR_ScreenShot_f();
-            CheckImage("HalfLife01.webp", softwareExpected);
-        } else if (scenario == "software-565") {
-            software::VID_TakeSnapshot("565.webp");
-            CheckImage("565.webp", softwareExpected);
-        } else if (scenario == "software-555") {
-            vid.is15bit = 1;
-            softwarePixels = {0x7c00, 0x03e0, 0x001f, 0x7fff, 0x7fe0, 0x7c1f, 0x03ff, 0x7fff};
-            vid.buffer = reinterpret_cast<byte*>(softwarePixels.data());
-            software::VID_TakeSnapshot("555.webp");
-            CheckImage("555.webp", {248, 0, 0, 0, 248, 0, 0, 0, 248,
-                248, 248, 0, 248, 0, 248, 0, 248, 248});
         } else if (scenario == "client-numbering") {
             files["de_capture0000.webp"] = {42};
             client::CL_TakeSnapshot_f();
@@ -249,9 +224,8 @@ int main(int argc, char** argv) {
         } else if (scenario == "movie-long-name") {
             const std::string longBase(MAX_PATH - 1, 'm');
             hardware::VID_WriteBuffer(longBase.c_str());
-            software::VID_WriteBuffer(longBase.c_str());
             Require(files.empty(), "long movie basename produced a truncated filename without .webp");
-            Require(messages.size() == 2, "long movie filename failure was silent");
+            Require(messages.size() == 1, "long movie filename failure was silent");
         } else if (scenario == "failed-write") {
             shortWrite = true;
             hardware::VID_TakeSnapshot("failed.webp");
@@ -259,7 +233,7 @@ int main(int argc, char** argv) {
             Require(!messages.empty(), "failed capture was silent");
         } else if (scenario == "failed-flush") {
             unhealthyWrite = true;
-            software::VID_TakeSnapshot("failed.webp");
+            hardware::VID_TakeSnapshot("failed.webp");
             Require(files.count("failed.webp") == 0, "failed flush left a misleading file");
             Require(!messages.empty(), "failed flush was silent");
         } else if (scenario == "failed-open") {
@@ -268,11 +242,6 @@ int main(int argc, char** argv) {
             Require(files.empty(), "failed open created a file");
             Require(!messages.empty() && messages.back().find("Wrote ") == std::string::npos,
                 "failed open reported success or was silent");
-        } else if (scenario == "software-invalid-stride") {
-            vid.rowbytes = 5;
-            software::VID_TakeSnapshot("invalid.webp");
-            Require(files.empty(), "invalid software stride created a file");
-            Require(!messages.empty(), "invalid software stride was silent");
         } else if (scenario == "numbering-exhausted") {
             for (int i = 0; i < 100; ++i) {
                 char name[32];
@@ -280,7 +249,6 @@ int main(int argc, char** argv) {
                 files[name] = {42};
             }
             hardware::SCR_ScreenShot_f();
-            software::SCR_ScreenShot_f();
             Require(files.size() == 100 && readCount == 0, "exhausted screenshot numbers created a file");
             for (const auto& entry : files) {
                 Require(entry.second == std::vector<byte>{42}, "exhausted numbers overwrote an image");

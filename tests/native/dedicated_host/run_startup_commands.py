@@ -25,7 +25,7 @@ for name in ('Cbuf_AddTextToBuffer', 'Cbuf_InsertText', 'Cbuf_InsertTextToBuffer
 for name in ('Cvar_IsMultipleTokens', 'Cvar_CommandWithPrivilegeCheck'):
     parts.append(body('cvar.cpp', name))
 (out / 'actual_startup.inc').write_text('\n'.join(parts))
-command = ['clang++', sys.argv[2], '-std=c++17', '-DSW_RENDERER', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
+command = ['clang++', sys.argv[2], '-std=c++17', '-DCSE_DEDICATED_ENGINE', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
            '-Wno-writable-strings', '-Wno-unused-variable', '-ffp-model=precise', '-ffp-contract=off',
            '-Wno-overriding-option', '-I' + str(root / 'src'), '-I' + str(out),
            '-I' + str(root / 'tests/native/dedicated_host'),

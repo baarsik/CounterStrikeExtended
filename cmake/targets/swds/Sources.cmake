@@ -35,28 +35,16 @@ target_sources(swds PRIVATE
   "${CSE_SDK_DIR}/engine/cvar.cpp"
   "${CSE_SDK_DIR}/engine/czmodelcheck.cpp"
   "${CSE_SDK_DIR}/engine/decals.cpp"
+  "${CSE_SDK_DIR}/engine/dedicated_render.cpp"
   "${CSE_SDK_DIR}/engine/delta.cpp"
   "${CSE_SDK_DIR}/engine/DemoPlayerWrapper.cpp"
-  "${CSE_SDK_DIR}/engine/DetailTexture.cpp"
   "${CSE_SDK_DIR}/engine/download.cpp"
-  "${CSE_SDK_DIR}/engine/draw.cpp"
-  "${CSE_SDK_DIR}/engine/d_edge.cpp"
-  "${CSE_SDK_DIR}/engine/d_fill.cpp"
-  "${CSE_SDK_DIR}/engine/d_init.cpp"
-  "${CSE_SDK_DIR}/engine/d_modech.cpp"
-  "${CSE_SDK_DIR}/engine/d_part.cpp"
-  "${CSE_SDK_DIR}/engine/d_polyse.cpp"
-  "${CSE_SDK_DIR}/engine/d_scan.cpp"
-  "${CSE_SDK_DIR}/engine/d_sprite.cpp"
-  "${CSE_SDK_DIR}/engine/d_surf.cpp"
-  "${CSE_SDK_DIR}/engine/d_vars.cpp"
   "${CSE_SDK_DIR}/engine/eventapi.cpp"
   "${CSE_SDK_DIR}/engine/filesystem.cpp"
   "${CSE_SDK_DIR}/engine/filesystem_internal.cpp"
   "${CSE_SDK_DIR}/engine/hashpak.cpp"
   "${CSE_SDK_DIR}/engine/host.cpp"
   "${CSE_SDK_DIR}/engine/host_cmd.cpp"
-  "${CSE_SDK_DIR}/engine/hud.cpp"
   "${CSE_SDK_DIR}/engine/info.cpp"
   "${CSE_SDK_DIR}/engine/interface.cpp"
   "${CSE_SDK_DIR}/engine/ipratelimit.cpp"
@@ -77,32 +65,14 @@ target_sources(swds PRIVATE
   "${CSE_SDK_DIR}/engine/net_chan.cpp"
   "${CSE_SDK_DIR}/engine/net_ws.cpp"
   "${CSE_SDK_DIR}/engine/network_worker.cpp"
-  "${CSE_SDK_DIR}/engine/nonintel.cpp"
   "${CSE_SDK_DIR}/engine/pmove.cpp"
   "${CSE_SDK_DIR}/engine/pmovedbg.cpp"
   "${CSE_SDK_DIR}/engine/pmovetst.cpp"
   "${CSE_SDK_DIR}/engine/pr_cmds.cpp"
   "${CSE_SDK_DIR}/engine/pr_edict.cpp"
   "${CSE_SDK_DIR}/engine/registry.cpp"
-  "${CSE_SDK_DIR}/engine/r_aclip.cpp"
-  "${CSE_SDK_DIR}/engine/r_alias.cpp"
-  "${CSE_SDK_DIR}/engine/r_bsp.cpp"
-  "${CSE_SDK_DIR}/engine/r_draw.cpp"
-  "${CSE_SDK_DIR}/engine/r_edge.cpp"
-  "${CSE_SDK_DIR}/engine/r_efrag.cpp"
   "${CSE_SDK_DIR}/engine/r_efx.cpp"
-  "${CSE_SDK_DIR}/engine/r_light.cpp"
-  "${CSE_SDK_DIR}/engine/r_main.cpp"
-  "${CSE_SDK_DIR}/engine/r_misc.cpp"
-  "${CSE_SDK_DIR}/engine/r_part.cpp"
-  "${CSE_SDK_DIR}/engine/r_sky.cpp"
-  "${CSE_SDK_DIR}/engine/r_sprite.cpp"
   "${CSE_SDK_DIR}/engine/r_studio.cpp"
-  "${CSE_SDK_DIR}/engine/r_surf.cpp"
-  "${CSE_SDK_DIR}/engine/r_trans.cpp"
-  "${CSE_SDK_DIR}/engine/r_triangle.cpp"
-  "${CSE_SDK_DIR}/engine/r_vars.cpp"
-  "${CSE_SDK_DIR}/engine/screen.cpp"
   "${CSE_SDK_DIR}/engine/Sequence.cpp"
   "${CSE_SDK_DIR}/engine/snd_dma.cpp"
   "${CSE_SDK_DIR}/engine/snd_mem.cpp"
@@ -138,11 +108,9 @@ target_sources(swds PRIVATE
   "${CSE_SDK_DIR}/engine/vgui2/BaseUI_Interface.cpp"
   "${CSE_SDK_DIR}/engine/vgui2/FontTextureCache.cpp"
   "${CSE_SDK_DIR}/engine/vgui2/text_draw.cpp"
-  "${CSE_SDK_DIR}/engine/vgui_EngineSurfaceSW.cpp"
   "${CSE_SDK_DIR}/engine/vgui_int.cpp"
   "${CSE_SDK_DIR}/engine/vgui_intwrap.cpp"
   "${CSE_SDK_DIR}/engine/vgui_intwrap2.cpp"
-  "${CSE_SDK_DIR}/engine/vid_win.cpp"
   "${CSE_SDK_DIR}/engine/view.cpp"
   "${CSE_SDK_DIR}/engine/voice.cpp"
   "${CSE_SDK_DIR}/engine/voice_gain.cpp"
@@ -290,166 +258,6 @@ if(APPLE)
     set_property(SOURCE "${CSE_SDK_DIR}/engine/voice_mixer_controls_coreaudio.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-funwind-tables>")
   endif()
   target_sources(swds PRIVATE "${CSE_SDK_DIR}/vgui2/vgui_surfacelib/native/MacFontDiscovery.cpp")
-  target_sources(swds PRIVATE "${CSE_SDK_DIR}/engine/native_software_video.cpp")
-  if(MSVC)
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/fp:precise>")
-  else()
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O0>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wextra>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror=shorten-64-to-32>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror=pointer-to-int-cast>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-ffp-model=precise>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-ffp-contract=off>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-parameter>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unknown-pragmas>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=writable-strings>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=overloaded-virtual>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=deprecated-declarations>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=missing-field-initializers>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=sign-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=switch>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=invalid-offsetof>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=missing-braces>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=inconsistent-missing-override>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=nontrivial-memcall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=null-arithmetic>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=null-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=logical-op-parentheses>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=pointer-bool-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=tautological-pointer-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-value>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-but-set-variable>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-private-field>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=delete-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-overriding-option>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-fexceptions>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-frtti>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-funwind-tables>")
-  endif()
-  if(MSVC)
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/fp:precise>")
-  else()
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wextra>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror=shorten-64-to-32>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror=pointer-to-int-cast>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-ffp-model=precise>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-ffp-contract=off>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-parameter>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unknown-pragmas>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=writable-strings>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=overloaded-virtual>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=deprecated-declarations>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=missing-field-initializers>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=sign-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=switch>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=invalid-offsetof>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=missing-braces>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=inconsistent-missing-override>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=nontrivial-memcall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=null-arithmetic>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=null-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=logical-op-parentheses>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=pointer-bool-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=tautological-pointer-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-value>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-but-set-variable>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-private-field>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=delete-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-overriding-option>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-fexceptions>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-frtti>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_software_video.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-funwind-tables>")
-  endif()
-  target_sources(swds PRIVATE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp")
-  if(MSVC)
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHs-c->")
-  else()
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O0>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wextra>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror=shorten-64-to-32>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror=pointer-to-int-cast>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-ffp-model=precise>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-ffp-contract=off>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-parameter>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unknown-pragmas>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=writable-strings>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=overloaded-virtual>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=deprecated-declarations>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=missing-field-initializers>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=sign-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=switch>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=invalid-offsetof>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=missing-braces>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=inconsistent-missing-override>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=nontrivial-memcall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=null-arithmetic>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=null-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=logical-op-parentheses>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=pointer-bool-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=tautological-pointer-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-value>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-but-set-variable>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-private-field>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=delete-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-overriding-option>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-fno-exceptions>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-frtti>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-funwind-tables>")
-  endif()
-  if(MSVC)
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHs-c->")
-  else()
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wextra>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror=shorten-64-to-32>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror=pointer-to-int-cast>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-ffp-model=precise>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-ffp-contract=off>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-parameter>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unknown-pragmas>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=writable-strings>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=overloaded-virtual>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=deprecated-declarations>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=missing-field-initializers>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=sign-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=switch>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=invalid-offsetof>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=missing-braces>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=inconsistent-missing-override>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=nontrivial-memcall>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=null-arithmetic>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=null-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=logical-op-parentheses>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=pointer-bool-conversion>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=tautological-pointer-compare>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-value>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-but-set-variable>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-private-field>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=delete-abstract-non-virtual-dtor>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-overriding-option>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-fno-exceptions>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-frtti>")
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/native_runtime_bootstrap.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-funwind-tables>")
-  endif()
   cse_link_native_font_services(swds)
   cse_link_native_voice_mixer(swds)
 endif()

@@ -41,7 +41,7 @@ typedef struct viddef_s
 
 extern viddef_t vid; // global video state
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #define WARP_WIDTH	640
 
 extern byte*	vid_surfcache;

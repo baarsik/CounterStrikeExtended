@@ -131,7 +131,8 @@ int Eng_LoadFunctions( HMODULE hMod )
 //-----------------------------------------------------------------------------
 void LoadSoundAPIs( void )
 {
-	hEngine = ::LoadLibrary( IEngineStudio.IsHardware() ? "hw.dll" : "sw.dll" );
+	// The software engine has been removed; the hardware engine provides the sound APIs.
+	hEngine = ::LoadLibrary( "hw.dll" );
 	if ( hEngine )
 	{
 		if ( Eng_LoadFunctions( hEngine ) )

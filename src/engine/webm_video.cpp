@@ -11,7 +11,7 @@
 #include "sys.h"
 
 #include <SDL3/SDL.h>
-#ifndef SW_RENDERER
+#ifndef CSE_DEDICATED_ENGINE
 #include <SDL3/SDL_opengl.h>
 #include "glquake.h"
 #endif
@@ -1481,7 +1481,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
     int nWindowW = 0;
     int nWindowH = 0;
     SDL_GetWindowSizeInPixels(pSDLWindow, &nWindowW, &nWindowH);
-#ifdef SW_RENDERER
+#ifdef CSE_DEDICATED_ENGINE
     SDL_Renderer *renderer = SDL_GetRenderer(pSDLWindow);
     bool createdRenderer = false;
     if (!renderer) {
@@ -1575,7 +1575,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
 #endif
     const int dstX = nWindowW / 2 - nVideoW / 2;
     const int dstY = centerSpan / 2 - nVideoH / 2;
-#ifdef SW_RENDERER
+#ifdef CSE_DEDICATED_ENGINE
     SDL_FRect destination = {static_cast<float>(dstX), static_cast<float>(dstY), static_cast<float>(nVideoW),
                              static_cast<float>(nVideoH)};
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
@@ -1684,7 +1684,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
                         }
 
                         const bool resizeTexture = imageW != textureWidth || imageH != textureHeight;
-#ifdef SW_RENDERER
+#ifdef CSE_DEDICATED_ENGINE
                         if (resizeTexture) {
                             if (texture) {
                                 SDL_DestroyTexture(texture);
@@ -1786,7 +1786,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
     }
 
 playback_done:
-#ifdef SW_RENDERER
+#ifdef CSE_DEDICATED_ENGINE
     if (texture) {
         SDL_DestroyTexture(texture);
     }

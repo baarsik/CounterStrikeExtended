@@ -17,7 +17,7 @@ target_include_directories(webm_tests PRIVATE "${CSE_ROOT}/src/engine" "${CSE_RO
   "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/pm_shared" "${CSE_ROOT}/src/dlls"
   "${CSE_ROOT}/src/external/SDL3/include")
 target_include_directories(webm_tests SYSTEM PRIVATE "${CSE_NATIVE_THIRD_PARTY_PREFIX}/include/webm")
-target_compile_definitions(webm_tests PRIVATE SW_RENDERER CSE_WEBM_SOURCE="${CSE_WEBM_SOURCE}"
+target_compile_definitions(webm_tests PRIVATE CSE_DEDICATED_ENGINE CSE_WEBM_SOURCE="${CSE_WEBM_SOURCE}"
   "$<$<PLATFORM_ID:Windows>:WIN32>" DLL_EXPORT=)
 target_link_libraries(webm_tests PRIVATE unofficial::libwebm::libwebm unofficial::libvpx::libvpx Vorbis::vorbis Ogg::ogg)
 set(webm_provider_inputs "")

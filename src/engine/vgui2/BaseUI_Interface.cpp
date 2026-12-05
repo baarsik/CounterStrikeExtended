@@ -241,7 +241,7 @@ void CBaseUI::Initialize( CreateInterfaceFn* factories, int )
 	m_hVGuiModule = Sys_LoadModule( "vgui2.dll" );
 	CreateInterfaceFn vguiFactory = Sys_GetFactory( m_hVGuiModule );
     cse::localization::BindRuntime(vguiFactory);
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     m_nativeCompletion = cse::vgui_completion::Admit(m_hVGuiModule, reinterpret_cast<const void*>(vguiFactory));
     if (!m_nativeCompletion) {
         Sys_Error("VGUI has an incompatible private client completion contract");
@@ -513,14 +513,14 @@ bool CBaseUI::TryShutdown() {
 #if INTPTR_MAX > INT32_MAX
     if (m_nativeChromeController) {
         cse::browser::BeginControllerShutdown(*m_nativeChromeController);
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
         m_nativeChromeController->Shutdown();
         if (!cse::browser::ControllerQuiescent(*m_nativeChromeController)) {
             return false;
         }
 #endif
     }
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     if (m_hVGuiModule) {
         if (!m_nativeCompletion) {
             return false;
@@ -553,7 +553,7 @@ bool CBaseUI::TryShutdown() {
 	staticGameUIFuncs = nullptr;
 #if INTPTR_MAX > INT32_MAX
     m_nativeRetirement = nullptr;
-#if !defined(__APPLE__) || !defined(SW_RENDERER)
+#if !defined(__APPLE__) || !defined(CSE_DEDICATED_ENGINE)
     if (m_nativeControlsInitialized) {
         vgui2::system()->SaveUserConfigFile();
     }

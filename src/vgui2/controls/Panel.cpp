@@ -711,7 +711,7 @@ Panel* Panel::FindChildByName( const char* childName, bool recurseDown )
 	}
 }
 
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 ) && defined( _M_IX86 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 ) && defined( _M_IX86 )
 alignas( 16 )
 #endif
 MessageMapItem_t Panel::m_MessageMap[1] = { { "RequestFocus", reinterpret_cast<MessageFunc_t>( &Panel::RequestFocus ),

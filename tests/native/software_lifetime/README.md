@@ -1,4 +1,4 @@
-# Whole-software retirement prerequisites
+# Dedicated image lifetime and retirement prerequisites
 
 The production gate owns complete public-call admission, an exact executable-owned
 image anchor, and a versioned terminal callback. Its resource adapter consumes the
@@ -8,8 +8,7 @@ actual Steam session, game, window, or shared application.
 
 The extraction runners compile the current owning method bodies with controlled
 external leaves and record their source/body hashes. The remote-access test uses
-the actual packet buffer and linked-list queue. The bootstrap test also imports
-the actual GameUI thread-identity and retirement fence bodies. The controller test
+the actual packet buffer and linked-list queue. The controller test
 compiles the complete browser controller/process channel and injects one failed
 external process wait before the real retry/reap. The gate runner compiles the
 production gate and executable ImageOwner; its resource leaf is controlled. The
@@ -26,10 +25,7 @@ Win32 effective metadata. Run the actual dedicated host suite separately.
 `../dedicated_host/actual_runtime` prepares the actual-source ModuleSet/Session
 consumer for explicitly admitted isolated no-init checks and controller-only complete dedicated runs. `--module-only`
 checks three independent dedicated module cold opens and physical unmaps.
-`--client-no-run` checks three admitted software/font client root opens and closes
-without entering `IEngineAPI::Run`. Its normal argument path runs three full real
-DedicatedSession lifecycles. Actual full software-client UI/worker/provider
-closure and physical unmap still require the controller's live cohort run.
+Its normal argument path runs three full real DedicatedSession lifecycles.
 
 The SDK owner tests import the actual provider singleton and complete session,
 pump, registration and terminal functions. They distinguish active client/server

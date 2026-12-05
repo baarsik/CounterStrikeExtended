@@ -11,7 +11,7 @@ set(cohort "${CMAKE_CURRENT_BINARY_DIR}/cohort/cse_native_cohort_images.h")
 set(standalone "${CMAKE_CURRENT_BINARY_DIR}/cohort/cse_standalone_cohort_images.h")
 add_custom_command(OUTPUT "${cohort}" "${standalone}"
   COMMAND "${CMAKE_COMMAND}" "-DCSE_ENGINE=${CSE_ACTUAL_RUNTIME}/hw.dylib"
-    "-DCSE_SOFTWARE_ENGINE=${CSE_ACTUAL_RUNTIME}/swds.dylib" "-DCSE_VGUI=${CSE_ACTUAL_RUNTIME}/vgui.dylib"
+    "-DCSE_DEDICATED_ENGINE_IMAGE=${CSE_ACTUAL_RUNTIME}/swds.dylib" "-DCSE_VGUI=${CSE_ACTUAL_RUNTIME}/vgui.dylib"
     "-DCSE_HEADER=${cohort}" -P "${SOURCE_ROOT}/cmake/WriteNativeCohort.cmake"
   COMMAND "${CMAKE_COMMAND}" "-DCSE_VGUI2=${CSE_ACTUAL_RUNTIME}/vgui2.dylib"
     "-DCSE_FILESYSTEM=${CSE_ACTUAL_RUNTIME}/filesystem_stdio.dylib"

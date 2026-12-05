@@ -1,7 +1,7 @@
 from pathlib import Path
 import argparse,hashlib,json,re
 parser=argparse.ArgumentParser();parser.add_argument('--repo',type=Path,required=True);parser.add_argument('--reference',type=Path,required=True);parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
-paths=['engine/com_custom.cpp','engine/decals.cpp','engine/draw.h','engine/draw.cpp','engine/common.cpp']
+paths=['engine/com_custom.cpp','engine/decals.cpp','engine/draw.h','engine/common.cpp']
 start=re.compile(r'^\s*#\s*(if|ifdef|ifndef)\b')
 branch=re.compile(r'^\s*#\s*(else|elif)\b')
 finish=re.compile(r'^\s*#\s*endif\b')
@@ -42,4 +42,4 @@ for relative in paths:
  if a!=b:
   i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)));print(relative,'DIFF',i,a[max(i-8,0):i+15],b[max(i-8,0):i+15]);raise SystemExit(17)
  rows.append(dict(relative=relative,tokens=len(a),sha256=hashlib.sha256('\0'.join(a).encode()).hexdigest(),equal=True))
-args.output.write_text(json.dumps(rows,indent=2)+'\n');print('Five Win32 selected-token controls match frozen reference')
+args.output.write_text(json.dumps(rows,indent=2)+'\n');print('Four Win32 selected-token controls match frozen reference')

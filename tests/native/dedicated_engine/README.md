@@ -1,0 +1,16 @@
+# Dedicated engine owner fixtures
+
+Run `python3 tests/native/dedicated_engine/run_tests.py <configured-swds-build>` after building the full `swds` graph. The runner derives the include paths, target macros and numerical policy from that build's `dedicated_render.cpp` compile command. It removes the forced Steam initializer only from controlled component fixtures; actual image tests load the actual owned Steam provider, so the runner sets `DYLD_LIBRARY_PATH` to the runtime directory.
+
+The required cases are:
+
+- `dedicated_checked_allocations`: the actual `Memory_Init`/studio loader/cache/model owner tests reset model cache references across a new heap generation.
+- `dedicated_load_without_video` uses the actual dedicated image and binds the executable-owned socket and dedicated lifetimes. It checks both factories, unavailable launcher/filesystem rejection, retry, repeated shutdown, version checks, active-session rejection, and terminal retirement before unloading. A preloaded test library aborts SDL video initialization, cursor or window construction, and GL creation or attribute calls throughout the process.
+- `host_shutdown_fixture.cpp` substitutes subsystem boundaries around the verbatim current `host.cpp` prefix and `Host_Shutdown` definition. It checks drain → Steam → network → game DLL ordering, recursive and repeated calls, and staged GameUI/VGUI completion for the listen server.
+- `run_dedicated_owner_test.py <output-directory>` extracts the current production dedicated interfaces, class/state and Init/Shutdown/Retire/RunFrame methods verbatim. Controlled external engine/game/filesystem/registry/argument cleanup callbacks reenter Shutdown, Init and Retire. It verifies no nested dependent cleanup, rejection until the outer call returns, game-cleanup failure and engine exception retry, double shutdown, successful restart and terminal retirement.
+
+For owned game/data cohorts, run the generated `dedicated_load_without_video` from an isolated runtime directory, with `DYLD_LIBRARY_PATH` set to that directory and `DYLD_INSERT_LIBRARIES` set to the generated `forbid_video.dylib`. Arguments are the dedicated image, owned filesystem image, absolute data root, game (`cstrike` or `valve`), map and optional local port. It binds via `+ip 127.0.0.1`, runs frames/status/map, changelevel/status, shutdown, valid reinit/status and normal teardown. The process exit is part of the result; a printed PASS followed by a teardown crash is a failure. No client presentation, VGUI admission, authentication exemption or external server compatibility is implied by these headless checks.
+
+`studio_cache_tests.cpp` is an additional diagnostic that runs the actual studio loader with a guarded allocation service. `studio_heap_tests.cpp` accepts optional owned `.mdl` paths after the image argument; it exercises the actual cache allocator and high-address hunk relocation and then the model-generation reset. Asset data is not included in this repository.
+
+The dedicated image keeps no client renderer. `src/engine/dedicated_render.cpp` supplies the render-facing symbols that shared server code links against; its header lists which ones the server still uses (texture/WAD loading, gamma table, PVS counters) and which are unreachable without a client.

@@ -51,7 +51,7 @@ if(CSE_BOOTSTRAP_RUNTIME)
   set(cohort_header "${CMAKE_CURRENT_BINARY_DIR}/runtime-cohort/cse_native_cohort_images.h")
   add_custom_command(OUTPUT "${cohort_header}"
     COMMAND "${CMAKE_COMMAND}" "-DCSE_ENGINE=${CSE_BOOTSTRAP_RUNTIME}/hw.dylib"
-      "-DCSE_SOFTWARE_ENGINE=${CSE_BOOTSTRAP_RUNTIME}/swds.dylib"
+      "-DCSE_DEDICATED_ENGINE_IMAGE=${CSE_BOOTSTRAP_RUNTIME}/swds.dylib"
       "-DCSE_VGUI=${CSE_BOOTSTRAP_RUNTIME}/vgui.dylib" "-DCSE_HEADER=${cohort_header}"
       -P "${CSE_ROOT}/cmake/WriteNativeCohort.cmake"
     DEPENDS "${CSE_BOOTSTRAP_RUNTIME}/hw.dylib" "${CSE_BOOTSTRAP_RUNTIME}/swds.dylib"
@@ -108,9 +108,10 @@ add_test(NAME launcher-glonly-menu-intent COMMAND menu_restart_glonly_checks)
 add_test(NAME launcher-retained-win32-menu-intent COMMAND menu_restart_win32_checks)
 add_test(NAME launcher-bootstrap-entry-limits COMMAND "${Python3_EXECUTABLE}"
   "${CSE_ROOT}/tests/native/launcher_entry/entry_tests.py" "$<TARGET_FILE:bootstrap_launcher>")
-foreach(case normal explicit-game alias relative-argv long-path software restart borrowed retained mismatch null-interface
-    metal-cached-software restart-metal-to-gl restart-gl-to-metal restart-options restart-software restart-to-software restart-to-hardware restart-exec-failure
-    menu-software menu-to-software menu-to-hardware menu-metal-to-gl menu-gl-to-metal command-size-only command-renderer-only)
+foreach(case normal explicit-game alias relative-argv long-path retired-soft-flag restart borrowed retained mismatch
+    null-interface restart-metal-to-gl restart-gl-to-metal restart-retired-soft restart-options
+    restart-exec-failure
+    menu-metal-to-gl menu-gl-to-metal command-size-only command-renderer-only)
   add_test(NAME launcher-bootstrap-${case} COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap_tests.py" --launcher "$<TARGET_FILE:bootstrap_launcher>"
     --probe "$<TARGET_FILE:bootstrap_probe>" --engine "$<TARGET_FILE:bootstrap_engine>"
