@@ -144,3 +144,6 @@ target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_CRT_NO
 target_include_directories(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/filesystem>")
 endif()
 cse_runtime_directory(filesystem_stdio "")
+
+# Keep last: launchers pin this image's signed bytes.
+cse_macos_sign_pinned_image(filesystem_stdio)

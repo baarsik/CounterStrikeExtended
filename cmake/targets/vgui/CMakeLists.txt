@@ -167,3 +167,6 @@ if(MSVC)
 else()
   set_property(SOURCE "${CSE_SDK_DIR}/common/image_codec.cpp" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
+
+# Keep last: launchers pin this image's signed bytes.
+cse_macos_sign_pinned_image(vgui)

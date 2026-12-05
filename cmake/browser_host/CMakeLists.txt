@@ -1,3 +1,4 @@
+include("${CSE_ROOT}/cmake/MacCodeSigning.cmake")
 if(NOT CEF_ROOT)
   message(FATAL_ERROR "Set CEF_ROOT to the extracted pinned CEF distribution")
 endif()
@@ -69,6 +70,19 @@ if(APPLE)
   set_target_properties(${CEF_TARGET} PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
   set_property(TARGET ${CEF_TARGET} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
   set(CEF_APP "${CEF_TARGET_OUT_DIR}/${CEF_TARGET}.app")
+  cse_macos_codesign_arguments(cse_codesign_arguments)
+  cse_macos_codesign_depends(${CEF_TARGET})
+  # A distribution identity enables the hardened runtime. V8 then needs JIT
+  # permission, and plugin helpers keep Chromium's unsigned-memory exceptions.
+  set(cse_hardened_signing OFF)
+  if(NOT CSE_MACOS_CODESIGN_IDENTITY STREQUAL "" AND CSE_MACOS_CODESIGN_HARDENED_RUNTIME)
+    set(cse_hardened_signing ON)
+  endif()
+  set(cse_host_entitlements "")
+  if(cse_hardened_signing)
+    set(cse_host_entitlements --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/jit.entitlements")
+    set_property(TARGET ${CEF_TARGET} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jit.entitlements")
+  endif()
   # The vendor copy macro's ln -sf follows existing directory symlinks on relink.
   # Recreate only our staged framework before copying to preserve its versioned layout.
   add_custom_command(TARGET ${CEF_TARGET} POST_BUILD
@@ -91,8 +105,19 @@ if(APPLE)
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/helper${target_suffix}.plist")
     set_property(TARGET ${helper} APPEND PROPERTY LINK_DEPENDS
       "${CMAKE_CURRENT_BINARY_DIR}/helper${target_suffix}.plist")
+    cse_macos_codesign_depends(${helper})
+    set(helper_entitlements "")
+    if(cse_hardened_signing AND target_suffix MATCHES "^_(gpu|renderer|plugin)$")
+      set(helper_entitlements_file "${CMAKE_CURRENT_SOURCE_DIR}/jit.entitlements")
+      if(target_suffix STREQUAL "_plugin")
+        set(helper_entitlements_file "${CMAKE_CURRENT_SOURCE_DIR}/plugin.entitlements")
+      endif()
+      set(helper_entitlements --entitlements "${helper_entitlements_file}")
+      set_property(TARGET ${helper} APPEND PROPERTY LINK_DEPENDS "${helper_entitlements_file}")
+    endif()
     add_custom_command(TARGET ${helper} POST_BUILD
-      COMMAND /usr/bin/codesign --force --sign - "${CEF_TARGET_OUT_DIR}/${helper_name}.app" VERBATIM)
+      COMMAND /usr/bin/codesign ${cse_codesign_arguments} ${helper_entitlements}
+        "${CEF_TARGET_OUT_DIR}/${helper_name}.app" VERBATIM)
     add_dependencies(${CEF_TARGET} ${helper})
     add_custom_command(TARGET ${CEF_TARGET} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
       "${CEF_TARGET_OUT_DIR}/${helper_name}.app" "${CEF_APP}/Contents/Frameworks/${helper_name}.app" VERBATIM)
@@ -140,8 +165,15 @@ if(APPLE)
   # The hash-verified provider has only a linker signature without a resource seal.
   # Seal our staged framework copy directly, then the host, after all staging.
   # The raw pinned provider remains untouched; never recursively resign with --deep.
+  set(cse_cef_framework "${CEF_APP}/Contents/Frameworks/Chromium Embedded Framework.framework")
+  if(NOT CSE_MACOS_CODESIGN_IDENTITY STREQUAL "")
+    # Distribution also requires the provider's nested libraries to carry the identity.
+    add_custom_command(TARGET ${CEF_TARGET} POST_BUILD
+      COMMAND /usr/bin/find "${cse_cef_framework}/Libraries/" -type f -name "*.dylib"
+        -exec /usr/bin/codesign ${cse_codesign_arguments} {} +
+      VERBATIM)
+  endif()
   add_custom_command(TARGET ${CEF_TARGET} POST_BUILD
-    COMMAND /usr/bin/codesign --force --sign - --timestamp=none
-      "${CEF_APP}/Contents/Frameworks/Chromium Embedded Framework.framework"
-    COMMAND /usr/bin/codesign --force --sign - "${CEF_APP}" VERBATIM)
+    COMMAND /usr/bin/codesign ${cse_codesign_arguments} "${cse_cef_framework}"
+    COMMAND /usr/bin/codesign ${cse_codesign_arguments} ${cse_host_entitlements} "${CEF_APP}" VERBATIM)
 endif()
