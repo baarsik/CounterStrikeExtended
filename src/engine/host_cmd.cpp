@@ -47,6 +47,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "../common/user_data_directory.h"
 #include <cstdarg>
 #include <cmath>
 #include <climits>
@@ -173,6 +174,16 @@ enum class HostLoadFailurePolicy {
 };
 
 int Host_LoadWithFailurePolicy(const char *name, HostLoadFailurePolicy failurePolicy);
+
+// COM_Log writes status.log through the filesystem. With a user data directory
+// remove that copy; otherwise keep the legacy working-directory removal.
+void RemoveStatusLog() {
+    if (cse::user_data::Directory()) {
+        FS_RemoveFile("status.log", nullptr);
+    } else {
+        _unlink("status.log");
+    }
+}
 } // namespace
 int Host_ValidSave();
 void FileCopy( FileHandle_t output, FileHandle_t input, int fileSize );
@@ -285,7 +296,7 @@ void Host_Status_f()
 
 	if ( Cmd_Argc() == 2 && !Q_strcasecmp( Cmd_Argv( 1 ), "log" ) )
 	{
-		_unlink( "status.log" );
+		RemoveStatusLog();
 		log = TRUE;
 	}
 
@@ -947,7 +958,7 @@ void Host_Status_Formatted_f()
 
 	if ( Cmd_Argc() == 2 && !Q_strcasecmp( Cmd_Argv( 1 ), "log" ) )
 	{
-		_unlink( "status.log" );
+		RemoveStatusLog();
 		log = TRUE;
 	}
 

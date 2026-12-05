@@ -1,4 +1,5 @@
 #include "basefilesystem.h"
+#include "../common/user_data_directory.h"
 
 #include <cerrno>
 #include <cstdarg>
@@ -79,11 +80,13 @@ extern "C" void Error( const char* pMsg, ... )
 	int slot;
 
 	va_start( va, pMsg );
+    // Relative to the working directory unless a user data directory is active.
+    const std::string logDirectory = cse::user_data::Path("errorlogs");
 #ifdef _WIN32
-	if ( _mkdir( "errorlogs" ) != 0 && errno != EEXIST )
+	if ( _mkdir( logDirectory.c_str() ) != 0 && errno != EEXIST )
 		fprintf( stderr, "Cannot create errorlogs directory: %d\n", errno );
 #else
-	if ( __wrap_mkdir( "errorlogs", ERROR_LOG_DIRECTORY_MODE ) != 0 && errno != EEXIST )
+	if ( __wrap_mkdir( logDirectory.c_str(), ERROR_LOG_DIRECTORY_MODE ) != 0 && errno != EEXIST )
 		fprintf( stderr, "Cannot create errorlogs directory: %d\n", errno );
 #endif
 
@@ -92,7 +95,7 @@ extern "C" void Error( const char* pMsg, ... )
 		while ( true )
 		{
 			g_iLogNumber = g_iLogNumber + 1;
-			sprintf( logName, "errorlogs/errorlog%.5d.txt", g_iLogNumber );
+			snprintf( logName, sizeof( logName ), "%s/errorlog%.5d.txt", logDirectory.c_str(), g_iLogNumber );
 			existing = fopen( logName, "rb" );
 			if ( existing == NULL )
 			{
@@ -103,7 +106,7 @@ extern "C" void Error( const char* pMsg, ... )
 	}
 	else
 	{
-		sprintf( logName, "errorlogs/errorlog%.5d.txt", ++g_iLogNumber );
+		snprintf( logName, sizeof( logName ), "%s/errorlog%.5d.txt", logDirectory.c_str(), ++g_iLogNumber );
 	}
 
 	fp = fopen( logName, "wt" );

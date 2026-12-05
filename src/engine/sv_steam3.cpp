@@ -33,6 +33,7 @@ typedef int SOCKET;
 #include "iengine.h"
 #include "IGameUI.h"
 #include "eiface.h"
+#include "../common/user_data_directory.h"
 
 #if defined( _WIN32 )
 #include <cassert>
@@ -128,6 +129,38 @@ template <std::size_t Size> void SetRichPresenceText( char ( &destination )[Size
 	destination[0] = '\0';
 	if ( text && text[0] != '\0' )
 		Q_strncpy_s( destination, text, sizeof( destination ) );
+}
+
+// Tells steam_api which app this is. A user data directory means the runtime
+// directory is read-only, so the app ID goes through the environment instead of
+// steam_appid.txt; steam_api reads either.
+void PublishSteamAppId( int appID )
+{
+	if ( cse::user_data::Directory() )
+	{
+		if ( std::getenv( "SteamAppId" ) )
+		{
+			return;
+		}
+
+		// Holds any decimal int and its terminator.
+		constexpr std::size_t AppIdTextBytes = 16;
+		char value[AppIdTextBytes];
+		std::snprintf( value, sizeof( value ), "%d", appID );
+#if defined( _WIN32 )
+		_putenv_s( "SteamAppId", value );
+#else
+		setenv( "SteamAppId", value, 1 );
+#endif
+		return;
+	}
+
+	FILE* file = std::fopen( "steam_appid.txt", "w+" );
+	if ( file )
+	{
+		std::fprintf( file, "%d\n", appID );
+		std::fclose( file );
+	}
 }
 }
 
@@ -539,12 +572,7 @@ void CSteam3Server::Activate()
 	const int appID = GetGameAppID();
 	if ( appID > 0 && cls.state != ca_dedicated )
 	{
-		FILE* file = std::fopen( "steam_appid.txt", "w+" );
-		if ( file )
-		{
-			std::fprintf( file, "%d\n", appID );
-			std::fclose( file );
-		}
+		PublishSteamAppId( appID );
 	}
 
 	if ( !SteamInternal_GameServer_Init( serverIP, 0, static_cast<uint16>( serverPort ),
@@ -1547,22 +1575,21 @@ void CSteam3Client::InitClient()
 		return;
 
 	m_bLoggedOn = true;
+	// A user data directory keeps the runtime directory read-only.
+	if ( !cse::user_data::Directory() )
+	{
 #if defined(_WIN32)
-	_unlink( "steam_appid.txt" );
+		_unlink( "steam_appid.txt" );
 #else
-    unlink("steam_appid.txt");
+		unlink( "steam_appid.txt" );
 #endif
+	}
 	if ( !std::getenv( "SteamAppId" ) )
 	{
 		int appID = GetGameAppID();
 		if ( appID > 0 )
 		{
-			FILE* file = std::fopen( "steam_appid.txt", "w+" );
-			if ( file )
-			{
-				std::fprintf( file, "%d\n", appID );
-				std::fclose( file );
-			}
+			PublishSteamAppId( appID );
 		}
 	}
 	if ( !SteamAPI_Init() )

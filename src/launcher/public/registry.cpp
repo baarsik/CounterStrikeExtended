@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=============================================================================
 #include "iregistry.h"
+#include "../../common/user_data_directory.h"
 
 #include <cstring>
 
@@ -249,7 +250,7 @@ void CRegistry::LoadKeyValuesFromDisk()
 	}
 
 	m_vecValues.RemoveAll();
-	snprintf( fileName, sizeof( fileName ), "%s.conf", "hl" );
+	snprintf( fileName, sizeof( fileName ), "%s", cse::user_data::Path( "hl.conf" ).c_str() );
 	m_fConfig = fopen( fileName, "r" );
 
 	if ( m_fConfig == NULL )

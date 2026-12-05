@@ -14,6 +14,7 @@
 #include "vid.h"
 #include "zone.h"
 #include "engine_apiproxy.h"
+#include "../common/user_data_directory.h"
 
 #include <cerrno>
 #include <cstdarg>
@@ -209,6 +210,9 @@ void Con_DebugLog( const char* file, const char* fmt, ... )
 	va_end( argptr );
 	data[sizeof( data ) - 1] = 0;
 
+    // With a user data directory the runtime directory is read-only.
+    const std::string logPath = cse::user_data::Path(file);
+    file = logPath.c_str();
 #if defined(_WIN32)
 	fd = _open( file, _O_WRONLY | _O_CREAT | _O_APPEND, 0666 );
 	_write( fd, data, (unsigned int)Q_strlen( data ) );
@@ -386,7 +390,14 @@ void Con_Init()
 	con_debuglog = COM_CheckParm( "-condebug" );
 
 	if ( con_debuglog )
-		FS_RemoveFile( "qconsole.log", NULL );
+	{
+        // Con_DebugLog writes the user data copy directly; remove that one.
+        if (cse::user_data::Directory()) {
+            std::remove(cse::user_data::Path("qconsole.log").c_str());
+        } else {
+            FS_RemoveFile("qconsole.log", NULL);
+        }
+	}
 
 	con_text = (char*)Hunk_AllocName( CON_TEXTSIZE, "context" );
 	Q_memset( con_text, ' ', CON_TEXTSIZE );

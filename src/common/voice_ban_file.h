@@ -4,6 +4,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <string>
+
+#include "user_data_directory.h"
 
 namespace cse_voice_bans {
 
@@ -38,6 +41,26 @@ void ReadLegacy(FILE* file, Append append) {
 
 inline void WriteVersion(FILE* file) {
     std::fwrite(VersionOnePrefix, 1, sizeof(VersionOnePrefix), file);
+}
+
+// The ban list beside the game directory, relative to the working directory.
+inline std::string RuntimePath(const char* gameDirectory, const char* filename) {
+    return std::string(gameDirectory) + "/" + filename;
+}
+
+// Where the ban list is saved: inside the user data directory when one is
+// active, otherwise beside the game directory as before.
+inline std::string SavePath(const char* gameDirectory, const char* filename) {
+    return cse::user_data::Path(RuntimePath(gameDirectory, filename).c_str());
+}
+
+// Opens the saved ban list, falling back to a list shipped with the runtime.
+inline FILE* OpenSaved(const char* gameDirectory, const char* filename) {
+    FILE* file = std::fopen(SavePath(gameDirectory, filename).c_str(), "rb");
+    if (!file && cse::user_data::Directory()) {
+        file = std::fopen(RuntimePath(gameDirectory, filename).c_str(), "rb");
+    }
+    return file;
 }
 
 }

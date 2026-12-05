@@ -16,6 +16,7 @@
 #include "../common/event_args.h"
 #include "../common/Sequence.h"
 #include "shake.h"
+#include "../common/user_data_directory.h"
 
 #include <climits>
 #include <cstdio>
@@ -33,6 +34,35 @@
 #if defined( _WIN32 )
 #include <tuple>
 #endif
+
+namespace {
+// Demo files are written through GAMECONFIG. With a user data directory they
+// live there, so edit them through the filesystem; otherwise keep the legacy
+// working-directory calls.
+int DemoUnlink(const char* name) {
+    if (cse::user_data::Directory()) {
+        FS_RemoveFile(name, "GAMECONFIG");
+        return 0;
+    }
+    return _unlink(name);
+}
+
+int DemoRename(const char* oldName, const char* newName) {
+    if (cse::user_data::Directory()) {
+        // The rename succeeded when the old name no longer resolves to the
+        // same file; a shipped copy of that name may still be visible.
+        char before[MAX_PATH];
+        if (!FS_GetLocalPath(oldName, before, sizeof(before))) {
+            return -1;
+        }
+        FS_Rename(oldName, newName);
+        char after[MAX_PATH];
+        const char* remaining = FS_GetLocalPath(oldName, after, sizeof(after));
+        return remaining && std::strcmp(before, after) == 0 ? -1 : 0;
+    }
+    return rename(oldName, newName);
+}
+} // namespace
 
 #define DEMO_STARTUP			0
 #define DEMO_NORMAL				1
@@ -862,14 +892,14 @@ void CL_Stop_f( void )
 		Con_Printf( "Replacing old demo with appended version.\n" );
 		Q_strncpy( newname, cls.demofilename, sizeof( newname ) - 1 );
 		newname[sizeof( newname ) - 1] = 0;
-		_unlink( cls.demofilename );
+		DemoUnlink( cls.demofilename );
 
 		COM_StripExtension( cls.demofilename, oldname );
 		COM_DefaultExtension( oldname, ".dm2" );
 #if defined( _WIN32 )
-		std::ignore = rename( oldname, newname );
+		std::ignore = DemoRename( oldname, newname );
 #else
-		if ( rename( oldname, newname ) != 0 )
+		if ( DemoRename( oldname, newname ) != 0 )
 			Con_Printf( "Couldn't replace demo %s\n", newname );
 #endif
 	}
@@ -1540,7 +1570,7 @@ void CL_AppendDemo_f( void )
 	if ( Q_strncmp( demoheader.szFileStamp, "HLDEMO", sizeof( "HLDEMO" ) - 1 ) )
 	{
 		Con_Printf( "%s is not a demo file\n", name );
-		_unlink( tempname );
+		DemoUnlink( tempname );
 		FS_Close( cls.demofile );
 		cls.demofile = NULL;
 		return;
@@ -1550,7 +1580,7 @@ void CL_AppendDemo_f( void )
 	if ( Q_strcmp( demoheader.szMapName, mapname ) )
 	{
 		Con_Printf( "%s was recorded on a different map, cannot append.\n", name );
-		_unlink( tempname );
+		DemoUnlink( tempname );
 		FS_Close( cls.demofile );
 		cls.demofile = NULL;
 		return;
@@ -1560,7 +1590,7 @@ void CL_AppendDemo_f( void )
 	{
 		Con_Printf( "ERROR: demo protocol outdated\nDemo file protocols %iN:%iD\nServer protocol is at %iN:%iD\n",
 			demoheader.nNetProtocolVersion, demoheader.nDemoProtocol, PROTOCOL_VERSION, DEMO_PROTOCOL );
-		_unlink( tempname );
+		DemoUnlink( tempname );
 		FS_Close( cls.demofile );
 		cls.demofile = NULL;
 		return;
@@ -1847,11 +1877,11 @@ void CL_RemoveDemo_f( void )
 	FS_Close( fp );
 
 	Con_Printf( "Replacing old demo with edited version.\n" );
-	_unlink( origname );
+	DemoUnlink( origname );
 #if defined( _WIN32 )
-	std::ignore = rename( tempname, origname );
+	std::ignore = DemoRename( tempname, origname );
 #else
-	if ( rename( tempname, origname ) != 0 )
+	if ( DemoRename( tempname, origname ) != 0 )
 		Con_Printf( "Couldn't replace demo %s\n", origname );
 #endif
 
@@ -2001,11 +2031,11 @@ void CL_SwapDemo_f( void )
 	FS_Close( fp );
 
 	Con_Printf( "Replacing old demo with edited version.\n" );
-	_unlink( origname );
+	DemoUnlink( origname );
 #if defined( _WIN32 )
-	std::ignore = rename( tempname, origname );
+	std::ignore = DemoRename( tempname, origname );
 #else
-	if ( rename( tempname, origname ) != 0 )
+	if ( DemoRename( tempname, origname ) != 0 )
 		Con_Printf( "Couldn't replace demo %s\n", origname );
 #endif
 
@@ -2017,7 +2047,7 @@ void CL_SwapDemo_f( void )
 failed:
 	FS_Close( cls.demofile );
 	FS_Close( fp );
-	_unlink( tempname );
+	DemoUnlink( tempname );
 	cls.demofile = NULL;
 }
 void CL_SetDemoInfo_f( void )
@@ -2234,11 +2264,11 @@ void CL_SetDemoInfo_f( void )
 	FS_Close( fp );
 
 	Con_Printf( "Replacing old demo with edited version.\n" );
-	_unlink( origname );
+	DemoUnlink( origname );
 #if defined( _WIN32 )
-	std::ignore = rename( tempname, origname );
+	std::ignore = DemoRename( tempname, origname );
 #else
-	if ( rename( tempname, origname ) != 0 )
+	if ( DemoRename( tempname, origname ) != 0 )
 		Con_Printf( "Couldn't replace demo %s\n", origname );
 #endif
 
@@ -2250,7 +2280,7 @@ void CL_SetDemoInfo_f( void )
 failed:
 	FS_Close( cls.demofile );
 	FS_Close( fp );
-	_unlink( tempname );
+	DemoUnlink( tempname );
 	cls.demofile = NULL;
 }
 
