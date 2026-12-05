@@ -1,34 +1,3 @@
-#if defined( SW_RENDERER )
-
-#include "model.h"
-
-void DT_Initialize()
-{
-}
-
-void DT_LoadDetailMapFile( char* )
-{
-}
-
-void DT_LoadDetailTexture( char*, int )
-{
-}
-
-int DT_SetRenderState( int )
-{
-	return 0;
-}
-
-void DT_SetTextureCoordinates( float, float )
-{
-}
-
-void DT_ClearRenderState()
-{
-}
-
-#else
-
 #include "const.h"
 #include "cvar.h"
 #include "conprint.h"
@@ -519,4 +488,3 @@ void DT_SetTextureCoordinates( float u, float v )
 	qglMTexCoord2fSGIS( TEXTURE2_SGIS, u, v );
 }
 
-#endif

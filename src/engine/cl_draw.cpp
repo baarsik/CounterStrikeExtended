@@ -348,20 +348,6 @@ void SetFilterBrightness( float brightness )
 	filterBrightness = brightness;
 }
 
-#if defined( SW_RENDERER )
-void UnpackPalette( unsigned short* dest, unsigned short* source, int r, int g, int b )
-{
-	int red = ( ( (unsigned int)r * 384 ) & 0x1FE00 ) >> 1;
-	int green = ( ( (unsigned int)g * 384 ) & 0x1FE00 ) >> 1;
-	int blue = ( ( (unsigned int)b * 384 ) & 0x1FE00 ) >> 1;
-	for ( int i = 0; i < 256; i++ )
-	{
-		dest[i] = red_64klut[red + source[4 * i]] | green_64klut[green + source[4 * i + 1]]
-			| blue_64klut[blue + source[4 * i + 2]];
-	}
-}
-#else
 void UnpackPalette( unsigned short*, unsigned short*, int, int, int )
 {
 }
-#endif
