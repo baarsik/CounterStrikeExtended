@@ -167,7 +167,8 @@ const char* SelectEngineDll()
 // both the canonical line and native argv for every other requested mode.
 bool ReplacesNativeMode(const char* parameter, const std::vector<std::string>& generated) {
     static const std::vector<std::vector<std::string>> groups{
-        {"-gl", "-d3d", "-metal"},
+        // -soft and -software are retired software-renderer flags; a renderer change drops them.
+        {"-soft", "-software", "-gl", "-d3d", "-metal"},
         {"-sw", "-startwindowed", "-windowed", "-window", "-full", "-fullscreen"},
         {"-w", "-width"},
         {"-h", "-height"}
@@ -200,6 +201,8 @@ void StripLaunchParameters( const char* newCommand )
 		"-window",
 		"-full",
 		"-fullscreen",
+		"-soft",
+		"-software",
 		"-gl",
 		"-d3d",
 #if defined(__APPLE__)
