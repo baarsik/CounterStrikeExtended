@@ -5,6 +5,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/localization.cpp"
   "${CSE_SDK_DIR}/engine/tmessage_localization.cpp"
   "${CSE_SDK_DIR}/common/steam_service.cpp"
+  "${CSE_SDK_DIR}/common/server_dns_srv.cpp"
   "${CSE_SDK_DIR}/engine/BaseSystemModule.cpp"
   "${CSE_SDK_DIR}/engine/bitmap_win.cpp"
   "${CSE_SDK_DIR}/engine/buildnum.cpp"

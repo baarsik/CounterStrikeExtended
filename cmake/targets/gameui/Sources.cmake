@@ -5,6 +5,7 @@ target_sources(gameui PRIVATE
   "${CSE_SDK_DIR}/GameUI/OptionsSubInterface.cpp"
   "${CSE_SDK_DIR}/GameUI/HudRadarDialog.cpp"
   "${CSE_SDK_DIR}/common/steam_service.cpp"
+  "${CSE_SDK_DIR}/common/server_dns_srv.cpp"
   "${CSE_SDK_DIR}/GameUI/BackgroundMenuButton.cpp"
   "${CSE_SDK_DIR}/GameUI/BasePanel.cpp"
   "${CSE_SDK_DIR}/GameUI/BitmapButton.cpp"

@@ -1102,3 +1102,13 @@ if(MSVC)
 else()
   set_property(SOURCE "${CSE_SDK_DIR}/common/image_codec.cpp" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
+
+# Server address SRV lookups use the platform DNS client.
+if(MSVC)
+  set_property(SOURCE "${CSE_SDK_DIR}/common/server_dns_srv.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc)
+endif()
+if(WIN32)
+  target_link_libraries(swds PRIVATE dnsapi.lib)
+else()
+  target_link_libraries(swds PRIVATE resolv)
+endif()
