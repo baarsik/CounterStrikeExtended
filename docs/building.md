@@ -31,10 +31,10 @@ Full Windows ARM64 and Linux runtime builds are unavailable. Windows ARM64
 component presets are listed under [component builds](#component-builds-and-tests).
 Windows x64 and macOS have partial gameplay, device and provider validation.
 On macOS, an initial microphone permission prompt can delay startup until answered.
-The software client renderer is deprecated and planned for removal in a future
-release. On Windows x64 and macOS, `-soft` selects the bundled software renderer
-in `swds.dll` or `swds.dylib`, respectively. On Windows x86, `-soft` expects a
-separate `sw.dll`.
+The software client renderer has been removed. The client always loads the
+hardware engine; `-soft` is ignored, and an `EngineDLL` setting saved by an
+older install that names a software engine is replaced with the hardware engine.
+`swds.dll` and `swds.dylib` only host dedicated servers.
 
 ## macOS graphics backend
 
