@@ -10,6 +10,7 @@ namespace render {
 namespace {
 
 constexpr std::uint8_t kOpaqueComponent = std::numeric_limits<std::uint8_t>::max();
+constexpr std::size_t kRgbaTexelBytes = 4;
 
 bool TargetValid(TextureTarget target) {
     return target == TextureTarget::Texture2D || target == TextureTarget::Rectangle;
@@ -91,6 +92,25 @@ std::array<std::uint8_t, 4> Decode(const std::uint8_t* source, PixelFormat forma
         return {{0, 0, 0, 0}};
     }
     return {{0, 0, 0, 0}};
+}
+
+// Converts a row of BGRA texels to RGBA. Word operations let the compiler vectorize the row.
+void SwapRedBlue(const std::uint8_t* __restrict source, std::uint8_t* __restrict destination, int texels) {
+    constexpr std::uint32_t kGreenAlpha = 0xff00ff00u;
+    constexpr std::uint32_t kLowByte = 0xffu;
+    constexpr unsigned kRedBlueShift = 16;
+    for (int texel = 0; texel < texels; ++texel) {
+        std::uint32_t value;
+        std::memcpy(&value, source + static_cast<std::size_t>(texel) * kRgbaTexelBytes, sizeof(value));
+        value = (value & kGreenAlpha) | ((value >> kRedBlueShift) & kLowByte) | ((value & kLowByte) << kRedBlueShift);
+        std::memcpy(destination + static_cast<std::size_t>(texel) * kRgbaTexelBytes, &value, sizeof(value));
+    }
+}
+
+// True when StoreComponents leaves decoded RGBA components unchanged.
+bool StoresComponentsUnchanged(InternalFormat internal) {
+    return internal == InternalFormat::RGBA8 || internal == InternalFormat::RGBA ||
+        internal == InternalFormat::RGB5A1 || internal == InternalFormat::RGBA4;
 }
 
 void StoreComponents(std::array<std::uint8_t, 4>& value, InternalFormat internal) {
@@ -450,6 +470,12 @@ Status TextureStore::Upload(const LegacyState& state, TextureTarget target, cons
                 const auto destination = offset + static_cast<std::size_t>(y) * destinationStride;
                 std::copy_n(source, rowBytes, image->pixels.data() + destination);
             }
+        } else if (upload.format == PixelFormat::BGRA && StoresComponentsUnchanged(internal)) {
+            // Browser and video frames arrive as BGRA. Swap each row without per-texel format dispatch.
+            for (int y = 0; y < upload.height; ++y) {
+                SwapRedBlue(pixels + static_cast<std::size_t>(y) * stride,
+                    image->pixels.data() + offset + static_cast<std::size_t>(y) * destinationStride, upload.width);
+            }
         } else {
             for (int y = 0; y < upload.height; ++y) {
                 for (int x = 0; x < upload.width; ++x) {
@@ -467,6 +493,14 @@ Status TextureStore::Upload(const LegacyState& state, TextureTarget target, cons
     BeforeCaptureAllocation(CaptureAllocationSite::TextureObjectVersion);
     auto object = std::make_shared<TextureObject>(*prior);
     object->levels[upload.level] = std::move(image);
+    ++object->revision;
+    auto& update = object->recentUpdates[object->revision % kTrackedTextureUpdates];
+    update.revision = object->revision;
+    update.level = upload.level;
+    update.x = subimage ? upload.x : 0;
+    update.y = subimage ? upload.y : 0;
+    update.width = subimage ? upload.width : width;
+    update.height = subimage ? upload.height : height;
     Commit(state, target, std::move(object));
     return Status::Ok;
 }

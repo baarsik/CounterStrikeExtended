@@ -69,9 +69,27 @@ struct TextureImage {
     bool defined = false;
 };
 
+// One image change between consecutive versions of a texture object, in level texels.
+struct TextureRegionUpdate {
+    std::uint64_t revision = 0;
+    int level = 0;
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+};
+
+// Image changes a GPU cache can replay onto its copy of an earlier version of the same object.
+constexpr std::size_t kTrackedTextureUpdates = 8;
+
 struct TextureObject {
     TextureTarget target = TextureTarget::Texture2D;
+    // Identifies one named object across its immutable versions; zero for default objects.
     std::uint64_t generation = 0;
+    // Counts image changes. Sampler-only versions keep the revision of their images.
+    std::uint64_t revision = 0;
+    // The update that produced revision r is at r % kTrackedTextureUpdates.
+    std::array<TextureRegionUpdate, kTrackedTextureUpdates> recentUpdates{};
     SamplerState sampler;
     std::map<int, std::shared_ptr<const TextureImage>> levels;
 };
