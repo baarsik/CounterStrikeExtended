@@ -1128,16 +1128,8 @@ int main( int argc, const char** argv, const char** )
 
 			if ( engine != NULL )
 			{
-                const int runResult = [&]() -> int {
-#if defined(CSE_NATIVE_RUNTIME_BOOTSTRAP)
-                    cse::software_lifetime::ImageOwner::Call call(nativeSession.SoftwareOwner());
-                    if (!call) {
-                        return kEngineRunVideoModeFailed;
-                    }
-#endif
-                    return engine->Run(NULL, szBaseDir, cmdline->GetCmdLine(), szNewCommandParams,
-                        Sys_GetFactoryThis(), Sys_GetFactory(fileSystemModule));
-                }();
+                const int runResult = engine->Run(NULL, szBaseDir, cmdline->GetCmdLine(), szNewCommandParams,
+                    Sys_GetFactoryThis(), Sys_GetFactory(fileSystemModule));
 #if defined(CSE_NATIVE_RUNTIME_BOOTSTRAP)
                 if (!nativeSession.Close()) {
                     std::_Exit(EXIT_FAILURE);

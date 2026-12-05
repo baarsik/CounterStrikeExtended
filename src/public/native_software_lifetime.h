@@ -7,7 +7,8 @@
 namespace cse::software_lifetime {
 constexpr std::uint32_t Version = 1;
 constexpr std::uint64_t Contract = 0x43534553574c4631ull; // CSE software lifetime, revision 1.
-enum class Mode : std::uint32_t { Client = 1, Dedicated = 2 };
+// Value 1 belonged to the removed software client and is never accepted.
+enum class Mode : std::uint32_t { Dedicated = 2 };
 enum class Result : std::uint32_t {
     Ready = 0,
     Retired = 1,
