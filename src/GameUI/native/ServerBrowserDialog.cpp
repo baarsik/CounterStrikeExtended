@@ -319,17 +319,19 @@ bool BrowserSession::AddFavoriteHost(AppId_t app, std::string_view typed, Addres
 }
 
 bool BrowserSession::RemoveFavorite(AppId_t app, RowKey key) {
-    const bool removed = model.RemoveFavorite(app, key);
+    if (!model.RemoveFavorite(app, key)) {
+        return false;
+    }
     auto &hosts = settings.favoriteHosts;
     const auto end = std::remove_if(hosts.begin(), hosts.end(), [&](const FavoriteHost &favorite) {
         return favorite.app == app && favorite.address.ip == key.ip &&
             favorite.address.connectionPort == key.connectionPort;
     });
-    if (removed && end != hosts.end()) {
+    if (end != hosts.end()) {
         hosts.erase(end, hosts.end());
         SaveFavoriteHosts();
     }
-    return removed;
+    return true;
 }
 
 const FavoriteHost *BrowserSession::FavoriteHostFor(AppId_t app, RowKey key) const {

@@ -815,6 +815,11 @@ struct ServerBrowserModel::State {
             status.actionError = read.error.empty() ? "Favorite/history read failed" : read.error;
             return FavoriteMove::Failed;
         }
+        if (closing) {
+            status.actionError = "Favorite/history action interrupted by shutdown";
+            Retire();
+            return FavoriteMove::Failed;
+        }
         const bool present = std::any_of(read.records.begin(), read.records.end(), [&](const auto& record) {
             return record.app == app && record.address == from && (record.flags & k_unFavoriteFlagFavorite);
         });
