@@ -1,4 +1,5 @@
 #include "ServerBrowserDetails.h"
+#include "../../common/server_dns_srv.h"
 #include <atomic>
 #include <cmath>
 #include <deque>
@@ -199,17 +200,26 @@ bool ServerAddressResolver::Start(std::string_view text) {
         return true;
     }
     state.worker = std::thread([&state, input] {
+        // A host without a port may publish its server through a DNS SRV record.
+        std::string host = input.host;
+        uint16_t port = input.port;
+        if (!port) {
+            if (const auto record = cse::server_dns::LookupServerSrv(host)) {
+                host = record->target;
+                port = record->port;
+            }
+        }
         addrinfo hints{};
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_DGRAM;
         addrinfo *addresses = nullptr;
-        if (getaddrinfo(input.host.c_str(), nullptr, &hints, &addresses) == 0) {
+        if (getaddrinfo(host.c_str(), nullptr, &hints, &addresses) == 0) {
             for (auto *item = addresses; item; item = item->ai_next) {
                 if (item->ai_family == AF_INET && item->ai_addrlen >= sizeof(sockaddr_in)) {
                     const auto *address = reinterpret_cast<const sockaddr_in *>(item->ai_addr);
                     const uint32_t ip = ntohl(address->sin_addr.s_addr);
                     if (ip) {
-                        state.result = Address{ip, input.port, input.port};
+                        state.result = Address{ip, port, port};
                     }
                     break;
                 }

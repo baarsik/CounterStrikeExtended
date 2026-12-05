@@ -37,7 +37,7 @@ owner = next(entry for entry in entries if entry['file'].endswith('/GameUI/GameU
 source_prefix = owner['file'].split('/src/')[0]
 extra = ['engine/controls.cpp', 'engine/interface.cpp', 'engine/mem.c', 'engine/KeyValues.cpp',
          'engine/utlbuffer.cpp', 'engine/utlsymbol.cpp', 'engine/MemPool.cpp',
-         'common/TextEntryClipboard.cpp', 'common/legacy_wide_format.cpp',
+         'common/TextEntryClipboard.cpp', 'common/legacy_wide_format.cpp', 'common/server_dns_srv.cpp',
          'public/characterset.cpp', 'vgui2/src/public/filesystem_helpers.cpp']
 selected = [entry for entry in entries if '/vgui2/controls/' in entry['file'] or
             any(entry['file'].endswith('/' + name) for name in extra)]
@@ -188,7 +188,8 @@ sdl = repo / ('build/gameplay-shortcuts-fix-round1-20261110/provider-' + args.pr
 sdl = args.sdl_library.resolve() if args.sdl_library else sdl
 link = ['/usr/bin/c++', '-arch', 'arm64', '-mmacosx-version-min=14.0', '-o', str(packet / 'vgui_tests')]
 link += [result['object'] for result in results]
-link += [str(sdl), '-Wl,-rpath,' + str(sdl.parent), '-framework', 'CoreFoundation', '-framework', 'ApplicationServices']
+link += [str(sdl), '-Wl,-rpath,' + str(sdl.parent), '-framework', 'CoreFoundation', '-framework', 'ApplicationServices',
+         '-lresolv']
 if args.sanitizers:
     link += ['-fsanitize=address,undefined']
 result = subprocess.run(link, capture_output=True, text=True)

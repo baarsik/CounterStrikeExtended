@@ -1560,3 +1560,13 @@ else()
       "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
   endif()
 endif()
+
+# Server address SRV lookups use the platform DNS client.
+if(MSVC)
+  set_property(SOURCE "${CSE_SDK_DIR}/common/server_dns_srv.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc)
+endif()
+if(WIN32)
+  target_link_libraries(hw_engine PRIVATE dnsapi.lib)
+else()
+  target_link_libraries(hw_engine PRIVATE resolv)
+endif()

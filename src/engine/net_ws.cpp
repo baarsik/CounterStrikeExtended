@@ -1171,7 +1171,9 @@ void NET_Shutdown()
 	normalqueue = nullptr;
 }
 
-constexpr int SOCKET_ADDRESS_TEXT_BYTES = 128;
+// A 253-character DNS name, ':', a five-digit port and the terminator, so SRV targets and
+// typed host names reach the resolver whole instead of losing their port.
+constexpr int SOCKET_ADDRESS_TEXT_BYTES = 260;
 constexpr int LOCAL_HOSTNAME_BYTES = 512;
 constexpr int PORT_ANY = -1;
 constexpr int FAKE_IP_PORTS = 1;

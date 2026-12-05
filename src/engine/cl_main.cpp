@@ -40,6 +40,7 @@
 #include "net_api.h"
 #include "delta.h"
 #include "../common/con_nprint.h"
+#include "../common/server_dns_srv.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -980,6 +981,19 @@ void CL_Connect_f()
 		Q_strncpy( name, NET_AdrToString( cached_servers[num - 1].adr ), sizeof( name ) );
 		name[sizeof( name ) - 1] = 0;
 	}
+
+    // A name typed without a port may publish its server through a DNS SRV record. The
+    // record's target replaces the name, so retries and "retry" reach the same server.
+    if (cse::server_dns::IsSrvCandidate(name)) {
+        if (const auto record = cse::server_dns::LookupServerSrv(name)) {
+            const std::string endpoint = cse::server_dns::FormatSrvEndpoint(*record);
+            if (endpoint.size() < sizeof(name)) {
+                Con_Printf("Using DNS SRV record for %s: %s\n", name, endpoint.c_str());
+                Q_strncpy(name, endpoint.c_str(), sizeof(name) - 1);
+                name[sizeof(name) - 1] = 0;
+            }
+        }
+    }
 
 	Q_memset( msg_buckets, 0, sizeof( msg_buckets ) );
 	Q_memset( total_data, 0, sizeof( total_data ) );
