@@ -211,7 +211,9 @@ model_t* CL_GetModelByIndex( int index )
 	double start;
 
 	if ( index < 0 || index >= MAX_CLIENT_MODELS )
+	{
 		return NULL;
+	}
 
 	model = cl.model_precache[index];
 	if ( !model )
@@ -522,7 +524,9 @@ qboolean CL_PrecacheResources( void )
 			{
 				cl.model_precache_count = modelIndex + 1;
 				if ( cl.model_precache_count > MAX_CLIENT_MODELS )
+				{
 					cl.model_precache_count = MAX_CLIENT_MODELS;
+				}
 			}
 
 			if ( p->szFileName[0] == '*' )

@@ -1024,9 +1024,13 @@ void R_ReUploadLightmaps()
 	{
 		m = cl.model_precache[j];
 		if ( !m )
+		{
 			break;
+		}
 		if ( m->name[0] == '*' || !m->numsurfaces )
+		{
 			continue;
+		}
 
 		m = CL_GetModelByIndex( j );
 		for ( i = 0; i < m->numsurfaces; i++ )
@@ -1890,9 +1894,13 @@ void GL_BuildLightmaps()
 	{
 		m = cl.model_precache[j];
 		if ( !m )
+		{
 			break;
+		}
 		if ( m->name[0] == '*' || !m->numsurfaces )
+		{
 			continue;
+		}
 
 		m = CL_GetModelByIndex( j );
 		r_pcurrentvertbase = m->vertexes;
