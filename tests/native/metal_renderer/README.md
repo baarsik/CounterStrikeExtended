@@ -23,17 +23,26 @@ Shared effect input, simulation and pool-reuse checks live in [effects_safety](.
 
 The session encodes ordered scene, HUD, radar and backdrop work into one pending SDL_GPU
 command buffer. Presentation, synchronous readback/finish, resize, and an exceptional
-128 MiB upload-pressure boundary submit it. Streaming storage retires by submission fence,
+128 MiB upload-pressure boundary submit it. Presentation submits the scene, including its
+copy to the retained final color, before waiting for a drawable; a second short command
+buffer then acquires the drawable and copies the final image to it. Streaming storage retires by submission fence,
 with a 128 MiB retained vertex/index/transfer cache (three measured 41 MiB working sets). Direct effect textures and cached panel
 meshes share the upload accounting. MSAA samples are preserved between passes and resolved
 only before a scene consumer; the separately retained presented image remains readable
 while the next scene is in progress.
 
+Sampled textures are cached by immutable version and evicted least recently used first.
+A new subimage version of a named texture patches the GPU image of the newest cached
+version of the same object when no draw in the current segment samples that version;
+only the changed regions are uploaded. A sampled-texture allocation failure first releases
+images the segment does not use, and a failed resident mesh page streams its surface.
+Pipeline and sampler caches trim their least recently used entries.
+
 Set `CSE_METAL_FRAME_STATS=/absolute/path/counters.csv` to collect opt-in cumulative
 per-presentation counters and CPU timings. Difference consecutive rows for frame costs;
 `frame` identifies the latest recorder segment, since effects can split capture segments.
 Counts include scene/effect draws, submissions, render/copy passes, scene resolves, uploaded
-bytes, blocking fence waits, visible-window drawable misses and preparation/stream allocations/evictions. Cache/working byte columns are
+bytes, blocking fence waits, visible-window drawable misses, sampled-texture patches and preparation/stream allocations/evictions. Cache/working byte columns are
 instantaneous submission sizes; other counters are cumulative. Timings measure CPU preparation, encoding, waiting and
 presentation, not GPU execution. Leave this variable unset for performance measurements.
 Debug groups identify legacy scene/HUD and radar/backdrop encoding. Diagnostics introduce
@@ -76,7 +85,7 @@ Metal-only no-GL requirement is verified separately in actual-game audits.
 | Fixture | Evidence |
 | --- | --- |
 | `metal-draw-preparation` | Matrices, indexed topology, provoking vertices, texture conversion and uniforms |
-| `metal-session-device` | Actual render/readback, resident upload reuse, exact mesh/immediate color/scroll/detail/fog/blend/wire output, indexed offsets, adjacent draw coalescing with uniform/texture/scissor barriers and transparent order, texture versions, palette enable, incomplete textures, sampler min/mag, explicit four-tap border anisotropy, clears, viewport mapping and failure retirement |
+| `metal-session-device` | Actual render/readback, resident upload reuse, exact mesh/immediate color/scroll/detail/fog/blend/wire output, indexed offsets, adjacent draw coalescing with uniform/texture/scissor barriers and transparent order, texture versions, palette enable, incomplete textures, sampler min/mag, explicit four-tap border anisotropy, clears, viewport mapping, failure retirement, scene submission before drawable acquisition, subimage patches with pending and same-segment isolation, cache recency and allocation-failure recovery |
 | `metal-mesh-pages` | Actual page rollover, bounded 128 MiB residency, equivalent streaming under cache pressure, sole-page retirement during pending work and balanced GPU buffer ownership |
 | `renderer-backend-lifecycle` | Startup upload, flush/reopen, retained presentation capture across pending window resizes, absent-presentation handling, real-window resize/minimize/restore, teardown and sticky errors |
 | `renderer-backend-large-precache` | 768 MiB of retained source textures through the production backend, followed by first-use rendering of early and late uploads |

@@ -26,6 +26,10 @@ unsigned geometryUploads = 0;
 bool countDepthAttachments = false;
 unsigned depthAttachments = 0;
 bool mixedGeometryBufferUsage = false;
+// Fails the given upcoming GPU buffer allocation while nonzero.
+unsigned buffersUntilFailure = 0;
+// Texels written by texture uploads.
+std::size_t uploadedTexels = 0;
 struct SceneBindings {
     unsigned pipelines = 0;
     unsigned samplers = 0;
@@ -41,6 +45,8 @@ struct PresentationProbe {
     bool noSwapchainTexture = false;
     unsigned allocationsUntilFailure = 0;
     unsigned swapchainCalls = 0;
+    // Submissions already made when the latest drawable wait began.
+    unsigned submissionsBeforeAcquire = 0;
     unsigned acquisitions = 0;
     unsigned cancellations = 0;
     unsigned submissions = 0;
@@ -117,6 +123,12 @@ extern "C" void SDL_UploadToGPUBuffer(SDL_GPUCopyPass* pass, const SDL_GPUTransf
     Original<decltype(&SDL_UploadToGPUBuffer)>("SDL_UploadToGPUBuffer")(pass, source, destination, cycle);
 }
 
+extern "C" void SDL_UploadToGPUTexture(SDL_GPUCopyPass* pass, const SDL_GPUTextureTransferInfo* source,
+    const SDL_GPUTextureRegion* destination, bool cycle) {
+    uploadedTexels += static_cast<std::size_t>(destination->w) * destination->h * destination->d;
+    Original<decltype(&SDL_UploadToGPUTexture)>("SDL_UploadToGPUTexture")(pass, source, destination, cycle);
+}
+
 extern "C" SDL_GPUTexture* SDL_CreateGPUTexture(SDL_GPUDevice* device, const SDL_GPUTextureCreateInfo* info) {
     if (presentationProbe.active && presentationProbe.allocationsUntilFailure > 0 &&
         --presentationProbe.allocationsUntilFailure == 0) {
@@ -130,6 +142,10 @@ extern "C" SDL_GPUBuffer* SDL_CreateGPUBuffer(SDL_GPUDevice* device, const SDL_G
     if ((info->usage & SDL_GPU_BUFFERUSAGE_VERTEX) && (info->usage & SDL_GPU_BUFFERUSAGE_INDEX)) {
         mixedGeometryBufferUsage = true;
     }
+    if (buffersUntilFailure > 0 && --buffersUntilFailure == 0) {
+        SDL_SetError("fixture buffer allocation failure");
+        return nullptr;
+    }
     return Original<decltype(&SDL_CreateGPUBuffer)>("SDL_CreateGPUBuffer")(device, info);
 }
 
@@ -137,6 +153,7 @@ extern "C" bool SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* comm
     SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
     if (presentationProbe.active) {
         ++presentationProbe.swapchainCalls;
+        presentationProbe.submissionsBeforeAcquire = presentationProbe.submissions;
     }
     if (presentationProbe.active && presentationProbe.noSwapchainTexture) {
         *texture = nullptr;
@@ -1156,6 +1173,208 @@ void SamplingVariants(MetalSession& session, std::string& error) {
     CHECK(sceneBindings.pipelines == 4);
 }
 
+DrawPacket TexturedQuad(const std::shared_ptr<const TextureObject>& texture, int left, int width) {
+    auto draw = Solid(1, 1, 1);
+    draw.raster.viewport = {{left, 0, width, kTargetSize}};
+    draw.textures[0].enabled2D = true;
+    draw.textures[0].environment = EnvironmentMode::Replace;
+    draw.resources[0].texture2D = texture;
+    draw.vertices[0].texcoords[0] = {{0, 0, 0, 1}};
+    draw.vertices[1].texcoords[0] = {{1, 0, 0, 1}};
+    draw.vertices[2].texcoords[0] = {{1, 1, 0, 1}};
+    draw.vertices[3].texcoords[0] = {{0, 1, 0, 1}};
+    return draw;
+}
+
+std::array<unsigned char, 4> Pixel(MetalSession& session, int x, int y, std::string& error) {
+    std::array<unsigned char, 4> pixel{};
+    CHECK(session.ReadPixels(x, y, 1, 1, 4, 1, pixel.data(), error));
+    return pixel;
+}
+
+std::shared_ptr<const TextureObject> SolidTexture(unsigned char red, unsigned char green) {
+    auto image = std::make_shared<TextureImage>();
+    image->defined = true;
+    image->width = 1;
+    image->height = 1;
+    image->pixels = {red, green, 0, 255};
+    auto object = std::make_shared<TextureObject>();
+    object->levels[0] = image;
+    object->sampler.minification = Filter::Nearest;
+    object->sampler.magnification = Filter::Nearest;
+    return object;
+}
+
+// A subimage version patches the cached GPU image of its predecessor without disturbing
+// draws that already sampled the predecessor or that sample it in the same segment.
+void TextureRegionPatches(MetalSession& session, std::string& error) {
+    constexpr int kTexels = 4;
+    constexpr int kHalf = kTargetSize / 2;
+    constexpr std::array<unsigned char, 4> kRed{{255, 0, 0, 255}};
+    constexpr std::array<unsigned char, 4> kBlue{{0, 0, 255, 255}};
+    constexpr std::array<unsigned char, 4> kGreen{{0, 255, 0, 255}};
+    LegacyState state;
+    TextureStore store;
+    CHECK(store.Bind(state, TextureTarget::Texture2D, 1) == Status::Ok);
+    for (auto filter : {TextureParameter::MinFilter, TextureParameter::MagFilter}) {
+        CHECK(store.Parameter(state, TextureTarget::Texture2D, filter, static_cast<double>(Filter::Nearest)) ==
+            Status::Ok);
+    }
+    TextureUpload upload;
+    upload.width = kTexels;
+    upload.height = kTexels;
+    for (int texel = 0; texel < kTexels * kTexels; ++texel) {
+        upload.bytes.insert(upload.bytes.end(), kRed.begin(), kRed.end());
+    }
+    CHECK(store.Upload(state, TextureTarget::Texture2D, upload, {}, false) == Status::Ok);
+    // The changed corner covers texels [0, 2) on both axes: target pixels below eight in a full quad.
+    TextureUpload corner;
+    corner.width = kTexels / 2;
+    corner.height = kTexels / 2;
+    const auto subimage = [&](const std::array<unsigned char, 4>& color) {
+        corner.bytes.clear();
+        for (int texel = 0; texel < corner.width * corner.height; ++texel) {
+            corner.bytes.insert(corner.bytes.end(), color.begin(), color.end());
+        }
+        CHECK(store.Upload(state, TextureTarget::Texture2D, corner, {}, true) == Status::Ok);
+        return store.Bound(state, TextureTarget::Texture2D);
+    };
+    FrameSnapshot frame;
+    frame.info.width = kTargetSize;
+    frame.info.height = kTargetSize;
+    frame.events.resize(1);
+    frame.draws = {TexturedQuad(store.Bound(state, TextureTarget::Texture2D), 0, kTargetSize)};
+    session.EnableDiagnostics(true);
+    const auto& counters = session.Diagnostics();
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 2, 2, error) == kRed);
+    auto allocations = counters.sampledTextureAllocations;
+    uploadedTexels = 0;
+    frame.draws[0] = TexturedQuad(subimage(kBlue), 0, kTargetSize);
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 2, 2, error) == kBlue && Pixel(session, 13, 13, error) == kRed);
+    CHECK(counters.sampledTexturePatches == 1 && counters.sampledTextureAllocations == allocations);
+    CHECK(uploadedTexels == static_cast<std::size_t>(corner.width * corner.height));
+    // A sampler-only version reuses the image without an upload.
+    CHECK(store.Parameter(state, TextureTarget::Texture2D, TextureParameter::WrapS,
+        static_cast<double>(Wrap::ClampToEdge)) == Status::Ok);
+    uploadedTexels = 0;
+    frame.draws[0] = TexturedQuad(store.Bound(state, TextureTarget::Texture2D), 0, kTargetSize);
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 2, 2, error) == kBlue);
+    CHECK(counters.sampledTexturePatches == 2 && uploadedTexels == 0);
+    // An earlier pending segment sampled blue before a later segment patches the same image green.
+    frame.draws[0] = TexturedQuad(store.Bound(state, TextureTarget::Texture2D), 0, kHalf);
+    CHECK(session.Render(frame, error));
+    frame.draws[0] = TexturedQuad(subimage(kGreen), kHalf, kHalf);
+    CHECK(session.Render(frame, error));
+    CHECK(counters.sampledTexturePatches == 3);
+    CHECK(Pixel(session, 1, 2, error) == kBlue && Pixel(session, kHalf + 1, 2, error) == kGreen);
+    // In one segment a draw of the old version keeps it, so the new version gets its own image.
+    const auto green = store.Bound(state, TextureTarget::Texture2D);
+    const auto red = subimage(kRed);
+    frame.draws = {TexturedQuad(green, 0, kHalf), TexturedQuad(red, kHalf, kHalf)};
+    frame.events.resize(2);
+    frame.events[1].drawIndex = 1;
+    allocations = counters.sampledTextureAllocations;
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 1, 2, error) == kGreen && Pixel(session, kHalf + 1, 2, error) == kRed);
+    CHECK(counters.sampledTexturePatches == 3 && counters.sampledTextureAllocations == allocations + 1);
+    // An older version never patches a newer cached image.
+    frame.draws = {TexturedQuad(green, 0, kTargetSize)};
+    frame.events.resize(1);
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 2, 2, error) == kGreen);
+    frame.draws = {TexturedQuad(red, 0, kTargetSize)};
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 2, 2, error) == kRed && counters.sampledTexturePatches == 3);
+    CHECK(session.Finish(error));
+    session.EnableDiagnostics(false);
+}
+
+// Capacity eviction removes the least recently used image and keeps recently sampled ones resident.
+void TextureCacheRecency(MetalSession& session, std::string& error) {
+    constexpr std::size_t kLargestEntryBudget = 2048;
+    constexpr std::size_t kFinishInterval = 256;
+    constexpr unsigned char kOldestRed = 2;
+    FrameSnapshot frame;
+    frame.info.width = kTargetSize;
+    frame.info.height = kTargetSize;
+    frame.events.resize(1);
+    session.EnableDiagnostics(true);
+    const auto& counters = session.Diagnostics();
+    const auto render = [&](const std::shared_ptr<const TextureObject>& object) {
+        frame.draws = {TexturedQuad(object, 0, kTargetSize)};
+        CHECK(session.Render(frame, error));
+    };
+    // Other fixtures may have left entries; capacity eviction must take the oldest of these first.
+    std::vector<std::shared_ptr<const TextureObject>> textures;
+    const auto recent = SolidTexture(1, 0);
+    const auto oldest = SolidTexture(kOldestRed, 0);
+    CHECK(session.Finish(error));
+    render(oldest);
+    render(recent);
+    const auto evictions = counters.sampledTextureCapacityEvictions;
+    for (std::size_t index = 0; index <= kLargestEntryBudget && counters.sampledTextureCapacityEvictions == evictions;
+        ++index) {
+        textures.push_back(SolidTexture(0, static_cast<unsigned char>(index)));
+        render(textures.back());
+        if (index % kFinishInterval == 0) {
+            render(recent);
+            CHECK(session.Finish(error));
+        }
+    }
+    CHECK(counters.sampledTextureCapacityEvictions > evictions);
+    const auto allocations = counters.sampledTextureAllocations;
+    render(recent);
+    CHECK(counters.sampledTextureAllocations == allocations);
+    // The oldest entry may have been evicted already, but not the recently sampled one.
+    render(textures.back());
+    CHECK(counters.sampledTextureAllocations == allocations);
+    CHECK(session.Finish(error));
+    session.EnableDiagnostics(false);
+}
+
+// Allocation failures below the cache budget release unused cache entries or stream geometry.
+void AllocationRecovery(MetalSession& session, std::string& error) {
+    FrameSnapshot frame;
+    frame.info.width = kTargetSize;
+    frame.info.height = kTargetSize;
+    frame.events.resize(1);
+    const auto first = SolidTexture(0, 64);
+    const auto second = SolidTexture(0, 128);
+    frame.draws = {TexturedQuad(first, 0, kTargetSize)};
+    CHECK(session.Render(frame, error));
+    session.EnableDiagnostics(true);
+    const auto& counters = session.Diagnostics();
+    presentationProbe = {};
+    presentationProbe.active = true;
+    presentationProbe.allocationsUntilFailure = 1;
+    frame.draws = {TexturedQuad(second, 0, kTargetSize)};
+    CHECK(session.Render(frame, error));
+    CHECK(presentationProbe.allocationsUntilFailure == 0);
+    presentationProbe.active = false;
+    CHECK(Pixel(session, 8, 8, error)[1] == 128);
+    // The retry released the unused first image, so it is created again.
+    const auto allocations = counters.sampledTextureAllocations;
+    frame.draws = {TexturedQuad(first, 0, kTargetSize)};
+    CHECK(session.Render(frame, error));
+    CHECK(Pixel(session, 8, 8, error)[1] == 64 && counters.sampledTextureAllocations == allocations + 1);
+    session.EnableDiagnostics(false);
+    // A failed resident mesh page streams the surface instead of failing the frame.
+    auto source = Solid(1, 1, 1);
+    frame.draws = {source};
+    frame.draws[0].vertices.clear();
+    frame.draws[0].mesh = SurfaceMesh::Create(source.vertices, error);
+    frame.draws[0].meshColor = {{0, 0, 1, 1}};
+    CHECK(frame.draws[0].mesh);
+    buffersUntilFailure = 1;
+    CHECK(session.Render(frame, error));
+    CHECK(buffersUntilFailure == 0);
+    CHECK((Pixel(session, 8, 8, error) == std::array<unsigned char, 4>{{0, 0, 255, 255}}));
+    CHECK(session.Finish(error));
+}
+
 int main() {
     std::string error;
     CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -1182,6 +1401,9 @@ int main() {
     AttachmentClears(session, error);
     SamplingVariants(session, error);
     SingleSamplerTransitions(session, error);
+    TextureRegionPatches(session, error);
+    TextureCacheRecency(session, error);
+    AllocationRecovery(session, error);
     FrameSnapshot frame;
     frame.info.width = 16;
     frame.info.height = 16;
@@ -1736,7 +1958,9 @@ int main() {
     CHECK(!session.Present(true, true, error));
     CHECK(error.find("fixture final-color allocation failure") != std::string::npos);
     CHECK(presentationProbe.acquisitions == 1);
-    CHECK(presentationProbe.cancellations == 0 && presentationProbe.submissions == 1);
+    // The scene was committed before the drawable wait; the failed presentation commands still submit.
+    CHECK(presentationProbe.submissionsBeforeAcquire == 1);
+    CHECK(presentationProbe.cancellations == 0 && presentationProbe.submissions == 2);
     presentationProbe.active = false;
     CHECK(session.Present(true, true, error));
     CHECK(session.Finish(error));
@@ -1754,6 +1978,8 @@ int main() {
     CHECK(session.Present(true, true, error));
     CHECK(presentationProbe.acquisitions == 1 && presentationProbe.blits == 1);
     CHECK(presentationProbe.fullOverwrites == 1 && presentationProbe.clears == 0);
+    // The GPU renders the scene while the CPU waits for a drawable; only the drawable copy follows.
+    CHECK(presentationProbe.submissionsBeforeAcquire == 1 && presentationProbe.submissions == 2);
     presentationProbe.active = false;
     // Reading the next resolved scene must preserve the last presented pixels.
     frame.draws[0] = Solid(0, 1, 0);
@@ -1820,6 +2046,24 @@ int main() {
     CHECK(session.Present(true, true, error));
     CHECK(session.ReadPresentedPixels(drawableWidth - 1, 0, 1, 1, 4, 1, rgba.data(), error));
     CHECK(rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0);
+    session.Shutdown();
+    // An unscaled single-sample scene is copied, not blitted, into the retained presentation,
+    // which stays readable while the next scene loads and overwrites the scene color.
+    CHECK(session.Initialize(window, true, error));
+    CHECK(session.Resize(drawableWidth, drawableHeight, 1, error));
+    solid.info = {1, 1, drawableWidth, drawableHeight};
+    CHECK(session.Render(solid, error));
+    presentationProbe = {};
+    presentationProbe.active = true;
+    CHECK(session.Present(true, true, error));
+    CHECK(presentationProbe.blits == (presentationProbe.acquisitions ? 1u : 0u));
+    presentationProbe.active = false;
+    solid.events[0].clear.color = {{0, 0, 1, 1}};
+    CHECK(session.Render(solid, error));
+    CHECK(session.ReadPresentedPixels(drawableWidth - 1, drawableHeight - 1, 1, 1, 4, 1, rgba.data(), error));
+    CHECK(rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0);
+    CHECK(session.ReadPixels(drawableWidth - 1, drawableHeight - 1, 1, 1, 4, 1, rgba.data(), error));
+    CHECK(rgba[0] == 0 && rgba[2] == 255);
     session.Shutdown();
     session.Shutdown();
     SDL_DestroyWindow(window);

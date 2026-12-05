@@ -13,7 +13,9 @@
 #include <cstddef>
 #include <cstring>
 #include <dispatch/dispatch.h>
+#include <list>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <chrono>
@@ -33,6 +35,9 @@ constexpr CacheBudget kBaseCacheBudget{256 * kMiB, 1024, 128 * kMiB};
 // The larger tier accommodates custom assets and leaves headroom above the measured 144 MiB stream peak.
 constexpr CacheBudget kLargerCacheBudget{512 * kMiB, 2048, 160 * kMiB};
 constexpr std::size_t kMaximumCachedPipelines = 512;
+// Trimming a full pipeline or sampler cache keeps its most recently used three quarters.
+constexpr std::size_t kRetainedCachedPipelines = kMaximumCachedPipelines * 3 / 4;
+constexpr std::size_t kMaximumCachedSamplers = 2 * kMaximumCachedPipelines;
 // Three vertex layouts combine with four border/alpha fragment variants.
 constexpr std::size_t kMaximumCachedVariantPipelines = 12 * kMaximumCachedPipelines;
 constexpr std::size_t kMaximumCachedMeshBytes = 128 * 1024 * 1024;
@@ -46,6 +51,8 @@ constexpr std::size_t kTransferAlignment = 512;
 constexpr std::size_t kReadbackRowAlignment = 256;
 constexpr std::size_t kRgbaComponents = 4;
 constexpr int kDoubleBufferedDrawables = 2;
+// Recording segments a replaced texture version stays cached so its successor can patch the GPU image.
+constexpr std::uint64_t kRetiredTextureBatches = 256;
 
 struct WorldMeshVertex {
     std::array<float, 3> position;
@@ -169,6 +176,7 @@ struct MetalSession::Impl {
 
     bool reportedNonfinite = false;
     bool reportedUnsupportedDraw = false;
+    bool reportedMeshPageFailure = false;
     bool diagnosticsEnabled = false;
     RenderFrameCounters counters;
     FILE* diagnosticsFile = nullptr;
@@ -201,14 +209,32 @@ struct MetalSession::Impl {
     SDL_GPURenderPass* sceneEffectPass = nullptr;
     std::size_t pendingUploadBytes = 0;
 
+    struct TextureRegion {
+        unsigned level = 0;
+        Uint32 x = 0;
+        Uint32 y = 0;
+        Uint32 width = 0;
+        Uint32 height = 0;
+    };
+    using TextureKey = std::pair<const TextureObject*, const SharedPalette*>;
     struct Texture {
         std::weak_ptr<const TextureObject> object;
         std::weak_ptr<const SharedPalette> palette;
         MetalTextureData data;
         SDL_GPUTexture* texture = nullptr;
         unsigned levels = 0;
+        unsigned width = 0;
+        unsigned height = 0;
         std::size_t bytes = 0;
         std::uint64_t lastUse = 0;
+        // Source object lineage and image revision held by the GPU texture.
+        std::uint64_t generation = 0;
+        std::uint64_t revision = 0;
+        // Recording segment that found the source version replaced; zero while it is live.
+        std::uint64_t retiredSerial = 0;
+        std::list<TextureKey>::iterator recency;
+        // Pending partial upload onto a patched predecessor; empty uploads every level.
+        std::vector<TextureRegion> regions;
         bool uploaded = false;
     };
     struct MeshPage {
@@ -336,7 +362,6 @@ struct MetalSession::Impl {
     CacheBudget budget = kBaseCacheBudget;
     std::size_t textureBytes = 0;
     std::array<FrameStream, kFramesInFlight> streams{};
-    using TextureKey = std::pair<const TextureObject*, const SharedPalette*>;
     struct TextureKeyHash {
         std::size_t operator()(const TextureKey& key) const noexcept {
             const auto object = std::hash<const TextureObject*>{}(key.first);
@@ -344,12 +369,30 @@ struct MetalSession::Impl {
             return object ^ (palette << 1);
         }
     };
-    std::unordered_map<TextureKey, Texture, TextureKeyHash> textures;
+    using TextureMap = std::unordered_map<TextureKey, Texture, TextureKeyHash>;
+    TextureMap textures;
+    // Least recently used first. Entries used by the current segment are always at the back.
+    std::list<TextureKey> textureRecency;
+    using LineageKey = std::pair<std::uint64_t, const SharedPalette*>;
+    struct LineageKeyHash {
+        std::size_t operator()(const LineageKey& key) const noexcept {
+            const auto generation = std::hash<std::uint64_t>{}(key.first);
+            const auto palette = std::hash<const SharedPalette*>{}(key.second);
+            return generation ^ (palette << 1);
+        }
+    };
+    // The newest cached version of each named object and palette.
+    std::unordered_map<LineageKey, TextureKey, LineageKeyHash> lineages;
     using MemoryPressureFlag = std::shared_ptr<std::atomic_bool>;
     MemoryPressureFlag memoryPressurePending;
     dispatch_source_t memoryPressureSource = nullptr;
-    std::map<SamplerKey, SDL_GPUSampler*> samplers;
-    std::map<PipelineKey, SDL_GPUGraphicsPipeline*> pipelines;
+    template<typename Object>
+    struct Cached {
+        Object* object = nullptr;
+        std::uint64_t lastUse = 0;
+    };
+    std::map<SamplerKey, Cached<SDL_GPUSampler>> samplers;
+    std::map<PipelineKey, Cached<SDL_GPUGraphicsPipeline>> pipelines;
     // Find world surfaces by immutable identity. Rehashing preserves the mesh
     // pointers held by prepared draws and the current upload list.
     std::unordered_map<const SurfaceMesh*, Mesh> meshes;
@@ -572,6 +615,31 @@ struct MetalSession::Impl {
         return SDL_CreateGPUShader(device, &info);
     }
 
+    // Releases least recently used entries not referenced by the current segment until at most keep remain.
+    // SDL keeps references that earlier encoded or submitted commands hold.
+    template<typename Cache, typename Object>
+    void EvictLeastRecentlyUsed(Cache& cache, std::size_t keep, void (*release)(SDL_GPUDevice*, Object*)) {
+        if (cache.size() <= keep) {
+            return;
+        }
+        std::vector<typename Cache::iterator> candidates;
+        candidates.reserve(cache.size());
+        for (auto entry = cache.begin(); entry != cache.end(); ++entry) {
+            if (entry->second.lastUse != serial) {
+                candidates.push_back(entry);
+            }
+        }
+        const auto count = std::min(candidates.size(), cache.size() - keep);
+        const auto older = [](const auto& left, const auto& right) {
+            return left->second.lastUse < right->second.lastUse;
+        };
+        std::nth_element(candidates.begin(), candidates.begin() + count, candidates.end(), older);
+        for (std::size_t index = 0; index < count; ++index) {
+            release(device, candidates[index]->second.object);
+            cache.erase(candidates[index]);
+        }
+    }
+
     SDL_GPUGraphicsPipeline* Pipeline(const Draw& prepared, Preparation& pending) {
         const auto& draw = prepared.data;
         const bool softwareBorder = prepared.softwareBorder;
@@ -611,9 +679,10 @@ struct MetalSession::Impl {
         }
         const auto found = pipelines.find(key);
         if (found != pipelines.end()) {
+            found->second.lastUse = serial;
             pending.pipelineKey = key;
-            pending.pipeline = found->second;
-            return found->second;
+            pending.pipeline = found->second.object;
+            return found->second.object;
         }
         SDL_GPUColorTargetDescription target{};
         target.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -684,12 +753,15 @@ struct MetalSession::Impl {
             info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         }
         if (pipelines.size() >= kMaximumCachedVariantPipelines) {
-            SDL_SetError("Frame exceeds cached Metal pipeline budget");
-            return nullptr;
+            EvictLeastRecentlyUsed(pipelines, kMaximumCachedVariantPipelines - 1, SDL_ReleaseGPUGraphicsPipeline);
+            if (pipelines.size() >= kMaximumCachedVariantPipelines) {
+                SDL_SetError("Frame exceeds cached Metal pipeline budget");
+                return nullptr;
+            }
         }
         auto* pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
         if (pipeline) {
-            pipelines.emplace(key, pipeline);
+            pipelines.emplace(key, Cached<SDL_GPUGraphicsPipeline>{pipeline, serial});
             pending.pipelineKey = key;
             pending.pipeline = pipeline;
         }
@@ -710,8 +782,9 @@ struct MetalSession::Impl {
         }
         const auto found = samplers.find(key);
         if (found != samplers.end()) {
+            found->second.lastUse = serial;
             material.samplerKey = key;
-            return found->second;
+            return found->second.object;
         }
         SDL_GPUSamplerCreateInfo info{};
         info.min_filter = state.minification == Filter::Linear || state.minification == Filter::LinearMipmapNearest ||
@@ -732,13 +805,16 @@ struct MetalSession::Impl {
             state.minification > Filter::Linear && !rectangle ? static_cast<float>(levels - 1) : 0.0f);
         info.enable_anisotropy = anisotropy > 1;
         info.max_anisotropy = anisotropy;
-        if (samplers.size() >= kMaximumCachedPipelines * 2) {
-            SDL_SetError("Frame exceeds cached Metal sampler budget");
-            return nullptr;
+        if (samplers.size() >= kMaximumCachedSamplers) {
+            EvictLeastRecentlyUsed(samplers, kMaximumCachedSamplers - 1, SDL_ReleaseGPUSampler);
+            if (samplers.size() >= kMaximumCachedSamplers) {
+                SDL_SetError("Frame exceeds cached Metal sampler budget");
+                return nullptr;
+            }
         }
         auto* sampler = SDL_CreateGPUSampler(device, &info);
         if (sampler) {
-            samplers.emplace(key, sampler);
+            samplers.emplace(key, Cached<SDL_GPUSampler>{sampler, serial});
             material.samplerKey = key;
         }
         return sampler;
@@ -771,15 +847,105 @@ struct MetalSession::Impl {
             !memoryPressurePending->exchange(false, std::memory_order_relaxed)) {
             return;
         }
+        ReleaseUnusedTextures();
+    }
+
+    // Releases every sampled image the current segment does not use; reports whether any was released.
+    bool ReleaseUnusedTextures() {
+        bool released = false;
         for (auto entry = textures.begin(); entry != textures.end();) {
+            const auto next = std::next(entry);
             if (entry->second.lastUse != serial) {
-                textureBytes -= entry->second.bytes;
-                SDL_ReleaseGPUTexture(device, entry->second.texture);
-                entry = textures.erase(entry);
-            } else {
-                ++entry;
+                ReleaseTexture(entry);
+                released = true;
+            }
+            entry = next;
+        }
+        return released;
+    }
+
+    // Removes an entry from every cache index. The caller owns its GPU texture.
+    Texture TakeTexture(TextureMap::iterator entry) {
+        auto texture = std::move(entry->second);
+        textureBytes -= texture.bytes;
+        textureRecency.erase(texture.recency);
+        if (texture.generation) {
+            const auto lineage = lineages.find({texture.generation, entry->first.second});
+            if (lineage != lineages.end() && lineage->second == entry->first) {
+                lineages.erase(lineage);
             }
         }
+        textures.erase(entry);
+        return texture;
+    }
+
+    void ReleaseTexture(TextureMap::iterator entry) {
+        auto texture = TakeTexture(entry);
+        SDL_ReleaseGPUTexture(device, texture.texture);
+    }
+
+    bool NewestInLineage(TextureMap::const_iterator entry) const {
+        if (!entry->second.generation) {
+            return false;
+        }
+        const auto lineage = lineages.find({entry->second.generation, entry->first.second});
+        return lineage != lineages.end() && lineage->second == entry->first;
+    }
+
+    // Collects the texels that changed between a cached predecessor and a new version of the same object.
+    static bool PatchRegions(const Texture& previous, const TextureObject& object, const SharedPalette* palette,
+        Texture& entry) {
+        if (!previous.uploaded || previous.data.incomplete || entry.data.incomplete ||
+            previous.generation != object.generation || previous.levels != entry.levels ||
+            previous.width != entry.width || previous.height != entry.height ||
+            previous.revision > object.revision || object.revision - previous.revision > kTrackedTextureUpdates) {
+            return false;
+        }
+        // A palette address is a stable identity only while the cached image's palette is alive.
+        if (palette && previous.palette.lock().get() != palette) {
+            return false;
+        }
+        std::vector<TextureRegion> regions(entry.levels);
+        for (auto revision = previous.revision + 1; revision <= object.revision; ++revision) {
+            const auto& update = object.recentUpdates[revision % kTrackedTextureUpdates];
+            if (update.revision != revision) {
+                return false;
+            }
+            if (update.level < 0 || static_cast<unsigned>(update.level) >= entry.levels ||
+                update.width <= 0 || update.height <= 0) {
+                continue;
+            }
+            const auto level = static_cast<unsigned>(update.level);
+            const auto levelWidth = std::max(1u, entry.width >> level);
+            const auto levelHeight = std::max(1u, entry.height >> level);
+            const auto left = std::min<std::int64_t>(levelWidth, std::max(0, update.x));
+            const auto top = std::min<std::int64_t>(levelHeight, std::max(0, update.y));
+            const auto right = std::min<std::int64_t>(levelWidth, static_cast<std::int64_t>(update.x) + update.width);
+            const auto bottom = std::min<std::int64_t>(levelHeight,
+                static_cast<std::int64_t>(update.y) + update.height);
+            if (right <= left || bottom <= top) {
+                continue;
+            }
+            auto& region = regions[level];
+            if (!region.width) {
+                region = {level, static_cast<Uint32>(left), static_cast<Uint32>(top),
+                    static_cast<Uint32>(right - left), static_cast<Uint32>(bottom - top)};
+                continue;
+            }
+            const auto unionLeft = std::min<std::int64_t>(region.x, left);
+            const auto unionTop = std::min<std::int64_t>(region.y, top);
+            const auto unionRight = std::max<std::int64_t>(region.x + region.width, right);
+            const auto unionBottom = std::max<std::int64_t>(region.y + region.height, bottom);
+            region = {level, static_cast<Uint32>(unionLeft), static_cast<Uint32>(unionTop),
+                static_cast<Uint32>(unionRight - unionLeft), static_cast<Uint32>(unionBottom - unionTop)};
+        }
+        entry.regions.clear();
+        for (const auto& region : regions) {
+            if (region.width) {
+                entry.regions.push_back(region);
+            }
+        }
+        return true;
     }
 
     Texture* GetTexture(const std::shared_ptr<const TextureObject>& object,
@@ -788,45 +954,75 @@ struct MetalSession::Impl {
         if (diagnosticsEnabled) {
             ++counters.textureLookups;
         }
+        // A cached predecessor whose GPU image can be patched instead of re-created.
+        std::optional<Texture> previous;
+        const auto discardPrevious = [this, &previous]() {
+            if (previous) {
+                SDL_ReleaseGPUTexture(device, previous->texture);
+                previous.reset();
+                if (diagnosticsEnabled) {
+                    ++counters.sampledTextureExpirations;
+                }
+            }
+        };
         auto found = textures.find(key);
         if (found != textures.end()) {
             // Matching live identities need only an expiration check. The
             // current frame already owns both sources throughout preparation.
-            if (!found->second.object.expired() && (!palette || !found->second.palette.expired())) {
-                if (!found->second.uploaded && found->second.lastUse != serial) {
-                    pending.textures.push_back(&found->second);
+            auto& texture = found->second;
+            if (!texture.object.expired() && (!palette || !texture.palette.expired())) {
+                if (texture.lastUse != serial) {
+                    if (!texture.uploaded) {
+                        pending.textures.push_back(&texture);
+                    }
+                    texture.lastUse = serial;
+                    textureRecency.splice(textureRecency.end(), textureRecency, texture.recency);
                 }
-                found->second.lastUse = serial;
-                return &found->second;
+                return &texture;
             }
-            textureBytes -= found->second.bytes;
-            SDL_ReleaseGPUTexture(device, found->second.texture);
-            textures.erase(found);
-            if (diagnosticsEnabled) {
-                ++counters.sampledTextureExpirations;
+            // A new object reuses an expired version's address. It may still be this object's predecessor.
+            previous = TakeTexture(found);
+            if (previous->generation != object->generation) {
+                discardPrevious();
             }
         }
         Texture entry;
         entry.object = object;
         entry.palette = palette;
         if (!PrepareMetalTexture(*object, palette, entry.data, error)) {
+            discardPrevious();
             pending.unsupportedDraw = true;
             return nullptr;
         }
         for (const auto& image : entry.data.levels) {
             entry.bytes += image->pixels.size();
         }
+        const auto& image = *entry.data.levels.front();
+        entry.levels = static_cast<unsigned>(entry.data.levels.size());
+        entry.width = static_cast<unsigned>(image.width);
+        entry.height = static_cast<unsigned>(image.height);
+        entry.generation = object->generation;
+        entry.revision = object->revision;
+        if (previous && !PatchRegions(*previous, *object, palette.get(), entry)) {
+            discardPrevious();
+        } else if (!previous && object->generation) {
+            const auto lineage = lineages.find({object->generation, palette.get()});
+            if (lineage != lineages.end()) {
+                // Draws in this segment still sample the predecessor, so it cannot be overwritten yet.
+                // A cached version that cannot become this one stays available to its own draws.
+                const auto candidate = textures.find(lineage->second);
+                if (candidate->second.lastUse != serial &&
+                    PatchRegions(candidate->second, *object, palette.get(), entry)) {
+                    previous = TakeTexture(candidate);
+                }
+            }
+        }
         // Keep sources used by this batch until their draws are encoded. SDL then retains GPU references.
         while ((textureBytes + entry.bytes > budget.textureBytes || textures.size() >= budget.textureEntries) &&
             !textures.empty()) {
-            auto oldest = textures.end();
-            for (auto iterator = textures.begin(); iterator != textures.end(); ++iterator) {
-                if (iterator->second.lastUse != serial &&
-                    (oldest == textures.end() || iterator->second.lastUse < oldest->second.lastUse)) {
-                    oldest = iterator;
-                }
-            }
-            if (oldest == textures.end()) {
+            const auto oldest = textures.find(textureRecency.front());
+            if (oldest->second.lastUse == serial) {
+                discardPrevious();
                 pending.exceedsTextureBudget = true;
                 Fail(error, "Frame sampled image set exceeds Metal cache budget");
                 return nullptr;
@@ -835,25 +1031,45 @@ struct MetalSession::Impl {
                 ++counters.sampledTextureCapacityEvictions;
                 counters.sampledTextureByteLimitEvictions += textureBytes + entry.bytes > budget.textureBytes;
             }
-            textureBytes -= oldest->second.bytes;
-            SDL_ReleaseGPUTexture(device, oldest->second.texture);
-            textures.erase(oldest);
+            ReleaseTexture(oldest);
         }
-        const auto& image = *entry.data.levels.front();
-        entry.levels = static_cast<unsigned>(entry.data.levels.size());
-        entry.texture = CreateTexture(device, image.width, image.height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-            SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1, entry.levels);
-        if (!entry.texture) {
-            DeviceFailure(error, "Create immutable Metal sampled texture");
-            return nullptr;
-        }
-        if (diagnosticsEnabled) {
-            ++counters.sampledTextureAllocations;
+        if (previous) {
+            // Queue order keeps earlier submitted and encoded reads ahead of this segment's copy pass.
+            entry.texture = previous->texture;
+            previous.reset();
+            if (diagnosticsEnabled) {
+                ++counters.sampledTexturePatches;
+            }
+            if (entry.regions.empty()) {
+                entry.uploaded = true;
+                entry.data.levels.clear();
+            }
+        } else {
+            entry.texture = CreateTexture(device, image.width, image.height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1, entry.levels);
+            if (!entry.texture && ReleaseUnusedTextures()) {
+                // Device memory can run out below the cache budget. Free images this segment does not sample.
+                entry.texture = CreateTexture(device, image.width, image.height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                    SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1, entry.levels);
+            }
+            if (!entry.texture) {
+                DeviceFailure(error, "Create immutable Metal sampled texture");
+                return nullptr;
+            }
+            if (diagnosticsEnabled) {
+                ++counters.sampledTextureAllocations;
+            }
         }
         entry.lastUse = serial;
         textureBytes += entry.bytes;
         auto* texture = &textures.emplace(key, std::move(entry)).first->second;
-        pending.textures.push_back(texture);
+        texture->recency = textureRecency.insert(textureRecency.end(), key);
+        if (texture->generation) {
+            lineages[{texture->generation, key.second}] = key;
+        }
+        if (!texture->uploaded) {
+            pending.textures.push_back(texture);
+        }
         return texture;
     }
 
@@ -905,7 +1121,13 @@ struct MetalSession::Impl {
             info.size = static_cast<Uint32>(indexCapacity);
             page->indices = SDL_CreateGPUBuffer(device, &info);
             if (!page->vertices || !page->indices) {
-                DeviceFailure(error, "Create persistent Metal mesh page");
+                // A resident page is an optimization. Stream this surface, as when the page cache is full.
+                if (!reportedMeshPageFailure) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Metal streams world surfaces after a mesh page allocation "
+                        "failure: %s (reported once)", SDL_GetError());
+                    reportedMeshPageFailure = true;
+                }
+                error.clear();
                 return nullptr;
             }
             meshPages.push_back(page);
@@ -1319,7 +1541,7 @@ bool MetalSession::Initialize(SDL_Window* window, bool debug, std::string& error
                 "sampled_texture_expirations,sampled_texture_capacity_evictions,"
                 "sampled_texture_byte_limit_evictions,sampled_texture_resident_count,sampled_texture_resident_bytes,"
                 "color_only_scene_passes,single_texture_vertex_bytes,two_texture_eligible_vertex_bytes,"
-                "other_vertex_bytes,drawable_misses\n");
+                "other_vertex_bytes,drawable_misses,sampled_texture_patches\n");
         }
     }
     const auto fallback = [](std::array<std::uint8_t, 4> rgba) {
@@ -1497,16 +1719,23 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
     // Captured packets own source versions until submission; the persistent GPU cache only borrows them.
     // Expired entries can be released without waiting because SDL retains submitted GPU references.
     for (auto iterator = state.textures.begin(); iterator != state.textures.end();) {
-        if (iterator->second.object.expired()) {
-            state.textureBytes -= iterator->second.bytes;
-            SDL_ReleaseGPUTexture(state.device, iterator->second.texture);
-            iterator = state.textures.erase(iterator);
-            if (state.diagnosticsEnabled) {
-                ++state.counters.sampledTextureExpirations;
+        const auto next = std::next(iterator);
+        auto& texture = iterator->second;
+        if (texture.object.expired()) {
+            // Briefly keep a replaced object's newest image so its next version can patch it.
+            if (!texture.retiredSerial) {
+                texture.retiredSerial = state.serial;
             }
-        } else {
-            ++iterator;
+            const bool retained = state.serial - texture.retiredSerial <= kRetiredTextureBatches &&
+                texture.uploaded && !texture.data.incomplete && state.NewestInLineage(iterator);
+            if (!retained) {
+                state.ReleaseTexture(iterator);
+                if (state.diagnosticsEnabled) {
+                    ++state.counters.sampledTextureExpirations;
+                }
+            }
         }
+        iterator = next;
     }
     if (frame.info.surfaceMeshEpoch != state.surfaceMeshEpoch) {
         // Pending GPU commands retain the pages already bound by earlier map packets.
@@ -1540,16 +1769,10 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
     // Never evict a pipeline/sampler after this frame has retained its pointer and before submission.
     // SDL keeps prior submitted command references alive when the owning cache releases its reference.
     if (state.pipelines.size() >= kMaximumCachedPipelines) {
-        for (const auto& pair : state.pipelines) {
-            SDL_ReleaseGPUGraphicsPipeline(state.device, pair.second);
-        }
-        state.pipelines.clear();
+        state.EvictLeastRecentlyUsed(state.pipelines, kRetainedCachedPipelines, SDL_ReleaseGPUGraphicsPipeline);
     }
     if (state.samplers.size() >= kMaximumCachedPipelines) {
-        for (const auto& pair : state.samplers) {
-            SDL_ReleaseGPUSampler(state.device, pair.second);
-        }
-        state.samplers.clear();
+        state.EvictLeastRecentlyUsed(state.samplers, kRetainedCachedPipelines, SDL_ReleaseGPUSampler);
     }
     const auto prepareStart = state.diagnosticsEnabled ? Impl::Clock::now() : Impl::Clock::time_point{};
     auto& draws = state.preparedDraws;
@@ -1674,7 +1897,7 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
     }
     struct Upload {
         Impl::Texture* texture;
-        unsigned level;
+        Impl::TextureRegion region;
         Uint32 offset;
     };
     std::vector<Upload> uploads;
@@ -1702,14 +1925,23 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
     }
     const auto meshUploadBytes = uploadBytes - geometryBytes;
     for (auto* texture : pending.textures) {
-        for (std::size_t level = 0; level < texture->data.levels.size(); ++level) {
+        // A patched predecessor receives only its changed regions; a new texture receives every level.
+        auto regions = texture->regions;
+        if (regions.empty()) {
+            for (std::size_t level = 0; level < texture->data.levels.size(); ++level) {
+                const auto& image = *texture->data.levels[level];
+                regions.push_back({static_cast<unsigned>(level), 0, 0, static_cast<Uint32>(image.width),
+                    static_cast<Uint32>(image.height)});
+            }
+        }
+        for (const auto& region : regions) {
             uploadBytes = Align(uploadBytes, kTransferAlignment);
-            const auto bytes = texture->data.levels[level]->pixels.size();
+            const auto bytes = static_cast<std::size_t>(region.width) * region.height * kRgbaComponents;
             if (uploadBytes > kMaximumStreamingBytes || bytes > kMaximumStreamingBytes - uploadBytes) {
                 exceedsBudget = true;
                 return Fail(error, "Frame textures exceed Metal streaming budget");
             }
-            uploads.push_back({texture, static_cast<unsigned>(level), static_cast<Uint32>(uploadBytes)});
+            uploads.push_back({texture, region, static_cast<Uint32>(uploadBytes)});
             uploadBytes += bytes;
         }
     }
@@ -1868,8 +2100,19 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
             }
         }
         for (const auto& upload : uploads) {
-            const auto& image = *upload.texture->data.levels[upload.level];
-            std::memcpy(mapped + upload.offset, image.pixels.data(), image.pixels.size());
+            const auto& region = upload.region;
+            const auto& image = *upload.texture->data.levels[region.level];
+            const auto sourceStride = static_cast<std::size_t>(image.width) * kRgbaComponents;
+            const auto rowBytes = static_cast<std::size_t>(region.width) * kRgbaComponents;
+            const auto* source = image.pixels.data() + region.y * sourceStride + region.x * kRgbaComponents;
+            if (rowBytes == sourceStride) {
+                std::memcpy(mapped + upload.offset, source, rowBytes * region.height);
+            } else {
+                // SDL Metal uploads with the destination width as the row pitch.
+                for (Uint32 row = 0; row < region.height; ++row) {
+                    std::memcpy(mapped + upload.offset + row * rowBytes, source + row * sourceStride, rowBytes);
+                }
+            }
         }
         if (meshIndexBytes) {
             auto* indices = reinterpret_cast<std::uint32_t*>(mapped + meshIndexUploadOffset);
@@ -1947,19 +2190,23 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
             SDL_UploadToGPUBuffer(copy, &source, &destination, false);
         }
         for (const auto& upload : uploads) {
-            const auto& image = *upload.texture->data.levels[upload.level];
+            const auto& region = upload.region;
             SDL_GPUTextureTransferInfo source{};
             source.transfer_buffer = stream->upload;
             source.offset = upload.offset;
-            // Pinned SDL Metal uses destination width; every uploaded mip is deliberately tightly packed.
-            source.pixels_per_row = image.width;
-            source.rows_per_layer = image.height;
+            // Pinned SDL Metal uses destination width; every uploaded region is deliberately tightly packed.
+            source.pixels_per_row = region.width;
+            source.rows_per_layer = region.height;
             SDL_GPUTextureRegion destination{};
             destination.texture = upload.texture->texture;
-            destination.mip_level = upload.level;
-            destination.w = image.width;
-            destination.h = image.height;
+            destination.mip_level = region.level;
+            destination.x = region.x;
+            destination.y = region.y;
+            destination.w = region.width;
+            destination.h = region.height;
             destination.d = 1;
+            // No cycling: a patch preserves the texels outside the region, and Metal orders it after
+            // earlier encoded and submitted reads of this texture.
             SDL_UploadToGPUTexture(copy, &source, &destination, false);
         }
         SDL_EndGPUCopyPass(copy);
@@ -2131,6 +2378,7 @@ bool MetalSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEven
         texture->uploaded = true;
         // Only the GPU upload and immutable capture own their bytes after encoding.
         texture->data.levels.clear();
+        texture->regions.clear();
     }
     state.initializedTarget = true;
     state.sceneDirty = true;
@@ -2210,85 +2458,133 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
         return false;
     }
     const auto presentStart = state.diagnosticsEnabled ? Impl::Clock::now() : Impl::Clock::time_point{};
-    auto* command = state.Commands(error);
-    if (!command) {
+    // Scale or copy the scene into the retained final color for a drawable of the given size.
+    const auto encodeFinalColor = [&state, preserveAspect](SDL_GPUCommandBuffer* command, Uint32 width,
+        Uint32 height) {
+        unsigned destinationWidth = width;
+        unsigned destinationHeight = height;
+        if (preserveAspect) {
+            const auto widthBySceneHeight = static_cast<std::uint64_t>(width) * state.height;
+            const auto heightBySceneWidth = static_cast<std::uint64_t>(height) * state.width;
+            if (widthBySceneHeight > heightBySceneWidth) {
+                destinationWidth = std::max(1u, static_cast<unsigned>(heightBySceneWidth / state.height));
+            } else {
+                destinationHeight = std::max(1u, static_cast<unsigned>(widthBySceneHeight / state.width));
+            }
+        }
+        if (destinationWidth == state.width && destinationHeight == state.height && width == state.width &&
+            height == state.height) {
+            // An unscaled single-sample scene needs an exact copy, which avoids a full-screen render pass.
+            auto* copy = SDL_BeginGPUCopyPass(command);
+            if (copy) {
+                SDL_GPUTextureLocation source{};
+                source.texture = state.color;
+                SDL_GPUTextureLocation destination{};
+                destination.texture = state.presented;
+                SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
+                SDL_EndGPUCopyPass(copy);
+                if (state.diagnosticsEnabled) {
+                    ++state.counters.copyPasses;
+                }
+                return;
+            }
+        }
+        SDL_GPUBlitInfo info{};
+        info.source.texture = state.color;
+        info.source.w = state.width;
+        info.source.h = state.height;
+        info.destination.texture = state.presented;
+        info.destination.x = (width - destinationWidth) / 2;
+        info.destination.y = (height - destinationHeight) / 2;
+        info.destination.w = destinationWidth;
+        info.destination.h = destinationHeight;
+        const bool wholeDrawable = destinationWidth == width && destinationHeight == height;
+        info.load_op = wholeDrawable ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_CLEAR;
+        info.clear_color = {0, 0, 0, 1};
+        info.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(command, &info);
+        if (state.diagnosticsEnabled) {
+            ++state.counters.renderPasses;
+        }
+    };
+    // At 1:1 the resolve is already the final image. Keep it for readback and
+    // copy straight to the drawable. Scaling and single-sample scenes keep a
+    // separate retained image, since the next scene may load their color.
+    auto width = static_cast<Uint32>(drawableWidth);
+    auto height = static_cast<Uint32>(drawableHeight);
+    bool presentResolve = state.CanPresentResolve(width, height);
+    if (!presentResolve) {
+        auto* command = state.Commands(error);
+        if (!command) {
+            return false;
+        }
+        encodeFinalColor(command, width, height);
+    }
+    // Commit the scene before waiting for a drawable so the GPU renders while the CPU waits.
+    if (!state.Submit(error)) {
         return false;
     }
-    SDL_GPUTexture* swapchain = nullptr;
-    const auto retireFailure = [&state, &error]() {
-        const auto diagnostic = error;
-        state.Submit(error); // Retire earlier scene work and any acquired drawable.
-        error = diagnostic;
-        return false;
-    };
-    Uint32 width = 0;
-    Uint32 height = 0;
     const auto previousDrawableWait = state.counters.drawableWaitMs;
     if (windowCanPresent) {
-        Impl::Timer drawableTimer(state.diagnosticsEnabled ? &state.counters.drawableWaitMs : nullptr);
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, state.window, &swapchain, &width, &height)) {
-            DeviceFailure(error, "Acquire Metal swapchain image");
-            return retireFailure();
+        // This short command buffer owns only drawable work. It uses no stream slot or fence,
+        // and queue order runs it after the scene submitted above.
+        auto* command = SDL_AcquireGPUCommandBuffer(state.device);
+        if (!command) {
+            return DeviceFailure(error, "Acquire Metal presentation commands");
+        }
+        const auto retireFailure = [&state, command]() {
+            // Submission also retires any acquired drawable.
+            SDL_SubmitGPUCommandBuffer(command);
+            if (state.diagnosticsEnabled) {
+                ++state.counters.commandBuffers;
+            }
+            return false;
+        };
+        SDL_GPUTexture* swapchain = nullptr;
+        Uint32 acquiredWidth = 0;
+        Uint32 acquiredHeight = 0;
+        {
+            Impl::Timer drawableTimer(state.diagnosticsEnabled ? &state.counters.drawableWaitMs : nullptr);
+            if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, state.window, &swapchain, &acquiredWidth,
+                &acquiredHeight)) {
+                DeviceFailure(error, "Acquire Metal swapchain image");
+                return retireFailure();
+            }
         }
         if (!swapchain && state.diagnosticsEnabled) {
             ++state.counters.drawableMisses;
         }
-    }
-    if (!width || !height) {
-        width = static_cast<Uint32>(drawableWidth);
-        height = static_cast<Uint32>(drawableHeight);
-    }
-    // A resize may race preflight. A failed reallocation must still retire an acquired swapchain by submission.
-    if (!ensureFinalColor(width, height)) {
-        return retireFailure();
-    }
-    unsigned destinationWidth = width;
-    unsigned destinationHeight = height;
-    if (preserveAspect) {
-        const auto widthBySceneHeight = static_cast<std::uint64_t>(width) * state.height;
-        const auto heightBySceneWidth = static_cast<std::uint64_t>(height) * state.width;
-        if (widthBySceneHeight > heightBySceneWidth) {
-            destinationWidth = std::max(1u, static_cast<unsigned>(heightBySceneWidth / state.height));
-        } else {
-            destinationHeight = std::max(1u, static_cast<unsigned>(widthBySceneHeight / state.width));
+        if (acquiredWidth && acquiredHeight && (acquiredWidth != width || acquiredHeight != height)) {
+            // A resize raced preflight. Rebuild the retained image at the drawable's size.
+            width = acquiredWidth;
+            height = acquiredHeight;
+            if (!ensureFinalColor(width, height)) {
+                return retireFailure();
+            }
+            presentResolve = state.CanPresentResolve(width, height);
+            if (!presentResolve) {
+                encodeFinalColor(command, width, height);
+            }
         }
-    }
-    SDL_GPUBlitInfo info{};
-    info.source.texture = state.color;
-    info.source.w = state.width;
-    info.source.h = state.height;
-    info.destination.texture = state.presented;
-    info.destination.x = (width - destinationWidth) / 2;
-    info.destination.y = (height - destinationHeight) / 2;
-    info.destination.w = destinationWidth;
-    info.destination.h = destinationHeight;
-    const bool wholeDrawable = destinationWidth == width && destinationHeight == height;
-    info.load_op = wholeDrawable ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_CLEAR;
-    info.clear_color = {0, 0, 0, 1};
-    info.filter = SDL_GPU_FILTER_LINEAR;
-    // At 1:1 the resolve is already the final image. Keep it for readback and
-    // copy straight to the drawable. Scaling and single-sample scenes keep a
-    // separate retained image, since the next scene may load their color.
-    const bool presentResolve = state.CanPresentResolve(width, height);
-    if (!presentResolve) {
-        SDL_BlitGPUTexture(command, &info);
-        CountRenderPass();
-    }
-    if (swapchain) {
-        info.source.texture = presentResolve ? state.color : state.presented;
-        info.source.w = width;
-        info.source.h = height;
-        info.destination.texture = swapchain;
-        info.destination.x = 0;
-        info.destination.y = 0;
-        info.destination.w = width;
-        info.destination.h = height;
-        info.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        SDL_BlitGPUTexture(command, &info);
-        CountRenderPass();
-    }
-    if (!state.Submit(error)) {
-        return false;
+        if (swapchain) {
+            SDL_GPUBlitInfo info{};
+            info.source.texture = presentResolve ? state.color : state.presented;
+            info.source.w = width;
+            info.source.h = height;
+            info.destination.texture = swapchain;
+            info.destination.w = width;
+            info.destination.h = height;
+            info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            info.filter = SDL_GPU_FILTER_LINEAR;
+            SDL_BlitGPUTexture(command, &info);
+            CountRenderPass();
+        }
+        if (!SDL_SubmitGPUCommandBuffer(command)) {
+            return DeviceFailure(error, "Submit Metal presentation");
+        }
+        if (state.diagnosticsEnabled) {
+            ++state.counters.commandBuffers;
+        }
     }
     if (state.diagnosticsEnabled) {
         state.counters.presentMs += std::chrono::duration<double, std::milli>(Impl::Clock::now() - presentStart).count();
@@ -2300,7 +2596,7 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
             "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"
             "%.6f,%.6f,%.6f,%.6f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"
             "%.6f,%d,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%zu,%zu,"
-            "%llu,%llu,%llu,%llu,%llu\n",
+            "%llu,%llu,%llu,%llu,%llu,%llu\n",
             static_cast<unsigned long long>(state.serial), static_cast<unsigned long long>(c.drawPackets),
             static_cast<unsigned long long>(c.gpuDraws), static_cast<unsigned long long>(c.effectDraws),
             static_cast<unsigned long long>(c.commandBuffers), static_cast<unsigned long long>(c.renderPasses),
@@ -2334,7 +2630,8 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
             static_cast<unsigned long long>(c.singleTextureVertexBytes),
             static_cast<unsigned long long>(c.twoTextureEligibleVertexBytes),
             static_cast<unsigned long long>(c.otherVertexBytes),
-            static_cast<unsigned long long>(c.drawableMisses));
+            static_cast<unsigned long long>(c.drawableMisses),
+            static_cast<unsigned long long>(c.sampledTexturePatches));
         // Counters are cumulative, so callers can difference consecutive rows without per-frame reset races.
     }
     if (presentResolve) {
@@ -2530,10 +2827,10 @@ void MetalSession::Shutdown() {
         }
     }
     for (const auto& pair : state.pipelines) {
-        SDL_ReleaseGPUGraphicsPipeline(state.device, pair.second);
+        SDL_ReleaseGPUGraphicsPipeline(state.device, pair.second.object);
     }
     for (const auto& pair : state.samplers) {
-        SDL_ReleaseGPUSampler(state.device, pair.second);
+        SDL_ReleaseGPUSampler(state.device, pair.second.object);
     }
     for (const auto& pair : state.textures) {
         SDL_ReleaseGPUTexture(state.device, pair.second.texture);
