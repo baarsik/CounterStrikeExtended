@@ -8,6 +8,7 @@
 
 #include "common.h"
 #include "utlvector.h"
+#include "../common/user_data_directory.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -290,7 +291,7 @@ void CRegistry::LoadKeyValuesFromDisk()
 
 	m_vecValues.RemoveAll();
 
-	m_fConfig = fopen( "hl.conf", "r" );
+	m_fConfig = fopen( cse::user_data::Path( "hl.conf" ).c_str(), "r" );
 	if ( !m_fConfig )
 		return;
 
@@ -325,7 +326,12 @@ void CRegistry::WriteKeyValuesToDisk()
 	if ( !m_vecValues.Count() )
 		return;
 
-	m_fConfig = fopen( "hl.conf", "w+" );
+	m_fConfig = fopen( cse::user_data::Path( "hl.conf" ).c_str(), "w+" );
+	if ( !m_fConfig )
+	{
+		return;
+	}
+
 	for ( i = 0; i < m_vecValues.Count(); i++ )
 		fprintf( m_fConfig, "%s=%s\n", m_vecValues[i].key, m_vecValues[i].value );
 

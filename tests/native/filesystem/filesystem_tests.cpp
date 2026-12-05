@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -352,6 +353,111 @@ void TestUnloadFind(IFileSystem* filesystem, const std::filesystem::path& root) 
         "module owns an active enumeration when its consumer detaches");
 }
 
+
+void SetUserDataDirectory(const std::filesystem::path& directory) {
+#if defined(_WIN32)
+    Require(_putenv_s(cse::user_data::EnvironmentVariable, directory.string().c_str()) == 0,
+        "set user data directory");
+#else
+    Require(setenv(cse::user_data::EnvironmentVariable, directory.string().c_str(), 1) == 0,
+        "set user data directory");
+#endif
+}
+
+void ClearUserDataDirectory() {
+#if defined(_WIN32)
+    Require(_putenv_s(cse::user_data::EnvironmentVariable, "") == 0, "clear user data directory");
+#else
+    Require(unsetenv(cse::user_data::EnvironmentVariable) == 0, "clear user data directory");
+#endif
+}
+
+std::string ReadNative(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+void WriteVirtual(IFileSystem* filesystem, const char* name, const char* pathID, const std::string& bytes) {
+    FileHandle_t file = filesystem->Open(name, "wb", pathID);
+    Require(file != nullptr, "open virtual file for writing");
+    Require(filesystem->Write(bytes.data(), static_cast<int>(bytes.size()), file) == static_cast<int>(bytes.size()),
+        "write complete virtual file");
+    filesystem->Close(file);
+}
+
+// Mirrors FileSystem_SetGameDirectory with a user data directory: each writable
+// user directory precedes its read-only runtime counterpart.
+void TestUserData(IFileSystem* filesystem, const std::filesystem::path& root) {
+    const auto runtime = root / "runtime";
+    const auto user = root / "user";
+    const auto runtimeGame = runtime / "cstrike";
+    const auto userGame = user / "cstrike";
+    WriteFile(runtimeGame / "config.cfg", "default");
+    WriteFile(runtimeGame / "shipped.cfg", "shipped");
+    WriteFile(userGame / "config.cfg", "player");
+    WriteFile(userGame / "plugin.dylib", "untrusted");
+    SetUserDataDirectory(user);
+    Require(std::filesystem::path(cse::user_data::Path("cstrike")) == userGame, "relative paths join user data");
+    Require(cse::user_data::Path(runtimeGame.string().c_str()) == runtimeGame.string(), "absolute paths are unchanged");
+    Require(cse::user_data::Contains(userGame.string().c_str()) && !cse::user_data::Contains(runtime.string().c_str())
+        && !cse::user_data::Contains((root / "user-other").string().c_str()), "user data containment is per directory");
+    filesystem->AddSearchPath(userGame.string().c_str(), "GAME");
+    filesystem->AddSearchPathNoWrite(runtimeGame.string().c_str(), "GAME");
+    filesystem->AddSearchPath(user.string().c_str(), "BASE");
+    filesystem->AddSearchPathNoWrite(runtime.string().c_str(), "BASE");
+
+    Require(Read(filesystem, "config.cfg") == "player", "user configuration overrides runtime default");
+    Require(Read(filesystem, "shipped.cfg") == "shipped", "runtime files remain readable");
+
+    WriteVirtual(filesystem, "config.cfg", "GAME", "updated");
+    Require(ReadNative(userGame / "config.cfg") == "updated", "GAME write lands in user game directory");
+    Require(ReadNative(runtimeGame / "config.cfg") == "default", "GAME write leaves runtime default unchanged");
+    WriteVirtual(filesystem, "shipped.cfg", "GAME", "edited");
+    Require(ReadNative(userGame / "shipped.cfg") == "edited", "editing a runtime file copies it to user data");
+    Require(ReadNative(runtimeGame / "shipped.cfg") == "shipped", "edited runtime file stays unchanged");
+    WriteVirtual(filesystem, "base.txt", "BASE", "base");
+    Require(ReadNative(user / "base.txt") == "base", "BASE write lands in user data root");
+    WriteVirtual(filesystem, "unnamed.txt", nullptr, "unnamed");
+    Require(ReadNative(userGame / "unnamed.txt") == "unnamed", "unnamed write uses first writable path");
+    WriteVirtual(filesystem, "unmounted.txt", "GAMEDOWNLOAD", "unmounted");
+    Require(ReadNative(userGame / "unmounted.txt") == "unmounted", "unmounted path ID writes to user data");
+    Require(!std::filesystem::exists(runtime / "base.txt") && !std::filesystem::exists(runtimeGame / "unnamed.txt")
+        && !std::filesystem::exists(runtimeGame / "unmounted.txt"), "runtime directory receives no writes");
+
+    filesystem->RemoveFile("shipped.cfg", "GAME");
+    Require(!std::filesystem::exists(userGame / "shipped.cfg"), "remove deletes the user copy");
+    Require(Read(filesystem, "shipped.cfg") == "shipped", "removing the user copy restores the runtime file");
+
+    constexpr std::size_t LocalPathBytes = 1024;
+    char localPath[LocalPathBytes] = {};
+    Require(filesystem->GetLocalPath("plugin.dylib", localPath, sizeof(localPath)) == nullptr,
+        "modules are never resolved from user data");
+    Require(filesystem->GetLocalPath("config.cfg", localPath, sizeof(localPath)) != nullptr
+        && std::filesystem::equivalent(localPath, userGame / "config.cfg"), "local path resolves the user copy");
+
+    const auto runtimeRoot = runtime.string();
+    const auto userMap = (userGame / "maps/de_user.bsp").string();
+    const auto downloadedMap = (user / "cstrike_downloads/maps/de_download.bsp").string();
+    const auto addonMap = (user / "cstrike_addon/maps/de_addon.bsp").string();
+    std::filesystem::create_directories(userGame / "maps");
+    std::filesystem::create_directories(user / "cstrike_downloads/maps");
+    std::filesystem::create_directories(user / "cstrike_addon/maps");
+    Require(cse::maps::IsGameMapPath(userMap.c_str(), runtimeRoot.c_str(), "cstrike", "english"),
+        "user game maps are listed");
+    Require(cse::maps::IsGameMapPath(downloadedMap.c_str(), runtimeRoot.c_str(), "cstrike", "english"),
+        "user downloads are listed");
+    Require(!cse::maps::IsGameMapPath(addonMap.c_str(), runtimeRoot.c_str(), "cstrike", "english"),
+        "only user game and download directories are listed");
+
+    ClearUserDataDirectory();
+    Require(!cse::maps::IsGameMapPath(userMap.c_str(), runtimeRoot.c_str(), "cstrike", "english"),
+        "user maps need an active user data directory");
+    filesystem->RemoveAllSearchPaths();
+    filesystem->AddSearchPathNoWrite(runtimeGame.string().c_str(), "GAME");
+    WriteVirtual(filesystem, "legacy.txt", "GAME", "legacy");
+    Require(ReadNative(runtimeGame / "legacy.txt") == "legacy",
+        "without user data a named read-only path keeps its legacy write target");
+}
 }
 
 int main(int argc, char** argv) {
@@ -397,6 +503,8 @@ int main(int argc, char** argv) {
             TestHandles(module.filesystem, root);
         } else if (scenario == "unload-find") {
             TestUnloadFind(module.filesystem, root);
+        } else if (scenario == "user-data") {
+            TestUserData(module.filesystem, root);
         } else {
             Require(false, "unknown filesystem scenario");
         }

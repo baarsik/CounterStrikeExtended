@@ -1662,6 +1662,7 @@ void CTestHull :: BuildNodeGraph( void )
 
 	// make sure directories have been made
 	GET_GAME_DIR( szNrpFilename );
+    cse::platform::WritableGameDirectory(szNrpFilename, sizeof(szNrpFilename));
 	strcat( szNrpFilename, "/maps" );
     cse::platform::CreateDirectoryPath(szNrpFilename);
 	strcat( szNrpFilename, "/graphs" );
@@ -2360,6 +2361,7 @@ int CGraph::FLoadGraph(char *szMapName) {
     char szFilename[MAX_PATH];
     char szDirName[MAX_PATH];
     GET_GAME_DIR(szDirName);
+    cse::platform::WritableGameDirectory(szDirName, sizeof(szDirName));
     strcat(szDirName, "/maps");
     cse::platform::CreateDirectoryPath(szDirName);
     strcat(szDirName, "/graphs");
@@ -2440,6 +2442,7 @@ int CGraph::FSaveGraph(char *szMapName) {
     }
     char szFilename[MAX_PATH];
     GET_GAME_DIR(szFilename);
+    cse::platform::WritableGameDirectory(szFilename, sizeof(szFilename));
     strcat(szFilename, "/maps");
     cse::platform::CreateDirectoryPath(szFilename);
     strcat(szFilename, "/graphs");

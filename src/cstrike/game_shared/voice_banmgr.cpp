@@ -36,15 +36,7 @@ bool CVoiceBanMgr::Init(char const* gameDirectory) {
     static_assert(sizeof(m_PlayerHash[0].m_PlayerID) == cse_voice_bans::PlayerIdBytes,
         "Persistent player ID width");
     Term();
-    constexpr std::size_t FilenameCapacity = 512;
-    char filename[FilenameCapacity];
-#if defined(_WIN32)
-    _snprintf(filename, sizeof(filename), "%s/%s", gameDirectory, g_pBanMgrFilename);
-#else
-    snprintf(filename, sizeof(filename), "%s/%s", gameDirectory, g_pBanMgrFilename);
-#endif
-    filename[sizeof(filename) - 1] = 0;
-    FILE* file = fopen(filename, "rb");
+    FILE* file = cse_voice_bans::OpenSaved(gameDirectory, g_pBanMgrFilename);
     if (file) {
         cse_voice_bans::ReadLegacy(file, [this](const char* playerId) {
             AddBannedPlayer(playerId);
@@ -74,14 +66,9 @@ void CVoiceBanMgr::Term()
 
 void CVoiceBanMgr::SaveState( const char* gameDirectory )
 {
-	char filename[512];
-#ifdef _WIN32
-	_snprintf( filename, sizeof( filename ), "%s/%s", gameDirectory, g_pBanMgrFilename );
-#else
-	snprintf( filename, sizeof( filename ), "%s/%s", gameDirectory, g_pBanMgrFilename );
-#endif
-	filename[sizeof( filename ) - 1] = 0;
-	FILE* file = fopen( filename, "wb" );
+    const std::string filename = cse_voice_bans::SavePath(gameDirectory, g_pBanMgrFilename);
+    cse::user_data::EnsureParentDirectory(filename);
+    FILE* file = fopen(filename.c_str(), "wb");
 	if ( file )
 	{
         cse_voice_bans::WriteVersion(file);

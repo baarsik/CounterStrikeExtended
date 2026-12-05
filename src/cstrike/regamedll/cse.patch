@@ -1150,7 +1150,7 @@ index 90a7dae..f42c9ca 100644
  	float m_flReturnTime;
  	float m_flStopTime;
 diff --git a/regamedll/dlls/util.cpp b/regamedll/dlls/util.cpp
-index e0ffed5..d436a6c 100644
+index e0ffed5..abf6856 100644
 --- a/regamedll/dlls/util.cpp
 +++ b/regamedll/dlls/util.cpp
 @@ -1584,7 +1584,7 @@ char UTIL_TextureHit(TraceResult *ptr, Vector vecSrc, Vector vecEnd)
@@ -1201,6 +1201,23 @@ index e0ffed5..d436a6c 100644
  		return false;
  
  	// always beta from listen server
+@@ -1795,7 +1784,15 @@
+ 	vsnprintf(text, sizeof(text), error, argptr);
+ 	va_end(argptr);
+ 
+-	FILE *fl = fopen("regamedll_error.txt", "w");
++	// CSE: with a user data directory the runtime directory is read-only.
++	char errorFilename[1024];
++	const char *userData = getenv("CSE_USER_DATA_DIR");
++	if (userData && userData[0])
++		Q_snprintf(errorFilename, sizeof(errorFilename), "%s/regamedll_error.txt", userData);
++	else
++		Q_strlcpy(errorFilename, "regamedll_error.txt");
++
++	FILE *fl = fopen(errorFilename, "w");
+ 	if (fl)
+ 	{
+ 		fprintf(fl, "%s\n", text);
 diff --git a/regamedll/dlls/weapons.h b/regamedll/dlls/weapons.h
 index f7294b7..94d9d13 100644
 --- a/regamedll/dlls/weapons.h
@@ -1356,6 +1373,48 @@ index 02a8281..775fbe6 100644
  
  #if defined __INTEL_COMPILER
  	#define FUNC_TARGET(x)
+diff --git a/regamedll/game_shared/bot/nav_file.cpp b/regamedll/game_shared/bot/nav_file.cpp
+index 94533d7..814c4c0 100644
+--- a/regamedll/game_shared/bot/nav_file.cpp
++++ b/regamedll/game_shared/bot/nav_file.cpp
+@@ -18,6 +18,8 @@
+ 
+ #ifndef _WIN32
+ #include <unistd.h>
++#else
++#include <direct.h>
+ #endif // _WIN32
+ 
+ PlaceDirectory placeDirectory;
+@@ -604,6 +606,28 @@
+ 
+ 	// Store the NAV file
+ 	Q_FixSlashes(const_cast<char *>(filename));
++
++	// CSE: with a user data directory the runtime directory is read-only, so save
++	// learned maps there instead; it is searched before the runtime copy.
++	char userDataFilename[1024];
++	const char *userData = getenv("CSE_USER_DATA_DIR");
++	if (userData && userData[0])
++	{
++		Q_snprintf(userDataFilename, sizeof(userDataFilename), "%s/%s", userData, filename);
++		userDataFilename[sizeof(userDataFilename) - 1] = '\0';
++		for (char *separator = strpbrk(userDataFilename + 1, "/\\"); separator; separator = strpbrk(separator + 1, "/\\"))
++		{
++			const char saved = *separator;
++			*separator = '\0';
++#ifdef WIN32
++			_mkdir(userDataFilename);
++#else
++			mkdir(userDataFilename, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
++#endif
++			*separator = saved;
++		}
++		filename = userDataFilename;
++	}
+ 
+ #ifdef WIN32
+ 	int fd = _open(filename, _O_BINARY | _O_CREAT | _O_WRONLY, _S_IREAD | _S_IWRITE);
 diff --git a/regamedll/game_shared/counter.h b/regamedll/game_shared/counter.h
 index 83fa1d4..84f03ce 100644
 --- a/regamedll/game_shared/counter.h

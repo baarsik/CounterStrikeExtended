@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/user_data_directory.h"
 #include "../public/cse_posix_crt.h"
 
 #include <algorithm>
@@ -54,6 +55,19 @@ inline bool IsGameMapPath(
     }
 
     const auto* suffix = directoryName.c_str() + gameName.size();
+    // A user data directory holds the player's own maps and downloads.
+    if (const char* userData = cse::user_data::Directory()) {
+        constexpr const char* UserDataSuffixes[] = {"", "_downloads"};
+        const auto userGameDirectory = NormalizedPath(std::string(userData) + "/" + gameDirectoryName);
+        for (const auto* overlay : UserDataSuffixes) {
+            auto expected = userGameDirectory;
+            expected += overlay;
+            if (_stricmp(suffix, overlay) == 0 && IsSameMapDirectory(directory, expected)) {
+                return true;
+            }
+        }
+    }
+
     constexpr const char* OverlaySuffixes[] = {"", "_addon", "_hd", "_lv", "_downloads"};
     for (const auto* overlay : OverlaySuffixes) {
         if (_stricmp(suffix, overlay) == 0) {

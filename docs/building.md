@@ -253,6 +253,32 @@ macOS preserves the game directories with native executables and `.dylib`
 modules. GameUI and particleman stay under `valve/cl_dlls/`; Counter-Strike
 resolves them through its fallback search paths.
 
+### macOS user data
+
+The macOS client keeps the runtime directory read-only, so a signed app bundle
+stays sealed. The launcher sets `CSE_USER_DATA_DIR` to
+`~/Library/Application Support/CounterStrikeExtended` (`CounterStrikeExtended Debug`
+for Debug builds), and every file the game writes goes there instead:
+
+```text
+~/Library/Application Support/CounterStrikeExtended/
+  hl.conf
+  platform/config/          GameUI dialog settings
+  errorlogs/
+  cstrike/                  config.cfg, voice_ban.dt, sprays, demos, saves, bot nav files
+  cstrike_downloads/
+  valve/                    the same for Half-Life
+  valve_downloads/
+```
+
+Each writable directory is mounted just before its runtime counterpart, so the
+player's files override the shipped ones and editing a shipped file saves a copy.
+Native modules are never loaded from user data. With a user data directory the
+Steam app ID is passed through the `SteamAppId` environment variable instead of
+`steam_appid.txt`. A `CSE_USER_DATA_DIR` set by the caller takes precedence.
+Windows, the dedicated server and HLTV do not set the variable and keep writing
+beside the runtime.
+
 Required import/static libraries and `.exp` files stay under
 `build/<build-name>/lib/<Configuration>/<target>/`. Objects and incremental-link
 databases stay with target intermediates. Debug symbols and opt-in Release

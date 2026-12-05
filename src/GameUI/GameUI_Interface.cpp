@@ -44,6 +44,7 @@
 #include <sys/stat.h>
 #include "TestScriptController.h"
 #endif
+#include "../common/user_data_directory.h"
 
 #ifdef GetCurrentTime
 #undef GetCurrentTime
@@ -246,16 +247,26 @@ void CGameUI::Start( cl_enginefuncs_s* engineFunctions, int, IBaseSystem* system
 	strcat( configDir, "/" );
 #endif
 	strcat( configDir, "config" );
-	vgui2::filesystem()->AddSearchPath( configDir, "CONFIG" );
+    if (cse::user_data::Directory()) {
+        // Saved dialog settings go to the user data directory; shipped
+        // defaults stay readable from the read-only runtime.
+        const std::string userConfigDir = cse::user_data::Path("platform/config");
+        cse::user_data::EnsureDirectory(userConfigDir);
+        vgui2::filesystem()->AddSearchPath(userConfigDir.c_str(), "CONFIG");
+        vgui2::filesystem()->AddSearchPathNoWrite(configDir, "CONFIG");
+        vgui2::ivgui()->DPrintf("Platform config directory: %s\n", userConfigDir.c_str());
+    } else {
+        vgui2::filesystem()->AddSearchPath(configDir, "CONFIG");
 #ifdef _WIN32
 #ifdef _MSC_VER
 #pragma warning( suppress: 6031 )
 #endif
-	_mkdir( configDir );
+        _mkdir(configDir);
 #else
-	mkdir( configDir, 0777 );
+        mkdir(configDir, 0777);
 #endif
-	vgui2::ivgui()->DPrintf( "Platform config directory: %s\n", configDir );
+        vgui2::ivgui()->DPrintf("Platform config directory: %s\n", configDir);
+    }
 	vgui2::system()->SetUserConfigFile( "InGameDialogConfig.vdf", "CONFIG" );
 	vgui2::localize()->AddFile( vgui2::filesystem(), "resource/platform_%language%.txt" );
 	vgui2::localize()->AddFile( vgui2::filesystem(), "resource/vgui_%language%.txt" );

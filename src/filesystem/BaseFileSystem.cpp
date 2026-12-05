@@ -7,6 +7,7 @@
 
 #include "basefilesystem.h"
 #include "localized_filesystem.h"
+#include "../common/user_data_directory.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -314,6 +315,28 @@ bool CBaseFileSystem::RemoveSearchPath( const char* pPath )
 
 CBaseFileSystem::CSearchPath* CBaseFileSystem::GetWritePath( const char* pathID )
 {
+    if (cse::user_data::Directory()) {
+        // The runtime directory is read-only: never resolve a write to a
+        // read-only path or pack file, even when the path ID names one.
+        CSearchPath* firstWritable = nullptr;
+        const CUtlSymbol lookup(pathID ? pathID : "");
+        for (int i = 0; i < m_SearchPaths.Count(); i++) {
+            CSearchPath* candidate = &m_SearchPaths[i];
+            if (!candidate->m_bAllowWrite || candidate->m_bIsPackFile) {
+                continue;
+            }
+            if (pathID && candidate->m_PathID == lookup) {
+                return candidate;
+            }
+            if (!firstWritable) {
+                firstWritable = candidate;
+            }
+        }
+        if (firstWritable) {
+            return firstWritable;
+        }
+    }
+
 	int iPath = 0;
 	CSearchPath* searchPath = &m_SearchPaths[iPath];
 	while ( searchPath && iPath < m_SearchPaths.Count() && !searchPath->m_bAllowWrite )
@@ -951,7 +974,8 @@ const char* CBaseFileSystem::GetLocalPath( const char* pFileName, char* pLocalPa
 	struct stat buf;
 	for ( int i = 0; i < m_SearchPaths.Count(); i++ )
 	{
-		if ( bDisableUnsafePaths && strstr( m_SearchPaths[i].m_Path.String(), "_downloads" ) )
+		if ( bDisableUnsafePaths && ( strstr( m_SearchPaths[i].m_Path.String(), "_downloads" )
+			|| cse::user_data::Contains( m_SearchPaths[i].m_Path.String() ) ) )
 			continue;
 
 		if ( m_SearchPaths[i].m_bIsPackFile )

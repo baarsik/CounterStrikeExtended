@@ -6,6 +6,7 @@
 #include "../public/native_filesystem_module.h"
 #include "common/icommandline.h"
 #include "public/iregistry.h"
+#include "../common/user_data_directory.h"
 #if defined(__APPLE__) && defined(CSE_NATIVE_RUNTIME_BOOTSTRAP)
 #include "native/MacRuntimeSession.h"
 #endif
@@ -35,6 +36,9 @@
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <pwd.h>
+#include <sysdir.h>
+#include <string>
 #endif
 #endif
 
@@ -303,6 +307,63 @@ bool InitializeMacExecutablePath() {
         separator[1] = '\0';
     } else {
         *separator = '\0';
+    }
+    return true;
+}
+
+// Keeps configuration, downloads, saves and logs out of the signed bundle. A
+// CSE_USER_DATA_DIR inherited from the caller takes precedence.
+bool ConfigureMacUserData() {
+#if defined(_DEBUG)
+    constexpr char UserDataFolder[] = "CounterStrikeExtended Debug";
+#else
+    constexpr char UserDataFolder[] = "CounterStrikeExtended";
+#endif
+    std::string directory;
+    if (const char* inherited = cse::user_data::Directory()) {
+        directory = inherited;
+        if (directory[0] != '/') {
+            // The launcher changes into the runtime directory next, so anchor
+            // a caller-relative path to the caller's working directory.
+            char workingDirectory[LAUNCHER_PATH_LENGTH];
+            if (!getcwd(workingDirectory, sizeof(workingDirectory))) {
+                std::fprintf(stderr, "Unable to resolve the user data directory: %s\n", std::strerror(errno));
+                return false;
+            }
+            directory = std::string(workingDirectory) + "/" + directory;
+        }
+    } else {
+        char searchPath[LAUNCHER_PATH_LENGTH];
+        const sysdir_search_path_enumeration_state state = sysdir_start_search_path_enumeration(
+            SYSDIR_DIRECTORY_APPLICATION_SUPPORT, SYSDIR_DOMAIN_MASK_USER);
+        if (sysdir_get_next_search_path_enumeration(state, searchPath) == 0) {
+            fputs("Unable to locate the user's Application Support directory.\n", stderr);
+            return false;
+        }
+        directory = searchPath;
+        if (!directory.empty() && directory[0] == '~') {
+            const char* home = getenv("HOME");
+            if (!home || !home[0]) {
+                const passwd* account = getpwuid(getuid());
+                home = account ? account->pw_dir : nullptr;
+            }
+            if (!home || !home[0]) {
+                fputs("Unable to locate the user's home directory.\n", stderr);
+                return false;
+            }
+            directory.replace(0, 1, home);
+        }
+        directory += '/';
+        directory += UserDataFolder;
+    }
+    if (!cse::user_data::EnsureDirectory(directory)) {
+        std::fprintf(stderr, "Unable to create the user data directory '%s': %s\n", directory.c_str(),
+            std::strerror(errno));
+        return false;
+    }
+    if (setenv(cse::user_data::EnvironmentVariable, directory.c_str(), 1) != 0) {
+        std::fprintf(stderr, "Unable to publish the user data directory: %s\n", std::strerror(errno));
+        return false;
     }
     return true;
 }
@@ -1045,6 +1106,9 @@ int main( int argc, const char** argv, const char** )
         std::find(nativeArguments.begin(), nativeArguments.end(), "-game") == nativeArguments.end()) {
         nativeArguments.emplace_back("-game");
         nativeArguments.emplace_back(com_gamedir);
+    }
+    if (!ConfigureMacUserData()) {
+        return EXIT_FAILURE;
     }
     // Expand caller-relative response files first, then establish the runtime
     // directory before registry reads and provider calls from module constructors.
