@@ -46,13 +46,13 @@ bool DedicatedModuleSet::Open(const char* root, bool gui, std::string& error) {
     const std::string fontPath = base + "/" + runtime_modules::Vgui1;
     if (!cse_mac_runtime::Session::Admit(enginePath.c_str(), fontPath.c_str(),
                                          cse_mac_runtime::EngineImage::Dedicated)) {
-        error = "Software engine/VGUI cohort mismatch before module constructors";
+        error = "Dedicated engine/VGUI cohort mismatch before module constructors";
         return false;
     }
     engineModule_ = cse_mac_runtime::Session::LoadAdmitted(enginePath.c_str(), fontPath.c_str(),
         cse_mac_runtime::EngineImage::Dedicated, fontModule_);
     if (!engineModule_) {
-        error = "Cannot load admitted software engine";
+        error = "Cannot load admitted dedicated engine";
         return false;
     }
     // Descriptor and mandatory final-retirement boundary precede every factory.
