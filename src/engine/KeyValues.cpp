@@ -841,7 +841,7 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 		else
 		{
 			std::size_t size = std::strlen( value ) + 1;
-			FreeAllocatedValue();
+			child->FreeAllocatedValue();
 			child->AllocateValueBlock( static_cast<int>( size ) );
 			std::memcpy( child->m_pValue, value, size );
 			child->m_iDataType = TYPE_STRING;
