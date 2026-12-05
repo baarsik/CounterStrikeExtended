@@ -10,7 +10,7 @@ namespace render {
 class FrameRecorder;
 class MetalSession;
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 inline void ClearBackendSurfaceMeshes() {
 }
 inline bool UsingMetal() {

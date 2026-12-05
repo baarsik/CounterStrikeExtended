@@ -12,7 +12,7 @@ presentation calls always abort. A
 subprocess test proves all seven bindings abort, including actual `PlayVideo`
 entry at its first `Con_Printf`, before media/device/presentation activity. Crash
 dialogs are disabled only in these fixture processes. No SDL presentation,
-OpenGL, engine sound, or audio-device function is exercised. `SW_RENDERER` selects
+OpenGL, engine sound, or audio-device function is exercised. `CSE_DEDICATED_ENGINE` selects
 the software branch during compilation.
 
 The fixture uses the pinned source-built libwebm, libvpx, libvorbis and libogg

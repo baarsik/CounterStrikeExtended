@@ -25,7 +25,7 @@ if 'CServerRemoteAccess::RetireResponses' in source:
     start = source.index('bool CServerRemoteAccess::RetireResponses() noexcept')
     body += '\n' + source[start:closing_brace(source, source.index('{', start))]
 (out / 'remote_owner.inc').write_text(body)
-command = ['clang++', '-std=c++17', ('-Os' if '--release' in sys.argv else '-O0'), '-UNDEBUG', '-DSW_RENDERER', '-D_vsnprintf=vsnprintf',
+command = ['clang++', '-std=c++17', ('-Os' if '--release' in sys.argv else '-O0'), '-UNDEBUG', '-DCSE_DEDICATED_ENGINE', '-D_vsnprintf=vsnprintf',
            '-I' + str(out), '-I' + str(root / 'src'), '-I' + str(root / 'src/engine'),
            '-I' + str(root / 'src/public'),
            str(root / 'tests/native/software_lifetime/remote_access.cpp'),

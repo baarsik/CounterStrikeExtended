@@ -1,4 +1,4 @@
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 #include "model.h"
 #else
 #include "gl_model.h"

@@ -39,7 +39,7 @@ byte* CM_LeafPAS(int leafnum) {
 }
 
 void Mod_Init() {
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     SW_Mod_Init();
 #endif
     std::memset(mod_novis, ModelVisibility::AllVisible, sizeof(mod_novis));

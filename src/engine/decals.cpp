@@ -3,7 +3,7 @@
 #include <limits>
 #endif
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 
 #include "decals.h"
 #include "draw.h"

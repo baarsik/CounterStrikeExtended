@@ -16,7 +16,7 @@
 #include <cstdlib>
 #include <new>
 
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 #define UTL_ENGINE_ASSERTS
 #endif
 

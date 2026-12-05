@@ -15,7 +15,7 @@
 #include "../common/entity_types.h"
 #include "../common/particledef.h"
 #include "../common/r_efx.h"
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "engine_color.h"
 extern word* host_basepal;
 #endif
@@ -1157,7 +1157,7 @@ void CL_LinkPacketEntities()
 
 		if ( ent->curstate.effects & EF_LIGHT )
 		{
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 			dl = efx.CL_AllocDlight( s1->number );
 			VectorCopy( ent->origin, dl->origin );
 			dl->radius = 200;
@@ -1349,7 +1349,7 @@ void CL_Particle( float* origin, int color, float life, int zpos, int zvel )
 	active_particles = p;
 
 	p->color = (short)color;
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 	p->packedColor = hlRGB( host_basepal, (short)color );
 #else
 	p->packedColor = 0;

@@ -10,7 +10,7 @@
 #include <vector>
 #include <cstring>
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 constexpr int SoftwarePixelBytes = sizeof(unsigned short);
 int r_pixbytes = SoftwarePixelBytes;
 #endif
@@ -46,7 +46,7 @@ int main() {
     assert(ActualHunkTotal(ActualTemporaryHunkPayload(LastWritableFileBytes + TrailingByteReservation)) > 0);
     assert(ActualHunkTotal(ActualTemporaryHunkPayload(LastWritableFileBytes + 1 + TrailingByteReservation)) < 0);
     const std::size_t nativePaletteBytes = ModelLoading::PaletteEntries *
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         sizeof(PackedColorVec);
 #else
         ModelLoading::PaletteChannels;
@@ -91,7 +91,7 @@ int main() {
     texture.width = 1;
     texture.height = 1;
     texture.index = static_cast<int>(textured.size());
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     constexpr std::size_t PaletteExpansion = ModelLoading::ExpandedPaletteBytes - ModelLoading::PaletteBytes;
     header.texturedataindex = static_cast<int>(textured.size());
     header.length = LastCachePayload - PaletteExpansion;
@@ -106,13 +106,13 @@ int main() {
     assert(ModelLoading::Studio(textured.data(), header.length, checked, allocationBytes));
     assert(allocationBytes == LastCachePayload);
     ++header.length;
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
     ++header.texturedataindex;
 #endif
     std::memcpy(textured.data(), &header, sizeof(header));
     assert(!ModelLoading::Studio(textured.data(), header.length, checked, allocationBytes));
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     dspriteframe_t frame{};
     frame.height = 1;
     constexpr int LastFrameWidth = (LastHunkPayload - sizeof(mspriteframe_t)) / SoftwarePixelBytes;

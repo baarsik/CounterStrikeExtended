@@ -29,7 +29,7 @@ tree_and_callback = download[download.index('namespace SteamHTTPTypes'):download
 callback_methods = download[download.index('template <class T, class P> void CMultipleCallResults<T, P>::Run'):
                             download.index('DownloadManager::DownloadManager()')]
 (out / 'download_callbacks.inc').write_text(tree_and_callback + callback_methods)
-command = ['clang++', '-std=c++17', '-DSW_RENDERER', '-DCSE_OWNED_STEAM_PROVIDER',
+command = ['clang++', '-std=c++17', '-DCSE_DEDICATED_ENGINE', '-DCSE_OWNED_STEAM_PROVIDER',
            ('-Os' if '--release' in sys.argv else '-O0'), '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
            '-I' + str(out), str(root / 'tests/native/software_lifetime/steam_callbacks.cpp'),
            '-o', str(out / 'steam_callbacks')]

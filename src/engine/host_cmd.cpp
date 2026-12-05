@@ -3481,7 +3481,7 @@ int SaveGameSlot( const char* pSaveName, const char* pSaveComment )
 	COM_FixSlashes( name );
 	Con_DPrintf( "Saving game to %s...\n", name );
 
-#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) )
+#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) )
 	if ( Q_strcasecmp( pSaveName, "quick" ) || Q_strcasecmp( pSaveName, "autosave" ) )
 #else
 	if ( Q_stricmp( pSaveName, "quick" ) || Q_stricmp( pSaveName, "autosave" ) )
@@ -3559,7 +3559,7 @@ void Host_Savegame_f()
 
 	COM_DefaultExtension( pszSaveName, ".sav" );
 	pszExt = COM_LastFileExtension( pszSaveName );
-#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) )
+#if defined( _WIN32 ) && ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) )
 	if ( !pszExt || Q_strcasecmp( pszExt, "sav" ) )
 #else
 	if ( !pszExt || Q_stricmp( pszExt, "sav" ) )

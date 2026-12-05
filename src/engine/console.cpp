@@ -57,11 +57,7 @@ qboolean con_forcedup; // because no entities to refresh
 qboolean con_debuglog;
 qboolean con_initialized;
 cvar_t console = { "console", "0.0", FCVAR_ARCHIVE };
-#if defined( SW_RENDERER )
-extern float scr_con_current;
-#else
 float scr_con_current;
-#endif
 
 typedef struct
 {

@@ -1,5 +1,5 @@
 #include "gl_model.h"
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
 #endif
 #include "common.h"
@@ -10,7 +10,7 @@
 
 #include <cstdio>
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 extern byte texgammatable[256];
 #endif
 
@@ -38,7 +38,7 @@ void Mod_LoadStudioModel(model_t* mod, void* buffer, int fileBytes) {
         return;
     }
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     if (header.textureindex) {
         std::memcpy(output, input, header.texturedataindex);
         const byte* source = input + header.texturedataindex;

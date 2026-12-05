@@ -1,6 +1,6 @@
 #include "render/backend.h"
 // r_studio.c: routines for setting up to draw 3DStudio models 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 
 #include "r_local.h"
 #include "common.h"

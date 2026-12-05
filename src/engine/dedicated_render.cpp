@@ -73,7 +73,6 @@ float filterBrightness = 1.0f;
 int window_center_x;
 int window_center_y;
 
-float scr_con_current;
 float scr_fov_value = 90.0f;
 float scr_centertime_off;
 int scr_copytop;
@@ -92,9 +91,6 @@ cvar_t r_decals = { "r_decals", "4096" };
 cvar_t sp_decals = { "sp_decals", "4096", FCVAR_ARCHIVE };
 cvar_t mp_decals = { "mp_decals", "300", FCVAR_ARCHIVE };
 cvar_t r_bmodelinterp = { "r_bmodelinterp", "1" };
-cvar_t r_ambient_r = { "r_ambient_r", "0", FCVAR_SPONLY };
-cvar_t r_ambient_g = { "r_ambient_g", "0", FCVAR_SPONLY };
-cvar_t r_ambient_b = { "r_ambient_b", "0", FCVAR_SPONLY };
 
 // The client DLL is the only consumer of the triangle API, and swds never loads it.
 triangleapi_t tri = { TRI_API_VERSION };

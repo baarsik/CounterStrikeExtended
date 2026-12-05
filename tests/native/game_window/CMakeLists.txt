@@ -9,7 +9,7 @@ foreach(mode hardware dedicated)
     "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/common"
     "${CSE_ROOT}/src/external/SDL3/include")
   if(mode STREQUAL dedicated)
-    target_compile_definitions(game_window_${mode} PRIVATE SW_RENDERER)
+    target_compile_definitions(game_window_${mode} PRIVATE CSE_DEDICATED_ENGINE)
   endif()
   if(MSVC)
     target_compile_options(game_window_${mode} PRIVATE /W4 /WX /EHsc)

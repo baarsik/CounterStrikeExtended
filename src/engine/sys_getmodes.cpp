@@ -1,7 +1,7 @@
 #include "render/backend.h"
 #include "../common/sdl3_keyboard.h"
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 
 // swds is the dedicated server engine. It has no renderer and never creates a
 // video mode, so videomode stays null and no display modes are reported.

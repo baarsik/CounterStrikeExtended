@@ -12,7 +12,7 @@
 #include <cstdio>
 
 extern vec3_t r_origin;
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 int vid_stretched;
 #endif
 
@@ -242,7 +242,7 @@ int hudGetScreenInfo( SCREENINFO* pscrinfo )
 
 	pscrinfo->iWidth = (int)vid.width;
 	pscrinfo->iHeight = (int)vid.height;
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 	pscrinfo->iFlags = vid_stretched ? SCRINFO_STRETCHED : 0;
 #else
 	pscrinfo->iFlags = SCRINFO_SCREENFLASH;

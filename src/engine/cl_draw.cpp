@@ -1,4 +1,4 @@
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "r_local.h"
 #include "draw.h"
 #else
@@ -162,7 +162,7 @@ void SPR_Set( HSPRITE sprite, int r, int g, int b )
 
 	gpSprite = SPR_Pointer( list );
 	if ( gpSprite )
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 		UnpackPalette( gSpritePalette, (word*)( (byte*)gpSprite + gpSprite->paloffset ), r, g, b );
 #else
 		qglColor4f( (float)( r / 255.0 ), (float)( g / 255.0 ), (float)( b / 255.0 ), 1.0f );

@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstring>
 
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 extern int r_pixbytes;
 #endif
 
@@ -81,7 +81,7 @@ inline bool Studio(const void* buffer, int fileBytes, studiohdr_t& header, int& 
         return false;
     }
     const byte* data = static_cast<const byte*>(buffer);
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     constexpr std::size_t PaletteExpansion = ExpandedPaletteBytes - PaletteBytes;
     if (!NativeAllocation(header.length, header.numtextures, PaletteExpansion, cse::memory::MaximumCachePayloadBytes)) {
         return false;
@@ -103,7 +103,7 @@ inline bool Studio(const void* buffer, int fileBytes, studiohdr_t& header, int& 
             !Range(header.length, texture.index, pixels + PaletteBytes)) {
             return false;
         }
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         // Software consumes blocks sequentially, independently of each disk texture's index.
         if (sequentialOffset > static_cast<std::size_t>(header.length) ||
             pixels + PaletteBytes > header.length - sequentialOffset) {
@@ -146,7 +146,7 @@ public:
         if (!Take(frame) || !Pixels(LittleLong(frame.width), LittleLong(frame.height), pixels)) {
             return false;
         }
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         if ((r_pixbytes != 1 && r_pixbytes != 2) ||
             !NativeAllocation(sizeof(mspriteframe_t), static_cast<int>(pixels), r_pixbytes)) {
             return false;
@@ -162,7 +162,7 @@ private:
 };
 
 constexpr std::size_t SpritePaletteStorageBytes(unsigned short entries) {
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     return sizeof(entries) + static_cast<std::size_t>(entries) * sizeof(PackedColorVec);
 #else
     // Hardware uploads always read 256 RGB entries, including padding for short disk palettes.
@@ -219,7 +219,7 @@ inline bool Sprite(const void* buffer, int fileBytes) {
                 !NativeAllocation(0, frames, sizeof(float))) {
                 return false;
             }
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
             // Retain the historical group texture-number naming without signed arithmetic overflow.
             constexpr int GroupFrameScale = 100;
             if (i > (INT_MAX - (frames - 1)) / GroupFrameScale) {

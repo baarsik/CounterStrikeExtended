@@ -1,5 +1,5 @@
 // view.c -- player eye positioning
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "r_local.h"
 #else	// !GLQUAKE
 #include "glquake.h"
@@ -220,17 +220,11 @@ void FilterLightParams()
 qboolean V_CheckGamma()
 {
 	static float oldgammavalue, oldlightgamma, oldtexgamma, oldbrightness;
-#if defined( SW_RENDERER )
-	static float ambientr, ambientg, ambientb;
-#endif
 
 	FilterLightParams();
 
 	if ( v_gamma.value == oldgammavalue && v_lightgamma.value == oldlightgamma && v_texgamma.value == oldtexgamma
 		 && v_brightness.value == oldbrightness
-#if defined( SW_RENDERER )
-		 && r_ambient_r.value == ambientr && r_ambient_g.value == ambientg && r_ambient_b.value == ambientb
-#endif
 		 )
 		return FALSE;
 
@@ -240,11 +234,6 @@ qboolean V_CheckGamma()
 	oldlightgamma = v_lightgamma.value;
 	oldtexgamma = v_texgamma.value;
 	oldbrightness = v_brightness.value;
-#if defined( SW_RENDERER )
-	ambientr = r_ambient_r.value;
-	ambientg = r_ambient_g.value;
-	ambientb = r_ambient_b.value;
-#endif
 
 	D_FlushCaches();
 	vid.recalc_refdef = 1; // force a surface cache flush
@@ -272,7 +261,7 @@ V_UpdatePalette
 */
 void V_UpdatePalette()
 {
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 	V_CheckGamma();
 #else
 	int i;
@@ -498,7 +487,7 @@ static void V_SetRefParams( ref_params_t* pparams )
 	pparams->playernum = cl.playernum;
 	pparams->max_entities = cl.max_edicts;
 	pparams->demoplayback = cls.demoplayback;
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 	pparams->hardware = 0;
 	pparams->smoothing = cl.pushmsec;
 #else
@@ -526,7 +515,7 @@ void V_GetRefParams( ref_params_t* pparams )
 	VectorCopy( pparams->punchangle, cl.punchangle );
 	VectorCopy( pparams->viewheight, cl.viewheight );
 
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 	r_refdef.vrect.x = pparams->viewport[0];
 	r_refdef.vrect.y = pparams->viewport[1];
 	r_refdef.vrect.width = pparams->viewport[2];
@@ -538,7 +527,7 @@ void V_GetRefParams( ref_params_t* pparams )
 void V_RenderView()
 {
 	ref_params_t params;
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 	int i;
 #else
 	int viewnum, i;
@@ -558,14 +547,14 @@ void V_RenderView()
 
 	V_SetRefParams( &params );
 
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 	viewnum = 0;
 	do
 #endif
 	{
 		ClientDLL_CalcRefdef( &params );
 
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 		if ( viewnum == 0 )
 #endif
 		{
@@ -594,7 +583,7 @@ void V_RenderView()
 
 		R_PushDlights();
 
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 		if ( viewnum == 0 && r_refdef.onlyClientDraws )
 		{
 			qglClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
@@ -640,11 +629,11 @@ void V_RenderView()
 			VectorCopy( params.viewangles, r_playerViewportAngles );
 		}
 
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 		viewnum++;
 #endif
 	}
-#if !defined( SW_RENDERER )
+#if !defined( CSE_DEDICATED_ENGINE )
 	while ( params.nextView );
 #endif
 }

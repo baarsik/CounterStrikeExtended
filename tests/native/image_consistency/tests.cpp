@@ -273,7 +273,7 @@ public:
     int m_iCurrentTexture = 0;
 };
 #ifdef TEST_SOFTWARE
-#define SW_RENDERER
+#define CSE_DEDICATED_ENGINE
 #endif
 using GLuint = unsigned int;
 void qglDeleteTextures(int count, const GLuint* ids) {

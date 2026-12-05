@@ -1,6 +1,6 @@
 #pragma once
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "const.h"
 #include "mathlib.h"
 #include "quakedef.h"

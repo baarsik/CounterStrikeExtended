@@ -2,7 +2,7 @@
 #if defined(__APPLE__)
 #include "registry.h"
 #endif
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
 #endif
 #include "../public/radar_engine_api.h"
@@ -22,7 +22,7 @@ namespace {
 cse::FractionalMotion s_wheelMotion;
 }
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 
 #include "sys_sdlwind.h"
 
@@ -165,7 +165,7 @@ bool CGame::Shutdown() {
         SDL_DestroyRenderer(m_hSDLRenderer);
     }
     if (m_hSDLGLContext) {
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
         cse::radar::AdvanceGraphicsGeneration();
 #endif
         SDL_GL_DestroyContext(m_hSDLGLContext);
@@ -1320,7 +1320,7 @@ bool CGame::Shutdown() {
         cse::render::ShutdownBackend();
     }
     if (m_hSDLGLContext) {
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
         cse::radar::AdvanceGraphicsGeneration();
 #endif
         SDL_GL_DestroyContext(m_hSDLGLContext);

@@ -1,4 +1,4 @@
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "native_software_lifetime.h"
 #endif
 #include "utlbuffer.h"
@@ -57,7 +57,7 @@ public:
 	void WriteDataRequest( const void* buffer, int bufferSize );
 	int ReadDataResponse( void* buffer, int bufferSize );
 	void SendMessageToAdminUI( const char* message );
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     bool RetireResponses() noexcept;
 #endif
 
@@ -89,7 +89,7 @@ CServerRemoteAccess::~CServerRemoteAccess()
 
 void CServerRemoteAccess::WriteDataRequest( const void* buffer, int bufferSize )
 {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     cse::software_lifetime::Entry entry;
     if (!entry) {
         return;
@@ -145,7 +145,7 @@ void CServerRemoteAccess::WriteDataRequest( const void* buffer, int bufferSize )
 
 int CServerRemoteAccess::ReadDataResponse( void* buffer, int bufferSize )
 {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     cse::software_lifetime::Entry entry;
     if (!entry) {
         return 0;
@@ -437,7 +437,7 @@ void CServerRemoteAccess::RequestValue( int requestID, const char* variable )
 
 void CServerRemoteAccess::SendMessageToAdminUI( const char* message )
 {
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     cse::software_lifetime::Entry entry;
     if (!entry) {
         return;
@@ -451,7 +451,7 @@ void CServerRemoteAccess::SendMessageToAdminUI( const char* message )
 	response.PutString( message );
 }
 
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 bool CServerRemoteAccess::RetireResponses() noexcept {
     if (!cse::software_lifetime::RetirementInProgress()) {
         return false;
@@ -470,14 +470,14 @@ void NotifyDedicatedServerUI( const char* message )
 	g_ServerRemoteAccess.SendMessageToAdminUI( message );
 }
 
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "../public/native_dedicated_abi.h"
 extern "C" __attribute__((visibility("default"))) const cse::abi::Descriptor* CseGetGameServerDataAbiV1() {
     return &cse::dedicated_abi::Admin;
 }
 #endif
 
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 bool cse::software_lifetime::RetireRemoteAccess() noexcept {
     return g_ServerRemoteAccess.RetireResponses();
 }

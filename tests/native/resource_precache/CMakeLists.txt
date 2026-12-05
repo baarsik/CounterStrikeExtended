@@ -17,7 +17,7 @@ foreach(renderer hw sw)
         "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/common" "${CSE_ROOT}/src/public"
         "${CSE_ROOT}/src/pm_shared" "${CSE_ROOT}/src/cl_dll" "${CSE_ROOT}/src/utils/vgui/include")
     if(renderer STREQUAL "sw")
-        target_compile_definitions(resource_precache_${renderer} PRIVATE SW_RENDERER)
+        target_compile_definitions(resource_precache_${renderer} PRIVATE CSE_DEDICATED_ENGINE)
     endif()
     if(MSVC)
         target_compile_definitions(resource_precache_${renderer} PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)

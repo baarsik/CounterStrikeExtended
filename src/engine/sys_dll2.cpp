@@ -2,7 +2,7 @@
 #if defined(__APPLE__)
 #include "native_socket_lifetime.h"
 #endif
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "native_software_lifetime.h"
 #include "VGui1NativeRuntime.h"
 #endif
@@ -27,7 +27,7 @@ cse::NativeGameInitState cse::nativeGameInit;
 #include "../public/steam_service.h"
 #endif
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -73,7 +73,6 @@ cse::NativeGameInitState cse::nativeGameInit;
 #if defined(_WIN32)
 #include <eh.h>
 #endif
-#include "surface_backend_config.h"
 #if defined(__APPLE__)
 #include "../public/native_dedicated_lifetime.h"
 #include "../public/native_dedicated_abi.h"
@@ -259,13 +258,7 @@ extern int			Win32AtLeastV4;
 
 qboolean g_bIsWin95;
 qboolean g_bIsWin98;
-int gHasMMXTechnology;
-void ( *VID_FlipScreen )();
-int ( *D_SurfaceCacheForRes )( int width, int height );
 void ( *Launcher_ConsolePrintf )( char* format, ... );
-CseVideoDC maindc;
-CseVideoContext baseRC;
-CseGLModule g_hOpenGL;
 char*		argv[MAX_NUM_ARGVS];
 qboolean	g_bPrintingKeepAliveDots;
 const char*	szReslistsExt = ".lst";
@@ -289,42 +282,6 @@ CEngineAPI::~CEngineAPI()
 
 CDedicatedServerAPI::~CDedicatedServerAPI()
 {
-}
-
-void Sys_VID_FlipScreen()
-{
-	videomode->FlipScreen();
-}
-
-int Sys_GetSurfaceCacheSize(int width, int height) {
-    constexpr int kMaximumSoftwareWidth = 5120;
-    constexpr int kMaximumSoftwareHeight = 1600;
-    constexpr std::int64_t kCacheBaseBytes = 2953728;
-    constexpr std::int64_t kCacheBytesPerPixel = 6;
-    constexpr std::int64_t kSmallBufferLimit = 64001;
-    constexpr int kSmallSurfaceCacheBytes = 3145728;
-    constexpr int kBytesPerKibibyte = 1024;
-    if (width <= 0 || height <= 0 || width > kMaximumSoftwareWidth || height > kMaximumSoftwareHeight) {
-        return 0;
-    }
-    const int parameter = COM_CheckParm("-surfcachesize");
-    if (parameter) {
-        if (parameter + 1 >= com_argc) {
-            return 0;
-        }
-        char *end = nullptr;
-        const long long kibibytes = std::strtoll(com_argv[parameter + 1], &end, 10);
-        if (end == com_argv[parameter + 1] || *end != '\0' || kibibytes <= 0 ||
-            kibibytes > INT_MAX / kBytesPerKibibyte) {
-            return 0;
-        }
-        return static_cast<int>(kibibytes) * kBytesPerKibibyte;
-    }
-    const std::int64_t pixels = static_cast<std::int64_t>(height) * width;
-    if (sizeof(short) * pixels < kSmallBufferLimit) {
-        return kSmallSurfaceCacheBytes;
-    }
-    return static_cast<int>(kCacheBaseBytes + kCacheBytesPerPixel * pixels);
 }
 
 void Legacy_Sys_Printf( char* format, ... )
@@ -352,19 +309,11 @@ void Legacy_MP3subsys_Resume_Audio()
 
 void Sys_SetupLegacyAPIs()
 {
-	VID_FlipScreen = Sys_VID_FlipScreen;
-	D_SurfaceCacheForRes = Sys_GetSurfaceCacheSize;
 	Launcher_ConsolePrintf = Legacy_Sys_Printf;
 }
 
 void Sys_InitLauncherInterface()
 {
-    gHasMMXTechnology = CsePackedSurfaceLightingAvailable();
-#if defined(_WIN32)
-	g_hOpenGL = GetModuleHandleA( "opengl32.dll" );
-#endif
-	VID_FlipScreen = Sys_VID_FlipScreen;
-	D_SurfaceCacheForRes = Sys_GetSurfaceCacheSize;
 	Launcher_ConsolePrintf = Legacy_Sys_Printf;
 }
 
@@ -716,13 +665,13 @@ void Sys_GetCDKey(char *key, int *length, int *dedicatedServer) {
     }
 }
 
-int Sys_InitGame( char*, char*, void* windowAddress, int dedicatedServer )
+int Sys_InitGame( char*, char*, void*, int dedicatedServer )
 {
 	host_initialized = false;
 	if ( dedicatedServer == 0 )
 	{
-		pmainwindow = (SDL_Window**)windowAddress;
-		videomode->UpdateWindowPosition();
+		// swds hosts only dedicated servers. CEngineAPI::Run refuses the client before it reaches this point.
+		return 0;
 	}
 
 	g_bIsDedicatedServer = dedicatedServer;
@@ -1253,7 +1202,6 @@ EXPOSE_SINGLE_INTERFACE( CGameUIFuncs, IGameUIFuncs, "VENGINE_GAMEUIFUNCS_VERSIO
 #if defined(_WIN32)
 #include <eh.h>
 #endif
-#include "surface_backend_config.h"
 #include <clocale>
 #include <cstdint>
 
@@ -1463,7 +1411,6 @@ extern SDL_Window** pmainwindow;
 
 qboolean g_bIsWin95;
 qboolean g_bIsWin98;
-int gHasMMXTechnology;
 void ( *VID_FlipScreen )();
 int ( *D_SurfaceCacheForRes )( int width, int height );
 void ( *Launcher_ConsolePrintf )( char* format, ... );
@@ -1498,7 +1445,7 @@ CDedicatedServerAPI::~CDedicatedServerAPI()
 
 void Sys_VID_FlipScreen()
 {
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
     if (cse::render::UsingMetal()) {
         cse::render::PresentBackendFrame(Cvar_VariableValue("gl_vsync") > 0, COM_CheckParm("-stretchaspect") == 0);
         return;
@@ -1552,7 +1499,6 @@ void Sys_SetupLegacyAPIs()
 
 void Sys_InitLauncherInterface()
 {
-    gHasMMXTechnology = CsePackedSurfaceLightingAvailable();
 #if defined(_WIN32)
 	g_hOpenGL = GetModuleHandleA( "opengl32.dll" );
 #else

@@ -1,5 +1,5 @@
 #include "gl_model.h"
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
 #endif
 #include "common.h"
@@ -28,7 +28,7 @@ constexpr std::size_t SpriteFrameTypeOffset = 810;
 constexpr std::size_t SpriteFrameOffset = 814;
 constexpr std::size_t SpriteGroupCountOffset = 814;
 constexpr std::size_t SpriteFirstIntervalOffset = 818;
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 constexpr int FixtureTextureNumber = 17;
 constexpr int StudioTextureWidth = 4;
 constexpr byte ReusedCacheByte = 0x5a;
@@ -50,7 +50,7 @@ static std::vector<byte> uploadedPalette;
 byte texgammatable[PaletteEntries];
 model_t* loadmodel;
 char loadname[32] = "fixture";
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
 int r_pixbytes = 1;
 #else
 byte* pspritepal;
@@ -85,12 +85,12 @@ void* Hunk_AllocName(int bytes, const char*) {
 }
 void* Cache_Alloc(cache_user_t* cache, int bytes, const char* name) {
     cache->data = Hunk_AllocName(bytes, name);
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
     cacheAllocationBytes = bytes;
 #endif
     return cache->data;
 }
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 int GL_LoadTexture(char*, GL_TEXTURETYPE, int width, int height, byte* pixels, int, int, byte* palette) {
     ++uploads;
     if (!expectedStudioPixels.empty()) {
@@ -223,7 +223,7 @@ static void Reset() {
     memory.clear();
     uploadedPixels.clear();
     uploadedPalette.clear();
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
     uploadCacheAction = UploadCacheAction::None;
     mutateUploadPalette = false;
     cacheAllocationBytes = 0;
@@ -265,7 +265,7 @@ static void Valid(bool studio, std::vector<byte> bytes, byte expectedPixel = Fix
         if (header->numtextures) {
             mstudiotexture_t texture;
             std::memcpy(&texture, static_cast<byte*>(model.cache.data) + header->textureindex, sizeof(texture));
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
             const byte* output = static_cast<byte*>(model.cache.data) + texture.index;
             assert(output[0] == FixturePixel);
             word palette[4];
@@ -287,7 +287,7 @@ static void Valid(bool studio, std::vector<byte> bytes, byte expectedPixel = Fix
             frame = group->frames[1];
         }
         assert(frame->width == 1 && frame->height == 1);
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
         assert(frame->pixels[0] == expectedPixel);
         const byte* palette = static_cast<byte*>(model.cache.data) + sprite->paloffset;
         PackedColorVec color;
@@ -320,7 +320,7 @@ static void ShortSpritePalettes() {
     std::puts("PASS short sprite palettes and truncated prefixes");
 }
 
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
 static std::vector<byte> TwoTextureStudio(bool overlappingPalette) {
     constexpr int TextureCount = 2;
     studiohdr_t header{};
@@ -425,7 +425,7 @@ int main(int argc, char** argv) {
         ShortSpritePalettes();
         return 0;
     }
-#if !defined(SW_RENDERER)
+#if !defined(CSE_DEDICATED_ENGINE)
     if (selected == "studio-palette-overlap") {
         StudioUploadInteractions(true, UploadCacheAction::None);
         return 0;
@@ -450,7 +450,7 @@ int main(int argc, char** argv) {
     Valid(false, Sprite(false, PaletteEntries + 1));
     Valid(false, Sprite(true, SHRT_MAX));
     ShortSpritePalettes();
-#if defined(SW_RENDERER)
+#if defined(CSE_DEDICATED_ENGINE)
     auto softwareSequentialTexture = Studio(true);
     Put(softwareSequentialTexture, sizeof(studiohdr_t) + offsetof(mstudiotexture_t, index), 0);
     Valid(true, softwareSequentialTexture);
@@ -533,7 +533,7 @@ int main(int argc, char** argv) {
     auto missingTable = Studio(true);
     Put(missingTable, offsetof(studiohdr_t, textureindex), 0);
     Reject(true, missingTable);
-#if defined(SW_RENDERER) && !defined(MODEL_LOADING_BASELINE)
+#if defined(CSE_DEDICATED_ENGINE) && !defined(MODEL_LOADING_BASELINE)
     // A declared native allocation must fail before any access to the fictitious large file extent.
     auto oversizedExpansion = Studio(true);
     Put(oversizedExpansion, offsetof(studiohdr_t, length), INT_MAX);

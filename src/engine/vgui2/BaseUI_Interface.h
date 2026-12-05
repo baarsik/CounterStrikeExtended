@@ -7,7 +7,7 @@
 #include "../iclientvgui.h"
 
 #include <cstdint>
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
 #include "../../public/native_vgui_completion.h"
 #endif
 #include "../../public/native_gameui_retirement.h"
@@ -63,7 +63,7 @@ private:
 	bool				m_bHidingGameUI;
 #if INTPTR_MAX > INT32_MAX
     std::unique_ptr<IHTMLChromeController> m_nativeChromeController;
-#if defined(__APPLE__) && defined(SW_RENDERER)
+#if defined(__APPLE__) && defined(CSE_DEDICATED_ENGINE)
     const cse::vgui_completion::Api* m_nativeCompletion = nullptr;
 #endif
     const cse::gameui_lifetime::RetirementV1* m_nativeRetirement = nullptr;

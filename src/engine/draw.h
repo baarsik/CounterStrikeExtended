@@ -1,6 +1,6 @@
 #pragma once
 
-#if defined( SW_RENDERER )
+#if defined( CSE_DEDICATED_ENGINE )
 #include "model.h"
 #include "render.h"
 #include "r_shared.h"

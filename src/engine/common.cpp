@@ -43,7 +43,7 @@
 #endif
 #endif
 
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 #include <cassert>
 #endif
 
@@ -1454,7 +1454,7 @@ std::uint32_t MSG_PeekBits( int numBits )
 
 int MSG_ReadBitData( void* destination, int length )
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitReading(), 1370 );
 #endif
 	byte* output = static_cast<byte*>( destination );
@@ -1499,7 +1499,7 @@ float MSG_ReadBitAngle( int numbits )
 
 float MSG_ReadBitCoord()
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitReading(), 1388 );
 #endif
 	constexpr int COORDINATE_INTEGER_BITS = 12;
@@ -1512,7 +1512,7 @@ float MSG_ReadBitCoord()
 	int negative = MSG_ReadOneBit();
 	if ( integer )
 	{
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 		integer = static_cast<int>( MSG_ReadBits( COORDINATE_INTEGER_BITS ) );
 #else
 		integer = static_cast<int>( MSG_ReadBits_0( COORDINATE_INTEGER_BITS ) );
@@ -1520,7 +1520,7 @@ float MSG_ReadBitCoord()
 	}
 	if ( fraction )
 	{
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 		fraction = static_cast<int>( MSG_ReadBits( COORDINATE_FRACTION_BITS ) );
 #else
 		fraction = static_cast<int>( MSG_ReadBits_0( COORDINATE_FRACTION_BITS ) );
@@ -1534,7 +1534,7 @@ float MSG_ReadBitCoord()
 
 void MSG_ReadBitVec3Coord( vec_t* coordinates )
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitReading(), 1432 );
 #endif
 	int x = MSG_ReadOneBit();
@@ -1550,7 +1550,7 @@ void MSG_ReadBitVec3Coord( vec_t* coordinates )
 
 char* MSG_ReadBitString()
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitReading(), 1350 );
 #endif
 	constexpr int BIT_STRING_BUFFER_SIZE = 8192;
@@ -1696,7 +1696,7 @@ void MSG_WriteSBits( int data, int numbits )
 
 void MSG_WriteBitData( void* source, int length )
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitWriting(), 1109 );
 #endif
 	const byte* input = static_cast<const byte*>( source );
@@ -1709,7 +1709,7 @@ void MSG_WriteBitData( void* source, int length )
 
 void MSG_WriteBitString( const char* text )
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitWriting(), 1093 );
 #endif
 	byte character = static_cast<byte>( *text );
@@ -1738,7 +1738,7 @@ void MSG_WriteBitCoord( float coordinate )
 	int shifted = static_cast<int>( static_cast<std::uint32_t>( truncated ) << 3 );
 	std::uint32_t fraction = MSG_CoordinateMagnitude( shifted ) & 7u;
 	qboolean negative = coordinate <= -COORDINATE_RESOLUTION;
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitWriting(), 1414 );
 #endif
 	MSG_WriteOneBit( static_cast<int>( integer ) );
@@ -1755,7 +1755,7 @@ void MSG_WriteBitCoord( float coordinate )
 
 void MSG_WriteBitVec3Coord( const vec_t* coordinates )
 {
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( MSG_IsBitWriting(), 1450 );
 #endif
 	constexpr float COORDINATE_RESOLUTION = 0.125f;
@@ -2438,7 +2438,7 @@ void COM_ExtendedExplainDisconnection( qboolean print, const char* format, ... )
 void MSG_WriteUsercmd( sizebuf_t* buffer, usercmd_t* to, usercmd_t* from )
 {
 	delta_t** ppdesc = DELTA_LookupRegistration( const_cast<char*>( "usercmd_t" ) );
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( ppdesc && *ppdesc, 871 );
 #endif
 	MSG_StartBitWriting( buffer );
@@ -2449,7 +2449,7 @@ void MSG_WriteUsercmd( sizebuf_t* buffer, usercmd_t* to, usercmd_t* from )
 void MSG_ReadUsercmd( usercmd_t* to, usercmd_t* from )
 {
 	delta_t* pdesc = SV_LookupDelta( const_cast<char*>( "usercmd_t" ) );
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	ASSERT_AT( pdesc, 1748 );
 #endif
 	MSG_StartBitReading( &net_message );
@@ -2586,7 +2586,7 @@ void COM_ExplainDisconnection( qboolean print, const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( string, sizeof( string ), format, arguments );
 	va_end( arguments );
-#if ( defined( HL25_HW_ENGINE ) || defined( SW_RENDERER ) ) && defined( _WIN32 )
+#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
 	Q_strncpy( gszDisconnectReason, string, DISCONNECT_REASON_BYTES - 1 );
 #else
 	std::strncpy( gszDisconnectReason, string, DISCONNECT_REASON_BYTES - 1 );

@@ -128,7 +128,7 @@ add_test(NAME actual_startup_command_roundtrip COMMAND "${Python3_EXECUTABLE}"
 # The host fixture uses the production mandatory whole-image gate; only resource owners are controlled.
 foreach(target fixture_engine fixture_missing_retire)
   target_sources(${target} PRIVATE "${SDK}/engine/native_software_lifetime.cpp" "${SDK}/engine/native_socket_lifetime.cpp")
-  target_compile_definitions(${target} PRIVATE SW_RENDERER)
+  target_compile_definitions(${target} PRIVATE CSE_DEDICATED_ENGINE)
 endforeach()
 
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../network_platform/extract_functions.py"

@@ -45,17 +45,17 @@ draw = source('engine/draw.cpp')
 gl_draw = source('engine/gl_draw.cpp')
 decals = source('engine/decals.cpp')
 wad = source('engine/wad.cpp')
-builders = '#if defined(SW_RENDERER)\n' + functions(draw, 'Draw_MiptexTexture')[0]
+builders = '#if defined(CSE_DEDICATED_ENGINE)\n' + functions(draw, 'Draw_MiptexTexture')[0]
 builders += '\n#else\n' + functions(gl_draw, 'Draw_MiptexTexture')[0] + '\n#endif\n'
 (args.output / 'builders.inc').write_text(builders)
 validators = functions(decals, 'Draw_ValidateCustomLogo')
 assert len(validators) == 2
-(args.output / 'logo_validation.inc').write_text('#if defined(SW_RENDERER)\n' + validators[0]
+(args.output / 'logo_validation.inc').write_text('#if defined(CSE_DEDICATED_ENGINE)\n' + validators[0]
     + '\n#else\n' + validators[1] + '\n#endif\n')
 custom_names = ['Draw_AllocateCacheSpace', 'Draw_CacheWadHandler', 'Draw_FreeWad', 'Draw_CustomCacheWadInit',
                 'Draw_CacheByIndex', 'CustomDecal_Init', 'CustomDecal_Validate',
                 'Draw_CacheLoadFromCustom', 'Draw_CustomCacheGet']
-parts = ['#if defined(SW_RENDERER)\n']
+parts = ['#if defined(CSE_DEDICATED_ENGINE)\n']
 for name in custom_names:
     bodies = functions(decals, name)
     assert len(bodies) == 2, (name, len(bodies))
