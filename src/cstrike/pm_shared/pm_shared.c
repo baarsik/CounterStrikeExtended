@@ -24,6 +24,7 @@
 #include "pm_movevars.h"
 #include "pm_debug.h"
 #include <stdio.h>  // NULL
+#include <stdlib.h> // atof
 #include <math.h>   // sqrt
 #include <string.h> // strcpy
 #include <ctype.h>  // isspace
@@ -773,6 +774,13 @@ void PM_FixupGravityVelocity ()
 	PM_CheckVelocity();
 }
 
+static float PM_StaminaRestoreRate(void) {
+    if (!pmove->PM_Info_ValueForKey) {
+        return 0.0f;
+    }
+    return (float)atof(pmove->PM_Info_ValueForKey(pmove->physinfo, CSE_STAMINA_RESTORE_RATE_KEY));
+}
+
 static qboolean PM_UsesReGameDLLMovement(void) {
     return !pmove->server && pmove->PM_Info_ValueForKey &&
         strcmp(pmove->PM_Info_ValueForKey(pmove->physinfo, CSE_REGAMEDLL_MOVEMENT_KEY),
@@ -1049,8 +1057,15 @@ void PM_WalkMove ()
         const double millisecondsPerSecond = 1000.0;
         const double fullStaminaPercent = 100.0;
         const double staminaPenaltyPercentPerSecond = 19.0;
-        const float retention = (float)((fullStaminaPercent - pmove->fuser2 / millisecondsPerSecond *
+        float retention = (float)((fullStaminaPercent - pmove->fuser2 / millisecondsPerSecond *
             staminaPenaltyPercentPerSecond) / fullStaminaPercent);
+        const float staminaRestoreRate = PM_StaminaRestoreRate();
+        if (staminaRestoreRate > 0.0f) {
+            // Match ReGameDLL: apply the per-frame slowdown as if commands ran at the given rate.
+            const float referenceFrametime = 1.0f / staminaRestoreRate;
+            const float frametimeRatio = pmove->frametime / referenceFrametime;
+            retention = (float)pow(retention, frametimeRatio);
+        }
         pmove->velocity[0] *= retention;
         pmove->velocity[1] *= retention;
     }

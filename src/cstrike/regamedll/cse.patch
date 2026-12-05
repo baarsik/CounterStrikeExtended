@@ -169,6 +169,45 @@ index 70cdd7d..d934c1e 100644
  
  		return GET_PRIVATE<CBaseEntity>(pEdict);
  	}
+diff --git a/regamedll/dlls/client.cpp b/regamedll/dlls/client.cpp
+index daee11d..fcc8b98 100644
+--- a/regamedll/dlls/client.cpp
++++ b/regamedll/dlls/client.cpp
+@@ -5016,6 +5016,26 @@ int EXT_FUNC GetWeaponData(edict_t *pEdict, struct weapon_data_s *info)
+ 	return 1;
+ }
+ 
++// Publishes mp_stamina_restore_rate in the player's physics info so CSE clients predict the
++// same frame-rate-scaled landing slowdown. Keep the key in sync with CSE_STAMINA_RESTORE_RATE_KEY
++// in cstrike/pm_shared/movement_timing.h.
++static void CSE_SyncStaminaRestoreRate(const edict_t *ent)
++{
++	constexpr const char *staminaRestoreRateKey = "_cse_srr";
++	constexpr size_t maxRateLength = 32;
++
++	char rate[maxRateLength] = "";
++	if (stamina_restore_rate.value > 0.0f)
++	{
++		Q_snprintf(rate, sizeof(rate), "%g", stamina_restore_rate.value);
++	}
++
++	if (Q_strcmp(g_engfuncs.pfnGetPhysicsKeyValue(ent, staminaRestoreRateKey), rate) != 0)
++	{
++		SET_PHYSICS_KEY_VALUE(ent, staminaRestoreRateKey, rate);
++	}
++}
++
+ // Data sent to current client only engine sets cd to 0 before calling.
+ void EXT_FUNC UpdateClientData(const edict_t *ent, int sendweapons, struct clientdata_s *cd)
+ {
+@@ -5055,6 +5075,7 @@ void EXT_FUNC UpdateClientData(const edict_t *ent, int sendweapons, struct clien
+ 	cd->flSwimTime = pev->flSwimTime;
+ 	cd->waterjumptime = int(pev->teleport_time);
+ 
++	CSE_SyncStaminaRestoreRate(ent);
+ 	Q_strlcpy(cd->physinfo, ENGINE_GETPHYSINFO(ent));
+ 
+ 	cd->maxspeed = pev->maxspeed;
 diff --git a/regamedll/dlls/effects.h b/regamedll/dlls/effects.h
 index 64f512b..4d15e4d 100644
 --- a/regamedll/dlls/effects.h
@@ -362,6 +401,20 @@ index d30acdb..836e026 100644
  };
  
  class CFuncTankGun: public CFuncTank
+diff --git a/regamedll/dlls/game.cpp b/regamedll/dlls/game.cpp
+index 7f3e810..0363836 100644
+--- a/regamedll/dlls/game.cpp
++++ b/regamedll/dlls/game.cpp
+@@ -194,7 +194,8 @@ cvar_t vote_flags              = { "mp_vote_flags", "km", 0, 0.0f, nullptr };
+ cvar_t votemap_min_time        = { "mp_votemap_min_time", "180", 0, 180.0f, nullptr };
+ 
+ cvar_t flymove_method          = { "mp_flymove_method", "0", 0, 0.0f, nullptr };
+-cvar_t stamina_restore_rate    = { "mp_stamina_restore_rate", "0", 0, 0.f, nullptr };
++// CSE scales the landing slowdown to the legacy 100 FPS reference so high frame rates keep bunny hops.
++cvar_t stamina_restore_rate    = { "mp_stamina_restore_rate", "100", 0, 100.f, nullptr };
+ 
+ cvar_t logkills                = { "mp_logkills", "1", FCVAR_SERVER, 0.0f, nullptr };
+ cvar_t randomspawn             = { "mp_randomspawn", "0", FCVAR_SERVER, 0.0f, nullptr };
 diff --git a/regamedll/dlls/ggrenade.cpp b/regamedll/dlls/ggrenade.cpp
 index c130729..3dcc342 100644
 --- a/regamedll/dlls/ggrenade.cpp

@@ -30,7 +30,13 @@ static void Require(int condition, const char* message) {
     }
 }
 
+static const char staminaRatePrefix[] = "srr:";
+
 static const char* PhysicsInfo(const char* info, const char* key) {
+    if (strcmp(key, CSE_STAMINA_RESTORE_RATE_KEY) == 0) {
+        const size_t prefixLength = sizeof(staminaRatePrefix) - 1;
+        return strncmp(info, staminaRatePrefix, prefixLength) == 0 ? info + prefixLength : "";
+    }
     // An older CSE server may still send its private movement flag.
     if (strcmp(key, "_cse_pmove") == 0) {
         return info;
@@ -83,6 +89,17 @@ static void ResetMovement(unsigned char milliseconds, int oldCseFlag) {
 
 static float RunStamina(unsigned char milliseconds, int steps, int oldCseFlag) {
     ResetMovement(milliseconds, oldCseFlag);
+    movement.velocity[0] = 250.0f;
+    movement.fuser2 = 650.0f;
+    for (int step = 0; step < steps; ++step) {
+        PM_WalkMove();
+    }
+    return movement.velocity[0];
+}
+
+static float RunScaledStamina(unsigned char milliseconds, int steps, const char* staminaRestoreRate) {
+    ResetMovement(milliseconds, 0);
+    snprintf(movement.physinfo, sizeof(movement.physinfo), "%s%s", staminaRatePrefix, staminaRestoreRate);
     movement.velocity[0] = 250.0f;
     movement.fuser2 = 650.0f;
     for (int step = 0; step < steps; ++step) {
@@ -220,6 +237,16 @@ int main(void) {
     const float stockShortSteps = RunStamina(1, 10, 0);
     Require(stockShortSteps < baseline, "stock stamina must apply its penalty per movement step");
     Require(RunStamina(1, 10, 1) == stockShortSteps, "the old server flag changed stock stamina prediction");
+
+    // A server with mp_stamina_restore_rate 100 slows a landing by the same amount at any frame rate.
+    const float scaledTolerance = 0.01f;
+    Require(fabsf(RunScaledStamina(10, 1, "100") - baseline) < scaledTolerance,
+            "a rate of 100 should match legacy stamina at 100 FPS");
+    Require(fabsf(RunScaledStamina(1, 10, "100") - baseline) < scaledTolerance,
+            "a rate of 100 should keep 1000 FPS stamina loss equal to 100 FPS over the same time");
+    Require(fabsf(RunScaledStamina(4, 5, "100") - RunScaledStamina(5, 4, "100")) < scaledTolerance,
+            "scaled stamina loss should depend on elapsed time, not on command count");
+    Require(RunScaledStamina(1, 10, "0") == stockShortSteps, "a rate of 0 should keep stock stamina prediction");
 
     Require(RunRamp(1, 0) == 0.0f, "expected a legacy repeated-plane stall");
     Require(RunRamp(1, 1) == 0.0f, "the old server flag changed stock ramp prediction");
