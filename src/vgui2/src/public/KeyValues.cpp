@@ -1082,7 +1082,7 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 				continue;
 			}
 
-			FreeAllocatedValue();
+			dat->FreeAllocatedValue();
 			length = (unsigned int)strlen( value ) + 1;
 			dat->AllocateValueBlock( (int)length );
 			memcpy( dat->m_sValue, value, length );
