@@ -383,6 +383,12 @@ void FavoriteMoves() {
     CHECK(model.MoveFavorite(70, to, from) == FavoriteMove::Missing);
     CHECK(model.MoveFavorite(10, to, to) == FavoriteMove::Moved && store.records[1].flags == k_unFavoriteFlagFavorite);
     CHECK(model.MoveFavorite(10, to, {}) == FavoriteMove::Failed);
+    // keepFrom adds the new endpoint for a shared old endpoint, but never for a removed one.
+    const Address third{0x0a000003U, 27017, 27017};
+    CHECK(model.MoveFavorite(10, to, third, true) == FavoriteMove::Moved);
+    CHECK(store.records[1].flags == k_unFavoriteFlagFavorite && store.records.back().address == third);
+    CHECK(model.MoveFavorite(10, from, {0x0a000004U, 27018, 27018}, true) == FavoriteMove::Missing);
+    CHECK(store.records.back().address == third);
     store.failing = true;
     CHECK(model.MoveFavorite(10, to, from) == FavoriteMove::Failed);
     // A failed read must never look like a removed favorite.

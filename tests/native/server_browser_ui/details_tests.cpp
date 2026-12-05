@@ -232,6 +232,20 @@ int main(int argc, char **argv) {
             Require(pass(sync) && hosts[0].address == Address{Local.ip, 27017, 27018},
                     "shared endpoint name did not move");
             Require(flags(Other) == k_unFavoriteFlagFavorite, "shared endpoint lost its favorite");
+            // A shared endpoint removed outside the browser is not added back.
+            Require(model.RemoveFavorite(10, Other) && model.RemoveFavorite(10, {Local.ip, 27017, 27018}),
+                    "favorite removal failed");
+            hosts = {{10, "localhost", 0, Other}, {10, "gone.invalid", 27017, Other}};
+            Require(pass(sync) && hosts.size() == 1 && hosts[0].host == "gone.invalid",
+                    "removed shared favorite kept its name");
+            Require(!flags({Local.ip, 27017, 27018}), "removed shared favorite was added back");
+            // Test servers stores the advertised connection port with the typed query port; both stay.
+            constexpr Address Probed{0x0a000001U, 27015, 27016};
+            Require(model.AddFavorite(10, Probed), "probed favorite setup failed");
+            hosts = {{10, "localhost", 27016, Probed}};
+            Require(pass(sync) && hosts[0].address == Address{Local.ip, 27015, 27016},
+                    "typed query port replaced the advertised connection port");
+            Require(!pass(sync), "an unchanged probed favorite moved again");
             sync.Start(hosts);
             Require(sync.BeginClose() && !sync.Running(), "favorite host sync did not retire");
         } else if (name == "history-flag") {

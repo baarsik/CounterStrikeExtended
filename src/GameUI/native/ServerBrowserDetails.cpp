@@ -278,29 +278,21 @@ struct FavoriteHostSync::State {
             return false;
         }
         auto &record = *found;
-        Address resolved = *result;
-        if (!resolved.connectionPort) {
-            // No typed port and no SRV record: keep the port the favorite was added with.
-            resolved.connectionPort = record.address.connectionPort;
-        }
-        const bool samePort = resolved.connectionPort == record.address.connectionPort;
+        // The resolver reports the typed or SRV port in both fields. It was the query port that Add Server
+        // probed, so the stored endpoint keeps its own ports, including a connection port the server
+        // advertised, until an SRV record publishes another port.
+        const uint16_t port = result->connectionPort;
+        const bool samePort = !port || port == record.address.queryPort;
+        const Address resolved = samePort ? Address{result->ip, record.address.connectionPort, record.address.queryPort} :
+            Address{result->ip, port, port};
         if (samePort && std::find(addresses.begin(), addresses.end(), record.address.ip) != addresses.end()) {
             return false;
         }
-        // A query port found by probing stays valid while the connection port is unchanged.
-        resolved.queryPort = samePort ? record.address.queryPort : resolved.connectionPort;
+        // When another name still uses the old endpoint, only add the new one.
         const bool shared = std::any_of(hosts.begin(), hosts.end(), [&](const FavoriteHost &other) {
             return &other != &record && other.app == record.app && other.address == record.address;
         });
-        if (shared) {
-            // Another name still uses the old endpoint, so only add the new one.
-            if (!model.AddFavorite(record.app, resolved)) {
-                return false;
-            }
-            record.address = resolved;
-            return true;
-        }
-        switch (model.MoveFavorite(record.app, record.address, resolved)) {
+        switch (model.MoveFavorite(record.app, record.address, resolved, shared)) {
         case FavoriteMove::Moved:
             record.address = resolved;
             return true;

@@ -802,7 +802,7 @@ struct ServerBrowserModel::State {
         Retire();
         return write.ok;
     }
-    FavoriteMove MoveFavorite(AppId_t app, Address from, Address to) {
+    FavoriteMove MoveFavorite(AppId_t app, Address from, Address to, bool keepFrom) {
         Check();
         if (closing || app == 0 || !ValidAddress(from) || !ValidAddress(to) || !services.favorites) {
             status.actionError = "Favorite/history service or address unavailable";
@@ -830,7 +830,7 @@ struct ServerBrowserModel::State {
         if (!Favorite(app, to, k_unFavoriteFlagFavorite, 0, false)) {
             return FavoriteMove::Failed;
         }
-        if (from == to || Favorite(app, from, k_unFavoriteFlagFavorite, 0, true)) {
+        if (keepFrom || from == to || Favorite(app, from, k_unFavoriteFlagFavorite, 0, true)) {
             return FavoriteMove::Moved;
         }
         return FavoriteMove::Failed;
@@ -1229,8 +1229,8 @@ bool ServerBrowserModel::AddFavorite(AppId_t app, Address address) {
 bool ServerBrowserModel::RemoveFavorite(AppId_t app, RowKey key) {
     return state_->Favorite(app, key, k_unFavoriteFlagFavorite, 0, true);
 }
-FavoriteMove ServerBrowserModel::MoveFavorite(AppId_t app, Address from, Address to) {
-    return state_->MoveFavorite(app, from, to);
+FavoriteMove ServerBrowserModel::MoveFavorite(AppId_t app, Address from, Address to, bool keepFrom) {
+    return state_->MoveFavorite(app, from, to, keepFrom);
 }
 bool ServerBrowserModel::RecordAcceptedConnection(AppId_t app, Address address, uint32_t unixTime) {
     return state_->Favorite(app, address, k_unFavoriteFlagHistory, unixTime, false);

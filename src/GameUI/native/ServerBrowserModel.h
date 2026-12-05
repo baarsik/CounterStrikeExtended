@@ -187,8 +187,9 @@ public:
     bool AddFavorite(AppId_t app, Address address);
     bool RemoveFavorite(AppId_t app, RowKey key);
     // Moves the favorite flag from one endpoint to another, adding before removing so a failure keeps
-    // the original. Missing means `from` is no longer a favorite, e.g. after removal in Steam.
-    FavoriteMove MoveFavorite(AppId_t app, Address from, Address to);
+    // the original. keepFrom only adds, for an endpoint another saved name still uses. Missing means
+    // `from` is no longer a favorite, e.g. after removal in Steam, and nothing is added.
+    FavoriteMove MoveFavorite(AppId_t app, Address from, Address to, bool keepFrom = false);
     bool RemoveHistory(AppId_t app, RowKey key);
     // Caller must have observed an accepted connection, never just a connect attempt.
     bool RecordAcceptedConnection(AppId_t app, Address address, uint32_t unixTime);
