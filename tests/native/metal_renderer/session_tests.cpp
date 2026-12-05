@@ -41,6 +41,8 @@ struct PresentationProbe {
     bool noSwapchainTexture = false;
     unsigned allocationsUntilFailure = 0;
     unsigned swapchainCalls = 0;
+    // Submissions already made when the latest drawable wait began.
+    unsigned submissionsBeforeAcquire = 0;
     unsigned acquisitions = 0;
     unsigned cancellations = 0;
     unsigned submissions = 0;
@@ -137,6 +139,7 @@ extern "C" bool SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* comm
     SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
     if (presentationProbe.active) {
         ++presentationProbe.swapchainCalls;
+        presentationProbe.submissionsBeforeAcquire = presentationProbe.submissions;
     }
     if (presentationProbe.active && presentationProbe.noSwapchainTexture) {
         *texture = nullptr;
@@ -1736,7 +1739,9 @@ int main() {
     CHECK(!session.Present(true, true, error));
     CHECK(error.find("fixture final-color allocation failure") != std::string::npos);
     CHECK(presentationProbe.acquisitions == 1);
-    CHECK(presentationProbe.cancellations == 0 && presentationProbe.submissions == 1);
+    // The scene was committed before the drawable wait; the failed presentation commands still submit.
+    CHECK(presentationProbe.submissionsBeforeAcquire == 1);
+    CHECK(presentationProbe.cancellations == 0 && presentationProbe.submissions == 2);
     presentationProbe.active = false;
     CHECK(session.Present(true, true, error));
     CHECK(session.Finish(error));
@@ -1754,6 +1759,8 @@ int main() {
     CHECK(session.Present(true, true, error));
     CHECK(presentationProbe.acquisitions == 1 && presentationProbe.blits == 1);
     CHECK(presentationProbe.fullOverwrites == 1 && presentationProbe.clears == 0);
+    // The GPU renders the scene while the CPU waits for a drawable; only the drawable copy follows.
+    CHECK(presentationProbe.submissionsBeforeAcquire == 1 && presentationProbe.submissions == 2);
     presentationProbe.active = false;
     // Reading the next resolved scene must preserve the last presented pixels.
     frame.draws[0] = Solid(0, 1, 0);

@@ -2210,85 +2210,116 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
         return false;
     }
     const auto presentStart = state.diagnosticsEnabled ? Impl::Clock::now() : Impl::Clock::time_point{};
-    auto* command = state.Commands(error);
-    if (!command) {
+    // Scale or copy the scene into the retained final color for a drawable of the given size.
+    const auto encodeFinalColor = [&state, preserveAspect](SDL_GPUCommandBuffer* command, Uint32 width,
+        Uint32 height) {
+        unsigned destinationWidth = width;
+        unsigned destinationHeight = height;
+        if (preserveAspect) {
+            const auto widthBySceneHeight = static_cast<std::uint64_t>(width) * state.height;
+            const auto heightBySceneWidth = static_cast<std::uint64_t>(height) * state.width;
+            if (widthBySceneHeight > heightBySceneWidth) {
+                destinationWidth = std::max(1u, static_cast<unsigned>(heightBySceneWidth / state.height));
+            } else {
+                destinationHeight = std::max(1u, static_cast<unsigned>(widthBySceneHeight / state.width));
+            }
+        }
+        SDL_GPUBlitInfo info{};
+        info.source.texture = state.color;
+        info.source.w = state.width;
+        info.source.h = state.height;
+        info.destination.texture = state.presented;
+        info.destination.x = (width - destinationWidth) / 2;
+        info.destination.y = (height - destinationHeight) / 2;
+        info.destination.w = destinationWidth;
+        info.destination.h = destinationHeight;
+        const bool wholeDrawable = destinationWidth == width && destinationHeight == height;
+        info.load_op = wholeDrawable ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_CLEAR;
+        info.clear_color = {0, 0, 0, 1};
+        info.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(command, &info);
+        if (state.diagnosticsEnabled) {
+            ++state.counters.renderPasses;
+        }
+    };
+    // At 1:1 the resolve is already the final image. Keep it for readback and
+    // copy straight to the drawable. Scaling and single-sample scenes keep a
+    // separate retained image, since the next scene may load their color.
+    auto width = static_cast<Uint32>(drawableWidth);
+    auto height = static_cast<Uint32>(drawableHeight);
+    bool presentResolve = state.CanPresentResolve(width, height);
+    if (!presentResolve) {
+        auto* command = state.Commands(error);
+        if (!command) {
+            return false;
+        }
+        encodeFinalColor(command, width, height);
+    }
+    // Commit the scene before waiting for a drawable so the GPU renders while the CPU waits.
+    if (!state.Submit(error)) {
         return false;
     }
-    SDL_GPUTexture* swapchain = nullptr;
-    const auto retireFailure = [&state, &error]() {
-        const auto diagnostic = error;
-        state.Submit(error); // Retire earlier scene work and any acquired drawable.
-        error = diagnostic;
-        return false;
-    };
-    Uint32 width = 0;
-    Uint32 height = 0;
     const auto previousDrawableWait = state.counters.drawableWaitMs;
     if (windowCanPresent) {
-        Impl::Timer drawableTimer(state.diagnosticsEnabled ? &state.counters.drawableWaitMs : nullptr);
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, state.window, &swapchain, &width, &height)) {
-            DeviceFailure(error, "Acquire Metal swapchain image");
-            return retireFailure();
+        // This short command buffer owns only drawable work. It uses no stream slot or fence,
+        // and queue order runs it after the scene submitted above.
+        auto* command = SDL_AcquireGPUCommandBuffer(state.device);
+        if (!command) {
+            return DeviceFailure(error, "Acquire Metal presentation commands");
+        }
+        const auto retireFailure = [&state, command]() {
+            // Submission also retires any acquired drawable.
+            SDL_SubmitGPUCommandBuffer(command);
+            if (state.diagnosticsEnabled) {
+                ++state.counters.commandBuffers;
+            }
+            return false;
+        };
+        SDL_GPUTexture* swapchain = nullptr;
+        Uint32 acquiredWidth = 0;
+        Uint32 acquiredHeight = 0;
+        {
+            Impl::Timer drawableTimer(state.diagnosticsEnabled ? &state.counters.drawableWaitMs : nullptr);
+            if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, state.window, &swapchain, &acquiredWidth,
+                &acquiredHeight)) {
+                DeviceFailure(error, "Acquire Metal swapchain image");
+                return retireFailure();
+            }
         }
         if (!swapchain && state.diagnosticsEnabled) {
             ++state.counters.drawableMisses;
         }
-    }
-    if (!width || !height) {
-        width = static_cast<Uint32>(drawableWidth);
-        height = static_cast<Uint32>(drawableHeight);
-    }
-    // A resize may race preflight. A failed reallocation must still retire an acquired swapchain by submission.
-    if (!ensureFinalColor(width, height)) {
-        return retireFailure();
-    }
-    unsigned destinationWidth = width;
-    unsigned destinationHeight = height;
-    if (preserveAspect) {
-        const auto widthBySceneHeight = static_cast<std::uint64_t>(width) * state.height;
-        const auto heightBySceneWidth = static_cast<std::uint64_t>(height) * state.width;
-        if (widthBySceneHeight > heightBySceneWidth) {
-            destinationWidth = std::max(1u, static_cast<unsigned>(heightBySceneWidth / state.height));
-        } else {
-            destinationHeight = std::max(1u, static_cast<unsigned>(widthBySceneHeight / state.width));
+        if (acquiredWidth && acquiredHeight && (acquiredWidth != width || acquiredHeight != height)) {
+            // A resize raced preflight. Rebuild the retained image at the drawable's size.
+            width = acquiredWidth;
+            height = acquiredHeight;
+            if (!ensureFinalColor(width, height)) {
+                return retireFailure();
+            }
+            presentResolve = state.CanPresentResolve(width, height);
+            if (!presentResolve) {
+                encodeFinalColor(command, width, height);
+            }
         }
-    }
-    SDL_GPUBlitInfo info{};
-    info.source.texture = state.color;
-    info.source.w = state.width;
-    info.source.h = state.height;
-    info.destination.texture = state.presented;
-    info.destination.x = (width - destinationWidth) / 2;
-    info.destination.y = (height - destinationHeight) / 2;
-    info.destination.w = destinationWidth;
-    info.destination.h = destinationHeight;
-    const bool wholeDrawable = destinationWidth == width && destinationHeight == height;
-    info.load_op = wholeDrawable ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_CLEAR;
-    info.clear_color = {0, 0, 0, 1};
-    info.filter = SDL_GPU_FILTER_LINEAR;
-    // At 1:1 the resolve is already the final image. Keep it for readback and
-    // copy straight to the drawable. Scaling and single-sample scenes keep a
-    // separate retained image, since the next scene may load their color.
-    const bool presentResolve = state.CanPresentResolve(width, height);
-    if (!presentResolve) {
-        SDL_BlitGPUTexture(command, &info);
-        CountRenderPass();
-    }
-    if (swapchain) {
-        info.source.texture = presentResolve ? state.color : state.presented;
-        info.source.w = width;
-        info.source.h = height;
-        info.destination.texture = swapchain;
-        info.destination.x = 0;
-        info.destination.y = 0;
-        info.destination.w = width;
-        info.destination.h = height;
-        info.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        SDL_BlitGPUTexture(command, &info);
-        CountRenderPass();
-    }
-    if (!state.Submit(error)) {
-        return false;
+        if (swapchain) {
+            SDL_GPUBlitInfo info{};
+            info.source.texture = presentResolve ? state.color : state.presented;
+            info.source.w = width;
+            info.source.h = height;
+            info.destination.texture = swapchain;
+            info.destination.w = width;
+            info.destination.h = height;
+            info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            info.filter = SDL_GPU_FILTER_LINEAR;
+            SDL_BlitGPUTexture(command, &info);
+            CountRenderPass();
+        }
+        if (!SDL_SubmitGPUCommandBuffer(command)) {
+            return DeviceFailure(error, "Submit Metal presentation");
+        }
+        if (state.diagnosticsEnabled) {
+            ++state.counters.commandBuffers;
+        }
     }
     if (state.diagnosticsEnabled) {
         state.counters.presentMs += std::chrono::duration<double, std::milli>(Impl::Clock::now() - presentStart).count();
