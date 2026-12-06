@@ -142,6 +142,7 @@ sfx_t*			CL_LookupSound( const char* name );
 void			SetCareerAudioState( int paused );
 
 sfxcache_t*		S_LoadSound( sfx_t* sound, channel_t* channel );
+void			S_ForgetUnloadableSounds();
 
 void			S_PaintChannels( int endtime );
 void			SX_Init();

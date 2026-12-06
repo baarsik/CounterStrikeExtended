@@ -117,6 +117,8 @@ sfx_t* S_FindName( char* name, int* inCache )
 
 extern "C" void S_Startup()
 {
+	// A new output device may change the rate that resampling failures were judged against.
+	S_ForgetUnloadableSounds();
 	if ( snd_initialized )
 	{
 		if ( fakedma || SNDDMA_Init() )
@@ -366,6 +368,8 @@ void S_EndPrecaching()
 
 extern "C" void S_ClearPrecache()
 {
+	// Downloads may have just added sounds that failed to load before.
+	S_ForgetUnloadableSounds();
 }
 
 extern cvar_t fs_lazy_precache;
