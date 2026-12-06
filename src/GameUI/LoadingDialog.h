@@ -54,6 +54,8 @@ protected:
 	void ApplySchemeSettings( vgui2::IScheme* scheme ) override;
 
 private:
+    void LayoutHttpDownloadDialog();
+
     std::string m_failureSource;
     std::string m_extendedFailureSource;
     bool m_hasGenericError = false;

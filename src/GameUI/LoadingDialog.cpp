@@ -39,6 +39,13 @@
 #define stricmp strcasecmp
 #endif
 
+namespace {
+
+// The engine's HTTP download status puts the totals before this separator and the speed and time left after it.
+constexpr char kHttpStatusLineSeparator = '\n';
+
+}
+
 class CareerRichText : public vgui2::RichText
 {
 public:
@@ -219,6 +226,7 @@ void CLoadingDialog::DisplayProgressBar( const char*, const char* )
 void CLoadingDialog::SetupControlSettingsForErrorDisplay( const char* settingsFile )
 {
     m_hasGenericError = false;
+    m_isHttpDownloadDialog = false;
 	SetTitle( "#GameUI_Disconnected", true );
 	LoadControlSettings( settingsFile, NULL );
 	vgui2::surface()->RestrictPaintToSinglePanel( GetVPanel() );
@@ -295,12 +303,23 @@ void CLoadingDialog::DisplaySteamConnectionError( const char* username, ESteamLo
 void CLoadingDialog::SetStatusText( const char* statusText )
 {
     m_hasGenericError = false;
-	m_pInfoLabel->SetText( statusText );
+    const char* separator = nullptr;
+    if (m_isHttpDownloadDialog && statusText) {
+        separator = strchr(statusText, kHttpStatusLineSeparator);
+    }
+    if (!separator) {
+        m_pInfoLabel->SetText(statusText);
+        return;
+    }
+    const std::string totals(statusText, separator - statusText);
+    m_pInfoLabel->SetText(totals.c_str());
+    m_pTimeRemainingLabel->SetText(separator + 1);
 }
 
 void CLoadingDialog::SetProgressPoint( int progressPoint )
 {
-	if ( !m_bShowingVACInfo && gameuifuncs->IsConnectedToVACSecureServer() )
+    // HTTP downloads run disconnected and keep their own layout.
+	if ( !m_isHttpDownloadDialog && !m_bShowingVACInfo && gameuifuncs->IsConnectedToVACSecureServer() )
 	{
 		LoadControlSettings( "Resource/LoadingDialogVAC.res", NULL );
 		m_bShowingVACInfo = true;
@@ -368,8 +387,55 @@ void CLoadingDialog::SetSecondaryProgressText( const char* statusText )
 
 void CLoadingDialog::SwitchToHttpDownloadDialog( const char* )
 {
-	m_isHttpDownloadDialog = true;
-	LoadControlSettings( "Resource/LoadingDialog.res", NULL );
+    m_isHttpDownloadDialog = true;
+    // Both bars stay up for the whole batch: the overall progress, then the oldest open file. PerformLayout
+    // replaces the stock geometry, which has no room for the status lines.
+    LoadControlSettings("Resource/LoadingDialogDualProgress.res", NULL);
+    m_bShowingSecondaryProgress = true;
+    m_flSecondaryProgress = 0;
+    m_pProgress->SetProgress(m_flProgress);
+    m_pProgress2->SetProgress(0);
+    m_pProgress2->SetVisible(true);
+    m_pTimeRemainingLabel->SetVisible(true);
+    m_pTimeRemainingLabel->SetText("");
+    SetControlString("SecondaryProgressLabel", "");
+    InvalidateLayout(false, false);
+}
+
+void CLoadingDialog::LayoutHttpDownloadDialog() {
+    // Resource units, scaled like the .res geometry.
+    constexpr int kDialogWide = 460;
+    constexpr int kMargin = 20;
+    constexpr int kContentWide = kDialogWide - 2 * kMargin;
+    constexpr int kTextTall = 20;
+    constexpr int kControlTall = 24;
+    constexpr int kButtonWide = 80;
+    constexpr int kButtonGap = 8;
+    constexpr int kLineGap = 4;
+    constexpr int kSectionGap = 8;
+    // Below the title bar, as in the stock dialogs.
+    constexpr int kTotalsY = 34;
+    constexpr int kRateY = kTotalsY + kTextTall;
+    constexpr int kProgressY = kRateY + kTextTall + kSectionGap;
+    constexpr int kFileY = kProgressY + kControlTall + kSectionGap;
+    constexpr int kFileProgressY = kFileY + kTextTall + kLineGap;
+    constexpr int kDialogTall = kFileProgressY + kControlTall + kMargin;
+    constexpr int kFileProgressWide = kContentWide - kButtonWide - kButtonGap;
+
+    const auto scaled = [this](int value) {
+        return GetProportionalScaledValue(value);
+    };
+    SetSize(scaled(kDialogWide), scaled(kDialogTall));
+    m_pInfoLabel->SetBounds(scaled(kMargin), scaled(kTotalsY), scaled(kContentWide), scaled(kTextTall));
+    m_pTimeRemainingLabel->SetBounds(scaled(kMargin), scaled(kRateY), scaled(kContentWide), scaled(kTextTall));
+    m_pProgress->SetBounds(scaled(kMargin), scaled(kProgressY), scaled(kContentWide), scaled(kControlTall));
+    if (vgui2::Panel* fileLabel = FindChildByName("SecondaryProgressLabel", false)) {
+        fileLabel->SetBounds(scaled(kMargin), scaled(kFileY), scaled(kContentWide), scaled(kTextTall));
+    }
+    m_pProgress2->SetBounds(scaled(kMargin), scaled(kFileProgressY), scaled(kFileProgressWide),
+        scaled(kControlTall));
+    m_pCancelButton->SetBounds(scaled(kMargin + kFileProgressWide + kButtonGap), scaled(kFileProgressY),
+        scaled(kButtonWide), scaled(kControlTall));
 }
 
 void CLoadingDialog::SwitchToPausedCareerDialog()
@@ -410,7 +476,8 @@ void CLoadingDialog::CompleteSwitchToPausedCareerDialog()
 void CLoadingDialog::OnThink()
 {
 	vgui2::Frame::OnThink();
-	if ( m_bShowingSecondaryProgress )
+    // The HTTP status line carries the overall time left; a per-file estimate would contradict it.
+	if ( m_bShowingSecondaryProgress && !m_isHttpDownloadDialog )
 	{
 		if ( m_flSecondaryProgress < 1.0f )
 		{
@@ -442,6 +509,9 @@ void CLoadingDialog::OnThink()
 //-----------------------------------------------------------------------------
 void CLoadingDialog::PerformLayout()
 {
+    if (m_isHttpDownloadDialog) {
+        LayoutHttpDownloadDialog();
+    }
 	MoveToCenterOfScreen();
 	vgui2::Frame::PerformLayout();
 }

@@ -45,14 +45,16 @@ namespace {
 constexpr const char* kDownloadPathId = "GAMEDOWNLOAD";
 constexpr const char* kProgressPhase = "Http";
 constexpr const char* kLocalServerName = "local";
-constexpr const char* kStatusToken = "#CSE_HttpDownload_Status";
-constexpr const char* kStatusNoEtaToken = "#CSE_HttpDownload_StatusNoEta";
+constexpr const char* kFilesToken = "#CSE_HttpDownload_Files";
+constexpr const char* kRateToken = "#CSE_HttpDownload_Rate";
 constexpr const char* kKilobytesPerSecondToken = "#CSE_Unit_KBps";
 constexpr const char* kMegabytesPerSecondToken = "#CSE_Unit_MBps";
 constexpr const char* kDecimalSeparatorToken = "#CSE_Number_DecimalSeparator";
-constexpr int kStatusParameters = 5;
-constexpr int kStatusNoEtaParameters = 4;
-constexpr std::size_t kStatusChars = 512;
+constexpr int kFilesParameters = 3;
+constexpr int kRateParameters = 2;
+// The HTTP loading dialog shows the totals before this separator and the speed and time left on a second line.
+constexpr char kStatusLineSeparator = '\n';
+constexpr std::size_t kStatusLineChars = 256;
 constexpr std::size_t kSpeedChars = 64;
 constexpr std::size_t kMaxUtf8SequenceBytes = 4;
 
@@ -137,24 +139,27 @@ std::string FormatStatusText(const http_download::StatusValues& status) {
     const std::string done = http_download::FormatMegabytes(status.doneBytes);
     const std::string total = http_download::FormatMegabytes(status.totalBytes);
     const http_download::SpeedText speed = http_download::FormatSpeed(status.bytesPerSecond);
-    const std::string eta = status.etaSeconds.has_value() ? http_download::FormatDuration(*status.etaSeconds) : "";
+    const bool hasEta = status.etaSeconds.has_value();
+    const std::string eta = hasEta ? http_download::FormatDuration(*status.etaSeconds) : "";
 
     vgui2::ILocalize* localize = vgui2::localize();
     wchar_t* unitFormat = nullptr;
-    wchar_t* statusFormat = nullptr;
+    wchar_t* filesFormat = nullptr;
+    wchar_t* rateFormat = nullptr;
     const wchar_t* decimalSeparator = nullptr;
     if (localize != nullptr) {
         unitFormat = localize->Find(speed.megabytes ? kMegabytesPerSecondToken : kKilobytesPerSecondToken);
-        statusFormat = localize->Find(status.etaSeconds.has_value() ? kStatusToken : kStatusNoEtaToken);
+        filesFormat = localize->Find(kFilesToken);
+        rateFormat = localize->Find(kRateToken);
         decimalSeparator = localize->Find(kDecimalSeparatorToken);
     }
     // An empty view keeps '.', which is also the fallback when the token is missing.
     const std::wstring_view separator = decimalSeparator != nullptr ? decimalSeparator : L"";
-    if (unitFormat == nullptr || statusFormat == nullptr) {
-        char fallback[kStatusChars];
-        std::snprintf(fallback, sizeof(fallback), "Files left: %s, %s / %s MB, %s %s%s%s", files.c_str(), done.c_str(),
-                      total.c_str(), speed.value.c_str(), speed.megabytes ? "MB/s" : "KB/s",
-                      eta.empty() ? "" : ", time left: ", eta.c_str());
+    if (unitFormat == nullptr || filesFormat == nullptr || rateFormat == nullptr) {
+        char fallback[kStatusLineChars];
+        std::snprintf(fallback, sizeof(fallback), "Files left: %s, %s / %s MB%c%s %s%s%s", files.c_str(),
+                      done.c_str(), total.c_str(), kStatusLineSeparator, speed.value.c_str(),
+                      speed.megabytes ? "MB/s" : "KB/s", hasEta ? ", time left: " : "", eta.c_str());
         return fallback;
     }
 
@@ -165,12 +170,20 @@ std::string FormatStatusText(const http_download::StatusValues& status) {
     const std::wstring wideFiles = http_download::WidenNumber(files, separator);
     const std::wstring wideDone = http_download::WidenNumber(done, separator);
     const std::wstring wideTotal = http_download::WidenNumber(total, separator);
+    wchar_t wideFilesLine[kStatusLineChars] = {};
+    localize->ConstructString(wideFilesLine, sizeof(wideFilesLine), filesFormat, kFilesParameters,
+                              wideFiles.c_str(), wideDone.c_str(), wideTotal.c_str());
+
+    std::string text = WideToUtf8(wideFilesLine);
+    text.push_back(kStatusLineSeparator);
+    if (!hasEta) {
+        return text + WideToUtf8(wideSpeed);
+    }
     const std::wstring wideEta = http_download::WidenNumber(eta, separator);
-    wchar_t wideStatus[kStatusChars] = {};
-    localize->ConstructString(wideStatus, sizeof(wideStatus), statusFormat,
-                              status.etaSeconds.has_value() ? kStatusParameters : kStatusNoEtaParameters,
-                              wideFiles.c_str(), wideDone.c_str(), wideTotal.c_str(), wideSpeed, wideEta.c_str());
-    return WideToUtf8(wideStatus);
+    wchar_t wideRateLine[kStatusLineChars] = {};
+    localize->ConstructString(wideRateLine, sizeof(wideRateLine), rateFormat, kRateParameters, wideSpeed,
+                              wideEta.c_str());
+    return text + WideToUtf8(wideRateLine);
 }
 
 class DownloadManager final : public http_download::HttpDownloadHost {
