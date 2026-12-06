@@ -1080,7 +1080,7 @@ void MSG_WriteCoord( sizebuf_t* buffer, float value )
 {
 	constexpr float COORDINATE_SCALE = 8.0f;
 	float scaledCoordinate = value * COORDINATE_SCALE;
-	int packedCoordinate = static_cast<int>( scaledCoordinate );
+	int packedCoordinate = CseLegacyTruncateFloatToInt( scaledCoordinate );
 	MSG_WriteShort( buffer, packedCoordinate );
 }
 
@@ -1092,7 +1092,7 @@ void MSG_WriteAngle( sizebuf_t* buffer, float value )
 	float wrappedAngle = static_cast<float>( std::fmod( static_cast<double>( value ), DEGREES_PER_TURN ) );
 	float scaledAngle = wrappedAngle * ANGLE_STEPS_PER_TURN;
 	float angleSteps = scaledAngle / static_cast<float>( DEGREES_PER_TURN );
-	int packedAngle = static_cast<int>( angleSteps );
+	int packedAngle = CseLegacyTruncateFloatToInt( angleSteps );
 	*destination = static_cast<byte>( packedAngle );
 }
 
@@ -1103,7 +1103,7 @@ void MSG_WriteHiresAngle( sizebuf_t* buffer, float value )
 	float wrappedAngle = static_cast<float>( std::fmod( static_cast<double>( value ), DEGREES_PER_TURN ) );
 	float scaledAngle = wrappedAngle * ANGLE_STEPS_PER_TURN;
 	float angleSteps = scaledAngle / static_cast<float>( DEGREES_PER_TURN );
-	int packedAngle = static_cast<int>( angleSteps );
+	int packedAngle = CseLegacyTruncateFloatToInt( angleSteps );
 	MSG_WriteShort( buffer, packedAngle );
 }
 
@@ -1733,7 +1733,7 @@ void MSG_WriteBitCoord( float coordinate )
 	constexpr int COORDINATE_FRACTION_BITS = 3;
 	constexpr float COORDINATE_RESOLUTION = 0.125f;
 
-	int truncated = static_cast<int>( coordinate );
+	int truncated = CseLegacyTruncateFloatToInt( coordinate );
 	std::uint32_t integer = MSG_CoordinateMagnitude( truncated );
 	int shifted = static_cast<int>( static_cast<std::uint32_t>( truncated ) << 3 );
 	std::uint32_t fraction = MSG_CoordinateMagnitude( shifted ) & 7u;

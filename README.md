@@ -16,61 +16,60 @@ use both APIs through `#include <csextended>`.
 ## Building
 
 Supported runtime builds are Windows x86, Windows x64 and macOS Apple Silicon.
-All commands run from the repository root and require CMake 3.25+, Ninja and
-Python 3.9+. On Windows, use PowerShell with the matching MSVC developer environment.
-
-Initialize the default Counter-Strike server backend before configuring:
-
-```sh
-git submodule update --init src/external/regamedll
-```
-
-See [server backend selection](docs/building.md#counter-strike-server-backend).
+Install the toolchain for your platform, CMake 3.25+, Ninja and Python 3.9+:
 
 | Platform | Toolchain |
 | --- | --- |
-| Windows x86 | MSVC C++ Build Tools and Windows SDK, targeting x86 |
-| Windows x64 | MSVC C++ Build Tools and Windows SDK, targeting x64 |
-| macOS Apple Silicon | macOS 14+ and Apple Clang from Xcode or Command Line Tools |
+| Windows x86 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
+| Windows x64 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
+| macOS Apple Silicon | macOS 14+ and Xcode (for the Metal shader compiler); Half-Life installed through Steam |
 
-For Windows x64 and macOS, build the [pinned native dependencies](cmake/dependencies/vcpkg/README.md)
-and supply the matching [Steam](tools/qualification/fixtures/steam/lock.json) and
-[CEF](tools/qualification/fixtures/cef/lock.json) providers. Replace the example
-paths below with absolute paths to those dependencies.
-
-### Windows x86
-
-```powershell
-cmake --preset default
-cmake --build --preset default --parallel
-```
-
-The x86 build uses the bundled dependency headers and libraries.
-
-### Windows x64
-
-```powershell
-cmake --preset runtime-windows-x64-release `
-  -DCSE_NATIVE_THIRD_PARTY_PREFIX=C:/dependencies/x64-windows-static-md `
-  -DCSE_STEAM_PROVIDER_FILE=C:/providers/steam_api64.dll `
-  -DCEF_ROOT=C:/providers/cef-windows64
-cmake --build --preset runtime-windows-x64-release --parallel
-```
-
-### macOS Apple Silicon
+Then build everything with one command from the repository root:
 
 ```sh
-cmake --preset runtime-macos-arm64-release \
-  -DCSE_NATIVE_THIRD_PARTY_PREFIX=/absolute/dependencies/cse-arm64-macos \
-  -DCSE_STEAM_PROVIDER_FILE=/absolute/providers/libsteam_api.dylib \
-  -DCEF_ROOT=/absolute/providers/cef-macosarm64
-cmake --build --preset runtime-macos-arm64-release --parallel
+python3 tools/build.py
 ```
+
+On Windows, run `py tools\build.py` from any terminal; the script sets up the MSVC
+environment itself. This builds Release for the host (x64 on Windows, ARM64 on macOS). Use
+`--config Debug`, `--arch x86` (Windows) or `--no-metal` (macOS OpenGL only); `--help`
+lists the rest. The script initializes the ReGameDLL submodule, enters the MSVC
+environment, installs Apple's Metal toolchain if it is missing, configures the
+matching preset and builds it. See [server backend selection](docs/building.md#counter-strike-server-backend).
+
+The pinned [native dependencies](cmake/dependencies/vcpkg/README.md) for Windows x64
+and macOS are bundled under `src/external/installed/`. On first configure, CMake downloads
+the pinned [Steam](tools/qualification/fixtures/steam/lock.json) API on Windows x64 and the
+[CEF](tools/qualification/fixtures/cef/lock.json) distribution (over 300 MB), verifies their
+hashes and keeps them in `build/providers/`. Set the `CSE_PROVIDER_CACHE_DIR` environment
+variable to share one cache between checkouts.
+On macOS the Steam API comes from the Half-Life install. See
+[building](docs/building.md#platforms-and-dependencies) to supply any of these yourself.
+
+### CMake only
+
+A single CMake command configures and builds a runtime without any paths:
+
+```sh
+cmake --workflow --preset runtime-macos-arm64-release
+```
+
+On Windows, run it from the **x64 Native Tools Command Prompt for VS**, or from the
+x86 one for the `default` (Windows x86) preset:
+
+```bat
+cmake --workflow --preset runtime-windows-x64-release
+```
+
+Configure initializes the ReGameDLL submodule in a git checkout, uses the bundled
+dependencies, fetches the pinned providers and finds the Metal toolchain. On macOS,
+install the Metal toolchain once with `xcodebuild -downloadComponent MetalToolchain`.
+The workflow runs `cmake --preset <preset>` and then `cmake --build --preset <preset>`;
+run those two steps yourself to add configure options such as `-DCSE_ENABLE_METAL=OFF`.
 
 ### Debug builds and output
 
-Use the corresponding Debug preset in both commands, keeping the same provider
-paths for native builds:
+Each preset below is also a workflow preset. Use the Debug preset for a Debug build:
 
 | Platform | Release preset | Debug preset | Release runtime output |
 | --- | --- | --- | --- |

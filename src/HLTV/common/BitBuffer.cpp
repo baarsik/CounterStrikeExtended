@@ -2,6 +2,7 @@
 
 #include "HLTV/common/mem.h"
 #include "HLTV/common/byteorder.h"
+#include "common/legacy_float_to_int.h"
 
 #include <climits>
 #include <cstddef>
@@ -733,7 +734,7 @@ void BitBuffer::WriteAngle( float f )
 	if ( sizeError )
 		return;
 
-	c = (int)( f * 256.0f / 360.0f );
+	c = CseLegacyTruncateFloatToInt( f * 256.0f / 360.0f );
 	WriteByte( (unsigned char)c );
 }
 
@@ -744,7 +745,7 @@ void BitBuffer::WriteHiresAngle( float f )
 	if ( sizeError )
 		return;
 
-	c = (int)( f * 65536.0f / 360.0f );
+	c = CseLegacyTruncateFloatToInt( f * 65536.0f / 360.0f );
 	WriteShort( (unsigned short)c );
 }
 
@@ -806,7 +807,7 @@ void BitBuffer::WriteBitAngle( float fAngle, int numbits )
 		return;
 
 	shift = 1 << numbits;
-	d = (int)( (float)(unsigned int)shift * fAngle ) / 360;
+	d = CseLegacyTruncateFloatToInt( (float)(unsigned int)shift * fAngle ) / 360;
 	mask = (unsigned int)shift - 1u;
 	WriteBits( mask & (unsigned int)d, numbits );
 }
@@ -1063,6 +1064,6 @@ void BitBuffer::WriteCoord( float f )
 {
 	int c;
 
-	c = (int)( f * 8.0f );
+	c = CseLegacyTruncateFloatToInt( f * 8.0f );
 	WriteShort( c );
 }

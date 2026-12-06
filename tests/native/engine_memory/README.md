@@ -37,19 +37,25 @@ signatures are checked before binding controlled primitives.
 
 The Apple body fixture controls only external query, allocation-failure and fatal
 boundaries. Healthy allocations use real malloc/free, serially, with one live
-arena of at most 128MiB. The read-only named SDK RAM query must report capacity
-above 1GiB plus that arena before the fixture allocates. This is a physical-capacity
+arena of at most the 64-bit ceiling (1GiB). The read-only named SDK RAM query
+must report capacity above 1GiB plus that arena before the fixture allocates. This is a physical-capacity
 guard, not an available-memory/pressure guarantee. The Windows healthy oracle
 separately checks real available memory for the same reserve before each process.
 
-The selected Apple behavior preserves automatic 14/40/128MiB sizing and the
-known-RAM 15MiB fatal check before minimum/dedicated overrides. Unavailable,
-nonpositive or overflowing page products have explicit unknown statuses and use
-the approved Windows zero-RAM fallback, client 128/dedicated 40, before minimum
-override. Explicit configured values below 14MiB remain automatic. Native heap CLI
-parsing preserves the measured ASCII decimal-prefix domain but rejects negative
-or overflowing signed32-byte requests transactionally. Missing values retain the
-existing ignore behavior. Accepted KiB are multiplied only after a checked bound.
+The selected Apple behavior preserves the Win32 sizing rules and the known-RAM
+15MiB fatal check before minimum/dedicated overrides. The budgets are scaled for
+pointer width: 32-bit builds keep 14/40/128MiB (minimum/dedicated/automatic,
+with a 128MiB ceiling); 64-bit builds use 14/80/256MiB with a 1GiB ceiling for
+explicit `-heapsize`. `heap_budgets.h` checks that the model reproduces the
+frozen Win32 golden values with the 32-bit budgets, then that the owner bodies
+match the model with this build's budgets. Unavailable, nonpositive or
+overflowing page products have explicit unknown statuses and use the approved
+Windows zero-RAM fallback, the automatic client/dedicated budget, before minimum
+override. Explicit configured values below 14MiB remain automatic. Native heap
+CLI parsing preserves the measured ASCII decimal-prefix domain but rejects
+negative or overflowing signed32-byte requests transactionally. Missing values
+retain the existing ignore behavior. Accepted KiB are multiplied only after a
+checked bound.
 
 The C++14 R/D/ASan+UBSan controls check the meaningful state, value, destination
 bytes and call order. Both SDK queries are checked by their actual names and

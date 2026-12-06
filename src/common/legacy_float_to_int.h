@@ -44,4 +44,47 @@ inline std::int32_t CseLegacyTruncateFloatToInt(float value) {
     return CseScalarTruncateFloatToInt(value);
 #endif
 }
+
+// A 64-bit truncation also yields integer-indefinite for NaN, infinity and overflow.
+inline std::int64_t CseScalarTruncateFloatToInt64(float value) {
+    constexpr unsigned int FractionBits = 23;
+    constexpr unsigned int ExponentBias = 127;
+    constexpr unsigned int SignShift = 31;
+    constexpr unsigned int TargetMagnitudeBits = std::numeric_limits<std::int64_t>::digits;
+    constexpr std::uint32_t ExponentMask = 0xff;
+    constexpr std::uint32_t FractionMask = (1u << FractionBits) - 1;
+    constexpr std::int64_t IntegerIndefinite = std::numeric_limits<std::int64_t>::min();
+    std::uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const unsigned int exponent = (bits >> FractionBits) & ExponentMask;
+    if (exponent < ExponentBias) {
+        return 0;
+    }
+    const unsigned int integerBits = exponent - ExponentBias;
+    if (integerBits >= TargetMagnitudeBits) {
+        return IntegerIndefinite;
+    }
+    const std::uint64_t significand = (bits & FractionMask) | (1u << FractionBits);
+    const std::uint64_t magnitude = integerBits >= FractionBits
+        ? significand << (integerBits - FractionBits) : significand >> (FractionBits - integerBits);
+    const auto integer = static_cast<std::int64_t>(magnitude);
+    return (bits >> SignShift) != 0 ? -integer : integer;
+}
+
+// Legacy code that truncates through long long keeps the low 32 bits of this result.
+inline std::int64_t CseLegacyTruncateFloatToInt64(float value) {
+#if defined(_M_X64) || defined(__x86_64__)
+    return _mm_cvttss_si64(_mm_set_ss(value));
+#elif defined(_M_IX86) || defined(__i386__)
+    // The retained Win32 build is the reference; keep its compiler's 64-bit conversion.
+    return static_cast<std::int64_t>(value);
+#else
+    return CseScalarTruncateFloatToInt64(value);
+#endif
+}
+
+// Wrap a 64-bit truncation to 32 bits as the retained (int)(long long) conversions do.
+inline std::int32_t CseLegacyTruncateFloatToInt64Low32(float value) {
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(CseLegacyTruncateFloatToInt64(value)));
+}
 #endif

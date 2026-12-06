@@ -263,9 +263,17 @@ void CUtlBuffer::PutString( const char* string )
 
 void CUtlBuffer::VaPrintf( const char* format, va_list arguments )
 {
-	char buffer[2048];
-	int len = vsprintf( buffer, format, arguments );
-	ASSERT_AT( len < 2048, 325 );
+	constexpr int FORMAT_BUFFER_BYTES = 2048;
+	constexpr int MAXIMUM_FORMATTED_LENGTH = FORMAT_BUFFER_BYTES - 1;
+	char buffer[FORMAT_BUFFER_BYTES];
+	int len = vsnprintf( buffer, sizeof( buffer ), format, arguments );
+	ASSERT_AT( len >= 0 && len < FORMAT_BUFFER_BYTES, 325 );
+	// C99 vsnprintf returns the untruncated length; older CRTs report truncation as -1.
+	if ( len < 0 || len > MAXIMUM_FORMATTED_LENGTH )
+	{
+		len = MAXIMUM_FORMATTED_LENGTH;
+	}
+	buffer[MAXIMUM_FORMATTED_LENGTH] = 0;
 
 	Put( buffer, len + ( IsText() ? 0 : 1 ) );
 }

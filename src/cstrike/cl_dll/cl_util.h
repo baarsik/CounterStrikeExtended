@@ -26,6 +26,8 @@
 #include <stdio.h> // for safe_sprintf()
 #include <stdarg.h>  // "
 #include <string.h> // for strncpy()
+// Declare the standard math functions before the fabs macro below, so a later <cmath> is unaffected.
+#include <cmath>
 
 // Macros to hook function calls into the HUD object
 #define HOOK_MESSAGE(x) gEngfuncs.pfnHookUserMsg(#x, __MsgFunc_##x );

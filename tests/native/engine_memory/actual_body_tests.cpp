@@ -2,6 +2,7 @@
 #include "NativeEngineMemory.h"
 
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +24,7 @@ void Check(bool condition, const char* message) {
 
 #include "cases.inc"
 #include "golden.inc"
+#include "heap_budgets.h"
 
 struct Services {
     memory::PhysicalMemory physical{memory::QueryStatus::InvalidPageCount, 0};
@@ -44,7 +46,7 @@ PhysicalMemory ControlledQuery() noexcept {
 }
 
 void* ControlledAllocate(int bytes) noexcept {
-    Check(bytes >= 14680064 && bytes <= 134217728, "actual source must not exceed allocation ceiling");
+    Check(bytes >= 14680064 && bytes <= NativeBudgets.maximum, "actual source must not exceed allocation ceiling");
     services.trace += 'A';
     ++services.allocations;
     return services.failAllocation ? nullptr : AllocateHeap(bytes);
@@ -116,7 +118,10 @@ void RunOwner(const char* name) {
         services.physical = memory::ClassifyPhysicalMemory(static_cast<std::int64_t>(item.physical), 1);
         Owner::Set(item.initial, item.dedicated, item.arguments);
         Owner::Init();
-        Check(Owner::Heap().memsize == ExpectedBytes[item.id], "actual body matches frozen Win32 requested bytes");
+        Check(ExpectedRequestedBytes(item, LegacyBudgets) == ExpectedBytes[item.id],
+            "budget model reproduces the frozen Win32 requested bytes");
+        Check(Owner::Heap().memsize == ExpectedRequestedBytes(item, NativeBudgets),
+            "actual body follows the Win32 rules with this pointer width's budgets");
         Check(services.error.empty() && services.allocations == 1, "valid body allocates once without fatal");
         auto* payload = static_cast<unsigned char*>(Owner::Heap().membase);
         Check(payload != nullptr, "actual malloc obtains arena");
@@ -181,7 +186,8 @@ void RunOwner(const char* name) {
             services.physical = physical;
             Owner::Set(0, dedicated, {"engine"});
             Owner::Init();
-            Check(Owner::Heap().memsize == (dedicated ? 41943040 : 134217728), "full-width/failure fallback body");
+            Check(Owner::Heap().memsize == (dedicated ? NativeBudgets.dedicated : NativeBudgets.automatic),
+                "full-width/failure fallback body");
             Owner::Shutdown();
             Check(services.trace == "HQMAF", "unknown query follows healthy ordering");
         }
@@ -202,13 +208,15 @@ void RunOwner(const char* name) {
 }
 
 int main() {
-    // Read-only real SDK query plus one serial <=128MiB live arena. This physical
+    // Read-only real SDK query plus one serial live arena no larger than the ceiling. This physical
     // capacity reserve is not a claim about current memory pressure/availability.
+    constexpr unsigned long long kCapacityReserveBytes = 1073741824ull;
     const auto physical = memory::QueryPhysicalMemory();
-    Check(physical.status == memory::QueryStatus::Known && physical.totalBytes > 1207959552ull,
+    Check(physical.status == memory::QueryStatus::Known
+        && physical.totalBytes > kCapacityReserveBytes + static_cast<unsigned long long>(NativeBudgets.maximum),
         "real named SDK query and 1GiB capacity reserve beyond maximum payload");
     RunOwner<sw::Adapter>("SW");
     RunOwner<hw::Adapter>("HW");
-    std::printf("real_query_bytes=%llu; max_live_payload=134217728; no game/provider/socket/UI calls\n",
-        static_cast<unsigned long long>(physical.totalBytes));
+    std::printf("real_query_bytes=%llu; max_live_payload=%d; no game/provider/socket/UI calls\n",
+        static_cast<unsigned long long>(physical.totalBytes), NativeBudgets.maximum);
 }

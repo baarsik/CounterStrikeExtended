@@ -294,6 +294,9 @@ extern "C" TIER0_API SpewRetval_t _SpewMessageType( SpewType_t spewType, const c
 		Test_SetFailed();
 	}
 
+	// Truncate so the assertion newline still leaves len below the last byte, as the checks below
+	// require, with the terminator after it.
+	constexpr int MAXIMUM_SPEW_TEXT = static_cast<int>( MAX_SPEW_MESSAGE ) - 3;
 	len = 0;
 	if ( spewType == SPEW_ASSERT )
 	{
@@ -302,6 +305,11 @@ extern "C" TIER0_API SpewRetval_t _SpewMessageType( SpewType_t spewType, const c
 		{
 			autoMutex.Unlock();
 			return SPEW_ABORT;
+		}
+		// C99 snprintf returns the untruncated length.
+		if ( len > MAXIMUM_SPEW_TEXT )
+		{
+			len = MAXIMUM_SPEW_TEXT;
 		}
 	}
 
@@ -313,6 +321,11 @@ extern "C" TIER0_API SpewRetval_t _SpewMessageType( SpewType_t spewType, const c
 	}
 
 	len += val;
+	if ( len > MAXIMUM_SPEW_TEXT )
+	{
+		len = MAXIMUM_SPEW_TEXT;
+		pTempBuffer[len] = 0;
+	}
 #if defined( _WIN32 )
 	if ( !( (size_t)len * sizeof( *pMsgFormat ) < sizeof( pTempBuffer ) ) )
 		_wassert( L"len * sizeof(*pMsgFormat) < sizeof(pTempBuffer)", TIER0_DBG_SOURCE, 264 );

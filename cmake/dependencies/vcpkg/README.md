@@ -27,6 +27,13 @@ iconv/NLS/tools. Source archive SHA512 and recipe/patch SHA256 values are in
 `src/external/installed/x86-windows-static-md/share/<package>/vcpkg.spdx.json`.
 The pinned recipes verify downloaded source archives before extracting them.
 
+Prefixes built from this manifest are committed for Windows x64
+(`src/external/installed/x64-windows-static-md`) and macOS ARM64
+(`src/external/installed/cse-arm64-macos`); native configures use them by default.
+Both pass the audit below. Rebuild and replace a prefix only when these pins change,
+and build with an install root that contains no user home path, since archive debug
+information records it.
+
 Use an isolated vcpkg checkout; do not update its registry while qualifying:
 
 ```sh

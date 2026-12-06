@@ -26,11 +26,12 @@
 #include "cvar.h"
 #include "conprint.h"
 #include "sys.h"
+#include "../common/NativeEngineMemory.h"
 
 #include <cstdio>
 #include <cstdlib>
 
-#define DYNAMIC_SIZE 0x200000
+constexpr int DYNAMIC_SIZE = cse_native_engine_memory::kZoneBytes;
 
 cvar_t mem_dbgfile = { "mem_dbgfile", ".\\mem.txt" };
 

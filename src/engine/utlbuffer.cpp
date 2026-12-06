@@ -225,16 +225,21 @@ void CUtlBuffer::Printf( const char* pFmt, ... )
 
 void CUtlBuffer::VaPrintf( const char* pFmt, va_list list )
 {
-	char temp[2048];
+	constexpr int FORMAT_BUFFER_BYTES = 2048;
+	constexpr int MAXIMUM_FORMATTED_LENGTH = FORMAT_BUFFER_BYTES - 1;
+	char temp[FORMAT_BUFFER_BYTES];
 	int len;
 
-	len = _vsnprintf( temp, sizeof( temp ), pFmt, list );
-	if ( len < 0 )
-		len = sizeof( temp ) - 1;
-	temp[sizeof( temp ) - 1] = 0;
+	len = std::vsnprintf( temp, sizeof( temp ), pFmt, list );
+	// MSVC's _vsnprintf reports truncation as -1; C99 vsnprintf returns the untruncated length.
+	if ( len < 0 || len > MAXIMUM_FORMATTED_LENGTH )
+	{
 #if defined( _WIN32 )
-	ASSERT_AT( len < 2048, 325 );
+		ASSERT_AT( len >= 0 && len < FORMAT_BUFFER_BYTES, 325 );
 #endif
+		len = MAXIMUM_FORMATTED_LENGTH;
+	}
+	temp[MAXIMUM_FORMATTED_LENGTH] = 0;
 
 	Put( temp, len + ( IsText() ? 0 : 1 ) );
 }

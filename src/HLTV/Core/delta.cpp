@@ -8,6 +8,9 @@
 #include "common/event_args.h"
 #include "common/usercmd.h"
 #include "common/weaponinfo.h"
+#include "common/legacy_double_to_int.h"
+#include "common/legacy_float_to_int.h"
+#include "common/legacy_network_layouts.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -347,8 +350,8 @@ static int DELTA_ScaledTimeDiffers( const unsigned char* from, const unsigned ch
 	int fromScaled;
 	int toScaled;
 
-	fromScaled = (int)( (double)scale * (double)*(float*)( from + offset ) );
-	toScaled = (int)( (double)scale * (double)*(float*)( to + offset ) );
+	fromScaled = CseLegacyTruncateDoubleToInt( (double)scale * (double)*(float*)( from + offset ) );
+	toScaled = CseLegacyTruncateDoubleToInt( (double)scale * (double)*(float*)( to + offset ) );
 	return fromScaled != toScaled;
 }
 
@@ -544,14 +547,14 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 			{
 				int encoded;
 
-				encoded = (int)( pdd->premultiply * (float)(signed char)to[offset] );
+				encoded = CseLegacyTruncateFloatToInt( pdd->premultiply * (float)(signed char)to[offset] );
 				stream->WriteSBits( (signed char)encoded, pdd->significant_bits );
 			}
 			else
 			{
 				unsigned int encoded;
 
-				encoded = (unsigned char)(int)( pdd->premultiply * (float)to[offset] );
+				encoded = (unsigned char)CseLegacyTruncateFloatToInt( pdd->premultiply * (float)to[offset] );
 				stream->WriteBits( encoded, pdd->significant_bits );
 			}
 		}
@@ -561,14 +564,15 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 			{
 				int encoded;
 
-				encoded = (int)( pdd->premultiply * (float)*(short*)( to + offset ) );
+				encoded = CseLegacyTruncateFloatToInt( pdd->premultiply * (float)*(short*)( to + offset ) );
 				stream->WriteSBits( (short)encoded, pdd->significant_bits );
 			}
 			else
 			{
 				unsigned int encoded;
 
-				encoded = (unsigned short)(int)( pdd->premultiply * (float)*(unsigned short*)( to + offset ) );
+				encoded = (unsigned short)CseLegacyTruncateFloatToInt(
+					pdd->premultiply * (float)*(unsigned short*)( to + offset ) );
 				stream->WriteBits( encoded, pdd->significant_bits );
 			}
 		}
@@ -576,7 +580,7 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 		{
 			int encoded;
 
-			encoded = (int)(long long)( *(float*)( to + offset ) * pdd->premultiply );
+			encoded = CseLegacyTruncateFloatToInt64Low32( *(float*)( to + offset ) * pdd->premultiply );
 			if ( isSigned )
 				stream->WriteSBits( encoded, pdd->significant_bits );
 			else
@@ -590,7 +594,7 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 
 				value = *(int*)( to + offset );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (int)( pdd->premultiply * (float)value );
+					value = CseLegacyTruncateFloatToInt( pdd->premultiply * (float)value );
 				stream->WriteSBits( value, pdd->significant_bits );
 			}
 			else
@@ -599,7 +603,7 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 
 				value = *(unsigned int*)( to + offset );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (unsigned int)(long long)( (float)value * pdd->premultiply );
+					value = (unsigned int)CseLegacyTruncateFloatToInt64Low32( (float)value * pdd->premultiply );
 				stream->WriteBits( value, pdd->significant_bits );
 			}
 		}
@@ -613,7 +617,7 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 
 			value = *(float*)( to + offset );
 			if ( !g_large_Time_Buffers )
-				stream->WriteSBits( (int)( g_delta_Time * 100.0 - value * 100.0f ), 8 );
+				stream->WriteSBits( CseLegacyTruncateDoubleToInt( g_delta_Time * 100.0 - value * 100.0f ), 8 );
 			else
 				stream->WriteFloat( value );
 		}
@@ -627,8 +631,8 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 				int timePart;
 				int valuePart;
 
-				timePart = (int)( (double)pdd->premultiply * g_delta_Time );
-				valuePart = (int)( pdd->premultiply * value );
+				timePart = CseLegacyTruncateDoubleToInt( (double)pdd->premultiply * g_delta_Time );
+				valuePart = CseLegacyTruncateFloatToInt( pdd->premultiply * value );
 				stream->WriteSBits( timePart - valuePart, pdd->significant_bits );
 			}
 			else
@@ -841,7 +845,7 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 
 				value = stream->ReadSBits( pdd->significant_bits );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (int)( (float)(signed char)value / pdd->premultiply );
+					value = CseLegacyTruncateFloatToInt( (float)(signed char)value / pdd->premultiply );
 				to[offset] = (unsigned char)value;
 			}
 			else
@@ -850,7 +854,7 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 
 				value = stream->ReadBits( pdd->significant_bits );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (unsigned int)(int)( (float)(unsigned char)value / pdd->premultiply );
+					value = (unsigned int)CseLegacyTruncateFloatToInt( (float)(unsigned char)value / pdd->premultiply );
 				to[offset] = (unsigned char)value;
 			}
 		}
@@ -862,7 +866,7 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 
 				value = (short)stream->ReadSBits( pdd->significant_bits );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (short)(int)( (float)(short)value / pdd->premultiply );
+					value = (short)CseLegacyTruncateFloatToInt( (float)(short)value / pdd->premultiply );
 				*(short*)( to + offset ) = (short)value;
 			}
 			else
@@ -871,7 +875,7 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 
 				value = (unsigned short)stream->ReadBits( pdd->significant_bits );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (unsigned short)(int)( (float)value / pdd->premultiply );
+					value = (unsigned short)CseLegacyTruncateFloatToInt( (float)value / pdd->premultiply );
 				*(unsigned short*)( to + offset ) = (unsigned short)value;
 			}
 		}
@@ -896,7 +900,7 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 				value = stream->ReadSBits( pdd->significant_bits );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
 				{
-					value = (int)(long long)( (float)(unsigned int)value / pdd->premultiply );
+					value = CseLegacyTruncateFloatToInt64Low32( (float)(unsigned int)value / pdd->premultiply );
 				}
 				*(int*)( to + offset ) = value;
 			}
@@ -906,7 +910,7 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 
 				value = stream->ReadBits( pdd->significant_bits );
 				if ( !DELTA_ScaleNearOne( pdd->premultiply ) )
-					value = (unsigned int)(int)( (float)(int)value / pdd->premultiply );
+					value = (unsigned int)CseLegacyTruncateFloatToInt( (float)(int)value / pdd->premultiply );
 				*(unsigned int*)( to + offset ) = value;
 			}
 		}

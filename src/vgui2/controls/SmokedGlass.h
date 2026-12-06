@@ -1,5 +1,12 @@
 #pragma once
 
+// Undefine the Windows API name macros before the VGUI interfaces are declared, so their member names stay
+// CreateFont and GetClassName when a translation unit included windows.h first.
+#pragma push_macro("GetClassName")
+#pragma push_macro("CreateFont")
+#undef GetClassName
+#undef CreateFont
+
 #include "Panel.h"
 #include <initializer_list>
 #include <cwctype>
@@ -10,11 +17,6 @@
 #include "vgui/IScheme.h"
 #include "../../public/vgui_background_controls.h"
 #include "../../public/vgui_smoked_glass.h"
-
-#pragma push_macro("GetClassName")
-#pragma push_macro("CreateFont")
-#undef GetClassName
-#undef CreateFont
 
 namespace vgui2 {
 ISurface* surface();
@@ -36,6 +38,11 @@ inline float PixelScale() {
 
 inline int Pixels(float value) {
     return static_cast<int>(std::lround(value * PixelScale()));
+}
+
+// Integer metrics convert to float exactly; the conversion is explicit for MSVC's /WX builds.
+inline int Pixels(int value) {
+    return Pixels(static_cast<float>(value));
 }
 
 inline float ResourceScale() {
