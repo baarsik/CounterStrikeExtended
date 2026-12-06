@@ -118,8 +118,8 @@
         "CSEStats_SpectatorArmor" "%s1 | Броня %s2"
 
         // HTTP resource download status: files left, MB done, MB total, speed, time left.
-        "CSE_HttpDownload_Status" "Осталось файлов: %s1 · %s2 / %s3 МБ · %s4 · Осталось времени: %s5"
-        "CSE_HttpDownload_StatusNoEta" "Осталось файлов: %s1 · %s2 / %s3 МБ · %s4"
+        "CSE_HttpDownload_Files" "Осталось файлов: %s1 · %s2 / %s3 МБ"
+        "CSE_HttpDownload_Rate" "%s1 · Осталось времени: %s2"
         "CSE_Unit_KBps" "%s1 КБ/с"
         "CSE_Unit_MBps" "%s1 МБ/с"
         // Decimal separator for the sizes and speeds above.

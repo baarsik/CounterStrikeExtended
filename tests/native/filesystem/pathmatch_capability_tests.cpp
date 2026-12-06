@@ -44,7 +44,10 @@ long FixturePathconf(const char* path, int name) {
     assert(name == _PC_CASE_SENSITIVE);
     queries.emplace_back(path);
     if (capability == UnknownCapability) {
-        errno = capabilityError;
+        // Zero models a failure that leaves errno untouched.
+        if (capabilityError != 0) {
+            errno = capabilityError;
+        }
         return UnknownCapability;
     }
     const long actual = pathconf(path, name);
@@ -138,19 +141,37 @@ int main(int argc, char** argv) {
         Missing(missing);
         assert(!enumerations.empty());
         assert(queries == std::vector<std::string>{parent.string()});
-    } else if (scenario == "nested-missing" || scenario == "not-directory") {
-        std::filesystem::path unresolvableParent;
-        int expectedError = ENOENT;
-        if (scenario == "nested-missing") {
-            unresolvableParent = parent / "absent/child";
-        } else {
-            Write(parent / "regular-file");
-            unresolvableParent = parent / "regular-file/child";
-            expectedError = ENOTDIR;
+    } else if (scenario == "nested-missing" || scenario == "nested-sensitive") {
+        // The kernel lookup fails in the nearest existing ancestor, so only that directory's capability decides.
+        const auto absent = parent / "absent";
+        const auto unresolvableParent = absent / "child";
+        if (scenario == "nested-sensitive") {
+            sensitiveDirectory = std::filesystem::canonical(parent).string();
         }
-        Missing(unresolvableParent / "pak0.pak", expectedError);
+        Missing(unresolvableParent / "pak0.pak");
+        if (scenario == "nested-missing") {
+            RequireNoEnumeration();
+        } else {
+            assert(!enumerations.empty());
+        }
+        assert(queries == std::vector<std::string>({unresolvableParent.string(), absent.string(), parent.string()}));
+    } else if (scenario == "unknown-stale-errno") {
+        capability = UnknownCapability;
+        capabilityError = 0;
+        const auto unresolvableParent = parent / "absent/child";
+        const auto path = unresolvableParent / "pak0.pak";
+        struct stat info{};
+        // A caller's earlier ENOENT must not be taken for the capability query's result.
+        errno = ENOENT;
+        assert(__wrap_stat(path.c_str(), &info) == -1);
         assert(!enumerations.empty());
-        // Never query a distant existing ancestor and infer a different volume.
+        assert(queries == std::vector<std::string>{unresolvableParent.string()});
+    } else if (scenario == "not-directory") {
+        Write(parent / "regular-file");
+        const auto unresolvableParent = parent / "regular-file/child";
+        Missing(unresolvableParent / "pak0.pak", ENOTDIR);
+        assert(!enumerations.empty());
+        // Only a missing component leads to an ancestor; other errors keep the resolver.
         assert(queries == std::vector<std::string>{unresolvableParent.string()});
     } else if (scenario == "symlink-capability") {
         std::filesystem::create_directories(root / "sensitive-volume");

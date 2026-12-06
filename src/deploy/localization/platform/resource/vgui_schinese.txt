@@ -85,7 +85,7 @@
 "[english]vgui_TimeLeftMinutesSecondRemaining"	"%s1 minutes %s2 second remaining"
 "vgui_TimeLeftMinuteSecondRemaining"	"剩余 %s1 分 %s2 秒"
 "[english]vgui_TimeLeftMinuteSecondRemaining"	"%s1 minute %s2 second remaining"
-"vgui_TimeLeftSecondsRemaining" 	"剩余 %s1 分"
+"vgui_TimeLeftSecondsRemaining" 	"剩余 %s1 秒"
 "[english]vgui_TimeLeftSecondsRemaining" 	"%s1 seconds remaining"
 "vgui_TimeLeftSecondRemaining" 		"剩余 %s1 秒"
 "[english]vgui_TimeLeftSecondRemaining" 		"%s1 second remaining"
