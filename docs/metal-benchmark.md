@@ -34,6 +34,13 @@ CSE_FRAME_TIME_LOG=/absolute/path/to/run/frames.csv \
   > /absolute/path/to/run/game.log 2>&1
 ```
 
+The shipped `config.cfg` runs after the command line's `+exec` and can reset
+`fps_max` and other settings. Write the measured settings to the end of the
+`config.cfg` the run uses, or exec them after it, and print them in the console
+before the run ends to confirm them. Keep the game window visible on the main
+display. macOS throttles a window hidden behind another Space, such as a
+full-screen app, to about 120 Hz.
+
 Run one warmup per build, then alternate baseline and candidate runs. Keep the
 game focused and avoid building or running other GPU workloads during the series.
 Record the process exit code. A completed `gg` replay issues the engine's `quit`
@@ -62,3 +69,13 @@ in game memory and writes them at shutdown. Its process RSS includes this
 growing diagnostic buffer, and a longer run can outlive the recorded samples.
 Use a shorter fixed replay for FPS comparisons; omit the recorder when
 checking sustained game-process memory.
+
+## Capped real-time runs
+
+`gg`, `timedemo` and `host_framerate` bypass `fps_max`, so a measurement of
+the frame cap needs real-time `playdemo`. Put `cl_gg 1` after `playdemo` to
+quit through the game gauge when the demo ends. To stop sooner, end the
+command file with a chain of `wait` commands followed by `quit`, for
+example 4,000 waits for 40 seconds at `fps_max 100`. Use the same length for
+every build. The [frame limiter measurements](frame-limiter-benchmark-2026-12-06.md)
+used this method.

@@ -10,6 +10,10 @@
 #include "native_gameui_retirement.h"
 #include "interface.h"
 #include <thread>
+#if !defined(CSE_DEDICATED_ENGINE)
+#include "frame_limiter.h"
+#include <SDL3/SDL_timer.h>
+#endif
 #if defined(__APPLE__)
 #include <pthread.h>
 #endif
@@ -262,6 +266,15 @@ int CEngine::Frame()
 				SetQuitting( QUIT_RESTART );
 		}
 	} // profile scope
+
+#if !defined(CSE_DEDICATED_ENGINE)
+    // A frame the cap rejected returns at once; sleep through most of the wait instead of spinning on it.
+    constexpr int NotQuitting = 0;
+    const double sleepSeconds = cse::frame_limiter::SleepSeconds(Host_TakeFrameWaitSeconds());
+    if (sleepSeconds > 0.0 && m_nQuitting == NotQuitting) {
+        SDL_DelayPrecise(static_cast<Uint64>(sleepSeconds * SDL_NS_PER_SECOND));
+    }
+#endif
 
 	return m_nDLLState;
 }
