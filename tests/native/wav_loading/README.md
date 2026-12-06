@@ -12,9 +12,10 @@ conversion, fixed-point overflow, complete output clearing, and file/read-buffer
 ownership through successful loads, rejected files, allocation failure and
 stream refill failure. Cache movement and eviction are forced inside the temporary
 allocation. The mixer checks inspect both channels' PCM output and verify that the
-next channel plays when a load or refill fails. VOX cases cover empty and
-parameter-only sentences as well as a valid word. Every bundled bot WAV is parsed
-as a compatibility corpus.
+next channel plays when a load or refill fails. A sound that failed to load is not
+opened again until remembered failures are cleared, and then it plays. VOX cases
+cover empty and parameter-only sentences as well as a valid word. Every bundled
+bot WAV is parsed as a compatibility corpus.
 
 ```sh
 cmake -S tests/native/wav_loading -B build/wav-loading-sanitized -G Ninja \

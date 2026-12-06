@@ -489,6 +489,8 @@ qboolean CL_PrecacheResources( void )
 	if ( fs_startup_timings.value )
 		AddStartupTiming( "begin CL_PrecacheResources()" );
 
+	S_ClearPrecache();
+
 	for ( p = cl.resourcesonhand.pNext; p && p != &cl.resourcesonhand; p = n )
 	{
 		n = p->pNext;

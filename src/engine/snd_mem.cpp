@@ -8,10 +8,13 @@
 #include "zone.h"
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <unordered_set>
 
 #define CHAR_STREAM		'*'		// as one of 1st 2 chars in name, indicates streaming wav data
 #define CHAR_USERVOX	'?'		// as one of 1st 2 chars in name, indicates user realtime voice data
@@ -24,6 +27,27 @@ sfxcache_t* VoiceSE_GetSFXCache( sfx_t* sound );
 qboolean GetWavinfo( char* name, byte* wav, int length, wavinfo_t* info );
 void ResampleSfx( sfx_t* sound, int inputRate, int inputWidth, byte* data, int dataBytes );
 extern "C" void Wavstream_Close( int index );
+
+namespace {
+
+// Lowercased names of sounds whose data could not be loaded since the client last precached resources or sound last
+// started (resampling failures depend on the output rate). A missing or unusable file fails the same way on every
+// attempt, and studio model sound events retry it each time an animation plays; each retry searched every path on
+// disk and stalled the frame.
+std::unordered_set<std::string> unloadableSounds;
+
+std::string UnloadableSoundKey(const char *name) {
+    std::string key(name);
+    std::transform(key.begin(), key.end(), key.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return key;
+}
+
+} // namespace
+
+void S_ForgetUnloadableSounds() {
+    unloadableSounds.clear();
+}
 
 byte* iff_data;
 byte* iff_end;
@@ -272,6 +296,13 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
         Cache_Free(&s->cache);
     }
 
+    const std::string unloadableKey = UnloadableSoundKey(s->name);
+    if (unloadableSounds.count(unloadableKey) != 0) {
+        return nullptr;
+    }
+    // Only failures that repeat on every attempt are remembered; read and allocation failures may succeed later.
+    const auto rememberUnloadable = [&unloadableKey]() { unloadableSounds.insert(unloadableKey); };
+
     if (fs_precache_timings.value) {
         start = Sys_FloatTime();
     }
@@ -316,6 +347,7 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
         data = COM_LoadStackFile(namebuffer, stackbuf, sizeof(stackbuf), &len);
         if (!data) {
             Con_DPrintf("S_LoadSound: Couldn't load %s\n", namebuffer);
+            rememberUnloadable();
             return NULL;
         }
     }
@@ -328,21 +360,25 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
 
     if (!GetWavinfo(s->name, data, len, &info)) {
         Con_DPrintf("Failed loading %s\n", s->name);
+        rememberUnloadable();
         return NULL;
     }
 
     if (info.channels != 1) {
         Con_DPrintf("%s is a stereo sample\n", s->name);
+        rememberUnloadable();
         return NULL;
     }
 
     if (!info.rate) {
         Con_DPrintf("Invalid rate: %s\n", s->name);
+        rememberUnloadable();
         return NULL;
     }
 
     if (info.dataofs >= len) {
         Con_DPrintf("%s has invalid data offset\n", s->name);
+        rememberUnloadable();
         return NULL;
     }
 
@@ -351,6 +387,7 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
         stepscale = (float)info.rate / (float)shm->speed;
         if (stepscale == 0.0f) {
             Con_DPrintf("Invalid stepscale: %s\n", s->name);
+            rememberUnloadable();
             return NULL;
         }
     }
@@ -359,6 +396,7 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
     constexpr auto maximumPcmBytes = cse::memory::MaximumCachePayloadBytes - sizeof(sfxcache_t);
     if (samples < 0 || static_cast<std::size_t>(samples) > maximumPcmBytes / info.width) {
         Con_DPrintf("Invalid resampled length: %s\n", s->name);
+        rememberUnloadable();
         return nullptr;
     }
 
