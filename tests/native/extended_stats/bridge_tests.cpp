@@ -236,10 +236,12 @@ int main(int, char** argv) {
         const unsigned char packet[] = {1, 0x9f, 0x86, 1, 0};
         CSE_HandleExtendedStats(cse::extstats::Stat::Health, packet, 5);
         CSE_HandleExtendedStats(cse::extstats::Stat::Armor, packet, 5);
-        clientTime = 5;
+        // The engine slews or snaps cl.time backwards while correcting the playback clock.
+        clientTime = 19.995;
         CSE_UpdateLegacyHealth(1, 42, true);
-        if (gHUD.m_Health.amount != 42 || gHUD.m_Battery.amount != 0) {
-            std::fputs("FAIL: demo reversal kept canonical future values or discarded incoming legacy data\n", stderr);
+        if (gHUD.m_Health.amount != 99999 || gHUD.m_Battery.amount != 99999 ||
+            g_PlayerExtraInfo[1].health != 99999) {
+            std::fputs("FAIL: demo clock correction discarded current extended values\n", stderr);
             return 1;
         }
     } else if (std::strcmp(argv[1], "trailing") == 0) {
