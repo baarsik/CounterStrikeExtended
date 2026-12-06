@@ -591,16 +591,26 @@ void Mixer(const std::string &mode) {
                 "failed refill retires the channel and releases any remaining cache");
         RequireClosedStream();
     } else {
-        Require(channels[0].sfx == &sound && channels[0].pos == 0, "failed ordinary load may be retried");
+        Require(channels[0].sfx == &sound && channels[0].pos == 0, "failed ordinary load keeps its channel");
         auto bytes = Wave();
         bytes[PcmDataOffset] += TailPcmSample;
         SetFile(bytes);
         failOpen = false;
+        const int opensBeforeRetry = file.opens;
+        channels[1].pos = 0;
+        std::fill(std::begin(paintbuffer), std::end(paintbuffer), portable_samplepair_t{});
+        S_MixChannelsToPaintbuffer(PaintSamples, 0, 0);
+        Require(file.opens == opensBeforeRetry && channels[0].pos == 0 && sound.cache.data == nullptr,
+                "a missing sound is not searched for again before the next precache");
+        Require(paintbuffer[0].left == MixVolume * HealthyPcmSample, "the remembered failure still skips the channel");
+
+        // CL_PrecacheResources clears remembered failures through S_ClearPrecache.
+        S_ForgetUnloadableSounds();
         channels[1].pos = 0;
         std::fill(std::begin(paintbuffer), std::end(paintbuffer), portable_samplepair_t{});
         S_MixChannelsToPaintbuffer(PaintSamples, 0, 0);
         Require(channels[0].pos == PaintSamples && paintbuffer[0].left == MixVolume * (HealthyPcmSample + TailPcmSample),
-                "the skipped channel contributes PCM after a successful retry");
+                "the skipped channel contributes PCM after the next precache retries it");
         Cache_Free(&sound.cache);
     }
     Cache_Free(&healthy.cache);

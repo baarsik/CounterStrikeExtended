@@ -179,6 +179,7 @@ void CL_Disconnect() {
     ++disconnects;
 }
 
+void S_ClearPrecache() {}
 void S_BeginPrecaching() {}
 void S_EndPrecaching() {}
 
