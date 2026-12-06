@@ -258,6 +258,86 @@ void TestFixedMovementInput() {
     Require(command.forwardmove == 0.0f, "a released movement key should not repeat");
 }
 
+void TestFixedMovementWait() {
+    cse::FixedMovementWait wait;
+    constexpr unsigned int sentBeforeWait = 7;
+
+    wait.Begin(false, sentBeforeWait);
+    Require(!wait.Holds(false, sentBeforeWait), "a wait without fixed-rate movement should last one frame");
+
+    wait.Begin(true, sentBeforeWait);
+    Require(wait.Holds(true, sentBeforeWait), "a wait should hold until a command is sent");
+    Require(wait.Holds(true, sentBeforeWait), "frames without a command should keep holding");
+    Require(!wait.Holds(true, sentBeforeWait + 1), "a sent command should end the wait");
+    Require(!wait.Holds(true, sentBeforeWait), "an ended wait should not hold again");
+
+    wait.Begin(true, sentBeforeWait);
+    Require(!wait.Holds(false, sentBeforeWait), "stopping fixed-rate movement should end the wait");
+
+    wait.Begin(true, sentBeforeWait);
+    wait.Reset();
+    Require(!wait.Holds(true, sentBeforeWait), "reset should end the wait");
+}
+
+// Replays a "+jump; wait" scroll-wheel bind in the engine's frame order: the command buffer runs, then the frame's
+// input is sampled and any due fixed-rate commands are sent. Returns the jump bit of each command sent.
+std::vector<bool> ScrollJumpCommands(double framesPerSecond, int wheelTicks, bool commandLongWait) {
+    constexpr int framesToRun = 200;
+    const double frameSeconds = 1.0 / framesPerSecond;
+    cse::FixedMovementClock clock;
+    cse::FixedMovementInput input;
+    cse::FixedMovementWait wait;
+    unsigned int commandsSent = 0;
+    // Each wheel tick queues "+jump; wait" for the press and "-jump; wait" for the release.
+    int pendingActions = wheelTicks * 2;
+    bool jumpHeld = false;
+    std::vector<bool> jumps;
+    for (int frame = 0; frame < framesToRun; ++frame) {
+        if (pendingActions > 0 && !(commandLongWait && wait.Holds(true, commandsSent))) {
+            jumpHeld = !jumpHeld;
+            --pendingActions;
+            wait.Begin(commandLongWait, commandsSent);
+        }
+        input.Sample(FrameInput(jumpHeld ? IN_JUMP : 0, 0.0f), frameSeconds);
+        const int due = clock.Advance(frameSeconds);
+        for (int command = 0; command < due; ++command) {
+            jumps.push_back((input.TakeCommand().buttons & IN_JUMP) != 0);
+            ++commandsSent;
+        }
+    }
+    return jumps;
+}
+
+int CountJumpPresses(const std::vector<bool>& jumps) {
+    int presses = 0;
+    bool previous = false;
+    for (const bool jump : jumps) {
+        if (jump && !previous) {
+            ++presses;
+        }
+        previous = jump;
+    }
+    return presses;
+}
+
+void TestScrollJumpWait() {
+    constexpr int wheelTicks = 3;
+    const std::vector<bool> stock = ScrollJumpCommands(100.0, wheelTicks, false);
+    const std::vector<bool> alternating = {true, false, true, false, true, false};
+    Require(std::equal(alternating.begin(), alternating.end(), stock.begin()),
+        "at 100 FPS each wheel tick should press in one command and release in the next");
+
+    const double highFrameRates[] = {144.0, 300.0, 1000.0};
+    for (const double framesPerSecond : highFrameRates) {
+        const std::vector<bool> merged = ScrollJumpCommands(framesPerSecond, wheelTicks, false);
+        Require(CountJumpPresses(merged) < wheelTicks, "a frame-long wait should merge quick wheel ticks");
+
+        const std::vector<bool> fixed = ScrollJumpCommands(framesPerSecond, wheelTicks, true);
+        Require(std::equal(alternating.begin(), alternating.end(), fixed.begin()),
+            "a command-long wait should send wheel ticks as they are sent at 100 FPS");
+    }
+}
+
 void TestFixedMovementView() {
     constexpr double previous = 1.00;
     constexpr double newest = 1.01;
@@ -310,6 +390,8 @@ int main() {
     TestFrameLimiter();
     TestFixedMovementInput();
     TestFixedMovementView();
+    TestFixedMovementWait();
+    TestScrollJumpWait();
     TestCrosshairRecovery();
     TestStaminaAndCamera();
     TestReGameDLLMovementNegotiation();

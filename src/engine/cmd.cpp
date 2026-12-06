@@ -48,6 +48,8 @@ char* cmd_args;
 const char* command_argv_empty = com_empty_string;
 static qboolean s_bCurrentCommandIsPrivileged = TRUE;
 qboolean cmd_wait;
+// Set when the latest buffer execution stopped at a wait rather than running out of text or hitting its limit.
+static qboolean cmd_stoppedAtWait;
 
 /*
 =============================================================================
@@ -170,6 +172,7 @@ void Cbuf_ExecuteCommandsFromBuffer( sizebuf_t* buf, qboolean bIsPrivileged, int
 		return;
 
 	count = 0;
+	cmd_stoppedAtWait = FALSE;
 
 	while ( buf->cursize )
 	{
@@ -214,6 +217,7 @@ void Cbuf_ExecuteCommandsFromBuffer( sizebuf_t* buf, qboolean bIsPrivileged, int
 		{
 			// skip out while text still remains in buffer, leaving it
 			// for next frame
+			cmd_stoppedAtWait = cmd_wait;
 			cmd_wait = FALSE;
 			return;
 		}
@@ -1118,12 +1122,31 @@ void Cbuf_Execute()
 	Cbuf_ExecuteCommandsFromBuffer( &cmd_text_untrusted, FALSE, 1 );
 }
 
+void Cbuf_ExecuteFrame()
+{
+#if defined(CSE_DEDICATED_ENGINE)
+	Cbuf_Execute();
+#else
+    // With fixed-rate movement, a wait in a key bind or script lasts until the next movement command is sent, as a
+    // frame does at 100 FPS. Waits in server-sent text still last one frame, and explicit Cbuf_Execute calls still
+    // run the buffer at once.
+    if (!CL_FixedMovementWaitHolds()) {
+        Cbuf_ExecuteCommandsFromBuffer(&cmd_text, TRUE, -1);
+        if (cmd_stoppedAtWait) {
+            CL_BeginFixedMovementWait();
+        }
+    }
+    Cbuf_ExecuteCommandsFromBuffer(&cmd_text_untrusted, FALSE, 1);
+#endif
+}
+
 /*
 ============
 Cmd_Wait_f
 
 Causes execution of the remainder of the command buffer to be delayed until
-next frame.  This allows commands like:
+next frame, or with fixed-rate movement until the next movement command is
+sent (see Cbuf_ExecuteFrame).  This allows commands like:
 bind g "impulse 5 ; +attack ; wait ; -attack ; impulse 2"
 ============
 */

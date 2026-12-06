@@ -141,6 +141,36 @@ private:
     bool hasAttackAngles_ = false;
 };
 
+// Makes the console "wait" command last one fixed-rate command instead of one rendered frame. Binds such as
+// "+jump; wait" rely on wait to put the release into the command after the press, as at 100 FPS; at higher frame
+// rates a frame-long wait would merge the press, the release and the next press into one command.
+class FixedMovementWait {
+public:
+    // A wait was reached. commandsSent counts the fixed-rate commands sent so far.
+    void Begin(bool fixedMovementRunning, unsigned int commandsSent) {
+        pending_ = fixedMovementRunning;
+        commandsAtWait_ = commandsSent;
+    }
+
+    // Whether the command buffer must stay paused. The wait ends once a command has been sent after it, or as soon
+    // as fixed-rate movement stops, so the buffer never stalls outside a game.
+    bool Holds(bool fixedMovementRunning, unsigned int commandsSent) {
+        if (pending_ && fixedMovementRunning && commandsSent == commandsAtWait_) {
+            return true;
+        }
+        pending_ = false;
+        return false;
+    }
+
+    void Reset() {
+        pending_ = false;
+    }
+
+private:
+    unsigned int commandsAtWait_ = 0;
+    bool pending_ = false;
+};
+
 // Fraction of the way from the previous predicted command to the newest one at which to draw the view. Values
 // past 1 extrapolate along the last predicted movement until the next command arrives. Commands that are not
 // consecutive fixed steps (the first command after connecting or switching modes) are drawn without extrapolation.

@@ -79,7 +79,7 @@ cvar_t sys_ticrate = {
 	const_cast<char*>( "sys_ticrate" ), const_cast<char*>( "100.0" ), FCVAR_FILTERSTUFFTEXT, 0, nullptr };
 cvar_t fps_max = {
 	const_cast<char*>( "fps_max" ), const_cast<char*>( "100.0" ), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0, nullptr };
-cvar_t fps_override = { const_cast<char*>( "fps_override" ), const_cast<char*>( "0" ), FCVAR_ARCHIVE, 0, nullptr };
+cvar_t fps_override = { const_cast<char*>( "fps_override" ), const_cast<char*>( "1" ), FCVAR_ARCHIVE, 0, nullptr };
 #if !defined(CSE_DEDICATED_ENGINE)
 // 1 sleeps until the next frame is due instead of spinning the engine loop; 0 keeps the legacy spin.
 cvar_t fps_sleep = {
@@ -431,8 +431,9 @@ qboolean Host_FilterTime( float time )
 		if ( !sv.active && cls.state != ca_disconnected && cls.state != ca_active )
 			fps = BACKGROUND_FRAME_RATE;
 		fps = MINIMUM_FRAME_RATE > fps ? MINIMUM_FRAME_RATE : fps;
-        // Fixed-rate movement commands keep movement at its 100 FPS behavior, so the frame rate itself needs no cap.
-        const bool capFrameRate = fps_override.value == 0.0f && !CL_UsesFixedMovementRate();
+        // fps_override 0 keeps the stock 100 FPS cap. With fps_override 1, fps_max is honored and fixed-rate
+        // movement commands (cl_movcmd_rate_fixed) keep movement at its 100 FPS behavior.
+        const bool capFrameRate = fps_override.value == 0.0f;
 		if ( capFrameRate )
 			fps = DEFAULT_MAX_FRAME_RATE < fps ? DEFAULT_MAX_FRAME_RATE : fps;
 		if ( cl.maxclients > 1 )
@@ -530,7 +531,7 @@ void _Host_Frame( float time )
 	NullDst();
 	CL_CheckClientState();
 // process console commands
-	Cbuf_Execute();
+	Cbuf_ExecuteFrame();
 	ClientDLL_UpdateClientData();
 	if ( sv.active )
 		CL_Move();

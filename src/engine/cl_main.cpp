@@ -199,11 +199,17 @@ cvar_t cl_clockreset = { "cl_clockreset", "0.1" };
 cvar_t cl_download_ingame = { "cl_download_ingame", "1", FCVAR_ARCHIVE };
 cvar_t cl_filterstuffcmd = { "cl_filterstuffcmd", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
 static cvar_t cl_regamedll_pmove = { "cl_regamedll_pmove", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
-// Sends movement at a fixed 100 Hz while fps_override is 0, so frame rates above 100 FPS keep 100 FPS movement.
+// Sends movement at a fixed 100 Hz while fps_override 1 lifts the 100 FPS cap, so higher frame rates keep 100 FPS
+// movement. With fps_override 0 the frame rate is capped at 100 and every frame sends its own command.
 static cvar_t cl_movcmd_rate_fixed = { "cl_movcmd_rate_fixed", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
 static cse::FixedMovementClock cl_fixedMovementClock;
 static cse::FixedMovementInput cl_fixedMovementInput;
 static bool cl_fixedMovementWasActive = false;
+// Whether the latest client frame ran fixed-rate movement, and how many fixed-rate commands have been sent; a console
+// wait lasts until the count moves.
+static bool cl_fixedMovementRunning = false;
+static unsigned int cl_fixedMovementCommandsSent = 0;
+static cse::FixedMovementWait cl_fixedMovementWait;
 static cse::ReGameDLLMovement cl_reGameDLLMovement;
 cvar_t cl_lw = { "cl_lw", "1", FCVAR_ARCHIVE | FCVAR_USERINFO };
 
@@ -415,6 +421,7 @@ void CL_ClearState( qboolean clearMemory )
     // Input and partial steps from the previous connection must not leak into the next one.
     cl_fixedMovementClock.Reset();
     cl_fixedMovementInput.Reset();
+    cl_fixedMovementWait.Reset();
 
     if (auto* forms = ClientDLL_ServerForms()) {
         forms->EndServerFormsSession();
@@ -2358,14 +2365,24 @@ cvar_t cl_nodelta = { "cl_nodelta", "0" };
 static float g_flInterpolationAmount = 0.1f;
 static double frametime_remainder;
 
-bool CL_UsesFixedMovementRate()
+static bool CL_UsesFixedMovementRate()
 {
-    return fps_override.value == 0.0f && cl_movcmd_rate_fixed.value != 0.0f;
+    return fps_override.value != 0.0f && cl_movcmd_rate_fixed.value != 0.0f;
 }
 
 bool CL_FixedMovementCommandsActive()
 {
     return CL_UsesFixedMovementRate() && !cls.spectator && !cls.passive && !cls.demoplayback;
+}
+
+void CL_BeginFixedMovementWait()
+{
+    cl_fixedMovementWait.Begin(cl_fixedMovementRunning, cl_fixedMovementCommandsSent);
+}
+
+bool CL_FixedMovementWaitHolds()
+{
+    return cl_fixedMovementWait.Holds(cl_fixedMovementRunning, cl_fixedMovementCommandsSent);
 }
 
 void CL_ComputePacketLoss()
@@ -2753,6 +2770,7 @@ static void CL_MoveFixedRate()
         const bool lastDueCommand = command + 1 == dueCommands;
         const bool packetFull = (command + 1) % maximumCommandsPerPacket == 0;
         CL_SendMoveCommand(&fixedCommand, simulationTime, lastDueCommand || packetFull);
+        ++cl_fixedMovementCommandsSent;
     }
 
     if (dueCommands == 0) {
@@ -2764,6 +2782,8 @@ static void CL_MoveFixedRate()
 
 void CL_Move()
 {
+    cl_fixedMovementRunning = false;
+
 	if ( cls.state <= ca_connecting )
 		return;
 
@@ -2786,6 +2806,7 @@ void CL_Move()
 
     if (fixedMovement) {
         CL_MoveFixedRate();
+        cl_fixedMovementRunning = true;
     } else {
         CL_SendMoveCommand(nullptr, realtime, true);
     }

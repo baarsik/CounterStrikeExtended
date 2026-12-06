@@ -563,8 +563,10 @@ void		CL_SetLastUpdate();
 void		CL_RedoPrediction();
 void		CL_PredictMove( qboolean repredicting );
 void		CL_PredictFixedMovementView();
-bool		CL_UsesFixedMovementRate();
 bool		CL_FixedMovementCommandsActive();
+// Console waits in key binds and scripts last one fixed-rate movement command while fixed-rate movement runs.
+void		CL_BeginFixedMovementWait();
+bool		CL_FixedMovementWaitHolds();
 void		CL_RunUsercmd( local_state_t* from, local_state_t* to, usercmd_t* command, qboolean runfuncs,
 				double* elapsed, unsigned int randomSeed );
 void		CL_SetUpPlayerPrediction( qboolean dopred, qboolean includeLocalClient );
