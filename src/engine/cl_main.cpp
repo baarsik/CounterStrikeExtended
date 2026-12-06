@@ -2492,7 +2492,8 @@ qboolean UserIsConnectedOnLoopback()
 }
 // Builds, predicts and queues one movement command. A null fixedCommand samples input for this frame and sizes the
 // command by the frame time; otherwise the given fixed-rate command is sent and prediction is left to the caller.
-static void CL_SendMoveCommand( const usercmd_t* fixedCommand, double simulationTime )
+// With mayTransmit false the command is held back and goes out with the next packet.
+static void CL_SendMoveCommand( const usercmd_t* fixedCommand, double simulationTime, bool mayTransmit )
 {
 	sizebuf_t buf;
 	byte data[2048];
@@ -2603,7 +2604,7 @@ static void CL_SendMoveCommand( const usercmd_t* fixedCommand, double simulation
 		return;
 
 	send = FALSE;
-	if ( msec > 0 )
+	if ( msec > 0 && mayTransmit )
 	{
 		if ( cl.maxclients == 1 || ( UserIsConnectedOnLoopback() && !host_limitlocal.value ) )
 		{
@@ -2736,14 +2737,20 @@ static void CL_MoveFixedRate()
 
     CL_PopPMStates();
 
-    cl_fixedMovementInput.Sample(frameCommand);
+    cl_fixedMovementInput.Sample(frameCommand, host_frametime);
     const int dueCommands = cl_fixedMovementClock.Advance(host_frametime);
+    // Commands that fall due in one frame share a packet. A local server reads its loopback queue only once per
+    // frame and keeps just the newest few packets, so one packet per command would lose the earliest of a catch-up
+    // burst. Legacy servers accept at most MAX_LEGACY_COMMANDS new commands per packet.
+    constexpr int maximumCommandsPerPacket = MAX_LEGACY_COMMANDS;
     for (int command = 0; command < dueCommands; ++command) {
         const int laterCommands = dueCommands - command - 1;
         const double simulationTime = realtime - cl_fixedMovementClock.Remainder() -
             laterCommands * cse::FixedMovementCommandSeconds;
         const usercmd_t fixedCommand = cl_fixedMovementInput.TakeCommand();
-        CL_SendMoveCommand(&fixedCommand, simulationTime);
+        const bool lastDueCommand = command + 1 == dueCommands;
+        const bool packetFull = (command + 1) % maximumCommandsPerPacket == 0;
+        CL_SendMoveCommand(&fixedCommand, simulationTime, lastDueCommand || packetFull);
     }
 
     if (dueCommands == 0) {
@@ -2778,7 +2785,7 @@ void CL_Move()
     if (fixedMovement) {
         CL_MoveFixedRate();
     } else {
-        CL_SendMoveCommand(nullptr, realtime);
+        CL_SendMoveCommand(nullptr, realtime, true);
     }
 }
 

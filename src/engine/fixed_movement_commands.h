@@ -56,12 +56,13 @@ private:
 };
 
 // Merges the input sampled on every rendered frame into the next fixed-rate command, so presses that start and
-// end between two commands (a scroll-wheel jump, a quick click) still reach the server.
+// end between two commands (a scroll-wheel jump, a quick click, a movement key tap) still reach the server.
 class FixedMovementInput {
 public:
     static constexpr unsigned short AttackButtons = IN_ATTACK | IN_ATTACK2;
 
-    void Sample(const usercmd_t& frame) {
+    // frameSeconds is the time the sampled input was held: the frame time that preceded the sample.
+    void Sample(const usercmd_t& frame, double frameSeconds) {
         const unsigned short pressedAttacks =
             static_cast<unsigned short>(frame.buttons & AttackButtons & ~previousFrameButtons_);
         const unsigned char impulse = frame.impulse != 0 ? frame.impulse : latest_.impulse;
@@ -74,6 +75,16 @@ public:
         previousFrameButtons_ = frame.buttons;
         hasSample_ = true;
 
+        // Movement keys become movement amounts, so a tap released before the command is due would otherwise
+        // leave no trace. Average them over the time each was held, as a key held for part of a 100 FPS frame
+        // moves the player for that part.
+        if (frameSeconds > 0.0) {
+            movementSeconds_ += frameSeconds;
+            movementTotals_[ForwardMove] += frame.forwardmove * frameSeconds;
+            movementTotals_[SideMove] += frame.sidemove * frameSeconds;
+            movementTotals_[UpMove] += frame.upmove * frameSeconds;
+        }
+
         // A shot fires where the crosshair was when the button went down, as it would at 100 FPS, not where a
         // flick has carried it by the time the command is emitted.
         if (pressedAttacks != 0 && !hasAttackAngles_) {
@@ -82,8 +93,8 @@ public:
         }
     }
 
-    // Returns the command for the next fixed step: the latest frame's movement and angles with every button seen
-    // since the previous command. A later command due in the same frame repeats only the buttons still held, as a
+    // Returns the command for the next fixed step: the latest frame's angles, the movement averaged over the frames
+    // sampled since the previous command, and every button seen in them. A later command due in the same frame repeats only the buttons still held, as a
     // 100 FPS client would send them between two input samples.
     usercmd_t TakeCommand() {
         usercmd_t command = latest_;
@@ -92,10 +103,17 @@ public:
         if (hasAttackAngles_) {
             std::copy(std::begin(attackAngles_), std::end(attackAngles_), std::begin(command.viewangles));
         }
+        if (movementSeconds_ > 0.0) {
+            command.forwardmove = static_cast<float>(movementTotals_[ForwardMove] / movementSeconds_);
+            command.sidemove = static_cast<float>(movementTotals_[SideMove] / movementSeconds_);
+            command.upmove = static_cast<float>(movementTotals_[UpMove] / movementSeconds_);
+        }
 
         latest_.impulse = 0;
         latest_.weaponselect = 0;
         sampledButtons_ = 0;
+        movementSeconds_ = 0.0;
+        std::fill(std::begin(movementTotals_), std::end(movementTotals_), 0.0);
         hasSample_ = false;
         hasAttackAngles_ = false;
         return command;
@@ -106,7 +124,16 @@ public:
     }
 
 private:
+    enum MovementAxis {
+        ForwardMove,
+        SideMove,
+        UpMove,
+        MovementAxisCount,
+    };
+
     usercmd_t latest_{};
+    double movementTotals_[MovementAxisCount] = {};
+    double movementSeconds_ = 0.0;
     vec3_t attackAngles_ = {};
     unsigned short sampledButtons_ = 0;
     unsigned short previousFrameButtons_ = 0;

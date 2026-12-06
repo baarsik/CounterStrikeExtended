@@ -426,6 +426,21 @@ static void CL_RunPrediction( PredictionPass pass )
 
 		to = from;
 		tocmd = fromcmd;
+
+        // The server may acknowledge the newest command before the next one is due (a listen server or a low
+        // ping). Extrapolate from the origin predicted for the command before it, so the view keeps moving at the
+        // render rate instead of holding still until the next command is sent.
+        const int previousSequence = cls.netchan.incoming_acknowledged - 1;
+        cmd_t* previousCmd = &cl.commands[CL_CommandHistoryIndex(previousSequence)];
+        if (fixedMovement && previousSequence > 0 && previousCmd->simulationtime < tocmd->simulationtime) {
+            // Static: a player state holds all weapon data, too large to copy onto the stack every frame.
+            static local_state_t acknowledgedPrevious;
+            acknowledgedPrevious = *to;
+            VectorCopy(cl.predicted_origins[CL_CommandHistoryIndex(previousSequence)],
+                acknowledgedPrevious.playerstate.origin);
+            from = &acknowledgedPrevious;
+            fromcmd = previousCmd;
+        }
 	}
 
 	// now interpolate some fraction of the final frame

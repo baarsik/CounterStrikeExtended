@@ -192,10 +192,11 @@ usercmd_t FrameInput(unsigned short buttons, float yaw) {
 
 void TestFixedMovementInput() {
     cse::FixedMovementInput input;
+    constexpr double sampleSeconds = 0.001;
 
     // A scroll-wheel jump lasts one frame; the command sent later must still carry it.
-    input.Sample(FrameInput(IN_JUMP, 0.0f));
-    input.Sample(FrameInput(0, 10.0f));
+    input.Sample(FrameInput(IN_JUMP, 0.0f), sampleSeconds);
+    input.Sample(FrameInput(0, 10.0f), sampleSeconds);
     usercmd_t command = input.TakeCommand();
     Require(command.msec == cse::FixedMovementCommandMilliseconds, "fixed commands should last 10 ms");
     Require((command.buttons & IN_JUMP) != 0, "a jump between two commands should not be lost");
@@ -209,33 +210,51 @@ void TestFixedMovementInput() {
     constexpr unsigned char weaponSlot = 3;
     usercmd_t click = FrameInput(IN_ATTACK, 20.0f);
     click.weaponselect = weaponSlot;
-    input.Sample(click);
-    input.Sample(FrameInput(IN_ATTACK, 35.0f));
+    input.Sample(click, sampleSeconds);
+    input.Sample(FrameInput(IN_ATTACK, 35.0f), sampleSeconds);
     command = input.TakeCommand();
     Require((command.buttons & IN_ATTACK) != 0 && command.viewangles[1] == 20.0f,
         "a new click should use the angles where it was pressed");
     Require(command.weaponselect == weaponSlot, "a weapon selection should reach the next command");
 
-    input.Sample(FrameInput(IN_ATTACK, 40.0f));
+    input.Sample(FrameInput(IN_ATTACK, 40.0f), sampleSeconds);
     command = input.TakeCommand();
     Require(command.viewangles[1] == 40.0f, "held fire should follow the view");
     Require(command.weaponselect == 0 && command.impulse == 0, "one-shot selections should be sent once");
 
     // Releasing and pressing again between two commands is a new click at the new angles.
-    input.Sample(FrameInput(0, 50.0f));
-    input.Sample(FrameInput(IN_ATTACK, 60.0f));
-    input.Sample(FrameInput(IN_ATTACK, 70.0f));
+    input.Sample(FrameInput(0, 50.0f), sampleSeconds);
+    input.Sample(FrameInput(IN_ATTACK, 60.0f), sampleSeconds);
+    input.Sample(FrameInput(IN_ATTACK, 70.0f), sampleSeconds);
     command = input.TakeCommand();
     Require(command.viewangles[1] == 60.0f, "a click after a release should use its own angles");
 
     usercmd_t impulseFrame = FrameInput(IN_JUMP, 80.0f);
     constexpr unsigned char sprayImpulse = 201;
     impulseFrame.impulse = sprayImpulse;
-    input.Sample(impulseFrame);
+    input.Sample(impulseFrame, sampleSeconds);
     input.Reset();
     command = input.TakeCommand();
     Require(command.buttons == 0 && command.impulse == 0 && command.forwardmove == 0.0f,
         "reset should drop pending input");
+
+    // A movement key tapped between two commands still moves the player for the time it was held.
+    constexpr float fullSpeed = 250.0f;
+    constexpr double tapSeconds = 0.004;
+    constexpr double releasedSeconds = 0.006;
+    usercmd_t released = FrameInput(0, 90.0f);
+    released.forwardmove = 0.0f;
+    input.Sample(FrameInput(0, 90.0f), tapSeconds);
+    input.Sample(released, releasedSeconds);
+    command = input.TakeCommand();
+    constexpr float tapMovement = static_cast<float>(fullSpeed * tapSeconds / (tapSeconds + releasedSeconds));
+    constexpr float movementTolerance = 0.001f;
+    Require(std::abs(command.forwardmove - tapMovement) < movementTolerance,
+        "a movement tap between two commands should not be lost");
+
+    // A later command due in the same frame keeps the newest movement.
+    command = input.TakeCommand();
+    Require(command.forwardmove == 0.0f, "a released movement key should not repeat");
 }
 
 void TestFixedMovementView() {
