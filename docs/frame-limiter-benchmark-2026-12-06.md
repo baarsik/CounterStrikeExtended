@@ -6,8 +6,8 @@ to wait. `CEngine::Frame` then sleeps with `SDL_DelayPrecise` for that time
 minus a 0.2 ms margin, at most 20 ms per sleep, and the existing loop polls
 through the rest. The archived `fps_sleep` cvar selects the behavior: 1, the
 default, sleeps and 0 keeps the spin. Timedemo and `gg` replays bypass the
-cap, and the dedicated server keeps its own tick limiter, so neither is
-affected.
+cap, so they are not affected. Dedicated servers keep their own tick limiter
+and do not have the cvar.
 
 ## Setup
 

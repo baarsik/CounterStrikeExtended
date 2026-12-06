@@ -84,7 +84,6 @@ void cse::LeaveNativeGameUIRetirement() {
 
 #define DLL_RESTARTING	5
 
-#define QUIT_NOTQUITTING	0
 #define QUIT_TODESKTOP	1
 #define QUIT_RESTART	2
 
@@ -270,10 +269,10 @@ int CEngine::Frame()
 
 #if !defined(CSE_DEDICATED_ENGINE)
     // A frame the cap rejected returns at once; sleep through most of the wait instead of spinning on it.
+    constexpr int NotQuitting = 0;
     const double sleepSeconds = cse::frame_limiter::SleepSeconds(Host_TakeFrameWaitSeconds());
-    if (sleepSeconds > 0.0 && m_nQuitting == QUIT_NOTQUITTING) {
-        constexpr double NanosecondsPerSecond = 1e9;
-        SDL_DelayPrecise(static_cast<Uint64>(sleepSeconds * NanosecondsPerSecond));
+    if (sleepSeconds > 0.0 && m_nQuitting == NotQuitting) {
+        SDL_DelayPrecise(static_cast<Uint64>(sleepSeconds * SDL_NS_PER_SECOND));
     }
 #endif
 

@@ -28,4 +28,4 @@ inline double SleepSeconds(double remainingSeconds) {
     return (std::min)(remainingSeconds - SpinMarginSeconds, MaximumSleepSeconds);
 }
 
-}
+} // namespace cse::frame_limiter

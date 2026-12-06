@@ -278,11 +278,16 @@ void TestFrameLimiter() {
     namespace limiter = cse::frame_limiter;
     constexpr double tolerance = 1e-12;
     constexpr double interval = 1.0 / 100.5;
+    constexpr double lateness = 0.001;
+    constexpr double partialElapsed = 0.004;
+    constexpr double halfSpeed = 0.5;
+    constexpr double waitAboveMargin = 0.005;
     Require(limiter::RemainingSeconds(interval, interval, 1.0) == 0.0, "a due frame should not wait");
-    Require(limiter::RemainingSeconds(interval, interval + 0.001, 1.0) == 0.0, "a late frame should not wait");
-    Require(std::fabs(limiter::RemainingSeconds(interval, 0.004, 1.0) - (interval - 0.004)) < tolerance,
+    Require(limiter::RemainingSeconds(interval, interval + lateness, 1.0) == 0.0, "a late frame should not wait");
+    Require(std::fabs(limiter::RemainingSeconds(interval, partialElapsed, 1.0) - (interval - partialElapsed))
+            < tolerance,
         "the wait should be the rest of the frame interval");
-    Require(std::fabs(limiter::RemainingSeconds(0.5 * interval, 0.0, 0.5) - interval) < tolerance,
+    Require(std::fabs(limiter::RemainingSeconds(halfSpeed * interval, 0.0, halfSpeed) - interval) < tolerance,
         "scaled game time should convert back to real seconds");
     Require(limiter::RemainingSeconds(interval, 0.0, 0.0) == 0.0, "a zero time scale should not wait");
     Require(limiter::RemainingSeconds(interval, 0.0, -1.0) == 0.0, "a negative time scale should not wait");
@@ -290,7 +295,8 @@ void TestFrameLimiter() {
 
     Require(limiter::SleepSeconds(0.0) == 0.0, "no wait should not sleep");
     Require(limiter::SleepSeconds(limiter::SpinMarginSeconds) == 0.0, "the spin margin alone should not sleep");
-    Require(std::fabs(limiter::SleepSeconds(0.005) - (0.005 - limiter::SpinMarginSeconds)) < tolerance,
+    Require(std::fabs(limiter::SleepSeconds(waitAboveMargin) - (waitAboveMargin - limiter::SpinMarginSeconds))
+            < tolerance,
         "the sleep should stop the spin margin before the frame is due");
     Require(limiter::SleepSeconds(1.0) == limiter::MaximumSleepSeconds, "one sleep should be bounded");
     Require(limiter::SleepSeconds(std::nan("")) == 0.0, "an invalid wait should not sleep");
