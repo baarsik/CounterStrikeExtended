@@ -192,7 +192,6 @@ usercmd_t FrameInput(unsigned short buttons, float yaw) {
 
 void TestFixedMovementInput() {
     cse::FixedMovementInput input;
-    Require(!input.HasInput(), "no input should be pending before the first frame");
 
     // A scroll-wheel jump lasts one frame; the command sent later must still carry it.
     input.Sample(FrameInput(IN_JUMP, 0.0f));
@@ -222,8 +221,21 @@ void TestFixedMovementInput() {
     Require(command.viewangles[1] == 40.0f, "held fire should follow the view");
     Require(command.weaponselect == 0 && command.impulse == 0, "one-shot selections should be sent once");
 
+    // Releasing and pressing again between two commands is a new click at the new angles.
+    input.Sample(FrameInput(0, 50.0f));
+    input.Sample(FrameInput(IN_ATTACK, 60.0f));
+    input.Sample(FrameInput(IN_ATTACK, 70.0f));
+    command = input.TakeCommand();
+    Require(command.viewangles[1] == 60.0f, "a click after a release should use its own angles");
+
+    usercmd_t impulseFrame = FrameInput(IN_JUMP, 80.0f);
+    constexpr unsigned char sprayImpulse = 201;
+    impulseFrame.impulse = sprayImpulse;
+    input.Sample(impulseFrame);
     input.Reset();
-    Require(!input.HasInput(), "reset should drop pending input");
+    command = input.TakeCommand();
+    Require(command.buttons == 0 && command.impulse == 0 && command.forwardmove == 0.0f,
+        "reset should drop pending input");
 }
 
 void TestFixedMovementView() {

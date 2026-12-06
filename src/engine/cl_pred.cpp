@@ -400,8 +400,12 @@ static void CL_RunPrediction( PredictionPass pass )
 
         VectorCopy( to->playerstate.origin, cl.predicted_origins[CL_CommandHistoryIndex(seq)] );
 
-		if ( !fixedMovement && tocmd->senttime >= targettime )
-			break;
+        // Fixed-rate commands were all sent at or before this frame, so run them all and keep the last two for
+        // extrapolation. Frame-rate commands stop at the one sent this frame.
+        const bool newestCommand = seq + 1 >= cls.netchan.outgoing_sequence + pendingCommands;
+        if (fixedMovement ? newestCommand : tocmd->senttime >= targettime) {
+            break;
+        }
 
 		from = to;
 		fromcmd = tocmd;

@@ -6,6 +6,7 @@
 #include "../common/usercmd.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace cse {
 
@@ -19,8 +20,10 @@ inline constexpr double FixedMovementCommandSeconds = FixedMovementCommandMillis
 // fraction of a millisecond is ever sent, so the command stream cannot drift.
 class FixedMovementClock {
 public:
-    // Matches the engine's 0.25 s frame-time clamp; anything longer would only replay stale input.
-    static constexpr int MaximumCommandsPerFrame = 25;
+    // The engine clamps a frame to 0.25 s (Host_FilterTime); a longer backlog would only replay stale input.
+    static constexpr double MaximumFrameSeconds = 0.25;
+    static constexpr int MaximumCommandsPerFrame =
+        static_cast<int>(MaximumFrameSeconds / FixedMovementCommandSeconds + 0.5);
 
     int Advance(double frameSeconds) {
         if (frameSeconds > 0.0) {
@@ -60,7 +63,7 @@ public:
 
     void Sample(const usercmd_t& frame) {
         const unsigned short pressedAttacks =
-            static_cast<unsigned short>(frame.buttons & AttackButtons & ~emittedButtons_ & ~sampledButtons_);
+            static_cast<unsigned short>(frame.buttons & AttackButtons & ~previousFrameButtons_);
         const unsigned char impulse = frame.impulse != 0 ? frame.impulse : latest_.impulse;
         const unsigned char weaponSelect = frame.weaponselect != 0 ? frame.weaponselect : latest_.weaponselect;
 
@@ -68,19 +71,15 @@ public:
         latest_.impulse = impulse;
         latest_.weaponselect = weaponSelect;
         sampledButtons_ = static_cast<unsigned short>(sampledButtons_ | frame.buttons);
+        previousFrameButtons_ = frame.buttons;
         hasSample_ = true;
-        hasInput_ = true;
 
         // A shot fires where the crosshair was when the button went down, as it would at 100 FPS, not where a
         // flick has carried it by the time the command is emitted.
         if (pressedAttacks != 0 && !hasAttackAngles_) {
-            std::copy(frame.viewangles, frame.viewangles + 3, attackAngles_);
+            std::copy(std::begin(frame.viewangles), std::end(frame.viewangles), std::begin(attackAngles_));
             hasAttackAngles_ = true;
         }
-    }
-
-    bool HasInput() const {
-        return hasInput_;
     }
 
     // Returns the command for the next fixed step: the latest frame's movement and angles with every button seen
@@ -91,10 +90,9 @@ public:
         command.msec = static_cast<unsigned char>(FixedMovementCommandMilliseconds);
         command.buttons = hasSample_ ? sampledButtons_ : latest_.buttons;
         if (hasAttackAngles_) {
-            std::copy(attackAngles_, attackAngles_ + 3, command.viewangles);
+            std::copy(std::begin(attackAngles_), std::end(attackAngles_), std::begin(command.viewangles));
         }
 
-        emittedButtons_ = command.buttons;
         latest_.impulse = 0;
         latest_.weaponselect = 0;
         sampledButtons_ = 0;
@@ -109,11 +107,10 @@ public:
 
 private:
     usercmd_t latest_{};
-    float attackAngles_[3] = {};
+    vec3_t attackAngles_ = {};
     unsigned short sampledButtons_ = 0;
-    unsigned short emittedButtons_ = 0;
+    unsigned short previousFrameButtons_ = 0;
     bool hasSample_ = false;
-    bool hasInput_ = false;
     bool hasAttackAngles_ = false;
 };
 

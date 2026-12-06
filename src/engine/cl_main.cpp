@@ -201,6 +201,9 @@ cvar_t cl_filterstuffcmd = { "cl_filterstuffcmd", "1", FCVAR_ARCHIVE | FCVAR_PRI
 static cvar_t cl_regamedll_pmove = { "cl_regamedll_pmove", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
 // Sends movement at a fixed 100 Hz while fps_override is 0, so frame rates above 100 FPS keep 100 FPS movement.
 static cvar_t cl_movcmd_rate_fixed = { "cl_movcmd_rate_fixed", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
+static cse::FixedMovementClock cl_fixedMovementClock;
+static cse::FixedMovementInput cl_fixedMovementInput;
+static bool cl_fixedMovementWasActive = false;
 static cse::ReGameDLLMovement cl_reGameDLLMovement;
 cvar_t cl_lw = { "cl_lw", "1", FCVAR_ARCHIVE | FCVAR_USERINFO };
 
@@ -409,6 +412,9 @@ CL_ClearState
 void CL_ClearState( qboolean clearMemory )
 {
     cl_reGameDLLMovement.Reset();
+    // Input and partial steps from the previous connection must not leak into the next one.
+    cl_fixedMovementClock.Reset();
+    cl_fixedMovementInput.Reset();
 
     if (auto* forms = ClientDLL_ServerForms()) {
         forms->EndServerFormsSession();
@@ -2349,10 +2355,6 @@ cvar_t cl_nodelta = { "cl_nodelta", "0" };
 
 static float g_flInterpolationAmount = 0.1f;
 static double frametime_remainder;
-
-static cse::FixedMovementClock cl_fixedMovementClock;
-static cse::FixedMovementInput cl_fixedMovementInput;
-static bool cl_fixedMovementWasActive = false;
 
 bool CL_UsesFixedMovementRate()
 {
