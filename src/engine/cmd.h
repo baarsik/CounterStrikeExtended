@@ -65,6 +65,9 @@ void				Cbuf_Execute();
 // them through Cmd_ExecuteString.  Stops when the buffer is empty.
 // Normally called once per frame, but may be explicitly invoked.
 // Do not call inside a command function!
+void				Cbuf_ExecuteFrame();
+// The once-per-frame Cbuf_Execute. With fixed-rate movement, a wait in the
+// trusted buffer holds it until the next movement command has been sent.
 void				Cbuf_ExecuteCommandsFromBuffer( sizebuf_t* buffer, qboolean privileged, int commandLimit );
 
 extern cmdalias_t* cmd_alias;
