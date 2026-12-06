@@ -150,11 +150,15 @@ alignment through 999 and grows to five positions, moving armor right as needed.
 
 The module also sends changes and full cached snapshots every second through
 `MSG_SPEC`, including bots. Existing HLTV relays can carry the registered user
-messages. Stable late joins and demo resets wait for the next snapshot on the
-broadcast timeline, plus the relay's configured delay and network time. There is
-no immediate relay state injection. Backward demo time clears client Ex state;
-the canonical HUD is cleared too. Subsequent legacy messages serve as fallbacks
-while the client waits for the next snapshot.
+messages. Stable late joins wait for the next snapshot on the broadcast timeline,
+plus the relay's configured delay and network time. There is no immediate relay
+state injection.
+
+Demo playback keeps client Ex state while the engine corrects its clock; starting
+or restarting a demo clears it through `InitHUD`. When the HLTV demo viewer seeks
+backwards, it first sends each player's newest `HealthEx` and `BatteryEx` value
+recorded before the target frame, or the invalid amount when none was recorded,
+so the client matches linear playback to that point.
 
 ## Verification
 

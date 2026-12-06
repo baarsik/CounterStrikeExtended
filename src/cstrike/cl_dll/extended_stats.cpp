@@ -2,7 +2,6 @@
 #include "extended_stats.h"
 #include "hud.h"
 #include "cl_util.h"
-#include "demo_api.h"
 #include "../public/game_controls/iviewport.h"
 
 namespace cse::extstats {
@@ -40,7 +39,6 @@ static void ApplyHealth(int player, bool localHud) {
 
 bool CSE_HandleExtendedStats(cse::extstats::Stat stat, const void* buffer, int size) {
     using namespace cse::extstats;
-    CSE_ThinkExtendedStats();
     const int maximum = (std::min)(gEngfuncs.GetMaxClients(), static_cast<int>(MAX_PLAYERS));
     int player = 0;
     if (!ClientStats().Apply(stat, buffer, static_cast<std::size_t>(size), maximum, player)) {
@@ -58,7 +56,6 @@ bool CSE_HandleExtendedStats(cse::extstats::Stat stat, const void* buffer, int s
 }
 
 void CSE_UpdateLegacyHealth(int player, int health, bool localHud) {
-    CSE_ThinkExtendedStats();
     if (ValidPlayer(player)) {
         cse::extstats::ClientStats().Legacy(cse::extstats::Stat::Health, player, health);
         ApplyHealth(player, localHud);
@@ -66,7 +63,6 @@ void CSE_UpdateLegacyHealth(int player, int health, bool localHud) {
 }
 
 void CSE_UpdateScoreboardHealth(int player, int health) {
-    CSE_ThinkExtendedStats();
     if (ValidPlayer(player) && player == CSE_LocalPlayerIndex()) {
         cse::extstats::ClientStats().ScoreboardHealth(player, health);
         if (cse::extstats::ClientStats().Get(cse::extstats::Stat::Health, player).valid) {
@@ -76,7 +72,6 @@ void CSE_UpdateScoreboardHealth(int player, int health) {
 }
 
 void CSE_UpdateLegacyArmor(int armor) {
-    CSE_ThinkExtendedStats();
     using namespace cse::extstats;
     const int player = CSE_LocalPlayerIndex();
     gHUD.m_Battery.SetArmor(ValidPlayer(player) ? ClientStats().Legacy(Stat::Armor, player, armor) : armor);
@@ -94,20 +89,8 @@ void CSE_ResetExtendedStats(bool allPlayers) {
     }
 }
 
-void CSE_ThinkExtendedStats() {
-    const bool demo = gEngfuncs.pDemoAPI && gEngfuncs.pDemoAPI->IsPlayingback();
-    if (cse::extstats::ClientStats().AdvanceTime(gEngfuncs.GetClientTime(), demo)) {
-        for (int player = 1; player <= MAX_PLAYERS; ++player) {
-            g_PlayerExtraInfo[player].health = 0;
-        }
-        gHUD.m_Health.SetHealth(0);
-        gHUD.m_Battery.SetArmor(0);
-    }
-}
-
 bool CSE_ResolveLocalAlive(bool legacyAlive) {
     using namespace cse::extstats;
-    CSE_ThinkExtendedStats();
     if (g_iUser1 != 0 || gEngfuncs.IsSpectateOnly()) {
         return legacyAlive;
     }

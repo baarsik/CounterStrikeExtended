@@ -102,7 +102,23 @@ add_test(NAME qualification_evidence COMMAND "${Python3_EXECUTABLE}" -m unittest
   -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_probe.py)
 
 add_test(NAME late_legacy_registration COMMAND extended_stats_registration_tests late)
-add_test(NAME demo_bridge_reversal COMMAND extended_stats_bridge_tests demo)
+add_test(NAME demo_clock_correction COMMAND extended_stats_bridge_tests demo)
+add_executable(extended_stats_demo_replay_tests demo_replay_tests.cpp)
+target_compile_features(extended_stats_demo_replay_tests PRIVATE cxx_std_17)
+target_include_directories(extended_stats_demo_replay_tests PRIVATE "${CSE_ROOT}/src/public"
+  "${CSE_ROOT}/src/HLTV/DemoPlayer")
+if(MSVC)
+  target_compile_options(extended_stats_demo_replay_tests PRIVATE /W4 /WX)
+else()
+  target_compile_options(extended_stats_demo_replay_tests PRIVATE -Wall -Wextra -Werror)
+  if(CSE_EXTSTATS_SANITIZERS)
+    target_compile_options(extended_stats_demo_replay_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(extended_stats_demo_replay_tests PRIVATE -fsanitize=address,undefined)
+  endif()
+endif()
+foreach(scenario IN ITEMS newest unknown parsing bounds complete)
+  add_test(NAME demo_seek_stats_${scenario} COMMAND extended_stats_demo_replay_tests ${scenario})
+endforeach()
 
 add_test(NAME spectator_language_replay COMMAND extended_stats_spectator_tests replay)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/legacy_hook_bodies.inc"

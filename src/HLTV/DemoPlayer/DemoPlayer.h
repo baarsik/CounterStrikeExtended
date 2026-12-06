@@ -155,6 +155,7 @@ protected:
 	void RunClocks();
 	char* FormatTime( float time );
 	void WriteDatagram( BitBuffer* stream );
+    void WriteRecordedExtendedStats(BitBuffer* stream, unsigned int sequence);
 	void ExecuteDemoFileCommands( BitBuffer* stream );
 
 	IEngineWrapper*		m_Engine;

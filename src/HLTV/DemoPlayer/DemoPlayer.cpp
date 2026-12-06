@@ -1,4 +1,5 @@
 #include "DemoPlayer.h"
+#include "ExtendedStatsReplay.h"
 
 #include "common/BaseSystemModule.h"
 #include "common/IBaseSystem.h"
@@ -9,6 +10,7 @@
 #include "common/event_args.h"
 #include "common/ref_params.h"
 #include "engine/cl_demo.h"
+#include "engine/usermsg.h"
 #include "HLTV/common/Bitbuffer.h"
 #include "HLTV/common/DirectorCmd.h"
 #include "HLTV/common/IServer.h"
@@ -654,6 +656,59 @@ char* DemoPlayer::FormatTime( float time )
 	return timeCode;
 }
 
+void DemoPlayer::WriteRecordedExtendedStats(BitBuffer* stream, unsigned int sequence) {
+    using cse::demoplayer::ExtendedStatsReplay;
+
+    auto messageSize = [this](int message) -> int {
+        const _UserMsg* registered = m_World->GetUserMsg(message);
+        if (registered == nullptr) {
+            return ExtendedStatsReplay::UnknownSize;
+        }
+        return registered->iSize;
+    };
+    // Replays only a registration the client parses as the protocol payload; any other size would desynchronize
+    // the rest of the packet.
+    auto replayable = [this, &messageSize](char* name) -> int {
+        const int message = m_World->FindUserMsgByName(name);
+        const int size = message != 0 ? messageSize(message) : ExtendedStatsReplay::UnknownSize;
+        const bool matches = size == ExtendedStatsReplay::VariableSize ||
+                             size == static_cast<int>(ExtendedStatsReplay::PayloadBytes);
+        return matches ? message : 0;
+    };
+
+    // Names registered by the extended stats module (public/cse_extended_stats_protocol.h).
+    char healthMessage[] = "HealthEx";
+    char armorMessage[] = "BatteryEx";
+    ExtendedStatsReplay replay(replayable(healthMessage), replayable(armorMessage), m_World->GetMaxClients());
+    frame_t* first = m_World->GetFirstFrame();
+    if (!replay.Enabled() || first == nullptr) {
+        return;
+    }
+
+    // The target frame's own messages follow in WriteFrame, so start with the frame before it.
+    for (unsigned int previous = sequence; previous > first->seqnr && !replay.Complete();) {
+        --previous;
+        frame_t* frame = m_World->GetFrameBySeqNr(previous);
+        if (frame != nullptr) {
+            replay.AddFrame(frame->userMessages, frame->userMessagesSize, messageSize);
+        }
+    }
+
+    const int spaceLeft = stream->SpaceLeft();
+    if (spaceLeft <= 0 || replay.MaximumBytes() >= static_cast<std::size_t>(spaceLeft)) {
+        return;
+    }
+
+    replay.Write([this, stream](int message, const unsigned char* payload) {
+        stream->WriteByte(message);
+        const _UserMsg* registered = m_World->GetUserMsg(message);
+        if (registered != nullptr && registered->iSize == ExtendedStatsReplay::VariableSize) {
+            stream->WriteByte(static_cast<int>(ExtendedStatsReplay::PayloadBytes));
+        }
+        stream->WriteBuf(payload, static_cast<int>(ExtendedStatsReplay::PayloadBytes));
+    });
+}
+
 void DemoPlayer::WriteDatagram( BitBuffer* stream )
 {
 	frame_t* frame = m_World->GetFrameByTime( m_WorldTime );
@@ -662,6 +717,8 @@ void DemoPlayer::WriteDatagram( BitBuffer* stream )
 		return;
 
 	unsigned int sequence = frame->seqnr;
+    // Seeking backwards skips the user messages between the target and the previous frame.
+    const bool rewound = m_LastFrameSeqNr > sequence;
 
 	if ( m_LastFrameSeqNr != 0 && m_LastFrameSeqNr <= sequence )
 	{
@@ -678,6 +735,9 @@ void DemoPlayer::WriteDatagram( BitBuffer* stream )
 
 	stream->WriteByte( ServerMessageTime );
 	stream->WriteFloat( (float)( m_PlayerTime - ( m_WorldTime - frame->time ) ) );
+    if (rewound) {
+        WriteRecordedExtendedStats(stream, sequence);
+    }
 	m_World->WriteFrame( frame, m_LastFrameSeqNr, stream, stream, m_DeltaFrameSeqNr, m_Outgoing_sequence, true );
 
 	if ( m_MasterMode )

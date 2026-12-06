@@ -69,17 +69,6 @@ class ClientState {
 
     void Reset() {
         slots_ = {};
-        hasTime_ = false;
-    }
-
-    bool AdvanceTime(double now, bool demo) {
-        const bool reversed = demo && hasTime_ && now < lastTime_;
-        if (reversed) {
-            Reset();
-        }
-        lastTime_ = now;
-        hasTime_ = true;
-        return reversed;
     }
 
   private:
@@ -92,8 +81,6 @@ class ClientState {
         return player > 0 && player <= MaxPlayerIndex;
     }
     std::array<std::array<Slot, 2>, MaxPlayerIndex + 1> slots_{};
-    double lastTime_ = 0;
-    bool hasTime_ = false;
 };
 
 ClientState& ClientStats();
@@ -106,6 +93,5 @@ void CSE_UpdateLegacyHealth(int player, int health, bool localHud = false);
 void CSE_UpdateScoreboardHealth(int player, int health);
 void CSE_UpdateLegacyArmor(int armor);
 void CSE_ResetExtendedStats(bool allPlayers);
-void CSE_ThinkExtendedStats();
 
 #endif

@@ -71,8 +71,8 @@ int main(int, char** argv) {
         state.ResetPlayer(1);
         Check(!state.Get(Stat::Armor, 1).valid, "slot reset clears ownership and fallback");
         state.Apply(Stat::Armor, high, 5, 32, player);
-        state.AdvanceTime(100, true);
-        Check(state.AdvanceTime(10, true) && !state.Get(Stat::Armor, 1).valid, "demo reversal clears stale state");
+        state.Reset();
+        Check(!state.Get(Stat::Armor, 1).valid, "full reset clears every slot");
         Check(!state.Get(Stat::Health, -1).valid && !state.Get(Stat::Health, 256).valid, "invalid lookup safe");
     }
     return 0;
