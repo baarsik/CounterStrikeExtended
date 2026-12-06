@@ -37,6 +37,7 @@
 #include "voice.h"
 #include "zone.h"
 #include "eiface.h"
+#include "frame_limiter.h"
 
 #include <cstdio>
 #include <cstdarg>
@@ -79,6 +80,11 @@ cvar_t sys_ticrate = {
 cvar_t fps_max = {
 	const_cast<char*>( "fps_max" ), const_cast<char*>( "100.0" ), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0, nullptr };
 cvar_t fps_override = { const_cast<char*>( "fps_override" ), const_cast<char*>( "0" ), FCVAR_ARCHIVE, 0, nullptr };
+// 1 sleeps until the next frame is due instead of spinning the engine loop; 0 keeps the legacy spin.
+cvar_t fps_sleep = {
+    const_cast<char*>( "fps_sleep" ), const_cast<char*>( "1" ), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0, nullptr };
+// Real seconds the last rejected frame had left before it was due; consumed by the engine loop.
+static double host_frame_wait_seconds;
 static cvar_t host_name = { const_cast<char*>( "hostname" ), const_cast<char*>( "Half-Life" ), 0, 0, nullptr };
 cvar_t host_limitlocal = { const_cast<char*>( "host_limitlocal" ), const_cast<char*>( "0" ), 0, 0, nullptr };
 cvar_t sys_timescale = { const_cast<char*>( "sys_timescale" ), const_cast<char*>( "1.0" ), 0, 0, nullptr };
@@ -397,6 +403,7 @@ qboolean Host_FilterTime( float time )
 	constexpr float FRAME_RATE_ROUNDING_BIAS = 0.5f;
 	constexpr double MAXIMUM_FRAME_TIME = 0.25;
 	static int command_line_ticrate = -1;
+	host_frame_wait_seconds = 0.0;
 	if ( host_framerate.value > 0.0f && ( ( sv.active ? svs.maxclients : cl.maxclients ) == 1 || cls.demoplayback ) )
 	{
 		host_frametime = static_cast<float>( sys_timescale.value * host_framerate.value );
@@ -428,16 +435,29 @@ qboolean Host_FilterTime( float time )
 			fps = MULTIPLAYER_MIN_FRAME_RATE > fps ? MULTIPLAYER_MIN_FRAME_RATE : fps;
 		if ( gl_vsync.value != 0.0f && capFrameRate )
 			fps = DEFAULT_MAX_FRAME_RATE;
-		if ( !cls.timedemo
-			 && static_cast<float>( sys_timescale.value / static_cast<float>( fps + FRAME_RATE_ROUNDING_BIAS ) )
-					> realtime - oldrealtime )
-			return 0;
+        if (!cls.timedemo) {
+            const double frameInterval =
+                static_cast<float>(sys_timescale.value / static_cast<float>(fps + FRAME_RATE_ROUNDING_BIAS));
+            const double elapsed = realtime - oldrealtime;
+            if (frameInterval > elapsed) {
+                host_frame_wait_seconds =
+                    cse::frame_limiter::RemainingSeconds(frameInterval, elapsed, sys_timescale.value);
+                return 0;
+            }
+        }
 	}
 	host_frametime = realtime - oldrealtime;
 	oldrealtime = realtime;
 	if ( host_frametime > MAXIMUM_FRAME_TIME )
 		host_frametime = MAXIMUM_FRAME_TIME;
 	return 1;
+}
+
+double Host_TakeFrameWaitSeconds()
+{
+    const double seconds = fps_sleep.value != 0.0f ? host_frame_wait_seconds : 0.0;
+    host_frame_wait_seconds = 0.0;
+    return seconds;
 }
 
 void Host_Speeds( double* time )
@@ -841,6 +861,7 @@ void Host_InitLocal()
 	Cvar_RegisterVariable( &sys_ticrate );
 	Cvar_RegisterVariable( &fps_max );
 	Cvar_RegisterVariable( &fps_override );
+	Cvar_RegisterVariable( &fps_sleep );
 	Cvar_RegisterVariable( &host_name );
 	Cvar_RegisterVariable( &host_limitlocal );
 	sys_timescale.value = 1.0f;

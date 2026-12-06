@@ -24,6 +24,9 @@ int			Host_Init( quakeparms_t* parms );
 void		Host_InitLocal();
 void		Host_Shutdown();
 int			Host_Frame( float time, int state, int* stateInfo );
+// Real seconds until the next frame may run, when the last frame was rejected by the frame cap and fps_sleep
+// is on; zero otherwise. Reading it clears it.
+double		Host_TakeFrameWaitSeconds();
 void		_Host_Frame( float time );
 [[noreturn]] void Host_Error( const char* format, ... );
 void		Host_EndGame( const char* format, ... );

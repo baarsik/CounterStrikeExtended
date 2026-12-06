@@ -1,6 +1,7 @@
 #include "client_command_history.h"
 #include "crosshair_recovery.h"
 #include "fixed_movement_commands.h"
+#include "frame_limiter.h"
 #include "goldsrc_frame_timing.h"
 #include "regamedll_movement.h"
 #include "trigger_camera_timing.h"
@@ -273,11 +274,34 @@ void TestFixedMovementView() {
         "commands that are not consecutive fixed steps should not extrapolate");
 }
 
+void TestFrameLimiter() {
+    namespace limiter = cse::frame_limiter;
+    constexpr double tolerance = 1e-12;
+    constexpr double interval = 1.0 / 100.5;
+    Require(limiter::RemainingSeconds(interval, interval, 1.0) == 0.0, "a due frame should not wait");
+    Require(limiter::RemainingSeconds(interval, interval + 0.001, 1.0) == 0.0, "a late frame should not wait");
+    Require(std::fabs(limiter::RemainingSeconds(interval, 0.004, 1.0) - (interval - 0.004)) < tolerance,
+        "the wait should be the rest of the frame interval");
+    Require(std::fabs(limiter::RemainingSeconds(0.5 * interval, 0.0, 0.5) - interval) < tolerance,
+        "scaled game time should convert back to real seconds");
+    Require(limiter::RemainingSeconds(interval, 0.0, 0.0) == 0.0, "a zero time scale should not wait");
+    Require(limiter::RemainingSeconds(interval, 0.0, -1.0) == 0.0, "a negative time scale should not wait");
+    Require(limiter::RemainingSeconds(std::nan(""), 0.0, 1.0) == 0.0, "an invalid interval should not wait");
+
+    Require(limiter::SleepSeconds(0.0) == 0.0, "no wait should not sleep");
+    Require(limiter::SleepSeconds(limiter::SpinMarginSeconds) == 0.0, "the spin margin alone should not sleep");
+    Require(std::fabs(limiter::SleepSeconds(0.005) - (0.005 - limiter::SpinMarginSeconds)) < tolerance,
+        "the sleep should stop the spin margin before the frame is due");
+    Require(limiter::SleepSeconds(1.0) == limiter::MaximumSleepSeconds, "one sleep should be bounded");
+    Require(limiter::SleepSeconds(std::nan("")) == 0.0, "an invalid wait should not sleep");
+}
+
 } // namespace
 
 int main() {
     TestPredictionHistory();
     TestFixedMovementClock();
+    TestFrameLimiter();
     TestFixedMovementInput();
     TestFixedMovementView();
     TestCrosshairRecovery();
