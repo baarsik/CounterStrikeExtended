@@ -8,6 +8,7 @@
 #include "client.h"
 #include "image_consistency.h"
 #include "regamedll_movement.h"
+#include "fixed_movement_commands.h"
 #include "pm_defs.h"
 #include "common.h"
 #include "cvar.h"
@@ -121,6 +122,7 @@ EXPOSE_INTERFACE_FN(ConnectionHostFactory, CSEGameUIConnectionHost, cse::gameui_
 extern cvar_t cl_gamegauge;
 extern cvar_t dev_overview;
 extern cvar_t host_framerate;
+extern cvar_t fps_override;
 extern qboolean noip;
 extern cvar_t ex_interp;
 extern cvar_t host_limitlocal;
@@ -197,6 +199,11 @@ cvar_t cl_clockreset = { "cl_clockreset", "0.1" };
 cvar_t cl_download_ingame = { "cl_download_ingame", "1", FCVAR_ARCHIVE };
 cvar_t cl_filterstuffcmd = { "cl_filterstuffcmd", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
 static cvar_t cl_regamedll_pmove = { "cl_regamedll_pmove", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
+// Sends movement at a fixed 100 Hz while fps_override is 0, so frame rates above 100 FPS keep 100 FPS movement.
+static cvar_t cl_movcmd_rate_fixed = { "cl_movcmd_rate_fixed", "1", FCVAR_ARCHIVE | FCVAR_PRIVILEGED };
+static cse::FixedMovementClock cl_fixedMovementClock;
+static cse::FixedMovementInput cl_fixedMovementInput;
+static bool cl_fixedMovementWasActive = false;
 static cse::ReGameDLLMovement cl_reGameDLLMovement;
 cvar_t cl_lw = { "cl_lw", "1", FCVAR_ARCHIVE | FCVAR_USERINFO };
 
@@ -405,6 +412,9 @@ CL_ClearState
 void CL_ClearState( qboolean clearMemory )
 {
     cl_reGameDLLMovement.Reset();
+    // Input and partial steps from the previous connection must not leak into the next one.
+    cl_fixedMovementClock.Reset();
+    cl_fixedMovementInput.Reset();
 
     if (auto* forms = ClientDLL_ServerForms()) {
         forms->EndServerFormsSession();
@@ -2028,6 +2038,7 @@ void CL_Init()
 	Cvar_RegisterVariable( &m_rawinput );
 	Cvar_RegisterVariable( &cl_filterstuffcmd );
     Cvar_RegisterVariable(&cl_regamedll_pmove);
+    Cvar_RegisterVariable(&cl_movcmd_rate_fixed);
 	Cvar_RegisterVariable( &cl_fixmodelinterpolationartifacts );
 	Cvar_RegisterVariable( &cl_skipvid );
 
@@ -2345,6 +2356,16 @@ cvar_t cl_nodelta = { "cl_nodelta", "0" };
 static float g_flInterpolationAmount = 0.1f;
 static double frametime_remainder;
 
+bool CL_UsesFixedMovementRate()
+{
+    return fps_override.value == 0.0f && cl_movcmd_rate_fixed.value != 0.0f;
+}
+
+bool CL_FixedMovementCommandsActive()
+{
+    return CL_UsesFixedMovementRate() && !cls.spectator && !cls.passive && !cls.demoplayback;
+}
+
 void CL_ComputePacketLoss()
 {
 	int i, lost, count;
@@ -2469,7 +2490,10 @@ qboolean UserIsConnectedOnLoopback()
 {
 	return cls.netchan.remote_address.type == NA_LOOPBACK;
 }
-void CL_Move()
+// Builds, predicts and queues one movement command. A null fixedCommand samples input for this frame and sizes the
+// command by the frame time; otherwise the given fixed-rate command is sent and prediction is left to the caller.
+// With mayTransmit false the command is held back and goes out with the next packet.
+static void CL_SendMoveCommand( const usercmd_t* fixedCommand, double simulationTime, bool mayTransmit )
 {
 	sizebuf_t buf;
 	byte data[2048];
@@ -2482,18 +2506,6 @@ void CL_Move()
 	double frametime_msec;
 	float cmdrate;
 	qboolean active, send;
-
-	if ( cls.state <= ca_connecting )
-		return;
-
-	if ( cls.state == ca_connected )
-	{
-		if ( !cls.passive )
-			Netchan_Transmit( &cls.netchan, 0, NULL );
-		return;
-	}
-
-	CL_ComputePacketLoss();
 
 	numbackup = (int)cl_cmdbackup.value;
 	if ( numbackup < 0 )
@@ -2509,6 +2521,7 @@ void CL_Move()
 
     pcmd = &cl.commands[CL_CommandHistoryIndex(cls.netchan.outgoing_sequence)];
 	pcmd->senttime = (float)realtime;
+    pcmd->simulationtime = simulationTime;
 	pcmd->receivedtime = -1.0f;
 	pcmd->processedfuncs = FALSE;
 	// Assume we'll transmit this command this frame ( rather than queueing it for next frame )
@@ -2518,13 +2531,17 @@ void CL_Move()
 
 	active = cls.signon == SIGNONS;
 
-	CL_SetSolidEntities();
-	CL_PushPMStates();
-	CL_SetSolidPlayers( cl.playernum );
+    if (fixedCommand) {
+        pcmd->cmd = *fixedCommand;
+    } else {
+        CL_SetSolidEntities();
+        CL_PushPMStates();
+        CL_SetSolidPlayers(cl.playernum);
 
-	ClientDLL_CreateMove( (float)host_frametime, &pcmd->cmd, active );
+        ClientDLL_CreateMove((float)host_frametime, &pcmd->cmd, active);
 
-	CL_PopPMStates();
+        CL_PopPMStates();
+    }
 
 	CL_ComputeClientInterpolationAmount( &pcmd->cmd );
 
@@ -2547,18 +2564,22 @@ void CL_Move()
 
 	MSG_WriteByte( &buf, lost );
 
-	frametime_msec = host_frametime * 1000.0;
-	msec = (int)frametime_msec;
-	frametime_remainder += frametime_msec - msec;
+    if (fixedCommand) {
+        msec = fixedCommand->msec;
+    } else {
+        frametime_msec = host_frametime * 1000.0;
+        msec = (int)frametime_msec;
+        frametime_remainder += frametime_msec - msec;
 
-	if ( frametime_remainder > 1.0 )
-	{
-		msec++;
-		frametime_remainder -= 1.0;
-	}
+        if (frametime_remainder > 1.0) {
+            msec++;
+            frametime_remainder -= 1.0;
+        }
 
-	if ( msec > 255 )
-		msec = 255;
+        if (msec > 255) {
+            msec = 255;
+        }
+    }
 
 	pcmd->cmd.msec = (byte)msec;
 
@@ -2567,7 +2588,9 @@ void CL_Move()
 	if ( cls.passive || cls.demoplayback )
 		return;
 
-	CL_PredictMove( FALSE );
+    if (!fixedCommand) {
+        CL_PredictMove(FALSE);
+    }
 
 	cmdrate = cl_cmdrate.value;
 	if ( cmdrate < 10.0f )
@@ -2581,7 +2604,7 @@ void CL_Move()
 		return;
 
 	send = FALSE;
-	if ( msec > 0 )
+	if ( msec > 0 && mayTransmit )
 	{
 		if ( cl.maxclients == 1 || ( UserIsConnectedOnLoopback() && !host_limitlocal.value ) )
 		{
@@ -2697,6 +2720,73 @@ void CL_Move()
 
 	// Update download/upload slider.
 	Netchan_UpdateProgress( &cls.netchan );
+}
+
+// Samples input every frame and sends a 10 ms command for each fixed step that has fallen due. Frames between
+// two steps only refresh the predicted view, which extrapolates from the newest command.
+static void CL_MoveFixedRate()
+{
+    const qboolean active = cls.signon == SIGNONS;
+    usercmd_t frameCommand{};
+
+    CL_SetSolidEntities();
+    CL_PushPMStates();
+    CL_SetSolidPlayers(cl.playernum);
+
+    ClientDLL_CreateMove(static_cast<float>(host_frametime), &frameCommand, active);
+
+    CL_PopPMStates();
+
+    cl_fixedMovementInput.Sample(frameCommand, host_frametime);
+    const int dueCommands = cl_fixedMovementClock.Advance(host_frametime);
+    // Commands that fall due in one frame share a packet. A local server reads its loopback queue only once per
+    // frame and keeps just the newest few packets, so one packet per command would lose the earliest of a catch-up
+    // burst. Legacy servers accept at most MAX_LEGACY_COMMANDS new commands per packet.
+    constexpr int maximumCommandsPerPacket = MAX_LEGACY_COMMANDS;
+    for (int command = 0; command < dueCommands; ++command) {
+        const int laterCommands = dueCommands - command - 1;
+        const double simulationTime = realtime - cl_fixedMovementClock.Remainder() -
+            laterCommands * cse::FixedMovementCommandSeconds;
+        const usercmd_t fixedCommand = cl_fixedMovementInput.TakeCommand();
+        const bool lastDueCommand = command + 1 == dueCommands;
+        const bool packetFull = (command + 1) % maximumCommandsPerPacket == 0;
+        CL_SendMoveCommand(&fixedCommand, simulationTime, lastDueCommand || packetFull);
+    }
+
+    if (dueCommands == 0) {
+        Netchan_UpdateProgress(&cls.netchan);
+    }
+
+    CL_PredictFixedMovementView();
+}
+
+void CL_Move()
+{
+	if ( cls.state <= ca_connecting )
+		return;
+
+	if ( cls.state == ca_connected )
+	{
+		if ( !cls.passive )
+			Netchan_Transmit( &cls.netchan, 0, NULL );
+		return;
+	}
+
+	CL_ComputePacketLoss();
+
+    const bool fixedMovement = CL_FixedMovementCommandsActive();
+    if (fixedMovement != cl_fixedMovementWasActive) {
+        // Start each fixed-rate run from a clean clock so a mode switch never sends a burst of stale steps.
+        cl_fixedMovementClock.Reset();
+        cl_fixedMovementInput.Reset();
+        cl_fixedMovementWasActive = fixedMovement;
+    }
+
+    if (fixedMovement) {
+        CL_MoveFixedRate();
+    } else {
+        CL_SendMoveCommand(nullptr, realtime, true);
+    }
 }
 
 /*

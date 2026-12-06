@@ -8,7 +8,9 @@
 #include "sys.h"
 #include "../common/con_nprint.h"
 #include "../pm_shared/pm_movevars.h"
+#include "fixed_movement_commands.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -310,8 +312,26 @@ void CL_SetIdealPitch()
 	cl.idealpitch = -dir * cl_idealpitchscale.value;
 }
 
-void CL_PredictMove( qboolean repredicting )
+namespace {
+
+enum class PredictionPass {
+    // A command was just built in the outgoing slot; run it and its events.
+    NewCommand,
+    // Server state changed; run the outgoing commands again without events.
+    Replay,
+    // Fixed-rate movement: run commands sent since the last pass and place the view at the current time.
+    FixedView,
+};
+
+} // namespace
+
+static void CL_RunPrediction( PredictionPass pass )
 {
+    const qboolean repredicting = pass == PredictionPass::Replay;
+    // A fixed-rate frame never fills the outgoing slot, so prediction stops at the last command sent.
+    const int pendingCommands = pass == PredictionPass::NewCommand ? 1 : 0;
+    const bool fixedMovement = CL_FixedMovementCommandsActive();
+
 	static vec3_t lastsimorg;
 	int i, seq;
 	float f, targettime;
@@ -368,7 +388,7 @@ void CL_PredictMove( qboolean repredicting )
     for ( i = 1; i < CL_COMMAND_HISTORY_SIZE - 1; i++ )
 	{
 		seq = cls.netchan.incoming_acknowledged + i;
-		if ( seq >= cls.netchan.outgoing_sequence + !repredicting )
+		if ( seq >= cls.netchan.outgoing_sequence + pendingCommands )
 			break;
 
         tocmd = &cl.commands[CL_CommandHistoryIndex(seq)];
@@ -380,8 +400,12 @@ void CL_PredictMove( qboolean repredicting )
 
         VectorCopy( to->playerstate.origin, cl.predicted_origins[CL_CommandHistoryIndex(seq)] );
 
-		if ( tocmd->senttime >= targettime )
-			break;
+        // Fixed-rate commands were all sent at or before this frame, so run them all and keep the last two for
+        // extrapolation. Frame-rate commands stop at the one sent this frame.
+        const bool newestCommand = seq + 1 >= cls.netchan.outgoing_sequence + pendingCommands;
+        if (fixedMovement ? newestCommand : tocmd->senttime >= targettime) {
+            break;
+        }
 
 		from = to;
 		fromcmd = tocmd;
@@ -397,15 +421,36 @@ void CL_PredictMove( qboolean repredicting )
 
 	if ( !to )
 	{
-		if ( !repredicting )
+		if ( pass == PredictionPass::NewCommand )
 			return; // net hasn't deliver packets in a long time...
 
 		to = from;
 		tocmd = fromcmd;
+
+        // The server may acknowledge the newest command before the next one is due (a listen server or a low
+        // ping). Extrapolate from the origin predicted for the command before it, so the view keeps moving at the
+        // render rate instead of holding still until the next command is sent.
+        const int previousSequence = cls.netchan.incoming_acknowledged - 1;
+        cmd_t* previousCmd = &cl.commands[CL_CommandHistoryIndex(previousSequence)];
+        if (fixedMovement && previousSequence > 0 && previousCmd->simulationtime < tocmd->simulationtime) {
+            // Static: a player state holds all weapon data, too large to copy onto the stack every frame.
+            static local_state_t acknowledgedPrevious;
+            acknowledgedPrevious = *to;
+            VectorCopy(cl.predicted_origins[CL_CommandHistoryIndex(previousSequence)],
+                acknowledgedPrevious.playerstate.origin);
+            from = &acknowledgedPrevious;
+            fromcmd = previousCmd;
+        }
 	}
 
 	// now interpolate some fraction of the final frame
-	if ( tocmd->senttime == fromcmd->senttime )
+    float originFraction = 0.0f;
+    if (fixedMovement) {
+        // Commands are 10 ms apart on the simulation clock; extrapolate the origin until the next one is sent.
+        originFraction = cse::FixedMovementViewFraction(fromcmd->simulationtime, tocmd->simulationtime, realtime);
+        f = (std::min)(originFraction, 1.0f);
+    }
+	else if ( tocmd->senttime == fromcmd->senttime )
 	{
 		f = 0;
 	}
@@ -415,6 +460,11 @@ void CL_PredictMove( qboolean repredicting )
 		if ( f < 0 )
 			f = 0;
 	}
+    if (!fixedMovement) {
+        originFraction = f;
+    }
+    // Standing on the ground, height only changes by stepping; extrapolating it would sink the view at a landing.
+    const bool landed = (to->client.flags & FL_ONGROUND) != 0;
 
 	teleported = FALSE;
 	for ( i = 0; i < 3; i++ )
@@ -438,8 +488,9 @@ void CL_PredictMove( qboolean repredicting )
 	{
 		for ( i = 0; i < 3; i++ )
 		{
-			cl.simorg[i] = from->playerstate.origin[i]
-				+ f * ( to->playerstate.origin[i] - from->playerstate.origin[i] );
+            const float axisFraction = i == 2 && landed ? f : originFraction;
+            cl.simorg[i] = from->playerstate.origin[i] +
+                axisFraction * (to->playerstate.origin[i] - from->playerstate.origin[i]);
 			cl.simvel[i] = from->client.velocity[i] + f * ( to->client.velocity[i] - from->client.velocity[i] );
 			cl.punchangle[i] = from->client.punchangle[i]
 				+ f * ( to->client.punchangle[i] - from->client.punchangle[i] );
@@ -493,6 +544,16 @@ void CL_PredictMove( qboolean repredicting )
 	VectorCopy( cl.simorg, lastsimorg );
 
 	CL_SetIdealPitch();
+}
+
+void CL_PredictMove( qboolean repredicting )
+{
+    CL_RunPrediction(repredicting ? PredictionPass::Replay : PredictionPass::NewCommand);
+}
+
+void CL_PredictFixedMovementView()
+{
+    CL_RunPrediction(PredictionPass::FixedView);
 }
 
 void CL_RedoPrediction()

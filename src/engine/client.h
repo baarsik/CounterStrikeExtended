@@ -263,6 +263,7 @@ typedef struct cmd_s
 	qboolean processedfuncs;
 	qboolean heldback;
 	int sendsize;
+	double simulationtime; // when the command's movement starts on the client clock; spaced 10 ms in fixed-rate mode
 } cmd_t;
 
 typedef struct event_s
@@ -561,6 +562,9 @@ void		CL_PopPMStates();
 void		CL_SetLastUpdate();
 void		CL_RedoPrediction();
 void		CL_PredictMove( qboolean repredicting );
+void		CL_PredictFixedMovementView();
+bool		CL_UsesFixedMovementRate();
+bool		CL_FixedMovementCommandsActive();
 void		CL_RunUsercmd( local_state_t* from, local_state_t* to, usercmd_t* command, qboolean runfuncs,
 				double* elapsed, unsigned int randomSeed );
 void		CL_SetUpPlayerPrediction( qboolean dopred, qboolean includeLocalClient );
