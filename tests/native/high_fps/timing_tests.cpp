@@ -269,6 +269,8 @@ void TestFixedMovementView() {
         "a long stall should not fling the view");
     Require(cse::FixedMovementViewFraction(newest, newest, 2.0) == 1.0f,
         "commands at the same time should show the newest one");
+    Require(cse::FixedMovementViewFraction(previous - 1.0, newest, 1.015) == 1.0f,
+        "commands that are not consecutive fixed steps should not extrapolate");
 }
 
 } // namespace
