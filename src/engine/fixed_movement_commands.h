@@ -142,11 +142,13 @@ private:
 };
 
 // Fraction of the way from the previous predicted command to the newest one at which to draw the view. Values
-// past 1 extrapolate along the last predicted movement until the next command arrives.
+// past 1 extrapolate along the last predicted movement until the next command arrives. Commands that are not
+// consecutive fixed steps (the first command after connecting or switching modes) are drawn without extrapolation.
 inline float FixedMovementViewFraction(double previousCommandTime, double newestCommandTime, double viewTime) {
     constexpr double maximumFraction = 2.0;
+    constexpr double maximumInterval = 2.0 * FixedMovementCommandSeconds;
     const double interval = newestCommandTime - previousCommandTime;
-    if (interval <= 0.0) {
+    if (interval <= 0.0 || interval > maximumInterval) {
         return 1.0f;
     }
     // Written without std::clamp: engine headers define a clamp macro. Parenthesized calls survive min/max macros.
