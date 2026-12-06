@@ -8,6 +8,11 @@ endif()
 
 find_package(Git REQUIRED)
 set(submodule "${CSE_SDK_DIR}/external/regamedll")
+if(NOT EXISTS "${submodule}/regamedll/CMakeLists.txt" AND EXISTS "${CSE_ROOT}/.git")
+  message(STATUS "Initializing the ReGameDLL submodule")
+  # A failure leaves the submodule empty and is reported below.
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CSE_ROOT}" submodule update --init -- src/external/regamedll)
+endif()
 if(NOT EXISTS "${submodule}/regamedll/CMakeLists.txt")
   message(FATAL_ERROR "Initialize the ReGameDLL submodule with git submodule update --init src/external/regamedll")
 endif()

@@ -18,8 +18,8 @@ cse::NativeGameInitState cse::nativeGameInit;
 #include <pthread.h>
 #endif
 
-#if defined(__APPLE__) && !defined(_WIN32)
 #include "../common/NativeEngineMemory.h"
+#if defined(__APPLE__) && !defined(_WIN32)
 #include "../public/native_engine_arguments.h"
 #endif
 
@@ -79,8 +79,12 @@ cse::NativeGameInitState cse::nativeGameInit;
 #include "../public/native_filesystem_module.h"
 #endif
 
-#define MINIMUM_HEAP_SIZE	0xE00000
-#define MAXIMUM_HEAP_SIZE	0x8000000
+#if defined(_WIN32)
+constexpr int MINIMUM_HEAP_SIZE = cse_native_engine_memory::kMinimumHeapBytes;
+constexpr int AUTOMATIC_HEAP_SIZE = cse_native_engine_memory::kAutomaticHeapBytes;
+constexpr int DEDICATED_HEAP_SIZE = cse_native_engine_memory::kDedicatedHeapBytes;
+constexpr int MAXIMUM_HEAP_SIZE = cse_native_engine_memory::kMaximumHeapBytes;
+#endif
 
 vgui2::KeyCode	GetVGUI2KeyCodeForBind( const char* binding );
 void			SetLoadingProgressBarStatusText( const char* statusText );
@@ -503,7 +507,7 @@ void Sys_InitMemory()
 		automaticSize = true;
 		if ( !memory.dwTotalPhys || memory.dwTotalPhys > 0x7FFFFFFF )
 		{
-			memsize = MAXIMUM_HEAP_SIZE;
+			memsize = AUTOMATIC_HEAP_SIZE;
 		}
 		else
 		{
@@ -512,13 +516,15 @@ void Sys_InitMemory()
 			memsize = static_cast<int>(memory.dwTotalPhys >> 1);
 			if ( memsize < MINIMUM_HEAP_SIZE )
 				memsize = MINIMUM_HEAP_SIZE;
+			if ( memsize > AUTOMATIC_HEAP_SIZE )
+				memsize = AUTOMATIC_HEAP_SIZE;
 		}
 		host_parms.memsize = memsize;
 	}
 	if ( g_bIsDedicatedServer )
 	{
 		if ( automaticSize )
-			memsize = 40 * 1024 * 1024;
+			memsize = DEDICATED_HEAP_SIZE;
 		host_parms.memsize = memsize;
 	}
 	if ( memsize > MAXIMUM_HEAP_SIZE )
@@ -1303,6 +1309,9 @@ constexpr int kArgumentLimit = 49;
 constexpr int kFourteenMegabytes = 0xE00000;
 constexpr int kFourteenMegabytesMinusOne = 0xDFFFFF;
 constexpr int kOneHundredTwentyEightMegabytes = 0x8000000;
+constexpr int kAutomaticHeapBytes = cse_native_engine_memory::kAutomaticHeapBytes;
+constexpr int kDedicatedHeapBytes = cse_native_engine_memory::kDedicatedHeapBytes;
+constexpr int kMaximumHeapBytes = cse_native_engine_memory::kMaximumHeapBytes;
 #endif
 constexpr int kSurfaceCacheFloor = 3145728;
 constexpr int kSurfaceCacheBias = 2953728;
@@ -1612,7 +1621,6 @@ void Sys_InitArgv( char* commandLine )
 void Sys_InitMemory()
 {
 #if defined( _WIN32 )
-	constexpr int dedicatedHeapSize = 40 * 1024 * 1024;
 	int memsize = host_parms.memsize;
 	int parameter = COM_CheckParm( "-heapsize" );
 	if ( parameter != 0 && parameter < com_argc - 1 )
@@ -1628,7 +1636,7 @@ void Sys_InitMemory()
 #pragma warning( suppress: 28159 )
 		GlobalMemoryStatus( &memory );
 		if ( memory.dwTotalPhys == 0 || memory.dwTotalPhys > 0x7FFFFFFF )
-			memsize = kOneHundredTwentyEightMegabytes;
+			memsize = kAutomaticHeapBytes;
 		else
 		{
 			if ( memory.dwTotalPhys < 0xF00000 )
@@ -1636,17 +1644,19 @@ void Sys_InitMemory()
 			memsize = static_cast<int>( memory.dwTotalPhys >> 1 );
 			if ( memsize < kFourteenMegabytes )
 				memsize = kFourteenMegabytes;
+			if ( memsize > kAutomaticHeapBytes )
+				memsize = kAutomaticHeapBytes;
 		}
 		host_parms.memsize = memsize;
 	}
 	if ( g_bIsDedicatedServer )
 	{
 		if ( automaticSize )
-			memsize = dedicatedHeapSize;
+			memsize = kDedicatedHeapBytes;
 		host_parms.memsize = memsize;
 	}
-	if ( memsize > kOneHundredTwentyEightMegabytes )
-		host_parms.memsize = kOneHundredTwentyEightMegabytes;
+	if ( memsize > kMaximumHeapBytes )
+		host_parms.memsize = kMaximumHeapBytes;
 	if ( COM_CheckParm( "-minmemory" ) != 0 )
 		host_parms.memsize = kFourteenMegabytes;
 	host_parms.membase = GlobalAlloc( GMEM_FIXED, host_parms.memsize );

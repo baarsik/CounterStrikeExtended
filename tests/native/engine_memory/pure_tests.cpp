@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -20,6 +21,7 @@ void Check(bool condition, const char* message) {
 
 #include "cases.inc"
 #include "golden.inc"
+#include "heap_budgets.h"
 
 void ReferenceCases() {
     for (const Case& item : Cases) {
@@ -44,7 +46,10 @@ void ReferenceCases() {
                 break;
             }
         }
-        Check(plan.bytes == ExpectedBytes[item.id], "measured Win32 exact requested heap bytes");
+        Check(ExpectedRequestedBytes(item, LegacyBudgets) == ExpectedBytes[item.id],
+            "budget model reproduces the measured Win32 requested heap bytes");
+        Check(plan.bytes == ExpectedRequestedBytes(item, NativeBudgets),
+            "requested heap bytes follow the Win32 rules with this pointer width's budgets");
         Check(plan.usedUnknownFallback == (bytes < memory::kMinimumHeapBytes && item.physical == 0),
             "unknown fallback is distinguished from successful large-RAM query");
     }
@@ -85,8 +90,8 @@ void PhysicalFailures() {
             memory::HeapPlan plan{-91, false};
             Check(memory::PlanHeap(0, physical, dedicated, plan) == memory::PlanStatus::Ready,
                 "unknown query uses approved fallback");
-            Check(plan.bytes == (dedicated ? 41943040 : 134217728) && plan.usedUnknownFallback,
-                "unknown client128/dedicated40 fallback");
+            Check(plan.bytes == (dedicated ? NativeBudgets.dedicated : NativeBudgets.automatic)
+                && plan.usedUnknownFallback, "unknown query uses the automatic client/dedicated budgets");
         }
     }
     const auto high = memory::ClassifyPhysicalMemory(4294971392ll, 4096);
@@ -97,7 +102,8 @@ void PhysicalFailures() {
         "checked product supports full unsigned result");
     memory::HeapPlan plan{-91, true};
     Check(memory::PlanHeap(0, high, false, plan) == memory::PlanStatus::Ready
-        && plan.bytes == 134217728 && !plan.usedUnknownFallback, "known high memory keeps Windows cap");
+        && plan.bytes == NativeBudgets.automatic && !plan.usedUnknownFallback,
+        "known high memory uses the automatic client budget");
     const auto low = memory::ClassifyPhysicalMemory(15728639, 1);
     plan = {-91, true};
     Check(memory::PlanHeap(0, low, true, plan) == memory::PlanStatus::PhysicalMemoryTooSmall,
@@ -113,11 +119,17 @@ int main() {
     ReferenceCases();
     InvalidArguments();
     PhysicalFailures();
-    Check(memory::AllocateHeap(0) == nullptr && memory::AllocateHeap(134217729) == nullptr,
+    Check(memory::AllocateHeap(0) == nullptr && memory::AllocateHeap(NativeBudgets.maximum + 1) == nullptr,
         "allocator refuses requests outside approved arena ceiling");
+    memory::HeapPlan explicitPlan{-91, false};
+    Check(memory::PlanHeap(NativeBudgets.maximum + 1, memory::PhysicalMemory{memory::QueryStatus::Known, 0}, false,
+              explicitPlan) == memory::PlanStatus::Ready && explicitPlan.bytes == NativeBudgets.maximum,
+        "explicit requests are capped at the ceiling for this pointer width");
     void* empty = nullptr;
     int bytes = 14680064;
     memory::ReleaseHeap(empty, bytes);
     Check(empty == nullptr && bytes == 0, "partial-init release clears record");
-    std::puts("PASS pure: 116 measured Windows cases; bounded CLI; full-width query and explicit unknown statuses");
+    std::printf("PASS pure: 116 measured Windows cases (automatic %d, dedicated %d, ceiling %d); bounded CLI; "
+        "full-width query and explicit unknown statuses\n", NativeBudgets.automatic, NativeBudgets.dedicated,
+        NativeBudgets.maximum);
 }

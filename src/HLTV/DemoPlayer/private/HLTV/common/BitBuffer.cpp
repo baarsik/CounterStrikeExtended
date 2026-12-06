@@ -1,6 +1,7 @@
 #include "HLTV/common/Bitbuffer.h"
 #include "HLTV/common/byteorder.h"
 #include "HLTV/common/mem.h"
+#include "common/legacy_float_to_int.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -952,7 +953,7 @@ void BitBuffer::WriteAngle( float f )
 {
 	int encoded;
 
-	encoded = (int)( f * kByteAngleScale / kFullCircle );
+	encoded = CseLegacyTruncateFloatToInt( f * kByteAngleScale / kFullCircle );
 	WriteBits( (unsigned char)encoded, kBitsPerByte );
 }
 
@@ -960,7 +961,7 @@ void BitBuffer::WriteHiresAngle( float f )
 {
 	int encoded;
 
-	encoded = (int)( f * kHiresAngleScale / kFullCircle );
+	encoded = CseLegacyTruncateFloatToInt( f * kHiresAngleScale / kFullCircle );
 	WriteBits( (unsigned short)encoded, kBitsPerWord );
 }
 
@@ -971,7 +972,7 @@ float BitBuffer::ReadCoord()
 
 void BitBuffer::WriteCoord( float f )
 {
-	WriteShort( (int)( f * kCoordScale ) );
+	WriteShort( CseLegacyTruncateFloatToInt( f * kCoordScale ) );
 }
 
 float BitBuffer::ReadBitCoord()
@@ -1061,7 +1062,7 @@ void BitBuffer::WriteBitAngle( float fAngle, int numbits )
 	}
 
 	shift = 1u << numbits;
-	value = (int)( fAngle * (float)shift ) / kCircleDegrees;
+	value = CseLegacyTruncateFloatToInt( fAngle * (float)shift ) / kCircleDegrees;
 	value &= (int)( shift - 1u );
 	WriteBits( (unsigned int)value, numbits );
 }

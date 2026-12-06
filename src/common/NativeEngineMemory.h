@@ -15,9 +15,27 @@ namespace cse_native_engine_memory {
 constexpr int kBytesPerKibibyte = 1024;
 constexpr int kBytesPerMebibyte = kBytesPerKibibyte * kBytesPerKibibyte;
 constexpr int kMinimumHeapBytes = 14 * kBytesPerMebibyte;
-constexpr int kDedicatedHeapBytes = 40 * kBytesPerMebibyte;
-constexpr int kMaximumHeapBytes = 128 * kBytesPerMebibyte;
+// Win32 budgets: automatic client heap, automatic dedicated heap and the zone carved from the hunk.
+constexpr int kLegacyAutomaticHeapBytes = 128 * kBytesPerMebibyte;
+constexpr int kLegacyDedicatedHeapBytes = 40 * kBytesPerMebibyte;
+constexpr int kLegacyZoneBytes = 2 * kBytesPerMebibyte;
+#if INTPTR_MAX > INT32_MAX
+// Hunk-allocated models, surfaces, nodes, edicts and entity variables and every zone block header
+// hold 8-byte pointers and string handles here, so the automatic Win32 budgets are doubled.
+constexpr int kPointerWidthBudgetScale = 2;
+// Explicit -heapsize requests may go beyond the automatic size for large custom content.
+constexpr int kMaximumHeapBytes = 1024 * kBytesPerMebibyte;
+#else
+constexpr int kPointerWidthBudgetScale = 1;
+constexpr int kMaximumHeapBytes = kLegacyAutomaticHeapBytes;
+#endif
+constexpr int kAutomaticHeapBytes = kLegacyAutomaticHeapBytes * kPointerWidthBudgetScale;
+constexpr int kDedicatedHeapBytes = kLegacyDedicatedHeapBytes * kPointerWidthBudgetScale;
+constexpr int kZoneBytes = kLegacyZoneBytes * kPointerWidthBudgetScale;
 constexpr std::uint64_t kMinimumPhysicalBytes = 15 * kBytesPerMebibyte;
+
+static_assert(kAutomaticHeapBytes <= kMaximumHeapBytes && kDedicatedHeapBytes <= kAutomaticHeapBytes,
+    "Automatic heap budgets stay within the explicit request ceiling");
 
 static_assert(std::numeric_limits<int>::digits == 31, "The retained host heap field is signed32");
 
@@ -95,11 +113,14 @@ inline PlanStatus PlanHeap(int configuredBytes, PhysicalMemory physical, bool de
         }
         constexpr std::uint64_t kMaximumLegacyPhysicalBytes = 0x7fffffff;
         if (unknown || physical.totalBytes > kMaximumLegacyPhysicalBytes) {
-            bytes = kMaximumHeapBytes;
+            bytes = kAutomaticHeapBytes;
         } else {
             bytes = static_cast<int>(physical.totalBytes / 2);
             if (bytes < kMinimumHeapBytes) {
                 bytes = kMinimumHeapBytes;
+            }
+            if (bytes > kAutomaticHeapBytes) {
+                bytes = kAutomaticHeapBytes;
             }
         }
         if (dedicated) {

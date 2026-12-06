@@ -20,6 +20,19 @@ void Sys_Error(const char* message, ...) {
     }
 }
 
+// The client shutdown body retires cache users and video buffers before releasing the arena.
+// No cache user or video buffer exists in this fixture.
+struct CacheHead {
+    CacheHead* next;
+};
+CacheHead cache_head{};
+
+void Cache_Force_Flush() {
+}
+
+void VID_ReleaseBuffers() {
+}
+
 #if CSE_MEMORY_FIXTURE_SW
 #include "sw-Sys_InitMemory.inc"
 #include "sw-Sys_ShutdownMemory.inc"

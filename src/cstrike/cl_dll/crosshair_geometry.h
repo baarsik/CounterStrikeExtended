@@ -49,16 +49,17 @@ inline Size ParseSize(const char* value) {
 }
 
 inline int ScaleBase(Size size, int screenWidth) {
-    constexpr int small = 1024;
-    constexpr int medium = 800;
-    constexpr int large = 640;
-    constexpr int extraSmall = 1400;
+    // Not "small": the Windows SDK's <rpcndr.h> defines it as a macro for char.
+    constexpr int smallBase = 1024;
+    constexpr int mediumBase = 800;
+    constexpr int largeBase = 640;
+    constexpr int extraSmallBase = 1400;
     switch (size) {
-    case Size::Small: return small;
-    case Size::Medium: return medium;
-    case Size::Large: return large;
-    case Size::ExtraSmall: return extraSmall;
-    default: return screenWidth <= large ? small : (screenWidth < small ? medium : large);
+    case Size::Small: return smallBase;
+    case Size::Medium: return mediumBase;
+    case Size::Large: return largeBase;
+    case Size::ExtraSmall: return extraSmallBase;
+    default: return screenWidth <= largeBase ? smallBase : (screenWidth < smallBase ? mediumBase : largeBase);
     }
 }
 

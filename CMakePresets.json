@@ -519,5 +519,91 @@
       "name": "amxx-linux32-release",
       "configurePreset": "amxx-linux32-release"
     }
+  ],
+  "workflowPresets": [
+    {
+      "name": "default",
+      "displayName": "Configure and build default",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "default"
+        },
+        {
+          "type": "build",
+          "name": "default"
+        }
+      ]
+    },
+    {
+      "name": "runtime-x86-debug",
+      "displayName": "Configure and build runtime-x86-debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "runtime-x86-debug"
+        },
+        {
+          "type": "build",
+          "name": "runtime-x86-debug"
+        }
+      ]
+    },
+    {
+      "name": "runtime-windows-x64-release",
+      "displayName": "Configure and build runtime-windows-x64-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "runtime-windows-x64-release"
+        },
+        {
+          "type": "build",
+          "name": "runtime-windows-x64-release"
+        }
+      ]
+    },
+    {
+      "name": "runtime-windows-x64-debug",
+      "displayName": "Configure and build runtime-windows-x64-debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "runtime-windows-x64-debug"
+        },
+        {
+          "type": "build",
+          "name": "runtime-windows-x64-debug"
+        }
+      ]
+    },
+    {
+      "name": "runtime-macos-arm64-release",
+      "displayName": "Configure and build runtime-macos-arm64-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "runtime-macos-arm64-release"
+        },
+        {
+          "type": "build",
+          "name": "runtime-macos-arm64-release"
+        }
+      ]
+    },
+    {
+      "name": "runtime-macos-arm64-debug",
+      "displayName": "Configure and build runtime-macos-arm64-debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "runtime-macos-arm64-debug"
+        },
+        {
+          "type": "build",
+          "name": "runtime-macos-arm64-debug"
+        }
+      ]
+    }
   ]
 }

@@ -358,15 +358,20 @@ void CUtlBuffer::PutUnsignedShort( unsigned short value )
 
 void CUtlBuffer::VaPrintf( const char* pFmt, va_list list )
 {
-	char temp[2048];
-	int len = vsprintf( temp, pFmt, list );
+	constexpr int FORMAT_BUFFER_BYTES = 2048;
+	constexpr int MAXIMUM_FORMATTED_LENGTH = FORMAT_BUFFER_BYTES - 1;
+	char temp[FORMAT_BUFFER_BYTES];
+	int len = vsnprintf( temp, sizeof( temp ), pFmt, list );
 
-#ifdef _WIN32
-	if ( len >= 2048 )
+	// C99 vsnprintf returns the untruncated length; older CRTs report truncation as -1.
+	if ( len < 0 || len > MAXIMUM_FORMATTED_LENGTH )
 	{
+#ifdef _WIN32
 		_wassert( L"len < 2048", L"c:\\buildslave\\goldsrc_win32\\build\\GoldSrc\\public\\UtlBuffer.cpp", 325 );
-	}
 #endif
+		len = MAXIMUM_FORMATTED_LENGTH;
+	}
+	temp[MAXIMUM_FORMATTED_LENGTH] = 0;
 
 	if ( ( m_Flags & TEXT_BUFFER ) == 0 )
 	{

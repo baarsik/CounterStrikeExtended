@@ -8,8 +8,11 @@
 #include "client.h"
 #include "../common/entity_state.h"
 #include "../common/weaponinfo.h"
+#include "../common/legacy_double_to_int.h"
+#include "../common/legacy_float_to_int.h"
 #include "../common/usercmd.h"
 #include "../common/event_args.h"
+#include "../common/legacy_network_layouts.h"
 
 #include <cassert>
 #include <cstdlib>
@@ -942,10 +945,12 @@ void DELTA_MarkSendFields( unsigned char* from, unsigned char* to, delta_t* pFie
 			different = *(unsigned int*)f != *(unsigned int*)t;
 			break;
 		case DT_TIMEWINDOW_8:
-			different = (int)( *(float*)f * 100.0 ) != (int)( *(float*)t * 100.0 );
+			different = CseLegacyTruncateDoubleToInt( *(float*)f * 100.0 )
+				!= CseLegacyTruncateDoubleToInt( *(float*)t * 100.0 );
 			break;
 		case DT_TIMEWINDOW_BIG:
-			different = (int)( *(float*)f * 1000.0 ) != (int)( *(float*)t * 1000.0 );
+			different = CseLegacyTruncateDoubleToInt( *(float*)f * 1000.0 )
+				!= CseLegacyTruncateDoubleToInt( *(float*)t * 1000.0 );
 			break;
 		case DT_STRING:
 			for ( st1 = (char*)f, st2 = (char*)t; *st1 && *st2; st1++, st2++ )
@@ -1022,10 +1027,12 @@ int DELTA_TestDelta( unsigned char* from, unsigned char* to, delta_t* pFields )
 			different = *(unsigned int*)f != *(unsigned int*)t;
 			break;
 		case DT_TIMEWINDOW_8:
-			different = (int)( *(float*)f * 100.0 ) != (int)( *(float*)t * 100.0 );
+			different = CseLegacyTruncateDoubleToInt( *(float*)f * 100.0 )
+				!= CseLegacyTruncateDoubleToInt( *(float*)t * 100.0 );
 			break;
 		case DT_TIMEWINDOW_BIG:
-			different = (int)( *(float*)f * 1000.0 ) != (int)( *(float*)t * 1000.0 );
+			different = CseLegacyTruncateDoubleToInt( *(float*)f * 1000.0 )
+				!= CseLegacyTruncateDoubleToInt( *(float*)t * 1000.0 );
 			break;
 		case DT_STRING:
 			length = 0;
@@ -1108,19 +1115,24 @@ void DELTA_WriteMarkedFields( unsigned char*, unsigned char* to, delta_t* pField
 		{
 		case DT_BYTE:
 			if ( fieldSign )
-				MSG_WriteSBits( (signed char)(int)( *(signed char*)data * pTest->premultiply ), pTest->significant_bits );
+				MSG_WriteSBits(
+					(signed char)CseLegacyTruncateFloatToInt( *(signed char*)data * pTest->premultiply ),
+					pTest->significant_bits );
 			else
-				MSG_WriteBits( (unsigned char)(int)( *data * pTest->premultiply ), pTest->significant_bits );
+				MSG_WriteBits(
+					(unsigned char)CseLegacyTruncateFloatToInt( *data * pTest->premultiply ), pTest->significant_bits );
 			break;
 		case DT_SHORT:
 			if ( fieldSign )
-				MSG_WriteSBits( (short)(int)( *(short*)data * pTest->premultiply ), pTest->significant_bits );
+				MSG_WriteSBits(
+					(short)CseLegacyTruncateFloatToInt( *(short*)data * pTest->premultiply ), pTest->significant_bits );
 			else
 				MSG_WriteBits(
-					(unsigned short)(int)( *(unsigned short*)data * pTest->premultiply ), pTest->significant_bits );
+					(unsigned short)CseLegacyTruncateFloatToInt( *(unsigned short*)data * pTest->premultiply ),
+					pTest->significant_bits );
 			break;
 		case DT_FLOAT:
-			value = (int)( *(float*)data * pTest->premultiply );
+			value = CseLegacyTruncateFloatToInt( *(float*)data * pTest->premultiply );
 			if ( fieldSign )
 				MSG_WriteSBits( value, pTest->significant_bits );
 			else
@@ -1131,7 +1143,7 @@ void DELTA_WriteMarkedFields( unsigned char*, unsigned char* to, delta_t* pField
 			{
 				value = *(int*)data;
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					value = (int)( value * pTest->premultiply );
+					value = CseLegacyTruncateFloatToInt( value * pTest->premultiply );
 				MSG_WriteSBits( value, pTest->significant_bits );
 			}
 			else
@@ -1146,12 +1158,13 @@ void DELTA_WriteMarkedFields( unsigned char*, unsigned char* to, delta_t* pField
 			MSG_WriteBitAngle( *(float*)data, pTest->significant_bits );
 			break;
 		case DT_TIMEWINDOW_8:
-			value = (int)( *(float*)data * 100.0f );
-			MSG_WriteSBits( (int)( sv.time * 100.0 ) - value, 8 );
+			value = CseLegacyTruncateFloatToInt( *(float*)data * 100.0f );
+			MSG_WriteSBits( CseLegacyTruncateDoubleToInt( sv.time * 100.0 ) - value, 8 );
 			break;
 		case DT_TIMEWINDOW_BIG:
-			value = (int)( pTest->premultiply * *(float*)data );
-			MSG_WriteSBits( (int)( pTest->premultiply * sv.time ) - value, pTest->significant_bits );
+			value = CseLegacyTruncateFloatToInt( pTest->premultiply * *(float*)data );
+			MSG_WriteSBits(
+				CseLegacyTruncateDoubleToInt( pTest->premultiply * sv.time ) - value, pTest->significant_bits );
 			break;
 		case DT_STRING:
 			for ( st = (char*)data; st && *st; st++ )
@@ -1297,18 +1310,18 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 			{
 				c = (signed char)MSG_ReadSBits( pTest->significant_bits );
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					c = (signed char)(int)( c / pTest->premultiply );
+					c = (signed char)CseLegacyTruncateFloatToInt( c / pTest->premultiply );
 				if ( pTest->postmultiply < 0.9999f || pTest->postmultiply > 1.0001f )
-					c = (signed char)(int)( c * pTest->postmultiply );
+					c = (signed char)CseLegacyTruncateFloatToInt( c * pTest->postmultiply );
 				*(signed char*)dst = c;
 			}
 			else
 			{
 				uc = (unsigned char)MSG_ReadBits( pTest->significant_bits );
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					uc = (unsigned char)(int)( uc / pTest->premultiply );
+					uc = (unsigned char)CseLegacyTruncateFloatToInt( uc / pTest->premultiply );
 				if ( pTest->postmultiply < 0.9999f || pTest->postmultiply > 1.0001f )
-					uc = (unsigned char)(int)( uc * pTest->postmultiply );
+					uc = (unsigned char)CseLegacyTruncateFloatToInt( uc * pTest->postmultiply );
 				*dst = uc;
 			}
 			break;
@@ -1319,18 +1332,18 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 			{
 				s = (short)MSG_ReadSBits( pTest->significant_bits );
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					s = (short)(int)( s / pTest->premultiply );
+					s = (short)CseLegacyTruncateFloatToInt( s / pTest->premultiply );
 				if ( pTest->postmultiply < 0.9999f || pTest->postmultiply > 1.0001f )
-					s = (short)(int)( s * pTest->postmultiply );
+					s = (short)CseLegacyTruncateFloatToInt( s * pTest->postmultiply );
 				*(short*)dst = s;
 			}
 			else
 			{
 				us = (unsigned short)MSG_ReadBits( pTest->significant_bits );
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					us = (unsigned short)(int)( us / pTest->premultiply );
+					us = (unsigned short)CseLegacyTruncateFloatToInt( us / pTest->premultiply );
 				if ( pTest->postmultiply < 0.9999f || pTest->postmultiply > 1.0001f )
-					us = (unsigned short)(int)( us * pTest->postmultiply );
+					us = (unsigned short)CseLegacyTruncateFloatToInt( us * pTest->postmultiply );
 				*(unsigned short*)dst = us;
 			}
 			break;
@@ -1363,9 +1376,9 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 			{
 				si = (int)MSG_ReadBits( pTest->significant_bits );
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					si = (int)( si / pTest->premultiply );
+					si = CseLegacyTruncateFloatToInt( si / pTest->premultiply );
 				if ( pTest->postmultiply < 0.9999f || pTest->postmultiply > 1.0001f )
-					si = (int)( si * pTest->postmultiply );
+					si = CseLegacyTruncateFloatToInt( si * pTest->postmultiply );
 				*(int*)dst = si;
 			}
 			break;
@@ -1377,7 +1390,7 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 			if ( offset + (int)sizeof( float ) <= bufferSize )
 			{
 				difference = MSG_ReadSBits( 8 );
-				t = (int)( cl.mtime[0] * 100.0 );
+				t = CseLegacyTruncateDoubleToInt( cl.mtime[0] * 100.0 );
 				*(float*)dst = ( (float)t - (float)difference ) / 100.0f;
 			}
 			break;

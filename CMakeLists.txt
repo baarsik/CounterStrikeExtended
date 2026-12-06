@@ -50,6 +50,8 @@ option(CSE_HARDWARE_ONLY "Build only hw.dll and its source-built VGUI1 dependenc
 option(CSE_BUILD_DEDICATED "Build hlds.exe and swds.dll" ON)
 option(CSE_BUILD_BROADCASTING "Build standalone hltv.exe and proxy.dll" ON)
 option(CSE_BUILD_A3D "Build legacy a3dapi.dll" ON)
+include("${CSE_ROOT}/cmake/NativeProviders.cmake")
+cse_default_native_providers()
 if(CSE_HARDWARE_ONLY)
   set(default_output "${CMAKE_BINARY_DIR}/output/$<CONFIG>")
 elseif(NOT CSE_TARGET_ARCH STREQUAL x86)

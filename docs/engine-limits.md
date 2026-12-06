@@ -17,6 +17,21 @@ stock clients keep working with this runtime.
 | Client model cache | 1024 | 2048 | `MAX_KNOWN_MODELS`, `src/engine/gl_model.h` | Client-only. It leaves room above the 1024 model slots for HUD sprites and temporary-entity models. |
 | Visible BSP leaves | 8192 | 16384 | `MAX_MAP_LEAFS`, `src/engine/bspfile.h` | Same BSP format. The server's fat PVS/PAS buffers and HLTV's visibility buffers are sized from it. |
 
+## Engine memory on 64-bit builds
+
+Pointers, `string_t` and many engine structures are twice as wide on Windows x64 and macOS ARM64,
+so the same map and model data needs more hunk and zone memory than on Win32. The budgets in
+`src/common/NativeEngineMemory.h` scale with pointer width; Win32 keeps the stock values.
+
+| Budget | Win32 | 64-bit | Notes |
+| --- | --- | --- | --- |
+| Automatic client heap | 128 MiB | 256 MiB | Half of physical RAM, at least 14 MiB, up to this budget. |
+| Dedicated server heap | 40 MiB | 80 MiB | Used when `-heapsize` is absent. |
+| `-heapsize` ceiling | 128 MiB | 1 GiB | Larger requests are capped. `-minmemory` still selects 14 MiB. |
+| Zone | 2 MiB | 4 MiB | `-zone <KiB>` still overrides it. |
+
+These are local allocations and do not affect the protocol.
+
 ## Unchanged limits
 
 - **Server model and sound precache (512).** Stock clients have only 512 model slots and 512

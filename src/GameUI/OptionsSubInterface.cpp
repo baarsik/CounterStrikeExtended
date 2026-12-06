@@ -255,8 +255,8 @@ void COptionsSubInterface::PerformLayout() {
     m_smokedStyle->SetVisible(smoked);
     if (smoked) {
         using vgui2::smoked::Pixels;
-        constexpr int ContentInset = 12;
-        const int inset = Pixels(ContentInset);
+        constexpr int SmokedContentInset = 12;
+        const int inset = Pixels(SmokedContentInset);
         const int gap = Pixels(cse::ui::ContentGap);
         const int width = (std::max)(0, GetWide() - inset - inset);
         const int rowHeight = Pixels(cse::ui::ControlHeight);

@@ -475,8 +475,11 @@ extern void NullClientMousePositionAndCenterDst(int **, int **, int **, int **);
 #ifdef __cplusplus
 }
 
-namespace cse::forms {
+// C++14 clients include this header, so the namespace is not written as cse::forms.
+namespace cse {
+namespace forms {
 class ClientInput;
+}
 }
 
 cse::forms::ClientInput* ClientDLL_ServerForms();

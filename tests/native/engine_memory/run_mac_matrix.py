@@ -7,6 +7,10 @@ from pathlib import Path
 import subprocess
 
 
+# Owners whose non-Apple preprocessing selects the Windows body with pointer-width budgets.
+WINDOWS_BUDGET_OWNERS = {"sw"}
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -105,13 +109,17 @@ def main():
                 "-x", "c++", "-U__APPLE__", "-U_WIN32", "-I" + str(folder), str(unit)])
             tokens = result.stdout.split()
             outputs.append(tokens)
-        assert outputs[0] == outputs[1], owner + " non-Apple selected body changed"
-        comparisons.append({"owner": owner, "equal_tokens": True, "token_count": len(outputs[0])})
+        equal = outputs[0] == outputs[1]
+        # The first owner's non-Apple selection is its Windows body, which now uses the
+        # pointer-width heap budgets; the Win32 values are checked through heap_budgets.h.
+        if owner not in WINDOWS_BUDGET_OWNERS:
+            assert equal, owner + " non-Apple selected body changed"
+        comparisons.append({"owner": owner, "equal_tokens": equal, "token_count": len(outputs[0])})
     (out / "OTHER-POSIX-TOKENS.json").write_text(json.dumps(comparisons, indent=2) + "\n")
     assert before == {str(path): sha(path) for path in inputs}, "source changed while producing matrix"
     (out / "COMPLETE.json").write_text(json.dumps({"profiles": 3, "executions": 9,
         "actual_owner_rows": 116 * 2 * 3, "actual_owning_context_compiles": 4,
-        "whole_TU_known_blockers": 4, "max_live_arena_bytes": 134217728,
+        "whole_TU_known_blockers": 4, "max_live_arena_bytes": 1073741824,
         "physical_capacity_reserve_bytes": 1073741824, "source_unchanged": True,
         "provider_game_UI_network_calls": 0}, indent=2) + "\n")
     print("PASS Mac R/D/ASan+UBSan, four strict extracted owning contexts; whole-TU blockers retained")

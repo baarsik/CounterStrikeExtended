@@ -1,26 +1,36 @@
 # Build reference
 
-See the [README](../README.md#building) for complete Release build commands for
-Windows x86, Windows x64 and macOS Apple Silicon. Run commands from the repository
-root with CMake 3.25+, Ninja and Python 3.9+.
+See the [README](../README.md#building) for the one-command build, `python3 tools/build.py`,
+and the equivalent preset commands. Run commands from the repository root with CMake 3.25+,
+Ninja and Python 3.9+.
 
 ## Platforms and dependencies
 
-Windows builds require MSVC C++ Build Tools and the Windows SDK. Initialize a
-developer shell for the target architecture; the build checks the
-compiler target independently of the host CPU. macOS builds require macOS 14+
-on Apple Silicon and Apple Clang from Xcode or Command Line Tools.
+Windows builds require MSVC C++ Build Tools and the Windows SDK. `tools/build.py` enters
+the developer environment for the target architecture itself; when running CMake directly,
+initialize a developer shell for the target architecture. The build checks the compiler
+target independently of the host CPU. macOS builds require macOS 14+ on Apple Silicon and
+Apple Clang from Xcode or Command Line Tools; Metal builds also need Xcode for the offline
+[Metal toolchain](#macos-graphics-backend).
 
 Windows x86 uses the bundled headers and libraries under `src/external/`
-and `src/lib/`. Windows x64 and macOS use source-built packages from the
+and `src/lib/`. Windows x64 and macOS use packages built from the
 [pinned dependency recipes](../cmake/dependencies/vcpkg/README.md), plus external
-Steam and CEF providers:
+Steam and CEF providers. A plain preset configure fills in each input it is not given:
 
-| CMake variable | Required input |
-| --- | --- |
-| `CSE_NATIVE_THIRD_PARTY_PREFIX` | Absolute path to the architecture-specific install prefix, containing both Release and Debug libraries |
-| `CSE_STEAM_PROVIDER_FILE` | Absolute path to `steam_api64.dll` on Windows x64 or `libsteam_api.dylib` on macOS, matching the [Steam pin](../tools/qualification/fixtures/steam/lock.json) |
-| `CEF_ROOT` | Absolute path to the extracted Windows x64 or macOS ARM64 distribution matching the [CEF pin](../tools/qualification/fixtures/cef/lock.json) |
+| CMake variable | Default | Required input when set explicitly |
+| --- | --- | --- |
+| `CSE_NATIVE_THIRD_PARTY_PREFIX` | The bundled `src/external/installed/x64-windows-static-md` or `cse-arm64-macos` prefix | Absolute path to the architecture-specific install prefix, containing both Release and Debug libraries |
+| `CSE_STEAM_PROVIDER_FILE` | Windows x64: `steam_api64.dll` downloaded from the pinned `ValveSoftware/source-sdk-2013` revision. macOS: `libsteam_api.dylib` from Half-Life in `~/Library/Application Support/Steam` | Absolute path to `steam_api64.dll` on Windows x64 or `libsteam_api.dylib` on macOS, matching the [Steam pin](../tools/qualification/fixtures/steam/lock.json) |
+| `CEF_ROOT` | The pinned archive downloaded from the CEF build server and extracted | Absolute path to the extracted Windows x64 or macOS ARM64 distribution matching the [CEF pin](../tools/qualification/fixtures/cef/lock.json) |
+
+Downloads are checked against the pinned SHA-256 before use and kept in
+`CSE_PROVIDER_CACHE_DIR`, which every build directory shares. It defaults to the
+`CSE_PROVIDER_CACHE_DIR` environment variable, or to `build/providers/` when that is unset;
+set the environment variable to share one cache between checkouts and worktrees. The CEF
+archive is deleted once extracted, and a pin update extracts the new version beside the old one.
+Without network access, place the pinned files in that cache or pass the variables above. Only the explicit values are used for the
+dependency inventory (`CSE_BUILD_INVENTORY`), and `CSE_HARDWARE_ONLY` builds skip CEF.
 
 The build verifies provider hashes and binary architecture. CEF helpers,
 resources and locales are staged with the runtime. Rebuild all project modules
@@ -49,18 +59,18 @@ Metal initialization requires SDL_GPU's `metal` driver; failure is reported rath
 silently creating an OpenGL context. Windows x86/x64 continue to use their existing renderer.
 
 `CSE_ENABLE_METAL` defaults to `ON` on macOS and `OFF` elsewhere. Metal builds compile
-and embed shaders offline; install Apple's Metal toolchain and pass its compiler and linker
-when configuring, together with the existing provider arguments:
+and embed shaders offline with Apple's Metal toolchain. `tools/build.py` installs it with
+`xcodebuild -downloadComponent MetalToolchain` when it is missing. Configure finds
+`metal` and `metallib` through `xcrun`, also trying each `/Applications/Xcode*.app` when
+`xcode-select` points at the Command Line Tools. To use other tools, pass them explicitly:
 
 ```sh
 cmake --preset runtime-macos-arm64-release \
-  -DCSE_METAL_COMPILER="$(xcrun --toolchain Metal --find metal)" \
-  -DCSE_METAL_LINKER="$(xcrun --toolchain Metal --find metallib)"
-cmake --build --preset runtime-macos-arm64-release --target cse_client --parallel
+  -DCSE_METAL_COMPILER=/absolute/metal \
+  -DCSE_METAL_LINKER=/absolute/metallib
 ```
 
-The same arguments apply to the Debug preset. Missing offline tools are a configuration
-error for an enabled build. `-DCSE_ENABLE_METAL=OFF` produces an OpenGL-only client without
+Missing offline tools are a configuration error for an enabled build. `-DCSE_ENABLE_METAL=OFF` produces an OpenGL-only client without
 requiring Metal tools; an explicit `-metal` request is rejected by that build. GPU sources
 and shader tools belong to the hardware engine, not dedicated-server or HLTV targets.
 Metadata-only CMake inventory queries do not require the shader toolchain.
@@ -77,7 +87,7 @@ an FPS improvement across games or machines.
 `vgui2.dylib` and `filesystem_stdio.dylib`. Re-signing any of them after the build changes
 those bytes, and the launcher then refuses to start with "Native engine/VGUI images do not
 match this launcher's built cohort." To distribute a Developer ID build, sign them during the
-build by passing an identity when configuring, together with the existing provider arguments:
+build by passing an identity when configuring:
 
 ```sh
 cmake --preset runtime-macos-arm64-release -B build/signed-release \
