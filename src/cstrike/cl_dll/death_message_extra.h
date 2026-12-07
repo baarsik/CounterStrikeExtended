@@ -85,27 +85,32 @@ inline DeathMessageExtra ParseDeathMessageExtra(const void* buffer, std::size_t 
     return result;
 }
 
+struct DeathRarityBadge {
+    std::uint32_t bit;
+    const char* label;
+    const char* icon;
+};
+
+// Killfeed and console order. The headshot already has a dedicated sprite in the stock notice.
+// Icons are WebP images under sprites/killfeed/, with double-size variants under sprites/killfeed/2x/.
+constexpr DeathRarityBadge kDeathRarityBadges[] = {{regamedll_death::kKillerBlind, "BLIND", "d_blind"},
+                                                   {regamedll_death::kNoScope, "NS", "d_noscope"},
+                                                   {regamedll_death::kPenetrated, "WALL", "d_wallbang"},
+                                                   {regamedll_death::kThroughSmoke, "SMOKE", "d_smoke"},
+                                                   {regamedll_death::kAssistedFlash, "FLASH", "d_flashassist"},
+                                                   {regamedll_death::kDominationBegan, "DOM+", "d_domination_began"},
+                                                   {regamedll_death::kDomination, "DOM", "d_domination"},
+                                                   {regamedll_death::kRevenge, "REV", "d_revenge"},
+                                                   {regamedll_death::kInAir, "AIR", "d_inair"}};
+constexpr std::size_t kDeathRarityBadgeCount = sizeof(kDeathRarityBadges) / sizeof(kDeathRarityBadges[0]);
+
 inline void FormatDeathRarity(std::uint32_t rarity, char* output, std::size_t capacity) {
     if (capacity == 0) {
         return;
     }
     output[0] = 0;
-    struct Badge {
-        std::uint32_t bit;
-        const char* label;
-    };
-    // The headshot already has a dedicated sprite in the stock notice.
-    constexpr Badge badges[] = {{regamedll_death::kKillerBlind, "BLIND"},
-                                {regamedll_death::kNoScope, "NS"},
-                                {regamedll_death::kPenetrated, "WALL"},
-                                {regamedll_death::kThroughSmoke, "SMOKE"},
-                                {regamedll_death::kAssistedFlash, "FLASH"},
-                                {regamedll_death::kDominationBegan, "DOM+"},
-                                {regamedll_death::kDomination, "DOM"},
-                                {regamedll_death::kRevenge, "REV"},
-                                {regamedll_death::kInAir, "AIR"}};
     std::size_t length = 0;
-    for (const Badge& badge : badges) {
+    for (const DeathRarityBadge& badge : kDeathRarityBadges) {
         if (!(rarity & badge.bit)) {
             continue;
         }

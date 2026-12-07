@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.25)
+
+if(NOT IS_DIRECTORY "${CSE_KILLFEED_SOURCE}/cstrike" OR NOT CSE_KILLFEED_OUTPUT)
+  message(FATAL_ERROR "Killfeed staging requires a resource source and runtime output directory")
+endif()
+file(GLOB_RECURSE resources RELATIVE "${CSE_KILLFEED_SOURCE}" "${CSE_KILLFEED_SOURCE}/cstrike/*")
+foreach(resource IN LISTS resources)
+  get_filename_component(directory "${CSE_KILLFEED_OUTPUT}/${resource}" DIRECTORY)
+  file(MAKE_DIRECTORY "${directory}")
+  file(COPY_FILE "${CSE_KILLFEED_SOURCE}/${resource}" "${CSE_KILLFEED_OUTPUT}/${resource}" ONLY_IF_DIFFERENT)
+endforeach()

@@ -1,9 +1,18 @@
 #include <array>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "death_message_extra.h"
+
+namespace cse::ui {
+enum class KillfeedInvolvement { None, Credit, Death };
+} // namespace cse::ui
 
 #include "notices.inc"
 
@@ -31,6 +40,36 @@ static bool spectateOnly = false;
 static int g_iUser1 = 0;
 static int ScreenWidth = 1000;
 static constexpr int glyphAdvance = 8;
+static float g_ColorYellow[3] = {1.0f, 0.7f, 0.0f};
+
+// Status icon texture IDs: first badge's normal size, then its double size, and so on.
+static constexpr int firstIconTexture = 100;
+static constexpr int iconSizes = 2;
+struct IconSize {
+    int wide;
+    int tall;
+};
+// Shipped normal-size icon widths in kDeathRarityBadges order; double-size icons double both dimensions.
+static constexpr int iconWidths[] = {24, 17, 32, 34, 27, 26, 18, 27, 18};
+static constexpr int iconHeight = 16;
+static std::map<int, IconSize> loadedIcons;
+
+static int IconTexture(std::uint32_t bit, int size) {
+    for (std::size_t index = 0; index < kDeathRarityBadgeCount; ++index) {
+        if (kDeathRarityBadges[index].bit == bit) {
+            return firstIconTexture + static_cast<int>(index) * iconSizes + size;
+        }
+    }
+    throw std::runtime_error("unknown rarity bit");
+}
+
+static void LoadShippedIcons() {
+    for (std::size_t index = 0; index < kDeathRarityBadgeCount; ++index) {
+        const int texture = firstIconTexture + static_cast<int>(index) * iconSizes;
+        loadedIcons[texture] = {iconWidths[index], iconHeight};
+        loadedIcons[texture + 1] = {iconWidths[index] * 2, iconHeight * 2};
+    }
+}
 
 struct Hud {
     float m_flTime = 10.0f;
@@ -98,6 +137,25 @@ static void SPR_DrawAdditive(int, int x, int y, const Rect*) {
     events.push_back({"", selectedSprite, x, y, spriteColor});
 }
 
+static void DrawKillfeedGlass(cse::ui::KillfeedInvolvement, int, int, int, int, int) {
+}
+
+static bool GetKillfeedIconSize(int texture, int& wide, int& tall) {
+    const auto found = loadedIcons.find(texture);
+    wide = found == loadedIcons.end() ? 0 : found->second.wide;
+    tall = found == loadedIcons.end() ? 0 : found->second.tall;
+    return wide > 0 && tall > 0;
+}
+
+// Icons record their texture ID in the sprite field.
+static void DrawKillfeedIcon(int texture, int x, int y, int wide, int tall, int r, int g, int b) {
+    const auto found = loadedIcons.find(texture);
+    if (found == loadedIcons.end() || found->second.wide != wide || found->second.tall != tall) {
+        throw std::runtime_error("icon drawn at a size other than its own");
+    }
+    events.push_back({"", texture, x, y, {static_cast<float>(r), static_cast<float>(g), static_cast<float>(b)}});
+}
+
 class CHudDeathNotice {
 public:
     int Draw(float time);
@@ -107,6 +165,14 @@ public:
     int m_iDeathNoticeTop = 32;
     int m_iDeathTextGap = 5;
     int m_iDeathNoticeGapRight = 12;
+    int m_iRarityIcons[kDeathRarityBadgeCount][iconSizes]{};
+    CHudDeathNotice() {
+        for (std::size_t index = 0; index < kDeathRarityBadgeCount; ++index) {
+            for (int size = 0; size < iconSizes; ++size) {
+                m_iRarityIcons[index][size] = firstIconTexture + static_cast<int>(index) * iconSizes + size;
+            }
+        }
+    }
 };
 
 #include "bodies.inc"
@@ -145,6 +211,7 @@ static void CheckHeadshotRow(std::size_t first, int textY, int weaponY, int head
 
 static void Run(const std::string& scenario) {
     CHudDeathNotice hud;
+    LoadShippedIcons();
     rgDeathNoticeList[0] = Notice();
     if (scenario.rfind("font-", 0) == 0) {
         struct FontCase {
@@ -178,26 +245,67 @@ static void Run(const std::string& scenario) {
         return;
     } else if (scenario == "assistant-rarity") {
         std::strcpy(rgDeathNoticeList[0].szAssistant, " + ally");
-        std::strcpy(rgDeathNoticeList[0].szRarity, " [NS]");
+        rgDeathNoticeList[0].rarity = regamedll_death::kHeadshot | regamedll_death::kInAir | regamedll_death::kNoScope;
         hud.Draw(10.0f);
-        Require(events.size() == 6, "assistant and rarity draw count");
-        CheckEvent(0, "killer", 0, 737, 32);
-        CheckEvent(1, " + ally", 0, 785, 32);
-        CheckEvent(2, "", 1, 846, 40);
-        CheckEvent(3, "", 2, 883, 40);
-        CheckEvent(4, " [NS]", 0, 900, 32);
-        CheckEvent(5, "victim", 0, 940, 32);
+        Require(events.size() == 7, "assistant and rarity draw count");
+        CheckEvent(0, "killer", 0, 732, 32);
+        CheckEvent(1, " + ally", 0, 780, 32);
+        CheckEvent(2, "", 1, 841, 40);
+        CheckEvent(3, "", 2, 878, 40);
+        CheckEvent(4, "", IconTexture(regamedll_death::kNoScope, 0), 895, 40);
+        CheckEvent(5, "", IconTexture(regamedll_death::kInAir, 0), 917, 40);
+        CheckEvent(6, "victim", 0, 940, 32);
+        Require(events[4].color == events[2].color && events[5].color == events[2].color, "icons use weapon tint");
+        return;
+    } else if (scenario == "icon-sizes") {
+        gHUD.rects[1].bottom = 32;
+        rgDeathNoticeList[0].rarity = regamedll_death::kNoScope;
+        hud.Draw(10.0f);
+        Require(events.size() == 5, "double-size icon draw count");
+        CheckEvent(0, "killer", 0, 794, 32);
+        CheckEvent(1, "", 1, 847, 32);
+        CheckEvent(2, "", 2, 884, 40);
+        CheckEvent(3, "", IconTexture(regamedll_death::kNoScope, 1), 901, 32);
+        CheckEvent(4, "victim", 0, 940, 32);
+        return;
+    } else if (scenario == "domination-began") {
+        rgDeathNoticeList[0].rarity = regamedll_death::kDominationBegan | regamedll_death::kDomination;
+        hud.Draw(10.0f);
+        Require(events.size() == 5, "domination start draws one badge");
+        CheckEvent(0, "killer", 0, 802, 32);
+        CheckEvent(1, "", 1, 855, 40);
+        CheckEvent(2, "", 2, 892, 40);
+        CheckEvent(3, "", IconTexture(regamedll_death::kDominationBegan, 0), 909, 40);
+        CheckEvent(4, "victim", 0, 940, 32);
+        return;
+    } else if (scenario == "icon-fallback") {
+        loadedIcons.erase(IconTexture(regamedll_death::kRevenge, 0));
+        loadedIcons.erase(IconTexture(regamedll_death::kRevenge, 1));
+        rgDeathNoticeList[0].rarity = regamedll_death::kRevenge;
+        hud.Draw(10.0f);
+        Require(events.size() == 5, "label fallback draw count");
+        CheckEvent(0, "killer", 0, 788, 32);
+        CheckEvent(1, "", 1, 841, 40);
+        CheckEvent(2, "", 2, 878, 40);
+        CheckEvent(3, "[REV]", 0, 895, 32);
+        CheckEvent(4, "victim", 0, 940, 32);
+        Require(events[3].color == std::array<float, 3>{1.0f, 0.7f, 0.0f}, "label color");
         return;
     } else if (scenario == "narrow-optional-text") {
         ScreenWidth = 320;
         std::strcpy(rgDeathNoticeList[0].szAssistant, " + exceptionally_long_assistant_name");
-        std::strcpy(rgDeathNoticeList[0].szRarity, " [BLIND] [NS] [WALL] [SMOKE] [FLASH] [REV]");
+        rgDeathNoticeList[0].rarity = regamedll_death::kKillerBlind | regamedll_death::kNoScope |
+            regamedll_death::kPenetrated | regamedll_death::kThroughSmoke | regamedll_death::kAssistedFlash |
+            regamedll_death::kRevenge;
         hud.Draw(10.0f);
-        Require(events.size() == 6, "narrow row retains assistant and a rarity badge");
-        Require(events[0].x >= 0, "optional text does not hide killer off-screen");
-        Require(events[1].text.find(" + ") == 0, "assistant identity remains visible");
-        Require(events[4].text == " [BLIND]", "rarity fits by whole badges");
-        CheckEvent(5, "victim", 0, 260, 32);
+        Require(events.size() == 7, "narrow row retains assistant and two rarity badges");
+        CheckEvent(0, "killer", 0, 6, 32);
+        CheckEvent(1, " + exception", 0, 54, 32);
+        CheckEvent(2, "", 1, 155, 40);
+        CheckEvent(3, "", 2, 192, 40);
+        CheckEvent(4, "", IconTexture(regamedll_death::kKillerBlind, 0), 209, 40);
+        CheckEvent(5, "", IconTexture(regamedll_death::kNoScope, 0), 238, 40);
+        CheckEvent(6, "victim", 0, 260, 32);
         return;
     } else if (scenario == "suicide") {
         rgDeathNoticeList[0].iSuicide = 1;

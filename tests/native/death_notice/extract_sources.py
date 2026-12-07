@@ -22,7 +22,7 @@ out.mkdir(parents=True, exist_ok=True)
 paths = ['src/cstrike/cl_dll/death.cpp', 'src/cstrike/cl_dll/cl_util.h']
 death, util = [(root / path).read_text(encoding='latin1') for path in paths]
 notices = [next(line for line in death.splitlines() if line.startswith('#define MAX_DEATHNOTICES')),
-           block(death, 'struct DeathNoticeItem') + ';']
+           block(death, 'struct DeathNoticeItem') + ';', block(death, 'struct KillfeedBadge') + ';']
 for prefix in ['static int DEATHNOTICE_DISPLAY_TIME', 'DeathNoticeItem rgDeathNoticeList']:
     notices.append(next(line for line in death.splitlines() if line.startswith(prefix)))
 (out / 'notices.inc').write_text('\n'.join(notices) + '\n')
