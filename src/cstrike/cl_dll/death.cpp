@@ -27,6 +27,8 @@
 #include "../../vgui2/controls/SmokedGlass.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <iterator>
 
 #define MAX_DEATHNOTICES 4
 
@@ -35,7 +37,7 @@ struct DeathNoticeItem
 	char szKiller[64];
 	char szVictim[64];
     char szAssistant[64];
-    char szRarity[64];
+    std::uint32_t rarity;
 	int iId;	// the index number of the associated sprite
 	int iSuicide;
 	int iTeamKill;
@@ -46,6 +48,17 @@ struct DeathNoticeItem
     float* AssistantColor;
 	int iHeadShotId;
     cse::ui::KillfeedInvolvement involvement;
+};
+
+// One status badge of a row: its icon at the chosen size, or its bracketed label when no icon loaded.
+struct KillfeedBadge
+{
+    // Fits the longest bracketed label, "[SMOKE]", and its terminator.
+    static constexpr int kLabelCapacity = 8;
+    int texture;
+    int wide;
+    int tall;
+    char label[kLabelCapacity];
 };
 
 static int DEATHNOTICE_DISPLAY_TIME = 6;
@@ -122,6 +135,35 @@ void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int t
         : cse::ui::Edge;
     cse::ui::VisitRoundedOutline(pill.width, pill.height, radius, fill(edge));
 }
+
+// Reports the size of a loaded status icon; a file that failed to load has no size.
+bool GetKillfeedIconSize(int texture, int& wide, int& tall) {
+    wide = 0;
+    tall = 0;
+    vgui2::surface()->DrawGetTextureSize(texture, wide, tall);
+    return wide > 0 && tall > 0;
+}
+
+// Status icons are white with coverage in alpha, so an additive draw in the weapon tint matches the stock
+// palette sprites drawn by SPR_DrawAdditive. Coordinates convert from HUD to VGUI surface pixels as above.
+void DrawKillfeedIcon(int texture, int x, int y, int wide, int tall, int r, int g, int b) {
+    int surfaceWide = 0;
+    int surfaceTall = 0;
+    vgui2::surface()->GetScreenSize(surfaceWide, surfaceTall);
+    if (surfaceWide <= 0 || surfaceTall <= 0 || ScreenWidth <= 0 || ScreenHeight <= 0) {
+        return;
+    }
+    const auto toSurfaceX = [surfaceWide](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * surfaceWide / ScreenWidth));
+    };
+    const auto toSurfaceY = [surfaceTall](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * surfaceTall / ScreenHeight));
+    };
+    constexpr int opaque = 255;
+    vgui2::surface()->DrawSetTexture(texture);
+    vgui2::surface()->DrawSetColor(r, g, b, opaque);
+    vgui2::surface()->DrawTexturedRectAdd(toSurfaceX(x), toSurfaceY(y), toSurfaceX(x + wide), toSurfaceY(y + tall));
+}
 } // namespace
 
 int CHudDeathNotice::Init()
@@ -139,6 +181,22 @@ int CHudDeathNotice::Init()
 int CHudDeathNotice::VidInit()
 {
 	m_HUD_d_skull = gHUD.GetSpriteIndex( "d_skull" );
+    // Listed smallest first; each row uses the largest that fits its weapon sprite.
+    constexpr const char* iconFolders[] = {"sprites/killfeed", "sprites/killfeed/2x"};
+    static_assert(std::size(iconFolders) == kRarityIconSizes, "one folder per icon size");
+    for (std::size_t badge = 0; badge < kDeathRarityBadgeCount; ++badge) {
+        for (std::size_t size = 0; size < std::size(iconFolders); ++size) {
+            int& texture = m_iRarityIcons[badge][size];
+            if (!texture) {
+                texture = vgui2::surface()->CreateNewTextureID(false);
+            }
+            constexpr int kPathCapacity = 64;
+            char path[kPathCapacity];
+            snprintf(path, sizeof(path), "%s/%s", iconFolders[size], kDeathRarityBadges[badge].icon);
+            // The engine loads the .webp beside this extensionless name; a missing file leaves no size.
+            vgui2::surface()->DrawSetTextureFile(texture, path, true, true);
+        }
+    }
 	return 1;
 }
 
@@ -185,26 +243,54 @@ int CHudDeathNotice::Draw( float time )
             - m_iDeathNoticeGapRight - m_iDeathTextGap;
 		if ( notice.iHeadShotId >= 0 )
 			x -= gHUD.GetSpriteWidth( notice.iHeadShotId ) + m_iDeathTextGap;
+        // Status badges follow the weapon and headshot sprites. Each uses the largest icon no taller than the
+        // weapon sprite (the smallest when none fits), or its label when no icon loaded.
+        const int weaponHeight = gHUD.GetSpriteHeight(id);
+        KillfeedBadge badges[kDeathRarityBadgeCount];
+        int badgeCount = 0;
+        int rarityWidth = 0;
+        // ReGameDLL sets the continuing-domination flag with the one that starts it; one crowned skull is enough.
+        std::uint32_t shownRarity = notice.rarity;
+        if (shownRarity & regamedll_death::kDominationBegan) {
+            shownRarity &= ~regamedll_death::kDomination;
+        }
+        for (std::size_t index = 0; index < kDeathRarityBadgeCount; ++index) {
+            if (!(shownRarity & kDeathRarityBadges[index].bit)) {
+                continue;
+            }
+            KillfeedBadge& badge = badges[badgeCount++];
+            badge.texture = 0;
+            badge.wide = 0;
+            badge.tall = 0;
+            snprintf(badge.label, sizeof(badge.label), "[%s]", kDeathRarityBadges[index].label);
+            for (const int texture : m_iRarityIcons[index]) {
+                int wide = 0;
+                int tall = 0;
+                if (texture && GetKillfeedIconSize(texture, wide, tall) && (!badge.texture || tall <= weaponHeight)) {
+                    badge.texture = texture;
+                    badge.wide = wide;
+                    badge.tall = tall;
+                }
+            }
+            if (!badge.texture) {
+                badge.wide = ConsoleStringLen(badge.label);
+            }
+            rarityWidth += badge.wide + m_iDeathTextGap;
+        }
         char visibleAssistant[sizeof(notice.szAssistant)];
-        char visibleRarity[sizeof(notice.szRarity)];
         strcpy(visibleAssistant, notice.szAssistant);
-        strcpy(visibleRarity, notice.szRarity);
         const int killerWidth = notice.iSuicide ? 0 : ConsoleStringLen(notice.szKiller) + m_iDeathTextGap;
         int optionalWidth = x - killerWidth;
         if (optionalWidth < 0) {
             optionalWidth = 0;
         }
-        if (ConsoleStringLen(visibleAssistant) + ConsoleStringLen(visibleRarity) > optionalWidth) {
+        if (ConsoleStringLen(visibleAssistant) + rarityWidth > optionalWidth) {
             const int rarityBudget = visibleAssistant[0] ? optionalWidth / 2 : optionalWidth;
-            while (visibleRarity[0] && ConsoleStringLen(visibleRarity) > rarityBudget) {
-                char* lastBadge = strrchr(visibleRarity, ' ');
-                if (lastBadge) {
-                    *lastBadge = 0;
-                } else {
-                    visibleRarity[0] = 0;
-                }
+            while (badgeCount > 0 && rarityWidth > rarityBudget) {
+                --badgeCount;
+                rarityWidth -= badges[badgeCount].wide + m_iDeathTextGap;
             }
-            const int assistantBudget = optionalWidth - ConsoleStringLen(visibleRarity);
+            const int assistantBudget = optionalWidth - rarityWidth;
             constexpr unsigned char kUtf8ContinuationMask = 0xc0;
             constexpr unsigned char kUtf8ContinuationValue = 0x80;
             while (visibleAssistant[0] && ConsoleStringLen(visibleAssistant) > assistantBudget) {
@@ -220,7 +306,7 @@ int CHudDeathNotice::Draw( float time )
                 visibleAssistant[0] = 0;
             }
         }
-        x -= ConsoleStringLen(visibleRarity);
+        x -= rarityWidth;
         if (!notice.iSuicide) {
             x -= ConsoleStringLen(notice.szKiller) + m_iDeathTextGap;
             x -= ConsoleStringLen(visibleAssistant);
@@ -229,6 +315,11 @@ int CHudDeathNotice::Draw( float time )
         int rowHeight = (std::max)(textHeight, gHUD.GetSpriteHeight(id));
         if (notice.iHeadShotId >= 0) {
             rowHeight = (std::max)(rowHeight, gHUD.GetSpriteHeight(notice.iHeadShotId));
+        }
+        for (int index = 0; index < badgeCount; ++index) {
+            if (badges[index].texture) {
+                rowHeight = (std::max)(rowHeight, badges[index].tall);
+            }
         }
         DrawKillfeedGlass(notice.involvement, x, y, ScreenWidth - m_iDeathNoticeGapRight, rowHeight,
             m_iDeathNoticeGap);
@@ -255,7 +346,6 @@ int CHudDeathNotice::Draw( float time )
         // Larger console fonts need each sprite centered within the text line.
         constexpr int spriteCenterDivisor = 2;
         int weaponY = y;
-        int weaponHeight = gHUD.GetSpriteHeight(id);
         if (textHeight > weaponHeight) {
             weaponY += (textHeight - weaponHeight) / spriteCenterDivisor;
         }
@@ -272,9 +362,19 @@ int CHudDeathNotice::Draw( float time )
             SPR_DrawAdditive(0, x, headshotY, &gHUD.GetSpriteRect(notice.iHeadShotId));
 			x += gHUD.GetSpriteWidth( notice.iHeadShotId ) + m_iDeathTextGap;
 		}
-        if (visibleRarity[0]) {
-            gEngfuncs.pfnDrawSetTextColor(1.0f, 0.7f, 0.0f);
-            x = DrawConsoleString(x, y, visibleRarity);
+        for (int index = 0; index < badgeCount; ++index) {
+            const KillfeedBadge& badge = badges[index];
+            if (badge.texture) {
+                int iconY = y;
+                if (textHeight > badge.tall) {
+                    iconY += (textHeight - badge.tall) / spriteCenterDivisor;
+                }
+                DrawKillfeedIcon(badge.texture, x, iconY, badge.wide, badge.tall, r, g, b);
+            } else {
+                gEngfuncs.pfnDrawSetTextColor(g_ColorYellow[0], g_ColorYellow[1], g_ColorYellow[2]);
+                DrawConsoleString(x, y, badge.label);
+            }
+            x += badge.wide + m_iDeathTextGap;
         }
 		if ( !notice.iNonPlayerKill )
 		{
@@ -319,7 +419,7 @@ int CHudDeathNotice::MsgFunc_DeathMsg( const char*, int size, void* buffer )
         extra.present ? extra.assistant : 0);
     // A slot compacted from an older row may still contain optional labels.
     notice.szAssistant[0] = 0;
-    notice.szRarity[0] = 0;
+    notice.rarity = extra.present ? extra.rarity : 0;
     notice.AssistantColor = nullptr;
     if (extra.present && extra.assistant > 0 && extra.assistant <= gEngfuncs.GetMaxClients() &&
         extra.assistant <= MAX_PLAYERS) {
@@ -329,9 +429,6 @@ int CHudDeathNotice::MsgFunc_DeathMsg( const char*, int size, void* buffer )
             strncat(notice.szAssistant, assistant_name, sizeof(notice.szAssistant) - strlen(notice.szAssistant) - 1);
             notice.AssistantColor = GetClientColor(extra.assistant);
         }
-    }
-    if (extra.present) {
-        FormatDeathRarity(extra.rarity, notice.szRarity, sizeof(notice.szRarity));
     }
 	const char* name = g_PlayerInfoList[killer].name;
 	if ( name )
@@ -409,8 +506,10 @@ int CHudDeathNotice::MsgFunc_DeathMsg( const char*, int size, void* buffer )
 	}
 	if ( headshot )
 		ConsolePrint( " ***" );
-    if (notice.szRarity[0]) {
-        ConsolePrint(notice.szRarity);
+    char rarity[64];
+    FormatDeathRarity(notice.rarity, rarity, sizeof(rarity));
+    if (rarity[0]) {
+        ConsolePrint(rarity);
     }
 	ConsolePrint( "\n" );
 	return 1;

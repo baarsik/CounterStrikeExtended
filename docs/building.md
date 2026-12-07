@@ -494,3 +494,11 @@ shared Interface tab disables this settings entry.
 Radar shader sources live under `src/cstrike/cl_dll/nextclient/shaders/` and are
 embedded by CMake in the selected build directory. See the
 [port provenance](../src/cstrike/cl_dll/nextclient/UPSTREAM.md).
+
+## Counter-Strike killfeed status icons
+
+ReGameDLL kill rarity flags appear in the killfeed as icons after the weapon and
+headshot sprites. The CS client stages the WebP icons under
+`cstrike/sprites/killfeed/` from `src/deploy/killfeed/`. A badge whose icon is
+missing shows its text label. The console line keeps the text labels. See the
+[icon notes](../src/deploy/killfeed/README.md).

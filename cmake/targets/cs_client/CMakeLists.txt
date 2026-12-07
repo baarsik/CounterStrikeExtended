@@ -741,3 +741,20 @@ if(NOT DEFINED CSE_QUERY_OS)
     COMMENT "Staging advanced radar map corrections" VERBATIM)
   add_dependencies(cs_client cse_radar_runtime_assets)
 endif()
+
+# Killfeed status icons are loaded by name from cstrike/sprites/killfeed/.
+set(cse_killfeed_resource_root "${CSE_SDK_DIR}/deploy/killfeed")
+file(GLOB_RECURSE cse_killfeed_resources CONFIGURE_DEPENDS RELATIVE "${cse_killfeed_resource_root}"
+  "${cse_killfeed_resource_root}/cstrike/*")
+foreach(resource IN LISTS cse_killfeed_resources)
+  set_property(TARGET cs_client APPEND PROPERTY CSE_QUERY_RESOURCE_SOURCES "${cse_killfeed_resource_root}/${resource}")
+  set_property(TARGET cs_client APPEND PROPERTY CSE_QUERY_RESOURCE_DESTINATIONS "${resource}")
+endforeach()
+if(NOT DEFINED CSE_QUERY_OS)
+  add_custom_target(cse_killfeed_runtime_assets
+    COMMAND "${CMAKE_COMMAND}" "-DCSE_KILLFEED_SOURCE=${cse_killfeed_resource_root}"
+      "-DCSE_KILLFEED_OUTPUT=${CSE_OUTPUT_DIRECTORY}"
+      -P "${CMAKE_CURRENT_LIST_DIR}/../../StageKillfeedResources.cmake"
+    COMMENT "Staging killfeed status icons" VERBATIM)
+  add_dependencies(cs_client cse_killfeed_runtime_assets)
+endif()

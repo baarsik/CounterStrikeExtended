@@ -37,6 +37,7 @@ void CS_ForgetLanguageService();
 #include "wrect.h"
 #include "cl_dll.h"
 #include "global_consts.h"
+#include "death_message_extra.h"
 #include <vector>
 
 #if !defined(_WIN32)
@@ -300,6 +301,9 @@ public:
 	int m_iDeathNoticeTop;
 	int m_iDeathTextGap;
 	int m_iDeathNoticeGapRight;
+    // VGUI texture IDs of the status icons, per kDeathRarityBadges entry: normal size, then double size.
+    static constexpr int kRarityIconSizes = 2;
+    int m_iRarityIcons[kDeathRarityBadgeCount][kRarityIconSizes];
 #if defined( _MSC_VER )
 #pragma warning( suppress : 26495 )
 #endif
