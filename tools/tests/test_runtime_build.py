@@ -148,11 +148,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/configuration.txt"
             old = source / 'build/runtime-x86-release'
             self.run_cmake('-S', source, '-B', old, '-G', 'Ninja Multi-Config')
             previous_cache = (old / 'CMakeCache.txt').read_bytes()
-            for preset in ['default', 'runtime-x86-release']:
-                self.run_cmake('--preset', preset, cwd=source)
-                self.run_cmake('--build', '--preset', preset, cwd=source)
-                self.assertEqual((source / 'build/release/configuration.txt').read_text(),
-                                 'Ninja\nRelease\nON\nON\nON\n')
+            self.run_cmake('--preset', 'runtime-x86-release', cwd=source)
+            self.run_cmake('--build', '--preset', 'runtime-x86-release', cwd=source)
+            self.assertEqual((source / 'build/release/configuration.txt').read_text(),
+                             'Ninja\nRelease\nON\nON\nON\n')
             self.run_cmake('--preset', 'runtime-x86-debug', cwd=source)
             self.assertEqual((source / 'build/debug/configuration.txt').read_text(),
                              'Ninja\nDebug\nON\nON\nON\n')

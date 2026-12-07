@@ -4,6 +4,8 @@
 #include "isteamgameserver_c_api.h"
 #include "server.h"
 #include "world_leaf_index.h"
+#include "../common/legacy_double_to_int.h"
+#include "../common/legacy_float_to_int.h"
 #include "sv_main.h"
 #include "sound.h"
 #include "keys.h"
@@ -4407,7 +4409,7 @@ qboolean SV_BuildSoundMsg( edict_t* entity, int channel, const char* sample, int
 	if ( flags & SOUND_FLAG_VOLUME )
 		MSG_WriteBits( volume, SOUND_BYTE_BITS );
 	if ( flags & SOUND_FLAG_ATTENUATION )
-		MSG_WriteBits( static_cast<int>( attenuation * 64.0 ), SOUND_BYTE_BITS );
+		MSG_WriteBits( CseLegacyTruncateDoubleToInt( attenuation * 64.0 ), SOUND_BYTE_BITS );
 	MSG_WriteBits( channel, SOUND_CHANNEL_BITS );
 	MSG_WriteBits( entityIndex, SOUND_ENTITY_BITS );
 	MSG_WriteBits( soundIndex, soundIndex > SOUND_VOLUME_MAX ? SOUND_LARGE_INDEX_BITS : SOUND_BYTE_BITS );
@@ -4504,7 +4506,7 @@ void SV_StartParticle( const float* origin, const float* direction, int color, i
 	MSG_WriteCoord( &sv.datagram, origin[2] );
 	for ( int axis = 0; axis < 3; ++axis )
 	{
-		int velocity = static_cast<int>( direction[axis] * PARTICLE_DIRECTION_SCALE );
+		int velocity = CseLegacyTruncateFloatToInt( direction[axis] * PARTICLE_DIRECTION_SCALE );
 		if ( velocity > PARTICLE_DIRECTION_MAX )
 			velocity = PARTICLE_DIRECTION_MAX;
 		else if ( velocity < PARTICLE_DIRECTION_MIN )

@@ -1150,7 +1150,7 @@ void DELTA_WriteMarkedFields( unsigned char*, unsigned char* to, delta_t* pField
 			{
 				uvalue = *(unsigned int*)data;
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					uvalue = (unsigned int)( uvalue * pTest->premultiply );
+					uvalue = CseLegacyTruncateFloatToUnsigned( uvalue * pTest->premultiply );
 				MSG_WriteBits( uvalue, pTest->significant_bits );
 			}
 			break;
@@ -1367,9 +1367,9 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 			{
 				ui = (unsigned int)MSG_ReadSBits( pTest->significant_bits );
 				if ( pTest->premultiply < 0.9999f || pTest->premultiply > 1.0001f )
-					ui = (unsigned int)( ui / pTest->premultiply );
+					ui = CseLegacyTruncateFloatToUnsigned( ui / pTest->premultiply );
 				if ( pTest->postmultiply < 0.9999f || pTest->postmultiply > 1.0001f )
-					ui = (unsigned int)( ui * pTest->postmultiply );
+					ui = CseLegacyTruncateFloatToUnsigned( ui * pTest->postmultiply );
 				*(unsigned int*)dst = ui;
 			}
 			else

@@ -162,7 +162,10 @@ class NativeRuntimePolicyTests(unittest.TestCase):
                 self.assertEqual(values[option], 'ON')
             self.assertNotIn('CSE_OUTPUT_DIRECTORY', values)
             self.assertEqual(item['condition']['rhs'], 'Darwin')
-        self.assertEqual(configure['default']['inherits'], 'runtime-x86-release')
+        self.assertEqual(configure['default']['inherits'], 'runtime-windows-x64-release')
+        workflows = {item['name']: item for item in presets['workflowPresets']}
+        for name in ('default', 'runtime-x86-release', 'runtime-x86-debug'):
+            self.assertEqual([step['name'] for step in workflows[name]['steps']], [name, name])
 
 
 if __name__ == '__main__':
