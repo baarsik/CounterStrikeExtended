@@ -17,6 +17,7 @@
 #include "mathlib.h"
 #include "const.h"
 #include <math.h>
+#include <limits.h>
 
 // up / down
 #define	PITCH	0
@@ -34,7 +35,17 @@ int nanmask = 255<<23;
 
 float	anglemod(float a)
 {
-	a = (360.0/65536) * ((int)(a*(65536/360.0)) & 65535);
+	// Steps outside the int range give x86's integer-indefinite result, whose low 16 bits are zero.
+	static const double AngleStepsPerDegree = 65536 / 360.0;
+	static const double FirstStepAboveIntRange = (double)INT_MAX + 1;
+	double steps = a * AngleStepsPerDegree;
+
+	if ( !( steps >= INT_MIN && steps < FirstStepAboveIntRange ) )
+	{
+		return 0.0f;
+	}
+
+	a = (360.0/65536) * ((int)steps & 65535);
 	return a;
 }
 

@@ -113,8 +113,8 @@ browser host seals.
 
 | Release preset | Debug preset | Release build directory | Release runtime output |
 | --- | --- | --- | --- |
-| `default` / `runtime-x86-release` | `runtime-x86-debug` | `build/release/` | `output/` |
-| `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/` | `build/runtime-windows-x64-release/runtime/Release/` |
+| `default` / `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/` | `build/runtime-windows-x64-release/runtime/Release/` |
+| `runtime-x86-release` | `runtime-x86-debug` | `build/release/` | `output/` |
 | `runtime-macos-arm64-release` | `runtime-macos-arm64-debug` | `build/runtime-macos-arm64-release/` | `build/runtime-macos-arm64-release/runtime/Release/` |
 | `hardware-x86-release` | `hardware-x86-debug` | `build/hardware-release/` | `build/hardware-release/output/Release/` |
 
@@ -236,6 +236,9 @@ For example, to omit standalone broadcasting and A3D:
 cmake --preset default -DCSE_BUILD_BROADCASTING=OFF -DCSE_BUILD_A3D=OFF
 cmake --build --preset default --parallel
 ```
+
+`default` is the Windows x64 Release runtime and shares its build directory.
+Use `runtime-x86-release` for the Windows x86 runtime.
 
 Core and DemoPlayer remain enabled when broadcasting is disabled.
 `CSE_HARDWARE_ONLY` takes precedence over the other runtime options.

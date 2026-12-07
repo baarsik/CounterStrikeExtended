@@ -51,6 +51,25 @@ void Check(std::FILE* output, std::uint32_t bits) {
 #endif
     WriteInt(output, actual);
 }
+
+// Retained (unsigned int)float conversions keep the low 32 bits of a 64-bit truncation off Win32.
+void CheckUnsigned(std::uint32_t bits) {
+#if !defined(_M_IX86) && !defined(__i386__)
+    const float value = FromBits(bits);
+    const auto scalar = static_cast<std::uint32_t>(CseScalarTruncateFloatToInt64(value));
+    const std::uint32_t actual = CseLegacyTruncateFloatToUnsigned(value);
+    Require(actual == scalar, "native and scalar unsigned conversions agree");
+#if CSE_FIXTURE_X86
+    const auto reference = static_cast<std::uint32_t>(_mm_cvttss_si64(_mm_set_ss(value)));
+    if (scalar != reference) {
+        std::fprintf(stderr, "unsigned conversion bits=%08x scalar=%u SSE=%u\n", bits, scalar, reference);
+        std::exit(1);
+    }
+#endif
+#else
+    static_cast<void>(bits);
+#endif
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -66,6 +85,7 @@ int main(int argc, char** argv) {
     };
     for (const auto bits : Boundaries) {
         Check(output, bits);
+        CheckUnsigned(bits);
     }
     const int savedRounding = std::fegetround();
     for (int rounding : {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO}) {
@@ -83,11 +103,20 @@ int main(int argc, char** argv) {
         state ^= state >> 17;
         state ^= state << 5;
         Check(output, state);
+        CheckUnsigned(state);
     }
     constexpr std::int32_t IntegerIndefinite = std::numeric_limits<std::int32_t>::min();
     Require(CseLegacyTruncateFloatToInt(FromBits(0x4f000000)) == IntegerIndefinite, "positive overflow sentinel");
     Require(CseLegacyTruncateFloatToInt(FromBits(0x7fc00000)) == IntegerIndefinite, "NaN sentinel");
     Require(CseLegacyTruncateFloatToInt(-1.75f) == -1, "truncate toward zero");
+#if !defined(_M_IX86) && !defined(__i386__)
+    constexpr float UnsignedWrapValue = 4294967296.0f + 512.0f;
+    constexpr std::uint32_t UnsignedWrapResult = 512;
+    Require(CseLegacyTruncateFloatToUnsigned(UnsignedWrapValue) == UnsignedWrapResult, "unsigned keeps low 32 bits");
+    Require(CseLegacyTruncateFloatToUnsigned(-1.75f) == (std::numeric_limits<std::uint32_t>::max)(),
+        "negative unsigned wraps");
+    Require(CseLegacyTruncateFloatToUnsigned(FromBits(0x7fc00000)) == 0, "NaN unsigned low bits");
+#endif
     Require(std::fclose(output) == 0, "close numeric corpus");
     std::puts("1,000,130 binary32 patterns checked");
     return 0;

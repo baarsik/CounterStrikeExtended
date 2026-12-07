@@ -5,6 +5,7 @@
 #include "enginecallbacks.h"
 #include "mathlib.h"
 #include "world.h"
+#include "../common/legacy_float_to_int.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -122,7 +123,11 @@ void SV_NewChaseDir2( edict_t* actor, vec_t* vecGoal, float dist )
 	float d[3];
 	float tdir, olddir, turnaround;
 
-	olddir = anglemod( (float)( (int)( actor->v.ideal_yaw / 45 ) * 45 ) );
+	// Snap to a whole chase step. NaN and overflow give x86's integer-indefinite step, and the
+	// product wraps as the retained Win32 build's does.
+	constexpr int CHASE_STEP_DEGREES = 45;
+	const int oldStep = CseLegacyTruncateFloatToInt( actor->v.ideal_yaw / CHASE_STEP_DEGREES );
+	olddir = anglemod( (float)static_cast<int>( static_cast<unsigned int>( oldStep ) * CHASE_STEP_DEGREES ) );
 	turnaround = anglemod( olddir - 180 );
 
 	deltax = vecGoal[0] - actor->v.origin[0];
@@ -153,7 +158,7 @@ void SV_NewChaseDir2( edict_t* actor, vec_t* vecGoal, float dist )
 	}
 
 	// try other directions
-	if ( RandomLong( 0, 1 ) || abs( (int)deltay ) > abs( (int)deltax ) )
+	if ( RandomLong( 0, 1 ) || abs( CseLegacyTruncateFloatToInt( deltay ) ) > abs( CseLegacyTruncateFloatToInt( deltax ) ) )
 	{
 		tdir = d[1];
 		d[1] = d[2];

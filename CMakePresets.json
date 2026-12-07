@@ -19,7 +19,8 @@
     },
     {
       "name": "default",
-      "inherits": "runtime-x86-release"
+      "displayName": "Default runtime: Windows x64 Release",
+      "inherits": "runtime-windows-x64-release"
     },
     {
       "name": "runtime-x86-release",
@@ -532,6 +533,20 @@
         {
           "type": "build",
           "name": "default"
+        }
+      ]
+    },
+    {
+      "name": "runtime-x86-release",
+      "displayName": "Configure and build runtime-x86-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "runtime-x86-release"
+        },
+        {
+          "type": "build",
+          "name": "runtime-x86-release"
         }
       ]
     },

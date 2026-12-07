@@ -26,8 +26,18 @@
 #define MEMPOOL_ASSERT( exp ) ( (void)0 )
 #endif // _DEBUG
 
+// Free blocks hold the free-list link, and pooled objects may hold pointers, so every block
+// must fit a pointer and keep pointer alignment. Win32's 4-byte minimum is too small on 64-bit.
+static int PointerSizedBlockSize( int blockSize ) {
+    constexpr int PointerBytes = static_cast<int>( sizeof( void* ) );
+    if ( blockSize < PointerBytes ) {
+        return PointerBytes;
+    }
+    return ( blockSize + PointerBytes - 1 ) / PointerBytes * PointerBytes;
+}
+
 CMemoryPool::CMemoryPool( int blockSize, int numElements ) :
-	_blockSize( blockSize )
+	_blockSize( PointerSizedBlockSize( blockSize ) )
 {
 	_numBlobs = 0;
 	_numElements = 0;

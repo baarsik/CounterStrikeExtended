@@ -87,4 +87,15 @@ inline std::int64_t CseLegacyTruncateFloatToInt64(float value) {
 inline std::int32_t CseLegacyTruncateFloatToInt64Low32(float value) {
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(CseLegacyTruncateFloatToInt64(value)));
 }
+
+// Retained (unsigned int)float conversions. x64 compiles them as a 64-bit CVTTSS2SI that keeps the
+// low 32 bits; other 64-bit targets follow that instead of saturating.
+inline std::uint32_t CseLegacyTruncateFloatToUnsigned(float value) {
+#if defined(_M_IX86) || defined(__i386__)
+    // The retained Win32 build is the reference; keep its compiler's unsigned conversion.
+    return static_cast<std::uint32_t>(value);
+#else
+    return static_cast<std::uint32_t>(CseLegacyTruncateFloatToInt64(value));
+#endif
+}
 #endif

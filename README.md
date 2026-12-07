@@ -15,13 +15,13 @@ use both APIs through `#include <csextended>`.
 
 ## Building
 
-Supported runtime builds are Windows x86, Windows x64 and macOS Apple Silicon.
+Supported runtime builds are Windows x64 (the default), Windows x86 and macOS Apple Silicon.
 Install the toolchain for your platform, CMake 3.25+, Ninja and Python 3.9+:
 
 | Platform | Toolchain |
 | --- | --- |
-| Windows x86 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
 | Windows x64 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
+| Windows x86 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
 | macOS Apple Silicon | macOS 14+ and Xcode (for the Metal shader compiler); Half-Life installed through Steam |
 
 Then build everything with one command from the repository root:
@@ -54,12 +54,14 @@ A single CMake command configures and builds a runtime without any paths:
 cmake --workflow --preset runtime-macos-arm64-release
 ```
 
-On Windows, run it from the **x64 Native Tools Command Prompt for VS**, or from the
-x86 one for the `default` (Windows x86) preset:
+On Windows, run it from the **x64 Native Tools Command Prompt for VS**. `default` is
+the same Windows x64 Release build:
 
 ```bat
 cmake --workflow --preset runtime-windows-x64-release
 ```
+
+For Windows x86, use the x86 prompt and the `runtime-x86-release` preset.
 
 Configure initializes the ReGameDLL submodule in a git checkout, uses the bundled
 dependencies, fetches the pinned providers and finds the Metal toolchain. On macOS,
@@ -73,8 +75,8 @@ Each preset below is also a workflow preset. Use the Debug preset for a Debug bu
 
 | Platform | Release preset | Debug preset | Release runtime output |
 | --- | --- | --- | --- |
-| Windows x86 | `default` | `runtime-x86-debug` | `output/` |
-| Windows x64 | `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/runtime/Release/` |
+| Windows x64 | `default` / `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/runtime/Release/` |
+| Windows x86 | `runtime-x86-release` | `runtime-x86-debug` | `output/` |
 | macOS Apple Silicon | `runtime-macos-arm64-release` | `runtime-macos-arm64-debug` | `build/runtime-macos-arm64-release/runtime/Release/` |
 
 Windows x86 Debug writes to `output-debug/`; native Debug builds use

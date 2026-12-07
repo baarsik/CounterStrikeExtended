@@ -22,6 +22,8 @@
 #include "world.h"
 #include "pm_defs.h"
 #include "../common/const.h"
+#include "../common/legacy_double_to_int.h"
+#include "../common/legacy_float_to_int.h"
 #include "eiface.h"
 
 #include <cassert>
@@ -822,12 +824,14 @@ void PF_WriteEntity_I( int iValue )
 
 float PF_vectoyaw_I( const float* rgflVector )
 {
+	constexpr double DEGREES_PER_HALF_TURN = 180.0;
 	float yaw;
 
 	if ( rgflVector[1] == 0 && rgflVector[0] == 0 )
 		return 0;
 
-	yaw = (float)(int)( atan2( (double)rgflVector[1], (double)rgflVector[0] ) * 180 / M_PI );
+	double degrees = atan2( (double)rgflVector[1], (double)rgflVector[0] ) * DEGREES_PER_HALF_TURN / M_PI;
+	yaw = (float)CseLegacyTruncateDoubleToInt( degrees );
 	if ( yaw < 0 )
 		yaw += 360;
 
@@ -1221,8 +1225,8 @@ msurface_t* SurfaceAtPoint( model_t* pModel, mnode_t* node, vec_t* start, vec_t*
 		surf = &pModel->surfaces[node->firstsurface + i];
 		tex = surf->texinfo;
 
-		s = (int)( DotProduct( mid, tex->vecs[0] ) + tex->vecs[0][3] );
-		t = (int)( DotProduct( mid, tex->vecs[1] ) + tex->vecs[1][3] );
+		s = CseLegacyTruncateFloatToInt( DotProduct( mid, tex->vecs[0] ) + tex->vecs[0][3] );
+		t = CseLegacyTruncateFloatToInt( DotProduct( mid, tex->vecs[1] ) + tex->vecs[1][3] );
 
 		if ( s < surf->texturemins[0] || t < surf->texturemins[1] )
 			continue;
@@ -1513,7 +1517,7 @@ void PF_makestatic_I( edict_t* ent )
 	MSG_WriteByte( &sv.signon, svc_spawnstatic );
 	MSG_WriteShort( &sv.signon, (short)SV_ModelIndex( CseStringAddress(pr_strings, ent->v.model) ) );
 	MSG_WriteByte( &sv.signon, ent->v.sequence );
-	MSG_WriteByte( &sv.signon, (int)ent->v.frame );
+	MSG_WriteByte( &sv.signon, CseLegacyTruncateFloatToInt( ent->v.frame ) );
 	MSG_WriteShort( &sv.signon, ent->v.colormap );
 	MSG_WriteByte( &sv.signon, ent->v.skin );
 
@@ -1526,10 +1530,10 @@ void PF_makestatic_I( edict_t* ent )
 	MSG_WriteByte( &sv.signon, ent->v.rendermode );
 	if ( ent->v.rendermode != kRenderNormal )
 	{
-		MSG_WriteByte( &sv.signon, (int)ent->v.renderamt );
-		MSG_WriteByte( &sv.signon, (int)ent->v.rendercolor[0] );
-		MSG_WriteByte( &sv.signon, (int)ent->v.rendercolor[1] );
-		MSG_WriteByte( &sv.signon, (int)ent->v.rendercolor[2] );
+		MSG_WriteByte( &sv.signon, CseLegacyTruncateFloatToInt( ent->v.renderamt ) );
+		MSG_WriteByte( &sv.signon, CseLegacyTruncateFloatToInt( ent->v.rendercolor[0] ) );
+		MSG_WriteByte( &sv.signon, CseLegacyTruncateFloatToInt( ent->v.rendercolor[1] ) );
+		MSG_WriteByte( &sv.signon, CseLegacyTruncateFloatToInt( ent->v.rendercolor[2] ) );
 		MSG_WriteByte( &sv.signon, ent->v.renderfx );
 	}
 
@@ -1557,7 +1561,9 @@ void PF_sound_I( edict_t* entity, int channel, const char* sample, float volume,
 	if ( pitch < 0 || pitch > 255 )
 		Sys_Error( "EMIT_SOUND: pitch = %i", pitch );
 
-	SV_StartSound( 0, entity, channel, sample, (int)( volume * 255 ), attenuation, fFlags, pitch );
+	constexpr int SOUND_VOLUME_BYTE_SCALE = 255;
+	int volumeByte = CseLegacyTruncateFloatToInt( volume * SOUND_VOLUME_BYTE_SCALE );
+	SV_StartSound( 0, entity, channel, sample, volumeByte, attenuation, fFlags, pitch );
 }
 
 void PF_ambientsound_I( edict_t* entity, float* pos, const char* samp, float vol, float attenuation, int fFlags, int pitch )
@@ -1607,8 +1613,10 @@ void PF_ambientsound_I( edict_t* entity, float* pos, const char* samp, float vol
 		MSG_WriteCoord( pout, pos[i] );
 
 	MSG_WriteShort( pout, soundnum );
-	MSG_WriteByte( pout, (int)(float)( vol * 255.0 ) );
-	MSG_WriteByte( pout, (int)(float)( attenuation * 64.0 ) );
+	constexpr double AMBIENT_VOLUME_BYTE_SCALE = 255.0;
+	constexpr double AMBIENT_ATTENUATION_BYTE_SCALE = 64.0;
+	MSG_WriteByte( pout, CseLegacyTruncateFloatToInt( (float)( vol * AMBIENT_VOLUME_BYTE_SCALE ) ) );
+	MSG_WriteByte( pout, CseLegacyTruncateFloatToInt( (float)( attenuation * AMBIENT_ATTENUATION_BYTE_SCALE ) ) );
 	MSG_WriteShort( pout, ent );
 	MSG_WriteByte( pout, pitch );
 	MSG_WriteByte( pout, flags );
@@ -1921,8 +1929,10 @@ void PF_crosshairangle_I( const edict_t* clientEntity, float pitch, float yaw )
 		yaw += 360.0f;
 
 	MSG_WriteByte( &client->netchan.message, svc_crosshairangle );
-	MSG_WriteChar( &client->netchan.message, (int)( pitch * 5.0f ) );
-	MSG_WriteChar( &client->netchan.message, (int)( yaw * 5.0f ) );
+	// Crosshair angles are sent in fifths of a degree.
+	constexpr float CROSSHAIR_ANGLE_BYTE_SCALE = 5.0f;
+	MSG_WriteChar( &client->netchan.message, CseLegacyTruncateFloatToInt( pitch * CROSSHAIR_ANGLE_BYTE_SCALE ) );
+	MSG_WriteChar( &client->netchan.message, CseLegacyTruncateFloatToInt( yaw * CROSSHAIR_ANGLE_BYTE_SCALE ) );
 }
 
 edict_t* PF_CreateFakeClient_I( const char* name )
@@ -2313,9 +2323,11 @@ void EV_PlayReliableEvent( client_t* client, int entityIndex, unsigned short eve
 	MSG_StartBitWriting( &message );
 	MSG_WriteBits( eventIndex, EVENT_INDEX_BITS );
 	DELTA_WriteDelta( (byte*)&emptyArgs, (byte*)&eventArgs, TRUE, g_peventdelta, NULL );
+	// Event delays are sent in hundredths of a second.
+	constexpr double EVENT_DELAY_SCALE = 100.0;
 	MSG_WriteBits( delay != 0.0f, 1 );
 	if ( delay != 0.0f )
-		MSG_WriteBits( (unsigned int)(int)( delay * 100.0 ), EVENT_DELAY_BITS );
+		MSG_WriteBits( (unsigned int)CseLegacyTruncateDoubleToInt( delay * EVENT_DELAY_SCALE ), EVENT_DELAY_BITS );
 	MSG_EndBitWriting( &message );
 	if ( message.cursize + client->netchan.message.cursize <= client->netchan.message.maxsize )
 		SZ_Write( &client->netchan.message, message.data, message.cursize );
