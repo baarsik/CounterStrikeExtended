@@ -125,9 +125,9 @@ void SV_NewChaseDir2( edict_t* actor, vec_t* vecGoal, float dist )
 
 	// Snap to a whole chase step. NaN and overflow give x86's integer-indefinite step, and the
 	// product wraps as the retained Win32 build's does.
-	constexpr int ChaseStepDegrees = 45;
-	const int oldStep = CseLegacyTruncateFloatToInt( actor->v.ideal_yaw / ChaseStepDegrees );
-	olddir = anglemod( (float)static_cast<int>( static_cast<unsigned int>( oldStep ) * ChaseStepDegrees ) );
+	constexpr int CHASE_STEP_DEGREES = 45;
+	const int oldStep = CseLegacyTruncateFloatToInt( actor->v.ideal_yaw / CHASE_STEP_DEGREES );
+	olddir = anglemod( (float)static_cast<int>( static_cast<unsigned int>( oldStep ) * CHASE_STEP_DEGREES ) );
 	turnaround = anglemod( olddir - 180 );
 
 	deltax = vecGoal[0] - actor->v.origin[0];
