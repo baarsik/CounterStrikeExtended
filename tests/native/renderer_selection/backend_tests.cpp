@@ -50,6 +50,13 @@ NATIVE_SLOTS(NATIVE_CHECK_SIGNATURE)
     throw std::runtime_error("backend failed");
 }
 
+// Presentation reports go to the engine console; the fixture has none.
+void Con_Printf(const char*, ...) {
+}
+
+void Con_DPrintf(const char*, ...) {
+}
+
 namespace {
 constexpr int kBaselineSystemRamMiB = 8 * 1024;
 int systemRamMiB = kBaselineSystemRamMiB;

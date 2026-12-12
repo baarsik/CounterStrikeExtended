@@ -6,10 +6,13 @@
 namespace cse {
 namespace render {
 namespace {
-CAMetalLayer* FindMetalDrawableLayer(SDL_Window* window) {
+NSWindow* FindNativeWindow(SDL_Window* window) {
     const auto properties = SDL_GetWindowProperties(window);
-    auto* nativeWindow = (__bridge NSWindow*)SDL_GetPointerProperty(
-        properties, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    return (__bridge NSWindow*)SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+}
+
+CAMetalLayer* FindMetalDrawableLayer(SDL_Window* window) {
+    auto* nativeWindow = FindNativeWindow(window);
     CAMetalLayer* drawableLayer = nil;
     // The pinned SDL Metal driver adds its swapchain view directly to the content view.
     for (NSView* view in nativeWindow.contentView.subviews) {
@@ -37,6 +40,19 @@ bool SetMetalDrawableCount(SDL_Window* window, int count) {
             return false;
         }
         layer.maximumDrawableCount = static_cast<NSUInteger>(count);
+        return true;
+    }
+}
+
+bool QueryMetalWindowVisibility(SDL_Window* window, MetalWindowVisibility& visibility) {
+    @autoreleasepool {
+        auto* nativeWindow = FindNativeWindow(window);
+        if (!nativeWindow) {
+            return false;
+        }
+        visibility.visible = nativeWindow.isVisible;
+        visibility.miniaturized = nativeWindow.isMiniaturized;
+        visibility.occlusionVisible = (nativeWindow.occlusionState & NSWindowOcclusionStateVisible) != 0;
         return true;
     }
 }

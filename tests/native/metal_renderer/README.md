@@ -57,7 +57,11 @@ real source-built SDL provider. The acquisition must return no swapchain texture
 then a later acquisition must still work. This checks the macOS provider patch.
 Hidden, minimized and occluded windows keep the retained presentation readable
 without waiting for a drawable that cannot reach the display. Presentation
-resumes on the next visible frame. If a window temporarily reports zero pixel
+resumes on the next visible frame. SDL's hidden, minimized and occluded flags
+change only from AppKit notifications, so a window AppKit currently reports as
+visible and unoccluded presents even when SDL's cached flags disagree; the
+session fixture forces such stale flags. The engine logs a lasting disagreement
+and runs of missing drawables to the console. If a window temporarily reports zero pixel
 size, including before its visible flag updates during a transition, scene work
 is submitted and the last retained presentation remains readable until a
 nonzero size returns.

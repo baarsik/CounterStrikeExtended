@@ -66,6 +66,22 @@ struct RenderFrameCounters {
     double drawableWaitMs = 0;
 };
 
+// Why the last Present call did or did not hand a frame to the window.
+struct PresentationStatus {
+    bool attempted = false;
+    // The window had no pixels, so there was nothing to present.
+    bool zeroSizedDrawable = false;
+    // SDL's cached window flags said the window could not show a frame.
+    bool sdlNonpresenting = false;
+    // AppKit was queried and its live state is below.
+    bool appKitKnown = false;
+    bool appKitVisible = false;
+    bool appKitMiniaturized = false;
+    bool appKitOcclusionVisible = false;
+    // Consecutive attempted presentations for which the layer returned no drawable.
+    std::uint64_t consecutiveDrawableMisses = 0;
+};
+
 enum class SceneOutput { Deferred, Resolved, ResolvedIfAvailable };
 enum class ReadbackResult { Success, CaptureFailed, FrameFailed };
 constexpr int kBaselineSystemRamMiB = 8 * 1024;
@@ -107,6 +123,7 @@ public:
     void CountCopyPass(std::size_t bytes = 0);
     void EnableDiagnostics(bool enabled);
     const RenderFrameCounters& Diagnostics() const;
+    const PresentationStatus& LastPresentation() const;
     MetalEffectAccess EffectAccess() const;
     RadarRendererGpu& RadarEffects(std::uint64_t epoch);
     void Shutdown();

@@ -10,6 +10,8 @@
 #endif
 
 [[noreturn]] void Sys_Error(const char* format, ...);
+void Con_Printf(const char* format, ...);
+void Con_DPrintf(const char* format, ...);
 
 namespace cse {
 namespace render {
@@ -79,6 +81,70 @@ bool Read(void*, int x, int y, int width, int height, unsigned components, unsig
 void Require(bool success) {
     if (!success) {
         Sys_Error("Metal renderer: %s (%s)", failure.c_str(), LegacyDispatchDiagnostic().c_str());
+    }
+}
+
+bool presentationPaused = false;
+Uint64 staleWindowFlagsSince = 0;
+bool reportedStaleWindowFlags = false;
+bool reportedDrawableMisses = false;
+
+void ResetPresentationReports() {
+    presentationPaused = false;
+    staleWindowFlagsSince = 0;
+    reportedStaleWindowFlags = false;
+    reportedDrawableMisses = false;
+}
+
+// Report changes in whether frames reach the window, so a frozen picture names its cause in the console.
+void ReportPresentation(const PresentationStatus& status) {
+    // A single miss is normal while a window changes size or Space; a run of them is not.
+    constexpr std::uint64_t kReportedDrawableMisses = 3;
+    // SDL applies AppKit's window notifications at its next event pump, so the two briefly disagree
+    // whenever a window is uncovered. Only a lasting disagreement means SDL missed a notification.
+    constexpr Uint64 kStaleWindowFlagsMilliseconds = 1000;
+    const int appKitVisible = status.appKitKnown ? static_cast<int>(status.appKitVisible) : -1;
+    const int appKitMinimized = status.appKitKnown ? static_cast<int>(status.appKitMiniaturized) : -1;
+    const int appKitUnoccluded = status.appKitKnown ? static_cast<int>(status.appKitOcclusionVisible) : -1;
+    if (!status.attempted && !presentationPaused) {
+        if (status.zeroSizedDrawable) {
+            Con_DPrintf("Metal presentation paused: window has no pixels\n");
+        } else {
+            Con_DPrintf("Metal presentation paused: window hidden, minimized or occluded "
+                "(AppKit visible %d, minimized %d, unoccluded %d)\n", appKitVisible, appKitMinimized,
+                appKitUnoccluded);
+        }
+    } else if (status.attempted && presentationPaused) {
+        Con_DPrintf("Metal presentation resumed\n");
+    }
+    presentationPaused = !status.attempted;
+    if (status.attempted && status.sdlNonpresenting) {
+        const Uint64 now = SDL_GetTicks();
+        if (!staleWindowFlagsSince) {
+            staleWindowFlagsSince = now;
+        }
+        if (!reportedStaleWindowFlags && now - staleWindowFlagsSince >= kStaleWindowFlagsMilliseconds) {
+            Con_Printf("Metal: SDL still marks the window hidden, minimized or occluded, but AppKit shows it "
+                "visible; presenting anyway\n");
+            reportedStaleWindowFlags = true;
+        }
+    } else {
+        staleWindowFlagsSince = 0;
+        reportedStaleWindowFlags = false;
+    }
+    if (status.consecutiveDrawableMisses >= kReportedDrawableMisses) {
+        if (!reportedDrawableMisses) {
+            Con_Printf("Metal: the window supplied no drawable for %llu presentations in a row "
+                "(AppKit visible %d, minimized %d, unoccluded %d)\n",
+                static_cast<unsigned long long>(status.consecutiveDrawableMisses), appKitVisible, appKitMinimized,
+                appKitUnoccluded);
+            reportedDrawableMisses = true;
+        }
+    } else if (status.attempted && status.consecutiveDrawableMisses == 0) {
+        if (reportedDrawableMisses) {
+            Con_Printf("Metal: the window supplies drawables again\n");
+        }
+        reportedDrawableMisses = false;
     }
 }
 #endif
@@ -266,6 +332,7 @@ void PresentBackendFrame(bool vsync, bool preserveAspect) {
     if (UsingMetal()) {
         Require(Submit(SceneOutput::Resolved));
         Require(session->Present(vsync, preserveAspect, failure));
+        ReportPresentation(session->LastPresentation());
         sceneActive = false;
     }
 #else
@@ -356,6 +423,7 @@ void ShutdownBackend() {
         session.reset();
         recorder.reset();
         recording = false;
+        ResetPresentationReports();
     }
 #endif
     backendWindow = nullptr;
