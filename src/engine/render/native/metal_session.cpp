@@ -356,6 +356,7 @@ struct MetalSession::Impl {
     bool vsync = true;
     int defaultDrawableCount = 0;
     int drawableCount = 0;
+    PresentationStatus presentation;
     std::uint64_t serial = 0;
     std::size_t streamIndex = 0;
     Uint64 lastStreamSweepTicks = 0;
@@ -1390,6 +1391,10 @@ const RenderFrameCounters& MetalSession::Diagnostics() const {
     return impl_->counters;
 }
 
+const PresentationStatus& MetalSession::LastPresentation() const {
+    return impl_->presentation;
+}
+
 SDL_GPURenderPass* MetalSession::SceneEffectPass(SDL_GPUCommandBuffer*& command, std::string& error) {
     auto& state = *impl_;
     if (state.sceneEffectPass) {
@@ -2416,13 +2421,28 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
     }
     constexpr SDL_WindowFlags kNonpresentingWindowFlags =
         SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
-    const bool windowCanPresent = (SDL_GetWindowFlags(state.window) & kNonpresentingWindowFlags) == 0;
+    auto& presentation = state.presentation;
+    presentation.attempted = false;
+    presentation.zeroSizedDrawable = false;
+    presentation.sdlNonpresenting = (SDL_GetWindowFlags(state.window) & kNonpresentingWindowFlags) != 0;
+    MetalWindowVisibility visibility;
+    presentation.appKitKnown = QueryMetalWindowVisibility(state.window, visibility);
+    presentation.appKitVisible = visibility.visible;
+    presentation.appKitMiniaturized = visibility.miniaturized;
+    presentation.appKitOcclusionVisible = visibility.occlusionVisible;
+    // SDL changes these flags only from window notifications, so one missed notification leaves a
+    // visible window marked hidden, minimized or occluded and stops presentation for good. A window
+    // AppKit currently reports as visible and unoccluded presents regardless of the cached flags.
+    const bool appKitCanPresent = presentation.appKitKnown && visibility.visible && !visibility.miniaturized &&
+        visibility.occlusionVisible;
+    const bool windowCanPresent = !presentation.sdlNonpresenting || appKitCanPresent;
     int drawableWidth = 0;
     int drawableHeight = 0;
     if (!SDL_GetWindowSizeInPixels(state.window, &drawableWidth, &drawableHeight)) {
         return DeviceFailure(error, "Query Metal drawable size");
     }
     if (drawableWidth <= 0 || drawableHeight <= 0) {
+        presentation.zeroSizedDrawable = true;
         if (!state.Submit(error)) {
             return false;
         }
@@ -2551,8 +2571,14 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
                 return retireFailure();
             }
         }
-        if (!swapchain && state.diagnosticsEnabled) {
-            ++state.counters.drawableMisses;
+        presentation.attempted = true;
+        if (swapchain) {
+            presentation.consecutiveDrawableMisses = 0;
+        } else {
+            ++presentation.consecutiveDrawableMisses;
+            if (state.diagnosticsEnabled) {
+                ++state.counters.drawableMisses;
+            }
         }
         if (acquiredWidth && acquiredHeight && (acquiredWidth != width || acquiredHeight != height)) {
             // A resize raced preflight. Rebuild the retained image at the drawable's size.

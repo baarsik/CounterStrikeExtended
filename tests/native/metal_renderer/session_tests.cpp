@@ -43,6 +43,8 @@ struct PresentationProbe {
     bool mismatch = false;
     bool zeroWindowPixels = false;
     bool noSwapchainTexture = false;
+    // Report the window hidden and occluded, as SDL does after a missed AppKit notification.
+    bool staleWindowFlags = false;
     unsigned allocationsUntilFailure = 0;
     unsigned swapchainCalls = 0;
     // Submissions already made when the latest drawable wait began.
@@ -175,6 +177,14 @@ extern "C" bool SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* comm
         }
     }
     return result;
+}
+
+extern "C" SDL_WindowFlags SDL_GetWindowFlags(SDL_Window* window) {
+    const auto flags = Original<decltype(&SDL_GetWindowFlags)>("SDL_GetWindowFlags")(window);
+    if (presentationProbe.active && presentationProbe.staleWindowFlags) {
+        return flags | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED;
+    }
+    return flags;
 }
 
 extern "C" bool SDL_GetWindowSizeInPixels(SDL_Window* window, int* width, int* height) {
@@ -1909,6 +1919,36 @@ int main() {
     presentationProbe.active = false;
     CHECK(session.ReadPresentedPixels(16, 8, 1, 1, 4, 1, presented.data(), error));
     CHECK(presented[0] == 255 && presented[1] == 0);
+    // Stale SDL flags do not stop presentation to a window AppKit shows; a window AppKit cannot
+    // show here, such as one covered on this desktop, keeps the wait-free skip.
+    CHECK(SDL_SyncWindow(window));
+    // AppKit reports a fixture window unoccluded only once its application is active.
+    CHECK(SDL_RaiseWindow(window));
+    MetalWindowVisibility visibility;
+    // The window server reports a newly shown window's occlusion asynchronously.
+    constexpr int kOcclusionPolls = 50;
+    constexpr Uint32 kOcclusionPollMilliseconds = 20;
+    for (int poll = 0; poll < kOcclusionPolls; ++poll) {
+        SDL_PumpEvents();
+        CHECK(QueryMetalWindowVisibility(window, visibility));
+        if (visibility.occlusionVisible) {
+            break;
+        }
+        SDL_Delay(kOcclusionPollMilliseconds);
+    }
+    CHECK(visibility.visible && !visibility.miniaturized);
+    presentationProbe = {};
+    presentationProbe.active = true;
+    presentationProbe.staleWindowFlags = true;
+    CHECK(session.Present(true, true, error));
+    presentationProbe.active = false;
+    // Occlusion can change after the poll, so compare with the state Present read.
+    const auto& presentation = session.LastPresentation();
+    CHECK(presentation.sdlNonpresenting && presentation.appKitKnown && presentation.appKitVisible);
+    CHECK(!presentation.appKitMiniaturized);
+    CHECK(presentation.attempted == presentation.appKitOcclusionVisible);
+    CHECK(presentationProbe.swapchainCalls == (presentation.attempted ? 1u : 0u));
+    CHECK(presentation.consecutiveDrawableMisses == 0);
     const int defaultDrawableCount = MetalDrawableCount(window);
     CHECK(defaultDrawableCount == 3);
     session.EnableDiagnostics(true);
