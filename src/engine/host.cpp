@@ -396,6 +396,23 @@ void Host_Shutdown()
 	cl.time = 0.0;
 }
 
+// -timescale <x> runs a dedicated server's clock x times as fast as real
+// time, for unattended tests such as bot evaluation; players on it see the
+// game sped up. Off by default, and limited to what frames can keep up with.
+static void ApplyCommandLineTimescale() {
+    constexpr float MinTimescale = 0.1f;
+    constexpr float MaxTimescale = 16.0f;
+    const int parameter = COM_CheckParm("-timescale");
+    if (parameter <= 0 || parameter + 1 >= com_argc) {
+        return;
+    }
+
+    const float timescale = static_cast<float>(std::atof(com_argv[parameter + 1]));
+    if (timescale >= MinTimescale && timescale <= MaxTimescale) {
+        sys_timescale.value = timescale;
+    }
+}
+
 qboolean Host_FilterTime( float time )
 {
 	constexpr float BACKGROUND_FRAME_RATE = 31.0f;
@@ -418,7 +435,10 @@ qboolean Host_FilterTime( float time )
 	if ( g_bIsDedicatedServer )
 	{
 		if ( command_line_ticrate == -1 )
-			command_line_ticrate = COM_CheckParm( "-sys_ticrate" );
+        {
+            command_line_ticrate = COM_CheckParm( "-sys_ticrate" );
+            ApplyCommandLineTimescale();
+        }
 		float tickRate = sys_ticrate.value;
 		if ( command_line_ticrate > 0 )
 			tickRate = static_cast<float>( std::atof( com_argv[command_line_ticrate + 1] ) );

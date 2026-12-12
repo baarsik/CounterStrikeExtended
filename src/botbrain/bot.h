@@ -1,0 +1,117 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "botbrain/botbrain.h"
+#include "features.h"
+#include "model.h"
+#include "rollout.h"
+
+namespace cse::botbrain {
+
+class World;
+
+class Bot {
+public:
+    // model is required for BB_POLICY_LEARNED and ignored otherwise;
+    // temperature and onset are those of SampleAction. recorder, when given,
+    // receives every learned decision and must outlive the bot.
+    Bot(const World &world, bb_policy policy, const Model *model, std::uint32_t seed,
+        float temperature = ModelTemperature, float onset = ModelOnset, Recorder *recorder = nullptr)
+        : m_world(world), m_policy(policy), m_model(model), m_random(seed), m_temperature(temperature),
+          m_onset(onset), m_recorder(recorder) {
+    }
+
+    Bot(const Bot &) = delete;
+    Bot &operator=(const Bot &) = delete;
+    ~Bot();
+
+    bb_policy Policy() const {
+        return m_policy;
+    }
+
+    const World &GetWorld() const {
+        return m_world;
+    }
+
+    // Writes the next command and returns BB_OK, or leaves command unchanged
+    // and returns an error when the snapshot or the result is unusable.
+    // callouts, when given, are what the bot's team knows of enemies, and
+    // roundStart when the round's fighting started, negative when unknown.
+    bb_result Think(const bb_snapshot &snapshot, bb_command &command, const std::vector<Callout> *callouts = nullptr,
+        float roundStart = -1.0f);
+
+    // Credits reward to the decision the bot holds, for its recorder.
+    void Reward(float reward);
+    // Notes bb_part bits of the decision the bot holds that the host
+    // replaced, for its recorder.
+    void Overrule(std::uint32_t parts);
+    // Drops what the bot saw and decided, as after a death; a recorded
+    // episode ends with the decision the bot holds.
+    void Forget();
+
+private:
+    // The learned policy's command: a new decision every DecisionSeconds,
+    // held in between.
+    bb_command ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart);
+    // Where the known enemy standing at enemyFeet would come into sight,
+    // kept for a moment while neither moves much.
+    bool EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point);
+    // Writes the decision the recorder has yet to receive; with end, as the
+    // last of its episode.
+    void FinishRecord(bool end);
+
+    const World &m_world;
+    bb_policy m_policy;
+    const Model *m_model;
+    Random m_random;
+    float m_temperature;
+    float m_onset;
+    Observer m_observer;
+    Features m_features {};
+    Outputs m_outputs {};
+    Action m_action;
+    bool m_hasDecision = false;
+    float m_decisionTime = 0.0f;
+    // The yaw, in degrees, each of the decisions of the last second turned,
+    // as a ring.
+    static constexpr int TurnHistory = static_cast<int>(1.0f / DecisionSeconds);
+    std::array<float, TurnHistory> m_turns {};
+    int m_turnIndex = 0;
+    // Degrees the view has turned one way in its current turn, without a
+    // decision that held it still or turned it back.
+    float m_sweep = 0.0f;
+    // The model's odds of walking, smoothed over decisions, and whether the
+    // bot walks.
+    // The walk the model drew last, which it sees as its previous decision,
+    // and the walk the bot carries out.
+    bool m_drawnWalk = false;
+    float m_drawnWalkTime = 0.0f;
+    bool m_walking = false;
+    float m_walkChangeTime = 0.0f;
+    float m_loudTime = 0.0f;
+    Recorder *m_recorder;
+    // The decision the recorder has yet to receive, which takes rewards
+    // until the next one.
+    bool m_recording = false;
+    bool m_inEpisode = false;
+    std::uint32_t m_episode = 0;
+    RolloutRecord m_record;
+    // When the last learned command ran.
+    bool m_hasCorner = false;
+    float m_cornerTime = 0.0f;
+    Vec3 m_cornerFrom;
+    Vec3 m_cornerEnemy;
+    bool m_cornerFound = false;
+    Vec3 m_cornerPoint;
+    bool m_hasCommandTime = false;
+    float m_commandTime = 0.0f;
+};
+
+bool IsSupportedPolicy(bb_policy policy);
+bool IsValidSnapshot(const bb_snapshot &snapshot);
+bool IsValidCommand(const bb_command &command);
+
+} // namespace cse::botbrain

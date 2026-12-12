@@ -1,0 +1,647 @@
+#include "botbrain/botbrain.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <memory>
+#include <new>
+#include <string>
+
+#include "bot.h"
+#include "lookout.h"
+#include "map/route.h"
+#include "model.h"
+#include "rollout.h"
+#include "team.h"
+#include "world.h"
+
+using cse::botbrain::Bot;
+using cse::botbrain::Model;
+using cse::botbrain::Recorder;
+using cse::botbrain::World;
+
+struct bb_world {
+    explicit bb_world(const char *mapName) : world(mapName) {
+    }
+
+    World world;
+    unsigned int liveBots = 0;
+};
+
+struct bb_model {
+    Model model;
+    // Bots hold their model as const; counting them does not change it.
+    mutable unsigned int liveBots = 0;
+};
+
+struct bb_recorder {
+    Recorder recorder;
+    unsigned int liveBots = 0;
+};
+
+struct bb_coordinator {
+    bb_coordinator(bb_world &owner, int team, std::uint64_t seed) : world(owner), coordinator(team, seed) {
+    }
+
+    bb_world &world;
+    cse::botbrain::TeamModel model;
+    cse::botbrain::Coordinator coordinator;
+};
+
+struct bb_bot {
+    bb_bot(bb_world &owner, const bb_bot_desc &desc)
+        : world(owner), model(desc.model), recorder(desc.recorder),
+          bot(owner.world, desc.policy, model != nullptr ? &model->model : nullptr, desc.seed, desc.temperature,
+              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr) {
+    }
+
+    bb_world &world;
+    const bb_model *model;
+    bb_recorder *recorder;
+    Bot bot;
+    // What the team of the snapshot's coordinator knows, gathered for each
+    // think.
+    std::vector<cse::botbrain::Callout> callouts;
+};
+
+struct bb_route {
+    explicit bb_route(bb_world &owner) : world(owner) {
+    }
+
+    bb_world &world;
+    cse::botbrain::Route route;
+    cse::botbrain::Lookout lookout;
+};
+
+namespace {
+
+// Runs a C entry point's body: no exception may leave the C interface, and an
+// allocation failure inside the library reports as one. Builds without
+// exceptions stop on such a failure instead.
+template <typename Body>
+bb_result Guarded(Body body) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    try {
+        return body();
+    } catch (const std::bad_alloc &) {
+        return BB_OUT_OF_MEMORY;
+    }
+#else
+    return body();
+#endif
+}
+
+} // namespace
+
+extern "C" {
+
+bb_result bb_world_create(const bb_world_desc *desc, bb_world **out_world) {
+    if (desc == nullptr || desc->map_name == nullptr || out_world == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([desc, out_world]() {
+        std::unique_ptr<bb_world> world(new (std::nothrow) bb_world(desc->map_name));
+        if (world == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        if (desc->bsp_data != nullptr || desc->nav_data != nullptr) {
+            std::string error;
+            if (desc->bsp_data == nullptr || desc->nav_data == nullptr
+                || !world->world.LoadMap(desc->bsp_data, desc->bsp_size, desc->nav_data, desc->nav_size, error)) {
+                return BB_INVALID_MAP_DATA;
+            }
+
+            world->world.BuildGraph();
+
+            // Threats only add to what bots know: a world runs without them.
+            if (desc->threat_data != nullptr) {
+                world->world.LoadThreats(desc->threat_data, desc->threat_size, error);
+            }
+        }
+
+        *out_world = world.release();
+        return BB_OK;
+    });
+}
+
+void bb_world_destroy(bb_world *world) {
+    if (world == nullptr) {
+        return;
+    }
+
+    assert(world->liveBots == 0 && "destroy every bot before its world");
+    delete world;
+}
+
+int bb_world_has_threats(const bb_world *world) {
+    return world != nullptr && world->world.Threats().Loaded() ? 1 : 0;
+}
+
+float bb_world_threat_rate(const bb_world *world, int team, bb_vec3 position) {
+    constexpr float Unknown = -1.0f;
+    if (world == nullptr || !world->world.HasMapData()) {
+        return Unknown;
+    }
+
+    const cse::botbrain::Vec3 point = cse::botbrain::ToVec3(position);
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        return Unknown;
+    }
+
+    const cse::botbrain::ThreatCell *cell =
+        world->world.Threats().CellFor(team, world->world.AreaFor(point));
+    if (cell == nullptr) {
+        return Unknown;
+    }
+
+    // A cell with no place is an area where players never first saw an
+    // enemy, and holds a rate of 0.
+    return cell->rate;
+}
+
+int bb_world_threat_place(const bb_world *world, int team, bb_vec3 position, int slot, bb_vec3 *out_point,
+    float *out_share) {
+    static_assert(BB_THREAT_PLACES == cse::botbrain::ThreatSlots, "the header counts the places threats keep");
+    if (world == nullptr || !world->world.HasMapData() || slot < 0 || slot >= BB_THREAT_PLACES
+        || out_point == nullptr || out_share == nullptr) {
+        return 0;
+    }
+
+    const cse::botbrain::Vec3 point = cse::botbrain::ToVec3(position);
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        return 0;
+    }
+
+    const cse::botbrain::ThreatCell *cell =
+        world->world.Threats().CellFor(team, world->world.AreaFor(point));
+    if (cell == nullptr) {
+        return 0;
+    }
+
+    const cse::botbrain::ThreatPlace &place = cell->places[static_cast<std::size_t>(slot)];
+    if (place.share <= 0.0f) {
+        return 0;
+    }
+
+    *out_point = cse::botbrain::ToBbVec3(place.point);
+    *out_share = place.share;
+    return 1;
+}
+
+const char *bb_world_map_name(const bb_world *world) {
+    if (world == nullptr) {
+        return "";
+    }
+
+    return world->world.MapName().c_str();
+}
+
+bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model) {
+    if (data == nullptr || out_model == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([data, size, out_model]() {
+        std::unique_ptr<bb_model> model(new (std::nothrow) bb_model());
+        if (model == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!model->model.Load(data, size, error)) {
+            return BB_INVALID_MODEL;
+        }
+
+        *out_model = model.release();
+        return BB_OK;
+    });
+}
+
+void bb_model_destroy(bb_model *model) {
+    if (model == nullptr) {
+        return;
+    }
+
+    assert(model->liveBots == 0 && "destroy every bot that uses a model before the model");
+    delete model;
+}
+
+bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_bot) {
+    if (world == nullptr || desc == nullptr || out_bot == nullptr
+        || !cse::botbrain::IsSupportedPolicy(desc->policy) || !std::isfinite(desc->temperature)
+        || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
+        || desc->onset > cse::botbrain::ModelOnset) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    // A learned policy sees the map through the world and acts through its model.
+    const bool learned = desc->policy == BB_POLICY_LEARNED;
+    if (learned && (desc->model == nullptr || !world->world.HasMapData())) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    bb_bot_desc used = *desc;
+    if (!learned) {
+        used.model = nullptr;
+        used.recorder = nullptr;
+    }
+
+    if (used.temperature == 0.0f) {
+        used.temperature = cse::botbrain::ModelTemperature;
+    }
+
+    if (used.onset == 0.0f) {
+        used.onset = cse::botbrain::ModelOnset;
+    }
+
+    return Guarded([world, &used, out_bot]() {
+        bb_bot *bot = new (std::nothrow) bb_bot(*world, used);
+        if (bot == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        ++world->liveBots;
+        if (bot->model != nullptr) {
+            ++bot->model->liveBots;
+        }
+
+        if (bot->recorder != nullptr) {
+            ++bot->recorder->liveBots;
+        }
+
+        *out_bot = bot;
+        return BB_OK;
+    });
+}
+
+void bb_bot_destroy(bb_bot *bot) {
+    if (bot == nullptr) {
+        return;
+    }
+
+    --bot->world.liveBots;
+    if (bot->model != nullptr) {
+        --bot->model->liveBots;
+    }
+
+    bb_recorder *recorder = bot->recorder;
+    // The bot writes its last decision as it goes.
+    delete bot;
+    if (recorder != nullptr) {
+        --recorder->liveBots;
+    }
+}
+
+bb_result bb_recorder_create(const char *path, bb_recorder **out_recorder) {
+    if (path == nullptr || out_recorder == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([path, out_recorder]() {
+        std::unique_ptr<bb_recorder> recorder(new (std::nothrow) bb_recorder());
+        if (recorder == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!recorder->recorder.Open(path, error)) {
+            return BB_INVALID_ARGUMENT;
+        }
+
+        *out_recorder = recorder.release();
+        return BB_OK;
+    });
+}
+
+void bb_recorder_destroy(bb_recorder *recorder) {
+    if (recorder == nullptr) {
+        return;
+    }
+
+    assert(recorder->liveBots == 0 && "destroy every bot before its recorder");
+    delete recorder;
+}
+
+void bb_bot_forget(bb_bot *bot) {
+    if (bot != nullptr) {
+        bot->bot.Forget();
+    }
+}
+
+void bb_bot_reward(bb_bot *bot, float reward) {
+    if (bot != nullptr) {
+        bot->bot.Reward(reward);
+    }
+}
+
+void bb_bot_overrule(bb_bot *bot, uint32_t parts) {
+    if (bot != nullptr) {
+        bot->bot.Overrule(parts);
+    }
+}
+
+bb_policy bb_bot_policy(const bb_bot *bot) {
+    if (bot == nullptr) {
+        return BB_POLICY_PASSTHROUGH;
+    }
+
+    return bot->bot.Policy();
+}
+
+bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command) {
+    if (bot == nullptr || snapshot == nullptr || out_command == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([bot, snapshot, out_command]() {
+        const bb_coordinator *team = snapshot->team;
+        if (team == nullptr || &team->world != &bot->world) {
+            return bot->bot.Think(*snapshot, *out_command);
+        }
+
+        const cse::botbrain::TeamMemory &memory = team->coordinator.Memory();
+        memory.Callouts(bot->callouts);
+        const float roundStart = memory.RoundLive() ? memory.RoundStart() : -1.0f;
+        return bot->bot.Think(*snapshot, *out_command, &bot->callouts, roundStart);
+    });
+}
+
+bb_result bb_coordinator_create(bb_world *world, const uint8_t *model_data, uint32_t model_size, int team,
+    uint64_t seed, bb_coordinator **out_coordinator) {
+    if (world == nullptr || (model_data == nullptr && model_size != 0) || out_coordinator == nullptr
+        || (team != BB_TEAM_TERRORIST && team != BB_TEAM_CT)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, model_data, model_size, team, seed, out_coordinator]() {
+        std::unique_ptr<bb_coordinator> coordinator(new (std::nothrow) bb_coordinator(*world, team, seed));
+        if (coordinator == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!world->world.HasMapData()
+            || (model_data != nullptr && !coordinator->model.Load(model_data, model_size, error))) {
+            return BB_INVALID_MODEL;
+        }
+
+        ++world->liveBots;
+        *out_coordinator = coordinator.release();
+        return BB_OK;
+    });
+}
+
+void bb_coordinator_destroy(bb_coordinator *coordinator) {
+    if (coordinator == nullptr) {
+        return;
+    }
+
+    --coordinator->world.liveBots;
+    delete coordinator;
+}
+
+void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *players, uint32_t player_count,
+    const bb_round_state *round, float time) {
+    if (coordinator == nullptr || (players == nullptr && player_count != 0) || round == nullptr
+        || !std::isfinite(time)) {
+        return;
+    }
+
+    Guarded([coordinator, players, player_count, round, time]() {
+        coordinator->coordinator.Update(coordinator->world.world, coordinator->model, players, player_count, *round,
+            time);
+        return BB_OK;
+    });
+}
+
+int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_point) {
+    if (coordinator == nullptr) {
+        return -1;
+    }
+
+    const int region = coordinator->coordinator.Destination(entity_index);
+    const World &world = coordinator->world.world;
+    if (region < 0 || region >= world.RegionCount()) {
+        return -1;
+    }
+
+    if (out_point != nullptr) {
+        *out_point = cse::botbrain::ToBbVec3(world.RegionAt(region).point);
+    }
+
+    return region;
+}
+
+int bb_coordinator_retake(const bb_coordinator *coordinator, int entity_index, bb_vec3 bomb_feet,
+    float bomb_seconds_left, float defuse_seconds, bb_vec3 *out_hold) {
+    const cse::botbrain::Vec3 bomb = cse::botbrain::ToVec3(bomb_feet);
+    cse::botbrain::Vec3 hold;
+    if (coordinator == nullptr || out_hold == nullptr || !std::isfinite(bomb.x) || !std::isfinite(bomb.y)
+        || !std::isfinite(bomb.z) || !std::isfinite(defuse_seconds)
+        || !coordinator->coordinator.Retake(entity_index, bomb, bomb_seconds_left, defuse_seconds, hold)) {
+        return 0;
+    }
+
+    *out_hold = cse::botbrain::ToBbVec3(hold);
+    return 1;
+}
+
+int bb_coordinator_bomb_role(const bb_coordinator *coordinator, int entity_index) {
+    return coordinator != nullptr ? coordinator->coordinator.BombRole(entity_index) : BB_BOMB_ROLE_NONE;
+}
+
+int bb_coordinator_rotate(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet) {
+    cse::botbrain::Vec3 feet;
+    if (coordinator == nullptr || out_feet == nullptr || !coordinator->coordinator.Rotate(entity_index, feet)) {
+        return 0;
+    }
+
+    *out_feet = cse::botbrain::ToBbVec3(feet);
+    return 1;
+}
+
+int bb_coordinator_execute(const bb_coordinator *coordinator, bb_vec3 *out_feet) {
+    cse::botbrain::Vec3 feet;
+    if (coordinator == nullptr || out_feet == nullptr || !coordinator->coordinator.Execute(feet)) {
+        return 0;
+    }
+
+    *out_feet = cse::botbrain::ToBbVec3(feet);
+    return 1;
+}
+
+int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet) {
+    cse::botbrain::Vec3 feet;
+    if (coordinator == nullptr || out_feet == nullptr || !coordinator->coordinator.Support(entity_index, feet)) {
+        return 0;
+    }
+
+    *out_feet = cse::botbrain::ToBbVec3(feet);
+    return 1;
+}
+
+int bb_world_region(const bb_world *world, bb_vec3 position) {
+    if (world == nullptr || !world->world.HasMapData()) {
+        return -1;
+    }
+
+    const cse::botbrain::Vec3 point = cse::botbrain::ToVec3(position);
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        return -1;
+    }
+
+    return world->world.RegionFor(point);
+}
+
+int bb_world_hold_spot(const bb_world *world, int region, int sniper, uint32_t seed, bb_vec3 *out_spot) {
+    if (world == nullptr || out_spot == nullptr) {
+        return 0;
+    }
+
+    cse::botbrain::Vec3 spot;
+    if (!world->world.HoldSpot(region, sniper != 0, seed, spot)) {
+        return 0;
+    }
+
+    *out_spot = cse::botbrain::ToBbVec3(spot);
+    return 1;
+}
+
+} // extern "C"
+
+extern "C" {
+
+bb_result bb_route_create(bb_world *world, bb_route **out_route) {
+    if (world == nullptr || out_route == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, out_route]() {
+        if (!world->world.HasGraph()) {
+            return BB_INVALID_MAP_DATA;
+        }
+
+        std::unique_ptr<bb_route> route(new (std::nothrow) bb_route(*world));
+        if (route == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        ++world->liveBots;
+        *out_route = route.release();
+        return BB_OK;
+    });
+}
+
+void bb_route_destroy(bb_route *route) {
+    if (route == nullptr) {
+        return;
+    }
+
+    --route->world.liveBots;
+    delete route;
+}
+
+void bb_route_set_destination(bb_route *route, const bb_vec3 *feet) {
+    if (route == nullptr) {
+        return;
+    }
+
+    const cse::botbrain::Vec3 point = feet != nullptr ? cse::botbrain::ToVec3(*feet) : cse::botbrain::Vec3();
+    if (feet == nullptr || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        route->route.Clear();
+        route->lookout.Reset();
+        return;
+    }
+
+    route->route.SetGoal(point);
+}
+
+bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb_movement *movement, float time,
+    float reach, bb_route_result *out_result) {
+    if (route == nullptr || self == nullptr || movement == nullptr || out_result == nullptr || !std::isfinite(time)
+        || !std::isfinite(reach) || !std::isfinite(movement->gravity) || !std::isfinite(movement->max_speed)
+        || !std::isfinite(movement->jump_speed)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([route, self, movement, time, reach, out_result]() {
+        // The ducking hull's origin is half its height above the feet, the
+        // standing hull's half of a standing player's.
+        constexpr float StandingHalfHeight = 36.0f;
+        constexpr float DuckingHalfHeight = 18.0f;
+        cse::botbrain::RouteInput input;
+        const bool ducking = (self->flags & BB_PLAYER_DUCKING) != 0;
+        input.feet = cse::botbrain::ToVec3(self->origin)
+            - cse::botbrain::Vec3(0.0f, 0.0f, ducking ? DuckingHalfHeight : StandingHalfHeight);
+        input.velocity = cse::botbrain::ToVec3(self->velocity);
+        input.onGround = (self->flags & BB_PLAYER_ON_GROUND) != 0;
+        input.onLadder = (self->flags & BB_PLAYER_ON_LADDER) != 0;
+        input.time = time;
+        input.reach = std::max(reach, 0.0f);
+        input.movement.gravity = movement->gravity;
+        input.movement.maxSpeed = movement->max_speed;
+        if (movement->jump_speed > 0.0f) {
+            input.movement.jumpSpeed = movement->jump_speed;
+        }
+
+        cse::botbrain::RouteOutput output;
+        route->route.Update(route->world.world.Graph(), input, output);
+        bb_route_result result {};
+        result.flags = (output.hasPath ? BB_ROUTE_PATH : 0u) | (output.steering ? BB_ROUTE_STEER : 0u)
+            | (output.aims ? BB_ROUTE_AIM : 0u);
+        result.goal = cse::botbrain::ToBbVec3(output.goal);
+        result.remaining = output.remaining;
+        result.move_yaw = output.moveYaw;
+        result.move_speed = output.moveSpeed;
+        result.path_yaw = output.pathYaw;
+        const uint32_t jump = output.jump ? BB_BUTTON_JUMP : 0u;
+        const uint32_t duck = output.duck ? BB_BUTTON_DUCK : 0u;
+        result.buttons = static_cast<uint16_t>(jump | duck);
+        result.view_angles = { output.pitch, output.yaw, 0.0f };
+        *out_result = result;
+        return BB_OK;
+    });
+}
+
+int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t player_count, uint32_t self,
+    const bb_coordinator *team, float time, bb_vec3 *out_point) {
+    if (route == nullptr || players == nullptr || self >= player_count || out_point == nullptr || !std::isfinite(time)
+        || (team != nullptr && &team->world != &route->world)) {
+        return 0;
+    }
+
+    int found = 0;
+    const bb_result result = Guarded([&]() {
+        const bb_player_state &player = players[self];
+        cse::botbrain::LookoutInput input;
+        input.team = player.team;
+        input.time = time;
+        input.eye = cse::botbrain::EyePosition(player);
+        input.velocity = cse::botbrain::ToVec3(player.velocity);
+        input.way = &route->route.Points();
+        input.next = route->route.Next();
+        for (uint32_t index = 0; index < player_count; index++) {
+            const bb_player_state &other = players[index];
+            if (index != self && other.team == player.team && (other.flags & BB_PLAYER_ALIVE) != 0) {
+                input.teammateEyes.push_back(cse::botbrain::EyePosition(other));
+            }
+        }
+
+        if (team != nullptr) {
+            team->coordinator.Memory().Callouts(input.callouts);
+        }
+
+        cse::botbrain::Vec3 point;
+        if (route->lookout.Update(route->world.world, input, point)) {
+            *out_point = cse::botbrain::ToBbVec3(point);
+            found = 1;
+        }
+
+        return BB_OK;
+    });
+    return result == BB_OK ? found : 0;
+}
+
+} // extern "C"

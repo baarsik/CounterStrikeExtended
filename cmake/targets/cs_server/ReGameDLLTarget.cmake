@@ -32,7 +32,13 @@ CSE_DEFINE_REGAMEDLL_CALLBACKS(@registration@)
 endforeach()
 
 set(saved_callbacks "${CSE_REGAMEDLL_INTEGRATION}/regamedll_saved_callbacks.cpp")
-target_sources(cs_server PRIVATE ${sources} "${CSE_REGAMEDLL_INTEGRATION}/game_module_entry.cpp" "${saved_callbacks}")
+target_sources(cs_server PRIVATE ${sources} "${CSE_REGAMEDLL_INTEGRATION}/game_module_entry.cpp" "${saved_callbacks}"
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_adapter.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenades.cpp")
+if(NOT TARGET botbrain)
+  # The build inventory adds every target directory itself, botbrain before cs_server.
+  add_subdirectory("${CSE_ROOT}/cmake/targets/botbrain" "${CMAKE_BINARY_DIR}/targets/botbrain")
+endif()
+target_link_libraries(cs_server PRIVATE botbrain)
 target_include_directories(cs_server PRIVATE
   "${regamedll_root}" "${regamedll_root}/engine" "${regamedll_root}/common" "${regamedll_root}/dlls"
   "${regamedll_root}/game_shared" "${regamedll_root}/pm_shared" "${regamedll_root}/regamedll"
