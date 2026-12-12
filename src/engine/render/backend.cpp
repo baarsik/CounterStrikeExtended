@@ -134,7 +134,7 @@ void ReportPresentation(const PresentationStatus& status) {
     }
     if (status.consecutiveDrawableMisses >= kReportedDrawableMisses) {
         if (!reportedDrawableMisses) {
-            Con_Printf("Metal: the window supplied no drawable for %llu presentations in a row "
+            Con_Printf("Metal: the window supplied no drawable for %llu requests in a row "
                 "(AppKit visible %d, minimized %d, unoccluded %d)\n",
                 static_cast<unsigned long long>(status.consecutiveDrawableMisses), appKitVisible, appKitMinimized,
                 appKitUnoccluded);

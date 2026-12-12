@@ -7,7 +7,9 @@ See the [compact-vertex measurements](metal-benchmark-2026-11-21.md) and
 compare titled and borderless Metal replays at the same resolution.
 The [presentation and upload measurements](metal-presentation-benchmark-2026-12-05.md)
 from 5 December 2026 compare scene submission before drawable acquisition and
-texture patching against the previous renderer.
+texture patching against the previous renderer. The
+[drawable prefetch measurements](metal-drawable-prefetch-benchmark-2026-12-12.md)
+from 12 December 2026 compare nonblocking drawable acquisition without VSync.
 
 Use an identical Counter-Strike demo and game assets in two **isolated, signed**
 macOS app copies. Overlay each app with the complete Release runtime from its

@@ -12,7 +12,12 @@ The archive contains its upstream zlib license and notices. macOS provider build
 apply the narrowly checked `MetalSwapchainPatch.cmake` change to SDL's extracted
 Metal backend. It releases the previous swapchain texture before waiting for a
 new drawable and returns a null swapchain output when `nextDrawable` is nil;
-otherwise the pinned backend submits `presentDrawable:nil`. The archive and
+otherwise the pinned backend submits `presentDrawable:nil`. The same patch lets a
+window supply its own drawables: when the window properties
+`cse.metal.drawable_source` and `cse.metal.drawable_source.userdata` are set,
+the backend takes a retained drawable, or null, from that function instead of
+calling `nextDrawable` itself. The engine uses it to take prefetched drawables
+without blocking when VSync is off. The archive and
 headers remain byte-for-byte upstream. Shared provider builds use the target
 compiler, retaining upstream platform feature defaults. Static libraries, SDL tests/examples and installation
 rules are disabled; this does not disable runtime subsystems.
