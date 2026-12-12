@@ -24,6 +24,46 @@ index cc9b12a..789f613 100644
  public:
  	void Spawn();
  	void KeyValue(KeyValueData *pkvd);
+diff --git a/regamedll/dlls/bot/cs_bot.h b/regamedll/dlls/bot/cs_bot.h
+index 0ba2998..5b64537 100644
+--- a/regamedll/dlls/bot/cs_bot.h
++++ b/regamedll/dlls/bot/cs_bot.h
+@@ -45,6 +45,8 @@ enum
+ class CCSBot;
+ class BotChatterInterface;
+ 
++bool BotBrainGrenades_Throwing(CCSBot *bot);	// CSE: whether a learned bot carries out a throw the adapter planned
++
+ class BotState
+ {
+ public:
+@@ -542,6 +544,9 @@ public:
+ 
+ 	// navigation
+ 	bool HasPath() const;
++	int GetPathLength() const { return m_pathLength; }				// CSE: path nodes, for the bot brain adapter
++	int GetPathIndex() const { return m_pathIndex; }					// CSE: the path node the bot is moving toward
++	void KeepPathProgress() { m_areaEnteredTimestamp = gpGlobals->time; }	// CSE: a learned bot pausing on its path is not lost
+ 	void DestroyPath();
+ 
+ 	float GetFeetZ() const;										// return Z of bottom of feet
+@@ -603,6 +608,8 @@ public:
+ 	void SetLookAt(const char *desc, const Vector *pos, PriorityType pri, float duration = -1.0f, bool clearIfClose = false, float angleTolerance = 5.0f);
+ 	void ClearLookAt();												// stop looking at a point in space and just look ahead
+ 	bool IsLookingAtSpot(PriorityType pri = PRIORITY_LOW) const;	// return true if we are looking at spot with equal or higher priority
++	float GetLookYaw() const { return m_lookYaw; }						// CSE: the yaw the bot wants to look at, for the bot brain adapter
++	float GetLookPitch() const { return m_lookPitch; }					// CSE: the pitch the bot wants to look at (view angle convention)
+ 	bool IsViewMoving(float angleVelThreshold = 1.0f) const;		// returns true if bot's view angles are rotating (not still)
+ 
+ 	const Vector &GetEyePosition() const
+@@ -624,6 +631,7 @@ public:
+ 	// weapon query and equip
+ 	#define MUST_EQUIP true
+ 	void EquipBestWeapon(bool mustEquip = false);	// equip the best weapon we are carrying that has ammo
++	void HoldEquipped() { m_equipTimer.Start(); }		// CSE: the learned bot chose its weapon; no unforced change for a while
+ 	void EquipPistol();								// equip our pistol
+ 	void EquipKnife();								// equip our knife
+ 
 diff --git a/regamedll/dlls/bot/cs_bot_chatter.cpp b/regamedll/dlls/bot/cs_bot_chatter.cpp
 index d48898a..1fed93e 100644
 --- a/regamedll/dlls/bot/cs_bot_chatter.cpp
@@ -57,11 +97,39 @@ index d48898a..1fed93e 100644
  					continue;
  #endif
  
+diff --git a/regamedll/dlls/bot/cs_bot_init.cpp b/regamedll/dlls/bot/cs_bot_init.cpp
+index 2db6b02..09d8a16 100644
+--- a/regamedll/dlls/bot/cs_bot_init.cpp
++++ b/regamedll/dlls/bot/cs_bot_init.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ cvar_t cv_bot_enable                 = { "bot_enable", "0", 0, 0.0f, nullptr };
+ cvar_t cv_bot_traceview              = { "bot_traceview", "0", FCVAR_SERVER, 0.0f, nullptr };
+@@ -96,6 +97,7 @@ void Bot_RegisterCVars()
+ 	if (!AreBotsAllowed())
+ 		return;
+ 
++	BotBrain_RegisterCVars();
+ 	CVAR_REGISTER(&cv_bot_traceview);
+ 	CVAR_REGISTER(&cv_bot_stop);
+ 	CVAR_REGISTER(&cv_bot_show_nav);
 diff --git a/regamedll/dlls/bot/cs_bot_manager.cpp b/regamedll/dlls/bot/cs_bot_manager.cpp
-index 16ad768..d850fec 100644
+index 16ad768..b269d01 100644
 --- a/regamedll/dlls/bot/cs_bot_manager.cpp
 +++ b/regamedll/dlls/bot/cs_bot_manager.cpp
-@@ -55,11 +55,15 @@ CCSBotManager::CCSBotManager()
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ CBotManager *TheBots = nullptr;
+ 
+@@ -55,11 +56,15 @@ CCSBotManager::CCSBotManager()
  
  	m_bServerActive = false;
  
@@ -79,6 +147,66 @@ index 16ad768..d850fec 100644
  	// make sure default voice bank is first
  	TheBotProfiles->FindVoiceBankIndex("BotChatter.db");
  
+@@ -237,6 +242,7 @@ void CCSBotManager::ServerActivate()
+ 	m_gameScenario = SCENARIO_DEATHMATCH;
+ 
+ 	LoadNavigationMap();
++	BotBrain_ServerActivate();
+ 	RestartRound();
+ 
+ 	m_isLearningMap = false;
+@@ -314,6 +320,7 @@ void CCSBotManager::AddServerCommands()
+ void CCSBotManager::ServerDeactivate()
+ {
+ 	m_bServerActive = false;
++	BotBrain_ServerDeactivate();
+ }
+ 
+ void CCSBotManager::ClientDisconnect(CBasePlayer *pPlayer)
+@@ -1730,6 +1737,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
+ 
+ void CCSBotManager::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOther)
+ {
++	BotBrain_OnEvent(event, pEntity, pOther);
++
+ 	switch (event)
+ 	{
+ 	case EVENT_BOMB_PLANTED:
+diff --git a/regamedll/dlls/bot/cs_bot_update.cpp b/regamedll/dlls/bot/cs_bot_update.cpp
+index de75bf6..30bd589 100644
+--- a/regamedll/dlls/bot/cs_bot_update.cpp
++++ b/regamedll/dlls/bot/cs_bot_update.cpp
+@@ -523,7 +523,7 @@ void CCSBot::Update()
+ 	}
+ #endif
+ 
+-	if (IsHunting() && IsWellPastSafe() && IsUsingGrenade())
++	if (IsHunting() && IsWellPastSafe() && IsUsingGrenade() && !BotBrainGrenades_Throwing(this))	// CSE: not one a learned bot is about to throw
+ 	{
+ 		EquipBestWeapon(MUST_EQUIP);
+ 	}
+diff --git a/regamedll/dlls/bot/states/cs_bot_buy.cpp b/regamedll/dlls/bot/states/cs_bot_buy.cpp
+index c34351f..266024f 100644
+--- a/regamedll/dlls/bot/states/cs_bot_buy.cpp
++++ b/regamedll/dlls/bot/states/cs_bot_buy.cpp
+@@ -244,7 +244,7 @@ void BuyState::OnUpdate(CCSBot *me)
+ 	// apparently we cant buy things in the first few seconds, so wait a bit
+ 	if (m_isInitialDelay)
+ 	{
+-		const float waitToBuyTime = 2.0f; // 0.25f;
++		const float waitToBuyTime = 0.5f; // 0.25f; CSE: was 2, which spent a short freeze period standing in the spawn
+ 		if (gpGlobals->time - me->GetStateTimestamp() < waitToBuyTime)
+ 			return;
+ 
+@@ -281,7 +281,7 @@ void BuyState::OnUpdate(CCSBot *me)
+ 	}
+ 
+ 	// try to buy some weapons
+-	const float buyInterval = 0.2f; // 0.02f
++	const float buyInterval = 0.1f; // 0.02f; CSE: was 0.2, slower than a player's buy binds
+ 	if (gpGlobals->time - me->GetStateTimestamp() > buyInterval)
+ 	{
+ 		me->m_stateTimestamp = gpGlobals->time;
 diff --git a/regamedll/dlls/cbase.cpp b/regamedll/dlls/cbase.cpp
 index e6edc87..8eb3991 100644
 --- a/regamedll/dlls/cbase.cpp
@@ -1201,7 +1329,7 @@ index e0ffed5..abf6856 100644
  		return false;
  
  	// always beta from listen server
-@@ -1795,7 +1784,15 @@
+@@ -1795,7 +1784,15 @@ void NORETURN Sys_Error(const char *error, ...)
  	vsnprintf(text, sizeof(text), error, argptr);
  	va_end(argptr);
  
@@ -1373,6 +1501,43 @@ index 02a8281..775fbe6 100644
  
  #if defined __INTEL_COMPILER
  	#define FUNC_TARGET(x)
+diff --git a/regamedll/game_shared/bot/bot.cpp b/regamedll/game_shared/bot/bot.cpp
+index 52d1f4d..520e39c 100644
+--- a/regamedll/game_shared/bot/bot.cpp
++++ b/regamedll/game_shared/bot/bot.cpp
+@@ -1,4 +1,5 @@
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Nasty Hack.  See client.cpp/ClientCommand()
+ const char *BotArgs[4] = {};
+@@ -77,8 +78,15 @@ void CBot::BotThink()
+ 			ResetCommand();
+ 			Update();
+ 		}
+-		ExecuteCommand();
++
++		// CSE: bots running the learned policy send commands on its own clock
++		if (!BotBrain_SetsCommandRate(this))
++			ExecuteCommand();
+ 	}
++
++	// CSE: every 10 ms, as a player's client does, with ZBot's latest plan
++	if (BotBrain_SetsCommandRate(this) && BotBrain_CommandDue(this))
++		ExecuteCommand();
+ }
+ 
+ void CBot::MoveForward()
+@@ -285,6 +293,9 @@ void CBot::ExecuteCommand()
+ 		botCmd.buttons     = m_buttonFlags;
+ 		botCmd.impulse     = 0;
+ 		botCmd.viewangles  = pev->v_angle;
++
++		// The bot brain library may replace ZBot's command
++		BotBrain_ExecuteCommand(this, botCmd, adjustedMSec);
+ 	}
+ 
+ 	// player model is "munged"
 diff --git a/regamedll/game_shared/bot/nav_file.cpp b/regamedll/game_shared/bot/nav_file.cpp
 index 94533d7..814c4c0 100644
 --- a/regamedll/game_shared/bot/nav_file.cpp
@@ -1386,11 +1551,10 @@ index 94533d7..814c4c0 100644
  #endif // _WIN32
  
  PlaceDirectory placeDirectory;
-@@ -604,6 +606,28 @@
- 
+@@ -605,6 +607,28 @@ bool SaveNavigationMap(const char *filename)
  	// Store the NAV file
  	Q_FixSlashes(const_cast<char *>(filename));
-+
+ 
 +	// CSE: with a user data directory the runtime directory is read-only, so save
 +	// learned maps there instead; it is searched before the runtime copy.
 +	char userDataFilename[1024];
@@ -1412,9 +1576,10 @@ index 94533d7..814c4c0 100644
 +		}
 +		filename = userDataFilename;
 +	}
- 
++
  #ifdef WIN32
  	int fd = _open(filename, _O_BINARY | _O_CREAT | _O_WRONLY, _S_IREAD | _S_IWRITE);
+ #else
 diff --git a/regamedll/game_shared/counter.h b/regamedll/game_shared/counter.h
 index 83fa1d4..84f03ce 100644
 --- a/regamedll/game_shared/counter.h

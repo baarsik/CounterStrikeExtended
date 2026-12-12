@@ -1,0 +1,117 @@
+// Bot profiles for bots run by the learned bot brain policy (bot_brain 2).
+//
+// The policy learned from demos of tournament players, who buy the AK-47 as
+// terrorists, the M4A1 as counter-terrorists and sometimes the AWP, and save
+// with pistols when they cannot afford them. Bots that buy other weapons hold
+// guns the policy never saw. Select this file with a cstrike/BotPackList.db
+// that lists only it (bot_profile_db is registered too late to be set before
+// the first map on a dedicated server):
+//
+//   "botbrain/BotProfile.db"
+//
+// Every profile is valid for every bot_difficulty. ZBot buys the first
+// preference its team can buy and afford.
+
+Default
+	Skill = 80
+	Aggression = 70
+	ReactionTime = 0.25
+	AttackDelay = 0
+	Teamwork = 75
+	WeaponPreference = none
+	Cost = 0
+	Difficulty = EASY+NORMAL+HARD+EXPERT
+	VoicePitch = 100
+	Skin = 0
+End
+
+Template Rifle
+	WeaponPreference = m4a1
+	WeaponPreference = ak47
+End
+
+Template Sniper
+	WeaponPreference = awp
+	WeaponPreference = m4a1
+	WeaponPreference = ak47
+End
+
+Rifle Ash
+	Skin = 1
+End
+
+Rifle Birch
+	Skin = 2
+End
+
+Rifle Cedar
+	Skin = 3
+End
+
+Rifle Elm
+	Skin = 4
+End
+
+Rifle Fir
+	Skin = 1
+End
+
+Rifle Hazel
+	Skin = 2
+End
+
+Rifle Juniper
+	Skin = 3
+End
+
+Rifle Larch
+	Skin = 4
+End
+
+Rifle Maple
+	Skin = 1
+End
+
+Rifle Oak
+	Skin = 2
+End
+
+Rifle Pine
+	Skin = 3
+End
+
+Rifle Rowan
+	Skin = 4
+End
+
+Rifle Spruce
+	Skin = 1
+End
+
+Rifle Willow
+	Skin = 2
+End
+
+Rifle Yew
+	Skin = 3
+End
+
+Rifle Alder
+	Skin = 4
+End
+
+Sniper Aspen
+	Skin = 1
+End
+
+Sniper Beech
+	Skin = 2
+End
+
+Sniper Cypress
+	Skin = 3
+End
+
+Sniper Linden
+	Skin = 4
+End

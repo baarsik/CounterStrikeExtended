@@ -1,0 +1,1878 @@
+// Observation and action encoding checks, on the synthetic room of
+// map_fixture.h, and the training sample export from snapshot files.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "demo/snapshot_file.h"
+#include "demo/threat_builder.h"
+#include "demo/training_set.h"
+#include "features.h"
+#include "half.h"
+#include "lookout.h"
+#include "map_fixture.h"
+#include "model.h"
+#include "rollout.h"
+#include "team.h"
+#include "world.h"
+
+namespace {
+
+using namespace cse::botbrain;
+using namespace cse::botbrain::demo;
+using namespace botbrain_fixture;
+
+int g_failures = 0;
+
+void Check(bool condition, const char *expression, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "features_tests.cpp:%d: check failed: %s\n", line, expression);
+        g_failures++;
+    }
+}
+
+#define CHECK(expression) Check((expression), #expression, __LINE__)
+
+bool Near(float value, float expected, float tolerance = 0.01f) {
+    return std::fabs(value - expected) <= tolerance;
+}
+
+int FeatureIndex(const std::string &name) {
+    for (int index = 0; index < FeatureCount; index++) {
+        if (name == FeatureName(index)) {
+            return index;
+        }
+    }
+
+    std::fprintf(stderr, "features_tests.cpp: no feature named %s\n", name.c_str());
+    g_failures++;
+    return 0;
+}
+
+float Feature(const Features &features, const std::string &name) {
+    return features[static_cast<std::size_t>(FeatureIndex(name))];
+}
+
+constexpr std::uint16_t InAttack = 1u << 0;
+constexpr std::uint16_t InJump = 1u << 1;
+constexpr std::uint16_t InForward = 1u << 3;
+constexpr std::uint16_t InMoveLeft = 1u << 9;
+// Not an action button: never reaches the labels.
+constexpr std::uint16_t InScore = 1u << 15;
+
+void TestLayout() {
+    std::set<std::string> names;
+    for (int index = 0; index < FeatureCount; index++) {
+        const std::string name = FeatureName(index);
+        CHECK(!name.empty());
+        names.insert(name);
+    }
+
+    CHECK(names.size() == static_cast<std::size_t>(FeatureCount));
+    CHECK(std::string(FeatureName(FeatureCount)).empty());
+    CHECK(std::string(FeatureName(-1)).empty());
+    CHECK(std::string(FeatureName(RoundOffset)) == "round.bomb_planted");
+    CHECK(std::string(FeatureName(PreviousActionOffset)) == "previous.known");
+    CHECK(std::string(FeatureName(GeometryOffset)) == "ray.eye0");
+    CHECK(std::string(FeatureName(NavigationOffset)) == "nav.on_area");
+    CHECK(std::string(FeatureName(IntentOffset)) == "intent.in_region");
+    CHECK(std::string(FeatureName(PlayerOffset)) == "enemy0.present");
+    CHECK(std::string(FeatureName(ThreatOffset - 1)) == "mate3.weapon9");
+    CHECK(std::string(FeatureName(ThreatOffset)) == "threat.rate");
+    CHECK(std::string(FeatureName(FeatureCount - 1)) == "threat2.in_sight");
+    CHECK(TrainingSampleBytes == 2 * static_cast<std::size_t>(FeatureCount) + TrainingLabelBytes);
+}
+
+void TestRateBins() {
+    CHECK(RateBin(0.0f) == RateZeroBin);
+    CHECK(RateBin(1.9f) == RateZeroBin);
+    CHECK(RateBin(-1.9f) == RateZeroBin);
+    CHECK(RateBin(std::nanf("")) == RateZeroBin);
+    CHECK(RateBin(2.0f) == RateZeroBin + 1);
+    CHECK(RateBin(-2.0f) == RateZeroBin - 1);
+    CHECK(RateBin(100.0f) == RateZeroBin + 7);   // 80..110
+    CHECK(RateBin(1.0e9f) == RateBinCount - 1);
+    CHECK(RateBin(-1.0e9f) == 0);
+
+    // Every bin's range maps back to the bin.
+    for (int bin = 0; bin < RateBinCount; bin++) {
+        float low = 0.0f;
+        float high = 0.0f;
+        RateBinRange(bin, low, high);
+        CHECK(low < high);
+        CHECK(RateBin(0.5f * (low + high)) == bin);
+    }
+}
+
+bb_command Command(float pitch, float yaw, float forward, float side, std::uint16_t buttons) {
+    bb_command command {};
+    command.view_angles.x = pitch;
+    command.view_angles.y = yaw;
+    command.forward_move = forward;
+    command.side_move = side;
+    command.buttons = buttons;
+    return command;
+}
+
+void TestActions() {
+    constexpr float Seconds = 0.05f;
+    // Turning left across the +-180 seam and looking up.
+    const bb_command from = Command(10.0f, 170.0f, 0.0f, 0.0f, 0);
+    const bb_command to = Command(5.0f, -170.0f, 250.0f, -250.0f, InJump);
+    const Action action = ActionBetween(from, to, Seconds, ActionButtonsOf(to));
+    CHECK(Near(action.yawRate, 400.0f));
+    CHECK(Near(action.pitchRate, -100.0f));
+    CHECK(action.forward == MoveNone + 1);
+    CHECK(action.side == MoveNone - 1);
+    CHECK(!action.walk);
+    CHECK(action.buttons == (1u << ActionJump));
+    CHECK(ActionButtonsOf(Command(0.0f, 0.0f, 0.0f, 0.0f, InScore)) == 0);
+
+    const bb_command replay = CommandFor(action, from.view_angles, Seconds);
+    CHECK(Near(replay.view_angles.x, 5.0f));
+    CHECK(Near(replay.view_angles.y, -170.0f));
+    // Forward and left keys are held too, for ladders.
+    CHECK(replay.buttons == (InJump | InForward | InMoveLeft));
+    CHECK(Near(replay.forward_move, 400.0f * 0.70710678f));
+    CHECK(Near(replay.side_move, -400.0f * 0.70710678f));
+
+    // A walking client sends 0.52 of its speed: 130 units forward.
+    const Action walking = ActionBetween(from, Command(0.0f, 0.0f, 130.0f, 0.0f, 0), Seconds, 0);
+    CHECK(walking.walk);
+    CHECK(walking.forward == MoveNone + 1);
+    CHECK(Near(CommandFor(walking, from.view_angles, Seconds).forward_move, 120.0f));
+    CHECK(!ActionBetween(from, from, Seconds, 0).walk);
+
+    // The pitch a bot sends stays inside what the game allows.
+    Action down;
+    down.pitchRate = 1000.0f;
+    CHECK(Near(CommandFor(down, from.view_angles, 1.0f).view_angles.x, 89.0f));
+}
+
+void TestHalf() {
+    CHECK(RoundToHalf(1.0f) == 1.0f);
+    CHECK(RoundToHalf(0.1f) == 0.0999755859375f);
+    CHECK(RoundToHalf(-2.5f) == -2.5f);
+    CHECK(HalfToFloat(FloatToHalf(65504.0f)) == 65504.0f);
+    CHECK(std::isinf(RoundToHalf(1.0e6f)));
+}
+
+// The room: the player spawns at the west end, the bomb target is east of the
+// pillar and the navigation areas of map_fixture.h cover the floor.
+const char *const RoomEntities =
+    "{\n\"classname\" \"info_bomb_target\"\n\"origin\" \"400 0 36\"\n}\n"
+    "{\n\"classname\" \"info_player_deathmatch\"\n\"origin\" \"-400 -50 36\"\n}\n";
+
+constexpr int SelfEntity = 1;
+constexpr int EnemyEntity = 2;
+constexpr float PlayerZ = 36.0f;
+
+bb_player_state Player(int entity, int team, float x, float y, std::uint32_t flags) {
+    bb_player_state player {};
+    player.entity_index = entity;
+    player.team = team;
+    player.flags = flags;
+    player.origin = bb_vec3 { x, y, PlayerZ };
+    player.health = 100.0f;
+    player.weapon_id = 28;   // ak47
+    player.weapon_clip = 15;
+    return player;
+}
+
+bb_snapshot Snapshot(float time, const std::vector<bb_player_state> &players) {
+    bb_snapshot snapshot {};
+    snapshot.time = time;
+    snapshot.players = players.data();
+    snapshot.player_count = static_cast<std::uint32_t>(players.size());
+    snapshot.self = 0;
+    return snapshot;
+}
+
+void TestObserver() {
+    World world("room");
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> stale = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()) + 1);
+    CHECK(!world.LoadMap(bsp.data(), bsp.size(), stale.data(), stale.size(), error));
+    CHECK(!world.HasMapData());
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+    CHECK(world.GoalAt(GoalFirstObjective).present);
+    CHECK(!world.GoalAt(GoalSecondObjective).present);
+    CHECK(world.GoalAt(GoalTerroristSpawn).present);
+    CHECK(world.GoalAt(GoalCounterTerroristSpawn).present);
+
+    // A sniper is given the east area's sniper spot; anyone else one of its
+    // region's hiding spots, each area's at its centre.
+    const Vec3 eastSpot(300.0f, 0.0f, 0.0f);
+    const int eastRegion = world.RegionFor(eastSpot);
+    Vec3 spot;
+    CHECK(!world.HoldSpot(-1, false, 0, spot));
+    CHECK(world.HoldSpot(eastRegion, true, 1, spot) && Near(spot.x, eastSpot.x) && Near(spot.y, eastSpot.y));
+    for (std::uint32_t seed = 0; seed < 4; seed++) {
+        CHECK(world.HoldSpot(eastRegion, false, seed, spot) && world.RegionFor(spot) == eastRegion);
+    }
+
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    const bb_player_state self = Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, Alive);
+    Observer observer;
+    Features features {};
+    Action previous;
+    previous.yawRate = 90.0f;
+    previous.forward = MoveNone + 1;
+
+    // An enemy up and to the left, in the same visibility leaf and in view.
+    std::vector<bb_player_state> players = { self, Player(EnemyEntity, BB_TEAM_CT, -200.0f, 200.0f, Alive) };
+    constexpr float Start = 10.0f;
+    CHECK(observer.Observe(world, Snapshot(Start, players), previous, true, features));
+    CHECK(Feature(features, "self.team_t") == 1.0f);
+    CHECK(Feature(features, "self.weapon28") == 1.0f);
+    CHECK(Near(Feature(features, "self.clip"), 0.5f));
+    CHECK(Feature(features, "self.yaw_cos") == 1.0f);
+    // No decision before the first observation, whatever the caller says.
+    CHECK(Feature(features, "previous.known") == 0.0f);
+    CHECK(Feature(features, "previous.forward") == 0.0f);
+    // Rays from x = -400: the pillar is 368 units ahead and the wall 112 behind.
+    CHECK(Near(Feature(features, "ray.eye0"), 368.0f / 1024.0f, 0.002f));
+    CHECK(Near(Feature(features, "ray.eye8"), 112.0f / 1024.0f, 0.002f));
+    CHECK(Feature(features, "nav.on_area") == 1.0f);
+    CHECK(Feature(features, "goal0.known") == 1.0f);
+    CHECK(Feature(features, "goal0.goal_fwd") > 0.0f);
+    CHECK(Feature(features, "enemy0.present") == 1.0f);
+    CHECK(Feature(features, "enemy0.visible") == 1.0f);
+    CHECK(Feature(features, "enemy0.in_view") == 1.0f);
+    CHECK(Feature(features, "enemy0.left") > 0.0f);
+    CHECK(Feature(features, "enemy0.weapon5") == 1.0f);   // a rifle
+    CHECK(Feature(features, "enemy1.present") == 0.0f);
+    CHECK(Feature(features, "mate0.present") == 0.0f);
+    for (float value : features) {
+        CHECK(value == RoundToHalf(value));
+    }
+
+    // Without a goal the intent features are zero.
+    CHECK(Feature(features, "intent.in_region") == 0.0f);
+    CHECK(Feature(features, "intent.known") == 0.0f);
+
+    // A goal at the player's feet: the room is one region, so the player is
+    // in the goal's region and has a route to its point.
+    {
+        CHECK(world.RegionCount() == 1);
+        CHECK(world.RegionFor(Vec3(-400.0f, 0.0f, PlayerZ)) == 0);
+        Observer planned;
+        bb_snapshot snapshot = Snapshot(Start, players);
+        snapshot.intent.flags = BB_INTENT_GOAL;
+        snapshot.intent.goal = bb_vec3 { -400.0f, 0.0f, PlayerZ - 36.0f };
+        CHECK(planned.Observe(world, snapshot, previous, false, features));
+        CHECK(Feature(features, "intent.in_region") == 1.0f);
+        CHECK(Feature(features, "intent.known") == 1.0f);
+        CHECK(Feature(features, "intent.distance") >= 0.0f);
+
+        // A goal that is not a finite position is refused by bots, and a
+        // goal flag without map data leaves the features zero.
+        World empty("empty");
+        CHECK(planned.Observe(empty, snapshot, previous, false, features));
+        CHECK(Feature(features, "intent.known") == 0.0f);
+    }
+
+    // Enemies in view come first, by aim error.
+    {
+        constexpr int SecondEnemy = EnemyEntity + 1;
+        std::vector<bb_player_state> two = { self, Player(EnemyEntity, BB_TEAM_CT, -200.0f, 0.0f, Alive),
+            Player(SecondEnemy, BB_TEAM_CT, -200.0f, 200.0f, Alive) };
+        Observer ordering;
+        bb_snapshot snapshot = Snapshot(Start, two);
+        CHECK(ordering.Observe(world, snapshot, previous, false, features));
+        CHECK(Near(Feature(features, "enemy0.fine_yaw"), 0.0f));
+        CHECK(Feature(features, "enemy1.fine_yaw") > 0.5f);
+
+        // Turned toward the second enemy, the bot still fights the first,
+        // which stays first; a fresh look puts the second first.
+        std::vector<bb_player_state> turned = two;
+        turned[0].view_angles.y = 40.0f;
+        CHECK(ordering.Observe(world, Snapshot(Start + 0.125f, turned), previous, false, features));
+        CHECK(Feature(features, "enemy0.left") < 0.0f);
+        CHECK(Feature(features, "enemy1.left") > 0.0f);
+        Observer fresh;
+        CHECK(fresh.Observe(world, Snapshot(Start + 0.125f, turned), previous, false, features));
+        CHECK(Feature(features, "enemy0.left") > 0.0f);
+
+        // The enemy straight ahead is aimed at; turned away, none is.
+        const bb_snapshot ahead = Snapshot(Start, two);
+        CHECK(AimedEnemy(world, ahead, 5.0f) == EnemyEntity);
+        two[0].view_angles.y = 90.0f;
+        const bb_snapshot away = Snapshot(Start, two);
+        CHECK(AimedEnemy(world, away, 5.0f) == 0);
+        CHECK(AimedEnemy(world, away, 50.0f) == SecondEnemy);
+        CHECK(SeesPlayer(world, away, EnemyEntity));
+        two[1].origin.x = 200.0f;   // behind the pillar
+        const bb_snapshot hidden = Snapshot(Start, two);
+        CHECK(!SeesPlayer(world, hidden, EnemyEntity));
+        CHECK(!SeesPlayer(world, hidden, SecondEnemy + 1));
+    }
+
+    // The enemy moves east of the pillar, out of this leaf's sight: it is
+    // remembered where it was last seen.
+    constexpr float Step = 0.125f;
+    players[1] = Player(EnemyEntity, BB_TEAM_CT, 200.0f, 0.0f, Alive);
+    CHECK(observer.Observe(world, Snapshot(Start + Step, players), previous, true, features));
+    CHECK(Feature(features, "previous.known") == 1.0f);
+    CHECK(Near(Feature(features, "previous.gap"), Step / DecisionSeconds));
+    CHECK(Near(Feature(features, "previous.yaw_rate"), 0.25f));
+    CHECK(Feature(features, "previous.forward") == 1.0f);
+    CHECK(Near(Feature(features, "previous.hold_forward"), Step));
+    CHECK(Near(Feature(features, "previous.hold_turn"), Step));
+    CHECK(Feature(features, "enemy0.present") == 1.0f);
+    CHECK(Feature(features, "enemy0.visible") == 0.0f);
+    CHECK(Near(Feature(features, "enemy0.age"), Step / 5.0f, 0.001f));
+    CHECK(Feature(features, "enemy0.left") > 0.0f);
+
+    // Dead players are forgotten. The keys held on are held longer; a key
+    // pressed at the last decision has been held since then.
+    players[1].flags = 0;
+    Action strafing = previous;
+    strafing.side = MoveNone + 1;
+    CHECK(observer.Observe(world, Snapshot(Start + 2.0f * Step, players), strafing, true, features));
+    CHECK(Feature(features, "enemy0.present") == 0.0f);
+    CHECK(Near(Feature(features, "previous.hold_forward"), 2.0f * Step));
+    CHECK(Near(Feature(features, "previous.hold_side"), Step));
+
+    // After a gap the observer starts afresh.
+    players[1] = Player(EnemyEntity, BB_TEAM_CT, -200.0f, 200.0f, Alive);
+    CHECK(observer.Observe(world, Snapshot(Start + 2.0f * Step, players), previous, true, features));
+    CHECK(Feature(features, "enemy0.present") == 1.0f);
+    players[1] = Player(EnemyEntity, BB_TEAM_CT, 200.0f, 0.0f, Alive);
+    CHECK(observer.Observe(world, Snapshot(Start + 1.0f, players), previous, true, features));
+    CHECK(Feature(features, "previous.known") == 0.0f);
+    CHECK(Feature(features, "enemy0.present") == 0.0f);
+
+    // The dead and spectators have no features.
+    players[0].flags = 0;
+    CHECK(!observer.Observe(world, Snapshot(Start + 1.1f, players), previous, true, features));
+    players[0] = self;
+    players[0].team = BB_TEAM_SPECTATOR;
+    CHECK(!observer.Observe(world, Snapshot(Start + 1.2f, players), previous, true, features));
+
+    // Without map data, map features are zero and every other player counts as visible.
+    World bare("room");
+    Observer blind;
+    players[0] = self;
+    CHECK(blind.Observe(bare, Snapshot(Start, players), previous, false, features));
+    CHECK(Feature(features, "ray.eye0") == 0.0f);
+    CHECK(Feature(features, "goal0.known") == 0.0f);
+    CHECK(Feature(features, "enemy0.visible") == 1.0f);
+}
+
+// Snapshot frames of a recorder walking east at WalkSpeed and turning left at
+// TurnRate for Frames frames of FrameSeconds, then again after a gap, with an
+// enemy straight ahead at the start of each part.
+constexpr float FrameSeconds = 0.01f;
+constexpr float TurnRate = 100.0f;
+constexpr float WalkSpeed = 100.0f;
+constexpr int Frames = 20;
+constexpr int AttackFrame = 6;
+constexpr float GapSeconds = 1.0f;
+
+bool WriteRecording(const std::string &path, std::string &error) {
+    SnapshotFileHeader header;
+    header.mapName = "room";
+    header.gameDirectory = "cstrike";
+    header.recorderEntity = SelfEntity;
+    header.maxClients = 2;
+    SnapshotWriter writer;
+    if (!writer.Open(path, header, error)) {
+        return false;
+    }
+
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, BB_PLAYER_ALIVE),
+        Player(EnemyEntity, BB_TEAM_CT, -200.0f, 0.0f, BB_PLAYER_ALIVE) };
+    for (int part = 0; part < 2; part++) {
+        const float start = part * GapSeconds;
+        for (int frame = 0; frame < Frames; frame++) {
+            const float time = start + static_cast<float>(frame) * FrameSeconds;
+            const float walked = WalkSpeed * static_cast<float>(frame) * FrameSeconds;
+            players[0].origin.x = -400.0f + walked;
+            players[0].view_angles.y = TurnRate * time;
+            SnapshotCommands commands;
+            commands.hostFrame = static_cast<std::uint32_t>(part * Frames + frame);
+            commands.previous.known = true;
+            commands.previous.demoTime = time;
+            commands.previous.command = Command(0.0f, TurnRate * time, 250.0f, 0.0f,
+                static_cast<std::uint16_t>(frame == AttackFrame ? (InAttack | InScore) : 0));
+            commands.response = commands.previous;
+            commands.response.frameOffset = 1;
+            commands.response.demoTime = time + FrameSeconds;
+            if (!writer.Write(Snapshot(time, players), commands, error)) {
+                return false;
+            }
+        }
+    }
+
+    return writer.Close(error);
+}
+
+std::vector<std::uint8_t> ReadFile(const std::string &path) {
+    std::vector<std::uint8_t> bytes;
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return bytes;
+    }
+
+    int value = 0;
+    while ((value = std::fgetc(file)) != EOF) {
+        bytes.push_back(static_cast<std::uint8_t>(value));
+    }
+
+    std::fclose(file);
+    return bytes;
+}
+
+std::uint32_t U32(const std::vector<std::uint8_t> &bytes, std::size_t offset) {
+    std::uint32_t value = 0;
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    return value;
+}
+
+float F32(const std::vector<std::uint8_t> &bytes, std::size_t offset) {
+    float value = 0.0f;
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    return value;
+}
+
+void TestExport(const std::string &directory) {
+    const std::string snapshotPath = directory + "/features_tests.bbsnap";
+    const std::string trainingPath = directory + "/features_tests.bbtrain";
+    std::string error;
+    CHECK(WriteRecording(snapshotPath, error));
+
+    // The room's map gives the goal its region.
+    World world("room");
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+    SnapshotReader reader;
+    TrainingWriter writer;
+    TrainingExporter exporter(world);
+    ExportStats stats;
+    CHECK(reader.Open(snapshotPath, error));
+    CHECK(writer.Open(trainingPath, "room", error));
+    CHECK(exporter.Run(reader, writer, stats, error));
+    CHECK(writer.Close(error));
+    if (!error.empty()) {
+        std::fprintf(stderr, "features_tests.cpp: %s\n", error.c_str());
+    }
+
+    // Decisions fall on frames 0, 4, 8, 12 and 16 of each part, 0.04 seconds
+    // apart. The first decision of each episode and the last, whose window
+    // never closes, have no label.
+    constexpr int DecisionsPerPart = 5;
+    constexpr int SamplesPerPart = DecisionsPerPart - 2;
+    CHECK(stats.frames == 2 * Frames);
+    CHECK(stats.episodes == 2);
+    CHECK(stats.decisions == 2 * DecisionsPerPart);
+    CHECK(stats.samples == 2 * SamplesPerPart);
+    CHECK(stats.unlabelled == 4);
+
+    const std::vector<std::uint8_t> bytes = ReadFile(trainingPath);
+    CHECK(bytes.size() == TrainingHeaderBytes + stats.samples * TrainingSampleBytes);
+    if (bytes.size() != TrainingHeaderBytes + stats.samples * TrainingSampleBytes) {
+        return;
+    }
+
+    CHECK(std::memcmp(bytes.data(), "BBTRAIN", 8) == 0);
+    CHECK(U32(bytes, 8) == TrainingFileVersion);
+    CHECK(U32(bytes, 16) == FeatureVersion);
+    CHECK(U32(bytes, 20) == static_cast<std::uint32_t>(FeatureCount));
+    CHECK(U32(bytes, 24) == TrainingSampleBytes);
+    CHECK(F32(bytes, 36) == DecisionSeconds);
+    CHECK(std::string(reinterpret_cast<const char *>(bytes.data() + 48)) == "room");
+    CHECK(F32(bytes, 112) == RateBinEdges[0]);
+    // tools/botbrain_train.py checks these against the layout it mirrors.
+    const std::size_t previousAt = 112 + sizeof(float) * RateBinEdgeCount;
+    CHECK(U32(bytes, previousAt) == static_cast<std::uint32_t>(PreviousActionOffset));
+    CHECK(U32(bytes, previousAt + 4) == static_cast<std::uint32_t>(PreviousActionFeatures));
+    CHECK(PreviousActionOffset == 55 && PreviousActionFeatures == 18 && FeatureCount == 434);
+
+    const std::size_t labels = 2 * static_cast<std::size_t>(FeatureCount);
+    for (std::size_t index = 0; index < static_cast<std::size_t>(stats.samples); index++) {
+        const std::size_t sample = TrainingHeaderBytes + index * TrainingSampleBytes;
+        const std::size_t label = sample + labels;
+        const bool first = index % SamplesPerPart == 0;
+        CHECK(bytes[label] == RateBin(TurnRate));
+        CHECK(bytes[label + 1] == RateZeroBin);
+        CHECK(bytes[label + 2] == MoveNone + 1);
+        CHECK(bytes[label + 4] == 0);
+        // Frame 6's attack falls in the first labelled window of each part.
+        CHECK(bytes[label + 5] == (first ? (1u << ActionAttack) : 0u));
+        CHECK((bytes[label + 6] & TrainingHasPrevious) == (first ? 0u : TrainingHasPrevious));
+        CHECK(Near(F32(bytes, label + 8), TurnRate, 0.5f));
+        CHECK(U32(bytes, label + 16) == (index < SamplesPerPart ? 0u : 1u));
+        const auto feature = [&](const std::string &name) {
+            const std::size_t at = sample + 2 * static_cast<std::size_t>(FeatureIndex(name));
+            return HalfToFloat(static_cast<std::uint16_t>(bytes[at] | (bytes[at + 1] << 8)));
+        };
+        // The previous-decision feature holds the last label.
+        CHECK(feature("previous.known") == (first ? 0.0f : 1.0f));
+
+        // The goal is where the recorder stood six seconds later, or at the
+        // end of its part: in the room's one region.
+        CHECK(feature("intent.known") == 1.0f);
+        CHECK(feature("intent.in_region") == 1.0f);
+    }
+
+    std::remove(snapshotPath.c_str());
+    std::remove(trainingPath.c_str());
+}
+
+// The room's world, with its map and mesh loaded.
+bool LoadRoom(World &world) {
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    return world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error);
+}
+
+void TestThreatFiles() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    const std::size_t areas = TestAreas.size();
+    std::vector<ThreatCell> cells(areas * ThreatTeams);
+    ThreatCell &cell = cells[0];   // terrorists in the first area
+    cell.rate = 4.0f;
+    cell.places[0].share = 0.75f;
+    cell.places[0].point = Vec3(-200.0f, 200.0f, 53.0f);
+    cell.places[1].share = 0.25f;
+    cell.places[1].point = Vec3(200.0f, 0.0f, 53.0f);
+
+    std::string error;
+    const std::vector<std::uint8_t> file = ThreatMap::Serialize(world.MapCrc(), 1, cells);
+    CHECK(file.size() == ThreatHeaderBytes + cells.size() * (1 + 4 * ThreatSlots) * sizeof(float));
+    CHECK(std::memcmp(file.data(), "BBTHREAT", 8) == 0);
+    CHECK(world.LoadThreats(file.data(), file.size(), error));
+    CHECK(world.Threats().Loaded());
+    const ThreatCell *loaded = world.Threats().CellFor(BB_TEAM_TERRORIST, 0);
+    CHECK(loaded != nullptr && loaded->rate == 4.0f && loaded->places[0].share == 0.75f
+        && loaded->places[1].point.x == 200.0f && loaded->places[2].share == 0.0f);
+    CHECK(world.Threats().CellFor(BB_TEAM_CT, 0) != nullptr && world.Threats().CellFor(BB_TEAM_CT, 0)->rate == 0.0f);
+    CHECK(world.Threats().CellFor(BB_TEAM_SPECTATOR, 0) == nullptr);
+    CHECK(world.Threats().CellFor(BB_TEAM_TERRORIST, static_cast<int>(areas)) == nullptr);
+    CHECK(world.Threats().CellFor(BB_TEAM_TERRORIST, -1) == nullptr);
+
+    // Files for another map build or mesh, truncated or holding nonsense are
+    // refused and leave the world without threats.
+    const std::vector<std::uint8_t> otherMap = ThreatMap::Serialize(world.MapCrc() + 1, 1, cells);
+    CHECK(!world.LoadThreats(otherMap.data(), otherMap.size(), error));
+    CHECK(!world.Threats().Loaded());
+    const std::vector<ThreatCell> fewer(cells.begin(), cells.end() - ThreatTeams);
+    const std::vector<std::uint8_t> otherMesh = ThreatMap::Serialize(world.MapCrc(), 1, fewer);
+    CHECK(!world.LoadThreats(otherMesh.data(), otherMesh.size(), error));
+    CHECK(!world.LoadThreats(file.data(), file.size() - 1, error));
+    CHECK(!world.LoadThreats(file.data(), ThreatHeaderBytes - 1, error));
+    std::vector<ThreatCell> invalid = cells;
+    invalid[0].places[0].share = 2.0f;
+    const std::vector<std::uint8_t> nonsense = ThreatMap::Serialize(world.MapCrc(), 1, invalid);
+    CHECK(!world.LoadThreats(nonsense.data(), nonsense.size(), error));
+    std::vector<std::uint8_t> renamed = file;
+    renamed[0] = 'X';
+    CHECK(!world.LoadThreats(renamed.data(), renamed.size(), error));
+    World bare("room");
+    CHECK(!bare.LoadThreats(file.data(), file.size(), error));
+
+    // A terrorist at x = -400 looking east: the first place is ahead and to
+    // the left in sight, the second behind the pillar.
+    CHECK(world.LoadThreats(file.data(), file.size(), error));
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    const std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, Alive) };
+    Observer observer;
+    Features features {};
+    CHECK(observer.Observe(world, Snapshot(1.0f, players), Action(), false, features));
+    CHECK(Near(Feature(features, "threat.rate"), 0.4f));
+    CHECK(Feature(features, "threat0.share") == 0.75f);
+    CHECK(Near(Feature(features, "threat0.aim_yaw"), 45.0f / 180.0f));
+    CHECK(Feature(features, "threat0.fine_yaw") == 1.0f);
+    CHECK(Near(Feature(features, "threat0.distance"), std::sqrt(2.0f) * 200.0f / 1024.0f));
+    CHECK(Feature(features, "threat0.in_sight") == 1.0f);
+    CHECK(Feature(features, "threat1.share") == 0.25f);
+    CHECK(Near(Feature(features, "threat1.aim_yaw"), 0.0f));
+    CHECK(Feature(features, "threat1.in_sight") == 0.0f);
+    CHECK(Feature(features, "threat2.share") == 0.0f);
+    CHECK(Feature(features, "threat2.distance") == 0.0f);
+
+    // Counter-terrorists there have no threats.
+    std::vector<bb_player_state> ct = players;
+    ct[0].team = BB_TEAM_CT;
+    Observer other;
+    CHECK(other.Observe(world, Snapshot(1.0f, ct), Action(), false, features));
+    CHECK(Feature(features, "threat.rate") == 0.0f);
+    CHECK(Feature(features, "threat0.share") == 0.0f);
+
+    // Hosts read the rate where a player stands: 0 for the
+    // counter-terrorists, who never saw an enemy there, and unknown without
+    // threats.
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    bb_world_desc desc {};
+    desc.map_name = "room";
+    desc.bsp_data = bsp.data();
+    desc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+    desc.nav_data = nav.data();
+    desc.nav_size = static_cast<std::uint32_t>(nav.size());
+    bb_world *plain = nullptr;
+    CHECK(bb_world_create(&desc, &plain) == BB_OK);
+    CHECK(bb_world_threat_rate(plain, BB_TEAM_TERRORIST, players[0].origin) < 0.0f);
+    bb_world_destroy(plain);
+    desc.threat_data = file.data();
+    desc.threat_size = static_cast<std::uint32_t>(file.size());
+    bb_world *threatened = nullptr;
+    CHECK(bb_world_create(&desc, &threatened) == BB_OK);
+    CHECK(bb_world_threat_rate(threatened, BB_TEAM_TERRORIST, players[0].origin) == 4.0f);
+    CHECK(bb_world_threat_rate(threatened, BB_TEAM_CT, players[0].origin) == 0.0f);
+    CHECK(bb_world_threat_rate(nullptr, BB_TEAM_TERRORIST, players[0].origin) < 0.0f);
+
+    // They read its places too, the likeliest first.
+    bb_vec3 placePoint {};
+    float placeShare = 0.0f;
+    CHECK(bb_world_threat_place(threatened, BB_TEAM_TERRORIST, players[0].origin, 0, &placePoint, &placeShare) == 1);
+    CHECK(placeShare == 0.75f);
+    CHECK(bb_world_threat_place(threatened, BB_TEAM_TERRORIST, players[0].origin, 1, &placePoint, &placeShare) == 1);
+    CHECK(placeShare == 0.25f);
+    CHECK(bb_world_threat_place(threatened, BB_TEAM_TERRORIST, players[0].origin, 2, &placePoint, &placeShare) == 0);
+    CHECK(placeShare == 0.25f);
+    CHECK(bb_world_threat_place(threatened, BB_TEAM_TERRORIST, players[0].origin, BB_THREAT_PLACES, &placePoint,
+              &placeShare) == 0);
+    CHECK(bb_world_threat_place(threatened, BB_TEAM_CT, players[0].origin, 0, &placePoint, &placeShare) == 0);
+    CHECK(bb_world_threat_place(nullptr, BB_TEAM_TERRORIST, players[0].origin, 0, &placePoint, &placeShare) == 0);
+    bb_world_destroy(threatened);
+}
+
+// A lookout checks the visible place where enemies show up, not the one the
+// pillar hides; a teammate covering it, or holding it a while, leaves
+// nothing worth turning for; a fresh callout comes first.
+void TestLookout() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    ThreatCell &west = cells[0];   // terrorists in the west area
+    west.rate = 4.0f;
+    const Vec3 hidden(200.0f, 0.0f, 53.0f);
+    const Vec3 open(-200.0f, 250.0f, 53.0f);
+    west.places[0].share = 0.75f;
+    west.places[0].point = hidden;
+    west.places[1].share = 0.25f;
+    west.places[1].point = open;
+    std::string error;
+    const std::vector<std::uint8_t> file = ThreatMap::Serialize(world.MapCrc(), 1, cells);
+    CHECK(world.LoadThreats(file.data(), file.size(), error));
+
+    LookoutInput input;
+    input.team = BB_TEAM_TERRORIST;
+    input.eye = Vec3(-300.0f, 0.0f, 53.0f);
+    Lookout lookout;
+    Vec3 point;
+    CHECK(lookout.Update(world, input, point) && Length(point - open) < 1.0f);
+
+    // Standing, an angle is held 3 s, then counts as checked.
+    constexpr float HoldingSeconds = 2.5f;
+    constexpr float HeldSeconds = 3.1f;
+    input.time = HoldingSeconds;
+    CHECK(lookout.Update(world, input, point) && Length(point - open) < 1.0f);
+    input.time = HeldSeconds;
+    CHECK(!lookout.Update(world, input, point));
+
+    Lookout covered;
+    input.time = 0.0f;
+    input.teammateEyes.push_back(Vec3(-200.0f, 150.0f, 53.0f));
+    CHECK(!covered.Update(world, input, point));
+
+    const Vec3 enemyFeet(-400.0f, 250.0f, 0.0f);
+    input.callouts.push_back({ 2, enemyFeet, 0.0f });
+    CHECK(covered.Update(world, input, point) && Length2D(point - enemyFeet) < 1.0f && point.z > enemyFeet.z);
+}
+
+// An enemy behind the pillar would come round its east side: a bot looks
+// at the farthest point it sees along the walk there, at head height, and at
+// the enemy's head when it sees it.
+void TestAppearancePoint() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    world.BuildGraph();
+    constexpr float EyeAboveFeet = 53.0f;
+    const Vec3 feet(-300.0f, 0.0f, 0.0f);
+    const Vec3 eye = feet + Vec3(0.0f, 0.0f, EyeAboveFeet);
+    const Vec3 hiddenFeet(300.0f, 0.0f, 0.0f);
+    CHECK(!world.Map().LineOfSight(eye, hiddenFeet + Vec3(0.0f, 0.0f, EyeAboveFeet)));
+    Vec3 point;
+    CHECK(AppearancePoint(world, eye, feet, hiddenFeet, point));
+    constexpr float GroundTolerance = 1.0f;
+    CHECK(point.x > 0.0f && std::fabs(point.z - EyeAboveFeet) < GroundTolerance);
+    CHECK(world.Map().LineOfSight(eye, point));
+
+    const Vec3 seenFeet(-400.0f, 50.0f, 0.0f);
+    CHECK(AppearancePoint(world, eye, feet, seenFeet, point));
+    CHECK(Length(point - (seenFeet + Vec3(0.0f, 0.0f, EyeAboveFeet))) < 1.0f);
+}
+
+// A bot watches the threat place nearest its crosshair that an enemy can be
+// at: not one the enemy cannot have run to from its spawn yet, nor one a
+// teammate covers; a place off the mesh is watched on the ground nearest it.
+void TestThreatToWatch() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    // Counter-terrorists in the east area; the terrorists spawn in the west.
+    ThreatCell &east = cells[TestAreas.size() + 2];
+    east.rate = 4.0f;
+    const Vec3 far(400.0f, 80.0f, 53.0f);
+    const Vec3 corridor(0.0f, 250.0f, 53.0f);
+    east.places[0].share = 0.5f;
+    east.places[0].point = far;
+    east.places[1].share = 0.5f;
+    east.places[1].point = corridor;
+    std::string error;
+    const std::vector<std::uint8_t> file = ThreatMap::Serialize(world.MapCrc(), 1, cells);
+    CHECK(world.LoadThreats(file.data(), file.size(), error));
+
+    const bb_player_state self = Player(SelfEntity, BB_TEAM_CT, 200.0f, -50.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND);
+    ThreatWatchInput input;
+    input.team = BB_TEAM_CT;
+    input.time = 10.0f;
+    input.self = &self;
+    Vec3 point;
+    // Late in the round the place nearest the crosshair, looking east.
+    input.roundStart = 0.0f;
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - far) < 1.0f);
+    // Without a round clock nothing is ruled out.
+    input.roundStart = -1.0f;
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - far) < 1.0f);
+    // As the round starts, no terrorist can be in the east yet.
+    input.roundStart = input.time;
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - corridor) < 1.0f);
+    // A teammate south of the pillar sees the far place, not the corridor.
+    input.roundStart = 0.0f;
+    input.teammateEyes.push_back(Vec3(0.0f, -150.0f, 53.0f));
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - corridor) < 1.0f);
+    input.teammateEyes.clear();
+    // Places far off the crosshair are left alone when asked: the far place
+    // is 33 degrees to the left, the corridor 124.
+    constexpr float NarrowDegrees = 20.0f;
+    input.maxDegrees = NarrowDegrees;
+    CHECK(!ThreatToWatch(world, input, 0.15f, point));
+    input.maxDegrees = 180.0f;
+
+    // A mean head position north of the east area's edge, in mid-air.
+    east.places[0].point = Vec3(400.0f, 150.0f, 120.0f);
+    const std::vector<std::uint8_t> offMesh = ThreatMap::Serialize(world.MapCrc(), 1, cells);
+    CHECK(world.LoadThreats(offMesh.data(), offMesh.size(), error));
+    CHECK(ThreatToWatch(world, input, 0.15f, point));
+    CHECK(Length(point - Vec3(400.0f, 100.0f, 53.0f)) < 1.0f);
+}
+
+void TestThreatBuilder(const std::string &directory) {
+    const std::string snapshotPath = directory + "/features_threats.bbsnap";
+    std::string error;
+    CHECK(WriteRecording(snapshotPath, error));
+    World world("room");
+    CHECK(LoadRoom(world));
+
+    // The recorder sees the enemy ahead from the start of each of its two
+    // lives: two first sightings in the first area, over seven decisions each.
+    constexpr std::uint32_t Sightings = 2;
+    constexpr int DecisionsPerLife = 7;
+    ThreatBuilder builder(world, Sightings);
+    SnapshotReader reader;
+    CHECK(reader.Open(snapshotPath, error));
+    CHECK(builder.Add(reader, error));
+    CHECK(builder.Stats().recordings == 1);
+    CHECK(builder.Stats().decisions == 2 * DecisionsPerLife);
+    CHECK(builder.Stats().sightings == Sightings);
+
+    const std::vector<std::uint8_t> file = builder.Finish();
+    CHECK(world.LoadThreats(file.data(), file.size(), error));
+    const float minutes = 2.0f * DecisionsPerLife * DecisionSeconds / 60.0f;
+    const ThreatCell *cell = world.Threats().CellFor(BB_TEAM_TERRORIST, 0);
+    CHECK(cell != nullptr && Near(cell->rate, static_cast<float>(Sightings) / minutes, 0.1f));
+    CHECK(cell != nullptr && cell->places[0].share == 1.0f && cell->places[1].share == 0.0f);
+    CHECK(cell != nullptr && Near(cell->places[0].point.x, -200.0f) && Near(cell->places[0].point.z, 53.0f));
+    // The room is one region: every area takes it, while the other team saw nothing.
+    const ThreatCell *balcony = world.Threats().CellFor(BB_TEAM_TERRORIST, 3);
+    CHECK(balcony != nullptr && balcony->places[0].share == 1.0f);
+    CHECK(world.Threats().CellFor(BB_TEAM_CT, 0)->places[0].share == 0.0f);
+
+    // With a higher minimum the area and its region have too few.
+    ThreatBuilder strict(world, Sightings + 1);
+    SnapshotReader again;
+    CHECK(again.Open(snapshotPath, error));
+    CHECK(strict.Add(again, error));
+    const std::vector<std::uint8_t> sparse = strict.Finish();
+    CHECK(world.LoadThreats(sparse.data(), sparse.size(), error));
+    CHECK(world.Threats().CellFor(BB_TEAM_TERRORIST, 0)->rate == 0.0f);
+    std::remove(snapshotPath.c_str());
+}
+
+// A one-layer model whose outputs are its biases: it turns left at 80..110
+// degrees per second, holds forward and attacks, whatever it sees.
+constexpr int TurnBin = RateZeroBin + 7;
+constexpr float Certain = 30.0f;
+
+std::vector<std::uint8_t> ConstantModel(std::uint32_t featureVersion = FeatureVersion) {
+    std::vector<std::uint8_t> file(ModelHeaderBytes, 0);
+    std::memcpy(file.data(), "BBMODEL", 8);
+    const auto setU32 = [&file](std::size_t offset, std::uint32_t value) {
+        std::memcpy(file.data() + offset, &value, sizeof(value));
+    };
+    const auto setF32 = [&file](std::size_t offset, float value) {
+        std::memcpy(file.data() + offset, &value, sizeof(value));
+    };
+    setU32(8, ModelFileVersion);
+    setU32(12, ModelHeaderBytes);
+    setU32(16, featureVersion);
+    setU32(20, FeatureCount);
+    setU32(24, RateBinCount);
+    setU32(28, ActionButtonCount);
+    setF32(32, DecisionSeconds);
+    setU32(36, 1);
+    setU32(40, OutputCount);
+    setU32(44, RateBinEdgeCount);
+    for (int edge = 0; edge < RateBinEdgeCount; edge++) {
+        setF32(48 + 4 * static_cast<std::size_t>(edge), RateBinEdges[edge]);
+    }
+
+    std::vector<float> values(2 * FeatureCount, 0.0f);
+    std::fill(values.begin() + FeatureCount, values.end(), 1.0f);
+    const std::uint32_t sizes[2] = {
+        static_cast<std::uint32_t>(FeatureCount),
+        static_cast<std::uint32_t>(OutputCount),
+    };
+    std::vector<float> weights(static_cast<std::size_t>(FeatureCount) * OutputCount, 0.0f);
+    std::vector<float> bias(OutputCount, -Certain);
+    bias[OutputYaw + TurnBin] = Certain;
+    bias[OutputPitch + RateZeroBin] = Certain;
+    bias[OutputForward + MoveNone + 1] = Certain;
+    bias[OutputSide + MoveNone] = Certain;
+    bias[OutputButtons + ActionAttack] = Certain;
+    const auto append = [&file](const void *data, std::size_t bytes) {
+        const auto *begin = static_cast<const std::uint8_t *>(data);
+        file.insert(file.end(), begin, begin + bytes);
+    };
+    append(values.data(), values.size() * sizeof(float));
+    append(sizes, sizeof(sizes));
+    append(weights.data(), weights.size() * sizeof(float));
+    append(bias.data(), bias.size() * sizeof(float));
+    return file;
+}
+
+void TestSeenPlayers() {
+    // An enemy running +x at 1000 units a second, seen a tenth of a second late.
+    constexpr float Interp = 0.1f;
+    constexpr float Step = 0.05f;
+    constexpr float Speed = 1000.0f;
+    constexpr int EnemyEntity = SelfEntity + 1;
+    SeenPlayers seen(Interp);
+    SnapshotFrame frame;
+    const auto show = [&](float time, float enemyX, bool enemyPresent) {
+        frame.players = { Player(SelfEntity, BB_TEAM_TERRORIST, 0.0f, 0.0f, BB_PLAYER_ALIVE) };
+        if (enemyPresent) {
+            frame.players.push_back(Player(EnemyEntity, BB_TEAM_CT, enemyX, 0.0f, BB_PLAYER_ALIVE));
+        }
+
+        frame.snapshot.time = time;
+        frame.snapshot.self = 0;
+        seen.Apply(frame);
+        return enemyPresent ? frame.players[1].origin.x : 0.0f;
+    };
+
+    // Seen for less than the delay: drawn where first seen.
+    CHECK(Near(show(1.0f, 0.0f, true), 0.0f));
+    CHECK(Near(show(1.0f + Step, Speed * Step, true), 0.0f));
+    // Then a tenth of a second behind, between packets too.
+    CHECK(Near(show(1.0f + 2 * Step, 2 * Speed * Step, true), 0.0f));
+    CHECK(Near(show(1.0f + 3 * Step, 3 * Speed * Step, true), Speed * Step));
+    CHECK(Near(show(1.0f + 3.5f * Step, 3.5f * Speed * Step, true), 1.5f * Speed * Step));
+    CHECK(Near(frame.players[0].origin.x, 0.0f));
+    // A teleport shows the delay later, without sliding there.
+    CHECK(Near(show(1.0f + 4 * Step, 5000.0f, true), 2 * Speed * Step));
+    CHECK(Near(show(1.0f + 5.8f * Step, 5000.0f, true), 5000.0f));
+    // Out of sight and back: drawn where seen again.
+    show(1.0f + 7 * Step, 0.0f, false);
+    CHECK(Near(show(1.0f + 8 * Step, -300.0f, true), -300.0f));
+}
+
+void TestModel() {
+    Model model;
+    std::string error;
+    std::vector<std::uint8_t> file = ConstantModel();
+    CHECK(model.Load(file.data(), file.size(), error));
+    CHECK(model.Loaded());
+    Features features {};
+    features.fill(3.0f);
+    Outputs outputs {};
+    model.Evaluate(features, outputs);
+    CHECK(outputs[OutputYaw + TurnBin] == Certain);
+    CHECK(outputs[OutputWalk] == -Certain);
+
+    Random random(7);
+    for (int draw = 0; draw < 20; draw++) {
+        const Action action = SampleAction(outputs, random);
+        CHECK(action.yawRate >= 80.0f && action.yawRate <= 110.0f);
+        CHECK(action.pitchRate == 0.0f);
+        CHECK(action.forward == MoveNone + 1);
+        CHECK(action.side == MoveNone);
+        CHECK(!action.walk);
+        CHECK(action.buttons == (1u << ActionAttack));
+    }
+
+    // A low temperature turns a slight preference into a firm one: the
+    // forward key, a little likelier than none, is always drawn.
+    constexpr float SlightPreference = 0.5f;
+    constexpr float LowTemperature = 0.05f;
+    constexpr int Draws = 200;
+    Outputs slight {};
+    slight[OutputForward + MoveNone + 1] = SlightPreference;
+    int forwardDraws = 0;
+    int forwardDrawsCold = 0;
+    for (int draw = 0; draw < Draws; draw++) {
+        forwardDraws += SampleAction(slight, random).forward == MoveNone + 1 ? 1 : 0;
+        forwardDrawsCold += SampleAction(slight, random, LowTemperature).forward == MoveNone + 1 ? 1 : 0;
+    }
+
+    CHECK(forwardDraws < Draws);
+    CHECK(forwardDrawsCold == Draws);
+
+    // Buttons ignore the temperature: a slightly unlikely press is still
+    // drawn some of the time.
+    Outputs rarePress {};
+    rarePress[OutputButtons + ActionDuck] = -SlightPreference;
+    int duckDrawsCold = 0;
+    for (int draw = 0; draw < Draws; draw++) {
+        duckDrawsCold += (SampleAction(rarePress, random, LowTemperature).buttons & (1u << ActionDuck)) != 0 ? 1 : 0;
+    }
+
+    CHECK(duckDrawsCold > 0);
+
+    // After holding still, a low onset makes starting to turn or to press a
+    // key rarer; after acting, or without a previous action, it changes
+    // nothing. Even odds between still and the rest become 1 to 4 against.
+    constexpr float LowOnset = 0.25f;
+    constexpr int OnsetDraws = 2000;
+    Outputs even {};
+    even[OutputYaw + RateZeroBin] = std::log(static_cast<float>(RateBinCount - 1));
+    const Action still;
+    Action turning;
+    turning.yawRate = 1.0f;
+    turning.forward = MoveNone + 1;
+    int startsAfterStill = 0;
+    int startsAfterTurning = 0;
+    int startsWithoutPrevious = 0;
+    int keysAfterStill = 0;
+    int keysAfterPressing = 0;
+    Bias low;
+    low.onset = LowOnset;
+    low.yawOnset = LowOnset;
+    low.forwardOnset = LowOnset;
+    // The forward key takes its own onset: as learned, the low onset of the
+    // other channels leaves it alone.
+    Bias forwardAsLearned = low;
+    forwardAsLearned.forwardOnset = ModelOnset;
+    int forwardAsLearnedAfterStill = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        forwardAsLearnedAfterStill +=
+            SampleAction(even, random, ModelTemperature, &still, forwardAsLearned).forward != MoveNone ? 1 : 0;
+        const Action afterStill = SampleAction(even, random, ModelTemperature, &still, low);
+        const Action afterTurning = SampleAction(even, random, ModelTemperature, &turning, low);
+        startsAfterStill += afterStill.yawRate != 0.0f ? 1 : 0;
+        startsAfterTurning += afterTurning.yawRate != 0.0f ? 1 : 0;
+        startsWithoutPrevious += SampleAction(even, random, ModelTemperature, nullptr, low).yawRate != 0.0f ? 1 : 0;
+        keysAfterStill += afterStill.forward != MoveNone ? 1 : 0;
+        keysAfterPressing += afterTurning.forward != MoveNone ? 1 : 0;
+    }
+
+    // Expected shares: 1/5 after holding still, 1/2 otherwise; 1/3 and 2/3
+    // for the movement key, whose two other classes start it.
+    constexpr int Tolerance = OnsetDraws / 20;
+    CHECK(std::abs(startsAfterStill - OnsetDraws / 5) < Tolerance);
+    CHECK(std::abs(startsAfterTurning - OnsetDraws / 2) < Tolerance);
+    CHECK(std::abs(startsWithoutPrevious - OnsetDraws / 2) < Tolerance);
+    CHECK(std::abs(keysAfterStill - OnsetDraws / 3) < Tolerance);
+    CHECK(std::abs(keysAfterPressing - OnsetDraws * 2 / 3) < Tolerance);
+    CHECK(std::abs(forwardAsLearnedAfterStill - OnsetDraws * 2 / 3) < Tolerance);
+
+    // A yaw onset above 1 starts turns sooner and leaves the keys as learned:
+    // with a yaw onset of 4, turning is 4 to 1. A forward factor of 1/2 makes
+    // forward half as likely as each other class: 1 in 5.
+    constexpr float HighYawOnset = 4.0f;
+    constexpr float HalfForward = 0.5f;
+    Bias eagerBias;
+    eagerBias.yawOnset = HighYawOnset;
+    Bias reluctantBias;
+    reluctantBias.forward = HalfForward;
+    int turnsEager = 0;
+    int keysEager = 0;
+    int forwardReluctant = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        const Action eager = SampleAction(even, random, ModelTemperature, &still, eagerBias);
+        turnsEager += eager.yawRate != 0.0f ? 1 : 0;
+        keysEager += eager.forward != MoveNone ? 1 : 0;
+        forwardReluctant += SampleAction(even, random, ModelTemperature, nullptr, reluctantBias).forward == MoveNone + 1
+            ? 1 : 0;
+    }
+
+    CHECK(std::abs(turnsEager - OnsetDraws * 4 / 5) < Tolerance);
+    CHECK(std::abs(keysEager - OnsetDraws * 2 / 3) < Tolerance);
+    CHECK(std::abs(forwardReluctant - OnsetDraws / 5) < Tolerance);
+
+    // An attack onset scales the odds of starting to fire, not of firing on:
+    // at even odds, an onset of 1/4 makes it 1 in 5 after a decision that did
+    // not fire, and leaves it 1 in 2 after one that did or without one.
+    Bias steady;
+    steady.attackOnset = LowOnset;
+    Action firing;
+    firing.buttons = 1u << ActionAttack;
+    int firesAfterStill = 0;
+    int firesAfterFiring = 0;
+    int firesWithoutPrevious = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        const auto fires = [](const Action &action) {
+            return (action.buttons & (1u << ActionAttack)) != 0 ? 1 : 0;
+        };
+        firesAfterStill += fires(SampleAction(even, random, ModelTemperature, &still, steady));
+        firesAfterFiring += fires(SampleAction(even, random, ModelTemperature, &firing, steady));
+        firesWithoutPrevious += fires(SampleAction(even, random, ModelTemperature, nullptr, steady));
+    }
+
+    CHECK(std::abs(firesAfterStill - OnsetDraws / 5) < Tolerance);
+    CHECK(std::abs(firesAfterFiring - OnsetDraws / 2) < Tolerance);
+    CHECK(std::abs(firesWithoutPrevious - OnsetDraws / 2) < Tolerance);
+
+    // A forward release scales the odds of letting go of forward after a
+    // decision that held it: with even odds over the three classes, a release
+    // of 1/4 leaves forward held 4 times in 9 rather than 1 in 3.
+    Outputs keys {};
+    Bias holding;
+    holding.forwardRelease = LowOnset;
+    Action forward;
+    forward.forward = MoveNone + 1;
+    int releasesAfterForward = 0;
+    int releasesAfterStill = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        releasesAfterForward += SampleAction(keys, random, ModelTemperature, &forward, holding).forward == MoveNone ? 1 : 0;
+        releasesAfterStill += SampleAction(keys, random, ModelTemperature, &still, holding).forward == MoveNone ? 1 : 0;
+    }
+
+    CHECK(std::abs(releasesAfterForward - OnsetDraws / 9) < Tolerance);
+    CHECK(std::abs(releasesAfterStill - OnsetDraws / 3) < Tolerance);
+
+    // A look bias scales the odds of turning toward its point at rates that
+    // do not pass it within DefaultLookSeconds against the other turns, and
+    // leaves holding still as likely as it was: 20 degrees to the left
+    // allows up to 80 degrees a second, the seven bins from 2 to 110. With
+    // the yaw held still half the time and even odds among the 36 turns, a
+    // look of 4 weighs those seven 28 against 29 for the other turns: 14 in
+    // 57 of all draws. The pitch, with no point, stays as learned.
+    constexpr float LookDegrees = 20.0f;
+    constexpr float LookFactor = 4.0f;
+    constexpr float SlowestPastLook = 110.0f;
+    constexpr int TurnBins = RateBinCount - 1;
+    Outputs halfStill {};
+    halfStill[static_cast<std::size_t>(OutputYaw + RateZeroBin)] = std::log(static_cast<float>(TurnBins));
+    Bias looking;
+    looking.look = LookFactor;
+    looking.lookYaw = LookDegrees;
+    int turnsTowards = 0;
+    int stills = 0;
+    int pitchesUp = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        const Action action = SampleAction(halfStill, random, ModelTemperature, nullptr, looking);
+        turnsTowards += action.yawRate > 0.0f && action.yawRate < SlowestPastLook ? 1 : 0;
+        stills += action.yawRate == 0.0f ? 1 : 0;
+        pitchesUp += action.pitchRate > 0.0f ? 1 : 0;
+    }
+
+    CHECK(std::abs(turnsTowards - OnsetDraws * 14 / 57) < Tolerance);
+    CHECK(std::abs(stills - OnsetDraws / 2) < Tolerance);
+
+    // A shorter look time allows faster turns: over a tenth of a second, 20
+    // degrees allows up to 200 degrees a second, the ten bins from 2 to 270,
+    // which a look of 4 weighs 40 against 26: 20 in 66 of all draws.
+    constexpr float QuickLookSeconds = 0.1f;
+    constexpr float SlowestPastQuickLook = 270.0f;
+    looking.lookSeconds = QuickLookSeconds;
+    int quickTowards = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        const float yawRate = SampleAction(halfStill, random, ModelTemperature, nullptr, looking).yawRate;
+        quickTowards += yawRate > 0.0f && yawRate < SlowestPastQuickLook ? 1 : 0;
+    }
+
+    CHECK(std::abs(quickTowards - OnsetDraws * 20 / 66) < Tolerance);
+
+    // A pitch hold scales the odds of holding the pitch still while there is
+    // a point to pitch to: held still half the time, a hold of 1/2 leaves
+    // it still 1 time in 3. With no point, it stays as learned.
+    constexpr float PitchHold = 0.5f;
+    Outputs pitchHalfStill {};
+    pitchHalfStill[static_cast<std::size_t>(OutputPitch + RateZeroBin)] = std::log(static_cast<float>(TurnBins));
+    Bias settling;
+    settling.lookPitch = LookDegrees;
+    settling.lookPitchHold = PitchHold;
+    int pitchStills = 0;
+    int pitchStillsWithoutPoint = 0;
+    Bias pointless = settling;
+    pointless.lookPitch = 0.0f;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        pitchStills += SampleAction(pitchHalfStill, random, ModelTemperature, nullptr, settling).pitchRate == 0.0f;
+        pitchStillsWithoutPoint +=
+            SampleAction(pitchHalfStill, random, ModelTemperature, nullptr, pointless).pitchRate == 0.0f;
+    }
+
+    CHECK(std::abs(pitchStills - OnsetDraws / 3) < Tolerance);
+    CHECK(std::abs(pitchStillsWithoutPoint - OnsetDraws / 2) < Tolerance);
+
+    // A spin bias scales the odds of every yaw rate one way: at even odds,
+    // a spin of 1/4 to the right leaves 18 rates to the left, holding still
+    // and 18 quarters to the right, turning right 4.5 in 23.5.
+    constexpr float SpinFactor = 0.25f;
+    constexpr float SpinRight = -1.0f;
+    Bias spinning;
+    spinning.spin = SpinFactor;
+    spinning.spinYaw = SpinRight;
+    int turnsRight = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        turnsRight += SampleAction(keys, random, ModelTemperature, nullptr, spinning).yawRate < 0.0f ? 1 : 0;
+    }
+
+    CHECK(std::abs(turnsRight * 47 - OnsetDraws * 9) < Tolerance * 47);
+
+    // Quiet pitch: at even odds, every pitch rate but holding still at half
+    // its odds and those of 110 degrees a second or more (11 bins a side) at
+    // half that again leave holding still 2 in 27.
+    constexpr float FastPitchRate = 110.0f;
+    Bias quietPitch;
+    quietPitch.pitchMove = 0.5f;
+    quietPitch.fastPitch = 0.5f;
+    quietPitch.fastPitchRate = FastPitchRate;
+    int pitchHeld = 0;
+    for (int draw = 0; draw < OnsetDraws; draw++) {
+        pitchHeld += SampleAction(keys, random, ModelTemperature, nullptr, quietPitch).pitchRate == 0.0f ? 1 : 0;
+    }
+
+    CHECK(std::abs(pitchHeld * 27 - OnsetDraws * 2) < Tolerance * 27);
+
+    // A rate drawn in the bin of the last one, 270 to 360 degrees a second,
+    // stays within three tenths of the bin of it; others are drawn anywhere.
+    constexpr float CarriedRate = 300.0f;
+    constexpr float BinLow = 270.0f;
+    constexpr float BinHigh = 360.0f;
+    constexpr float Carry = 0.7f;
+    Action turningOn;
+    turningOn.yawRate = CarriedRate;
+    int sameBin = 0;
+    bool carried = true;
+    for (int draw = 0; draw < OnsetDraws * 4; draw++) {
+        const float rate = SampleAction(keys, random, ModelTemperature, &turningOn).yawRate;
+        if (rate >= BinLow && rate < BinHigh) {
+            sameBin++;
+            carried = carried && rate >= Carry * CarriedRate + (1.0f - Carry) * BinLow - 0.01f
+                && rate <= Carry * CarriedRate + (1.0f - Carry) * BinHigh + 0.01f;
+        }
+    }
+
+    CHECK(sameBin > 0 && carried);
+    CHECK(std::abs(pitchesUp - OnsetDraws * RateBinEdgeCount / RateBinCount) < Tolerance);
+
+    // The situation helpers read the features they name.
+    Features situation {};
+    CHECK(!KnowsEnemy(situation));
+    situation[static_cast<std::size_t>(FeatureIndex("enemy3.present"))] = 1.0f;
+    CHECK(KnowsEnemy(situation));
+    CHECK(!SeesEnemy(situation));
+    constexpr float WallDistance = 80.0f;
+    constexpr float HalfRay = 0.5f;
+    CHECK(FacesWall(situation, WallDistance));
+    situation[static_cast<std::size_t>(FeatureIndex("ray.eye0"))] = HalfRay;
+    CHECK(!FacesWall(situation, WallDistance));
+
+    // The remembered enemy was last seen 2.5 s ago.
+    situation[static_cast<std::size_t>(FeatureIndex("enemy3.age"))] = 0.5f;
+    constexpr float RecentSeconds = 0.5f;
+    constexpr float LongerSeconds = 3.0f;
+    CHECK(!SawEnemyWithin(situation, RecentSeconds));
+    CHECK(SawEnemyWithin(situation, LongerSeconds));
+
+    // A bot travels while it has a route to a goal region it is not in.
+    CHECK(!Travelling(situation));
+    situation[static_cast<std::size_t>(FeatureIndex("intent.known"))] = 1.0f;
+    CHECK(Travelling(situation));
+    situation[static_cast<std::size_t>(FeatureIndex("intent.in_region"))] = 1.0f;
+    CHECK(!Travelling(situation));
+
+    // The aim error is that of the nearest enemy in sight: 3-4-5 degrees for
+    // the second enemy, while the first is remembered, not seen.
+    CHECK(VisibleEnemyAimError(situation) < 0.0f);
+    situation[static_cast<std::size_t>(FeatureIndex("enemy3.visible"))] = 1.0f;
+    situation[static_cast<std::size_t>(FeatureIndex("enemy3.aim_yaw"))] = 3.0f / 180.0f;
+    situation[static_cast<std::size_t>(FeatureIndex("enemy3.aim_pitch"))] = -4.0f / 90.0f;
+    situation[static_cast<std::size_t>(FeatureIndex("enemy4.visible"))] = 1.0f;
+    situation[static_cast<std::size_t>(FeatureIndex("enemy4.aim_yaw"))] = 0.5f;
+    situation[static_cast<std::size_t>(FeatureIndex("enemy0.present"))] = 1.0f;
+    CHECK(Near(VisibleEnemyAimError(situation), 5.0f));
+    float enemyYaw = 0.0f;
+    float enemyPitch = 0.0f;
+    CHECK(VisibleEnemyAim(situation, enemyYaw, enemyPitch));
+    CHECK(Near(enemyYaw, 3.0f) && Near(enemyPitch, -4.0f));
+
+    // The same seed draws the same numbers.
+    Random first(42);
+    Random second(42);
+    CHECK(first.Next() == second.Next());
+    const float uniform = first.Uniform();
+    CHECK(uniform >= 0.0f && uniform < 1.0f);
+
+    // Models for other features, truncated or padded files and non-finite
+    // weights are refused.
+    const std::vector<std::uint8_t> other = ConstantModel(FeatureVersion + 1);
+    CHECK(!model.Load(other.data(), other.size(), error));
+    CHECK(!model.Loaded());
+    CHECK(!model.Load(file.data(), file.size() - 1, error));
+    file.push_back(0);
+    CHECK(!model.Load(file.data(), file.size(), error));
+    file.pop_back();
+    const float infinity = INFINITY;
+    std::memcpy(file.data() + file.size() - sizeof(float), &infinity, sizeof(infinity));
+    CHECK(!model.Load(file.data(), file.size(), error));
+    CHECK(!model.Load(nullptr, 0, error));
+}
+
+void TestLearnedBot(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = ConstantModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    const std::uint8_t garbage[] = { 0 };
+    bb_model *broken = nullptr;
+    CHECK(bb_model_create(garbage, sizeof(garbage), &broken) == BB_INVALID_MODEL);
+    CHECK(broken == nullptr);
+
+    // A learned bot needs map data and a model.
+    bb_world_desc worldDesc {};
+    worldDesc.map_name = "room";
+    bb_world *bare = nullptr;
+    CHECK(bb_world_create(&worldDesc, &bare) == BB_OK);
+    bb_bot_desc botDesc {};
+    botDesc.policy = BB_POLICY_LEARNED;
+    botDesc.model = model;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(bare, &botDesc, &bot) == BB_INVALID_ARGUMENT);
+    bb_world_destroy(bare);
+
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    worldDesc.bsp_data = bsp.data();
+    worldDesc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+    worldDesc.nav_data = nav.data();
+    worldDesc.nav_size = static_cast<std::uint32_t>(nav.size());
+    bb_world *world = nullptr;
+    CHECK(bb_world_create(&worldDesc, &world) == BB_OK);
+    botDesc.model = nullptr;
+    CHECK(bb_bot_create(world, &botDesc, &bot) == BB_INVALID_ARGUMENT);
+    botDesc.model = model;
+    const std::string rolloutPath = directory + "/features_tests.bbroll";
+    bb_recorder *recorder = nullptr;
+    CHECK(bb_recorder_create((directory + "/missing/features_tests.bbroll").c_str(), &recorder)
+        == BB_INVALID_ARGUMENT);
+    CHECK(bb_recorder_create(rolloutPath.c_str(), &recorder) == BB_OK);
+    botDesc.recorder = recorder;
+    CHECK(bb_bot_create(world, &botDesc, &bot) == BB_OK);
+    CHECK(bb_bot_policy(bot) == BB_POLICY_LEARNED);
+    // Nothing to credit before the first decision.
+    constexpr float EarlyReward = 5.0f;
+    bb_bot_reward(bot, EarlyReward);
+
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f,
+        BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND) };
+    players[0].view_angles = bb_vec3 { 10.0f, 90.0f, 0.0f };
+    bb_snapshot snapshot = Snapshot(1.0f, players);
+    snapshot.fallback.msec = 10;
+    snapshot.fallback.side_move = 123.0f;
+    bb_command command {};
+    CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+    CHECK(command.view_angles.y >= 90.8f && command.view_angles.y <= 91.1f);
+    CHECK(Near(command.view_angles.x, 10.0f));
+    CHECK(Near(command.forward_move, 400.0f));
+    CHECK(command.side_move == 0.0f);
+    // The model always fires, but a bot holds fire with no enemy in sight.
+    CHECK(command.buttons == InForward);
+    CHECK(command.msec == 10);
+    constexpr float FirstReward = 2.0f;
+    bb_bot_reward(bot, FirstReward / 2.0f);
+    bb_bot_reward(bot, FirstReward / 2.0f);
+    bb_bot_overrule(bot, BB_PART_MOVE);
+
+    // An enemy up and to the left, in the same visibility leaf.
+    constexpr float EnemySightTime = 1.05f;
+    players.push_back(Player(EnemyEntity, BB_TEAM_CT, -200.0f, 200.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+    snapshot = Snapshot(EnemySightTime, players);
+    snapshot.fallback.msec = 10;
+    CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+    CHECK(command.buttons == (InAttack | InForward));
+    players.pop_back();
+    constexpr float SecondReward = -1.0f;
+    bb_bot_reward(bot, SecondReward);
+
+    // The dead run the host's command.
+    players[0].flags = 0;
+    snapshot = Snapshot(1.1f, players);
+    snapshot.fallback.side_move = 123.0f;
+    CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+    CHECK(command.side_move == 123.0f);
+
+    bb_bot_destroy(bot);
+    bb_recorder_destroy(recorder);
+    bb_recorder_destroy(nullptr);
+
+    // Two decisions of one life, the second its last; the first drew fire
+    // with no enemy in sight, and the host moved the bot meanwhile.
+    const std::vector<std::uint8_t> rollout = ReadFile(rolloutPath);
+    CHECK(rollout.size() == RolloutHeaderBytes + 2 * RolloutRecordBytes);
+    if (rollout.size() == RolloutHeaderBytes + 2 * RolloutRecordBytes) {
+        CHECK(std::memcmp(rollout.data(), "BBROLL", 6) == 0);
+        CHECK(U32(rollout, 8) == RolloutFileVersion);
+        CHECK(U32(rollout, 24) == static_cast<std::uint32_t>(OutputCount));
+        CHECK(U32(rollout, 28) == RolloutRecordBytes);
+        constexpr std::size_t RewardOffset = 8;
+        constexpr std::size_t ButtonsOffset = 21;
+        constexpr std::size_t FlagsOffset = 22;
+        constexpr std::size_t OverruledOffset = 23;
+        const std::size_t first = RolloutHeaderBytes;
+        const std::size_t second = first + RolloutRecordBytes;
+        CHECK(U32(rollout, first) == U32(rollout, second));
+        CHECK(F32(rollout, first + RewardOffset) == FirstReward);
+        CHECK(F32(rollout, second + RewardOffset) == SecondReward);
+        CHECK((rollout[first + ButtonsOffset] & (1u << ActionAttack)) != 0);
+        CHECK(rollout[first + FlagsOffset] == RolloutFireHeld);
+        CHECK(rollout[second + FlagsOffset] == RolloutEnd);
+        CHECK(rollout[first + OverruledOffset] == BB_PART_MOVE);
+        CHECK(rollout[second + OverruledOffset] == 0);
+    }
+
+    std::remove(rolloutPath.c_str());
+    bb_world_destroy(world);
+    bb_model_destroy(model);
+    bb_model_destroy(nullptr);
+}
+
+// A coordinator file: one layer of zeros, every region as likely.
+std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatureVersion) {
+    constexpr char Magic[8] = { 'B', 'B', 'T', 'E', 'A', 'M', '\0', '\0' };
+    constexpr std::uint32_t Layers = 1;
+    constexpr std::uint32_t Inputs = TeamInputFeatures;
+    std::vector<std::uint8_t> file(Magic, Magic + sizeof(Magic));
+    for (const std::uint32_t value : { TeamModelFileVersion, static_cast<std::uint32_t>(TeamModelHeaderBytes),
+             featureVersion, static_cast<std::uint32_t>(TeamGlobalFeatures),
+             static_cast<std::uint32_t>(TeamRegionFeatures), Layers }) {
+        botbrain_fixture::PutS32(file, static_cast<std::int32_t>(value));
+    }
+
+    botbrain_fixture::PutF32(file, TeamStaySeconds);
+    botbrain_fixture::PutF32(file, TeamDecisionSeconds);
+    file.resize(TeamModelHeaderBytes, 0);
+    for (std::uint32_t index = 0; index < 2 * Inputs; index++) {
+        botbrain_fixture::PutF32(file, 0.0f);
+    }
+
+    botbrain_fixture::PutS32(file, static_cast<std::int32_t>(Inputs));
+    botbrain_fixture::PutS32(file, 1);
+    for (std::uint32_t index = 0; index < Inputs + 1; index++) {
+        botbrain_fixture::PutF32(file, 0.0f);
+    }
+
+    return file;
+}
+
+void TestTeam() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    CHECK(world.RegionCount() == 1);
+
+    // Coordinator files must have this build's features; they fit any map.
+    std::string error;
+    TeamModel model;
+    const std::vector<std::uint8_t> file = TeamModelFile();
+    CHECK(model.Load(file.data(), file.size(), error));
+    TeamModel refused;
+    const std::vector<std::uint8_t> stale = TeamModelFile(TeamFeatureVersion + 1);
+    CHECK(!refused.Load(stale.data(), stale.size(), error));
+    const std::vector<std::uint8_t> cut(file.begin(), file.end() - sizeof(float));
+    CHECK(!refused.Load(cut.data(), cut.size(), error));
+    CHECK(!refused.Loaded());
+
+    // A terrorist looking along +x at a counter-terrorist, the pillar out of
+    // the way, and a teammate behind it.
+    constexpr float Lane = 300.0f;
+    constexpr float Apart = 200.0f;
+    constexpr int TeammateEntity = SelfEntity + 2;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -Apart, Lane, BB_PLAYER_ALIVE),
+        Player(SelfEntity + 1, BB_TEAM_CT, Apart, Lane, BB_PLAYER_ALIVE),
+        Player(TeammateEntity, BB_TEAM_TERRORIST, -Apart, -Lane, BB_PLAYER_ALIVE) };
+    const auto count = static_cast<std::uint32_t>(players.size());
+
+    // A round starts when its timer is set back, as spectators see it.
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    TeamMemory memory(BB_TEAM_TERRORIST);
+    bb_round_state round {};
+    round.time_remaining = FreezeLeft;
+    memory.Update(world, players.data(), count, round, 1.0f);
+    CHECK(!memory.RoundLive());
+    round.time_remaining = RoundLeft;
+    memory.Update(world, players.data(), count, round, 2.0f);
+    CHECK(memory.RoundLive());
+    CHECK(memory.RoundStart() == 2.0f);
+
+    // What one player sees the whole team knows; teammates already sent
+    // somewhere count where they were sent.
+    // In the room's one region, things in it weigh fully, and as near as
+    // their walk to it.
+    std::vector<float> global(TeamGlobalFeatures);
+    std::vector<float> values(TeamRegionFeatures);
+    std::vector<int> assigned = { -1, -1, 0 };
+    memory.Describe(world, players.data(), count, 0, assigned.data(), 2.0f, global.data(), values.data());
+    CHECK(global[0] == 1.0f);
+    CHECK(global[static_cast<std::size_t>(TeamRoundFeatures + 5)] == 1.0f);   // a rifle
+    CHECK(values[TeamRegionSelf] == 1.0f);
+    CHECK(values[TeamRegionDistance] == 0.0f);
+    CHECK(Near(values[TeamRegionEnemies], 1.0f));
+    CHECK(Near(values[TeamRegionTeammates], 0.2f));
+    CHECK(Near(values[TeamRegionAssigned], 0.2f));
+    CHECK(Near(values[TeamRegionEnemiesNear], 1.0f));
+    CHECK(Near(values[TeamRegionTeammatesNear], 0.2f));
+
+    // Looking away, the sighting fades: by a factor of e in ten seconds.
+    constexpr float LaterSeconds = 10.0f;
+    players[0].view_angles.y = 180.0f;
+    memory.Update(world, players.data(), count, round, 2.0f + LaterSeconds);
+    memory.Describe(world, players.data(), count, 0, assigned.data(), 2.0f + LaterSeconds, global.data(),
+        values.data());
+    CHECK(Near(values[TeamRegionEnemies], std::exp(-1.0f)));
+
+    // The last enemy dies: the team notes where, and the round is over.
+    players[1].flags = 0;
+    memory.Update(world, players.data(), count, round, 13.0f);
+    CHECK(!memory.RoundLive());
+    memory.Describe(world, players.data(), count, 0, assigned.data(), 13.0f, global.data(), values.data());
+    CHECK(Near(values[TeamRegionEnemyDeaths], 1.0f));
+    CHECK(values[TeamRegionEnemies] == 0.0f);
+
+    // The coordinator sends its own team's live players, and only in a live
+    // round: bots where it draws, people where they likely head. With one
+    // region, even a bot's spawn's region is the only place to go.
+    players[1].flags = BB_PLAYER_ALIVE;
+    players[2].flags |= BB_PLAYER_BOT;
+    Coordinator coordinator(BB_TEAM_TERRORIST, 1);
+    round.time_remaining = FreezeLeft;
+    coordinator.Update(world, model, players.data(), count, round, 20.0f);
+    CHECK(coordinator.Destination(SelfEntity) == -1);
+    round.time_remaining = RoundLeft;
+    coordinator.Update(world, model, players.data(), count, round, 21.0f);
+    CHECK(coordinator.Destination(SelfEntity) == 0);
+    CHECK(coordinator.Destination(TeammateEntity) == 0);
+    CHECK(coordinator.Destination(SelfEntity + 1) == -1);
+    CHECK(coordinator.Destination(0) == -1);
+
+    bb_coordinator *handle = nullptr;
+    CHECK(bb_coordinator_create(nullptr, file.data(), static_cast<std::uint32_t>(file.size()), BB_TEAM_TERRORIST, 0,
+              &handle)
+        == BB_INVALID_ARGUMENT);
+    CHECK(handle == nullptr);
+    CHECK(bb_coordinator_destination(nullptr, SelfEntity, nullptr) == -1);
+}
+
+void TestCallouts() {
+    World world("room");
+    CHECK(LoadRoom(world));
+
+    // A terrorist looking away from a counter-terrorist that fires, and a
+    // teammate in the far corner.
+    constexpr float FacingAway = 180.0f;
+    constexpr float Corner = 450.0f;
+    constexpr int TeammateEntity = EnemyEntity + 1;
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -200.0f, 300.0f, BB_PLAYER_ALIVE),
+        Player(EnemyEntity, BB_TEAM_CT, Corner, Corner, BB_PLAYER_ALIVE | BB_PLAYER_FIRING),
+        Player(TeammateEntity, BB_TEAM_TERRORIST, -Corner, -Corner, BB_PLAYER_ALIVE) };
+    players[0].view_angles.y = FacingAway;
+    const auto count = static_cast<std::uint32_t>(players.size());
+    bb_round_state round {};
+    round.time_remaining = FreezeLeft;
+
+    // No callouts outside a live round; inside one the firing enemy is
+    // heard by the player near it, at its feet.
+    TeamMemory memory(BB_TEAM_TERRORIST);
+    std::vector<Callout> callouts;
+    memory.Update(world, players.data(), count, round, 1.0f);
+    memory.Callouts(callouts);
+    CHECK(callouts.empty());
+    round.time_remaining = RoundLeft;
+    memory.Update(world, players.data(), count, round, 2.0f);
+    memory.Callouts(callouts);
+    CHECK(callouts.size() == 1);
+    CHECK(callouts[0].entity == EnemyEntity);
+    CHECK(callouts[0].time == 2.0f);
+    CHECK(Near(callouts[0].position.z, PlayerZ - StandingHalfHeight));
+
+    // Only the teammate in the far corner would hear it from here: too far.
+    {
+        std::vector<bb_player_state> far = players;
+        far[0].flags = 0;
+        far[2].view_angles.y = FacingAway;
+        TeamMemory distant(BB_TEAM_TERRORIST);
+        round.time_remaining = FreezeLeft;
+        distant.Update(world, far.data(), count, round, 1.0f);
+        round.time_remaining = RoundLeft;
+        distant.Update(world, far.data(), count, round, 2.0f);
+        distant.Callouts(callouts);
+        CHECK(callouts.empty());
+        memory.Callouts(callouts);
+    }
+
+    // The bot hears the callout: an enemy it remembers but does not see,
+    // which it may not fire at.
+    Observer observer;
+    Features features {};
+    Action previous;
+    CHECK(observer.Observe(world, Snapshot(2.0f, players), previous, false, features, &callouts));
+    CHECK(Feature(features, "enemy0.present") == 1.0f);
+    CHECK(Feature(features, "enemy0.visible") == 0.0f);
+    CHECK(!observer.SawEnemyWithin(2.0f, 1.0f));
+    Vec3 head;
+    float age = 0.0f;
+    CHECK(!observer.LostEnemy(world, 2.0f, 1.0f, head, age));
+
+    // Dead enemies are not called out.
+    players[1].flags = 0;
+    memory.Update(world, players.data(), count, round, 3.0f);
+    memory.Callouts(callouts);
+    CHECK(callouts.empty());
+}
+
+// A teammate in a fight (the counter-terrorist keeps the round going) draws
+// the nearest bots that are not there already;
+// once the fight is over they are no longer needed, and a teammate's death
+// draws them again.
+void TestSupport() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int NearBotEntity = EnemyEntity + 1;
+    constexpr int CounterEntity = EnemyEntity + 2;
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    constexpr std::uint32_t Bot = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, 300.0f, 0.0f, Bot),
+        Player(EnemyEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_FIRING),
+        Player(NearBotEntity, BB_TEAM_TERRORIST, -300.0f, 50.0f, Bot),
+        Player(CounterEntity, BB_TEAM_CT, 450.0f, 450.0f, BB_PLAYER_ALIVE) };
+    const auto count = static_cast<std::uint32_t>(players.size());
+    bb_round_state round {};
+    round.time_remaining = FreezeLeft;
+    Coordinator coordinator(BB_TEAM_TERRORIST);
+    const TeamModel model;
+    coordinator.Update(world, model, players.data(), count, round, 1.0f);
+    Vec3 feet;
+    CHECK(!coordinator.Support(SelfEntity, feet));
+    round.time_remaining = RoundLeft;
+    coordinator.Update(world, model, players.data(), count, round, 2.0f);
+    CHECK(coordinator.Support(SelfEntity, feet) && Near(feet.x, -400.0f) && Near(feet.y, 0.0f));
+    CHECK(!coordinator.Support(NearBotEntity, feet));
+
+    constexpr float AfterFight = 7.0f;
+    players[1].flags = BB_PLAYER_ALIVE;
+    coordinator.Update(world, model, players.data(), count, round, AfterFight);
+    CHECK(!coordinator.Support(SelfEntity, feet));
+    players[1].flags = 0;
+    coordinator.Update(world, model, players.data(), count, round, AfterFight + 1.0f);
+    CHECK(coordinator.Support(SelfEntity, feet) && Near(feet.x, -400.0f));
+}
+
+// With 45 s left, the bomb not down and a terrorist carrying it, the
+// terrorists take the bomb site; not earlier, not without a carrier, not
+// once it is planted, and never the counter-terrorists.
+void TestExecute() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    constexpr float LateLeft = 40.0f;
+    constexpr std::uint32_t Carrier = BB_PLAYER_ALIVE | BB_PLAYER_BOT | BB_PLAYER_HAS_BOMB;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, Carrier),
+        Player(EnemyEntity, BB_TEAM_CT, 400.0f, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT) };
+    const auto count = static_cast<std::uint32_t>(players.size());
+    const TeamModel model;
+    Coordinator terrorists(BB_TEAM_TERRORIST);
+    Coordinator counters(BB_TEAM_CT);
+    bb_round_state round {};
+    round.time_remaining = FreezeLeft;
+    terrorists.Update(world, model, players.data(), count, round, 1.0f);
+    counters.Update(world, model, players.data(), count, round, 1.0f);
+    round.time_remaining = RoundLeft;
+    terrorists.Update(world, model, players.data(), count, round, 2.0f);
+    counters.Update(world, model, players.data(), count, round, 2.0f);
+    Vec3 site;
+    CHECK(!terrorists.Execute(site));
+
+    round.time_remaining = LateLeft;
+    terrorists.Update(world, model, players.data(), count, round, 3.0f);
+    counters.Update(world, model, players.data(), count, round, 3.0f);
+    CHECK(terrorists.Execute(site) && Length(site - world.GoalAt(GoalFirstObjective).point) < 1.0f);
+    CHECK(!counters.Execute(site));
+
+    players[0].flags = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+    terrorists.Update(world, model, players.data(), count, round, 4.0f);
+    CHECK(!terrorists.Execute(site));
+    players[0].flags = Carrier;
+    round.flags = BB_ROUND_BOMB_PLANTED;
+    terrorists.Update(world, model, players.data(), count, round, 5.0f);
+    CHECK(!terrorists.Execute(site));
+}
+
+// A counter-terrorist near the planted bomb waits for a teammate while the
+// rest are far and time allows; not with a teammate beside it, not too far
+// out, not with too little time, and never a terrorist.
+void TestRetake() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int TeammateEntity = EnemyEntity + 1;
+    constexpr float NearX = 700.0f;
+    constexpr float FarX = 3000.0f;
+    constexpr float BesideX = 900.0f;
+    constexpr float PlentySeconds = 30.0f;
+    constexpr float ShortSeconds = 15.0f;
+    constexpr float DefuseSeconds = 10.0f;
+    constexpr std::uint32_t Live = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_CT, NearX, 0.0f, Live),
+        Player(TeammateEntity, BB_TEAM_CT, FarX, 0.0f, Live),
+        Player(EnemyEntity, BB_TEAM_TERRORIST, 0.0f, 0.0f, Live) };
+    const auto count = static_cast<std::uint32_t>(players.size());
+    const TeamModel model;
+    Coordinator counters(BB_TEAM_CT);
+    Coordinator terrorists(BB_TEAM_TERRORIST);
+    bb_round_state round {};
+    round.flags = BB_ROUND_BOMB_PLANTED;
+    counters.Update(world, model, players.data(), count, round, 1.0f);
+    terrorists.Update(world, model, players.data(), count, round, 1.0f);
+    const Vec3 bomb = FeetPosition(players[2]);
+    Vec3 hold;
+    CHECK(counters.Retake(SelfEntity, bomb, PlentySeconds, DefuseSeconds, hold)
+        && Length(hold - FeetPosition(players[0])) < 1.0f);
+    CHECK(!counters.Retake(TeammateEntity, bomb, PlentySeconds, DefuseSeconds, hold));
+    CHECK(!counters.Retake(SelfEntity, bomb, ShortSeconds, DefuseSeconds, hold));
+    CHECK(!terrorists.Retake(EnemyEntity, bomb, PlentySeconds, DefuseSeconds, hold));
+
+    players[1] = Player(TeammateEntity, BB_TEAM_CT, BesideX, 0.0f, Live);
+    counters.Update(world, model, players.data(), count, round, 2.0f);
+    CHECK(!counters.Retake(SelfEntity, bomb, PlentySeconds, DefuseSeconds, hold));
+}
+
+// Counter-terrorists far from a site where the team sees two enemies go
+// there; the near ones stay, and nobody goes once the bomb is down or the
+// callouts are old.
+void TestRotate() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int SecondEnemyEntity = EnemyEntity + 1;
+    constexpr int NearEntity = EnemyEntity + 2;
+    constexpr int FarEntity = EnemyEntity + 3;
+    constexpr float FarX = -1600.0f;
+    constexpr float LaterSeconds = 30.0f;
+    constexpr std::uint32_t Live = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+    // The team hears the enemies fire.
+    constexpr std::uint32_t Firing = Live | BB_PLAYER_FIRING;
+    std::vector<bb_player_state> players = { Player(EnemyEntity, BB_TEAM_TERRORIST, 300.0f, 0.0f, Firing),
+        Player(SecondEnemyEntity, BB_TEAM_TERRORIST, 450.0f, 50.0f, Firing),
+        Player(NearEntity, BB_TEAM_CT, -300.0f, 0.0f, Live), Player(FarEntity, BB_TEAM_CT, FarX, 0.0f, Live) };
+    const auto count = static_cast<std::uint32_t>(players.size());
+    const TeamModel model;
+    Coordinator counters(BB_TEAM_CT);
+    Coordinator terrorists(BB_TEAM_TERRORIST);
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    bb_round_state round {};
+    round.time_remaining = FreezeLeft;
+    counters.Update(world, model, players.data(), count, round, 0.5f);
+    terrorists.Update(world, model, players.data(), count, round, 0.5f);
+    round.time_remaining = RoundLeft;
+    counters.Update(world, model, players.data(), count, round, 1.0f);
+    terrorists.Update(world, model, players.data(), count, round, 1.0f);
+    Vec3 site;
+    CHECK(counters.Rotate(FarEntity, site) && Length(site - world.GoalAt(GoalFirstObjective).point) < 1.0f);
+    CHECK(!counters.Rotate(NearEntity, site));
+    CHECK(!terrorists.Rotate(EnemyEntity, site));
+
+    // Quiet since, out of sight: the callouts grow old.
+    players[0].flags = Live;
+    players[1].flags = Live;
+    counters.Update(world, model, players.data(), count, round, LaterSeconds);
+    CHECK(!counters.Rotate(FarEntity, site));
+
+    players[0].flags = Firing;
+    players[1].flags = Firing;
+    round.flags = BB_ROUND_BOMB_PLANTED;
+    counters.Update(world, model, players.data(), count, round, LaterSeconds + 1.0f);
+    CHECK(!counters.Rotate(FarEntity, site));
+}
+
+// The terrorist bot nearest a dropped bomb fetches it and keeps the role,
+// unless a person of its team stands by it; a counter-terrorist bot guards
+// it once its team has seen it; every terrorist bot guards a planted bomb.
+void TestBombRoles() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float Lane = 300.0f;
+    constexpr float BombX = 200.0f;
+    constexpr int NearEntity = 3;
+    constexpr int FarEntity = 4;
+    constexpr int GuardEntity = 5;
+    constexpr int PersonEntity = 6;
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    constexpr std::uint32_t Bot = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+    std::vector<bb_player_state> players = { Player(NearEntity, BB_TEAM_TERRORIST, 100.0f, Lane, Bot),
+        Player(FarEntity, BB_TEAM_TERRORIST, -400.0f, Lane, Bot),
+        Player(GuardEntity, BB_TEAM_CT, -300.0f, Lane, Bot) };
+    // The counter-terrorist looks away from the bomb at first.
+    players[2].view_angles.y = 180.0f;
+    const TeamModel model;
+    Coordinator terrorists(BB_TEAM_TERRORIST);
+    Coordinator counters(BB_TEAM_CT);
+    bb_round_state round {};
+    float time = 1.0f;
+    const auto update = [&]() {
+        const auto count = static_cast<std::uint32_t>(players.size());
+        terrorists.Update(world, model, players.data(), count, round, time);
+        counters.Update(world, model, players.data(), count, round, time);
+        time += 0.5f;
+    };
+
+    round.time_remaining = FreezeLeft;
+    update();
+    round.time_remaining = RoundLeft;
+    update();
+    CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_NONE);
+
+    round.flags = BB_ROUND_BOMB_LOOSE;
+    round.bomb = { BombX, Lane, PlayerZ };
+    update();
+    CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_FETCH);
+    CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_NONE);
+    CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_NONE);
+
+    // The fetcher keeps its role as another bot comes nearer.
+    players[0].origin.x = -350.0f;
+    players[1].origin.x = 150.0f;
+    players[2].view_angles.y = 0.0f;
+    update();
+    CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_FETCH);
+    CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_NONE);
+    CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_GUARD_LOOSE);
+
+    // A person by the bomb picks it up.
+    players.push_back(Player(PersonEntity, BB_TEAM_TERRORIST, BombX, Lane - 100.0f, BB_PLAYER_ALIVE));
+    update();
+    CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_NONE);
+    CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_NONE);
+    players.pop_back();
+
+    round.flags = BB_ROUND_BOMB_PLANTED;
+    update();
+    CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_GUARD_PLANTED);
+    CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_GUARD_PLANTED);
+    CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_NONE);
+}
+
+void TestLostEnemy() {
+    World world("room");
+    CHECK(LoadRoom(world));
+
+    // An enemy in view goes behind the pillar: the bot knows where its head
+    // was, but saw it there itself only until then.
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, Alive),
+        Player(EnemyEntity, BB_TEAM_CT, -200.0f, 200.0f, Alive) };
+    Observer observer;
+    Features features {};
+    Action previous;
+    constexpr float Start = 10.0f;
+    constexpr float Hidden = 0.25f;
+    CHECK(observer.Observe(world, Snapshot(Start, players), previous, false, features));
+    Vec3 head;
+    float age = 0.0f;
+    CHECK(!observer.LostEnemy(world, Start, 1.0f, head, age));
+    CHECK(observer.SawEnemyWithin(Start, 0.5f));
+
+    players[1].origin = bb_vec3 { 200.0f, 0.0f, PlayerZ };
+    CHECK(observer.Observe(world, Snapshot(Start + Hidden, players), previous, true, features));
+    CHECK(observer.LostEnemy(world, Start + Hidden, 1.0f, head, age));
+    CHECK(Near(age, Hidden));
+    CHECK(Near(head.x, -200.0f));
+    CHECK(Near(head.y, 200.0f));
+    CHECK(!observer.LostEnemy(world, Start + 2.0f, 1.0f, head, age));
+
+    // The bot aims at its head: straight ahead, 45 degrees to the left.
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    AimTowards(players[0], head, yaw, pitch);
+    CHECK(Near(yaw, 45.0f, 0.01f));
+    CHECK(Near(pitch, 0.0f, 0.01f));
+
+    // Bullets cross open space; none pierce the 64-unit pillar, and a knife
+    // or pistol goes through no wall at all.
+    constexpr int Ak47 = 28;
+    constexpr int Awp = 18;
+    constexpr int Knife = 29;
+    const Vec3 eye(-400.0f, 0.0f, PlayerZ);
+    CHECK(BulletReaches(world, eye, Vec3(-200.0f, 200.0f, PlayerZ), Ak47));
+    CHECK(BulletReaches(world, eye, Vec3(-200.0f, 200.0f, PlayerZ), Knife));
+    CHECK(!BulletReaches(world, eye, Vec3(200.0f, 0.0f, PlayerZ), Ak47));
+    CHECK(!BulletReaches(world, eye, Vec3(200.0f, 0.0f, PlayerZ), Awp));
+    CHECK(!BulletReaches(world, eye, Vec3(200.0f, 0.0f, PlayerZ), Knife));
+    World empty("empty");
+    CHECK(!BulletReaches(empty, eye, Vec3(-200.0f, 200.0f, PlayerZ), Ak47));
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const std::string directory = argc > 1 ? argv[1] : ".";
+    TestLayout();
+    TestRateBins();
+    TestActions();
+    TestHalf();
+    TestObserver();
+    TestCallouts();
+    TestSupport();
+    TestExecute();
+    TestRetake();
+    TestRotate();
+    TestBombRoles();
+    TestLostEnemy();
+    TestExport(directory);
+    TestThreatFiles();
+    TestLookout();
+    TestAppearancePoint();
+    TestThreatToWatch();
+    TestThreatBuilder(directory);
+    TestSeenPlayers();
+    TestModel();
+    TestLearnedBot(directory);
+    TestTeam();
+
+    if (g_failures != 0) {
+        std::fprintf(stderr, "%d feature check(s) failed\n", g_failures);
+        return 1;
+    }
+
+    std::puts("features: all checks passed");
+    return 0;
+}
