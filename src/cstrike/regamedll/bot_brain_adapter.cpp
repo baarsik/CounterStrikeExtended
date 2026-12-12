@@ -57,11 +57,9 @@ cvar_t cv_bot_brain_onset = { g_botBrainOnsetCVarName, g_botBrainOnsetCVarDefaul
 char g_botBrainPaceCVarName[] = "bot_brain_pace";
 char g_botBrainPaceCVarDefault[] = "1";
 cvar_t cv_bot_brain_pace = { g_botBrainPaceCVarName, g_botBrainPaceCVarDefault, 0, 0.0f, nullptr };
-// Learned bots record their decisions, and what came of them, for learning
-// from play (tools/botbrain_rl.py) while this holds a path prefix: each map
-// writes <prefix><map>-<n>.bbroll. Empty records nothing.
-// Whether learned bots go where their team's coordinator sends them, on maps
-// with one (maps/<map>.bbteam); 0 leaves it to ZBot.
+// Whether learned bots go where their team's coordinator sends them
+// (botbrain/coordinator.bbteam, one for every map with navigation); 0 leaves
+// it to ZBot.
 char g_botBrainTeamCVarName[] = "bot_brain_team";
 char g_botBrainTeamCVarDefault[] = "1";
 cvar_t cv_bot_brain_team = { g_botBrainTeamCVarName, g_botBrainTeamCVarDefault, 0, 0.0f, nullptr };
@@ -81,6 +79,9 @@ char g_botBrainLookoutCVarName[] = "bot_brain_lookout";
 char g_botBrainLookoutCVarDefault[] = "1";
 cvar_t cv_bot_brain_lookout = { g_botBrainLookoutCVarName, g_botBrainLookoutCVarDefault, 0, 0.0f, nullptr };
 
+// Learned bots record their decisions, and what came of them, for learning
+// from play (tools/botbrain_rl.py) while this holds a path prefix: each map
+// writes <prefix><map>-<n>.bbroll. Empty records nothing.
 char g_botBrainRolloutCVarName[] = "bot_brain_rollout";
 char g_botBrainRolloutCVarDefault[] = "";
 cvar_t cv_bot_brain_rollout = { g_botBrainRolloutCVarName, g_botBrainRolloutCVarDefault, 0, 0.0f, nullptr };
@@ -595,24 +596,32 @@ bb_intent DescribeIntent(BrainSlot &slot, CBot *bot, const bb_player_state &self
             csBot->KeepPathProgress();
         }
 
+        // The goal lies reach along the path; the way left is measured along
+        // it too, as a route measures it, since a path end beyond a wall or a
+        // floor is farther than it looks.
         float travelled = 0.0f;
-        point = start;
+        bool goalPlaced = false;
+        Vector along = start;
         for (int node = segment; node < pathLength; node++) {
             const Vector &next = csBot->GetPathPosition(node);
-            const float step = (next - point).Length();
-            if (travelled + step >= reach) {
-                point = step > 0.0f ? point + (next - point) * ((reach - travelled) / step) : point;
-                break;
+            const float step = (next - along).Length();
+            if (!goalPlaced && travelled + step >= reach) {
+                point = step > 0.0f ? along + (next - along) * ((reach - travelled) / step) : along;
+                goalPlaced = true;
             }
 
             travelled += step;
-            point = next;
+            along = next;
+        }
+
+        if (!goalPlaced) {
+            point = along;
         }
 
         slot.hasGoal = true;
         slot.goal = point;
         slot.goalTime = now;
-        slot.pathEndDistance = (csBot->GetPathPosition(pathLength - 1) - feet).Length();
+        slot.pathEndDistance = nearest + travelled;
     } else if (slot.hasGoal && now - slot.goalTime < PathGapSeconds) {
         bb_route_set_destination(slot.route, nullptr);
         slot.pathEndDistance = -1.0f;
@@ -1398,7 +1407,12 @@ void LoadCoordinators(const std::string &mapName) {
                 CoordinatorSeeds[index],
                 &g_coordinators[index])
             != BB_OK) {
-            g_coordinators[index] = nullptr;
+            // Neither team is led when either cannot be.
+            for (bb_coordinator *&coordinator : g_coordinators) {
+                bb_coordinator_destroy(coordinator);
+                coordinator = nullptr;
+            }
+
             CONSOLE_ECHO("bot_brain: botbrain/coordinator.bbteam is not a coordinator for this build or %s has no "
                          "navigation\n",
                 mapName.c_str());

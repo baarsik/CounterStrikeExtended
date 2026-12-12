@@ -434,11 +434,11 @@ qboolean Host_FilterTime( float time )
 	realtime += static_cast<float>( time * sys_timescale.value );
 	if ( g_bIsDedicatedServer )
 	{
-		if ( command_line_ticrate == -1 )
-        {
+        if ( command_line_ticrate == -1 ) {
             command_line_ticrate = COM_CheckParm( "-sys_ticrate" );
             ApplyCommandLineTimescale();
         }
+
 		float tickRate = sys_ticrate.value;
 		if ( command_line_ticrate > 0 )
 			tickRate = static_cast<float>( std::atof( com_argv[command_line_ticrate + 1] ) );

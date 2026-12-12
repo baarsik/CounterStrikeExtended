@@ -1502,7 +1502,7 @@ index 02a8281..775fbe6 100644
  #if defined __INTEL_COMPILER
  	#define FUNC_TARGET(x)
 diff --git a/regamedll/game_shared/bot/bot.cpp b/regamedll/game_shared/bot/bot.cpp
-index 52d1f4d..520e39c 100644
+index 52d1f4d..371098d 100644
 --- a/regamedll/game_shared/bot/bot.cpp
 +++ b/regamedll/game_shared/bot/bot.cpp
 @@ -1,4 +1,5 @@
@@ -1511,24 +1511,23 @@ index 52d1f4d..520e39c 100644
  
  // Nasty Hack.  See client.cpp/ClientCommand()
  const char *BotArgs[4] = {};
-@@ -77,8 +78,15 @@ void CBot::BotThink()
+@@ -77,6 +78,15 @@ void CBot::BotThink()
  			ResetCommand();
  			Update();
  		}
--		ExecuteCommand();
 +
 +		// CSE: bots running the learned policy send commands on its own clock
-+		if (!BotBrain_SetsCommandRate(this))
++		if (!BotBrain_SetsCommandRate(this)) {
 +			ExecuteCommand();
- 	}
++		}
++	}
 +
 +	// CSE: every 10 ms, as a player's client does, with ZBot's latest plan
-+	if (BotBrain_SetsCommandRate(this) && BotBrain_CommandDue(this))
-+		ExecuteCommand();
++	if (BotBrain_SetsCommandRate(this) && BotBrain_CommandDue(this)) {
+ 		ExecuteCommand();
+ 	}
  }
- 
- void CBot::MoveForward()
-@@ -285,6 +293,9 @@ void CBot::ExecuteCommand()
+@@ -285,6 +295,9 @@ void CBot::ExecuteCommand()
  		botCmd.buttons     = m_buttonFlags;
  		botCmd.impulse     = 0;
  		botCmd.viewangles  = pev->v_angle;
