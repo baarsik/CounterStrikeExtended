@@ -44,7 +44,7 @@ Set `CSE_METAL_FRAME_STATS=/absolute/path/counters.csv` to collect opt-in cumula
 per-presentation counters and CPU timings. Difference consecutive rows for frame costs;
 `frame` identifies the latest recorder segment, since effects can split capture segments.
 Counts include scene/effect draws, submissions, render/copy passes, scene resolves, uploaded
-bytes, blocking fence waits, visible-window drawable misses, sampled-texture patches and preparation/stream allocations/evictions. Cache/working byte columns are
+bytes, blocking fence waits, visible-window drawable misses, unready prefetched drawables, sampled-texture patches and preparation/stream allocations/evictions. Cache/working byte columns are
 instantaneous submission sizes; other counters are cumulative. Timings measure CPU preparation, encoding, waiting and
 presentation, not GPU execution. Leave this variable unset for performance measurements.
 Debug groups identify legacy scene/HUD and radar/backdrop encoding. Diagnostics introduce
@@ -67,6 +67,14 @@ and runs of missing drawables to the console. If a window temporarily reports ze
 size, including before its visible flag updates during a transition, scene work
 is submitted and the last retained presentation remains readable until a
 nonzero size returns.
+With VSync off, a helper thread waits in `nextDrawable` and keeps one drawable ready
+through the provider patch's drawable source, and presentation takes it without
+waiting for a drawable or for a presentation still in flight. When none is ready the
+frame is not presented, as an OpenGL swap without VSync would not wait, and the
+`drawables_not_ready` counter records the skip. Windows keep the layer's default
+drawable pool. With VSync on, presentation waits for the next drawable as before.
+The session fixture checks that an uncapped window presents through the nonblocking
+acquisition and that VSync returns to the waiting one.
 `metal-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
 
 These fixtures exercise the production CPU preparation, recorder/backend and actual

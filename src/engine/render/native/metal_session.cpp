@@ -360,6 +360,7 @@ struct MetalSession::Impl {
     bool vsync = true;
     int defaultDrawableCount = 0;
     int drawableCount = 0;
+    std::unique_ptr<MetalDrawableSource> drawableSource;
     PresentationStatus presentation;
     std::uint64_t serial = 0;
     std::size_t streamIndex = 0;
@@ -1519,6 +1520,7 @@ bool MetalSession::Initialize(SDL_Window* window, bool debug, std::string& error
         state.window = window;
         state.defaultDrawableCount = MetalDrawableCount(window);
         state.drawableCount = state.defaultDrawableCount;
+        state.drawableSource = std::make_unique<MetalDrawableSource>(window);
     }
     state.vertex = state.Shader("LegacyVertex", SDL_GPU_SHADERSTAGE_VERTEX);
     state.worldVertex = state.Shader("LegacyWorldVertex", SDL_GPU_SHADERSTAGE_VERTEX);
@@ -1553,7 +1555,7 @@ bool MetalSession::Initialize(SDL_Window* window, bool debug, std::string& error
                 "sampled_texture_expirations,sampled_texture_capacity_evictions,"
                 "sampled_texture_byte_limit_evictions,sampled_texture_resident_count,sampled_texture_resident_bytes,"
                 "color_only_scene_passes,single_texture_vertex_bytes,two_texture_eligible_vertex_bytes,"
-                "other_vertex_bytes,drawable_misses,sampled_texture_patches\n");
+                "other_vertex_bytes,drawable_misses,sampled_texture_patches,drawables_not_ready\n");
         }
     }
     const auto fallback = [](std::array<std::uint8_t, 4> rgba) {
@@ -2416,11 +2418,19 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
         }
         state.vsync = vsync;
     }
+    // Without VSync, presentation takes a drawable only when the helper thread has one ready, as an
+    // OpenGL swap without VSync does not wait. With VSync, waiting for the drawable paces frames.
+    if (state.drawableSource) {
+        state.drawableSource->SetPrefetching(!vsync);
+    }
+    const bool prefetching = state.drawableSource && state.drawableSource->Prefetching();
     if (state.defaultDrawableCount > kDoubleBufferedDrawables) {
         constexpr auto untitled = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS;
         const bool titledImmediate = !vsync && (SDL_GetWindowFlags(state.window) & untitled) == 0;
         // A two-drawable pool substantially reduces waits on titled immediate-mode Cocoa windows.
-        const int requested = titledImmediate ? kDoubleBufferedDrawables : state.defaultDrawableCount;
+        // A prefetching source does not wait on the render thread and keeps the default pool.
+        const bool doubleBuffered = titledImmediate && !prefetching;
+        const int requested = doubleBuffered ? kDoubleBufferedDrawables : state.defaultDrawableCount;
         if (state.drawableCount != requested && SDL_WaitForGPUIdle(state.device) &&
             SetMetalDrawableCount(state.window, requested)) {
             state.drawableCount = requested;
@@ -2572,14 +2582,21 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
         Uint32 acquiredHeight = 0;
         {
             Impl::Timer drawableTimer(state.diagnosticsEnabled ? &state.counters.drawableWaitMs : nullptr);
-            if (!SDL_WaitAndAcquireGPUSwapchainTexture(command, state.window, &swapchain, &acquiredWidth,
-                &acquiredHeight)) {
+            // A prefetching acquisition also skips, rather than waits for, a presentation still in flight.
+            const auto acquire = prefetching ? SDL_AcquireGPUSwapchainTexture : SDL_WaitAndAcquireGPUSwapchainTexture;
+            if (!acquire(command, state.window, &swapchain, &acquiredWidth, &acquiredHeight)) {
                 DeviceFailure(error, "Acquire Metal swapchain image");
                 return retireFailure();
             }
         }
         presentation.attempted = true;
-        if (swapchain) {
+        if (prefetching) {
+            // The helper thread reports drawables the layer failed to supply; an unready one is a skip.
+            presentation.consecutiveDrawableMisses = state.drawableSource->ConsecutiveMisses();
+            if (!swapchain && state.diagnosticsEnabled) {
+                ++state.counters.drawablesNotReady;
+            }
+        } else if (swapchain) {
             presentation.consecutiveDrawableMisses = 0;
         } else {
             ++presentation.consecutiveDrawableMisses;
@@ -2629,7 +2646,7 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
             "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"
             "%.6f,%.6f,%.6f,%.6f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"
             "%.6f,%d,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%zu,%zu,"
-            "%llu,%llu,%llu,%llu,%llu,%llu\n",
+            "%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
             static_cast<unsigned long long>(state.serial), static_cast<unsigned long long>(c.drawPackets),
             static_cast<unsigned long long>(c.gpuDraws), static_cast<unsigned long long>(c.effectDraws),
             static_cast<unsigned long long>(c.commandBuffers), static_cast<unsigned long long>(c.renderPasses),
@@ -2664,7 +2681,8 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
             static_cast<unsigned long long>(c.twoTextureEligibleVertexBytes),
             static_cast<unsigned long long>(c.otherVertexBytes),
             static_cast<unsigned long long>(c.drawableMisses),
-            static_cast<unsigned long long>(c.sampledTexturePatches));
+            static_cast<unsigned long long>(c.sampledTexturePatches),
+            static_cast<unsigned long long>(c.drawablesNotReady));
         // Counters are cumulative, so callers can difference consecutive rows without per-frame reset races.
     }
     if (presentResolve) {
@@ -2900,6 +2918,8 @@ void MetalSession::Shutdown() {
             SDL_ReleaseGPUShader(state.device, fragment);
         }
     }
+    // Stop the drawable helper before SDL gives up the window's layer.
+    state.drawableSource.reset();
     if (state.window) {
         SDL_ReleaseWindowFromGPUDevice(state.device, state.window);
     }
