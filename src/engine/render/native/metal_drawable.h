@@ -35,6 +35,8 @@ public:
     bool Prefetching() const;
     // Consecutive requests for which the layer supplied no drawable, on either thread.
     std::uint64_t ConsecutiveMisses() const;
+    // Requests the helper thread has made since construction for which the layer supplied no drawable.
+    std::uint64_t HelperMisses() const;
 
     struct Impl;
 

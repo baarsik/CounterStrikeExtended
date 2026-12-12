@@ -361,6 +361,8 @@ struct MetalSession::Impl {
     int defaultDrawableCount = 0;
     int drawableCount = 0;
     std::unique_ptr<MetalDrawableSource> drawableSource;
+    // Helper-thread drawable misses already added to the cumulative drawable miss counter.
+    std::uint64_t countedHelperMisses = 0;
     PresentationStatus presentation;
     std::uint64_t serial = 0;
     std::size_t streamIndex = 0;
@@ -2593,9 +2595,14 @@ bool MetalSession::Present(bool vsync, bool preserveAspect, std::string& error) 
         if (prefetching) {
             // The helper thread reports drawables the layer failed to supply; an unready one is a skip.
             presentation.consecutiveDrawableMisses = state.drawableSource->ConsecutiveMisses();
-            if (!swapchain && state.diagnosticsEnabled) {
-                ++state.counters.drawablesNotReady;
+            const auto helperMisses = state.drawableSource->HelperMisses();
+            if (state.diagnosticsEnabled) {
+                state.counters.drawableMisses += helperMisses - state.countedHelperMisses;
+                if (!swapchain) {
+                    ++state.counters.drawablesNotReady;
+                }
             }
+            state.countedHelperMisses = helperMisses;
         } else if (swapchain) {
             presentation.consecutiveDrawableMisses = 0;
         } else {

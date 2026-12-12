@@ -71,10 +71,13 @@ With VSync off, a helper thread waits in `nextDrawable` and keeps one drawable r
 through the provider patch's drawable source, and presentation takes it without
 waiting for a drawable or for a presentation still in flight. When none is ready the
 frame is not presented, as an OpenGL swap without VSync would not wait, and the
-`drawables_not_ready` counter records the skip. Windows keep the layer's default
+`drawables_not_ready` counter records the skip. Each request the helper makes that the layer
+answers with no drawable counts in `drawable_misses`, so compositor failures stay apart from
+ordinary prefetch latency. Windows keep the layer's default
 drawable pool. With VSync on, presentation waits for the next drawable as before.
 The session fixture checks that an uncapped window presents through the nonblocking
-acquisition and that VSync returns to the waiting one.
+acquisition, that helper requests the layer answers with no drawable count as drawable
+misses, and that VSync returns to the waiting one.
 `metal-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
 
 These fixtures exercise the production CPU preparation, recorder/backend and actual

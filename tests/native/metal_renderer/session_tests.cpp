@@ -3,13 +3,25 @@
 #include "radar_renderer_gpu.h"
 #include "surface_mesh.h"
 #include <SDL3/SDL.h>
+#include <objc/runtime.h>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <dlfcn.h>
 #include <iostream>
 #include <limits>
 #include <vector>
 using namespace cse::render;
+
+namespace {
+std::atomic<unsigned> missingLayerDrawables{0};
+
+// Replaces -[CAMetalLayer nextDrawable] while the fixture models a compositor that supplies no drawable.
+void* MissingLayerDrawable(void*, SEL) {
+    ++missingLayerDrawables;
+    return nullptr;
+}
+}
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -2018,6 +2030,34 @@ int main() {
     CHECK(session.Diagnostics().drawableMisses == 1);
     CHECK(session.Diagnostics().drawablesNotReady == presentationProbe.nonblockingCalls - 1);
     CHECK(session.LastPresentation().consecutiveDrawableMisses == 0);
+    // Drawables the layer fails to supply to the helper thread are drawable misses, not unready drawables.
+    {
+        auto* nextDrawable = class_getInstanceMethod(objc_getClass("CAMetalLayer"), sel_registerName("nextDrawable"));
+        CHECK(nextDrawable);
+        const auto missesBefore = session.Diagnostics().drawableMisses;
+        constexpr unsigned kHelperMisses = 3;
+        const IMP original = method_setImplementation(nextDrawable, reinterpret_cast<IMP>(&MissingLayerDrawable));
+        for (int attempt = 0; attempt < kPrefetchPresentations && missingLayerDrawables < kHelperMisses; ++attempt) {
+            CHECK(session.Present(false, true, error));
+            SDL_Delay(kPrefetchPollMilliseconds);
+        }
+        method_setImplementation(nextDrawable, original);
+        CHECK(missingLayerDrawables >= kHelperMisses);
+        // Present until the helper supplies a drawable again, which also ends its run of misses.
+        presentationProbe = {};
+        presentationProbe.active = true;
+        for (int attempt = 0; attempt < kPrefetchPresentations && presentationProbe.nonblockingAcquisitions == 0;
+            ++attempt) {
+            CHECK(session.Present(false, true, error));
+            if (presentationProbe.nonblockingAcquisitions == 0) {
+                SDL_Delay(kPrefetchPollMilliseconds);
+            }
+        }
+        presentationProbe.active = false;
+        CHECK(presentationProbe.nonblockingAcquisitions == 1);
+        CHECK(session.Diagnostics().drawableMisses - missesBefore == missingLayerDrawables);
+        CHECK(session.LastPresentation().consecutiveDrawableMisses == 0);
+    }
     // Titled windows keep the default drawable pool while prefetching.
     CHECK(MetalDrawableCount(window) == defaultDrawableCount);
     CHECK(session.ReadPresentedPixels(0, 0, 32, 16, 4, 1, presented.data(), error));

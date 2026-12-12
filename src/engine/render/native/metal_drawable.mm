@@ -79,6 +79,7 @@ struct MetalDrawableSource::Impl {
     bool prefetching = false;
     bool stopping = false;
     std::atomic<std::uint64_t> consecutiveMisses{0};
+    std::atomic<std::uint64_t> helperMisses{0};
     std::thread thread;
 
     // The helper thread keeps one drawable ready while prefetching. A drawable released without
@@ -101,6 +102,7 @@ struct MetalDrawableSource::Impl {
             std::unique_lock<std::mutex> lock(mutex);
             if (!drawable) {
                 ++consecutiveMisses;
+                ++helperMisses;
                 wake.wait_for(lock, kMissRetryDelay, [this]() {
                     return stopping;
                 });
@@ -205,6 +207,10 @@ bool MetalDrawableSource::Prefetching() const {
 
 std::uint64_t MetalDrawableSource::ConsecutiveMisses() const {
     return impl_->consecutiveMisses;
+}
+
+std::uint64_t MetalDrawableSource::HelperMisses() const {
+    return impl_->helperMisses;
 }
 }
 }
