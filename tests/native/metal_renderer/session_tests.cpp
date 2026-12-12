@@ -3,6 +3,7 @@
 #include "radar_renderer_gpu.h"
 #include "surface_mesh.h"
 #include <SDL3/SDL.h>
+#include <array>
 #include <cstdlib>
 #include <dlfcn.h>
 #include <iostream>
@@ -1385,6 +1386,29 @@ void AllocationRecovery(MetalSession& session, std::string& error) {
     CHECK(session.Finish(error));
 }
 
+void StreamSubmissionLimit(MetalSession& session, std::string& error) {
+    // Mirrors the session's per-submission stream limit. Metal fails a command buffer that references tens of
+    // thousands of buffers, and every later submission with it, so many small uploads split across submissions.
+    constexpr std::size_t kStreamsPerSubmission = 1024;
+    constexpr std::size_t kFullSubmissions = 3;
+    const std::array<float, 4> vertex{{1, 2, 3, 4}};
+    SDL_GPUBufferBinding binding{};
+    CHECK(session.Finish(error));
+    session.EnableDiagnostics(true);
+    const auto& counters = session.Diagnostics();
+    for (std::size_t index = 0; index < kStreamsPerSubmission; ++index) {
+        CHECK(session.UploadEffectVertices(vertex.data(), sizeof(vertex), binding, error));
+    }
+    CHECK(counters.commandBuffers == 0);
+    for (std::size_t index = kStreamsPerSubmission; index < kStreamsPerSubmission * kFullSubmissions + 1; ++index) {
+        CHECK(session.UploadEffectVertices(vertex.data(), sizeof(vertex), binding, error));
+    }
+    CHECK(counters.commandBuffers == kFullSubmissions);
+    CHECK(session.Finish(error));
+    CHECK(counters.commandBuffers == kFullSubmissions + 1);
+    session.EnableDiagnostics(false);
+}
+
 int main() {
     std::string error;
     CHECK(SDL_Init(SDL_INIT_VIDEO));
@@ -1414,6 +1438,7 @@ int main() {
     TextureRegionPatches(session, error);
     TextureCacheRecency(session, error);
     AllocationRecovery(session, error);
+    StreamSubmissionLimit(session, error);
     FrameSnapshot frame;
     frame.info.width = 16;
     frame.info.height = 16;
