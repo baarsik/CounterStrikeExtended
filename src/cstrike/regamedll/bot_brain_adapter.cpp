@@ -1970,13 +1970,15 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             if (!slot.zbotMoves) {
                 overruled |= SteerAlongRoute(slot, cmd);
             }
-        } else if (ZBotFinishesTask(csBot, slot)) {
-            MoveLikeZBot(zbotCommand, cmd);
+        } else if (!LateToDefuse(csBot, slot) && !csBot->IsEscapingFromBomb() && WaitForRetake(csBot, slot, cmd)) {
+            // The first counter-terrorist to reach the bomb waits for the rest
+            // there too, unless the defuse cannot wait.
             slot.blocked = false;
             slot.stalled = false;
             slot.zbotMoves = false;
             overruled |= BB_PART_MOVE;
-        } else if (WaitForRetake(csBot, slot, cmd)) {
+        } else if (ZBotFinishesTask(csBot, slot)) {
+            MoveLikeZBot(zbotCommand, cmd);
             slot.blocked = false;
             slot.stalled = false;
             slot.zbotMoves = false;
@@ -2012,6 +2014,11 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
                 DefuseButtons(csBot, slot, DisciplinedButtons(csBot, cmd.buttons, zbotButtons), zbotCommand.buttons);
             if (((buttons ^ cmd.buttons) & IN_ATTACK) != 0 || csBot->IsUsingSniperRifle() || csBot->IsUsingGrenade()) {
                 overruled |= BB_PART_FIRE;
+            }
+
+            // On the way to defuse, reload and use are not the policy's.
+            if (((buttons ^ cmd.buttons) & (IN_RELOAD | IN_USE)) != 0) {
+                overruled |= BB_PART_BUTTONS;
             }
 
             cmd.buttons = static_cast<unsigned short>(buttons);
