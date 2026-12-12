@@ -25,6 +25,10 @@ namespace cse {
 namespace render {
 namespace {
 constexpr std::size_t kMaximumStreamingBytes = 128 * 1024 * 1024;
+// Each stream chunk owns up to three buffers. Metal rejects a command buffer that references tens of
+// thousands of allocations as out of memory, and every later submission then fails as well, so a frame
+// that streams thousands of small uploads, such as a map build, splits them across submissions.
+constexpr std::size_t kMaximumStreamsPerSubmission = 1024;
 struct CacheBudget {
     std::size_t textureBytes;
     std::size_t textureEntries;
@@ -500,6 +504,9 @@ struct MetalSession::Impl {
     }
 
     Stream* NextStream(std::string& error, std::size_t bytes) {
+        if (command && streams[streamIndex].cursor >= kMaximumStreamsPerSubmission && !Submit(error)) {
+            return nullptr;
+        }
         if (!UploadCommands(bytes, error)) {
             return nullptr;
         }
