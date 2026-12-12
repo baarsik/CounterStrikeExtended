@@ -102,6 +102,11 @@ foreach(directory IN LISTS children)
     continue()
   endif()
   add_subdirectory("${directory}" "${CMAKE_BINARY_DIR}/targets/${target}")
+  get_target_property(target_kind ${target} TYPE)
+  if(target_kind STREQUAL "STATIC_LIBRARY")
+    # Static libraries have no runtime output; the modules linking them report them.
+    continue()
+  endif()
   get_target_property(target_source_dir ${target} SOURCE_DIR)
   # A derived native export file may be absent precisely because the caller is
   # regenerating it. Original x86 definition inputs still must exist.

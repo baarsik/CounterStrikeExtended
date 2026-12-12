@@ -1,0 +1,536 @@
+#include "bot.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+#include "lookout.h"
+
+namespace cse::botbrain {
+
+namespace {
+
+bool IsFinite(const bb_vec3 &value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+}
+
+} // namespace
+
+bool IsSupportedPolicy(bb_policy policy) {
+    return policy == BB_POLICY_PASSTHROUGH || policy == BB_POLICY_LEARNED;
+}
+
+bool IsValidSnapshot(const bb_snapshot &snapshot) {
+    if (!std::isfinite(snapshot.time)) {
+        return false;
+    }
+
+    if (snapshot.player_count == 0 || snapshot.players == nullptr || snapshot.self >= snapshot.player_count) {
+        return false;
+    }
+
+    if ((snapshot.intent.flags & BB_INTENT_GOAL) != 0 && !IsFinite(snapshot.intent.goal)) {
+        return false;
+    }
+
+    // Positions index the map's grids; a non-finite one must not reach them.
+    for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
+        const bb_player_state &player = snapshot.players[index];
+        if (!IsFinite(player.origin) || !IsFinite(player.velocity) || !IsFinite(player.view_angles)
+            || !IsFinite(player.punch_angles)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IsValidCommand(const bb_command &command) {
+    return IsFinite(command.view_angles) && std::isfinite(command.forward_move) && std::isfinite(command.side_move)
+        && std::isfinite(command.up_move);
+}
+
+bb_result Bot::Think(const bb_snapshot &snapshot, bb_command &command, const std::vector<Callout> *callouts,
+    float roundStart) {
+    if (!IsValidSnapshot(snapshot)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    const bool learned = m_policy == BB_POLICY_LEARNED && m_model != nullptr;
+    const bb_command next = learned ? ThinkLearned(snapshot, callouts, roundStart) : snapshot.fallback;
+
+    // The host keeps its own command whenever the result is unusable, so a
+    // policy can never send non-finite input into player movement.
+    if (!IsValidCommand(next)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    command = next;
+    return BB_OK;
+}
+
+Bot::~Bot() {
+    // A bot that goes away alive cuts its episode short; it does not end it.
+    FinishRecord(false);
+}
+
+void Bot::Reward(float reward) {
+    if (m_recording && std::isfinite(reward)) {
+        m_record.reward += reward;
+    }
+}
+
+void Bot::Overrule(std::uint32_t parts) {
+    if (m_recording) {
+        m_record.overruled = static_cast<std::uint8_t>(m_record.overruled | parts);
+    }
+}
+
+void Bot::FinishRecord(bool end) {
+    if (!m_recording) {
+        return;
+    }
+
+    if (end) {
+        m_record.flags = static_cast<std::uint8_t>(m_record.flags | RolloutEnd);
+        m_inEpisode = false;
+    }
+
+    m_recorder->Write(m_record);
+    m_recording = false;
+}
+
+void Bot::Forget() {
+    FinishRecord(true);
+    m_observer.Reset();
+    m_action = Action();
+    m_hasDecision = false;
+    m_decisionTime = 0.0f;
+    m_turns.fill(0.0f);
+    m_turnIndex = 0;
+    m_sweep = 0.0f;
+    m_drawnWalk = false;
+    m_drawnWalkTime = 0.0f;
+    m_walking = false;
+    m_walkChangeTime = 0.0f;
+    m_loudTime = 0.0f;
+}
+
+bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point) {
+    // A path search a few times a second is enough: the corner moves only
+    // as the bot or the enemy it expects does.
+    constexpr float CornerSeconds = 0.25f;
+    constexpr float CornerMoveDistance = 48.0f;
+    const Vec3 origin = ToVec3(self.origin);
+    const bool fresh = m_hasCorner && time >= m_cornerTime && time - m_cornerTime < CornerSeconds
+        && Length(origin - m_cornerFrom) < CornerMoveDistance && Length(enemyFeet - m_cornerEnemy) < CornerMoveDistance;
+    if (!fresh) {
+        const Vec3 feet = FeetPosition(self);
+        m_hasCorner = true;
+        m_cornerTime = time;
+        m_cornerFrom = origin;
+        m_cornerEnemy = enemyFeet;
+        m_cornerFound = AppearancePoint(m_world, EyePosition(self), feet, enemyFeet, m_cornerPoint);
+    }
+
+    point = m_cornerPoint;
+    return m_cornerFound;
+}
+
+bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
+    const bb_player_state &self = snapshot.players[snapshot.self];
+    const bool due = !m_hasDecision || snapshot.time < m_decisionTime
+        || snapshot.time - m_decisionTime >= DecisionSeconds;
+    if (due) {
+        // Observe returns false for the dead and players off the teams, who
+        // run the host's command and start afresh when they live again.
+        // The model sees the walk it drew: the demos' walks run in spells it
+        // continues, and a bot shown only the walks it carried out would
+        // seldom start one.
+        Action observed = m_action;
+        observed.walk = m_drawnWalk;
+        if (!m_observer.Observe(m_world, snapshot, observed, m_hasDecision, m_features, callouts)) {
+            Forget();
+            return snapshot.fallback;
+        }
+
+        m_model->Evaluate(m_features, m_outputs);
+        // In a fight the bot reacts as the model learned: players turn to an
+        // enemy they see at once.
+        // Bots come to face a wall about as often as players, but stay
+        // facing it two to three times as long, sliding along it with forward
+        // held; a player lets go and turns away. With no enemy about, a bot
+        // facing a wall starts to turn sooner, where and how fast the model
+        // says, and presses forward less. On de_dust2 this cut the time bots
+        // faced a wall by a fifth and their forward presses there by half;
+        // pressing forward less alone only traded forward for strafing.
+        constexpr float WallDistance = 80.0f;
+        constexpr float WallYawOnset = 2.0f;
+        constexpr float WallForward = 0.4f;
+        const Action previous = m_action;
+        Bias bias;
+        bias.onset = SeesEnemy(m_features) ? ModelOnset : m_onset;
+        bias.yawOnset = bias.onset;
+        bias.forwardOnset = bias.onset;
+        // Moving with a wall close ahead, bots looked at it about as often as
+        // players but half again as long; such a bot also starts to turn
+        // sooner.
+        constexpr float MovingWallDistance = 150.0f;
+        constexpr float MovingSpeed = 100.0f;
+        if (!KnowsEnemy(m_features) && FacesWall(m_features, WallDistance)) {
+            bias.yawOnset = WallYawOnset;
+            bias.forward = WallForward;
+        } else if (!KnowsEnemy(m_features) && Speed(m_features) > MovingSpeed
+            && FacesWall(m_features, MovingWallDistance)) {
+            bias.yawOnset = WallYawOnset;
+        }
+
+        // Players open fire once their crosshair is on the enemy; bots opened
+        // fire 2 to 4 times as often as players at the same aim error beyond
+        // a few degrees, and as often within one. A bot whose crosshair is
+        // off the enemy it sees starts to fire less often.
+        constexpr float SteadyAimDegrees = 1.0f;
+        constexpr float LooseAimFireOnset = 0.45f;
+        if (VisibleEnemyAimError(m_features) > SteadyAimDegrees) {
+            bias.attackOnset = LooseAimFireOnset;
+        }
+
+        // On the way to a goal with no enemy about, bots let go of every key
+        // twice as often as players and stood longer once they had: the
+        // model takes a stop it drew by chance for one a player meant. A bot
+        // on its way lets go of forward less often, and once stopped starts
+        // forward again as the model learned rather than at the onset that
+        // keeps idle bots from fidgeting: with it, bots on their way stood
+        // still in half their first 10 s of a round, players hardly ever.
+        constexpr float TravelForwardRelease = 0.45f;
+        if (!KnowsEnemy(m_features) && Travelling(m_features)) {
+            bias.forwardRelease = TravelForwardRelease;
+            bias.forwardOnset = ModelOnset;
+        }
+
+        // With no enemy about, players moved their pitch less than bots: it
+        // held still 72 per cent of the time against bots' 64, and moved
+        // faster than 110 degrees a second 0.5 per cent against 1.3. Bots
+        // that flicked their crosshair up and down looked like bots. A bot
+        // with no enemy about moves its pitch less often, and fast less
+        // often still.
+        constexpr float QuietPitchMove = 0.85f;
+        constexpr float QuietFastPitch = 0.6f;
+        constexpr float QuietFastPitchRate = 110.0f;
+        if (!KnowsEnemy(m_features)) {
+            bias.pitchMove = QuietPitchMove;
+            bias.fastPitch = QuietFastPitch;
+            bias.fastPitchRate = QuietFastPitchRate;
+        }
+
+        // Players hold their crosshair where enemies show up: with no enemy
+        // about, within 10 degrees of the nearest threat place holding 0.15
+        // or more of an area's first sightings 41 per cent of the time, bots
+        // 22. A bot with no enemy about turns toward that place more often
+        // than elsewhere, one in its line of sight counting 30 degrees nearer
+        // than it is, so a bot passing a doorway checks it; how often it
+        // turns at all stays as learned. On de_dust2 that took bots to 30 per
+        // cent and their crosshair closer to enemies they first saw; a factor
+        // of 8 brought it no closer and made bots easier to tell from
+        // players.
+        constexpr float LookDegrees = 5.0f;
+        constexpr float ThreatLook = 4.0f;
+        constexpr float MinThreatShare = 0.15f;
+        // Facing such a place more than 300 units away, players held their
+        // crosshair within 1.5 degrees of the height of the heads first seen
+        // there half the time, bots a quarter, mostly lower: 5 degrees is a
+        // head and a chest at 1000 units. A bot facing the place lets its
+        // pitch rest half as often while it is more than a degree off. With
+        // places in sight preferred as well, on de_dust2 bots held their
+        // crosshair within 1.5 degrees 38 per cent of the time rather than
+        // 28, and saw enemies first within 5 degrees of it 26 per cent of
+        // the time rather than 22 (players 39).
+        constexpr float FacingThreatDegrees = 15.0f;
+        constexpr float ThreatPitchDegrees = 1.0f;
+        constexpr float ThreatPitchHold = 0.5f;
+        // A place no enemy can be at is no place to watch: early in the
+        // round one an enemy cannot yet have run to from its spawn, and one a
+        // teammate near it sees. With those left out the nearest place left
+        // can be far behind the bot; places more than MaxWatchDegrees off
+        // the crosshair are left to the model. On de_dust2 bots then first
+        // saw enemies more than 90 degrees off it 8.7 per cent of the time
+        // rather than 10.1, within the spread of single games; leaving out
+        // places beyond 45 degrees made it 11.2.
+        constexpr float MaxWatchDegrees = 90.0f;
+        bool watchThreat = false;
+        float threatYaw = 0.0f;
+        float threatPitch = 0.0f;
+        if (!KnowsEnemy(m_features)) {
+            ThreatWatchInput watch;
+            watch.team = self.team;
+            watch.time = snapshot.time;
+            watch.roundStart = roundStart;
+            watch.self = &self;
+            watch.maxDegrees = MaxWatchDegrees;
+            for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
+                const bb_player_state &player = snapshot.players[index];
+                if (index != snapshot.self && player.team == self.team && (player.flags & BB_PLAYER_ALIVE) != 0) {
+                    watch.teammateEyes.push_back(EyePosition(player));
+                }
+            }
+
+            Vec3 place;
+            if (ThreatToWatch(m_world, watch, MinThreatShare, place)) {
+                AimTowards(self, place, threatYaw, threatPitch);
+                watchThreat = true;
+            }
+        }
+
+        if (watchThreat) {
+            bias.look = ThreatLook;
+            bias.lookYaw = std::fabs(threatYaw) > LookDegrees ? threatYaw : 0.0f;
+            bias.lookPitch = std::fabs(threatPitch) > LookDegrees ? threatPitch : 0.0f;
+            if (std::fabs(threatYaw) < FacingThreatDegrees && std::fabs(threatPitch) > ThreatPitchDegrees) {
+                bias.lookPitch = threatPitch;
+                bias.lookPitchHold = ThreatPitchHold;
+            }
+        }
+
+        // Players bring their crosshair onto an enemy they see within 2
+        // degrees in about half the time bots took, turning more slowly on
+        // the way. A bot that sees an enemy within FightLookRange turns
+        // toward its head more often than elsewhere, at rates that would not
+        // pass it within a tenth of a second. On de_dust2 bots then turned
+        // onto enemies at players' speed and fired their first shot about 2.5
+        // degrees off rather than 3 to 4.5 (players 1.4); a factor of 4 did
+        // less.
+        constexpr float FightLookDegrees = 1.0f;
+        constexpr float FightLookRange = 45.0f;
+        constexpr float FightLook = 8.0f;
+        constexpr float FightLookSeconds = 0.1f;
+        float enemyYaw = 0.0f;
+        float enemyPitch = 0.0f;
+        if (VisibleEnemyAim(m_features, enemyYaw, enemyPitch)
+            && std::sqrt(enemyYaw * enemyYaw + enemyPitch * enemyPitch) <= FightLookRange) {
+            bias.look = FightLook;
+            bias.lookSeconds = FightLookSeconds;
+            bias.lookPitchHold = ModelOnset;
+            bias.lookYaw = std::fabs(enemyYaw) > FightLookDegrees ? enemyYaw : 0.0f;
+            bias.lookPitch = std::fabs(enemyPitch) > FightLookDegrees ? enemyPitch : 0.0f;
+        }
+
+        // Players keep their crosshair on an enemy that goes behind a wall,
+        // where it was heading, and fire through the wall if their weapon
+        // goes through; bots that lost sight of an enemy for a tenth of a
+        // second turned as if it had never been there. A bot that lost
+        // sight of the enemy it fought within LostSeconds turns toward where
+        // its head should be now, as it turns onto an enemy it sees.
+        constexpr float LostSeconds = 1.5f;
+        constexpr float LostLook = 4.0f;
+        constexpr float LostLookSeconds = 0.15f;
+        Vec3 lostHead;
+        float lostAge = 0.0f;
+        const bool lost = !SeesEnemy(m_features)
+            && m_observer.LostEnemy(m_world, snapshot.time, LostSeconds, lostHead, lostAge);
+        float lostYaw = 0.0f;
+        float lostPitch = 0.0f;
+        if (lost) {
+            AimTowards(self, lostHead, lostYaw, lostPitch);
+            bias.look = LostLook;
+            bias.lookSeconds = LostLookSeconds;
+            bias.lookPitchHold = ModelOnset;
+            bias.lookYaw = std::fabs(lostYaw) > FightLookDegrees ? lostYaw : 0.0f;
+            bias.lookPitch = std::fabs(lostPitch) > FightLookDegrees ? lostPitch : 0.0f;
+        }
+
+        // Players who know of an enemy they cannot see hold their crosshair
+        // where it would come into sight; bots looked as if it were not
+        // there, the last place it was known to be a median 24 to 31 degrees
+        // off their crosshair against players' 10, and walked backwards
+        // towards it. A bot that knows of such an enemy turns toward the
+        // corner it would come round, as toward a threat place but more
+        // often.
+        constexpr float KnownSeconds = 5.0f;
+        constexpr float KnownLook = 6.0f;
+        constexpr float KnownLookSeconds = 0.2f;
+        Vec3 knownFeet;
+        float knownAge = 0.0f;
+        Vec3 corner;
+        if (!SeesEnemy(m_features) && !lost
+            && m_observer.KnownEnemy(ToVec3(self.origin), snapshot.time, KnownSeconds, knownFeet, knownAge)
+            && EnemyCorner(self, knownFeet, snapshot.time, corner)) {
+            float cornerYaw = 0.0f;
+            float cornerPitch = 0.0f;
+            AimTowards(self, corner, cornerYaw, cornerPitch);
+            bias.look = KnownLook;
+            bias.lookSeconds = KnownLookSeconds;
+            bias.lookYaw = std::fabs(cornerYaw) > LookDegrees ? cornerYaw : 0.0f;
+            bias.lookPitch = std::fabs(cornerPitch) > LookDegrees ? cornerPitch : 0.0f;
+            if (std::fabs(cornerYaw) < FacingThreatDegrees && std::fabs(cornerPitch) > ThreatPitchDegrees) {
+                bias.lookPitch = cornerPitch;
+                bias.lookPitchHold = ThreatPitchHold;
+            }
+        }
+
+        // Once its crosshair is there, within WallbangSeconds, and its bullets
+        // reach, it starts to fire through the wall more often than the
+        // model, which learned little of it, would.
+        constexpr float WallbangSeconds = 1.0f;
+        constexpr float WallbangAimDegrees = 2.5f;
+        constexpr float WallbangFireOnset = 4.0f;
+        const bool wallbang = lost && lostAge <= WallbangSeconds
+            && std::sqrt(lostYaw * lostYaw + lostPitch * lostPitch) <= WallbangAimDegrees
+            && BulletReaches(m_world, EyePosition(self), lostHead, self.weapon_id);
+        if (wallbang) {
+            bias.attackOnset = WallbangFireOnset;
+        }
+
+        // With no enemy about, players turned more than 270 degrees within a
+        // second about once an hour; bots did twice a minute, a fast turn
+        // drawn by chance having no point to stop at. A bot with no enemy
+        // about that turned more than SpinDegrees over the last second turns
+        // further that way less often.
+        constexpr float SpinDegrees = 150.0f;
+        constexpr float SpinOn = 0.25f;
+        const float turned = std::accumulate(m_turns.begin(), m_turns.end(), 0.0f);
+        if (!KnowsEnemy(m_features) && std::fabs(turned) > SpinDegrees) {
+            bias.spin = SpinOn;
+            bias.spinYaw = turned;
+        }
+
+        Draw draw;
+        m_action =
+            SampleAction(m_outputs, m_random, m_temperature, m_hasDecision ? &previous : nullptr, bias, &draw);
+        const std::uint8_t drawnButtons = m_action.buttons;
+        const float step = m_action.yawRate * DecisionSeconds;
+        m_turns[static_cast<std::size_t>(m_turnIndex)] = step;
+        m_turnIndex = (m_turnIndex + 1) % TurnHistory;
+        const bool sameWay = step != 0.0f && m_sweep != 0.0f && (step > 0.0f) == (m_sweep > 0.0f);
+        const float sweptBefore = sameWay ? std::fabs(m_sweep) : 0.0f;
+        m_sweep = sameWay ? m_sweep + step : step;
+
+        // Players walk to keep their footsteps quiet, for seconds at a time.
+        // The demos' walk labels, read from move speeds, flicker, and bots
+        // walking whenever the model drew it walked a few steps and ran
+        // again, and walked where everyone about was running anyway. A bot
+        // walks when the model draws a walk and quiet has mattered for
+        // QuietSeconds, keeps walking for at least MinWalkSeconds and until
+        // the model has drawn no walk for WalkReleaseSeconds, and runs for at
+        // least MinRunSeconds; it stops at once when quiet stops mattering.
+        // On de_dust2 recordings of bots this walked 14 % of moving time
+        // (players 16 %).
+        constexpr float QuietSeconds = 0.5f;
+        constexpr float MinWalkSeconds = 1.0f;
+        constexpr float WalkReleaseSeconds = 0.4f;
+        constexpr float MinRunSeconds = 0.5f;
+        const bool drawnWalk = m_action.walk;
+        const float now = snapshot.time;
+        if (!m_hasDecision || now < m_walkChangeTime || now < m_loudTime || now < m_drawnWalkTime) {
+            m_walking = false;
+            m_walkChangeTime = now - MinRunSeconds;
+            m_loudTime = now - QuietSeconds;
+            m_drawnWalkTime = now - WalkReleaseSeconds;
+        }
+
+        m_drawnWalk = drawnWalk;
+        if (drawnWalk) {
+            m_drawnWalkTime = now;
+        }
+
+        if (!QuietMatters(m_features)) {
+            m_loudTime = now;
+        }
+
+        const bool quietHeld = now - m_loudTime >= QuietSeconds;
+        if (m_walking) {
+            if (!quietHeld
+                || (now - m_drawnWalkTime >= WalkReleaseSeconds && now - m_walkChangeTime >= MinWalkSeconds)) {
+                m_walking = false;
+                m_walkChangeTime = now;
+            }
+        } else if (quietHeld && drawnWalk && now - m_walkChangeTime >= MinRunSeconds) {
+            m_walking = true;
+            m_walkChangeTime = now;
+        }
+
+        m_action.walk = m_walking;
+
+        // Players in the demos fire now and then with no enemy in sight,
+        // which in a bot looks like shooting at walls. A bot fires only at an
+        // enemy in its line of sight now or a moment ago, not at one its team
+        // called out, or through a wall at the enemy it lost within
+        // WallbangSeconds with its crosshair on where that enemy should be
+        // and a weapon whose bullets reach it.
+        constexpr float RecentSightSeconds = 0.5f;
+        const bool fireHeld = !SeesEnemy(m_features) && !m_observer.SawEnemyWithin(snapshot.time, RecentSightSeconds)
+            && !wallbang;
+        if (fireHeld) {
+            m_action.buttons = static_cast<std::uint8_t>(m_action.buttons & ~(1u << ActionAttack));
+        }
+
+        if (m_recorder != nullptr) {
+            FinishRecord(false);
+            if (!m_inEpisode) {
+                m_inEpisode = true;
+                m_episode = m_recorder->NextEpisode();
+            }
+
+            m_record = RolloutRecord();
+            m_record.episode = m_episode;
+            m_record.time = snapshot.time;
+            m_record.temperature = m_temperature;
+            m_record.yawBin = static_cast<std::uint8_t>(draw.yawBin);
+            m_record.pitchBin = static_cast<std::uint8_t>(draw.pitchBin);
+            m_record.forward = static_cast<std::uint8_t>(m_action.forward);
+            m_record.side = static_cast<std::uint8_t>(m_action.side);
+            m_record.walk = drawnWalk ? 1 : 0;
+            m_record.buttons = drawnButtons;
+            m_record.flags = fireHeld ? RolloutFireHeld : 0;
+            m_record.features = m_features;
+            for (std::size_t index = 0; index < m_record.offsets.size(); index++) {
+                m_record.offsets[index] = draw.logits[index] - m_outputs[index];
+            }
+
+            // With no enemy about, players flick to a new angle and stop: the
+            // longest tenth of their turns swept 52 degrees, bots' 80 to 106,
+            // panning slowly across. Rules that cut such turns short made
+            // bots look for enemies worse, so in self-play a bot with no
+            // enemy about pays for every degree a turn sweeps one way past
+            // PanFreeDegrees.
+            constexpr float PanFreeDegrees = 60.0f;
+            constexpr float PanCostPerDegree = 0.0015f;
+            const float pastFree = std::fabs(m_sweep) - std::max(sweptBefore, PanFreeDegrees);
+            if (!KnowsEnemy(m_features) && pastFree > 0.0f) {
+                m_record.reward -= PanCostPerDegree * pastFree;
+            }
+
+            m_recording = true;
+        }
+
+        // Decisions keep a clock of their own, a DecisionSeconds step at a
+        // time: hosts that command every 10 ms frame and waited a whole step
+        // from the last decision decided every 40 ms. A decision late by a
+        // step or more starts the clock again.
+        const bool onClock = m_hasDecision && snapshot.time >= m_decisionTime
+            && snapshot.time - m_decisionTime < 2.0f * DecisionSeconds;
+        m_decisionTime = onClock ? m_decisionTime + DecisionSeconds : snapshot.time;
+        m_hasDecision = true;
+    } else if ((self.flags & BB_PLAYER_ALIVE) == 0) {
+        Forget();
+        return snapshot.fallback;
+    }
+
+    // The decision's rates turn the view over the time since the last
+    // command, as labels measure them; a command's msec is whole
+    // milliseconds and would turn the view a little short.
+    constexpr float MillisecondsPerSecond = 1000.0f;
+    constexpr float MaxCommandSeconds = 0.1f;
+    float seconds = static_cast<float>(snapshot.fallback.msec) / MillisecondsPerSecond;
+    const float elapsed = snapshot.time - m_commandTime;
+    if (m_hasCommandTime && elapsed > 0.0f && elapsed <= MaxCommandSeconds) {
+        seconds = elapsed;
+    }
+
+    m_hasCommandTime = true;
+    m_commandTime = snapshot.time;
+    bb_command command = CommandFor(m_action, self.view_angles, seconds);
+    command.msec = snapshot.fallback.msec;
+    return command;
+}
+
+} // namespace cse::botbrain

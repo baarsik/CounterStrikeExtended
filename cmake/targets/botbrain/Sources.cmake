@@ -1,0 +1,36 @@
+# Authoritative CMake build definition; edit this file directly.
+# Native fixtures include this list to compile the same library sources.
+set(CSE_BOTBRAIN_SOURCES
+  "${CSE_SDK_DIR}/botbrain/bot.cpp"
+  "${CSE_SDK_DIR}/botbrain/botbrain.cpp"
+  "${CSE_SDK_DIR}/botbrain/features.cpp"
+  "${CSE_SDK_DIR}/botbrain/lookout.cpp"
+  "${CSE_SDK_DIR}/botbrain/map/bsp.cpp"
+  "${CSE_SDK_DIR}/botbrain/map/nav.cpp"
+  "${CSE_SDK_DIR}/botbrain/map/movement.cpp"
+  "${CSE_SDK_DIR}/botbrain/map/navgraph.cpp"
+  "${CSE_SDK_DIR}/botbrain/map/route.cpp"
+  "${CSE_SDK_DIR}/botbrain/model.cpp"
+  "${CSE_SDK_DIR}/botbrain/rollout.cpp"
+  "${CSE_SDK_DIR}/botbrain/team.cpp"
+  "${CSE_SDK_DIR}/botbrain/threats.cpp"
+  "${CSE_SDK_DIR}/botbrain/world.cpp"
+)
+set(CSE_BOTBRAIN_INCLUDE_DIR "${CSE_SDK_DIR}/botbrain/include")
+# Library-internal headers ("map/bsp.h", "vec3.h"), for the library and its fixtures.
+set(CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR "${CSE_SDK_DIR}/botbrain")
+
+# Demo reading and training export for offline tools only; never linked into
+# cs_server. They build on CSE_BOTBRAIN_SOURCES and include
+# "common/legacy_demo_records.h" relative to CSE_SDK_DIR.
+set(CSE_BOTBRAIN_DEMO_SOURCES
+  "${CSE_SDK_DIR}/botbrain/demo/bit_reader.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/delta.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/demo_file.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/message_parser.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/snapshot_builder.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/snapshot_file.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/team_set.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/threat_builder.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/training_set.cpp"
+)

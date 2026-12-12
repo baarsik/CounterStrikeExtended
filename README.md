@@ -91,6 +91,7 @@ symbols and intermediates stay in the build directory.
 - [Runtime targets and source scope](docs/project-scope.md)
 - [Maintaining CMake targets and inspecting source inventories](docs/build-system.md)
 - [Raised engine limits and their compatibility](docs/engine-limits.md)
+- [Bot brain library and its server integration](docs/bot-brain.md)
 - [Component tests](tests/native/README.md) and [runtime qualification tools](tools/qualification/README.md)
 
 ## Licensing

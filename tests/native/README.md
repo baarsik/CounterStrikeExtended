@@ -56,6 +56,7 @@ window and network probes are separate authorized actions, not implied by a buil
 | Bundled decompression | [bzip2 selector bounds and round trips](bzip2_decoder/README.md) |
 | Audio and voice | [sound](sound/), [WAV loading](wav_loading/README.md), [A3D module/device ABI](a3d_module/README.md), [selected output/coexistence](a3d_live/README.md), [capture](voice_capture/README.md), [mixer](voice_mixer/README.md), [caller wiring](voice_capture_wiring/README.md) |
 | Steam and browser | [Steam](steam/), [service lifetime](steam_service/), [server](steam_server/README.md), [CEF](cef_host/README.md) |
+| Bots | [bot brain interface and demo reading](botbrain/README.md) |
 | Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
 | Built Apple Silicon client | [actual-library UI, font and module-load checks](mac_client/README.md) |
 | Dedicated | [dedicated engine](dedicated_engine/README.md), [lifetime](software_lifetime/README.md), [dedicated host](dedicated_host/README.md), [admin](dedicated_admin/README.md), [standalone VGUI](vgui2_standalone/README.md) |

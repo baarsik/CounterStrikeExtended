@@ -1,0 +1,451 @@
+#include "model.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstring>
+#include <utility>
+
+namespace cse::botbrain {
+
+namespace {
+
+constexpr char ModelMagic[8] = { 'B', 'B', 'M', 'O', 'D', 'E', 'L', '\0' };
+// Header field offsets.
+constexpr std::size_t VersionOffset = 8;
+constexpr std::size_t HeaderSizeOffset = 12;
+constexpr std::size_t FeatureVersionOffset = 16;
+constexpr std::size_t FeatureCountOffset = 20;
+constexpr std::size_t RateBinCountOffset = 24;
+constexpr std::size_t ButtonCountOffset = 28;
+constexpr std::size_t DecisionSecondsOffset = 32;
+constexpr std::size_t LayerCountOffset = 36;
+constexpr std::size_t OutputCountOffset = 40;
+constexpr std::size_t RateEdgeCountOffset = 44;
+constexpr std::size_t RateEdgesOffset = 48;
+static_assert(RateEdgesOffset + RateBinEdgeCount * sizeof(float) <= ModelHeaderBytes);
+
+class Cursor {
+public:
+    Cursor(const std::uint8_t *data, std::size_t size) : m_data(data), m_size(size) {
+    }
+
+    bool Has(std::size_t bytes) const {
+        return bytes <= m_size - m_position;
+    }
+
+    std::uint32_t U32() {
+        std::uint32_t value = 0;
+        for (int shift = 0; shift < 32; shift += 8) {
+            value |= static_cast<std::uint32_t>(m_data[m_position++]) << shift;
+        }
+
+        return value;
+    }
+
+    float F32() {
+        const std::uint32_t bits = U32();
+        float value = 0.0f;
+        std::memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
+
+    // Reads count floats; false if any is not finite.
+    bool Floats(std::size_t count, std::vector<float> &values) {
+        values.resize(count);
+        bool finite = true;
+        for (float &value : values) {
+            value = F32();
+            finite = finite && std::isfinite(value);
+        }
+
+        return finite;
+    }
+
+    void Seek(std::size_t position) {
+        m_position = position;
+    }
+
+    std::size_t Position() const {
+        return m_position;
+    }
+
+    std::size_t Size() const {
+        return m_size;
+    }
+
+private:
+    const std::uint8_t *m_data;
+    std::size_t m_size;
+    std::size_t m_position = 0;
+};
+
+// Samples an index from logits[0..count) by softmax.
+int SampleSoftmax(const float *logits, int count, float temperature, Random &random) {
+    const float largest = *std::max_element(logits, logits + count);
+    float total = 0.0f;
+    for (int index = 0; index < count; index++) {
+        total += std::exp((logits[index] - largest) / temperature);
+    }
+
+    // Rounding can leave a little of the total unspent: the draw then falls
+    // to the last likely index, never to an unlikely one at the end.
+    float remaining = random.Uniform() * total;
+    int likely = 0;
+    for (int index = 0; index < count; index++) {
+        const float weight = std::exp((logits[index] - largest) / temperature);
+        remaining -= weight;
+        if (remaining < 0.0f) {
+            return index;
+        }
+
+        if (weight > 0.0f) {
+            likely = index;
+        }
+    }
+
+    return likely;
+}
+
+bool SampleLogistic(float logit, float temperature, Random &random) {
+    return random.Uniform() < 1.0f / (1.0f + std::exp(-logit / temperature));
+}
+
+// previous is the rate the last decision drew, 0 for none.
+float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin) {
+    // Players' turning speeds rise and fall smoothly through a turn. Drawn
+    // anywhere in its bin, a bot's speed went up, down and up again from one
+    // decision to the next a third more than players' did. A rate drawn in
+    // the bin of the last one stays this near it; one in another bin is
+    // drawn anywhere in it, as pulling it toward the last rate too slowed the
+    // bot's turns onto what it looked for.
+    constexpr float RateCarry = 0.7f;
+    bin = SampleSoftmax(logits, RateBinCount, temperature, random);
+    if (bin == RateZeroBin) {
+        return 0.0f;
+    }
+
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(bin, low, high);
+    const float drawn = low + (high - low) * random.Uniform();
+    if (previous < low || previous >= high) {
+        return drawn;
+    }
+
+    return previous * RateCarry + drawn * (1.0f - RateCarry);
+}
+
+} // namespace
+
+bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error) {
+    m_mean.clear();
+    m_scale.clear();
+    m_layers.clear();
+    if (data == nullptr || size < ModelHeaderBytes || std::memcmp(data, ModelMagic, sizeof(ModelMagic)) != 0) {
+        error = "not a bot brain model file";
+        return false;
+    }
+
+    Cursor cursor(data, size);
+    cursor.Seek(VersionOffset);
+    if (cursor.U32() != ModelFileVersion) {
+        error = "unsupported model file version";
+        return false;
+    }
+
+    cursor.Seek(HeaderSizeOffset);
+    const std::uint32_t headerBytes = cursor.U32();
+    cursor.Seek(FeatureVersionOffset);
+    const std::uint32_t featureVersion = cursor.U32();
+    cursor.Seek(FeatureCountOffset);
+    const std::uint32_t featureCount = cursor.U32();
+    cursor.Seek(RateBinCountOffset);
+    const std::uint32_t rateBins = cursor.U32();
+    cursor.Seek(ButtonCountOffset);
+    const std::uint32_t buttons = cursor.U32();
+    cursor.Seek(DecisionSecondsOffset);
+    const float decisionSeconds = cursor.F32();
+    cursor.Seek(LayerCountOffset);
+    const std::uint32_t layerCount = cursor.U32();
+    cursor.Seek(OutputCountOffset);
+    const std::uint32_t outputCount = cursor.U32();
+    cursor.Seek(RateEdgeCountOffset);
+    const std::uint32_t edgeCount = cursor.U32();
+    if (headerBytes != ModelHeaderBytes) {
+        error = "unexpected model header size";
+        return false;
+    }
+
+    // A model is only valid for the features and actions it was trained on.
+    if (featureVersion != FeatureVersion || featureCount != static_cast<std::uint32_t>(FeatureCount)
+        || rateBins != static_cast<std::uint32_t>(RateBinCount)
+        || buttons != static_cast<std::uint32_t>(ActionButtonCount) || decisionSeconds != DecisionSeconds
+        || outputCount != static_cast<std::uint32_t>(OutputCount)
+        || edgeCount != static_cast<std::uint32_t>(RateBinEdgeCount)) {
+        error = "the model was trained for different features or actions";
+        return false;
+    }
+
+    cursor.Seek(RateEdgesOffset);
+    for (float edge : RateBinEdges) {
+        if (cursor.F32() != edge) {
+            error = "the model was trained with different rate bins";
+            return false;
+        }
+    }
+
+    if (layerCount == 0 || layerCount > MaxModelLayers) {
+        error = "unsupported model layer count";
+        return false;
+    }
+
+    cursor.Seek(ModelHeaderBytes);
+    const std::size_t features = static_cast<std::size_t>(FeatureCount);
+    if (!cursor.Has(2 * features * sizeof(float)) || !cursor.Floats(features, m_mean)
+        || !cursor.Floats(features, m_scale)) {
+        error = "truncated or non-finite model normalization";
+        m_mean.clear();
+        m_scale.clear();
+        return false;
+    }
+
+    std::uint32_t inputs = static_cast<std::uint32_t>(FeatureCount);
+    std::vector<Layer> layers(layerCount);
+    for (std::uint32_t index = 0; index < layerCount; index++) {
+        Layer &layer = layers[index];
+        if (!cursor.Has(2 * sizeof(std::uint32_t))) {
+            error = "truncated model layer";
+            return false;
+        }
+
+        layer.inputs = cursor.U32();
+        layer.outputs = cursor.U32();
+        const bool last = index + 1 == layerCount;
+        if (layer.inputs != inputs || layer.outputs == 0 || layer.outputs > MaxModelWidth
+            || (last && layer.outputs != static_cast<std::uint32_t>(OutputCount))) {
+            error = "model layer sizes do not chain";
+            return false;
+        }
+
+        const std::size_t weights = static_cast<std::size_t>(layer.inputs) * layer.outputs;
+        if (!cursor.Has((weights + layer.outputs) * sizeof(float)) || !cursor.Floats(weights, layer.weights)
+            || !cursor.Floats(layer.outputs, layer.bias)) {
+            error = "truncated or non-finite model weights";
+            return false;
+        }
+
+        inputs = layer.outputs;
+    }
+
+    if (cursor.Position() != cursor.Size()) {
+        error = "unexpected data after the model";
+        return false;
+    }
+
+    m_layers = std::move(layers);
+    return true;
+}
+
+void Model::Evaluate(const Features &features, Outputs &outputs) const {
+    outputs.fill(0.0f);
+    if (m_layers.empty()) {
+        return;
+    }
+
+    // Two layers' worth of activations, at most 32 KiB of stack.
+    std::array<float, MaxModelWidth> first;
+    std::array<float, MaxModelWidth> second;
+    float *current = first.data();
+    float *next = second.data();
+    for (std::size_t index = 0; index < features.size(); index++) {
+        current[index] = (features[index] - m_mean[index]) * m_scale[index];
+    }
+
+    for (std::size_t index = 0; index < m_layers.size(); index++) {
+        const Layer &layer = m_layers[index];
+        const bool hidden = index + 1 < m_layers.size();
+        for (std::uint32_t row = 0; row < layer.outputs; row++) {
+            const float *weights = layer.weights.data() + static_cast<std::size_t>(row) * layer.inputs;
+            float sum = 0.0f;
+            for (std::uint32_t column = 0; column < layer.inputs; column++) {
+                sum += weights[column] * current[column];
+            }
+
+            sum += layer.bias[row];
+            next[row] = hidden ? std::max(sum, 0.0f) : sum;
+        }
+
+        std::swap(current, next);
+    }
+
+    std::copy(current, current + OutputCount, outputs.begin());
+}
+
+std::uint64_t Random::Next() {
+    // SplitMix64.
+    m_state += 0x9E3779B97F4A7C15ull;
+    std::uint64_t value = m_state;
+    value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ull;
+    value = (value ^ (value >> 27)) * 0x94D049BB133111EBull;
+    return value ^ (value >> 31);
+}
+
+float Random::Uniform() {
+    // The top 24 bits fill a float's mantissa exactly.
+    constexpr int MantissaBits = 24;
+    constexpr float Scale = 1.0f / static_cast<float>(1u << MantissaBits);
+    return static_cast<float>(Next() >> (64 - MantissaBits)) * Scale;
+}
+
+Action SampleAction(const Outputs &outputs, Random &random, float temperature, const Action *previous,
+    const Bias &bias, Draw *draw) {
+    assert(temperature > 0.0f);
+    assert(bias.onset > 0.0f && bias.onset <= ModelOnset);
+    assert(bias.forwardOnset > 0.0f && bias.forwardOnset <= ModelOnset);
+    assert(bias.yawOnset > 0.0f && bias.forward > 0.0f && bias.attackOnset > 0.0f && bias.forwardRelease > 0.0f
+        && bias.look > 0.0f && bias.lookSeconds > 0.0f && bias.lookPitchHold > 0.0f && bias.spin > 0.0f
+        && bias.pitchMove > 0.0f && bias.fastPitch > 0.0f);
+    Outputs logits = outputs;
+    // Scaling the odds of a choice by a factor after the temperature divides
+    // the logits.
+    const auto scale = [&](int index, float factor) {
+        logits[static_cast<std::size_t>(index)] += std::log(factor) * temperature;
+    };
+
+    // The odds of every choice but holding still.
+    const auto scaleStarts = [&](int start, int count, int still, float factor) {
+        if (factor == ModelOnset) {
+            return;
+        }
+
+        for (int index = 0; index < count; index++) {
+            if (index != still) {
+                scale(start + index, factor);
+            }
+        }
+    };
+
+    constexpr int MoveForward = MoveNone + 1;
+    if (previous != nullptr) {
+        if (previous->yawRate == 0.0f) {
+            scaleStarts(OutputYaw, RateBinCount, RateZeroBin, bias.yawOnset);
+        }
+
+        if (previous->pitchRate == 0.0f) {
+            scaleStarts(OutputPitch, RateBinCount, RateZeroBin, bias.onset);
+        }
+
+        if (previous->forward == MoveNone) {
+            scaleStarts(OutputForward, MoveClassCount, MoveNone, bias.forwardOnset);
+        } else if (previous->forward == MoveForward && bias.forwardRelease != ModelOnset) {
+            scale(OutputForward + MoveNone, bias.forwardRelease);
+        }
+
+        if (previous->side == MoveNone) {
+            scaleStarts(OutputSide, MoveClassCount, MoveNone, bias.onset);
+        }
+    }
+
+    if (bias.forward != ModelOnset) {
+        scale(OutputForward + MoveForward, bias.forward);
+    }
+
+    // The odds of the rates that turn toward a point error degrees away
+    // without passing it within lookSeconds, against the other turns; holding
+    // still keeps the share the model gave it.
+    const auto scaleTowards = [&](int start, float error) {
+        if (bias.look == ModelOnset || error == 0.0f) {
+            return;
+        }
+
+        const float *rates = logits.data() + start;
+        const float top = *std::max_element(rates, rates + RateBinCount);
+        const float fastest = std::fabs(error) / bias.lookSeconds;
+        float turns = 0.0f;
+        float scaledTurns = 0.0f;
+        for (int bin = 0; bin < RateBinCount; bin++) {
+            if (bin == RateZeroBin) {
+                continue;
+            }
+
+            float low = 0.0f;
+            float high = 0.0f;
+            RateBinRange(bin, low, high);
+            const bool towards = error > 0.0f ? low >= 0.0f : high <= 0.0f;
+            const float slowest = std::min(std::fabs(low), std::fabs(high));
+            const float weight = std::exp((rates[bin] - top) / temperature);
+            turns += weight;
+            if (towards && slowest <= fastest) {
+                scale(start + bin, bias.look);
+                scaledTurns += weight * bias.look;
+            } else {
+                scaledTurns += weight;
+            }
+        }
+
+        // Turns too unlikely to weigh anything leave holding still as it is.
+        if (turns > 0.0f) {
+            scale(start + RateZeroBin, scaledTurns / turns);
+        }
+    };
+
+    scaleTowards(OutputYaw, bias.lookYaw);
+    scaleTowards(OutputPitch, bias.lookPitch);
+    if (bias.lookPitch != 0.0f && bias.lookPitchHold != ModelOnset) {
+        scale(OutputPitch + RateZeroBin, bias.lookPitchHold);
+    }
+
+    if (bias.spin != ModelOnset && bias.spinYaw != 0.0f) {
+        const int first = bias.spinYaw > 0.0f ? RateZeroBin + 1 : 0;
+        const int last = bias.spinYaw > 0.0f ? RateBinCount : RateZeroBin;
+        for (int bin = first; bin < last; bin++) {
+            scale(OutputYaw + bin, bias.spin);
+        }
+    }
+
+    if (bias.pitchMove != ModelOnset || bias.fastPitch != ModelOnset) {
+        for (int bin = 0; bin < RateBinCount; bin++) {
+            if (bin == RateZeroBin) {
+                continue;
+            }
+
+            float low = 0.0f;
+            float high = 0.0f;
+            RateBinRange(bin, low, high);
+            const bool fast = std::min(std::fabs(low), std::fabs(high)) >= bias.fastPitchRate;
+            scale(OutputPitch + bin, bias.pitchMove * (fast ? bias.fastPitch : ModelOnset));
+        }
+    }
+
+    Action action;
+    int yawBin = RateZeroBin;
+    int pitchBin = RateZeroBin;
+    const float previousYaw = previous != nullptr ? previous->yawRate : 0.0f;
+    const float previousPitch = previous != nullptr ? previous->pitchRate : 0.0f;
+    action.yawRate = SampleRate(logits.data() + OutputYaw, temperature, random, previousYaw, yawBin);
+    action.pitchRate = SampleRate(logits.data() + OutputPitch, temperature, random, previousPitch, pitchBin);
+    action.forward = SampleSoftmax(logits.data() + OutputForward, MoveClassCount, temperature, random);
+    action.side = SampleSoftmax(logits.data() + OutputSide, MoveClassCount, temperature, random);
+    action.walk = SampleLogistic(outputs[OutputWalk], temperature, random);
+    const bool firing = previous == nullptr || (previous->buttons & (1u << ActionAttack)) != 0;
+    if (!firing && bias.attackOnset != ModelOnset) {
+        logits[static_cast<std::size_t>(OutputButtons + ActionAttack)] += std::log(bias.attackOnset) * ModelTemperature;
+    }
+
+    for (int button = 0; button < ActionButtonCount; button++) {
+        if (SampleLogistic(logits[static_cast<std::size_t>(OutputButtons + button)], ModelTemperature, random)) {
+            action.buttons = static_cast<std::uint8_t>(action.buttons | (1u << button));
+        }
+    }
+
+    if (draw != nullptr) {
+        draw->logits = logits;
+        draw->yawBin = yawBin;
+        draw->pitchBin = pitchBin;
+    }
+
+    return action;
+}
+
+} // namespace cse::botbrain
