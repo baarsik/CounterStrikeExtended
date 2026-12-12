@@ -1883,7 +1883,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         const float elapsed = gpGlobals->time - slot.positionTime;
         if (slot.hasPosition
             && (elapsed < 0.0f || (origin - slot.position).Length() > MaxTravelSpeed * elapsed + TeleportMargin)) {
+            // Training episodes end where the player was teleported, so the
+            // bot keeps nothing it saw or did before either.
             slot.hasView = false;
+            bb_bot_forget(brain);
         }
 
         slot.hasPosition = bot->IsAlive();
@@ -2015,9 +2018,14 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
 
         const Vector view = slot.hasView ? slot.view : cmd.viewangles;
-        // A bot throwing keeps the policy's movement keys; jumps and ducks are among the buttons.
+        // A bot throwing keeps the policy's movement keys, but not its jumps
+        // and ducks, which the movement part of a decision draws too.
+        const unsigned short throwButtons = cmd.buttons;
         if (BotBrainGrenades_Command(csBot, view, static_cast<float>(msec) / MillisecondsPerSecond, cmd)) {
             overruled |= BB_PART_VIEW | BB_PART_FIRE | BB_PART_BUTTONS;
+            if (((throwButtons ^ cmd.buttons) & (IN_JUMP | IN_DUCK)) != 0) {
+                overruled |= BB_PART_MOVE;
+            }
         }
 
         RewardCrosshair(csBot, slot);

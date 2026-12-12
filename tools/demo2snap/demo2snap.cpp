@@ -69,9 +69,10 @@ bool ReadWholeFile(const std::string &path, std::vector<std::uint8_t> &bytes, st
 }
 
 // Loads the map a recording was made on from a maps directory holding
-// <map>.bsp, <map>.nav and optionally <map>.bbthreat.
+// <map>.bsp, <map>.nav and optionally <map>.bbthreat, which is read only
+// withThreats.
 bool LoadWorld(const char *mapsDirectory, std::uint32_t recordedCrc, cse::botbrain::World &world,
-    std::string &error) {
+    std::string &error, bool withThreats = true) {
     const std::string &mapName = world.MapName();
     std::vector<std::uint8_t> bsp;
     std::vector<std::uint8_t> nav;
@@ -113,6 +114,10 @@ bool LoadWorld(const char *mapsDirectory, std::uint32_t recordedCrc, cse::botbra
     if (!world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error)) {
         error = mapName + ": " + error;
         return false;
+    }
+
+    if (!withThreats) {
+        return true;
     }
 
     std::string threatError;
@@ -217,7 +222,10 @@ int Threats(const char *mapsDirectory, const char *outputPath, char **snapshotPa
     }
 
     cse::botbrain::World world(first.Header().mapName);
-    if (!LoadWorld(mapsDirectory, first.Header().mapCrc, world, error)) {
+    // The map's threat file is about to be replaced, and may not fit a newer
+    // map or navigation file.
+    constexpr bool WithThreats = false;
+    if (!LoadWorld(mapsDirectory, first.Header().mapCrc, world, error, WithThreats)) {
         std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
         return ExitFailure;
     }

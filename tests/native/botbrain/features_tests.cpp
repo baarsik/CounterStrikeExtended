@@ -1321,6 +1321,15 @@ void TestLearnedBot(const std::string &directory) {
     constexpr float SecondReward = -1.0f;
     bb_bot_reward(bot, SecondReward);
 
+    // A teleported bot starts afresh: its episode ends and it decides again
+    // at once, though a decision would not be due for a while.
+    bb_bot_forget(bot);
+    bb_bot_forget(nullptr);
+    constexpr float TeleportedTime = 1.06f;
+    snapshot = Snapshot(TeleportedTime, players);
+    snapshot.fallback.msec = 10;
+    CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+
     // The dead run the host's command.
     players[0].flags = 0;
     snapshot = Snapshot(1.1f, players);
@@ -1332,11 +1341,13 @@ void TestLearnedBot(const std::string &directory) {
     bb_recorder_destroy(recorder);
     bb_recorder_destroy(nullptr);
 
-    // Two decisions of one life, the second its last; the first drew fire
-    // with no enemy in sight, and the host moved the bot meanwhile.
+    // Two decisions of one life, the second its last as the bot was
+    // teleported, and the one decision of the next; the first drew fire with
+    // no enemy in sight, and the host moved the bot meanwhile.
+    constexpr std::size_t RecordCount = 3;
     const std::vector<std::uint8_t> rollout = ReadFile(rolloutPath);
-    CHECK(rollout.size() == RolloutHeaderBytes + 2 * RolloutRecordBytes);
-    if (rollout.size() == RolloutHeaderBytes + 2 * RolloutRecordBytes) {
+    CHECK(rollout.size() == RolloutHeaderBytes + RecordCount * RolloutRecordBytes);
+    if (rollout.size() == RolloutHeaderBytes + RecordCount * RolloutRecordBytes) {
         CHECK(std::memcmp(rollout.data(), "BBROLL", 6) == 0);
         CHECK(U32(rollout, 8) == RolloutFileVersion);
         CHECK(U32(rollout, 24) == static_cast<std::uint32_t>(OutputCount));
@@ -1347,12 +1358,15 @@ void TestLearnedBot(const std::string &directory) {
         constexpr std::size_t OverruledOffset = 23;
         const std::size_t first = RolloutHeaderBytes;
         const std::size_t second = first + RolloutRecordBytes;
+        const std::size_t third = second + RolloutRecordBytes;
         CHECK(U32(rollout, first) == U32(rollout, second));
         CHECK(F32(rollout, first + RewardOffset) == FirstReward);
         CHECK(F32(rollout, second + RewardOffset) == SecondReward);
         CHECK((rollout[first + ButtonsOffset] & (1u << ActionAttack)) != 0);
         CHECK(rollout[first + FlagsOffset] == RolloutFireHeld);
         CHECK(rollout[second + FlagsOffset] == RolloutEnd);
+        CHECK(F32(rollout, third + RewardOffset) == 0.0f);
+        CHECK((rollout[third + FlagsOffset] & RolloutEnd) != 0);
         CHECK(rollout[first + OverruledOffset] == BB_PART_MOVE);
         CHECK(rollout[second + OverruledOffset] == 0);
     }

@@ -48,6 +48,9 @@ public:
     // Notes bb_part bits of the decision the bot holds that the host
     // replaced, for its recorder.
     void Overrule(std::uint32_t parts);
+    // Drops what the bot saw and decided, as after a death; a recorded
+    // episode ends with the decision the bot holds.
+    void Forget();
 
 private:
     // The learned policy's command: a new decision every DecisionSeconds,
@@ -56,7 +59,6 @@ private:
     // Where the known enemy standing at enemyFeet would come into sight,
     // kept for a moment while neither moves much.
     bool EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point);
-    void Forget();
     // Writes the decision the recorder has yet to receive; with end, as the
     // last of its episode.
     void FinishRecord(bool end);

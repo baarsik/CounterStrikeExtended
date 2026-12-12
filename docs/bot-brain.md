@@ -286,7 +286,9 @@ and gives them to the policy, so ZBot's look updates between commands are
 discarded, and writes them to `pev->v_angle` so the player model, the movement
 code and weapon fire follow the policy. After a death or a teleport (a round
 restart moves survivors to the spawns) the policy starts again from the view
-the game gave the bot. ZBot still chooses when to join and buy, and switches
+the game gave the bot; after a teleport the adapter also calls
+`bb_bot_forget`, so the bot keeps nothing it saw or decided before, as
+training episodes end there too. ZBot still chooses when to join and buy, and switches
 weapons outside the cases below.
 In the freeze period bots turn but cannot move, as players in demos do.
 
@@ -1284,12 +1286,12 @@ then one record per decision, each bot's in the order it decided:
 
 | Field | Bytes | Meaning |
 | --- | --- | --- |
-| Episode | 4 | u32, one number per life of a bot in the file |
+| Episode | 4 | u32, one number per life of a bot in the file; a teleport (`bb_bot_forget`) starts another |
 | Time | 4 | f32 snapshot time |
 | Reward | 4 | f32 total of `bb_bot_reward` while the decision held |
 | Temperature | 4 | f32 the bot's temperature |
 | Drawn | 6 | u8 yaw bin, pitch bin, forward class, side class, walk, button bits |
-| Flags | 1 | bit 0: the episode's last decision, the bot dead or off its team (a bot destroyed alive cuts its episode short without it); bit 1: the library held the fire drawn |
+| Flags | 1 | bit 0: the episode's last decision, the bot dead, off its team or teleported (a bot destroyed alive cuts its episode short without it); bit 1: the library held the fire drawn |
 | Overruled | 1 | `bb_part` bits of `bb_bot_overrule` while the decision held |
 | Features | 2 × features | f16 |
 | Offsets | 2 × outputs | f16, what the sampling biases added to each logit |

@@ -217,6 +217,10 @@ bb_policy bb_bot_policy(const bb_bot *bot);
 bb_result bb_recorder_create(const char *path, bb_recorder **out_recorder);
 void bb_recorder_destroy(bb_recorder *recorder);
 
+// Starts the bot afresh, as after a death, when the host moved it somewhere
+// it could not have walked to, such as its spawn at a new round: what it saw
+// and did before no longer applies, and a recorded bot's episode ends.
+void bb_bot_forget(bb_bot *bot);
 // Credits reward to the decision a recorded bot holds: what came of it, such
 // as damage dealt or taken. Ignored for bots without a recorder and before
 // a bot's first decision of a life.

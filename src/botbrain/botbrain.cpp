@@ -324,6 +324,12 @@ void bb_recorder_destroy(bb_recorder *recorder) {
     delete recorder;
 }
 
+void bb_bot_forget(bb_bot *bot) {
+    if (bot != nullptr) {
+        bot->bot.Forget();
+    }
+}
+
 void bb_bot_reward(bb_bot *bot, float reward) {
     if (bot != nullptr) {
         bot->bot.Reward(reward);
