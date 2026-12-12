@@ -229,6 +229,39 @@ void TestLifetime() {
 
 }
 
+void TestWidthCache() {
+    // Latin and Cyrillic widths are memoized in a direct table after the first lookup; later lookups must
+    // return the measured widths, on both sides of the table's range.
+    constexpr int cyrillicZhe = 0x416;
+    constexpr int lastDirectCharacter = 0x4ff;
+    constexpr int firstTreeCharacter = 0x500;
+    constexpr int emDash = 0x2014;
+    constexpr int lookups = 3;
+    CLinuxFont font;
+    Require(font.Create("Helvetica", fontHeight, fontWeight, 0, 0, antialiasFlag), "create width-cache font");
+    for (const int character : {int('A'), int('i'), int('W'), cyrillicZhe, lastDirectCharacter, firstTreeCharacter,
+             emDash}) {
+        int measuredA = 0;
+        int measuredB = 0;
+        int measuredC = 0;
+        font.GetCharABCWidths(character, measuredA, measuredB, measuredC);
+        for (int lookup = 1; lookup < lookups; ++lookup) {
+            int a = -1;
+            int b = -1;
+            int c = -1;
+            font.GetCharABCWidths(character, a, b, c);
+            Require(a == measuredA && b == measuredB && c == measuredC, "cached widths match the first measurement");
+        }
+    }
+    int a = 0;
+    int narrow = 0;
+    int wide = 0;
+    int c = 0;
+    font.GetCharABCWidths('i', a, narrow, c);
+    font.GetCharABCWidths('W', a, wide, c);
+    Require(narrow > 0 && wide > narrow, "cached widths keep per-character metrics");
+}
+
 int main(int argc, char** argv) {
     Require(argc == 2, "one runtime fixture scenario is required");
     const std::string scenario = argv[1];
@@ -244,6 +277,8 @@ int main(int argc, char** argv) {
         TestUnicode();
     } else if (scenario == "lifetime") {
         TestLifetime();
+    } else if (scenario == "width-cache") {
+        TestWidthCache();
     } else {
         Require(false, "unknown runtime fixture scenario");
     }

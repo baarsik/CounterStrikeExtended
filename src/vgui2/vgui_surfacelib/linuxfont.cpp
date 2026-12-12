@@ -1178,6 +1178,35 @@ void CLinuxFont::GetCharABCWidths( int ch, int& a, int& b, int& c )
 #else
 void CLinuxFont::GetCharABCWidths( int ch, int& a, int& b, int& c )
 {
+	const bool direct = ch >= 0 && ch < DIRECT_ABC_CHAR_COUNT;
+	if ( direct )
+	{
+		if ( m_DirectABCWidths.empty() )
+		{
+			m_DirectABCWidths.resize( DIRECT_ABC_CHAR_COUNT );
+		}
+		const direct_abc_t& entry = m_DirectABCWidths[ch];
+		if ( entry.known )
+		{
+			a = entry.abc.a;
+			b = entry.abc.b;
+			c = entry.abc.c;
+			return;
+		}
+	}
+	GetTreeCharABCWidths( ch, a, b, c );
+	if ( direct )
+	{
+		direct_abc_t& entry = m_DirectABCWidths[ch];
+		entry.abc.a = static_cast<char>( a );
+		entry.abc.b = static_cast<short>( b );
+		entry.abc.c = static_cast<char>( c );
+		entry.known = true;
+	}
+}
+
+void CLinuxFont::GetTreeCharABCWidths( int ch, int& a, int& b, int& c )
+{
 	abc_cache_t finder;
 	unsigned short i;
 
