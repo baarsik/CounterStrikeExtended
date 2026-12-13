@@ -59,8 +59,9 @@ Preparation took 0.42 ms and encoding 0.29 ms of CPU time per frame.
   about 2% of the main thread. The same per-font table keeps that answer for
   U+0000–U+04FF and is cleared when the font's face is recreated.
 - **Mouse hit tests:** native mouse ownership asked WindowServer which window
-  is under the cursor at most every 10 ms, and each request took about 0.2 ms
-  of the main thread. It now asks at most every 50 ms. Activation changes
+  is under the cursor at most every 10 ms. Timed directly, each request held
+  the main thread for 0.66 ms on average, and for more than 1 ms about one
+  time in five. It now asks at most every 50 ms. Activation changes
   still bypass the interval.
 
 ## Results
@@ -154,3 +155,39 @@ two changes, in a titled 1280×720 Metal window. It raised average FPS from
   remove most of the p99 cost, but AppKit does not document
   `windowNumberAtPoint:belowWindowWithWindowNumber:` as safe off the main
   thread.
+
+## Later findings
+
+These were measured after the changes above and are reviewed separately.
+
+- **Score and player-info messages:** the slowest 1% of frames were mostly
+  frames that read these messages, not frames that drew more. One replay had
+  77 `ScoreInfo` messages at 2.9 ms each, each rebuilding the team menu,
+  scoreboard and spectator list, and 52 `svc_updateuserinfo` messages at 1.2 ms
+  each, each rewriting every rich presence key through blocking Steam calls.
+  Coalescing the rebuilds and skipping unchanged keys raised the 1% low from
+  121.00 to 153.24 FPS in a titled Metal window with the `-Os` engine.
+- **Radar backdrop:** about 16% of the main thread appears under the radar's
+  blurred backdrop, but almost all of it is the Metal flush of the scene that
+  the backdrop has to sample. It is scene encoding, not radar work.
+- **View model:** drawing the first-person weapon and hands took 12.5% of the
+  main thread, more than the world. Within the studio-model mesh path,
+  per-normal lighting took 3.6% and copying each mesh's vertices into its draw
+  packet another 3.5%.
+
+The changes above, the `-O2` engine, the vertex bit scan and the message fixes
+together, against `ec4f7ccb` (the `-Os` engine), means of three alternating
+runs:
+
+| 1280×720 Metal | Average FPS | 1% low FPS | p99 interval |
+| --- | ---: | ---: | ---: |
+| Titled, `ec4f7ccb` | 467.93 | 123.00 | 5.221 ms |
+| Titled, all changes | 599.87 | 203.46 | 3.186 ms |
+| Borderless, `ec4f7ccb` | 504.80 | 136.73 | 4.855 ms |
+| Borderless, all changes | 694.65 | 212.60 | 3.322 ms |
+
+With the message fixes applied, 38 messages after map loading took longer
+than 0.2 ms in one replay, 27 of them chat lines, and only two took longer
+than 1 ms: the first chat line, at 3.5 ms, and one player customization. With every change applied, the slowest 1% of frames were split
+between frames that parse a demo packet while drawing a heavier scene, and
+frames that ran the window hit test.
