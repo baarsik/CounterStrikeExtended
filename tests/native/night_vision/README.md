@@ -73,19 +73,49 @@ context the engine creates, performance, or how the effect looks in game.
 
 Checked on macOS ARM64 with a local listen server on de_dust2, 1920x1080 windowed, under Metal and under `-gl`,
 using shots taken with the in-game `screenshot` command. Scene luminance is the mean Rec. 709 luma outside the HUD,
-radar and view model.
+radar and view model. Timed and uncapped samples count only while the game window was active: the engine sleeps
+20 ms a frame while it is not (`CEngine::Frame`, no cvar), and Metal stops presenting while it is covered.
 
-- Effect: in the dark CT tunnel, night vision off reads 35. Green and white lift it to 107 with no clipped
-  pixels, keep contrast and are monochrome. Classic reads 170 with 27% clipped. Grain changes every frame and is
+Only Classic creates the scene light now. `CHudNightVision::Draw` calls `EV_HLDM_CreateLight` (a 0.1 s
+`CL_AllocDlight(0)` light, every frame) only on the Classic path: the Classic style, or the fallback when the
+phosphor pass is unavailable. Under phosphor the light used to stack up over frames and outlive the toggle, so
+turning phosphor off flashed the screen green. 30 frames after turning white off, uncapped, the scene read RGB
+85/157/58 against 40/34/28 with night vision off throughout. Now every frame after the toggle matches the control,
+for white and green, at 30 fps and uncapped.
+
+- Effect: in the dark CT tunnel, night vision off reads 35, green 104 and white 105, with no clipped pixels. Contrast
+  holds and the image is monochrome. Classic reads 170–173 with about 27% clipped. Grain changes every frame and is
   heavier in shadows. The vignette is soft. The HUD, crosshair, chat line and scoreboard keep their colours, the AWP
   scope overlay stays black, and no "Night vision effect unavailable" line appeared on either renderer.
-- Daylight (T spawn): night vision off reads 128. Green and white read 133–136 with almost no clipping. Classic reads
-  209–212 with 52–57% clipped. Metal and OpenGL agree within about 2 levels.
-- Metal frame cost, uncapped with the window active: off 0.33–0.36 ms, Classic 1.16 ms, green and white 1.25 ms. The
-  pass adds about 0.09 ms over Classic.
-- Flashbang at the player's feet, measured in shots 15 frames apart at `fps_max 30`, with throw orders balanced
-  across styles. "First visible" is the first shot whose scene structure (vignette and grain removed) reaches 2% of
-  the settled view; "half" is the first shot at 50%. Means:
+- Daylight (T spawn): night vision off reads 132. Green reads 127 and white 128, with almost no clipping. Classic
+  reads 209–214 with 52–57% clipped. Without the light, daylight phosphor is about 7% darker than before (green 136),
+  because the gain is already at its lower clamp there. The dark tunnel is unchanged at 30 fps.
+- White phosphor is a cool blue-white. Mean scene RGB on Metal: dark tunnel 77/96/130, daylight 94/117/155.
+- Frame rate: under phosphor, the image no longer depends on frame rate. Mean luma at 30 fps against uncapped
+  (about 1900 fps):
+
+  | View | State | 30 fps | Uncapped |
+  | --- | --- | --- | --- |
+  | Dark tunnel | Off | 35.2 | 35.2 |
+  | Dark tunnel | Classic | 172.8 | 197.1 |
+  | Dark tunnel | Green | 103.9 | 103.9 |
+  | Dark tunnel | White | 105.1 | 105.1 |
+  | Daylight | Off | 131.6 | 131.6 |
+  | Daylight | Classic | 213.8 | 221.1 |
+  | Daylight | Green | 126.6 | 126.6 |
+  | Daylight | White | 127.5 | 127.5 |
+
+  Classic still brightens with frame rate, because more of its 0.1 s lights overlap. That is existing Classic
+  behaviour, left unchanged. In multiplayer, `R_ForceCVars` resets `r_dynamic` to 1, so the light can't be switched
+  off there.
+- Frame cost, uncapped, median of blocks of 2000 frames:
+  - OpenGL, after the light change: off 0.78 ms, Classic 5.30 ms, green and white 1.42 ms. The pass adds about
+    0.64 ms over off.
+  - Metal, measured before the light change, when phosphor still paid for it: off 0.33–0.36 ms, Classic 1.16 ms,
+    green and white 1.25 ms.
+- Flashbang at the player's feet, measured before the light change and the white tint, in shots 15 frames apart at
+  `fps_max 30`, with throw orders balanced across styles. "First visible" is the first shot whose scene structure
+  (vignette and grain removed) reaches 2% of the settled view; "half" is the first shot at 50%. Means:
 
   | Renderer, spot | Style | First visible | Half |
   | --- | --- | --- | --- |
@@ -105,23 +135,6 @@ radar and view model.
 - Video mode: `_setvideomode 1280 720` followed by `_restart` keeps the effect working at the new size under both
   renderers. Green, white and off all render correctly after the restart.
 
-Pre-existing behaviour, unchanged here: how bright night vision looks depends on frame rate. The Classic light,
-`EV_HLDM_CreateLight` in `src/cstrike/cl_dll/ev_hldm.cpp`, calls `CL_AllocDlight(0)` every HUD frame. Each light lives
-0.1 s, so higher frame rates overlap more lights and brighten the scene the effect starts from.
-
-| View | State | 30 fps | Uncapped (about 800 fps) |
-| --- | --- | --- | --- |
-| Dark tunnel | Off | 34.8 | 34.8 |
-| Dark tunnel | Classic | 172 | 196 |
-| Dark tunnel | Green | 103 | 128 |
-| Daylight | Off | 130.6 | 130.6 |
-| Daylight | Classic | 212.6 | 220.4 |
-| Daylight | Green | 135.9 | 141.5 |
-
-Night vision off never changes, and Classic shifts by the same share as phosphor. The light can't be switched off to
-isolate the pass in a multiplayer session, because `R_ForceCVars` resets `r_dynamic` to 1 there. Uncapped under
-OpenGL, Classic costs 6.6 ms a frame against 1.2 ms with night vision off, most likely from the same light.
-
 Covered by fixtures only:
 
 - A stay-out (`FFADE_STAYOUT`) tint, which stock CS never sends: policy `stay-out`, and `fade-release` on OpenGL and
@@ -131,8 +144,10 @@ Covered by fixtures only:
 
 Not verified in game:
 
-- A dark-to-daylight transition: the scripted noclip flight never left the tunnel.
-- The OpenGL frame cost of the phosphor styles: the game window was covered during those timing windows.
+- How adaptation behaves on a dark-to-daylight transition. `noclip` works only in single player (`Host_Noclip_f`
+  refuses it under deathmatch), and rising 20–60 frames from the CT spawn does reach daylight. But in that session
+  the team menu stayed in front of every shot, and the scene changed during the one-second rise, so the gain curve
+  could not be measured.
 - HLTV picture-in-picture views: not reachable in game. The guard that limits the effect to the main view is
   covered by code review.
 
