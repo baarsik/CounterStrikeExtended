@@ -198,6 +198,10 @@ Further measurements, each against a build with the `-O2` engine:
 - **Font glyph cache:** about a thousand glyph lookups per frame each searched
   a red-black tree. Remembering recent tree entries raised borderless average
   FPS from 510.24 to 517.09 in four pairs.
+- **Studio normal lighting:** about ten thousand normals per frame each
+  called `R_StudioLighting`. Lighting each mesh's normals in one loop with the
+  light values held locally, bit for bit the same, raised borderless average
+  FPS from 510.78 to 521.66 in four pairs.
 - **Studio vertex copy:** handing each studio mesh's staging vector to its
   draw packet, instead of copying it, made no measurable difference: the new
   vector's allocation and construction cost about what the copy did.
