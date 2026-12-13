@@ -123,7 +123,7 @@ Metal-only no-GL requirement is verified separately in actual-game audits.
 | `metal-night-vision-sub-rectangle`, `-resize` | Pixels outside the rectangle unchanged and the rectangle's own vignette at full size, 64×48, full size again and after re-creating the effect owner, with frames that never request a reset |
 | `metal-night-vision-samples` | Center and halo pixels of a 4-sample scene match a 1-sample scene |
 | `metal-night-vision-fast-adaptation` | 1201 frames at 1000 fps follow a float simulation of the adaptation; a half-float pair stalls and fails |
-| `metal-night-vision-gl-parity` | Full 128×96 images from `NightVisionGl` and Metal: reset, adaptation step with exposure, grain, grain in a sub-rectangle, a bright fade there, and a weaker fade that takes the adaptation hold |
+| `metal-night-vision-gl-parity` | Full 128×96 images from `NightVisionGl` and Metal: reset, adaptation step with exposure, grain, grain in a sub-rectangle, a bright fade there, a weaker fade that takes the adaptation hold, and the same frame in white |
 
 The legacy parity limit is one byte per RGBA8 component. Radar parity and blur allow
 two bytes for interpolation, shader arithmetic and attachment-rounding differences.

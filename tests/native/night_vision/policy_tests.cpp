@@ -21,7 +21,8 @@ constexpr int HalfAlpha = 128;
 constexpr int SampleCount = 11;
 constexpr int ToneSampleCount = 101;
 constexpr float ToneSampleMaximum = 10.0f;
-constexpr float RampPairTolerance = 0.05f;
+// The least blue excess over red anywhere on the white ramp.
+constexpr float WhiteBlueTint = 0.05f;
 constexpr float MaximumExposureOverrun = 5.0f;
 constexpr float ReferenceTimeConstant = 0.3f;
 // A dark scene seen at full gain, a moderate bright fade, and the toned level that counts as saturated glare.
@@ -103,15 +104,20 @@ void TestRamp() {
     REQUIRE(NearRgb(nv::Ramp(nv::Style::GreenPhosphor, nv::kRampMidpoint), greenMid));
     REQUIRE(NearRgb(nv::Ramp(nv::Style::GreenPhosphor, 1.0f), greenHigh));
     REQUIRE(NearRgb(nv::Ramp(nv::Style::GreenPhosphor, 2.0f), greenHigh));
+    const nv::Rgb whiteShadow{0.02f, 0.04f, 0.08f};
+    const nv::Rgb whiteMid{0.50f, 0.62f, 0.82f};
+    const nv::Rgb whiteHigh{0.85f, 0.92f, 1.00f};
+    REQUIRE(NearRgb(nv::Ramp(nv::Style::WhitePhosphor, 0.0f), whiteShadow));
+    REQUIRE(NearRgb(nv::Ramp(nv::Style::WhitePhosphor, nv::kRampMidpoint), whiteMid));
+    REQUIRE(NearRgb(nv::Ramp(nv::Style::WhitePhosphor, 1.0f), whiteHigh));
     for (int i = 0; i < SampleCount; ++i) {
         const float t = static_cast<float>(i) * 0.1f;
         const nv::Rgb green = nv::Ramp(nv::Style::GreenPhosphor, t);
         REQUIRE(green.g > green.r && green.g > green.b);
         const nv::Rgb white = nv::Ramp(nv::Style::WhitePhosphor, t);
         REQUIRE(white.b >= white.g && white.g >= white.r);
+        REQUIRE(white.b - white.r >= WhiteBlueTint);
     }
-    const nv::Rgb whiteHigh = nv::Ramp(nv::Style::WhitePhosphor, 1.0f);
-    REQUIRE(std::fabs(whiteHigh.r - whiteHigh.b) < RampPairTolerance);
 }
 
 void TestVignette() {

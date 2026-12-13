@@ -594,7 +594,7 @@ void RequireFrameParity(GlFixture& gl, MetalFixture& metal, const Scene& scene, 
 
 // A reset frame, then a partial adaptation step with exposure compensation, then the same step with grain (the hash
 // must be keyed on the same pixels on both backends), then grain in a sub-rectangle, whose size change restarts
-// adaptation and whose capture must come from the same rows, then a bright fade and a weaker held one.
+// adaptation and whose capture must come from the same rows, then a bright fade, a weaker held one, and the white ramp.
 void TestGlParity() {
     constexpr float kStepExposure = 0.5f;
     constexpr float kParityGrainSeed = 37.0f;
@@ -620,6 +620,8 @@ void TestGlParity() {
     frame.holdFade = true;
     frame.fadeOpacity = kModerateFade.opacity * kBrightenStep / 2.0f;
     RequireFrameParity(gl, metal, ParityScene(true), frame, {kRectX, kRectY, kRectWidth, kRectHeight}, "fade-hold");
+    frame.style = nv::Style::WhitePhosphor;
+    RequireFrameParity(gl, metal, ParityScene(true), frame, {kRectX, kRectY, kRectWidth, kRectHeight}, "white");
 }
 
 void RunCase(const std::string& name) {

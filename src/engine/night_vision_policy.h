@@ -75,9 +75,10 @@ struct Rgb {
 constexpr Rgb kGreenShadow{0.00f, 0.05f, 0.02f};
 constexpr Rgb kGreenMid{0.20f, 0.85f, 0.30f};
 constexpr Rgb kGreenHigh{0.85f, 1.00f, 0.80f};
-constexpr Rgb kWhiteShadow{0.04f, 0.05f, 0.07f};
-constexpr Rgb kWhiteMid{0.62f, 0.68f, 0.76f};
-constexpr Rgb kWhiteHigh{0.96f, 0.98f, 1.00f};
+// White phosphor (P45) reads as a cool blue-white, most strongly in the mid tones where scenes sit.
+constexpr Rgb kWhiteShadow{0.02f, 0.04f, 0.08f};
+constexpr Rgb kWhiteMid{0.50f, 0.62f, 0.82f};
+constexpr Rgb kWhiteHigh{0.85f, 0.92f, 1.00f};
 
 inline float Luminance(Rgb color) {
     return kRedWeight * color.r + kGreenWeight * color.g + kBlueWeight * color.b;
