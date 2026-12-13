@@ -21,6 +21,7 @@
 #include "vgui/ISystem.h"
 #include "vgui_control_time.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 #include "vgui/MessageMap.h"
 
 #define SCROLL_BAR_DELAY 400
@@ -430,5 +431,22 @@ ScrollBar::ScrollBar( Panel* parent, const char* panelName, bool vertical ) : Pa
 
 ScrollBar::~ScrollBar()
 {
+}
+
+bool ScrollBar::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    int minimum = 0;
+    int maximum = 0;
+    GetRange(minimum, maximum);
+    outputData->SetString(automation::RoleField, "scrollbar");
+    outputData->SetInt(automation::ValueField, GetValue());
+    outputData->SetInt(automation::MinField, minimum);
+    outputData->SetInt(automation::MaxField, maximum);
+    outputData->SetInt(automation::WindowField, GetRangeWindow());
+    outputData->SetInt(automation::VerticalField, IsVertical() ? 1 : 0);
+    return true;
 }
 }

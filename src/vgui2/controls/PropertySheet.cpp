@@ -19,6 +19,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 #include "vgui_controls/Controls.h"
 
 #include <string.h>
@@ -63,6 +64,16 @@ public:
     void PaintBorder() override;
 	virtual void SetActive( bool state );
 	bool CanBeDefaultButton() override;
+
+    bool RequestInfo(KeyValues* outputData) override {
+        if (!automation::IsRequest(outputData->GetName())) {
+            return Button::RequestInfo(outputData);
+        }
+        Button::RequestInfo(outputData);
+        outputData->SetString(automation::RoleField, "tab");
+        outputData->SetInt(automation::SelectedField, _active ? 1 : 0);
+        return true;
+    }
 
 	bool requestingPrevTab;
 	bool requestingNextTab;

@@ -30,6 +30,7 @@ class Slider : public Panel
 public:
 	Slider( Panel* parent, const char* panelName );
 	~Slider() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	// interface
 	virtual void SetValue( int value, bool triggerChangeMessage = true );

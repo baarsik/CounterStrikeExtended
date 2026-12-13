@@ -26,6 +26,7 @@ class ScrollBar : public Panel
 public:
 	ScrollBar( Panel* parent, const char* name, bool vertical );
 	~ScrollBar() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	// Set the value of the scroll bar slider.
 	virtual void SetValue( int value );

@@ -13,6 +13,7 @@
 #include "ToggleButton.h"
 
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 
 namespace vgui2
 {
@@ -24,6 +25,16 @@ ToggleButton::ToggleButton( Panel* parent, const char* panelName, const char* te
 
 ToggleButton::~ToggleButton()
 {
+}
+
+bool ToggleButton::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "toggle");
+    outputData->SetInt(automation::CheckedField, IsSelected() ? 1 : 0);
+    return true;
 }
 
 //-----------------------------------------------------------------------------

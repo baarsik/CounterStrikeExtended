@@ -28,6 +28,7 @@ class CheckButton : public ToggleButton
 public:
 	CheckButton( Panel* parent, const char* panelName, const char* text );
 	~CheckButton() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	// Check the button
 	void SetSelected( bool state ) override;

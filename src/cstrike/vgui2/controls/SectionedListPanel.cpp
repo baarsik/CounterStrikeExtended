@@ -26,6 +26,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 
 #include <cstring>
 #include <cwchar>
@@ -75,6 +76,23 @@ public:
 	}
 	~CItemButton() override;
 	virtual void SetOverrideColors( bool state );
+
+    bool RequestInfo(KeyValues* outputData) override {
+        if (!automation::IsRequest(outputData->GetName())) {
+            return BaseClass::RequestInfo(outputData);
+        }
+        BaseClass::RequestInfo(outputData);
+        std::wstring text;
+        for (int index = 0; index < m_TextImages.Count(); ++index) {
+            wchar_t cell[automation::MaxTextLength];
+            m_TextImages[index]->GetText(cell, automation::MaxTextLength);
+            automation::AppendCell(text, cell);
+        }
+        outputData->SetString(automation::RoleField, "listitem");
+        outputData->SetWString(automation::TextField, text.c_str());
+        outputData->SetInt(automation::SelectedField, m_bSelected ? 1 : 0);
+        return true;
+    }
 
 	void OnSetFocus() override;
 	void OnKillFocus() override;

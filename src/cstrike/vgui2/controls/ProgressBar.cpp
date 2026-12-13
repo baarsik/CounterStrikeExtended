@@ -16,6 +16,7 @@
 #include "vgui/ISurface.h"
 #include "vgui/IScheme.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 #include "vgui/MessageMap.h"
 #include <cstdio>
 #include <cstring>
@@ -42,6 +43,16 @@ ProgressBar::~ProgressBar()
 {
 	if ( m_pszDialogVar )
 		delete[] m_pszDialogVar;
+}
+
+bool ProgressBar::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "progress");
+    outputData->SetFloat(automation::ValueField, GetProgress());
+    return true;
 }
 
 //-----------------------------------------------------------------------------

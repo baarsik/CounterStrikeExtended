@@ -26,6 +26,7 @@
 #include "vgui/ISystem.h"
 #include "vgui_control_time.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -2572,6 +2573,22 @@ void TextEntry::OnMouseWheeled( int delta )
 //-----------------------------------------------------------------------------
 bool TextEntry::RequestInfo( KeyValues* outputData )
 {
+    if (automation::IsRequest(outputData->GetName())) {
+        Panel::RequestInfo(outputData);
+        wchar_t text[automation::MaxTextLength];
+        GetText(text, automation::MaxTextLength);
+        if (_hideText) {
+            for (wchar_t* character = text; *character != L'\0'; ++character) {
+                *character = automation::MaskCharacter;
+            }
+            outputData->SetInt(automation::MaskedField, 1);
+        }
+        outputData->SetString(automation::RoleField, "textentry");
+        outputData->SetWString(automation::TextField, text);
+        outputData->SetInt(automation::EditableField, IsEditable() ? 1 : 0);
+        outputData->SetInt(automation::MultilineField, _multiline ? 1 : 0);
+        return true;
+    }
 	if ( _stricmp( outputData->GetName(), "GetText" ) == 0 )
 	{
 		wchar_t wbuf[256];

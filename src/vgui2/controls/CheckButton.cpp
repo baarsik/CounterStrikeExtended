@@ -14,6 +14,7 @@
 #include "controls.h"
 #include "vgui/IScheme.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 
 namespace vgui2
 {
@@ -33,6 +34,15 @@ CheckButton::CheckButton( Panel* parent, const char* panelName, const char* text
 
 CheckButton::~CheckButton()
 {
+}
+
+bool CheckButton::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "checkbox");
+    return true;
 }
 
 IBorder* CheckButton::GetBorder( bool, bool, bool, bool )
