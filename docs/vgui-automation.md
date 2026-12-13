@@ -12,7 +12,7 @@ Pass `-automation <dir>` and `+developer 1` on the command line:
 ./CSE.app/Contents/MacOS/CSEGameEntry -game cstrike -windowed -automation "$PWD/auto" +developer 1
 ```
 
-While the game runs, it checks for `<dir>/commands.cfg` every 50 ms. It reads the file, deletes it and runs its lines as console commands. Every `[vgui]` result line goes to the console and is appended to `<dir>/results.log`. Write the inbox to a temporary name and rename it into place, so the game never reads a partial file, and keep it under 8 KiB.
+While the game runs, it checks for `<dir>/commands.cfg` every 50 ms. It reads the file, deletes it and runs its lines as console commands. Every `[vgui]` result line goes to the console and is appended to `<dir>/results.log`. Write the inbox to a temporary name and rename it into place, so the game never reads a partial file. The game rejects an inbox larger than 8 KiB without running any of it. The directory may be created after the game starts.
 
 [`tools/vgui_automation.py`](../tools/vgui_automation.py) does this for you. It waits for the game to take any earlier batch, sends the commands with a closing `vgui_mark`, and prints the results of that batch:
 
@@ -104,7 +104,7 @@ Commands find elements with selectors:
 | `<name>` | elements with that panel name, such as `OKButton` or `#GameUI_GameMenu_Options` |
 | `<a>/<b>/<c>` | paths that end with these names. `**` matches any number of names, and a leading `/` anchors the path at the root |
 | `name=`, `path=`, `role=`, `class=` | that property |
-| `text=<text>`, `text~<part>` | the text, or part of it, ignoring case, surrounding spaces and `&` |
+| `text=<text>`, `text~<part>` | the text, or part of it, ignoring surrounding spaces, `&`, and case in Latin, Greek and Cyrillic letters |
 | `<field>=<value>` | a reported field, such as `checked=1`, `selected=1` or `command=OK` |
 
 Names, paths, roles, classes and fields accept `*` and `?` wildcards and ignore case. Join conditions with `&`, as in `role=menuitem&text=de_dust2`. Use `<outer> >> <inner>` to match only inside an outer element, as in `"OptionsDialog >> role=tab"`.
@@ -139,10 +139,10 @@ Commands run in order, one input event per frame, so each click is handled befor
 
 - `vgui_wait <seconds>` pauses the queue.
 - `vgui_waitfor <selector> [timeout=<seconds>] [gone]` waits until a visible element matches, or with `gone` until none does. The timeout is 10 seconds by default.
-- `vgui_then <command>` runs a console command when its turn comes.
+- `vgui_then <command>` runs a console command when its turn comes, and the next step starts after it has run.
 - `vgui_gameui show|hide` opens or closes the game menu, which the engine toggles with Escape outside VGUI.
 - `vgui_mark <token>` prints `ok mark <token>` when its turn comes.
-- `vgui_cancel` empties the queue and releases any held buttons and keys.
+- `vgui_cancel` empties the queue and releases any mouse buttons and keys that automation holds. It acts as soon as it is read, so send it in a batch of its own.
 
 When a command fails, the commands queued after it are skipped, because they were written expecting it to succeed. Marks still run, so a script that waits for its mark always gets an answer. Wait for the batch to finish before sending the next one, as the helper script does.
 

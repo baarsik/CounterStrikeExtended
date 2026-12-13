@@ -19,6 +19,8 @@ RESULTS_NAME = 'results.log'
 LINE_PREFIX = '[vgui] '
 POLL_SECONDS = 0.05
 DEFAULT_TIMEOUT_SECONDS = 30.0
+# The game rejects a larger inbox file whole; see MaxInboxBytes in src/engine/vgui2/VGuiAutomation.cpp.
+MAX_INBOX_BYTES = 8 * 1024
 
 
 def wait_for_inbox(inbox, deadline):
@@ -35,16 +37,21 @@ def send(directory, commands, timeout):
     directory.mkdir(parents=True, exist_ok=True)
     inbox = directory / INBOX_NAME
     results = directory / RESULTS_NAME
+    token = uuid.uuid4().hex[:12]
+    batch = (''.join(command + '\n' for command in commands) + f'vgui_mark {token}\n').encode('utf-8')
+    if len(batch) > MAX_INBOX_BYTES:
+        print(f'fail: the batch is {len(batch)} bytes; the game accepts at most {MAX_INBOX_BYTES}. Split it.',
+              file=sys.stderr)
+        return 1
     deadline = time.monotonic() + timeout
     if not wait_for_inbox(inbox, deadline):
         print(f'timed out: {inbox} was not consumed; is the game running with -automation and developer 1?',
               file=sys.stderr)
         return 2
 
-    token = uuid.uuid4().hex[:12]
     offset = results.stat().st_size if results.exists() else 0
     staging = directory / (INBOX_NAME + '.tmp')
-    staging.write_text(''.join(command + '\n' for command in commands) + f'vgui_mark {token}\n')
+    staging.write_bytes(batch)
     # The game polls for the inbox; renaming makes the whole batch appear at once.
     os.replace(staging, inbox)
 

@@ -17,7 +17,6 @@
 #include "vgui/MouseCode.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +43,8 @@ constexpr float RequiredDeveloperLevel = 1.0f;
 constexpr char AutomationParameter[] = "-automation";
 constexpr char InboxFileName[] = "commands.cfg";
 constexpr char ResultsFileName[] = "results.log";
+// Internal command that vgui_then queues behind its console command to learn when that command has run.
+constexpr char ThenDoneCommand[] = "_vgui_then_done";
 constexpr double InboxPollSeconds = 0.05;
 // vgui_waitfor re-reads the panel tree this often rather than every frame.
 constexpr double WaitPollSeconds = 0.1;
@@ -73,6 +74,12 @@ std::string g_inboxPath;
 std::FILE* g_results = nullptr;
 double g_nextInboxPoll = 0.0;
 bool g_reportedInboxWaiting = false;
+// The directory passed with -automation. The inbox opens once the results log in it can be created.
+std::string g_automationDirectory;
+bool g_reportedResultsFailure = false;
+// Tickets of vgui_then console commands that were queued and that have run.
+int g_thenIssued = 0;
+int g_thenCompleted = 0;
 
 struct CursorOverride {
     bool active = false;
@@ -258,9 +265,24 @@ std::string Quote(const std::string& text, std::size_t maxBytes = std::string::n
     return out;
 }
 
+// ASCII-only character tests. The C library's versions follow the process locale, which can treat UTF-8 bytes such as
+// 0xA0 as spaces or letters.
+bool IsAsciiSpace(char character) {
+    return character == ' ' || character == '\t' || character == '\n' || character == '\r' || character == '\v' ||
+           character == '\f';
+}
+
+bool IsAsciiLower(char character) {
+    return character >= 'a' && character <= 'z';
+}
+
+char AsciiLower(char character) {
+    return character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a') : character;
+}
+
 std::string Lower(std::string text) {
     for (char& character : text) {
-        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+        character = AsciiLower(character);
     }
     return text;
 }
@@ -268,13 +290,72 @@ std::string Lower(std::string text) {
 std::string Trim(const std::string& text) {
     std::size_t first = 0;
     std::size_t last = text.size();
-    while (first < last && std::isspace(static_cast<unsigned char>(text[first]))) {
+    while (first < last && IsAsciiSpace(text[first])) {
         ++first;
     }
-    while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1]))) {
+    while (last > first && IsAsciiSpace(text[last - 1])) {
         --last;
     }
     return text.substr(first, last - first);
+}
+
+// Lower case for the scripts the game's translations use: Latin, Greek and Cyrillic. Other characters stay as they
+// are. The C library cannot do this, because its wide-character case mapping depends on the process locale.
+wchar_t FoldCase(wchar_t character) {
+    const std::uint32_t code = static_cast<std::uint32_t>(character);
+    // Upper-case letters whose lower-case forms sit at a fixed distance.
+    struct OffsetRange {
+        std::uint32_t first;
+        std::uint32_t last;
+        std::uint32_t offset;
+    };
+    static constexpr OffsetRange offsetRanges[] = {
+        {0x0041, 0x005A, 0x20}, // Basic Latin A-Z
+        {0x00C0, 0x00D6, 0x20}, // Latin-1 letters before the multiplication sign
+        {0x00D8, 0x00DE, 0x20}, // Latin-1 letters after it
+        {0x0388, 0x038A, 0x25}, // Greek accented Epsilon, Eta, Iota
+        {0x038E, 0x038F, 0x3F}, // Greek accented Upsilon, Omega
+        {0x0391, 0x03A1, 0x20}, // Greek Alpha to Rho
+        {0x03A3, 0x03AB, 0x20}, // Greek Sigma to Upsilon with dialytika
+        {0x0400, 0x040F, 0x50}, // Cyrillic extensions such as Ukrainian and Serbian letters
+        {0x0410, 0x042F, 0x20}, // Cyrillic basic alphabet
+    };
+    // Blocks that alternate upper- and lower-case letters, starting with an upper-case one.
+    struct PairRange {
+        std::uint32_t first;
+        std::uint32_t last;
+    };
+    static constexpr PairRange pairRanges[] = {
+        {0x0100, 0x012F}, {0x0132, 0x0137}, {0x0139, 0x0148}, {0x014A, 0x0177}, {0x0179, 0x017E}, // Latin Extended-A
+        {0x0460, 0x0481}, {0x048A, 0x04BF},                                                         // Cyrillic
+    };
+    // Letters whose lower-case forms sit outside their block.
+    struct Single {
+        std::uint32_t upper;
+        std::uint32_t lower;
+    };
+    static constexpr Single singles[] = {
+        {0x0130, 0x0069}, // Latin capital I with dot above
+        {0x0178, 0x00FF}, // Latin capital Y with diaeresis
+        {0x0386, 0x03AC}, // Greek accented Alpha
+        {0x038C, 0x03CC}, // Greek accented Omicron
+    };
+    for (const OffsetRange& range : offsetRanges) {
+        if (code >= range.first && code <= range.last) {
+            return static_cast<wchar_t>(code + range.offset);
+        }
+    }
+    for (const PairRange& range : pairRanges) {
+        if (code >= range.first && code <= range.last && (code - range.first) % 2 == 0) {
+            return static_cast<wchar_t>(code + 1);
+        }
+    }
+    for (const Single& single : singles) {
+        if (code == single.upper) {
+            return static_cast<wchar_t>(single.lower);
+        }
+    }
+    return character;
 }
 
 // Text as a person reads it: case, surrounding space and hotkey ampersands do not matter.
@@ -285,7 +366,11 @@ std::string NormalizeText(const std::string& text) {
             out += character;
         }
     }
-    return Lower(Trim(out));
+    std::wstring folded = FromUtf8(Trim(out));
+    for (wchar_t& character : folded) {
+        character = FoldCase(character);
+    }
+    return ToUtf8(folded.c_str());
 }
 
 // Label text as drawn: a single '&' marks the next character as the hotkey and is hidden, "&&" draws one '&'.
@@ -355,8 +440,7 @@ bool GlobMatch(const char* pattern, const char* text) {
         if (*text == '\0') {
             return false;
         }
-        if (*pattern != '?' &&
-            std::tolower(static_cast<unsigned char>(*pattern)) != std::tolower(static_cast<unsigned char>(*text))) {
+        if (*pattern != '?' && AsciiLower(*pattern) != AsciiLower(*text)) {
             return false;
         }
         ++pattern;
@@ -813,7 +897,7 @@ bool ParseCondition(const std::string& text, Condition& condition, std::string& 
     if (!prefixed && equals != std::string::npos && equals > 0 && text.find('/') == std::string::npos) {
         const std::string field = lower.substr(0, equals);
         const bool identifier = std::all_of(field.begin(), field.end(), [](char character) {
-            return std::islower(static_cast<unsigned char>(character)) != 0;
+            return IsAsciiLower(character);
         });
         if (!identifier) {
             error = "bad condition " + Quote(text) + ", see vgui_help for the selector syntax";
@@ -1258,8 +1342,24 @@ void ReportFailure(const std::string& line) {
     });
 }
 
+// Keys that automation pressed and has not released yet.
+std::vector<vgui2::KeyCode> g_heldKeys;
+
+void PressKey(vgui2::KeyCode key) {
+    g_InputInternal->InternalKeyCodePressed(key);
+    if (std::find(g_heldKeys.begin(), g_heldKeys.end(), key) == g_heldKeys.end()) {
+        g_heldKeys.push_back(key);
+    }
+}
+
+void ReleaseKey(vgui2::KeyCode key) {
+    g_InputInternal->InternalKeyCodeReleased(key);
+    g_heldKeys.erase(std::remove(g_heldKeys.begin(), g_heldKeys.end(), key), g_heldKeys.end());
+}
+
 void ReleaseHeldInput() {
     if (!g_InputInternal) {
+        g_heldKeys.clear();
         return;
     }
     const vgui2::MouseCode buttons[] = {vgui2::MOUSE_LEFT, vgui2::MOUSE_RIGHT, vgui2::MOUSE_MIDDLE};
@@ -1268,11 +1368,9 @@ void ReleaseHeldInput() {
             g_InputInternal->InternalMouseReleased(button);
         }
     }
-    const vgui2::KeyCode modifiers[] = {vgui2::KEY_LSHIFT, vgui2::KEY_LCONTROL, vgui2::KEY_LALT, vgui2::KEY_LWIN};
-    for (vgui2::KeyCode modifier : modifiers) {
-        if (vgui2::input()->IsKeyDown(modifier)) {
-            g_InputInternal->InternalKeyCodeReleased(modifier);
-        }
+    // Release in reverse order of pressing, as a person lets go of a chord.
+    while (!g_heldKeys.empty()) {
+        ReleaseKey(g_heldKeys.back());
     }
 }
 
@@ -1302,7 +1400,7 @@ std::vector<Word> CommandWords() {
     const std::string text = raw ? raw : "";
     std::size_t index = 0;
     while (index < text.size()) {
-        if (std::isspace(static_cast<unsigned char>(text[index]))) {
+        if (IsAsciiSpace(text[index])) {
             ++index;
             continue;
         }
@@ -1317,7 +1415,7 @@ std::vector<Word> CommandWords() {
                 ++index;
             }
         } else {
-            while (index < text.size() && !std::isspace(static_cast<unsigned char>(text[index]))) {
+            while (index < text.size() && !IsAsciiSpace(text[index])) {
                 word.text += text[index++];
             }
         }
@@ -1921,15 +2019,15 @@ void EnqueueKeys(const std::vector<std::vector<vgui2::KeyCode>>& chords, const s
             // would release an injected modifier before the chord's last key arrives. Pressing the first key of a
             // chord early lets that check run, so the presses below hold.
             if (keys.size() > 1) {
-                g_InputInternal->InternalKeyCodePressed(keys.front());
+                PressKey(keys.front());
             }
             for (vgui2::KeyCode key : keys) {
-                g_InputInternal->InternalKeyCodePressed(key);
+                PressKey(key);
                 g_InputInternal->InternalKeyCodeTyped(key);
             }
         } else {
             for (auto key = keys.rbegin(); key != keys.rend(); ++key) {
-                g_InputInternal->InternalKeyCodeReleased(*key);
+                ReleaseKey(*key);
             }
         }
         return StepResult::Running;
@@ -2189,11 +2287,29 @@ void ThenCommand() {
         return;
     }
     const std::string command = JoinArguments(1);
-    Enqueue(verb, true, [command](int) {
-        Cbuf_AddText((command + "\n").c_str());
+    auto ticket = std::make_shared<int>(0);
+    Enqueue(verb, false, [command, ticket](int frame) {
+        if (frame == 0) {
+            // The engine runs the command buffer later in the frame. A completion command queued behind the console
+            // command tells this step when it has run, even if the command itself waits.
+            *ticket = ++g_thenIssued;
+            Cbuf_AddText((command + "\n" + ThenDoneCommand + " " + std::to_string(*ticket) + "\n").c_str());
+            return StepResult::Running;
+        }
+        if (g_thenCompleted < *ticket) {
+            return StepResult::Running;
+        }
         Emit("ok then " + Quote(command));
         return StepResult::Done;
     });
+}
+
+// Runs after a vgui_then console command; see ThenCommand.
+void ThenDoneCommand_f() {
+    int ticket = 0;
+    if (ParseInt(Argv(1), ticket) && ticket > g_thenCompleted) {
+        g_thenCompleted = ticket;
+    }
 }
 
 void GameUICommand() {
@@ -2259,6 +2375,27 @@ void HelpCommand() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Inbox
 
+// Opens the results log, which also starts inbox polling. A script may create the directory after the game starts,
+// so a failure is reported once and retried on later polls.
+bool OpenResults() {
+    if (g_results) {
+        return true;
+    }
+    const std::string resultsPath = g_automationDirectory + "/" + ResultsFileName;
+    g_results = std::fopen(resultsPath.c_str(), "a");
+    if (!g_results) {
+        if (!g_reportedResultsFailure) {
+            Con_Printf("%sfail automation: cannot open %s; retrying until the directory exists\n", LinePrefix,
+                       resultsPath.c_str());
+            g_reportedResultsFailure = true;
+        }
+        return false;
+    }
+    g_inboxPath = g_automationDirectory + "/" + InboxFileName;
+    Emit("automation inbox " + Quote(g_inboxPath) + " results " + Quote(resultsPath));
+    return true;
+}
+
 void OpenInbox() {
     const int parameter = COM_CheckParm(AutomationParameter);
     if (parameter <= 0 || parameter + 1 >= com_argc || !com_argv[parameter + 1] || com_argv[parameter + 1][0] == '-') {
@@ -2268,19 +2405,12 @@ void OpenInbox() {
     while (!directory.empty() && (directory.back() == '/' || directory.back() == '\\')) {
         directory.pop_back();
     }
-    g_inboxPath = directory + "/" + InboxFileName;
-    const std::string resultsPath = directory + "/" + ResultsFileName;
-    g_results = std::fopen(resultsPath.c_str(), "a");
-    if (!g_results) {
-        Con_Printf("%sfail automation: cannot open %s\n", LinePrefix, resultsPath.c_str());
-        g_inboxPath.clear();
-        return;
-    }
-    Emit("automation inbox " + Quote(g_inboxPath) + " results " + Quote(resultsPath));
+    g_automationDirectory = directory;
+    OpenResults();
 }
 
 void PollInbox() {
-    if (g_inboxPath.empty()) {
+    if (g_automationDirectory.empty()) {
         return;
     }
     const double now = Sys_FloatTime();
@@ -2288,6 +2418,9 @@ void PollInbox() {
         return;
     }
     g_nextInboxPoll = now + InboxPollSeconds;
+    if (!OpenResults()) {
+        return;
+    }
     std::FILE* file = std::fopen(g_inboxPath.c_str(), "rb");
     if (!file) {
         g_reportedInboxWaiting = false;
@@ -2304,7 +2437,8 @@ void PollInbox() {
     std::string text;
     char buffer[4096];
     std::size_t read = 0;
-    while ((read = std::fread(buffer, 1, sizeof(buffer), file)) > 0 && text.size() < MaxInboxBytes) {
+    // Reading stops once the text passes the limit, so any oversized file is detected and rejected whole.
+    while (text.size() <= MaxInboxBytes && (read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) {
         text.append(buffer, read);
     }
     std::fclose(file);
@@ -2336,7 +2470,7 @@ void Init(const GameUIControl& gameUI) {
         {"vgui_type", TypeCommand},       {"vgui_settext", SetTextCommand},   {"vgui_focus", FocusCommand},
         {"vgui_send", SendCommand},       {"vgui_wait", WaitCommand},         {"vgui_waitfor", WaitForCommand},
         {"vgui_mark", MarkCommand},       {"vgui_then", ThenCommand},         {"vgui_gameui", GameUICommand},
-        {"vgui_cancel", CancelCommand},
+        {"vgui_cancel", CancelCommand},     {ThenDoneCommand, ThenDoneCommand_f},
     };
     for (const CommandEntry& command : commands) {
         // Servers cannot stuff these commands into a client.
