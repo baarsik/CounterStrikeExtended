@@ -30,6 +30,10 @@ The `font-runtime-raster-flags` case checks binary versus grayscale coverage,
 compares packed monochrome rows against FreeType's bitmap converter, checks
 underline/strikeout across a space's advance, and checks translated canvas
 pixels and guard bytes. Its oracle resolves the actual collection face.
+The `font-runtime-width-cache` case checks that repeated width lookups return the
+first measurement for Latin and Cyrillic characters, which come from a direct table,
+and for characters past it, which come from the tree cache. It also compares memoized
+glyph presence with an independent FreeType face on two passes, past the table's end.
 The native lookup uses Apple's [font descriptor attributes](https://developer.apple.com/documentation/coretext/font-attributes)
 and [single-string fallback](https://developer.apple.com/documentation/coretext/ctfontcreateforstring(_:_:_:)).
 

@@ -13,7 +13,7 @@ native_mouse_window suites cover the retained null-service/transaction behavior.
 Coverage includes active/key plus foreign interaction; raw/grab/owner combinations;
 input reset before deactivation; exact nine-class queue/timestamp cutoff;
 lifecycle/quit under provider failure without native pumping; latest menu/custom
-cursor intent; failure-stage retries; retirement/reentrancy; bounded 10 ms reads;
+cursor intent; failure-stage retries; retirement/reentrancy; bounded 50 ms reads;
 steady-state controls; fresh wheel pulses and post-setter motion through VGUI cache
 acknowledgement. Timestamp zero is rejected for input after a transition cutoff.
 

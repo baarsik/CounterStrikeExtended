@@ -55,7 +55,8 @@ struct ClientMouseFunctions {
 #include "deactivate_mouse.inc"
 #include "native_mouse_capture.inc"
 void Refresh(bool gameplayContext = true) {
-    scene.ticks += UINT64_C(10000000);
+    constexpr Uint64 pollInterval = UINT64_C(50000000);
+    scene.ticks += pollInterval;
     const cse::NativeMouseCaptureHooks hooks{[]() {}, [](bool enabled) {
         ClientDLL_SetNativeMouseCapture(enabled);
     }};

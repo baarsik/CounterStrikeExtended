@@ -175,7 +175,9 @@ bool NativeMouseWindow::SetGameplayShortcutsSuspended(bool suspended) {
 }
 
 namespace {
-constexpr std::uint64_t interactionPollNanoseconds = UINT64_C(10000000); // At most one native hit test per 10 ms.
+// At most one native hit test per 50 ms. Each asks WindowServer which window is under the cursor, which took
+// about 0.2 ms of the main thread per call; activation changes bypass this interval.
+constexpr std::uint64_t interactionPollNanoseconds = UINT64_C(50000000);
 constexpr Uint32 capturedInputTypes[] = {
     SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_TEXT_EDITING, SDL_EVENT_TEXT_INPUT,
     SDL_EVENT_TEXT_EDITING_CANDIDATES, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_DOWN,

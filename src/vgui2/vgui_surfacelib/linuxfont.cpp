@@ -367,6 +367,10 @@ bool CLinuxFont::FindFontDataFile(
 
 bool CLinuxFont::Create( const char* windowsFontName, int tall, int weight, int blur, int scanlines, int flags )
 {
+#if !defined( _WIN32 )
+    // Glyph presence belongs to the face being replaced.
+    m_DirectChars.clear();
+#endif
 #if defined(__APPLE__)
     // GetName() may supply the input when recreating this same font.
     constexpr std::size_t maxNameBytes = 1024;
@@ -1120,9 +1124,17 @@ CLinuxFont* CLinuxFont::GetMacFallbackFontForChar(int ch) {
 #endif
 
 #if !defined( _WIN32 )
-bool CLinuxFont::HasChar( wchar_t wch )
-{
-	return FT_Get_Char_Index( face, (FT_ULong)wch ) != 0;
+bool CLinuxFont::HasChar(wchar_t wch) {
+    direct_char_t* const entry = DirectChar(static_cast<int>(wch));
+    if (entry && entry->presenceKnown) {
+        return entry->present;
+    }
+    const bool present = FT_Get_Char_Index(face, static_cast<FT_ULong>(wch)) != 0;
+    if (entry) {
+        entry->present = present;
+        entry->presenceKnown = true;
+    }
+    return present;
 }
 #endif
 
@@ -1176,7 +1188,34 @@ void CLinuxFont::GetCharABCWidths( int ch, int& a, int& b, int& c )
 	m_ExtendedABCWidthsCache.Insert( entry );
 }
 #else
-void CLinuxFont::GetCharABCWidths( int ch, int& a, int& b, int& c )
+CLinuxFont::direct_char_t* CLinuxFont::DirectChar(int ch) {
+    if (ch < 0 || ch >= DIRECT_CHAR_COUNT) {
+        return nullptr;
+    }
+    if (m_DirectChars.empty()) {
+        m_DirectChars.resize(DIRECT_CHAR_COUNT);
+    }
+    return &m_DirectChars[ch];
+}
+
+void CLinuxFont::GetCharABCWidths(int ch, int& a, int& b, int& c) {
+    direct_char_t* const entry = DirectChar(ch);
+    if (entry && entry->abcKnown) {
+        a = entry->abc.a;
+        b = entry->abc.b;
+        c = entry->abc.c;
+        return;
+    }
+    GetTreeCharABCWidths(ch, a, b, c);
+    if (entry) {
+        entry->abc.a = static_cast<char>(a);
+        entry->abc.b = static_cast<short>(b);
+        entry->abc.c = static_cast<char>(c);
+        entry->abcKnown = true;
+    }
+}
+
+void CLinuxFont::GetTreeCharABCWidths( int ch, int& a, int& b, int& c )
 {
 	abc_cache_t finder;
 	unsigned short i;

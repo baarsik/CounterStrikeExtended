@@ -10,6 +10,8 @@ from 5 December 2026 compare scene submission before drawable acquisition and
 texture patching against the previous renderer. The
 [drawable prefetch measurements](metal-drawable-prefetch-benchmark-2026-12-12.md)
 from 12 December 2026 compare nonblocking drawable acquisition without VSync.
+The [frame-time profile](macos-cpu-profile-2026-12-13.md) from 13 December 2026
+shows where the CPU-bound main thread spends a frame.
 
 Use an identical Counter-Strike demo and game assets in two **isolated, signed**
 macOS app copies. Overlay each app with the complete Release runtime from its
