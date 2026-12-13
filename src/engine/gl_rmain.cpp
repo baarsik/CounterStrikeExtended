@@ -16,6 +16,7 @@
 #include "engine_image.h"
 #include "../common/r_studioint.h"
 #include "../pm_shared/pm_movevars.h"
+#include "night_vision.h"
 
 #if defined(_WIN32)
 #include <Windows.h>
@@ -783,6 +784,7 @@ void R_RenderView()
 	if ( !r_refdef.onlyClientDraws )
 	{
 		R_DrawViewModel();
+		cse::nightvision::ApplyToView( glx, gly, glwidth, glheight );
 		R_PolyBlend();
 	}
 

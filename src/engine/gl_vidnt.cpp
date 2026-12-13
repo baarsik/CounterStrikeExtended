@@ -1,6 +1,7 @@
 #include "render/backend.h"
 #include "screenshot.h"
 #include "vgui_background_effects.h"
+#include "night_vision.h"
 #include "../common/sdl3_policy.h"
 // gl_vidnt.c -- NT GL vid component
 #include "video_platform.h"
@@ -804,6 +805,7 @@ static void ReleaseFBOContainer( FBO_Container_t* container )
 void FreeFBOObjects()
 {
     cse::ui::ShutdownBackgroundEffects();
+    cse::nightvision::Shutdown();
 	ReleaseFBOContainer( &s_MSAAFBO );
 	ReleaseFBOContainer( &s_BackBufferFBO );
 }

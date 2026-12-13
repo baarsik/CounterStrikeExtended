@@ -1562,6 +1562,7 @@ else()
       "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_resources.cpp"
       "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp"
       "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
+      "${CSE_SDK_DIR}/engine/night_vision_metal.cpp"
       APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
   endif()
 endif()

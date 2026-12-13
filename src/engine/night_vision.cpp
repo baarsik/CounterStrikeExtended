@@ -1,0 +1,132 @@
+#include "night_vision.h"
+#include "night_vision_gl.h"
+#include "quakedef.h"
+#include "client.h"
+#include "conprint.h"
+#include "shake.h"
+#include "sys.h"
+#include "view.h"
+#include "render/backend.h"
+#include "render/native/legacy_dispatch.h"
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace cse {
+namespace nightvision {
+namespace {
+
+constexpr char kMetalFailure[] = "Metal night vision pass failed";
+
+render::NightVisionGl renderer;
+RequestSlot slot;
+AdaptationClock adaptationClock;
+bool mainView = false;
+// Set by the first failure and kept until Shutdown, so a failing renderer is not retried every frame.
+bool unavailable = false;
+
+std::uint64_t FrameNumber() {
+    return static_cast<std::uint64_t>(host_framecount);
+}
+
+void MarkUnavailable(const std::string& reason) {
+    if (!unavailable) {
+        unavailable = true;
+        Con_Printf("Night vision effect unavailable: %s\n", reason.c_str());
+    }
+    adaptationClock.Reset();
+}
+
+// OpenGL only: false while capturing, and false (marking the effect unavailable) when the renderer cannot run.
+bool GlReady() {
+    if (!render::LegacyIndexedDrawingAllowed()) {
+        return false;
+    }
+    if (!renderer.Supported()) {
+        MarkUnavailable(renderer.LastError());
+        return false;
+    }
+    return true;
+}
+
+bool CSE_ABI_CALL Available() {
+    if (unavailable) {
+        return false;
+    }
+    if (render::UsingMetal()) {
+#if defined(CSE_ENABLE_METAL)
+        return MetalNightVisionAvailable();
+#else
+        return false;
+#endif
+    }
+    return GlReady();
+}
+
+bool CSE_ABI_CALL Submit(const Request* request) {
+    const std::optional<Request> sanitized = Sanitize(request);
+    if (!sanitized || !Available()) {
+        return false;
+    }
+    slot.Submit(*sanitized, FrameNumber());
+    return true;
+}
+
+NightVisionApi api{sizeof(NightVisionApi), NightVisionVersion, Available, Submit};
+
+void* CreateNightVision() {
+    return &api;
+}
+EXPOSE_INTERFACE_FN(CreateNightVision, NightVisionApi, NightVisionInterface);
+
+} // namespace
+
+void SetMainView(bool isMainView) {
+    mainView = isMainView;
+}
+
+void ApplyToView(int x, int y, int width, int height) {
+    // Secondary views keep the clock so they do not restart the main view's adaptation every frame.
+    if (!mainView) {
+        return;
+    }
+    const std::uint64_t frameNumber = FrameNumber();
+    const std::optional<Request> request = slot.Current(frameNumber);
+    if (!request || unavailable) {
+        adaptationClock.Reset();
+        return;
+    }
+    const Step step = adaptationClock.Advance(frameNumber, Sys_FloatTime(), width, height);
+    const FadeLight fade = FadeInput(V_FadeAlpha(), (cl.sf.fadeFlags & FFADE_MODULATE) != 0, cl.sf.fader,
+        cl.sf.fadeg, cl.sf.fadeb);
+    const Frame frame = MakeFrame(*request, step, fade, frameNumber);
+    if (render::UsingMetal()) {
+#if defined(CSE_ENABLE_METAL)
+        if (!ApplyMetalNightVision(frame, x, y, width, height)) {
+            MarkUnavailable(kMetalFailure);
+        }
+#else
+        MarkUnavailable(kMetalFailure);
+#endif
+        return;
+    }
+    if (!GlReady()) {
+        adaptationClock.Reset();
+        return;
+    }
+    if (!renderer.Apply(frame, x, y, width, height)) {
+        MarkUnavailable(renderer.LastError());
+    }
+}
+
+void Shutdown() {
+    if (!render::UsingMetal()) {
+        renderer.Shutdown();
+    } // Metal night vision resources retire with their owning session, before its device.
+    slot.Clear();
+    adaptationClock.Reset();
+    unavailable = false;
+}
+
+} // namespace nightvision
+} // namespace cse
