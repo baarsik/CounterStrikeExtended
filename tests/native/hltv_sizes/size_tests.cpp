@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <climits>
 #include <cstddef>
@@ -88,22 +89,29 @@ struct HullSystemBinding {
     }
 };
 
-// Actual MakeHull0 body and actual plane/node/clip/hull records; owned class context, not a BSPModel ABI model.
+// Actual MakeHull0 and visibility decompression bodies with actual plane/node/clip/hull records and visibility
+// row limits; owned class context, not a BSPModel ABI model.
 class BSPModel {
 public:
     void MakeHull0();
+    unsigned char* DecompressVis(unsigned char* in);
+    void DecompressPVS(unsigned char* in, unsigned char* decompressed, int byteCount);
+#include "actual_vis_limits.inc"
     struct ModelFields {
         int numnodes = 0;
         mnode_t* nodes = nullptr;
         mplane_t* planes = nullptr;
         int numplanes = 0;
+        int numleafs = 0;
         hull_t hulls[4]{};
         char name[64]{};
     } model;
+    unsigned char mod_novis[MaximumVisibilityRowBytes]{};
     HullSystemBinding* m_System = nullptr;
 };
 
 #include "actual_hull.inc"
+#include "actual_vis.inc"
 
 namespace {
 
@@ -531,6 +539,59 @@ void HullBounds() {
 #endif
 }
 
+// Zero runs may be padded past the logical row; decompression must stop at the row (or caller buffer) end.
+void VisibilityBounds() {
+    constexpr unsigned char Canary = 0xcd;
+    constexpr int CanaryBytes = 16;
+    constexpr unsigned char AllVisible = 0xff;
+    constexpr int MaximumZeroRun = 255;
+    BSPModel bsp;
+    std::memset(bsp.mod_novis, AllVisible, sizeof(bsp.mod_novis));
+
+    // A literal, then a zero run far longer than the remaining three bytes of a four-byte caller row.
+    std::vector<unsigned char> output(4 + CanaryBytes, Canary);
+    std::vector<unsigned char> padded = {0x81, 0, MaximumZeroRun};
+    bsp.DecompressPVS(padded.data(), output.data(), 4);
+    CheckBytes(output.data(), {0x81, 0, 0, 0}, "Padded PVS row decoded incorrectly");
+    for (int index = 4; index < 4 + CanaryBytes; ++index) {
+        fixture::Check(output[static_cast<std::size_t>(index)] == Canary, "PVS zero run wrote past the caller row");
+    }
+
+    // An empty caller row receives nothing.
+    std::vector<unsigned char> literal = {0x42, 0x43};
+    std::fill(output.begin(), output.end(), Canary);
+    bsp.DecompressPVS(literal.data(), output.data(), 0);
+    fixture::Check(output[0] == Canary, "Empty PVS row was written");
+
+    // A missing row is all visible.
+    bsp.DecompressPVS(nullptr, output.data(), 4);
+    CheckBytes(output.data(), {AllVisible, AllVisible, AllVisible, AllVisible}, "Missing PVS row is not all visible");
+    fixture::Check(output[4] == Canary, "Missing PVS row wrote past the caller row");
+
+    // The largest supported row ends in a padded zero run; the static row buffer must not be overrun.
+    const int rowBytes = BSPModel::MaximumVisibilityRowBytes;
+    bsp.model.numleafs = rowBytes * 8;
+    std::vector<unsigned char> row;
+    for (int index = 0; index < rowBytes - 1; ++index) {
+        row.push_back(static_cast<unsigned char>(index % MaximumZeroRun + 1));
+    }
+    row.push_back(0);
+    row.push_back(MaximumZeroRun);
+    const unsigned char* decoded = bsp.DecompressVis(row.data());
+    fixture::Check(std::memcmp(decoded, row.data(), static_cast<std::size_t>(rowBytes - 1)) == 0
+        && decoded[rowBytes - 1] == 0, "Padded visibility row decoded incorrectly");
+
+    // A row made only of long zero runs fills the row exactly.
+    std::vector<unsigned char> zeros;
+    for (int remaining = rowBytes + MaximumZeroRun; remaining > 0; remaining -= MaximumZeroRun) {
+        zeros.push_back(0);
+        zeros.push_back(MaximumZeroRun);
+    }
+    decoded = bsp.DecompressVis(zeros.data());
+    fixture::Check(std::all_of(decoded, decoded + rowBytes, [](unsigned char value) { return value == 0; }),
+        "Zero-run visibility row decoded incorrectly");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -563,6 +624,8 @@ int main(int argc, char** argv) {
             Hull(scenario == "hull-invalid");
         } else if (scenario == "hull-bounds") {
             HullBounds();
+        } else if (scenario == "vis-bounds") {
+            VisibilityBounds();
         } else {
             throw std::runtime_error("Unknown scenario");
         }

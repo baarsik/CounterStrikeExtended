@@ -62,5 +62,31 @@ int main() {
             }
         }
     }
+    // Script values go inside quotes and cvar names follow the command unquoted, so neither may add commands.
+    CScriptObject text;
+    text.type = O_STRING;
+    std::strcpy(text.cvarname, "hostname");
+    std::strcpy(text.curValue, "a\"; bind w kill\nexec x\r%s");
+    text.WriteToConfig();
+    assert(engine->commands.back() == "hostname \"a; bind w killexec xs\"\n");
+    text.bSetInfo = true;
+    std::strcpy(text.cvarname, "_cl_autowepswitch");
+    std::strcpy(text.curValue, "1");
+    text.WriteToConfig();
+    assert(engine->commands.back() == "setinfo _cl_autowepswitch \"1\"\n");
+    text.bSetInfo = false;
+    const size_t commandCount = engine->commands.size();
+    for (const char* name : {"a;bind", "a\"b", "a\nb", "a\rb"}) {
+        std::strcpy(text.cvarname, name);
+        text.WriteToConfig();
+        assert(engine->commands.size() == commandCount);
+    }
+    // A value longer than the old 256 byte command buffer is sent whole.
+    std::strcpy(text.cvarname, "hostname");
+    const std::string longValue(sizeof(text.curValue) - 1, 'x');
+    std::strcpy(text.curValue, longValue.c_str());
+    text.WriteToConfig();
+    assert(engine->commands.back() == "hostname \"" + longValue + "\"\n");
     std::puts("PASS CS/HL option order, saved-definition migration, duplicates, value transfer and configuration writes");
+    std::puts("PASS script values and cvar names cannot add console commands");
 }

@@ -770,7 +770,7 @@ int DELTA_WriteDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 	return 1;
 }
 
-int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to, delta_s* pFields )
+int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to, delta_s* pFields, int bufferSize )
 {
 	int startbit;
 	int bits[2];
@@ -783,9 +783,20 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 	bits[0] = 0;
 	bits[1] = 0;
 	byteCount = (int)stream->ReadBits( 3 );
+    if ( stream->sizeError || byteCount < 0 || byteCount > (int)sizeof( bits ) )
+    {
+        return stream->CurrentBit() - startbit;
+    }
+
 	packed = (unsigned char*)bits;
 	for ( i = 0; i < byteCount; i++ )
+    {
 		packed[i] = (unsigned char)stream->ReadBits( 8 );
+        if ( stream->sizeError )
+        {
+            return stream->CurrentBit() - startbit;
+        }
+    }
 
 	words = (unsigned int*)bits;
 	for ( i = 0; i < pFields->fieldCount; i++ )
@@ -795,13 +806,21 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		unsigned int type;
 		int isSigned;
 		int offset;
+        int available;
 		int marked;
 
 		pdd = &pFields->pdd[i];
+        // Field descriptions can come from the server; never address outside the destination object.
+        offset = pdd->fieldOffset;
+        if ( offset < 0 || offset >= bufferSize )
+        {
+            continue;
+        }
+
+        available = bufferSize - offset;
 		raw = (unsigned int)pdd->fieldType;
 		type = raw & ~DT_SIGNED;
 		isSigned = ( raw & DT_SIGNED ) != 0;
-		offset = pdd->fieldOffset;
 		marked = ( words[i > 31] & ( 1u << ( i & 31 ) ) ) != 0;
 
 		if ( !marked )
@@ -812,28 +831,47 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 			}
 			else if ( type == DT_SHORT )
 			{
-				*(unsigned short*)( to + offset ) = *(unsigned short*)( from + offset );
+                if ( available >= (int)sizeof( unsigned short ) )
+                {
+                    *(unsigned short*)( to + offset ) = *(unsigned short*)( from + offset );
+                }
 			}
 			else if ( type == DT_FLOAT || type == DT_INTEGER || type == DT_ANGLE ||
 				type == DT_TIMEWINDOW_8 || type == DT_TIMEWINDOW_BIG )
 			{
-				*(unsigned int*)( to + offset ) = *(unsigned int*)( from + offset );
+                if ( available >= (int)sizeof( unsigned int ) )
+                {
+                    *(unsigned int*)( to + offset ) = *(unsigned int*)( from + offset );
+                }
 			}
 			else if ( type == DT_STRING )
 			{
 				unsigned char* src;
 				unsigned char* dst;
+                int copied;
 
 				src = from + offset;
 				dst = to + offset;
-				do
+                for ( copied = 0; copied < available; copied++ )
+                {
+                    dst[copied] = src[copied];
+                    if ( src[copied] == 0 )
+                    {
+                        break;
+                    }
+                }
+                if ( copied == available )
 				{
-					*dst++ = *src++;
+                    dst[available - 1] = 0;
 				}
-				while ( *src != 0 );
 			}
 			continue;
 		}
+
+        if ( stream->sizeError )
+        {
+            break;
+        }
 
 		pdd->stats.receivedcount++;
 
@@ -860,6 +898,11 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		}
 		else if ( type == DT_SHORT )
 		{
+            if ( available < (int)sizeof( short ) )
+            {
+                continue;
+            }
+
 			if ( isSigned )
 			{
 				int value;
@@ -883,6 +926,11 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		{
 			float decoded;
 
+            if ( available < (int)sizeof( float ) )
+            {
+                continue;
+            }
+
 			if ( isSigned )
 				decoded = (float)stream->ReadSBits( pdd->significant_bits );
 			else
@@ -893,6 +941,11 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		}
 		else if ( type == DT_INTEGER )
 		{
+            if ( available < (int)sizeof( int ) )
+            {
+                continue;
+            }
+
 			if ( isSigned )
 			{
 				int value;
@@ -916,11 +969,21 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		}
 		else if ( type == DT_ANGLE )
 		{
+            if ( available < (int)sizeof( float ) )
+            {
+                continue;
+            }
+
 			*(float*)( to + offset ) = stream->ReadBitAngle( pdd->significant_bits );
 		}
 		else if ( type == DT_TIMEWINDOW_8 )
 		{
 			float value;
+
+            if ( available < (int)sizeof( float ) )
+            {
+                continue;
+            }
 
 			if ( g_large_Time_Buffers )
 				value = stream->ReadFloat();
@@ -931,6 +994,11 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		else if ( type == DT_TIMEWINDOW_BIG )
 		{
 			float value;
+
+            if ( available < (int)sizeof( float ) )
+            {
+                continue;
+            }
 
 			if ( g_large_Time_Buffers )
 			{
@@ -950,15 +1018,33 @@ int DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to,
 		else if ( type == DT_STRING )
 		{
 			unsigned char* text;
-			unsigned char ch;
+            int copied;
 
+            // Consume the whole string so the stream stays in sync, but keep only what fits.
 			text = to + offset;
-			do
+            copied = 0;
+            while ( true )
 			{
+                unsigned char ch;
+
 				ch = (unsigned char)stream->ReadBits( 8 );
-				*text++ = ch;
+                if ( stream->sizeError )
+                {
+                    break;
+                }
+                if ( copied < available )
+                {
+                    text[copied++] = ch;
+                }
+                if ( ch == 0 )
+                {
+                    break;
+                }
+            }
+            if ( copied == 0 || text[copied - 1] != 0 )
+            {
+                text[copied < available ? copied : available - 1] = 0;
 			}
-			while ( ch != 0 );
 		}
 	}
 

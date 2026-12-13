@@ -106,6 +106,13 @@ int CHudStatusIcons::MsgFunc_StatusIcon( const char *pszName, int iSize, void *p
 // add the icon to the icon list, and set it's drawing color
 void CHudStatusIcons::EnableIcon( char *pszIconName, unsigned char red, unsigned char green, unsigned char blue )
 {
+    // the sprite must be listed in hud.txt; an unknown name has no rectangle to copy
+    const int spr_index = gHUD.GetSpriteIndex( pszIconName );
+    if ( spr_index < 0 )
+    {
+        return;
+    }
+
 	int i;
 	// check to see if the sprite is in the current list
 	for ( i = 0; i < MAX_ICONSPRITES; i++ )
@@ -131,14 +138,13 @@ void CHudStatusIcons::EnableIcon( char *pszIconName, unsigned char red, unsigned
 	}
 
 	// Load the sprite and add it to the list
-	// the sprite must be listed in hud.txt
-	int spr_index = gHUD.GetSpriteIndex( pszIconName );
 	m_IconList[i].spr = gHUD.GetSprite( spr_index );
 	m_IconList[i].rc = gHUD.GetSpriteRect( spr_index );
 	m_IconList[i].r = red;
 	m_IconList[i].g = green;
 	m_IconList[i].b = blue;
-	strcpy( m_IconList[i].szSpriteName, pszIconName );
+    strncpy( m_IconList[i].szSpriteName, pszIconName, sizeof( m_IconList[i].szSpriteName ) - 1 );
+    m_IconList[i].szSpriteName[sizeof( m_IconList[i].szSpriteName ) - 1] = 0;
 
 	// Hack: Play Timer sound when a grenade icon is played (in 0.8 seconds)
 	if ( strstr(m_IconList[i].szSpriteName, "grenade") )

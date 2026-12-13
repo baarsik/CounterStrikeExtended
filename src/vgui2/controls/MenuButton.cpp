@@ -54,8 +54,11 @@ void MenuButton::SetOpenDirection( MenuDirection_e direction )
 //-----------------------------------------------------------------------------
 void MenuButton::OnKillFocus()
 {
-	if ( !m_pMenu->HasFocus() )
+    // a button may lose focus before a menu is attached
+    if ( m_pMenu && !m_pMenu->HasFocus() )
+    {
 		HideMenu();
+    }
 
 	Button::OnKillFocus();
 }

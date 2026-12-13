@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "SaveGameDialog.h"
+#include "ConsoleCommandText.h"
 #include "GameUI_Interface.h"
 #include "Taskbar.h"
 
@@ -238,9 +239,14 @@ void CSaveGameDialog::OnCommand( const char* command )
 	if ( !shortName || !*shortName )
 		return;
 
-	// Load the game, return to top and switch to engine
+    // Save the game, return to top and switch to engine; the name goes into the command
+    // unquoted, so a name that could add commands or does not fit is not saved
 	char saveCommand[256];
-	sprintf( saveCommand, "save %s\n", shortName );
+    if ( !UTIL_IsUnquotedCommandArgument( shortName )
+        || !UTIL_FormatString( saveCommand, sizeof( saveCommand ), "save %s\n", shortName ) )
+    {
+        return;
+    }
 	engine->pfnClientCmd( saveCommand );
 	if ( baseuifuncs )
 		baseuifuncs->HideGameUI();

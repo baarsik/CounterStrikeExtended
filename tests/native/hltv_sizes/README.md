@@ -33,6 +33,13 @@ Production boundaries:
   allocation-failure policies and existing short child-index casts remain outside
   this repair.
 
+The `vis-bounds` case compiles the actual `BSPModel::DecompressVis` and
+`DecompressPVS` bodies with the class's visibility row limits. Zero runs padded
+past a four-byte caller row or past the largest 2048-byte row must stop at the row
+end; empty caller rows are untouched and missing rows are all visible. Source
+lengths are not stored by the HLTV loader, so reads past the visibility lump are
+outside this case.
+
 BitBuffer now moves exact uint32_t words through memcpy. Stream word accesses
 copy min(4, logical bytes remaining), zero-fill unavailable read bytes and store
 only available bytes. Zero remaining bytes cause no memcpy call. Raw bulk group

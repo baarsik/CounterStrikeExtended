@@ -763,6 +763,26 @@ int main() {
     } catch (const std::runtime_error&) {
         Check(false, "map sprite accepts an explicit WebP image and preserves tile pixels");
     }
+    constexpr int MapTileDimension = 128;
+    files["map.bmp"] = {1};
+    skyBmpWidth = MapTileDimension;
+    skyBmpHeight = MapTileDimension;
+    std::vector<byte> indexedOverview(MapTileDimension * MapTileDimension * TestRgbaChannels, 0);
+    for (int pixel = 0; pixel < MapTileDimension * MapTileDimension; ++pixel) {
+        indexedOverview[pixel * TestRgbaChannels + 3] = 255;
+    }
+    mapPixels.clear();
+    Check(R_LoadMapSprite("map.bmp") && mapPixels == indexedOverview,
+          "map sprite converts an indexed BMP within the map image buffer");
+    // 1024 x 1024 RGBA exceeds MAP_IMAGE_SIZE and the indexed fixture's pixel storage.
+    skyBmpWidth = MapTileDimension * 8;
+    skyBmpHeight = MapTileDimension * 8;
+    mapPixels.clear();
+    Check(!R_LoadMapSprite("map.bmp") && mapPixels.empty(),
+          "map sprite rejects an indexed BMP larger than the map image buffer before conversion");
+    skyBmpWidth = TestSkyFaceDimension;
+    skyBmpHeight = TestSkyFaceDimension;
+    files.erase("map.bmp");
     Check(liveFileAllocations == 0, "all loaded files are released after success and failure");
     for (void* allocation : hunkAllocations) {
         std::free(allocation);

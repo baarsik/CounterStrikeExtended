@@ -33,6 +33,12 @@ and stale completions, `Stop` and `Abandon` with requests in flight, missing Ste
 exactly one `retry` per batch, the console summary, and the status, primary and secondary
 progress values.
 
+`safe_path_tests` compiles the exact `IsSafeFileToDownload` body, extracted from
+`src/engine/sv_main.cpp` when the fixture is configured, against small copies of the engine
+string helpers. It covers ordinary names (spaces, dashes, subdirectories, UTF-8, `!MD5`
+logos), names with `;`, `"`, line breaks or other control characters, the existing path and
+extension rules, and names too long for the filter's buffer.
+
 Limits: these tests use a synthetic clock and scripted responses. They do not cover
 Steam's HTTP stack, real network stalls, the loading dialog, the server/map marks or the
 engine host in `download.cpp`. In particular the fake host's `SaveFile` simulates a failed

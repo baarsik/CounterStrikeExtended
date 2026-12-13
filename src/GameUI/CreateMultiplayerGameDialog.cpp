@@ -9,6 +9,7 @@
 #include "CreateMultiplayerGameServerPage.h"
 #include "CreateMultiplayerGameGameplayPage.h"
 #include "CreateMultiplayerGameBotPage.h"
+#include "ConsoleCommandText.h"
 #include "GameUI_Interface.h"
 #include "ModInfo.h"
 #include "Taskbar.h"
@@ -28,6 +29,20 @@
 #include <strings.h>
 #define stricmp strcasecmp
 #endif
+
+// Holds a gameplay page value, which CCreateMultiplayerGameGameplayPage::GetValue limits to 127 characters
+static constexpr size_t SERVER_SETTING_TEXT_BYTES = 128;
+
+//-----------------------------------------------------------------------------
+// Purpose: copies a value that goes inside a quoted argument of the server
+//          command, cutting it to the buffer and removing quotes and line breaks
+//-----------------------------------------------------------------------------
+static void CopyQuotedServerSetting( char* buffer, size_t bufferSize, const char* value )
+{
+    strncpy( buffer, value ? value : "", bufferSize - 1 );
+    buffer[bufferSize - 1] = '\0';
+    UTIL_StripQuotedCommandBreaks( buffer );
+}
 
 CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent ) :
 	BaseClass( parent, "CreateMultiplayerGameDialog" )
@@ -156,21 +171,68 @@ void CCreateMultiplayerGameDialog::SetTitle( const char* title, bool surfaceTitl
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: keeps the dialog open when the server cannot be started
+//-----------------------------------------------------------------------------
+void CCreateMultiplayerGameDialog::OnCommand( const char* command )
+{
+    if ( !stricmp( command, "OK" ) )
+    {
+        if ( StartServer() )
+        {
+            BaseClass::OnCommand( "Close" );
+        }
+        return;
+    }
+
+    BaseClass::OnCommand( command );
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: runs the server when the OK button is pressed
 //-----------------------------------------------------------------------------
 void CCreateMultiplayerGameDialog::OnOK()
 {
-	BaseClass::OnOK();
+    StartServer();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: applies the pages and runs the server; fails without applying when
+//          the map name cannot go into the server command
+//-----------------------------------------------------------------------------
+bool CCreateMultiplayerGameDialog::StartServer()
+{
 	if ( !m_pGameplayPage )
 		m_pGameplayPage = new CCreateMultiplayerGameGameplayPage( this, "GameplayPage" );
 
 	char szMapName[64];
-	char szHostName[64];
-	char szPassword[64];
+    char szHostName[SERVER_SETTING_TEXT_BYTES];
+    char szPassword[SERVER_SETTING_TEXT_BYTES];
 	char szMapCommand[1024];
-	strncpy( szMapName, m_pServerPage->GetMapName(), sizeof( szMapName ) );
-	strncpy( szHostName, m_pGameplayPage->GetHostName(), sizeof( szHostName ) );
-	strncpy( szPassword, m_pGameplayPage->GetPassword(), sizeof( szPassword ) );
+    // The map goes into the command unquoted and must be a whole, safe name; the hostname and
+    // password go inside quotes. GetHostName and GetPassword share one buffer, so copy each before
+    // the next call
+    const char* mapName = m_pServerPage->GetMapName();
+    bool valid = UTIL_IsUnquotedCommandArgument( mapName )
+        && UTIL_CopyString( szMapName, sizeof( szMapName ), mapName );
+    CopyQuotedServerSetting( szHostName, sizeof( szHostName ), m_pGameplayPage->GetHostName() );
+    CopyQuotedServerSetting( szPassword, sizeof( szPassword ), m_pGameplayPage->GetPassword() );
+
+    bool steamNetworking = m_pServerPage->GetSteamNetworkingEnabled();
+    if ( valid )
+    {
+        valid = UTIL_FormatString( szMapCommand, sizeof( szMapCommand ),
+            "disconnect\nsv_lan %d\nsv_use_steam_networking %d\nsetmaster enable\nmaxplayers %i\n"
+            "sv_password \"%s\"\nhostname \"%s\"\ncd fadeout\nmap %s\n",
+            !steamNetworking, steamNetworking, m_pGameplayPage->GetMaxPlayers(), szPassword, szHostName, szMapName );
+    }
+
+    // The dialog stays open so that the values can be corrected
+    if ( !valid )
+    {
+        return false;
+    }
+
+    BaseClass::OnOK();
 
 	if ( m_bBotsEnabled )
 	{
@@ -205,11 +267,6 @@ void CCreateMultiplayerGameDialog::OnOK()
 		m_pBotSavedData->SaveToFile( vgui2::filesystem(), "CSBotConfig.vdf", "CONFIG" );
 	}
 
-	bool steamNetworking = m_pServerPage->GetSteamNetworkingEnabled();
-	sprintf( szMapCommand,
-		"disconnect\nsv_lan %d\nsv_use_steam_networking %d\nsetmaster enable\nmaxplayers %i\n"
-		"sv_password \"%s\"\nhostname \"%s\"\ncd fadeout\nmap %s\n",
-		!steamNetworking, steamNetworking, m_pGameplayPage->GetMaxPlayers(), szPassword, szHostName, szMapName );
 	// start loading the map
 	engine->pfnClientCmd( szMapCommand );
 	// wait a few frames after the map loads to make sure everything is "settled"
@@ -235,6 +292,8 @@ void CCreateMultiplayerGameDialog::OnOK()
 		engine->pfnClientCmd( "mp_autoteambalance 0\n" );
 		engine->pfnClientCmd( "mp_limitteams 0\n" );
 	}
+
+    return true;
 }
 
 //-----------------------------------------------------------------------------

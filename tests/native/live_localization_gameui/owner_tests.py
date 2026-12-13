@@ -169,7 +169,8 @@ int main() {
 def keyboard():
     text = source('OptionsSubKeyboard.cpp')
     method = function(text, 'void COptionsSubKeyboard::ParseActionDescriptions(')
-    harness = r'''
+    # The parser copies tokens with the production GameUI string helpers.
+    harness = '#include "' + str(ROOT / 'src/GameUI/ConsoleCommandText.h') + '"\n' + r'''
 #include <cassert>
 #include <cstring>
 #include <cstdio>
@@ -255,6 +256,11 @@ int main() {
     assert(list.selected == 2 && list.scroll == 117 && list.capturing);
     assert(page.savedBindings == "snapshot" && page.pendingUnbinds == "MOUSE1");
     assert(list.layout == 1);
+    // A pair that does not fit the parser's 256 byte buffers is skipped instead of overflowing them.
+    const std::string longText(300, 'x');
+    file.input = "+attack \"" + longText + "\"\n" + longText + " \"Long binding\"\n+attack \"Shoot again\"\n";
+    page.ParseActionDescriptions(true);
+    assert(list.items.size() == 1 && list.items[0].values["Action"] == "Shoot again");
 }
 '''
     # The real filesystem returns an int, as does CUtlBuffer's constructor.

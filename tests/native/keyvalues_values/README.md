@@ -20,7 +20,7 @@ The KeyValues memory system is a counting stub: pool blocks come from
 the global array allocator. Symbols use a simple string table. Save-path helpers
 (`CUtlBuffer`, wide formatting) are left unresolved and are never called.
 
-Cases (`--case duplicate|reload|parent`, default `all`):
+Cases (`--case duplicate|reload|parent|tokens|findkey`, default `all`):
 
 - **duplicate:** one buffer sets the same key twice, with short (pool) values,
   long (heap) values and a short value replaced by a long one. The last value is
@@ -29,6 +29,12 @@ Cases (`--case duplicate|reload|parent`, default `all`):
   leaking the old value.
 - **parent:** a key holding its own string beside an existing child keeps that
   string when the child's value is reloaded.
+- **tokens:** buffers copied to an allocation that ends at their terminator,
+  ending in an unterminated quote, a comment without a newline, a missing
+  closing brace, a backslash, a slash or a key without a value. The reader stops
+  on the terminator (ASan reports any read past it) and keeps the earlier values.
+- **findkey:** a `/` path whose first segment is longer than the 256-byte name
+  buffer is created and found again; the segment is cut to fit the buffer.
 
 To reproduce the bug fixed for ValveSoftware/halflife#3239, read the production
 copies from an earlier revision:
@@ -42,5 +48,8 @@ python3 tests/native/keyvalues_values/run_tests.py build/runtime-macos-arm64-rel
 
 Before the fix, the loader freed the parent's value instead of the child's: the
 `duplicate` and `reload` cases report a live pool block, and `parent` stops with
-an ASan heap-use-after-free. These checks cover loading values; file I/O,
+an ASan heap-use-after-free. Reading the production copies from `51c459a2` reproduces the token reader
+overrun (`--case tokens`, an ASan heap-buffer-overflow in `ReadToken` for every
+copy) and the vgui2 `FindKey` terminator written one byte past its buffer
+(`--case findkey`, a UBSan out-of-bounds index). These checks cover loading values; file I/O,
 saving and wide-string conversion are outside this fixture.

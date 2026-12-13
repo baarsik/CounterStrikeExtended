@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path, help='configured macOS runtime build with compile_commands.json')
 parser.add_argument('--source-revision', help='read the production KeyValues.cpp copies from this Git revision')
-parser.add_argument('--case', default='all', choices=['all', 'duplicate', 'reload', 'parent'])
+parser.add_argument('--case', default='all', choices=['all', 'duplicate', 'reload', 'parent', 'tokens', 'findkey'])
 args = parser.parse_args()
 output = args.build.resolve() / 'keyvalues-value-tests'
 output.mkdir(exist_ok=True)

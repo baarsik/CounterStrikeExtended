@@ -7,6 +7,8 @@
 #include "sys.h"
 
 #include <cctype>
+#include <climits>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,7 +39,7 @@ void CleanupName( char* in, char* out )
 		if ( !in[i] )
 			break;
 
-		out[i] = (char)toupper( in[i] );
+        out[i] = (char)toupper( static_cast<unsigned char>( in[i] ) );
 	}
 
 	for ( ; i < WAD_LUMP_NAME_BYTES; i++ )
@@ -55,7 +57,8 @@ int lump_sorter( const void* lump1, const void* lump2 )
 	const texlumpinfo_t* plump2 = (const texlumpinfo_t*)lump2;
 	int cmp;
 
-	cmp = strcmp( plump1->lump.name, plump2->lump.name );
+    // A full-length lump name has no terminator inside the name field.
+    cmp = strncmp( plump1->lump.name, plump2->lump.name, WAD_LUMP_NAME_BYTES );
 	if ( cmp < 0 )
 		return -1;
 	if ( cmp > 0 )
@@ -116,6 +119,10 @@ qboolean TEX_InitFromWad( char* path )
 		if ( Q_strstr( wadName, "pldecal" ) || Q_strstr( wadName, "tempdecal" ) )
 			continue;
 
+        if ( nTexFiles >= TEX_MAX_WADS )
+        {
+            Sys_Error( "TEX_InitFromWad: too many WAD files" );
+        }
 		texfiles[nTexFiles] = FS_Open( wadPath, "rb" );
 		if ( !texfiles[nTexFiles] )
 			Sys_Error( "WARNING: couldn't open %s\n", wadPath );
@@ -131,8 +138,27 @@ qboolean TEX_InitFromWad( char* path )
 
 		wadinfo.numlumps = LittleLong( wadinfo.numlumps );
 		wadinfo.infotableofs = LittleLong( wadinfo.infotableofs );
+        const std::size_t fileSize = FS_Size( texfile );
+        if ( wadinfo.numlumps < 0 || wadinfo.infotableofs < 0
+             || static_cast<std::size_t>( wadinfo.infotableofs ) > fileSize
+             || static_cast<std::size_t>( wadinfo.numlumps ) > ( fileSize - wadinfo.infotableofs ) / sizeof( lumpinfo_t )
+             || wadinfo.numlumps > INT_MAX - nTexLumps )
+        {
+            Sys_Error( "TEX_InitFromWad: invalid lump directory in %s", wadPath );
+        }
+        if ( wadinfo.numlumps == 0 )
+        {
+            continue;
+        }
+
 		FS_Seek( texfile, wadinfo.infotableofs, FILESYSTEM_SEEK_HEAD );
-		lumpinfo = (texlumpinfo_t*)Mem_Realloc( lumpinfo, sizeof( texlumpinfo_t ) * ( wadinfo.numlumps + nTexLumps ) );
+        texlumpinfo_t* expanded = (texlumpinfo_t*)Mem_Realloc(
+            lumpinfo, sizeof( texlumpinfo_t ) * ( static_cast<std::size_t>( wadinfo.numlumps ) + nTexLumps ) );
+        if ( !expanded )
+        {
+            Sys_Error( "TEX_InitFromWad: could not allocate the lump directory for %s", wadPath );
+        }
+        lumpinfo = expanded;
 
 		for ( i = 0; i < wadinfo.numlumps; i++ )
 		{
@@ -142,6 +168,14 @@ qboolean TEX_InitFromWad( char* path )
 
 			lump->lump.filepos = LittleLong( lump->lump.filepos );
 			lump->lump.disksize = LittleLong( lump->lump.disksize );
+            if ( lump->lump.filepos < 0 || lump->lump.disksize < 0
+                 || static_cast<std::size_t>( lump->lump.filepos ) > fileSize
+                 || static_cast<std::size_t>( lump->lump.disksize ) > fileSize - lump->lump.filepos )
+            {
+                // Leave the entry out; its slot is reused by the next lump
+                Con_DPrintf( "TEX_InitFromWad: skipping lump outside file in %s\n", wadPath );
+                continue;
+            }
 			lump->iTexFile = nTexFiles - 1;
 
 			nTexLumps++;

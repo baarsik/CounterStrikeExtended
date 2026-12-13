@@ -219,8 +219,10 @@ void CL_SetSolidEntities()
 			 && static_cast<unsigned int>( state->owner ) - 1u == static_cast<unsigned int>( cl.playernum ) )
 			continue;
 
-		if ( model->hulls[1].firstclipnode || model->type == mod_studio )
+        if ( ( model->hulls[1].firstclipnode || model->type == mod_studio ) && pmove->numvisent < MAX_PHYSENTS )
+        {
 			CL_AddStateToEntlist( &pmove->visents[pmove->numvisent++], state );
+        }
 
 		if ( state->solid == SOLID_TRIGGER || ( state->solid == SOLID_NOT && state->skin >= CONTENTS_EMPTY ) )
 			continue;

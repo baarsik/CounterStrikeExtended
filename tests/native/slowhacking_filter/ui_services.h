@@ -1,5 +1,6 @@
 // Only external filesystem/widget services are controlled; option ownership and serialization are production code.
 #include "ScriptObject.h"
+#include "ConsoleCommandText.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>

@@ -151,6 +151,21 @@ void KeyValues::FreeAllocatedValue()
 	m_iAllocationSize = 0;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Reads the next character of a token. The cursor stays on the
+//			terminator, so a truncated buffer keeps returning it instead of
+//			reading past its end
+//-----------------------------------------------------------------------------
+static signed char ReadTokenChar( char** buffer )
+{
+    const signed char character = static_cast<signed char>( **buffer );
+    if ( character != 0 )
+    {
+        ++*buffer;
+    }
+    return character;
+}
+
 static char* ReadToken( char** buffer )
 {
 	constexpr unsigned TOKEN_BUFFER_BYTES = 512;
@@ -161,27 +176,27 @@ static char* ReadToken( char** buffer )
 	{
 		do
 		{
-			character = static_cast<signed char>( *( *buffer )++ );
+            character = ReadTokenChar( buffer );
 		} while ( std::isspace( static_cast<unsigned char>( character ) ) );
 		if ( character != '/' )
 			break;
-		character = static_cast<signed char>( *( *buffer )++ );
+        character = ReadTokenChar( buffer );
 		if ( character != '/' )
 		{
 			buf[length++] = '/';
 			break;
 		}
 		while ( character != '\n' && character > 0 )
-			character = static_cast<signed char>( *( *buffer )++ );
+            character = ReadTokenChar( buffer );
 	}
 	if ( character == '"' )
 	{
-		character = static_cast<signed char>( *( *buffer )++ );
+        character = ReadTokenChar( buffer );
 		while ( character != '"' && character != 0 )
 		{
 			if ( character == '\\' )
 			{
-				character = static_cast<signed char>( *( *buffer )++ );
+                character = ReadTokenChar( buffer );
 				switch ( character )
 				{
 				case '"':
@@ -200,7 +215,7 @@ static char* ReadToken( char** buffer )
 			}
 			if ( length < TOKEN_BUFFER_BYTES )
 				buf[length++] = character;
-			character = static_cast<signed char>( *( *buffer )++ );
+            character = ReadTokenChar( buffer );
 		}
 	}
 	else
@@ -213,7 +228,7 @@ static char* ReadToken( char** buffer )
 					break;
 				if ( length < TOKEN_BUFFER_BYTES )
 					buf[length++] = character;
-				character = static_cast<signed char>( *( *buffer )++ );
+                character = ReadTokenChar( buffer );
 				if ( **buffer == 0 )
 					break;
 			}

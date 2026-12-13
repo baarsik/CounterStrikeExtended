@@ -7,6 +7,7 @@
 
 #include "LoadGameDialog.h"
 #include "SaveGameDialog.h"
+#include "ConsoleCommandText.h"
 #include "GameUI_Interface.h"
 #include "Taskbar.h"
 
@@ -91,9 +92,14 @@ void CLoadGameDialog::OnCommand( const char* command )
 	if ( !shortName || !shortName[0] )
 		return;
 
-	// Load the game, return to top and switch to engine
+    // Load the game, return to top and switch to engine; the name goes into the command
+    // unquoted, so a name that could add commands or does not fit is not loaded
 	char commandBuffer[256];
-	sprintf( commandBuffer, "load %s\n", shortName );
+    if ( !UTIL_IsUnquotedCommandArgument( shortName )
+        || !UTIL_FormatString( commandBuffer, sizeof( commandBuffer ), "load %s\n", shortName ) )
+    {
+        return;
+    }
 	engine->pfnClientCmd( commandBuffer );
 	OnClose();
 }

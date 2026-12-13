@@ -8,6 +8,7 @@
 #include "OptionsSubMultiplayer.h"
 #include "../cstrike/cl_dll/crosshair_geometry.h"
 #include "BitmapImagePanel.h"
+#include "ConsoleCommandText.h"
 #include "CreateMultiplayerGameServerPage.h"
 #include "CvarSlider.h"
 #include "CvarTextEntry.h"
@@ -341,11 +342,13 @@ void COptionsSubMultiplayer::InitModelList( CLabeledCommandComboBox* combo )
 	int count = 0;
 	while ( filename )
 	{
-		if ( vgui2::filesystem()->FindIsDirectory( findHandle ) && filename[0] != '.' && !combo->HasItem( filename ) )
+        char command[256];
+        // The directory name goes into the command unquoted; names that could add
+        // commands or do not fit are not listed
+        if ( vgui2::filesystem()->FindIsDirectory( findHandle ) && filename[0] != '.' && !combo->HasItem( filename )
+            && UTIL_IsUnquotedCommandArgument( filename )
+            && UTIL_FormatString( command, sizeof( command ), "model %s\n", filename ) )
 		{
-			char command[256];
-			_snprintf( command, sizeof( command ), "model %s\n", filename );
-			command[sizeof( command ) - 1] = 0;
 			if ( stricmp( currentModel, filename ) == 0 )
 				selection = count;
 
@@ -379,7 +382,10 @@ void COptionsSubMultiplayer::InitLogoList( CLabeledCommandComboBox* combo )
             if (nameLength < sizeof(name)) {
                 memcpy(name, filename, nameLength);
                 name[nameLength] = 0;
-                if (stricmp(name, "remapped") && names.Find(name) == names.InvalidIndex()) {
+                // The name goes into cl_logofile unquoted, and OnApplyChanges reads it back into
+                // m_LogoName, so names that could add commands or would be cut are not listed
+                if (stricmp(name, "remapped") && UTIL_IsUnquotedCommandArgument(name)
+                    && nameLength < sizeof(m_LogoName) && names.Find(name) == names.InvalidIndex()) {
                     names.Insert(name);
                 }
             }
@@ -879,8 +885,11 @@ void COptionsSubMultiplayer::OnApplyChanges()
 	{
 		// save the logo name
 		char cmd[512];
-		_snprintf( cmd, sizeof( cmd ) - 1, "cl_logofile %s\n", m_LogoName );
-		engine->pfnClientCmd( cmd );
+        if ( UTIL_IsUnquotedCommandArgument( m_LogoName )
+            && UTIL_FormatString( cmd, sizeof( cmd ), "cl_logofile %s\n", m_LogoName ) )
+        {
+            engine->pfnClientCmd( cmd );
+        }
 
 		char infile[256];
         sprintf(infile, "logos/%s.tga", m_LogoName);
