@@ -215,7 +215,9 @@ Further measurements, each against a build with the `-O2` engine:
 - **All open changes:** the four changes above with the glyph cache and the
   normal lighting, against `ec4f7ccb`, borderless 1280×720, three pairs:
   average FPS 456.31 → 621.37, 1% low 128.25 → 196.68 FPS, p99
-  5.003 → 3.713 ms.
+  5.003 → 3.713 ms. In a titled window: 539.77 → 723.79 FPS, 1% low
+  133.72 → 220.15 FPS, p99 5.112 → 2.877 ms. One OpenGL run each, borderless:
+  293.25 → 353.83 FPS.
 - **What remains:** with every change, Metal preparation and encoding take
   32% of the main thread, scene recording 32% and the HUD 33%. Additive HUD
   characters are now the largest HUD cost at 9.6%: each one records seven state
