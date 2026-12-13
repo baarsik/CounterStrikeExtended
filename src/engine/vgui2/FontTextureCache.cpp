@@ -12,6 +12,7 @@
 #include "../../vgui2/vgui_surfacelib/LinuxFont.h"
 #include "BaseUISurface.h"
 
+#include <cstdint>
 #include <cstring>
 #if defined(_WIN32)
 #include <malloc.h>
@@ -37,6 +38,15 @@ bool CFontTextureCache::CacheEntryLessFunc( const cacheentry_t& lhs, const cache
 	if ( lhs.font > rhs.font )
 		return false;
 	return lhs.wch < rhs.wch;
+}
+
+std::size_t CFontTextureCache::RecentSlot(vgui2::HFont font, wchar_t ch) {
+    // Fibonacci hashing spreads nearby characters of the few HUD fonts across the slots.
+    constexpr std::uint32_t kGoldenRatio = 0x9e3779b9u;
+    constexpr int kSlotBits = 8;
+    static_assert(kRecentEntries == std::size_t{1} << kSlotBits);
+    const auto key = static_cast<std::uint32_t>(ch) ^ (static_cast<std::uint32_t>(font) << kSlotBits);
+    return (key * kGoldenRatio) >> (32 - kSlotBits);
 }
 
 CFontTextureCache::CFontTextureCache() : m_CharCache( 0, 256, CacheEntryLessFunc )
@@ -124,11 +134,19 @@ bool CFontTextureCache::AllocatePageForChar(
 
 bool CFontTextureCache::GetTextureForChar( vgui2::HFont font, wchar_t ch, int* textureID, float* texCoords )
 {
+    auto& recent = m_Recent[RecentSlot(font, ch)];
+    if (recent.valid && recent.font == font && recent.wch == ch) {
+        const auto& cached = m_CharCache[recent.entry];
+        *textureID = m_PageList[cached.page].textureID;
+        std::memcpy(texCoords, cached.texCoords, sizeof(cached.texCoords));
+        return true;
+    }
+
 	cacheentry_t cacheItem = {};
 	cacheItem.font = font;
 	cacheItem.wch = ch;
 
-	const HCacheEntry entry = m_CharCache.Find( cacheItem );
+    HCacheEntry entry = m_CharCache.Find(cacheItem);
 	if ( !m_CharCache.IsValidIndex( entry ) )
 	{
 		CLinuxFont* fontForChar = FontManager().GetFontForChar( font, ch );
@@ -169,7 +187,10 @@ bool CFontTextureCache::GetTextureForChar( vgui2::HFont font, wchar_t ch, int* t
 		cacheItem.texCoords[1] = static_cast<float>( drawY ) / static_cast<float>( textureTall );
 		cacheItem.texCoords[2] = static_cast<float>( fontWide + drawX ) / static_cast<float>( textureWide );
 		cacheItem.texCoords[3] = static_cast<float>( fontTall + drawY ) / static_cast<float>( textureTall );
-		m_CharCache.Insert( cacheItem );
+        entry = m_CharCache.Insert(cacheItem);
+        if (m_CharCache.IsValidIndex(entry)) {
+            recent = {font, ch, entry, true};
+        }
 
 		*textureID = m_PageList[page].textureID;
 		texCoords[0] = cacheItem.texCoords[0];
@@ -179,6 +200,7 @@ bool CFontTextureCache::GetTextureForChar( vgui2::HFont font, wchar_t ch, int* t
 		return true;
 	}
 
+    recent = {font, ch, entry, true};
 	*textureID = m_PageList[m_CharCache[entry].page].textureID;
 	memcpy( texCoords, m_CharCache[entry].texCoords, sizeof( m_CharCache[entry].texCoords ) );
 	return true;
@@ -194,6 +216,7 @@ void CFontTextureCache::ClearForLanguage() {
     }
     m_PageList.RemoveAll();
     m_CharCache.RemoveAll();
+    m_Recent = {};
     cacheentry_t listHead{};
     m_LRUListHeadIndex = m_CharCache.Insert(listHead);
     m_CharCache[m_LRUListHeadIndex].nextEntry = m_LRUListHeadIndex;
