@@ -212,6 +212,16 @@ Further measurements, each against a build with the `-O2` engine:
   the 1% low fell from 145.43 to 137.98 FPS and p99 rose from 3.894 to
   4.666 ms. Game Mode mainly protects a game from background load, which this
   replay does not have.
+- **All open changes:** the four changes above with the glyph cache and the
+  normal lighting, against `ec4f7ccb`, borderless 1280×720, three pairs:
+  average FPS 456.31 → 621.37, 1% low 128.25 → 196.68 FPS, p99
+  5.003 → 3.713 ms.
+- **What remains:** with every change, Metal preparation and encoding take
+  32% of the main thread, scene recording 32% and the HUD 33%. Additive HUD
+  characters are now the largest HUD cost at 9.6%: each one records six state
+  commands and a quad through the engine's character API, and batching them
+  would need a new engine entry point for the client. The first-person view
+  model fell from 12.5% to 9.2%.
 - **Speed states:** at least twice during these runs, average FPS shifted by
   about 15% between consecutive runs of the same build, with every phase of the
   frame changing together, without a change in power source,
