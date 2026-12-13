@@ -83,14 +83,17 @@ turning phosphor off flashed the screen green. 30 frames after turning white off
 85/157/58 against 40/34/28 with night vision off throughout. Now every frame after the toggle matches the control,
 for white and green, at 30 fps and uncapped.
 
-- Effect: in the dark CT tunnel, night vision off reads 35, green 104 and white 105, with no clipped pixels. Contrast
-  holds and the image is monochrome. Classic reads 170–173 with about 27% clipped. Grain changes every frame and is
-  heavier in shadows. The vignette is soft. The HUD, crosshair, chat line and scoreboard keep their colours, the AWP
-  scope overlay stays black, and no "Night vision effect unavailable" line appeared on either renderer.
-- Daylight (T spawn): night vision off reads 132. Green reads 127 and white 128, with almost no clipping. Classic
-  reads 209–214 with 52–57% clipped. Without the light, daylight phosphor is about 7% darker than before (green 136),
-  because the gain is already at its lower clamp there. The dark tunnel is unchanged at 30 fps.
-- White phosphor is a cool blue-white. Mean scene RGB on Metal: dark tunnel 77/96/130, daylight 94/117/155.
+- Effect: in the dark CT tunnel, night vision off reads 35, green 104 and white 95. Classic reads 170–173 with about
+  27% clipped. The following were checked before the light change and the white tint: neither phosphor style clipped
+  any pixels, contrast held and the image was monochrome, grain changed every frame and was heavier in shadows, and
+  the vignette was soft. The HUD, crosshair, chat line and scoreboard kept their colours, the AWP scope overlay stayed
+  black, and no "Night vision effect unavailable" line appeared on either renderer.
+- Daylight (T spawn): night vision off reads 132, green 127 and white 114, with almost no clipping. Classic reads
+  209–214 with 52–57% clipped. Without the light, daylight green is about 7% darker than before (136 → 127), because
+  the gain is already at its lower clamp there. The dark tunnel is unchanged at 30 fps.
+- White phosphor is a cool blue-white. Mean scene RGB on Metal: dark tunnel 77/96/130, daylight 94/117/155. The white
+  luma values above (dark 94.6, daylight 114.5) are derived from these means with the same Rec. 709 weights, not
+  measured separately. White now reads darker than green because the blue-white ramp carries less luminance.
 - Frame rate: under phosphor, the image no longer depends on frame rate. Mean luma at 30 fps against uncapped
   (about 1900 fps):
 
@@ -99,12 +102,14 @@ for white and green, at 30 fps and uncapped.
   | Dark tunnel | Off | 35.2 | 35.2 |
   | Dark tunnel | Classic | 172.8 | 197.1 |
   | Dark tunnel | Green | 103.9 | 103.9 |
-  | Dark tunnel | White | 105.1 | 105.1 |
+  | Dark tunnel | White (before the tint) | 105.1 | 105.1 |
   | Daylight | Off | 131.6 | 131.6 |
   | Daylight | Classic | 213.8 | 221.1 |
   | Daylight | Green | 126.6 | 126.6 |
-  | Daylight | White | 127.5 | 127.5 |
+  | Daylight | White (before the tint) | 127.5 | 127.5 |
 
+  The White rows were measured before the white tint; the tint does not change frame-rate dependence. The ramp is a
+  fixed mapping applied after the gain, so it changes the colour but not how the image responds to frame rate.
   Classic still brightens with frame rate, because more of its 0.1 s lights overlap. That is existing Classic
   behaviour, left unchanged. In multiplayer, `R_ForceCVars` resets `r_dynamic` to 1, so the light can't be switched
   off there.
@@ -133,7 +138,8 @@ for white and green, at 30 fps and uncapped.
   Two flashbangs stacked into one hold (Metal, dark): first visible 6.5 against Classic's 7.0, half 15.0 against
   14.0. By the time the hold cap could release early in that case, detail has already settled.
 - Video mode: `_setvideomode 1280 720` followed by `_restart` keeps the effect working at the new size under both
-  renderers. Green, white and off all render correctly after the restart.
+  renderers. Green, white and off all render correctly after the restart. This was checked before the light change
+  and the white tint.
 
 Covered by fixtures only:
 
@@ -148,6 +154,8 @@ Not verified in game:
   refuses it under deathmatch), and rising 20–60 frames from the CT spawn does reach daylight. But in that session
   the team menu stayed in front of every shot, and the scene changed during the one-second rise, so the gain curve
   could not be measured.
+- A full flashbang white-out under white phosphor after the tint. The fade is drawn after the pass, so it should
+  stay white, but this hasn't been re-checked now that the ramp highlight is blue-white.
 - HLTV picture-in-picture views: not reachable in game. The guard that limits the effect to the main view is
   covered by code review.
 
