@@ -32,6 +32,7 @@
 #include "cl_dll/IGameClientExports.h"
 #include "../public/game_controls/iviewport.h"
 #include "../game_shared/voice_status.h"
+#include "VGUI/chatwindow.h"
 
 extern "C"
 {
@@ -333,6 +334,7 @@ extern "C" void EXPORT HUD_Frame( double time )
 {
 	CS_CheckLanguageRevision();
     cse::forms::RunServerFormsFrame();
+    ChatWindow_Frame();
     GetClientVoice()->Frame( time );
 }
 

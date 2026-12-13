@@ -25,10 +25,12 @@
 #include "../public/utlvector.h"
 #include "../../engine/controls.h"
 #include "../../external/steamworks/isteamfriends.h"
+#include "VGUI/chatwindow.h"
 #include <wchar.h>
 #include <wctype.h>
 #include <memory>
 #include <algorithm>
+#include <deque>
 
 #define MAX_LINES 5
 #define MAX_CHARS_PER_LINE 256  /* it can be less than this, depending on char size */
@@ -188,6 +190,7 @@ public:
 	wchar_t* GetText() { return m_line; }
 	void Clear();
 	void Draw( int x, int y, float r, float g, float b );
+    void AddToChatWindow() const;
 	SayTextLine& operator=( const SayTextLine& other );
     const std::shared_ptr<ChatSource>& GetSource() const {
         return m_source;
@@ -337,8 +340,25 @@ void SayTextLine::Draw( int x, int y, float r, float g, float b )
 	}
 }
 
+// The whole line, in the color pieces Draw uses, as one chat window history line.
+void SayTextLine::AddToChatWindow() const {
+    ChatWindow_BeginLine();
+    if (!m_textRanges.Count()) {
+        ChatWindow_AddText(m_line, static_cast<int>(wcslen(m_line)), nullptr);
+    }
+    for (int index = 0; index < m_textRanges.Count(); ++index) {
+        const TextRange& range = m_textRanges[index];
+        if (range.end > range.start) {
+            ChatWindow_AddText(m_line + range.start, range.end - range.start, range.color);
+        }
+    }
+    ChatWindow_EndLine();
+}
+
 static SayTextLine g_sayTextLine[MAX_LINES + 1];
 static std::weak_ptr<ChatSource> g_lastChatSource;
+// The sources of the chat window's history lines, to render them again in a new language.
+static std::deque<std::shared_ptr<ChatSource>> g_chatWindowSources;
 static float flScrollTime;
 static int Y_START;
 static int line_height;
@@ -363,6 +383,7 @@ int CHudSayText::Init()
 	gEngfuncs.pfnAddCommand( "hud_saytext", HudSayTextToggle );
 	m_HUD_saytext = CVAR_CREATE( "hud_saytext_internal", "1", FCVAR_ARCHIVE );
 	m_HUD_saytext_time = CVAR_CREATE( "hud_saytext_time", "5", 0 );
+    ChatWindow_Init();
 	m_iFlags |= HUD_INTERMISSION; // is always drawn during an intermission
 	return 1;
 }
@@ -437,6 +458,10 @@ int CHudSayText::Draw( float time )
 		else
 			m_iFlags &= ~HUD_ACTIVE;
 	}
+    // The open chat window shows these lines and older ones.
+    if (ChatWindow_IsOpen()) {
+        return 1;
+    }
 	DrawConsoleString( LINE_START, Y_START, "" );
 	int r, g, b;
 	if ( sscanf( CVAR_GET_STRING( "con_color" ), "%i %i %i", &r, &g, &b ) != 3 )
@@ -670,7 +695,13 @@ void CHudSayText::SayTextPrint( const char* text, int, int client, char* arg1, c
         }
         g_sayTextLine[line].SetSource(source);
         g_lastChatSource = source;
+        g_chatWindowSources.push_back(source);
+        while (static_cast<int>(g_chatWindowSources.size()) > ChatWindowHistoryLines) {
+            g_chatWindowSources.pop_front();
+        }
     }
+    // Before wrapping: the chat window wraps the whole line to its own width.
+    g_sayTextLine[line].AddToChatWindow();
 	EnsureTextFitsInOneLineAndWrapIfHaveTo( line );
 	if ( !line )
 		flScrollTime = m_HUD_saytext_time->value + gHUD.m_flTime;
@@ -758,6 +789,13 @@ void CHudSayText::RefreshLanguage() {
     }
     // No packet/audio/console replay and no change to flScrollTime or active flags.
     Y_START = GetTextPrintY();
+    ChatWindow_ClearHistory();
+    for (const auto& source : g_chatWindowSources) {
+        const std::wstring text = RenderChatSource(*source);
+        SayTextLine line;
+        line.SetText(const_cast<wchar_t*>(text.c_str()), source->client);
+        line.AddToChatWindow();
+    }
 }
 
 void CHudSayText::CaptureTextMessageSources(const char* text, const std::string (&arguments)[4]) {

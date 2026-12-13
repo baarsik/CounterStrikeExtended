@@ -131,5 +131,8 @@
         "Cstrike_Chat_CT_Loc" "(反恐部隊) %s1 @ %s3 :  %s2"
         "Cstrike_Chat_T_Loc" "(恐怖份子) %s1 @ %s3 :  %s2"
         "Game_radio_location" "%s1 @ %s2 (無線電): %s3"
+        "CSE_Chat_Say" "說："
+        "CSE_Chat_SayTeam" "說（隊伍）："
+        "CSEInterface_ChatWindow" "附歷史記錄的聊天視窗"
     }
 }

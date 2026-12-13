@@ -1044,6 +1044,11 @@ void RichText::LayoutVerticalScrollBarSlider()
 	GetInset( left, top, right, bottom );
 	wide -= top;
 	_vertScrollBar->SetPos( wide - _scrollBarSize - 1, 0 );
+	// Line breaks leave room for the bar's width: wrap again once it changes, such as on the first layout.
+	if ( _vertScrollBar->GetWide() != _scrollBarSize )
+	{
+		m_bRecalcLineBreaks = true;
+	}
 	_vertScrollBar->SetSize( _scrollBarSize, tall - bottom - right );
 
 	int fontTall = surface()->GetFontTall( _font );

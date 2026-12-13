@@ -95,6 +95,13 @@ public:
 	void GotoWordLeft();
 
 	void SetVerticalScrollbar( bool state );
+    // Width of the vertical scroll bar in pixels, until the next scheme application resets it.
+    void SetScrollBarSize(int size) {
+        if (size > 0 && size != _scrollBarSize) {
+            _scrollBarSize = size;
+            InvalidateLayout(false, false);
+        }
+    }
 	// sets limit of number of characters insertable into field; set to -1 to remove maximum
 	// only works with if rich-edit is NOT enabled
 	void SetMaximumCharCount( int maxChars );

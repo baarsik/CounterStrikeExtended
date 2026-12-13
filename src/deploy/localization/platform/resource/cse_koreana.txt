@@ -131,5 +131,8 @@
         "Cstrike_Chat_CT_Loc" "(대테러리스트) %s1 @ %s3 :  %s2"
         "Cstrike_Chat_T_Loc" "(테러리스트) %s1 @ %s3 :  %s2"
         "Game_radio_location" "%s1 @ %s2 (라디오): %s3"
+        "CSE_Chat_Say" "말하기:"
+        "CSE_Chat_SayTeam" "말하기 (팀):"
+        "CSEInterface_ChatWindow" "기록이 있는 채팅 창"
     }
 }

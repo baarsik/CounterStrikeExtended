@@ -7,6 +7,7 @@ target_sources(cs_client PRIVATE
   "${CSE_SDK_DIR}/cstrike/cl_dll/server_form_client.cpp"
   "${CSE_SDK_DIR}/cstrike/cl_dll/server_form_session.cpp"
   "${CSE_SDK_DIR}/cstrike/cl_dll/VGUI/server_form_panel.cpp"
+  "${CSE_SDK_DIR}/cstrike/cl_dll/VGUI/chatwindow.cpp"
   "${CSE_SDK_DIR}/vgui2/controls/Slider.cpp"
   "${CSE_SDK_DIR}/cstrike/cl_dll/extended_stats.cpp"
   "${CSE_SDK_DIR}/cstrike/cl_dll/hud_stat_numbers.cpp"

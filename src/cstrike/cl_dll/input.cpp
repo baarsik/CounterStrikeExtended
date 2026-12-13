@@ -18,6 +18,7 @@ extern "C"
 #include <string.h>
 #include <ctype.h>
 #include "game_controls/iviewport.h"
+#include "VGUI/chatwindow.h"
 #include "voice_status.h"
 
 
@@ -365,6 +366,11 @@ Return 1 to allow engine to process the key, otherwise, act on it as needed
 extern "C" int EXPORT HUD_Key_Event( int down, int keynum, const char *pszCurrentBinding )
 {
 //	RecClKeyEvent(down, keynum, pszCurrentBinding);
+
+    // A messagemode key opens the chat window instead of the engine's one-line prompt.
+    if (ChatWindow_KeyEvent(down, keynum, pszCurrentBinding)) {
+        return 0;
+    }
 
 	if ( gViewPortInterface )
 		return gViewPortInterface->KeyInput( down, keynum, pszCurrentBinding );
