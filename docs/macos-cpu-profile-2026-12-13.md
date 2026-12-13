@@ -188,6 +188,27 @@ runs:
 
 With the message fixes applied, 38 messages after map loading took longer
 than 0.2 ms in one replay, 27 of them chat lines, and only two took longer
-than 1 ms: the first chat line, at 3.5 ms, and one player customization. With every change applied, the slowest 1% of frames were split
-between frames that parse a demo packet while drawing a heavier scene, and
-frames that ran the window hit test.
+than 1 ms: the first chat line, at 3.5 ms, and one player customization.
+With every change applied, the slowest 1% of frames were split between frames
+that parse a demo packet while drawing a heavier scene, and frames that ran
+the window hit test.
+
+Further measurements, each against a build with the `-O2` engine:
+
+- **Font glyph cache:** about a thousand glyph lookups per frame each searched
+  a red-black tree. Remembering recent tree entries raised borderless average
+  FPS from 510.24 to 517.09 in four pairs.
+- **Studio vertex copy:** handing each studio mesh's staging vector to its
+  draw packet, instead of copying it, made no measurable difference: the new
+  vector's allocation and construction cost about what the copy did.
+- **Game Mode:** with `LSApplicationCategoryType` and `LSSupportsGameMode`
+  in the bundle and the game launched through LaunchServices in fullscreen,
+  macOS turned Game Mode on for every run. In three alternating pairs at
+  2560×1440, average FPS did not change (612.38 without, 610.34 with), while
+  the 1% low fell from 145.43 to 137.98 FPS and p99 rose from 3.894 to
+  4.666 ms. Game Mode mainly protects a game from background load, which this
+  replay does not have.
+- **Speed states:** twice during these runs, every phase of the frame became
+  about 15% faster at once, in both builds, without a change in power source,
+  thermal state or Low Power Mode. Comparisons in this document are between
+  alternating runs, so both builds saw the same states.
