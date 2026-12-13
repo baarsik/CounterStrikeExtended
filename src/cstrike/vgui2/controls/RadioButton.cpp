@@ -19,6 +19,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 #include "vgui/MessageMap.h"
 
 #include <cstdio>
@@ -153,6 +154,15 @@ RadioButton::RadioButton( Panel* parent, const char* name, const char* text ) : 
 RadioButton::~RadioButton()
 {
 	delete _radioBoxImage;
+}
+
+bool RadioButton::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "radio");
+    return true;
 }
 
 //-----------------------------------------------------------------------------

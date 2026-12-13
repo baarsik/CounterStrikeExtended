@@ -25,6 +25,7 @@
 #include "vgui/ISurface.h"
 #include "vgui/ISystem.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 #include "vgui/MessageMap.h"
 
 #if defined(_WIN32)
@@ -241,6 +242,19 @@ const char* RichText::GetDescription()
 //-----------------------------------------------------------------------------
 bool RichText::RequestInfo( KeyValues* outputData )
 {
+    if (automation::IsRequest(outputData->GetName())) {
+        Panel::RequestInfo(outputData);
+        // Logs such as the console grow at the end, so report the newest text.
+        const int count = m_TextStream.Count();
+        const int length = count < automation::MaxTextLength - 1 ? count : automation::MaxTextLength - 1;
+        std::wstring text;
+        if (length > 0) {
+            text.assign(m_TextStream.Base() + (count - length), static_cast<std::size_t>(length));
+        }
+        outputData->SetString(automation::RoleField, "text");
+        outputData->SetWString(automation::TextField, text.c_str());
+        return true;
+    }
 	if ( _stricmp( outputData->GetName(), "GetText" ) != 0 )
 		return Panel::RequestInfo( outputData );
 

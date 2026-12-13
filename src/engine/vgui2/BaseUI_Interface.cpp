@@ -5,6 +5,7 @@
 #include "../../public/runtime_module_names.h"
 #include "EnginePanel.h"
 #include "BaseUISurface.h"
+#include "VGuiAutomation.h"
 #include "../common.h"
 #include "../conprint.h"
 #include "../sys.h"
@@ -174,6 +175,8 @@ void CBaseUI::Paint( int x, int y, int right, int bottom )
 	if ( !panel )
 		return;
 	staticGameUIFuncs->RunFrame();
+    // Injected automation input is handled by the VGUI frame that follows.
+    cse::vgui_automation::Frame();
 	vgui2::ivgui()->RunFrame();
 	int width = static_cast<int>( static_cast<unsigned int>( right ) - static_cast<unsigned int>( x ) );
 	int height = static_cast<int>( static_cast<unsigned int>( bottom ) - static_cast<unsigned int>( y ) );
@@ -708,6 +711,11 @@ void CBaseUI::Start( cl_enginefuncs_s* engineFuncs, int )
 		staticGameConsole->SetParent( staticGameUIPanel->GetVPanel() );
 
 	staticSurface->m_bIgnoreMouseVisCalc = false;
+    cse::vgui_automation::Init({
+        [] { g_BaseUI.ActivateGameUI(); },
+        [] { g_BaseUI.HideGameUI(); },
+        [] { return staticGameUIFuncs != nullptr && staticGameUIFuncs->IsGameUIActive(); },
+    });
 	staticGameUIFuncs->ActivateGameUI();
 #if defined( _WIN32 )
 	if ( std::strstr( GetCommandLineA(), "-console" ) != nullptr )

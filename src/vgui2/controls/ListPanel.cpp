@@ -29,6 +29,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 
 #include <stdio.h>
 #include <cstdint>
@@ -326,6 +327,51 @@ ListPanel::~ListPanel()
 	if ( m_bDeleteImageListWhenDone )
 		delete m_pImageList;
 	delete m_pEmptyListText;
+}
+
+bool ListPanel::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "list");
+    outputData->SetInt(automation::ItemCountField, GetItemCount());
+    const int columnCount = m_CurrentColumns.Count();
+    if (columnCount <= 0) {
+        return true;
+    }
+    // Rows are painted rather than child panels, so report the rows on screen with their rectangles.
+    KeyValues* items = outputData->FindKey(automation::ItemsField, true);
+    const int firstRow = GetStartItem();
+    int reported = 0;
+    for (int row = firstRow; row < m_VisibleItems.Count() && reported < automation::MaxItems; ++row) {
+        int x = 0;
+        int y = 0;
+        int wide = 0;
+        int tall = 0;
+        if (!GetCellBounds(row, 0, x, y, wide, tall)) {
+            break;
+        }
+        int rowWide = 0;
+        std::wstring text;
+        for (int column = 0; column < columnCount; ++column) {
+            rowWide += m_ColumnsData[m_CurrentColumns[column]].m_pHeader->GetWide();
+            wchar_t cell[automation::MaxTextLength];
+            GetCellText(GetItemIDFromRow(row), column, cell, automation::MaxTextLength);
+            automation::AppendCell(text, cell);
+        }
+        const int itemID = GetItemIDFromRow(row);
+        KeyValues* entry = items->FindKey(automation::ItemKey(reported).name, true);
+        entry->SetWString(automation::TextField, text.c_str());
+        entry->SetInt(automation::ItemRowField, row);
+        entry->SetInt(automation::SelectedField, m_SelectedItems.HasElement(itemID) ? 1 : 0);
+        entry->SetInt(automation::ItemXField, x);
+        entry->SetInt(automation::ItemYField, y);
+        entry->SetInt(automation::ItemWideField, rowWide);
+        entry->SetInt(automation::ItemTallField, tall);
+        ++reported;
+    }
+    return true;
 }
 
 bool ListPanel::RBTreeLessFunc( IndexItem_t& item1, IndexItem_t& item2 )

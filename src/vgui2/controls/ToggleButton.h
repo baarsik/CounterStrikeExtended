@@ -26,6 +26,7 @@ class ToggleButton : public Button
 public:
 	ToggleButton( Panel* parent, const char* panelName, const char* text );
 	~ToggleButton() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	void DoClick() override;
 

@@ -30,6 +30,7 @@ class Menu : public Panel
 public:
 	Menu( Panel* parent, const char* name );
 	~Menu() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	static void PlaceContextMenu( Panel* parent, Menu* menu );
 

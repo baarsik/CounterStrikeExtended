@@ -21,6 +21,7 @@
 #include "../../engine/controls.h"
 #include "../../engine/common.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 #include "vgui/IInput.h"
 #include "vgui/IPanel.h"
 
@@ -1180,6 +1181,14 @@ void Label::GetSettings( KeyValues* settings )
 //-----------------------------------------------------------------------------
 bool Label::RequestInfo( KeyValues* output )
 {
+    if (automation::IsRequest(output->GetName())) {
+        Panel::RequestInfo(output);
+        wchar_t text[automation::MaxTextLength];
+        GetText(text, automation::MaxTextLength);
+        output->SetString(automation::RoleField, "label");
+        output->SetWString(automation::TextField, text);
+        return true;
+    }
 	if ( _stricmp( output->GetName(), "GetText" ) != 0 )
 		return Panel::RequestInfo( output );
 

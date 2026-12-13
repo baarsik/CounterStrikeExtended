@@ -18,6 +18,7 @@
 
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 
 #include <cstdlib>
 
@@ -98,6 +99,21 @@ MenuItem::~MenuItem()
 	delete m_pCheck;
 	if ( m_pUserData )
 		m_pUserData->deleteThis();
+}
+
+bool MenuItem::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "menuitem");
+    if (IsCheckable()) {
+        outputData->SetInt(automation::CheckedField, IsChecked() ? 1 : 0);
+    }
+    if (HasMenu()) {
+        outputData->SetInt(automation::SubmenuField, 1);
+    }
+    return true;
 }
 
 //-----------------------------------------------------------------------------

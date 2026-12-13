@@ -113,6 +113,7 @@ target_sources(swds PRIVATE
   "${CSE_SDK_DIR}/engine/vgui2/BaseUI_Interface.cpp"
   "${CSE_SDK_DIR}/engine/vgui2/FontTextureCache.cpp"
   "${CSE_SDK_DIR}/engine/vgui2/text_draw.cpp"
+  "${CSE_SDK_DIR}/engine/vgui2/VGuiAutomation.cpp"
   "${CSE_SDK_DIR}/engine/vgui_int.cpp"
   "${CSE_SDK_DIR}/engine/vgui_intwrap.cpp"
   "${CSE_SDK_DIR}/engine/vgui_intwrap2.cpp"

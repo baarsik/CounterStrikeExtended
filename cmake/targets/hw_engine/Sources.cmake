@@ -138,6 +138,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/vgui2/BaseUI_Interface.cpp"
   "${CSE_SDK_DIR}/engine/vgui2/FontTextureCache.cpp"
   "${CSE_SDK_DIR}/engine/vgui2/text_draw.cpp"
+  "${CSE_SDK_DIR}/engine/vgui2/VGuiAutomation.cpp"
   "${CSE_SDK_DIR}/engine/vgui_EngineSurface.cpp"
   "${CSE_SDK_DIR}/engine/vgui_EngineSurfaceHW.cpp"
   "${CSE_SDK_DIR}/engine/vgui_background_blur_gl.cpp"

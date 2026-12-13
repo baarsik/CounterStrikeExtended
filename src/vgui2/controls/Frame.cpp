@@ -33,6 +33,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 #include "vgui/MessageMap.h"
 
 #include <cmath>
@@ -1195,6 +1196,20 @@ Frame::~Frame()
 	delete _closeButton;
 	delete _menuButton;
 	delete _title;
+}
+
+bool Frame::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "window");
+    if (_title) {
+        wchar_t title[automation::MaxTextLength];
+        _title->GetText(title, automation::MaxTextLength);
+        outputData->SetWString(automation::TextField, title);
+    }
+    return true;
 }
 
 //-----------------------------------------------------------------------------

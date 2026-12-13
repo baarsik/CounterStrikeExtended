@@ -29,6 +29,7 @@ class RadioButton : public ToggleButton
 public:
 	RadioButton( Panel* parent, const char* name, const char* text );
 	~RadioButton() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	// Set the radio button checked. When a radio button is checked, a
 	// message is sent to all other radio buttons in the same group so
