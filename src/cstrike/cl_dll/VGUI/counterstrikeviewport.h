@@ -123,6 +123,7 @@ private:
 	bool					m_bOldStyleMenus;
 	bool					m_inClientUI;
 	bool					m_bCenteredPersistentWindows;
+    bool m_bScoreInfoPending = false;
 };
 
 extern VGuiLibraryInterface_t clientInterface;
