@@ -24,6 +24,7 @@
 #include "vgui/IPanel.h"
 #include "vgui/IScheme.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 #include "vgui/ILocalize.h"
 
 #include <string.h>
@@ -161,6 +162,23 @@ public:
 	}
 
 	bool IsSelected() { return m_bSelected; }
+
+    bool RequestInfo(KeyValues* outputData) override {
+        if (!automation::IsRequest(outputData->GetName())) {
+            return BaseClass::RequestInfo(outputData);
+        }
+        BaseClass::RequestInfo(outputData);
+        std::wstring text;
+        for (int index = 0; index < m_TextImages.Count(); ++index) {
+            wchar_t cell[automation::MaxTextLength];
+            m_TextImages[index]->GetText(cell, automation::MaxTextLength);
+            automation::AppendCell(text, cell);
+        }
+        outputData->SetString(automation::RoleField, "listitem");
+        outputData->SetWString(automation::TextField, text.c_str());
+        outputData->SetInt(automation::SelectedField, m_bSelected ? 1 : 0);
+        return true;
+    }
 	void GetCellBounds( int column, int& x, int& wide );
 	virtual void SetOverrideColors( bool state ) { m_bOverrideColors = state; }
 

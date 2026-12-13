@@ -22,6 +22,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/Cursor.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 #include "BuildGroup.h"
 #include "Tooltip.h"
 #include "PHandle.h"
@@ -599,6 +600,12 @@ bool Panel::RequestFocusNext( VPANEL )
 
 bool Panel::RequestInfo( KeyValues* outputData )
 {
+    if (automation::IsRequest(outputData->GetName())) {
+        // Answer here so an automation request never describes an ancestor instead of this panel.
+        outputData->SetPtr(automation::PanelField, reinterpret_cast<void*>(GetVPanel()));
+        outputData->SetString(automation::RoleField, "panel");
+        return true;
+    }
 	if ( !GetVParent() )
 		return false;
 	IPanel* panel = ipanel();

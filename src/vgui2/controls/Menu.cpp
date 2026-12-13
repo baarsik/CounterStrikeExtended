@@ -23,6 +23,7 @@
 #include "vgui/ISurface.h"
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 
 #include <cassert>
 #include <cstdint>
@@ -678,6 +679,16 @@ Menu::~Menu()
 	if ( m_pScroller )
 		delete m_pScroller;
 	m_SortedItems.Purge();
+}
+
+bool Menu::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "menu");
+    outputData->SetInt(automation::ItemCountField, GetItemCount());
+    return true;
 }
 
 int Menu::AddMenuItem( MenuItem* item )

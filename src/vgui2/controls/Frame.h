@@ -31,6 +31,7 @@ class Frame : public EditablePanel
 public:
 	Frame( Panel*, const char*, bool, bool );
 	~Frame() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	// Set the text in the title bar.  Set surfaceTitle=true if you want this to be the taskbar text as well.
 	virtual void SetTitle( const char* title, bool surfaceTitle );

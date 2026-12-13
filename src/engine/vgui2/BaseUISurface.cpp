@@ -5,6 +5,7 @@
 #endif
 #include "../../common/sdl3_keyboard.h"
 #include "BaseUISurface.h"
+#include "VGuiAutomation.h"
 #include "../keys.h"
 #include "../image_consistency.h"
 #include "../vgui_EngineSurface.h"
@@ -155,6 +156,7 @@ void BaseUISurface::AppHandler(void *event, void *) {
         int x = 0;
         int y = 0;
         cse::WindowToEngineMousePosition((SDL_Window *)game->GetMainWindow(), ev.motion.x, ev.motion.y, x, y);
+        cse::vgui_automation::OnRealMouseMotion();
         g_InputInternal->InternalCursorMoved(x, y);
     }
         m_deltax += ev.motion.xrel;
@@ -441,6 +443,9 @@ void BaseUISurface::Shutdown() {
 }
 
 void BaseUISurface::SurfaceGetCursorPos(int &x, int &y) {
+    if (cse::vgui_automation::GetCursorOverride(x, y)) {
+        return;
+    }
     cse::GetEngineMousePosition((SDL_Window *)game->GetMainWindow(), &x, &y);
 }
 

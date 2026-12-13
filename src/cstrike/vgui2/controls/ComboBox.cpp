@@ -22,6 +22,7 @@
 #include "vgui/IInput.h"
 #include "vgui/IScheme.h"
 #include "vgui/KeyValues.h"
+#include "../../../vgui2/controls/AutomationInfo.h"
 #include "ILocalize.h"
 
 #if defined(_WIN32)
@@ -118,6 +119,36 @@ ComboBox::~ComboBox()
     cse::localization::ForgetControl(this);
 	delete m_pDropDown;
 	delete m_pButton;
+}
+
+bool ComboBox::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    outputData->SetString(automation::RoleField, "combobox");
+    if (!m_pDropDown) {
+        return true;
+    }
+    // The choices live in the closed drop-down menu, so they are reported without rectangles.
+    const int activeItem = m_pDropDown->GetActiveItem();
+    const int itemCount = m_pDropDown->GetItemCount();
+    outputData->SetInt(automation::ItemCountField, itemCount);
+    KeyValues* items = outputData->FindKey(automation::ItemsField, true);
+    for (int row = 0; row < itemCount && row < automation::MaxItems; ++row) {
+        const int itemID = m_pDropDown->GetMenuID(row);
+        MenuItem* item = m_pDropDown->GetMenuItem(itemID);
+        if (!item) {
+            continue;
+        }
+        wchar_t text[automation::MaxTextLength];
+        item->GetText(text, automation::MaxTextLength);
+        KeyValues* entry = items->FindKey(automation::ItemKey(row).name, true);
+        entry->SetWString(automation::TextField, text);
+        entry->SetInt(automation::ItemRowField, row);
+        entry->SetInt(automation::SelectedField, itemID == activeItem ? 1 : 0);
+    }
+    return true;
 }
 
 //-----------------------------------------------------------------------------

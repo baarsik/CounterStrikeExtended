@@ -19,6 +19,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 
 #include <stdio.h>
 
@@ -46,6 +47,21 @@ Slider::Slider( Panel* parent, const char* panelName ) : BaseClass( parent, pane
 
 Slider::~Slider()
 {
+}
+
+bool Slider::RequestInfo(KeyValues* outputData) {
+    if (!automation::IsRequest(outputData->GetName())) {
+        return BaseClass::RequestInfo(outputData);
+    }
+    BaseClass::RequestInfo(outputData);
+    int minimum = 0;
+    int maximum = 0;
+    GetRange(minimum, maximum);
+    outputData->SetString(automation::RoleField, "slider");
+    outputData->SetInt(automation::ValueField, GetValue());
+    outputData->SetInt(automation::MinField, minimum);
+    outputData->SetInt(automation::MaxField, maximum);
+    return true;
 }
 
 //-----------------------------------------------------------------------------

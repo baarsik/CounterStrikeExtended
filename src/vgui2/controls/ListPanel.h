@@ -46,6 +46,7 @@ class ListPanel : public Panel
 public:
 	ListPanel( Panel* parent, const char* panelName );
 	~ListPanel() override;
+    bool RequestInfo(KeyValues* outputData) override;
 
 	// COLUMN HANDLING
 	// all indices are 0 based, limit of 255 columns

@@ -92,6 +92,7 @@ symbols and intermediates stay in the build directory.
 - [Maintaining CMake targets and inspecting source inventories](docs/build-system.md)
 - [Raised engine limits and their compatibility](docs/engine-limits.md)
 - [Bot brain library and its server integration](docs/bot-brain.md)
+- [Reading and operating VGUI menus from test automation](docs/vgui-automation.md)
 - [Component tests](tests/native/README.md) and [runtime qualification tools](tools/qualification/README.md)
 
 ## Licensing

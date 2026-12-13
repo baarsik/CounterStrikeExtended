@@ -50,6 +50,7 @@ class ComboBox : public TextEntry
 public:
 	ComboBox( Panel* parent, const char* panelName, int numLines, bool allowEdit );
 	~ComboBox() override;
+    bool RequestInfo(KeyValues* outputData) override;
     void RefreshLanguageText();
     void Paint() override;
     void PaintBackground() override;

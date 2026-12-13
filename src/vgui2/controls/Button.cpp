@@ -22,6 +22,7 @@
 #include "vgui/ISystem.h"
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
+#include "AutomationInfo.h"
 #include "vgui/MessageMap.h"
 
 #include <cstdio>
@@ -411,6 +412,15 @@ void Button::SizeToContents()
 //-----------------------------------------------------------------------------
 bool Button::RequestInfo( KeyValues* outputData )
 {
+    if (automation::IsRequest(outputData->GetName())) {
+        Label::RequestInfo(outputData);
+        outputData->SetString(automation::RoleField, "button");
+        const char* command = _actionMessage ? _actionMessage->GetString("command", "") : "";
+        if (command[0] != '\0') {
+            outputData->SetString(automation::CommandField, command);
+        }
+        return true;
+    }
 	if ( !_stricmp( outputData->GetName(), "CanBeDefaultButton" ) )
 	{
 		outputData->SetInt( "result", CanBeDefaultButton() );

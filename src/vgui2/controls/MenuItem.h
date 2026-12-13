@@ -32,6 +32,7 @@ public:
 	MenuItem( Menu* parent, const char* name, const char* text, Menu* cascadeMenu, bool checkable );
 	MenuItem( Menu* parent, const char* name, const wchar_t* text, Menu* cascadeMenu, bool checkable );
 	~MenuItem() override;
+    bool RequestInfo(KeyValues* outputData) override;
     void Paint() override;
     void PaintBackground() override;
     void PaintBorder() override;
