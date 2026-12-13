@@ -110,7 +110,7 @@ two changes, in a titled 1280×720 Metal window. It raised average FPS from
 
 ## Candidates not changed
 
-- **Additive HUD characters:** each additive character records six GL state
+- **Additive HUD characters:** each additive character records seven GL state
   commands around its quad. The quads already merge into one draw, so only the
   command overhead remains, about 4% of the main thread. A direct recorder
   path would also have to keep the dispatch layer's GL query state, so it was
@@ -218,7 +218,7 @@ Further measurements, each against a build with the `-O2` engine:
   5.003 → 3.713 ms.
 - **What remains:** with every change, Metal preparation and encoding take
   32% of the main thread, scene recording 32% and the HUD 33%. Additive HUD
-  characters are now the largest HUD cost at 9.6%: each one records six state
+  characters are now the largest HUD cost at 9.6%: each one records seven state
   commands and a quad through the engine's character API, and batching them
   would need a new engine entry point for the client. The first-person view
   model fell from 12.5% to 9.2%.
