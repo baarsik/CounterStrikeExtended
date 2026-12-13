@@ -24,6 +24,7 @@
 #include "../pm_shared/pm_movevars.h"
 #include "../common/triangleapi.h"
 
+#include <algorithm>
 #include <cmath>
 #include <climits>
 #include <cstring>
@@ -1630,6 +1631,7 @@ void R_StudioDynamicLight( cl_entity_t* ent, alight_t* plight );
 void R_StudioEntityLight( alight_t* plight );
 void R_StudioSetupLighting( alight_t* plighting );
 void R_StudioLighting( float* lv, int bone, int flags, vec_t* normal );
+void R_StudioLightNormals(vec3_t* lv, const byte* bones, const vec3_t* normals, int count, int flags);
 void R_LightLambert( float light[3][4], float* normal, float* src, float* lambert );
 void R_StudioChrome( int* pchrome, int bone, vec_t* normal );
 void R_StudioSetupSkin( void* ptexturehdr, int index );
@@ -3260,7 +3262,6 @@ void R_GLStudioDrawPoints() {
     int index;
     float s;
     float t;
-    float lv_tmp;
     qboolean additive;
     qboolean flipped;
     qboolean forcedChrome;
@@ -3319,13 +3320,13 @@ void R_GLStudioDrawPoints() {
 
         additive = currententity->curstate.rendermode == kRenderTransAdd;
 
-        for ( k = 0; k < pmesh[j].numnorms; k++, lv++ ) {
-            index = (int)( lv - pvlightvalues );
-            if ( index >= pvlightvalues_size ) {
-                break;
-            }
+        if ( additive ) {
+            for ( k = 0; k < pmesh[j].numnorms; k++, lv++ ) {
+                index = (int)( lv - pvlightvalues );
+                if ( index >= pvlightvalues_size ) {
+                    break;
+                }
 
-            if ( additive ) {
                 ( *lv )[0] = r_blend;
                 ( *lv )[1] = r_blend;
                 ( *lv )[2] = r_blend;
@@ -3334,20 +3335,19 @@ void R_GLStudioDrawPoints() {
                     R_StudioChrome( chrome[index], *pnormbone, *pstudionorms );
                 }
             }
-            else {
-                R_StudioLighting( &lv_tmp, *pnormbone, (signed char)flags, *pstudionorms );
-
-                if ( flags & STUDIO_NF_CHROME ) {
-                    R_StudioChrome( chrome[index], *pnormbone, *pstudionorms );
+        }
+        else {
+            index = static_cast<int>(lv - pvlightvalues);
+            const int lit = std::max(0, std::min(pmesh[j].numnorms, pvlightvalues_size - index));
+            R_StudioLightNormals(lv, pnormbone, pstudionorms, lit, static_cast<signed char>(flags));
+            if (flags & STUDIO_NF_CHROME) {
+                for (k = 0; k < lit; k++) {
+                    R_StudioChrome(chrome[index + k], pnormbone[k], pstudionorms[k]);
                 }
-
-                ( *lv )[0] = lv_tmp * r_colormix[0];
-                ( *lv )[1] = lv_tmp * r_colormix[1];
-                ( *lv )[2] = lv_tmp * r_colormix[2];
-
-                pnormbone++;
-                pstudionorms++;
             }
+            lv += lit;
+            pnormbone += lit;
+            pstudionorms += lit;
         }
     }
 
@@ -3691,6 +3691,56 @@ void R_StudioLighting( float* lv, int bone, int flags, vec_t* normal )
 		illum = 255.0f;
 
 	*lv = (float)( (float)lightgammatable[Q_ftol( illum * 4.0f )] * ( 1.0 / 1023.0 ) ); // Light from 0 to 1.0
+}
+
+// Lights consecutive mesh normals and applies the color mix, exactly as R_StudioLighting does one at a time.
+void R_StudioLightNormals(vec3_t* lv, const byte* bones, const vec3_t* normals, int count, int flags) {
+    if (((flags & STUDIO_NF_FLATSHADE) && drawstyle != 1) || v_lambert1 < 1.0f) {
+        for (int index = 0; index < count; ++index) {
+            float light;
+            R_StudioLighting(&light, bones[index], flags, const_cast<vec_t*>(normals[index]));
+            lv[index][0] = light * r_colormix[0];
+            lv[index][1] = light * r_colormix[1];
+            lv[index][2] = light * r_colormix[2];
+        }
+        return;
+    }
+    // The hemispherical branch with the same operations in the same precision. Values loaded once here are
+    // reloaded after every store when R_StudioLighting runs per normal, which serializes its divisions.
+    constexpr float kMaximumIllumination = 255.0f;
+    constexpr float kGammaIndexScale = 4.0f;
+    constexpr double kGammaScale = 1.0 / 1023.0;
+    const float shade = r_shadelight;
+    const float lit = static_cast<float>(r_ambientlight) + shade;
+    const double lambert = v_lambert1;
+    const double offset = lambert - 1.0;
+    const float red = r_colormix[0];
+    const float green = r_colormix[1];
+    const float blue = r_colormix[2];
+    for (int index = 0; index < count; ++index) {
+        const float* normal = normals[index];
+        const float* direction = r_blightvec[bones[index]];
+        float lightcos = DotProduct(normal, direction);
+        if (lightcos > 1.0f) {
+            lightcos = 1.0f;
+        }
+        lightcos = static_cast<float>((offset + lightcos) / lambert);
+        float illum = lit;
+        if (lightcos > 0.0f) {
+            illum -= lightcos * shade;
+        }
+        if (illum < 0.0f) {
+            illum = 0.0f;
+        }
+        if (illum > kMaximumIllumination) {
+            illum = kMaximumIllumination;
+        }
+        const auto light = static_cast<float>(
+            static_cast<float>(lightgammatable[Q_ftol(illum * kGammaIndexScale)]) * kGammaScale);
+        lv[index][0] = light * red;
+        lv[index][1] = light * green;
+        lv[index][2] = light * blue;
+    }
 }
 
 int R_IsRemapSkin( char* pName, int* pLow, int* pMid, int* pHigh )
