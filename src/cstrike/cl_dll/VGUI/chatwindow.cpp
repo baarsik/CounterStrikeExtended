@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,27 @@ vgui2::HFont ChatFont() {
     return scheme ? scheme->GetFont("EngineFont", true) : 0;
 }
 
+// The bytes one UTF-16 or UTF-32 code unit takes in UTF-8; each half of a surrogate pair counts half of its four.
+int Utf8Bytes(wchar_t character) {
+    constexpr unsigned long OneByteLimit = 0x80;
+    constexpr unsigned long TwoByteLimit = 0x800;
+    constexpr unsigned long FirstSurrogate = 0xD800;
+    constexpr unsigned long LastSurrogate = 0xDFFF;
+    constexpr unsigned long ThreeByteLimit = 0x10000;
+    constexpr int SurrogateHalfBytes = 2;
+    const unsigned long code = static_cast<unsigned long>(character);
+    if (code < OneByteLimit) {
+        return 1;
+    }
+    if (code < TwoByteLimit) {
+        return 2;
+    }
+    if (code >= FirstSurrogate && code <= LastSurrogate) {
+        return SurrogateHalfBytes;
+    }
+    return code < ThreeByteLimit ? 3 : MaximumUtf8BytesPerCharacter;
+}
+
 bool ShortcutModifierDown() {
     const bool control = vgui2::input()->IsKeyDown(vgui2::KEY_LCONTROL) ||
         vgui2::input()->IsKeyDown(vgui2::KEY_RCONTROL);
@@ -184,7 +206,7 @@ bool ParseBinding(const char* binding, char* command, int commandSize, char* arg
     const char* scan = binding;
     char* outputs[] = {command, argument};
     const int sizes[] = {commandSize, argumentSize};
-    for (int token = 0; token < 2; ++token) {
+    for (size_t token = 0; token < std::size(outputs); ++token) {
         while (*scan == ' ' || *scan == '\t') {
             ++scan;
         }
@@ -223,6 +245,20 @@ public:
     void OnKeyCodeTyped(vgui2::KeyCode code) override;
     void OnKeyTyped(wchar_t character) override;
 
+    // The stock 18 pixel scroll bar is hard to grab at high resolutions; Smoked glass scales its own. Applying the
+    // scheme resets the width, so this runs after it as well as after a new layout.
+    void ApplyScrollBarWidth() {
+        if (cse::ui::ControlsSmokedGlass()) {
+            return;
+        }
+        constexpr int ScrollBarFontNumerator = 4;
+        constexpr int ScrollBarFontDenominator = 3;
+        const vgui2::HFont font = ChatFont();
+        const int textTall = font ? vgui2::surface()->GetFontTall(font) : FallbackFontTall;
+        const int scrollWidth = textTall * ScrollBarFontNumerator / ScrollBarFontDenominator;
+        SetScrollBarSize(scrollWidth > MinimumScrollBarWidth ? scrollWidth : MinimumScrollBarWidth);
+    }
+
 private:
     ChatWindow* window_;
 };
@@ -249,6 +285,7 @@ public:
         SetPaintBorderEnabled(false);
     }
 
+    void InsertChar(wchar_t character) override;
     void OnKeyCodePressed(vgui2::KeyCode code) override;
     void OnKeyCodeTyped(vgui2::KeyCode code) override;
     void OnKeyTyped(wchar_t character) override;
@@ -570,13 +607,7 @@ private:
         boxWidth_ = width;
         boxHeight_ = height;
         history_->SetBounds(boxX_ + padding_, boxY_ + padding_, width - padding_ * 2, historyHeight);
-        if (!cse::ui::ControlsSmokedGlass()) {
-            // The stock 18 pixel scroll bar is hard to grab at high resolutions; Smoked glass scales its own.
-            constexpr int ScrollBarFontNumerator = 4;
-            constexpr int ScrollBarFontDenominator = 3;
-            const int scrollWidth = textTall * ScrollBarFontNumerator / ScrollBarFontDenominator;
-            history_->SetScrollBarSize(scrollWidth > MinimumScrollBarWidth ? scrollWidth : MinimumScrollBarWidth);
-        }
+        history_->ApplyScrollBarWidth();
         int promptWidth = 0;
         int promptHeight = 0;
         if (font_) {
@@ -620,6 +651,7 @@ void ChatHistory::ApplySchemeSettings(vgui2::IScheme* scheme) {
     SetBgColor(Clear);
     SetBorder(nullptr);
     SetPaintBorderEnabled(false);
+    ApplyScrollBarWidth();
 }
 
 void ChatHistory::OnKeyCodeTyped(vgui2::KeyCode code) {
@@ -693,6 +725,23 @@ void ChatEntry::OnKeyCodeTyped(vgui2::KeyCode code) {
         BaseClass::OnKeyCodeTyped(code);
         return;
     }
+}
+
+// Typing and pasting stop at the engine prompt's byte limit, so everything shown is sent.
+void ChatEntry::InsertChar(wchar_t character) {
+    if (static_cast<unsigned long>(character) >= FirstPrintableCharacter) {
+        wchar_t text[MaximumChatBytes + 1];
+        GetText(text, sizeof(text));
+        int bytes = Utf8Bytes(character);
+        for (const wchar_t* scan = text; *scan; ++scan) {
+            bytes += Utf8Bytes(*scan);
+        }
+        if (bytes > MaximumChatBytes) {
+            vgui2::surface()->PlaySound("Resource\\warning.wav");
+            return;
+        }
+    }
+    BaseClass::InsertChar(character);
 }
 
 void ChatEntry::OnKeyCodePressed(vgui2::KeyCode code) {
