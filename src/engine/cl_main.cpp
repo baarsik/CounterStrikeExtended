@@ -2970,7 +2970,7 @@ void CL_ServerStatusPlayerUpdated(int slot) {
 }
 
 bool CL_ConsumeServerStatusPrint(const char* text) {
-    const bool hide = cl_serverStatusProbe.ConsumePrint(text);
+    const bool hide = cl_serverStatusProbe.ConsumePrint(text, realtime);
     if (cl_serverStatusProbe.TakeUpdate()) {
         for (int slot = 0; slot < MAX_CLIENTS; ++slot) {
             CL_ApplyServerStatus(slot);

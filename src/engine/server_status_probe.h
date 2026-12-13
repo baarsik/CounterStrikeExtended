@@ -145,6 +145,9 @@ public:
     static constexpr double MinRequestIntervalSeconds = 10.0;
     // A server that ignores or blocks status gets no more requests until the next map.
     static constexpr double ReplyTimeoutSeconds = 10.0;
+    // The server prints a whole reply from one command, so its pieces arrive together. A reply still open after this
+    // long was cut short, and what follows is not part of it.
+    static constexpr double ReplyCompleteSeconds = 2.0;
 
     void Reset() {
         *this = ServerStatusProbe{};
@@ -188,7 +191,16 @@ public:
     }
 
     // Returns true when the text is part of a reply this probe asked for and should not be printed.
-    bool ConsumePrint(std::string_view text) {
+    bool ConsumePrint(std::string_view text, double now) {
+        if (inReply_ && now >= replyStartedAt_ + ReplyCompleteSeconds) {
+            // A server that cuts its replies short gets no more requests until the next map.
+            if (hideReply_) {
+                available_ = false;
+            }
+            inReply_ = false;
+            line_.clear();
+        }
+
         if (!inReply_) {
             constexpr std::string_view replyStart = "hostname:";
             if (!server_status_detail::StartsWith(text, replyStart)) {
@@ -202,6 +214,7 @@ public:
             line_.clear();
             replyPlayers_.clear();
             replyLines_ = 0;
+            replyStartedAt_ = now;
         }
 
         const bool hide = hideReply_;
@@ -304,6 +317,7 @@ private:
     std::string line_;
     std::size_t replyLines_ = 0;
     double settleAt_ = 0.0;
+    double replyStartedAt_ = 0.0;
     double lastRequestAt_ = 0.0;
     bool requestedBefore_ = false;
     bool available_ = true;

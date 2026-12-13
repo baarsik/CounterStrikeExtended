@@ -58,10 +58,10 @@ const std::vector<Row> ServerRows = {
 };
 
 // Feeds a reply and returns how many pieces were hidden.
-std::size_t Feed(ServerStatusProbe& probe, const std::vector<std::string>& pieces) {
+std::size_t Feed(ServerStatusProbe& probe, const std::vector<std::string>& pieces, double now) {
     std::size_t hidden = 0;
     for (const std::string& piece : pieces) {
-        hidden += probe.ConsumePrint(piece) ? 1 : 0;
+        hidden += probe.ConsumePrint(piece, now) ? 1 : 0;
     }
     return hidden;
 }
@@ -116,12 +116,12 @@ void TestRequestsHiddenReply() {
     Require(probe.TakeRequest(now), "a request goes out once players settle");
     Require(!probe.TakeRequest(now), "one request at a time");
 
-    Require(!probe.ConsumePrint("Unrelated server message\n"), "prints before the reply stay visible");
+    Require(!probe.ConsumePrint("Unrelated server message\n", now), "prints before the reply stay visible");
     const auto reply = StatusReply(ServerRows);
-    Require(Feed(probe, reply) == reply.size(), "every piece of the requested reply is hidden");
+    Require(Feed(probe, reply, now) == reply.size(), "every piece of the requested reply is hidden");
     Require(probe.TakeUpdate(), "a complete reply reports an update");
     Require(!probe.TakeUpdate(), "an update is reported once");
-    Require(!probe.ConsumePrint("Unrelated server message\n"), "prints after the reply stay visible");
+    Require(!probe.ConsumePrint("Unrelated server message\n", now), "prints after the reply stay visible");
 
     const ServerStatusPlayer* bot = probe.Find(1310);
     Require(bot && bot->kind == ServerStatusPlayer::Kind::Bot, "the reply marks bots");
@@ -141,13 +141,13 @@ void TestTypedStatusStaysVisible() {
     ServerStatusProbe probe;
     probe.NoteManualRequest(10.0);
     const auto reply = StatusReply(ServerRows);
-    Require(Feed(probe, reply) == 0, "a typed status prints normally");
+    Require(Feed(probe, reply, 10.5) == 0, "a typed status prints normally");
     Require(probe.TakeUpdate() && probe.Find(1295), "a typed status is still read");
 
     probe.NotePlayer(1292, 11.0);
     Require(!probe.TakeRequest(100.0), "a typed status covers listed players");
 
-    Require(Feed(probe, reply) == 0, "a status nobody asked for prints normally");
+    Require(Feed(probe, reply, 101.0) == 0, "a status nobody asked for prints normally");
 }
 
 void TestTypedAndHiddenRepliesKeepOrder() {
@@ -156,8 +156,9 @@ void TestTypedAndHiddenRepliesKeepOrder() {
     Require(probe.TakeRequest(ServerStatusProbe::SettleSeconds), "the probe asks");
     probe.NoteManualRequest(ServerStatusProbe::SettleSeconds + 0.1);
     const auto reply = StatusReply(ServerRows);
-    Require(Feed(probe, reply) == reply.size(), "the first reply answers the probe");
-    Require(Feed(probe, reply) == 0, "the second reply answers the player");
+    const double repliedAt = ServerStatusProbe::SettleSeconds + 0.2;
+    Require(Feed(probe, reply, repliedAt) == reply.size(), "the first reply answers the probe");
+    Require(Feed(probe, reply, repliedAt) == 0, "the second reply answers the player");
 }
 
 void TestUnansweredServerIsLeftAlone() {
@@ -165,14 +166,14 @@ void TestUnansweredServerIsLeftAlone() {
     probe.NotePlayer(1, 0.0);
     const double askedAt = ServerStatusProbe::SettleSeconds;
     Require(probe.TakeRequest(askedAt), "the probe asks");
-    Require(!probe.ConsumePrint("Command blocked\n"), "a refusal stays visible");
+    Require(!probe.ConsumePrint("Command blocked\n", askedAt + 0.1), "a refusal stays visible");
     probe.NotePlayer(2, askedAt + 1.0);
     const double expired = askedAt + ServerStatusProbe::ReplyTimeoutSeconds;
     Require(!probe.TakeRequest(expired + ServerStatusProbe::MinRequestIntervalSeconds),
         "a server that did not answer gets no more requests");
 
     const auto reply = StatusReply(ServerRows);
-    Require(Feed(probe, reply) == 0, "a late reply prints normally");
+    Require(Feed(probe, reply, expired + 1.0) == 0, "a late reply prints normally");
 
     probe.Reset();
     probe.NotePlayer(3, 0.0);
@@ -182,16 +183,38 @@ void TestUnansweredServerIsLeftAlone() {
 void TestRunawayReplyStops() {
     ServerStatusProbe probe;
     probe.NoteManualRequest(0.0);
-    Require(!probe.ConsumePrint("hostname:  Broken\n"), "a typed reply starts");
+    Require(!probe.ConsumePrint("hostname:  Broken\n", 0.0), "a typed reply starts");
     const std::string longLine(8192, 'x');
-    probe.ConsumePrint(longLine);
+    probe.ConsumePrint(longLine, 0.0);
     Require(!probe.TakeUpdate(), "a reply without an end gives no update");
 
     probe.NotePlayer(1, 0.0);
     Require(probe.TakeRequest(ServerStatusProbe::SettleSeconds), "the probe asks");
     const auto reply = StatusReply(ServerRows);
-    Require(Feed(probe, reply) == reply.size(), "reading restarts at the next reply");
+    Require(Feed(probe, reply, ServerStatusProbe::SettleSeconds) == reply.size(), "reading restarts at the next reply");
     Require(probe.TakeUpdate(), "the next reply is read");
+}
+
+void TestCutShortReplyEnds() {
+    ServerStatusProbe probe;
+    probe.NotePlayer(1, 0.0);
+    const double askedAt = ServerStatusProbe::SettleSeconds;
+    Require(probe.TakeRequest(askedAt), "the probe asks");
+    Require(probe.ConsumePrint("hostname:  Cut short\n", askedAt + 0.1), "the requested reply starts hidden");
+    Require(probe.ConsumePrint("version :  48\n", askedAt + 0.1), "pieces arriving together stay hidden");
+
+    const double later = askedAt + 0.1 + ServerStatusProbe::ReplyCompleteSeconds;
+    Require(!probe.ConsumePrint("Unrelated server message\n", later), "prints after a cut-short reply stay visible");
+    Require(!probe.TakeUpdate(), "a cut-short reply gives no update");
+
+    probe.NoteManualRequest(later);
+    const auto reply = StatusReply(ServerRows);
+    Require(Feed(probe, reply, later + 0.1) == 0, "a typed status after a cut-short reply prints normally");
+    Require(probe.TakeUpdate(), "a typed status after a cut-short reply is read");
+
+    probe.NotePlayer(2, later);
+    Require(!probe.TakeRequest(later + ServerStatusProbe::MinRequestIntervalSeconds + ServerStatusProbe::SettleSeconds),
+        "a server that cut its reply short gets no more requests");
 }
 
 } // namespace
@@ -203,6 +226,7 @@ int main() {
     TestTypedAndHiddenRepliesKeepOrder();
     TestUnansweredServerIsLeftAlone();
     TestRunawayReplyStops();
+    TestCutShortReplyEnds();
     std::puts("server status tests passed");
     return EXIT_SUCCESS;
 }
