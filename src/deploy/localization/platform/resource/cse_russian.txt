@@ -130,5 +130,8 @@
         "Cstrike_Chat_CT_Loc" "(Спецназ) %s1 @ %s3 :  %s2"
         "Cstrike_Chat_T_Loc" "(Террорист) %s1 @ %s3 :  %s2"
         "Game_radio_location" "%s1 @ %s2 (РАДИО): %s3"
+        "CSE_Chat_Say" "Сказать:"
+        "CSE_Chat_SayTeam" "Сказать (команде):"
+        "CSEInterface_ChatWindow" "Окно чата с историей"
     }
 }

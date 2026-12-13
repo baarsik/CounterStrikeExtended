@@ -17,6 +17,7 @@
 #include "SectionedListPanel.h"
 #include "Slider.h"
 #include "SmokedGlass.h"
+#include "chatwindow.h"
 #include "ToggleButton.h"
 #include "game_controls/iviewport.h"
 #include "vgui/IInput.h"
@@ -818,7 +819,11 @@ void Action::Send(std::string_view value) const {
 
 class ServerFormInput final : public ClientInput {
 public:
+    // The engine's one look at game keys before their bindings also serves the chat window.
     bool ConsumeKeyPress(int key, bool repeat, bool shortcutModifierDown) override {
+        if (ChatWindow_ConsumeKeyPress(key)) {
+            return true;
+        }
         return activeForm && activeForm->ConsumeKeyPress(key, repeat, shortcutModifierDown);
     }
 

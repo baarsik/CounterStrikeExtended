@@ -131,5 +131,8 @@
         "Cstrike_Chat_CT_Loc" "(Counter-Terrorist) %s1 @ %s3 :  %s2"
         "Cstrike_Chat_T_Loc" "(Terrorist) %s1 @ %s3 :  %s2"
         "Game_radio_location" "%s1 @ %s2 (RADIO): %s3"
+        "CSE_Chat_Say" "Say:"
+        "CSE_Chat_SayTeam" "Say (team):"
+        "CSEInterface_ChatWindow" "Chat window with history"
     }
 }

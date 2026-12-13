@@ -13,6 +13,8 @@ class Label;
 class RadioButton;
 }
 
+class CCvarToggleCheckButton;
+
 class COptionsSubInterface : public vgui2::PropertyPage {
     DECLARE_CLASS_SIMPLE_NAMED(COptionsSubInterface, vgui2::PropertyPage, "PropertyPage");
 
@@ -29,6 +31,7 @@ protected:
     void OnApplyChanges() override;
     void PerformLayout() override;
     MESSAGE_FUNC(OnTextChanged, "TextChanged");
+    MESSAGE_FUNC(OnControlModified, "ControlModified");
     void OnCommand(const char* command) override;
 
 private:
@@ -36,6 +39,7 @@ private:
     int GetSelectedUIStyle() const;
 
     vgui2::Button* m_radarSettings;
+    CCvarToggleCheckButton* m_chatWindow;
     vgui2::ComboBox* m_languageCombo;
     vgui2::Label* m_languageLabel;
     vgui2::Label* m_saveFailed;

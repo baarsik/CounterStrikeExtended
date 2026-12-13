@@ -1,5 +1,6 @@
 #include "OptionsSubInterface.h"
 #include "HudRadarDialog.h"
+#include "CvarToggleCheckButton.h"
 #include "Button.h"
 #include "GameUI_Interface.h"
 #include "wrect.h"
@@ -27,6 +28,9 @@ constexpr char LanguageItemKey[] = "language";
 constexpr char UIStyleItemKey[] = "style";
 constexpr int UIStyleRows = 2;
 constexpr int UIStyleTabPosition = 2;
+constexpr int RadarTabPosition = UIStyleTabPosition + 1;
+constexpr int ChatWindowTabPosition = RadarTabPosition + 1;
+constexpr char ChatWindowCvar[] = "hud_chat_window";
 constexpr int VisibleLanguageRows = static_cast<int>(
     sizeof(cse::interface_language::BundledLanguages) / sizeof(cse::interface_language::BundledLanguages[0])) + 1;
 constexpr int LanguageTabPosition = 1;
@@ -129,10 +133,15 @@ COptionsSubInterface::COptionsSubInterface(vgui2::Panel* parent)
     m_radarSettings = new vgui2::Button(this, "RadarSettings", "#GameUI_HudRadarSettings");
     m_radarSettings->SetCommand("RadarSettings");
     m_radarSettings->AddActionSignalTarget(this);
-    m_radarSettings->SetTabPosition(UIStyleTabPosition + 1);
-    // The shared GameUI is also loaded by Half-Life, which has no advanced radar.
+    m_radarSettings->SetTabPosition(RadarTabPosition);
+    // The shared GameUI is also loaded by Half-Life, which has no advanced radar or chat window.
     m_radarSettings->SetEnabled(engine->pfnGetCvarPointer
         && engine->pfnGetCvarPointer(const_cast<char*>("hud_radar_mode")) != nullptr);
+    m_chatWindow = new CCvarToggleCheckButton(this, "ChatWindow", "#CSEInterface_ChatWindow", ChatWindowCvar);
+    m_chatWindow->SetTabPosition(ChatWindowTabPosition);
+    m_chatWindow->AddActionSignalTarget(this);
+    m_chatWindow->SetEnabled(engine->pfnGetCvarPointer
+        && engine->pfnGetCvarPointer(const_cast<char*>(ChatWindowCvar)) != nullptr);
     m_saveFailed->SetVisible(false);
     OnResetData();
 }
@@ -154,6 +163,13 @@ void COptionsSubInterface::OnApplyChanges() {
         engine->Cvar_SetValue(const_cast<char*>(cse::ui::VGuiStyleCvar), static_cast<float>(selected));
         m_originalUIStyle = selected;
     }
+    if (m_chatWindow->IsEnabled() && m_chatWindow->HasBeenModified()) {
+        m_chatWindow->ApplyChanges();
+    }
+}
+
+void COptionsSubInterface::OnControlModified() {
+    PostActionSignal(new KeyValues("ApplyButtonEnable"));
 }
 
 void COptionsSubInterface::OnResetData() {
@@ -178,6 +194,7 @@ void COptionsSubInterface::OnResetData() {
             break;
         }
     }
+    m_chatWindow->Reset();
     m_saveFailed->SetVisible(false);
     m_launchOverride->SetVisible(system && system->CommandLineParamExists("-language"));
     InvalidateLayout(false, false);
@@ -303,6 +320,7 @@ void COptionsSubInterface::PerformLayout() {
             stacked ? fieldWidth : (std::max)(0, fieldWidth - originalWidth - gap), rowHeight);
         const int radarTop = top + (stacked ? rowHeight * 2 : rowHeight) + gap;
         m_radarSettings->SetBounds(fieldX, radarTop, fieldWidth, rowHeight);
+        m_chatWindow->SetBounds(fieldX, radarTop + rowHeight + gap, fieldWidth, rowHeight);
         return;
     }
     const int inset = GetProportionalScaledValue(ContentInset);
@@ -327,4 +345,6 @@ void COptionsSubInterface::PerformLayout() {
     m_uiStyleCombo->SetBounds(inset, top, width, comboHeight);
     top += comboHeight + noticeGap;
     m_radarSettings->SetBounds(inset, top, width, comboHeight);
+    top += comboHeight + controlGap;
+    m_chatWindow->SetBounds(inset, top, width, comboHeight);
 }
