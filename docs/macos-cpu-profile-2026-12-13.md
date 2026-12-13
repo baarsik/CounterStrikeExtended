@@ -117,7 +117,9 @@ two changes, in a titled 1280×720 Metal window. It raised average FPS from
 - **Encoding on another thread:** Metal preparation and encoding take about a
   third of the main thread. Moving them to a render thread that overlaps the
   next frame is the largest remaining gain, but effects, readbacks and
-  presentation all use the session from the main thread today.
+  presentation all use the session from the main thread today. With render
+  preparation and encoding at about 32% of the main thread, overlapping them
+  completely would raise FPS by at most about 1.47 times.
 - **Per-packet preparation:** timing `PrepareMetalDrawInto` by packet shape
   over a whole replay put 45% of its time in about 12 studio-model packets per
   frame, averaging 1,646 vertices and 6,300 indices, where it checks every
@@ -129,3 +131,26 @@ two changes, in a titled 1280×720 Metal window. It raised average FPS from
 - **Engine optimization level:** the engine was the only runtime library built
   with `-Os` on macOS. Building it with `-O2` raised average FPS by 12–16% in
   Metal windows and 2% with OpenGL; that change is measured separately.
+- **Unchanged GL state:** the engine sends about 15,300 scalar GL commands per
+  frame, and 53% of them store values that are already current: 98% of
+  texture-environment and 99% of blend-function calls, 83% of colors, 75% of
+  alpha functions and 31% of enables. Each command costs about 11 ns through the
+  dispatch layer and recorder. A recorder check that skipped unchanged state
+  was 1.4% slower with the `-Os` engine over three alternating pairs
+  (467.63 → 461.08 FPS): it validates arguments a second time for every command
+  that does change state, and the commands it skips were already cheap.
+- **Window hit test:** each hit test can block the main thread. At the
+  earlier 10 ms interval a replay made 4,672 of them, averaging 0.66 ms;
+  1,013 took longer than 1 ms and 88 longer than 4 ms. Never polling, as an
+  upper bound, compared with polling every 50 ms, both with the `-O2` engine
+  over three alternating pairs:
+
+  | Hit test | Average FPS | 1% low FPS | p99 frame time |
+  |---|---:|---:|---:|
+  | Every 50 ms | 574.25 | 145.78 | 3.718 ms |
+  | Never | 559.08 | 151.56 | 3.041 ms |
+
+  Average FPS moved within run-to-run noise. Querying from another thread could
+  remove most of the p99 cost, but AppKit does not document
+  `windowNumberAtPoint:belowWindowWithWindowNumber:` as safe off the main
+  thread.
