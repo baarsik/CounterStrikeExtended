@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "기록이 있는 채팅 창"
         "CSEInterface_KillfeedRows" "킬 피드 줄 수"
         "CSEInterface_KillfeedTime" "킬 피드 시간"
+        "CSEInterface_NightVision" "야간 투시경"
+        "CSEInterface_NightVisionClassic" "클래식"
+        "CSEInterface_NightVisionGreen" "녹색 형광체"
+        "CSEInterface_NightVisionWhite" "백색 형광체"
     }
 }

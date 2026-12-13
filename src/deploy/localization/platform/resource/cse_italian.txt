@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "Finestra della chat con cronologia"
         "CSEInterface_KillfeedRows" "Righe del killfeed"
         "CSEInterface_KillfeedTime" "Durata del killfeed"
+        "CSEInterface_NightVision" "Visione notturna"
+        "CSEInterface_NightVisionClassic" "Classica"
+        "CSEInterface_NightVisionGreen" "Fosfori verdi"
+        "CSEInterface_NightVisionWhite" "Fosfori bianchi"
     }
 }

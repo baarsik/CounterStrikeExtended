@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "Chat window with history"
         "CSEInterface_KillfeedRows" "Killfeed rows"
         "CSEInterface_KillfeedTime" "Killfeed time"
+        "CSEInterface_NightVision" "Night vision"
+        "CSEInterface_NightVisionClassic" "Classic"
+        "CSEInterface_NightVisionGreen" "Green phosphor"
+        "CSEInterface_NightVisionWhite" "White phosphor"
     }
 }

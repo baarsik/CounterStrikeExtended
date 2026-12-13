@@ -16,6 +16,7 @@
 #include "interface_language.h"
 #include "interface_language_preference.h"
 #include "localization_controls.h"
+#include "../public/night_vision_api.h"
 #include "../public/vgui_style.h"
 #include "vgui/ILocalize.h"
 #include "vgui/ISystem.h"
@@ -53,6 +54,21 @@ constexpr KillfeedSetting KillfeedSettings[] = {
     {"hud_deathnotice_max", "#CSEInterface_KillfeedRows", nullptr, 1, 16},
     {"hud_deathnotice_time", "#CSEInterface_KillfeedTime", "#CSE_Unit_Seconds", 1, 30},
 };
+constexpr int NightVisionTabPosition = KillfeedTabPosition + static_cast<int>(std::size(KillfeedSettings));
+constexpr char NightVisionItemKey[] = "nightvision";
+
+struct NightVisionChoice {
+    const char* label;
+    cse::nightvision::Style style;
+};
+
+constexpr NightVisionChoice NightVisionChoices[] = {
+    {"#CSEInterface_NightVisionClassic", cse::nightvision::Style::Classic},
+    {"#CSEInterface_NightVisionGreen", cse::nightvision::Style::GreenPhosphor},
+    {"#CSEInterface_NightVisionWhite", cse::nightvision::Style::WhitePhosphor},
+};
+constexpr int NightVisionRows = static_cast<int>(std::size(NightVisionChoices));
+constexpr int ClassicNightVision = static_cast<int>(cse::nightvision::Style::Classic);
 constexpr int VisibleLanguageRows = static_cast<int>(
     sizeof(cse::interface_language::BundledLanguages) / sizeof(cse::interface_language::BundledLanguages[0])) + 1;
 constexpr int LanguageTabPosition = 1;
@@ -183,6 +199,22 @@ COptionsSubInterface::COptionsSubInterface(vgui2::Panel* parent)
         m_killfeedSliders[index]->SetEnabled(available);
         m_killfeedValues[index]->SetEnabled(available);
     }
+    m_nightVisionLabel = new vgui2::Label(this, "NightVisionLabel", "#CSEInterface_NightVision");
+    m_nightVisionLabel->SetTabPosition(0);
+    m_nightVisionCombo = new vgui2::ComboBox(this, "NightVision", NightVisionRows, false);
+    m_nightVisionCombo->SetTabPosition(NightVisionTabPosition);
+    m_nightVisionCombo->AddActionSignalTarget(this);
+    m_nightVisionLabel->SetAssociatedControl(m_nightVisionCombo);
+    for (const NightVisionChoice& choice : NightVisionChoices) {
+        KeyValues* item = new KeyValues("NightVision", NightVisionItemKey, static_cast<int>(choice.style));
+        m_nightVisionItemIds.push_back(m_nightVisionCombo->AddItem(choice.label, item));
+        item->deleteThis();
+    }
+    // Only the CS client registers cl_nvgstyle; Half-Life shows the row disabled, like the chat window.
+    const bool nightVisionAvailable = engine->pfnGetCvarPointer
+        && engine->pfnGetCvarPointer(const_cast<char*>(cse::nightvision::StyleCvar)) != nullptr;
+    m_nightVisionLabel->SetEnabled(nightVisionAvailable);
+    m_nightVisionCombo->SetEnabled(nightVisionAvailable);
     m_saveFailed->SetVisible(false);
     OnResetData();
 }
@@ -224,6 +256,11 @@ int COptionsSubInterface::GetSelectedUIStyle() const {
         : cse::ui::SmokedTacticalGlassVGuiStyle;
 }
 
+int COptionsSubInterface::GetSelectedNightVision() const {
+    KeyValues* item = m_nightVisionCombo->GetActiveItemUserData();
+    return item ? item->GetInt(NightVisionItemKey, ClassicNightVision) : ClassicNightVision;
+}
+
 void COptionsSubInterface::OnApplyChanges() {
     const int selected = GetSelectedUIStyle();
     if (selected != m_originalUIStyle) {
@@ -239,6 +276,11 @@ void COptionsSubInterface::OnApplyChanges() {
             engine->Cvar_SetValue(const_cast<char*>(KillfeedSettings[index].cvar), static_cast<float>(value));
             m_killfeedApplied[index] = value;
         }
+    }
+    const int nightVision = GetSelectedNightVision();
+    if (m_nightVisionCombo->IsEnabled() && nightVision != m_originalNightVision) {
+        engine->Cvar_SetValue(const_cast<char*>(cse::nightvision::StyleCvar), static_cast<float>(nightVision));
+        m_originalNightVision = nightVision;
     }
 }
 
@@ -276,6 +318,15 @@ void COptionsSubInterface::OnResetData() {
         m_killfeedApplied[index] = m_killfeedSliders[index]->GetValue();
     }
     UpdateKillfeedValues();
+    m_originalNightVision = static_cast<int>(cse::nightvision::StyleFromCvar(
+        engine->pfnGetCvarFloat(const_cast<char*>(cse::nightvision::StyleCvar))));
+    for (const int itemId : m_nightVisionItemIds) {
+        KeyValues* item = m_nightVisionCombo->GetItemUserData(itemId);
+        if (item && item->GetInt(NightVisionItemKey, ClassicNightVision) == m_originalNightVision) {
+            m_nightVisionCombo->ActivateItem(itemId);
+            break;
+        }
+    }
     m_saveFailed->SetVisible(false);
     m_launchOverride->SetVisible(system && system->CommandLineParamExists("-language"));
     InvalidateLayout(false, false);
@@ -284,7 +335,8 @@ void COptionsSubInterface::OnResetData() {
 void COptionsSubInterface::OnTextChanged() {
     m_saveFailed->SetVisible(false);
     // ComboBox reset notifications are queued, so compare stable item data at delivery time.
-    if (GetSelectedLanguage() != m_originalLanguage || GetSelectedUIStyle() != m_originalUIStyle) {
+    if (GetSelectedLanguage() != m_originalLanguage || GetSelectedUIStyle() != m_originalUIStyle
+        || GetSelectedNightVision() != m_originalNightVision) {
         PostActionSignal(new KeyValues("ApplyButtonEnable"));
     }
 }
@@ -412,6 +464,9 @@ void COptionsSubInterface::PerformLayout() {
             m_killfeedSliders[index]->SetBounds(fieldX, rowTop, sliderWidth, rowHeight);
             m_killfeedValues[index]->SetBounds(fieldX + sliderWidth + gap, rowTop, valueWidth, rowHeight);
         }
+        const int nightVisionTop = chatTop + (rowHeight + gap) * (KillfeedSettingCount + 1);
+        m_nightVisionLabel->SetBounds(inset, nightVisionTop, labelWidth, rowHeight);
+        m_nightVisionCombo->SetBounds(fieldX, nightVisionTop, fieldWidth, rowHeight);
         return;
     }
     const int inset = GetProportionalScaledValue(ContentInset);
@@ -451,4 +506,7 @@ void COptionsSubInterface::PerformLayout() {
         m_killfeedValues[index]->SetBounds(sliderX + sliderWidth + controlGap, top, valueWidth, comboHeight);
         top += comboHeight + controlGap;
     }
+    // The style choice spans the slider and value columns of the killfeed rows above it.
+    m_nightVisionLabel->SetBounds(inset, top, labelWidth, comboHeight);
+    m_nightVisionCombo->SetBounds(sliderX, top, sliderWidth + controlGap + valueWidth, comboHeight);
 }

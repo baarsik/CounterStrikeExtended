@@ -136,5 +136,9 @@
         "CSEInterface_ChatWindow" "Окно чата с историей"
         "CSEInterface_KillfeedRows" "Строк в ленте убийств"
         "CSEInterface_KillfeedTime" "Время ленты убийств"
+        "CSEInterface_NightVision" "Ночное видение"
+        "CSEInterface_NightVisionClassic" "Классическое"
+        "CSEInterface_NightVisionGreen" "Зелёный люминофор"
+        "CSEInterface_NightVisionWhite" "Белый люминофор"
     }
 }
