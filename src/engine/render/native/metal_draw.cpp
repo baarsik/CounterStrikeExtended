@@ -2,7 +2,10 @@
 #include "surface_mesh.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
+#include <type_traits>
 
 namespace cse {
 namespace render {
@@ -23,6 +26,48 @@ template<typename Range> bool Finite(const Range& values) {
         finite &= std::isfinite(value);
     }
     return finite;
+}
+
+// Vertices are scanned as IEEE binary32 words: a word whose exponent bits are all set is an
+// infinity or NaN, and the words no greater than 1.0f's are exactly the floats in [+0, 1].
+constexpr std::uint32_t kFloatExponentBits = 0x7f800000u;
+constexpr std::uint32_t kFloatOneBits = 0x3f800000u;
+constexpr std::size_t kVertexWords = sizeof(Vertex) / sizeof(std::uint32_t);
+static_assert(std::is_trivially_copyable<Vertex>::value && sizeof(Vertex) % sizeof(std::uint32_t) == 0 &&
+    sizeof(Vertex) == sizeof(float) * (kRgbaComponents * (2 + kTextureUnits)), "Vertex holds only floats");
+static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == sizeof(std::uint32_t),
+    "Vertex scan requires IEEE binary32");
+
+struct VertexScan {
+    bool finite;
+    bool colorsInUnitRange;
+    bool compactSingleTexture;
+};
+
+// Two flat loops over the vertex words vectorize, unlike per-component isfinite and range checks.
+VertexScan ScanVertices(const std::vector<Vertex>& vertices) {
+    const auto* bytes = reinterpret_cast<const unsigned char*>(vertices.data());
+    const std::size_t words = vertices.size() * kVertexWords;
+    std::uint32_t exponent = 0;
+    for (std::size_t index = 0; index < words; ++index) {
+        std::uint32_t word;
+        std::memcpy(&word, bytes + index * sizeof(word), sizeof(word));
+        const std::uint32_t bits = word & kFloatExponentBits;
+        exponent = exponent > bits ? exponent : bits;
+    }
+    std::uint32_t largestColor = 0;
+    std::uint32_t notCompact = 0;
+    for (const auto& vertex : vertices) {
+        std::uint32_t color[kRgbaComponents];
+        std::memcpy(color, vertex.color.data(), sizeof(color));
+        for (const std::uint32_t component : color) {
+            largestColor = largestColor > component ? largestColor : component;
+        }
+        notCompact |= static_cast<std::uint32_t>(vertex.position[3] != 1.0f) |
+            static_cast<std::uint32_t>(vertex.texcoords[0][2] != 0.0f) |
+            static_cast<std::uint32_t>(vertex.texcoords[0][3] != 1.0f);
+    }
+    return {exponent != kFloatExponentBits, largestColor <= kFloatOneBits, notCompact == 0};
 }
 
 bool HasColor(InternalFormat format) {
@@ -310,27 +355,17 @@ bool PrepareMetalDrawInto(const DrawPacket& draw, MetalDrawData& prepared, std::
     const bool completeQuadRange = prepared.indexedQuads && count % kQuadCorners == 0;
     const bool completeSmoothTriangleRange = draw.primitive == Primitive::Triangles && !wire &&
         draw.shade == Shade::Smooth && loweredCount == count;
-    bool allFinite = true;
+    const auto scan = ScanVertices(draw.vertices);
+    prepared.compactSingleTexture &= scan.compactSingleTexture;
+    const bool allFinite = scan.finite;
+    // The existing clamp canonicalizes -0 to +0, so only colors already in [+0, 1] can be borrowed.
     bool colorsClamped = ownership == MetalGeometryOwnership::Borrow && count != 0 &&
-        (completeSmoothTriangleRange || completeQuadRange);
-    for (std::size_t index = 0; index < count; ++index) {
-        const auto& vertex = draw.vertices[index];
-        prepared.compactSingleTexture &= vertex.position[3] == 1.0f && vertex.texcoords[0][2] == 0.0f &&
-            vertex.texcoords[0][3] == 1.0f;
-        allFinite = allFinite && Finite(vertex.position) && Finite(vertex.color);
-        for (const auto& uv : vertex.texcoords) {
-            allFinite = allFinite && Finite(uv);
-        }
-        if (colorsClamped) {
-            for (float component : vertex.color) {
-                // The existing clamp canonicalizes -0 to +0.
-                colorsClamped &= component <= 1.0f && !std::signbit(component);
-            }
-            if (completeQuadRange && draw.shade == Shade::Flat) {
-                // An unchanged flat quad already has the same clamped color at every corner.
-                const auto provoking = index / kQuadCorners * kQuadCorners + kQuadCorners - 1;
-                colorsClamped &= vertex.color == draw.vertices[provoking].color;
-            }
+        (completeSmoothTriangleRange || completeQuadRange) && scan.colorsInUnitRange;
+    if (colorsClamped && completeQuadRange && draw.shade == Shade::Flat) {
+        // An unchanged flat quad already has the same clamped color at every corner.
+        for (std::size_t index = 0; index < count && colorsClamped; ++index) {
+            const auto provoking = index / kQuadCorners * kQuadCorners + kQuadCorners - 1;
+            colorsClamped = draw.vertices[index].color == draw.vertices[provoking].color;
         }
     }
     const bool borrowVertices = allFinite && colorsClamped;
