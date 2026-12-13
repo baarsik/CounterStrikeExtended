@@ -16,6 +16,7 @@
 
 #include "EditablePanel.h"
 #include "RichText.h"
+#include "ScrollBar.h"
 #include "SmokedGlass.h"
 #include "TextEntry.h"
 #include "game_controls/iviewport.h"
@@ -29,7 +30,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <cwctype>
 #include <deque>
 #include <string>
 #include <vector>
@@ -249,6 +249,7 @@ public:
         SetPaintBorderEnabled(false);
     }
 
+    void OnKeyCodePressed(vgui2::KeyCode code) override;
     void OnKeyCodeTyped(vgui2::KeyCode code) override;
     void OnKeyTyped(wchar_t character) override;
 
@@ -332,7 +333,8 @@ public:
         Close(false);
     }
 
-    // Up is older (direction 1), Down newer (-1); past the newest the unsent text returns.
+    // Up is older (direction 1), Down newer (-1); Up stops at the oldest, and Down past the newest brings back the
+    // unsent text.
     void Recall(int direction) {
         if (sentLines.empty()) {
             return;
@@ -348,13 +350,13 @@ public:
             recall_ = count - 1;
         } else {
             recall_ -= direction;
-            if (recall_ < 0) {
+            if (recall_ >= count) {
                 recall_ = -1;
                 entry_->SetText(draft_.c_str());
                 entry_->GotoTextEnd();
                 return;
             }
-            if (recall_ >= count) {
+            if (recall_ < 0) {
                 recall_ = 0;
             }
         }
@@ -362,20 +364,24 @@ public:
         entry_->GotoTextEnd();
     }
 
-    // The character typed by the key that opened the window must not end up in the entry.
-    bool SwallowOpeningCharacter(wchar_t character) {
-        constexpr int HighestSingleByteKey = 255;
-        if (swallowedOpeningCharacter_ || openKey_ <= 0 || openKey_ > HighestSingleByteKey) {
-            return false;
-        }
-        if (gEngfuncs.GetAbsoluteTime() - openTime_ > OpeningCharacterWindowSeconds) {
-            return false;
-        }
-        if (std::towlower(character) != std::towlower(static_cast<wchar_t>(openKey_))) {
+    // The character typed by the key that opened the window must not end up in the entry. Its text can also reach
+    // the panel that had the keyboard before, so only the first character counts, and only until a key press of its
+    // own reaches the window: the text that follows such a press was typed in the window.
+    bool SwallowOpeningCharacter() {
+        constexpr int FirstTextKey = ' ';
+        constexpr int LastTextKey = '~';
+        if (swallowedOpeningCharacter_) {
             return false;
         }
         swallowedOpeningCharacter_ = true;
-        return true;
+        if (openKey_ < FirstTextKey || openKey_ > LastTextKey) {
+            return false;
+        }
+        return gEngfuncs.GetAbsoluteTime() - openTime_ <= OpeningCharacterWindowSeconds;
+    }
+
+    void NoteKeyPressed() {
+        swallowedOpeningCharacter_ = true;
     }
 
     void FocusEntry() {
@@ -401,8 +407,23 @@ public:
             // Rebuilt from the history when the window opens.
             return;
         }
+        // Follow new lines only while the reader is at the end; RichText keeps an earlier position as it is.
+        const bool follow = scrollToEnd_ > 0 || HistoryAtEnd();
         AppendLine(line, history.size() > 1);
-        scrollToEnd_ = ScrollToEndPasses;
+        if (follow) {
+            scrollToEnd_ = ScrollToEndPasses;
+        }
+    }
+
+    bool HistoryAtEnd() {
+        auto* scrollBar = dynamic_cast<vgui2::ScrollBar*>(history_->FindChildByName("ScrollBar", false));
+        if (!scrollBar || !scrollBar->IsVisible()) {
+            return true;
+        }
+        int minimum = 0;
+        int maximum = 0;
+        scrollBar->GetRange(minimum, maximum);
+        return minimum + scrollBar->GetValue() + scrollBar->GetRangeWindow() >= maximum;
     }
 
     void Rebuild() {
@@ -674,8 +695,13 @@ void ChatEntry::OnKeyCodeTyped(vgui2::KeyCode code) {
     }
 }
 
+void ChatEntry::OnKeyCodePressed(vgui2::KeyCode code) {
+    window_->NoteKeyPressed();
+    BaseClass::OnKeyCodePressed(code);
+}
+
 void ChatEntry::OnKeyTyped(wchar_t character) {
-    if (window_->SwallowOpeningCharacter(character)) {
+    if (window_->SwallowOpeningCharacter()) {
         return;
     }
     BaseClass::OnKeyTyped(character);
