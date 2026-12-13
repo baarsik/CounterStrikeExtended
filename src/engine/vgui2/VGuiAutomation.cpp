@@ -60,6 +60,16 @@ constexpr int MaxScrollSteps = 100;
 constexpr int ProbeGridPoints = 5;
 // The console command buffer holds 16 KiB, and other commands may already be waiting in it.
 constexpr std::size_t MaxInboxBytes = 8 * 1024;
+// The inbox is read in pieces of this size.
+constexpr std::size_t InboxReadChunkBytes = 4096;
+// The console copies each command into a 1024-byte line buffer and cuts longer commands short.
+constexpr std::size_t MaxCommandLineBytes = 1023;
+// Spaces per nesting level in dumps.
+constexpr std::size_t DumpIndentSpaces = 2;
+// Room for any double printed with "%gs".
+constexpr std::size_t SecondsTextBytes = 32;
+// Room for the six-character JSON escape of a control character and its terminator.
+constexpr std::size_t EscapedCharacterBytes = 8;
 
 constexpr std::uint32_t HighSurrogateFirst = 0xD800;
 constexpr std::uint32_t HighSurrogateLast = 0xDBFF;
@@ -249,7 +259,7 @@ std::string Quote(const std::string& text, std::size_t maxBytes = std::string::n
             break;
         default:
             if (static_cast<unsigned char>(character) < FirstPrintable) {
-                char escaped[8];
+                char escaped[EscapedCharacterBytes];
                 std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(character));
                 out += escaped;
             } else {
@@ -387,7 +397,7 @@ std::string DrawnLabelText(const std::string& text) {
 
 // "0.5s" rather than "0.500000s".
 std::string SecondsText(double seconds) {
-    char text[32];
+    char text[SecondsTextBytes];
     std::snprintf(text, sizeof(text), "%gs", seconds);
     return text;
 }
@@ -462,6 +472,38 @@ std::vector<std::string> Split(const std::string& text, const std::string& separ
         start = found + separator.size();
     }
     return parts;
+}
+
+// Appends text to the console command buffer. The engine drops text that does not fit, without telling the caller,
+// so this checks first and reports whether the text was added.
+bool AddConsoleText(const std::string& text) {
+    if (static_cast<std::size_t>(cmd_text.cursize) + text.size() >= static_cast<std::size_t>(cmd_text.maxsize)) {
+        return false;
+    }
+    Cbuf_AddText(text.c_str());
+    return true;
+}
+
+// The longest command in console text, split the way the console splits it: at line ends and at semicolons
+// outside double quotes.
+std::size_t LongestCommandBytes(const std::string& text) {
+    std::size_t longest = 0;
+    std::size_t length = 0;
+    bool quoted = false;
+    for (char character : text) {
+        if (character == '"') {
+            quoted = !quoted;
+        }
+        if (character == '\n' || (character == ';' && !quoted)) {
+            longest = std::max(longest, length);
+            length = 0;
+            // The console counts quotes from the start of each command.
+            quoted = false;
+            continue;
+        }
+        ++length;
+    }
+    return std::max(longest, length);
 }
 
 bool DeveloperEnabled() {
@@ -855,6 +897,54 @@ struct Selector {
     std::string source;
 };
 
+// In selectors a backslash makes the next character literal, so values can hold the separators "&", ">>" and "/".
+constexpr char SelectorEscape = '\\';
+
+// Splits at separators that are not escaped, keeping the escapes for the parts to read.
+std::vector<std::string> SplitUnescaped(const std::string& text, const std::string& separator) {
+    std::vector<std::string> parts;
+    std::string part;
+    for (std::size_t index = 0; index < text.size();) {
+        if (text[index] == SelectorEscape && index + 1 < text.size()) {
+            part += text.substr(index, 2);
+            index += 2;
+        } else if (text.compare(index, separator.size(), separator) == 0) {
+            parts.push_back(std::move(part));
+            part.clear();
+            index += separator.size();
+        } else {
+            part += text[index++];
+        }
+    }
+    parts.push_back(std::move(part));
+    return parts;
+}
+
+bool HasUnescaped(const std::string& text, char character) {
+    return SplitUnescaped(text, std::string(1, character)).size() > 1;
+}
+
+std::string Unescape(const std::string& text) {
+    std::string out;
+    for (std::size_t index = 0; index < text.size(); ++index) {
+        if (text[index] == SelectorEscape && index + 1 < text.size()) {
+            ++index;
+        }
+        out += text[index];
+    }
+    return out;
+}
+
+// Field names as controls report them: a lower-case letter, then lower-case letters, digits or underscores.
+bool IsFieldName(const std::string& text) {
+    if (text.empty() || !IsAsciiLower(text[0])) {
+        return false;
+    }
+    return std::all_of(text.begin(), text.end(), [](char character) {
+        return IsAsciiLower(character) || (character >= '0' && character <= '9') || character == '_';
+    });
+}
+
 bool ParseCondition(const std::string& text, Condition& condition, std::string& error) {
     struct Prefix {
         const char* text;
@@ -892,24 +982,22 @@ bool ParseCondition(const std::string& text, Condition& condition, std::string& 
             break;
         }
     }
-    // Any other "<field>=<value>" tests a field the control reports, such as checked=1 or command=OK.
+    // Any other "<field>=<value>" tests a field the control reports, such as checked=1 or command=OK. The value may
+    // hold any character, '/' included.
     const std::size_t equals = text.find('=');
-    if (!prefixed && equals != std::string::npos && equals > 0 && text.find('/') == std::string::npos) {
-        const std::string field = lower.substr(0, equals);
-        const bool identifier = std::all_of(field.begin(), field.end(), [](char character) {
-            return IsAsciiLower(character);
-        });
-        if (!identifier) {
-            error = "bad condition " + Quote(text) + ", see vgui_help for the selector syntax";
-            return false;
-        }
+    if (!prefixed && equals != std::string::npos && IsFieldName(lower.substr(0, equals))) {
         condition.kind = Condition::Kind::Field;
-        condition.field = field;
-        condition.value = text.substr(equals + 1);
+        condition.field = lower.substr(0, equals);
+        condition.value = Unescape(text.substr(equals + 1));
         return true;
     }
+    const bool path = prefixed ? condition.kind == Condition::Kind::Path : HasUnescaped(text, '/');
+    if (!prefixed && !path && equals != std::string::npos) {
+        error = "bad condition " + Quote(text) + ", see vgui_help for the selector syntax";
+        return false;
+    }
     if (!prefixed) {
-        condition.kind = text.find('/') != std::string::npos ? Condition::Kind::Path : Condition::Kind::Name;
+        condition.kind = path ? Condition::Kind::Path : Condition::Kind::Name;
         condition.value = text;
     }
     if (condition.kind == Condition::Kind::Path) {
@@ -918,8 +1006,12 @@ bool ParseCondition(const std::string& text, Condition& condition, std::string& 
         if (condition.anchored) {
             pattern.erase(0, 1);
         }
-        condition.segments = Split(pattern, "/");
+        for (const std::string& segment : SplitUnescaped(pattern, "/")) {
+            condition.segments.push_back(Unescape(segment));
+        }
+        return true;
     }
+    condition.value = Unescape(condition.value);
     if (condition.kind == Condition::Kind::TextEquals || condition.kind == Condition::Kind::TextContains) {
         condition.value = NormalizeText(condition.value);
     }
@@ -940,9 +1032,9 @@ bool ParseSelector(const std::string& raw, Selector& selector, std::string& erro
         }
         return true;
     }
-    for (const std::string& scopeText : Split(selector.source, ">>")) {
+    for (const std::string& scopeText : SplitUnescaped(selector.source, ">>")) {
         std::vector<Condition> scope;
-        for (const std::string& conditionText : Split(scopeText, "&")) {
+        for (const std::string& conditionText : SplitUnescaped(scopeText, "&")) {
             Condition condition;
             if (!ParseCondition(Trim(conditionText), condition, error)) {
                 return false;
@@ -977,7 +1069,8 @@ bool MatchCondition(const Element& element, const Condition& condition) {
     case Condition::Kind::Handle:
         return element.handle == condition.handle;
     case Condition::Kind::Name:
-        return GlobMatch(condition.value.c_str(), element.name.c_str());
+        // An unnamed panel goes by its class name, as in its path.
+        return GlobMatch(condition.value.c_str(), (element.name.empty() ? element.className : element.name).c_str());
     case Condition::Kind::Path:
         if (condition.anchored) {
             return MatchSegments(condition.segments, 0, element.pathSegments, 0);
@@ -1146,8 +1239,19 @@ bool ResolveTarget(const Selector& selector, const TargetOptions& options, Targe
                         " has no position; open the control and click the item's own panel";
                 return false;
             }
-            target.x = item.x + item.wide / 2;
-            target.y = item.y + item.tall / 2;
+            // A row can be wider than its list, whose columns may run past the right edge, so aim at the middle of
+            // the part of the row that the list shows.
+            const int rowX0 = std::max(item.x, element.clipX0);
+            const int rowY0 = std::max(item.y, element.clipY0);
+            const int rowX1 = std::min(item.x + item.wide, element.clipX1);
+            const int rowY1 = std::min(item.y + item.tall, element.clipY1);
+            if (rowX1 <= rowX0 || rowY1 <= rowY0) {
+                error = "item row " + std::to_string(options.itemRow) + " is outside the visible part of " +
+                        target.description + "; scroll the list first";
+                return false;
+            }
+            target.x = rowX0 + (rowX1 - rowX0) / 2;
+            target.y = rowY0 + (rowY1 - rowY0) / 2;
             target.description += " item row=" + std::to_string(item.row) + " " + Quote(item.text, MaxDumpTextBytes);
             const Hit hit = HitTest(target.x, target.y);
             if (!Receives(hit.panel, element.panel)) {
@@ -1273,7 +1377,9 @@ bool ParseChord(const std::string& text, std::vector<vgui2::KeyCode>& keys, std:
 // ---------------------------------------------------------------------------------------------------------------------
 // Queue
 
-enum class StepResult { Running, Done };
+// Failed ends a step like Done; a step that wraps another uses it to tell a failure that was already reported from
+// a success.
+enum class StepResult { Running, Done, Failed };
 
 struct Step {
     std::string verb;
@@ -1390,10 +1496,23 @@ void CancelQueue(const std::string& reason) {
 struct Word {
     std::string text;
     std::size_t start = 0;
+    std::size_t end = 0;
 };
 
+// Copies a double-quoted run that starts at "index" into "out", without its quotes.
+void ReadQuoted(const std::string& text, std::size_t& index, std::string& out) {
+    ++index;
+    while (index < text.size() && text[index] != '"') {
+        out += text[index++];
+    }
+    if (index < text.size()) {
+        ++index;
+    }
+}
+
 // The engine's tokenizer also splits at commas, which points such as @x,y and at=x,y contain, so arguments are read
-// from the raw text instead: words end at spaces, and double quotes group a word that has spaces.
+// from the raw text instead: words end at spaces, and double quotes group a word that has spaces, either the whole
+// word ("text=New Game") or the value after its first '=' (to="Options >> OK").
 std::vector<Word> CommandWords() {
     std::vector<Word> words;
     const char* raw = Cmd_Args();
@@ -1407,18 +1526,21 @@ std::vector<Word> CommandWords() {
         Word word;
         word.start = index;
         if (text[index] == '"') {
-            ++index;
-            while (index < text.size() && text[index] != '"') {
-                word.text += text[index++];
-            }
-            if (index < text.size()) {
-                ++index;
-            }
+            ReadQuoted(text, index, word.text);
         } else {
+            std::size_t firstEquals = std::string::npos;
             while (index < text.size() && !IsAsciiSpace(text[index])) {
+                if (text[index] == '"' && firstEquals != std::string::npos && index == firstEquals + 1) {
+                    ReadQuoted(text, index, word.text);
+                    continue;
+                }
+                if (text[index] == '=' && firstEquals == std::string::npos) {
+                    firstEquals = index;
+                }
                 word.text += text[index++];
             }
         }
+        word.end = index;
         words.push_back(std::move(word));
     }
     return words;
@@ -1439,8 +1561,8 @@ std::string Argv(int index) {
     return position < words.size() ? words[position].text : std::string();
 }
 
-// The arguments from "first" on as written, for free text such as vgui_type and vgui_then. A single quoted
-// argument loses its quotes.
+// The arguments from "first" on as written, for a console command such as vgui_then's, where quotes keep their
+// meaning. A single quoted argument loses its quotes.
 std::string JoinArguments(int first) {
     const std::vector<Word> words = CommandWords();
     const std::size_t position = static_cast<std::size_t>(first - 1);
@@ -1452,6 +1574,24 @@ std::string JoinArguments(int first) {
     }
     const char* raw = Cmd_Args();
     return Trim(std::string(raw ? raw : "").substr(words[position].start));
+}
+
+// The arguments from "first" on as text to type: the words without their grouping quotes, joined by the spaces
+// written between them.
+std::string FreeText(int first) {
+    const std::vector<Word> words = CommandWords();
+    const char* raw = Cmd_Args();
+    const std::string text = raw ? raw : "";
+    const std::size_t firstPosition = static_cast<std::size_t>(first - 1);
+    std::string out;
+    for (std::size_t position = firstPosition; position < words.size(); ++position) {
+        if (position > firstPosition) {
+            const Word& previous = words[position - 1];
+            out += text.substr(previous.end, words[position].start - previous.end);
+        }
+        out += words[position].text;
+    }
+    return out;
 }
 
 struct Arguments {
@@ -1596,10 +1736,10 @@ std::string CoveredText(const Element& element) {
 }
 
 void PrintElement(const Element& element, int indent, std::size_t maxTextBytes) {
-    Emit(std::string(static_cast<std::size_t>(indent) * 2, ' ') + ElementLine(element, maxTextBytes) +
-         CoveredText(element));
+    const std::size_t spaces = static_cast<std::size_t>(indent) * DumpIndentSpaces;
+    Emit(std::string(spaces, ' ') + ElementLine(element, maxTextBytes) + CoveredText(element));
     for (const Item& item : element.items) {
-        Emit(std::string(static_cast<std::size_t>(indent) * 2 + 2, ' ') + ItemLine(item));
+        Emit(std::string(spaces + DumpIndentSpaces, ' ') + ItemLine(item));
     }
 }
 
@@ -1799,6 +1939,9 @@ void EnqueuePointerAction(const char* verb, const Selector& selector, const Targ
         // Put the cursor back each frame in case the real mouse moved it.
         MoveCursor(state->pointer.x, state->pointer.y);
         const StepResult result = script(frame - 1, state->target, state->pointer);
+        if (result == StepResult::Failed) {
+            return StepResult::Done;
+        }
         if (result == StepResult::Done) {
             Emit("ok " + verbText + " " + state->target.description + " at=" + std::to_string(state->target.x) +
                  "," + std::to_string(state->target.y) + describe(state->target));
@@ -1979,7 +2122,7 @@ void DragCommand() {
                     std::string error;
                     if (!ResolveTarget(destination, TargetOptions{}, end, error)) {
                         Fail("drag", "destination: " + error);
-                        return StepResult::Done;
+                        return StepResult::Failed;
                     }
                     state->endX = end.x;
                     state->endY = end.y;
@@ -2079,7 +2222,7 @@ void TypeCommand() {
         Fail(verb, "needs text");
         return;
     }
-    EnqueueTyping(JoinArguments(1));
+    EnqueueTyping(FreeText(1));
 }
 
 void SetTextCommand() {
@@ -2100,7 +2243,7 @@ void SetTextCommand() {
     // What a person does: click into the field, select everything, type over it.
     EnqueueClick(selector, TargetOptions{}, vgui2::MOUSE_LEFT, false);
     EnqueueKeys({{vgui2::KEY_LCONTROL, vgui2::KEY_A}}, "ctrl+a");
-    EnqueueTyping(JoinArguments(2));
+    EnqueueTyping(FreeText(2));
 }
 
 void FocusCommand() {
@@ -2293,7 +2436,10 @@ void ThenCommand() {
             // The engine runs the command buffer later in the frame. A completion command queued behind the console
             // command tells this step when it has run, even if the command itself waits.
             *ticket = ++g_thenIssued;
-            Cbuf_AddText((command + "\n" + ThenDoneCommand + " " + std::to_string(*ticket) + "\n").c_str());
+            if (!AddConsoleText(command + "\n" + ThenDoneCommand + " " + std::to_string(*ticket) + "\n")) {
+                Fail("then", "the console command buffer is full; the command was not run");
+                return StepResult::Done;
+            }
             return StepResult::Running;
         }
         if (g_thenCompleted < *ticket) {
@@ -2364,7 +2510,9 @@ void HelpCommand() {
         "  vgui_gameui show|hide, vgui_then <console command>, vgui_mark <token>, vgui_cancel",
         "Selectors: #<id> | @x,y | <name glob> | <path/with/**/globs> | text=<exact> | text~<part> |",
         "  role=<role> | class=<glob> | name=<glob> | <field>=<glob> such as checked=1 or command=OK;",
-        "  join with & (all must match), >> (inside). Quote a selector that has spaces.",
+        "  join with & (all must match), >> (inside). Quote a selector that has spaces, or an option value",
+        "  as in to=\"A >> B\". A backslash makes the next character literal, as in text=Q\\&A.",
+        "  A panel without a name goes by its class name.",
         "A failed command skips the commands queued after it in the same batch.",
     };
     for (const char* line : lines) {
@@ -2435,7 +2583,7 @@ void PollInbox() {
         return;
     }
     std::string text;
-    char buffer[4096];
+    char buffer[InboxReadChunkBytes];
     std::size_t read = 0;
     // Reading stops once the text passes the limit, so any oversized file is detected and rejected whole.
     while (text.size() <= MaxInboxBytes && (read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) {
@@ -2447,7 +2595,14 @@ void PollInbox() {
         Emit("fail automation: inbox file is larger than " + std::to_string(MaxInboxBytes) + " bytes");
         return;
     }
-    Cbuf_AddText((text + "\n").c_str());
+    if (LongestCommandBytes(text) > MaxCommandLineBytes) {
+        Emit("fail automation: the inbox has a command longer than " + std::to_string(MaxCommandLineBytes) +
+             " bytes, which the console would cut short; nothing in it was run");
+        return;
+    }
+    if (!AddConsoleText(text + "\n")) {
+        Emit("fail automation: the console command buffer is full; nothing in the inbox was run");
+    }
 }
 
 struct CommandEntry {

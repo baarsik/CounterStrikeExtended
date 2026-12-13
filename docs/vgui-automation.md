@@ -12,15 +12,15 @@ Pass `-automation <dir>` and `+developer 1` on the command line:
 ./CSE.app/Contents/MacOS/CSEGameEntry -game cstrike -windowed -automation "$PWD/auto" +developer 1
 ```
 
-While the game runs, it checks for `<dir>/commands.cfg` every 50 ms. It reads the file, deletes it and runs its lines as console commands. Every `[vgui]` result line goes to the console and is appended to `<dir>/results.log`. Write the inbox to a temporary name and rename it into place, so the game never reads a partial file. The game rejects an inbox larger than 8 KiB without running any of it. The directory may be created after the game starts.
+While the game runs, it checks for `<dir>/commands.cfg` every 50 ms. It reads the file, deletes it and runs its lines as console commands. Every `[vgui]` result line goes to the console and is appended to `<dir>/results.log`. Write the inbox to a temporary name and rename it into place, so the game never reads a partial file. The game rejects an inbox larger than 8 KiB, or one with a command longer than 1023 bytes, which the console would cut short, without running any of it. The directory may be created after the game starts.
 
-[`tools/vgui_automation.py`](../tools/vgui_automation.py) does this for you. It waits for the game to take any earlier batch, sends the commands with a closing `vgui_mark`, and prints the results of that batch:
+[`tools/vgui_automation.py`](../tools/vgui_automation.py) does this for you. It waits for the game to take any earlier batch, sends the commands between two `vgui_mark` commands, and prints the results between them, so late results of an earlier batch are not mixed in:
 
 ```bash
 python3 tools/vgui_automation.py --dir auto "vgui_dump"
 ```
 
-It exits with 0 when every command succeeded, 1 when any command failed, and 2 when the results did not arrive before `--timeout` (30 seconds by default). Pass each console command as one argument. Inside a command, put double quotes around a selector or text that contains spaces.
+It exits with 0 when every command succeeded, 1 when any command failed, and 2 when the results did not arrive before `--timeout` (30 seconds by default). Pass each console command as one argument. Inside a command, put double quotes around a selector or text that contains spaces, or around an option value, as in `to="OptionsDialog >> OKButton"`. `vgui_type` and `vgui_settext` type the words without the quotes that group them.
 
 The commands can also be typed in the console. The console is itself a VGUI dialog that holds keyboard focus while open, so close it before sending keys.
 
@@ -101,13 +101,13 @@ Commands find elements with selectors:
 | --- | --- |
 | `#<id>` | the element with that handle, even when it is hidden |
 | `@<x>,<y>` | the element that takes the mouse at that screen point |
-| `<name>` | elements with that panel name, such as `OKButton` or `#GameUI_GameMenu_Options` |
+| `<name>` | elements with that panel name, such as `OKButton` or `#GameUI_GameMenu_Options`. A panel without a name goes by its class name, as in its path |
 | `<a>/<b>/<c>` | paths that end with these names. `**` matches any number of names, and a leading `/` anchors the path at the root |
 | `name=`, `path=`, `role=`, `class=` | that property |
 | `text=<text>`, `text~<part>` | the text, or part of it, ignoring surrounding spaces, `&`, and case in Latin, Greek and Cyrillic letters |
 | `<field>=<value>` | a reported field, such as `checked=1`, `selected=1` or `command=OK` |
 
-Names, paths, roles, classes and fields accept `*` and `?` wildcards and ignore case. Join conditions with `&`, as in `role=menuitem&text=de_dust2`. Use `<outer> >> <inner>` to match only inside an outer element, as in `"OptionsDialog >> role=tab"`.
+Names, paths, roles, classes and fields accept `*` and `?` wildcards and ignore case. Join conditions with `&`, as in `role=menuitem&text=de_dust2`. Use `<outer> >> <inner>` to match only inside an outer element, as in `"OptionsDialog >> role=tab"`. A backslash makes the next character literal, so a value can contain `&`, `>>` or `/`, as in `text=Q\&A`. A field value may also contain `/` without one, as in `command=engine exec maps/x.cfg`.
 
 Selectors match visible elements only, except `#<id>`. A command that operates on one element fails when nothing matches or when several elements match, and its error lists up to eight candidates with their ids and paths.
 
@@ -127,7 +127,7 @@ Prefer names, paths and `command=` fields. Text depends on the game language and
 | `vgui_focus <selector>` | gives keyboard focus without clicking |
 | `vgui_send <selector> <message> [key=value]...` | posts a VGUI message to the element, for controls that have no input path |
 
-A target is a selector, and `item=<row>` aims at a row of a list, `at=<x>,<y>` at a point relative to the element's top-left corner. Without them, the click goes to the centre of the element's visible area, or to the first point of a 5×5 grid that reaches the element. If no point reaches it, the command fails and names the panel in the way.
+A target is a selector, and `item=<row>` aims at the middle of the part of a list row that the list shows, `at=<x>,<y>` at a point relative to the element's top-left corner. Without them, the click goes to the centre of the element's visible area, or to the first point of a 5×5 grid that reaches the element. If no point reaches it, the command fails and names the panel in the way.
 
 Key names are the letters, digits, `f1`–`f12`, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, the arrows, punctuation names such as `comma` and `slash`, and the modifiers `shift`, `ctrl`, `alt` and `cmd`. Join a chord with `+`.
 
@@ -139,7 +139,7 @@ Commands run in order, one input event per frame, so each click is handled befor
 
 - `vgui_wait <seconds>` pauses the queue.
 - `vgui_waitfor <selector> [timeout=<seconds>] [gone]` waits until a visible element matches, or with `gone` until none does. The timeout is 10 seconds by default.
-- `vgui_then <command>` runs a console command when its turn comes, and the next step starts after it has run.
+- `vgui_then <command>` runs a console command when its turn comes, and the next step starts after it has run. It fails if the console command buffer is full.
 - `vgui_gameui show|hide` opens or closes the game menu, which the engine toggles with Escape outside VGUI.
 - `vgui_mark <token>` prints `ok mark <token>` when its turn comes.
 - `vgui_cancel` empties the queue and releases any mouse buttons and keys that automation holds. It acts as soon as it is read, so send it in a batch of its own.

@@ -2,8 +2,8 @@
 """Send console commands to a running game through its -automation inbox and print the VGUI results.
 
 The game must run with `-automation <dir> +developer 1`. Each call writes the commands to
-<dir>/commands.cfg, appends a `vgui_mark` with a unique token and prints the `[vgui]` lines that the
-game appends to <dir>/results.log until that mark arrives. See docs/vgui-automation.md.
+<dir>/commands.cfg between two `vgui_mark` commands with a unique token and prints the `[vgui]` lines
+that the game appends to <dir>/results.log between those marks. See docs/vgui-automation.md.
 
 Exit status: 0 when every command succeeded, 1 when a `[vgui] fail` line was printed, 2 on timeout.
 """
@@ -21,6 +21,25 @@ POLL_SECONDS = 0.05
 DEFAULT_TIMEOUT_SECONDS = 30.0
 # The game rejects a larger inbox file whole; see MaxInboxBytes in src/engine/vgui2/VGuiAutomation.cpp.
 MAX_INBOX_BYTES = 8 * 1024
+# The console cuts longer commands short; see MaxCommandLineBytes there.
+MAX_COMMAND_LINE_BYTES = 1023
+
+
+def longest_command_bytes(text):
+    """Splits like the console: at line ends and at semicolons outside double quotes."""
+    longest = 0
+    length = 0
+    quoted = False
+    for byte in text:
+        if byte == ord('"'):
+            quoted = not quoted
+        if byte == ord('\n') or (byte == ord(';') and not quoted):
+            longest = max(longest, length)
+            length = 0
+            quoted = False
+            continue
+        length += 1
+    return max(longest, length)
 
 
 def wait_for_inbox(inbox, deadline):
@@ -38,10 +57,18 @@ def send(directory, commands, timeout):
     inbox = directory / INBOX_NAME
     results = directory / RESULTS_NAME
     token = uuid.uuid4().hex[:12]
-    batch = (''.join(command + '\n' for command in commands) + f'vgui_mark {token}\n').encode('utf-8')
+    # vgui_cancel acts as soon as it is read and clears the queue, start mark included, so a batch with it is not
+    # gated on the start mark. Cancelling also ends any earlier batch, so its results cannot arrive later.
+    gated = not any([word.lower() for word in command.split()[:1]] == ['vgui_cancel'] for command in commands)
+    start = f'vgui_mark start-{token}\n' if gated else ''
+    batch = (start + ''.join(command + '\n' for command in commands) + f'vgui_mark {token}\n').encode('utf-8')
     if len(batch) > MAX_INBOX_BYTES:
         print(f'fail: the batch is {len(batch)} bytes; the game accepts at most {MAX_INBOX_BYTES}. Split it.',
               file=sys.stderr)
+        return 1
+    if longest_command_bytes(batch) > MAX_COMMAND_LINE_BYTES:
+        print(f'fail: a command is longer than {MAX_COMMAND_LINE_BYTES} bytes, which the console would cut short. '
+              'Split it.', file=sys.stderr)
         return 1
     deadline = time.monotonic() + timeout
     if not wait_for_inbox(inbox, deadline):
@@ -56,18 +83,29 @@ def send(directory, commands, timeout):
     os.replace(staging, inbox)
 
     failed = False
-    pending = ''
+    # Bytes, so that a line the game is still writing is never decoded with half of a UTF-8 character.
+    pending = b''
     mark = f'{LINE_PREFIX}mark {token}'
+    # Lines before the start mark belong to earlier batches, such as one that timed out.
+    started = not gated
     while time.monotonic() < deadline:
         if results.exists():
-            with results.open('r', encoding='utf-8', errors='replace') as stream:
+            with results.open('rb') as stream:
                 stream.seek(offset)
                 chunk = stream.read()
                 offset = stream.tell()
             pending += chunk
-            lines = pending.split('\n')
+            lines = pending.split(b'\n')
             pending = lines.pop()
-            for line in lines:
+            for raw in lines:
+                line = raw.decode('utf-8', errors='replace')
+                if not started:
+                    # The game reads this batch next, so a rejected inbox is this batch's.
+                    if line.startswith(LINE_PREFIX + 'fail automation:'):
+                        print(line[len(LINE_PREFIX):])
+                        return 1
+                    started = line == f'{LINE_PREFIX}mark start-{token}'
+                    continue
                 if line == mark:
                     return 1 if failed else 0
                 if line.startswith(LINE_PREFIX):
