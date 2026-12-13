@@ -30,7 +30,10 @@
 #include <cstdio>
 #include <iterator>
 
-#define MAX_DEATHNOTICES 4
+// hud_deathnotice_max picks how many of these rows show; 16 rows still end above the middle of a 4:3 screen.
+constexpr int kDeathNoticeCapacity = 16;
+constexpr int kDefaultDeathNotices = 4;
+constexpr char kDefaultDeathNoticesValue[] = "4";
 
 struct DeathNoticeItem
 {
@@ -62,7 +65,36 @@ struct KillfeedBadge
 };
 
 static int DEATHNOTICE_DISPLAY_TIME = 6;
-DeathNoticeItem rgDeathNoticeList[MAX_DEATHNOTICES + 1];
+// One more than the rows, always empty, so removing a row can shift the empty end along.
+DeathNoticeItem rgDeathNoticeList[kDeathNoticeCapacity + 1];
+static cvar_t* hudDeathNoticeMax = nullptr;
+
+// How many rows show: hud_deathnotice_max within 1 and the capacity.
+static int DeathNoticeLimit()
+{
+    if (!hudDeathNoticeMax) {
+        return kDefaultDeathNotices;
+    }
+    const int limit = static_cast<int>(hudDeathNoticeMax->value);
+    return (std::clamp)(limit, 1, kDeathNoticeCapacity);
+}
+
+// Drops the oldest rows past the limit, which a lower hud_deathnotice_max leaves behind, and returns the limit.
+static int TrimDeathNotices()
+{
+    const int limit = DeathNoticeLimit();
+    int count = 0;
+    while (count < kDeathNoticeCapacity && rgDeathNoticeList[count].iId) {
+        ++count;
+    }
+    if (count > limit) {
+        const int dropped = count - limit;
+        constexpr int kSlots = static_cast<int>(std::size(rgDeathNoticeList));
+        memmove(rgDeathNoticeList, rgDeathNoticeList + dropped, sizeof(DeathNoticeItem) * (kSlots - dropped));
+        memset(rgDeathNoticeList + kSlots - dropped, 0, sizeof(DeathNoticeItem) * dropped);
+    }
+    return limit;
+}
 float g_ColorBlue[3] = { 0.6, 0.8, 1 };
 float g_ColorRed[3] = { 1, 0.25, 0.25 };
 float g_ColorGreen[3] = { 0.6, 1, 0.6 };
@@ -171,6 +203,7 @@ int CHudDeathNotice::Init()
 	gHUD.AddHudElem( this );
 	HOOK_MESSAGE( DeathMsg );
 	CVAR_CREATE( "hud_deathnotice_time", "6", FCVAR_ARCHIVE );
+    hudDeathNoticeMax = CVAR_CREATE("hud_deathnotice_max", kDefaultDeathNoticesValue, FCVAR_ARCHIVE);
 	m_iDeathNoticeGap = vgui2::scheme()->GetProportionalScaledValue( 16 );
 	m_iDeathNoticeGapRight = vgui2::scheme()->GetProportionalScaledValue( 12 );
 	m_iDeathNoticeTop = vgui2::scheme()->GetProportionalScaledValue( 32 );
@@ -217,7 +250,8 @@ int CHudDeathNotice::Draw( float time )
 	int top = GetDeathNoticeY();
 	if ( gViewPortInterface->IsTutorTextWindowOpen() )
 		return 1;
-	for ( int i = 0; i < MAX_DEATHNOTICES; i++ )
+    const int limit = TrimDeathNotices();
+	for ( int i = 0; i < limit; i++ )
 	{
 		DeathNoticeItem& notice = rgDeathNoticeList[i];
 		if ( !notice.iId )
@@ -225,7 +259,7 @@ int CHudDeathNotice::Draw( float time )
 		if ( time > notice.flDisplayTime )
 		{
 			// remove the current item from the list
-			memmove( &notice, &rgDeathNoticeList[i + 1], sizeof( notice ) * ( MAX_DEATHNOTICES - i ) );
+			memmove( &notice, &rgDeathNoticeList[i + 1], sizeof( notice ) * ( kDeathNoticeCapacity - i ) );
 			i--;  // continue on the next item;  stop the counter getting incremented
 			continue;
 		}
@@ -403,14 +437,16 @@ int CHudDeathNotice::MsgFunc_DeathMsg( const char*, int size, void* buffer )
 	if ( gViewPortInterface )
 		gViewPortInterface->DeathMsg( killer, victim );
 	gHUD.m_Spectator.DeathMessage( victim );
-	int index;
-	for ( index = 0; index < MAX_DEATHNOTICES && rgDeathNoticeList[index].iId; index++ )
-		;
-	if ( index == MAX_DEATHNOTICES )
-	{
-		memmove( rgDeathNoticeList, rgDeathNoticeList + 1, sizeof( DeathNoticeItem ) * MAX_DEATHNOTICES );
-		index = MAX_DEATHNOTICES - 1;
-	}
+    const int limit = TrimDeathNotices();
+    int index = 0;
+    while (index < limit && rgDeathNoticeList[index].iId) {
+        ++index;
+    }
+    if (index == limit) {
+        // Full: the oldest row goes, and the empty row after the last one becomes the new slot.
+        memmove(rgDeathNoticeList, rgDeathNoticeList + 1, sizeof(DeathNoticeItem) * limit);
+        index = limit - 1;
+    }
 	if ( gViewPortInterface )
 		gViewPortInterface->GetAllPlayersInfo();
 	DeathNoticeItem& notice = rgDeathNoticeList[index];

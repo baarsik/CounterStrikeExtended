@@ -10,17 +10,22 @@
 #include "Label.h"
 #include "TextImage.h"
 #include "RadioButton.h"
+#include "Slider.h"
 #include "Menu.h"
 #include "../vgui2/controls/SmokedGlass.h"
 #include "interface_language.h"
 #include "interface_language_preference.h"
 #include "localization_controls.h"
 #include "../public/vgui_style.h"
+#include "vgui/ILocalize.h"
 #include "vgui/ISystem.h"
 #include "vgui/KeyValues.h"
 #include "vgui_controls/Controls.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cwchar>
+#include <iterator>
 
 namespace {
 
@@ -31,6 +36,23 @@ constexpr int UIStyleTabPosition = 2;
 constexpr int RadarTabPosition = UIStyleTabPosition + 1;
 constexpr int ChatWindowTabPosition = RadarTabPosition + 1;
 constexpr char ChatWindowCvar[] = "hud_chat_window";
+constexpr int KillfeedTabPosition = ChatWindowTabPosition + 1;
+
+struct KillfeedSetting {
+    const char* cvar;
+    const char* label;
+    // Localized "%s1 <unit>" format for the value next to the slider, or null for a bare number.
+    const char* unitFormat;
+    int minimum;
+    int maximum;
+};
+
+// Both are whole numbers in the client: rows, and seconds (the CS HUD truncates hud_deathnotice_time). The row maximum
+// matches kDeathNoticeCapacity in cstrike/cl_dll/death.cpp, which clamps anything above it.
+constexpr KillfeedSetting KillfeedSettings[] = {
+    {"hud_deathnotice_max", "#CSEInterface_KillfeedRows", nullptr, 1, 16},
+    {"hud_deathnotice_time", "#CSEInterface_KillfeedTime", "#CSE_Unit_Seconds", 1, 30},
+};
 constexpr int VisibleLanguageRows = static_cast<int>(
     sizeof(cse::interface_language::BundledLanguages) / sizeof(cse::interface_language::BundledLanguages[0])) + 1;
 constexpr int LanguageTabPosition = 1;
@@ -142,8 +164,53 @@ COptionsSubInterface::COptionsSubInterface(vgui2::Panel* parent)
     m_chatWindow->AddActionSignalTarget(this);
     m_chatWindow->SetEnabled(engine->pfnGetCvarPointer
         && engine->pfnGetCvarPointer(const_cast<char*>(ChatWindowCvar)) != nullptr);
+    static_assert(std::size(KillfeedSettings) == KillfeedSettingCount);
+    for (int index = 0; index < KillfeedSettingCount; ++index) {
+        const KillfeedSetting& setting = KillfeedSettings[index];
+        const std::string name = std::string("Killfeed") + std::to_string(index);
+        m_killfeedLabels[index] = new vgui2::Label(this, (name + "Label").c_str(), setting.label);
+        m_killfeedSliders[index] = new vgui2::Slider(this, (name + "Slider").c_str());
+        m_killfeedSliders[index]->SetRange(setting.minimum, setting.maximum);
+        m_killfeedSliders[index]->SetTabPosition(KillfeedTabPosition + index);
+        m_killfeedSliders[index]->AddActionSignalTarget(this);
+        m_killfeedLabels[index]->SetAssociatedControl(m_killfeedSliders[index]);
+        m_killfeedValues[index] = new vgui2::Label(this, (name + "Value").c_str(), "");
+        m_killfeedValues[index]->SetContentAlignment(vgui2::Label::a_east);
+        // Half-Life has the display time but not the row limit, which only the CS HUD registers.
+        const bool available = engine->pfnGetCvarPointer
+            && engine->pfnGetCvarPointer(const_cast<char*>(setting.cvar)) != nullptr;
+        m_killfeedLabels[index]->SetEnabled(available);
+        m_killfeedSliders[index]->SetEnabled(available);
+        m_killfeedValues[index]->SetEnabled(available);
+    }
     m_saveFailed->SetVisible(false);
     OnResetData();
+}
+
+void COptionsSubInterface::UpdateKillfeedValues() {
+    for (int index = 0; index < KillfeedSettingCount; ++index) {
+        wchar_t number[16]{};
+        std::swprintf(number, std::size(number), L"%d", m_killfeedSliders[index]->GetValue());
+        const char* unitFormat = KillfeedSettings[index].unitFormat;
+        wchar_t* format = unitFormat ? vgui2::localize()->Find(unitFormat) : nullptr;
+        if (!format) {
+            m_killfeedValues[index]->SetText(number);
+            continue;
+        }
+        wchar_t text[32]{};
+        vgui2::localize()->ConstructString(text, sizeof(text), format, 1, number);
+        m_killfeedValues[index]->SetText(text);
+    }
+}
+
+void COptionsSubInterface::OnSliderMoved() {
+    UpdateKillfeedValues();
+    for (int index = 0; index < KillfeedSettingCount; ++index) {
+        if (m_killfeedSliders[index]->GetValue() != m_killfeedApplied[index]) {
+            PostActionSignal(new KeyValues("ApplyButtonEnable"));
+            return;
+        }
+    }
 }
 
 std::string COptionsSubInterface::GetSelectedLanguage() const {
@@ -165,6 +232,13 @@ void COptionsSubInterface::OnApplyChanges() {
     }
     if (m_chatWindow->IsEnabled() && m_chatWindow->HasBeenModified()) {
         m_chatWindow->ApplyChanges();
+    }
+    for (int index = 0; index < KillfeedSettingCount; ++index) {
+        const int value = m_killfeedSliders[index]->GetValue();
+        if (m_killfeedSliders[index]->IsEnabled() && value != m_killfeedApplied[index]) {
+            engine->Cvar_SetValue(const_cast<char*>(KillfeedSettings[index].cvar), static_cast<float>(value));
+            m_killfeedApplied[index] = value;
+        }
     }
 }
 
@@ -195,6 +269,13 @@ void COptionsSubInterface::OnResetData() {
         }
     }
     m_chatWindow->Reset();
+    for (int index = 0; index < KillfeedSettingCount; ++index) {
+        const float value = engine->pfnGetCvarFloat(const_cast<char*>(KillfeedSettings[index].cvar));
+        // SetValue clamps into the slider range, the same way the HUD clamps the cvar.
+        m_killfeedSliders[index]->SetValue(static_cast<int>(std::lround(value)), false);
+        m_killfeedApplied[index] = m_killfeedSliders[index]->GetValue();
+    }
+    UpdateKillfeedValues();
     m_saveFailed->SetVisible(false);
     m_launchOverride->SetVisible(system && system->CommandLineParamExists("-language"));
     InvalidateLayout(false, false);
@@ -320,7 +401,17 @@ void COptionsSubInterface::PerformLayout() {
             stacked ? fieldWidth : (std::max)(0, fieldWidth - originalWidth - gap), rowHeight);
         const int radarTop = top + (stacked ? rowHeight * 2 : rowHeight) + gap;
         m_radarSettings->SetBounds(fieldX, radarTop, fieldWidth, rowHeight);
-        m_chatWindow->SetBounds(fieldX, radarTop + rowHeight + gap, fieldWidth, rowHeight);
+        const int chatTop = radarTop + rowHeight + gap;
+        m_chatWindow->SetBounds(fieldX, chatTop, fieldWidth, rowHeight);
+        constexpr int KillfeedValueWidth = 56;
+        const int valueWidth = Pixels(KillfeedValueWidth);
+        const int sliderWidth = (std::max)(0, fieldWidth - valueWidth - gap);
+        for (int index = 0; index < KillfeedSettingCount; ++index) {
+            const int rowTop = chatTop + (rowHeight + gap) * (index + 1);
+            m_killfeedLabels[index]->SetBounds(inset, rowTop, labelWidth, rowHeight);
+            m_killfeedSliders[index]->SetBounds(fieldX, rowTop, sliderWidth, rowHeight);
+            m_killfeedValues[index]->SetBounds(fieldX + sliderWidth + gap, rowTop, valueWidth, rowHeight);
+        }
         return;
     }
     const int inset = GetProportionalScaledValue(ContentInset);
@@ -347,4 +438,17 @@ void COptionsSubInterface::PerformLayout() {
     m_radarSettings->SetBounds(inset, top, width, comboHeight);
     top += comboHeight + controlGap;
     m_chatWindow->SetBounds(inset, top, width, comboHeight);
+    top += comboHeight + noticeGap;
+    // The classic dialog keeps its original height, so each slider shares one row with its label.
+    constexpr int KillfeedValueWidth = 56;
+    const int valueWidth = GetProportionalScaledValue(KillfeedValueWidth);
+    const int labelWidth = width * 2 / 5;
+    const int sliderX = inset + labelWidth + controlGap;
+    const int sliderWidth = (std::max)(0, width - labelWidth - valueWidth - controlGap * 2);
+    for (int index = 0; index < KillfeedSettingCount; ++index) {
+        m_killfeedLabels[index]->SetBounds(inset, top, labelWidth, comboHeight);
+        m_killfeedSliders[index]->SetBounds(sliderX, top, sliderWidth, comboHeight);
+        m_killfeedValues[index]->SetBounds(sliderX + sliderWidth + controlGap, top, valueWidth, comboHeight);
+        top += comboHeight + controlGap;
+    }
 }

@@ -123,6 +123,7 @@
         "CSE_HttpDownload_Rate" "%s1 · Time left: %s2"
         "CSE_Unit_KBps" "%s1 KB/s"
         "CSE_Unit_MBps" "%s1 MB/s"
+        "CSE_Unit_Seconds" "%s1 s"
         // Decimal separator for the sizes and speeds above.
         "CSE_Number_DecimalSeparator" "."
 
@@ -134,5 +135,7 @@
         "CSE_Chat_Say" "Say:"
         "CSE_Chat_SayTeam" "Say (team):"
         "CSEInterface_ChatWindow" "Chat window with history"
+        "CSEInterface_KillfeedRows" "Killfeed rows"
+        "CSEInterface_KillfeedTime" "Killfeed time"
     }
 }

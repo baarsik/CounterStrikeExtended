@@ -3,6 +3,7 @@
 #include "PropertyPage.h"
 #include "localization_service.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@ class Button;
 class ComboBox;
 class Label;
 class RadioButton;
+class Slider;
 }
 
 class CCvarToggleCheckButton;
@@ -32,11 +34,15 @@ protected:
     void PerformLayout() override;
     MESSAGE_FUNC(OnTextChanged, "TextChanged");
     MESSAGE_FUNC(OnControlModified, "ControlModified");
+    MESSAGE_FUNC(OnSliderMoved, "SliderMoved");
     void OnCommand(const char* command) override;
 
 private:
     std::string GetSelectedLanguage() const;
     int GetSelectedUIStyle() const;
+    void UpdateKillfeedValues();
+
+    static constexpr int KillfeedSettingCount = 2;
 
     vgui2::Button* m_radarSettings;
     CCvarToggleCheckButton* m_chatWindow;
@@ -48,6 +54,11 @@ private:
     vgui2::Label* m_uiStyleLabel;
     vgui2::RadioButton* m_originalStyle;
     vgui2::RadioButton* m_smokedStyle;
+    std::array<vgui2::Label*, KillfeedSettingCount> m_killfeedLabels{};
+    std::array<vgui2::Slider*, KillfeedSettingCount> m_killfeedSliders{};
+    std::array<vgui2::Label*, KillfeedSettingCount> m_killfeedValues{};
+    // Slider positions when the page was last reset or applied; only a moved slider writes its cvar.
+    std::array<int, KillfeedSettingCount> m_killfeedApplied{};
     int m_originalUIStyle = 0;
     std::vector<int> m_languageItemIds;
     std::vector<int> m_uiStyleItemIds;
