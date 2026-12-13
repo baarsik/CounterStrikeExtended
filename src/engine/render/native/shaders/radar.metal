@@ -340,3 +340,111 @@ fragment float4 RadarBackdrop(RadarVarying input [[stage_in]], constant RadarUni
     if (!RadarAlpha(alpha, u)) { discard_fragment(); }
     return float4(rgb, alpha);
 }
+
+// Phosphor night vision. Mirrors night_vision_policy.h and the OpenGL chain in night_vision_gl.cpp.
+// Uniform packing (radar_renderer_gpu_nightvision.cpp writes the same table; depth stays zero for RadarVertex):
+//   effects    = {kTargetBrightness * 2^EV, kMinimumGain, kMaximumGain, kToneShoulder} (bright, composite)
+//              = {fadeLuminance, fadeOpacity, reset, 0} (adapt)
+//   effectMode = {effect, brightenWeight, darkenWeight, style}
+//   color      = {shadow.rgb, kGrainStrength * grainScale}
+//   fade       = {mid.rgb, kHaloStrength}
+//   clip       = {high.rgb, kVignetteStrength}
+//   alpha      = {kHaloThreshold, grainSeed, kSoftness, kGrainFloor}
+// Policy constants that have no uniform slot; each names the C++ constant it mirrors.
+constant float3 kNightVisionLuminance = float3(0.2126f, 0.7152f, 0.0722f); // kRedWeight, kGreenWeight, kBlueWeight
+constant float kNightVisionMinimumMeasure = 1.0e-4f; // kMinimumMeasure
+constant float kNightVisionRampMidpoint = 0.6f; // kRampMidpoint
+constant float kNightVisionVignetteStart = 0.5f; // kVignetteStart
+constant float kNightVisionCenter = 0.5f; // kCenter
+constant float kNightVisionGrainGainShare = 0.5f; // kGrainGainShare
+constant float kNightVisionGrainHalf = 0.5f; // kHalf
+constant float kNightVisionGrainHashScale = 0.1031f; // kGrainHashScale
+constant float kNightVisionGrainHashOffset = 31.32f; // kGrainHashOffset
+
+float NightVisionLuminance(float3 color) {
+    return dot(color, kNightVisionLuminance);
+}
+
+float NightVisionToneCurve(float exposed, constant RadarUniforms& u) {
+    return 1.0f - exp(-u.effects.w * max(exposed, 0.0f));
+}
+
+float NightVisionGain(float adapted, constant RadarUniforms& u) {
+    return clamp(u.effects.x / max(adapted, kNightVisionMinimumMeasure), u.effects.y, u.effects.z);
+}
+
+// Halo source: the part of the toned quarter-resolution scene above the threshold, rescaled to [0, 1].
+fragment float4 NightVisionBright(RadarVarying input [[stage_in]], constant RadarUniforms& u [[buffer(0)]],
+    texture2d<float> quarter [[texture(0)]], sampler quarterSampling [[sampler(0)]],
+    texture2d<float> adapted [[texture(1)]], sampler adaptedSampling [[sampler(1)]]) {
+    float2 uv = input.triangle.xy;
+    float gain = NightVisionGain(adapted.sample(adaptedSampling, uv).r, u);
+    float toned = NightVisionToneCurve(gain * NightVisionLuminance(quarter.sample(quarterSampling, uv).rgb), u);
+    float bright = max(toned - u.alpha.x, 0.0f) / (1.0f - u.alpha.x);
+    return float4(bright, bright, bright, 1);
+}
+
+// Mirrors MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 32-bit float target.
+fragment float4 NightVisionAdapt(RadarVarying input [[stage_in]], constant RadarUniforms& u [[buffer(0)]],
+    texture2d<float> measure [[texture(0)]], sampler measureSampling [[sampler(0)]],
+    texture2d<float> previousTexture [[texture(1)]], sampler previousSampling [[sampler(1)]]) {
+    float2 uv = input.triangle.xy;
+    float scene = NightVisionLuminance(measure.sample(measureSampling, uv).rgb);
+    float measured = max(scene, scene + (u.effects.x - scene) * u.effects.y);
+    float previous = previousTexture.sample(previousSampling, uv).r;
+    float weight = measured > previous ? u.effectMode.y : u.effectMode.z;
+    float adaptedValue = u.effects.z != 0 ? measured : previous + (measured - previous) * weight;
+    return float4(adaptedValue, adaptedValue, adaptedValue, 1);
+}
+
+float NightVisionHash(float3 position) {
+    position = fract(position * kNightVisionGrainHashScale);
+    position += dot(position, position.zyx + kNightVisionGrainHashOffset);
+    return fract((position.x + position.y) * position.z);
+}
+
+// Mirrors GrainAmplitude without kGrainStrength, which color.w carries together with the grain scale.
+float NightVisionGrainShape(float toned, float gain, constant RadarUniforms& u) {
+    return (u.alpha.w + (1.0f - u.alpha.w) * (1.0f - toned)) *
+        (kNightVisionGrainGainShare + kNightVisionGrainHalf * gain / u.effects.z);
+}
+
+float3 NightVisionRamp(float toned, constant RadarUniforms& u) {
+    float t = clamp(toned, 0.0f, 1.0f);
+    if (t <= kNightVisionRampMidpoint) {
+        return mix(u.color.rgb, u.fade.rgb, t / kNightVisionRampMidpoint);
+    }
+    return mix(u.fade.rgb, u.clip.rgb, (t - kNightVisionRampMidpoint) / (1.0f - kNightVisionRampMidpoint));
+}
+
+float NightVisionVignette(float2 uv, constant RadarUniforms& u) {
+    float radius = length((uv - kNightVisionCenter) * 2.0f) / sqrt(2.0f);
+    return 1.0f - u.clip.w * smoothstep(kNightVisionVignetteStart, 1.0f, radius);
+}
+
+float NightVisionSceneLuminance(texture2d<float> scene, sampler sampling, float2 uv) {
+    return NightVisionLuminance(scene.sample(sampling, uv).rgb);
+}
+
+// Covers the rectangle; uv runs top-down over the rectangle-sized scene copy.
+fragment float4 NightVisionComposite(RadarVarying input [[stage_in]], constant RadarUniforms& u [[buffer(0)]],
+    texture2d<float> scene [[texture(0)]], sampler sceneSampling [[sampler(0)]],
+    texture2d<float> halo [[texture(1)]], sampler haloSampling [[sampler(1)]],
+    texture2d<float> adapted [[texture(2)]], sampler adaptedSampling [[sampler(2)]]) {
+    float2 uv = input.triangle.xy;
+    float2 size = float2(scene.get_width(), scene.get_height());
+    float2 texel = 1.0f / size;
+    float diagonals = NightVisionSceneLuminance(scene, sceneSampling, uv - texel) +
+        NightVisionSceneLuminance(scene, sceneSampling, uv + texel) +
+        NightVisionSceneLuminance(scene, sceneSampling, uv + float2(texel.x, -texel.y)) +
+        NightVisionSceneLuminance(scene, sceneSampling, uv + float2(-texel.x, texel.y));
+    float luminance = mix(NightVisionSceneLuminance(scene, sceneSampling, uv), diagonals / 4.0f, u.alpha.z);
+    float gain = NightVisionGain(adapted.sample(adaptedSampling, uv).r, u);
+    float toned = NightVisionToneCurve(gain * luminance, u) + halo.sample(haloSampling, uv).r * u.fade.w;
+    // The grain is keyed on the pixel counted from the rectangle's bottom-left corner, as OpenGL's gl_FragCoord.
+    float2 pixel = floor(uv * size);
+    pixel.y = size.y - 1.0f - pixel.y;
+    float noise = (NightVisionHash(float3(pixel, u.alpha.y)) - kNightVisionCenter) * 2.0f;
+    toned = clamp(toned + noise * NightVisionGrainShape(toned, gain, u) * u.color.w, 0.0f, 1.0f);
+    return float4(NightVisionRamp(toned, u) * NightVisionVignette(uv, u), 1);
+}

@@ -18,6 +18,7 @@ RadarRendererGpu::Impl::~Impl() {
     Release(radarBlur.scratch);
     Release(smokedBlur.filtered);
     Release(smokedBlur.scratch);
+    ReleaseNightVision();
     for (auto& pipeline : pipelines) {
         SDL_ReleaseGPUGraphicsPipeline(device, pipeline.second);
     }
@@ -232,10 +233,11 @@ void RadarRendererGpu::Impl::RetireBorrowedTextures() {
     }
 }
 
-SDL_GPUTexture* RadarRendererGpu::Impl::Target(unsigned width, unsigned height, bool depth) {
+SDL_GPUTexture* RadarRendererGpu::Impl::Target(unsigned width, unsigned height, bool depth,
+    SDL_GPUTextureFormat format) {
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = depth ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.format = depth ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : format;
     info.usage = depth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET :
         SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     info.width = width;
@@ -246,15 +248,25 @@ SDL_GPUTexture* RadarRendererGpu::Impl::Target(unsigned width, unsigned height, 
     return SDL_CreateGPUTexture(device, &info);
 }
 
-SDL_GPUSampler* RadarRendererGpu::Impl::LinearSampler() {
+namespace {
+SDL_GPUSampler* ClampedSampler(SDL_GPUDevice* device, SDL_GPUFilter filter) {
     SDL_GPUSamplerCreateInfo info{};
-    info.min_filter = SDL_GPU_FILTER_LINEAR;
-    info.mag_filter = SDL_GPU_FILTER_LINEAR;
+    info.min_filter = filter;
+    info.mag_filter = filter;
     info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     info.max_lod = 1;
     return SDL_CreateGPUSampler(device, &info);
+}
+}
+
+SDL_GPUSampler* RadarRendererGpu::Impl::LinearSampler() {
+    return ClampedSampler(device, SDL_GPU_FILTER_LINEAR);
+}
+
+SDL_GPUSampler* RadarRendererGpu::Impl::NearestSampler() {
+    return ClampedSampler(device, SDL_GPU_FILTER_NEAREST);
 }
 
 SDL_GPUShader* RadarRendererGpu::Impl::Shader(const char* entry, bool isVertex, unsigned samplers) {
@@ -279,8 +291,10 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
         vertex = Shader("RadarVertex", true);
     }
     if (!fragments[effect]) {
-        constexpr const char* kEntries[] = {"RadarPrimitive", "RadarMask", "RadarMesh", "RadarTone", "RadarFilter", "RadarBackdrop"};
-        fragments[effect] = Shader(kEntries[effect], false, effect == 2 ? 2 : 1);
+        constexpr std::array<const char*, kEffectCount> kEntries{{"RadarPrimitive", "RadarMask", "RadarMesh",
+            "RadarTone", "RadarFilter", "RadarBackdrop", "NightVisionBright", "NightVisionAdapt",
+            "NightVisionComposite"}};
+        fragments[effect] = Shader(kEntries[effect], false, SamplerCount(effect));
     }
     if (!vertex || !fragments[effect]) {
         return nullptr;
@@ -297,7 +311,8 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
         attributes[index].offset = kOffsets[index];
     }
     SDL_GPUColorTargetDescription target{};
-    target.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    target.format = effect == kNightVisionAdaptEffect ? kNightVisionAdaptationFormat :
+        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     target.blend_state.enable_blend = effect < 2 || effect == 5;
     target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
     target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -341,7 +356,8 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
 CseRadarResult RadarRendererGpu::Impl::Draw(const std::vector<CseRadarPrimitiveVertex>& vertices, CseRadarHudSpace hud,
     const Uniforms& parameters, unsigned blend, const RasterState& raster, Texture* texture,
     unsigned effect, const MetalEffectAccess* privateTarget, Texture* lightmap,
-    SDL_GPUTexture* depthTarget, bool clearColor, bool clearDepth, bool bottom, SDL_GPUBuffer* retainedVertices) {
+    SDL_GPUTexture* depthTarget, bool clearColor, bool clearDepth, bool bottom, SDL_GPUBuffer* retainedVertices,
+    Texture* third) {
     const auto encodeStart = session.EffectClock();
     const auto access = privateTarget ? *privateTarget : session.EffectAccess();
     if (!access.color || !access.width || !access.height) {
@@ -357,11 +373,20 @@ CseRadarResult RadarRendererGpu::Impl::Draw(const std::vector<CseRadarPrimitiveV
     if (!Upload(*texture)) {
         return CSE_RADAR_OUT_OF_MEMORY;
     }
-    if (effect == 2) {
+    const unsigned samplers = SamplerCount(effect);
+    if (samplers >= 2) {
         if (!lightmap) {
             lightmap = &white;
         }
         if (!Upload(*lightmap)) {
+            return CSE_RADAR_OUT_OF_MEMORY;
+        }
+    }
+    if (samplers == 3) {
+        if (!third) {
+            third = &white;
+        }
+        if (!Upload(*third)) {
             return CSE_RADAR_OUT_OF_MEMORY;
         }
     }
@@ -412,9 +437,13 @@ CseRadarResult RadarRendererGpu::Impl::Draw(const std::vector<CseRadarPrimitiveV
     SDL_SetGPUScissor(pass, &scissor);
     SDL_GPUTextureSamplerBinding sampled{texture->gpu, texture->sampler};
     SDL_BindGPUFragmentSamplers(pass, 0, &sampled, 1);
-    if (effect == 2) {
+    if (samplers >= 2) {
         SDL_GPUTextureSamplerBinding lighting{lightmap->gpu, lightmap->sampler};
         SDL_BindGPUFragmentSamplers(pass, 1, &lighting, 1);
+    }
+    if (samplers == 3) {
+        SDL_GPUTextureSamplerBinding extra{third->gpu, third->sampler};
+        SDL_BindGPUFragmentSamplers(pass, 2, &extra, 1);
     }
     auto uniforms = parameters;
     // Full target viewport with an explicit HUD transform also handles clipped/negative viewports.

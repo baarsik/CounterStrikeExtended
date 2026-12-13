@@ -6,6 +6,7 @@
 
 namespace cse {
 namespace ui { struct BackdropRect; struct BackdropStyle; }
+namespace nightvision { struct Frame; }
 namespace render {
 class MetalSession;
 
@@ -28,6 +29,9 @@ public:
     // A positive ceiling clamps each channel of the darkened backdrop before compositing.
     bool DrawSmoked(const ui::BackdropRect& panel, const ui::BackdropRect& clip, int width, int height,
         const ui::BackdropStyle& style, float radius, const RasterState& raster, float ceiling = 0.0f);
+    // Processes the scene rectangle (GL window coordinates, bottom-left origin, as CaptureSmoked) in place with the
+    // phosphor night vision chain. Resolves the scene itself; the caller flushes recorded work first.
+    bool DrawNightVision(const nightvision::Frame& frame, int x, int y, int width, int height);
     CseRadarResult DrawMaskRing(const CseRadarMaskRingDraw& draw, const RasterState& raster);
     CseRadarResult DrawMapTexture(const CseRadarMapTextureDraw& draw, const RasterState& raster);
     CseRadarResult BuildMapImage(const CseRadarMapImageBuild& build, CseRadarTexture& image);

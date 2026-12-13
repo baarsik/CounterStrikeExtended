@@ -20,12 +20,6 @@ using gl_effect::StateGuard;
 constexpr int kDownsample = 4;
 // The measurement chain halves the quarter copy until one texel remains.
 constexpr int kMeasureReduction = 2;
-// The halo blur reads this many texels on each side of the center: 33 taps.
-constexpr int kHaloRadius = 16;
-constexpr int kHaloTaps = 2 * kHaloRadius + 1;
-// Sine-free hash13 ("Hash without Sine", Dave Hoskins): uses only fract and dot, so every GPU agrees closely.
-constexpr float kGrainHashScale = 0.1031f;
-constexpr float kGrainHashOffset = 31.32f;
 // OpenGL 3.0 made floating-point color targets core; older contexts need GL_ARB_texture_float.
 constexpr int kFloatTargetMajorVersion = 3;
 constexpr GLsizei kInfoLogSize = 2048;
@@ -284,11 +278,11 @@ int Reduced(int size, int factor) {
 }
 
 // Normalized Gaussian weights exp(-o^2 / (2 sigma^2)) for offsets -kHaloRadius..kHaloRadius.
-std::array<float, kHaloTaps> HaloWeights() {
-    std::array<float, kHaloTaps> weights{};
+std::array<float, nv::kHaloTaps> HaloWeights() {
+    std::array<float, nv::kHaloTaps> weights{};
     float sum = 0.0f;
-    for (int tap = 0; tap < kHaloTaps; ++tap) {
-        const float offset = static_cast<float>(tap - kHaloRadius);
+    for (int tap = 0; tap < nv::kHaloTaps; ++tap) {
+        const float offset = static_cast<float>(tap - nv::kHaloRadius);
         weights[tap] = std::exp(-offset * offset / (2.0f * nv::kHaloSigmaTexels * nv::kHaloSigmaTexels));
         sum += weights[tap];
     }
@@ -421,8 +415,8 @@ struct NightVisionGl::Impl {
     }
 
     bool BuildProgram(ProgramId id) {
-        const std::string header = "#version 120\n#define HALO_RADIUS " + std::to_string(kHaloRadius) +
-            "\n#define HALO_TAPS " + std::to_string(kHaloTaps) + "\n";
+        const std::string header = "#version 120\n#define HALO_RADIUS " + std::to_string(nv::kHaloRadius) +
+            "\n#define HALO_TAPS " + std::to_string(nv::kHaloTaps) + "\n";
         const ProgramSource& source = kPrograms[id];
         const GLuint vertex = CompileShader(GL_VERTEX_SHADER, kVertexSource, source.name);
         if (!vertex) {
@@ -481,14 +475,14 @@ struct NightVisionGl::Impl {
         set("grainFloor", nv::kGrainFloor);
         set("grainGainShare", nv::kGrainGainShare);
         set("grainHalf", nv::kHalf);
-        set("grainHashScale", kGrainHashScale);
-        set("grainHashOffset", kGrainHashOffset);
+        set("grainHashScale", nv::kGrainHashScale);
+        set("grainHashOffset", nv::kGrainHashOffset);
         set("center", nv::kCenter);
         set("vignetteStrength", nv::kVignetteStrength);
         set("vignetteStart", nv::kVignetteStart);
         set("rampMidpoint", nv::kRampMidpoint);
-        const std::array<float, kHaloTaps> weights = HaloWeights();
-        shaders.uniform1fv(shaders.uniformLocation(program, "haloWeights"), kHaloTaps, weights.data());
+        const std::array<float, nv::kHaloTaps> weights = HaloWeights();
+        shaders.uniform1fv(shaders.uniformLocation(program, "haloWeights"), nv::kHaloTaps, weights.data());
         sampler("measureTexture", kSceneUnit);
         sampler("previousTexture", kSecondUnit);
         sampler("quarterTexture", kSceneUnit);

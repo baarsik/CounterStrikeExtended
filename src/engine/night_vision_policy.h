@@ -27,10 +27,17 @@ constexpr float kMaximumStepSeconds = 0.25f;
 constexpr float kHaloThreshold = 0.8f;
 constexpr float kHaloStrength = 0.6f;
 constexpr float kHaloSigmaTexels = 6.0f;
+// The halo blur reads this many texels on each side of the center: 33 taps.
+constexpr int kHaloRadius = 16;
+constexpr int kHaloTaps = 2 * kHaloRadius + 1;
 
 constexpr float kGrainStrength = 0.06f;
 constexpr float kGrainFloor = 0.4f;
 constexpr int kGrainSeedPeriod = 1024;
+// Grain noise is the sine-free hash13 ("Hash without Sine", Dave Hoskins) of the rectangle's pixel, counted from its
+// bottom-left corner, and the seed. It uses only fract and dot, so every GPU agrees closely.
+constexpr float kGrainHashScale = 0.1031f;
+constexpr float kGrainHashOffset = 31.32f;
 constexpr float kVignetteStrength = 0.35f;
 constexpr float kVignetteStart = 0.5f;
 constexpr float kSoftness = 0.2f;
