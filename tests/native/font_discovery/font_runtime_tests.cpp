@@ -260,6 +260,35 @@ void TestWidthCache() {
     font.GetCharABCWidths('i', a, narrow, c);
     font.GetCharABCWidths('W', a, wide, c);
     Require(narrow > 0 && wide > narrow, "cached widths keep per-character metrics");
+
+    // Glyph presence is memoized in the same table; an independent face is the oracle on both passes.
+    constexpr int presenceEnd = 0x600;
+    constexpr int passes = 2;
+    FT_Library library = nullptr;
+    FT_Face face = nullptr;
+    Require(FT_Init_FreeType(&library) == 0, "initialize independent FreeType library");
+    cse::fonts::FontFile selected;
+    Require(cse::fonts::FindMacFontFile(library, "Helvetica", fontWeight, false, selected),
+        "independently select the native collection face");
+    Require(FT_New_Face(library, selected.path.c_str(), selected.faceIndex, &face) == 0,
+        "open independent FreeType face");
+    bool sawPresent = false;
+    bool sawMissing = false;
+    for (int pass = 0; pass < passes; ++pass) {
+        for (int character = 0; character < presenceEnd; ++character) {
+            const bool expected = FT_Get_Char_Index(face, static_cast<FT_ULong>(character)) != 0;
+            Require(font.HasChar(static_cast<wchar_t>(character)) == expected, "glyph presence matches the face");
+            sawPresent = sawPresent || expected;
+            sawMissing = sawMissing || !expected;
+        }
+    }
+    Require(sawPresent && sawMissing, "presence oracle covers present and missing glyphs");
+    FT_Done_Face(face);
+    FT_Done_FreeType(library);
+
+    // Recreation replaces the face, so memoized presence must not survive it.
+    Require(font.Create("Helvetica", fontHeight, 700, 0, 0, antialiasFlag), "recreate width-cache font");
+    Require(font.HasChar(L'A') && font.HasChar(cyrillicZhe), "presence is queried again after recreation");
 }
 
 int main(int argc, char** argv) {

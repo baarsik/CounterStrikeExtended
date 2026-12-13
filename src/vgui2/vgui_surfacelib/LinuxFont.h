@@ -143,14 +143,18 @@ private:
 #endif
 	CUtlRBTree<abc_cache_t, unsigned short> m_ExtendedABCWidthsCache;
 #if !defined( _WIN32 )
-    // Direct-indexed copies of cached widths for Latin and Cyrillic characters, which HUD text measures for
-    // every character drawn. Allocated on the first lookup; the tree remains the authoritative cache.
-    static constexpr int DIRECT_ABC_CHAR_COUNT = 0x500;
-    struct direct_abc_t {
+    // Direct-indexed widths and glyph presence for Latin and Cyrillic characters, which HUD text looks up for
+    // every character drawn. Allocated on the first lookup and cleared when the face is recreated; widths copy
+    // the tree, which remains the authoritative width cache.
+    static constexpr int DIRECT_CHAR_COUNT = 0x500;
+    struct direct_char_t {
         abc_t abc;
-        bool known;
+        bool abcKnown;
+        bool presenceKnown;
+        bool present;
     };
-    std::vector<direct_abc_t> m_DirectABCWidths;
+    direct_char_t* DirectChar(int ch);
+    std::vector<direct_char_t> m_DirectChars;
 #endif
 
 #if defined( _WIN32 )
