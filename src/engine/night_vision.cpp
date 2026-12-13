@@ -29,6 +29,7 @@ std::uint64_t FrameNumber() {
     return static_cast<std::uint64_t>(host_framecount);
 }
 
+// Shutdown clears the mark only on OpenGL; on Metal it lasts for the process, since Shutdown is not reached there.
 void MarkUnavailable(const std::string& reason) {
     if (!unavailable) {
         unavailable = true;
@@ -92,7 +93,8 @@ void ApplyToView(int x, int y, int width, int height) {
     }
     const std::uint64_t frameNumber = FrameNumber();
     const std::optional<Request> request = slot.Current(frameNumber);
-    if (!request || unavailable) {
+    // An empty rectangle is transient (for example mid mode change): skip the frame without marking a failure.
+    if (!request || unavailable || x < 0 || y < 0 || width <= 0 || height <= 0) {
         adaptationClock.Reset();
         return;
     }
@@ -102,7 +104,10 @@ void ApplyToView(int x, int y, int width, int height) {
     const Frame frame = MakeFrame(*request, step, fade, frameNumber);
     if (render::UsingMetal()) {
 #if defined(CSE_ENABLE_METAL)
-        if (!ApplyMetalNightVision(frame, x, y, width, height)) {
+        const MetalPass pass = ApplyMetalNightVision(frame, x, y, width, height);
+        if (pass == MetalPass::Skipped) {
+            adaptationClock.Reset();
+        } else if (pass == MetalPass::Failed) {
             MarkUnavailable(kMetalFailure);
         }
 #else

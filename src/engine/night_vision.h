@@ -17,8 +17,14 @@ void Shutdown();
 
 #if defined(CSE_ENABLE_METAL)
 // Metal bridge (night_vision_metal.cpp). Metal resources retire with their session.
+enum class MetalPass {
+    Applied,
+    Skipped, // No session or scene texture yet, or the rectangle lies outside the current scene: try next frame.
+    Failed,  // Pipeline, device or allocation failure.
+};
+
 bool MetalNightVisionAvailable();
-bool ApplyMetalNightVision(const Frame& frame, int x, int y, int width, int height);
+MetalPass ApplyMetalNightVision(const Frame& frame, int x, int y, int width, int height);
 #endif
 
 } // namespace nightvision
