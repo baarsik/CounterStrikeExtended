@@ -31,7 +31,7 @@ if(EXISTS "${CSE_NIGHTVISION_SDL_LIBRARY}")
     target_compile_options(night_vision_gl_tests PRIVATE -Wall -Wextra -Werror -Wno-deprecated-declarations)
   endif()
   foreach(case no-context uniform-green uniform-white monochrome adaptation fade halo grain sub-rectangle state
-      multisample resize)
+      multisample resize fast-adaptation)
     add_test(NAME night-vision-gl-${case} COMMAND night_vision_gl_tests ${case})
     set_tests_properties(night-vision-gl-${case} PROPERTIES TIMEOUT 30)
   endforeach()

@@ -282,26 +282,31 @@ void TestGrain() {
     vision.Shutdown();
 }
 
-void TestSubRectangle() {
-    NightVisionGl vision;
+// Applies to a dark grey frame and checks the rectangle's center and corner and that nothing outside it changed.
+void RequireRectangle(NightVisionGl& vision, int left, int bottom, int width, int height, const std::string& label) {
     FillGrey(DarkByte);
-    RequireApply(vision, TestFrame(), RectX, RectY, RectWidth, RectHeight);
+    RequireApply(vision, TestFrame(), left, bottom, width, height);
     const auto pixels = ReadAll();
     const Pixel untouched{DarkByte, DarkByte, DarkByte};
     for (int y = 0; y < Height; ++y) {
         for (int x = 0; x < Width; ++x) {
-            const bool inside = x >= RectX && x < RectX + RectWidth && y >= RectY && y < RectY + RectHeight;
+            const bool inside = x >= left && x < left + width && y >= bottom && y < bottom + height;
             if (!inside) {
-                RequireNear(At(pixels, x, y), untouched, 0, "Pixel outside the rectangle changed");
+                RequireNear(At(pixels, x, y), untouched, 0, label + ": pixel outside the rectangle changed");
             }
         }
     }
     const nv::Rgb centerColor = Expected(nv::Style::GreenPhosphor, Unit(DarkByte), Unit(DarkByte));
-    RequireNear(At(pixels, RectX + RectWidth / 2, RectY + RectHeight / 2), Bytes(centerColor), ByteTolerance,
-        "Rectangle center");
-    RequireNear(At(pixels, RectX, RectY), Bytes(centerColor, PixelVignette(0, 0, RectWidth, RectHeight)),
-        VignetteTolerance, "Vignette follows the rectangle");
+    RequireNear(At(pixels, left + width / 2, bottom + height / 2), Bytes(centerColor), ByteTolerance,
+        label + ": rectangle center");
+    RequireNear(At(pixels, left, bottom), Bytes(centerColor, PixelVignette(0, 0, width, height)),
+        VignetteTolerance, label + ": vignette follows the rectangle");
     RequireNoGlError();
+}
+
+void TestSubRectangle() {
+    NightVisionGl vision;
+    RequireRectangle(vision, RectX, RectY, RectWidth, RectHeight, "Sub-rectangle");
     vision.Shutdown();
 }
 
@@ -480,14 +485,40 @@ void TestMultisample() {
 
 void TestResize() {
     NightVisionGl vision;
-    const nv::Frame frame = TestFrame();
-    const Pixel expected = Oracle(frame.style, Unit(DarkByte));
-    RequireNear(ApplyGrey(vision, frame, DarkByte), expected, ByteTolerance, "Full size");
-    FillGrey(DarkByte);
-    RequireApply(vision, frame, 0, 0, SmallWidth, SmallHeight);
-    RequireNear(ReadPixel(SmallWidth / 2, SmallHeight / 2), expected, ByteTolerance, "After resize");
+    RequireRectangle(vision, 0, 0, Width, Height, "Full size");
+    RequireRectangle(vision, 0, 0, SmallWidth, SmallHeight, "Shrunk");
+    RequireRectangle(vision, 0, 0, Width, Height, "Grown");
     vision.Shutdown();
-    RequireNear(ApplyGrey(vision, frame, DarkByte), expected, ByteTolerance, "After shutdown");
+    RequireRectangle(vision, 0, 0, Width, Height, "After shutdown");
+    vision.Shutdown();
+}
+
+// At 1000 fps each frame moves the adaptation by a sixth of a percent of the remaining difference. The stored
+// value must keep following it instead of stalling once a step falls below the storage precision.
+void TestFastAdaptation() {
+    constexpr int StartByte = 102;
+    constexpr int TargetByte = 64;
+    constexpr float FrameSeconds = 0.001f;
+    constexpr int Frames = 1200;
+    NightVisionGl vision;
+    nv::Frame frame = TestFrame();
+    ApplyGrey(vision, frame, StartByte);
+    frame.resetAdaptation = false;
+    frame.brightenWeight = nv::AdaptationWeight(FrameSeconds, nv::kBrightenSeconds);
+    frame.darkenWeight = nv::AdaptationWeight(FrameSeconds, nv::kDarkenSeconds);
+    const float target = Unit(TargetByte);
+    float adapted = Unit(StartByte);
+    FillGrey(TargetByte);
+    for (int step = 0; step < Frames; ++step) {
+        RequireApply(vision, frame, 0, 0, Width, Height);
+        // The composite overwrote the scene; restore it for the next frame.
+        FillGrey(TargetByte);
+        adapted += (target - adapted) * frame.darkenWeight;
+    }
+    RequireApply(vision, frame, 0, 0, Width, Height);
+    adapted += (target - adapted) * frame.darkenWeight;
+    RequireNear(ReadPixel(Width / 2, Height / 2), Bytes(Expected(frame.style, adapted, target)), ByteTolerance,
+        "Slow adaptation must keep moving at high frame rates");
     RequireNoGlError();
     vision.Shutdown();
 }
@@ -515,6 +546,8 @@ void RunCase(const std::string& name) {
         TestMultisample();
     } else if (name == "resize") {
         TestResize();
+    } else if (name == "fast-adaptation") {
+        TestFastAdaptation();
     } else {
         throw std::runtime_error("Unknown case " + name);
     }

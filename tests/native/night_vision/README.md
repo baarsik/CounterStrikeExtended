@@ -49,7 +49,11 @@ Each `night-vision-gl-*` case compares read-back pixels with the policy function
   the active texture unit and the texture bindings on units 0-2 are restored, and the result lands in the
   draw framebuffer.
 - `multisample`: a 4-sample framebuffer gives the same result as a single-sample one.
-- `resize`: a smaller rectangle after a larger one, and `Apply()` after `Shutdown()`, still match the oracle.
+- `resize`: full size, then 64x48, then full size again, then again after `Shutdown()`. Each time the center
+  matches the oracle, the corner carries that rectangle's own vignette and nothing outside the rectangle
+  changes, so targets left over from an earlier size would show.
+- `fast-adaptation`: 1200 frames at 1000 fps weights darken from grey 102 to grey 64 and match a 32-bit float CPU
+  simulation of the adaptation. A half-float store drifts visibly here.
 
 These cases establish that one driver runs the pass chain and that its output matches the policy math within
 2/255 (3/255 where the vignette is involved). They do not cover Windows drivers, the 4.2 compatibility

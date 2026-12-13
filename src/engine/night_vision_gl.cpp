@@ -63,7 +63,8 @@ float Gain(float adapted, float exposureEv) {
 }
 )";
 
-// Mirrors MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 half-float target.
+// Mirrors MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 32-bit float target. Half floats
+// stall at high frame rates, where one frame's step falls below half a half-float ULP.
 constexpr char kAdaptSource[] = R"(
 uniform sampler2D measureTexture;
 uniform sampler2D previousTexture;
@@ -389,7 +390,7 @@ struct NightVisionGl::Impl {
         const GLenum status = gl.checkFramebuffer(GL_FRAMEBUFFER);
         if (!target.texture || !target.framebuffer || status != GL_FRAMEBUFFER_COMPLETE) {
             error = "night vision framebuffer " + std::to_string(targetWidth) + "x" + std::to_string(targetHeight) +
-                (format == GL_RGBA16F ? " GL_RGBA16F" : " GL_RGBA8") + " is incomplete (status " +
+                (format == GL_RGBA32F ? " GL_RGBA32F" : " GL_RGBA8") + " is incomplete (status " +
                 std::to_string(status) + ")";
             return false;
         }
@@ -507,7 +508,7 @@ struct NightVisionGl::Impl {
         const bool floatTargets = (version && std::atoi(version) >= kFloatTargetMajorVersion) ||
             SDL_GL_ExtensionSupported("GL_ARB_texture_float");
         if (!floatTargets) {
-            error = "night vision needs GL_RGBA16F render targets (OpenGL 3.0 or GL_ARB_texture_float)";
+            error = "night vision needs GL_RGBA32F render targets (OpenGL 3.0 or GL_ARB_texture_float)";
             return false;
         }
         if (!LoadShaderFunctions(shaders)) {
@@ -521,7 +522,7 @@ struct NightVisionGl::Impl {
             }
         }
         for (Target& target : adapted) {
-            if (!CreateTarget(target, 1, 1, GL_RGBA16F, GL_FLOAT, GL_NEAREST)) {
+            if (!CreateTarget(target, 1, 1, GL_RGBA32F, GL_FLOAT, GL_NEAREST)) {
                 return false;
             }
             glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
