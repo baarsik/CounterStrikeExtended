@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.25)
+project(CseServerStatus LANGUAGES CXX)
+
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+add_executable(server_status server_status_tests.cpp)
+target_compile_features(server_status PRIVATE cxx_std_17)
+target_include_directories(server_status PRIVATE "${CSE_ROOT}/src/engine")
+if(MSVC)
+    target_compile_options(server_status PRIVATE /W4 /WX)
+else()
+    target_compile_options(server_status PRIVATE -Wall -Wextra -Werror)
+endif()
+
+enable_testing()
+add_test(NAME server-status COMMAND server_status)

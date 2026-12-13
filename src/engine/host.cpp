@@ -121,6 +121,7 @@ extern char* wadpath;
 
 void CL_AdjustClock();
 void CL_CheckClientState();
+void CL_ServerStatusFrame();
 void CL_CheckForResend();
 void CL_DecayLights();
 void CL_GGSpeeds( float currentTime );
@@ -550,6 +551,7 @@ void _Host_Frame( float time )
 	rolling_fps = host_frametime * CURRENT_FRAME_WEIGHT + rolling_fps * PREVIOUS_FRAME_WEIGHT;
 	NullDst();
 	CL_CheckClientState();
+    CL_ServerStatusFrame();
 // process console commands
 	Cbuf_ExecuteFrame();
 	ClientDLL_UpdateClientData();

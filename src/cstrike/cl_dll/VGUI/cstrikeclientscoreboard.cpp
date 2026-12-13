@@ -96,6 +96,14 @@ Color CCSClientScoreBoardDialog::GetTeamColor( int teamNumber )
 	return CClientScoreBoardDialog::GetTeamColor( teamNumber );
 }
 
+// Servers that fake players can send them a ping and another account's SteamID. A slot marked *bot keeps the bot
+// presentation regardless.
+static bool IsBotPlayer( int playerIndex )
+{
+    const char* bot = gEngfuncs.PlayerInfo_ValueForKey( playerIndex, "*bot" );
+    return bot && atoi( bot ) > 0;
+}
+
 bool CCSClientScoreBoardDialog::ShowAvatars()
 {
 	return m_bAvatarColumnEnabled;
@@ -436,8 +444,11 @@ void CCSClientScoreBoardDialog::UpdateTeamInfo()
 		if ( player.name && ( player.teamnumber == 1 || player.teamnumber == 2 ) )
 		{
 			ScoreBoardTeamInfo& team = m_TeamInfo[player.teamnumber];
-			team.ping += player.ping;
-			team.packetloss += player.packetloss;
+            // Bots count toward the averages with no latency or loss, as when the server reports their real values.
+            if ( !IsBotPlayer( i ) ) {
+                team.ping += player.ping;
+                team.packetloss += player.packetloss;
+            }
 			++team.players;
 			team.teamnumber = player.teamnumber;
 			team.ownteam = player.thisplayer;
@@ -513,18 +524,13 @@ bool CCSClientScoreBoardDialog::GetPlayerScoreInfo( int playerIndex, KeyValues* 
 	{
 		kv->SetInt( "deaths", player.deaths );
 		kv->SetInt( "frags", player.frags );
-		if ( g_PlayerInfoList[playerIndex].ping > 0 )
-		{
-			kv->SetInt( "ping", g_PlayerInfoList[playerIndex].ping );
-		}
-		else
-		{
-			const char* bot = gEngfuncs.PlayerInfo_ValueForKey( playerIndex, "*bot" );
-			if ( bot && atoi( bot ) > 0 )
-				kv->SetString( "ping", "BOT" );
-			else
-				kv->SetString( "ping", "" );
-		}
+        if ( IsBotPlayer( playerIndex ) ) {
+            kv->SetString( "ping", "BOT" );
+        } else if ( g_PlayerInfoList[playerIndex].ping > 0 ) {
+            kv->SetInt( "ping", g_PlayerInfoList[playerIndex].ping );
+        } else {
+            kv->SetString( "ping", "" );
+        }
 		char buffer[128];
 		if ( player.sb_health >= 0 && !player.dead )
 		{
@@ -567,8 +573,9 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
 		return;
 	VGuiLibraryPlayer_t player = gViewPortInterface->GetClientDllInterface()->CallEnghudGetPlayerInfo( playerIndex );
 	CSteamID steamID( player.m_nSteamID );
-	if ( !player.m_nSteamID )
-		return;
+    if ( !player.m_nSteamID || IsBotPlayer( playerIndex ) ) {
+        return;
+    }
     Avatars& cached = m_iImageAvatars[playerIndex];
     CAvatarImage* cachedImage = nullptr;
     if ( cached.m_iImageList != 0 && m_pImageList->IsValidIndex( cached.m_iImageList ) ) {

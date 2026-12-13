@@ -454,7 +454,11 @@ void CL_Parse_SetView()
 
 void CL_Parse_Print()
 {
-	Con_Printf( "%s", MSG_ReadString() );
+    const char* text = MSG_ReadString();
+    if (CL_ConsumeServerStatusPrint(text)) {
+        return;
+    }
+    Con_Printf("%s", text);
 }
 
 void CL_Parse_SetAngle()
