@@ -24,6 +24,10 @@ constexpr float ToneSampleMaximum = 10.0f;
 constexpr float RampPairTolerance = 0.05f;
 constexpr float MaximumExposureOverrun = 5.0f;
 constexpr float ReferenceTimeConstant = 0.3f;
+// A dark scene seen at full gain, a moderate bright fade, and the toned level that counts as saturated glare.
+constexpr float DarkScene = 0.02f;
+constexpr nv::FadeLight ModerateFade{1.0f, 0.3f};
+constexpr float SaturatedTone = 0.98f;
 
 void Require(bool condition, const char* expression, int line) {
     if (!condition) {
@@ -123,6 +127,36 @@ void TestFade() {
     REQUIRE(Near(nv::MeasuredWithFade(0.05f, {1.0f, 0.8f}), 0.81f));
     REQUIRE(Near(nv::MeasuredWithFade(0.3f, {0.0f, 1.0f}), 0.3f));
     REQUIRE(Near(nv::MeasuredWithFade(0.3f, {1.0f, 0.0f}), 0.3f));
+}
+
+void TestGlow() {
+    REQUIRE(Near(nv::FadeGlow(ModerateFade), 0.3f));
+    REQUIRE(Near(nv::FadeGlow({0.0f, 1.0f}), 0.0f));
+    const nv::FadeLight modulate = nv::FadeInput(ByteMaximum, true, ByteMaximum, ByteMaximum, ByteMaximum);
+    REQUIRE(Near(nv::FadeGlow(modulate), 0.0f));
+    REQUIRE(Near(nv::LitLuminance(DarkScene, ModerateFade), DarkScene + 0.3f));
+    REQUIRE(Near(nv::LitLuminance(DarkScene, {}), DarkScene));
+    // At the gain of a dark scene the fade's light saturates the tube; without it the scene stays mid-tone.
+    const float gain = nv::Gain(DarkScene, 0.0f);
+    REQUIRE(Near(gain, nv::kMaximumGain));
+    REQUIRE(nv::ToneCurve(gain * nv::LitLuminance(DarkScene, ModerateFade)) >= SaturatedTone);
+    REQUIRE(nv::ToneCurve(gain * DarkScene) < SaturatedTone / 2.0f);
+}
+
+void TestHold() {
+    constexpr float Previous = 0.6f;
+    constexpr float Weight = 0.5f;
+    // Brightening toward a bright fade's measurement still happens.
+    REQUIRE(Near(nv::Adapt(DarkScene, DarkScene, ModerateFade, Weight, Weight),
+        DarkScene + (nv::MeasuredWithFade(DarkScene, ModerateFade) - DarkScene) * Weight));
+    // While the fade raises the measurement, adaptation does not darken.
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, ModerateFade, Weight, Weight), Previous));
+    // Without a fade, or under a dark or modulate fade, it darkens as usual.
+    const float darkened = Previous + (DarkScene - Previous) * Weight;
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, {}, Weight, Weight), darkened));
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, {0.0f, 1.0f}, Weight, Weight), darkened));
+    const nv::FadeLight modulate = nv::FadeInput(ByteMaximum, true, ByteMaximum, ByteMaximum, ByteMaximum);
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, modulate, Weight, Weight), darkened));
 }
 
 void TestAdaptation() {
@@ -248,9 +282,9 @@ struct Case {
 
 constexpr Case Cases[] = {
     {"style", TestStyle}, {"exposure", TestExposure}, {"gain", TestGain}, {"tone", TestTone},
-    {"ramp", TestRamp}, {"vignette", TestVignette}, {"grain", TestGrain}, {"fade", TestFade},
-    {"adaptation", TestAdaptation}, {"sanitize", TestSanitize}, {"slot", TestSlot}, {"clock", TestClock},
-    {"query", TestQuery}, {"frame", TestFrame},
+    {"ramp", TestRamp}, {"vignette", TestVignette}, {"grain", TestGrain}, {"fade", TestFade}, {"glow", TestGlow},
+    {"hold", TestHold}, {"adaptation", TestAdaptation}, {"sanitize", TestSanitize}, {"slot", TestSlot},
+    {"clock", TestClock}, {"query", TestQuery}, {"frame", TestFrame},
 };
 } // namespace
 

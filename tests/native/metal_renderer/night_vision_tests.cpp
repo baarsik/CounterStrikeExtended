@@ -36,6 +36,7 @@ constexpr int kWhiteByte = 255;
 constexpr float kBrightenStep = 0.25f;
 constexpr float kDarkenStep = 0.5f;
 constexpr nv::FadeLight kWhiteFade{1.0f, 0.8f};
+constexpr nv::FadeLight kModerateFade{1.0f, 0.3f};
 constexpr int kSquareSize = 16;
 constexpr int kNearHaloDistance = 6;
 constexpr int kFarHaloDistance = 48;
@@ -255,9 +256,54 @@ void TestFade() {
     frame.fadeOpacity = kWhiteFade.opacity;
     const Pixel faded = metal.RenderApplyCenter(Grey(kDarkByte), frame);
     const float dark = Unit(kDarkByte);
-    RequireNear(faded, Bytes(Expected(frame.style, nv::MeasuredWithFade(dark, kWhiteFade), dark)), kByteTolerance,
-        "Bright fade lowers the gain");
-    Require(faded[1] < plain[1], "A bright fade must darken the scene under it");
+    const float adapted = nv::MeasuredWithFade(dark, kWhiteFade);
+    RequireNear(faded, Bytes(Expected(frame.style, adapted, nv::LitLuminance(dark, kWhiteFade))), kByteTolerance,
+        "A bright fade lowers the gain and its light enters the tube");
+    Require(faded[1] > plain[1], "A bright fade must glare through the tube");
+}
+
+// A bright fade, then the same fade at a lower opacity: adaptation holds at the flash instead of darkening, and
+// darkens again once the fade is gone.
+void TestFadeHold() {
+    MetalFixture metal;
+    nv::Frame frame = TestFrame();
+    frame.fadeLuminance = kWhiteFade.luminance;
+    frame.fadeOpacity = kWhiteFade.opacity;
+    metal.RenderApplyCenter(Grey(kDarkByte), frame);
+    frame.resetAdaptation = false;
+    frame.fadeOpacity = kModerateFade.opacity;
+    const Pixel held = metal.RenderApplyCenter(Grey(kDarkByte), frame);
+    const float dark = Unit(kDarkByte);
+    const float peak = nv::MeasuredWithFade(dark, kWhiteFade);
+    RequireNear(held, Bytes(Expected(frame.style, peak, nv::LitLuminance(dark, kModerateFade))), kByteTolerance,
+        "Adaptation must hold while the fade fades");
+    frame.fadeOpacity = 0.0f;
+    RequireNear(metal.RenderApplyCenter(Grey(kDarkByte), frame), Oracle(frame.style, dark), kByteTolerance,
+        "Adaptation must darken once the fade is gone");
+}
+
+// A dark scene adapted to full gain, then a moderate bright fade before adaptation moves: the glare saturates.
+void TestGlare(nv::Style style) {
+    MetalFixture metal;
+    nv::Frame frame = TestFrame(style);
+    const Pixel plain = metal.RenderApplyCenter(Grey(kDarkByte), frame);
+    frame.resetAdaptation = false;
+    frame.brightenWeight = 0.0f;
+    frame.darkenWeight = 0.0f;
+    frame.fadeLuminance = kModerateFade.luminance;
+    frame.fadeOpacity = kModerateFade.opacity;
+    const Pixel glare = metal.RenderApplyCenter(Grey(kDarkByte), frame);
+    const float dark = Unit(kDarkByte);
+    RequireNear(glare, Bytes(Expected(style, dark, nv::LitLuminance(dark, kModerateFade))), kByteTolerance,
+        "Glare under a moderate fade");
+    const Pixel high = Bytes(nv::Ramp(style, 1.0f));
+    const Pixel mid = Bytes(nv::Ramp(style, nv::kRampMidpoint));
+    for (std::size_t channel = 0; channel < glare.size(); ++channel) {
+        Require(std::abs(glare[channel] - high[channel]) < std::abs(plain[channel] - high[channel]),
+            "The glare must sit closer to the ramp highlight than the plain scene");
+        Require(std::abs(glare[channel] - high[channel]) <= std::abs(mid[channel] - high[channel]) / 4,
+            "The glare must saturate toward the ramp highlight: got " + Describe(glare));
+    }
 }
 
 void TestHalo() {
@@ -549,6 +595,9 @@ void TestGlParity() {
     RequireFrameParity(gl, metal, ParityScene(true), frame, kFullRectangle, "grain");
     RequireFrameParity(gl, metal, ParityScene(true), frame, {kRectX, kRectY, kRectWidth, kRectHeight},
         "sub-rectangle");
+    frame.fadeLuminance = kModerateFade.luminance;
+    frame.fadeOpacity = kModerateFade.opacity;
+    RequireFrameParity(gl, metal, ParityScene(true), frame, {kRectX, kRectY, kRectWidth, kRectHeight}, "fade");
 }
 
 void RunCase(const std::string& name) {
@@ -562,6 +611,12 @@ void RunCase(const std::string& name) {
         TestAdaptation();
     } else if (name == "fade") {
         TestFade();
+    } else if (name == "fade-hold") {
+        TestFadeHold();
+    } else if (name == "glare-green") {
+        TestGlare(nv::Style::GreenPhosphor);
+    } else if (name == "glare-white") {
+        TestGlare(nv::Style::WhitePhosphor);
     } else if (name == "halo") {
         TestHalo();
     } else if (name == "grain") {

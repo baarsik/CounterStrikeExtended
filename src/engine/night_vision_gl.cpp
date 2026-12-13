@@ -57,8 +57,8 @@ float Gain(float adapted, float exposureEv) {
 }
 )";
 
-// Mirrors MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 32-bit float target. Half floats
-// stall at high frame rates, where one frame's step falls below half a half-float ULP.
+// Mirrors Adapt and MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 32-bit float target.
+// Half floats stall at high frame rates, where one frame's step falls below half a half-float ULP.
 constexpr char kAdaptSource[] = R"(
 uniform sampler2D measureTexture;
 uniform sampler2D previousTexture;
@@ -73,7 +73,7 @@ void main() {
     float scene = Luminance(texture2D(measureTexture, uv).rgb);
     float measured = max(scene, scene + (fadeLuminance - scene) * fadeOpacity);
     float previous = texture2D(previousTexture, uv).r;
-    float weight = measured > previous ? brightenWeight : darkenWeight;
+    float weight = measured > previous ? brightenWeight : (measured > scene ? 0.0 : darkenWeight);
     float adapted = resetAdaptation ? measured : previous + (measured - previous) * weight;
     gl_FragColor = vec4(adapted, adapted, adapted, 1.0);
 }
@@ -110,7 +110,7 @@ void main() {
 }
 )";
 
-// Mirrors GrainAmplitude, Ramp and Vignette in night_vision_policy.h.
+// Mirrors LitLuminance, GrainAmplitude, Ramp and Vignette in night_vision_policy.h.
 constexpr char kCompositeSource[] = R"(
 uniform sampler2D sceneTexture;
 uniform sampler2D haloTexture;
@@ -118,6 +118,7 @@ uniform sampler2D adaptedTexture;
 uniform vec2 sceneTexel;
 uniform vec2 rectangleOrigin;
 uniform float exposureEv;
+uniform float fadeGlow;
 uniform float softness;
 uniform float haloStrength;
 uniform float grainStrength;
@@ -168,7 +169,7 @@ void main() {
     vec2 uv = gl_TexCoord[0].xy;
     float diagonals = SceneLuminance(uv - sceneTexel) + SceneLuminance(uv + sceneTexel) +
         SceneLuminance(uv + vec2(sceneTexel.x, -sceneTexel.y)) + SceneLuminance(uv + vec2(-sceneTexel.x, sceneTexel.y));
-    float luminance = mix(SceneLuminance(uv), diagonals / 4.0, softness);
+    float luminance = mix(SceneLuminance(uv), diagonals / 4.0, softness) + fadeGlow;
     float gain = Gain(texture2D(adaptedTexture, uv).r, exposureEv);
     float toned = ToneCurve(gain * luminance) + texture2D(haloTexture, uv).r * haloStrength;
     vec2 pixel = floor(gl_FragCoord.xy - rectangleOrigin);
@@ -202,6 +203,7 @@ constexpr std::array<ProgramSource, ProgramCount> kPrograms{{
 enum FrameUniform {
     FadeLuminance,
     FadeOpacity,
+    FadeGlow,
     BrightenWeight,
     DarkenWeight,
     ResetAdaptation,
@@ -218,8 +220,8 @@ enum FrameUniform {
 };
 
 constexpr std::array<const char*, FrameUniformCount> kFrameUniformNames{
-    "fadeLuminance", "fadeOpacity", "brightenWeight", "darkenWeight", "resetAdaptation", "exposureEv", "haloStep",
-    "sceneTexel", "rectangleOrigin", "grainSeed", "grainScale", "rampShadow", "rampMid", "rampHigh"};
+    "fadeLuminance", "fadeOpacity", "fadeGlow", "brightenWeight", "darkenWeight", "resetAdaptation", "exposureEv",
+    "haloStep", "sceneTexel", "rectangleOrigin", "grainSeed", "grainScale", "rampShadow", "rampMid", "rampHigh"};
 
 struct ShaderFunctions {
     PFNGLCREATESHADERPROC createShader = nullptr;
@@ -648,6 +650,8 @@ struct NightVisionGl::Impl {
         gl.useProgram(programs[CompositeProgram]);
         const RampColors ramp = RampFor(frame.style);
         shaders.uniform1f(Location(CompositeProgram, ExposureEv), frame.exposureEv);
+        shaders.uniform1f(Location(CompositeProgram, FadeGlow),
+            nv::FadeGlow({frame.fadeLuminance, frame.fadeOpacity}));
         shaders.uniform2f(Location(CompositeProgram, SceneTexel), 1.0f / width, 1.0f / height);
         shaders.uniform2f(Location(CompositeProgram, RectangleOrigin), static_cast<float>(x), static_cast<float>(y));
         shaders.uniform1f(Location(CompositeProgram, GrainSeed), frame.grainSeed);

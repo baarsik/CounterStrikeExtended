@@ -345,7 +345,8 @@ fragment float4 RadarBackdrop(RadarVarying input [[stage_in]], constant RadarUni
 // Uniform packing (radar_renderer_gpu_nightvision.cpp writes the same table; depth stays zero for RadarVertex):
 //   effects    = {kTargetBrightness * 2^EV, kMinimumGain, kMaximumGain, kToneShoulder} (bright, composite)
 //              = {fadeLuminance, fadeOpacity, reset, 0} (adapt)
-//   effectMode = {effect, brightenWeight, darkenWeight, style}
+//   effectMode = {effect, brightenWeight, darkenWeight, style} (adapt)
+//              = {effect, fadeGlow, darkenWeight, style} (composite)
 //   color      = {shadow.rgb, kGrainStrength * grainScale}
 //   fade       = {mid.rgb, kHaloStrength}
 //   clip       = {high.rgb, kVignetteStrength}
@@ -384,7 +385,7 @@ fragment float4 NightVisionBright(RadarVarying input [[stage_in]], constant Rada
     return float4(bright, bright, bright, 1);
 }
 
-// Mirrors MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 32-bit float target.
+// Mirrors Adapt and MeasuredWithFade; the adapted value is kept in the red channel of a 1x1 32-bit float target.
 fragment float4 NightVisionAdapt(RadarVarying input [[stage_in]], constant RadarUniforms& u [[buffer(0)]],
     texture2d<float> measure [[texture(0)]], sampler measureSampling [[sampler(0)]],
     texture2d<float> previousTexture [[texture(1)]], sampler previousSampling [[sampler(1)]]) {
@@ -392,7 +393,7 @@ fragment float4 NightVisionAdapt(RadarVarying input [[stage_in]], constant Radar
     float scene = NightVisionLuminance(measure.sample(measureSampling, uv).rgb);
     float measured = max(scene, scene + (u.effects.x - scene) * u.effects.y);
     float previous = previousTexture.sample(previousSampling, uv).r;
-    float weight = measured > previous ? u.effectMode.y : u.effectMode.z;
+    float weight = measured > previous ? u.effectMode.y : (measured > scene ? 0.0f : u.effectMode.z);
     float adaptedValue = u.effects.z != 0 ? measured : previous + (measured - previous) * weight;
     return float4(adaptedValue, adaptedValue, adaptedValue, 1);
 }
@@ -438,7 +439,9 @@ fragment float4 NightVisionComposite(RadarVarying input [[stage_in]], constant R
         NightVisionSceneLuminance(scene, sceneSampling, uv + texel) +
         NightVisionSceneLuminance(scene, sceneSampling, uv + float2(texel.x, -texel.y)) +
         NightVisionSceneLuminance(scene, sceneSampling, uv + float2(-texel.x, texel.y));
-    float luminance = mix(NightVisionSceneLuminance(scene, sceneSampling, uv), diagonals / 4.0f, u.alpha.z);
+    // Mirrors LitLuminance: a bright fade's light enters the tube with the scene.
+    float luminance = mix(NightVisionSceneLuminance(scene, sceneSampling, uv), diagonals / 4.0f, u.alpha.z) +
+        u.effectMode.y;
     float gain = NightVisionGain(adapted.sample(adaptedSampling, uv).r, u);
     float toned = NightVisionToneCurve(gain * luminance, u) + halo.sample(haloSampling, uv).r * u.fade.w;
     // The grain is keyed on the pixel counted from the rectangle's bottom-left corner, as OpenGL's gl_FragCoord.

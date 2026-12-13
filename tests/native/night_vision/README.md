@@ -15,8 +15,10 @@ The `night-vision-policy-*` cases compile `src/engine/night_vision_policy.h` and
   fractions fall back to Classic) and the `+nvgadjust` to EV mapping.
 - `gain`, `tone`, `ramp`, `vignette`, `grain`: the automatic gain clamps over the total gain, the tone
   curve, both color ramps at their anchor points, vignette symmetry and grain amplitude trends.
-- `fade`, `adaptation`: how screen fades raise but never lower the measurement, and the adaptation
-  weights, including zero and very long steps.
+- `fade`, `glow`, `hold`, `adaptation`: how screen fades raise but never lower the measurement, how a bright
+  fade's light adds to the luminance the tube amplifies (dark and modulate fades add none), how adaptation
+  does not darken while a bright fade raises the measurement, and the adaptation weights, including zero and
+  very long steps.
 - `sanitize`, `slot`, `clock`: request validation, request lifetime (submitted frame and the next one)
   and adaptation resets after gaps, size changes and explicit resets.
 - `query`, `frame`: optional interface validation and the per-frame values handed to the renderers.
@@ -41,7 +43,10 @@ Each `night-vision-gl-*` case compares read-back pixels with the policy function
   `Ramp(ToneCurve(Gain(L) * L))` at the center and that color times the vignette at the corner.
 - `monochrome`: pure red and grey of equal Rec. 709 luminance give the same color.
 - `adaptation`: a second frame without reset uses the brightening weight to move toward the new measurement.
-- `fade`: a bright fade raises the measurement, so the scene under it gets darker.
+- `fade`: a bright fade raises the measurement and its light enters the tube, so the result glares brighter.
+- `fade-hold`: while a bright fade fades, adaptation holds at the flash; once the fade is gone it darkens.
+- `glare-green`, `glare-white`: a dark scene at full gain, then a fade at 0.3 opacity before adaptation moves,
+  saturates toward the ramp highlight.
 - `halo`: a white square glows into the black around it, and the glow is gone 48 pixels away.
 - `grain`: grain varies per pixel and a different seed gives a different pattern.
 - `sub-rectangle`: pixels outside the processed rectangle stay unchanged; the vignette follows the rectangle.

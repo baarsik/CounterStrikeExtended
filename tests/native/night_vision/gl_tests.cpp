@@ -32,6 +32,7 @@ constexpr int WhiteByte = 255;
 constexpr float BrightenStep = 0.25f;
 constexpr float DarkenStep = 0.5f;
 constexpr nv::FadeLight WhiteFade{1.0f, 0.8f};
+constexpr nv::FadeLight ModerateFade{1.0f, 0.3f};
 constexpr int SquareSize = 16;
 constexpr int NearHaloDistance = 6;
 constexpr int FarHaloDistance = 48;
@@ -215,9 +216,58 @@ void TestFade() {
     frame.fadeOpacity = WhiteFade.opacity;
     const Pixel faded = ApplyGrey(vision, frame, DarkByte);
     const float dark = Unit(DarkByte);
-    RequireNear(faded, Bytes(Expected(frame.style, nv::MeasuredWithFade(dark, WhiteFade), dark)), ByteTolerance,
-        "Bright fade lowers the gain");
-    Require(faded[1] < plain[1], "A bright fade must darken the scene under it");
+    const float adapted = nv::MeasuredWithFade(dark, WhiteFade);
+    RequireNear(faded, Bytes(Expected(frame.style, adapted, nv::LitLuminance(dark, WhiteFade))), ByteTolerance,
+        "A bright fade lowers the gain and its light enters the tube");
+    Require(faded[1] > plain[1], "A bright fade must glare through the tube");
+    RequireNoGlError();
+    vision.Shutdown();
+}
+
+// A bright fade, then the same fade at a lower opacity: adaptation holds at the flash instead of darkening, and
+// darkens again once the fade is gone.
+void TestFadeHold() {
+    NightVisionGl vision;
+    nv::Frame frame = TestFrame();
+    frame.fadeLuminance = WhiteFade.luminance;
+    frame.fadeOpacity = WhiteFade.opacity;
+    ApplyGrey(vision, frame, DarkByte);
+    frame.resetAdaptation = false;
+    frame.fadeOpacity = ModerateFade.opacity;
+    const Pixel held = ApplyGrey(vision, frame, DarkByte);
+    const float dark = Unit(DarkByte);
+    const float peak = nv::MeasuredWithFade(dark, WhiteFade);
+    RequireNear(held, Bytes(Expected(frame.style, peak, nv::LitLuminance(dark, ModerateFade))), ByteTolerance,
+        "Adaptation must hold while the fade fades");
+    frame.fadeOpacity = 0.0f;
+    RequireNear(ApplyGrey(vision, frame, DarkByte), Oracle(frame.style, dark), ByteTolerance,
+        "Adaptation must darken once the fade is gone");
+    RequireNoGlError();
+    vision.Shutdown();
+}
+
+// A dark scene adapted to full gain, then a moderate bright fade before adaptation moves: the glare saturates.
+void TestGlare(nv::Style style) {
+    NightVisionGl vision;
+    nv::Frame frame = TestFrame(style);
+    const Pixel plain = ApplyGrey(vision, frame, DarkByte);
+    frame.resetAdaptation = false;
+    frame.brightenWeight = 0.0f;
+    frame.darkenWeight = 0.0f;
+    frame.fadeLuminance = ModerateFade.luminance;
+    frame.fadeOpacity = ModerateFade.opacity;
+    const Pixel glare = ApplyGrey(vision, frame, DarkByte);
+    const float dark = Unit(DarkByte);
+    RequireNear(glare, Bytes(Expected(style, dark, nv::LitLuminance(dark, ModerateFade))), ByteTolerance,
+        "Glare under a moderate fade");
+    const Pixel high = Bytes(nv::Ramp(style, 1.0f));
+    const Pixel mid = Bytes(nv::Ramp(style, nv::kRampMidpoint));
+    for (std::size_t channel = 0; channel < glare.size(); ++channel) {
+        Require(std::abs(glare[channel] - high[channel]) < std::abs(plain[channel] - high[channel]),
+            "The glare must sit closer to the ramp highlight than the plain scene");
+        Require(std::abs(glare[channel] - high[channel]) <= std::abs(mid[channel] - high[channel]) / 4,
+            "The glare must saturate toward the ramp highlight: got " + Describe(glare));
+    }
     RequireNoGlError();
     vision.Shutdown();
 }
@@ -534,6 +584,12 @@ void RunCase(const std::string& name) {
         TestAdaptation();
     } else if (name == "fade") {
         TestFade();
+    } else if (name == "fade-hold") {
+        TestFadeHold();
+    } else if (name == "glare-green") {
+        TestGlare(nv::Style::GreenPhosphor);
+    } else if (name == "glare-white") {
+        TestGlare(nv::Style::WhitePhosphor);
     } else if (name == "halo") {
         TestHalo();
     } else if (name == "grain") {

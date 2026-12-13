@@ -6,7 +6,8 @@
 // RadarVertex reads it):
 //   effects    = {kTargetBrightness * 2^EV, kMinimumGain, kMaximumGain, kToneShoulder} (bright, composite)
 //              = {fadeLuminance, fadeOpacity, reset, 0} (adapt)
-//   effectMode = {effect, brightenWeight, darkenWeight, style}
+//   effectMode = {effect, brightenWeight, darkenWeight, style} (adapt)
+//              = {effect, fadeGlow, darkenWeight, style} (composite)
 //   color      = {shadow.rgb, kGrainStrength * grainScale}
 //   fade       = {mid.rgb, kHaloStrength}
 //   clip       = {high.rgb, kVignetteStrength}
@@ -241,6 +242,7 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     }
     Uniforms composite = base;
     composite.effectMode[0] = kNightVisionCompositeEffect;
+    composite.effectMode[1] = nv::FadeGlow({frame.fadeLuminance, frame.fadeOpacity});
     RasterState raster;
     raster.viewport = {{x, y, width, height}};
     return impl.Draw(quad, {1, 1}, composite, 0, raster, &state.scene, kNightVisionCompositeEffect, nullptr,

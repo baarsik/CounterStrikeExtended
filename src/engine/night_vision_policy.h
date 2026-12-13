@@ -133,8 +133,31 @@ inline float MeasuredWithFade(float scene, FadeLight fade) {
     return (std::max)(scene, scene + (fade.luminance - scene) * fade.opacity);
 }
 
+// Light a fade adds to the scene the tube sees, so a bright fade is amplified like any other light. Dark fades
+// (zero luminance) and modulate fades (zero opacity) add nothing.
+inline float FadeGlow(FadeLight fade) {
+    return fade.luminance * fade.opacity;
+}
+
+inline float LitLuminance(float scene, FadeLight fade) {
+    return scene + FadeGlow(fade);
+}
+
 inline float AdaptationWeight(float seconds, float timeConstant) {
     return 1.0f - std::exp(-(std::min)((std::max)(seconds, 0.0f), kMaximumStepSeconds) / timeConstant);
+}
+
+// One adaptation step toward the measurement. While a bright fade raises the measurement, adaptation brightens but
+// does not darken, so the gain starts to recover only once the flash has gone.
+inline float Adapt(float previous, float scene, FadeLight fade, float brightenWeight, float darkenWeight) {
+    const float measured = MeasuredWithFade(scene, fade);
+    if (measured > previous) {
+        return previous + (measured - previous) * brightenWeight;
+    }
+    if (measured > scene) {
+        return previous;
+    }
+    return previous + (measured - previous) * darkenWeight;
 }
 
 inline std::optional<Request> Sanitize(const Request* request) {
