@@ -334,13 +334,13 @@ void Server::ParseDeltaPacketEntities()
 	int from;
 
 	count = instream->ReadShort();
-	// Errorf stops the proxy but returns, so leave before the entity buffer is cleared past its end
+    // Errorf stops the proxy but returns, so leave before the entity buffer is cleared past its end
 	if ( count > MAX_PACKET_ENTITIES )
-	{
+    {
 		m_System->Errorf( "Server::ParsePacketEntities: entnum>MAX_PACKET_ENTITIES.\n" );
-		instream->sizeError = true;
-		return;
-	}
+        instream->sizeError = true;
+        return;
+    }
 
 	frame.delta = 0;
 	frame.entitynum = count;

@@ -39,9 +39,9 @@ static constexpr size_t SERVER_SETTING_TEXT_BYTES = 128;
 //-----------------------------------------------------------------------------
 static void CopyQuotedServerSetting( char* buffer, size_t bufferSize, const char* value )
 {
-	strncpy( buffer, value ? value : "", bufferSize - 1 );
-	buffer[bufferSize - 1] = '\0';
-	UTIL_StripQuotedCommandBreaks( buffer );
+    strncpy( buffer, value ? value : "", bufferSize - 1 );
+    buffer[bufferSize - 1] = '\0';
+    UTIL_StripQuotedCommandBreaks( buffer );
 }
 
 CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent ) :
@@ -175,16 +175,16 @@ void CCreateMultiplayerGameDialog::SetTitle( const char* title, bool surfaceTitl
 //-----------------------------------------------------------------------------
 void CCreateMultiplayerGameDialog::OnCommand( const char* command )
 {
-	if ( !stricmp( command, "OK" ) )
-	{
-		if ( StartServer() )
-		{
-			BaseClass::OnCommand( "Close" );
-		}
-		return;
-	}
+    if ( !stricmp( command, "OK" ) )
+    {
+        if ( StartServer() )
+        {
+            BaseClass::OnCommand( "Close" );
+        }
+        return;
+    }
 
-	BaseClass::OnCommand( command );
+    BaseClass::OnCommand( command );
 }
 
 //-----------------------------------------------------------------------------
@@ -192,7 +192,7 @@ void CCreateMultiplayerGameDialog::OnCommand( const char* command )
 //-----------------------------------------------------------------------------
 void CCreateMultiplayerGameDialog::OnOK()
 {
-	StartServer();
+    StartServer();
 }
 
 //-----------------------------------------------------------------------------
@@ -205,34 +205,34 @@ bool CCreateMultiplayerGameDialog::StartServer()
 		m_pGameplayPage = new CCreateMultiplayerGameGameplayPage( this, "GameplayPage" );
 
 	char szMapName[64];
-	char szHostName[SERVER_SETTING_TEXT_BYTES];
-	char szPassword[SERVER_SETTING_TEXT_BYTES];
+    char szHostName[SERVER_SETTING_TEXT_BYTES];
+    char szPassword[SERVER_SETTING_TEXT_BYTES];
 	char szMapCommand[1024];
-	// The map goes into the command unquoted and must be a whole, safe name; the hostname and
-	// password go inside quotes. GetHostName and GetPassword share one buffer, so copy each before
-	// the next call
-	const char* mapName = m_pServerPage->GetMapName();
-	bool valid = UTIL_IsUnquotedCommandArgument( mapName )
-		&& UTIL_CopyString( szMapName, sizeof( szMapName ), mapName );
-	CopyQuotedServerSetting( szHostName, sizeof( szHostName ), m_pGameplayPage->GetHostName() );
-	CopyQuotedServerSetting( szPassword, sizeof( szPassword ), m_pGameplayPage->GetPassword() );
+    // The map goes into the command unquoted and must be a whole, safe name; the hostname and
+    // password go inside quotes. GetHostName and GetPassword share one buffer, so copy each before
+    // the next call
+    const char* mapName = m_pServerPage->GetMapName();
+    bool valid = UTIL_IsUnquotedCommandArgument( mapName )
+        && UTIL_CopyString( szMapName, sizeof( szMapName ), mapName );
+    CopyQuotedServerSetting( szHostName, sizeof( szHostName ), m_pGameplayPage->GetHostName() );
+    CopyQuotedServerSetting( szPassword, sizeof( szPassword ), m_pGameplayPage->GetPassword() );
 
-	bool steamNetworking = m_pServerPage->GetSteamNetworkingEnabled();
-	if ( valid )
-	{
-		valid = UTIL_FormatString( szMapCommand, sizeof( szMapCommand ),
-			"disconnect\nsv_lan %d\nsv_use_steam_networking %d\nsetmaster enable\nmaxplayers %i\n"
-			"sv_password \"%s\"\nhostname \"%s\"\ncd fadeout\nmap %s\n",
-			!steamNetworking, steamNetworking, m_pGameplayPage->GetMaxPlayers(), szPassword, szHostName, szMapName );
-	}
+    bool steamNetworking = m_pServerPage->GetSteamNetworkingEnabled();
+    if ( valid )
+    {
+        valid = UTIL_FormatString( szMapCommand, sizeof( szMapCommand ),
+            "disconnect\nsv_lan %d\nsv_use_steam_networking %d\nsetmaster enable\nmaxplayers %i\n"
+            "sv_password \"%s\"\nhostname \"%s\"\ncd fadeout\nmap %s\n",
+            !steamNetworking, steamNetworking, m_pGameplayPage->GetMaxPlayers(), szPassword, szHostName, szMapName );
+    }
 
-	// The dialog stays open so that the values can be corrected
-	if ( !valid )
-	{
-		return false;
-	}
+    // The dialog stays open so that the values can be corrected
+    if ( !valid )
+    {
+        return false;
+    }
 
-	BaseClass::OnOK();
+    BaseClass::OnOK();
 
 	if ( m_bBotsEnabled )
 	{
@@ -293,7 +293,7 @@ bool CCreateMultiplayerGameDialog::StartServer()
 		engine->pfnClientCmd( "mp_limitteams 0\n" );
 	}
 
-	return true;
+    return true;
 }
 
 //-----------------------------------------------------------------------------

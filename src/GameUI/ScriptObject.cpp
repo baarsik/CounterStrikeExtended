@@ -156,12 +156,12 @@ void UTIL_StripInvalidCharacters( char* text )
 	output[0] = 0;
 	for ( const char* src = text; *src; src++ )
 	{
-		if ( *src != '%' )
+        if ( *src != '%' )
 			*dest++ = *src;
 	}
 	*dest = 0;
 	strcpy( text, output );
-	UTIL_StripQuotedCommandBreaks( text );
+    UTIL_StripQuotedCommandBreaks( text );
 }
 
 void FixupString( char* text )
@@ -330,19 +330,19 @@ void CScriptObject::WriteToConfig()
 		break;
 	}
 
-	// The cvar name goes into the command unquoted; the value goes inside quotes
-	// and UTIL_StripInvalidCharacters already removed its quotes and line breaks
-	if ( !UTIL_IsUnquotedCommandArgument( cvarname ) )
-	{
-		return;
-	}
+    // The cvar name goes into the command unquoted; the value goes inside quotes
+    // and UTIL_StripInvalidCharacters already removed its quotes and line breaks
+    if ( !UTIL_IsUnquotedCommandArgument( cvarname ) )
+    {
+        return;
+    }
 
-	std::string command = bSetInfo ? "setinfo " : "";
-	command += cvarname;
-	command += " \"";
-	command += valueText;
-	command += "\"\n";
-	engine->pfnClientCmd( const_cast<char*>( command.c_str() ) );
+    std::string command = bSetInfo ? "setinfo " : "";
+    command += cvarname;
+    command += " \"";
+    command += valueText;
+    command += "\"\n";
+    engine->pfnClientCmd( const_cast<char*>( command.c_str() ) );
 }
 
 objtype_t CScriptObject::GetType( char* typeName )

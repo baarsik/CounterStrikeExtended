@@ -101,11 +101,11 @@ void CHudStatusBar::ParseStatusString(int line, bool updatePlayerState)
 					*dst++ = *src++;
 					continue;
 				}
-				// A trailing % has no descriptor; stepping over it would pass the terminator
-				if (type == 0)
-				{
-					break;
-				}
+                // A trailing % has no descriptor; stepping over it would pass the terminator
+                if (type == 0)
+                {
+                    break;
+                }
 
 				// move over descriptor, then get and move over the index
 				index = atoi(++src);
@@ -118,11 +118,11 @@ void CHudStatusBar::ParseStatusString(int line, bool updatePlayerState)
 				switch (type)
 				{
 				case 'p':
-					if (value < 1 || value > MAX_PLAYERS)
-					{
-						strcpy(replacement, "******");
-						break;
-					}
+                    if (value < 1 || value > MAX_PLAYERS)
+                    {
+                        strcpy(replacement, "******");
+                        break;
+                    }
 					gEngfuncs.pfnGetPlayerInfo(value, &g_PlayerInfoList[value]);
 					if (g_PlayerInfoList[value].name)
 					{
@@ -151,13 +151,13 @@ void CHudStatusBar::ParseStatusString(int line, bool updatePlayerState)
 				case 'h':
 					message = TextMessageGet("Health");
 					if (message)
-					{
-						strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
-					}
+                    {
+                        strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
+                    }
 					else
-					{
+                    {
 						strcpy(replacement, "Health");
-					}
+                    }
 					break;
 				case 'c':
 					switch (value)
@@ -165,35 +165,35 @@ void CHudStatusBar::ParseStatusString(int line, bool updatePlayerState)
 					case 1:
 						message = TextMessageGet("Friend");
 						if (message)
-						{
-							strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
-						}
+                        {
+                            strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
+                        }
 						else
-						{
+                        {
 							strcpy(replacement, "Friend");
-						}
+                        }
 						break;
 					case 2:
 						message = TextMessageGet("Enemy");
 						if (message)
-						{
-							strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
-						}
+                        {
+                            strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
+                        }
 						else
-						{
+                        {
 							strcpy(replacement, "Enemy");
-						}
+                        }
 						break;
 					case 3:
 						message = TextMessageGet("Hostage");
 						if (message)
-						{
-							strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
-						}
+                        {
+                            strncpy(replacement, message->pMessage, sizeof(replacement) - 1);
+                        }
 						else
-						{
+                        {
 							strcpy(replacement, "Hostage");
-						}
+                        }
 						break;
 					}
 					break;

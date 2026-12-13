@@ -231,10 +231,10 @@ Panel* BuildGroup::FieldNameTaken( const char* fieldName )
 //-----------------------------------------------------------------------------
 void BuildGroup::GetNewFieldName( char* newFieldName, Panel* newPanel )
 {
-	// a longer class name is cut to fit
-	char defaultName[25];
-	strncpy( defaultName, newPanel->GetClassName(), sizeof( defaultName ) - 1 );
-	defaultName[sizeof( defaultName ) - 1] = 0;
+    // a longer class name is cut to fit
+    char defaultName[25];
+    strncpy( defaultName, newPanel->GetClassName(), sizeof( defaultName ) - 1 );
+    defaultName[sizeof( defaultName ) - 1] = 0;
 
 	int axisPos = 1;
 	while ( true )

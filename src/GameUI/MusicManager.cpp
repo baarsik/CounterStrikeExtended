@@ -22,10 +22,10 @@ EXPOSE_SINGLE_INTERFACE( MusicManager, IMusicManager, "MusicManager001" );
 template <size_t BufferSize>
 static void LoadTrackPath( char ( &buffer )[BufferSize], const char* path )
 {
-	if ( !UTIL_IsUnquotedCommandArgument( path ) || !UTIL_CopyString( buffer, BufferSize, path ) )
-	{
-		buffer[0] = '\0';
-	}
+    if ( !UTIL_IsUnquotedCommandArgument( path ) || !UTIL_CopyString( buffer, BufferSize, path ) )
+    {
+        buffer[0] = '\0';
+    }
 }
 
 MusicManager::MusicManager()
@@ -62,22 +62,22 @@ void MusicManager::Init()
 		if ( playlist->GetInt( "Version", 1 ) > 1 )
 			m_useLoopingInfo = true;
 
-		LoadTrackPath( m_tracks[TRACKTYPE_SPLASH].t_path, playlist->GetString( "Splash" ) );
+        LoadTrackPath( m_tracks[TRACKTYPE_SPLASH].t_path, playlist->GetString( "Splash" ) );
 		m_tracks[TRACKTYPE_SPLASH].looping = playlist->GetInt( "SplashLoop", 1 ) != 0;
 
-		LoadTrackPath( m_tracks[TRACKTYPE_ROUNDWIN].t_path, playlist->GetString( "RoundWin" ) );
+        LoadTrackPath( m_tracks[TRACKTYPE_ROUNDWIN].t_path, playlist->GetString( "RoundWin" ) );
 		m_tracks[TRACKTYPE_ROUNDWIN].looping = playlist->GetInt( "RoundWinLoop", 0 ) != 0;
 
-		LoadTrackPath( m_tracks[TRACKTYPE_ROUNDLOSE].t_path, playlist->GetString( "RoundLose" ) );
+        LoadTrackPath( m_tracks[TRACKTYPE_ROUNDLOSE].t_path, playlist->GetString( "RoundLose" ) );
 		m_tracks[TRACKTYPE_ROUNDLOSE].looping = playlist->GetInt( "RoundLoseLoop", 0 ) != 0;
 
-		LoadTrackPath( m_tracks[TRACKTYPE_MATCHWIN].t_path, playlist->GetString( "MatchWin" ) );
+        LoadTrackPath( m_tracks[TRACKTYPE_MATCHWIN].t_path, playlist->GetString( "MatchWin" ) );
 		m_tracks[TRACKTYPE_MATCHWIN].looping = playlist->GetInt( "MatchWinLoop", 0 ) != 0;
 
-		LoadTrackPath( m_tracks[TRACKTYPE_MATCHLOSE].t_path, playlist->GetString( "MatchLose" ) );
+        LoadTrackPath( m_tracks[TRACKTYPE_MATCHLOSE].t_path, playlist->GetString( "MatchLose" ) );
 		m_tracks[TRACKTYPE_MATCHLOSE].looping = playlist->GetInt( "MatchLoseLoop", 0 ) != 0;
 
-		LoadTrackPath( m_tracks[TRACKTYPE_CREDITS].t_path, playlist->GetString( "Credits" ) );
+        LoadTrackPath( m_tracks[TRACKTYPE_CREDITS].t_path, playlist->GetString( "Credits" ) );
 		m_tracks[TRACKTYPE_CREDITS].looping = playlist->GetInt( "CreditsLoop", 1 ) != 0;
 	}
 

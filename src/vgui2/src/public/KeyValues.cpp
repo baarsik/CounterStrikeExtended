@@ -59,21 +59,21 @@ static char* TerminateToken( int len )
 //-----------------------------------------------------------------------------
 static unsigned char ReadTokenChar( char** buffer )
 {
-	const unsigned char ch = (unsigned char)**buffer;
+    const unsigned char ch = (unsigned char)**buffer;
 
-	if ( ch != 0 )
-	{
-		( *buffer )++;
-	}
+    if ( ch != 0 )
+    {
+        ( *buffer )++;
+    }
 
-	return ch;
+    return ch;
 }
 
 static char* ReadQuotedToken( char** buffer, int len )
 {
 	for ( ;; )
 	{
-		unsigned char ch = ReadTokenChar( buffer );
+        unsigned char ch = ReadTokenChar( buffer );
 
 		if ( ch == 0 || ch == '"' )
 		{
@@ -82,7 +82,7 @@ static char* ReadQuotedToken( char** buffer, int len )
 
 		if ( ch == '\\' )
 		{
-			ch = ReadTokenChar( buffer );
+            ch = ReadTokenChar( buffer );
 
 			if ( ch == 'n' )
 			{
@@ -101,7 +101,7 @@ static char* ReadQuotedToken( char** buffer, int len )
 		{
 			for ( ;; )
 			{
-				unsigned char skip = ReadTokenChar( buffer );
+                unsigned char skip = ReadTokenChar( buffer );
 
 				if ( skip == 0 || skip == '"' )
 				{
@@ -110,7 +110,7 @@ static char* ReadQuotedToken( char** buffer, int len )
 
 				if ( skip == '\\' )
 				{
-					ReadTokenChar( buffer );
+                    ReadTokenChar( buffer );
 				}
 			}
 
@@ -171,7 +171,7 @@ static char* ReadToken( char** buffer )
 
 		for ( ;; )
 		{
-			current = (signed char)ReadTokenChar( buffer );
+            current = (signed char)ReadTokenChar( buffer );
 
 			if ( !isspace( current ) )
 			{
@@ -189,7 +189,7 @@ static char* ReadToken( char** buffer )
 			return ReadUnquotedToken( buffer, (unsigned char)current, 0 );
 		}
 
-		unsigned char next = ReadTokenChar( buffer );
+        unsigned char next = ReadTokenChar( buffer );
 
 		if ( next == '/' )
 		{
@@ -197,7 +197,7 @@ static char* ReadToken( char** buffer )
 
 			do
 			{
-				ch = (signed char)ReadTokenChar( buffer );
+                ch = (signed char)ReadTokenChar( buffer );
 			}
 			while ( ch > 0 && ch != '\n' );
 
@@ -582,10 +582,10 @@ KeyValues* KeyValues::FindKey( const char* keyName, bool bCreate )
 	{
 		int len = (int)( slash - keyName );
 
-		// leave room for the terminator
-		if ( len > (int)sizeof( szBuf ) - 1 )
+        // leave room for the terminator
+        if ( len > (int)sizeof( szBuf ) - 1 )
 		{
-			len = (int)sizeof( szBuf ) - 1;
+            len = (int)sizeof( szBuf ) - 1;
 		}
 
 		memcpy( szBuf, keyName, len );

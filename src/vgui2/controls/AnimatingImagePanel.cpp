@@ -68,12 +68,12 @@ void AnimatingImagePanel::LoadAnimation( const char* baseName, int frameCount )
 	m_Frames.RemoveAll();
 	for ( int i = 1; i <= frameCount; i++ )
 	{
-		// stop instead of loading a truncated image name
-		const int length = _snprintf( imageName, sizeof( imageName ), "%s%d", baseName, i );
-		if ( length < 0 || length >= (int)sizeof( imageName ) )
-		{
-			break;
-		}
+        // stop instead of loading a truncated image name
+        const int length = _snprintf( imageName, sizeof( imageName ), "%s%d", baseName, i );
+        if ( length < 0 || length >= (int)sizeof( imageName ) )
+        {
+            break;
+        }
 		AddImage( scheme()->GetImage( imageName, m_bFiltered ) );
 	}
 }

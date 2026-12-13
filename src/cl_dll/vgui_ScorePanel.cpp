@@ -279,7 +279,7 @@ void ScorePanel::Update()
 	{
 		char sz[MAX_SERVERNAME_LENGTH + 16];
 		sprintf(sz, "%s", gViewPort->m_szServerName );
-		m_TitleLabel.setText("%s", sz);
+        m_TitleLabel.setText("%s", sz);
 	}
 
 	m_iRows = 0;
@@ -717,8 +717,8 @@ void ScorePanel::FillGrid()
 
 					if ( m_iIsATeam[row] == TEAM_SPECTATORS )
 					{
-						snprintf( sz2, sizeof( sz2 ), "%s",
-							CHudTextMessage::BufferedLocaliseTextString( "#Spectators" ) );
+                        snprintf( sz2, sizeof( sz2 ), "%s",
+                            CHudTextMessage::BufferedLocaliseTextString( "#Spectators" ) );
 					}
 					else
 					{

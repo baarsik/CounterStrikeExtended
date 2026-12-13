@@ -88,15 +88,15 @@ void CHudStatusBar :: ParseStatusString( int line_num )
 	char *dst = m_szStatusBar[line_num];
 
 	char *src_start = src, *dst_start = dst;
-	// The last byte of the bar line is kept for its terminator
-	constexpr int MAX_STATUSBAR_CHARS = MAX_STATUSTEXT_LENGTH - 1;
+    // The last byte of the bar line is kept for its terminator
+    constexpr int MAX_STATUSBAR_CHARS = MAX_STATUSTEXT_LENGTH - 1;
 
 	while ( *src != 0 )
 	{
 		while ( *src == '\n' )
 			src++;  // skip over any newlines
 
-		if ( ((src - src_start) >= MAX_STATUSTEXT_LENGTH) || ((dst - dst_start) >= MAX_STATUSBAR_CHARS) )
+        if ( ((src - src_start) >= MAX_STATUSTEXT_LENGTH) || ((dst - dst_start) >= MAX_STATUSBAR_CHARS) )
 			break;
 
 		int index = atoi( src );
@@ -112,10 +112,10 @@ void CHudStatusBar :: ParseStatusString( int line_num )
 			// copy the text, char by char, until we hit a % or a \n
 			while ( *src != '\n' && *src != 0 )
 			{
-				if ( (dst - dst_start) >= MAX_STATUSBAR_CHARS )
-				{
-					break;
-				}
+                if ( (dst - dst_start) >= MAX_STATUSBAR_CHARS )
+                {
+                    break;
+                }
 
 				if ( *src != '%' )
 				{  // just copy the character
@@ -135,11 +135,11 @@ void CHudStatusBar :: ParseStatusString( int line_num )
 						continue;
 					}
 
-					// A trailing % has no descriptor; stepping over it would pass the terminator
-					if ( valtype == 0 )
-					{
-						break;
-					}
+                    // A trailing % has no descriptor; stepping over it would pass the terminator
+                    if ( valtype == 0 )
+                    {
+                        break;
+                    }
 
 					// move over descriptor, then get and move over the index
 					index = atoi( ++src ); 
@@ -152,20 +152,20 @@ void CHudStatusBar :: ParseStatusString( int line_num )
 
 						// get the string to substitute in place of the %XX
 						char szRepString[MAX_PLAYER_NAME_LENGTH];
-						szRepString[0] = 0;
+                        szRepString[0] = 0;
 						switch ( valtype )
 						{
 						case 'p':  // player name
-							if ( indexval < 1 || indexval > MAX_PLAYERS )
-							{
-								strcpy( szRepString, "******" );
-								break;
-							}
+                            if ( indexval < 1 || indexval > MAX_PLAYERS )
+                            {
+                                strcpy( szRepString, "******" );
+                                break;
+                            }
 							gEngfuncs.pfnGetPlayerInfo( indexval, &g_PlayerInfoList[indexval] );
 							if ( g_PlayerInfoList[indexval].name != NULL )
 							{
 								strncpy( szRepString, g_PlayerInfoList[indexval].name, MAX_PLAYER_NAME_LENGTH );
-								szRepString[MAX_PLAYER_NAME_LENGTH - 1] = 0;
+                                szRepString[MAX_PLAYER_NAME_LENGTH - 1] = 0;
 								m_pflNameColors[line_num] = GetClientColor( indexval );
 							}
 							else
@@ -181,11 +181,11 @@ void CHudStatusBar :: ParseStatusString( int line_num )
 							szRepString[0] = 0;
 						}
 
-						for ( char *cp = szRepString; *cp != 0 && ( dst - dst_start ) < MAX_STATUSBAR_CHARS;
-							  cp++, dst++ )
-						{
+                        for ( char *cp = szRepString; *cp != 0 && ( dst - dst_start ) < MAX_STATUSBAR_CHARS;
+                              cp++, dst++ )
+                        {
 							*dst = *cp;
-						}
+                        }
 					}
 				}
 			}
@@ -197,7 +197,7 @@ void CHudStatusBar :: ParseStatusString( int line_num )
 				src++;
 		}
 	}
-	*dst = 0;
+    *dst = 0;
 }
 
 int CHudStatusBar :: Draw( float fTime )
@@ -257,7 +257,7 @@ int CHudStatusBar :: MsgFunc_StatusText( const char *pszName, int iSize, void *p
 
 	int line = READ_BYTE();
 
-	if ( line < 0 || line >= MAX_STATUSBAR_LINES )
+    if ( line < 0 || line >= MAX_STATUSBAR_LINES )
 		return 1;
 
 	strncpy( m_szStatusText[line], READ_STRING(), MAX_STATUSTEXT_LENGTH );
@@ -278,7 +278,7 @@ int CHudStatusBar :: MsgFunc_StatusValue( const char *pszName, int iSize, void *
 	BEGIN_READ( pbuf, iSize );
 
 	int index = READ_BYTE();
-	if ( index < 1 || index >= MAX_STATUSBAR_VALUES )
+    if ( index < 1 || index >= MAX_STATUSBAR_VALUES )
 		return 1; // index out of range
 
 	m_iStatusValues[index] = READ_SHORT();

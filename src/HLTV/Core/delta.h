@@ -106,7 +106,7 @@ int						DELTA_WriteDelta( BitBuffer* stream, unsigned char* from, unsigned char
 							delta_s* pFields, deltacallback_t* header );
 // bufferSize is the byte size of the from and to objects; fields outside it are skipped.
 int						DELTA_ParseDelta( BitBuffer* stream, unsigned char* from, unsigned char* to, delta_s* pFields,
-							int bufferSize );
+                            int bufferSize );
 int						DELTA_TestDelta( unsigned char* from, unsigned char* to, delta_s* pFields );
 
 void					DELTA_AddEncoder( char* name, encoder_t conditionalencode );

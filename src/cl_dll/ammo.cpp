@@ -501,10 +501,10 @@ int CHudAmmo::MsgFunc_AmmoX(const char *pszName, int iSize, void *pbuf)
 	int iIndex = READ_BYTE();
 	int iCount = READ_BYTE();
 
-	if ( iIndex >= MAX_AMMO_TYPES )
-	{
-		return 0;
-	}
+    if ( iIndex >= MAX_AMMO_TYPES )
+    {
+        return 0;
+    }
 
 	gWR.SetAmmo( iIndex, abs(iCount) );
 
@@ -528,10 +528,10 @@ int CHudAmmo::MsgFunc_WeapPickup( const char *pszName, int iSize, void *pbuf )
 	BEGIN_READ( pbuf, iSize );
 	int iIndex = READ_BYTE();
 
-	if ( iIndex >= MAX_WEAPONS )
-	{
-		return 0;
-	}
+    if ( iIndex >= MAX_WEAPONS )
+    {
+        return 0;
+    }
 
 	// Add the weapon to the history
 	gHR.AddToHistory( HISTSLOT_WEAP, iIndex );
@@ -615,10 +615,10 @@ int CHudAmmo::MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf )
 		gHUD.m_fPlayerDead = FALSE;
 	}
 
-	if ( iId >= MAX_WEAPONS )
-	{
-		return 0;
-	}
+    if ( iId >= MAX_WEAPONS )
+    {
+        return 0;
+    }
 
 	WEAPON *pWeapon = gWR.GetWeapon( iId );
 

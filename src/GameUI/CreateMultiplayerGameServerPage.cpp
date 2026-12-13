@@ -133,11 +133,11 @@ void CCreateMultiplayerGameServerPage::LoadMaps( const char* pathID )
 		if ( filter && strstr( mapName, filter ) )
 			continue;
 
-		// The map name goes into the map command unquoted, so names that could add commands are not listed
-		if ( !UTIL_IsUnquotedCommandArgument( mapName ) )
-		{
-			continue;
-		}
+        // The map name goes into the map command unquoted, so names that could add commands are not listed
+        if ( !UTIL_IsUnquotedCommandArgument( mapName ) )
+        {
+            continue;
+        }
 
 		if ( m_MapNames.Find( CUtlSymbol( mapName ) ) == m_MapNames.InvalidIndex() )
 			m_MapNames.Insert( CUtlSymbol( mapName ) );

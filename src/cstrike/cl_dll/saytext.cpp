@@ -260,7 +260,7 @@ void SayTextLine::SetText( wchar_t* text, int client )
 	m_line[MAX_CHARS_PER_LINE - 1] = 0;
 	m_clientIndex = client;
 	m_teamColor = NULL;
-	if ( client <= 0 || client > MAX_PLAYERS )
+    if ( client <= 0 || client > MAX_PLAYERS )
 	{
 		TextRange range = { 0, (int)wcslen( m_line ), NULL };
 		m_textRanges.AddToTail( range );
@@ -294,13 +294,13 @@ void SayTextLine::Colorize()
 			}
 		}
 	}
-	else if ( m_line[0] == COLOR_USEOLDCOLORS && m_clientIndex > 0 && m_clientIndex <= MAX_PLAYERS )
+    else if ( m_line[0] == COLOR_USEOLDCOLORS && m_clientIndex > 0 && m_clientIndex <= MAX_PLAYERS )
 	{
 		const char* name = g_PlayerInfoList[m_clientIndex].name;
 		if ( name )
 		{
-			wchar_t unicodeName[128];
-			vgui2::localize()->ConvertANSIToUnicode( name, unicodeName, sizeof( unicodeName ) );
+            wchar_t unicodeName[128];
+            vgui2::localize()->ConvertANSIToUnicode( name, unicodeName, sizeof( unicodeName ) );
 			wchar_t* found = wcsstr( m_line, unicodeName );
 			if ( found )
 			{
@@ -407,9 +407,9 @@ int ScrollTextUp()
 	if ( *g_sayTextLine[0].GetText() )
 	{
 		char buffer[512];
-		// Leave room for the newline
-		vgui2::localize()->ConvertUnicodeToANSI( g_sayTextLine[0].GetText(), buffer, sizeof( buffer ) - 1 );
-		buffer[sizeof( buffer ) - 2] = 0;
+        // Leave room for the newline
+        vgui2::localize()->ConvertUnicodeToANSI( g_sayTextLine[0].GetText(), buffer, sizeof( buffer ) - 1 );
+        buffer[sizeof( buffer ) - 2] = 0;
 		strcat( buffer, "\n" );
 		char* destination = buffer;
 		for ( char* source = buffer; *source; source++ )
@@ -506,27 +506,27 @@ int CHudSayText::MsgFunc_SendAudio( const char*, int size, void* buffer )
 	char* text = READ_STRING();
 	int pitch = READ_SHORT();
 	FindAudMessage( text, size, pitch );
-	if ( client > 0 && client <= MAX_PLAYERS )
-	{
-		g_PlayerExtraInfo[client].radarflashon = 1;
-		g_PlayerExtraInfo[client].radarflash = gHUD.m_flTime;
-		g_PlayerExtraInfo[client].radarflashes = 22;
-	}
+    if ( client > 0 && client <= MAX_PLAYERS )
+    {
+        g_PlayerExtraInfo[client].radarflashon = 1;
+        g_PlayerExtraInfo[client].radarflash = gHUD.m_flTime;
+        g_PlayerExtraInfo[client].radarflashes = 22;
+    }
 	return 1;
 }
 
 void CHudSayText::EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
 {
-	SayTextLine* string = &g_sayTextLine[line];
+    SayTextLine* string = &g_sayTextLine[line];
 	int width = 0;
-	gHUD.m_VGUI2Print.GetStringSize( string->GetText(), &width, &line_height );
+    gHUD.m_VGUI2Print.GetStringSize( string->GetText(), &width, &line_height );
 	if ( width + 9 < MAX_LINE_WIDTH )
 		return;
 	wchar_t* lastBreak = NULL;
 	int length = LINE_START;
-	for ( wchar_t* scan = string->GetText(); *scan; scan++ )
+    for ( wchar_t* scan = string->GetText(); *scan; scan++ )
 	{
-		if ( *scan == ' ' && scan != string->GetText() )
+        if ( *scan == ' ' && scan != string->GetText() )
 			lastBreak = scan;
 		wchar_t character[2] = { *scan, 0 };
 		int charWidth;
@@ -535,52 +535,52 @@ void CHudSayText::EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
 		if ( length < MAX_LINE_WIDTH + 1 )
 			continue;
 		if ( !lastBreak )
-		{
-			// A first character wider than the line cannot be broken
-			if ( scan == string->GetText() )
-			{
-				return;
-			}
+        {
+            // A first character wider than the line cannot be broken
+            if ( scan == string->GetText() )
+            {
+                return;
+            }
 			lastBreak = scan - 1;
-		}
-		string->Colorize();
+        }
+        string->Colorize();
 		int next;
 		do
 		{
 			for ( next = 0; next < MAX_LINES && *g_sayTextLine[next].GetText(); next++ )
 				;
 			if ( next == MAX_LINES )
-			{
-				// The text moves up with its line, so keep the break at the same offset in it
-				const int breakOffset = (int)( lastBreak - string->GetText() );
-				line -= ScrollTextUp();
-				if ( line < 0 )
-				{
-					return;
-				}
-				string = &g_sayTextLine[line];
-				lastBreak = string->GetText() + breakOffset;
-			}
+            {
+                // The text moves up with its line, so keep the break at the same offset in it
+                const int breakOffset = (int)( lastBreak - string->GetText() );
+                line -= ScrollTextUp();
+                if ( line < 0 )
+                {
+                    return;
+                }
+                string = &g_sayTextLine[line];
+                lastBreak = string->GetText() + breakOffset;
+            }
 		}
 		while ( next == MAX_LINES );
 		wchar_t* output = g_sayTextLine[next].GetText();
-		const int outputLength = (int)wcslen( output );
+        const int outputLength = (int)wcslen( output );
 		if ( *lastBreak == ' ' )
 		{
 			if ( (int)( wcslen( output ) - wcslen( lastBreak ) ) <= MAX_CHARS_PER_LINE )
 			{
-				wcsncat( output, lastBreak, MAX_CHARS_PER_LINE - outputLength - 1 );
+                wcsncat( output, lastBreak, MAX_CHARS_PER_LINE - outputLength - 1 );
 				output[MAX_CHARS_PER_LINE - 1] = 0;
-				g_sayTextLine[next].SetSource(string->GetSource());
+                g_sayTextLine[next].SetSource(string->GetSource());
                 g_sayTextLine[next].Colorize();
 			}
 		}
 		else if ( wcslen( output ) - 2 - wcslen( lastBreak ) <= MAX_CHARS_PER_LINE - 1 )
 		{
-			wcsncat( output, L" ", MAX_CHARS_PER_LINE - outputLength - 1 );
-			wcsncat( output, lastBreak, MAX_CHARS_PER_LINE - wcslen( output ) - 1 );
+            wcsncat( output, L" ", MAX_CHARS_PER_LINE - outputLength - 1 );
+            wcsncat( output, lastBreak, MAX_CHARS_PER_LINE - wcslen( output ) - 1 );
 			output[MAX_CHARS_PER_LINE - 1] = 0;
-			g_sayTextLine[next].SetSource(string->GetSource());
+            g_sayTextLine[next].SetSource(string->GetSource());
                 g_sayTextLine[next].Colorize();
 		}
 		*lastBreak = 0;
@@ -700,8 +700,8 @@ void CHudSayText::SayTextPrint( const char* text, int, int client, char* arg1, c
 	{
 		_snwprintf( finalBuffer, ARRAYSIZE( finalBuffer ), localized,
 			unicodeArgs[0], unicodeArgs[1], unicodeArgs[2], unicodeArgs[3] );
-		// A truncated result is not terminated
-		finalBuffer[ARRAYSIZE( finalBuffer ) - 1] = 0;
+        // A truncated result is not terminated
+        finalBuffer[ARRAYSIZE( finalBuffer ) - 1] = 0;
 	}
 	g_sayTextLine[line].SetText(finalBuffer, client);
     {
@@ -761,7 +761,7 @@ int CHudSayText::MsgFunc_SayText( const char*, int size, void* buffer )
 	{
 		const char* argument = READ_STRING();
 		if ( !i && !*argument )
-			argument = client > 0 && client <= MAX_PLAYERS ? g_PlayerInfoList[client].name : "";
+            argument = client > 0 && client <= MAX_PLAYERS ? g_PlayerInfoList[client].name : "";
 		if ( !argument )
 			argument = "";
 		args[i] = new char[strlen( argument ) + 1];

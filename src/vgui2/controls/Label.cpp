@@ -1048,19 +1048,19 @@ void Label::ApplySettings( KeyValues* settings )
 		{
 			// it's a variable, set it to be a special variable localized string
 			char token[256];
-			const int tokenLength = _snprintf( token, sizeof( token ), "#var_%s", text );
-			if ( tokenLength >= 0 && tokenLength < (int)sizeof( token ) )
-			{
-				wchar_t unicodeVariable[256];
-				localize()->ConvertANSIToUnicode( text, unicodeVariable, sizeof( unicodeVariable ) );
-				localize()->AddString( token + 1, unicodeVariable, "" );
-				SetText( token );
-			}
-			else
-			{
-				// too long for a variable token; show it as plain text instead of a truncated token that could collide
-				SetText( text );
-			}
+            const int tokenLength = _snprintf( token, sizeof( token ), "#var_%s", text );
+            if ( tokenLength >= 0 && tokenLength < (int)sizeof( token ) )
+            {
+                wchar_t unicodeVariable[256];
+                localize()->ConvertANSIToUnicode( text, unicodeVariable, sizeof( unicodeVariable ) );
+                localize()->AddString( token + 1, unicodeVariable, "" );
+                SetText( token );
+            }
+            else
+            {
+                // too long for a variable token; show it as plain text instead of a truncated token that could collide
+                SetText( text );
+            }
 		}
 		else
 		{

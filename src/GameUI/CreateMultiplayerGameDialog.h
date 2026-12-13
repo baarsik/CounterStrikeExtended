@@ -26,13 +26,13 @@ public:
 	~CCreateMultiplayerGameDialog() override;
 
 protected:
-	void OnCommand( const char* command ) override;
+    void OnCommand( const char* command ) override;
 	void OnOK() override;
 	void OnClose() override;
 	void SetTitle( const char* title, bool surfaceTitle ) override;
 
 private:
-	bool StartServer();
+    bool StartServer();
 
 	CCreateMultiplayerGameServerPage*		m_pServerPage;
 	CCreateMultiplayerGameGameplayPage*	m_pGameplayPage;

@@ -435,20 +435,20 @@ unsigned char* BSPModel::DecompressVis( unsigned char* in )
 	static unsigned char decompressed[MaximumVisibilityRowBytes];
 	unsigned char* out;
 	unsigned char* end;
-	int rowBytes;
+    int rowBytes;
 	int c;
 
 	if ( in == NULL )
 		return mod_novis;
 
-	rowBytes = ( model.numleafs + 7 ) >> 3;
-	if ( rowBytes <= 0 || rowBytes > MaximumVisibilityRowBytes )
-	{
-		return mod_novis;
-	}
+    rowBytes = ( model.numleafs + 7 ) >> 3;
+    if ( rowBytes <= 0 || rowBytes > MaximumVisibilityRowBytes )
+    {
+        return mod_novis;
+    }
 
 	out = decompressed;
-	end = decompressed + rowBytes;
+    end = decompressed + rowBytes;
 	while ( 1 )
 	{
 		if ( *in != 0 )
@@ -462,11 +462,11 @@ unsigned char* BSPModel::DecompressVis( unsigned char* in )
 
 		c = in[1];
 		in += 2;
-		// Encoders may pad the last zero run past the row; never write beyond it.
-		while ( c != 0 && out < end )
+        // Encoders may pad the last zero run past the row; never write beyond it.
+        while ( c != 0 && out < end )
 		{
-			*out++ = 0;
-			c--;
+            *out++ = 0;
+            c--;
 		}
 
 		if ( out >= end )
@@ -480,10 +480,10 @@ void BSPModel::DecompressPVS( unsigned char* in, unsigned char* decompressed, in
 	unsigned char* end;
 	int c;
 
-	if ( byteCount <= 0 || byteCount > MaximumVisibilityRowBytes )
-	{
-		return;
-	}
+    if ( byteCount <= 0 || byteCount > MaximumVisibilityRowBytes )
+    {
+        return;
+    }
 
 	out = decompressed;
 	end = decompressed + byteCount;
@@ -502,11 +502,11 @@ void BSPModel::DecompressPVS( unsigned char* in, unsigned char* decompressed, in
 
 			c = in[1];
 			in += 2;
-			// Encoders may pad the last zero run past the row; never write beyond it.
-			while ( c != 0 && out < end )
+            // Encoders may pad the last zero run past the row; never write beyond it.
+            while ( c != 0 && out < end )
 			{
-				*out++ = 0;
-				c--;
+                *out++ = 0;
+                c--;
 			}
 
 			if ( out >= end )

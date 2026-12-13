@@ -78,13 +78,13 @@ void CCvarTextEntry::ApplyChanges( bool immediate )
 	}
 	else
 	{
-		// The text goes inside quotes, which it must not close or end with a line break
-		UTIL_StripQuotedCommandBreaks( text );
+        // The text goes inside quotes, which it must not close or end with a line break
+        UTIL_StripQuotedCommandBreaks( text );
 		char command[256];
-		if ( !text[0] || !UTIL_FormatString( command, sizeof( command ), "%s \"%s\"\n", m_pszCvarName, text ) )
-		{
-			return;
-		}
+        if ( !text[0] || !UTIL_FormatString( command, sizeof( command ), "%s \"%s\"\n", m_pszCvarName, text ) )
+        {
+            return;
+        }
 		engine->pfnClientCmd( command );
 	}
 

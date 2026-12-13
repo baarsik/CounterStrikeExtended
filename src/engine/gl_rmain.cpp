@@ -1199,14 +1199,14 @@ model_t* R_LoadMapSprite( const char* filename )
 			return NULL;
 		}
 
-		constexpr int MAP_IMAGE_BYTES_PER_PIXEL = 4; // RGBA
+        constexpr int MAP_IMAGE_BYTES_PER_PIXEL = 4; // RGBA
 
-		width = 0;
-		height = 0;
+        width = 0;
+        height = 0;
 		LoadBMP8( file, &palette, &numcolors, &indexed, &width, &height );
-		// The RGBA conversion below writes width * height pixels into the fixed map image buffer.
-		if ( !indexed || !palette || width <= 0 || height <= 0
-			 || static_cast<long long>( width ) * height * MAP_IMAGE_BYTES_PER_PIXEL > MAP_IMAGE_SIZE )
+        // The RGBA conversion below writes width * height pixels into the fixed map image buffer.
+        if ( !indexed || !palette || width <= 0 || height <= 0
+             || static_cast<long long>( width ) * height * MAP_IMAGE_BYTES_PER_PIXEL > MAP_IMAGE_SIZE )
 		{
 			Con_Printf( "Error loading %s\n", path );
 			Mem_Free( pixels );

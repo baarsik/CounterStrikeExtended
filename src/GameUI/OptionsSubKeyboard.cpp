@@ -483,14 +483,14 @@ void COptionsSubKeyboard::SaveCurrentBindings()
 //-----------------------------------------------------------------------------
 void COptionsSubKeyboard::BindKey( const char* key, const char* binding )
 {
-	// Both go inside quotes; ';' stays allowed so that bindings such as "+attack;wait" still work
-	if ( !UTIL_IsQuotedCommandArgument( key ) || !UTIL_IsQuotedCommandArgument( binding ) )
-	{
-		return;
-	}
+    // Both go inside quotes; ';' stays allowed so that bindings such as "+attack;wait" still work
+    if ( !UTIL_IsQuotedCommandArgument( key ) || !UTIL_IsQuotedCommandArgument( binding ) )
+    {
+        return;
+    }
 
-	const std::string command = std::string( "bind \"" ) + key + "\" \"" + binding + "\"\n";
-	engine->pfnClientCmd( const_cast<char*>( command.c_str() ) );
+    const std::string command = std::string( "bind \"" ) + key + "\" \"" + binding + "\"\n";
+    engine->pfnClientCmd( const_cast<char*>( command.c_str() ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -498,13 +498,13 @@ void COptionsSubKeyboard::BindKey( const char* key, const char* binding )
 //-----------------------------------------------------------------------------
 void COptionsSubKeyboard::UnbindKey( const char* key )
 {
-	if ( !UTIL_IsQuotedCommandArgument( key ) )
-	{
-		return;
-	}
+    if ( !UTIL_IsQuotedCommandArgument( key ) )
+    {
+        return;
+    }
 
-	const std::string command = std::string( "unbind \"" ) + key + "\"\n";
-	engine->pfnClientCmd( const_cast<char*>( command.c_str() ) );
+    const std::string command = std::string( "unbind \"" ) + key + "\"\n";
+    engine->pfnClientCmd( const_cast<char*>( command.c_str() ) );
 }
 
 void COptionsSubKeyboard::ApplyAllBindings()
@@ -591,16 +591,16 @@ void COptionsSubKeyboard::FillInDefaultBindings()
 		if ( !token[0] )
 			break;
 		char keyname[256];
-		const bool keynameCopied = UTIL_CopyString( keyname, sizeof( keyname ), token );
+        const bool keynameCopied = UTIL_CopyString( keyname, sizeof( keyname ), token );
 		data = engine->COM_ParseFile( data, token );
 		if ( !token[0] )
 			break;
 		char binding[256];
-		// Skip pairs that do not fit instead of overflowing or truncating them
-		if ( !keynameCopied || !UTIL_CopyString( binding, sizeof( binding ), token ) )
-		{
-			continue;
-		}
+        // Skip pairs that do not fit instead of overflowing or truncating them
+        if ( !keynameCopied || !UTIL_CopyString( binding, sizeof( binding ), token ) )
+        {
+            continue;
+        }
 		KeyValues* item = GetItemForBinding( binding );
 		if ( !item )
 			continue;
@@ -655,16 +655,16 @@ void COptionsSubKeyboard::ParseActionDescriptions(bool presentationOnly)
 		if ( !token[0] )
 			break;
 		char binding[256];
-		const bool bindingCopied = UTIL_CopyString( binding, sizeof( binding ), token );
+        const bool bindingCopied = UTIL_CopyString( binding, sizeof( binding ), token );
 		data = engine->COM_ParseFile( data, token );
 		if ( !token[0] )
 			break;
 		char description[256];
-		// Skip pairs that do not fit instead of overflowing or truncating them
-		if ( !bindingCopied || !UTIL_CopyString( description, sizeof( description ), token ) )
-		{
-			continue;
-		}
+        // Skip pairs that do not fit instead of overflowing or truncating them
+        if ( !bindingCopied || !UTIL_CopyString( description, sizeof( description ), token ) )
+        {
+            continue;
+        }
 		if ( description[0] == '=' )
 			continue;
 		// Flag as special header row if binding is "blank"

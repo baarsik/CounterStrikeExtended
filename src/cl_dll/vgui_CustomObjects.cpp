@@ -56,8 +56,8 @@ char *GetTGANameForRes(const char *pszName)
 		i = 320;
 	else
 		i = 640;
-	snprintf(sz, sizeof(sz), pszName, i);
-	snprintf(gd, sizeof(gd), "gfx/vgui/%s.tga", sz);
+    snprintf(sz, sizeof(sz), pszName, i);
+    snprintf(gd, sizeof(gd), "gfx/vgui/%s.tga", sz);
 	return gd;
 }
 
@@ -68,15 +68,15 @@ BitmapTGA *LoadTGAForRes( const char* pImageName )
 {
 	BitmapTGA	*pTGA;
 
-	// The name becomes part of the format GetTGANameForRes expands, and spectator banner names come from
-	// the server; a % in the name would be read as a conversion, so skip the resolution-specific lookup
-	if ( strchr( pImageName, '%' ) )
-	{
-		return NULL;
-	}
+    // The name becomes part of the format GetTGANameForRes expands, and spectator banner names come from
+    // the server; a % in the name would be read as a conversion, so skip the resolution-specific lookup
+    if ( strchr( pImageName, '%' ) )
+    {
+        return NULL;
+    }
 
 	char sz[256];
-	snprintf(sz, sizeof(sz), "%%d_%s", pImageName);
+    snprintf(sz, sizeof(sz), "%%d_%s", pImageName);
 	pTGA = vgui_LoadTGA(GetTGANameForRes(sz));
 
 	return pTGA;
@@ -418,7 +418,7 @@ void CImageLabel::LoadImage(const char * pImageName)
 		// try to load file resolution independent
 
 		char sz[256];
-		snprintf(sz, sizeof(sz), "%s/%s",gEngfuncs.pfnGetGameDirectory(), pImageName );
+        snprintf(sz, sizeof(sz), "%s/%s",gEngfuncs.pfnGetGameDirectory(), pImageName );
 		FileInputStream* fis = new FileInputStream( sz, false );
 		m_pTGA = new BitmapTGA(fis,true);
 		fis->close();

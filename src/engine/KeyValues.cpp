@@ -172,12 +172,12 @@ void KeyValues::FreeAllocatedValue()
 //-----------------------------------------------------------------------------
 static signed char ReadTokenChar( char** buffer )
 {
-	const signed char character = static_cast<signed char>( **buffer );
-	if ( character != 0 )
-	{
-		++*buffer;
-	}
-	return character;
+    const signed char character = static_cast<signed char>( **buffer );
+    if ( character != 0 )
+    {
+        ++*buffer;
+    }
+    return character;
 }
 
 static char* ReadToken( char** buffer )
@@ -190,27 +190,27 @@ static char* ReadToken( char** buffer )
 	{
 		do // eat whitespaces
 		{
-			character = ReadTokenChar( buffer );
+            character = ReadTokenChar( buffer );
 		} while ( std::isspace( character ) );
 		if ( character != '/' )
 			break;	// new token starts here
-		character = ReadTokenChar( buffer );
+        character = ReadTokenChar( buffer );
 		if ( character != '/' )
 		{
 			buf[length++] = '/';
 			break; // a real token starts here
 		}
 		while ( character != '\n' && character > 0 )
-			character = ReadTokenChar( buffer );
+            character = ReadTokenChar( buffer );
 	}
 	if ( character == '"' )
 	{
-		character = ReadTokenChar( buffer );
+        character = ReadTokenChar( buffer );
 		while ( character != '"' && character != 0 )
 		{
 			if ( character == '\\' )
 			{
-				character = ReadTokenChar( buffer );
+                character = ReadTokenChar( buffer );
 				switch ( character )
 				{
 				case '"':
@@ -229,7 +229,7 @@ static char* ReadToken( char** buffer )
 			}
 			if ( length < TOKEN_BUFFER_BYTES )
 				buf[length++] = character; // add char to buffer
-			character = ReadTokenChar( buffer );
+            character = ReadTokenChar( buffer );
 		}
 	}
 	else
@@ -242,7 +242,7 @@ static char* ReadToken( char** buffer )
 					break;
 				if ( length < TOKEN_BUFFER_BYTES )
 					buf[length++] = character; // add char to buffer
-				character = ReadTokenChar( buffer );
+                character = ReadTokenChar( buffer );
 				if ( **buffer == 0 )
 					break;
 			}
