@@ -8,6 +8,7 @@
 #include "client.h"
 #include "image_consistency.h"
 #include "regamedll_movement.h"
+#include "server_status_probe.h"
 #include "fixed_movement_commands.h"
 #include "pm_defs.h"
 #include "common.h"
@@ -211,6 +212,9 @@ static bool cl_fixedMovementRunning = false;
 static unsigned int cl_fixedMovementCommandsSent = 0;
 static cse::FixedMovementWait cl_fixedMovementWait;
 static cse::ReGameDLLMovement cl_reGameDLLMovement;
+// Asks the server for status to find bots and authenticated SteamIDs that faked player info hides from the scoreboard.
+static cvar_t cl_verifyplayers = { "cl_verifyplayers", "1", FCVAR_ARCHIVE };
+static cse::ServerStatusProbe cl_serverStatusProbe;
 cvar_t cl_lw = { "cl_lw", "1", FCVAR_ARCHIVE | FCVAR_USERINFO };
 
 int cl_numvisedicts;
@@ -418,6 +422,7 @@ CL_ClearState
 void CL_ClearState( qboolean clearMemory )
 {
     cl_reGameDLLMovement.Reset();
+    cl_serverStatusProbe.Reset();
     // Input and partial steps from the previous connection must not leak into the next one.
     cl_fixedMovementClock.Reset();
     cl_fixedMovementInput.Reset();
@@ -2047,6 +2052,7 @@ void CL_Init()
 	Cvar_RegisterVariable( &m_rawinput );
 	Cvar_RegisterVariable( &cl_filterstuffcmd );
     Cvar_RegisterVariable(&cl_regamedll_pmove);
+    Cvar_RegisterVariable(&cl_verifyplayers);
     Cvar_RegisterVariable(&cl_movcmd_rate_fixed);
 	Cvar_RegisterVariable( &cl_fixmodelinterpolationartifacts );
 	Cvar_RegisterVariable( &cl_skipvid );
@@ -2929,6 +2935,63 @@ bool CL_ConsumeReGameDLLMovementReply(const char* text) {
         Con_DPrintf("ReGameDLL movement " CSE_REGAMEDLL_MOVEMENT_VERSION " enabled.\n");
     }
     return true;
+}
+
+static void CL_ApplyServerStatus(int slot) {
+    player_info_t& player = cl.players[slot];
+    const cse::ServerStatusPlayer* status = player.name[0] ? cl_serverStatusProbe.Find(player.userid) : nullptr;
+    if (!status) {
+        return;
+    }
+
+    switch (status->kind) {
+    case cse::ServerStatusPlayer::Kind::Bot:
+        if (Q_atoi(Info_ValueForKey(player.userinfo, "*bot")) <= 0) {
+            Info_SetValueForStarKey(player.userinfo, "*bot", "1", sizeof(player.userinfo));
+        }
+        player.m_nSteamID = 0;
+        break;
+    case cse::ServerStatusPlayer::Kind::Steam:
+        player.m_nSteamID = status->steamId;
+        break;
+    case cse::ServerStatusPlayer::Kind::NoSteam:
+        player.m_nSteamID = 0;
+        break;
+    case cse::ServerStatusPlayer::Kind::Unknown:
+        break;
+    }
+}
+
+void CL_ServerStatusPlayerUpdated(int slot) {
+    CL_ApplyServerStatus(slot);
+    if (cl.players[slot].name[0]) {
+        cl_serverStatusProbe.NotePlayer(cl.players[slot].userid, realtime);
+    }
+}
+
+bool CL_ConsumeServerStatusPrint(const char* text) {
+    const bool hide = cl_serverStatusProbe.ConsumePrint(text);
+    if (cl_serverStatusProbe.TakeUpdate()) {
+        for (int slot = 0; slot < MAX_CLIENTS; ++slot) {
+            CL_ApplyServerStatus(slot);
+        }
+    }
+    return hide;
+}
+
+void CL_NoteStatusCommand() {
+    cl_serverStatusProbe.NoteManualRequest(realtime);
+}
+
+void CL_ServerStatusFrame() {
+    if (cl_verifyplayers.value <= 0.0f || cls.state != ca_active || cls.demoplayback || cls.spectator ||
+        cls.passive || cls.netchan.remote_address.type == NA_LOOPBACK) {
+        return;
+    }
+    if (cl_serverStatusProbe.TakeRequest(realtime)) {
+        MSG_WriteByte(&cls.netchan.message, clc_stringcmd);
+        MSG_WriteString(&cls.netchan.message, "status");
+    }
 }
 
 const char* CL_PredictionPhysicsInfo(const char* info, const char* key) {

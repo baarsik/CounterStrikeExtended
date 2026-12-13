@@ -670,6 +670,7 @@ void CL_UpdateUserinfo()
 	player->bottomcolor = Q_atoi( Info_ValueForKey( player->userinfo, "bottomcolor" ) );
 	player->spectator = Q_atoi( Info_ValueForKey( player->userinfo, "*hltv" ) );
 	player->m_nSteamID = _atoi64( Info_ValueForKey( player->userinfo, "*sid" ) );
+    CL_ServerStatusPlayerUpdated(index);
 	if ( !player->userinfo[0] || !player->name[0] )
 		COM_ClearCustomizationList( &player->customdata, true );
 	Steam_UpdateRichPresence();

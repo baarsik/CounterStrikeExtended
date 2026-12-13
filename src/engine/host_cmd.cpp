@@ -285,6 +285,7 @@ void Host_Status_f()
 	{
 		if ( !sv.active )
 		{
+			CL_NoteStatusCommand();
 			Cmd_ForwardToServer();
 			return;
 		}
