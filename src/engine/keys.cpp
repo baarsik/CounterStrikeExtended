@@ -27,7 +27,10 @@
 #include "../public/cse_server_forms_client.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
+#include <unordered_map>
 
 #if !defined(_WIN32)
 #ifndef _snprintf
@@ -395,6 +398,143 @@ void Key_Bind_f() {
     Key_SetBinding(b, cmd);
 }
 
+// With con_shifttoggleconsole 0, Shift keeps a toggleconsole key from running. Only that command counts: matching
+// just its first letters also caught every "toggle ..." binding.
+static bool Key_BindingIsToggleConsole(const char *binding) {
+    constexpr char ToggleConsole[] = "toggleconsole";
+    return !_strnicmp(binding, ToggleConsole, sizeof(ToggleConsole) - 1);
+}
+
+/*
+===================
+Key_Bindlist_f
+
+Prints every key binding in the form bind accepts.
+===================
+*/
+static void Key_Bindlist_f() {
+    int count = 0;
+    for (int keynum = 0; keynum < KEY_BINDING_COUNT; ++keynum) {
+        if (keybindings[keynum] && keybindings[keynum][0]) {
+            Con_Printf("\"%s\" \"%s\"\n", Key_KeynumToString(keynum), keybindings[keynum]);
+            ++count;
+        }
+    }
+    Con_Printf("%i bindings\n", count);
+}
+
+namespace {
+
+// Runs "<name> <value>" right after the current command, so a toggle in the middle of a bound command line takes
+// effect before the commands after it.
+void Key_RunWithValue(const char *name, const char *value) {
+    const std::string command = std::string(name) + " \"" + value + "\"\n";
+    Cbuf_InsertText(command.c_str());
+}
+
+// Numbers compare by value ("1" matches "1.0"), anything else by text.
+bool Key_ToggleValueMatches(const char *current, const char *value) {
+    char *currentEnd = nullptr;
+    char *valueEnd = nullptr;
+    const double currentNumber = std::strtod(current, &currentEnd);
+    const double valueNumber = std::strtod(value, &valueEnd);
+    if (currentEnd != current && !*currentEnd && valueEnd != value && !*valueEnd) {
+        return currentNumber == valueNumber;
+    }
+    return !Q_strcasecmp(current, value);
+}
+
+// The value a command without a cvar takes next, by the whole command line that cycles it.
+std::unordered_map<std::string, int> keyToggleNext;
+
+} // namespace
+
+/*
+===================
+Key_Toggle_f
+
+toggle <cvar>: switches the cvar between 0 and 1.
+toggle <cvar or command> <value1> <value2> [value3...]: moves to the value after the current one, back to the first
+after the last. A cvar goes by its current value, so a change made elsewhere is respected; a command remembers the
+value it got last.
+===================
+*/
+static void Key_Toggle_f() {
+    constexpr int NameArgument = 1;
+    constexpr int FirstValueArgument = 2;
+    constexpr int MinimumValues = 2;
+    const int argc = Cmd_Argc();
+    const char *name = argc > NameArgument ? Cmd_Argv(NameArgument) : "";
+    const cvar_t *cvar = name[0] ? Cvar_FindVar(name) : nullptr;
+    if (argc == FirstValueArgument && cvar) {
+        Key_RunWithValue(name, cvar->value != 0.0f ? "0" : "1");
+        return;
+    }
+    const int valueCount = argc - FirstValueArgument;
+    if (!name[0] || valueCount < MinimumValues) {
+        Con_Printf("toggle <cvar> [value1 value2 ...] : switch a cvar between 0 and 1, or step through values\n");
+        return;
+    }
+    int next = 0;
+    if (cvar) {
+        for (int index = 0; index < valueCount; ++index) {
+            if (Key_ToggleValueMatches(cvar->string, Cmd_Argv(FirstValueArgument + index))) {
+                next = (index + 1) % valueCount;
+                break;
+            }
+        }
+    } else {
+        std::string key;
+        for (int index = NameArgument; index < argc; ++index) {
+            if (index > NameArgument) {
+                key += ' ';
+            }
+            key += Cmd_Argv(index);
+        }
+        int &stored = keyToggleNext[key];
+        next = stored % valueCount;
+        stored = (next + 1) % valueCount;
+    }
+    Key_RunWithValue(name, Cmd_Argv(FirstValueArgument + next));
+}
+
+/*
+===================
+Key_HoldToggle
+
++toggle <cvar or command> [<held> <released>]: one value while the key is held and another once it is released, 1 and
+0 unless given. A key adds its number after the arguments, which is not a value.
+===================
+*/
+static void Key_HoldToggle(bool held) {
+    constexpr int NameArgument = 1;
+    constexpr int HeldArgument = 2;
+    constexpr int ReleasedArgument = 3;
+    constexpr int NameOnly = 2;
+    constexpr int NameAndKey = 3;
+    constexpr int NameAndValues = 4;
+    constexpr int NameValuesAndKey = 5;
+    const int argc = Cmd_Argc();
+    const char *value = nullptr;
+    if (argc == NameOnly || argc == NameAndKey) {
+        value = held ? "1" : "0";
+    } else if (argc == NameAndValues || argc == NameValuesAndKey) {
+        value = Cmd_Argv(held ? HeldArgument : ReleasedArgument);
+    } else {
+        Con_Printf("+toggle <cvar> [held released] : one value while the key is held, another once released\n");
+        return;
+    }
+    Key_RunWithValue(Cmd_Argv(NameArgument), value);
+}
+
+static void Key_PlusToggle_f() {
+    Key_HoldToggle(true);
+}
+
+static void Key_MinusToggle_f() {
+    Key_HoldToggle(false);
+}
+
 /*
 ===================
 Key_Init
@@ -487,6 +627,11 @@ void Key_Init() {
     Cmd_AddCommandWithFlags("bind", Key_Bind_f, CMD_FLAG_PRIVILEGED);
     Cmd_AddCommandWithFlags("unbind", Key_Unbind_f, CMD_FLAG_PRIVILEGED);
     Cmd_AddCommandWithFlags("unbindall", Key_Unbindall_f, CMD_FLAG_PRIVILEGED);
+    Cmd_AddCommand("bindlist", Key_Bindlist_f);
+    // They run what they are given with full rights, so like bind they are not for servers to send.
+    Cmd_AddCommandWithFlags("toggle", Key_Toggle_f, CMD_FLAG_PRIVILEGED);
+    Cmd_AddCommandWithFlags("+toggle", Key_PlusToggle_f, CMD_FLAG_PRIVILEGED);
+    Cmd_AddCommandWithFlags("-toggle", Key_MinusToggle_f, CMD_FLAG_PRIVILEGED);
     Cmd_AddCommand("escape", Key_Escape_f);
 }
 
@@ -726,7 +871,7 @@ void Key_Event(int key, qboolean down) {
             // button commands add keynum as a parm
             _snprintf(cmd, sizeof(cmd), "%s %i\n", kb, key);
             Cbuf_AddText(cmd);
-        } else if (_strnicmp(kb, "toggleconsole", 4) || !keydown[K_SHIFT] || con_shifttoggleconsole.value) {
+        } else if (!Key_BindingIsToggleConsole(kb) || !keydown[K_SHIFT] || con_shifttoggleconsole.value) {
             Cbuf_AddText(kb);
             Cbuf_AddText("\n");
         }

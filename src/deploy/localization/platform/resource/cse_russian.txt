@@ -122,6 +122,7 @@
         "CSE_HttpDownload_Rate" "%s1 · Осталось времени: %s2"
         "CSE_Unit_KBps" "%s1 КБ/с"
         "CSE_Unit_MBps" "%s1 МБ/с"
+        "CSE_Unit_Seconds" "%s1 с"
         // Decimal separator for the sizes and speeds above.
         "CSE_Number_DecimalSeparator" ","
 
@@ -133,5 +134,7 @@
         "CSE_Chat_Say" "Сказать:"
         "CSE_Chat_SayTeam" "Сказать (команде):"
         "CSEInterface_ChatWindow" "Окно чата с историей"
+        "CSEInterface_KillfeedRows" "Строк в ленте убийств"
+        "CSEInterface_KillfeedTime" "Время ленты убийств"
     }
 }

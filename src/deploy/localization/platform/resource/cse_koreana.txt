@@ -123,6 +123,7 @@
         "CSE_HttpDownload_Rate" "%s1 · 남은 시간: %s2"
         "CSE_Unit_KBps" "%s1 KB/s"
         "CSE_Unit_MBps" "%s1 MB/s"
+        "CSE_Unit_Seconds" "%s1초"
         // Decimal separator for the sizes and speeds above.
         "CSE_Number_DecimalSeparator" "."
 
@@ -134,5 +135,7 @@
         "CSE_Chat_Say" "말하기:"
         "CSE_Chat_SayTeam" "말하기 (팀):"
         "CSEInterface_ChatWindow" "기록이 있는 채팅 창"
+        "CSEInterface_KillfeedRows" "킬 피드 줄 수"
+        "CSEInterface_KillfeedTime" "킬 피드 시간"
     }
 }
