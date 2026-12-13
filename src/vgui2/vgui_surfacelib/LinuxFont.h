@@ -97,7 +97,7 @@ public:
 
 private:
 #if !defined( _WIN32 )
-	void GetTreeCharABCWidths( int ch, int& a, int& b, int& c );
+    void GetTreeCharABCWidths(int ch, int& a, int& b, int& c);
 #endif
 	static bool ExtendedABCWidthsCacheLessFunc( const abc_cache_t& lhs, const abc_cache_t& rhs );
 	static bool FontEntryLess( const font_name_entry& a, const font_name_entry& b );
@@ -143,15 +143,14 @@ private:
 #endif
 	CUtlRBTree<abc_cache_t, unsigned short> m_ExtendedABCWidthsCache;
 #if !defined( _WIN32 )
-	// Direct-indexed copies of cached widths for Latin and Cyrillic characters, which HUD text measures for
-	// every character drawn. Allocated on the first lookup; the tree remains the authoritative cache.
-	static constexpr int DIRECT_ABC_CHAR_COUNT = 0x500;
-	struct direct_abc_t
-	{
-		abc_t abc;
-		bool known;
-	};
-	std::vector<direct_abc_t> m_DirectABCWidths;
+    // Direct-indexed copies of cached widths for Latin and Cyrillic characters, which HUD text measures for
+    // every character drawn. Allocated on the first lookup; the tree remains the authoritative cache.
+    static constexpr int DIRECT_ABC_CHAR_COUNT = 0x500;
+    struct direct_abc_t {
+        abc_t abc;
+        bool known;
+    };
+    std::vector<direct_abc_t> m_DirectABCWidths;
 #endif
 
 #if defined( _WIN32 )

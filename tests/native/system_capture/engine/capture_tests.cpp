@@ -4,7 +4,11 @@
 #include <algorithm>
 
 namespace {
-constexpr Uint64 pollInterval = UINT64_C(10000000);
+constexpr Uint64 pollInterval = UINT64_C(50000000);
+// A 100 ms sweep in 0.1 ms steps; native interaction queries stay bounded by the poll interval.
+constexpr int sweepSteps = 1000;
+constexpr Uint64 sweepStep = UINT64_C(100000);
+constexpr int sweepQueries = static_cast<int>(sweepSteps * sweepStep / pollInterval);
 void Tick() {
     scene.ticks += pollInterval;
     g_Game.SleepUntilInput(0);
@@ -204,11 +208,11 @@ void UiEligibilityControls() {
     const int queries = scene.interactionQueries;
     const int setters = scene.calls;
     const int drains = scene.drains;
-    for (int i = 0; i < 1000; ++i) {
-        scene.ticks += 100000;
+    for (int i = 0; i < sweepSteps; ++i) {
+        scene.ticks += sweepStep;
         g_Game.SleepUntilInput(0);
     }
-    CHECK(scene.interactionQueries == queries + 10 && scene.calls == setters && scene.drains == drains);
+    CHECK(scene.interactionQueries == queries + sweepQueries && scene.calls == setters && scene.drains == drains);
     CHECK(inputResets == 0 && !active->CaptureAllowed());
 }
 void FreshMotion() {
@@ -468,11 +472,11 @@ int main(int argc, char **argv) {
     const int writes = scene.calls;
     const int policies = scene.policyWrites;
     const int drains = scene.drains;
-    for (int i = 0; i < 1000; ++i) {
-        scene.ticks += 100000;
+    for (int i = 0; i < sweepSteps; ++i) {
+        scene.ticks += sweepStep;
         g_Game.SleepUntilInput(0);
     }
-    CHECK(scene.interactionQueries == queries + 10);
+    CHECK(scene.interactionQueries == queries + sweepQueries);
     CHECK(scene.calls == writes && scene.policyWrites == policies && scene.drains == drains);
     std::printf("actual capture loops passed checks=%d\n", checks);
     return 0;
