@@ -87,10 +87,12 @@ int CHudNightVision::Draw(float)
 	if (!m_fOn || gEngfuncs.IsSpectateOnly())
 		return 1;
     const cse::nightvision::Style style = cse::nightvision::StyleFromCvar(m_pStyle ? m_pStyle->value : 0.0f);
+    // Only the Classic overlay lights the scene. Phosphor styles skip the light: its green stacks up over frames and
+    // stays visible for 0.1 s after night vision is turned off, when neither the overlay nor the pass covers it.
     if (style == cse::nightvision::Style::Classic || !SubmitPhosphor(style, m_iAlpha)) {
         FillRGBA(0, 0, ScreenWidth, ScreenHeight, 50, 225, 50, m_iAlpha);
+        float radius = (float)(gEngfuncs.pfnRandomLong(0, 50) + 750);
+        EV_HLDM_CreateLight(gHUD.m_vecOrigin, radius, 1, 20, 1, 0.1f);
     }
-	float radius = (float)(gEngfuncs.pfnRandomLong(0, 50) + 750);
-	EV_HLDM_CreateLight(gHUD.m_vecOrigin, radius, 1, 20, 1, 0.1f);
 	return 1;
 }
