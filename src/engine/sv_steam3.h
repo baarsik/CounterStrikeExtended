@@ -7,6 +7,8 @@
 #include "../external/steamworks/isteamgameserver.h"
 #include "../external/steamworks/isteamuser.h"
 #include "../external/steamworks/steamnetworkingfakeip.h"
+#include <map>
+#include <string>
 
 typedef struct client_s client_t;
 
@@ -117,6 +119,10 @@ public:
 	void OnGameRichPresenceJoinRequested( GameRichPresenceJoinRequested_t* result );
 
 private:
+    void SetRichPresence(const char* key, const char* value);
+
+    // Values Steam last accepted, by key. Each write is a blocking call into the Steam client.
+    std::map<std::string, std::string> m_RichPresence;
 	CCallback<CSteam3Client, ClientGameServerDeny_t, false> m_CallbackClientGameServerDeny;
 	CCallback<CSteam3Client, GameServerChangeRequested_t, false> m_CallbackGameServerChangeRequested;
 	CCallback<CSteam3Client, GameOverlayActivated_t, false> m_CallbackGameOverlayActivated;

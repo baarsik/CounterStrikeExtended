@@ -451,14 +451,8 @@ int CounterStrikeViewport::MsgFunc_ScoreInfo( const char*, int size, void* buffe
 		if ( g_PlayerExtraInfo[player].teamnumber < 0 )
 			g_PlayerExtraInfo[player].teamnumber = 0;
 
-		if ( m_pTeamMenu )
-		{
-			m_pTeamMenu->Update( GetMapName(), m_iAllowSpectators != 0,
-				(const char**)m_sTeamNames, m_iNumTeams );
-		}
-		GetAllPlayersInfo();
-		m_pClientScoreBoard->Update( GetServerName(), gHUD.m_Teamplay != 0, m_pSpectatorGUI->IsVisible() );
-		m_pSpectatorGUI->UpdateSpectatorPlayerList();
+        // A round end sends one message per player; rebuild the menus once, on the next tick.
+        m_bScoreInfoPending = true;
 	}
 	return 1;
 }
@@ -585,6 +579,15 @@ void CounterStrikeViewport::HideClientUI()
 //-----------------------------------------------------------------------------
 void CounterStrikeViewport::OnTick()
 {
+    if (m_bScoreInfoPending) {
+        m_bScoreInfoPending = false;
+        if (m_pTeamMenu) {
+            m_pTeamMenu->Update(GetMapName(), m_iAllowSpectators != 0, (const char**)m_sTeamNames, m_iNumTeams);
+        }
+        GetAllPlayersInfo();
+        m_pClientScoreBoard->Update(GetServerName(), gHUD.m_Teamplay != 0, m_pSpectatorGUI->IsVisible());
+        m_pSpectatorGUI->UpdateSpectatorPlayerList();
+    }
 	TeamFortressViewport::OnTick();
 	if ( m_pSpectatorGUI->IsGUIVisible() )
 	{

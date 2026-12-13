@@ -1336,6 +1336,7 @@ void CSteam3Client::Shutdown() {
         SteamAPI_Shutdown();
     }
 #endif
+    m_RichPresence.clear();
     m_bLoggedOn = false;
 }
 
@@ -1451,21 +1452,34 @@ void CSteam3Client::UpdateRichPresence()
 
 	const char* display = g_szRichPresenceOverride[0] != '\0' ? g_szRichPresenceOverride : gameState;
 	const char* statusText = g_szRichPresenceOverride[0] != '\0' ? g_szRichPresenceOverride : status;
-	SteamFriends()->SetRichPresence( "steam_display", display );
-	SteamFriends()->SetRichPresence( "status", statusText );
-	SteamFriends()->SetRichPresence( "steam_player_group", groupName );
-	SteamFriends()->SetRichPresence( "steam_player_group_size", currentPlayers );
-	if ( std::strlen( connectCommand ) <= 1 )
-		SteamFriends()->SetRichPresence( "connect", com_empty_string );
-	else
-		SteamFriends()->SetRichPresence( "connect", connectCommand );
-	SteamFriends()->SetRichPresence( "game:raw_map_name", mapName );
-	SteamFriends()->SetRichPresence(
-		"game:map_name", g_szRichPresenceNiceMap[0] != '\0' ? g_szRichPresenceNiceMap : niceMap );
-	SteamFriends()->SetRichPresence( "game:current_player_count", currentPlayers );
-	SteamFriends()->SetRichPresence( "game:max_player_count", maxPlayers );
-	SteamFriends()->SetRichPresence( "game:server_name", Cvar_VariableString( "hostname" ) );
-	SteamFriends()->SetRichPresence( "game:pause_state", pauseState );
+    SetRichPresence("steam_display", display);
+    SetRichPresence("status", statusText);
+    SetRichPresence("steam_player_group", groupName);
+    SetRichPresence("steam_player_group_size", currentPlayers);
+    if (std::strlen(connectCommand) <= 1) {
+        SetRichPresence("connect", com_empty_string);
+    } else {
+        SetRichPresence("connect", connectCommand);
+    }
+    SetRichPresence("game:raw_map_name", mapName);
+    SetRichPresence("game:map_name", g_szRichPresenceNiceMap[0] != '\0' ? g_szRichPresenceNiceMap : niceMap);
+    SetRichPresence("game:current_player_count", currentPlayers);
+    SetRichPresence("game:max_player_count", maxPlayers);
+    SetRichPresence("game:server_name", Cvar_VariableString("hostname"));
+    SetRichPresence("game:pause_state", pauseState);
+}
+
+void CSteam3Client::SetRichPresence(const char* key, const char* value) {
+    // Player info updates resend mostly unchanged values; skip the Steam call for those.
+    const auto sent = m_RichPresence.find(key);
+    if (sent != m_RichPresence.end() && sent->second == value) {
+        return;
+    }
+    if (SteamFriends()->SetRichPresence(key, value)) {
+        m_RichPresence[key] = value;
+    } else if (sent != m_RichPresence.end()) {
+        m_RichPresence.erase(sent);
+    }
 }
 
 void CSteam3Client::ActivateInputSet( bool inMenu )
@@ -1594,6 +1608,7 @@ void CSteam3Client::InitClient()
 	}
 	if ( !SteamAPI_Init() )
 		Sys_Error( "Failed to initalize authentication interface. Exiting...\n" );
+    m_RichPresence.clear();
 	if ( SteamInput() )
 		SteamInput()->Init( false );
 	m_bLogOnResult = false;
