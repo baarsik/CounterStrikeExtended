@@ -19,6 +19,9 @@ The `night-vision-policy-*` cases compile `src/engine/night_vision_policy.h` and
   fade's light adds to the luminance the tube amplifies (dark and modulate fades add none), how adaptation
   does not darken while a bright fade raises the measurement, and the adaptation weights, including zero and
   very long steps.
+- `stay-out`, `hold-cap`: the hold's bounds. Under a stay-out tint, walking from daylight into the dark,
+  adaptation follows the scene at the normal darkening rate and the gain recovers. A fade that wears off holds
+  adaptation for at most the longest stock flashbang (`kMaximumFadeHoldSeconds`); a new fade holds again.
 - `sanitize`, `slot`, `clock`: request validation, request lifetime (submitted frame and the next one)
   and adaptation resets after gaps, size changes and explicit resets.
 - `query`, `frame`: optional interface validation and the per-frame values handed to the renderers.
@@ -45,6 +48,7 @@ Each `night-vision-gl-*` case compares read-back pixels with the policy function
 - `adaptation`: a second frame without reset uses the brightening weight to move toward the new measurement.
 - `fade`: a bright fade raises the measurement and its light enters the tube, so the result glares brighter.
 - `fade-hold`: while a bright fade fades, adaptation holds at the flash; once the fade is gone it darkens.
+- `fade-release`: the same weaker fade without the hold (stay-out, or past the cap) lets adaptation darken.
 - `glare-green`, `glare-white`: a dark scene at full gain, then a fade at 0.3 opacity before adaptation moves,
   saturates toward the ramp highlight.
 - `halo`: a white square glows into the black around it, and the glow is gone 48 pixels away.

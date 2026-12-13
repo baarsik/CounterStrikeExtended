@@ -231,6 +231,7 @@ void TestFadeHold() {
     nv::Frame frame = TestFrame();
     frame.fadeLuminance = WhiteFade.luminance;
     frame.fadeOpacity = WhiteFade.opacity;
+    frame.holdFade = true;
     ApplyGrey(vision, frame, DarkByte);
     frame.resetAdaptation = false;
     frame.fadeOpacity = ModerateFade.opacity;
@@ -242,6 +243,24 @@ void TestFadeHold() {
     frame.fadeOpacity = 0.0f;
     RequireNear(ApplyGrey(vision, frame, DarkByte), Oracle(frame.style, dark), ByteTolerance,
         "Adaptation must darken once the fade is gone");
+    RequireNoGlError();
+    vision.Shutdown();
+}
+
+// Without the hold (a stay-out fade, or a fade past the hold cap) adaptation darkens under a bright fade.
+void TestFadeRelease() {
+    NightVisionGl vision;
+    nv::Frame frame = TestFrame();
+    frame.fadeLuminance = WhiteFade.luminance;
+    frame.fadeOpacity = WhiteFade.opacity;
+    ApplyGrey(vision, frame, DarkByte);
+    frame.resetAdaptation = false;
+    frame.fadeOpacity = ModerateFade.opacity;
+    const float dark = Unit(DarkByte);
+    const float measured = nv::MeasuredWithFade(dark, ModerateFade);
+    RequireNear(ApplyGrey(vision, frame, DarkByte),
+        Bytes(Expected(frame.style, measured, nv::LitLuminance(dark, ModerateFade))), ByteTolerance,
+        "Adaptation must darken under a fade that does not hold");
     RequireNoGlError();
     vision.Shutdown();
 }
@@ -586,6 +605,8 @@ void RunCase(const std::string& name) {
         TestFade();
     } else if (name == "fade-hold") {
         TestFadeHold();
+    } else if (name == "fade-release") {
+        TestFadeRelease();
     } else if (name == "glare-green") {
         TestGlare(nv::Style::GreenPhosphor);
     } else if (name == "glare-white") {

@@ -23,6 +23,15 @@ constexpr float kBrightenSeconds = 0.3f;
 constexpr float kDarkenSeconds = 0.6f;
 constexpr float kMaximumStepSeconds = 0.25f;
 
+// The longest stock CS flashbang, from ReGameDLL: Explode3 in dlls/ggrenade.cpp passes damage 4 to RadiusFlash in
+// dlls/combat.cpp, which for a player facing the blast at point blank sends a fade-in held for damage / 1.5 s that
+// then fades over damage * 3 s.
+constexpr float kFlashbangDamage = 4.0f;
+constexpr float kFlashbangHoldSeconds = kFlashbangDamage / 1.5f;
+constexpr float kFlashbangFadeSeconds = kFlashbangDamage * 3.0f;
+// The adaptation hold lasts at most this long after a fade begins: the whole of the longest stock flashbang.
+constexpr float kMaximumFadeHoldSeconds = kFlashbangHoldSeconds + kFlashbangFadeSeconds;
+
 // Halo blurs the bright part of the scene at quarter resolution (33 taps).
 constexpr float kHaloThreshold = 0.8f;
 constexpr float kHaloStrength = 0.6f;
@@ -147,18 +156,56 @@ inline float AdaptationWeight(float seconds, float timeConstant) {
     return 1.0f - std::exp(-(std::min)((std::max)(seconds, 0.0f), kMaximumStepSeconds) / timeConstant);
 }
 
-// One adaptation step toward the measurement. While a bright fade raises the measurement, adaptation brightens but
-// does not darken, so the gain starts to recover only once the flash has gone.
-inline float Adapt(float previous, float scene, FadeLight fade, float brightenWeight, float darkenWeight) {
+// One adaptation step toward the measurement. While holdFade is set and a bright fade raises the measurement,
+// adaptation brightens but does not darken, so the gain starts to recover only once the flash has gone.
+inline float Adapt(float previous, float scene, FadeLight fade, bool holdFade, float brightenWeight,
+    float darkenWeight) {
     const float measured = MeasuredWithFade(scene, fade);
     if (measured > previous) {
         return previous + (measured - previous) * brightenWeight;
     }
-    if (measured > scene) {
+    if (holdFade && measured > scene) {
         return previous;
     }
     return previous + (measured - previous) * darkenWeight;
 }
+
+// The parts of the engine's screen fade that decide whether the adaptation hold may apply.
+struct FadePhase {
+    // FFADE_STAYOUT: the fade stays until the server replaces it.
+    bool stayOut;
+    // FFADE_OUT: the fade rises toward its colour rather than wearing off.
+    bool fadingOut;
+    // When the fade ends; each new fade message sets a new end.
+    double end;
+};
+
+// Decides whether the adaptation hold may apply. It applies only to a fade that wears off on its own, and only for
+// kMaximumFadeHoldSeconds after that fade begins, so a lasting tint never freezes adaptation.
+class FadeHoldClock {
+public:
+    bool Advance(FadePhase phase, double nowSeconds) {
+        if (phase.stayOut || phase.fadingOut) {
+            valid_ = false;
+            return false;
+        }
+        if (!valid_ || phase.end != end_ || nowSeconds < start_) {
+            valid_ = true;
+            end_ = phase.end;
+            start_ = nowSeconds;
+        }
+        return nowSeconds - start_ < kMaximumFadeHoldSeconds;
+    }
+
+    void Reset() {
+        valid_ = false;
+    }
+
+private:
+    bool valid_ = false;
+    double end_ = 0.0;
+    double start_ = 0.0;
+};
 
 inline std::optional<Request> Sanitize(const Request* request) {
     if (!request || request->size < sizeof(Request) || !std::isfinite(request->exposureEv)) {
@@ -240,13 +287,14 @@ struct Frame {
     bool resetAdaptation;
     float fadeLuminance;
     float fadeOpacity;
+    bool holdFade;
     float grainSeed;
     float grainScale;
 };
 
-inline Frame MakeFrame(const Request& request, const Step& step, FadeLight fade, std::uint64_t frame) {
+inline Frame MakeFrame(const Request& request, const Step& step, FadeLight fade, bool holdFade, std::uint64_t frame) {
     return {static_cast<Style>(request.style), request.exposureEv, step.brightenWeight, step.darkenWeight, step.reset,
-        fade.luminance, fade.opacity, static_cast<float>(frame % kGrainSeedPeriod), 1.0f};
+        fade.luminance, fade.opacity, holdFade, static_cast<float>(frame % kGrainSeedPeriod), 1.0f};
 }
 
 } // namespace nightvision

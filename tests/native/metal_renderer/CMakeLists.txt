@@ -149,8 +149,8 @@ if(CSE_METAL_SANITIZERS)
   target_compile_options(metal_night_vision_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(metal_night_vision_tests PRIVATE -fsanitize=address,undefined)
 endif()
-foreach(case uniform-green uniform-white monochrome adaptation fade fade-hold glare-green glare-white halo grain
-    sub-rectangle resize samples fast-adaptation gl-parity)
+foreach(case uniform-green uniform-white monochrome adaptation fade fade-hold fade-release glare-green glare-white
+    halo grain sub-rectangle resize samples fast-adaptation gl-parity)
   add_test(NAME metal-night-vision-${case} COMMAND metal_night_vision_tests ${case})
   set_tests_properties(metal-night-vision-${case} PROPERTIES TIMEOUT 60)
 endforeach()

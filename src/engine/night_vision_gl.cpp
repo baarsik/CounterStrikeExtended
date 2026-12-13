@@ -66,6 +66,7 @@ uniform float fadeLuminance;
 uniform float fadeOpacity;
 uniform float brightenWeight;
 uniform float darkenWeight;
+uniform bool holdFade;
 uniform bool resetAdaptation;
 
 void main() {
@@ -73,7 +74,7 @@ void main() {
     float scene = Luminance(texture2D(measureTexture, uv).rgb);
     float measured = max(scene, scene + (fadeLuminance - scene) * fadeOpacity);
     float previous = texture2D(previousTexture, uv).r;
-    float weight = measured > previous ? brightenWeight : (measured > scene ? 0.0 : darkenWeight);
+    float weight = measured > previous ? brightenWeight : (holdFade && measured > scene ? 0.0 : darkenWeight);
     float adapted = resetAdaptation ? measured : previous + (measured - previous) * weight;
     gl_FragColor = vec4(adapted, adapted, adapted, 1.0);
 }
@@ -206,6 +207,7 @@ enum FrameUniform {
     FadeGlow,
     BrightenWeight,
     DarkenWeight,
+    HoldFade,
     ResetAdaptation,
     ExposureEv,
     HaloStep,
@@ -220,8 +222,9 @@ enum FrameUniform {
 };
 
 constexpr std::array<const char*, FrameUniformCount> kFrameUniformNames{
-    "fadeLuminance", "fadeOpacity", "fadeGlow", "brightenWeight", "darkenWeight", "resetAdaptation", "exposureEv",
-    "haloStep", "sceneTexel", "rectangleOrigin", "grainSeed", "grainScale", "rampShadow", "rampMid", "rampHigh"};
+    "fadeLuminance", "fadeOpacity", "fadeGlow", "brightenWeight", "darkenWeight", "holdFade", "resetAdaptation",
+    "exposureEv", "haloStep", "sceneTexel", "rectangleOrigin", "grainSeed", "grainScale", "rampShadow", "rampMid",
+    "rampHigh"};
 
 struct ShaderFunctions {
     PFNGLCREATESHADERPROC createShader = nullptr;
@@ -622,6 +625,7 @@ struct NightVisionGl::Impl {
         shaders.uniform1f(Location(AdaptProgram, FadeOpacity), frame.fadeOpacity);
         shaders.uniform1f(Location(AdaptProgram, BrightenWeight), frame.brightenWeight);
         shaders.uniform1f(Location(AdaptProgram, DarkenWeight), frame.darkenWeight);
+        shaders.uniform1i(Location(AdaptProgram, HoldFade), frame.holdFade);
         shaders.uniform1i(Location(AdaptProgram, ResetAdaptation), frame.resetAdaptation || adaptedEmpty);
         Draw(AdaptProgram, adapted[next]);
         currentAdapted = next;

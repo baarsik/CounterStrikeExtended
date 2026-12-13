@@ -28,6 +28,16 @@ constexpr float ReferenceTimeConstant = 0.3f;
 constexpr float DarkScene = 0.02f;
 constexpr nv::FadeLight ModerateFade{1.0f, 0.3f};
 constexpr float SaturatedTone = 0.98f;
+// Adaptation reached in daylight, a low-alpha white tint a server keeps up, and how many darkening time constants
+// adaptation is given to follow the scene.
+constexpr float DaylightAdaptation = 0.5f;
+constexpr nv::FadeLight StayOutTint{1.0f, 0.1f};
+constexpr float SettleTimeConstants = 3.0f;
+// The gain counts as recovered at this share of the gain the settled measurement gives.
+constexpr float RecoveredGainShare = 0.8f;
+// A fade end time well past the hold cap, and the margin used to probe either side of the cap.
+constexpr double LongFadeEnd = 30.0;
+constexpr double CapMargin = 0.01;
 
 void Require(bool condition, const char* expression, int line) {
     if (!condition) {
@@ -147,16 +157,60 @@ void TestHold() {
     constexpr float Previous = 0.6f;
     constexpr float Weight = 0.5f;
     // Brightening toward a bright fade's measurement still happens.
-    REQUIRE(Near(nv::Adapt(DarkScene, DarkScene, ModerateFade, Weight, Weight),
+    REQUIRE(Near(nv::Adapt(DarkScene, DarkScene, ModerateFade, true, Weight, Weight),
         DarkScene + (nv::MeasuredWithFade(DarkScene, ModerateFade) - DarkScene) * Weight));
     // While the fade raises the measurement, adaptation does not darken.
-    REQUIRE(Near(nv::Adapt(Previous, DarkScene, ModerateFade, Weight, Weight), Previous));
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, ModerateFade, true, Weight, Weight), Previous));
     // Without a fade, or under a dark or modulate fade, it darkens as usual.
     const float darkened = Previous + (DarkScene - Previous) * Weight;
-    REQUIRE(Near(nv::Adapt(Previous, DarkScene, {}, Weight, Weight), darkened));
-    REQUIRE(Near(nv::Adapt(Previous, DarkScene, {0.0f, 1.0f}, Weight, Weight), darkened));
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, {}, true, Weight, Weight), darkened));
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, {0.0f, 1.0f}, true, Weight, Weight), darkened));
     const nv::FadeLight modulate = nv::FadeInput(ByteMaximum, true, ByteMaximum, ByteMaximum, ByteMaximum);
-    REQUIRE(Near(nv::Adapt(Previous, DarkScene, modulate, Weight, Weight), darkened));
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, modulate, true, Weight, Weight), darkened));
+}
+
+// A server tint that stays up does not freeze adaptation: walking from daylight into the dark under it, adaptation
+// follows the scene at the normal darkening rate and the gain recovers.
+void TestStayOut() {
+    nv::FadeHoldClock clock;
+    const nv::FadePhase phase{true, false, LongFadeEnd};
+    const float weight = nv::AdaptationWeight(static_cast<float>(ThirtyHertzStep), nv::kDarkenSeconds);
+    const int steps = static_cast<int>(std::ceil(SettleTimeConstants * nv::kDarkenSeconds / ThirtyHertzStep));
+    float adapted = DaylightAdaptation;
+    for (int step = 1; step <= steps; ++step) {
+        const bool hold = clock.Advance(phase, step * ThirtyHertzStep);
+        REQUIRE(!hold);
+        adapted = nv::Adapt(adapted, DarkScene, StayOutTint, hold, weight, weight);
+    }
+    const float measured = nv::MeasuredWithFade(DarkScene, StayOutTint);
+    const float expected = measured + (DaylightAdaptation - measured) * std::pow(1.0f - weight, steps);
+    REQUIRE(Near(adapted, expected, LooseTolerance));
+    REQUIRE(adapted - measured <= (DaylightAdaptation - measured) * std::exp(-SettleTimeConstants) + LooseTolerance);
+    REQUIRE(nv::Gain(adapted, 0.0f) > nv::Gain(DaylightAdaptation, 0.0f));
+    REQUIRE(nv::Gain(adapted, 0.0f) >= nv::Gain(measured, 0.0f) * RecoveredGainShare);
+    // Fading out toward a colour is not a fade that wears off either.
+    REQUIRE(!clock.Advance({false, true, LongFadeEnd}, 0.0));
+}
+
+// A fade that wears off on its own holds adaptation for at most kMaximumFadeHoldSeconds; a new fade holds again.
+void TestHoldCap() {
+    REQUIRE(nv::kMaximumFadeHoldSeconds >= nv::kFlashbangHoldSeconds + nv::kFlashbangFadeSeconds);
+    REQUIRE(LongFadeEnd > nv::kMaximumFadeHoldSeconds);
+    nv::FadeHoldClock clock;
+    const nv::FadePhase phase{false, false, LongFadeEnd};
+    REQUIRE(clock.Advance(phase, 0.0));
+    REQUIRE(clock.Advance(phase, nv::kFlashbangHoldSeconds + nv::kFlashbangFadeSeconds - CapMargin));
+    const bool released = clock.Advance(phase, nv::kMaximumFadeHoldSeconds);
+    REQUIRE(!released);
+    constexpr float Previous = 0.6f;
+    constexpr float Weight = 0.5f;
+    REQUIRE(Near(nv::Adapt(Previous, DarkScene, ModerateFade, released, Weight, Weight),
+        Previous + (nv::MeasuredWithFade(DarkScene, ModerateFade) - Previous) * Weight));
+    REQUIRE(!clock.Advance(phase, nv::kMaximumFadeHoldSeconds + LongFadeEnd));
+    const nv::FadePhase next{false, false, LongFadeEnd + LongFadeEnd};
+    REQUIRE(clock.Advance(next, nv::kMaximumFadeHoldSeconds + CapMargin));
+    clock.Reset();
+    REQUIRE(clock.Advance(next, LongFadeEnd + LongFadeEnd));
 }
 
 void TestAdaptation() {
@@ -265,12 +319,13 @@ void TestFrame() {
     const nv::Request request{sizeof(nv::Request), static_cast<std::uint32_t>(nv::Style::WhitePhosphor), 0.5f};
     const nv::Step step{0.1f, 0.2f, true};
     const nv::FadeLight fade{0.7f, 0.4f};
-    const nv::Frame frame = nv::MakeFrame(request, step, fade, GrainFrame);
+    const nv::Frame frame = nv::MakeFrame(request, step, fade, true, GrainFrame);
     REQUIRE(frame.style == nv::Style::WhitePhosphor);
     REQUIRE(Near(frame.exposureEv, 0.5f));
     REQUIRE(Near(frame.brightenWeight, 0.1f) && Near(frame.darkenWeight, 0.2f));
     REQUIRE(frame.resetAdaptation);
     REQUIRE(Near(frame.fadeLuminance, 0.7f) && Near(frame.fadeOpacity, 0.4f));
+    REQUIRE(frame.holdFade);
     REQUIRE(Near(frame.grainSeed, static_cast<float>(GrainFrame % nv::kGrainSeedPeriod)));
     REQUIRE(Near(frame.grainScale, 1.0f));
 }
@@ -283,8 +338,8 @@ struct Case {
 constexpr Case Cases[] = {
     {"style", TestStyle}, {"exposure", TestExposure}, {"gain", TestGain}, {"tone", TestTone},
     {"ramp", TestRamp}, {"vignette", TestVignette}, {"grain", TestGrain}, {"fade", TestFade}, {"glow", TestGlow},
-    {"hold", TestHold}, {"adaptation", TestAdaptation}, {"sanitize", TestSanitize}, {"slot", TestSlot},
-    {"clock", TestClock}, {"query", TestQuery}, {"frame", TestFrame},
+    {"hold", TestHold}, {"stay-out", TestStayOut}, {"hold-cap", TestHoldCap}, {"adaptation", TestAdaptation},
+    {"sanitize", TestSanitize}, {"slot", TestSlot}, {"clock", TestClock}, {"query", TestQuery}, {"frame", TestFrame},
 };
 } // namespace
 

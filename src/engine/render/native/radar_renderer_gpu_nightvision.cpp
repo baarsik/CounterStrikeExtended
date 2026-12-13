@@ -5,7 +5,7 @@
 // Uniform packing (radar.metal repeats this table above the night vision functions; depth stays zero because
 // RadarVertex reads it):
 //   effects    = {kTargetBrightness * 2^EV, kMinimumGain, kMaximumGain, kToneShoulder} (bright, composite)
-//              = {fadeLuminance, fadeOpacity, reset, 0} (adapt)
+//              = {fadeLuminance, fadeOpacity, reset, holdFade} (adapt)
 //   effectMode = {effect, brightenWeight, darkenWeight, style} (adapt)
 //              = {effect, fadeGlow, darkenWeight, style} (composite)
 //   color      = {shadow.rgb, kGrainStrength * grainScale}
@@ -214,7 +214,7 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     Uniforms adapt = base;
     adapt.effectMode[0] = kNightVisionAdaptEffect;
     const bool reset = frame.resetAdaptation || state.adaptedEmpty;
-    adapt.effects = {{frame.fadeLuminance, frame.fadeOpacity, reset ? 1.0f : 0.0f, 0}};
+    adapt.effects = {{frame.fadeLuminance, frame.fadeOpacity, reset ? 1.0f : 0.0f, frame.holdFade ? 1.0f : 0.0f}};
     const unsigned next = 1 - state.currentAdapted;
     if (!drawPrivate(state.adapted[next], kAdaptedSide, kAdaptedSide, kNightVisionAdaptEffect, adapt, measure,
         &state.adapted[state.currentAdapted])) {

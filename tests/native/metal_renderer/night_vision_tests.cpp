@@ -269,6 +269,7 @@ void TestFadeHold() {
     nv::Frame frame = TestFrame();
     frame.fadeLuminance = kWhiteFade.luminance;
     frame.fadeOpacity = kWhiteFade.opacity;
+    frame.holdFade = true;
     metal.RenderApplyCenter(Grey(kDarkByte), frame);
     frame.resetAdaptation = false;
     frame.fadeOpacity = kModerateFade.opacity;
@@ -280,6 +281,22 @@ void TestFadeHold() {
     frame.fadeOpacity = 0.0f;
     RequireNear(metal.RenderApplyCenter(Grey(kDarkByte), frame), Oracle(frame.style, dark), kByteTolerance,
         "Adaptation must darken once the fade is gone");
+}
+
+// Without the hold (a stay-out fade, or a fade past the hold cap) adaptation darkens under a bright fade.
+void TestFadeRelease() {
+    MetalFixture metal;
+    nv::Frame frame = TestFrame();
+    frame.fadeLuminance = kWhiteFade.luminance;
+    frame.fadeOpacity = kWhiteFade.opacity;
+    metal.RenderApplyCenter(Grey(kDarkByte), frame);
+    frame.resetAdaptation = false;
+    frame.fadeOpacity = kModerateFade.opacity;
+    const float dark = Unit(kDarkByte);
+    const float measured = nv::MeasuredWithFade(dark, kModerateFade);
+    RequireNear(metal.RenderApplyCenter(Grey(kDarkByte), frame),
+        Bytes(Expected(frame.style, measured, nv::LitLuminance(dark, kModerateFade))), kByteTolerance,
+        "Adaptation must darken under a fade that does not hold");
 }
 
 // A dark scene adapted to full gain, then a moderate bright fade before adaptation moves: the glare saturates.
@@ -577,7 +594,7 @@ void RequireFrameParity(GlFixture& gl, MetalFixture& metal, const Scene& scene, 
 
 // A reset frame, then a partial adaptation step with exposure compensation, then the same step with grain (the hash
 // must be keyed on the same pixels on both backends), then grain in a sub-rectangle, whose size change restarts
-// adaptation and whose capture must come from the same rows.
+// adaptation and whose capture must come from the same rows, then a bright fade and a weaker held one.
 void TestGlParity() {
     constexpr float kStepExposure = 0.5f;
     constexpr float kParityGrainSeed = 37.0f;
@@ -598,6 +615,11 @@ void TestGlParity() {
     frame.fadeLuminance = kModerateFade.luminance;
     frame.fadeOpacity = kModerateFade.opacity;
     RequireFrameParity(gl, metal, ParityScene(true), frame, {kRectX, kRectY, kRectWidth, kRectHeight}, "fade");
+    // The last frame moved adaptation a kBrightenStep share toward the fade; half of that opacity measures below it
+    // but above the scene, so both backends take the hold branch.
+    frame.holdFade = true;
+    frame.fadeOpacity = kModerateFade.opacity * kBrightenStep / 2.0f;
+    RequireFrameParity(gl, metal, ParityScene(true), frame, {kRectX, kRectY, kRectWidth, kRectHeight}, "fade-hold");
 }
 
 void RunCase(const std::string& name) {
@@ -613,6 +635,8 @@ void RunCase(const std::string& name) {
         TestFade();
     } else if (name == "fade-hold") {
         TestFadeHold();
+    } else if (name == "fade-release") {
+        TestFadeRelease();
     } else if (name == "glare-green") {
         TestGlare(nv::Style::GreenPhosphor);
     } else if (name == "glare-white") {

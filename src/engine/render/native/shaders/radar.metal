@@ -344,7 +344,7 @@ fragment float4 RadarBackdrop(RadarVarying input [[stage_in]], constant RadarUni
 // Phosphor night vision. Mirrors night_vision_policy.h and the OpenGL chain in night_vision_gl.cpp.
 // Uniform packing (radar_renderer_gpu_nightvision.cpp writes the same table; depth stays zero for RadarVertex):
 //   effects    = {kTargetBrightness * 2^EV, kMinimumGain, kMaximumGain, kToneShoulder} (bright, composite)
-//              = {fadeLuminance, fadeOpacity, reset, 0} (adapt)
+//              = {fadeLuminance, fadeOpacity, reset, holdFade} (adapt)
 //   effectMode = {effect, brightenWeight, darkenWeight, style} (adapt)
 //              = {effect, fadeGlow, darkenWeight, style} (composite)
 //   color      = {shadow.rgb, kGrainStrength * grainScale}
@@ -393,7 +393,8 @@ fragment float4 NightVisionAdapt(RadarVarying input [[stage_in]], constant Radar
     float scene = NightVisionLuminance(measure.sample(measureSampling, uv).rgb);
     float measured = max(scene, scene + (u.effects.x - scene) * u.effects.y);
     float previous = previousTexture.sample(previousSampling, uv).r;
-    float weight = measured > previous ? u.effectMode.y : (measured > scene ? 0.0f : u.effectMode.z);
+    float weight = measured > previous ? u.effectMode.y : (u.effects.w != 0 && measured > scene ? 0.0f :
+        u.effectMode.z);
     float adaptedValue = u.effects.z != 0 ? measured : previous + (measured - previous) * weight;
     return float4(adaptedValue, adaptedValue, adaptedValue, 1);
 }

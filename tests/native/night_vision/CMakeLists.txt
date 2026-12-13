@@ -11,7 +11,8 @@ if(MSVC)
 else()
   target_compile_options(night_vision_policy_tests PRIVATE -Wall -Wextra -Werror)
 endif()
-foreach(case style exposure gain tone ramp vignette grain fade glow hold adaptation sanitize slot clock query frame)
+foreach(case style exposure gain tone ramp vignette grain fade glow hold stay-out hold-cap adaptation sanitize slot clock
+    query frame)
   add_test(NAME night-vision-policy-${case} COMMAND night_vision_policy_tests ${case})
 endforeach()
 
@@ -30,8 +31,8 @@ if(EXISTS "${CSE_NIGHTVISION_SDL_LIBRARY}")
   else()
     target_compile_options(night_vision_gl_tests PRIVATE -Wall -Wextra -Werror -Wno-deprecated-declarations)
   endif()
-  foreach(case no-context uniform-green uniform-white monochrome adaptation fade fade-hold glare-green glare-white
-      halo grain sub-rectangle state multisample resize fast-adaptation)
+  foreach(case no-context uniform-green uniform-white monochrome adaptation fade fade-hold fade-release
+      glare-green glare-white halo grain sub-rectangle state multisample resize fast-adaptation)
     add_test(NAME night-vision-gl-${case} COMMAND night_vision_gl_tests ${case})
     set_tests_properties(night-vision-gl-${case} PROPERTIES TIMEOUT 30)
   endforeach()

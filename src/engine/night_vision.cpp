@@ -21,6 +21,7 @@ constexpr char kMetalFailure[] = "Metal night vision pass failed";
 render::NightVisionGl renderer;
 RequestSlot slot;
 AdaptationClock adaptationClock;
+FadeHoldClock fadeHoldClock;
 bool mainView = false;
 // Set by the first failure and kept until Shutdown, so a failing renderer is not retried every frame.
 bool unavailable = false;
@@ -101,7 +102,9 @@ void ApplyToView(int x, int y, int width, int height) {
     const Step step = adaptationClock.Advance(frameNumber, Sys_FloatTime(), width, height);
     const FadeLight fade = FadeInput(V_FadeAlpha(), (cl.sf.fadeFlags & FFADE_MODULATE) != 0, cl.sf.fader,
         cl.sf.fadeg, cl.sf.fadeb);
-    const Frame frame = MakeFrame(*request, step, fade, frameNumber);
+    const FadePhase phase{(cl.sf.fadeFlags & FFADE_STAYOUT) != 0, (cl.sf.fadeFlags & FFADE_OUT) != 0, cl.sf.fadeEnd};
+    const bool holdFade = fadeHoldClock.Advance(phase, cl.time);
+    const Frame frame = MakeFrame(*request, step, fade, holdFade, frameNumber);
     if (render::UsingMetal()) {
 #if defined(CSE_ENABLE_METAL)
         const MetalPass pass = ApplyMetalNightVision(frame, x, y, width, height);
@@ -130,6 +133,7 @@ void Shutdown() {
     } // Metal night vision resources retire with their owning session, before its device.
     slot.Clear();
     adaptationClock.Reset();
+    fadeHoldClock.Reset();
     unavailable = false;
 }
 
