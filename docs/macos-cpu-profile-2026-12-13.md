@@ -54,6 +54,10 @@ Preparation took 0.42 ms and encoding 0.29 ms of CPU time per frame.
   through a function pointer. Each font now memoizes the tree's results for
   U+0000–U+04FF in a direct table, so Latin and Cyrillic HUD text no longer
   searches the tree.
+- **Glyph presence:** font amalgams ask each font whether it has a glyph for
+  every character drawn, and each answer searched the FreeType character map,
+  about 2% of the main thread. The same per-font table keeps that answer for
+  U+0000–U+04FF and is cleared when the font's face is recreated.
 - **Mouse hit tests:** native mouse ownership asked WindowServer which window
   is under the cursor at most every 10 ms, and each request took about 0.2 ms
   of the main thread. It now asks at most every 50 ms. Activation changes
@@ -99,6 +103,10 @@ titled Metal window, where presentation still waited for one of two drawables,
 the 1% low rose from 81.55 to 106.87 FPS but average FPS fell from 302.29 to
 285.92; that drawable-pool path no longer exists.
 
+The glyph presence cache was measured afterwards against a build with the other
+two changes, in a titled 1280×720 Metal window. It raised average FPS from
+512.10 to 521.86 and the 1% low from 151.54 to 159.45, in all three pairs.
+
 ## Candidates not changed
 
 - **Additive HUD characters:** each additive character records six GL state
@@ -110,5 +118,14 @@ the 1% low rose from 81.55 to 106.87 FPS but average FPS fell from 302.29 to
   third of the main thread. Moving them to a render thread that overlaps the
   next frame is the largest remaining gain, but effects, readbacks and
   presentation all use the session from the main thread today.
-- **Per-packet preparation:** `PrepareMetalDrawInto` takes about 0.27 µs per
-  packet and already borrows most geometry. Its cost follows the packet count.
+- **Per-packet preparation:** timing `PrepareMetalDrawInto` by packet shape
+  over a whole replay put 45% of its time in about 12 studio-model packets per
+  frame, averaging 1,646 vertices and 6,300 indices, where it checks every
+  vertex for nonfinite values and colors outside 0–1. Another 23% went to about
+  860 world-surface packets per frame at 58 ns each, and 14% to single HUD
+  quads. A branch-free scan of the vertex bits was 1.8 times as fast as the
+  current loop at `-O2`, but three times as slow at `-Os`, which the engine
+  used at the time; it only pays off with an `-O2` engine.
+- **Engine optimization level:** the engine was the only runtime library built
+  with `-Os` on macOS. Building it with `-O2` raised average FPS by 12–16% in
+  Metal windows and 2% with OpenGL; that change is measured separately.
