@@ -208,7 +208,8 @@ Further measurements, each against a build with the `-O2` engine:
   the 1% low fell from 145.43 to 137.98 FPS and p99 rose from 3.894 to
   4.666 ms. Game Mode mainly protects a game from background load, which this
   replay does not have.
-- **Speed states:** twice during these runs, every phase of the frame became
-  about 15% faster at once, in both builds, without a change in power source,
+- **Speed states:** at least twice during these runs, average FPS shifted by
+  about 15% between consecutive runs of the same build, with every phase of the
+  frame changing together, without a change in power source,
   thermal state or Low Power Mode. Comparisons in this document are between
   alternating runs, so both builds saw the same states.
