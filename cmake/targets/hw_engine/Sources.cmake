@@ -84,6 +84,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/net_chan.cpp"
   "${CSE_SDK_DIR}/engine/net_ws.cpp"
   "${CSE_SDK_DIR}/engine/network_worker.cpp"
+  "${CSE_SDK_DIR}/engine/night_vision_gl.cpp"
   "${CSE_SDK_DIR}/engine/pmove.cpp"
   "${CSE_SDK_DIR}/engine/pmovedbg.cpp"
   "${CSE_SDK_DIR}/engine/pmovetst.cpp"

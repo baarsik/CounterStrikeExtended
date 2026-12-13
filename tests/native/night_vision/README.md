@@ -23,3 +23,34 @@ The `night-vision-policy-*` cases compile `src/engine/night_vision_policy.h` and
 
 These tests do not establish appearance, GPU or driver behavior, performance, or that the shaders match
 the policy math. The renderers and in-game checks cover those separately.
+
+## Real OpenGL cases
+
+Pass the SDL3 library to also build `night_vision_gl_tests`, which runs `src/engine/night_vision_gl.cpp`
+in a hidden 128x96 SDL OpenGL 2.1 compatibility window:
+
+```sh
+cmake -S tests/native/night_vision -B build/night-vision -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCSE_NIGHTVISION_SDL_LIBRARY=$PWD/build/runtime-macos-arm64-release/runtime/Release/libSDL3.0.dylib
+```
+
+Each `night-vision-gl-*` case compares read-back pixels with the policy functions (grain off unless named):
+
+- `no-context`: without a current context `Supported()` and `Apply()` fail and `LastError()` says why.
+- `uniform-green`, `uniform-white`: a uniform dark grey after an adaptation reset matches
+  `Ramp(ToneCurve(Gain(L) * L))` at the center and that color times the vignette at the corner.
+- `monochrome`: pure red and grey of equal Rec. 709 luminance give the same color.
+- `adaptation`: a second frame without reset uses the brightening weight to move toward the new measurement.
+- `fade`: a bright fade raises the measurement, so the scene under it gets darker.
+- `halo`: a white square glows into the black around it, and the glow is gone 48 pixels away.
+- `grain`: grain varies per pixel and a different seed gives a different pattern.
+- `sub-rectangle`: pixels outside the processed rectangle stay unchanged; the vignette follows the rectangle.
+- `state`: blend equation, matrix mode, bound program (0 and non-zero), separate read/draw framebuffers,
+  the active texture unit and the texture bindings on units 0-2 are restored, and the result lands in the
+  draw framebuffer.
+- `multisample`: a 4-sample framebuffer gives the same result as a single-sample one.
+- `resize`: a smaller rectangle after a larger one, and `Apply()` after `Shutdown()`, still match the oracle.
+
+These cases establish that one driver runs the pass chain and that its output matches the policy math within
+2/255 (3/255 where the vignette is involved). They do not cover Windows drivers, the 4.2 compatibility
+context the engine creates, performance, or how the effect looks in game.

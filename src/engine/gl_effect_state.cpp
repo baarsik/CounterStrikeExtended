@@ -104,6 +104,8 @@ StateGuard::StateGuard(const Functions& functions) : gl_(functions) {
 }
 
 StateGuard::~StateGuard() {
+    // The constructor pushed the texture matrix of unit 0; glPopAttrib restores the caller's active unit afterwards.
+    gl_.activeTexture(GL_TEXTURE0);
     glMatrixMode(GL_TEXTURE);
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
