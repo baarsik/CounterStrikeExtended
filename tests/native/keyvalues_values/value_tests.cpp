@@ -181,6 +181,34 @@ void ParentValueSurvives() {
     Check(std::strcmp(outer->GetString("section", ""), "parent value") == 0, "Loading a child freed the parent value");
     outer->deleteThis();
 }
+
+// The copy ends at its terminator, so AddressSanitizer reports any read past it.
+KeyValues* LoadExact(const char* text) {
+    const std::size_t size = std::strlen(text) + 1;
+    char* copy = static_cast<char*>(std::malloc(size));
+    std::memcpy(copy, text, size);
+    KeyValues* root = new KeyValues("root");
+    root->LoadFromBuffer(copy);
+    std::free(copy);
+    return root;
+}
+
+void TruncatedBufferStops(const char* text, const char* message) {
+    KeyValues* root = LoadExact(text);
+    Check(std::strcmp(root->GetString("a", ""), "1") == 0, message);
+    root->deleteThis();
+}
+
+void LongPathSegmentFits() {
+    // A segment longer than the reader's 256-byte name buffer is cut to fit it.
+    constexpr std::size_t LongSegmentLength = 300;
+    const std::string path = std::string(LongSegmentLength, 'k') + "/child";
+    KeyValues* root = new KeyValues("root");
+    KeyValues* child = root->FindKey(path.c_str(), true);
+    Check(child != nullptr, "A long path segment was not created");
+    Check(root->FindKey(path.c_str(), false) == child, "A long path segment was not found again");
+    root->deleteThis();
+}
 }
 
 int main(int argc, char** argv) {
@@ -203,6 +231,20 @@ int main(int argc, char** argv) {
     if (test == "parent" || test == "all") {
         ParentValueSurvives();
         CheckReleased("Parent or child values leaked");
+    }
+    if (test == "tokens" || test == "all") {
+        TruncatedBufferStops("root { a \"1\" }", "A complete buffer was not read");
+        TruncatedBufferStops("root { a \"1\" b \"open", "An unterminated quote was not stopped");
+        TruncatedBufferStops("root { a \"1\" // comment", "A comment at the end was not stopped");
+        TruncatedBufferStops("root { a \"1\" ", "A missing closing brace was not stopped");
+        TruncatedBufferStops("root { a \"1\" b \"x\\", "A backslash at the end was not stopped");
+        TruncatedBufferStops("root { a \"1\" /", "A slash at the end was not stopped");
+        TruncatedBufferStops("root { a \"1\" b", "A key without a value was not stopped");
+        CheckReleased("Truncated buffers leaked");
+    }
+    if (test == "findkey" || test == "all") {
+        LongPathSegmentFits();
+        CheckReleased("Long path segments leaked");
     }
     std::printf("PASS %s KeyValues %s values\n", KV_COPY, test.c_str());
     return 0;

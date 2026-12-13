@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "CreateMultiplayerGameServerPage.h"
+#include "ConsoleCommandText.h"
 #include "CvarToggleCheckButton.h"
 #include "GameUI_Interface.h"
 #include "ModInfo.h"
@@ -131,6 +132,12 @@ void CCreateMultiplayerGameServerPage::LoadMaps( const char* pathID )
 			continue;
 		if ( filter && strstr( mapName, filter ) )
 			continue;
+
+		// The map name goes into the map command unquoted, so names that could add commands are not listed
+		if ( !UTIL_IsUnquotedCommandArgument( mapName ) )
+		{
+			continue;
+		}
 
 		if ( m_MapNames.Find( CUtlSymbol( mapName ) ) == m_MapNames.InvalidIndex() )
 			m_MapNames.Insert( CUtlSymbol( mapName ) );

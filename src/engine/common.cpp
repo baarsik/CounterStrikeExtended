@@ -997,12 +997,16 @@ void SZ_Print( sizebuf_t* buffer, const char* text )
 {
 	int length = Q_strlen( text );
 	std::uint32_t copyLength = static_cast<std::uint32_t>( length ) + 1u;
-	std::uint32_t previousIndex = static_cast<std::uint32_t>( buffer->cursize ) - 1u;
 	byte* destination;
-	if ( buffer->data[static_cast<int>( previousIndex )] )
+	// An empty buffer has no previous terminator to overwrite.
+	if ( !buffer->cursize || buffer->data[buffer->cursize - 1] )
+	{
 		destination = static_cast<byte*>( SZ_GetSpace( buffer, static_cast<int>( copyLength ) ) );
+	}
 	else
+	{
 		destination = static_cast<byte*>( SZ_GetSpace( buffer, length ) ) - 1;
+	}
 
 	if ( !( buffer->flags & FSB_OVERFLOWED ) )
 		Q_memcpy( destination, text, static_cast<int>( copyLength ) );
@@ -1558,13 +1562,20 @@ char* MSG_ReadBitString()
 	qboolean badRead = msg_badread;
 	string[0] = 0;
 	char* output = string;
+	// Keep reading to the terminator after the buffer fills so the bit stream stays in sync.
+	const char* outputEnd = string + BIT_STRING_BUFFER_SIZE - 1;
 	while ( !badRead )
 	{
 		char character = static_cast<char>( MSG_ReadBits( CHAR_BIT ) );
 		badRead = msg_badread;
-		if ( !character )
+		if ( badRead || !character )
+		{
 			break;
-		*output++ = character;
+		}
+		if ( output < outputEnd )
+		{
+			*output++ = character;
+		}
 	}
 	*output = 0;
 	return string;

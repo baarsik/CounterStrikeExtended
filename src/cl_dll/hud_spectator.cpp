@@ -523,7 +523,8 @@ bool CHudSpectator::GetDirectorCamera(vec3_t &position, vec3_t &angle)
 		{
 			// we have a predecessor
 
-			if ( m_WayPoint < (m_NumWayPoints-1) )
+			// the successor of the next waypoint is m_WayPoint+2
+			if ( m_WayPoint < (m_NumWayPoints-2) )
 			{
 				// we have also a successor
 				SetWayInterpolation( &m_CamPath[m_WayPoint-1], wp1, wp2, &m_CamPath[m_WayPoint+2] );
@@ -533,7 +534,7 @@ bool CHudSpectator::GetDirectorCamera(vec3_t &position, vec3_t &angle)
 				SetWayInterpolation( &m_CamPath[m_WayPoint-1], wp1, wp2, NULL );
 			}	
 		}
-		else if ( m_WayPoint < (m_NumWayPoints-1) )
+		else if ( m_WayPoint < (m_NumWayPoints-2) )
 		{
 			// we only have a successor
 			SetWayInterpolation( NULL, wp1, wp2, &m_CamPath[m_WayPoint+2] );
@@ -1274,8 +1275,19 @@ bool CHudSpectator::ParseOverviewFile( )
 	if ( strlen( m_OverviewData.map ) == 0 )
 		return false; // not active yet
 
-	strcpy(levelname, m_OverviewData.map + 5);
-	levelname[strlen(levelname)-4] = 0;
+	// "maps/<name>.bsp"; a shorter name would index before the buffer
+	constexpr size_t MAP_PREFIX_LENGTH = sizeof( "maps/" ) - 1;
+	constexpr size_t MAP_EXTENSION_LENGTH = sizeof( ".bsp" ) - 1;
+	if ( strlen( m_OverviewData.map ) <= MAP_PREFIX_LENGTH )
+	{
+		return false;
+	}
+
+	strcpy(levelname, m_OverviewData.map + MAP_PREFIX_LENGTH);
+	if ( strlen( levelname ) > MAP_EXTENSION_LENGTH )
+	{
+		levelname[strlen( levelname ) - MAP_EXTENSION_LENGTH] = 0;
+	}
 	
 	sprintf(filename, "overviews/%s.txt", levelname );
 

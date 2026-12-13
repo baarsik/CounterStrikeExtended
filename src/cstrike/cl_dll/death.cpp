@@ -426,10 +426,16 @@ int CHudDeathNotice::MsgFunc_DeathMsg( const char*, int size, void* buffer )
 	BEGIN_READ( buffer, size );
 	int killer = READ_BYTE();
 	int victim = READ_BYTE();
+	// Both index the player arrays; a victim byte of 255 is a non-player object
+	constexpr int NON_PLAYER_VICTIM = 255;
+	if ( killer > MAX_PLAYERS || ( victim > MAX_PLAYERS && victim != NON_PLAYER_VICTIM ) )
+	{
+		return 0;
+	}
 	char killedwith[32] = "d_";
 	int headshot = READ_BYTE();
-	strncat( killedwith, READ_STRING(), 30 );
-	killedwith[31] = 0;
+	strncat( killedwith, READ_STRING(), sizeof( killedwith ) - strlen( killedwith ) - 1 );
+	killedwith[sizeof( killedwith ) - 1] = 0;
     const DeathMessageExtra extra = ParseDeathMessageExtra(buffer, size > 0 ? static_cast<std::size_t>(size) : 0);
     if (extra.has_position && victim > 0 && victim <= gEngfuncs.GetMaxClients()) {
         RadarHooks_OnPlayerDeath(victim, extra.position);

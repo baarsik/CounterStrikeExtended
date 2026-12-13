@@ -52,13 +52,28 @@ static char* TerminateToken( int len )
 	return s_TokenBuf;
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Reads the next character of a token. The cursor stays on the
+//			terminator, so a truncated buffer keeps returning it instead of
+//			reading past its end
+//-----------------------------------------------------------------------------
+static unsigned char ReadTokenChar( char** buffer )
+{
+	const unsigned char ch = (unsigned char)**buffer;
+
+	if ( ch != 0 )
+	{
+		( *buffer )++;
+	}
+
+	return ch;
+}
+
 static char* ReadQuotedToken( char** buffer, int len )
 {
 	for ( ;; )
 	{
-		char* start = *buffer;
-		unsigned char ch = (unsigned char)*start;
-		*buffer = start + 1;
+		unsigned char ch = ReadTokenChar( buffer );
 
 		if ( ch == 0 || ch == '"' )
 		{
@@ -67,8 +82,7 @@ static char* ReadQuotedToken( char** buffer, int len )
 
 		if ( ch == '\\' )
 		{
-			ch = (unsigned char)start[1];
-			*buffer = start + 2;
+			ch = ReadTokenChar( buffer );
 
 			if ( ch == 'n' )
 			{
@@ -87,9 +101,7 @@ static char* ReadQuotedToken( char** buffer, int len )
 		{
 			for ( ;; )
 			{
-				char* here = *buffer;
-				unsigned char skip = (unsigned char)*here;
-				*buffer = here + 1;
+				unsigned char skip = ReadTokenChar( buffer );
 
 				if ( skip == 0 || skip == '"' )
 				{
@@ -98,7 +110,7 @@ static char* ReadQuotedToken( char** buffer, int len )
 
 				if ( skip == '\\' )
 				{
-					*buffer = here + 2;
+					ReadTokenChar( buffer );
 				}
 			}
 
@@ -159,8 +171,7 @@ static char* ReadToken( char** buffer )
 
 		for ( ;; )
 		{
-			current = **buffer;
-			( *buffer )++;
+			current = (signed char)ReadTokenChar( buffer );
 
 			if ( !isspace( current ) )
 			{
@@ -178,8 +189,7 @@ static char* ReadToken( char** buffer )
 			return ReadUnquotedToken( buffer, (unsigned char)current, 0 );
 		}
 
-		unsigned char next = (unsigned char)**buffer;
-		( *buffer )++;
+		unsigned char next = ReadTokenChar( buffer );
 
 		if ( next == '/' )
 		{
@@ -187,8 +197,7 @@ static char* ReadToken( char** buffer )
 
 			do
 			{
-				ch = **buffer;
-				( *buffer )++;
+				ch = (signed char)ReadTokenChar( buffer );
 			}
 			while ( ch > 0 && ch != '\n' );
 
@@ -573,9 +582,10 @@ KeyValues* KeyValues::FindKey( const char* keyName, bool bCreate )
 	{
 		int len = (int)( slash - keyName );
 
-		if ( len > (int)sizeof( szBuf ) )
+		// leave room for the terminator
+		if ( len > (int)sizeof( szBuf ) - 1 )
 		{
-			len = (int)sizeof( szBuf );
+			len = (int)sizeof( szBuf ) - 1;
 		}
 
 		memcpy( szBuf, keyName, len );

@@ -528,8 +528,29 @@ qboolean IsSafeFileToDownload( const char* filename )
 	char* last;
 	int i;
 
+	// Control characters end below the space; DEL is the one control character above it
+	constexpr unsigned char FIRST_PRINTABLE_CHARACTER = ' ';
+	constexpr unsigned char DELETE_CHARACTER = 0x7F;
+
 	if ( !filename )
 		return FALSE;
+
+	// Q_strncpy does not terminate a copy that fills the buffer, and no game path is that long
+	if ( strlen( filename ) >= sizeof( lwrfilename ) )
+	{
+		return FALSE;
+	}
+
+	// Downloaded file names can reach console command text, so refuse names that could end or
+	// split a command there: separators, quotes, line breaks and other control characters
+	for ( const char* character = filename; *character; character++ )
+	{
+		const unsigned char value = static_cast<unsigned char>( *character );
+		if ( value < FIRST_PRINTABLE_CHARACTER || value == DELETE_CHARACTER || value == ';' || value == '"' )
+		{
+			return FALSE;
+		}
+	}
 
 	Q_strncpy( lwrfilename, filename, sizeof( lwrfilename ) );
 	Q_strlwr( lwrfilename );

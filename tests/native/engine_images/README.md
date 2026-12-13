@@ -22,7 +22,7 @@ arguments, the runner uses `pkg-config libwebp`. A host `c++` compiler is requir
 The checks exercise replacement priority, explicit WebP names, opaque WebP bytes
 under a legacy TGA name, extensionless names, TGA/BMP fallback, alpha/orientation,
 capacity and file cleanup, sky-face dimensions, map
-sprite pixels, and font BGRA/glyph conversion. Truncated and oversized RIFF font
+sprite pixels and oversized indexed map images, and font BGRA/glyph conversion. Truncated and oversized RIFF font
 streams are rejected. Each executable's output is retained in the evidence folder.
 
 Run with `UBSAN_OPTIONS=halt_on_error=1` to make sanitizer reports fail immediately.

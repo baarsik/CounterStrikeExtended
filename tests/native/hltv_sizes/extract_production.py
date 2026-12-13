@@ -56,6 +56,15 @@ def main():
         hull += function(bsp, "BSPPlaneIndex")
     hull += function(bsp, "BSPModel::MakeHull0")
     output.joinpath("actual_hull.inc").write_text(hull)
+    # Visibility row limits from the class declaration; archived sources used a fixed 1024-byte row.
+    header = (selected / "HLTV/Core/BSPModel.h").read_text()
+    limit_names = "MaximumVisibleLeaves|BitsPerByte|MaximumVisibilityRowBytes"
+    limits = re.findall(r"^\s*static constexpr int (?:" + limit_names + r")\b[^;]*;", header, re.M)
+    if len(limits) != 3:
+        limits = ["static constexpr int MaximumVisibilityRowBytes = 1024;"]
+    output.joinpath("actual_vis_limits.inc").write_text("\n".join(line.strip() for line in limits) + "\n")
+    output.joinpath("actual_vis.inc").write_text(
+        function(bsp, "BSPModel::DecompressVis") + function(bsp, "BSPModel::DecompressPVS"))
     gl_model = (sdk / "engine/gl_model.h").read_text()
     bspfile = (sdk / "utils/common/bspfile.h").read_text()
     types = '#include "engine/mathlib.h"\n'

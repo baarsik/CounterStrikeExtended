@@ -83,7 +83,8 @@ CCSClientScoreBoardDialog::~CCSClientScoreBoardDialog()
 
 void CCSClientScoreBoardDialog::DeathMsg( int, int victim )
 {
-	if ( victim )
+	// A victim of 255 is a non-player object, which has no player slot
+	if ( victim > 0 && victim <= MAX_PLAYERS )
 	{
 		g_PlayerExtraInfo[victim].dead = true;
 		g_PlayerExtraInfo[victim].has_c4 = false;
@@ -838,7 +839,8 @@ void CCSClientScoreBoardDialog::UpdatePlayerInfo()
 			GetPlayerScoreInfo( i, data );
 			UpdatePlayerAvatar( i, data );
 			const char* name = data->GetString( "name", "" );
-			int capacity = 2 * (int)strlen( name );
+			// Each character can escape to two, plus the terminator
+			int capacity = 2 * (int)strlen( name ) + 1;
 			char* safeName = (char*)malloc( capacity );
 			gViewPortInterface->MakeSafeName( name, safeName, capacity );
 			data->SetInt("__cse_literal_name", 1);

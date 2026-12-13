@@ -12,7 +12,9 @@ using BITMAPFILEHEADER = cse_bmp::FileHeader;
 using BITMAPINFOHEADER = cse_bmp::InfoHeader;
 using RGBQUAD = cse_bmp::PaletteEntry;
 #endif
+#include <cstddef>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 enum class NativeVGuiShutdownPhase { Browser, Wrap1, Wrap2, EngineSurface, Complete };
@@ -128,49 +130,74 @@ int VGui_Key_Event( int down, int keynum, const char* currentBinding )
 	return VGuiWrap2_Key_Event( down, keynum, currentBinding ) != 0;
 }
 
-int VGui_LoadBMP( FileHandle_t file, byte* buffer, int, int* width, int* height )
+int VGui_LoadBMP( FileHandle_t file, byte* buffer, int bufferSize, int* width, int* height )
 {
+	constexpr unsigned int BMP_MAGIC = 0x4D42; // "BM"
+	constexpr unsigned int BMP_COMPRESSION_RGB = 0;
+	constexpr unsigned int BMP_BITS_PER_PIXEL = 8;
+	constexpr unsigned int BMP_PALETTE_ENTRIES = 256;
+	constexpr unsigned long long BMP_ROW_ALIGNMENT = 4;
+	constexpr unsigned long long OUTPUT_BYTES_PER_PIXEL = 4; // RGBA
+	constexpr byte OPAQUE_ALPHA = 255;
+
 	BITMAPFILEHEADER bmfh;
-	BITMAPINFOHEADER* bmih;
-	RGBQUAD* palette;
-	byte *image, *pixels, *src, *dest;
-	unsigned int size;
-	int i, j, pitch;
 	int loaded = 0;
 
-	size = FS_Size( file );
-	FS_Read( &bmfh, sizeof( bmfh ), 1, file );
-	if ( bmfh.bfType == 0x4D42 )
+	unsigned int fileSize = FS_Size( file );
+	if ( bufferSize > 0 && fileSize >= sizeof( bmfh ) + sizeof( BITMAPINFOHEADER )
+		 && FS_Read( &bmfh, sizeof( bmfh ), 1, file ) == (int)sizeof( bmfh ) && bmfh.bfType == BMP_MAGIC )
 	{
-		size -= sizeof( bmfh );
-		image = (byte*)malloc( size );
-		FS_Read( image, (int)size, 1, file );
-
-		bmih = (BITMAPINFOHEADER*)image;
-		palette = (RGBQUAD*)( image + sizeof( BITMAPINFOHEADER ) );
-		pixels = image + ( bmfh.bfOffBits - sizeof( bmfh ) );
-
-		*width = bmih->biWidth;
-		*height = bmih->biHeight;
-
-		pitch = *width;
-		if ( pitch % 4 )
-			pitch += ( pitch + 4 ) % 4;
-
-		for ( i = 0; i < *height; i++ )
+		unsigned int bodySize = fileSize - (unsigned int)sizeof( bmfh );
+		byte* image = (byte*)malloc( bodySize );
+		if ( image && FS_Read( image, (int)bodySize, 1, file ) == (int)bodySize )
 		{
-			src = pixels + ( *height - i - 1 ) * pitch;
-			dest = buffer + 4 * ( i * *width );
-			for ( j = 0; j < *width; j++, dest += 4 )
+			const BITMAPINFOHEADER* bmih = (const BITMAPINFOHEADER*)image;
+			unsigned int paletteEntries = bmih->biClrUsed ? bmih->biClrUsed : BMP_PALETTE_ENTRIES;
+			// Rows are stored padded to a multiple of four bytes.
+			unsigned long long pitch =
+				( (unsigned long long)bmih->biWidth + BMP_ROW_ALIGNMENT - 1 ) & ~( BMP_ROW_ALIGNMENT - 1 );
+			unsigned long long paletteEnd =
+				(unsigned long long)bmih->biSize + (unsigned long long)paletteEntries * sizeof( RGBQUAD );
+			unsigned long long pixelsStart = bmfh.bfOffBits;
+
+			bool validHeader = bmih->biSize >= sizeof( BITMAPINFOHEADER ) && bmih->biBitCount == BMP_BITS_PER_PIXEL
+				&& bmih->biCompression == BMP_COMPRESSION_RGB && bmih->biWidth > 0 && bmih->biHeight > 0
+				&& paletteEntries <= BMP_PALETTE_ENTRIES && paletteEnd <= bodySize;
+			bool validPixels = validHeader && pixelsStart >= sizeof( bmfh )
+				&& pixelsStart - sizeof( bmfh ) + pitch * (unsigned long long)bmih->biHeight <= bodySize
+				&& (unsigned long long)bmih->biWidth * (unsigned long long)bmih->biHeight * OUTPUT_BYTES_PER_PIXEL
+					<= (unsigned long long)bufferSize;
+
+			if ( validPixels )
 			{
-				dest[0] = palette[src[j]].rgbRed;
-				dest[1] = palette[src[j]].rgbGreen;
-				dest[2] = palette[src[j]].rgbBlue;
-				dest[3] = 255;
+				RGBQUAD palette[BMP_PALETTE_ENTRIES];
+				memset( palette, 0, sizeof( palette ) );
+				memcpy( palette, image + bmih->biSize, paletteEntries * sizeof( RGBQUAD ) );
+
+				*width = bmih->biWidth;
+				*height = bmih->biHeight;
+
+				// The checks above keep every offset below within the int-sized buffers, so it fits size_t
+				const byte* pixels = image + static_cast<std::size_t>( pixelsStart - sizeof( bmfh ) );
+				for ( int i = 0; i < *height; i++ )
+				{
+					const std::size_t sourceRow = static_cast<std::size_t>( *height - i - 1 );
+					const std::size_t destinationRow = static_cast<std::size_t>( i );
+					const byte* src = pixels + sourceRow * static_cast<std::size_t>( pitch );
+					byte* dest = buffer + destinationRow * static_cast<std::size_t>( *width * OUTPUT_BYTES_PER_PIXEL );
+					for ( int j = 0; j < *width; j++, dest += static_cast<std::size_t>( OUTPUT_BYTES_PER_PIXEL ) )
+					{
+						dest[0] = palette[src[j]].rgbRed;
+						dest[1] = palette[src[j]].rgbGreen;
+						dest[2] = palette[src[j]].rgbBlue;
+						dest[3] = OPAQUE_ALPHA;
+					}
+				}
+
+				loaded = 1;
 			}
 		}
 
-		loaded = 1;
 		free( image );
 	}
 

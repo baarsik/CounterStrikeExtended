@@ -104,6 +104,110 @@ static MemoryFile AuthoredBmp(int width, int height) {
     return result;
 }
 
+// Independent RGBA expansion of an authored 8-bit image with four-byte row padding.
+static std::vector<byte> ExpectedVguiRgba(const MemoryFile& file, int width, int height) {
+    constexpr std::size_t PaletteOffset = sizeof(cse_bmp::FileHeader) + sizeof(cse_bmp::InfoHeader);
+    cse_bmp::FileHeader header{};
+    std::memcpy(&header, file.bytes.data(), sizeof(header));
+    const std::size_t stride = (static_cast<std::size_t>(width) + 3) & ~std::size_t(3);
+    std::vector<byte> rgba;
+    for (int row = 0; row < height; ++row) {
+        const std::size_t source = header.bfOffBits + static_cast<std::size_t>(height - row - 1) * stride;
+        for (int column = 0; column < width; ++column) {
+            const std::size_t entry = PaletteOffset + file.bytes[source + static_cast<std::size_t>(column)] * 4u;
+            rgba.push_back(file.bytes[entry + 2]);
+            rgba.push_back(file.bytes[entry + 1]);
+            rgba.push_back(file.bytes[entry]);
+            rgba.push_back(255);
+        }
+    }
+    return rgba;
+}
+
+static cse_bmp::InfoHeader ReadInfo(const MemoryFile& file) {
+    cse_bmp::InfoHeader info{};
+    std::memcpy(&info, file.bytes.data() + sizeof(cse_bmp::FileHeader), sizeof(info));
+    return info;
+}
+
+static void WriteInfo(MemoryFile& file, const cse_bmp::InfoHeader& info) {
+    std::memcpy(file.bytes.data() + sizeof(cse_bmp::FileHeader), &info, sizeof(info));
+}
+
+// Malformed VGUI images must be rejected without touching the output beyond its size or reporting dimensions.
+static bool VguiRejects(MemoryFile file, std::size_t outputBytes) {
+    constexpr byte Guard = 0xcd;
+    constexpr std::size_t GuardBytes = 16;
+    std::vector<byte> output(outputBytes + GuardBytes, Guard);
+    int width = 0;
+    int height = 0;
+    const int loaded = VGui_LoadBMP(&file, output.data(), static_cast<int>(outputBytes), &width, &height);
+    return loaded == 0 && width == 0 && height == 0 && file.closes == 1
+        && std::all_of(output.begin(), output.end(), [](byte value) { return value == Guard; });
+}
+
+static int MalformedVguiImages() {
+    constexpr int Width = 5;
+    constexpr int Height = 3;
+    const std::size_t outputBytes = static_cast<std::size_t>(Width * Height) * 4;
+    const MemoryFile valid = AuthoredBmp(Width, Height);
+    MemoryFile file = valid;
+    file.bytes.resize(file.bytes.size() - 1); // last padded row is truncated
+    if (!VguiRejects(file, outputBytes)) {
+        return 10;
+    }
+    if (!VguiRejects(valid, outputBytes - 1)) { // output buffer too small
+        return 11;
+    }
+    file = valid;
+    cse_bmp::FileHeader header{};
+    std::memcpy(&header, file.bytes.data(), sizeof(header));
+    header.bfOffBits = static_cast<std::uint32_t>(file.bytes.size());
+    std::memcpy(file.bytes.data(), &header, sizeof(header));
+    if (!VguiRejects(file, outputBytes)) {
+        return 12;
+    }
+    header.bfOffBits = 2; // pixels cannot start inside the file prefix
+    std::memcpy(file.bytes.data(), &header, sizeof(header));
+    if (!VguiRejects(file, outputBytes)) {
+        return 13;
+    }
+    file = valid;
+    cse_bmp::InfoHeader info = ReadInfo(file);
+    info.biBitCount = 24;
+    WriteInfo(file, info);
+    if (!VguiRejects(file, outputBytes)) {
+        return 14;
+    }
+    file = valid;
+    info = ReadInfo(file);
+    info.biClrUsed = 257;
+    WriteInfo(file, info);
+    if (!VguiRejects(file, outputBytes)) {
+        return 15;
+    }
+    file = valid;
+    info = ReadInfo(file);
+    info.biHeight = -Height;
+    WriteInfo(file, info);
+    if (!VguiRejects(file, outputBytes)) {
+        return 16;
+    }
+    file = valid;
+    info = ReadInfo(file);
+    info.biWidth = 0x40000000; // width * height * 4 overflows 32 bits
+    WriteInfo(file, info);
+    if (!VguiRejects(file, outputBytes)) {
+        return 17;
+    }
+    file.bytes.resize(sizeof(cse_bmp::FileHeader) + sizeof(cse_bmp::InfoHeader) - 1);
+    if (!VguiRejects(file, outputBytes)) {
+        return 18;
+    }
+    std::printf("vgui8-malformed-rejected\n");
+    return 0;
+}
+
 static void PrintBytes(const byte* bytes, std::size_t count) {
     for (std::size_t index = 0; index < count; ++index) {
         std::printf("%02x", static_cast<unsigned int>(bytes[index]));
@@ -140,18 +244,17 @@ int main() {
                 return 2;
             }
             std::printf("bmp16-current-rejection %d %d %zu\n", width, height, file.cursor);
-            // The retained VGUI pitch calculation is measured at aligned widths.
-            if (width % 4 == 0) {
-                file = AuthoredBmp(width, height);
-                std::vector<byte> rgba(static_cast<std::size_t>(width * height) * 4);
-                if (VGui_LoadBMP(&file, rgba.data(), static_cast<int>(rgba.size()), &decodedWidth, &decodedHeight) != 1
-                    || decodedWidth != width || decodedHeight != height || file.closes != 1 || file.reads != 2) {
-                    return 3;
-                }
-                std::printf("vgui8 %d %d %d %d %zu\n", width, height, file.reads, file.closes, file.cursor);
-                PrintBytes(rgba.data(), rgba.size());
+            // Every width, including those whose rows carry four-byte padding.
+            file = AuthoredBmp(width, height);
+            std::vector<byte> rgba(static_cast<std::size_t>(width * height) * 4);
+            if (VGui_LoadBMP(&file, rgba.data(), static_cast<int>(rgba.size()), &decodedWidth, &decodedHeight) != 1
+                || decodedWidth != width || decodedHeight != height || file.closes != 1 || file.reads != 2
+                || rgba != ExpectedVguiRgba(file, width, height)) {
+                return 3;
             }
+            std::printf("vgui8 %d %d %d %d %zu\n", width, height, file.reads, file.closes, file.cursor);
+            PrintBytes(rgba.data(), rgba.size());
         }
     }
-    return 0;
+    return MalformedVguiImages();
 }

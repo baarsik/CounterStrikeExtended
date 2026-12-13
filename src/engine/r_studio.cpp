@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <cmath>
 #include <climits>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -404,10 +406,83 @@ void R_StudioAccumulateBoneVerts(
 	*bonecount = 0;
 }
 
-int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
+static qboolean R_StudioBoundsRangeValid( std::int64_t offset, std::int64_t count, std::size_t stride, int length )
+{
+	if ( offset < 0 || count < 0 || offset > length )
+	{
+		return FALSE;
+	}
+	return count <= static_cast<std::int64_t>( ( length - offset ) / static_cast<std::int64_t>( stride ) );
+}
+
+// Checks every animation value R_StudioCalcBonePosition can read for frames [0, numframes) of the sequence's first
+// mstudioanim_t, which the bounds pass applies to every bone. The walk for the last frame visits every span an
+// earlier frame can stop in, and a frame stopping in a span reads at most panimvalue[valid + 2].
+static qboolean R_StudioBoundsAnimationValid( const byte* buffer, int length, const mstudioseqdesc_t* pseqdesc )
+{
+	constexpr int POSITION_CHANNELS = 3;
+	constexpr int SPAN_LOOKAHEAD_VALUES = 3;
+	const mstudioanim_t* panim;
+	const mstudioanimvalue_t* panimvalue;
+	std::int64_t offset;
+	int channel;
+	int frame;
+
+	if ( pseqdesc->numframes <= 0 )
+	{
+		return TRUE;
+	}
+	if ( !R_StudioBoundsRangeValid( pseqdesc->animindex, 1, sizeof( mstudioanim_t ), length ) )
+	{
+		return FALSE;
+	}
+
+	panim = (const mstudioanim_t*)( buffer + pseqdesc->animindex );
+	for ( channel = 0; channel < POSITION_CHANNELS; channel++ )
+	{
+		if ( panim->offset[channel] == 0 )
+		{
+			continue;
+		}
+
+		offset = static_cast<std::int64_t>( pseqdesc->animindex ) + panim->offset[channel];
+		frame = pseqdesc->numframes - 1;
+		while ( true )
+		{
+			if ( !R_StudioBoundsRangeValid( offset, 1, sizeof( mstudioanimvalue_t ), length ) )
+			{
+				return FALSE;
+			}
+
+			panimvalue = (const mstudioanimvalue_t*)( buffer + static_cast<std::ptrdiff_t>( offset ) );
+			if ( !R_StudioBoundsRangeValid( offset, panimvalue->num.valid + SPAN_LOOKAHEAD_VALUES,
+					 sizeof( mstudioanimvalue_t ), length ) )
+			{
+				return FALSE;
+			}
+			if ( panimvalue->num.total < panimvalue->num.valid )
+			{
+				frame = 0;
+			}
+			if ( panimvalue->num.total > frame )
+			{
+				break;
+			}
+
+			frame -= panimvalue->num.total;
+			offset += ( panimvalue->num.valid + 1 ) * static_cast<std::int64_t>( sizeof( mstudioanimvalue_t ) );
+		}
+	}
+
+	return TRUE;
+}
+
+int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
 {
 	int i, j, k;
 	int totalmodels, vertcount, bonecount;
+	std::int64_t modelindex;
+	std::int64_t modelcount;
 	vec3_t vertmins, vertmaxs, bonemins, bonemaxs, pos;
 	vec3_t* pverts;
 	studiohdr_t* phdr;
@@ -417,13 +492,39 @@ int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
 	mstudioseqdesc_t* pseqdesc;
 	mstudioanim_t* panim;
 
+	if ( !buffer || length < (int)sizeof( studiohdr_t ) )
+	{
+		return 0;
+	}
+
 	phdr = (studiohdr_t*)buffer;
+	if ( !R_StudioBoundsRangeValid( phdr->bodypartindex, phdr->numbodyparts, sizeof( mstudiobodyparts_t ), length )
+		 || !R_StudioBoundsRangeValid( phdr->boneindex, phdr->numbones, sizeof( mstudiobone_t ), length )
+		 || !R_StudioBoundsRangeValid( phdr->seqindex, phdr->numseq, sizeof( mstudioseqdesc_t ), length ) )
+	{
+		return 0;
+	}
+
 	pbodyparts = (mstudiobodyparts_t*)( buffer + phdr->bodypartindex );
 
-	totalmodels = 0;
+	modelcount = 0;
 	for ( i = 0; i < phdr->numbodyparts; i++ )
-		totalmodels += pbodyparts[i].nummodels;
+	{
+		if ( pbodyparts[i].nummodels < 0 )
+		{
+			return 0;
+		}
+		modelcount += pbodyparts[i].nummodels;
+	}
 
+	// The models directly follow the body parts in a compiled model.
+	modelindex = phdr->bodypartindex + phdr->numbodyparts * static_cast<std::int64_t>( sizeof( mstudiobodyparts_t ) );
+	if ( !R_StudioBoundsRangeValid( modelindex, modelcount, sizeof( mstudiomodel_t ), length ) )
+	{
+		return 0;
+	}
+
+	totalmodels = static_cast<int>( modelcount );
 	pmodel = (mstudiomodel_t*)( pbodyparts + phdr->numbodyparts );
 
 	VectorClear( vertmins );
@@ -431,6 +532,11 @@ int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
 	vertcount = 0;
 	for ( i = 0; i < totalmodels; i++ )
 	{
+		if ( !R_StudioBoundsRangeValid( pmodel[i].vertindex, pmodel[i].numverts, sizeof( vec3_t ), length ) )
+		{
+			return 0;
+		}
+
 		pverts = (vec3_t*)( buffer + pmodel[i].vertindex );
 		for ( j = 0; j < pmodel[i].numverts; j++ )
 			R_StudioBoundBone( vertmins, vertmaxs, &vertcount, pverts[j] );
@@ -440,6 +546,18 @@ int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
 	pseqdesc = (mstudioseqdesc_t*)( buffer + phdr->seqindex );
 	for ( i = 0; i < phdr->numseq; i++ )
 	{
+		if ( phdr->numbones > 0 && !R_StudioBoundsAnimationValid( buffer, length, &pseqdesc[i] ) )
+		{
+			// Sequence group animations live in a separate file, so their offsets need not fit this one;
+			// leave them out rather than reject a stock model such as doctor.mdl
+			if ( pseqdesc[i].seqgroup != 0 )
+			{
+				continue;
+			}
+
+			return 0;
+		}
+
 		panim = (mstudioanim_t*)( buffer + pseqdesc[i].animindex );
 
 		VectorClear( bonemins );
@@ -482,21 +600,25 @@ int R_GetStudioBounds( const char* filename, float* mins, float* maxs )
 	buffer = (byte*)FS_GetReadBuffer( fp, &length );
 	usingReadBuffer = buffer != NULL;
 	if ( !buffer )
-		buffer = COM_LoadFile( (char*)filename, 5, NULL );
-
-	result = 0;
-	if ( buffer )
 	{
-		if ( LittleLong( *(int*)buffer ) == IDSTUDIOHEADER )
-			result = R_StudioComputeBounds( buffer, mins, maxs );
-		else
-			COM_FreeFile( buffer );
+		buffer = COM_LoadFileForMe( (char*)filename, &length );
+	}
+
+	// Release the file exactly once, through the owner that provided it.
+	result = 0;
+	if ( buffer && length >= (int)sizeof( studiohdr_t ) && LittleLong( *(int*)buffer ) == IDSTUDIOHEADER )
+	{
+		result = R_StudioComputeBounds( buffer, length, mins, maxs );
 	}
 
 	if ( usingReadBuffer )
+	{
 		FS_ReleaseReadBuffer( fp, buffer );
-	else
+	}
+	else if ( buffer )
+	{
 		COM_FreeFile( buffer );
+	}
 
 	FS_Close( fp );
 	return result;
@@ -1422,6 +1544,8 @@ sfx_t* CL_LookupSound( const char* name )
 
 #include <cmath>
 #include <climits>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -1950,10 +2074,83 @@ void R_StudioAccumulateBoneVerts(
 	*bonecount = 0;
 }
 
-int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
+static qboolean R_StudioBoundsRangeValid( std::int64_t offset, std::int64_t count, std::size_t stride, int length )
+{
+	if ( offset < 0 || count < 0 || offset > length )
+	{
+		return FALSE;
+	}
+	return count <= static_cast<std::int64_t>( ( length - offset ) / static_cast<std::int64_t>( stride ) );
+}
+
+// Checks every animation value R_StudioCalcBonePosition can read for frames [0, numframes) of the sequence's first
+// mstudioanim_t, which the bounds pass applies to every bone. The walk for the last frame visits every span an
+// earlier frame can stop in, and a frame stopping in a span reads at most panimvalue[valid + 2].
+static qboolean R_StudioBoundsAnimationValid( const byte* buffer, int length, const mstudioseqdesc_t* pseqdesc )
+{
+	constexpr int POSITION_CHANNELS = 3;
+	constexpr int SPAN_LOOKAHEAD_VALUES = 3;
+	const mstudioanim_t* panim;
+	const mstudioanimvalue_t* panimvalue;
+	std::int64_t offset;
+	int channel;
+	int frame;
+
+	if ( pseqdesc->numframes <= 0 )
+	{
+		return TRUE;
+	}
+	if ( !R_StudioBoundsRangeValid( pseqdesc->animindex, 1, sizeof( mstudioanim_t ), length ) )
+	{
+		return FALSE;
+	}
+
+	panim = (const mstudioanim_t*)( buffer + pseqdesc->animindex );
+	for ( channel = 0; channel < POSITION_CHANNELS; channel++ )
+	{
+		if ( panim->offset[channel] == 0 )
+		{
+			continue;
+		}
+
+		offset = static_cast<std::int64_t>( pseqdesc->animindex ) + panim->offset[channel];
+		frame = pseqdesc->numframes - 1;
+		while ( true )
+		{
+			if ( !R_StudioBoundsRangeValid( offset, 1, sizeof( mstudioanimvalue_t ), length ) )
+			{
+				return FALSE;
+			}
+
+			panimvalue = (const mstudioanimvalue_t*)( buffer + static_cast<std::ptrdiff_t>( offset ) );
+			if ( !R_StudioBoundsRangeValid( offset, panimvalue->num.valid + SPAN_LOOKAHEAD_VALUES,
+					 sizeof( mstudioanimvalue_t ), length ) )
+			{
+				return FALSE;
+			}
+			if ( panimvalue->num.total < panimvalue->num.valid )
+			{
+				frame = 0;
+			}
+			if ( panimvalue->num.total > frame )
+			{
+				break;
+			}
+
+			frame -= panimvalue->num.total;
+			offset += ( panimvalue->num.valid + 1 ) * static_cast<std::int64_t>( sizeof( mstudioanimvalue_t ) );
+		}
+	}
+
+	return TRUE;
+}
+
+int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
 {
 	int i, j, k;
 	int totalmodels, vertcount, bonecount;
+	std::int64_t modelindex;
+	std::int64_t modelcount;
 	vec3_t vertmins, vertmaxs, bonemins, bonemaxs, pos;
 	vec3_t* pverts;
 	studiohdr_t* phdr;
@@ -1963,13 +2160,39 @@ int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
 	mstudioseqdesc_t* pseqdesc;
 	mstudioanim_t* panim;
 
+	if ( !buffer || length < (int)sizeof( studiohdr_t ) )
+	{
+		return 0;
+	}
+
 	phdr = (studiohdr_t*)buffer;
+	if ( !R_StudioBoundsRangeValid( phdr->bodypartindex, phdr->numbodyparts, sizeof( mstudiobodyparts_t ), length )
+		 || !R_StudioBoundsRangeValid( phdr->boneindex, phdr->numbones, sizeof( mstudiobone_t ), length )
+		 || !R_StudioBoundsRangeValid( phdr->seqindex, phdr->numseq, sizeof( mstudioseqdesc_t ), length ) )
+	{
+		return 0;
+	}
+
 	pbodyparts = (mstudiobodyparts_t*)( buffer + phdr->bodypartindex );
 
-	totalmodels = 0;
+	modelcount = 0;
 	for ( i = 0; i < phdr->numbodyparts; i++ )
-		totalmodels += pbodyparts[i].nummodels;
+	{
+		if ( pbodyparts[i].nummodels < 0 )
+		{
+			return 0;
+		}
+		modelcount += pbodyparts[i].nummodels;
+	}
 
+	// The models directly follow the body parts in a compiled model.
+	modelindex = phdr->bodypartindex + phdr->numbodyparts * static_cast<std::int64_t>( sizeof( mstudiobodyparts_t ) );
+	if ( !R_StudioBoundsRangeValid( modelindex, modelcount, sizeof( mstudiomodel_t ), length ) )
+	{
+		return 0;
+	}
+
+	totalmodels = static_cast<int>( modelcount );
 	pmodel = (mstudiomodel_t*)( pbodyparts + phdr->numbodyparts );
 
 	VectorClear( vertmins );
@@ -1977,6 +2200,11 @@ int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
 	vertcount = 0;
 	for ( i = 0; i < totalmodels; i++ )
 	{
+		if ( !R_StudioBoundsRangeValid( pmodel[i].vertindex, pmodel[i].numverts, sizeof( vec3_t ), length ) )
+		{
+			return 0;
+		}
+
 		pverts = (vec3_t*)( buffer + pmodel[i].vertindex );
 		for ( j = 0; j < pmodel[i].numverts; j++ )
 			R_StudioBoundBone( vertmins, vertmaxs, &vertcount, pverts[j] );
@@ -1986,6 +2214,18 @@ int R_StudioComputeBounds( byte* buffer, float* mins, float* maxs )
 	pseqdesc = (mstudioseqdesc_t*)( buffer + phdr->seqindex );
 	for ( i = 0; i < phdr->numseq; i++ )
 	{
+		if ( phdr->numbones > 0 && !R_StudioBoundsAnimationValid( buffer, length, &pseqdesc[i] ) )
+		{
+			// Sequence group animations live in a separate file, so their offsets need not fit this one;
+			// leave them out rather than reject a stock model such as doctor.mdl
+			if ( pseqdesc[i].seqgroup != 0 )
+			{
+				continue;
+			}
+
+			return 0;
+		}
+
 		panim = (mstudioanim_t*)( buffer + pseqdesc[i].animindex );
 
 		VectorClear( bonemins );
@@ -2028,21 +2268,25 @@ int R_GetStudioBounds( const char* filename, float* mins, float* maxs )
 	buffer = (byte*)FS_GetReadBuffer( fp, &length );
 	usingReadBuffer = buffer != NULL;
 	if ( !buffer )
-		buffer = COM_LoadFile( (char*)filename, 5, NULL );
-
-	result = 0;
-	if ( buffer )
 	{
-		if ( LittleLong( *(int*)buffer ) == IDSTUDIOHEADER )
-			result = R_StudioComputeBounds( buffer, mins, maxs );
-		else
-			COM_FreeFile( buffer );
+		buffer = COM_LoadFileForMe( (char*)filename, &length );
+	}
+
+	// Release the file exactly once, through the owner that provided it.
+	result = 0;
+	if ( buffer && length >= (int)sizeof( studiohdr_t ) && LittleLong( *(int*)buffer ) == IDSTUDIOHEADER )
+	{
+		result = R_StudioComputeBounds( buffer, length, mins, maxs );
 	}
 
 	if ( usingReadBuffer )
+	{
 		FS_ReleaseReadBuffer( fp, buffer );
-	else
+	}
+	else if ( buffer )
+	{
 		COM_FreeFile( buffer );
+	}
 
 	FS_Close( fp );
 	return result;
@@ -4833,8 +5077,20 @@ void R_StudioProcessGait( entity_state_t* pplayer )
 	float flYaw; // view direction relative to movement
 	mstudioseqdesc_t* pseqdesc;
 
-	if ( currententity->curstate.sequence >= pstudiohdr->numseq )
+	// Both sequence numbers come from the network and index the model's sequence table.
+	if ( pstudiohdr->numseq <= 0 )
+	{
+		pplayer->gaitsequence = 0;
+		return;
+	}
+	if ( currententity->curstate.sequence < 0 || currententity->curstate.sequence >= pstudiohdr->numseq )
+	{
 		currententity->curstate.sequence = 0;
+	}
+	if ( pplayer->gaitsequence < 0 || pplayer->gaitsequence >= pstudiohdr->numseq )
+	{
+		pplayer->gaitsequence = 0;
+	}
 
 	pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + currententity->curstate.sequence;
 
