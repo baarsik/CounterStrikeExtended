@@ -64,7 +64,7 @@ StateGuard::StateGuard(const Functions& functions) : gl_(functions) {
         if (gl_.rectangleTextures) {
             glDisable(GL_TEXTURE_RECTANGLE);
         }
-}
+    }
     gl_.activeTexture(GL_TEXTURE0);
     glMatrixMode(GL_TEXTURE);
     glPushMatrix();

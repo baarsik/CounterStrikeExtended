@@ -88,8 +88,8 @@ for white and green, at 30 fps and uncapped.
   any pixels, contrast held and the image was monochrome, grain changed every frame and was heavier in shadows, and
   the vignette was soft. The HUD, crosshair, chat line and scoreboard kept their colours, the AWP scope overlay stayed
   black, and no "Night vision effect unavailable" line appeared on either renderer.
-- Daylight (T spawn): night vision off reads 132, green 127 and white 114, with almost no clipping. Classic reads
-  209–214 with 52–57% clipped. Without the light, daylight green is about 7% darker than before (136 → 127), because
+- Daylight (T spawn): night vision off reads 132, green 127 and white 114.5. The "almost no clipping"
+  figure was measured before the white tint. Classic reads 209–214 with 52–57% clipped. Without the light, daylight green is about 7% darker than before (136 → 127), because
   the gain is already at its lower clamp there. The dark tunnel is unchanged at 30 fps.
 - White phosphor is a cool blue-white. Mean scene RGB on Metal: dark tunnel 77/96/130, daylight 94/117/155. The white
   luma values above (dark 94.6, daylight 114.5) are derived from these means with the same Rec. 709 weights, not

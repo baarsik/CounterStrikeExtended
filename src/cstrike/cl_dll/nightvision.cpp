@@ -14,6 +14,20 @@ namespace {
 
 const cse::nightvision::NightVisionApi* nightVisionApi = nullptr;
 
+// Classic overlay tint: the green wash drawn over the whole screen.
+constexpr int kClassicOverlayRed = 50;
+constexpr int kClassicOverlayGreen = 225;
+constexpr int kClassicOverlayBlue = 50;
+
+// Classic dynamic light around the player: radius is kClassicLightBaseRadius plus a random 0..kClassicLightRadiusJitter.
+constexpr long kClassicLightRadiusJitterMin = 0;
+constexpr long kClassicLightRadiusJitterMax = 50;
+constexpr long kClassicLightBaseRadius = 750;
+constexpr int kClassicLightRed = 1;
+constexpr int kClassicLightGreen = 20;
+constexpr int kClassicLightBlue = 1;
+constexpr float kClassicLightLifeSeconds = 0.1f;
+
 // Submits a phosphor request for this frame; false means the caller must draw Classic instead.
 bool SubmitPhosphor(cse::nightvision::Style style, int adjust) {
     if (!nightVisionApi || !nightVisionApi->Available()) {
@@ -90,9 +104,13 @@ int CHudNightVision::Draw(float)
     // Only the Classic overlay lights the scene. Phosphor styles skip the light: its green stacks up over frames and
     // stays visible for 0.1 s after night vision is turned off, when neither the overlay nor the pass covers it.
     if (style == cse::nightvision::Style::Classic || !SubmitPhosphor(style, m_iAlpha)) {
-        FillRGBA(0, 0, ScreenWidth, ScreenHeight, 50, 225, 50, m_iAlpha);
-        float radius = (float)(gEngfuncs.pfnRandomLong(0, 50) + 750);
-        EV_HLDM_CreateLight(gHUD.m_vecOrigin, radius, 1, 20, 1, 0.1f);
+        FillRGBA(0, 0, ScreenWidth, ScreenHeight, kClassicOverlayRed, kClassicOverlayGreen, kClassicOverlayBlue,
+                 m_iAlpha);
+        const float radius = static_cast<float>(
+            gEngfuncs.pfnRandomLong(kClassicLightRadiusJitterMin, kClassicLightRadiusJitterMax) +
+            kClassicLightBaseRadius);
+        EV_HLDM_CreateLight(gHUD.m_vecOrigin, radius, kClassicLightRed, kClassicLightGreen, kClassicLightBlue,
+                            kClassicLightLifeSeconds);
     }
 	return 1;
 }
