@@ -21,8 +21,19 @@ The `sound-quality-*` cases compile `src/engine/sound_quality.h`, the processing
 - `resample-down`, `resample-up`, `resample-edges`: the load-time resampler keeps an 8 kHz tone
   within 0.1 dB from 44.1 kHz to 22.05 kHz, removes a 15 kHz tone that nearest-sample decimation
   to 11 kHz would fold to 3975 Hz by at least 60 dB, keeps a 1 kHz tone from 8 kHz to 11 kHz, keeps
-  looping sounds level across their end and lets one-shots fall silent.
+  a sound that loops from its first sample level at both edges of its cache, starts later loops and
+  one-shots from silence, and lets one-shots fall silent.
+- `hires-delay`: sounds mixed straight at 22 kHz take the upsampler's delay, so they line up with the
+  11 kHz layer sample for sample.
+- `plan`: the cache format each rate gets at each quality, `hisound` and `loadas8bit` setting. Stock
+  rates load unchanged, High keeps sounds above 11 kHz at 22 kHz, and both keep 8-bit sources 8-bit,
+  which mouth movement and sentence pitch need.
+- `switch`: after a setting change, idle stale caches are freed, playing ones wait, and an evicted
+  cache that still plays keeps its record so it reloads in the format its channel was positioned in.
+- `rescale`: a channel moved onto a cache rebuilt at another rate, such as after `hisound 0`, keeps
+  its position in time and its (possibly trimmed) end, and never runs past the new cache.
 
-The mixer integration (cache conversion in `snd_mem.cpp`, the paint upsampler in `snd_mix.cpp`
-and the limited transfer in `sound_transfer_impl.h`) is covered by the
-[sound transfer fixture](../sound/CMakeLists.txt) for the limiter and by in-game checks.
+The decisions `snd_mem.cpp` makes live in the header and are pinned here; the engine glue around
+them (cache records, the paint upsampler and hires delay in `snd_mix.cpp`, the limited transfer in
+`sound_transfer_impl.h`) is covered by the [sound transfer fixture](../sound/CMakeLists.txt) for the
+limiter and by in-game checks.

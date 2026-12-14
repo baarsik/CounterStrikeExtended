@@ -1002,23 +1002,38 @@ cse::sound::MixQuality S_MixQuality()
 	return cse::sound::MixQualityFromCvar( snd_mixquality.value );
 }
 
-bool S_FlushResampledSounds( cse::sound::MixQuality quality );
+bool S_FlushStaleSoundCaches( cse::sound::MixQuality quality );
 
-// The mixer reads the quality on every paint. Sounds converted at load time under the other quality are freed
-// here once nothing plays them, so they reload under the new one without a restart.
+// The mixer reads the quality on every paint. When the quality, hisound, loadas8bit or the paint rate changes, the
+// cached sounds whose format depends on it are freed once nothing plays them, so they reload in the new format
+// without a restart.
 static void S_ApplyMixQuality()
 {
-	static bool resampledSoundsPending = true;
-	static cse::sound::MixQuality appliedQuality = cse::sound::MixQuality::Classic;
-	const cse::sound::MixQuality quality = S_MixQuality();
-	if ( quality != appliedQuality )
+	struct AppliedSettings
 	{
-		appliedQuality = quality;
-		resampledSoundsPending = true;
+		cse::sound::MixQuality quality;
+		bool hires;
+		bool narrow;
+		int mixRate;
+
+		bool operator==( const AppliedSettings& other ) const
+		{
+			return quality == other.quality && hires == other.hires && narrow == other.narrow
+				&& mixRate == other.mixRate;
+		}
+	};
+	static bool staleSoundsPending = true;
+	static AppliedSettings applied{};
+	const AppliedSettings current{ S_MixQuality(), hisound.value != 0.0f, loadas8bit.value != 0.0f,
+		shm ? shm->speed : 0 };
+	if ( !( current == applied ) )
+	{
+		applied = current;
+		staleSoundsPending = true;
 	}
-	if ( resampledSoundsPending )
+	if ( staleSoundsPending )
 	{
-		resampledSoundsPending = !S_FlushResampledSounds( quality );
+		staleSoundsPending = !S_FlushStaleSoundCaches( current.quality );
 	}
 }
 

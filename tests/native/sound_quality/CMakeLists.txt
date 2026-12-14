@@ -12,6 +12,6 @@ else()
   target_compile_options(sound_quality_tests PRIVATE -Wall -Wextra -Werror)
 endif()
 foreach(case cvar upsampler-passthrough upsampler-blocks upsampler-images limiter-passthrough limiter-peaks
-    limiter-release resample-down resample-up resample-edges)
+    limiter-release resample-down resample-up resample-edges hires-delay plan switch rescale)
   add_test(NAME sound-quality-${case} COMMAND sound_quality_tests ${case})
 endforeach()

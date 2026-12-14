@@ -287,17 +287,182 @@ void TestResampleEdges() {
     constexpr int LevelTolerance = 2;
     const std::vector<float> constant(ShortSound, Level);
     const int outputCount = ShortSound / 2 + EdgeSamples;
+    // A sound looping from its first sample replays its cached start after every loop end, so both edges of the
+    // cache hold the level, including the samples the mixer plays right after jumping back.
     const std::vector<std::int16_t> looped = Resample(constant, SourceRate, HiresRate, 0, outputCount);
-    for (int index = EdgeSamples; index < outputCount; ++index) {
+    for (int index = 0; index < outputCount; ++index) {
         REQUIRE(std::abs(looped[index] - static_cast<int>(Level)) <= LevelTolerance);
     }
+    // A loop that starts later, and a one-shot, start from silence: their first samples play once.
+    constexpr int LaterLoopStart = ShortSound / 2;
+    const std::vector<std::int16_t> introLoop = Resample(constant, SourceRate, HiresRate, LaterLoopStart, outputCount);
+    REQUIRE(introLoop[0] < static_cast<int>(Level) - LevelTolerance);
+    REQUIRE(std::abs(introLoop[outputCount - 1] - static_cast<int>(Level)) <= LevelTolerance);
     const std::vector<std::int16_t> oneShot = Resample(constant, SourceRate, HiresRate, -1, outputCount);
+    REQUIRE(oneShot[0] < static_cast<int>(Level) - LevelTolerance);
     REQUIRE(std::abs(oneShot[outputCount / 2] - static_cast<int>(Level)) <= LevelTolerance);
     REQUIRE(oneShot[outputCount - 1] == 0);
 
     std::vector<std::int16_t> untouched(4, 1);
     snd::ResampleWindowedSinc(nullptr, 0, -1, 1.0, untouched.data(), static_cast<int>(untouched.size()));
     REQUIRE(untouched == std::vector<std::int16_t>(4, 0));
+}
+
+// The hires layer's delay matches the upsampler's, so a tick painted at 11 kHz and the same moment painted at
+// 22 kHz come out at the same sample, whatever the block sizes.
+void TestHiresDelay() {
+    constexpr int Delay = Upsampler::OutputDelaySamples;
+    constexpr int ImpulseTick = 100;
+    constexpr int Impulse = 5000;
+    std::vector<Pair> ticks(ToneTicks, Pair{0, 0});
+    ticks[ImpulseTick] = {Impulse, -Impulse};
+    Upsampler upsampler;
+    const std::vector<Pair> upsampled = UpsampleInBlocks(upsampler, ticks, OddBlock);
+
+    // The mixer paints a hires sound starting on that tick at sample 2 * tick + 1's pair position, as Classic emits it.
+    std::vector<Pair> hires(ticks.size() * 2, Pair{0, 0});
+    hires[2 * ImpulseTick + 1] = {Impulse, -Impulse};
+    snd::PairDelay<Pair, Delay, PaintBlock> delay;
+    for (std::size_t start = 0; start < hires.size(); start += OddBlock) {
+        const int count = static_cast<int>(std::min<std::size_t>(OddBlock, hires.size() - start));
+        delay.Process(&hires[start], count);
+    }
+    const std::size_t aligned = 2 * ImpulseTick + 1 + Delay;
+    REQUIRE(upsampled[aligned].left == Impulse);
+    REQUIRE(hires[aligned].left == Impulse);
+    REQUIRE(hires[aligned].right == -Impulse);
+    for (std::size_t index = 0; index < hires.size(); ++index) {
+        if (index != aligned) {
+            REQUIRE(hires[index].left == 0);
+        }
+    }
+
+    delay.Reset();
+    std::vector<Pair> after(Delay, Pair{1, 1});
+    delay.Process(after.data(), Delay);
+    REQUIRE(after[0].left == 0);
+}
+
+snd::MixSettings Settings(snd::MixQuality quality, bool hires, bool narrow) {
+    snd::MixSettings settings;
+    settings.mixRate = MixRate;
+    settings.hires = hires;
+    settings.narrow = narrow;
+    settings.quality = quality;
+    return settings;
+}
+
+void TestPlan() {
+    constexpr int Narrow = 1;
+    constexpr int Wide = 2;
+    const snd::MixSettings classic = Settings(snd::MixQuality::Classic, true, false);
+    const snd::MixSettings high = Settings(snd::MixQuality::High, true, false);
+    const snd::MixSettings highLowres = Settings(snd::MixQuality::High, false, false);
+    const snd::MixSettings highNarrow = Settings(snd::MixQuality::High, true, true);
+
+    // Stock rates load as they are, at either quality.
+    for (const snd::MixSettings &settings : {classic, high}) {
+        const snd::ResamplePlan paint = snd::PlanResample(MixRate, Narrow, settings);
+        REQUIRE(!paint.resampled && paint.cacheRate == MixRate && paint.cacheWidth == Narrow);
+        const snd::ResamplePlan hires = snd::PlanResample(HiresRate, Narrow, settings);
+        REQUIRE(!hires.resampled && hires.cacheRate == HiresRate);
+    }
+    REQUIRE(snd::SameCacheFormat(snd::PlanResample(MixRate, Narrow, classic),
+                                 snd::PlanResample(MixRate, Narrow, high)));
+
+    // Without hisound, 22 kHz sounds come down to the paint rate.
+    const snd::ResamplePlan halved = snd::PlanResample(HiresRate, Narrow, highLowres);
+    REQUIRE(halved.resampled && halved.cacheRate == MixRate && halved.stepScale == 2.0f);
+
+    // High keeps a 44.1 kHz sound at the hires rate and an 8-bit source 8-bit, so mouths and sentence pitch work.
+    const snd::ResamplePlan highSource = snd::PlanResample(SourceRate, Narrow, high);
+    REQUIRE(highSource.resampled && highSource.cacheRate == HiresRate && highSource.cacheWidth == Narrow);
+    REQUIRE(highSource.stepScale == 2.0f);
+    const snd::ResamplePlan classicSource = snd::PlanResample(SourceRate, Narrow, classic);
+    REQUIRE(classicSource.cacheRate == MixRate && classicSource.cacheWidth == Narrow);
+    REQUIRE(!snd::SameCacheFormat(highSource, classicSource));
+    REQUIRE(snd::PlanResample(SourceRate, Wide, high).cacheWidth == Wide);
+    REQUIRE(snd::PlanResample(SourceRate, Wide, highNarrow).cacheWidth == Narrow);
+    REQUIRE(snd::PlanResample(SourceRate, Narrow, highLowres).cacheRate == MixRate);
+
+    // Below the paint rate both qualities convert to it, but with different filters, so the caches differ.
+    const snd::ResamplePlan highLow = snd::PlanResample(LowRate, Narrow, high);
+    const snd::ResamplePlan classicLow = snd::PlanResample(LowRate, Narrow, classic);
+    REQUIRE(highLow.cacheRate == MixRate && classicLow.cacheRate == MixRate);
+    REQUIRE(!snd::SameCacheFormat(highLow, classicLow));
+
+    snd::MixSettings silent = high;
+    silent.mixRate = 0;
+    REQUIRE(!snd::PlanResample(SourceRate, Narrow, silent).resampled);
+}
+
+void TestSwitch() {
+    using Action = snd::CachedSoundAction;
+    REQUIRE(snd::ChooseCachedSoundAction(true, false, false) == Action::Keep);
+    REQUIRE(snd::ChooseCachedSoundAction(true, false, true) == Action::Free);
+    REQUIRE(snd::ChooseCachedSoundAction(true, true, true) == Action::Wait);
+    REQUIRE(snd::ChooseCachedSoundAction(true, true, false) == Action::Keep);
+    REQUIRE(snd::ChooseCachedSoundAction(false, false, true) == Action::Forget);
+    REQUIRE(snd::ChooseCachedSoundAction(false, false, false) == Action::Forget);
+    // An evicted cache that still plays keeps its record, and the switch stays pending until it stops.
+    REQUIRE(snd::ChooseCachedSoundAction(false, true, true) == Action::Wait);
+    REQUIRE(snd::ChooseCachedSoundAction(false, true, false) == Action::Keep);
+
+    // So its reload uses the quality the channel was positioned under.
+    const snd::MixQuality classic = snd::MixQuality::Classic;
+    const snd::MixQuality high = snd::MixQuality::High;
+    REQUIRE(snd::QualityForLoad(classic, true, high, true) == high);
+    REQUIRE(snd::QualityForLoad(classic, true, high, false) == classic);
+    REQUIRE(snd::QualityForLoad(classic, false, high, true) == classic);
+}
+
+void TestRescale() {
+    constexpr int Started = 100;
+    constexpr int Played = 500;
+    constexpr int Now = Started + Played;
+    constexpr int HiresLength = 2000;
+    constexpr int PaintLength = HiresLength / 2;
+
+    // A hires sound halfway through, rebuilt at the paint rate after hisound was turned off: the mixer stops it at
+    // end + length / 2 - length, tick 1100, and it keeps that tick.
+    snd::ChannelTiming hires;
+    hires.pos = Played * 2;
+    hires.end = Started + HiresLength;
+    const snd::ChannelTiming lowered = snd::RescaleChannelTiming(hires, Now, MixRate, HiresRate, HiresLength, MixRate,
+                                                                 PaintLength);
+    REQUIRE(lowered.pos == Played);
+    REQUIRE(lowered.end == Started + PaintLength);
+
+    // And back.
+    const snd::ChannelTiming raised = snd::RescaleChannelTiming(lowered, Now, MixRate, MixRate, PaintLength, HiresRate,
+                                                                HiresLength);
+    REQUIRE(raised.pos == hires.pos);
+    REQUIRE(raised.end == hires.end);
+
+    // A sentence word trimmed to end early keeps its trimmed end.
+    constexpr int TrimmedEnd = Started + PaintLength - 100;
+    snd::ChannelTiming trimmed;
+    trimmed.pos = Played;
+    trimmed.end = TrimmedEnd;
+    const snd::ChannelTiming trimmedHires = snd::RescaleChannelTiming(trimmed, Now, MixRate, MixRate, PaintLength,
+                                                                      HiresRate, HiresLength);
+    REQUIRE(trimmedHires.end + (HiresLength >> 1) - HiresLength == TrimmedEnd);
+
+    // A rebuilt cache shorter than the time left never lets the channel read past it.
+    constexpr int ShortLength = PaintLength - 300;
+    const snd::ChannelTiming clipped = snd::RescaleChannelTiming(hires, Now, MixRate, HiresRate, HiresLength, MixRate,
+                                                                 ShortLength);
+    REQUIRE(clipped.pos == Played);
+    REQUIRE(clipped.end - Now == ShortLength - Played);
+    const snd::ChannelTiming past = snd::RescaleChannelTiming(hires, Now, MixRate, HiresRate, HiresLength, MixRate,
+                                                              Played - 1);
+    REQUIRE(past.pos == Played - 1);
+    REQUIRE(past.end == Now);
+
+    // Without a paint rate there is nothing to scale against.
+    const snd::ChannelTiming unchanged = snd::RescaleChannelTiming(hires, Now, 0, HiresRate, HiresLength, MixRate,
+                                                                   PaintLength);
+    REQUIRE(unchanged.pos == hires.pos && unchanged.end == hires.end);
 }
 
 struct Case {
@@ -316,6 +481,10 @@ constexpr Case Cases[] = {
     {"resample-down", TestResampleDown},
     {"resample-up", TestResampleUp},
     {"resample-edges", TestResampleEdges},
+    {"hires-delay", TestHiresDelay},
+    {"plan", TestPlan},
+    {"switch", TestSwitch},
+    {"rescale", TestRescale},
 };
 
 } // namespace

@@ -1628,7 +1628,15 @@ extern cvar_t volume;
 static int s_careerAudioPaused;
 
 cse::sound::MixQuality S_MixQuality();
-static cse::sound::HalfbandUpsampler<portable_samplepair_t, PAINTBUFFER_SAMPLES> s_paintUpsampler;
+using PaintUpsampler = cse::sound::HalfbandUpsampler<portable_samplepair_t, PAINTBUFFER_SAMPLES>;
+// Each paint tick becomes two samples at the hires rate.
+constexpr int HIRES_SAMPLES_PER_TICK = 2;
+constexpr int HIRES_PAINTBUFFER_SAMPLES = PAINTBUFFER_SAMPLES * HIRES_SAMPLES_PER_TICK;
+static PaintUpsampler s_paintUpsampler;
+// High delays the upsampled 11 kHz layer, so the sounds mixed straight at 22 kHz take the same delay to stay in step.
+static cse::sound::PairDelay<portable_samplepair_t, PaintUpsampler::OutputDelaySamples, HIRES_PAINTBUFFER_SAMPLES>
+	s_hiresDelay;
+static portable_samplepair_t s_upsampledLayer[HIRES_PAINTBUFFER_SAMPLES];
 // Read by the transfer methods: whether to limit peaks instead of clipping them, and the limiter's state.
 bool snd_limitOutput;
 cse::sound::PeakLimiter snd_outputLimiter;
@@ -1661,12 +1669,19 @@ void S_PaintChannels( int endtime )
 {
 	constexpr int STEREO_CHANNELS = 2;
 	static portable_samplepair_t paintprev;
+	static bool alignHires;
 	const bool highQuality = S_MixQuality() == cse::sound::MixQuality::High;
 	if ( highQuality != snd_limitOutput )
 	{
 		snd_outputLimiter.Reset();
 	}
 	snd_limitOutput = highQuality;
+	const bool hires = hisound.value > 0.0f;
+	if ( ( highQuality && hires ) != alignHires )
+	{
+		s_hiresDelay.Reset();
+	}
+	alignHires = highQuality && hires;
 	snd_outputLimiter.SetSampleRate( shm->dmaspeed );
 	while ( paintedtime < endtime )
 	{
@@ -1698,11 +1713,28 @@ void S_PaintChannels( int endtime )
 			paintbuffer[0].right = ( paintprev.right + paintbuffer[0].right ) >> 1;
 		}
 		paintprev = lastTick;
-		if ( hisound.value > 0.0f )
+		if ( hires )
 		{
+			const int hiresCount = count * HIRES_SAMPLES_PER_TICK;
+			if ( alignHires )
+			{
+				Q_memcpy( s_upsampledLayer, paintbuffer, hiresCount * sizeof( *paintbuffer ) );
+				Q_memset( paintbuffer, 0, hiresCount * sizeof( *paintbuffer ) );
+			}
 			if ( !cl.paused && !s_careerAudioPaused )
+			{
 				S_MixChannelsToPaintbuffer( end, 1, 0 );
-			SX_RoomFX( count * STEREO_CHANNELS, 1, 1 );
+			}
+			if ( alignHires )
+			{
+				s_hiresDelay.Process( paintbuffer, hiresCount );
+				for ( int i = 0; i < hiresCount; ++i )
+				{
+					paintbuffer[i].left += s_upsampledLayer[i].left;
+					paintbuffer[i].right += s_upsampledLayer[i].right;
+				}
+			}
+			SX_RoomFX( hiresCount, 1, 1 );
 		}
 		if ( !cl.paused && !s_careerAudioPaused )
 			S_MixChannelsToPaintbuffer( end, 1, 1 );

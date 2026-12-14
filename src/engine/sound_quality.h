@@ -34,6 +34,8 @@ public:
     static constexpr int TapsPerSide = 12;
     static constexpr int HistoryLength = 2 * TapsPerSide - 1;
     static constexpr int DelayTicks = TapsPerSide - 1;
+    // The same delay counted in output samples, which the 22 kHz layer needs to line up with this one.
+    static constexpr int OutputDelaySamples = 2 * DelayTicks;
 
     void Reset() {
         scratch_.fill(Pair{});
@@ -88,6 +90,26 @@ private:
     }
 
     std::array<Pair, HistoryLength + MaxBlock> scratch_{};
+};
+
+// Fixed delay line, so sounds mixed straight at 22 kHz line up with the 11 kHz layer the upsampler delays.
+template <typename Pair, int Delay, int MaxBlock>
+class PairDelay {
+public:
+    void Reset() {
+        scratch_.fill(Pair{});
+    }
+
+    // Replaces count pairs with the pairs Delay positions earlier in the stream.
+    void Process(Pair *samples, int count) {
+        count = (std::clamp)(count, 0, MaxBlock);
+        std::copy(samples, samples + count, scratch_.begin() + Delay);
+        std::copy(scratch_.begin(), scratch_.begin() + count, samples);
+        std::copy(scratch_.begin() + count, scratch_.begin() + count + Delay, scratch_.begin());
+    }
+
+private:
+    std::array<Pair, Delay + MaxBlock> scratch_{};
 };
 
 // Stereo-linked peak limiter for the final 16-bit transfer. Samples within the ceiling are returned unchanged; a
@@ -215,8 +237,10 @@ inline double ResampleKernelAt(double distance) {
 // Fraction of the lower Nyquist frequency the resampler keeps; the rest is the filter's transition band.
 constexpr double ResamplePassband = 0.92;
 
-// Band-limited conversion of mono samples at inputStep source samples per output sample. Samples before the start
-// are silent; past the end a looping sound (loopStart >= 0) continues from its loop start, otherwise it is silent.
+// Band-limited conversion of mono samples at inputStep source samples per output sample. Past the end a looping
+// sound (loopStart >= 0) continues from its loop start, otherwise it is silent. Before the start it is silent too,
+// except for a sound that loops from its first sample: every pass through the loop replays those cached samples
+// right after the loop end, so they are filtered as if the loop end preceded them.
 inline void ResampleWindowedSinc(const float *input, int inputCount, int loopStart, double inputStep,
                                  std::int16_t *output, int outputCount) {
     if (inputCount <= 0 || inputStep <= 0.0) {
@@ -225,9 +249,13 @@ inline void ResampleWindowedSinc(const float *input, int inputCount, int loopSta
     }
     const bool loops = loopStart >= 0 && loopStart < inputCount;
     const int loopLength = inputCount - loopStart;
+    const bool loopsFromStart = loops && loopStart == 0;
     const auto sampleAt = [&](long long index) -> double {
         if (index < 0) {
-            return 0.0;
+            if (!loopsFromStart) {
+                return 0.0;
+            }
+            index = inputCount - 1 - (-index - 1) % inputCount;
         }
         if (index >= inputCount) {
             if (!loops) {
@@ -257,6 +285,116 @@ inline void ResampleWindowedSinc(const float *input, int inputCount, int loopSta
         output[index] = static_cast<std::int16_t>((std::clamp)(std::lround(value), static_cast<long>(INT16_MIN),
                                                              static_cast<long>(INT16_MAX)));
     }
+}
+
+// The engine settings that decide a cached sound's format.
+struct MixSettings {
+    // The mixer's paint rate (shm->speed); zero without an audio device.
+    int mixRate = 0;
+    // hisound: sounds at twice the paint rate are mixed at their own rate.
+    bool hires = false;
+    // loadas8bit: caches store 8-bit samples.
+    bool narrow = false;
+    MixQuality quality = MixQuality::Classic;
+};
+
+struct ResamplePlan {
+    // Source samples per cached sample; 1 when the sound is cached at its own rate.
+    float stepScale = 1.0f;
+    int cacheRate = 0;
+    int cacheWidth = 0;
+    bool resampled = false;
+    MixQuality quality = MixQuality::Classic;
+};
+
+// Classic converts every rate except the hires one to the paint rate. High keeps sounds above the paint rate at the
+// hires rate when hisound allows it. Both keep the source sample width, because the mixer only moves mouths and
+// applies sentence pitch and time compression to 8-bit sounds, unless loadas8bit narrows every cache.
+inline ResamplePlan PlanResample(int inputRate, int inputWidth, const MixSettings &settings) {
+    constexpr int HiresRateMultiple = 2;
+    constexpr int NarrowWidth = 1;
+    ResamplePlan plan;
+    plan.quality = settings.quality;
+    plan.cacheRate = inputRate;
+    plan.cacheWidth = settings.narrow ? NarrowWidth : inputWidth;
+    const int hiresRate = settings.mixRate * HiresRateMultiple;
+    if (settings.mixRate <= 0 || inputRate == settings.mixRate || (inputRate == hiresRate && settings.hires)) {
+        return plan;
+    }
+    plan.resampled = true;
+    plan.cacheRate = settings.mixRate;
+    if (settings.quality == MixQuality::High && settings.hires && inputRate > settings.mixRate) {
+        plan.cacheRate = hiresRate;
+    }
+    plan.stepScale = static_cast<float>(inputRate) / static_cast<float>(plan.cacheRate);
+    return plan;
+}
+
+// Whether two plans build the same cache. The quality only matters for sounds that are converted.
+inline bool SameCacheFormat(const ResamplePlan &first, const ResamplePlan &second) {
+    if (first.cacheRate != second.cacheRate || first.cacheWidth != second.cacheWidth ||
+        first.resampled != second.resampled) {
+        return false;
+    }
+    return !first.resampled || first.quality == second.quality;
+}
+
+// What a change of mixer settings does to a loaded sound's record.
+enum class CachedSoundAction {
+    // The cache already has the current format, or it is gone and the sound plays on from a reload.
+    Keep,
+    // The cache has an old format but a channel plays it; check again later.
+    Wait,
+    // Free the cache so the next use loads it in the current format, and drop the record.
+    Free,
+    // Drop the record: the cache is gone and nothing plays it.
+    Forget,
+};
+
+// A playing sound keeps its record even when its cache was evicted, so a reload while it plays rebuilds the cache
+// its channel's position was measured in.
+inline CachedSoundAction ChooseCachedSoundAction(bool cached, bool playing, bool stale) {
+    if (playing) {
+        return stale ? CachedSoundAction::Wait : CachedSoundAction::Keep;
+    }
+    if (!cached) {
+        return CachedSoundAction::Forget;
+    }
+    return stale ? CachedSoundAction::Free : CachedSoundAction::Keep;
+}
+
+// A sound reloaded while it plays keeps the quality it was converted under; anything else loads under the current one.
+inline MixQuality QualityForLoad(MixQuality current, bool recorded, MixQuality recordedQuality, bool playing) {
+    return recorded && playing ? recordedQuality : current;
+}
+
+struct ChannelTiming {
+    int pos = 0;
+    int end = 0;
+};
+
+// Moves a playing channel onto a rebuilt cache of another rate or length, such as a hires cache rebuilt at the paint
+// rate after hisound was turned off. The position scales with the rate and the time left stays the same, but never
+// runs past the new cache's data. The mixer counts the end of a cache above the paint rate (in paint ticks) as
+// end + length / 2 - length, and of any other cache as end itself.
+inline ChannelTiming RescaleChannelTiming(ChannelTiming timing, int paintedTime, int mixRate, int oldRate,
+                                          int oldLength, int newRate, int newLength) {
+    if (mixRate <= 0 || oldRate <= 0 || newRate <= 0) {
+        return timing;
+    }
+    const auto lastTick = [mixRate](int end, int rate, int length) {
+        return rate > mixRate ? end + (length >> 1) - length : end;
+    };
+    newLength = (std::max)(newLength, 0);
+    ChannelTiming result;
+    const double rateScale = static_cast<double>(newRate) / static_cast<double>(oldRate);
+    const long long scaledPos = std::llround(static_cast<double>(timing.pos) * rateScale);
+    result.pos = static_cast<int>((std::clamp)(scaledPos, 0LL, static_cast<long long>(newLength)));
+    const long long remainingTicks = (std::max)(lastTick(timing.end, oldRate, oldLength) - paintedTime, 0);
+    const long long availableTicks = static_cast<long long>(newLength - result.pos) * mixRate / newRate;
+    const int endTick = paintedTime + static_cast<int>((std::min)(remainingTicks, availableTicks));
+    result.end = newRate > mixRate ? endTick - (newLength >> 1) + newLength : endTick;
+    return result;
 }
 
 } // namespace cse::sound
