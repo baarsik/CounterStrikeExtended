@@ -550,6 +550,7 @@ void		CL_HTTPShutdown();
 void		CL_SetSolidEntities();
 void		CL_ParsePacketEntities( qboolean delta, int* bitCount );
 void		CL_InterpolateEntity( cl_entity_t* entity );
+void CL_ResetInterpolationSmoothing();
 void		CL_AddStateToEntlist( physent_s* destination, entity_state_t* state );
 void		CL_LinkPacketEntities();
 qboolean	CL_EntityTeleported( cl_entity_t* entity );

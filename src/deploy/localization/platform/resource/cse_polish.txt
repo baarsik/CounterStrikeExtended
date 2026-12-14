@@ -141,6 +141,7 @@
         "CSEInterface_NightVisionClassic" "Klasyczny"
         "CSEInterface_NightVisionGreen" "Zielony luminofor"
         "CSEInterface_NightVisionWhite" "Biały luminofor"
+        "CSEInterface_SmoothInterpolation" "Płynny ruch graczy"
         "CSEAudio_MixQuality" "Jakość miksera"
         "CSEAudio_MixQualityHigh" "Wysoka"
         "CSEAudio_MixQualityClassic" "Klasyczna"

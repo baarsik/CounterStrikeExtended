@@ -392,6 +392,7 @@ void CL_ClearClientState()
 		COM_ClearCustomizationList( &cl.players[i].customdata, FALSE );
 
 	CL_ClearCaches();
+    CL_ResetInterpolationSmoothing();
 
 	Q_memset( &cl, 0, sizeof( cl ) );
 

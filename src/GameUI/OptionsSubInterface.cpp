@@ -69,11 +69,12 @@ constexpr NightVisionChoice NightVisionChoices[] = {
 };
 constexpr int NightVisionRows = static_cast<int>(std::size(NightVisionChoices));
 constexpr int ClassicNightVision = static_cast<int>(cse::nightvision::Style::Classic);
+constexpr int SmoothInterpolationTabPosition = NightVisionTabPosition + 1;
+constexpr char SmoothInterpolationCvar[] = "cl_smoothinterp";
 constexpr int VisibleLanguageRows = static_cast<int>(
     sizeof(cse::interface_language::BundledLanguages) / sizeof(cse::interface_language::BundledLanguages[0])) + 1;
 constexpr int LanguageTabPosition = 1;
 constexpr int ContentInset = 16;
-constexpr int LanguageLabelHeight = 20;
 constexpr int LanguageComboHeight = 24;
 constexpr int ControlGap = 8;
 constexpr int NoticeGap = 12;
@@ -215,6 +216,13 @@ COptionsSubInterface::COptionsSubInterface(vgui2::Panel* parent)
         && engine->pfnGetCvarPointer(const_cast<char*>(cse::nightvision::StyleCvar)) != nullptr;
     m_nightVisionLabel->SetEnabled(nightVisionAvailable);
     m_nightVisionCombo->SetEnabled(nightVisionAvailable);
+    // The engine registers cl_smoothinterp for every game; an older engine without it shows the row disabled.
+    m_smoothInterpolation = new CCvarToggleCheckButton(this, "SmoothInterpolation",
+        "#CSEInterface_SmoothInterpolation", SmoothInterpolationCvar);
+    m_smoothInterpolation->SetTabPosition(SmoothInterpolationTabPosition);
+    m_smoothInterpolation->AddActionSignalTarget(this);
+    m_smoothInterpolation->SetEnabled(engine->pfnGetCvarPointer
+        && engine->pfnGetCvarPointer(const_cast<char*>(SmoothInterpolationCvar)) != nullptr);
     m_saveFailed->SetVisible(false);
     OnResetData();
 }
@@ -270,6 +278,9 @@ void COptionsSubInterface::OnApplyChanges() {
     if (m_chatWindow->IsEnabled() && m_chatWindow->HasBeenModified()) {
         m_chatWindow->ApplyChanges();
     }
+    if (m_smoothInterpolation->IsEnabled() && m_smoothInterpolation->HasBeenModified()) {
+        m_smoothInterpolation->ApplyChanges();
+    }
     for (int index = 0; index < KillfeedSettingCount; ++index) {
         const int value = m_killfeedSliders[index]->GetValue();
         if (m_killfeedSliders[index]->IsEnabled() && value != m_killfeedApplied[index]) {
@@ -311,6 +322,7 @@ void COptionsSubInterface::OnResetData() {
         }
     }
     m_chatWindow->Reset();
+    m_smoothInterpolation->Reset();
     for (int index = 0; index < KillfeedSettingCount; ++index) {
         const float value = engine->pfnGetCvarFloat(const_cast<char*>(KillfeedSettings[index].cvar));
         // SetValue clamps into the slider range, the same way the HUD clamps the cvar.
@@ -467,18 +479,23 @@ void COptionsSubInterface::PerformLayout() {
         const int nightVisionTop = chatTop + (rowHeight + gap) * (KillfeedSettingCount + 1);
         m_nightVisionLabel->SetBounds(inset, nightVisionTop, labelWidth, rowHeight);
         m_nightVisionCombo->SetBounds(fieldX, nightVisionTop, fieldWidth, rowHeight);
+        m_smoothInterpolation->SetBounds(fieldX, nightVisionTop + rowHeight + gap, fieldWidth, rowHeight);
         return;
     }
     const int inset = GetProportionalScaledValue(ContentInset);
     const int width = (std::max)(0, GetWide() - inset - inset);
-    const int labelHeight = GetProportionalScaledValue(LanguageLabelHeight);
     const int comboHeight = GetProportionalScaledValue(LanguageComboHeight);
     const int controlGap = GetProportionalScaledValue(ControlGap);
     const int noticeGap = GetProportionalScaledValue(NoticeGap);
     const int minimumNoticeHeight = GetProportionalScaledValue(MinimumNoticeHeight);
-    m_languageLabel->SetBounds(inset, inset, width, labelHeight);
-    int top = inset + labelHeight + controlGap;
-    m_languageCombo->SetBounds(inset, top, width, comboHeight);
+    // The classic dialog keeps its original height, so each setting shares one row with its label, leaving room for
+    // both notices below the language row.
+    const int labelWidth = width * 2 / 5;
+    const int fieldX = inset + labelWidth + controlGap;
+    const int fieldWidth = (std::max)(0, width - labelWidth - controlGap);
+    int top = inset;
+    m_languageLabel->SetBounds(inset, top, labelWidth, comboHeight);
+    m_languageCombo->SetBounds(fieldX, top, fieldWidth, comboHeight);
     top += comboHeight + noticeGap;
     if (m_launchOverride->IsVisible()) {
         top += LayoutNotice(m_launchOverride, inset, top, width, minimumNoticeHeight) + noticeGap;
@@ -486,27 +503,25 @@ void COptionsSubInterface::PerformLayout() {
     if (m_saveFailed->IsVisible()) {
         top += LayoutNotice(m_saveFailed, inset, top, width, minimumNoticeHeight) + noticeGap;
     }
-    m_uiStyleLabel->SetBounds(inset, top, width, labelHeight);
-    top += labelHeight + controlGap;
-    m_uiStyleCombo->SetBounds(inset, top, width, comboHeight);
+    m_uiStyleLabel->SetBounds(inset, top, labelWidth, comboHeight);
+    m_uiStyleCombo->SetBounds(fieldX, top, fieldWidth, comboHeight);
     top += comboHeight + noticeGap;
     m_radarSettings->SetBounds(inset, top, width, comboHeight);
     top += comboHeight + controlGap;
     m_chatWindow->SetBounds(inset, top, width, comboHeight);
     top += comboHeight + noticeGap;
-    // The classic dialog keeps its original height, so each slider shares one row with its label.
+    // Each killfeed field splits into a slider and its value.
     constexpr int KillfeedValueWidth = 56;
     const int valueWidth = GetProportionalScaledValue(KillfeedValueWidth);
-    const int labelWidth = width * 2 / 5;
-    const int sliderX = inset + labelWidth + controlGap;
-    const int sliderWidth = (std::max)(0, width - labelWidth - valueWidth - controlGap * 2);
+    const int sliderWidth = (std::max)(0, fieldWidth - valueWidth - controlGap);
     for (int index = 0; index < KillfeedSettingCount; ++index) {
         m_killfeedLabels[index]->SetBounds(inset, top, labelWidth, comboHeight);
-        m_killfeedSliders[index]->SetBounds(sliderX, top, sliderWidth, comboHeight);
-        m_killfeedValues[index]->SetBounds(sliderX + sliderWidth + controlGap, top, valueWidth, comboHeight);
+        m_killfeedSliders[index]->SetBounds(fieldX, top, sliderWidth, comboHeight);
+        m_killfeedValues[index]->SetBounds(fieldX + sliderWidth + controlGap, top, valueWidth, comboHeight);
         top += comboHeight + controlGap;
     }
-    // The style choice spans the slider and value columns of the killfeed rows above it.
     m_nightVisionLabel->SetBounds(inset, top, labelWidth, comboHeight);
-    m_nightVisionCombo->SetBounds(sliderX, top, sliderWidth + controlGap + valueWidth, comboHeight);
+    m_nightVisionCombo->SetBounds(fieldX, top, fieldWidth, comboHeight);
+    top += comboHeight + controlGap;
+    m_smoothInterpolation->SetBounds(inset, top, width, comboHeight);
 }
