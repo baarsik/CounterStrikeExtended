@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libogg-cse-arm64-macos-1.3.6#1-b6e2357a-0937-4dc3-bc23-d38caebff11c",
-  "name": "libogg:cse-arm64-macos@1.3.6#1 95e9c837cbc22750f1faac41a184cd97d6c3ee4ce036761250c693778e717513",
+  "documentNamespace": "https://spdx.org/spdxdocs/libogg-cse-arm64-macos-1.3.6#1-5b542866-bfd6-47c9-9b85-a1960ab5e8a9",
+  "name": "libogg:cse-arm64-macos@1.3.6#1 79b614f7c1e290fe223f7da4ce1c9a50561f61d7433aa56b912bae0b6a5a6d33",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-12-06T08:06:51Z"
+    "created": "2026-12-14T17:20:08Z"
   },
   "relationships": [
     {
@@ -136,7 +136,7 @@
     {
       "name": "libogg:cse-arm64-macos",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "95e9c837cbc22750f1faac41a184cd97d6c3ee4ce036761250c693778e717513",
+      "versionInfo": "79b614f7c1e290fe223f7da4ce1c9a50561f61d7433aa56b912bae0b6a5a6d33",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -249,7 +249,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "721c448524859c7c1fb60b464c5ab4e645bbcd4ae7f1b4bbe8d557774304eb0a"
+          "checksumValue": "b52d598e2874d768f28e07f1a25d0ddef77ab167fc3008beb34dacd8b5866e85"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -273,7 +273,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0918d5d948ecddea4935acff31d3b156dfb9f7d046151c17639ae4a44d33cabf"
+          "checksumValue": "435e83ad7302b8c9031e49e40103040ffb502dcead76eee9b327a74014adbbbd"
         }
       ],
       "licenseConcluded": "NOASSERTION",

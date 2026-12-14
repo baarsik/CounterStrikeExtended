@@ -1,7 +1,7 @@
 {
   "name": "counterstrikeextended-native-dependencies",
   "version-string": "0.1.0",
-  "builtin-baseline": "20ceb8adbf0504d4b0d5e4058a32f9d4fc896391",
+  "builtin-baseline": "0170365f2ac2048e9ef5ab5faffa4064d803867d",
   "dependencies": [
     { "name": "brotli", "default-features": false },
     { "name": "bzip2", "default-features": false, "features": ["tool"] },
@@ -15,5 +15,10 @@
     { "name": "libwebm", "default-features": false },
     { "name": "dirent", "default-features": false, "platform": "windows" },
     { "name": "fontconfig", "default-features": false, "platform": "osx | linux" }
+  ],
+  "overrides": [
+    { "name": "freetype", "version": "2.14.3" },
+    { "name": "libpng", "version": "1.6.59" },
+    { "name": "zlib", "version": "1.3.2", "port-version": 2 }
   ]
 }

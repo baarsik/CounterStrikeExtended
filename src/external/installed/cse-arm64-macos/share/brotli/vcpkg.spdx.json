@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/brotli-cse-arm64-macos-1.2.0-8cb07c02-5d3b-4ff7-ab2b-049678b10215",
-  "name": "brotli:cse-arm64-macos@1.2.0 e373b63516f64d1e10236d5a73080a537263ee7066b2ea828bb23fc869e25d1d",
+  "documentNamespace": "https://spdx.org/spdxdocs/brotli-cse-arm64-macos-1.2.1-623f47bb-4270-4fe1-93e7-ccfddaca9f6c",
+  "name": "brotli:cse-arm64-macos@1.2.1 a8efbaa7febda7b591dc565fcead56a8e91f984d76a472e22b5f2654a7862bbb",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-12-06T08:06:00Z"
+    "created": "2026-12-14T17:19:20Z"
   },
   "relationships": [
     {
@@ -177,8 +177,8 @@
     {
       "name": "brotli",
       "SPDXID": "SPDXRef-port",
-      "versionInfo": "1.2.0",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@0fb79bb13588702a9e06057745b4aed95ce5c861",
+      "versionInfo": "1.2.1",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@0702c3d1505dae90ff22bcbdc68921c74bb8651f",
       "homepage": "https://github.com/google/brotli",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -189,19 +189,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/brotli@1.2.0?triplet=cse-arm64-macos&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%400fb79bb13588702a9e06057745b4aed95ce5c861"
+          "referenceLocator": "pkg:vcpkg/brotli@1.2.1?triplet=cse-arm64-macos&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%400702c3d1505dae90ff22bcbdc68921c74bb8651f"
         },
         {
           "referenceCategory": "PERSISTENT-ID",
           "referenceType": "gitoid",
-          "referenceLocator": "gitoid:tree:sha1:0fb79bb13588702a9e06057745b4aed95ce5c861"
+          "referenceLocator": "gitoid:tree:sha1:0702c3d1505dae90ff22bcbdc68921c74bb8651f"
         }
       ]
     },
     {
       "name": "brotli:cse-arm64-macos",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "e373b63516f64d1e10236d5a73080a537263ee7066b2ea828bb23fc869e25d1d",
+      "versionInfo": "a8efbaa7febda7b591dc565fcead56a8e91f984d76a472e22b5f2654a7862bbb",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -213,11 +213,11 @@
       "checksums": [
         {
           "algorithm": "SHA512",
-          "checksumValue": "f94542afd2ecd96cc41fd21a805a3da314281ae558c10650f3e6d9ca732b8425bba8fde312823f0a564c7de3993bdaab5b43378edab65ebb798cefb6fd702256"
+          "checksumValue": "460591287d428c8b5a8a2766b5b424d14501fcda12c7118b8f3cc4bfae44b90ac75ca156557f07b6e22542612724d904533e5f70019be07dbbb604c46f03ab69"
         }
       ],
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "git+https://github.com/google/brotli@v1.2.0",
+      "downloadLocation": "git+https://github.com/google/brotli@v1.2.1",
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "name": "google/brotli"
@@ -254,7 +254,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "142eff2e161dcbd5abe54f9acc0ad1954494f2a657780a32e83e558ee7fec4f1"
+          "checksumValue": "6c2b9c32baa3ee1d0bdf9335fa2bbad06c386334472d0185994831a2c78007cb"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -266,7 +266,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "cdf730f77189ca34cdf16b4879582dc57f7a5ee1898f2787887d035aa1fee629"
+          "checksumValue": "d9beaad00ef254444a5ad2c2768f643e48e29ec596c321202cc1c8ca187073eb"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -290,7 +290,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "a4870ac0e54bfdfd1251afda05d348b219c020f4983c63111124b83c1ab7e34b"
+          "checksumValue": "7c527474a951c3e8dfb3d22531dc8fcaf6bc29fd245a59380beec2e301e49501"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -350,7 +350,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "027b91e62e85de6955e6334628b2ba0c77901a449e169fd9f95d6ea1cc91f980"
+          "checksumValue": "e2f5fdc3ae41e6b7e8986538e421ae79c095541bacf32f2bbfccf8e056405444"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -374,7 +374,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e7ca1078d0660953b07f41df9b6339be1cab8b9b44e46c4afa4d8298810f50a1"
+          "checksumValue": "daa900bec1e7543920ff34f89ae4e977eaffa78ef109d8497b605db369ccdfcc"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -386,7 +386,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "88e9bf72ce05ac30d6bdb21bf5b634db6af5febc7aa0bd2ab23a806607bb0ea5"
+          "checksumValue": "ffbad0254b8f0e47449b609f148c2e6f4879dd7a0801d9911af0fc01693e5ed5"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -398,7 +398,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "497d234b60483aea8035c45ee175a424661a13ad2bacf767f3d9ce7ec1c56fab"
+          "checksumValue": "60ad190f9348dd87189a784f7fdb73fcc3dd9aa096ba8d8c6e14e0c095f731c0"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -410,7 +410,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "904531794f3cd210d5855c7e85063934029870b6d620b46c5b0c6a53bb1c8f46"
+          "checksumValue": "c058cb4e3df6a4274494f3b4a4a80d7e9656857d78b7caaf824376934f9a0d4f"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -422,7 +422,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "1d66764d34b849de8151a519aec7b3282b7c144acb1755dcf39fd98f79ebd4da"
+          "checksumValue": "07667cb4ecac2fd22a25f8f968a6418c657e2a760a951dd615d4c6e3a538acb7"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -434,7 +434,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "96e8d07f8f83427cce8cadfc3b6d5aaa0a7a7d7fcedbec2063f6667e8ce86941"
+          "checksumValue": "8321b835a3ad94ad77b87afc5176602f92e7e1d45f68e1519a9bdd52623598bf"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -446,7 +446,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "a1d4284d8529a12b34842b26e5f6db6ba58165bdff9db0c87cfddcc54c95bea4"
+          "checksumValue": "df7878008092f06a8b1e1041ad00196144e6350ee91bce1d5c84862d073133d6"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -458,7 +458,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "3f5886835697cd67d3dcaac53d3d6bba6039e92b73400eaa76c0522af24a0943"
+          "checksumValue": "1069b6d87e2b7e647b51afd0f41b7749f30d7b5e0d884e5715003e8779579d2c"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -470,7 +470,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "a79aa378c2b9d30b26f08a234c1c939fcf44ca592da6b76b3498e3cbd82275f1"
+          "checksumValue": "62d64c1d46b45863f67e628a4bf1033c8a90fa8e86d19897bcf835a69f4a7fc9"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -482,7 +482,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "315035e1932b3431a2d0942cdd0e42aaf8cd106c705cc6c4a92a2288f16b4407"
+          "checksumValue": "1851fa07932762d2c777e21f017104d12e62fecc0058431c2856d015f452d760"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -494,7 +494,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "dba18e19d0de2eb0119d2dc3f21c63ca5f6a2d3b0929474cae726c73515b5d06"
+          "checksumValue": "d51f42af47652008b831802c31139bbe453b6c5df961c08dec85afe6508a276f"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -506,7 +506,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "fe3041b920255908fdf95d26e2cdfe5b681d1632550aa5aa6ee3424238ebd7f0"
+          "checksumValue": "708f37bd72bf80b6f8856e9ba32f815705408fc55c42822ef2071a78c5fb73ac"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -530,7 +530,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "2dc62856e099fd74ad097730030a741f7d7d79867ce7167d22616c30313e4335"
+          "checksumValue": "4e04c1f35c86791e3728e583dce7d1bfe867e00350c2e109271ac1dc774cdf55"
         }
       ],
       "licenseConcluded": "NOASSERTION",

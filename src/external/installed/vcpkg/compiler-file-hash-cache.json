@@ -1,14 +1,14 @@
 {
-  "C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe" : 
+  "C:/BuildTools/2026/VC/Tools/MSVC/14.51.36231/bin/Hostarm64/x64/cl.exe" : 
   {
-    "hash" : "d8c27a62e988375f514ddb5bed0cfcc760d91eb1",
-    "size" : 784272,
-    "timestamp" : 1791991414
+    "hash" : "cebbe0a02d139e60af51d7b6618262ddfd66e953",
+    "size" : 762640,
+    "timestamp" : 1794003633
   },
-  "C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x86/cl.exe" : 
+  "C:/BuildTools/2026/VC/Tools/MSVC/14.51.36231/bin/Hostarm64/x86/cl.exe" : 
   {
-    "hash" : "1adf1228bc1d284fa9079511ab8eda338992bb6a",
-    "size" : 777576,
-    "timestamp" : 1791991413
+    "hash" : "979a2799a4397303bd8d3966177890ab9a91b15c",
+    "size" : 761104,
+    "timestamp" : 1794003638
   }
 }

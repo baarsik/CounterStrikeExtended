@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libwebm-x86-windows-static-md-1.0.0.32-9ebe156a-839f-4720-9922-bd1a082f232a",
-  "name": "libwebm:x86-windows-static-md@1.0.0.32 bdec6948747e9a3059199603cdf0d3d8904768cdc3ee3bce90edf466e97410c5",
+  "documentNamespace": "https://spdx.org/spdxdocs/libwebm-x86-windows-static-md-1.0.0.32-0898c7be-0193-49b3-b369-a0b0825a7286",
+  "name": "libwebm:x86-windows-static-md@1.0.0.32 ca3fc5678606ca08e2e9dd273e24a5bc4494822724a3ae78a196885e51fed5a7",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:39:16Z"
+    "created": "2026-12-14T17:38:06Z"
   },
   "relationships": [
     {
@@ -173,7 +173,7 @@
       "name": "libwebm",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.0.0.32",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/libwebm",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@4a3d265a67c42bbc8e93d6263db699a73bea01b9",
       "homepage": "https://github.com/webmproject/libwebm",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -184,14 +184,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/libwebm@1.0.0.32?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Flibwebm"
+          "referenceLocator": "pkg:vcpkg/libwebm@1.0.0.32?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%404a3d265a67c42bbc8e93d6263db699a73bea01b9"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:4a3d265a67c42bbc8e93d6263db699a73bea01b9"
         }
       ]
     },
     {
       "name": "libwebm:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "bdec6948747e9a3059199603cdf0d3d8904768cdc3ee3bce90edf466e97410c5",
+      "versionInfo": "ca3fc5678606ca08e2e9dd273e24a5bc4494822724a3ae78a196885e51fed5a7",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -280,7 +285,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ec96d5208929b151f6c167cd19e775d399da4bb4e4fc3e08239e9e453f995f33"
+          "checksumValue": "2f208b70fea5015dceb06f8ce2b3223f581838fb94aebec31878fb67e88c82b1"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -496,7 +501,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "974ef15a5e367d03277c57af9d8bc2770298a007ee61a0e59a05929e3e095fb0"
+          "checksumValue": "2a2e89a12f455ed751eab99615d319e012f49d0da5213c29636c0d950244bad0"
         }
       ],
       "licenseConcluded": "NOASSERTION",

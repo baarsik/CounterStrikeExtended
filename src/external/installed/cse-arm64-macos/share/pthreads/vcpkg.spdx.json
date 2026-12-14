@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/pthreads-cse-arm64-macos-3.0.0#14-b0220227-0ffb-419d-a759-b08649687645",
-  "name": "pthreads:cse-arm64-macos@3.0.0#14 7ef1ca8d927c405a4bf75049edc49f3d5de571035e6a916ee4ae9d244ade009c",
+  "documentNamespace": "https://spdx.org/spdxdocs/pthreads-cse-arm64-macos-3.0.0#14-34e3e2a6-886b-42ba-b6be-c7f558923921",
+  "name": "pthreads:cse-arm64-macos@3.0.0#14 78b2279a7a467f73e511319540fea2d6da1a34b73086e54266f117744a7a0144",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-12-06T08:06:04Z"
+    "created": "2026-12-14T17:19:24Z"
   },
   "relationships": [
     {
@@ -131,7 +131,7 @@
     {
       "name": "pthreads:cse-arm64-macos",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "7ef1ca8d927c405a4bf75049edc49f3d5de571035e6a916ee4ae9d244ade009c",
+      "versionInfo": "78b2279a7a467f73e511319540fea2d6da1a34b73086e54266f117744a7a0144",
       "downloadLocation": "NONE",
       "licenseConcluded": "Apache-2.0",
       "licenseDeclared": "NOASSERTION",

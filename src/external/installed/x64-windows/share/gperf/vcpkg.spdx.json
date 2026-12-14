@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/gperf-x64-windows-3.3#1-07eb4e0b-9f16-4c0d-b522-924ef7d7dece",
-  "name": "gperf:x64-windows@3.3#1 934b663657182e0dd9c47e7b3ba94ea1e038d249a37ebd511fbece94226a8f08",
+  "documentNamespace": "https://spdx.org/spdxdocs/gperf-x64-windows-3.3#1-4ff76e1f-07fd-4785-926b-0d1c235eb74e",
+  "name": "gperf:x64-windows@3.3#1 c16778a0e2456e1d9b417ab2d297ff0e0e428af4bf01f82dc2c6d8157cb52853",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:34:36Z"
+    "created": "2026-12-14T17:35:15Z"
   },
   "relationships": [
     {
@@ -73,7 +73,7 @@
       "name": "gperf",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "3.3#1",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/gperf",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@b751061fbc5dabc87215ee2c44cb864006c40406",
       "homepage": "https://www.gnu.org/software/gperf/",
       "licenseConcluded": "GPL-3.0-or-later",
       "licenseDeclared": "NOASSERTION",
@@ -84,14 +84,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/gperf@3.3?port_version=1&triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Fgperf"
+          "referenceLocator": "pkg:vcpkg/gperf@3.3?port_version=1&triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40b751061fbc5dabc87215ee2c44cb864006c40406"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:b751061fbc5dabc87215ee2c44cb864006c40406"
         }
       ]
     },
     {
       "name": "gperf:x64-windows",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "934b663657182e0dd9c47e7b3ba94ea1e038d249a37ebd511fbece94226a8f08",
+      "versionInfo": "c16778a0e2456e1d9b417ab2d297ff0e0e428af4bf01f82dc2c6d8157cb52853",
       "downloadLocation": "NONE",
       "licenseConcluded": "GPL-3.0-or-later",
       "licenseDeclared": "NOASSERTION",
@@ -217,7 +222,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "79dee4b98f414e4f43f93a4cb8b31192f6e943591c136888e8dfff72bf02bf7f"
+          "checksumValue": "259271e5aa80e96ba3ef22fa007c0b2eae50d444ba2b9b08986fcc94e5d5d062"
         }
       ],
       "licenseConcluded": "NOASSERTION",

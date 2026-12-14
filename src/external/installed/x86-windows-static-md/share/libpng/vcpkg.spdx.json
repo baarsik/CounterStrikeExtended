@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libpng-x86-windows-static-md-1.6.59-4d5785f9-7f2c-44b3-b188-e7ced05f292a",
-  "name": "libpng:x86-windows-static-md@1.6.59 231e8284cdb1a592ffd937c9f21a8f6cd8bb71d7dac5806b75aff9f50082b040",
+  "documentNamespace": "https://spdx.org/spdxdocs/libpng-x86-windows-static-md-1.6.59-8f399761-2d13-457e-bba0-7f4ca140680e",
+  "name": "libpng:x86-windows-static-md@1.6.59 cd14558e34b5c4825e79976010a0c4e4f7fe575b0fea22c5d31205b31dbc883f",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:24:28Z"
+    "created": "2026-12-14T17:35:20Z"
   },
   "relationships": [
     {
@@ -188,7 +188,7 @@
       "name": "libpng",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.6.59",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/libpng",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@49b90a0bb7a74b5d9ff7cf3c494492855c65c375",
       "homepage": "https://github.com/pnggroup/libpng",
       "licenseConcluded": "libpng-2.0",
       "licenseDeclared": "NOASSERTION",
@@ -199,14 +199,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/libpng@1.6.59?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Flibpng"
+          "referenceLocator": "pkg:vcpkg/libpng@1.6.59?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%4049b90a0bb7a74b5d9ff7cf3c494492855c65c375"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:49b90a0bb7a74b5d9ff7cf3c494492855c65c375"
         }
       ]
     },
     {
       "name": "libpng:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "231e8284cdb1a592ffd937c9f21a8f6cd8bb71d7dac5806b75aff9f50082b040",
+      "versionInfo": "cd14558e34b5c4825e79976010a0c4e4f7fe575b0fea22c5d31205b31dbc883f",
       "downloadLocation": "NONE",
       "licenseConcluded": "libpng-2.0",
       "licenseDeclared": "NOASSERTION",
@@ -319,7 +324,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c6f52be4b4d367d5b4632c47d5b3559c8898edc4d13970566820dadf2dd806d3"
+          "checksumValue": "8f5e788e6104efd0fec858787791085d714bfb386e8d5588c10642d42a0b8431"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -427,7 +432,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e9c6301599da402ebc472fbeea436e623344a4abb9cc14e7f3f60fbc647d858d"
+          "checksumValue": "aa692d28e46cade0b0ab57eaaf7e47e750ba8ef3843be6bd7b9dc00793cb4548"
         }
       ],
       "licenseConcluded": "NOASSERTION",

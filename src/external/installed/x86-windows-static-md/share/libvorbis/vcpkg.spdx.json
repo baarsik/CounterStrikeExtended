@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libvorbis-x86-windows-static-md-1.3.7#4-3f0b6cb2-9be6-4558-9b64-d8ed1e8482eb",
-  "name": "libvorbis:x86-windows-static-md@1.3.7#4 76db3402752b3617799410ed5f7db89d761dc265320b183f326353ddeada6801",
+  "documentNamespace": "https://spdx.org/spdxdocs/libvorbis-x86-windows-static-md-1.3.7#4-a0a69f4c-6dc8-4f2e-be82-e3f80415ca75",
+  "name": "libvorbis:x86-windows-static-md@1.3.7#4 606d95d526bdad3263df0ca227818e0ebd91e126ddbc7bc45594fbbe694cbec1",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:36:54Z"
+    "created": "2026-12-14T17:35:48Z"
   },
   "relationships": [
     {
@@ -183,7 +183,7 @@
       "name": "libvorbis",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.3.7#4",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/libvorbis",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@149b8037ad8023f0f1b130616cf1a90238083cb0",
       "homepage": "https://github.com/xiph/vorbis",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -194,14 +194,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/libvorbis@1.3.7?port_version=4&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Flibvorbis"
+          "referenceLocator": "pkg:vcpkg/libvorbis@1.3.7?port_version=4&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40149b8037ad8023f0f1b130616cf1a90238083cb0"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:149b8037ad8023f0f1b130616cf1a90238083cb0"
         }
       ]
     },
     {
       "name": "libvorbis:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "76db3402752b3617799410ed5f7db89d761dc265320b183f326353ddeada6801",
+      "versionInfo": "606d95d526bdad3263df0ca227818e0ebd91e126ddbc7bc45594fbbe694cbec1",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -362,7 +367,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "bc1ff0b5a95a8460382f80cba7f78ed629aed2337e78c73fcf99d926e9d6d79a"
+          "checksumValue": "ce90e953a784ca51ee731da9a6078501db3a3b99fba9652cf3ab50ae1e996cf8"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -374,7 +379,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "66c69365a5613c2b744afe48c6e04abe570fb26f2d91f98e56d6fedeb6fcaf75"
+          "checksumValue": "fe8041e626ce6e535dc80340611f2b80ab7fb378deaac27ec5132b40eaaf7c20"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -386,7 +391,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "18244e238e42dcb6e4537784e27740f6d4a3bcbd6869f042359d90027d66a56b"
+          "checksumValue": "94bc72a095a4c0887767013224e923551bfe5733d2160966fbb770dda8bd7b68"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -470,7 +475,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "f1fd09dd804ca2dfb7e275d55d62809f980c6e9aad93c94aaf72c76b3d263e08"
+          "checksumValue": "b667015ddc2ae783e41d682f01ae53fa77093f05c87865f55f666b0d5642ba9a"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -482,7 +487,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "5a2e0bc910d96fc67aa1a750ddcce2401e56974f55bcbb0bb1acb530a698ac17"
+          "checksumValue": "6a069abcce6214e266e91b82e36903f337e32e1bf752752d4ee07cb9139837fb"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -494,7 +499,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8d98e80dd2c3ab16595b1ca86dab7c2cf99dfb49bd9c7a690718f8152dff2e8c"
+          "checksumValue": "fbc76ad25d961ca7002a07acf08df004f8de36fb5594be65d8880fd5e32abb56"
         }
       ],
       "licenseConcluded": "NOASSERTION",

@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libogg-x64-windows-static-md-1.3.6#1-96f3ae77-6286-4645-b7c5-87f19c942e0a",
-  "name": "libogg:x64-windows-static-md@1.3.6#1 94e8aabc6867c2ae71e9f4e8c3f7dbde962cbbeaf97d8fd9adc3e87b7c9c70e2",
+  "documentNamespace": "https://spdx.org/spdxdocs/libogg-x64-windows-static-md-1.3.6#1-082eb656-815e-41e4-a355-e486108ba0b0",
+  "name": "libogg:x64-windows-static-md@1.3.6#1 dad24528d08d86221963b0ba6cd7590d9ec9f1cfc708c98ef4f0487aff57f3c5",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-11-08T01:21:58Z"
+    "created": "2026-12-14T17:38:35Z"
   },
   "relationships": [
     {
@@ -136,7 +136,7 @@
     {
       "name": "libogg:x64-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "94e8aabc6867c2ae71e9f4e8c3f7dbde962cbbeaf97d8fd9adc3e87b7c9c70e2",
+      "versionInfo": "dad24528d08d86221963b0ba6cd7590d9ec9f1cfc708c98ef4f0487aff57f3c5",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -201,7 +201,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "142aa290daf9823fa3c60f872ca424e8f750ef2d68564080236f97f7e26f0f37"
+          "checksumValue": "511b72cf88e72f7e1dbb1c433318c6e385b5e9462e862b75ccd98c08b7e9b919"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -261,7 +261,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "81093c683a6bbb2da81f8722e7c2722de5f6255f770c66c4c90f5f5ee52ad80f"
+          "checksumValue": "e2b1bbea460ea32dbe073dd82846e6700844d5ea5dacecdbf94d8aac630f6837"
         }
       ],
       "licenseConcluded": "NOASSERTION",

@@ -1,23 +1,23 @@
-Package: vcpkg-cmake
-Version: 2025-08-07
-Architecture: x64-windows
-Multi-Arch: same
-Abi: 94d0a57319704ec19734f8015499a4d42494cadfa1ee180cdf4d346909043a39
-Status: install ok installed
-
 Package: vcpkg-cmake-config
 Version: 2026-07-21
 Architecture: x64-windows
 Multi-Arch: same
-Abi: 7fd458108f4fa90ba929d063bad15c1e36b2801d0bd775f3882616d2102ec9f0
+Abi: 44f0af8a0515815c53f4d50fd6a791b7ecb57ac13515b22e3083c04486624e58
+Status: install ok installed
+
+Package: vcpkg-cmake
+Version: 2026-11-09
+Architecture: x64-windows
+Multi-Arch: same
+Abi: aba65d016b496cae6e1fa470e39240f0b8fa8fc47542a399fda4dcdf542ee9a8
 Status: install ok installed
 
 Package: brotli
-Version: 1.2.0
+Version: 1.2.1
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 6f60f5fb4b99f715e7e6b4b13095596b3722adcc832f761b46cbf7b1e46840b9
+Abi: 98ec6da72e8cc1abf98e2bee925f57deb94f3343b30c69a795a9a8b1a93c12ca
 Description: a generic-purpose lossless compression algorithm that compresses data using a combination of a modern variant of the LZ77 algorithm, Huffman coding and 2nd order context modeling.
 Status: install ok installed
 
@@ -27,7 +27,7 @@ Port-Version: 6
 Depends: vcpkg-cmake:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 6c1ac91015c907d2490c2e7b95dce31174e2bcfeac08c4db55fec65374480757
+Abi: 21d5ca7bf473dc37d5d8a40689d8551a7524f1b2f3d14be6b6019646552b9009
 Description: bzip2 is a freely available, patent free, high-quality data compressor. It typically compresses files to within 10% to 15% of the best available techniques (the PPM family of statistical compressors), whilst being around twice as fast at compression and six times faster at decompression.
 Default-Features: tool
 Status: install ok installed
@@ -43,17 +43,53 @@ Package: dirent
 Version: 1.26
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 742dc53801eb0260d3b45fe5cd07bb2bdbb86da527a61c9a7b75df588f3d11b1
+Abi: fe47bb286a2833eb0de20aefdc27373ee7517a318cd755e8dd8923bd14d5bebc
 Description: Dirent is a C/C++ programming interface that allows programmers to retrieve information about files and directories under Linux/UNIX. This project provides Linux compatible Dirent interface for Microsoft Windows.
 Status: install ok installed
 
 Package: expat
-Version: 2.8.5
+Version: 2.11.0
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: d53987268faa2be2a0efd506cff9fe75b05e458ff1202c3fcf0721282bf5c16b
+Abi: 8e2f3e560ee1cd4dd8d78839931407529f1626872019f1fd7283d7f51a643b12
 Description: XML parser library written in C
+Status: install ok installed
+
+Package: vcpkg-cmake-get-vars
+Version: 2026-12-07
+Depends: vcpkg-cmake
+Architecture: x64-windows
+Multi-Arch: same
+Abi: 6e949de4f2609c6b822ea8c8441eabad6aec61d6065d044d7a2f34f2e271ffd3
+Status: install ok installed
+
+Package: vcpkg-tool-meson
+Version: 1.12.1
+Port-Version: 2
+Depends: vcpkg-cmake-get-vars
+Architecture: x64-windows
+Multi-Arch: same
+Abi: 5b8df6e8fadbf814add59f55fc68ad223930ff96b18eb633bf52818d97411bc8
+Description: Meson build system
+Status: install ok installed
+
+Package: vcpkg-make
+Version: 2026-12-07
+Depends: vcpkg-cmake-get-vars
+Architecture: x64-windows
+Multi-Arch: same
+Abi: 9024d7c95f8155923d13c9ad56a3327dd0e1e710fc02c0d200366fe99437769e
+Status: install ok installed
+
+Package: gperf
+Version: 3.3
+Port-Version: 1
+Depends: vcpkg-make
+Architecture: x64-windows
+Multi-Arch: same
+Abi: c16778a0e2456e1d9b417ab2d297ff0e0e428af4bf01f82dc2c6d8157cb52853
+Description: GNU perfect hash function generator
 Status: install ok installed
 
 Package: zlib
@@ -62,7 +98,7 @@ Port-Version: 2
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 069b222daeb50e7f3b9d8b133d159e2ba2c2a336a23659fa3d73fefc99444c08
+Abi: 77a7e0f13f592d5ff8e7e4bef91768d209a8d9f5f43491886165f923163774ae
 Description: A compression library
 Status: install ok installed
 
@@ -71,7 +107,7 @@ Version: 1.6.59
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows, zlib
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 231e8284cdb1a592ffd937c9f21a8f6cd8bb71d7dac5806b75aff9f50082b040
+Abi: cd14558e34b5c4825e79976010a0c4e4f7fe575b0fea22c5d31205b31dbc883f
 Description: libpng is a library implementing an interface for reading and writing PNG (Portable Network Graphics) format files
 Status: install ok installed
 
@@ -80,7 +116,7 @@ Version: 2.14.3
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: e882cf7302125cbb4e595f8ec967887fa75edd4d21c3f9a38373218712830b86
+Abi: 3a16e94c70cf93893b51fd0b76d3dd63918fdfc8817910d7e4fe7419cbc9adee
 Description: A library to render fonts.
 Default-Features: brotli, bzip2, png, zlib
 Status: install ok installed
@@ -117,50 +153,13 @@ Multi-Arch: same
 Description: Use zlib instead of internal library for DEFLATE
 Status: install ok installed
 
-Package: vcpkg-cmake-get-vars
-Version: 2025-05-29
-Depends: vcpkg-cmake
-Architecture: x64-windows
-Multi-Arch: same
-Abi: ef3ab5bc6b63323359060a8f001bbc8a9969ba25adfe87ec2cb3ae1bf8c867b2
-Status: install ok installed
-
-Package: vcpkg-make
-Version: 2026-07-09
-Port-Version: 1
-Depends: vcpkg-cmake-get-vars
-Architecture: x64-windows
-Multi-Arch: same
-Abi: c222c5c79ed61cb3d1c436969b433ecb14deb16b9cef06904611ec76713ab221
-Status: install ok installed
-
-Package: gperf
-Version: 3.3
-Port-Version: 1
-Depends: vcpkg-make
-Architecture: x64-windows
-Multi-Arch: same
-Abi: 934b663657182e0dd9c47e7b3ba94ea1e038d249a37ebd511fbece94226a8f08
-Description: GNU perfect hash function generator
-Status: install ok installed
-
-Package: vcpkg-tool-meson
-Version: 1.9.0
-Port-Version: 10
-Depends: vcpkg-cmake-get-vars
-Architecture: x64-windows
-Multi-Arch: same
-Abi: 9c23e2b2f90a740d16f3484fddd93d6c4cbb0f3b970686fef93f398bf942c687
-Description: Meson build system
-Status: install ok installed
-
 Package: fontconfig
 Version: 2.17.1
 Port-Version: 2
 Depends: dirent, expat, freetype, gperf:x64-windows, vcpkg-tool-meson:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: aaa554c1d047bc8c50675e5d60a8a4a6299890cb075a160c15e3f410826c14db
+Abi: eff3174b036bd70328ead7c879c9443f88c5eac8f0b07cdecb0268a23f7062c5
 Description: Library for configuring and customizing font access.
 Status: install ok installed
 
@@ -170,7 +169,7 @@ Port-Version: 1
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 5b051b1838f8e2bd8b083de882bb0b4f48fefaa7b3b6fd9dd44771d0a6944db7
+Abi: 5b2178c4056593b18083e43dea100326b63d057a4f829eae116603639eef0930
 Description: Ogg is a multimedia container format, and the native file and stream format for the Xiph.org multimedia codecs.
 Status: install ok installed
 
@@ -180,7 +179,7 @@ Port-Version: 4
 Depends: libogg, vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 76db3402752b3617799410ed5f7db89d761dc265320b183f326353ddeada6801
+Abi: 606d95d526bdad3263df0ca227818e0ebd91e126ddbc7bc45594fbbe694cbec1
 Description: Ogg Vorbis is a fully open, non-proprietary, patent-and-royalty-free, general-purpose compressed audio format
 Status: install ok installed
 
@@ -190,7 +189,7 @@ Port-Version: 1
 Depends: vcpkg-tool-meson
 Architecture: x64-windows
 Multi-Arch: same
-Abi: 36030d5667e57c504245481c5adae6fc692e92ef2f6cbd5c4a23a848fc98bd6c
+Abi: f14bc799d1936bbb3eda2693a1eae8f2be6a9394af2e5be20a526d85e2555281
 Description: pkgconf is a program which helps to configure compiler and linker flags for development libraries. It is similar to pkg-config from freedesktop.org.
 Status: install ok installed
 
@@ -199,7 +198,7 @@ Version: 2024-04-03
 Depends: pkgconf
 Architecture: x64-windows
 Multi-Arch: same
-Abi: 8c10a8a916fe6520fb0d47623a83a110efb446838aff417ad6c54415a61f8e0a
+Abi: 92269bd96c18bbee1996ee6c34d4a436007159c3d3f7a8d75d3aeeff6d2104ee
 Status: install ok installed
 
 Package: vcpkg-msbuild
@@ -207,16 +206,15 @@ Version: 2023-08-08
 Depends: vcpkg-cmake-get-vars, vcpkg-pkgconfig-get-modules
 Architecture: x64-windows
 Multi-Arch: same
-Abi: 3da1161e7cfd8a8b0858ed077b389cbd13a02a977f045943e26ce33e5d3e316b
+Abi: 5faca825ddace76ea81dc9675461e09fe2717296062f82a34c228bd631b756b1
 Status: install ok installed
 
 Package: libvpx
-Version: 1.16.0
-Port-Version: 3
+Version: 1.17.0
 Depends: vcpkg-cmake-get-vars:x64-windows, vcpkg-msbuild:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: 1f7bcdf5ab27083a02a21919912b2ae0a00b69e7eb8594fac4f80b61aa6d06b3
+Abi: 974a90a28d1e85e47287f2aa0d9fd3c12621feeb7f4cb58e834b7815d9c315b0
 Description: The reference software implementation for the video coding formats VP8 and VP9.
 Status: install ok installed
 
@@ -225,7 +223,7 @@ Version: 1.0.0.32
 Depends: vcpkg-cmake:x64-windows, vcpkg-cmake-config:x64-windows
 Architecture: x86-windows-static-md
 Multi-Arch: same
-Abi: bdec6948747e9a3059199603cdf0d3d8904768cdc3ee3bce90edf466e97410c5
+Abi: ca3fc5678606ca08e2e9dd273e24a5bc4494822724a3ae78a196885e51fed5a7
 Description: WebM File Parser
 Status: install ok installed
 

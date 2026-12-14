@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/vcpkg-msbuild-x64-windows-2023-08-08-a9b3dae2-3aa8-4d63-816b-6b9eff619b3c",
-  "name": "vcpkg-msbuild:x64-windows@2023-08-08 3da1161e7cfd8a8b0858ed077b389cbd13a02a977f045943e26ce33e5d3e316b",
+  "documentNamespace": "https://spdx.org/spdxdocs/vcpkg-msbuild-x64-windows-2023-08-08-e055bbf6-ccea-4c51-9e52-f68d66f5afa8",
+  "name": "vcpkg-msbuild:x64-windows@2023-08-08 5faca825ddace76ea81dc9675461e09fe2717296062f82a34c228bd631b756b1",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:37:19Z"
+    "created": "2026-12-14T17:35:55Z"
   },
   "relationships": [
     {
@@ -98,7 +98,7 @@
       "name": "vcpkg-msbuild",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "2023-08-08",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/vcpkg-msbuild",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@09443e951188f7850761144fde77fe9edf0dceba",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
@@ -107,14 +107,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/vcpkg-msbuild@2023-08-08?triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Fvcpkg-msbuild"
+          "referenceLocator": "pkg:vcpkg/vcpkg-msbuild@2023-08-08?triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%4009443e951188f7850761144fde77fe9edf0dceba"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:09443e951188f7850761144fde77fe9edf0dceba"
         }
       ]
     },
     {
       "name": "vcpkg-msbuild:x64-windows",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "3da1161e7cfd8a8b0858ed077b389cbd13a02a977f045943e26ce33e5d3e316b",
+      "versionInfo": "5faca825ddace76ea81dc9675461e09fe2717296062f82a34c228bd631b756b1",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",

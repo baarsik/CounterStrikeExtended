@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libwebm-cse-arm64-macos-1.0.0.32-e0a85bc0-ac41-4076-82a2-86b07983cc26",
-  "name": "libwebm:cse-arm64-macos@1.0.0.32 620fc5f598330450ba41df14105dce81a7d2de1228cb1ee93b3fd7afe0b12e6f",
+  "documentNamespace": "https://spdx.org/spdxdocs/libwebm-cse-arm64-macos-1.0.0.32-d6f7906a-1c4c-4ef2-a4c1-7c47ab7e6b00",
+  "name": "libwebm:cse-arm64-macos@1.0.0.32 025587b1607ff62fb87e61639cc5bf7eca802d046e03a434990ea0f61f0145bb",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-12-06T08:07:09Z"
+    "created": "2026-12-14T17:20:26Z"
   },
   "relationships": [
     {
@@ -196,7 +196,7 @@
     {
       "name": "libwebm:cse-arm64-macos",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "620fc5f598330450ba41df14105dce81a7d2de1228cb1ee93b3fd7afe0b12e6f",
+      "versionInfo": "025587b1607ff62fb87e61639cc5bf7eca802d046e03a434990ea0f61f0145bb",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -489,7 +489,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "a8782bf61a9a28080bb9cb63439d4f7cf7c5777a43134fc57d4c3a3e5eb8ab3d"
+          "checksumValue": "82c2a8d002d09ed538f7133a4b7eb2297790212f2cbefb136c02acd7a5371d8b"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -501,7 +501,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "fae5c1a5b8cd7c35d32b99d0426d4deae92d15b7774436cbb3bd8725e9a731a2"
+          "checksumValue": "b3626e2c0286b1a150dbe44e276ce2cde65aa79d93200b36ffffb12b771cb61c"
         }
       ],
       "licenseConcluded": "NOASSERTION",

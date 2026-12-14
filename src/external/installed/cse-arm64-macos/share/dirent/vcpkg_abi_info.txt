@@ -1,7 +1,7 @@
 cmake 4.4.5
 features core
 portfile.cmake 038ec47bd2b005c24d700750210bd21df863d2788b6ee09e65a97b0c482b2a6a
-ports.cmake ae49e729c370bed1954cdd64875854fe1bb2ae4b9ed0316f6777d32ffeb9bd4a
+ports.cmake ebc0f392bdcb5219587658f1539e59c9074e0620f85a0294d467ed08d5eb9df0
 post_build_checks 2
 sbom_info 1
 triplet cse-arm64-macos

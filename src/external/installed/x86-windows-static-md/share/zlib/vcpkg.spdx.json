@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/zlib-x86-windows-static-md-1.3.2#2-6dcae8fa-f9a4-4db7-aeee-9685a470ed0e",
-  "name": "zlib:x86-windows-static-md@1.3.2#2 069b222daeb50e7f3b9d8b133d159e2ba2c2a336a23659fa3d73fefc99444c08",
+  "documentNamespace": "https://spdx.org/spdxdocs/zlib-x86-windows-static-md-1.3.2#2-c7ac9b12-a583-4fc9-9062-bacf29efd145",
+  "name": "zlib:x86-windows-static-md@1.3.2#2 77a7e0f13f592d5ff8e7e4bef91768d209a8d9f5f43491886165f923163774ae",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:24:21Z"
+    "created": "2026-12-14T17:35:18Z"
   },
   "relationships": [
     {
@@ -173,7 +173,7 @@
       "name": "zlib",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.3.2#2",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/zlib",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@f4f43a5a505cda1a0d1ff056be1fdba9e566242e",
       "homepage": "https://www.zlib.net/",
       "licenseConcluded": "Zlib",
       "licenseDeclared": "NOASSERTION",
@@ -184,14 +184,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/zlib@1.3.2?port_version=2&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Fzlib"
+          "referenceLocator": "pkg:vcpkg/zlib@1.3.2?port_version=2&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40f4f43a5a505cda1a0d1ff056be1fdba9e566242e"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:f4f43a5a505cda1a0d1ff056be1fdba9e566242e"
         }
       ]
     },
     {
       "name": "zlib:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "069b222daeb50e7f3b9d8b133d159e2ba2c2a336a23659fa3d73fefc99444c08",
+      "versionInfo": "77a7e0f13f592d5ff8e7e4bef91768d209a8d9f5f43491886165f923163774ae",
       "downloadLocation": "NONE",
       "licenseConcluded": "Zlib",
       "licenseDeclared": "NOASSERTION",
@@ -304,7 +309,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "5f3ffe416199e365211958c2d7226273ae808344d5053437c4c004dbbd2d0fc8"
+          "checksumValue": "9aa13c7b47d8f985238d0981b768d6e3485be0b0d03fe53ba65f2615eac9724b"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -352,7 +357,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "22c247dba3bbf3cc0f7fd1f472d90256a349d3d44fb4800d5969efe736132e50"
+          "checksumValue": "ed3d65c7b6c8c5a7e2618e920120ce7d2d5d1eaeccecd8a8e42272111e66edd5"
         }
       ],
       "licenseConcluded": "NOASSERTION",

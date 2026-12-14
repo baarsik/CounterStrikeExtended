@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/freetype-x64-windows-static-md-2.14.3-b03e396b-22ba-4a1c-b266-09d9a2a81419",
-  "name": "freetype:x64-windows-static-md@2.14.3 644ed3fdad960ec9c8be92f12c751ab0cd3342b436ceca9f866aee9faca74ded",
+  "documentNamespace": "https://spdx.org/spdxdocs/freetype-x64-windows-static-md-2.14.3-ff1ab70c-6096-4b21-a07b-bfe2643876de",
+  "name": "freetype:x64-windows-static-md@2.14.3 86ed025b7a5b939c80b873513ba90ecec6a7f89ae30a247930d2a58ba6817eaa",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-11-08T01:21:52Z"
+    "created": "2026-12-14T17:38:31Z"
   },
   "relationships": [
     {
@@ -441,7 +441,7 @@
     {
       "name": "freetype:x64-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "644ed3fdad960ec9c8be92f12c751ab0cd3342b436ceca9f866aee9faca74ded",
+      "versionInfo": "86ed025b7a5b939c80b873513ba90ecec6a7f89ae30a247930d2a58ba6817eaa",
       "downloadLocation": "NONE",
       "licenseConcluded": "(FTL OR GPL-2.0-or-later)",
       "licenseDeclared": "NOASSERTION",
@@ -590,7 +590,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ce040018ec60f5a8dec749a639d0819427cb51d683951bc1ac4408b740122f1e"
+          "checksumValue": "ff7df22d35a0df37cfa332b80ff0703d314f52e4270872ba7ae0d8136cf90ef3"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -1274,7 +1274,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0aa98c1e0a509546de16f37ebf354dd4b6900fb182b9e2cad7151f1d189e1cb8"
+          "checksumValue": "799c186029c497a6d494db66408e665886bbc582638b9f096e8b851c4705c3a9"
         }
       ],
       "licenseConcluded": "NOASSERTION",
