@@ -5,6 +5,7 @@
 #include "sound.h"
 #include "sound_callback.h"
 #include "sound_backend_config.h"
+#include "sound_quality.h"
 #include "vox_word.h"
 #include "mem.h"
 #include "common.h"
@@ -727,6 +728,9 @@ constexpr int RVB_XFADE = 32;
 constexpr int STEREO_DELAY_XFADE = 128;
 constexpr int CSXLPMAX = 10;
 constexpr int SOUND_PAINTBUFFER_CAPACITY = 1026;
+// 11 kHz ticks painted per pass; the upsampled block fills twice as many pairs.
+constexpr int PAINTBUFFER_SAMPLES = 512;
+static_assert( 2 * PAINTBUFFER_SAMPLES <= SOUND_PAINTBUFFER_CAPACITY );
 constexpr int LOWPASS_GAIN_SHIFT = 2;
 constexpr int AMPLITUDE_GAIN_SHIFT = 8;
 constexpr int AMPLITUDE_TARGET_MIN = 32;
@@ -1252,6 +1256,20 @@ static sfxcache_t *Wavstream_GetNextChunk(channel_t *channel, wavstream_t &strea
     return cache;
 }
 
+// The pitch and time compression path reads a sentence word from samplefrac and stops at cbtrim, both counted in the
+// word's cache samples, so a cache rebuilt at another rate while the word plays moves them with the channel.
+void VOX_FollowRebuiltCache(channel_t *channel, int oldRate, int newRate, int newLength) {
+    constexpr int SampleFractionBits = 8;
+    if (channel->isentence < 0 || channel->isentence >= MAX_VOX_SENTENCES || channel->iword < 0 ||
+        channel->iword >= MAX_VOX_WORDS) {
+        return;
+    }
+    voxword_t &word = rgrgvoxword[channel->isentence][channel->iword];
+    word.cbtrim = static_cast<int>(cse::sound::ScaleSampleCount(word.cbtrim, oldRate, newRate, newLength));
+    const long long fractionLimit = static_cast<long long>(word.cbtrim) << SampleFractionBits;
+    word.samplefrac = static_cast<int>(cse::sound::ScaleSampleCount(word.samplefrac, oldRate, newRate, fractionLimit));
+}
+
 qboolean S_CheckWavEnd(channel_t *channel, sfxcache_t **soundCache, int time, int channelIndex) {
     sfxcache_t *cache = *soundCache;
     if (cache->length == SOUND_CALLBACK_CACHE_LENGTH) {
@@ -1280,7 +1298,7 @@ qboolean S_CheckWavEnd(channel_t *channel, sfxcache_t **soundCache, int time, in
         }
     } else if (cache->loopstart >= 0) {
         channel->pos = cache->loopstart;
-        channel->end = cache->length - channel->pos + time;
+        channel->end = cse::sound::ChannelEndFor(time, channel->pos, cache->length, cache->speed, shm->speed);
         if (channel->isentence >= 0) {
             rgrgvoxword[channel->isentence][channel->iword].samplefrac = 0;
         }
@@ -1623,6 +1641,20 @@ extern cvar_t volume;
 
 static int s_careerAudioPaused;
 
+cse::sound::MixQuality S_MixQuality();
+using PaintUpsampler = cse::sound::HalfbandUpsampler<portable_samplepair_t, PAINTBUFFER_SAMPLES>;
+// Each paint tick becomes two samples at the hires rate.
+constexpr int HIRES_SAMPLES_PER_TICK = 2;
+constexpr int HIRES_PAINTBUFFER_SAMPLES = PAINTBUFFER_SAMPLES * HIRES_SAMPLES_PER_TICK;
+static PaintUpsampler s_paintUpsampler;
+// High delays the upsampled 11 kHz layer, so the sounds mixed straight at 22 kHz take the same delay to stay in step.
+static cse::sound::PairDelay<portable_samplepair_t, PaintUpsampler::OutputDelaySamples, HIRES_PAINTBUFFER_SAMPLES>
+	s_hiresDelay;
+static portable_samplepair_t s_upsampledLayer[HIRES_PAINTBUFFER_SAMPLES];
+// Read by the transfer methods: whether to limit peaks instead of clipping them, and the limiter's state.
+bool snd_limitOutput;
+cse::sound::PeakLimiter snd_outputLimiter;
+
 void CareerAudio_Command_f()
 {
 	s_careerAudioPaused = 0;
@@ -1649,9 +1681,22 @@ void S_TransferPaintBuffer(int endtime) {
 
 void S_PaintChannels( int endtime )
 {
-	constexpr int PAINTBUFFER_SAMPLES = 512;
 	constexpr int STEREO_CHANNELS = 2;
 	static portable_samplepair_t paintprev;
+	static bool alignHires;
+	const bool highQuality = S_MixQuality() == cse::sound::MixQuality::High;
+	if ( highQuality != snd_limitOutput )
+	{
+		snd_outputLimiter.Reset();
+	}
+	snd_limitOutput = highQuality;
+	const bool hires = hisound.value > 0.0f;
+	if ( ( highQuality && hires ) != alignHires )
+	{
+		s_hiresDelay.Reset();
+	}
+	alignHires = highQuality && hires;
+	snd_outputLimiter.SetSampleRate( shm->dmaspeed );
 	while ( paintedtime < endtime )
 	{
 		int end = endtime;
@@ -1663,21 +1708,47 @@ void S_PaintChannels( int endtime )
 			S_MixChannelsToPaintbuffer( end, 0, 0 );
 		if ( hisound.value == 0.0f )
 			SX_RoomFX( count, 1, 1 );
-		for ( int i = count - 1; i > 0; --i )
+		const portable_samplepair_t lastTick = paintbuffer[count - 1];
+		if ( highQuality )
 		{
-			paintbuffer[2 * i + 1] = paintbuffer[i];
-			paintbuffer[2 * i].left = ( paintbuffer[i - 1].left + paintbuffer[i].left ) >> 1;
-			paintbuffer[2 * i].right = ( paintbuffer[i - 1].right + paintbuffer[i].right ) >> 1;
+			s_paintUpsampler.Upsample( paintbuffer, count, paintbuffer );
 		}
-		paintbuffer[1] = paintbuffer[0];
-		paintbuffer[0].left = ( paintprev.left + paintbuffer[0].left ) >> 1;
-		paintbuffer[0].right = ( paintprev.right + paintbuffer[0].right ) >> 1;
-		paintprev = paintbuffer[count * STEREO_CHANNELS - 1];
-		if ( hisound.value > 0.0f )
+		else
 		{
+			s_paintUpsampler.Remember( paintbuffer, count );
+			for ( int i = count - 1; i > 0; --i )
+			{
+				paintbuffer[2 * i + 1] = paintbuffer[i];
+				paintbuffer[2 * i].left = ( paintbuffer[i - 1].left + paintbuffer[i].left ) >> 1;
+				paintbuffer[2 * i].right = ( paintbuffer[i - 1].right + paintbuffer[i].right ) >> 1;
+			}
+			paintbuffer[1] = paintbuffer[0];
+			paintbuffer[0].left = ( paintprev.left + paintbuffer[0].left ) >> 1;
+			paintbuffer[0].right = ( paintprev.right + paintbuffer[0].right ) >> 1;
+		}
+		paintprev = lastTick;
+		if ( hires )
+		{
+			const int hiresCount = count * HIRES_SAMPLES_PER_TICK;
+			if ( alignHires )
+			{
+				Q_memcpy( s_upsampledLayer, paintbuffer, hiresCount * sizeof( *paintbuffer ) );
+				Q_memset( paintbuffer, 0, hiresCount * sizeof( *paintbuffer ) );
+			}
 			if ( !cl.paused && !s_careerAudioPaused )
+			{
 				S_MixChannelsToPaintbuffer( end, 1, 0 );
-			SX_RoomFX( count * STEREO_CHANNELS, 1, 1 );
+			}
+			if ( alignHires )
+			{
+				s_hiresDelay.Process( paintbuffer, hiresCount );
+				for ( int i = 0; i < hiresCount; ++i )
+				{
+					paintbuffer[i].left += s_upsampledLayer[i].left;
+					paintbuffer[i].right += s_upsampledLayer[i].right;
+				}
+			}
+			SX_RoomFX( hiresCount, 1, 1 );
 		}
 		if ( !cl.paused && !s_careerAudioPaused )
 			S_MixChannelsToPaintbuffer( end, 1, 1 );

@@ -141,5 +141,8 @@
         "CSEInterface_NightVisionClassic" "클래식"
         "CSEInterface_NightVisionGreen" "녹색 형광체"
         "CSEInterface_NightVisionWhite" "백색 형광체"
+        "CSEAudio_MixQuality" "믹서 품질"
+        "CSEAudio_MixQualityHigh" "높음"
+        "CSEAudio_MixQualityClassic" "클래식"
     }
 }

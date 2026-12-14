@@ -140,5 +140,8 @@
         "CSEInterface_NightVisionClassic" "Классическое"
         "CSEInterface_NightVisionGreen" "Зелёный люминофор"
         "CSEInterface_NightVisionWhite" "Белый люминофор"
+        "CSEAudio_MixQuality" "Качество микшера"
+        "CSEAudio_MixQualityHigh" "Высокое"
+        "CSEAudio_MixQualityClassic" "Классическое"
     }
 }

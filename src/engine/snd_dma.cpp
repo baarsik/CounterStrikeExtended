@@ -3,6 +3,7 @@
 #endif
 #include "sound.h"
 #include "sound_backend_config.h"
+#include "sound_quality.h"
 #include "conprint.h"
 #include "common.h"
 #include "cvar.h"
@@ -286,6 +287,8 @@ cvar_t MP3Volume = { const_cast<char*>( "MP3Volume" ), const_cast<char*>( "0.8" 
 	FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0.0f, nullptr };
 cvar_t MP3FadeTime = { const_cast<char*>( "MP3FadeTime" ), const_cast<char*>( "2.0" ), FCVAR_ARCHIVE, 0.0f, nullptr };
 cvar_t snd_noextraupdate = { const_cast<char*>( "snd_noextraupdate" ), const_cast<char*>( "1" ), 0, 0.0f, nullptr };
+cvar_t snd_mixquality = { const_cast<char*>( cse::sound::MixQualityCvar ),
+	const_cast<char*>( cse::sound::DefaultMixQuality ), FCVAR_ARCHIVE | FCVAR_PRIVILEGED, 0.0f, nullptr };
 cvar_t speak_enable = {
 	const_cast<char*>( "speak_enabled" ), const_cast<char*>( "1" ), FCVAR_FILTERSTUFFTEXT, 0.0f, nullptr };
 
@@ -326,6 +329,7 @@ void S_Init()
 	Cvar_RegisterVariable( &snd_show );
 	Cvar_RegisterVariable( &_snd_mixahead );
 	Cvar_RegisterVariable( &speak_enable );
+	Cvar_RegisterVariable( &snd_mixquality );
 	if ( host_parms.memsize < SOUND_MINIMUM_16BIT_MEMORY )
 	{
 		Cvar_Set( "loadas8bit", "1" );
@@ -993,10 +997,51 @@ void S_UpdateAmbientSounds()
 	}
 }
 
+cse::sound::MixQuality S_MixQuality()
+{
+	return cse::sound::MixQualityFromCvar( snd_mixquality.value );
+}
+
+bool S_FlushStaleSoundCaches( cse::sound::MixQuality quality );
+
+// The mixer reads the quality on every paint. When the quality, hisound, loadas8bit or the paint rate changes, the
+// cached sounds whose format depends on it are freed once nothing plays them, so they reload in the new format
+// without a restart.
+static void S_ApplyMixQuality()
+{
+	struct AppliedSettings
+	{
+		cse::sound::MixQuality quality;
+		bool hires;
+		bool narrow;
+		int mixRate;
+
+		bool operator==( const AppliedSettings& other ) const
+		{
+			return quality == other.quality && hires == other.hires && narrow == other.narrow
+				&& mixRate == other.mixRate;
+		}
+	};
+	static bool staleSoundsPending = true;
+	static AppliedSettings applied{};
+	const AppliedSettings current{ S_MixQuality(), hisound.value != 0.0f, loadas8bit.value != 0.0f,
+		shm ? shm->speed : 0 };
+	if ( !( current == applied ) )
+	{
+		applied = current;
+		staleSoundsPending = true;
+	}
+	if ( staleSoundsPending )
+	{
+		staleSoundsPending = !S_FlushStaleSoundCaches( current.quality );
+	}
+}
+
 void S_Update( vec_t* origin, vec_t* forward, vec_t* right, vec_t* up )
 {
 	if ( !sound_started || snd_blocked > 0 )
 		return;
+	S_ApplyMixQuality();
 	listener_origin[0] = origin[0];
 	listener_origin[1] = origin[1];
 	listener_origin[2] = origin[2];

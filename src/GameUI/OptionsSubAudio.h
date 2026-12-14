@@ -12,6 +12,10 @@
 class CCvarSlider;
 class CLabeledCommandComboBox;
 
+namespace vgui2 {
+class Label;
+}
+
 namespace vgui = vgui2;
 
 class COptionsSubAudio : public vgui::PropertyPage
@@ -25,6 +29,7 @@ public:
 protected:
 	void OnResetData() override;
 	void OnApplyChanges() override;
+	void PerformLayout() override;
 	MESSAGE_FUNC( OnControlModified, "ControlModified" );
 
 private:
@@ -32,4 +37,6 @@ private:
 	CCvarSlider*			m_pHEVSlider;
 	CCvarSlider*			m_pMP3Slider;
 	CLabeledCommandComboBox*	m_pSoundQualityCombo;
+	vgui2::Label*			m_pMixQualityLabel;
+	CLabeledCommandComboBox*	m_pMixQualityCombo;
 };

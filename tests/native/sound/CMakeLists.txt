@@ -35,7 +35,7 @@ foreach(mode IN LISTS transfer_modes)
   add_executable(${target} transfer_tests.cpp)
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_compile_definitions(${target} PRIVATE CSE_SOUND_USE_SDL=${use_sdl})
-  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/src/engine")
   if(MSVC)
     target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     # The engine's snd_mix.cpp uses precise FP, MinSpace in Release and Disabled in Debug.

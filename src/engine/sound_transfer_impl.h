@@ -1,12 +1,28 @@
 #pragma once
 
 #include "sound_backend_config.h"
+#include "sound_quality.h"
+
+// Fixtures that also include an archived implementation test the limiter only when this is defined.
+#define CSE_SOUND_TRANSFER_HAS_LIMITER 1
 
 void Snd_WriteLinearBlastStereo16() {
     constexpr int SoundVolumeShift = 8;
     for (int index = 0; index < snd_linear_count; index += 2) {
         int left = (snd_p[index] * snd_vol) >> SoundVolumeShift;
         int right = (snd_p[index + 1] * snd_vol) >> SoundVolumeShift;
+        snd_out[index] = static_cast<short>((std::clamp)(left, SOUND_SAMPLE_MIN, SOUND_SAMPLE_MAX));
+        snd_out[index + 1] = static_cast<short>((std::clamp)(right, SOUND_SAMPLE_MIN, SOUND_SAMPLE_MAX));
+    }
+}
+
+// High quality: the peak limiter replaces hard clipping. Samples within its ceiling are written exactly as above.
+void Snd_WriteLimitedStereo16() {
+    constexpr int SoundVolumeShift = 8;
+    for (int index = 0; index < snd_linear_count; index += 2) {
+        int left = (snd_p[index] * snd_vol) >> SoundVolumeShift;
+        int right = (snd_p[index + 1] * snd_vol) >> SoundVolumeShift;
+        snd_outputLimiter.Process(left, right);
         snd_out[index] = static_cast<short>((std::clamp)(left, SOUND_SAMPLE_MIN, SOUND_SAMPLE_MAX));
         snd_out[index + 1] = static_cast<short>((std::clamp)(right, SOUND_SAMPLE_MIN, SOUND_SAMPLE_MAX));
     }
@@ -65,7 +81,11 @@ void S_TransferStereo16(int end) {
             count = endPosition - position;
         }
         snd_linear_count = count * StereoChannels;
-        Snd_WriteLinearBlastStereo16();
+        if (snd_limitOutput) {
+            Snd_WriteLimitedStereo16();
+        } else {
+            Snd_WriteLinearBlastStereo16();
+        }
         snd_p += snd_linear_count;
         position += snd_linear_count >> 1;
     }

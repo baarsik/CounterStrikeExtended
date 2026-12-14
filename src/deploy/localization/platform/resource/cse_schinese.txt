@@ -141,5 +141,8 @@
         "CSEInterface_NightVisionClassic" "经典"
         "CSEInterface_NightVisionGreen" "绿色荧光"
         "CSEInterface_NightVisionWhite" "白色荧光"
+        "CSEAudio_MixQuality" "混音质量"
+        "CSEAudio_MixQualityHigh" "高"
+        "CSEAudio_MixQualityClassic" "经典"
     }
 }
