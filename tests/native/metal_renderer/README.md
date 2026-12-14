@@ -119,9 +119,17 @@ Metal-only no-GL requirement is verified separately in actual-game audits.
 | `radar-gl-metal-parity` | 94 actual GL/Metal full-image comparisons: all eleven primitives, player direction/offscreen transitions, clipping/fade, mask/ring alpha comparisons, gamma, generated premultiplied AA edges/color ties and both tone modes |
 | `metal-blur-oracle` | Actual 33-tap radar and five-tap Smoked filters versus independent double-precision separable convolution with RGBA8 intermediate quantization, plus the Smoked composite ceiling on a saturated scene |
 | `legacy-gl-metal-parity` | 303 actual GL/Metal cases: fog, alpha comparisons, blend factors, flat provoking colors, overlapping viewports, incomplete images, texture formats/environments/wrap and all six min filters over twelve scales |
+| `metal-night-vision-uniform-green`, `-uniform-white`, `-monochrome`, `-adaptation`, `-fade`, `-fade-hold`, `-fade-release`, `-glare-green`, `-glare-white`, `-halo`, `-grain` | Phosphor night vision (`RadarRendererGpu::DrawNightVision`) against the `night_vision_policy.h` oracle: ramp, vignette, equal-luminance colors, partial adaptation, bright fades, the adaptation hold under them, its release when the hold flag is off, and their glare at frozen full gain, halo falloff and per-pixel grain |
+| `metal-night-vision-sub-rectangle`, `-resize` | Pixels outside the rectangle unchanged and the rectangle's own vignette at full size, 64×48, full size again and after re-creating the effect owner, with frames that never request a reset |
+| `metal-night-vision-samples` | Center and halo pixels of a 4-sample scene match a 1-sample scene |
+| `metal-night-vision-fast-adaptation` | 1201 frames at 1000 fps follow a float simulation of the adaptation; a half-float pair stalls and fails |
+| `metal-night-vision-gl-parity` | Full 128×96 images from `NightVisionGl` and Metal: reset, adaptation step with exposure, grain, grain in a sub-rectangle, a bright fade there, a weaker fade that takes the adaptation hold, and the same frame in white |
 
 The legacy parity limit is one byte per RGBA8 component. Radar parity and blur allow
 two bytes for interpolation, shader arithmetic and attachment-rounding differences.
+Night vision oracle cases allow two bytes, three where the analytic vignette applies.
+Night vision GL parity allows four bytes per RGBA8 component because the two chains round
+their RGBA8 intermediates separately; the qualified machine measures at most one.
 These limits apply to deterministic fixtures, not to unsynchronized screenshots of
 animated gameplay. The blur oracle excludes only the outer two-pixel analytic mask;
 it compares the full interior horizontal and vertical transitions. Assertions remain

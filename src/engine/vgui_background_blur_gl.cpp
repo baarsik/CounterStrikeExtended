@@ -1,5 +1,6 @@
 #include "vgui_background_blur_gl.h"
 #include "../public/vgui_smoked_glass.h"
+#include "gl_effect_state.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
@@ -16,159 +17,13 @@ constexpr int SceneTarget = 0;
 constexpr int BlurTarget = 1;
 constexpr int ScratchTarget = 2;
 constexpr std::size_t TargetCount = 3;
-
-struct GlFunctions {
-    PFNGLACTIVETEXTUREPROC activeTexture = nullptr;
-    PFNGLUSEPROGRAMPROC useProgram = nullptr;
-    PFNGLBINDBUFFERPROC bindBuffer = nullptr;
-    PFNGLBLENDEQUATIONPROC blendEquation = nullptr;
-    PFNGLGENFRAMEBUFFERSPROC genFramebuffers = nullptr;
-    PFNGLDELETEFRAMEBUFFERSPROC deleteFramebuffers = nullptr;
-    PFNGLBINDFRAMEBUFFERPROC bindFramebuffer = nullptr;
-    PFNGLFRAMEBUFFERTEXTURE2DPROC framebufferTexture = nullptr;
-    PFNGLCHECKFRAMEBUFFERSTATUSPROC checkFramebuffer = nullptr;
-    PFNGLBLITFRAMEBUFFERPROC blitFramebuffer = nullptr;
-    bool rectangleTextures = false;
-};
-
-template<typename Function>
-Function Load(const char* name, const char* alternate = nullptr) {
-    SDL_FunctionPointer function = SDL_GL_GetProcAddress(name);
-    if (!function && alternate) {
-        function = SDL_GL_GetProcAddress(alternate);
-    }
-    return reinterpret_cast<Function>(function);
-}
-
-bool LoadFunctions(GlFunctions& functions) {
-    if (!SDL_GL_ExtensionSupported("GL_ARB_framebuffer_object") &&
-        !(SDL_GL_ExtensionSupported("GL_EXT_framebuffer_object") &&
-          SDL_GL_ExtensionSupported("GL_EXT_framebuffer_blit"))) {
-        return false;
-    }
-    functions.activeTexture = Load<PFNGLACTIVETEXTUREPROC>("glActiveTexture", "glActiveTextureARB");
-    functions.useProgram = Load<PFNGLUSEPROGRAMPROC>("glUseProgram");
-    functions.bindBuffer = Load<PFNGLBINDBUFFERPROC>("glBindBuffer", "glBindBufferARB");
-    functions.blendEquation = Load<PFNGLBLENDEQUATIONPROC>("glBlendEquation", "glBlendEquationEXT");
-    functions.genFramebuffers = Load<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers", "glGenFramebuffersEXT");
-    functions.deleteFramebuffers = Load<PFNGLDELETEFRAMEBUFFERSPROC>("glDeleteFramebuffers", "glDeleteFramebuffersEXT");
-    functions.bindFramebuffer = Load<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer", "glBindFramebufferEXT");
-    functions.framebufferTexture = Load<PFNGLFRAMEBUFFERTEXTURE2DPROC>(
-        "glFramebufferTexture2D", "glFramebufferTexture2DEXT");
-    functions.checkFramebuffer = Load<PFNGLCHECKFRAMEBUFFERSTATUSPROC>(
-        "glCheckFramebufferStatus", "glCheckFramebufferStatusEXT");
-    functions.blitFramebuffer = Load<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer", "glBlitFramebufferEXT");
-    functions.rectangleTextures = SDL_GL_ExtensionSupported("GL_ARB_texture_rectangle") ||
-        SDL_GL_ExtensionSupported("GL_EXT_texture_rectangle");
-    return functions.activeTexture && functions.useProgram && functions.bindBuffer && functions.blendEquation &&
-        functions.genFramebuffers &&
-        functions.deleteFramebuffers && functions.bindFramebuffer && functions.framebufferTexture &&
-        functions.checkFramebuffer && functions.blitFramebuffer;
-}
-
-// Preserve actual driver state so engine texture caches remain valid as well.
-class GlState {
-public:
-    explicit GlState(const GlFunctions& functions) : gl_(functions) {
-        glGetIntegerv(GL_MATRIX_MODE, &matrixMode_);
-        glGetIntegerv(GL_CURRENT_PROGRAM, &program_);
-        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer_);
-        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer_);
-        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer_);
-        glPushAttrib(GL_ALL_ATTRIB_BITS);
-        gl_.useProgram(0);
-        gl_.blendEquation(GL_FUNC_ADD);
-        gl_.bindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-        GLint textureUnits = 0;
-        glGetIntegerv(GL_MAX_TEXTURE_UNITS, &textureUnits);
-        for (GLint unit = 0; unit < textureUnits; ++unit) {
-            gl_.activeTexture(GL_TEXTURE0 + unit);
-            glDisable(GL_TEXTURE_1D);
-            glDisable(GL_TEXTURE_2D);
-            glDisable(GL_TEXTURE_3D);
-            glDisable(GL_TEXTURE_CUBE_MAP);
-            if (gl_.rectangleTextures) {
-                glDisable(GL_TEXTURE_RECTANGLE);
-            }
-        }
-        gl_.activeTexture(GL_TEXTURE0);
-        glMatrixMode(GL_TEXTURE);
-        glPushMatrix();
-        glLoadIdentity();
-        glMatrixMode(GL_PROJECTION);
-        glPushMatrix();
-        glLoadIdentity();
-        glMatrixMode(GL_MODELVIEW);
-        glPushMatrix();
-        glLoadIdentity();
-        glDisable(GL_ALPHA_TEST);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_STENCIL_TEST);
-        glDisable(GL_CULL_FACE);
-        glDisable(GL_LIGHTING);
-        glDisable(GL_FOG);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_COLOR_LOGIC_OP);
-        glDisable(GL_COLOR_SUM);
-        glDisable(GL_POLYGON_STIPPLE);
-        glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-        glDisable(GL_SAMPLE_ALPHA_TO_ONE);
-        glDisable(GL_SAMPLE_COVERAGE);
-        GLint clipPlanes = 0;
-        glGetIntegerv(GL_MAX_CLIP_PLANES, &clipPlanes);
-        for (GLint plane = 0; plane < clipPlanes; ++plane) {
-            glDisable(GL_CLIP_PLANE0 + plane);
-        }
-        glDisable(GL_TEXTURE_GEN_S);
-        glDisable(GL_TEXTURE_GEN_T);
-        glDisable(GL_TEXTURE_GEN_R);
-        glDisable(GL_TEXTURE_GEN_Q);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        glShadeModel(GL_SMOOTH);
-        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-    }
-
-    ~GlState() {
-        glMatrixMode(GL_TEXTURE);
-        glPopMatrix();
-        glMatrixMode(GL_PROJECTION);
-        glPopMatrix();
-        glMatrixMode(GL_MODELVIEW);
-        glPopMatrix();
-        glMatrixMode(matrixMode_);
-        gl_.bindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer_);
-        gl_.bindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer_);
-        gl_.bindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer_);
-        gl_.useProgram(program_);
-        glPopAttrib();
-    }
-
-private:
-    const GlFunctions& gl_;
-    GLint matrixMode_ = GL_MODELVIEW;
-    GLint program_ = 0;
-    GLint readFramebuffer_ = 0;
-    GLint drawFramebuffer_ = 0;
-    GLint unpackBuffer_ = 0;
-};
-
-void Quad(float left, float top, float right, float bottom, float s0, float t0, float s1, float t1) {
-    glBegin(GL_QUADS);
-    glTexCoord2f(s0, t0);
-    glVertex2f(left, top);
-    glTexCoord2f(s1, t0);
-    glVertex2f(right, top);
-    glTexCoord2f(s1, t1);
-    glVertex2f(right, bottom);
-    glTexCoord2f(s0, t1);
-    glVertex2f(left, bottom);
-    glEnd();
-}
 } // namespace
 
+using render::gl_effect::Quad;
+using render::gl_effect::StateGuard;
+
 struct BackgroundBlur::Impl {
-    GlFunctions gl;
+    render::gl_effect::Functions gl;
     std::array<GLuint, TargetCount> textures{};
     std::array<GLuint, TargetCount> framebuffers{};
     int width = 0;
@@ -262,7 +117,7 @@ struct BackgroundBlur::Impl {
         if (clamped && clampedTint == tint && clampedCeiling == ceiling) {
             return;
         }
-        GlState saved(gl);
+        StateGuard saved(gl);
         const int smallWidth = (width + Downsample - 1) / Downsample;
         const int smallHeight = (height + Downsample - 1) / Downsample;
         gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[ScratchTarget]);
@@ -303,7 +158,7 @@ bool BackgroundBlur::Capture(int x, int y, int width, int height) {
     }
     if (!state.attempted) {
         state.attempted = true;
-        state.supported = LoadFunctions(state.gl);
+        state.supported = render::gl_effect::LoadFunctions(state.gl);
     }
     if (!state.supported) {
         return false;
@@ -312,7 +167,7 @@ bool BackgroundBlur::Capture(int x, int y, int width, int height) {
     GLint sourceBuffer = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &sourceFramebuffer);
     glGetIntegerv(GL_DRAW_BUFFER, &sourceBuffer);
-    GlState saved(state.gl);
+    StateGuard saved(state.gl);
     if (!state.Allocate(width, height)) {
         return false;
     }
@@ -368,7 +223,7 @@ bool BackgroundBlur::Draw(const BackdropRect& panel, const BackdropRect& clip, i
         source = state.textures[ScratchTarget];
         tint = 1.0f;
     }
-    GlState saved(state.gl);
+    StateGuard saved(state.gl);
     glViewport(state.originX, state.originY, state.width, state.height);
     glMatrixMode(GL_PROJECTION);
     glOrtho(0, screenWidth, screenHeight, 0, -1, 1);

@@ -49,6 +49,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/filesystem_internal.cpp"
   "${CSE_SDK_DIR}/engine/glHud.cpp"
   "${CSE_SDK_DIR}/engine/gl_draw.cpp"
+  "${CSE_SDK_DIR}/engine/gl_effect_state.cpp"
   "${CSE_SDK_DIR}/engine/texture_upload.h"
   "${CSE_SDK_DIR}/engine/gl_mesh.cpp"
   "${CSE_SDK_DIR}/engine/gl_model.cpp"
@@ -83,6 +84,8 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/net_chan.cpp"
   "${CSE_SDK_DIR}/engine/net_ws.cpp"
   "${CSE_SDK_DIR}/engine/network_worker.cpp"
+  "${CSE_SDK_DIR}/engine/night_vision.cpp"
+  "${CSE_SDK_DIR}/engine/night_vision_gl.cpp"
   "${CSE_SDK_DIR}/engine/pmove.cpp"
   "${CSE_SDK_DIR}/engine/pmovedbg.cpp"
   "${CSE_SDK_DIR}/engine/pmovetst.cpp"
@@ -1607,5 +1610,7 @@ if(CSE_ENABLE_METAL)
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_resources.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
+    "${CSE_SDK_DIR}/engine/night_vision_metal.cpp"
     "${CSE_SDK_DIR}/engine/vgui_background_blur_metal.cpp")
 endif()

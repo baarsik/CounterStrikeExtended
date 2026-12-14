@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "附歷史記錄的聊天視窗"
         "CSEInterface_KillfeedRows" "擊殺訊息行數"
         "CSEInterface_KillfeedTime" "擊殺訊息時間"
+        "CSEInterface_NightVision" "夜視鏡"
+        "CSEInterface_NightVisionClassic" "經典"
+        "CSEInterface_NightVisionGreen" "綠色螢光"
+        "CSEInterface_NightVisionWhite" "白色螢光"
     }
 }

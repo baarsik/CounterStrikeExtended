@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "Ventana de chat con historial"
         "CSEInterface_KillfeedRows" "Filas de bajas"
         "CSEInterface_KillfeedTime" "Duración de bajas"
+        "CSEInterface_NightVision" "Visión nocturna"
+        "CSEInterface_NightVisionClassic" "Clásica"
+        "CSEInterface_NightVisionGreen" "Fósforo verde"
+        "CSEInterface_NightVisionWhite" "Fósforo blanco"
     }
 }

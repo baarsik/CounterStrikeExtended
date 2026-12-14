@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "Fenêtre de discussion avec historique"
         "CSEInterface_KillfeedRows" "Lignes des éliminations"
         "CSEInterface_KillfeedTime" "Durée des éliminations"
+        "CSEInterface_NightVision" "Vision nocturne"
+        "CSEInterface_NightVisionClassic" "Classique"
+        "CSEInterface_NightVisionGreen" "Phosphore vert"
+        "CSEInterface_NightVisionWhite" "Phosphore blanc"
     }
 }

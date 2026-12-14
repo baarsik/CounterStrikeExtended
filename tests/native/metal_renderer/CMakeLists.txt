@@ -15,12 +15,16 @@ add_executable(metal_draw_tests draw_tests.cpp)
 target_link_libraries(metal_draw_tests PRIVATE metal_preparation)
 add_executable(metal_nonfinite_tests nonfinite_tests.cpp)
 target_link_libraries(metal_nonfinite_tests PRIVATE metal_preparation)
-add_library(metal_session STATIC "${native}/metal_session.cpp" "${native}/radar_renderer_gpu.cpp" "${native}/radar_renderer_gpu_resources.cpp" "${native}/radar_renderer_gpu_blur.cpp")
+add_library(metal_session STATIC "${native}/metal_session.cpp" "${native}/radar_renderer_gpu.cpp"
+  "${native}/radar_renderer_gpu_resources.cpp" "${native}/radar_renderer_gpu_blur.cpp"
+  "${native}/radar_renderer_gpu_nightvision.cpp")
 target_sources(metal_session PRIVATE "${native}/metal_drawable.mm")
 set_property(SOURCE "${native}/metal_drawable.mm" APPEND PROPERTY COMPILE_OPTIONS -fobjc-arc)
 include("${CSE_ROOT}/cmake/targets/hw_engine/MetalShaders.cmake")
 cse_add_metal_shaders(metal_session)
 target_include_directories(metal_session PUBLIC "${native}" "${CSE_ROOT}/src/external/SDL3/include")
+# The night vision passes read the shared policy, which includes the public night vision interface.
+target_include_directories(metal_session PRIVATE "${CSE_ROOT}/src/public")
 target_link_libraries(metal_session PUBLIC metal_preparation "${CSE_METAL_SDL_LIBRARY}"
   PRIVATE "-framework AppKit" "-framework QuartzCore")
 add_executable(metal_mesh_tests mesh_tests.cpp)
@@ -132,4 +136,21 @@ if(CSE_METAL_SANITIZERS)
 endif()
 foreach(fixture names session memory-pressure radar queued-reuse radar-records)
   add_test(NAME metal-lifetime-${fixture} COMMAND metal_lifetime_tests ${fixture})
+endforeach()
+
+# OpenGL is the parity oracle; the renderer under test and its state guard are compiled in.
+add_executable(metal_night_vision_tests night_vision_tests.cpp "${CSE_ROOT}/src/engine/night_vision_gl.cpp"
+    "${CSE_ROOT}/src/engine/gl_effect_state.cpp")
+target_include_directories(metal_night_vision_tests PRIVATE "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+target_link_libraries(metal_night_vision_tests PRIVATE metal_session "-framework OpenGL")
+set_target_properties(metal_night_vision_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+target_compile_options(metal_night_vision_tests PRIVATE -Wall -Wextra -Werror -Wno-deprecated-declarations)
+if(CSE_METAL_SANITIZERS)
+  target_compile_options(metal_night_vision_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(metal_night_vision_tests PRIVATE -fsanitize=address,undefined)
+endif()
+foreach(case uniform-green uniform-white monochrome adaptation fade fade-hold fade-release glare-green glare-white
+    halo grain sub-rectangle resize samples fast-adaptation gl-parity)
+  add_test(NAME metal-night-vision-${case} COMMAND metal_night_vision_tests ${case})
+  set_tests_properties(metal-night-vision-${case} PROPERTIES TIMEOUT 60)
 endforeach()

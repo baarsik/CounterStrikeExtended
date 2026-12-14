@@ -36,6 +36,7 @@ void CS_ForgetLanguageService();
 
 #include "wrect.h"
 #include "cl_dll.h"
+#include "interface.h"
 #include "global_consts.h"
 #include "death_message_extra.h"
 #include <vector>
@@ -574,10 +575,14 @@ public:
 	int m_fOn;
 	int m_iAlpha;
 	int m_iScopeTextureID;
+    cvar_t* m_pStyle;
 #if defined( _MSC_VER )
 #pragma warning( suppress : 26495 )
 #endif
 };
+
+// Looks up the optional engine night vision service; a null factory or an older engine leaves Classic only.
+void NightVision_SetEngineFactory(CreateInterfaceFn factory);
 
 class CHudScenarioStatus : public CHudBase
 {

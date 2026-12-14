@@ -137,5 +137,9 @@
         "CSEInterface_ChatWindow" "Chatfenster mit Verlauf"
         "CSEInterface_KillfeedRows" "Killfeed-Zeilen"
         "CSEInterface_KillfeedTime" "Killfeed-Dauer"
+        "CSEInterface_NightVision" "Nachtsicht"
+        "CSEInterface_NightVisionClassic" "Klassisch"
+        "CSEInterface_NightVisionGreen" "Grüner Phosphor"
+        "CSEInterface_NightVisionWhite" "Weißer Phosphor"
     }
 }

@@ -40,6 +40,7 @@ protected:
 private:
     std::string GetSelectedLanguage() const;
     int GetSelectedUIStyle() const;
+    int GetSelectedNightVision() const;
     void UpdateKillfeedValues();
 
     static constexpr int KillfeedSettingCount = 2;
@@ -59,6 +60,11 @@ private:
     std::array<vgui2::Label*, KillfeedSettingCount> m_killfeedValues{};
     // Slider positions when the page was last reset or applied; only a moved slider writes its cvar.
     std::array<int, KillfeedSettingCount> m_killfeedApplied{};
+    vgui2::Label* m_nightVisionLabel;
+    vgui2::ComboBox* m_nightVisionCombo;
+    std::vector<int> m_nightVisionItemIds;
+    // cl_nvgstyle as a Style value when the page was last reset or applied; only a changed selection writes it.
+    int m_originalNightVision = 0;
     int m_originalUIStyle = 0;
     std::vector<int> m_languageItemIds;
     std::vector<int> m_uiStyleItemIds;

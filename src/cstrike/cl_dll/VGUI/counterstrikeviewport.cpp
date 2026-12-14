@@ -127,6 +127,7 @@ CounterStrikeViewport::~CounterStrikeViewport()
 void CounterStrikeViewport::Initialize( CreateInterfaceFn* factories, int count )
 {
     NativeRadar_SetEngineFactory(count > 0 ? factories[0] : nullptr);
+    NightVision_SetEngineFactory(count > 0 ? factories[0] : nullptr);
 	g_languageService = count > 0 ? cse::localization::QueryEngine(factories[0]) : nullptr;
     g_languageRevision = g_languageService ? g_languageService->Revision() : 0;
     TeamFortressViewport::Initialize( factories, count );

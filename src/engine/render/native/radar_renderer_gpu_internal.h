@@ -18,6 +18,24 @@ constexpr std::size_t kVerticesPerQuad = 4;
 constexpr std::array<unsigned, 6> kQuadTriangles{{0, 1, 2, 0, 2, 3}};
 constexpr float kUnboundedClipRadius = 1.0e9f;
 
+// Fragment effects (indices into Impl::fragments) that the night vision chain uses or that sample two textures.
+constexpr unsigned kMeshEffect = 2;
+constexpr unsigned kFilterEffect = 4;
+constexpr unsigned kNightVisionBrightEffect = 6;
+constexpr unsigned kNightVisionAdaptEffect = 7;
+constexpr unsigned kNightVisionCompositeEffect = 8;
+constexpr unsigned kEffectCount = 9;
+// The adapted brightness keeps full float precision: half floats stall at high frame rates, where one frame's step
+// falls below half a half-float ULP.
+constexpr SDL_GPUTextureFormat kNightVisionAdaptationFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+
+// Fragment samplers an effect reads: the lightmapped mesh and the bright and adapt passes read two, the night
+// vision composite three.
+constexpr unsigned SamplerCount(unsigned effect) {
+    return effect == kNightVisionCompositeEffect ? 3 :
+        effect == kMeshEffect || effect == kNightVisionBrightEffect || effect == kNightVisionAdaptEffect ? 2 : 1;
+}
+
 struct Uniforms {
     std::array<float, 4> transform{};
     std::array<float, 4> clip{};
@@ -143,11 +161,29 @@ struct RadarRendererGpu::Impl {
     bool smokedCaptured = false;
     unsigned capturedSceneWidth = 0;
     unsigned capturedSceneHeight = 0;
+    // Night vision render targets, created on first use and again whenever the rectangle or scene size changes.
+    struct NightVision {
+        Texture scene;
+        Texture quarter;
+        Texture haloA;
+        Texture haloB;
+        // Linear halvings of the quarter copy down to one texel; empty when the quarter copy is one texel.
+        std::vector<Texture> measureChain;
+        // 1x1 ping-pong pair holding the adapted brightness in red.
+        std::array<Texture, 2> adapted;
+        unsigned currentAdapted = 0;
+        // True until an adapt pass has written a value the next frame can continue from.
+        bool adaptedEmpty = true;
+        unsigned width = 0;
+        unsigned height = 0;
+        unsigned sceneWidth = 0;
+        unsigned sceneHeight = 0;
+    } nightVision;
     MetalSession& session;
     const std::uint64_t epoch;
     SDL_GPUDevice* device;
     SDL_GPUShader* vertex = nullptr;
-    std::array<SDL_GPUShader*, 6> fragments{};
+    std::array<SDL_GPUShader*, kEffectCount> fragments{};
     std::map<unsigned, SDL_GPUGraphicsPipeline*> pipelines;
 
     Impl(MetalSession& owner, std::uint64_t generation);
@@ -162,11 +198,18 @@ struct RadarRendererGpu::Impl {
 
     bool CaptureBlur(Blur& blur, int x, int y, unsigned width, unsigned height, bool smoked);
 
+    void ReleaseNightVision();
+
+    bool AllocateNightVision(unsigned width, unsigned height, unsigned sceneWidth, unsigned sceneHeight);
+
     CseRadarResult Resolve(CseRadarTexture handle, Texture*& texture, bool allowNull = false);
 
-    SDL_GPUTexture* Target(unsigned width, unsigned height, bool depth = false);
+    SDL_GPUTexture* Target(unsigned width, unsigned height, bool depth = false,
+        SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
 
     SDL_GPUSampler* LinearSampler();
+
+    SDL_GPUSampler* NearestSampler();
 
     SDL_GPUShader* Shader(const char* entry, bool isVertex, unsigned samplers = 1);
 
@@ -175,7 +218,8 @@ struct RadarRendererGpu::Impl {
     CseRadarResult Draw(const std::vector<CseRadarPrimitiveVertex>& vertices, CseRadarHudSpace hud,
         const Uniforms& parameters, unsigned blend, const RasterState& raster, Texture* texture,
         unsigned effect = 0, const MetalEffectAccess* privateTarget = nullptr, Texture* lightmap = nullptr,
-        SDL_GPUTexture* depthTarget = nullptr, bool clearColor = false, bool clearDepth = false, bool bottom = false, SDL_GPUBuffer* retainedVertices = nullptr);
+        SDL_GPUTexture* depthTarget = nullptr, bool clearColor = false, bool clearDepth = false, bool bottom = false,
+        SDL_GPUBuffer* retainedVertices = nullptr, Texture* third = nullptr);
 };
 }
 }
