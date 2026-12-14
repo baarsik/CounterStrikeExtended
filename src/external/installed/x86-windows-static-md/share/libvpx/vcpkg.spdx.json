@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libvpx-x86-windows-static-md-1.16.0#3-6ad4bc4f-d628-438b-9567-1e7ec204253e",
-  "name": "libvpx:x86-windows-static-md@1.16.0#3 1f7bcdf5ab27083a02a21919912b2ae0a00b69e7eb8594fac4f80b61aa6d06b3",
+  "documentNamespace": "https://spdx.org/spdxdocs/libvpx-x86-windows-static-md-1.17.0-33893dff-d90a-42de-a59a-1f0f3436b792",
+  "name": "libvpx:x86-windows-static-md@1.17.0 974a90a28d1e85e47287f2aa0d9fd3c12621feeb7f4cb58e834b7815d9c315b0",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:39:07Z"
+    "created": "2026-12-14T17:38:04Z"
   },
   "relationships": [
     {
@@ -172,8 +172,8 @@
     {
       "name": "libvpx",
       "SPDXID": "SPDXRef-port",
-      "versionInfo": "1.16.0#3",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/libvpx",
+      "versionInfo": "1.17.0",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@263c19dd1a8446f046d180fcd1fb35b7f5eabe83",
       "homepage": "https://github.com/webmproject/libvpx",
       "licenseConcluded": "BSD-3-Clause AND ISC",
       "licenseDeclared": "NOASSERTION",
@@ -184,14 +184,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/libvpx@1.16.0?port_version=3&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Flibvpx"
+          "referenceLocator": "pkg:vcpkg/libvpx@1.17.0?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40263c19dd1a8446f046d180fcd1fb35b7f5eabe83"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:263c19dd1a8446f046d180fcd1fb35b7f5eabe83"
         }
       ]
     },
     {
       "name": "libvpx:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "1f7bcdf5ab27083a02a21919912b2ae0a00b69e7eb8594fac4f80b61aa6d06b3",
+      "versionInfo": "974a90a28d1e85e47287f2aa0d9fd3c12621feeb7f4cb58e834b7815d9c315b0",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause AND ISC",
       "licenseDeclared": "NOASSERTION",
@@ -203,11 +208,11 @@
       "checksums": [
         {
           "algorithm": "SHA512",
-          "checksumValue": "07f5e352411d6c0be331706d1835ac89bafbeddcbbac5542b473323766e9e974f4f68b33590f2aa50a7d8d69468a642b508cbb0a7c49a82c9933b07820f9c9d9"
+          "checksumValue": "be98d1b913575e538fefefe657c9944df85118fe2d0558361495a72c75ac6a2251048cb645fca49e60d6941c823a923f31d4ebc4de9b778008c267c42805b339"
         }
       ],
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "git+https://github.com/webmproject/libvpx@v1.16.0",
+      "downloadLocation": "git+https://github.com/webmproject/libvpx@v1.17.0",
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "name": "webmproject/libvpx"
@@ -292,7 +297,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "f22c4ae71439b2a1133cd4e44b6661f9bd698c6a8194066d8742e6cd39cd8774"
+          "checksumValue": "82e45d0071cda4609b1a559f04ad8cb3e59722ef46a25cc0ef180ccfefb38b31"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -304,7 +309,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "b2b224740b36b1a1c328e50ad2653f5d954601be791500aaf3cb20c432eeeb70"
+          "checksumValue": "d90b233c8589cd8128a2826f921f09297ee8efff6faf613ec01fd2f751563366"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -316,7 +321,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ee852b68836967b63a14f186938b1d9ff109f2f760f5ee7f571f836607c0e0a8"
+          "checksumValue": "006bd85fd27885342be4f7614509fe654501332b0a607861dfce13c80ece1cc4"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -352,7 +357,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "120f38ae7428e9978be038691b9e657581c5d8a7e6155b7891729a46a686efd8"
+          "checksumValue": "f828f06c3b0192679bd76e11ff41b6567a8f4de91afd473d4bd79f120841dbb1"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -364,7 +369,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "64eaf6dba9fcb0a22302493b44ca2a7d04499b7390da1402f44b135978a41680"
+          "checksumValue": "523cc23f7f10bd24a194afa34c0fca1a5d078ba7d0be6f4575b5d65783c78217"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -388,7 +393,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "2e33be574f2c76b0cd0f3b1e6353b0cce4aa135104e14a5d99fd2e14cd693ed6"
+          "checksumValue": "fe9e1a42a7e2fe33fcfd39ff1ec03c0748ea88a1fc991a2e46d065475b4d840f"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -424,7 +429,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "f92cf0500090bb0f2752e5b35464d1b285dcbaf5acd79ee0cffa9f501552c37e"
+          "checksumValue": "aa784c3f27af14aa7a9e4d14386aee523eb3e50f957194e5c690bb83855eff43"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -436,7 +441,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e41a3ff46fef90cffded0206736bee4e30d5d1582ef52e56093c438d0cea8a1d"
+          "checksumValue": "16f5d79236eaccec01460d744a5cb2f8ee132af03b31bc46d26a44263159c421"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -472,7 +477,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8a108f130517cb8c294a0b5ba75e70b32e9487e5cc062d50bbc3f328de04174c"
+          "checksumValue": "64266026294553542b6a894d1aa339dc6348aec87465cea48e6eb4043e067aae"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -508,7 +513,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c00b0e55f5cc9f5c64a58dd03056ba6d64c81a4258a05020ded0e442a9cf6b08"
+          "checksumValue": "0cf87cf2f4be619fafb1d5cb3d65188503ba5f77a1611b91d53d827e3cffa327"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -520,7 +525,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "ea67e866feb18f58043c1b24188944ee99af53972a1d50b3474e1d5432497270"
+          "checksumValue": "ce15c9d4605cf1abdb913f2ad611724226d3105ea8fdd0dad0d8fb47a8aa0047"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -544,7 +549,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "2b786ad387a2a554ac0cd3de650b9f7d8ec89b6c3574d0beab6c5692ade5c782"
+          "checksumValue": "da7a7532daf57a93ecc6365d524229cb3964ab0f14d64b6a8fd22167ad6b059f"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -556,7 +561,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "bc3c810be29acf7631f1440e5ebcc5f0f2434edc65851f6463e141ac2e826dff"
+          "checksumValue": "99d8783e2817e90f75e86832fea444660e281325b2eb6ef50d4d47d7fba50c5a"
         }
       ],
       "licenseConcluded": "NOASSERTION",

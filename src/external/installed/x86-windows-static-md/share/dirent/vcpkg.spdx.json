@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/dirent-x86-windows-static-md-1.26-d368c4d4-4b11-4319-a631-482f6d299d5b",
-  "name": "dirent:x86-windows-static-md@1.26 742dc53801eb0260d3b45fe5cd07bb2bdbb86da527a61c9a7b75df588f3d11b1",
+  "documentNamespace": "https://spdx.org/spdxdocs/dirent-x86-windows-static-md-1.26-4f5bf86d-3a6f-4b6f-adc9-c721926943ca",
+  "name": "dirent:x86-windows-static-md@1.26 fe47bb286a2833eb0de20aefdc27373ee7517a318cd755e8dd8923bd14d5bebc",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:23:45Z"
+    "created": "2026-12-14T17:32:12Z"
   },
   "relationships": [
     {
@@ -58,7 +58,7 @@
       "name": "dirent",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "1.26",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/dirent",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@94a013e2da65dc9d6eefdc9b163122e49a41645e",
       "homepage": "https://github.com/tronkko/dirent",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -69,14 +69,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/dirent@1.26?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Fdirent"
+          "referenceLocator": "pkg:vcpkg/dirent@1.26?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%4094a013e2da65dc9d6eefdc9b163122e49a41645e"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:94a013e2da65dc9d6eefdc9b163122e49a41645e"
         }
       ]
     },
     {
       "name": "dirent:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "742dc53801eb0260d3b45fe5cd07bb2bdbb86da527a61c9a7b75df588f3d11b1",
+      "versionInfo": "fe47bb286a2833eb0de20aefdc27373ee7517a318cd755e8dd8923bd14d5bebc",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",

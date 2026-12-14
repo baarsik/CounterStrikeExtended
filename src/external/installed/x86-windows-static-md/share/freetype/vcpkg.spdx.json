@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/freetype-x86-windows-static-md-2.14.3-ccd7f6ed-5f40-4c7a-9419-124bb1e863cc",
-  "name": "freetype:x86-windows-static-md@2.14.3 e882cf7302125cbb4e595f8ec967887fa75edd4d21c3f9a38373218712830b86",
+  "documentNamespace": "https://spdx.org/spdxdocs/freetype-x86-windows-static-md-2.14.3-6b01362b-65fe-4675-bf9f-9e05b2cda08f",
+  "name": "freetype:x86-windows-static-md@2.14.3 3a16e94c70cf93893b51fd0b76d3dd63918fdfc8817910d7e4fe7419cbc9adee",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:24:38Z"
+    "created": "2026-12-14T17:35:24Z"
   },
   "relationships": [
     {
@@ -418,7 +418,7 @@
       "name": "freetype",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "2.14.3",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/freetype",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@37a2b08e48b987c9b2a45a075fed1bc382e8de03",
       "homepage": "https://www.freetype.org/",
       "licenseConcluded": "(FTL OR GPL-2.0-or-later)",
       "licenseDeclared": "NOASSERTION",
@@ -429,14 +429,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/freetype@2.14.3?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Ffreetype"
+          "referenceLocator": "pkg:vcpkg/freetype@2.14.3?triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%4037a2b08e48b987c9b2a45a075fed1bc382e8de03"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:37a2b08e48b987c9b2a45a075fed1bc382e8de03"
         }
       ]
     },
     {
       "name": "freetype:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "e882cf7302125cbb4e595f8ec967887fa75edd4d21c3f9a38373218712830b86",
+      "versionInfo": "3a16e94c70cf93893b51fd0b76d3dd63918fdfc8817910d7e4fe7419cbc9adee",
       "downloadLocation": "NONE",
       "licenseConcluded": "(FTL OR GPL-2.0-or-later)",
       "licenseDeclared": "NOASSERTION",
@@ -585,7 +590,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "37110b3cbbd08b986f1078c36fbdb2d975536e3d29cd5046cb6a5b230a9df24d"
+          "checksumValue": "2895d200aae737a0a06f790bb0bb8ea11f0d8facfca8f43f21ea64ed979399f3"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -1269,7 +1274,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "cc73d734369929705e81918280788f464358182a7a4464d080759dc746c1c766"
+          "checksumValue": "67161bf0a4612ae615da803104793712cb767f0e8096fa409032bc331f7208a3"
         }
       ],
       "licenseConcluded": "NOASSERTION",

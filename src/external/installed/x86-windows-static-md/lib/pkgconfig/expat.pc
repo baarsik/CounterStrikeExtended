@@ -4,7 +4,7 @@ libdir=${exec_prefix}/lib
 includedir=${prefix}/include
 
 Name: expatMD
-Version: 2.8.5
+Version: 2.11.0
 Description: expat XML parser
 URL: https://libexpat.github.io/
 

@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/fontconfig-x86-windows-static-md-2.17.1#2-7e471b94-a92a-41bc-a93a-779dd2692b99",
-  "name": "fontconfig:x86-windows-static-md@2.17.1#2 aaa554c1d047bc8c50675e5d60a8a4a6299890cb075a160c15e3f410826c14db",
+  "documentNamespace": "https://spdx.org/spdxdocs/fontconfig-x86-windows-static-md-2.17.1#2-113a8694-76a1-4dce-9e25-1145e2c2ddbc",
+  "name": "fontconfig:x86-windows-static-md@2.17.1#2 eff3174b036bd70328ead7c879c9443f88c5eac8f0b07cdecb0268a23f7062c5",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:36:12Z"
+    "created": "2026-12-14T17:35:40Z"
   },
   "relationships": [
     {
@@ -488,7 +488,7 @@
       "name": "fontconfig",
       "SPDXID": "SPDXRef-port",
       "versionInfo": "2.17.1#2",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/fontconfig",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@3fa0bd9f5d65076541c4eb936b17926a9bc741a3",
       "homepage": "https://www.freedesktop.org/wiki/Software/fontconfig",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -499,14 +499,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/fontconfig@2.17.1?port_version=2&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Ffontconfig"
+          "referenceLocator": "pkg:vcpkg/fontconfig@2.17.1?port_version=2&triplet=x86-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%403fa0bd9f5d65076541c4eb936b17926a9bc741a3"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:3fa0bd9f5d65076541c4eb936b17926a9bc741a3"
         }
       ]
     },
     {
       "name": "fontconfig:x86-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "aaa554c1d047bc8c50675e5d60a8a4a6299890cb075a160c15e3f410826c14db",
+      "versionInfo": "eff3174b036bd70328ead7c879c9443f88c5eac8f0b07cdecb0268a23f7062c5",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -655,7 +660,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e10ca799b1fb1f2326693bdd1f8d3dfe5bfa64710143b88c9a546f2d036ebe7d"
+          "checksumValue": "6ef2593d79dbbe3844a2daefb70118e3a55df0ee5e0efa634f32709219bcd729"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -943,7 +948,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "64261e048b6934c322e5a140380fd4ba06c98ef062fdfe7a9fb61cfcacfe8c32"
+          "checksumValue": "4532d04ff98e41c6255679389911124fe40dd1a7664bbce4378b61488c31eb8a"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -1003,7 +1008,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e08e7e7b413fe62dc22c1ec4211e3dbcd92820860a8ae6c8b09a4104e596e2b3"
+          "checksumValue": "6f7fb310709ca0a0a5c60781274d6d6792a46504c751716b0135815f7746bc54"
         }
       ],
       "licenseConcluded": "NOASSERTION",

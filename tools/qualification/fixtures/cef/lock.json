@@ -1,21 +1,21 @@
 {
   "schema_version": 1,
-  "version": "156.0.26+g8ea0c73+chromium-156.0.8078.88",
-  "commit": "8ea0c73b5dbed1389c8dafb911a98c41246bb8cb",
+  "version": "156.0.35+gee5e2fa+chromium-156.0.8078.149",
+  "commit": "ee5e2fa6b9f1e76853dbb0e88f866bbbca58ee78",
   "api_version": 15600,
   "purpose": "Native CEF integration pin; artifacts and builds are separate from browser/runtime qualification",
   "platforms": {
     "windows64": {
       "architecture": "x64",
       "archive": {
-        "name": "cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_windows64.tar.bz2",
-        "url": "https://cef-builds.spotifycdn.com/cef_binary_156.0.26%2Bg8ea0c73%2Bchromium-156.0.8078.88_windows64.tar.bz2",
-        "bytes": 367334877,
-        "sha256": "5cf7f7f8580ed9e58b6e324ecbcb3f19d583a66c7fd6e5bdba5d10e7a3d4018b"
+        "name": "cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64.tar.xz",
+        "url": "https://cef-builds.spotifycdn.com/cef_binary_156.0.35%2Bgee5e2fa%2Bchromium-156.0.8078.149_windows64.tar.xz",
+        "bytes": 290268056,
+        "sha256": "f6d9c8254b390adcf5747d3fdf1d09e245a435c0dbb07831d9a46979848195ee"
       },
       "runtime": {
-        "bytes": 294650880,
-        "sha256": "7b87f2618fd0cfdf271ba452b75b23702aebc956c42595e7736c5e1740ed1856",
+        "bytes": 294465536,
+        "sha256": "967634a5b730671b6fb8c84e0afa09e0a7aca07c8514d28a7dca01bac849ba79",
         "identity": {
           "format": "pe",
           "architectures": [
@@ -24,7 +24,7 @@
         },
         "path": "Release/libcef.dll"
       },
-      "api_header_sha256": "f0d75ba1cf877bcbf43f53f2d19abc6082c1f12ddd8b0fd5ca50b813387561c9",
+      "api_header_sha256": "cf422640888d9d987117e2413d237b5a72eec03f6a710d533890ca964678c56d",
       "import_library": {
         "path": "Release/libcef.lib",
         "bytes": 67026,
@@ -32,8 +32,8 @@
       },
       "debug_runtime": {
         "path": "Debug/libcef.dll",
-        "bytes": 451319296,
-        "sha256": "5eb4e62c6c5b78e6ce18f3ed4499c85a155b49a9f05f6fe7e7b06f0fdd1a840e",
+        "bytes": 451622912,
+        "sha256": "8121928c4d11ac2ef9031148b0d37dabdbf6be59ee789f81c8cdebdd36bc34d1",
         "identity": {
           "format": "pe",
           "architectures": [
@@ -45,14 +45,14 @@
     "macosarm64": {
       "architecture": "arm64",
       "archive": {
-        "name": "cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_macosarm64.tar.bz2",
-        "url": "https://cef-builds.spotifycdn.com/cef_binary_156.0.26%2Bg8ea0c73%2Bchromium-156.0.8078.88_macosarm64.tar.bz2",
-        "bytes": 312254165,
-        "sha256": "fb2b22354267e932c375cdb746355741669acf374fd7bb8e60e176b266d95d42"
+        "name": "cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_macosarm64.tar.xz",
+        "url": "https://cef-builds.spotifycdn.com/cef_binary_156.0.35%2Bgee5e2fa%2Bchromium-156.0.8078.149_macosarm64.tar.xz",
+        "bytes": 239001192,
+        "sha256": "a389c202b3a18e7696d3b60a9e42b4572422390fdfd717ea44c80b8642907145"
       },
       "runtime": {
-        "bytes": 238066432,
-        "sha256": "69018c24a13208f132103d583bd8b5b528975f4ca82539ef2afe8030c693ecaf",
+        "bytes": 238016896,
+        "sha256": "29681aac1cf9272b34bda3b5374cba4f5681a56b6753c6e1d26049446b45f241",
         "identity": {
           "format": "mach-o",
           "architectures": [
@@ -66,11 +66,11 @@
         },
         "path": "Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
       },
-      "api_header_sha256": "06716f78d3a678a175a2f4c87c339fe3ac3f69d8936cb4462ea228d64dfc35d3",
+      "api_header_sha256": "cf422640888d9d987117e2413d237b5a72eec03f6a710d533890ca964678c56d",
       "debug_runtime": {
         "path": "Debug/Chromium Embedded Framework.framework/Chromium Embedded Framework",
-        "bytes": 369768624,
-        "sha256": "a6bf34f75e00cfdceb3d435439455280ba8674ebe9fa6d598e0b4156c3769404",
+        "bytes": 370016304,
+        "sha256": "c6d455ab81d5c3e10ec79fecf2fef82cf668e5bdc1584474beb5498ee71b321b",
         "identity": {
           "format": "mach-o",
           "architectures": [

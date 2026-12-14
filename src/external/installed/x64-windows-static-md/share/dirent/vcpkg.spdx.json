@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/dirent-x64-windows-static-md-1.26-422d3a1c-f233-47b9-ac2d-b13998fec603",
-  "name": "dirent:x64-windows-static-md@1.26 0b056c3cfd2cc5c149bd0ab520c64bf130e9bcc95f67394cebdc3ec403ca14a9",
+  "documentNamespace": "https://spdx.org/spdxdocs/dirent-x64-windows-static-md-1.26-7f223ea3-16f5-4328-940f-38c266c2870c",
+  "name": "dirent:x64-windows-static-md@1.26 456f83fe19c08759d1f5093fe5f6ce0ea474f228dcd982edd228b1315f7b01f7",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-11-08T01:21:31Z"
+    "created": "2026-12-14T17:38:15Z"
   },
   "relationships": [
     {
@@ -81,7 +81,7 @@
     {
       "name": "dirent:x64-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "0b056c3cfd2cc5c149bd0ab520c64bf130e9bcc95f67394cebdc3ec403ca14a9",
+      "versionInfo": "456f83fe19c08759d1f5093fe5f6ce0ea474f228dcd982edd228b1315f7b01f7",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",

@@ -1,22 +1,26 @@
 # Native dependency source pins
 
 This manifest preserves the selected Win32 package versions and features. Baseline
-`20ceb8adbf0504d4b0d5e4058a32f9d4fc896391` matches all 120 recorded recipe file
-hashes across the retained target and host package SPDX records. It is a verified
-equivalent snapshot; the original vcpkg checkout revision was not recorded.
+`0170365f2ac2048e9ef5ab5faffa4064d803867d` supplies the Brotli, Expat and libvpx
+security updates. `overrides` hold FreeType, libpng and zlib at their previously
+qualified recipes, so every other package keeps the recipe it had at the earlier
+verified baseline `20ceb8adbf0504d4b0d5e4058a32f9d4fc896391`; fetch both commits into
+the vcpkg checkout so the held recipes resolve. FreeType stays at 2.14.3 because the
+VGUI1 native font sources and fixtures are qualified against its exact output;
+FreeType 2.15.0 and zlib 1.4 are separate upgrades.
 The SPDX creator hash identifies **vcpkg-tool**, not the ports registry.
 
 | Package | Pinned version | Explicit features |
 | --- | --- | --- |
-| brotli | 1.2.0 | core |
+| brotli | 1.2.1 | core |
 | bzip2 | 1.0.8#6 | core, tool |
-| expat | 2.8.5 | core |
+| expat | 2.11.0 | core |
 | freetype | 2.14.3 | core, brotli, bzip2, png, zlib |
 | libpng | 1.6.59 | core |
 | zlib | 1.3.2#2 | core |
 | libogg | 1.3.6#1 | core |
 | libvorbis | 1.3.7#4 | core |
-| libvpx | 1.16.0#3 | core |
+| libvpx | 1.17.0 | core |
 | libwebm | 1.0.0.32 | core |
 | dirent (Windows) | 1.26 | core |
 | fontconfig (POSIX) | 2.17.1#2 | core |
@@ -31,8 +35,10 @@ Prefixes built from this manifest are committed for Windows x64
 (`src/external/installed/x64-windows-static-md`) and macOS ARM64
 (`src/external/installed/cse-arm64-macos`); native configures use them by default.
 Both pass the audit below. Rebuild and replace a prefix only when these pins change,
-and build with an install root that contains no user home path, since archive debug
-information records it.
+and keep the vcpkg root, `--x-buildtrees-root`, `--x-packages-root` and
+`--x-install-root` outside any user home path, since archive debug information
+records them. The x86 prefix also builds fontconfig, without the manifest's
+platform filter, because the audit uses it as the provenance reference.
 
 Use an isolated vcpkg checkout; do not update its registry while qualifying:
 
@@ -40,7 +46,8 @@ Use an isolated vcpkg checkout; do not update its registry while qualifying:
 git init build/native-vcpkg
 git -C build/native-vcpkg remote add origin https://github.com/microsoft/vcpkg.git
 git -C build/native-vcpkg fetch --depth 1 origin 20ceb8adbf0504d4b0d5e4058a32f9d4fc896391
-git -C build/native-vcpkg checkout --detach FETCH_HEAD
+git -C build/native-vcpkg fetch --depth 1 origin 0170365f2ac2048e9ef5ab5faffa4064d803867d
+git -C build/native-vcpkg checkout --detach 0170365f2ac2048e9ef5ab5faffa4064d803867d
 build/native-vcpkg/bootstrap-vcpkg.sh -disableMetrics
 build/native-vcpkg/vcpkg install --triplet cse-arm64-macos --overlay-triplets=cmake/dependencies/vcpkg/triplets --binarysource=clear \
   --x-manifest-root=cmake/dependencies/vcpkg \

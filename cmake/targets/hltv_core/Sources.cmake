@@ -24,13 +24,6 @@ target_sources(hltv_core PRIVATE
   "${CSE_SDK_DIR}/HLTV/Core/private/public/interface.cpp"
   "${CSE_SDK_DIR}/common/ObjectList.cpp"
   "${CSE_SDK_DIR}/common/TokenLine.cpp"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/blocksort.c"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/bzlib.c"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/compress.c"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/crctable.c"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/decompress.c"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/huffman.c"
-  "${CSE_SDK_DIR}/HLTV/Core/private/utils/bzip2/randtable.c"
 )
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Core/private/common/BaseSystemModule.cpp" PROPERTY HEADER_FILE_ONLY TRUE)

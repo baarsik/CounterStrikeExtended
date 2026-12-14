@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/vcpkg-cmake-get-vars-x64-windows-2025-05-29-6f7714c7-a201-4332-b999-4aa1996f9067",
-  "name": "vcpkg-cmake-get-vars:x64-windows@2025-05-29 ef3ab5bc6b63323359060a8f001bbc8a9969ba25adfe87ec2cb3ae1bf8c867b2",
+  "documentNamespace": "https://spdx.org/spdxdocs/vcpkg-cmake-get-vars-x64-windows-2026-12-07-9e1a1b50-039d-4044-a2e0-2a2d09c1344d",
+  "name": "vcpkg-cmake-get-vars:x64-windows@2026-12-07 6e949de4f2609c6b822ea8c8441eabad6aec61d6065d044d7a2f34f2e271ffd3",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:24:38Z"
+    "created": "2026-12-14T17:32:18Z"
   },
   "relationships": [
     {
@@ -87,8 +87,8 @@
     {
       "name": "vcpkg-cmake-get-vars",
       "SPDXID": "SPDXRef-port",
-      "versionInfo": "2025-05-29",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/vcpkg-cmake-get-vars",
+      "versionInfo": "2026-12-07",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@015b0ae51073cba1edb72ade7f761475a6aba73e",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
@@ -97,14 +97,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/vcpkg-cmake-get-vars@2025-05-29?triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Fvcpkg-cmake-get-vars"
+          "referenceLocator": "pkg:vcpkg/vcpkg-cmake-get-vars@2026-12-07?triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40015b0ae51073cba1edb72ade7f761475a6aba73e"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:015b0ae51073cba1edb72ade7f761475a6aba73e"
         }
       ]
     },
     {
       "name": "vcpkg-cmake-get-vars:x64-windows",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "ef3ab5bc6b63323359060a8f001bbc8a9969ba25adfe87ec2cb3ae1bf8c867b2",
+      "versionInfo": "6e949de4f2609c6b822ea8c8441eabad6aec61d6065d044d7a2f34f2e271ffd3",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -131,7 +136,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "33c9cdd0a0945e590ea1dd6b9744c86783e6a6ca1c070943b297bb383d15f134"
+          "checksumValue": "de0aeaaafa8174c1debb9eb330d83ff314087d1abc8c55b16f80f247e72dcb7f"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -167,7 +172,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c63654032f0c0f79ffc9932cfade8a13d68fc607e823d3ea17cc4d24b4e76bac"
+          "checksumValue": "503be1e845e5745c12ce05f3e57f615c737e4af6b947cc7f504b0ab18e2ad85a"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -215,7 +220,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "33c9cdd0a0945e590ea1dd6b9744c86783e6a6ca1c070943b297bb383d15f134"
+          "checksumValue": "de0aeaaafa8174c1debb9eb330d83ff314087d1abc8c55b16f80f247e72dcb7f"
         }
       ],
       "licenseConcluded": "NOASSERTION",

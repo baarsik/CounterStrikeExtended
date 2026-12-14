@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libpng-cse-arm64-macos-1.6.59-39af0907-1163-41db-bbc0-04d7360b5e81",
-  "name": "libpng:cse-arm64-macos@1.6.59 f30e0c4de0094009ee19930c21e7cec5cb22fbc7ae82b54ddebbb13561443072",
+  "documentNamespace": "https://spdx.org/spdxdocs/libpng-cse-arm64-macos-1.6.59-02731bb8-6e7a-4ee4-9deb-2affa73c66ad",
+  "name": "libpng:cse-arm64-macos@1.6.59 172597ad7a260c4ed0951aa4fa1611bc5287154c9ae74617158beabe1914874b",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-12-06T08:06:35Z"
+    "created": "2026-12-14T17:19:52Z"
   },
   "relationships": [
     {
@@ -221,7 +221,7 @@
     {
       "name": "libpng:cse-arm64-macos",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "f30e0c4de0094009ee19930c21e7cec5cb22fbc7ae82b54ddebbb13561443072",
+      "versionInfo": "172597ad7a260c4ed0951aa4fa1611bc5287154c9ae74617158beabe1914874b",
       "downloadLocation": "NONE",
       "licenseConcluded": "libpng-2.0",
       "licenseDeclared": "NOASSERTION",
@@ -430,7 +430,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "88ceb9891124e686338087dd4e7832f05e5aa3223397e7d0e89f2d9ac4b6adc6"
+          "checksumValue": "06267847204480ce02481f1081da2fd39745b4936cf976036fa3ad021226c3fd"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -442,7 +442,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "88ceb9891124e686338087dd4e7832f05e5aa3223397e7d0e89f2d9ac4b6adc6"
+          "checksumValue": "06267847204480ce02481f1081da2fd39745b4936cf976036fa3ad021226c3fd"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -478,7 +478,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0c30436a9acf13339bd8dbdaaa34ba4f29134ec09025cb79d72aae39372088fb"
+          "checksumValue": "71eaa0094a128b633ec3d07e5c6f43221478a30059fc2786cf5d21a3ccc4eedd"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -490,7 +490,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0c30436a9acf13339bd8dbdaaa34ba4f29134ec09025cb79d72aae39372088fb"
+          "checksumValue": "71eaa0094a128b633ec3d07e5c6f43221478a30059fc2786cf5d21a3ccc4eedd"
         }
       ],
       "licenseConcluded": "NOASSERTION",

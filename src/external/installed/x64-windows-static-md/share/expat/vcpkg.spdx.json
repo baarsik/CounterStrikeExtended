@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/expat-x64-windows-static-md-2.8.5-40af21ff-778e-43a7-b610-7bd21f47af10",
-  "name": "expat:x64-windows-static-md@2.8.5 05c6021e686b488458a98689ba7e1541ef36aa4c72e0f5bc8cc073a89d76b14c",
+  "documentNamespace": "https://spdx.org/spdxdocs/expat-x64-windows-static-md-2.11.0-2c9c08a6-f2ed-4e5b-ba49-09238a18b0c8",
+  "name": "expat:x64-windows-static-md@2.11.0 9b8902a3991ed887e43d1171b58801f66807b90613145f170dccb59c4a71d9af",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-11-08T01:21:38Z"
+    "created": "2026-12-14T17:38:21Z"
   },
   "relationships": [
     {
@@ -122,8 +122,8 @@
     {
       "name": "expat",
       "SPDXID": "SPDXRef-port",
-      "versionInfo": "2.8.5",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@0d6214a6304781b24cbaf4138cf6e15e22c02a44",
+      "versionInfo": "2.11.0",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@417201642c30e5ec2cefca86596a4913cb840ac4",
       "homepage": "https://github.com/libexpat/libexpat",
       "licenseConcluded": "CC0-1.0 AND MIT",
       "licenseDeclared": "NOASSERTION",
@@ -134,19 +134,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/expat@2.8.5?triplet=x64-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%400d6214a6304781b24cbaf4138cf6e15e22c02a44"
+          "referenceLocator": "pkg:vcpkg/expat@2.11.0?triplet=x64-windows-static-md&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%40417201642c30e5ec2cefca86596a4913cb840ac4"
         },
         {
           "referenceCategory": "PERSISTENT-ID",
           "referenceType": "gitoid",
-          "referenceLocator": "gitoid:tree:sha1:0d6214a6304781b24cbaf4138cf6e15e22c02a44"
+          "referenceLocator": "gitoid:tree:sha1:417201642c30e5ec2cefca86596a4913cb840ac4"
         }
       ]
     },
     {
       "name": "expat:x64-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "05c6021e686b488458a98689ba7e1541ef36aa4c72e0f5bc8cc073a89d76b14c",
+      "versionInfo": "9b8902a3991ed887e43d1171b58801f66807b90613145f170dccb59c4a71d9af",
       "downloadLocation": "NONE",
       "licenseConcluded": "CC0-1.0 AND MIT",
       "licenseDeclared": "NOASSERTION",
@@ -158,11 +158,11 @@
       "checksums": [
         {
           "algorithm": "SHA512",
-          "checksumValue": "cae78e44039f3712465e5b976f7f6809d211a61cdfd2d3090c1fd1eca83ed2b0a4cd6e4a06122dd981b546b20a88ec59d25418843ea23db9aae553ea29e873c4"
+          "checksumValue": "9cd22f4d3ecca14a13159b8da264b75333bca318d984224618ea5d71f8ccdce3ad5d849ec09ea4ba419f4b5d41bc21fb8ebb286b6cdec4364cfc76e435506895"
         }
       ],
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "git+https://github.com/libexpat/libexpat@R_2_8_5",
+      "downloadLocation": "git+https://github.com/libexpat/libexpat@R_2_11_0",
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "name": "libexpat/libexpat"
@@ -175,7 +175,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "77ee37c80ccf8debffcc2272740d6b3daffd11906247d2593a26e21e90c47bf3"
+          "checksumValue": "ee5db9b4a804b1050386992efa9000040629027ad4a2d7c63188e858db381304"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -199,7 +199,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "3d2e268601c33f98e1d0c9892d69640c91e2b4982ebd6b82853aa478eecb9344"
+          "checksumValue": "7218836abde10a95c4379487d695f4af8c8e428f6c0dae3552937488059c0335"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -223,7 +223,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "774c3a87aed1e29976b847710a4826ddae2faad60998872aff39f14133472963"
+          "checksumValue": "d0af3e4f5eddeb6bad4e4aa3d4f817d739ca190b66c8131893e6765430527ec0"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -235,7 +235,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c8cccc4af63479e9bde40972c3eb184edb254c23e622a20a92c691aa6e93215f"
+          "checksumValue": "5d268430971e9e1f412a125bf12dedda39b1038fd1f8746f9c4631fa6af5e764"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -247,7 +247,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "17cd1fc3b4c61d00de96091ceed0a3721d5bac9755c6d04e89d9f8a79d037c12"
+          "checksumValue": "8dfdb5b7d0392391e74cd9cdb74455fcbebfdcfa75c5d7c6ac59fb5855af31fe"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -259,7 +259,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0575d11dbe6a3beffe3077e7f60260b39625c038b55bf8062f275c5528cdc1bc"
+          "checksumValue": "a7aa061e201678596e2ac6bc0161663ad409bc160848a13731062b36599ac2bb"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -271,7 +271,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "eb3a06c47ee9ea1396c76bb47501a94da577a7d8bfb3c6747467cf0189115f57"
+          "checksumValue": "b542066d3ff033c120b10b06888489c984265bb880b99332ab36bc7c5a1210e9"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -283,7 +283,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "96ffd1dfe965f5fc47e73ea2958666766a19754dcf3978da7d18c00639b81d87"
+          "checksumValue": "2850a712772562d4a3c229d1358a7e469772c16b255376c9d83ea5c721b9fc14"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -295,7 +295,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "108cfc67ae86638a3f0c1c561479b051e3bce67fd6d5afbdab138831048764da"
+          "checksumValue": "e0cec7607eaa12e5f7bcdb05be39fe23eedb8792229a281bbb6801353609a579"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -319,7 +319,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "68c6ca280478279508e044fad182f76c9181d3d3c24804493aec8849837e7bdf"
+          "checksumValue": "010a8ea1bf30d54d18917c07f6f57f9bf81411d47ee4ce70f7d2c6dd50e76d9c"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -331,7 +331,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "4626f28ecda29f2caaf40f886d34e29d5a5683a09119e10e3160b6daa87cf458"
+          "checksumValue": "48458375ef4ad337cc706f40a4d356f0bf9567be6b4627dc7c4ff8e157614ba8"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -391,7 +391,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "66b131573ea30d27fa2ad998f2be794e0eb60ff04281f571df3dccb2d39dc550"
+          "checksumValue": "6444bec4cde31595f5e82345da700066b47b303199078a5ef933ada49ef06534"
         }
       ],
       "licenseConcluded": "NOASSERTION",

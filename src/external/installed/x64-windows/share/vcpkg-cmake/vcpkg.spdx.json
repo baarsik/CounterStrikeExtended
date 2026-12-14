@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/vcpkg-cmake-x64-windows-2025-08-07-bf07c812-3126-43aa-90a8-5ccaad6f6527",
-  "name": "vcpkg-cmake:x64-windows@2025-08-07 94d0a57319704ec19734f8015499a4d42494cadfa1ee180cdf4d346909043a39",
+  "documentNamespace": "https://spdx.org/spdxdocs/vcpkg-cmake-x64-windows-2026-11-09-40a4b122-e9b0-44d1-a017-a3bf1f6c7aaf",
+  "name": "vcpkg-cmake:x64-windows@2026-11-09 aba65d016b496cae6e1fa470e39240f0b8fa8fc47542a399fda4dcdf542ee9a8",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-10-15T03:23:21Z"
+    "created": "2026-12-14T17:32:07Z"
   },
   "relationships": [
     {
@@ -87,8 +87,8 @@
     {
       "name": "vcpkg-cmake",
       "SPDXID": "SPDXRef-port",
-      "versionInfo": "2025-08-07",
-      "downloadLocation": "git+https://github.com/Microsoft/vcpkg#ports/vcpkg-cmake",
+      "versionInfo": "2026-11-09",
+      "downloadLocation": "git+https://github.com/Microsoft/vcpkg@1e30a2025bfa2124b713c32518f06398fa2badcf",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
@@ -97,14 +97,19 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:vcpkg/vcpkg-cmake@2025-08-07?triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%23ports%2Fvcpkg-cmake"
+          "referenceLocator": "pkg:vcpkg/vcpkg-cmake@2026-11-09?triplet=x64-windows&vcs_url=git%2Bhttps%3A%2F%2Fgithub.com%2FMicrosoft%2Fvcpkg%401e30a2025bfa2124b713c32518f06398fa2badcf"
+        },
+        {
+          "referenceCategory": "PERSISTENT-ID",
+          "referenceType": "gitoid",
+          "referenceLocator": "gitoid:tree:sha1:1e30a2025bfa2124b713c32518f06398fa2badcf"
         }
       ]
     },
     {
       "name": "vcpkg-cmake:x64-windows",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "94d0a57319704ec19734f8015499a4d42494cadfa1ee180cdf4d346909043a39",
+      "versionInfo": "aba65d016b496cae6e1fa470e39240f0b8fa8fc47542a399fda4dcdf542ee9a8",
       "downloadLocation": "NONE",
       "licenseConcluded": "MIT",
       "licenseDeclared": "NOASSERTION",
@@ -143,7 +148,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "24bb71d0549980d748fe1d49c2449d33ba0b1735ef8d6934d7af907abbaf9a89"
+          "checksumValue": "8440a1df2b85bf8fa426a62666392bb1bbd6e1d80b54c8adc74bc32b99c35ece"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -155,7 +160,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "6d1c27080fe3e768b5e7b968d6a28a37db154ebcb214297de25f10b6713511e1"
+          "checksumValue": "fa16767e49103c845a02f4ac6d7ba331be3180e19e8f4157a12e9cd22123cf7c"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -167,7 +172,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "7ebe11c78864d1a7917af7727186165fd0ac145f7f6c533d58c79321cb66ae39"
+          "checksumValue": "2ccf0cddce8fd52ce1d5ed8b2323c53bfda69e4aecd2d6d62fad6bdcf06c2319"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -227,7 +232,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "6d1c27080fe3e768b5e7b968d6a28a37db154ebcb214297de25f10b6713511e1"
+          "checksumValue": "fa16767e49103c845a02f4ac6d7ba331be3180e19e8f4157a12e9cd22123cf7c"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -239,7 +244,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "7ebe11c78864d1a7917af7727186165fd0ac145f7f6c533d58c79321cb66ae39"
+          "checksumValue": "2ccf0cddce8fd52ce1d5ed8b2323c53bfda69e4aecd2d6d62fad6bdcf06c2319"
         }
       ],
       "licenseConcluded": "NOASSERTION",

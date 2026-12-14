@@ -5,7 +5,7 @@ includedir=${prefix}/../include
 
 Name: vpx
 Description: WebM Project VPx codec implementation
-Version: 1.16.0
+Version: 1.17.0
 Conflicts:
 
 Libs: "-L${libdir}" -lvpx

@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/freetype-cse-arm64-macos-2.14.3-e5b1d276-d97e-4bf6-805e-71a5cd6b950a",
-  "name": "freetype:cse-arm64-macos@2.14.3 54f41d24e244127f930d0b73cfe82078e03b6ac932bd69e26771a11bcfe7d2c2",
+  "documentNamespace": "https://spdx.org/spdxdocs/freetype-cse-arm64-macos-2.14.3-567f1ca0-df8b-43cd-9d78-10d0650360c4",
+  "name": "freetype:cse-arm64-macos@2.14.3 0f40f0e1f4cdccfa9dc80c5c5e1c975eda509ddf39d89121825d66a72f0442cc",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-12-06T08:06:38Z"
+    "created": "2026-12-14T17:19:55Z"
   },
   "relationships": [
     {
@@ -441,7 +441,7 @@
     {
       "name": "freetype:cse-arm64-macos",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "54f41d24e244127f930d0b73cfe82078e03b6ac932bd69e26771a11bcfe7d2c2",
+      "versionInfo": "0f40f0e1f4cdccfa9dc80c5c5e1c975eda509ddf39d89121825d66a72f0442cc",
       "downloadLocation": "NONE",
       "licenseConcluded": "(FTL OR GPL-2.0-or-later)",
       "licenseDeclared": "NOASSERTION",
@@ -1262,7 +1262,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "c5d8ae05b46c7739dc8be8f515a4584af6428d055dac06248254cd5bcb0d7a64"
+          "checksumValue": "2a7021c230ee7966914bacd3987cfa3c88e246e03b8f2154e9819f0fd2da9a8a"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -1286,7 +1286,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "d5d90d70a415b201113e131ebd93b06b1ce5062e2e981b6c85a98ccbd32dbe86"
+          "checksumValue": "c789b264ed5ff7bfc8f22562d1884ec008846c3240915bf876eec9d249abcd90"
         }
       ],
       "licenseConcluded": "NOASSERTION",

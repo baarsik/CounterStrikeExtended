@@ -3,13 +3,13 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "documentNamespace": "https://spdx.org/spdxdocs/libwebm-x64-windows-static-md-1.0.0.32-a80c4104-e084-4f83-8f47-07fb5be32a80",
-  "name": "libwebm:x64-windows-static-md@1.0.0.32 da2fcfbd6de3ea075e279e1fa418b087570a26289ee241a4874999e03ed955ee",
+  "documentNamespace": "https://spdx.org/spdxdocs/libwebm-x64-windows-static-md-1.0.0.32-d4cbc588-7352-4b7f-afc7-4e53d7515e04",
+  "name": "libwebm:x64-windows-static-md@1.0.0.32 83e249e6542454e96788bca5ea14429b872c819d85300df4c165b5589a78fc4f",
   "creationInfo": {
     "creators": [
-      "Tool: vcpkg-2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b"
+      "Tool: vcpkg-2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed"
     ],
-    "created": "2026-11-08T01:25:09Z"
+    "created": "2026-12-14T17:41:08Z"
   },
   "relationships": [
     {
@@ -196,7 +196,7 @@
     {
       "name": "libwebm:x64-windows-static-md",
       "SPDXID": "SPDXRef-binary",
-      "versionInfo": "da2fcfbd6de3ea075e279e1fa418b087570a26289ee241a4874999e03ed955ee",
+      "versionInfo": "83e249e6542454e96788bca5ea14429b872c819d85300df4c165b5589a78fc4f",
       "downloadLocation": "NONE",
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "NOASSERTION",
@@ -285,7 +285,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "99c2343f1e40d68dea42877aaec27ab3132e962a9d8744760e34116aa49cacaf"
+          "checksumValue": "edb36efc72ae4a1e66dcfaa4c5f0d610c9c5dc40ab7fac04760946eba3a1b490"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -501,7 +501,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "aa44f08d1ad41f2b9d28d9c54070f67fdac65bf0620548eaded8118184bb8386"
+          "checksumValue": "e2c12c98777a1384b4bb800c164d87cad024dc6c7f00478a9e1c30fc43a04d30"
         }
       ],
       "licenseConcluded": "NOASSERTION",
