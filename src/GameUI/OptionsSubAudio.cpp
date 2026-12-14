@@ -12,8 +12,24 @@
 #include "ModInfo.h"
 
 #include "vgui/KeyValues.h"
+#include "Label.h"
 #include "wrect.h"
 #include "cl_dll.h"
+
+namespace {
+
+// The engine's mixer quality cvar: 0 keeps the original mixer, 1 and above select the filtered one.
+constexpr char MixQualityCvar[] = "snd_mixquality";
+constexpr float HighMixQuality = 1.0f;
+constexpr int MixQualityHighRow = 0;
+constexpr int MixQualityClassicRow = 1;
+// After the stock page's sliders and Sound Quality combo.
+constexpr int MixQualityTabPosition = 5;
+// Space between the stock Sound Quality column and the mixer quality column beside it.
+constexpr int MixQualityColumnGap = 20;
+constexpr char SoundQualityLabelName[] = "Label1";
+
+} // namespace
 
 COptionsSubAudio::COptionsSubAudio( vgui2::Panel* parent ) : vgui2::PropertyPage( parent, NULL, true )
 {
@@ -25,6 +41,15 @@ COptionsSubAudio::COptionsSubAudio( vgui2::Panel* parent ) : vgui2::PropertyPage
 	m_pSoundQualityCombo->AddItem( "#GameUI_High", "hisound 1" );
 	m_pSoundQualityCombo->AddItem( "#GameUI_Low", "hisound 0" );
 	m_pSoundQualityCombo->SetInitialItem( engine->pfnGetCvarFloat( "hisound" ) == 0.0f ? 1 : 0 );
+	m_pMixQualityLabel = new vgui2::Label( this, "MixQualityLabel", "#CSEAudio_MixQuality" );
+	m_pMixQualityLabel->SetTabPosition( 0 );
+	m_pMixQualityCombo = new CLabeledCommandComboBox( this, "Mix Quality" );
+	m_pMixQualityCombo->SetTabPosition( MixQualityTabPosition );
+	m_pMixQualityCombo->AddItem( "#CSEAudio_MixQualityHigh", "snd_mixquality 1" );
+	m_pMixQualityCombo->AddItem( "#CSEAudio_MixQualityClassic", "snd_mixquality 0" );
+	m_pMixQualityCombo->SetInitialItem(
+		engine->pfnGetCvarFloat( const_cast<char*>( MixQualityCvar ) ) >= HighMixQuality ? MixQualityHighRow : MixQualityClassicRow );
+	m_pMixQualityLabel->SetAssociatedControl( m_pMixQualityCombo );
     new cse::gameui::ObsoleteSoundCredit(this, "MilesAudioLabel");
 	LoadControlSettings( "Resource\\OptionsSubAudio.res", NULL );
 
@@ -50,6 +75,7 @@ void COptionsSubAudio::OnResetData()
 	m_pHEVSlider->Reset();
 	m_pMP3Slider->Reset();
 	m_pSoundQualityCombo->Reset();
+	m_pMixQualityCombo->Reset();
 }
 
 void COptionsSubAudio::OnApplyChanges()
@@ -58,6 +84,30 @@ void COptionsSubAudio::OnApplyChanges()
 	m_pHEVSlider->ApplyChanges();
 	m_pMP3Slider->ApplyChanges();
 	m_pSoundQualityCombo->ApplyChanges();
+	m_pMixQualityCombo->ApplyChanges();
+}
+
+// The stock layout file has no mixer quality row, so it takes a column beside Sound Quality at the same size.
+void COptionsSubAudio::PerformLayout()
+{
+	BaseClass::PerformLayout();
+	int comboX;
+	int comboY;
+	int comboWide;
+	int comboTall;
+	m_pSoundQualityCombo->GetBounds( comboX, comboY, comboWide, comboTall );
+	const int column = comboX + comboWide + MixQualityColumnGap;
+	m_pMixQualityCombo->SetBounds( column, comboY, comboWide, comboTall );
+
+	int labelY = comboY - comboTall;
+	int labelWide = comboWide;
+	int labelTall = comboTall;
+	if ( vgui2::Panel* label = FindChildByName( SoundQualityLabelName, false ) )
+	{
+		int labelX;
+		label->GetBounds( labelX, labelY, labelWide, labelTall );
+	}
+	m_pMixQualityLabel->SetBounds( column, labelY, labelWide, labelTall );
 }
 
 void COptionsSubAudio::OnControlModified()

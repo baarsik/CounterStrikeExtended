@@ -142,5 +142,8 @@
         "CSEInterface_NightVisionGreen" "Phosphore vert"
         "CSEInterface_NightVisionWhite" "Phosphore blanc"
         "CSEInterface_SmoothInterpolation" "Mouvements des joueurs fluides"
+        "CSEAudio_MixQuality" "Qualité du mixage"
+        "CSEAudio_MixQualityHigh" "Haute"
+        "CSEAudio_MixQualityClassic" "Classique"
     }
 }

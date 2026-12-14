@@ -142,5 +142,8 @@
         "CSEInterface_NightVisionGreen" "綠色螢光"
         "CSEInterface_NightVisionWhite" "白色螢光"
         "CSEInterface_SmoothInterpolation" "平滑玩家移動"
+        "CSEAudio_MixQuality" "混音品質"
+        "CSEAudio_MixQualityHigh" "高"
+        "CSEAudio_MixQualityClassic" "經典"
     }
 }

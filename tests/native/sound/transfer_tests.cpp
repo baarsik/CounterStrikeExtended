@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "../strings/high_offset_buffer.h"
+#include "sound_quality.h"
 #if defined(_WIN32)
 #include <mmsystem.h>
 #include <dsound.h>
@@ -92,6 +93,8 @@ int *snd_p = nullptr;
 short *snd_out = nullptr;
 int snd_vol = 0;
 int snd_linear_count = 0;
+bool snd_limitOutput = false;
+cse::sound::PeakLimiter snd_outputLimiter;
 std::string diagnostic;
 std::vector<std::string> lifecycle;
 
@@ -199,6 +202,33 @@ bool CheckVolume(std::int16_t *buffer) {
     return true;
 }
 
+#if defined(CSE_SOUND_TRANSFER_HAS_LIMITER)
+// High quality scales a clipping frame onto the limiter's ceiling (1 dB below full scale) and keeps both channels
+// in proportion; the next frame is released slightly towards unity.
+bool CheckLimiter(std::int16_t *buffer) {
+    const SamplePair samples[] = {{-40000, 40000}, {100, 200}};
+    std::copy(std::begin(samples), std::end(samples), std::begin(paintbuffer));
+    std::fill(buffer, buffer + MonoSamples, UntouchedSample);
+    dma.buffer = reinterpret_cast<unsigned char *>(buffer);
+    pDSBuf = nullptr;
+    paintedtime = 0;
+    volume.value = 1.0f;
+    snd_outputLimiter.Reset();
+    snd_limitOutput = true;
+    S_TransferStereo16(1);
+    snd_limitOutput = false;
+    constexpr std::array<std::int16_t, 4> expected = {-29204, 29204, 73, 146};
+    CHECK(std::equal(expected.begin(), expected.end(), buffer));
+    CHECK(snd_outputLimiter.Gain() < 1.0);
+    snd_outputLimiter.Reset();
+    return true;
+}
+#else
+bool CheckLimiter(std::int16_t *) {
+    return true;
+}
+#endif
+
 bool CheckFailures(std::int16_t *buffer) {
     paintedtime = 6;
     volume.value = 1.0f;
@@ -251,7 +281,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     auto *buffer = reinterpret_cast<std::int16_t *>(storage.get());
-    if (!CheckTransfer(buffer, false) || !CheckTransfer(buffer, true) || !CheckVolume(buffer) || !CheckFailures(buffer)) {
+    if (!CheckTransfer(buffer, false) || !CheckTransfer(buffer, true) || !CheckVolume(buffer) || !CheckLimiter(buffer) ||
+        !CheckFailures(buffer)) {
         return 1;
     }
     if (!CheckTransfer(buffer, false)) {
