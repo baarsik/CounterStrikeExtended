@@ -177,7 +177,10 @@ public:
         if (asked_.size() + noted_.size() > maxAskedPlayers) {
             asked_.clear();
         }
-        asked_.insert(asked_.end(), noted_.begin(), noted_.end());
+        // Appended one at a time: the engine builds without /EHsc, and MSVC's ranged insert needs unwinding.
+        for (const auto player : noted_) {
+            asked_.push_back(player);
+        }
         noted_.clear();
         requestedBefore_ = true;
         lastRequestAt_ = now;

@@ -279,7 +279,7 @@ void CScriptObject::WriteToFile( FileHandle_t file )
 
 void CScriptObject::WriteToConfig()
 {
-	char valueText[2048];
+	char valueText[2048] = {};
 	switch ( type )
 	{
 	case O_BOOL:

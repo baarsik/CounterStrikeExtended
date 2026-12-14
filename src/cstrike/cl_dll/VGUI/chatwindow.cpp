@@ -9,6 +9,9 @@
 //   - Up and Down recall what was sent before, Enter sends and Escape closes
 // What is sent matches the engine prompt: <say|say_team|command> "<text>", with ';' turned into ',' and at most
 // KEY_CHAT_BUFFER_BYTES - 1 bytes. While the window is closed the HUD chat lines show as before.
+// SmokedGlass.h comes first, like in the other controls: it declares the VGUI interfaces with the Windows
+// CreateFont/GetClassName macros removed, before hud.h brings in windows.h.
+#include "SmokedGlass.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "keydefs.h"
@@ -17,7 +20,6 @@
 #include "EditablePanel.h"
 #include "RichText.h"
 #include "ScrollBar.h"
-#include "SmokedGlass.h"
 #include "TextEntry.h"
 #include "game_controls/iviewport.h"
 #include "vgui/IInput.h"
@@ -34,6 +36,9 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+// windows.h renames PlaySound; the VGUI surface member keeps its name.
+#undef PlaySound
 
 namespace {
 

@@ -179,7 +179,9 @@ void World::BuildRegions() {
     constexpr float RegionWidth = 448.0f;
     // Heights count this much more than horizontal distance, so stacked
     // floors (a catwalk over a tunnel) fall into different regions.
-    constexpr float HeightWeight = 4.0f;
+    // Static so the distance lambda can read it without a capture; MSVC
+    // rejects the uncaptured local constant.
+    static constexpr float HeightWeight = 4.0f;
     constexpr int MaxRegions = 256;
     constexpr int Iterations = 24;
     constexpr float MinFloorSpace = 1.0f;
