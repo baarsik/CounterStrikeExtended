@@ -5,9 +5,10 @@
 #include "HLTV/common/munge.h"
 #include "common/IBaseSystem.h"
 
-#include "utils/bzip2/bzlib.h"
+#include <bzlib.h>
 
 #include <new>
+#include <cstring>
 #include <cstdint>
 #include <stdarg.h>
 #include <stdio.h>
@@ -753,17 +754,28 @@ void NetChannel::CopyNormalFragments()
 		buf = next;
 	}
 
-	payload = packet->data.data;
-	if ( payload[0] == 'B' && payload[1] == 'Z' && payload[2] == '2' && payload[3] == 0 )
-	{
-		char uncompressed[65536];
-		unsigned int uncompressedSize;
+    // Split packets that were compressed start with this four-byte marker.
+    constexpr unsigned char CompressionHeader[] = { 'B', 'Z', '2', 0 };
+    constexpr unsigned int CompressionHeaderSize = sizeof(CompressionHeader);
+    payload = packet->data.data;
+    if (total >= CompressionHeaderSize && std::memcmp(payload, CompressionHeader, CompressionHeaderSize) == 0) {
+        // Matches the engine's limit for one reassembled message.
+        constexpr unsigned int MaxUncompressedBytes = 65536;
+        char uncompressed[MaxUncompressedBytes];
+        unsigned int uncompressedSize = MaxUncompressedBytes;
+        char* compressed = reinterpret_cast<char*>(payload + CompressionHeaderSize);
+        const unsigned int compressedSize = total - CompressionHeaderSize;
+        if (compressedSize == 0 ||
+            BZ2_bzBuffToBuffDecompress(uncompressed, &uncompressedSize, compressed, compressedSize, 1, 0) != BZ_OK) {
+            m_System->DPrintf("WARNING! NetChannel::CopyNormalFragments: dropped an invalid compressed packet.\n");
+            delete packet;
+            incomingbufs[0] = NULL;
+            return;
+        }
 
-		uncompressedSize = 65536;
-		BZ2_bzBuffToBuffDecompress( uncompressed, &uncompressedSize, (char*)payload + 4, total - 4, 1, 0 );
-		packet->data.Resize( uncompressedSize );
-		packet->data.WriteBuf( uncompressed, (int)uncompressedSize );
-	}
+        packet->data.Resize(uncompressedSize);
+        packet->data.WriteBuf(uncompressed, static_cast<int>(uncompressedSize));
+    }
 
 	packet->data.Reset();
 	incomingPackets.AddHead( packet );

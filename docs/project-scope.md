@@ -47,7 +47,7 @@ DemoPlayer remain required with broadcasting disabled. The engine requests
 | CMake option | Targets and outputs | Retained boundary |
 | --- | --- | --- |
 | `CSE_BUILD_DEDICATED` | `hlds` → `hlds.exe`, `swds` → `swds.dll` | Standalone dedicated launcher and engine; client and listen-server targets remain enabled |
-| `CSE_BUILD_BROADCASTING` | `hltv` → `hltv.exe`, `hltv_proxy` → `proxy.dll` | Standalone broadcaster, Proxy and Core's private support/bzip2 source |
+| `CSE_BUILD_BROADCASTING` | `hltv` → `hltv.exe`, `hltv_proxy` → `proxy.dll` | Standalone broadcaster, Proxy and Core's private support source |
 | `CSE_BUILD_A3D` | `a3dapi` → `a3dapi.dll` | Legacy adapter, exports/resources and five generated geometry inputs |
 
 All three options default ON. Disable them explicitly for a reduced build. Their

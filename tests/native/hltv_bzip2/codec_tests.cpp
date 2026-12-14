@@ -41,6 +41,78 @@ std::vector<char> Payload(unsigned int length, unsigned int pattern) {
     return data;
 }
 
+constexpr unsigned int kBitsPerByte = 8;
+
+unsigned int ReadBits(const std::vector<char>& data, unsigned int offset, unsigned int count) {
+    constexpr unsigned int kHighestBit = kBitsPerByte - 1;
+    unsigned int value = 0;
+    for (unsigned int bit = offset; bit < offset + count; ++bit) {
+        const auto byte = static_cast<unsigned char>(data[bit / kBitsPerByte]);
+        value = (value << 1) | ((byte >> (kHighestBit - bit % kBitsPerByte)) & 1u);
+    }
+    return value;
+}
+
+void WriteBits(std::vector<char>& data, unsigned int offset, unsigned int count, unsigned int value) {
+    constexpr unsigned int kHighestBit = kBitsPerByte - 1;
+    for (unsigned int index = 0; index < count; ++index) {
+        const unsigned int bit = offset + index;
+        const unsigned int mask = 1u << (kHighestBit - bit % kBitsPerByte);
+        auto byte = static_cast<unsigned char>(data[bit / kBitsPerByte]);
+        if ((value >> (count - 1 - index)) & 1u) {
+            byte = static_cast<unsigned char>(byte | mask);
+        } else {
+            byte = static_cast<unsigned char>(byte & ~mask);
+        }
+        std::memcpy(&data[bit / kBitsPerByte], &byte, sizeof(byte));
+    }
+}
+
+void CheckMalformedSelectorCounts() {
+    // Field widths of a one-block stream, in bits, up to the selector count.
+    constexpr unsigned int kStreamHeaderBits = 32;
+    constexpr unsigned int kBlockMagicBits = 48;
+    constexpr unsigned int kBlockCrcBits = 32;
+    constexpr unsigned int kRandomisedBits = 1;
+    constexpr unsigned int kOriginPointerBits = 24;
+    constexpr unsigned int kSymbolMapBits = 16;
+    // One input byte uses the range bitmap plus a single 16-symbol range.
+    constexpr unsigned int kSymbolMapCount = 2;
+    constexpr unsigned int kGroupCountBits = 3;
+    constexpr unsigned int kSelectorCountBits = 15;
+    constexpr unsigned int kGroupCountOffset = kStreamHeaderBits + kBlockMagicBits + kBlockCrcBits +
+        kRandomisedBits + kOriginPointerBits + kSymbolMapCount * kSymbolMapBits;
+    constexpr unsigned int kSelectorCountOffset = kGroupCountOffset + kGroupCountBits;
+    // The encoder uses its minimum table count and one selector for a one-byte block.
+    constexpr unsigned int kMinimumGroupCount = 2;
+    constexpr unsigned int kSingleSelector = 1;
+    constexpr unsigned int kLargestSelectorCount = (1u << kSelectorCountBits) - 1;
+    constexpr unsigned int kStreamCapacity = 64;
+    constexpr int kSmallestBlockSize = 1;
+
+    char source = 'a';
+    unsigned int compressedBytes = kStreamCapacity;
+    std::vector<char> compressed(compressedBytes);
+    Check(BZ2_bzBuffToBuffCompress(compressed.data(), &compressedBytes, &source, sizeof(source),
+        kSmallestBlockSize, 0, 30) == BZ_OK, "One-byte compression failed");
+    compressed.resize(compressedBytes);
+    Check(ReadBits(compressed, kGroupCountOffset, kGroupCountBits) == kMinimumGroupCount &&
+        ReadBits(compressed, kSelectorCountOffset, kSelectorCountBits) == kSingleSelector,
+        "Selector count field not found");
+
+    for (unsigned int selectorCount : {0u, kLargestSelectorCount}) {
+        std::vector<char> malformed = compressed;
+        WriteBits(malformed, kSelectorCountOffset, kSelectorCountBits, selectorCount);
+        for (int small : {0, 1}) {
+            std::array<char, kStreamCapacity> decoded{};
+            unsigned int decodedBytes = static_cast<unsigned int>(decoded.size());
+            Check(BZ2_bzBuffToBuffDecompress(decoded.data(), &decodedBytes, malformed.data(),
+                static_cast<unsigned int>(malformed.size()), small, 0) != BZ_OK,
+                "Malformed selector count was accepted");
+        }
+    }
+}
+
 void CheckFileApi(const std::string& directory) {
     const std::string path = directory + "/owned-stream.bz2";
     std::FILE* file = std::fopen(path.c_str(), "w+b");
@@ -117,5 +189,7 @@ int main(int argc, char** argv) {
     }
     Check(std::fclose(vectors) == 0, "Vector output close failed");
     CheckFileApi(directory);
-    std::printf("PASS %u exact compression vectors, both decompression modes and owned file streaming\n", caseIndex);
+    CheckMalformedSelectorCounts();
+    std::printf("PASS %u exact compression vectors, both decompression modes, owned file streaming and "
+        "malformed selector counts\n", caseIndex);
 }
