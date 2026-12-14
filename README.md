@@ -1,102 +1,431 @@
 # CounterStrikeExtended
 
-A fork of BlackShadow/GoldSrc-SDK for Counter-Strike 1.6 and Half-Life, including
-the engine, game modules, shared runtime, dedicated servers and HLTV. The runtime
-uses SDL3 for platform services and libmpg123 for music playback.
+CounterStrikeExtended is a modernized, source-built GoldSrc runtime for
+**Counter-Strike 1.6** and **Half-Life**. It covers the engine, game modules,
+shared UI, dedicated servers and HLTV, and runs natively on 64-bit Windows and
+Apple Silicon Macs.
 
-The software client renderer has been removed; `swds` is a dedicated-server engine only.
+The project began as a fork of
+[reBlackShadow/GoldSrc-SDK](https://github.com/reBlackShadow/GoldSrc-SDK). It
+adds client features, fixes long-standing engine bugs, and hardens the parsing
+of maps, models, downloads and network data. It stays wire-compatible with stock
+servers and clients.
 
-## AMX Mod X module
+- **Native 64-bit runtime** for Windows x64 and macOS ARM64 alongside Windows x86,
+  with SDL3 for platform services and a Metal renderer on macOS.
+- **Modern client features**, including an advanced radar, a chat window with
+  history, custom crosshairs, a reworked killfeed, a new UI style and live
+  language switching in ten languages.
+- **Consistent movement at any frame rate**, with fixed 100 Hz movement commands
+  while rendering and mouse look keep running at the full frame rate.
+- **ReGameDLL server** with ZBot built in and an optional learned bot brain
+  trained on player demos.
+- **Hardened input handling** for maps, models, sprites, textures, audio,
+  downloads, demos and network messages.
 
-The optional `csextended` AMXX module for Win32/Linux32 Counter-Strike servers
-provides [extended health and armor](docs/extended-stats.md) and
-[server-scoped VGUI2 forms and images](docs/server-forms.md). Pawn plugins can
-use both APIs through `#include <csextended>`.
+## Contents
+
+- [Platform support](#platform-support)
+- [Feature matrix](#feature-matrix)
+- [Bug fixes](#bug-fixes)
+- [New console variables and commands](#new-console-variables-and-commands)
+- [Building](#building)
+- [AMX Mod X module](#amx-mod-x-module)
+- [Documentation](#documentation)
+- [Acknowledgements](#acknowledgements)
+- [Licensing](#licensing)
+
+## Platform support
+
+| Component | Windows x64 | Windows x86 | macOS ARM64 | Linux x86 |
+| --- | :---: | :---: | :---: | :---: |
+| Client, listen server, dedicated server and HLTV runtime | ✅ Default | ✅ | ✅ macOS 14+ | — |
+| `csextended` AMX Mod X module | — | ✅ | — | ✅ |
+
+The software client renderer has been removed. `swds` is a dedicated-server
+engine only. Game assets are not included; Half-Life and Counter-Strike content
+must come from a legitimate installation.
+
+**Compatibility.** Network protocol, demo and save formats match stock GoldSrc.
+Raised engine limits stay within what the protocol already carries, and 64-bit
+builds encode network values the way 32-bit builds do. Stock servers and clients
+interoperate with this runtime. See [engine limits](docs/engine-limits.md).
+
+## Feature matrix
+
+Defaults apply to a fresh configuration; existing archived values are kept.
+
+### Gameplay and input
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| Fixed 100 Hz movement commands with uncapped rendering, so bunny hops and stamina behave the same at any FPS | Client | On | `fps_override`, `cl_movcmd_rate_fixed` |
+| `wait` timed by movement commands, so `+jump; wait` binds work at high FPS | Client | On | Follows fixed-rate movement |
+| ReGameDLL movement negotiation and prediction of server movement restrictions | Client | On | `cl_regamedll_pmove` |
+| Frame limiter that sleeps instead of spinning a CPU core | Client | On | `fps_sleep` |
+| Prediction history raised from 64 to 512 commands | Client | Always | — |
+| `toggle`, `+toggle` and `bindlist` commands | Client | Available | Console |
+| Stricter filter for server-stuffed commands (slowhacking) | Client | Level 1 | `cl_filterstuffcmd`, Options |
+
+### HUD and interface
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| Advanced radar (NextClient port): generated or overview map layers, names, health, trails, full-map scoreboard view | CS client | On | Options → Interface, `hud_radar_*` |
+| Crosshair shapes (Cross, T, Circle, Dot) and an extra-small size, with live preview | CS client | Cross | Options → Multiplayer, `cl_crosshair_type`, `cl_crosshair_size` |
+| Chat window with 100-line colored history, copy and sent-line recall | CS client | On | Options → Interface, `hud_chat_window` |
+| Killfeed with assists and kill-rarity icons (blind, no-scope, wallbang, smoke and more) | CS client | On with ReGameDLL servers | — |
+| Adjustable killfeed rows and display time | CS client | 4 rows | Options → Interface, `hud_deathnotice_max`, `hud_deathnotice_time` |
+| Green and white phosphor night vision styles | CS client | Classic | Options → Interface, `cl_nvgstyle` |
+| Smoked Tactical Glass UI style across VGUI windows, menus and the killfeed | All games | Smoked | Options → Interface, `vgui_style` |
+| Live language switching; ten bundled languages including Russian and Polish | All games | Steam language | Options → Interface |
+| Five-digit health and armor (up to 99999) | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
+| Server-provided VGUI2 forms from XAML layouts | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
+| Scoreboard avatars for non-friends and detection of bots disguised as players | CS client | On | `cl_verifyplayers` |
+| Larger main menu and higher-contrast UI text | All games | Always | — |
+
+### Networking and server browser
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| Selectable master servers: Steam, Varq or custom lists | Server browser | Varq | Server browser settings |
+| DNS SRV lookup (`_hlds._udp`) for `connect` and Add Server | Client | On | [Server addresses](docs/server-addresses.md) |
+| Favorites stored by host name, following server IP changes | Server browser | On | — |
+| Game Info with server rules and advertised ReHLDS/ReGameDLL versions | Server browser | On | — |
+| HTTP downloads with parallel requests, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
+| Raised client limits for temporary entities, beams, visible entities, models and BSP leaves | Client | Always | [Engine limits](docs/engine-limits.md) |
+
+### Rendering and media
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| Native Metal renderer through SDL_GPU, with 4× MSAA | macOS | On | Options → Video → Renderer, `-metal`, `-gl`, `-nomsaa` |
+| Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
+| WebP images for UI, fonts, logos and HLTV banners; lossless WebP screenshots | Client, HLTV | On | — |
+| SDL3 windowing, input, audio and video playback | All | Always | — |
+| MP3 music through libmpg123 in place of Miles | Client | Always | — |
+| Player files kept in `~/Library/Application Support` instead of the app bundle | macOS | Always | — |
+
+### Server and bots
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| ReGameDLL as the Counter-Strike game DLL | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
+| ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
+| Learned bot brain that moves, aims and fights like players while ZBot keeps game decisions | Server | Off | `bot_brain 2`, [Bot brain](docs/bot-brain.md) |
+
+### Developer tools
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| VGUI automation: inspect and operate VGUI2 controls from the console | Client | `developer 1` | `vgui_*`, [VGUI automation](docs/vgui-automation.md) |
+| Component tests and runtime qualification tools | Build | — | [Tests](tests/native/README.md), [qualification](tools/qualification/README.md) |
+
+## Bug fixes
+
+These fixes apply to code inherited from
+[reBlackShadow/GoldSrc-SDK](https://github.com/reBlackShadow/GoldSrc-SDK). The list
+leaves out fixes to features added by this project and fixes ported back from
+reBlackShadow's repository. Each entry links to the pull request with the full
+description.
+
+<details>
+<summary><strong>Movement and gameplay</strong></summary>
+
+- Bunny hops no longer stop on landing at high frame rates, because movement is
+  sent as fixed 10 ms commands ([#76](https://github.com/baarsik/CounterStrikeExtended/pull/76),
+  [#77](https://github.com/baarsik/CounterStrikeExtended/pull/77),
+  [#82](https://github.com/baarsik/CounterStrikeExtended/pull/82)).
+- `+jump; wait` scroll binds no longer merge into consecutive jump commands at
+  high frame rates ([#82](https://github.com/baarsik/CounterStrikeExtended/pull/82)).
+- Movement no longer freezes when high FPS and latency fill the prediction
+  history. Landing slowdown, steep-ramp steps, crosshair recovery and scripted
+  cameras no longer depend on frame rate ([#47](https://github.com/baarsik/CounterStrikeExtended/pull/47)).
+- Players restricted by ReGameDLL plugins are no longer predicted into duck,
+  jump or ladder movement and snapped back ([#63](https://github.com/baarsik/CounterStrikeExtended/pull/63)).
+- Zero-duration screen fades hold at full alpha, and interpolation handles short
+  pose history ([#38](https://github.com/baarsik/CounterStrikeExtended/pull/38)).
+- The Counter-Strike scoreboard and spectator selection include the last player
+  slot, and autobuy and rebuy files no longer leak their buffers
+  ([#38](https://github.com/baarsik/CounterStrikeExtended/pull/38)).
+- Saved games restore complete light style patterns
+  ([#37](https://github.com/baarsik/CounterStrikeExtended/pull/37)).
+
+</details>
+
+<details>
+<summary><strong>Rendering and audio</strong></summary>
+
+- Luminance textures, mipmaps and narrow or odd-sized textures resample
+  correctly ([#25](https://github.com/baarsik/CounterStrikeExtended/pull/25)).
+- Missing sounds in custom weapon animations are no longer searched for on disk
+  on every animation, which stalled frames
+  ([#78](https://github.com/baarsik/CounterStrikeExtended/pull/78)).
+- Streamed WAV caches survive eviction, failed sounds no longer stop the mixer,
+  and empty VOX sentences are rejected
+  ([#40](https://github.com/baarsik/CounterStrikeExtended/pull/40)).
+
+</details>
+
+<details>
+<summary><strong>Networking and downloads</strong></summary>
+
+- Split packets are reassembled in order, late fragments are kept, and
+  decompression is bounded ([#59](https://github.com/baarsik/CounterStrikeExtended/pull/59)).
+- HTTP downloads no longer leave the loading dialog stuck, leak failed requests,
+  keep partial files or save HTML error pages as resources. Paths with spaces and
+  paths longer than 128 bytes download correctly
+  ([#67](https://github.com/baarsik/CounterStrikeExtended/pull/67)).
+- Host names longer than 122 characters no longer lose port digits
+  ([#69](https://github.com/baarsik/CounterStrikeExtended/pull/69)).
+- Unreliable client events no longer inherit arguments or delays from earlier
+  events in the same batch ([#53](https://github.com/baarsik/CounterStrikeExtended/pull/53)).
+- `HPAK_RemoveLump` uses the caller's package and checks the MD5 before removing
+  an entry ([#37](https://github.com/baarsik/CounterStrikeExtended/pull/37)).
+
+</details>
+
+<details>
+<summary><strong>Interface</strong></summary>
+
+- Scoreboard avatars load for players outside the friends list
+  ([#60](https://github.com/baarsik/CounterStrikeExtended/pull/60)).
+- Up and Right arrow navigation works across wrapped lines in text entries
+  ([#20](https://github.com/baarsik/CounterStrikeExtended/pull/20)).
+- Rich text rewraps when its scroll bar gets its final width
+  ([#96](https://github.com/baarsik/CounterStrikeExtended/pull/96)).
+- Localized strings stay within their buffers
+  ([#5](https://github.com/baarsik/CounterStrikeExtended/pull/5)).
+- Loading KeyValues no longer leaks an overwritten value
+  ([#71](https://github.com/baarsik/CounterStrikeExtended/pull/71)).
+
+</details>
+
+<details>
+<summary><strong>Security hardening</strong></summary>
+
+Malformed or malicious servers, demos, maps and downloaded files can no longer
+corrupt client, server or HLTV memory through these paths:
+
+- Network fragments that overlap, end past the packet or arrive out of stream
+  order, and oversized declared file-transfer sizes
+  ([#59](https://github.com/baarsik/CounterStrikeExtended/pull/59),
+  [#62](https://github.com/baarsik/CounterStrikeExtended/pull/62)).
+- Engine and client messages, delta descriptions, HLTV delta and entity parsing,
+  studio bounds, overview BMPs and WAD directories
+  ([#99](https://github.com/baarsik/CounterStrikeExtended/pull/99)).
+- BSP lumps, geometry references and visibility data
+  ([#22](https://github.com/baarsik/CounterStrikeExtended/pull/22),
+  [#24](https://github.com/baarsik/CounterStrikeExtended/pull/24)).
+- TGA images, studio models and sprites ([#21](https://github.com/baarsik/CounterStrikeExtended/pull/21)).
+- WAV metadata and resampling ([#15](https://github.com/baarsik/CounterStrikeExtended/pull/15)).
+- Sound, model, event and decal precache indices
+  ([#14](https://github.com/baarsik/CounterStrikeExtended/pull/14)).
+- View entities, temporary effects, demo HUD commands and command boundaries in
+  server-sent text, where `exit` is now privileged
+  ([#53](https://github.com/baarsik/CounterStrikeExtended/pull/53)).
+- Server movement lists, model indices and file consistency lookups
+  ([#52](https://github.com/baarsik/CounterStrikeExtended/pull/52)).
+- Formatted strings longer than the `CUtlBuffer` and debug-message buffers
+  ([#79](https://github.com/baarsik/CounterStrikeExtended/pull/79)).
+- CVE-2019-12900 in the bundled bzip2 decoder used by HLTV
+  ([#26](https://github.com/baarsik/CounterStrikeExtended/pull/26)).
+
+</details>
+
+## New console variables and commands
+
+All client cvars below are archived to `config.cfg`. Cvars marked
+**privileged** cannot be changed by servers.
+
+### Client and engine
+
+| Cvar | Default | Description |
+| --- | --- | --- |
+| `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
+| `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
+| `cl_verifyplayers` | `1` | Query server status to find bots and SteamIDs hidden by faked player info. |
+| `fps_sleep` | `1` | Sleep until the next capped frame instead of busy-waiting. Cannot be set by servers. |
+| `http_max_active_requests` | `5` | Parallel HTTP resource downloads (1–30). |
+| `http_max_requests_retries` | `3` | Retries for a failed HTTP download (0–10). |
+| `r_studio_batch` | `1` | Draw studio-model meshes as batched, indexed draws. |
+| `vgui_style` | `1` | UI style: `0` Original, `1` Smoked Tactical Glass. |
+
+### Counter-Strike HUD
+
+| Cvar | Default | Description |
+| --- | --- | --- |
+| `cl_crosshair_type` | `0` | Crosshair shape: `0` Cross, `1` T, `2` Circle, `3` Dot. |
+| `cl_nvgstyle` | `0` | Night vision: `0` Classic, `1` green phosphor, `2` white phosphor. |
+| `hud_chat_window` | `1` | Open the chat window with history for `messagemode`; `0` uses the engine prompt. |
+| `hud_deathnotice_max` | `4` | Killfeed rows (1–16). |
+| `cl_cse_server_forms` | `1` | Show server-provided forms; `0` lets plugins fall back after reconnecting. Privileged. |
+
+<details>
+<summary><strong>Advanced radar (<code>hud_radar_*</code>)</strong></summary>
+
+| Cvar | Default | Range | Description |
+| --- | --- | --- | --- |
+| `hud_radar_mode` | `1` | 0–1 | `0` classic radar, `1` advanced radar. |
+| `hud_radar_map_mode` | `5` | 1–6 | Map layer: `1` overview, `5` generated textured, `6` generated flat. |
+| `hud_radar_scale` | `1.15` | 0.5–3 | Radar size. |
+| `hud_radar_map_scale` | `0.8` | 0.25–3 | Map zoom inside the radar. |
+| `hud_radar_map_shift` | `0` | 0–1 | Move the map inward near its edges to reduce empty space. |
+| `hud_radar_opacity` | `100` | 0–100 | Radar opacity, in percent. |
+| `hud_radar_round` | `1` | 0–1 | Round radar shape. |
+| `hud_radar_rotate` | `1` | 0–1 | Rotate the map with the view. |
+| `hud_radar_fullmap` | `1` | 0–1 | Show the full map while the scoreboard (Tab) is open. |
+| `hud_radar_shift_scoreboard` | `1` | 0–1 | Move the scoreboard aside for the full-map view. |
+| `hud_radar_names` | `0` | 0–1 | Show player names. |
+| `hud_radar_name_size` | `0.8` | 0.6–2 | Name text size. |
+| `hud_radar_health` | `0` | 0–1 | Show player health bars. |
+| `hud_radar_health_size` | `1.0` | 0.3–4 | Health bar size. |
+| `hud_radar_tracks` | `0` | 0–1 | Show player movement tracks. |
+| `hud_radar_map_mask` | `1` | 0–1 | Mask the map to the radar shape. |
+| `hud_radar_map_smoothing` | `0` | 0–1 | Smooth the map texture. |
+| `hud_radar_bg` | `0` | 0–1 | Draw a blurred backdrop behind the radar. |
+| `hud_radar_allies` | `1` | 0–1 | `1` show teammates the server reveals; `0` require line of sight. |
+
+</details>
+
+### Server
+
+| Cvar | Default | Description |
+| --- | --- | --- |
+| `bot_brain` | `0` | Bot control: `0` ZBot only, `1` pass-through policy, `2` learned policy. |
+| `bot_brain_model` | `botbrain/policy.bbmodel` | Policy model, relative to the game directory. |
+| `bot_brain_model_t` | *(empty)* | Separate model for terrorist bots, for policy-versus-policy matches. |
+| `bot_brain_team` | `1` | Let the team coordinator model lead learned bots; `0` leaves team play to ZBot. |
+| `bot_brain_nav` | `1` | Route learned bots with the generated navigation. |
+| `bot_brain_lookout` | `1` | Have bots that have seen no enemy watch likely threat positions. |
+| `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
+| `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
+| `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
+| `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
+
+### AMX Mod X module
+
+| Cvar | Default | Description |
+| --- | --- | --- |
+| `cse_extstats_auto` | `1` | Synchronize extended health and armor automatically. |
+| `cse_forms_require_client` | `0` | Reject connecting players whose client lacks server-forms support. This is a compatibility check, not authentication. |
+
+### Changed defaults and values
+
+| Cvar | Change |
+| --- | --- |
+| `fps_override` | Defaults to `1`: `fps_max` is honored and movement is sent at 100 Hz. `0` restores the stock 100 FPS cap. |
+| `cl_filterstuffcmd` | Defaults to `1`. New level `2` applies a stricter filter to server-stuffed commands. |
+| `cl_crosshair_size` | Accepts `extra_small` (or `4`). |
+| `hud_deathnotice_time` | Now adjustable from Options → Interface. |
+
+### Commands
+
+| Command | Description |
+| --- | --- |
+| `toggle <cvar> [v1 v2 ...]` | Flip a cvar between `0` and `1`, or cycle it through the given values. Privileged. |
+| `+toggle <cvar> [held released]` | Set one value while the key is held and another on release. Privileged. |
+| `bindlist` | Print every key binding and the binding count. |
+| `vgui_*` | Inspect and operate VGUI2 controls with `developer 1`. See [VGUI automation](docs/vgui-automation.md). |
 
 ## Building
 
-Supported runtime builds are Windows x64 (the default), Windows x86 and macOS Apple Silicon.
-Install the toolchain for your platform, CMake 3.25+, Ninja and Python 3.9+:
+Runtime builds require CMake 3.25+, Ninja, Python 3.9+ and a platform toolchain:
 
 | Platform | Toolchain |
 | --- | --- |
-| Windows x64 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
-| Windows x86 | Visual Studio or Build Tools with the "Desktop development with C++" workload |
-| macOS Apple Silicon | macOS 14+ and Xcode (for the Metal shader compiler); Half-Life installed through Steam |
+| Windows x64 / x86 | Visual Studio or Build Tools with the **Desktop development with C++** workload |
+| macOS Apple Silicon | macOS 14+, Xcode with the Metal toolchain, and Half-Life installed through Steam |
 
-Then build everything with one command from the repository root:
+Build Release for the host from the repository root:
 
 ```sh
 python3 tools/build.py
 ```
 
-On Windows, run `py tools\build.py` from any terminal; the script sets up the MSVC
-environment itself. This builds Release for the host (x64 on Windows, ARM64 on macOS). Use
-`--config Debug`, `--arch x86` (Windows) or `--no-metal` (macOS OpenGL only); `--help`
-lists the rest. The script initializes the ReGameDLL submodule, enters the MSVC
-environment, installs Apple's Metal toolchain if it is missing, configures the
-matching preset and builds it. See [server backend selection](docs/building.md#counter-strike-server-backend).
+On Windows, run `py tools\build.py` from any terminal; the script enters the MSVC
+environment itself. Use `--config Debug`, `--arch x86` (Windows) or `--no-metal`
+(macOS OpenGL only), and `--help` for the remaining options. The script
+initializes the ReGameDLL submodule, installs Apple's Metal toolchain when it is
+missing, and configures and builds the matching preset.
 
-The pinned [native dependencies](cmake/dependencies/vcpkg/README.md) for Windows x64
-and macOS are bundled under `src/external/installed/`. On first configure, CMake downloads
-the pinned [Steam](tools/qualification/fixtures/steam/lock.json) API on Windows x64 and the
-[CEF](tools/qualification/fixtures/cef/lock.json) distribution (over 300 MB), verifies their
-hashes and keeps them in `build/providers/`. Set the `CSE_PROVIDER_CACHE_DIR` environment
-variable to share one cache between checkouts.
-On macOS the Steam API comes from the Half-Life install. See
-[building](docs/building.md#platforms-and-dependencies) to supply any of these yourself.
+### CMake presets
 
-### CMake only
-
-A single CMake command configures and builds a runtime without any paths:
+Each preset is also a workflow preset, so one command configures and builds it:
 
 ```sh
 cmake --workflow --preset runtime-macos-arm64-release
 ```
 
-On Windows, run it from the **x64 Native Tools Command Prompt for VS**. `default` is
-the same Windows x64 Release build:
+On Windows, run CMake from the matching **Native Tools Command Prompt for VS**.
 
-```bat
-cmake --workflow --preset runtime-windows-x64-release
-```
-
-For Windows x86, use the x86 prompt and the `runtime-x86-release` preset.
-
-Configure initializes the ReGameDLL submodule in a git checkout, uses the bundled
-dependencies, fetches the pinned providers and finds the Metal toolchain. On macOS,
-install the Metal toolchain once with `xcodebuild -downloadComponent MetalToolchain`.
-The workflow runs `cmake --preset <preset>` and then `cmake --build --preset <preset>`;
-run those two steps yourself to add configure options such as `-DCSE_ENABLE_METAL=OFF`.
-
-### Debug builds and output
-
-Each preset below is also a workflow preset. Use the Debug preset for a Debug build:
-
-| Platform | Release preset | Debug preset | Release runtime output |
+| Platform | Release preset | Debug preset | Release output |
 | --- | --- | --- | --- |
 | Windows x64 | `default` / `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/runtime/Release/` |
 | Windows x86 | `runtime-x86-release` | `runtime-x86-debug` | `output/` |
 | macOS Apple Silicon | `runtime-macos-arm64-release` | `runtime-macos-arm64-debug` | `build/runtime-macos-arm64-release/runtime/Release/` |
 
-Windows x86 Debug writes to `output-debug/`; native Debug builds use
-`build/<debug-preset>/runtime/Debug/`. Outputs preserve the `cstrike/` and `valve/`
-directory layout. Interface translations are bundled; other game assets are
-supplied separately. Static/import libraries,
-symbols and intermediates stay in the build directory.
+Windows x86 Debug writes to `output-debug/`; other Debug builds use
+`build/<debug-preset>/runtime/Debug/`. Outputs keep the `cstrike/` and `valve/`
+game layout and include interface translations; other game assets are supplied
+separately. To pass configure options such as `-DCSE_ENABLE_METAL=OFF`, run
+`cmake --preset <preset>` and `cmake --build --preset <preset>` separately.
+
+### Dependencies
+
+Pinned [native dependencies](cmake/dependencies/vcpkg/README.md) for Windows x64
+and macOS are bundled under `src/external/installed/`. On first configure, CMake
+downloads and verifies the pinned [Steam API](tools/qualification/fixtures/steam/lock.json)
+(Windows x64) and [CEF](tools/qualification/fixtures/cef/lock.json) (over 300 MB)
+into `build/providers/`. Set `CSE_PROVIDER_CACHE_DIR` to share that cache between
+checkouts. On macOS the Steam API comes from the Half-Life installation. See
+[building](docs/building.md#platforms-and-dependencies) to supply dependencies
+yourself.
+
+## AMX Mod X module
+
+The optional `csextended` module for Windows x86 and Linux x86 Counter-Strike
+servers exposes [extended health and armor](docs/extended-stats.md) and
+[server-provided VGUI2 forms and images](docs/server-forms.md) to Pawn plugins
+through `#include <csextended>`. Clients without CounterStrikeExtended keep the
+stock messages.
+
+![Server-provided VGUI2 forms](docs/images/server-forms-showcase.png)
 
 ## Documentation
 
-- [Build options, dependencies and output layout](docs/building.md)
-- [Runtime targets and source scope](docs/project-scope.md)
-- [Maintaining CMake targets and inspecting source inventories](docs/build-system.md)
-- [Raised engine limits and their compatibility](docs/engine-limits.md)
-- [Bot brain library and its server integration](docs/bot-brain.md)
-- [Reading and operating VGUI menus from test automation](docs/vgui-automation.md)
-- [Component tests](tests/native/README.md) and [runtime qualification tools](tools/qualification/README.md)
+| Topic | Document |
+| --- | --- |
+| Build options, dependencies and output layout | [docs/building.md](docs/building.md) |
+| Runtime targets and source scope | [docs/project-scope.md](docs/project-scope.md) |
+| Maintaining CMake targets and source inventories | [docs/build-system.md](docs/build-system.md) |
+| Raised engine limits and compatibility | [docs/engine-limits.md](docs/engine-limits.md) |
+| DNS SRV records and favorites by name | [docs/server-addresses.md](docs/server-addresses.md) |
+| Learned bot brain and server integration | [docs/bot-brain.md](docs/bot-brain.md) |
+| Extended health and armor | [docs/extended-stats.md](docs/extended-stats.md) |
+| Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
+| VGUI automation for test scripts | [docs/vgui-automation.md](docs/vgui-automation.md) |
+| Metal renderer benchmarks | [docs/metal-benchmark.md](docs/metal-benchmark.md) |
+| Component tests and qualification tools | [tests/native](tests/native/README.md), [tools/qualification](tools/qualification/README.md) |
+
+## Acknowledgements
+
+- [ReGameDLL_CS](https://github.com/rehlds/ReGameDLL_CS) provides the Counter-Strike game DLL.
+- [NextClient](https://github.com/CS-NextClient/NextClient) is the origin of the
+  advanced radar, HTTP download manager, `toggle` commands and killfeed row limit.
+- [Shadow's custom client](https://github.com/reBlackShadow/Shadows-CS1.6-CustomClient)
+  by reBlackShadow is the origin of the chat window.
+- [hzqst/GoldSrc-SDK](https://github.com/hzqst/GoldSrc-SDK) is the origin of
+  several input-validation fixes.
+- [SDL](https://www.libsdl.org/), [libmpg123](https://www.mpg123.de/) and the
+  [Chromium Embedded Framework](https://bitbucket.org/chromiumembedded/cef) are
+  used under their own licenses.
 
 ## Licensing
 
 MIT covers authorized original contributions within the [root license scope](LICENSE).
-Inherited Valve/Id code and third-party components retain their own terms. See
-[licensing](docs/licensing.md) for details.
+Inherited Valve and id Software code and third-party components keep their own
+terms. See [licensing](docs/licensing.md) for details.
+
+Half-Life and Counter-Strike are trademarks of Valve Corporation. This project is
+not affiliated with or endorsed by Valve.
