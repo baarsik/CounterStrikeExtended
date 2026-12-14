@@ -5,6 +5,7 @@
 #include "sound.h"
 #include "sound_callback.h"
 #include "sound_backend_config.h"
+#include "sound_quality.h"
 #include "vox_word.h"
 #include "mem.h"
 #include "common.h"
@@ -727,6 +728,9 @@ constexpr int RVB_XFADE = 32;
 constexpr int STEREO_DELAY_XFADE = 128;
 constexpr int CSXLPMAX = 10;
 constexpr int SOUND_PAINTBUFFER_CAPACITY = 1026;
+// 11 kHz ticks painted per pass; the upsampled block fills twice as many pairs.
+constexpr int PAINTBUFFER_SAMPLES = 512;
+static_assert( 2 * PAINTBUFFER_SAMPLES <= SOUND_PAINTBUFFER_CAPACITY );
 constexpr int LOWPASS_GAIN_SHIFT = 2;
 constexpr int AMPLITUDE_GAIN_SHIFT = 8;
 constexpr int AMPLITUDE_TARGET_MIN = 32;
@@ -1623,6 +1627,12 @@ extern cvar_t volume;
 
 static int s_careerAudioPaused;
 
+cse::sound::MixQuality S_MixQuality();
+static cse::sound::HalfbandUpsampler<portable_samplepair_t, PAINTBUFFER_SAMPLES> s_paintUpsampler;
+// Read by the transfer methods: whether to limit peaks instead of clipping them, and the limiter's state.
+bool snd_limitOutput;
+cse::sound::PeakLimiter snd_outputLimiter;
+
 void CareerAudio_Command_f()
 {
 	s_careerAudioPaused = 0;
@@ -1649,9 +1659,15 @@ void S_TransferPaintBuffer(int endtime) {
 
 void S_PaintChannels( int endtime )
 {
-	constexpr int PAINTBUFFER_SAMPLES = 512;
 	constexpr int STEREO_CHANNELS = 2;
 	static portable_samplepair_t paintprev;
+	const bool highQuality = S_MixQuality() == cse::sound::MixQuality::High;
+	if ( highQuality != snd_limitOutput )
+	{
+		snd_outputLimiter.Reset();
+	}
+	snd_limitOutput = highQuality;
+	snd_outputLimiter.SetSampleRate( shm->dmaspeed );
 	while ( paintedtime < endtime )
 	{
 		int end = endtime;
@@ -1663,16 +1679,25 @@ void S_PaintChannels( int endtime )
 			S_MixChannelsToPaintbuffer( end, 0, 0 );
 		if ( hisound.value == 0.0f )
 			SX_RoomFX( count, 1, 1 );
-		for ( int i = count - 1; i > 0; --i )
+		const portable_samplepair_t lastTick = paintbuffer[count - 1];
+		if ( highQuality )
 		{
-			paintbuffer[2 * i + 1] = paintbuffer[i];
-			paintbuffer[2 * i].left = ( paintbuffer[i - 1].left + paintbuffer[i].left ) >> 1;
-			paintbuffer[2 * i].right = ( paintbuffer[i - 1].right + paintbuffer[i].right ) >> 1;
+			s_paintUpsampler.Upsample( paintbuffer, count, paintbuffer );
 		}
-		paintbuffer[1] = paintbuffer[0];
-		paintbuffer[0].left = ( paintprev.left + paintbuffer[0].left ) >> 1;
-		paintbuffer[0].right = ( paintprev.right + paintbuffer[0].right ) >> 1;
-		paintprev = paintbuffer[count * STEREO_CHANNELS - 1];
+		else
+		{
+			s_paintUpsampler.Remember( paintbuffer, count );
+			for ( int i = count - 1; i > 0; --i )
+			{
+				paintbuffer[2 * i + 1] = paintbuffer[i];
+				paintbuffer[2 * i].left = ( paintbuffer[i - 1].left + paintbuffer[i].left ) >> 1;
+				paintbuffer[2 * i].right = ( paintbuffer[i - 1].right + paintbuffer[i].right ) >> 1;
+			}
+			paintbuffer[1] = paintbuffer[0];
+			paintbuffer[0].left = ( paintprev.left + paintbuffer[0].left ) >> 1;
+			paintbuffer[0].right = ( paintprev.right + paintbuffer[0].right ) >> 1;
+		}
+		paintprev = lastTick;
 		if ( hisound.value > 0.0f )
 		{
 			if ( !cl.paused && !s_careerAudioPaused )

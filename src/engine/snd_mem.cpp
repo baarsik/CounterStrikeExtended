@@ -1,5 +1,6 @@
 // snd_mem.c: sound caching
 #include "sound.h"
+#include "sound_quality.h"
 #include "client.h"
 #include "common.h"
 #include "conprint.h"
@@ -14,7 +15,9 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #define CHAR_STREAM		'*'		// as one of 1st 2 chars in name, indicates streaming wav data
 #define CHAR_USERVOX	'?'		// as one of 1st 2 chars in name, indicates user realtime voice data
@@ -27,6 +30,7 @@ sfxcache_t* VoiceSE_GetSFXCache( sfx_t* sound );
 qboolean GetWavinfo( char* name, byte* wav, int length, wavinfo_t* info );
 void ResampleSfx( sfx_t* sound, int inputRate, int inputWidth, byte* data, int dataBytes );
 extern "C" void Wavstream_Close( int index );
+cse::sound::MixQuality S_MixQuality();
 
 namespace {
 
@@ -43,10 +47,97 @@ std::string UnloadableSoundKey(const char *name) {
     return key;
 }
 
+constexpr int PcmWideBytes = 2;
+
+// The mixer quality each cached sound was converted under, for sounds whose rate needed conversion. Other sounds
+// load the same way at either quality.
+std::unordered_map<const sfx_t *, cse::sound::MixQuality> resampledSounds;
+
+bool SoundIsPlaying(const sfx_t *sound) {
+    for (int index = 0; index < total_channels; ++index) {
+        if (channels[index].sfx == sound) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A playing channel's position and end were measured in its cache's samples, so a cache rebuilt while it plays
+// keeps the quality it had; the mixer quality only applies to sounds loaded fresh.
+cse::sound::MixQuality LoadQualityFor(const sfx_t *sound) {
+    const cse::sound::MixQuality current = S_MixQuality();
+    const auto previous = resampledSounds.find(sound);
+    if (previous != resampledSounds.end() && previous->second != current && SoundIsPlaying(sound)) {
+        return previous->second;
+    }
+    return current;
+}
+
+struct ResamplePlan {
+    // Source samples per cached sample; 1 when the sound is cached at its own rate.
+    float stepScale = 1.0f;
+    int cacheRate = 0;
+    int cacheWidth = 0;
+    bool resampled = false;
+    cse::sound::MixQuality quality = cse::sound::MixQuality::Classic;
+};
+
+// Classic converts every rate except the hires one to the mixer rate. High keeps sounds above the mixer rate at
+// the hires rate when hisound allows it, and stores converted sounds as 16-bit unless loadas8bit asks for 8-bit.
+ResamplePlan PlanResample(int inputRate, int inputWidth, cse::sound::MixQuality quality) {
+    constexpr int HiresRateMultiple = 2;
+    ResamplePlan plan;
+    plan.quality = quality;
+    plan.cacheRate = inputRate;
+    plan.cacheWidth = loadas8bit.value ? 1 : inputWidth;
+    if (!shm || inputRate == shm->speed || (inputRate == shm->speed * HiresRateMultiple && hisound.value != 0.0f)) {
+        return plan;
+    }
+    plan.resampled = true;
+    plan.cacheRate = shm->speed;
+    if (quality == cse::sound::MixQuality::High) {
+        if (hisound.value != 0.0f && inputRate > shm->speed) {
+            plan.cacheRate = shm->speed * HiresRateMultiple;
+        }
+        if (!loadas8bit.value) {
+            plan.cacheWidth = PcmWideBytes;
+        }
+    }
+    plan.stepScale = static_cast<float>(inputRate) / static_cast<float>(plan.cacheRate);
+    return plan;
+}
+
 } // namespace
 
 void S_ForgetUnloadableSounds() {
     unloadableSounds.clear();
+}
+
+// Frees cached sounds converted under another mixer quality so they reload under the given one. Returns false
+// while some are still playing; their caches stay until a later call finds them idle.
+bool S_FlushResampledSounds(cse::sound::MixQuality quality) {
+    bool settled = true;
+    for (auto entry = resampledSounds.begin(); entry != resampledSounds.end();) {
+        auto *sound = const_cast<sfx_t *>(entry->first);
+        const bool cached = Cache_Check(&sound->cache) != nullptr;
+        const bool reused = sound->name[0] == CHAR_STREAM || sound->name[0] == CHAR_USERVOX;
+        if (!cached || reused) {
+            entry = resampledSounds.erase(entry);
+            continue;
+        }
+        if (entry->second == quality) {
+            ++entry;
+            continue;
+        }
+        if (SoundIsPlaying(sound)) {
+            settled = false;
+            ++entry;
+            continue;
+        }
+        Cache_Free(&sound->cache);
+        entry = resampledSounds.erase(entry);
+    }
+    return settled;
 }
 
 byte* iff_data;
@@ -382,25 +473,24 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
         return NULL;
     }
 
-    stepscale = 1.0f;
-    if (shm && info.rate != shm->speed && !(info.rate == shm->speed * 2 && hisound.value != 0.0f)) {
-        stepscale = (float)info.rate / (float)shm->speed;
-        if (stepscale == 0.0f) {
-            Con_DPrintf("Invalid stepscale: %s\n", s->name);
-            rememberUnloadable();
-            return NULL;
-        }
+    const ResamplePlan plan = PlanResample(info.rate, info.width, LoadQualityFor(s));
+    stepscale = plan.stepScale;
+    if (stepscale == 0.0f) {
+        Con_DPrintf("Invalid stepscale: %s\n", s->name);
+        rememberUnloadable();
+        return NULL;
     }
 
     const int samples = ResampledSampleCount(info.samples, info.loopstart, stepscale);
+    const int cacheWidth = (std::max)(info.width, plan.cacheWidth);
     constexpr auto maximumPcmBytes = cse::memory::MaximumCachePayloadBytes - sizeof(sfxcache_t);
-    if (samples < 0 || static_cast<std::size_t>(samples) > maximumPcmBytes / info.width) {
+    if (samples < 0 || static_cast<std::size_t>(samples) > maximumPcmBytes / cacheWidth) {
         Con_DPrintf("Invalid resampled length: %s\n", s->name);
         rememberUnloadable();
         return nullptr;
     }
 
-    const int cacheBytes = samples * info.width + static_cast<int>(sizeof(sfxcache_t));
+    const int cacheBytes = samples * cacheWidth + static_cast<int>(sizeof(sfxcache_t));
     sc = static_cast<sfxcache_t *>(Cache_Alloc(&s->cache, cacheBytes, s->name));
     if (!sc) {
         return NULL;
@@ -413,6 +503,11 @@ sfxcache_t *S_LoadSound(sfx_t *s, channel_t *ch) {
     sc->stereo = info.channels;
 
     ResampleSfx(s, sc->speed, sc->width, data + info.dataofs, len - info.dataofs);
+    if (plan.resampled) {
+        resampledSounds[s] = plan.quality;
+    } else {
+        resampledSounds.erase(s);
+    }
 
     fileCleanup.reset();
 
@@ -555,6 +650,56 @@ qboolean GetWavinfo(char *name, byte *wav, int wavlength, wavinfo_t *info) {
     return TRUE;
 }
 
+// High quality conversion: a band-limited resampler in place of nearest-sample picking, which folds everything
+// above the new Nyquist frequency back into the audible band.
+static void ResampleSfxFiltered(sfx_t *sfx, sfxcache_t *sc, const ResamplePlan &plan, int inrate, int inwidth,
+                                const byte *data, int datasize) {
+    constexpr int UnsignedPcmBias = 128;
+    constexpr int NarrowPcmShift = 8;
+    const int outcount = ResampledSampleCount(sc->length, sc->loopstart, plan.stepScale);
+    if (outcount < 0) {
+        sc->length = 0;
+        sc->loopstart = -1;
+        return;
+    }
+    Con_DPrintf("WARNING! %s is causing runtime sample conversion!\n", sfx->name);
+
+    const int available = inwidth > 0 ? datasize / inwidth : 0;
+    if (available < sc->length) {
+        Con_DPrintf("ResampleSfx: %s has invalid sample count: %d datasize: %d\n", sfx->name, sc->length, datasize);
+    }
+    const int inputCount = (std::clamp)(available, 0, (std::max)(sc->length, 0));
+    std::vector<float> input(static_cast<std::size_t>(inputCount));
+    for (int index = 0; index < inputCount; ++index) {
+        if (inwidth == PcmWideBytes) {
+            short wide;
+            std::memcpy(&wide, data + static_cast<std::size_t>(index) * PcmWideBytes, sizeof(wide));
+            input[index] = static_cast<float>(LittleShort(wide));
+        } else {
+            input[index] = static_cast<float>((static_cast<int>(data[index]) - UnsignedPcmBias) << NarrowPcmShift);
+        }
+    }
+
+    std::vector<std::int16_t> output(static_cast<std::size_t>(outcount));
+    const double inputStep = static_cast<double>(inrate) / static_cast<double>(plan.cacheRate);
+    cse::sound::ResampleWindowedSinc(input.data(), inputCount, sc->loopstart, inputStep, output.data(), outcount);
+
+    sc->length = outcount;
+    if (sc->loopstart >= 0) {
+        sc->loopstart = static_cast<int>(static_cast<float>(sc->loopstart) / plan.stepScale);
+    }
+    sc->speed = plan.cacheRate;
+    sc->width = plan.cacheWidth;
+    sc->stereo = 0;
+    for (int index = 0; index < outcount; ++index) {
+        if (sc->width == PcmWideBytes) {
+            reinterpret_cast<short *>(sc->data)[index] = output[index];
+        } else {
+            sc->data[index] = static_cast<byte>(output[index] >> NarrowPcmShift);
+        }
+    }
+}
+
 /*
 ================
 ResampleSfx
@@ -575,6 +720,12 @@ void ResampleSfx(sfx_t *sfx, int inrate, int inwidth, byte *data, int datasize) 
 
     sc = (sfxcache_t *)Cache_Check(&sfx->cache);
     if (!sc) {
+        return;
+    }
+
+    const ResamplePlan plan = PlanResample(inrate, inwidth, LoadQualityFor(sfx));
+    if (plan.resampled && plan.quality == cse::sound::MixQuality::High) {
+        ResampleSfxFiltered(sfx, sc, plan, inrate, inwidth, data, datasize);
         return;
     }
 

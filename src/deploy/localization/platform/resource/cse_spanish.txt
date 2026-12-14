@@ -141,5 +141,8 @@
         "CSEInterface_NightVisionClassic" "Clásica"
         "CSEInterface_NightVisionGreen" "Fósforo verde"
         "CSEInterface_NightVisionWhite" "Fósforo blanco"
+        "CSEAudio_MixQuality" "Calidad de mezcla"
+        "CSEAudio_MixQualityHigh" "Alta"
+        "CSEAudio_MixQualityClassic" "Clásica"
     }
 }
