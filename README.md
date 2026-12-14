@@ -250,7 +250,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `http_max_active_requests` | `5` | Parallel HTTP resource downloads (1–30). |
 | `http_max_requests_retries` | `3` | Retries for a failed HTTP download (0–10). |
 | `r_studio_batch` | `1` | Draw studio-model meshes as batched, indexed draws. |
-| `snd_mixquality` | `1` | Mixer: `1` High (filtered resampling and upsampling, peak limiter), `0` Classic, the original mixer. Applies without a restart. Privileged. |
+| `snd_mixquality` | `1` | Mixer: `1` High (filtered resampling and upsampling, peak limiter), `0` Classic, the original mixer. Applies without a restart; a sound already playing switches when it next starts. Privileged. |
 | `vgui_style` | `1` | UI style: `0` Original, `1` Smoked Tactical Glass. |
 
 ### Counter-Strike HUD

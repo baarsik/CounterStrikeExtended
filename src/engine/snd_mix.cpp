@@ -1256,6 +1256,20 @@ static sfxcache_t *Wavstream_GetNextChunk(channel_t *channel, wavstream_t &strea
     return cache;
 }
 
+// The pitch and time compression path reads a sentence word from samplefrac and stops at cbtrim, both counted in the
+// word's cache samples, so a cache rebuilt at another rate while the word plays moves them with the channel.
+void VOX_FollowRebuiltCache(channel_t *channel, int oldRate, int newRate, int newLength) {
+    constexpr int SampleFractionBits = 8;
+    if (channel->isentence < 0 || channel->isentence >= MAX_VOX_SENTENCES || channel->iword < 0 ||
+        channel->iword >= MAX_VOX_WORDS) {
+        return;
+    }
+    voxword_t &word = rgrgvoxword[channel->isentence][channel->iword];
+    word.cbtrim = static_cast<int>(cse::sound::ScaleSampleCount(word.cbtrim, oldRate, newRate, newLength));
+    const long long fractionLimit = static_cast<long long>(word.cbtrim) << SampleFractionBits;
+    word.samplefrac = static_cast<int>(cse::sound::ScaleSampleCount(word.samplefrac, oldRate, newRate, fractionLimit));
+}
+
 qboolean S_CheckWavEnd(channel_t *channel, sfxcache_t **soundCache, int time, int channelIndex) {
     sfxcache_t *cache = *soundCache;
     if (cache->length == SOUND_CALLBACK_CACHE_LENGTH) {
@@ -1284,7 +1298,7 @@ qboolean S_CheckWavEnd(channel_t *channel, sfxcache_t **soundCache, int time, in
         }
     } else if (cache->loopstart >= 0) {
         channel->pos = cache->loopstart;
-        channel->end = cache->length - channel->pos + time;
+        channel->end = cse::sound::ChannelEndFor(time, channel->pos, cache->length, cache->speed, shm->speed);
         if (channel->isentence >= 0) {
             rgrgvoxword[channel->isentence][channel->iword].samplefrac = 0;
         }

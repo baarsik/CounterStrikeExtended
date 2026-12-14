@@ -308,8 +308,9 @@ void TestResampleEdges() {
     REQUIRE(untouched == std::vector<std::int16_t>(4, 0));
 }
 
-// The hires layer's delay matches the upsampler's, so a tick painted at 11 kHz and the same moment painted at
-// 22 kHz come out at the same sample, whatever the block sizes.
+// The hires layer's delay matches the upsampler's, so both layers keep the relative timing the original mixer gave
+// them, whatever the block sizes. The upsampler emits tick T's own sample at 2T + 1 (after its midpoint at 2T), and
+// the mixer paints a hires sound that starts on tick T from sample 2T.
 void TestHiresDelay() {
     constexpr int Delay = Upsampler::OutputDelaySamples;
     constexpr int ImpulseTick = 100;
@@ -319,20 +320,19 @@ void TestHiresDelay() {
     Upsampler upsampler;
     const std::vector<Pair> upsampled = UpsampleInBlocks(upsampler, ticks, OddBlock);
 
-    // The mixer paints a hires sound starting on that tick at sample 2 * tick + 1's pair position, as Classic emits it.
     std::vector<Pair> hires(ticks.size() * 2, Pair{0, 0});
-    hires[2 * ImpulseTick + 1] = {Impulse, -Impulse};
+    hires[2 * ImpulseTick] = {Impulse, -Impulse};
     snd::PairDelay<Pair, Delay, PaintBlock> delay;
     for (std::size_t start = 0; start < hires.size(); start += OddBlock) {
         const int count = static_cast<int>(std::min<std::size_t>(OddBlock, hires.size() - start));
         delay.Process(&hires[start], count);
     }
-    const std::size_t aligned = 2 * ImpulseTick + 1 + Delay;
-    REQUIRE(upsampled[aligned].left == Impulse);
-    REQUIRE(hires[aligned].left == Impulse);
-    REQUIRE(hires[aligned].right == -Impulse);
+    const std::size_t hiresAt = 2 * ImpulseTick + Delay;
+    REQUIRE(upsampled[hiresAt + 1].left == Impulse);
+    REQUIRE(hires[hiresAt].left == Impulse);
+    REQUIRE(hires[hiresAt].right == -Impulse);
     for (std::size_t index = 0; index < hires.size(); ++index) {
-        if (index != aligned) {
+        if (index != hiresAt) {
             REQUIRE(hires[index].left == 0);
         }
     }
@@ -465,6 +465,55 @@ void TestRescale() {
     REQUIRE(unchanged.pos == hires.pos && unchanged.end == hires.end);
 }
 
+// A loop restart plays from the loop start through the cache's last sample. For a hires cache the mixer reads the
+// channel's end as end + length / 2 - length, so the end has to be built for that, or a loop starting in the second
+// half ends before it starts and the paint loop restarts it forever.
+void TestLoopRestart() {
+    constexpr int HiresLength = 2000;
+    constexpr int LateLoop = 1500;
+    constexpr int EarlyLoop = 500;
+    constexpr int Time = 1000;
+    const auto lastTick = [](int end, int rate, int length) { return snd::LastPaintTick(end, rate, length, MixRate); };
+
+    // The case that hung: 250 ticks of loop are left, not -500.
+    const int lateEnd = snd::ChannelEndFor(Time, LateLoop, HiresLength, HiresRate, MixRate);
+    REQUIRE(lastTick(lateEnd, HiresRate, HiresLength) == Time + (HiresLength - LateLoop) / 2);
+    // An early loop plays its whole region instead of stopping short of the cache end.
+    const int earlyEnd = snd::ChannelEndFor(Time, EarlyLoop, HiresLength, HiresRate, MixRate);
+    REQUIRE(lastTick(earlyEnd, HiresRate, HiresLength) == Time + (HiresLength - EarlyLoop) / 2);
+    // From the first sample it matches the end the engine gives a sound when it starts.
+    REQUIRE(snd::ChannelEndFor(Time, 0, HiresLength, HiresRate, MixRate) == Time + HiresLength);
+
+    // Laps through the late loop advance time by the loop's length each restart.
+    int time = Time;
+    for (int lap = 0; lap < 4; ++lap) {
+        const int end = snd::ChannelEndFor(time, LateLoop, HiresLength, HiresRate, MixRate);
+        const int next = lastTick(end, HiresRate, HiresLength);
+        REQUIRE(next > time);
+        time = next;
+    }
+
+    // At the paint rate the end is unchanged from the original.
+    constexpr int PaintLength = 1000;
+    constexpr int PaintLoop = 600;
+    REQUIRE(snd::ChannelEndFor(Time, PaintLoop, PaintLength, MixRate, MixRate) == Time + PaintLength - PaintLoop);
+    REQUIRE(snd::ChannelEndFor(Time, PaintLoop, PaintLength, MixRate, 0) == Time + PaintLength - PaintLoop);
+}
+
+// Sentence words keep their pitch-path position and trim in cache samples; both follow a rebuilt cache.
+void TestSampleScale() {
+    constexpr int SampleFractionBits = 8;
+    constexpr int Trim = 1800;
+    constexpr int NewLength = 900;
+    REQUIRE(snd::ScaleSampleCount(Trim, HiresRate, MixRate, NewLength) == Trim / 2);
+    REQUIRE(snd::ScaleSampleCount(Trim, MixRate, HiresRate, NewLength) == NewLength);
+    constexpr long long Fraction = 700LL << SampleFractionBits;
+    constexpr long long FractionLimit = static_cast<long long>(Trim / 2) << SampleFractionBits;
+    REQUIRE(snd::ScaleSampleCount(Fraction, HiresRate, MixRate, FractionLimit) == Fraction / 2);
+    REQUIRE(snd::ScaleSampleCount(-5, HiresRate, MixRate, NewLength) == 0);
+    REQUIRE(snd::ScaleSampleCount(Trim, 0, MixRate, NewLength) == Trim);
+}
+
 struct Case {
     const char *name;
     void (*run)();
@@ -485,6 +534,8 @@ constexpr Case Cases[] = {
     {"plan", TestPlan},
     {"switch", TestSwitch},
     {"rescale", TestRescale},
+    {"loop-restart", TestLoopRestart},
+    {"sample-scale", TestSampleScale},
 };
 
 } // namespace

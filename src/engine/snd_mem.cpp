@@ -31,6 +31,7 @@ qboolean GetWavinfo( char* name, byte* wav, int length, wavinfo_t* info );
 void ResampleSfx( sfx_t* sound, int inputRate, int inputWidth, byte* data, int dataBytes );
 extern "C" void Wavstream_Close( int index );
 cse::sound::MixQuality S_MixQuality();
+void VOX_FollowRebuiltCache(channel_t *channel, int oldRate, int newRate, int newLength);
 
 namespace {
 
@@ -112,6 +113,7 @@ void FollowRebuiltCache(const sfx_t *sound, int oldRate, int oldLength, const sf
                                                   cache->length);
         channel.pos = timing.pos;
         channel.end = timing.end;
+        VOX_FollowRebuiltCache(&channel, oldRate, cache->speed, cache->length);
     }
 }
 
@@ -136,6 +138,12 @@ bool S_FlushStaleSoundCaches(cse::sound::MixQuality quality) {
         const bool cached = Cache_Check(&sound->cache) != nullptr;
         const bool stale = !cse::sound::SameCacheFormat(
             record.plan, cse::sound::PlanResample(record.inputRate, record.inputWidth, settings));
+        // Most records are current, and deciding them needs no scan of the channels. The call repeats every frame
+        // while a stale sound plays, which for a looping ambient sound lasts until it stops.
+        if (cached && !stale) {
+            ++entry;
+            continue;
+        }
         switch (cse::sound::ChooseCachedSoundAction(cached, SoundIsPlaying(sound), stale)) {
         case cse::sound::CachedSoundAction::Keep:
             ++entry;
