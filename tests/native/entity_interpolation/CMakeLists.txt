@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.25)
+project(CseEntityInterpolationTests LANGUAGES CXX)
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+enable_testing()
+
+add_executable(entity_interpolation_policy_tests policy_tests.cpp)
+target_compile_features(entity_interpolation_policy_tests PRIVATE cxx_std_17)
+target_include_directories(entity_interpolation_policy_tests PRIVATE "${CSE_ROOT}/src/engine")
+if(MSVC)
+  target_compile_options(entity_interpolation_policy_tests PRIVATE /W4 /WX /EHsc)
+else()
+  target_compile_options(entity_interpolation_policy_tests PRIVATE -Wall -Wextra -Werror)
+endif()
+foreach(case straight through-snapshots no-overshoot continuous-velocity extrapolation landing history-ring hold
+    angles late-packet correction-limits clock-step-back delay strafe-simulation)
+  add_test(NAME entity-interpolation-${case} COMMAND entity_interpolation_policy_tests ${case})
+endforeach()

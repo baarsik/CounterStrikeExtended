@@ -141,5 +141,6 @@
         "CSEInterface_NightVisionClassic" "Classica"
         "CSEInterface_NightVisionGreen" "Fosfori verdi"
         "CSEInterface_NightVisionWhite" "Fosfori bianchi"
+        "CSEInterface_SmoothInterpolation" "Movimento fluido dei giocatori"
     }
 }

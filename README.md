@@ -93,6 +93,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Favorites stored by host name, following server IP changes | Server browser | On | — |
 | Game Info with server rules and advertised ReHLDS/ReGameDLL versions | Server browser | On | — |
 | HTTP downloads with parallel requests, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
+| Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
 | Raised client limits for temporary entities, beams, visible entities, models and BSP leaves | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
@@ -244,6 +245,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | --- | --- | --- |
 | `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
 | `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
+| `cl_smoothinterp` | `1` | Smooth other players between snapshots and through late or lost packets; `0` draws straight segments. Keeps the `ex_interp` delay that `lerp_msec` reports; between snapshots the drawn model can differ from the straight path lag compensation rewinds by a unit or two. Cannot be set by servers. |
 | `cl_verifyplayers` | `1` | Query server status to find bots and SteamIDs hidden by faked player info. |
 | `fps_sleep` | `1` | Sleep until the next capped frame instead of busy-waiting. Cannot be set by servers. |
 | `http_max_active_requests` | `5` | Parallel HTTP resource downloads (1–30). |

@@ -47,6 +47,7 @@ private:
 
     vgui2::Button* m_radarSettings;
     CCvarToggleCheckButton* m_chatWindow;
+    CCvarToggleCheckButton* m_smoothInterpolation;
     vgui2::ComboBox* m_languageCombo;
     vgui2::Label* m_languageLabel;
     vgui2::Label* m_saveFailed;

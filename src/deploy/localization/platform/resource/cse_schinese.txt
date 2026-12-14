@@ -141,5 +141,6 @@
         "CSEInterface_NightVisionClassic" "经典"
         "CSEInterface_NightVisionGreen" "绿色荧光"
         "CSEInterface_NightVisionWhite" "白色荧光"
+        "CSEInterface_SmoothInterpolation" "平滑玩家移动"
     }
 }
