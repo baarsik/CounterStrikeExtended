@@ -168,7 +168,7 @@ function(_cse_default_cef_root)
   string(JSON url GET "${lock}" platforms ${platform} archive url)
   string(JSON sha256 GET "${lock}" platforms ${platform} archive sha256)
   set(directory "${CSE_PROVIDER_CACHE_DIR}/cef")
-  string(REGEX REPLACE "\\.tar\\.bz2$" "" root_name "${name}")
+  string(REGEX REPLACE "\\.tar\\.(bz2|xz)$" "" root_name "${name}")
   set(root "${directory}/${root_name}")
   _cse_extract_pinned("${url}" "${name}" "${sha256}" "${root_name}" "${directory}" "${root}"
     "pinned CEF ${platform} distribution")
