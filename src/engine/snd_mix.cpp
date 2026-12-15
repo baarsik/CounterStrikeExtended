@@ -1706,8 +1706,9 @@ void S_PaintChannels( int endtime )
 		paintprev = paintbuffer[count * STEREO_CHANNELS - 1];
 		if ( hisound.value > 0.0f )
 		{
-			if ( !cl.paused && !s_careerAudioPaused )
+			if ( !cl.paused && !s_careerAudioPaused ) {
 				S_MixChannelsToPaintbuffer( end, 1, 0 );
+			}
 			SX_RoomFX( count * STEREO_CHANNELS, 1, 1 );
 		}
 		if ( !cl.paused && !s_careerAudioPaused )
