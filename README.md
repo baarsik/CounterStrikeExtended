@@ -105,7 +105,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | WebP images for UI, fonts, logos and HLTV banners; lossless WebP screenshots | Client, HLTV | On | — |
 | SDL3 windowing, input, audio and video playback | All | Always | — |
 | MP3 music through libmpg123 in place of Miles | Client | Always | — |
-| High-quality mixer: filtered resampling of 8, 16 and 44.1 kHz sounds, a cleaner 11 to 22 kHz upsampler and a peak limiter instead of hard clipping; switches live | Client | High | Options → Audio → Mixer quality, `snd_mixquality` |
+| High-quality mixer: filtered resampling of 8, 16 and 44.1 kHz sounds and a peak limiter instead of hard clipping, with the original timbre of 11 and 22 kHz sounds; switches live | Client | High | Options → Audio → Mixer quality, `snd_mixquality` |
 | Player files kept in `~/Library/Application Support` instead of the app bundle | macOS | Always | — |
 
 ### Server and bots
@@ -252,7 +252,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `http_max_active_requests` | `5` | Parallel HTTP resource downloads (1–30). |
 | `http_max_requests_retries` | `3` | Retries for a failed HTTP download (0–10). |
 | `r_studio_batch` | `1` | Draw studio-model meshes as batched, indexed draws. |
-| `snd_mixquality` | `1` | Mixer: `1` High (filtered resampling and upsampling, peak limiter), `0` Classic, the original mixer. Applies without a restart; a sound already playing switches when it next starts. Privileged. |
+| `snd_mixquality` | `1` | Mixer: `1` High (filtered resampling of non-native rates, peak limiter), `0` Classic, the original mixer. Applies without a restart; a sound already playing switches when it next starts. Privileged. |
 | `vgui_style` | `1` | UI style: `0` Original, `1` Smoked Tactical Glass. |
 
 ### Counter-Strike HUD

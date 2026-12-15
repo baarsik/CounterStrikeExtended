@@ -21,27 +21,18 @@ constexpr int MixRate = 11025;
 constexpr int HiresRate = 2 * MixRate;
 constexpr int SourceRate = 44100;
 constexpr int LowRate = 8000;
-// The mixer's paint block, and an odd block size that crosses every history boundary differently.
-constexpr int PaintBlock = 512;
-constexpr int OddBlock = 37;
 constexpr int ToneTicks = 4096;
 constexpr int ToneAmplitude = 10000;
 constexpr int LoudAmplitude = 60000;
-// Tones well inside the 11 kHz mixer's band, near its top, and above the 11 kHz output's Nyquist frequency.
+// A tone well inside the 11 kHz mixer's band, and one above the 11 kHz output's Nyquist frequency.
 constexpr double MidTone = 1000.0;
-constexpr double HighTone = 4000.0;
 constexpr double FoldingTone = 15000.0;
 constexpr double PassTone = 8000.0;
-// Image rejection the half-band filter holds at 4 kHz, and what the original average gives there (about 11 dB).
-constexpr double RequiredImageRejectionDb = 60.0;
-constexpr double ClassicImageRejectionDb = 12.0;
 constexpr double PassbandToleranceDb = 0.1;
 constexpr double RequiredAliasRejectionDb = 60.0;
 // Samples trimmed from each end of a resampled tone so the filter's start-up and tail are not measured.
 constexpr int EdgeSamples = 64;
 constexpr int ShortSound = 2000;
-
-using Upsampler = snd::HalfbandUpsampler<Pair, PaintBlock>;
 
 void Require(bool condition, const char *expression, int line) {
     if (!condition) {
@@ -79,23 +70,6 @@ std::vector<Pair> Tone(int count, double frequency, double rate, int amplitude) 
     return tone;
 }
 
-std::vector<Pair> UpsampleInBlocks(Upsampler &upsampler, const std::vector<Pair> &input, int block) {
-    std::vector<Pair> output(input.size() * 2);
-    for (std::size_t start = 0; start < input.size(); start += block) {
-        const int count = static_cast<int>(std::min<std::size_t>(block, input.size() - start));
-        upsampler.Upsample(&input[start], count, &output[start * 2]);
-    }
-    return output;
-}
-
-std::vector<int> Lefts(const std::vector<Pair> &pairs) {
-    std::vector<int> values(pairs.size());
-    for (std::size_t index = 0; index < pairs.size(); ++index) {
-        values[index] = pairs[index].left;
-    }
-    return values;
-}
-
 void TestCvar() {
     REQUIRE(snd::MixQualityFromCvar(0.0f) == snd::MixQuality::Classic);
     REQUIRE(snd::MixQualityFromCvar(1.0f) == snd::MixQuality::High);
@@ -107,70 +81,6 @@ void TestCvar() {
 }
 
 // A constant level passes exactly, and every second output is the input delayed by DelayTicks.
-void TestUpsamplerPassthrough() {
-    constexpr int Level = 12345;
-    Upsampler upsampler;
-    const std::vector<Pair> constant(PaintBlock, Pair{Level, -Level});
-    const std::vector<Pair> settled = UpsampleInBlocks(upsampler, constant, PaintBlock);
-    for (int index = 2 * Upsampler::HistoryLength; index < 2 * PaintBlock; ++index) {
-        REQUIRE(settled[index].left == Level && settled[index].right == -Level);
-    }
-
-    upsampler.Reset();
-    const std::vector<Pair> tone = Tone(PaintBlock, MidTone, MixRate, ToneAmplitude);
-    const std::vector<Pair> output = UpsampleInBlocks(upsampler, tone, PaintBlock);
-    for (int tick = Upsampler::DelayTicks; tick < PaintBlock; ++tick) {
-        const Pair sample = output[2 * tick + 1];
-        const Pair expected = tone[tick - Upsampler::DelayTicks];
-        REQUIRE(sample.left == expected.left && sample.right == expected.right);
-    }
-}
-
-// Splitting the stream into other block sizes, or keeping history through Remember, changes nothing.
-void TestUpsamplerBlocks() {
-    const std::vector<Pair> tone = Tone(ToneTicks, HighTone, MixRate, ToneAmplitude);
-    Upsampler whole;
-    Upsampler odd;
-    const std::vector<Pair> reference = UpsampleInBlocks(whole, tone, PaintBlock);
-    const std::vector<Pair> split = UpsampleInBlocks(odd, tone, OddBlock);
-    REQUIRE(Lefts(reference) == Lefts(split));
-
-    Upsampler remembered;
-    remembered.Remember(tone.data(), PaintBlock);
-    std::vector<Pair> next(tone.begin() + PaintBlock, tone.begin() + 2 * PaintBlock);
-    // In place, as the mixer does with its paint buffer.
-    next.resize(2 * PaintBlock);
-    remembered.Upsample(next.data(), PaintBlock, next.data());
-    for (int index = 0; index < 2 * PaintBlock; ++index) {
-        REQUIRE(next[index].left == reference[2 * PaintBlock + index].left);
-        REQUIRE(next[index].right == reference[2 * PaintBlock + index].right);
-    }
-}
-
-// A 4 kHz tone keeps its level and its 7025 Hz image falls by at least 60 dB, against about 11 dB before.
-void TestUpsamplerImages() {
-    const std::vector<Pair> tone = Tone(ToneTicks, HighTone, MixRate, ToneAmplitude);
-    Upsampler upsampler;
-    const std::vector<int> output = Lefts(UpsampleInBlocks(upsampler, tone, PaintBlock));
-    const int first = 2 * Upsampler::HistoryLength;
-    const int count = static_cast<int>(output.size()) - first;
-    const double wanted = ToneAmplitudeOf(output, first, count, HighTone, HiresRate);
-    const double image = ToneAmplitudeOf(output, first, count, MixRate - HighTone, HiresRate);
-    REQUIRE(std::fabs(Decibels(wanted / ToneAmplitude)) < PassbandToleranceDb);
-    REQUIRE(Decibels(wanted / image) > RequiredImageRejectionDb);
-
-    std::vector<int> averaged(output.size());
-    int previous = 0;
-    for (int tick = 0; tick < ToneTicks; ++tick) {
-        averaged[2 * tick] = (previous + tone[tick].left) >> 1;
-        averaged[2 * tick + 1] = tone[tick].left;
-        previous = tone[tick].left;
-    }
-    const double averagedWanted = ToneAmplitudeOf(averaged, first, count, HighTone, HiresRate);
-    const double averagedImage = ToneAmplitudeOf(averaged, first, count, MixRate - HighTone, HiresRate);
-    REQUIRE(Decibels(averagedWanted / averagedImage) < ClassicImageRejectionDb);
-}
-
 void TestLimiterPassthrough() {
     constexpr int Ceiling = snd::PeakLimiter::Ceiling;
     snd::PeakLimiter limiter;
@@ -306,41 +216,6 @@ void TestResampleEdges() {
     std::vector<std::int16_t> untouched(4, 1);
     snd::ResampleWindowedSinc(nullptr, 0, -1, 1.0, untouched.data(), static_cast<int>(untouched.size()));
     REQUIRE(untouched == std::vector<std::int16_t>(4, 0));
-}
-
-// The hires layer's delay matches the upsampler's, so both layers keep the relative timing the original mixer gave
-// them, whatever the block sizes. The upsampler emits tick T's own sample at 2T + 1 (after its midpoint at 2T), and
-// the mixer paints a hires sound that starts on tick T from sample 2T.
-void TestHiresDelay() {
-    constexpr int Delay = Upsampler::OutputDelaySamples;
-    constexpr int ImpulseTick = 100;
-    constexpr int Impulse = 5000;
-    std::vector<Pair> ticks(ToneTicks, Pair{0, 0});
-    ticks[ImpulseTick] = {Impulse, -Impulse};
-    Upsampler upsampler;
-    const std::vector<Pair> upsampled = UpsampleInBlocks(upsampler, ticks, OddBlock);
-
-    std::vector<Pair> hires(ticks.size() * 2, Pair{0, 0});
-    hires[2 * ImpulseTick] = {Impulse, -Impulse};
-    snd::PairDelay<Pair, Delay, PaintBlock> delay;
-    for (std::size_t start = 0; start < hires.size(); start += OddBlock) {
-        const int count = static_cast<int>(std::min<std::size_t>(OddBlock, hires.size() - start));
-        delay.Process(&hires[start], count);
-    }
-    const std::size_t hiresAt = 2 * ImpulseTick + Delay;
-    REQUIRE(upsampled[hiresAt + 1].left == Impulse);
-    REQUIRE(hires[hiresAt].left == Impulse);
-    REQUIRE(hires[hiresAt].right == -Impulse);
-    for (std::size_t index = 0; index < hires.size(); ++index) {
-        if (index != hiresAt) {
-            REQUIRE(hires[index].left == 0);
-        }
-    }
-
-    delay.Reset();
-    std::vector<Pair> after(Delay, Pair{1, 1});
-    delay.Process(after.data(), Delay);
-    REQUIRE(after[0].left == 0);
 }
 
 snd::MixSettings Settings(snd::MixQuality quality, bool hires, bool narrow) {
@@ -521,16 +396,12 @@ struct Case {
 
 constexpr Case Cases[] = {
     {"cvar", TestCvar},
-    {"upsampler-passthrough", TestUpsamplerPassthrough},
-    {"upsampler-blocks", TestUpsamplerBlocks},
-    {"upsampler-images", TestUpsamplerImages},
     {"limiter-passthrough", TestLimiterPassthrough},
     {"limiter-peaks", TestLimiterPeaks},
     {"limiter-release", TestLimiterRelease},
     {"resample-down", TestResampleDown},
     {"resample-up", TestResampleUp},
     {"resample-edges", TestResampleEdges},
-    {"hires-delay", TestHiresDelay},
     {"plan", TestPlan},
     {"switch", TestSwitch},
     {"rescale", TestRescale},
