@@ -649,6 +649,17 @@ void CHud::UpdateScreenInfo()
 	m_iHudScale = hudScaleApi && hud_scale ? HudScaleFor( hud_scale->value, m_scrinfo.iWidth, m_scrinfo.iHeight ) : 1;
 	m_scrinfo.iWidth = CanvasSize( m_iScreenPixelWidth, m_iHudScale );
 	m_scrinfo.iHeight = CanvasSize( m_iScreenPixelHeight, m_iHudScale );
+    if (_font) {
+        m_iFontEngineHeight = vgui2::surface()->GetFontTall(HudTextFont(_font));
+    }
+}
+
+vgui2::HFont CHud::HudTextFont(vgui2::HFont font) {
+    if (m_iHudScale <= 1 || m_bDrawingScreenPixels || !hudScaleApi) {
+        return font;
+    }
+    const vgui2::HFont canvasFont = hudScaleApi->CanvasFont(font, m_iHudScale);
+    return canvasFont ? canvasFont : font;
 }
 
 void CHud::BeginRedrawCanvas()
@@ -670,6 +681,7 @@ void CHud::DrawInScreenPixels( bool screenPixels )
 	}
 	const int scale = screenPixels ? 1 : m_iHudScale;
 	hudScaleApi->SetCanvasScale( scale );
+	m_bDrawingScreenPixels = screenPixels;
 	m_scrinfo.iWidth = CanvasSize( m_iScreenPixelWidth, scale );
 	m_scrinfo.iHeight = CanvasSize( m_iScreenPixelHeight, scale );
 }
@@ -764,7 +776,7 @@ void CHud::VidInit()
 	m_flCheatCheckTime = -1;
 	m_flExpensiveCheckTime = -1;
 	m_iFontHeight = GetSpriteRect( m_HUD_number_0 ).bottom - GetSpriteRect( m_HUD_number_0 ).top;
-	m_iFontEngineHeight = vgui2::surface()->GetFontTall( _font );
+	m_iFontEngineHeight = vgui2::surface()->GetFontTall( HudTextFont( _font ) );
 	GetClientVoiceHud()->VidInit();
 	m_VGUI2Print.VidInit();
 }
@@ -773,7 +785,7 @@ void CHud::VidInit()
 #pragma warning( suppress : 26495 )
 #endif
 CHud::CHud() : m_pHudList( NULL ), m_iSpriteCount( 0 ), m_iHudScale( 1 ), m_iScreenPixelWidth( 0 ),
-	m_iScreenPixelHeight( 0 )
+	m_iScreenPixelHeight( 0 ), m_bDrawingScreenPixels( false )
 {
 }
 

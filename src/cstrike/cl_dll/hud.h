@@ -736,6 +736,8 @@ public:
 	// The screen size in pixels, for VGUI panels and for drawing in screen pixels.
 	int m_iScreenPixelWidth;
 	int m_iScreenPixelHeight;
+	// Set while a redraw draws in screen pixels.
+	bool m_bDrawingScreenPixels;
 	int m_iWeaponBits;
 	bool m_fPlayerDead;
 	int m_iIntermission;
@@ -781,6 +783,9 @@ public:
 	void BeginRedrawCanvas();
 	// Switches HUD drawing between whole screen pixels and the HUD canvas within a redraw.
 	void DrawInScreenPixels( bool screenPixels );
+	// The font that measures HUD text in the units it is drawn in. On the HUD canvas that is the engine's canvas
+	// font, whose metrics are the font's divided by m_iHudScale, so text keeps its screen size there.
+	vgui2::HFont HudTextFont( vgui2::HFont font );
 	int UpdateClientData( client_data_t* data, float time );
 	int MsgFunc_Damage( const char* name, int size, void* buffer );
 	int MsgFunc_GameMode( const char* name, int size, void* buffer );

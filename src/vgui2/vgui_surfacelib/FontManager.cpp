@@ -14,7 +14,7 @@
 #endif
 
 #include <clocale>
-#include <climits>
+#include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <map>
@@ -42,23 +42,19 @@ std::map<const CFontManager*, std::set<vgui2::HFont>>& FontResetIntents() {
     return intents;
 }
 
-// Scaled copies are never refilled in place: glyph textures are cached by font handle, so a copy made after its
-// source changes takes a new handle and the old one's cached glyphs are simply no longer asked for.
-struct ScaledFontCopy {
-    vgui2::HFont font = 0;
-    unsigned generation = 0;
-    bool failed = false;
+// Canvas fonts have no faces of their own: they measure with their source font's metrics divided by the scale.
+struct CanvasFonts {
+    std::map<std::pair<vgui2::HFont, int>, vgui2::HFont> copies;
+    std::map<vgui2::HFont, std::pair<vgui2::HFont, int>> sources;
 };
-struct ScaledFonts {
-    unsigned generation = 0;
-    std::map<std::pair<vgui2::HFont, int>, ScaledFontCopy> copies;
-};
-std::map<const CFontManager*, ScaledFonts>& ScaledFontTable() {
-    static std::map<const CFontManager*, ScaledFonts> table;
+std::map<const CFontManager*, CanvasFonts>& CanvasFontTable() {
+    static std::map<const CFontManager*, CanvasFonts> table;
     return table;
 }
-void InvalidateScaledFonts(const CFontManager* manager) {
-    ++ScaledFontTable()[manager].generation;
+
+// Pixels in canvas units, rounded half to even so the widths of a string do not all round the same way.
+int CanvasRound(int pixels, int scale) {
+    return static_cast<int>(std::nearbyint(static_cast<double>(pixels) / scale));
 }
 } // namespace
 
@@ -140,25 +136,27 @@ int CFontManager::GetCharacterWidth( vgui2::HFont font, int ch )
 
 int CFontManager::GetFontBlur( vgui2::HFont font )
 {
-	return m_FontAmalgams[font].GetFontBlur();
+	return m_FontAmalgams[CanvasSource( font )].GetFontBlur();
 }
 
 CLinuxFont* CFontManager::GetFontForChar( vgui2::HFont font, wchar_t ch )
 {
-	return m_FontAmalgams[font].GetFontForChar( ch );
+	return m_FontAmalgams[CanvasSource( font )].GetFontForChar( ch );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: returns the max height of a font
 //-----------------------------------------------------------------------------
-int CFontManager::GetFontTall( vgui2::HFont font )
-{
-	return m_FontAmalgams[font].GetFontHeight();
+int CFontManager::GetFontTall(vgui2::HFont font) {
+    int scale = 1;
+    const int tall = m_FontAmalgams[CanvasSource(font, &scale)].GetFontHeight();
+    // Rounded up, so lines spaced by the canvas height never overlap on the screen.
+    return (tall + scale - 1) / scale;
 }
 
 bool CFontManager::GetFontUnderlined( vgui2::HFont font )
 {
-	return m_FontAmalgams[font].GetUnderlined();
+	return m_FontAmalgams[CanvasSource( font )].GetUnderlined();
 }
 
 //-----------------------------------------------------------------------------
@@ -199,7 +197,7 @@ CFontManager::CFontManager()
     // Build the side tables before this manager, so they outlive its destructor.
     FontResetIntents();
     FontPlans();
-    ScaledFontTable();
+    CanvasFontTable();
     std::strcpy(m_szLanguage, "english");
 	// add a single empty font, to act as an invalid font handle 0
 	constexpr int INITIAL_FONT_CAPACITY = 100;
@@ -227,7 +225,7 @@ CFontManager::~CFontManager()
 {
     DiscardLanguageFonts();
     FontResetIntents().erase(this);
-    ScaledFontTable().erase(this);
+    CanvasFontTable().erase(this);
 	int index = 0;
 	int count = m_Win32Fonts.Count();
 	if ( count > 0 )
@@ -265,7 +263,6 @@ void CFontManager::ClearAllFonts()
 {
     DiscardLanguageFonts();
     FontResetIntents().erase(this);
-    InvalidateScaledFonts(this);
 	int index = 0;
 	int count = m_Win32Fonts.Count();
 	if ( count > 0 )
@@ -342,7 +339,6 @@ void CFontManager::CommitLanguageFonts() {
         m_FontAmalgams[static_cast<int>(item.first)].ReplaceRangesFrom(*item.second);
     }
     FontPlans().erase(found);
-    InvalidateScaledFonts(this);
 }
 
 void CFontManager::DiscardLanguageFonts() {
@@ -413,7 +409,6 @@ bool CFontManager::AddGlyphSetToFont(vgui2::HFont font, const char* name, int ta
     }
     if (replacing) {
         current.ReplaceRangesFrom(prepared);
-        InvalidateScaledFonts(this);
     }
     return true;
 }
@@ -501,79 +496,73 @@ vgui2::HFont CFontManager::GetFontByName( const char* name )
 	return static_cast<vgui2::HFont>( index );
 }
 
-vgui2::HFont CFontManager::GetScaledFont(vgui2::HFont font, int scale) {
-    if (scale <= 1 || font == 0 || font >= static_cast<vgui2::HFont>(m_FontAmalgams.Count())) {
-        return 0;
-    }
-    ScaledFonts& table = ScaledFontTable()[this];
-    ScaledFontCopy& copy = table.copies[{font, scale}];
-    if (copy.generation == table.generation && (copy.font != 0 || copy.failed)) {
-        return copy.font;
-    }
-    copy = {};
-    copy.generation = table.generation;
-
-    CFontAmalgam& source = m_FontAmalgams[static_cast<int>(font)];
-    CFontAmalgam prepared;
-    for (int index = 0; index < source.GetCount(); ++index) {
-        CLinuxFont* face = source.GetFont(index);
-        // Blur and scanlines are measured in glyph pixels, so they grow with the face to keep its look.
-        CLinuxFont* scaledFace = CreateOrFindWin32Font(face->GetName(), face->GetTall() * scale, face->GetWeight(),
-            face->GetBlur() * scale, face->GetScanLines() * scale, face->GetFlags());
-#if defined(_WIN32)
-        // Windows keeps glyph widths, blur and drop shadow included, in signed chars; a wider face would wrap them.
-        constexpr int DropShadowPixels = 1;
-        const int widestCell =
-            scaledFace ? scaledFace->GetMaxCharWidth() + 2 * scaledFace->GetBlur() + DropShadowPixels : 0;
-        if (widestCell > SCHAR_MAX) {
-            scaledFace = nullptr;
-        }
-#endif
-        if (!scaledFace) {
-            copy.failed = true;
-            return 0;
-        }
-        prepared.AddFont(scaledFace, source.GetLowRange(index), source.GetHighRange(index));
-    }
-    if (prepared.GetCount() == 0) {
-        // The source has no faces yet; try again once it does.
-        return 0;
-    }
-    copy.font = CreateFont();
-    m_FontAmalgams[static_cast<int>(copy.font)].ReplaceRangesFrom(prepared);
-    return copy.font;
-}
-
 //-----------------------------------------------------------------------------
 // Purpose: returns the abc widths of a single character
 //-----------------------------------------------------------------------------
-void CFontManager::GetCharABCwide( vgui2::HFont font, int ch, int& a, int& b, int& c )
-{
-	CLinuxFont* fontForChar = m_FontAmalgams[font].GetFontForChar( ch );
-	if ( fontForChar != nullptr )
-	{
-		fontForChar->GetCharABCWidths( ch, a, b, c );
-	}
-	else
-	{
-		c = 0;
-		a = 0;
-		b = m_FontAmalgams[font].GetFontMaxWidth();
-	}
+void CFontManager::GetCharABCwide(vgui2::HFont font, int ch, int& a, int& b, int& c) {
+    int scale = 1;
+    const vgui2::HFont source = CanvasSource(font, &scale);
+    CLinuxFont* fontForChar = m_FontAmalgams[source].GetFontForChar(ch);
+    if (fontForChar != nullptr) {
+        fontForChar->GetCharABCWidths(ch, a, b, c);
+    } else {
+        c = 0;
+        a = 0;
+        b = m_FontAmalgams[source].GetFontMaxWidth();
+    }
+    if (scale > 1) {
+        // The advance is rounded as a whole, so a, b and c still add up to it.
+        const int advance = CanvasRound(a + b + c, scale);
+        a = CanvasRound(a, scale);
+        c = CanvasRound(c, scale);
+        b = advance - a - c;
+    }
 }
 
 bool CFontManager::IsAdditive( vgui2::HFont font )
 {
-	return m_FontAmalgams[font].IsAdditive();
+	return m_FontAmalgams[CanvasSource( font )].IsAdditive();
 }
 
-int CFontManager::GetFontAscent( vgui2::HFont font, wchar_t ch )
-{
-	CLinuxFont* fontForChar = m_FontAmalgams[font].GetFontForChar( ch );
-	if ( fontForChar != nullptr )
-		return fontForChar->GetAscent();
+int CFontManager::GetFontAscent(vgui2::HFont font, wchar_t ch) {
+    int scale = 1;
+    CLinuxFont* fontForChar = m_FontAmalgams[CanvasSource(font, &scale)].GetFontForChar(ch);
+    if (fontForChar == nullptr) {
+        return 0;
+    }
+    return CanvasRound(fontForChar->GetAscent(), scale);
+}
 
-	return 0;
+vgui2::HFont CFontManager::GetCanvasFont(vgui2::HFont font, int scale) {
+    if (scale < 1 || font == 0 || font >= static_cast<vgui2::HFont>(m_FontAmalgams.Count())) {
+        return 0;
+    }
+    font = CanvasSource(font);
+    if (scale == 1) {
+        return font;
+    }
+    CanvasFonts& table = CanvasFontTable()[this];
+    vgui2::HFont& canvasFont = table.copies[{font, scale}];
+    if (canvasFont == 0) {
+        canvasFont = CreateFont();
+        table.sources[canvasFont] = {font, scale};
+    }
+    return canvasFont;
+}
+
+vgui2::HFont CFontManager::CanvasSource(vgui2::HFont font, int* scale) {
+    if (scale) {
+        *scale = 1;
+    }
+    const CanvasFonts& table = CanvasFontTable()[this];
+    const auto found = table.sources.find(font);
+    if (found == table.sources.end()) {
+        return font;
+    }
+    if (scale) {
+        *scale = found->second.second;
+    }
+    return found->second.first;
 }
 
 bool CFontManager::IsFontForeignLanguageCapable( const char* name )

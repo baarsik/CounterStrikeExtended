@@ -77,7 +77,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Killfeed with assists and kill-rarity icons (blind, no-scope, wallbang, smoke and more) | CS client | On with ReGameDLL servers | — |
 | Adjustable killfeed rows and display time | CS client | 4 rows | Options → Interface, `hud_deathnotice_max`, `hud_deathnotice_time` |
 | Green and white phosphor night vision styles | CS client | Classic | Options → Interface, `cl_nvgstyle` |
-| Whole-number HUD scaling for 1440p and 4K: sprites and numbers grow 2× or 3× with nearest sampling, and HUD text and the killfeed grow with them; the crosshair and sniper scope stay in screen pixels | CS client | Automatic | `hud_scale` |
+| Whole-number HUD scaling for 1440p and 4K: sprites and numbers grow 2× or 3× with nearest sampling, while HUD text keeps its size to match the chat window and menus; the crosshair, sniper scope and radar stay in screen pixels | CS client | Automatic | `hud_scale` |
 | Smoked Tactical Glass UI style across VGUI windows, menus and the killfeed | All games | Smoked | Options → Interface, `vgui_style` |
 | Live language switching; ten bundled languages including Russian and Polish | All games | Steam language | Options → Interface |
 | Five-digit health and armor (up to 99999) | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |

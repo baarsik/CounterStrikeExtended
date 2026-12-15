@@ -36,6 +36,7 @@
 #include "cdll_int.h"
 #include "../glquake.h"
 
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 
@@ -1072,27 +1073,27 @@ bool BaseUISurface::AddGlyphSetToFont(
 
 int BaseUISurface::GetFontTall( vgui2::HFont font )
 {
-	return FontManager().GetFontTall( font );
+	return FontManager().GetFontTall( MeasuredFont( font ) );
 }
 
 void BaseUISurface::GetCharABCwide( vgui2::HFont font, int ch, int& a, int& b, int& c )
 {
-	FontManager().GetCharABCwide( font, ch, a, b, c );
+	FontManager().GetCharABCwide( MeasuredFont( font ), ch, a, b, c );
 }
 
 int BaseUISurface::GetCharacterWidth( vgui2::HFont font, int ch )
 {
-	return FontManager().GetCharacterWidth( font, ch );
+	return FontManager().GetCharacterWidth( MeasuredFont( font ), ch );
 }
 
 void BaseUISurface::GetTextSize( vgui2::HFont font, const wchar_t* text, int& width, int& height )
 {
-	FontManager().GetTextSize( font, text, width, height );
+	FontManager().GetTextSize( MeasuredFont( font ), text, width, height );
 }
 
 int BaseUISurface::GetFontAscent( vgui2::HFont font, wchar_t ch )
 {
-	return FontManager().GetFontAscent( font, ch );
+	return FontManager().GetFontAscent( MeasuredFont( font ), ch );
 }
 
 int BaseUISurface::GetFontBlur( vgui2::HFont font )
@@ -1302,54 +1303,91 @@ void BaseUISurface::DrawUnicodeCharAdd( wchar_t ch )
 	DrawSetTextPos( b + c + x, y );
 }
 
-bool BaseUISurface::DrawMagnifiedHudChar( wchar_t ch, int penX, int penY, bool additive )
-{
-#if defined( CSE_DEDICATED_ENGINE )
-	return false;
+vgui2::HFont BaseUISurface::MeasuredFont(vgui2::HFont font) {
+#if defined(CSE_DEDICATED_ENGINE)
+    return font;
 #else
-	// A magnified HUD lays text out in canvas units with the font's own metrics, which the client measured. Each
-	// glyph is drawn instead from a copy of the font at the magnified size, rendered sharp where it lands rather
-	// than enlarged; the caller still advances the pen by the font's own widths.
-	const int scale = cse::hudscale::CanvasScale();
-	if ( scale <= 1 )
-	{
-		return false;
-	}
-	CFontManager& fonts = FontManager();
-	const vgui2::HFont magnified = fonts.GetScaledFont( m_hCurrentFont, scale );
-	CLinuxFont* face = magnified != 0 ? fonts.GetFontForChar( magnified, ch ) : nullptr;
-	int texture = 0;
-	float texCoords[4];
-	if ( !face || !g_FontTextureCache.GetTextureForChar( magnified, ch, &texture, texCoords ) )
-	{
-		return false;
-	}
+    // HUD text on a magnified canvas keeps the size it has on the screen: it is measured in canvas units by the
+    // font's canvas font, and DrawMagnifiedHudChar draws its glyphs from the font itself.
+    const int scale = cse::hudscale::CanvasScale();
+    if (scale <= 1) {
+        return font;
+    }
+    const vgui2::HFont canvasFont = FontManager().GetCanvasFont(font, scale);
+    return canvasFont != 0 ? canvasFont : font;
+#endif
+}
 
-	// The glyph cache stores the face's cell: the glyph's ink, or its whole advance for an underlined face. The
-	// widths come through the font manager, as Windows.h here renames CLinuxFont::GetCharABCWidths.
-	int a = 0;
-	int b = 0;
-	int c = 0;
-	fonts.GetCharABCwide( magnified, ch, a, b, c );
-	int x = penX * scale + a;
-	int wide = b;
-	if ( face->GetUnderlined() )
-	{
-		x = penX * scale;
-		wide = a + b + c;
-	}
-	// Put the copy's baseline where the font's own baseline lands once magnified; their ascents need not scale
-	// exactly.
-	const int y = ( penY + fonts.GetFontAscent( m_hCurrentFont, ch ) ) * scale - face->GetAscent();
-	if ( texture != -1 )
-	{
-		DrawSetTexture( texture );
-	}
-	// BaseUI initializes this adapter with the engine's EngineSurface007 factory instance.
-	static_cast<EngineSurface*>( _engineSurface )
-		->drawPrintCharScreenPixels( x, y, wide, face->GetHeight(), texCoords[0], texCoords[1], texCoords[2],
-			texCoords[3], scale, additive );
-	return true;
+#if !defined(CSE_DEDICATED_ENGINE)
+namespace {
+// Where the last magnified glyph left the pen, in canvas units and in screen pixels. A glyph that starts where
+// the last one ended continues from the screen position, so a string keeps the font's own spacing, which canvas
+// units can only round.
+struct MagnifiedPen {
+    vgui2::HFont font = 0;
+    int scale = 0;
+    int canvasX = 0;
+    int canvasY = 0;
+    int screenX = 0;
+};
+
+MagnifiedPen magnifiedPen;
+}
+#endif
+
+bool BaseUISurface::DrawMagnifiedHudChar(wchar_t ch, int penX, int penY, bool additive) {
+#if defined(CSE_DEDICATED_ENGINE)
+    return false;
+#else
+    // The caller lays the glyph out in canvas units with the canvas font's metrics. The glyph itself comes from
+    // the font at its own size, placed in screen pixels, so HUD text matches the same font in menus.
+    const int scale = cse::hudscale::CanvasScale();
+    if (scale <= 1) {
+        return false;
+    }
+    CFontManager& fonts = FontManager();
+    const vgui2::HFont font = fonts.CanvasSource(m_hCurrentFont);
+    CLinuxFont* face = fonts.GetFontForChar(font, ch);
+    int texture = 0;
+    float texCoords[4];
+    if (!face || !g_FontTextureCache.GetTextureForChar(font, ch, &texture, texCoords)) {
+        return false;
+    }
+
+    // A continued string stays within one canvas unit of its layout, so its end, which the caller placed by
+    // canvas widths, cannot run into what follows. Within that, letters keep the font's spacing.
+    const int layoutPen = penX * scale;
+    const bool continues = magnifiedPen.font == font && magnifiedPen.scale == scale &&
+        magnifiedPen.canvasX == penX && magnifiedPen.canvasY == penY;
+    const int maximumDrift = scale - 1;
+    // Parenthesized, as the engine defines min, max and clamp macros.
+    const int screenPen = continues ?
+        (std::min)((std::max)(magnifiedPen.screenX, layoutPen - maximumDrift), layoutPen + maximumDrift) : layoutPen;
+    // The glyph cache stores the face's cell: the glyph's ink, or its whole advance for an underlined face. The
+    // widths come through the font manager, as Windows.h here renames CLinuxFont::GetCharABCWidths.
+    int a = 0;
+    int b = 0;
+    int c = 0;
+    fonts.GetCharABCwide(font, ch, a, b, c);
+    int x = screenPen + a;
+    int wide = b;
+    if (face->GetUnderlined()) {
+        x = screenPen;
+        wide = a + b + c;
+    }
+    if (texture != -1) {
+        DrawSetTexture(texture);
+    }
+    // BaseUI initializes this adapter with the engine's EngineSurface007 factory instance.
+    static_cast<EngineSurface*>(_engineSurface)->drawPrintCharScreenPixels(x, penY * scale, wide, face->GetHeight(),
+        texCoords[0], texCoords[1], texCoords[2], texCoords[3], scale, additive);
+
+    int canvasA = 0;
+    int canvasB = 0;
+    int canvasC = 0;
+    fonts.GetCharABCwide(fonts.GetCanvasFont(font, scale), ch, canvasA, canvasB, canvasC);
+    magnifiedPen = {font, scale, penX + canvasA + canvasB + canvasC, penY, screenPen + a + b + c};
+    return true;
 #endif
 }
 

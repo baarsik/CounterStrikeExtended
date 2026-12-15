@@ -39,10 +39,6 @@ public:
 	const char* GetFontName( int index );
 	// returns the number of fonts in this amalgam
 	int GetCount();
-	// Range records, for building a copy of this amalgam at another size.
-	CLinuxFont* GetFont( int index );
-	int GetLowRange( int index );
-	int GetHighRange( int index );
 	bool GetUnderlined();
 	void RemoveAll();
     void ReserveReplacement(const CFontAmalgam& prepared);

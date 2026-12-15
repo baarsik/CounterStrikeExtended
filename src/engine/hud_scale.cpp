@@ -1,5 +1,6 @@
 #include "hud_scale.h"
 #include "glquake.h"
+#include "../vgui2/vgui_surfacelib/FontManager.h"
 
 extern int glx, gly, glwidth, glheight;
 
@@ -33,7 +34,14 @@ bool CSE_ABI_CALL SetCanvasScale(int scale) {
     return true;
 }
 
-HudScaleApi api{sizeof(HudScaleApi), HudScaleVersion, SetCanvasScale};
+std::uint32_t CSE_ABI_CALL CanvasFont(std::uint32_t font, int scale) {
+    if (scale < 1 || scale > MaximumScale) {
+        return 0;
+    }
+    return FontManager().GetCanvasFont(font, scale);
+}
+
+HudScaleApi api{sizeof(HudScaleApi), HudScaleVersion, SetCanvasScale, CanvasFont};
 
 void* CreateHudScale() {
     return &api;

@@ -378,17 +378,23 @@ int CHudDeathNotice::Draw( float time )
         }
         DrawKillfeedGlass(notice.involvement, x, y, ScreenWidth - gapRight, rowHeight,
             rowPitch);
+        // Text and sprites are centered in the row; on a scaled HUD the sprites can be the taller ones.
+        constexpr int rowCenterDivisor = 2;
+        const auto rowCenteredY = [y, rowHeight](int height) {
+            return y + (std::max)(0, rowHeight - height) / rowCenterDivisor;
+        };
+        const int textY = rowCenteredY(textHeight);
 		if ( !notice.iSuicide )
 		{
 			if ( notice.KillerColor )
 				gEngfuncs.pfnDrawSetTextColor( notice.KillerColor[0], notice.KillerColor[1], notice.KillerColor[2] );
-            x = DrawConsoleString(x, y, notice.szKiller);
+            x = DrawConsoleString(x, textY, notice.szKiller);
             if (visibleAssistant[0]) {
                 if (notice.AssistantColor) {
                     gEngfuncs.pfnDrawSetTextColor(notice.AssistantColor[0], notice.AssistantColor[1],
                                                   notice.AssistantColor[2]);
                 }
-                x = DrawConsoleString(x, y, visibleAssistant);
+                x = DrawConsoleString(x, textY, visibleAssistant);
             }
             x += textGap;
 		}
@@ -398,36 +404,22 @@ int CHudDeathNotice::Draw( float time )
 
 		// Draw death weapon
 		SPR_Set( gHUD.GetSprite( id ), r, g, b );
-        // Larger console fonts need each sprite centered within the text line.
-        constexpr int spriteCenterDivisor = 2;
-        int weaponY = y;
-        if (textHeight > weaponHeight) {
-            weaponY += (textHeight - weaponHeight) / spriteCenterDivisor;
-        }
-        SPR_DrawAdditive(0, x, weaponY, &gHUD.GetSpriteRect(id));
+        SPR_DrawAdditive(0, x, rowCenteredY(weaponHeight), &gHUD.GetSpriteRect(id));
 		x += gHUD.GetSpriteWidth( id ) + textGap;
 		if ( notice.iHeadShotId >= 0 )
 		{
 			SPR_Set( gHUD.GetSprite( notice.iHeadShotId ), r, g, b );
-            int headshotY = y;
-            int headshotHeight = gHUD.GetSpriteHeight(notice.iHeadShotId);
-            if (textHeight > headshotHeight) {
-                headshotY += (textHeight - headshotHeight) / spriteCenterDivisor;
-            }
+            const int headshotY = rowCenteredY(gHUD.GetSpriteHeight(notice.iHeadShotId));
             SPR_DrawAdditive(0, x, headshotY, &gHUD.GetSpriteRect(notice.iHeadShotId));
 			x += gHUD.GetSpriteWidth( notice.iHeadShotId ) + textGap;
 		}
         for (int index = 0; index < badgeCount; ++index) {
             const KillfeedBadge& badge = badges[index];
             if (badge.texture) {
-                int iconY = y;
-                if (textHeight > badge.tall) {
-                    iconY += (textHeight - badge.tall) / spriteCenterDivisor;
-                }
-                DrawKillfeedIcon(badge.texture, x, iconY, badge.wide, badge.tall, r, g, b);
+                DrawKillfeedIcon(badge.texture, x, rowCenteredY(badge.tall), badge.wide, badge.tall, r, g, b);
             } else {
                 gEngfuncs.pfnDrawSetTextColor(g_ColorYellow[0], g_ColorYellow[1], g_ColorYellow[2]);
-                DrawConsoleString(x, y, badge.label);
+                DrawConsoleString(x, textY, badge.label);
             }
             x += badge.wide + textGap;
         }
@@ -435,7 +427,7 @@ int CHudDeathNotice::Draw( float time )
 		{
 			if ( notice.VictimColor )
 				gEngfuncs.pfnDrawSetTextColor( notice.VictimColor[0], notice.VictimColor[1], notice.VictimColor[2] );
-			DrawConsoleString( x, y, notice.szVictim );
+			DrawConsoleString( x, textY, notice.szVictim );
 		}
 	}
 	return 1;
