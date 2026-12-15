@@ -77,6 +77,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Killfeed with assists and kill-rarity icons (blind, no-scope, wallbang, smoke and more) | CS client | On with ReGameDLL servers | — |
 | Adjustable killfeed rows and display time | CS client | 4 rows | Options → Interface, `hud_deathnotice_max`, `hud_deathnotice_time` |
 | Green and white phosphor night vision styles | CS client | Classic | Options → Interface, `cl_nvgstyle` |
+| Whole-number HUD scaling for 1440p and 4K: sprites and numbers grow 2× or 3× with nearest sampling, while HUD text keeps its size to match the chat window and menus; the crosshair, sniper scope and radar stay in screen pixels, and the killfeed sizes its icons to its text | CS client | Automatic | `hud_scale` |
 | Smoked Tactical Glass UI style across VGUI windows, menus and the killfeed | All games | Smoked | Options → Interface, `vgui_style` |
 | Live language switching; ten bundled languages including Russian and Polish | All games | Steam language | Options → Interface |
 | Five-digit health and armor (up to 99999) | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
@@ -263,6 +264,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `cl_nvgstyle` | `0` | Night vision: `0` Classic, `1` green phosphor, `2` white phosphor. |
 | `hud_chat_window` | `1` | Open the chat window with history for `messagemode`; `0` uses the engine prompt. |
 | `hud_deathnotice_max` | `4` | Killfeed rows (1–16). |
+| `hud_scale` | `0` | Screen pixels per HUD pixel. `0` picks the largest whole number that keeps the HUD at least 720 pixels tall (2 at 1440p, 3 at 2160p); `1`–`8` choose one. Capped so the HUD stays at least 640×480. |
 | `cl_cse_server_forms` | `1` | Show server-provided forms; `0` lets plugins fall back after reconnecting. Privileged. |
 
 <details>

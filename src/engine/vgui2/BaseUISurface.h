@@ -187,6 +187,10 @@ public:
 	void GetHDProportionalBase( int& width, int& height ) override;
 	void SetHDProportionalBase( int width, int height ) override;
 
+	// The font that measures text where it is drawn: its canvas copy while the HUD canvas is magnified.
+	vgui2::HFont MeasuredFont( vgui2::HFont font );
+	// Draws the glyph of the current font at its own size on a magnified HUD canvas, when there is one.
+	bool DrawMagnifiedHudChar( wchar_t ch, int penX, int penY, bool additive );
 	void InternalSolveTraverse( VPANEL panel );
 	void InternalThinkTraverse( VPANEL panel );
 	void InternalSchemeSettingsTraverse( VPANEL panel, bool forceApplyScheme );

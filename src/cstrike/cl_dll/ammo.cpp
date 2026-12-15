@@ -1670,6 +1670,8 @@ void CHudAmmo::UserCmd_Adjust_Crosshair()
 
 int CHudAmmo::DrawCrosshair(float, int weapon)
 {
+    // Crosshair sizes and line widths are in screen pixels, as the Options preview shows them.
+    const CHudScreenPixels screenPixels;
 	int distance = 4;
 	int delta = 3;
 	switch (weapon)

@@ -3,6 +3,8 @@
 #include "IEngineSurface.h"
 
 class EngineSurfaceRenderPlat;
+struct QuadEdges;
+struct TCoordRect;
 
 class EngineSurface : public IEngineSurface
 {
@@ -45,6 +47,11 @@ public:
 	void drawUpdateRegionTextureBGRA( int textureID, int x, int y, const unsigned char* bgra, int width,
 		int height ) override;
 
+	// Draws a glyph placed in screen pixels while the HUD canvas is magnified scale times, so text rendered at
+	// the magnified size lands one texel on one pixel.
+	void drawPrintCharScreenPixels(
+		int x, int y, int wide, int tall, float s0, float t0, float s1, float t1, int scale, bool additive );
+
 	static void freeEngineSurface();
     void refreshFileTextures();
     bool deleteTexture(int id);
@@ -55,6 +62,8 @@ public:
 private:
 	void createRenderPlat();
 	void deleteRenderPlat();
+	void queueTextQuad( const QuadEdges& edges, const TCoordRect& coordinates );
+	void drawAdditiveTextQuad( const QuadEdges& edges, const TCoordRect& coordinates );
 
 	static EngineSurface* s_pEngineSurface;
 

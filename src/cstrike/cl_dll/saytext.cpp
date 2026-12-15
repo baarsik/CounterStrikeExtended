@@ -435,10 +435,15 @@ int ScrollTextUp()
 int CHudSayText::GetTextPrintY()
 {
 	int y = ScreenHeight;
+	// The spectator bar is in screen pixels; the chat lines are drawn on the HUD canvas.
 	if ( g_iUser1 || gEngfuncs.IsSpectateOnly() )
-		y -= gViewPortInterface->GetSpectatorBottomBarHeight() + 4;
+	{
+		y -= gViewPortInterface->GetSpectatorBottomBarHeight() / gHUD.m_iHudScale + 4;
+	}
 	else
+	{
 		y -= (int)( gHUD.m_iFontHeight * 2.75 );
+	}
 	return y - ( MAX_LINES * line_height + (int)( line_height * 0.5 ) );
 }
 
@@ -464,6 +469,8 @@ int CHudSayText::Draw( float time )
     if (ChatWindow_IsOpen()) {
         return 1;
     }
+	// Lines measured before a hud_scale change keep the spacing of the HUD they are drawn on.
+	line_height = gHUD.m_VGUI2Print.GetHudFontHeight();
 	DrawConsoleString( LINE_START, Y_START, "" );
 	int r, g, b;
 	if ( sscanf( CVAR_GET_STRING( "con_color" ), "%i %i %i", &r, &g, &b ) != 3 )

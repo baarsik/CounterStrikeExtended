@@ -296,6 +296,9 @@ public:
 	int VidInit() override;
 	int Draw( float time ) override;
 	int GetDeathNoticeY();
+	// Screen pixels per unit the kill feed draws at: chosen from its font rather than hud_scale, as its text keeps
+	// its screen size at any HUD scale.
+	int IconScale();
 	int MsgFunc_DeathMsg( const char* name, int size, void* buffer );
 	int m_HUD_d_skull;  // sprite index of skull icon
 	int m_iDeathNoticeGap;
@@ -584,6 +587,9 @@ public:
 // Looks up the optional engine night vision service; a null factory or an older engine leaves Classic only.
 void NightVision_SetEngineFactory(CreateInterfaceFn factory);
 
+// Looks up the optional engine HUD scale service; without it hud_scale has no effect and the HUD stays at 1.
+void HudScale_SetEngineFactory(CreateInterfaceFn factory);
+
 class CHudScenarioStatus : public CHudBase
 {
 public:
@@ -726,7 +732,16 @@ public:
 	CHudScenarioStatus m_scenarioStatus;
 	CHudSniperScope m_sniperScope;
 	CHudVGUI2Print m_VGUI2Print;
+	// The HUD canvas: the screen size divided by m_iHudScale, which ScreenWidth and ScreenHeight report.
 	SCREENINFO m_scrinfo;
+	// Screen pixels per HUD canvas unit, from hud_scale.
+	int m_iHudScale;
+	// The screen size in pixels, for VGUI panels and for drawing in screen pixels.
+	int m_iScreenPixelWidth;
+	int m_iScreenPixelHeight;
+	// Screen pixels per unit of what HUD drawing uses now: m_iHudScale, except where a redraw switches to another
+	// scale, such as 1 for the crosshair or the kill feed's own scale.
+	int m_iCanvasScale;
 	int m_iWeaponBits;
 	bool m_fPlayerDead;
 	int m_iIntermission;
@@ -766,6 +781,16 @@ public:
 	void VidInit();
 	void Think();
 	int Redraw( float time, int intermission );
+	// Reads the screen size and divides it into the HUD canvas.
+	void UpdateScreenInfo();
+	// Starts a redraw on the HUD canvas; call before anything in the redraw draws.
+	void BeginRedrawCanvas();
+	// Within a redraw, switches HUD drawing to a canvas of the screen divided by scale, which ScreenWidth and
+	// ScreenHeight then report; 1 draws in screen pixels. Keeps the current scale if the engine refuses.
+	void DrawAtScale( int scale );
+	// The font that measures HUD text in the units it is drawn in. On a scaled canvas that is the engine's canvas
+	// font, whose metrics are the font's divided by m_iCanvasScale, so text keeps its screen size there.
+	vgui2::HFont HudTextFont( vgui2::HFont font );
 	int UpdateClientData( client_data_t* data, float time );
 	int MsgFunc_Damage( const char* name, int size, void* buffer );
 	int MsgFunc_GameMode( const char* name, int size, void* buffer );
@@ -798,6 +823,32 @@ public:
 };
 
 extern CHud gHUD;
+
+// For its lifetime inside a HUD redraw, HUD drawing uses a canvas of the screen divided by scale, as
+// CHud::DrawAtScale describes, and then returns to the scale it replaced.
+class CHudDrawScale {
+public:
+    explicit CHudDrawScale(int scale) : m_iPrevious(gHUD.m_iCanvasScale) {
+        gHUD.DrawAtScale(scale);
+    }
+
+    ~CHudDrawScale() {
+        gHUD.DrawAtScale(m_iPrevious);
+    }
+
+    CHudDrawScale(const CHudDrawScale&) = delete;
+    CHudDrawScale& operator=(const CHudDrawScale&) = delete;
+
+private:
+    int m_iPrevious;
+};
+
+// Whole screen pixels, for overlays sized in screen pixels, such as the crosshair and the sniper scope.
+class CHudScreenPixels : public CHudDrawScale {
+public:
+    CHudScreenPixels() : CHudDrawScale(1) {
+    }
+};
 extern int g_iPlayerClass;
 extern int g_iTeamNumber;
 extern int g_iUser1, g_iUser2, g_iUser3;

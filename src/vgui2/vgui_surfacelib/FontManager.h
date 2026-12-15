@@ -36,6 +36,12 @@ public:
 	bool AddGlyphSetToFont( vgui2::HFont font, const char* name, int tall, int weight, int blur, int scanlines,
 		int flags );
 	vgui2::HFont GetFontByName( const char* name );
+	// A font that measures text in units of scale pixels, for a HUD canvas drawn scale times enlarged: its metrics
+	// are the source font's divided by scale. It has no glyphs of its own; anything else asked of it answers for
+	// the source. Made on first use and kept; given a canvas font, answers for its source. 0 for an invalid font.
+	vgui2::HFont GetCanvasFont( vgui2::HFont font, int scale );
+	// The font a canvas font measures, and its scale; any other font is its own source at scale 1.
+	vgui2::HFont CanvasSource( vgui2::HFont font, int* scale = nullptr );
 
 	void GetCharABCwide( vgui2::HFont font, int ch, int& a, int& b, int& c );
 	int GetFontTall( vgui2::HFont font );

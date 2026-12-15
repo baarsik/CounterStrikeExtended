@@ -24,6 +24,8 @@ class HudRadarAdvanced {
     RadarDrawContext draw_;
     bool shutdown_{};
     std::uint64_t graphics_generation_{};
+    // The HUD scale the text buffer's glyph widths were measured at; HUD text measures in canvas units.
+    int glyph_metrics_scale_{1};
     FrameContext ctx_{};
     RadarScoreboard scoreboard_;
 

@@ -223,10 +223,10 @@ void HudRadarAdvanced::Reset() {
 }
 
 RadarBox HudRadarAdvanced::ComputeBox(bool spectating) {
-    int screen_w = 0;
-    int screen_h = 0;
-    screen_w = ScreenWidth;
-    screen_h = ScreenHeight;
+    // The radar sizes itself from the screen, so hud_scale leaves it alone: it is laid out and drawn in screen
+    // pixels, not on the smaller HUD canvas.
+    const int screen_w = gHUD.m_iScreenPixelWidth;
+    const int screen_h = gHUD.m_iScreenPixelHeight;
 
     float scale = std::clamp(g_RadarCfg.scale->value, kScaleCvar.min_value, kScaleCvar.max_value);
     bool fullmap = g_RadarCfg.fullmap->value != 0.0f && RadarHooks_IsScoreboardVisible();
@@ -655,8 +655,21 @@ void HudRadarAdvanced::UpdateLayerContext(bool spectating, float time) {
     layer_context_.Update(map_layers_, observation, sample_time, speed);
 }
 
+namespace {
+// Other HUD text, which moves out of the radar's way, is laid out on the HUD canvas, hud_scale times smaller
+// than the screen pixels of the radar box.
+void SetHudTextZone(const RadarBox& box) {
+    const float canvasScale = static_cast<float>(gHUD.m_iHudScale);
+    HudTextZone_SetZone(box.x / canvasScale, box.y / canvasScale, box.size / canvasScale);
+}
+} // namespace
+
 void HudRadarAdvanced::PrepareHudTextZone() {
     g_MapUnavailable = false;
+    if (glyph_metrics_scale_ != gHUD.m_iHudScale) {
+        RadarHooks_InvalidateGlyphMetrics();
+        glyph_metrics_scale_ = gHUD.m_iHudScale;
+    }
 
     bool should_draw = RadarConfig_IsAdvancedSelected() && ShouldDraw();
     radar::integration::CpuScope scope(performance_.get_monitor(), performance::PerfStage::RadarPrepare, should_draw);
@@ -671,7 +684,7 @@ void HudRadarAdvanced::PrepareHudTextZone() {
     }
 
     RadarBox box = ComputeBox(g_iUser1 != 0 || gEngfuncs.IsSpectateOnly());
-    HudTextZone_SetZone(box.x, box.y, box.size);
+    SetHudTextZone(box);
 }
 
 void HudRadarAdvanced::UpdateScoreboard(bool hud_visible) {
@@ -750,7 +763,7 @@ void HudRadarAdvanced::Draw(float flTime) {
 
     RadarBox box = ComputeBox(spectating);
     RadarShape shape = RadarView_ComputeShape(box, !fullmap && g_RadarCfg.round->value != 0.0f);
-    HudTextZone_SetZone(box.x, box.y, box.size);
+    SetHudTextZone(box);
     RadarTransform transform = ComputeTransform(box, shape, scoreboard);
 
     UpdateFrameContext(spectating, flTime);
@@ -782,8 +795,12 @@ void HudRadarAdvanced::Draw(float flTime) {
     draw_.EndFrame();
     if (!spectating && !fullmap && ctx_.self_idx > 0 && ctx_.self_idx <= MAX_PLAYERS &&
         !g_PlayerExtraInfo[ctx_.self_idx].dead) {
+        // The radar draws in screen pixels and the text zone replays buffered text on the HUD canvas, so the
+        // location bypasses the zone.
+        const bool passthrough = HudTextZone_SetPassthrough(true);
         gHUD.m_Health.DrawPlayerLocation(ctx_.self_idx, static_cast<int>(box.center().x),
                                          static_cast<int>(box.y + box.size));
+        HudTextZone_SetPassthrough(passthrough);
     }
 }
 
@@ -851,6 +868,7 @@ void NativeRadar_Draw(float time, bool hud_visible) {
     HudTextZone_BeginFrame(ScreenWidth, ScreenHeight);
     if (g_NativeRadar) {
         if (hud_visible) {
+            const CHudScreenPixels screenPixels;
             g_NativeRadar->Draw(time);
         }
         g_NativeRadar->UpdateScoreboard(hud_visible);

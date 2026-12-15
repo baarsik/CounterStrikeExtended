@@ -18,6 +18,7 @@
 #include "buildnum.h"
 #include "protocol.h"
 #include "vgui_intwrap2.h"
+#include "hud_scale.h"
 #include "../common/const.h"
 #include "texture_upload.h"
 #include "render/backend.h"
@@ -856,13 +857,48 @@ void AdjustSubRect( mspriteframe_t* pFrame, float* pfLeft, float* pfRight, float
 	*pfBottom = (float)( ( (float)bottom - 0.5 ) * f );
 }
 
-void Draw_Frame( mspriteframe_t* pFrame, int ix, int iy, const wrect_t* prcSubRect )
+// Texture coordinates on the texel edges of the drawn part of the frame, for a canvas scale above 1.
+void CrispSubRect( mspriteframe_t* pFrame, float* pfLeft, float* pfRight, float* pfTop, float* pfBottom, int* pw,
+	int* ph, const wrect_t* prcSubRect )
+{
+	int left = 0;
+	int top = 0;
+
+	if ( prcSubRect && prcSubRect->left < prcSubRect->right && prcSubRect->top < prcSubRect->bottom )
+	{
+		left = prcSubRect->left > 0 ? prcSubRect->left : 0;
+		top = prcSubRect->top > 0 ? prcSubRect->top : 0;
+		const int right = prcSubRect->right < *pw ? prcSubRect->right : *pw;
+		const int bottom = prcSubRect->bottom < *ph ? prcSubRect->bottom : *ph;
+		if ( left < right && top < bottom )
+		{
+			*pw = right - left;
+			*ph = bottom - top;
+		}
+		else
+		{
+			left = 0;
+			top = 0;
+		}
+	}
+
+	*pfLeft = (float)left / (float)pFrame->width;
+	*pfRight = (float)( left + *pw ) / (float)pFrame->width;
+	*pfTop = (float)top / (float)pFrame->height;
+	*pfBottom = (float)( top + *ph ) / (float)pFrame->height;
+}
+
+// nativeSize is false when the caller has stretched the frame, which keeps its filtered sampling.
+void Draw_Frame( mspriteframe_t* pFrame, int ix, int iy, const wrect_t* prcSubRect, bool nativeSize = true )
 {
 	float fLeft = 0, fRight = 1, fTop = 0, fBottom = 1;
 	int iWidth = pFrame->width;
 	int iHeight = pFrame->height;
 	float x = (float)ix + 0.5f;
 	float y = (float)iy + 0.5f;
+	// On a scaled HUD canvas each texel covers a whole block of pixels: the quad starts on a pixel edge and
+	// nearest sampling keeps the sprite as sharp as at its own size.
+	const bool crisp = nativeSize && cse::hudscale::CanvasScale() > 1;
 
 	VGUI2_ResetCurrentTexture();
 
@@ -872,12 +908,25 @@ void Draw_Frame( mspriteframe_t* pFrame, int ix, int iy, const wrect_t* prcSubRe
 		qglEnable( GL_SCISSOR_TEST );
 	}
 
-	if ( prcSubRect )
+	if ( crisp )
+	{
+		x = (float)ix;
+		y = (float)iy;
+		CrispSubRect( pFrame, &fLeft, &fRight, &fTop, &fBottom, &iWidth, &iHeight, prcSubRect );
+	}
+	else if ( prcSubRect )
+	{
 		AdjustSubRect( pFrame, &fLeft, &fRight, &fTop, &fBottom, &iWidth, &iHeight, prcSubRect );
+	}
 
 	qglDepthMask( GL_FALSE );
 
 	GL_Bind( pFrame->gl_texturenum );
+
+	if ( crisp )
+	{
+		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (float)GL_NEAREST );
+	}
 
 	qglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 
@@ -891,6 +940,13 @@ void Draw_Frame( mspriteframe_t* pFrame, int ix, int iy, const wrect_t* prcSubRe
 	qglTexCoord2f( fLeft, fBottom );
 	qglVertex2f( x, (float)iHeight + y );
 	qglEnd();
+
+	// HUD sprites take gl_filter_max when they are uploaded. gl_texturemode does not update them later, so after
+	// a change of mode this gives a sprite the filter it would get if it were uploaded again.
+	if ( crisp )
+	{
+		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (float)gl_filter_max );
+	}
 
 	qglDepthMask( GL_TRUE );
 	qglDisable( GL_SCISSOR_TEST );
@@ -939,7 +995,7 @@ void Draw_SpriteFrameGeneric( mspriteframe_t* pFrame, unsigned short*, int x, in
 	qglEnable( GL_BLEND );
 	qglBlendFunc( src, dest );
 
-	Draw_Frame( pFrame, x, y, prcSubRect );
+	Draw_Frame( pFrame, x, y, prcSubRect, width == oldwidth && height == oldheight );
 
 	qglDisable( GL_BLEND );
 
@@ -1141,6 +1197,13 @@ tryagain:
 
 void EnableScissorTest( int x, int y, int width, int height )
 {
+	// The client gives the rectangle in HUD canvas units.
+	const int canvasScale = cse::hudscale::CanvasScale();
+	x *= canvasScale;
+	y *= canvasScale;
+	width *= canvasScale;
+	height *= canvasScale;
+
 	if ( x > (int)vid.width )
 		x = (int)vid.width;
 	else if ( x < 0 )

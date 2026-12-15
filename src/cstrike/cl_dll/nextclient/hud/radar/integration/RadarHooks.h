@@ -43,6 +43,10 @@ void RadarHooks_FlushText();
 // Call on VidInit: a video mode or UI scale change rebuilds the fonts.
 void RadarHooks_InvalidateGlyphMetrics();
 
+// While on, HUD text draws at once instead of being buffered and moved clear of the radar; for text drawn at a
+// HUD scale other than the one the buffer replays at. Returns the previous setting.
+bool RadarHooks_SetTextPassthrough(bool on);
+
 bool RadarHooks_IsScoreboardVisible();
 void RadarHooks_UpdateScoreboard(RadarScoreboard& placement, const RadarBox* radar);
 

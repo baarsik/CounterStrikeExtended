@@ -282,15 +282,16 @@ CVoiceLabel* CVoiceStatusHud::GetFreeVoiceLabel()
 	return label;
 }
 
+// The labels and the talk icon are VGUI panels in screen pixels, not on the HUD canvas.
 void CVoiceStatusHud::RepositionLabels()
 {
-	int y = gHUD.m_scrinfo.iHeight / 2;
+	int y = gHUD.m_iScreenPixelHeight / 2;
 	for ( int index = 0; index < m_Labels.Count(); ++index )
 	{
 		CVoiceLabel* label = m_Labels[index];
 		int width, height;
 		label->GetContentSize( width, height );
-		label->SetBounds( gHUD.m_scrinfo.iWidth - width - 8, y );
+		label->SetBounds( gHUD.m_iScreenPixelWidth - width - 8, y );
 		y += height + 2;
 	}
 }
@@ -306,8 +307,8 @@ void CVoiceStatusHud::UpdateSpeakerStatus( int player, bool talking )
 			{
 				int width, height;
 				image->GetContentSize( width, height );
-				m_pLocalPlayerTalkIcon->SetPos( gHUD.m_scrinfo.iWidth - width - 10,
-					gHUD.m_scrinfo.iHeight - m_pHelper->GetAckIconHeight() - height );
+				m_pLocalPlayerTalkIcon->SetPos( gHUD.m_iScreenPixelWidth - width - 10,
+					gHUD.m_iScreenPixelHeight - m_pHelper->GetAckIconHeight() * gHUD.m_iHudScale - height );
 				m_pLocalPlayerTalkIcon->SetVisible( true );
 			}
 		}

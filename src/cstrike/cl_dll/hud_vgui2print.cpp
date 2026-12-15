@@ -276,7 +276,7 @@ void CHudVGUI2Print::VGUI2HudPrintArgs( char* text, char* arg1, char* arg2, char
 
 int CHudVGUI2Print::GetHudFontHeight()
 {
-	return m_hudfont ? vgui2::surface()->GetFontTall( m_hudfont ) : 0;
+	return m_hudfont ? vgui2::surface()->GetFontTall( gHUD.HudTextFont( m_hudfont ) ) : 0;
 }
 
 void CHudVGUI2Print::GetStringSize(const wchar_t* text, int* width, int* height) {
@@ -289,18 +289,20 @@ void CHudVGUI2Print::GetStringSize(const wchar_t* text, int* width, int* height)
     if (!m_hudfont) {
         return;
     }
+    // Chat wraps its lines when they arrive, outside the redraw, so measure in HUD units explicitly.
+    const vgui2::HFont font = gHUD.HudTextFont(m_hudfont);
     const size_t length = wcslen(text);
     if (width) {
         for (size_t i = 0; i < length; i++) {
             int a;
             int b;
             int c;
-            vgui2::surface()->GetCharABCwide(m_hudfont, text[i], a, b, c);
+            vgui2::surface()->GetCharABCwide(font, text[i], a, b, c);
             *width += a + b + c;
         }
     }
     if (height) {
-        *height = vgui2::surface()->GetFontTall(m_hudfont);
+        *height = vgui2::surface()->GetFontTall(font);
     }
 }
 

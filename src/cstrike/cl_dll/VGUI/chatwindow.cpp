@@ -492,7 +492,10 @@ public:
             history_->GotoTextEnd();
             --scrollToEnd_;
         }
-        if (ScreenWidth != laidOutWidth_ || ScreenHeight != laidOutHeight_) {
+        int screenWide = 0;
+        int screenTall = 0;
+        vgui2::surface()->GetScreenSize(screenWide, screenTall);
+        if (screenWide != laidOutWidth_ || screenTall != laidOutHeight_ || gHUD.m_iHudScale != laidOutHudScale_) {
             LayoutForScreen();
         }
     }
@@ -584,8 +587,12 @@ private:
         }
     }
 
-    // Bottom left over the HUD chat lines, ending just above the HUD numbers.
+    // Bottom left over the HUD chat lines, ending just above the HUD numbers. The panel is laid out in screen
+    // pixels; the HUD numbers are drawn on the HUD canvas, gHUD.m_iHudScale pixels per unit.
     void LayoutForScreen() {
+        int screenWide = 0;
+        int screenTall = 0;
+        vgui2::surface()->GetScreenSize(screenWide, screenTall);
         font_ = ChatFont();
         if (font_) {
             history_->SetFont(font_);
@@ -593,20 +600,20 @@ private:
         }
         const int textTall = font_ ? vgui2::surface()->GetFontTall(font_) : FallbackFontTall;
         padding_ = textTall / PaddingFontDivisor > MinimumPadding ? textTall / PaddingFontDivisor : MinimumPadding;
-        int width = static_cast<int>(ScreenWidth * WindowWidthFraction);
+        int width = static_cast<int>(screenWide * WindowWidthFraction);
         width = width < MinimumWindowWidth ? MinimumWindowWidth : width;
-        width = width > ScreenWidth - ScreenMargin * 2 ? ScreenWidth - ScreenMargin * 2 : width;
+        width = width > screenWide - ScreenMargin * 2 ? screenWide - ScreenMargin * 2 : width;
         const int historyHeight = textTall * VisibleHistoryLines + padding_;
         const int entryHeight = textTall + padding_;
         const int height = padding_ + historyHeight + padding_ + entryHeight + padding_;
         int bottom = 0;
         if ((g_iUser1 || gEngfuncs.IsSpectateOnly()) && gViewPortInterface) {
-            bottom = ScreenHeight - gViewPortInterface->GetSpectatorBottomBarHeight() - SpectatorBarGap;
+            bottom = screenTall - gViewPortInterface->GetSpectatorBottomBarHeight() - SpectatorBarGap;
         } else {
-            bottom = ScreenHeight - static_cast<int>(gHUD.m_iFontHeight * HudChatBottomInFontHeights);
+            bottom = screenTall - static_cast<int>(gHUD.m_iFontHeight * HudChatBottomInFontHeights) * gHUD.m_iHudScale;
         }
         const int top = bottom - height;
-        SetBounds(0, 0, ScreenWidth, ScreenHeight);
+        SetBounds(0, 0, screenWide, screenTall);
         boxX_ = ScreenMargin;
         boxY_ = top < 0 ? 0 : top;
         boxWidth_ = width;
@@ -621,8 +628,9 @@ private:
         const int entryOffset = padding_ + promptWidth + padding_;
         entry_->SetBounds(boxX_ + entryOffset, boxY_ + padding_ + historyHeight + padding_,
             width - entryOffset - padding_, entryHeight);
-        laidOutWidth_ = ScreenWidth;
-        laidOutHeight_ = ScreenHeight;
+        laidOutWidth_ = screenWide;
+        laidOutHeight_ = screenTall;
+        laidOutHudScale_ = gHUD.m_iHudScale;
     }
 
     ChatHistory* history_ = nullptr;
@@ -631,6 +639,7 @@ private:
     int padding_ = MinimumPadding;
     int laidOutWidth_ = 0;
     int laidOutHeight_ = 0;
+    int laidOutHudScale_ = 0;
     int boxX_ = 0;
     int boxY_ = 0;
     int boxWidth_ = 0;

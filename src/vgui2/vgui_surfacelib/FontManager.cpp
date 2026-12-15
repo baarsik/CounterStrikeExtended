@@ -14,12 +14,14 @@
 #endif
 
 #include <clocale>
+#include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <map>
 #include <set>
 #include <memory>
 #include <string>
+#include <utility>
 
 #if defined( _WIN32 )
 #define strcasecmp _stricmp
@@ -38,6 +40,21 @@ std::map<const CFontManager*, FontPlan>& FontPlans() {
 std::map<const CFontManager*, std::set<vgui2::HFont>>& FontResetIntents() {
     static std::map<const CFontManager*, std::set<vgui2::HFont>> intents;
     return intents;
+}
+
+// Canvas fonts have no faces of their own: they measure with their source font's metrics divided by the scale.
+struct CanvasFonts {
+    std::map<std::pair<vgui2::HFont, int>, vgui2::HFont> copies;
+    std::map<vgui2::HFont, std::pair<vgui2::HFont, int>> sources;
+};
+std::map<const CFontManager*, CanvasFonts>& CanvasFontTable() {
+    static std::map<const CFontManager*, CanvasFonts> table;
+    return table;
+}
+
+// Pixels in canvas units, rounded half to even so the widths of a string do not all round the same way.
+int CanvasRound(int pixels, int scale) {
+    return static_cast<int>(std::nearbyint(static_cast<double>(pixels) / scale));
 }
 } // namespace
 
@@ -119,25 +136,27 @@ int CFontManager::GetCharacterWidth( vgui2::HFont font, int ch )
 
 int CFontManager::GetFontBlur( vgui2::HFont font )
 {
-	return m_FontAmalgams[font].GetFontBlur();
+	return m_FontAmalgams[CanvasSource( font )].GetFontBlur();
 }
 
 CLinuxFont* CFontManager::GetFontForChar( vgui2::HFont font, wchar_t ch )
 {
-	return m_FontAmalgams[font].GetFontForChar( ch );
+	return m_FontAmalgams[CanvasSource( font )].GetFontForChar( ch );
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: returns the max height of a font
 //-----------------------------------------------------------------------------
-int CFontManager::GetFontTall( vgui2::HFont font )
-{
-	return m_FontAmalgams[font].GetFontHeight();
+int CFontManager::GetFontTall(vgui2::HFont font) {
+    int scale = 1;
+    const int tall = m_FontAmalgams[CanvasSource(font, &scale)].GetFontHeight();
+    // Rounded up, so lines spaced by the canvas height never overlap on the screen.
+    return (tall + scale - 1) / scale;
 }
 
 bool CFontManager::GetFontUnderlined( vgui2::HFont font )
 {
-	return m_FontAmalgams[font].GetUnderlined();
+	return m_FontAmalgams[CanvasSource( font )].GetUnderlined();
 }
 
 //-----------------------------------------------------------------------------
@@ -175,8 +194,10 @@ static CFontManager g_FontManager;
 #endif
 CFontManager::CFontManager()
 {
+    // Build the side tables before this manager, so they outlive its destructor.
     FontResetIntents();
     FontPlans();
+    CanvasFontTable();
     std::strcpy(m_szLanguage, "english");
 	// add a single empty font, to act as an invalid font handle 0
 	constexpr int INITIAL_FONT_CAPACITY = 100;
@@ -204,6 +225,7 @@ CFontManager::~CFontManager()
 {
     DiscardLanguageFonts();
     FontResetIntents().erase(this);
+    CanvasFontTable().erase(this);
 	int index = 0;
 	int count = m_Win32Fonts.Count();
 	if ( count > 0 )
@@ -477,33 +499,70 @@ vgui2::HFont CFontManager::GetFontByName( const char* name )
 //-----------------------------------------------------------------------------
 // Purpose: returns the abc widths of a single character
 //-----------------------------------------------------------------------------
-void CFontManager::GetCharABCwide( vgui2::HFont font, int ch, int& a, int& b, int& c )
-{
-	CLinuxFont* fontForChar = m_FontAmalgams[font].GetFontForChar( ch );
-	if ( fontForChar != nullptr )
-	{
-		fontForChar->GetCharABCWidths( ch, a, b, c );
-	}
-	else
-	{
-		c = 0;
-		a = 0;
-		b = m_FontAmalgams[font].GetFontMaxWidth();
-	}
+void CFontManager::GetCharABCwide(vgui2::HFont font, int ch, int& a, int& b, int& c) {
+    int scale = 1;
+    const vgui2::HFont source = CanvasSource(font, &scale);
+    CLinuxFont* fontForChar = m_FontAmalgams[source].GetFontForChar(ch);
+    if (fontForChar != nullptr) {
+        fontForChar->GetCharABCWidths(ch, a, b, c);
+    } else {
+        c = 0;
+        a = 0;
+        b = m_FontAmalgams[source].GetFontMaxWidth();
+    }
+    if (scale > 1) {
+        // The advance is rounded as a whole, so a, b and c still add up to it.
+        const int advance = CanvasRound(a + b + c, scale);
+        a = CanvasRound(a, scale);
+        c = CanvasRound(c, scale);
+        b = advance - a - c;
+    }
 }
 
 bool CFontManager::IsAdditive( vgui2::HFont font )
 {
-	return m_FontAmalgams[font].IsAdditive();
+	return m_FontAmalgams[CanvasSource( font )].IsAdditive();
 }
 
-int CFontManager::GetFontAscent( vgui2::HFont font, wchar_t ch )
-{
-	CLinuxFont* fontForChar = m_FontAmalgams[font].GetFontForChar( ch );
-	if ( fontForChar != nullptr )
-		return fontForChar->GetAscent();
+int CFontManager::GetFontAscent(vgui2::HFont font, wchar_t ch) {
+    int scale = 1;
+    CLinuxFont* fontForChar = m_FontAmalgams[CanvasSource(font, &scale)].GetFontForChar(ch);
+    if (fontForChar == nullptr) {
+        return 0;
+    }
+    return CanvasRound(fontForChar->GetAscent(), scale);
+}
 
-	return 0;
+vgui2::HFont CFontManager::GetCanvasFont(vgui2::HFont font, int scale) {
+    if (scale < 1 || font == 0 || font >= static_cast<vgui2::HFont>(m_FontAmalgams.Count())) {
+        return 0;
+    }
+    font = CanvasSource(font);
+    if (scale == 1) {
+        return font;
+    }
+    CanvasFonts& table = CanvasFontTable()[this];
+    vgui2::HFont& canvasFont = table.copies[{font, scale}];
+    if (canvasFont == 0) {
+        canvasFont = CreateFont();
+        table.sources[canvasFont] = {font, scale};
+    }
+    return canvasFont;
+}
+
+vgui2::HFont CFontManager::CanvasSource(vgui2::HFont font, int* scale) {
+    if (scale) {
+        *scale = 1;
+    }
+    const CanvasFonts& table = CanvasFontTable()[this];
+    const auto found = table.sources.find(font);
+    if (found == table.sources.end()) {
+        return font;
+    }
+    if (scale) {
+        *scale = found->second.second;
+    }
+    return found->second.first;
 }
 
 bool CFontManager::IsFontForeignLanguageCapable( const char* name )
