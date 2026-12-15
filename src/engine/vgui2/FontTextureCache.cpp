@@ -67,9 +67,6 @@ CFontTextureCache::~CFontTextureCache()
 bool CFontTextureCache::AllocatePageForChar(
 	int charWide, int charTall, int& pageIndex, int& drawX, int& drawY, int& textureWide, int& textureTall )
 {
-	int page = m_PageList.Count() - 1;
-	pageIndex = page;
-
 	int fontHeight;
 	if ( charTall <= 16 )
 	{
@@ -88,7 +85,16 @@ bool CFontTextureCache::AllocatePageForChar(
 			return false;
 	}
 
-	bool newPage = page < 0 || m_PageList[page].fontHeight != fontHeight;
+	// Glyphs share a page with others of the same row height. Look past pages of other heights: the scaled HUD's
+	// larger text and menu text cache their glyphs in turn, and each switch would otherwise start a new page.
+	int page = m_PageList.Count() - 1;
+	while ( page >= 0 && m_PageList[page].fontHeight != fontHeight )
+	{
+		--page;
+	}
+	pageIndex = page;
+
+	bool newPage = page < 0;
 	if ( !newPage )
 	{
 		const page_t& current = m_PageList[page];

@@ -14,12 +14,14 @@
 #endif
 
 #include <clocale>
+#include <climits>
 #include <cstring>
 #include <cwctype>
 #include <map>
 #include <set>
 #include <memory>
 #include <string>
+#include <utility>
 
 #if defined( _WIN32 )
 #define strcasecmp _stricmp
@@ -38,6 +40,25 @@ std::map<const CFontManager*, FontPlan>& FontPlans() {
 std::map<const CFontManager*, std::set<vgui2::HFont>>& FontResetIntents() {
     static std::map<const CFontManager*, std::set<vgui2::HFont>> intents;
     return intents;
+}
+
+// Scaled copies are never refilled in place: glyph textures are cached by font handle, so a copy made after its
+// source changes takes a new handle and the old one's cached glyphs are simply no longer asked for.
+struct ScaledFontCopy {
+    vgui2::HFont font = 0;
+    unsigned generation = 0;
+    bool failed = false;
+};
+struct ScaledFonts {
+    unsigned generation = 0;
+    std::map<std::pair<vgui2::HFont, int>, ScaledFontCopy> copies;
+};
+std::map<const CFontManager*, ScaledFonts>& ScaledFontTable() {
+    static std::map<const CFontManager*, ScaledFonts> table;
+    return table;
+}
+void InvalidateScaledFonts(const CFontManager* manager) {
+    ++ScaledFontTable()[manager].generation;
 }
 } // namespace
 
@@ -175,8 +196,10 @@ static CFontManager g_FontManager;
 #endif
 CFontManager::CFontManager()
 {
+    // Build the side tables before this manager, so they outlive its destructor.
     FontResetIntents();
     FontPlans();
+    ScaledFontTable();
     std::strcpy(m_szLanguage, "english");
 	// add a single empty font, to act as an invalid font handle 0
 	constexpr int INITIAL_FONT_CAPACITY = 100;
@@ -204,6 +227,7 @@ CFontManager::~CFontManager()
 {
     DiscardLanguageFonts();
     FontResetIntents().erase(this);
+    ScaledFontTable().erase(this);
 	int index = 0;
 	int count = m_Win32Fonts.Count();
 	if ( count > 0 )
@@ -241,6 +265,7 @@ void CFontManager::ClearAllFonts()
 {
     DiscardLanguageFonts();
     FontResetIntents().erase(this);
+    InvalidateScaledFonts(this);
 	int index = 0;
 	int count = m_Win32Fonts.Count();
 	if ( count > 0 )
@@ -317,6 +342,7 @@ void CFontManager::CommitLanguageFonts() {
         m_FontAmalgams[static_cast<int>(item.first)].ReplaceRangesFrom(*item.second);
     }
     FontPlans().erase(found);
+    InvalidateScaledFonts(this);
 }
 
 void CFontManager::DiscardLanguageFonts() {
@@ -387,6 +413,7 @@ bool CFontManager::AddGlyphSetToFont(vgui2::HFont font, const char* name, int ta
     }
     if (replacing) {
         current.ReplaceRangesFrom(prepared);
+        InvalidateScaledFonts(this);
     }
     return true;
 }
@@ -472,6 +499,49 @@ vgui2::HFont CFontManager::GetFontByName( const char* name )
 	}
 
 	return static_cast<vgui2::HFont>( index );
+}
+
+vgui2::HFont CFontManager::GetScaledFont(vgui2::HFont font, int scale) {
+    if (scale <= 1 || font == 0 || font >= static_cast<vgui2::HFont>(m_FontAmalgams.Count())) {
+        return 0;
+    }
+    ScaledFonts& table = ScaledFontTable()[this];
+    ScaledFontCopy& copy = table.copies[{font, scale}];
+    if (copy.generation == table.generation && (copy.font != 0 || copy.failed)) {
+        return copy.font;
+    }
+    copy = {};
+    copy.generation = table.generation;
+
+    CFontAmalgam& source = m_FontAmalgams[static_cast<int>(font)];
+    CFontAmalgam prepared;
+    for (int index = 0; index < source.GetCount(); ++index) {
+        CLinuxFont* face = source.GetFont(index);
+        // Blur and scanlines are measured in glyph pixels, so they grow with the face to keep its look.
+        CLinuxFont* scaledFace = CreateOrFindWin32Font(face->GetName(), face->GetTall() * scale, face->GetWeight(),
+            face->GetBlur() * scale, face->GetScanLines() * scale, face->GetFlags());
+#if defined(_WIN32)
+        // Windows keeps glyph widths, blur and drop shadow included, in signed chars; a wider face would wrap them.
+        constexpr int DropShadowPixels = 1;
+        const int widestCell =
+            scaledFace ? scaledFace->GetMaxCharWidth() + 2 * scaledFace->GetBlur() + DropShadowPixels : 0;
+        if (widestCell > SCHAR_MAX) {
+            scaledFace = nullptr;
+        }
+#endif
+        if (!scaledFace) {
+            copy.failed = true;
+            return 0;
+        }
+        prepared.AddFont(scaledFace, source.GetLowRange(index), source.GetHighRange(index));
+    }
+    if (prepared.GetCount() == 0) {
+        // The source has no faces yet; try again once it does.
+        return 0;
+    }
+    copy.font = CreateFont();
+    m_FontAmalgams[static_cast<int>(copy.font)].ReplaceRangesFrom(prepared);
+    return copy.font;
 }
 
 //-----------------------------------------------------------------------------

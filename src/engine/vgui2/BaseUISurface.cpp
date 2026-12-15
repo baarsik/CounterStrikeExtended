@@ -15,6 +15,7 @@
 #include "../../vgui2/vgui_surfacelib/vgui_key_translation.h"
 #include "../../vgui2/vgui_surfacelib/FontManager.h"
 #include "../../vgui2/vgui_surfacelib/FontTextureCache.h"
+#include "../../vgui2/vgui_surfacelib/LinuxFont.h"
 #include "../unicode_strtools.h"
 #include "../vgui/Dar.h"
 #include "../html/ichromehtmlwrapper.h"
@@ -40,6 +41,9 @@
 
 #include <cstdlib>
 #include "../sdl3_window.h"
+#if !defined( CSE_DEDICATED_ENGINE )
+#include "../hud_scale.h"
+#endif
 
 #if defined(__APPLE__)
 #include "../sys.h"
@@ -1236,6 +1240,7 @@ void BaseUISurface::DrawUnicodeChar( wchar_t ch )
 	GetCharABCwide( m_hCurrentFont, ch, a, b, c );
 
 	bool underlined = FontManager().GetFontUnderlined( m_hCurrentFont );
+	const bool drewMagnified = DrawMagnifiedHudChar( ch, x, y, false );
 	x += a;
 	int wide = b;
 	if ( underlined )
@@ -1244,14 +1249,21 @@ void BaseUISurface::DrawUnicodeChar( wchar_t ch )
 		x -= a;
 	}
 
-	int texture = 0;
-	float texCoords[4];
-	if ( !g_FontTextureCache.GetTextureForChar( m_hCurrentFont, ch, &texture, texCoords ) )
-		return;
-	if ( texture != -1 )
-		DrawSetTexture( texture );
+	if ( !drewMagnified )
+	{
+		int texture = 0;
+		float texCoords[4];
+		if ( !g_FontTextureCache.GetTextureForChar( m_hCurrentFont, ch, &texture, texCoords ) )
+		{
+			return;
+		}
+		if ( texture != -1 )
+		{
+			DrawSetTexture( texture );
+		}
 
-	DrawPrintChar( x, y, wide, tall, texCoords[0], texCoords[1], texCoords[2], texCoords[3] );
+		DrawPrintChar( x, y, wide, tall, texCoords[0], texCoords[1], texCoords[2], texCoords[3] );
+	}
 	x += wide;
 	if ( !underlined )
 		x += c;
@@ -1269,17 +1281,76 @@ void BaseUISurface::DrawUnicodeCharAdd( wchar_t ch )
 	int tall = GetFontTall( m_hCurrentFont );
 	int a, b, c;
 	GetCharABCwide( m_hCurrentFont, ch, a, b, c );
+	const bool drewMagnified = DrawMagnifiedHudChar( ch, x, y, true );
 	x += a;
 
+	if ( !drewMagnified )
+	{
+		int texture = 0;
+		float texCoords[4];
+		if ( !g_FontTextureCache.GetTextureForChar( m_hCurrentFont, ch, &texture, texCoords ) )
+		{
+			return;
+		}
+		if ( texture != -1 )
+		{
+			DrawSetTexture( texture );
+		}
+
+		_engineSurface->drawPrintCharAdd( x, y, b, tall, texCoords[0], texCoords[1], texCoords[2], texCoords[3] );
+	}
+	DrawSetTextPos( b + c + x, y );
+}
+
+bool BaseUISurface::DrawMagnifiedHudChar( wchar_t ch, int penX, int penY, bool additive )
+{
+#if defined( CSE_DEDICATED_ENGINE )
+	return false;
+#else
+	// A magnified HUD lays text out in canvas units with the font's own metrics, which the client measured. Each
+	// glyph is drawn instead from a copy of the font at the magnified size, rendered sharp where it lands rather
+	// than enlarged; the caller still advances the pen by the font's own widths.
+	const int scale = cse::hudscale::CanvasScale();
+	if ( scale <= 1 )
+	{
+		return false;
+	}
+	CFontManager& fonts = FontManager();
+	const vgui2::HFont magnified = fonts.GetScaledFont( m_hCurrentFont, scale );
+	CLinuxFont* face = magnified != 0 ? fonts.GetFontForChar( magnified, ch ) : nullptr;
 	int texture = 0;
 	float texCoords[4];
-	if ( !g_FontTextureCache.GetTextureForChar( m_hCurrentFont, ch, &texture, texCoords ) )
-		return;
-	if ( texture != -1 )
-		DrawSetTexture( texture );
+	if ( !face || !g_FontTextureCache.GetTextureForChar( magnified, ch, &texture, texCoords ) )
+	{
+		return false;
+	}
 
-	_engineSurface->drawPrintCharAdd( x, y, b, tall, texCoords[0], texCoords[1], texCoords[2], texCoords[3] );
-	DrawSetTextPos( b + c + x, y );
+	// The glyph cache stores the face's cell: the glyph's ink, or its whole advance for an underlined face. The
+	// widths come through the font manager, as Windows.h here renames CLinuxFont::GetCharABCWidths.
+	int a = 0;
+	int b = 0;
+	int c = 0;
+	fonts.GetCharABCwide( magnified, ch, a, b, c );
+	int x = penX * scale + a;
+	int wide = b;
+	if ( face->GetUnderlined() )
+	{
+		x = penX * scale;
+		wide = a + b + c;
+	}
+	// Put the copy's baseline where the font's own baseline lands once magnified; their ascents need not scale
+	// exactly.
+	const int y = ( penY + fonts.GetFontAscent( m_hCurrentFont, ch ) ) * scale - face->GetAscent();
+	if ( texture != -1 )
+	{
+		DrawSetTexture( texture );
+	}
+	// BaseUI initializes this adapter with the engine's EngineSurface007 factory instance.
+	static_cast<EngineSurface*>( _engineSurface )
+		->drawPrintCharScreenPixels( x, y, wide, face->GetHeight(), texCoords[0], texCoords[1], texCoords[2],
+			texCoords[3], scale, additive );
+	return true;
+#endif
 }
 
 bool BaseUISurface::setFullscreenMode( int, int, int )

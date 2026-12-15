@@ -84,6 +84,8 @@ public:
 	const char* GetName() { return m_szName; }
 #endif
 	int GetWeight() { return m_iWeight; }
+	int GetTall() { return m_iTall; }
+	int GetScanLines() { return m_iScanLines; }
 
 #if defined( _WIN32 )
 	void SetAsActiveFont( HDC__* hdc );

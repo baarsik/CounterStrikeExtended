@@ -187,6 +187,8 @@ public:
 	void GetHDProportionalBase( int& width, int& height ) override;
 	void SetHDProportionalBase( int width, int height ) override;
 
+	// Draws the glyph from a copy of the current font sized for the magnified HUD canvas, when there is one.
+	bool DrawMagnifiedHudChar( wchar_t ch, int penX, int penY, bool additive );
 	void InternalSolveTraverse( VPANEL panel );
 	void InternalThinkTraverse( VPANEL panel );
 	void InternalSchemeSettingsTraverse( VPANEL panel, bool forceApplyScheme );

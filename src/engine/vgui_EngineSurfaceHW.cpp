@@ -10,6 +10,7 @@ extern int cnttextures[2];
 #include "engine_image.h"
 #include "glquake.h"
 #include "gl_model.h"
+#include "hud_scale.h"
 #include "utlrbtree.h"
 #include "filesystem.h"
 #include "cvar.h"
@@ -77,7 +78,9 @@ void VGui_ViewportPaintBackground(int *extents) {
     GLBeginHud();
     if (cls.state == ca_active && cls.signon == 2) {
         AllowFog(0);
+        cse::hudscale::BeginHudRedraw();
         ClientDLL_HudRedraw(cl.intermission == 1);
+        cse::hudscale::EndHudRedraw();
         AllowFog(1);
     }
     if (!scr_drawloading && (cl.intermission != 1 || key_dest != key_game)) {
@@ -125,13 +128,16 @@ float RectCoordinateDifference(std::int32_t position, std::int32_t origin) {
 #endif
 }
 
-bool ScissorRect_TCoords(
-	int x0, int y0, int x1, int y1, float s0, float t0, float s1, float t1, RECT* output, TCoordRect* coordinates )
+namespace
+{
+// Clips a textured rectangle to clip, when given, and narrows its texture coordinates to the part that remains.
+bool ClipTexturedRect( const RECT* clip, int x0, int y0, int x1, int y1, float s0, float t0, float s1, float t1,
+	RECT* output, TCoordRect* coordinates )
 {
 	RECT source = { x0, y0, x1, y1 };
-	if ( g_bScissor )
+	if ( clip )
 	{
-		if ( !SurfaceIntersectRect( output, &g_ScissorRect, &source ) )
+		if ( !SurfaceIntersectRect( output, clip, &source ) )
 			return false;
 		if ( coordinates )
 		{
@@ -155,6 +161,14 @@ bool ScissorRect_TCoords(
 		}
 	}
 	return true;
+}
+}
+
+bool ScissorRect_TCoords(
+	int x0, int y0, int x1, int y1, float s0, float t0, float s1, float t1, RECT* output, TCoordRect* coordinates )
+{
+	return ClipTexturedRect( g_bScissor ? &g_ScissorRect : nullptr, x0, y0, x1, y1, s0, t0, s1, t1, output,
+		coordinates );
 }
 
 namespace
@@ -354,54 +368,81 @@ void EngineSurface::popMakeCurrent()
 
 extern int currenttexture;
 
-static void DrawTexturedQuad( const RECT& rectangle, const TCoordRect& coordinates )
+// A quad's edges in the units of the current projection, which on a magnified HUD canvas need not be whole.
+struct QuadEdges
 {
-    if (cse::render::SubmitBackendQuad({{static_cast<float>(rectangle.left), static_cast<float>(rectangle.top),
-        static_cast<float>(rectangle.right), static_cast<float>(rectangle.bottom)}},
+	float left;
+	float top;
+	float right;
+	float bottom;
+};
+
+namespace
+{
+QuadEdges EdgesOf( const RECT& rectangle )
+{
+	return { static_cast<float>( rectangle.left ), static_cast<float>( rectangle.top ),
+		static_cast<float>( rectangle.right ), static_cast<float>( rectangle.bottom ) };
+}
+
+void DrawTexturedQuad( const QuadEdges& edges, const TCoordRect& coordinates )
+{
+    if (cse::render::SubmitBackendQuad({{edges.left, edges.top, edges.right, edges.bottom}},
         {{coordinates.s0, coordinates.t0, coordinates.s1, coordinates.t1}})) {
         return;
     }
 
 	qglBegin( GL_QUADS );
 	qglTexCoord2f( coordinates.s0, coordinates.t0 );
-	qglVertex2f( static_cast<float>( rectangle.left ), static_cast<float>( rectangle.top ) );
+	qglVertex2f( edges.left, edges.top );
 	qglTexCoord2f( coordinates.s1, coordinates.t0 );
-	qglVertex2f( static_cast<float>( rectangle.right ), static_cast<float>( rectangle.top ) );
+	qglVertex2f( edges.right, edges.top );
 	qglTexCoord2f( coordinates.s1, coordinates.t1 );
-	qglVertex2f( static_cast<float>( rectangle.right ), static_cast<float>( rectangle.bottom ) );
+	qglVertex2f( edges.right, edges.bottom );
 	qglTexCoord2f( coordinates.s0, coordinates.t1 );
-	qglVertex2f( static_cast<float>( rectangle.left ), static_cast<float>( rectangle.bottom ) );
+	qglVertex2f( edges.left, edges.bottom );
 	qglEnd();
+}
+
+void DrawTexturedQuad( const RECT& rectangle, const TCoordRect& coordinates )
+{
+	DrawTexturedQuad( EdgesOf( rectangle ), coordinates );
+}
 }
 
 void EngineSurface::drawPrintChar( int x, int y, int wide, int tall, float s0, float t0, float s1, float t1 )
 {
-	constexpr int TEXT_VERTEX_BUFFER_CAPACITY = 256;
 	if ( _drawTextColor[3] == 255 )
 		return;
 	RECT rectangle;
 	TCoordRect coordinates;
 	if ( !ScissorRect_TCoords( x, y, x + wide, y + tall, s0, t0, s1, t1, &rectangle, &coordinates ) )
 		return;
+	queueTextQuad( EdgesOf( rectangle ), coordinates );
+}
+
+void EngineSurface::queueTextQuad( const QuadEdges& edges, const TCoordRect& coordinates )
+{
+	constexpr int TEXT_VERTEX_BUFFER_CAPACITY = 256;
 	if ( g_iVertexBufferEntriesUsed >= TEXT_VERTEX_BUFFER_CAPACITY )
 		drawFlushText();
 	int first = g_iVertexBufferEntriesUsed;
 	g_VertexBuffer[first].texcoords[0] = coordinates.s0;
 	g_VertexBuffer[first].texcoords[1] = coordinates.t0;
-	g_VertexBuffer[first].vertex[0] = static_cast<float>( rectangle.left );
-	g_VertexBuffer[first].vertex[1] = static_cast<float>( rectangle.top );
+	g_VertexBuffer[first].vertex[0] = edges.left;
+	g_VertexBuffer[first].vertex[1] = edges.top;
 	g_VertexBuffer[first + 1].texcoords[0] = coordinates.s1;
 	g_VertexBuffer[first + 1].texcoords[1] = coordinates.t0;
-	g_VertexBuffer[first + 1].vertex[0] = static_cast<float>( rectangle.right );
-	g_VertexBuffer[first + 1].vertex[1] = static_cast<float>( rectangle.top );
+	g_VertexBuffer[first + 1].vertex[0] = edges.right;
+	g_VertexBuffer[first + 1].vertex[1] = edges.top;
 	g_VertexBuffer[first + 2].texcoords[0] = coordinates.s1;
 	g_VertexBuffer[first + 2].texcoords[1] = coordinates.t1;
-	g_VertexBuffer[first + 2].vertex[0] = static_cast<float>( rectangle.right );
-	g_VertexBuffer[first + 2].vertex[1] = static_cast<float>( rectangle.bottom );
+	g_VertexBuffer[first + 2].vertex[0] = edges.right;
+	g_VertexBuffer[first + 2].vertex[1] = edges.bottom;
 	g_VertexBuffer[first + 3].texcoords[0] = coordinates.s0;
 	g_VertexBuffer[first + 3].texcoords[1] = coordinates.t1;
-	g_VertexBuffer[first + 3].vertex[0] = static_cast<float>( rectangle.left );
-	g_VertexBuffer[first + 3].vertex[1] = static_cast<float>( rectangle.bottom );
+	g_VertexBuffer[first + 3].vertex[0] = edges.left;
+	g_VertexBuffer[first + 3].vertex[1] = edges.bottom;
 	g_iVertexBufferEntriesUsed = first + 4;
 }
 
@@ -413,13 +454,53 @@ void EngineSurface::drawPrintCharAdd( int x, int y, int wide, int tall, float s0
 	TCoordRect coordinates;
 	if ( !ScissorRect_TCoords( x, y, x + wide, y + tall, s0, t0, s1, t1, &rectangle, &coordinates ) )
 		return;
+	drawAdditiveTextQuad( EdgesOf( rectangle ), coordinates );
+}
+
+void EngineSurface::drawPrintCharScreenPixels(
+	int x, int y, int wide, int tall, float s0, float t0, float s1, float t1, int scale, bool additive )
+{
+	if ( _drawTextColor[3] == 255 )
+		return;
+	// Clip as drawPrintChar does, with the glyph and the scissor both multiplied into screen pixels, where they stay
+	// whole numbers.
+	RECT scissor = {};
+	if ( g_bScissor )
+	{
+		scissor.left = g_ScissorRect.left * scale;
+		scissor.top = g_ScissorRect.top * scale;
+		scissor.right = g_ScissorRect.right * scale;
+		scissor.bottom = g_ScissorRect.bottom * scale;
+	}
+	RECT rectangle;
+	TCoordRect coordinates;
+	if ( !ClipTexturedRect( g_bScissor ? &scissor : nullptr, x, y, x + wide, y + tall, s0, t0, s1, t1, &rectangle,
+			 &coordinates ) )
+	{
+		return;
+	}
+	const float canvasScale = static_cast<float>( scale );
+	const QuadEdges edges = { rectangle.left / canvasScale, rectangle.top / canvasScale,
+		rectangle.right / canvasScale, rectangle.bottom / canvasScale };
+	if ( additive )
+	{
+		drawAdditiveTextQuad( edges, coordinates );
+	}
+	else
+	{
+		queueTextQuad( edges, coordinates );
+	}
+}
+
+void EngineSurface::drawAdditiveTextQuad( const QuadEdges& edges, const TCoordRect& coordinates )
+{
 	qglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 	qglBlendFunc( GL_SRC_ALPHA, GL_ONE );
 	qglEnable( GL_BLEND );
 	qglEnable( GL_ALPHA_TEST );
 	qglColor4ub( static_cast<GLubyte>( _drawTextColor[0] ), static_cast<GLubyte>( _drawTextColor[1] ),
 		static_cast<GLubyte>( _drawTextColor[2] ), static_cast<GLubyte>( ~_drawTextColor[3] ) );
-	DrawTexturedQuad( rectangle, coordinates );
+	DrawTexturedQuad( edges, coordinates );
 	qglDisable( GL_ALPHA_TEST );
 	qglDisable( GL_BLEND );
 }

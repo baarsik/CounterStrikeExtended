@@ -52,6 +52,8 @@ int CHudSniperScope::Draw(float)
 {
 	if ((g_iUser1 & ~OBS_IN_EYE) || gHUD.m_iFOV > 44)
 		return 1;
+	// The scope covers the whole screen and its proportional opening is in screen pixels.
+	const CHudScreenPixels screenPixels;
 	int bottom = ScreenHeight - ScreenHeight / 16;
 	int left = (ScreenWidth - ScreenHeight) / 2 + ScreenHeight / 16;
 	int top = ScreenHeight / 16;

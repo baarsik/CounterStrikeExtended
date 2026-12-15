@@ -435,10 +435,15 @@ int ScrollTextUp()
 int CHudSayText::GetTextPrintY()
 {
 	int y = ScreenHeight;
+	// The spectator bar is in screen pixels; the chat lines are drawn on the HUD canvas.
 	if ( g_iUser1 || gEngfuncs.IsSpectateOnly() )
-		y -= gViewPortInterface->GetSpectatorBottomBarHeight() + 4;
+	{
+		y -= gViewPortInterface->GetSpectatorBottomBarHeight() / gHUD.m_iHudScale + 4;
+	}
 	else
+	{
 		y -= (int)( gHUD.m_iFontHeight * 2.75 );
+	}
 	return y - ( MAX_LINES * line_height + (int)( line_height * 0.5 ) );
 }
 

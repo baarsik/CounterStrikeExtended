@@ -66,6 +66,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/host.cpp"
   "${CSE_SDK_DIR}/engine/host_cmd.cpp"
   "${CSE_SDK_DIR}/engine/hud.cpp"
+  "${CSE_SDK_DIR}/engine/hud_scale.cpp"
   "${CSE_SDK_DIR}/engine/info.cpp"
   "${CSE_SDK_DIR}/engine/interface.cpp"
   "${CSE_SDK_DIR}/engine/ipratelimit.cpp"

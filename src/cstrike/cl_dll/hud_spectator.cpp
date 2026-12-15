@@ -715,14 +715,20 @@ int CHudSpectator::Draw(float)
 		if ( m_vPlayerPos[i][2]<0 )	// marked as invisible ?
 			continue;
 
-		// check if name would be in inset window
+		// check if name would be in inset window; the inset is in screen pixels, the names on the HUD canvas
 		if ( m_pip->value != INSET_OFF )
 		{
-			if (	m_vPlayerPos[i][0] > m_OverviewData.insetWindowX &&
-					m_vPlayerPos[i][1] > m_OverviewData.insetWindowY &&
-					m_vPlayerPos[i][0] < m_OverviewData.insetWindowX + m_OverviewData.insetWindowWidth &&
-					m_vPlayerPos[i][1] < m_OverviewData.insetWindowY + m_OverviewData.insetWindowHeight
-				) continue;
+			const float insetLeft = (float)m_OverviewData.insetWindowX / gHUD.m_iHudScale;
+			const float insetTop = (float)m_OverviewData.insetWindowY / gHUD.m_iHudScale;
+			const float insetRight =
+				(float)( m_OverviewData.insetWindowX + m_OverviewData.insetWindowWidth ) / gHUD.m_iHudScale;
+			const float insetBottom =
+				(float)( m_OverviewData.insetWindowY + m_OverviewData.insetWindowHeight ) / gHUD.m_iHudScale;
+			if ( m_vPlayerPos[i][0] > insetLeft && m_vPlayerPos[i][1] > insetTop &&
+				m_vPlayerPos[i][0] < insetRight && m_vPlayerPos[i][1] < insetBottom )
+			{
+				continue;
+			}
 		}
 
 		if ( !g_PlayerInfoList[i + 1].name )

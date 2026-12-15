@@ -116,8 +116,9 @@ float* GetClientColor( int client )
 }
 
 namespace {
-// HUD rows are laid out in engine screen pixels; the style service and Smoked metrics use VGUI surface
-// pixels. They match in ordinary video modes, but the conversion keeps both spaces honest.
+// HUD rows are laid out on the HUD canvas; the style service and Smoked metrics use VGUI surface pixels.
+// The canvas is the surface divided by the HUD scale, and everything drawn on it is magnified by that scale,
+// so metrics convert through the canvas-sized surface and only the backdrop is placed in whole surface pixels.
 void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int top, int right, int height,
     int pitch) {
     const auto* style = cse::ui::ControlsStyle();
@@ -131,11 +132,13 @@ void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int t
     if (surfaceWide <= 0 || surfaceTall <= 0) {
         return;
     }
-    const auto toHudX = [surfaceWide](int value) {
-        return static_cast<int>(std::lround(static_cast<double>(value) * ScreenWidth / surfaceWide));
+    const int canvasWide = surfaceWide / gHUD.m_iHudScale;
+    const int canvasTall = surfaceTall / gHUD.m_iHudScale;
+    const auto toHudX = [canvasWide](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * ScreenWidth / canvasWide));
     };
-    const auto toHudY = [surfaceTall](int value) {
-        return static_cast<int>(std::lround(static_cast<double>(value) * ScreenHeight / surfaceTall));
+    const auto toHudY = [canvasTall](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * ScreenHeight / canvasTall));
     };
     const auto pill = cse::ui::KillfeedPill(left, top, right, height, pitch,
         toHudX(vgui2::smoked::Pixels(cse::ui::KillfeedPaddingX)),
@@ -153,7 +156,8 @@ void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int t
     const cse::ui::BackdropRect clip{0, 0, surfaceWide, surfaceTall};
     const int surfaceRadius = vgui2::smoked::Pixels(cse::ui::ControlRadius);
     // Until the shared scene has been captured, the row keeps its Original look instead of an opaque fill.
-    if (!style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, static_cast<float>(surfaceRadius))) {
+    const float backdropRadius = static_cast<float>(surfaceRadius * gHUD.m_iHudScale);
+    if (!style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, backdropRadius)) {
         return;
     }
     const float radius = static_cast<float>(toHudX(surfaceRadius));
@@ -177,19 +181,22 @@ bool GetKillfeedIconSize(int texture, int& wide, int& tall) {
 }
 
 // Status icons are white with coverage in alpha, so an additive draw in the weapon tint matches the stock
-// palette sprites drawn by SPR_DrawAdditive. Coordinates convert from HUD to VGUI surface pixels as above.
+// palette sprites drawn by SPR_DrawAdditive. Surface draws during the HUD redraw land on the HUD canvas, so
+// coordinates convert from HUD units to the canvas-sized surface as above.
 void DrawKillfeedIcon(int texture, int x, int y, int wide, int tall, int r, int g, int b) {
     int surfaceWide = 0;
     int surfaceTall = 0;
     vgui2::surface()->GetScreenSize(surfaceWide, surfaceTall);
-    if (surfaceWide <= 0 || surfaceTall <= 0 || ScreenWidth <= 0 || ScreenHeight <= 0) {
+    const int canvasWide = surfaceWide / gHUD.m_iHudScale;
+    const int canvasTall = surfaceTall / gHUD.m_iHudScale;
+    if (canvasWide <= 0 || canvasTall <= 0 || ScreenWidth <= 0 || ScreenHeight <= 0) {
         return;
     }
-    const auto toSurfaceX = [surfaceWide](int value) {
-        return static_cast<int>(std::lround(static_cast<double>(value) * surfaceWide / ScreenWidth));
+    const auto toSurfaceX = [canvasWide](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * canvasWide / ScreenWidth));
     };
-    const auto toSurfaceY = [surfaceTall](int value) {
-        return static_cast<int>(std::lround(static_cast<double>(value) * surfaceTall / ScreenHeight));
+    const auto toSurfaceY = [canvasTall](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * canvasTall / ScreenHeight));
     };
     constexpr int opaque = 255;
     vgui2::surface()->DrawSetTexture(texture);
@@ -240,9 +247,12 @@ void CHudDeathNotice::InitHUDData()
 
 int CHudDeathNotice::GetDeathNoticeY()
 {
+	// Both are in screen pixels; the notices are drawn on the HUD canvas.
 	if ( g_iUser1 || gEngfuncs.IsSpectateOnly() )
-		return gViewPortInterface->GetSpectatorTopBarHeight();
-	return m_iDeathNoticeTop;
+	{
+		return gViewPortInterface->GetSpectatorTopBarHeight() / gHUD.m_iHudScale;
+	}
+	return m_iDeathNoticeTop / gHUD.m_iHudScale;
 }
 
 int CHudDeathNotice::Draw( float time )
@@ -250,6 +260,17 @@ int CHudDeathNotice::Draw( float time )
 	int top = GetDeathNoticeY();
 	if ( gViewPortInterface->IsTutorTextWindowOpen() )
 		return 1;
+    // The gaps are proportional to the screen, so on a scaled HUD canvas they keep their size on screen; rows
+    // only move apart as far as the magnified text and sprites need.
+    const int gapRight = m_iDeathNoticeGapRight / gHUD.m_iHudScale;
+    const int textGap = m_iDeathTextGap / gHUD.m_iHudScale;
+    int rowPitch = m_iDeathNoticeGap / gHUD.m_iHudScale;
+    if (gHUD.m_iHudScale > 1) {
+        int lineWidth = 0;
+        int lineHeight = 0;
+        GetConsoleStringSize("|", &lineWidth, &lineHeight);
+        rowPitch = (std::max)(rowPitch, (std::max)(lineHeight, gHUD.GetSpriteHeight(m_HUD_d_skull)) + textGap);
+    }
     const int limit = TrimDeathNotices();
 	for ( int i = 0; i < limit; i++ )
 	{
@@ -268,15 +289,15 @@ int CHudDeathNotice::Draw( float time )
 			notice.flDisplayTime = end;
 		if ( !gViewPortInterface || !gViewPortInterface->AllowedToPrintText() )
 			continue;
-		int y = top + i * m_iDeathNoticeGap;
+		int y = top + i * rowPitch;
 		int id = notice.iId == -1 ? m_HUD_d_skull : notice.iId;
         int victimWidth = 0;
         int textHeight = 0;
         GetConsoleStringSize(notice.szVictim, &victimWidth, &textHeight);
         int x = ScreenWidth - victimWidth - gHUD.GetSpriteWidth(id)
-            - m_iDeathNoticeGapRight - m_iDeathTextGap;
+            - gapRight - textGap;
 		if ( notice.iHeadShotId >= 0 )
-			x -= gHUD.GetSpriteWidth( notice.iHeadShotId ) + m_iDeathTextGap;
+			x -= gHUD.GetSpriteWidth( notice.iHeadShotId ) + textGap;
         // Status badges follow the weapon and headshot sprites. Each uses the largest icon no taller than the
         // weapon sprite (the smallest when none fits), or its label when no icon loaded.
         const int weaponHeight = gHUD.GetSpriteHeight(id);
@@ -309,11 +330,11 @@ int CHudDeathNotice::Draw( float time )
             if (!badge.texture) {
                 badge.wide = ConsoleStringLen(badge.label);
             }
-            rarityWidth += badge.wide + m_iDeathTextGap;
+            rarityWidth += badge.wide + textGap;
         }
         char visibleAssistant[sizeof(notice.szAssistant)];
         strcpy(visibleAssistant, notice.szAssistant);
-        const int killerWidth = notice.iSuicide ? 0 : ConsoleStringLen(notice.szKiller) + m_iDeathTextGap;
+        const int killerWidth = notice.iSuicide ? 0 : ConsoleStringLen(notice.szKiller) + textGap;
         int optionalWidth = x - killerWidth;
         if (optionalWidth < 0) {
             optionalWidth = 0;
@@ -322,7 +343,7 @@ int CHudDeathNotice::Draw( float time )
             const int rarityBudget = visibleAssistant[0] ? optionalWidth / 2 : optionalWidth;
             while (badgeCount > 0 && rarityWidth > rarityBudget) {
                 --badgeCount;
-                rarityWidth -= badges[badgeCount].wide + m_iDeathTextGap;
+                rarityWidth -= badges[badgeCount].wide + textGap;
             }
             const int assistantBudget = optionalWidth - rarityWidth;
             constexpr unsigned char kUtf8ContinuationMask = 0xc0;
@@ -342,7 +363,7 @@ int CHudDeathNotice::Draw( float time )
         }
         x -= rarityWidth;
         if (!notice.iSuicide) {
-            x -= ConsoleStringLen(notice.szKiller) + m_iDeathTextGap;
+            x -= ConsoleStringLen(notice.szKiller) + textGap;
             x -= ConsoleStringLen(visibleAssistant);
         }
         // The pill covers the whole row, from the killer (or weapon for a suicide) to the victim's last glyph.
@@ -355,8 +376,8 @@ int CHudDeathNotice::Draw( float time )
                 rowHeight = (std::max)(rowHeight, badges[index].tall);
             }
         }
-        DrawKillfeedGlass(notice.involvement, x, y, ScreenWidth - m_iDeathNoticeGapRight, rowHeight,
-            m_iDeathNoticeGap);
+        DrawKillfeedGlass(notice.involvement, x, y, ScreenWidth - gapRight, rowHeight,
+            rowPitch);
 		if ( !notice.iSuicide )
 		{
 			if ( notice.KillerColor )
@@ -369,7 +390,7 @@ int CHudDeathNotice::Draw( float time )
                 }
                 x = DrawConsoleString(x, y, visibleAssistant);
             }
-            x += m_iDeathTextGap;
+            x += textGap;
 		}
 		int r = notice.iTeamKill ? 10 : 255;
 		int g = notice.iTeamKill ? 240 : 80;
@@ -384,7 +405,7 @@ int CHudDeathNotice::Draw( float time )
             weaponY += (textHeight - weaponHeight) / spriteCenterDivisor;
         }
         SPR_DrawAdditive(0, x, weaponY, &gHUD.GetSpriteRect(id));
-		x += gHUD.GetSpriteWidth( id ) + m_iDeathTextGap;
+		x += gHUD.GetSpriteWidth( id ) + textGap;
 		if ( notice.iHeadShotId >= 0 )
 		{
 			SPR_Set( gHUD.GetSprite( notice.iHeadShotId ), r, g, b );
@@ -394,7 +415,7 @@ int CHudDeathNotice::Draw( float time )
                 headshotY += (textHeight - headshotHeight) / spriteCenterDivisor;
             }
             SPR_DrawAdditive(0, x, headshotY, &gHUD.GetSpriteRect(notice.iHeadShotId));
-			x += gHUD.GetSpriteWidth( notice.iHeadShotId ) + m_iDeathTextGap;
+			x += gHUD.GetSpriteWidth( notice.iHeadShotId ) + textGap;
 		}
         for (int index = 0; index < badgeCount; ++index) {
             const KillfeedBadge& badge = badges[index];
@@ -408,7 +429,7 @@ int CHudDeathNotice::Draw( float time )
                 gEngfuncs.pfnDrawSetTextColor(g_ColorYellow[0], g_ColorYellow[1], g_ColorYellow[2]);
                 DrawConsoleString(x, y, badge.label);
             }
-            x += badge.wide + m_iDeathTextGap;
+            x += badge.wide + textGap;
         }
 		if ( !notice.iNonPlayerKill )
 		{

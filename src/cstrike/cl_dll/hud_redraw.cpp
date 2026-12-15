@@ -53,8 +53,7 @@ Queue::~Queue()
 
 void CHud::Think()
 {
-	m_scrinfo.iSize = sizeof( m_scrinfo );
-	gEngfuncs.pfnGetScreenInfo( &m_scrinfo );
+	UpdateScreenInfo();
 	for ( HUDLIST* item = m_pHudList; item; item = item->pNext )
 	{
 		if ( item->p->m_iFlags & HUD_ACTIVE )
@@ -98,6 +97,7 @@ int CHud::Redraw( float time, int intermission )
 	static float m_flShotTime;
 	static float flLastSensivity = -1;
 	static float flSensitivityUpdateTime;
+	BeginRedrawCanvas();
 	m_fOldTime = m_flTime;	// save time of previous redraw
 	m_flTime = time;
 	m_flTimeDelta = (double)m_flTime - m_fOldTime;

@@ -65,6 +65,21 @@ int CFontAmalgam::GetCount()
 	return m_Fonts.Count();
 }
 
+CLinuxFont* CFontAmalgam::GetFont( int index )
+{
+	return m_Fonts[index].font;
+}
+
+int CFontAmalgam::GetLowRange( int index )
+{
+	return m_Fonts[index].lowRange;
+}
+
+int CFontAmalgam::GetHighRange( int index )
+{
+	return m_Fonts[index].highRange;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: returns the maximum width of a character in a font
 //-----------------------------------------------------------------------------

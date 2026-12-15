@@ -36,6 +36,9 @@ public:
 	bool AddGlyphSetToFont( vgui2::HFont font, const char* name, int tall, int weight, int blur, int scanlines,
 		int flags );
 	vgui2::HFont GetFontByName( const char* name );
+	// A copy of the font with every face at scale times its size, made on first use, or 0 when one cannot be
+	// made. The copy has its own handle, and a new one once the source font changes.
+	vgui2::HFont GetScaledFont( vgui2::HFont font, int scale );
 
 	void GetCharABCwide( vgui2::HFont font, int ch, int& a, int& b, int& c );
 	int GetFontTall( vgui2::HFont font );

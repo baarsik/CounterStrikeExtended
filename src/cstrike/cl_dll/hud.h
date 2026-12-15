@@ -584,6 +584,9 @@ public:
 // Looks up the optional engine night vision service; a null factory or an older engine leaves Classic only.
 void NightVision_SetEngineFactory(CreateInterfaceFn factory);
 
+// Looks up the optional engine HUD scale service; without it hud_scale has no effect and the HUD stays at 1.
+void HudScale_SetEngineFactory(CreateInterfaceFn factory);
+
 class CHudScenarioStatus : public CHudBase
 {
 public:
@@ -726,7 +729,13 @@ public:
 	CHudScenarioStatus m_scenarioStatus;
 	CHudSniperScope m_sniperScope;
 	CHudVGUI2Print m_VGUI2Print;
+	// The HUD canvas: the screen size divided by m_iHudScale, which ScreenWidth and ScreenHeight report.
 	SCREENINFO m_scrinfo;
+	// Screen pixels per HUD canvas unit, from hud_scale.
+	int m_iHudScale;
+	// The screen size in pixels, for VGUI panels and for drawing in screen pixels.
+	int m_iScreenPixelWidth;
+	int m_iScreenPixelHeight;
 	int m_iWeaponBits;
 	bool m_fPlayerDead;
 	int m_iIntermission;
@@ -766,6 +775,12 @@ public:
 	void VidInit();
 	void Think();
 	int Redraw( float time, int intermission );
+	// Reads the screen size and divides it into the HUD canvas.
+	void UpdateScreenInfo();
+	// Starts a redraw on the HUD canvas; call before anything in the redraw draws.
+	void BeginRedrawCanvas();
+	// Switches HUD drawing between whole screen pixels and the HUD canvas within a redraw.
+	void DrawInScreenPixels( bool screenPixels );
 	int UpdateClientData( client_data_t* data, float time );
 	int MsgFunc_Damage( const char* name, int size, void* buffer );
 	int MsgFunc_GameMode( const char* name, int size, void* buffer );
@@ -798,6 +813,17 @@ public:
 };
 
 extern CHud gHUD;
+
+// For its lifetime inside a HUD redraw, drawing uses whole screen pixels and ScreenWidth and ScreenHeight report
+// the screen size. For overlays sized in screen pixels, such as the crosshair and the sniper scope.
+class CHudScreenPixels
+{
+public:
+	CHudScreenPixels() { gHUD.DrawInScreenPixels( true ); }
+	~CHudScreenPixels() { gHUD.DrawInScreenPixels( false ); }
+	CHudScreenPixels( const CHudScreenPixels& ) = delete;
+	CHudScreenPixels& operator=( const CHudScreenPixels& ) = delete;
+};
 extern int g_iPlayerClass;
 extern int g_iTeamNumber;
 extern int g_iUser1, g_iUser2, g_iUser3;

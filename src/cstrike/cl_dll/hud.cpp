@@ -38,6 +38,8 @@
 #include "vgui/ISurface.h"
 #include "vgui/IScheme.h"
 #include "../../engine/controls.h"
+#include "../../public/hud_scale_api.h"
+#include <algorithm>
 #include "../../vgui2/controls/controls.h"
 
 hud_player_info_t g_PlayerInfoList[MAX_PLAYERS + 1];	   // player info from the engine
@@ -66,6 +68,42 @@ const char* GetStringTeamColor( int team );
 void StudioSetShadowSprite( int sprite );
 void ShowCareerMatchEndMenu( int ctWins, int tWins, int neededWins, int winBy, int roundResult );
 void ShowCareerRoundEndMenu( int ctWins, int tWins, int neededWins, int winBy, int roundResult );
+
+namespace
+{
+const cse::hudscale::HudScaleApi* hudScaleApi = nullptr;
+cvar_t* hud_scale = nullptr;
+
+// hud_scale below 1 picks the largest scale that keeps the canvas at least this tall.
+constexpr int AutoScaleCanvasHeight = 720;
+// The HUD lays out against 640x480 at least, so a scaled canvas keeps the 640 sprite set.
+constexpr int MinimumCanvasWidth = 640;
+constexpr int MinimumCanvasHeight = 480;
+
+// Whole screen pixels per HUD canvas unit for a screen of width by height.
+int HudScaleFor( float requested, int width, int height )
+{
+	const int largest = ( std::min )( { width / MinimumCanvasWidth, height / MinimumCanvasHeight,
+		cse::hudscale::MaximumScale } );
+	if ( largest <= 1 )
+	{
+		return 1;
+	}
+	const int scale = requested >= 1.0f ? static_cast<int>( ( std::min )( requested, static_cast<float>( largest ) ) )
+		: height / AutoScaleCanvasHeight;
+	if ( scale < 1 )
+	{
+		return 1;
+	}
+	return scale < largest ? scale : largest;
+}
+
+// Canvas units across a screen side, rounded up so the canvas reaches the last screen pixel.
+int CanvasSize( int screenPixels, int scale )
+{
+	return ( screenPixels + scale - 1 ) / scale;
+}
+} // namespace
 
 class CCStrikeVoiceStatusHelper : public IVoiceStatusHelper
 {
@@ -511,6 +549,7 @@ void CHud::Init()
 		TheBuyPresets = new BuyPresetManager;
 	TheBuyPresets->ResetItems();
 	gEngfuncs.pfnRegisterVariable( "hud_takesshots", "0", FCVAR_ARCHIVE );
+	hud_scale = gEngfuncs.pfnRegisterVariable( "hud_scale", "0", FCVAR_ARCHIVE );
 	m_iLogo = 0;
 	m_iFOV = 0;
 	m_bShowTimer = true;
@@ -596,11 +635,49 @@ void CHud::Init()
 	g_SmokePuffQueue.m_flDuration = 1;
 }
 
+void HudScale_SetEngineFactory(CreateInterfaceFn factory)
+{
+	hudScaleApi = cse::hudscale::QueryHudScale( factory );
+}
+
+void CHud::UpdateScreenInfo()
+{
+	m_scrinfo.iSize = sizeof( m_scrinfo );
+	gEngfuncs.pfnGetScreenInfo( &m_scrinfo );
+	m_iScreenPixelWidth = m_scrinfo.iWidth;
+	m_iScreenPixelHeight = m_scrinfo.iHeight;
+	m_iHudScale = hudScaleApi && hud_scale ? HudScaleFor( hud_scale->value, m_scrinfo.iWidth, m_scrinfo.iHeight ) : 1;
+	m_scrinfo.iWidth = CanvasSize( m_iScreenPixelWidth, m_iHudScale );
+	m_scrinfo.iHeight = CanvasSize( m_iScreenPixelHeight, m_iHudScale );
+}
+
+void CHud::BeginRedrawCanvas()
+{
+	UpdateScreenInfo();
+	if ( m_iHudScale > 1 && !hudScaleApi->SetCanvasScale( m_iHudScale ) )
+	{
+		gEngfuncs.Con_DPrintf( "hud_scale: the engine refused a HUD canvas scale of %d\n", m_iHudScale );
+		hudScaleApi = nullptr;
+		UpdateScreenInfo();
+	}
+}
+
+void CHud::DrawInScreenPixels( bool screenPixels )
+{
+	if ( m_iHudScale <= 1 )
+	{
+		return;
+	}
+	const int scale = screenPixels ? 1 : m_iHudScale;
+	hudScaleApi->SetCanvasScale( scale );
+	m_scrinfo.iWidth = CanvasSize( m_iScreenPixelWidth, scale );
+	m_scrinfo.iHeight = CanvasSize( m_iScreenPixelHeight, scale );
+}
+
 void CHud::VidInit()
 {
     NativeRadar_VidInit();
-	m_scrinfo.iSize = sizeof( m_scrinfo );
-	gEngfuncs.pfnGetScreenInfo( &m_scrinfo );
+	UpdateScreenInfo();
 	if ( g_pParticleMan )
 		g_pParticleMan->ResetParticles();
 
@@ -695,7 +772,8 @@ void CHud::VidInit()
 #if defined( _MSC_VER )
 #pragma warning( suppress : 26495 )
 #endif
-CHud::CHud() : m_pHudList( NULL ), m_iSpriteCount( 0 )
+CHud::CHud() : m_pHudList( NULL ), m_iSpriteCount( 0 ), m_iHudScale( 1 ), m_iScreenPixelWidth( 0 ),
+	m_iScreenPixelHeight( 0 )
 {
 }
 
