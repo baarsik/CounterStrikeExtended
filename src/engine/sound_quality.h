@@ -1,8 +1,9 @@
 #pragma once
 
 // Mixer quality processing shared by the software mixer and its native fixtures. Classic keeps the original
-// mixer's output; High replaces its nearest-sample rate conversion, its 11 kHz to 22 kHz averaging and its hard
-// output clipping with filtered equivalents. None of it depends on engine globals.
+// mixer's output; High replaces its nearest-sample rate conversion of non-native rates with a filtered one and its
+// hard output clipping with a peak limiter. Both double the 11 kHz paint rate the original way, by averaging, since
+// filtering that step removes the top end the 11 kHz sounds rely on. None of it depends on engine globals.
 
 #include <algorithm>
 #include <array>
@@ -24,93 +25,6 @@ inline MixQuality MixQualityFromCvar(float value) {
     constexpr float HighQualityValue = 1.0f;
     return value >= HighQualityValue ? MixQuality::High : MixQuality::Classic;
 }
-
-// Doubles the mixer's 11025 Hz paint rate. Each input tick produces the interpolated point halfway to the
-// previous sample followed by the sample itself, the same order as the original averaging, delayed by
-// TapsPerSide - 1 ticks (about 1 ms) so the filter can see the samples after the midpoint.
-template <typename Pair, int MaxBlock>
-class HalfbandUpsampler {
-public:
-    static constexpr int TapsPerSide = 12;
-    static constexpr int HistoryLength = 2 * TapsPerSide - 1;
-    static constexpr int DelayTicks = TapsPerSide - 1;
-    // The same delay counted in output samples, which the 22 kHz layer needs to line up with this one.
-    static constexpr int OutputDelaySamples = 2 * DelayTicks;
-
-    void Reset() {
-        scratch_.fill(Pair{});
-    }
-
-    // Writes 2 * count pairs. The output may alias the input.
-    void Upsample(const Pair *input, int count, Pair *output) {
-        count = (std::clamp)(count, 0, MaxBlock);
-        std::copy(input, input + count, scratch_.begin() + HistoryLength);
-        for (int tick = 0; tick < count; ++tick) {
-            // The delayed sample this tick emits; the interpolated midpoint lies just before it.
-            const int centre = tick + HistoryLength - DelayTicks;
-            Pair midpoint;
-            midpoint.left = Interpolate(centre, &Pair::left);
-            midpoint.right = Interpolate(centre, &Pair::right);
-            output[2 * tick] = midpoint;
-            output[2 * tick + 1] = scratch_[centre];
-        }
-        KeepHistory(count);
-    }
-
-    // Keeps the history current while Classic averages instead, so switching back needs no warm-up.
-    void Remember(const Pair *input, int count) {
-        count = (std::clamp)(count, 0, MaxBlock);
-        std::copy(input, input + count, scratch_.begin() + HistoryLength);
-        KeepHistory(count);
-    }
-
-private:
-    // Kaiser-windowed (beta 6) half-sample sinc taps in Q15, nearest first, each side summing to exactly one
-    // half. At 11025 Hz they pass up to 4.5 kHz within 0.01 dB and hold images at least 61 dB down there; the
-    // original two-point average loses 3.9 dB at 4.5 kHz and leaves images 9 dB down.
-    static constexpr int CoefficientBits = 15;
-    static constexpr std::array<std::int32_t, TapsPerSide> Coefficients = {
-        20769, -6664, 3702, -2351, 1557, -1036, 676, -425, 253, -139, 67, -25,
-    };
-
-    int Interpolate(int centre, int Pair::*component) const {
-        constexpr std::int64_t RoundingBias = std::int64_t{1} << (CoefficientBits - 1);
-        std::int64_t sum = 0;
-        for (int tap = 0; tap < TapsPerSide; ++tap) {
-            const std::int64_t before = scratch_[centre - 1 - tap].*component;
-            const std::int64_t after = scratch_[centre + tap].*component;
-            sum += Coefficients[tap] * (before + after);
-        }
-        return static_cast<int>((sum + RoundingBias) >> CoefficientBits);
-    }
-
-    // The newest HistoryLength samples move to the front, ahead of the next block.
-    void KeepHistory(int count) {
-        std::copy(scratch_.begin() + count, scratch_.begin() + count + HistoryLength, scratch_.begin());
-    }
-
-    std::array<Pair, HistoryLength + MaxBlock> scratch_{};
-};
-
-// Fixed delay line, so sounds mixed straight at 22 kHz line up with the 11 kHz layer the upsampler delays.
-template <typename Pair, int Delay, int MaxBlock>
-class PairDelay {
-public:
-    void Reset() {
-        scratch_.fill(Pair{});
-    }
-
-    // Replaces count pairs with the pairs Delay positions earlier in the stream.
-    void Process(Pair *samples, int count) {
-        count = (std::clamp)(count, 0, MaxBlock);
-        std::copy(samples, samples + count, scratch_.begin() + Delay);
-        std::copy(scratch_.begin(), scratch_.begin() + count, samples);
-        std::copy(scratch_.begin() + count, scratch_.begin() + count + Delay, scratch_.begin());
-    }
-
-private:
-    std::array<Pair, Delay + MaxBlock> scratch_{};
-};
 
 // Stereo-linked peak limiter for the final 16-bit transfer. Samples within the ceiling are returned unchanged; a
 // peak above it lowers the gain at once so it lands on the ceiling, and the gain then recovers smoothly.
