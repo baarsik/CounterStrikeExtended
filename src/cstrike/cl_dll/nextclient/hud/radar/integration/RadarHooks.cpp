@@ -175,6 +175,10 @@ void RadarHooks_InvalidateGlyphMetrics() {
     g_TextBuffer.InvalidateGlyphMetrics();
 }
 
+bool RadarHooks_SetTextPassthrough(bool on) {
+    return HudTextZone_SetPassthrough(on);
+}
+
 bool RadarHooks_IsScoreboardVisible() {
     return gViewPortInterface && gViewPortInterface->IsScoreBoardVisible();
 }

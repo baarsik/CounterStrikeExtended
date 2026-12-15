@@ -21,6 +21,7 @@
 #include "parsemsg.h"
 #include "death_message_extra.h"
 #include "nextclient/hud/radar/integration/RadarHooks.h"
+#include "../../public/hud_scale_api.h"
 #include "../public/game_controls/iviewport.h"
 #include "vgui/IScheme.h"
 #include "../../vgui2/controls/controls.h"
@@ -116,9 +117,27 @@ float* GetClientColor( int client )
 }
 
 namespace {
-// HUD rows are laid out on the HUD canvas; the style service and Smoked metrics use VGUI surface pixels.
-// The canvas is the surface divided by the HUD scale, and everything drawn on it is magnified by that scale,
-// so metrics convert through the canvas-sized surface and only the backdrop is placed in whole surface pixels.
+// The radar's text zone replays buffered HUD text on the HUD canvas at the end of the redraw. The kill feed draws
+// at its own scale, so its text bypasses the zone while it draws.
+class KillfeedTextPassthrough {
+public:
+    KillfeedTextPassthrough() : previous_(RadarHooks_SetTextPassthrough(true)) {
+    }
+
+    ~KillfeedTextPassthrough() {
+        RadarHooks_SetTextPassthrough(previous_);
+    }
+
+    KillfeedTextPassthrough(const KillfeedTextPassthrough&) = delete;
+    KillfeedTextPassthrough& operator=(const KillfeedTextPassthrough&) = delete;
+
+private:
+    bool previous_;
+};
+
+// Kill feed rows are laid out on a canvas of the screen divided by the kill feed's scale; the style service and
+// Smoked metrics use VGUI surface pixels. Everything drawn on the canvas is magnified by that scale, so metrics
+// convert through the canvas-sized surface and only the backdrop is placed in whole surface pixels.
 void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int top, int right, int height,
     int pitch) {
     const auto* style = cse::ui::ControlsStyle();
@@ -132,8 +151,8 @@ void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int t
     if (surfaceWide <= 0 || surfaceTall <= 0) {
         return;
     }
-    const int canvasWide = surfaceWide / gHUD.m_iHudScale;
-    const int canvasTall = surfaceTall / gHUD.m_iHudScale;
+    const int canvasWide = surfaceWide / gHUD.m_iCanvasScale;
+    const int canvasTall = surfaceTall / gHUD.m_iCanvasScale;
     const auto toHudX = [canvasWide](int value) {
         return static_cast<int>(std::lround(static_cast<double>(value) * ScreenWidth / canvasWide));
     };
@@ -156,7 +175,7 @@ void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int t
     const cse::ui::BackdropRect clip{0, 0, surfaceWide, surfaceTall};
     const int surfaceRadius = vgui2::smoked::Pixels(cse::ui::ControlRadius);
     // Until the shared scene has been captured, the row keeps its Original look instead of an opaque fill.
-    const float backdropRadius = static_cast<float>(surfaceRadius * gHUD.m_iHudScale);
+    const float backdropRadius = static_cast<float>(surfaceRadius * gHUD.m_iCanvasScale);
     if (!style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, backdropRadius)) {
         return;
     }
@@ -181,14 +200,14 @@ bool GetKillfeedIconSize(int texture, int& wide, int& tall) {
 }
 
 // Status icons are white with coverage in alpha, so an additive draw in the weapon tint matches the stock
-// palette sprites drawn by SPR_DrawAdditive. Surface draws during the HUD redraw land on the HUD canvas, so
-// coordinates convert from HUD units to the canvas-sized surface as above.
+// palette sprites drawn by SPR_DrawAdditive. Surface draws during the HUD redraw land on the current canvas, so
+// coordinates convert from canvas units to the canvas-sized surface as above.
 void DrawKillfeedIcon(int texture, int x, int y, int wide, int tall, int r, int g, int b) {
     int surfaceWide = 0;
     int surfaceTall = 0;
     vgui2::surface()->GetScreenSize(surfaceWide, surfaceTall);
-    const int canvasWide = surfaceWide / gHUD.m_iHudScale;
-    const int canvasTall = surfaceTall / gHUD.m_iHudScale;
+    const int canvasWide = surfaceWide / gHUD.m_iCanvasScale;
+    const int canvasTall = surfaceTall / gHUD.m_iCanvasScale;
     if (canvasWide <= 0 || canvasTall <= 0 || ScreenWidth <= 0 || ScreenHeight <= 0) {
         return;
     }
@@ -247,25 +266,45 @@ void CHudDeathNotice::InitHUDData()
 
 int CHudDeathNotice::GetDeathNoticeY()
 {
-	// Both are in screen pixels; the notices are drawn on the HUD canvas.
+	// Both are in screen pixels; the notices are drawn on the kill feed's canvas.
 	if ( g_iUser1 || gEngfuncs.IsSpectateOnly() )
 	{
-		return gViewPortInterface->GetSpectatorTopBarHeight() / gHUD.m_iHudScale;
+		return gViewPortInterface->GetSpectatorTopBarHeight() / gHUD.m_iCanvasScale;
 	}
-	return m_iDeathNoticeTop / gHUD.m_iHudScale;
+	return m_iDeathNoticeTop / gHUD.m_iCanvasScale;
+}
+
+int CHudDeathNotice::IconScale() {
+    int lineWidth = 0;
+    int lineHeight = 0;
+    {
+        const CHudScreenPixels screenPixels;
+        GetConsoleStringSize("|", &lineWidth, &lineHeight);
+    }
+    const int skullHeight = gHUD.GetSpriteHeight(m_HUD_d_skull);
+    if (skullHeight <= 0) {
+        return 1;
+    }
+    // The whole number that brings the sprites nearest the height of a line of text, so they stay sharp and
+    // match it.
+    const int nearest = (lineHeight + skullHeight / 2) / skullHeight;
+    return (std::max)(1, (std::min)(nearest, cse::hudscale::MaximumScale));
 }
 
 int CHudDeathNotice::Draw( float time )
 {
-	int top = GetDeathNoticeY();
 	if ( gViewPortInterface->IsTutorTextWindowOpen() )
 		return 1;
-    // The gaps are proportional to the screen, so on a scaled HUD canvas they keep their size on screen; rows
-    // only move apart as far as the magnified text and sprites need.
-    const int gapRight = m_iDeathNoticeGapRight / gHUD.m_iHudScale;
-    const int textGap = m_iDeathTextGap / gHUD.m_iHudScale;
-    int rowPitch = m_iDeathNoticeGap / gHUD.m_iHudScale;
-    if (gHUD.m_iHudScale > 1) {
+    const CHudDrawScale killfeedScale(IconScale());
+    const KillfeedTextPassthrough textPassthrough;
+    const int scale = gHUD.m_iCanvasScale;
+    int top = GetDeathNoticeY();
+    // The gaps are proportional to the screen, so on a scaled canvas they keep their size on screen; rows only
+    // move apart as far as the text and the magnified sprites need.
+    const int gapRight = m_iDeathNoticeGapRight / scale;
+    const int textGap = m_iDeathTextGap / scale;
+    int rowPitch = m_iDeathNoticeGap / scale;
+    if (scale > 1) {
         int lineWidth = 0;
         int lineHeight = 0;
         GetConsoleStringSize("|", &lineWidth, &lineHeight);
