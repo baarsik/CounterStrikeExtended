@@ -119,6 +119,15 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
 | Learned bot brain that moves, aims and fights like players while ZBot keeps game decisions | Server | Off | `bot_brain 2`, [Bot brain](docs/bot-brain.md) |
 
+### Experimental
+
+Experimental features are built by default. Configure with
+`-DCSE_ENABLE_EXPERIMENTAL=OFF` to leave all of them out of the build.
+
+| Feature | Scope | Default | Configuration |
+| --- | --- | --- | --- |
+| Spectator cameras no longer draw a player's body around the camera: chase cameras pressed into a player by a wall behind them, and free look that starts at the watched player's position | CS client | On | `CSE_ENABLE_EXPERIMENTAL` |
+
 ### Developer tools
 
 | Feature | Scope | Default | Configuration |
@@ -380,7 +389,8 @@ On Windows, run CMake from the matching **Native Tools Command Prompt for VS**.
 Windows x86 Debug writes to `output-debug/`; other Debug builds use
 `build/<debug-preset>/runtime/Debug/`. Outputs keep the `cstrike/` and `valve/`
 game layout and include interface translations; other game assets are supplied
-separately. To pass configure options such as `-DCSE_ENABLE_METAL=OFF`, run
+separately. To pass configure options such as `-DCSE_ENABLE_METAL=OFF` or
+`-DCSE_ENABLE_EXPERIMENTAL=OFF` ([experimental features](#experimental)), run
 `cmake --preset <preset>` and `cmake --build --preset <preset>` separately.
 
 ### Dependencies

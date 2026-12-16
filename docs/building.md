@@ -133,6 +133,15 @@ and their dependencies. `cse_runtime` explicitly selects the complete runtime;
 Stock and CSE interface translations and ZBot resources are bundled. Other game
 assets are supplied separately. Builds do not launch games or run tests.
 
+## Experimental features
+
+`CSE_ENABLE_EXPERIMENTAL` defaults to `ON`. It compiles the features the README
+tags as [experimental](../README.md#experimental) into every runtime target,
+which sees it as the `CSE_ENABLE_EXPERIMENTAL` preprocessor value `1` or `0`.
+Set `-DCSE_ENABLE_EXPERIMENTAL=OFF` when configuring to leave that code out.
+Wrap new experimental code in `#if CSE_ENABLE_EXPERIMENTAL` and list it in the
+README's experimental table.
+
 ## Counter-Strike bots
 
 `CSE_ENABLE_ZBOT` defaults to `ON` for runtime and game-module builds on every

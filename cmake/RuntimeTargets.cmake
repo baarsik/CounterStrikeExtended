@@ -8,6 +8,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/MacCodeSigning.cmake")
 
 option(CSE_RELEASE_DIAGNOSTICS "Generate Release debug symbols and linker maps" OFF)
 option(CSE_STAGE_DISTRIBUTION_MATERIALS "Stage dependency license/source materials for distribution" ON)
+# Features tagged experimental in the README build only when CSE_ENABLE_EXPERIMENTAL is 1.
+option(CSE_ENABLE_EXPERIMENTAL "Build features tagged experimental" ON)
 # Independent test/dependency projects keep their outputs in their own build tree.
 if(NOT DEFINED CSE_OUTPUT_DIRECTORY)
   set(CSE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime/$<CONFIG>")
@@ -30,6 +32,7 @@ function(cse_add_runtime target kind output)
     PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/symbols/$<CONFIG>/${target}"
     COMPILE_PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/symbols/$<CONFIG>/${target}"
     COMPILE_PDB_NAME "${target}-compile")
+  target_compile_definitions(${target} PRIVATE CSE_ENABLE_EXPERIMENTAL=$<BOOL:${CSE_ENABLE_EXPERIMENTAL}>)
   if(APPLE)
     # Mach-O otherwise coalesces weak inline registry functions across images,
     # binding an owned module's factory to the executable's private registry.
