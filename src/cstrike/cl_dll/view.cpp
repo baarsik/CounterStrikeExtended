@@ -26,6 +26,7 @@ static constexpr std::uintptr_t MissingChaseTarget = UINT32_MAX;
 
 #include "hltv.h"
 #include "../../cl_dll/Exports.h"
+#include "demo_api.h"
 
 
 #ifndef M_PI
@@ -1382,10 +1383,13 @@ void V_CalcSpectatorRefdef ( struct ref_params_s * pparams )
 
 	if (  ( g_iUser1 == OBS_IN_EYE || gHUD.m_Spectator.m_pip->value == INSET_IN_EYE ) && ent )
 	{
-		// calculate player velocity
+        // On a game server, prediction already holds the target's velocity (see PM_SpectatorMove). HLTV, demo
+        // playback and the inset view have only the target's snapshots, so estimate it from them.
+        const bool predictedTargetVelocity = g_iUser1 == OBS_IN_EYE && !gEngfuncs.IsSpectateOnly()
+            && !gEngfuncs.pDemoAPI->IsPlayingback();
 		float timeDiff = ent->curstate.msg_time - ent->prevstate.msg_time;
 
-		if ( timeDiff > 0 )
+		if ( !predictedTargetVelocity && timeDiff > 0 )
 		{
 			vec3_t distance;
 			VectorSubtract(ent->prevstate.origin, ent->curstate.origin, distance);

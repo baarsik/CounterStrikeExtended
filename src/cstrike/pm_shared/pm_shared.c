@@ -1885,8 +1885,13 @@ void PM_SpectatorMove (void)
 		VectorCopy( pmove->physents[target].angles, pmove->angles );
 		VectorCopy( pmove->physents[target].origin, pmove->origin );
 
-		// no velocity
-		VectorCopy( vec3_origin, pmove->velocity );
+		// In first person the server fills this client's data from the target, so prediction starts from the
+		// target's velocity. Keep it on the client: the view bob, gun tilt and view roll scale with it.
+		if ( pmove->server || pmove->iuser1 != OBS_IN_EYE )
+		{
+			// no velocity
+			VectorCopy( vec3_origin, pmove->velocity );
+		}
 	}
 }
 
