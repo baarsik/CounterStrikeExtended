@@ -79,7 +79,9 @@ constexpr int kClassicPanicGreenBlue = 16;
 // Center digits: the bar leaves room for "m:ss" plus one digit of slack, and the classic clock draws four digits.
 constexpr int kScoreDigits = 2;
 constexpr int kCenterDigits = 5;
-constexpr int kClockDigits = 4;
+// Minutes and seconds each take two digits of the classic clock.
+constexpr int kClockFieldDigits = 2;
+constexpr int kClockDigits = 2 * kClockFieldDigits;
 constexpr std::size_t kWideTextCharacters = 256;
 // The bomb countdown's widest forms: "m:ss" in Smoked text and two whole-second digits in the classic look.
 constexpr wchar_t kBombClockSample[] = L"0:00";
@@ -211,8 +213,8 @@ int CHudMatchBar::VidInit() {
 }
 
 void CHudMatchBar::Reset() {
-    // ResetHUD arrives on every spawn and at the start of each round.
-    m_bomb.Reset();
+    // ResetHUD arrives on every spawn, including respawns while a bomb is planted, so the bomb is kept: the round's
+    // end clears it through its score and text messages, and a new map through InitHUDData.
     RequestRules();
 }
 
@@ -622,13 +624,29 @@ void CHudMatchBar::DrawBar(float time, const SideView& left, const SideView& rig
         return pixels / scale;
     };
     const int digitTop = toCanvas(rowTop) + (rowUnits - digitTall) / 2;
+    // DrawHudNumber draws at most three digits, so numbers go through it one digit at a time. A number shorter than
+    // its slots leaves the leading ones blank, or zero with fillZero.
+    const auto drawDigits = [digitWide, digitTop](int x, int number, int slots, bool fillZero, hud::Color color) {
+        const std::string digits = std::to_string((std::max)(0, number));
+        for (int slot = static_cast<int>(digits.size()); slot < slots; ++slot) {
+            if (fillZero) {
+                x = gHUD.DrawHudNumber(x, digitTop, DHN_DRAWZERO, 0, color.r, color.g, color.b);
+            } else {
+                x += digitWide;
+            }
+        }
+        for (const char digit : digits) {
+            x = gHUD.DrawHudNumber(x, digitTop, DHN_DRAWZERO, digit - '0', color.r, color.g, color.b);
+        }
+        return x;
+    };
     const auto drawScore = [&](const SideView& side, int rightEdge, bool alignRight) {
         const hud::Color color = Scaled(side.color, kClassicScoreAlpha);
         const int score = (std::max)(0, side.score);
         // GetNumWidth counts digits, not pixels.
         const int width = static_cast<int>(std::to_string(score).size()) * digitWide;
         const int x = alignRight ? rightEdge - width : rightEdge;
-        gHUD.DrawHudNumber(x, digitTop, DHN_DRAWZERO, score, color.r, color.g, color.b);
+        drawDigits(x, score, 1, false, color);
     };
     drawScore(left, toCanvas(centerLeft) - kGap - kIconSize - kGap, true);
     drawScore(right, toCanvas(centerRight) + kGap + kIconSize + kGap, false);
@@ -644,15 +662,13 @@ void CHudMatchBar::DrawBar(float time, const SideView& left, const SideView& rig
         const int colonWidth = digitWide / 2;
         int x = canvasCenter - (kClockDigits * digitWide + colonWidth) / 2;
         const int textY = digitTop - (gHUD.m_iFontEngineHeight - gHUD.m_iFontHeight) / 2 - 1;
-        x = gHUD.DrawHudNumber(x, digitTop, DHN_DRAWZERO | DHN_2DIGITS, seconds / 60, color.r, color.g, color.b);
+        x = drawDigits(x, seconds / 60, kClockFieldDigits, false, color);
         x += gEngfuncs.pfnVGUI2DrawCharacterAdd(x, textY, ':', color.r, color.g, color.b, _font);
-        gHUD.DrawHudNumber(x, digitTop, DHN_DRAWZERO | DHN_2DIGITS | DHN_FILLZERO, seconds % 60, color.r, color.g,
-            color.b);
+        drawDigits(x, seconds % 60, kClockFieldDigits, true, color);
     } else if (center.kind == CenterKind::Bomb && center.known) {
         const hud::Color color = Scaled(kBombRed, PulseAlpha(time, center.seconds));
         const int seconds = static_cast<int>(std::ceil(center.seconds));
-        gHUD.DrawHudNumber(toCanvas(bombTextLeft), digitTop, DHN_DRAWZERO | DHN_2DIGITS, seconds, color.r, color.g,
-            color.b);
+        drawDigits(toCanvas(bombTextLeft), seconds, kBombDigits, false, color);
     }
 }
 

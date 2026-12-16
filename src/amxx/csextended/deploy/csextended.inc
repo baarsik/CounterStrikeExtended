@@ -230,7 +230,7 @@ enum CseHudAnchor {
 #define CSE_HUD_REVERSE         0x0100
 // Avatar and roster: dim dead players.
 #define CSE_HUD_DIM_DEAD        0x0200
-// Roster: each player's name under the avatar.
+// Roster: each player's name under the avatar, in light gray.
 #define CSE_HUD_NAMES           0x0400
 // Hide the element while the viewing player is dead or observing.
 #define CSE_HUD_HIDE_WHEN_DEAD  0x0800

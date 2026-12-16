@@ -17,6 +17,7 @@ int TextTall(vgui2::HFont font);
 // Draws text with its top left at screen pixel (x, y). On a scaled HUD canvas the glyphs go through the canvas,
 // where the engine draws each one from the font at its own size; glyph quads drawn at screen pixels in the middle
 // of a scaled HUD redraw land at scaled positions. A glyph may then sit up to one canvas unit from (x, y).
+// The color's alpha fades the text; additive text fades by darkening its color.
 void DrawText(vgui2::HFont font, int x, int y, const std::wstring& text, cse::hud::Color color, bool additive);
 
 } // namespace cse::hudtext

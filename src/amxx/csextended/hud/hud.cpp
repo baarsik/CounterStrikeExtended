@@ -58,6 +58,8 @@ constexpr int kMaxColorComponent = 255;
 constexpr cell kMaxFlags = 0xffff;
 // Pawn's CseHudTeam_Players: the roster shows the players in a bit mask instead of a team.
 constexpr cell kPawnTeamPlayers = 3;
+// Roster names, in a light gray readable over dark and bright scenes; cse_hud_roster takes no name color.
+constexpr Color kRosterNameColor{235, 232, 226, 255};
 
 // The Pawn constants in csextended.inc mirror these protocol values: keep CseHudAnchor_*, CSE_HUD_* flags,
 // CseHudTeam_*, CseHudSide_*, CseHudBar_* and CseHudTimer_* in sync with cse_server_hud.h.
@@ -550,6 +552,7 @@ cell AMX_NATIVE_CALL Roster(AMX* amx, cell* params) {
         MF_LogError(amx, AMX_ERR_NATIVE, "Roster team must be Terrorist, CounterTerrorist or Players");
         return 0;
     }
+    element.color = kRosterNameColor;
     ApplyOutline(element, ReadColor(amx, params[11]));
     return Commit(amx, player, std::move(element));
 }
