@@ -17,6 +17,8 @@
 #include "StudioModelRenderer.h"
 #include "GameStudioModelRenderer.h"
 #include "../../cl_dll/Exports.h"
+#include "pm_defs.h"
+#include "pm_shared.h"
 #include <stddef.h>
 
 #include "buildslave_assert.h"
@@ -229,8 +231,47 @@ void CGameStudioModelRenderer::RestorePlayerState( entity_state_t* player )
 	memcpy( &ent->latched, &g_state.lv, offsetof( latchedvars_t, prevblending ) + sizeof( g_state.lv.prevblending ) );
 }
 
+#if CSE_ENABLE_EXPERIMENTAL
+// A spectator camera can end up inside a player's body: the chase camera stops a few units off a wall
+// the target stands against, and the server starts free look at the target's origin. In-eye mode
+// already hides its target (HUD_AddEntity); hide any player whose collision hull holds the camera.
+// Only rendering calls are skipped: a call without STUDIO_RENDER sets up the bones that a
+// MOVETYPE_FOLLOW entity attached to the player merges with.
+// Experimental: configuring with -DCSE_ENABLE_EXPERIMENTAL=OFF leaves it out.
+static bool SpectatorViewInsidePlayer( int flags, const cl_entity_t* entity, const entity_state_t* player )
+{
+    constexpr float kHullHalfWidth = 16.0f;
+    constexpr float kStandingHullHalfHeight = 36.0f;
+    constexpr float kDuckedHullHalfHeight = 18.0f;
+    constexpr int kDuckedHull = 1;
+
+    if ( !( flags & STUDIO_RENDER ) || g_iUser1 == OBS_NONE || entity == nullptr ||
+        entity == gEngfuncs.GetLocalPlayer() )
+    {
+        return false;
+    }
+
+    float viewOrigin[3];
+    float viewUp[3];
+    float viewRight[3];
+    float viewForward[3];
+    IEngineStudio.GetViewInfo( viewOrigin, viewUp, viewRight, viewForward );
+
+    const float halfHeight = player->usehull == kDuckedHull ? kDuckedHullHalfHeight : kStandingHullHalfHeight;
+    return fabs( viewOrigin[0] - entity->origin[0] ) < kHullHalfWidth &&
+        fabs( viewOrigin[1] - entity->origin[1] ) < kHullHalfWidth &&
+        fabs( viewOrigin[2] - entity->origin[2] ) < halfHeight;
+}
+#endif
+
 int CGameStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t* player )
 {
+#if CSE_ENABLE_EXPERIMENTAL
+    if ( SpectatorViewInsidePlayer( flags, IEngineStudio.GetCurrentEntity(), player ) )
+    {
+        return 0;
+    }
+#endif
 	if ( !m_bLocal || IEngineStudio.GetCurrentEntity() != gEngfuncs.GetLocalPlayer() )
 		return _StudioDrawPlayer( flags, player );
 	SavePlayerState( player );
