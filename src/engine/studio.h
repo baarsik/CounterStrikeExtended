@@ -30,7 +30,10 @@ Studio models are position independent, so the cache manager can move them.
  
 
 #define MAXSTUDIOTRIANGLES	20000	// TODO: tune this
-#define MAXSTUDIOVERTS		2048	// TODO: tune this
+// Vertices and normals per sub-model. Stock is 2048. Triangle commands address both with signed
+// 16-bit indices, so 32768 entries cover every index a sub-model can reference. Only the client
+// renderer sizes arrays by it; servers never read vertices, so stock servers are unaffected.
+#define MAXSTUDIOVERTS		32768
 #define MAXSTUDIOSEQUENCES	2048	// total animation sequences -- KSH incremented
 #define MAXSTUDIOSKINS		100		// total textures
 #define MAXSTUDIOSRCBONES	512		// bones allowed at source movement

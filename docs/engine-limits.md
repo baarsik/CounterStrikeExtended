@@ -15,6 +15,7 @@ stock clients keep working with this runtime.
 | Translucent draw list | server entity limit | at least visible entities + temporary entities | `MAX_TRANSLUCENT_OBJECTS`, `src/engine/client.h` | Client-only. Overflowing it is a fatal error, so it is sized to hold every visible entity plus muzzle flashes. |
 | Client model slots | 512 | 1024 | `MAX_CLIENT_MODELS`, `src/engine/client.h` | Stock `delta.lst` already sends `modelindex` in 10 bits (0–1023). |
 | Client model cache | 1024 | 2048 | `MAX_KNOWN_MODELS`, `src/engine/gl_model.h` | Client-only. It leaves room above the 1024 model slots for HUD sprites and temporary-entity models. |
+| Studio model vertices per sub-model | 2048 | 32768 | `MAXSTUDIOVERTS`, `src/engine/studio.h` | Vertices are never sent, and servers never read them; only the client renderer sizes arrays by this. 32768 covers every signed 16-bit index a triangle command can use. |
 | Visible BSP leaves | 8192 | 16384 | `MAX_MAP_LEAFS`, `src/engine/bspfile.h` | Same BSP format. The server's fat PVS/PAS buffers and HLTV's visibility buffers are sized from it. |
 
 ## Engine memory on 64-bit builds
@@ -41,6 +42,10 @@ These are local allocations and do not affect the protocol.
   precache.
 - **Dedicated server model cache (1024).** `src/engine/model.h` keeps 1024, since the server
   still precaches at most 512 models.
+- **Studio bones (128) and sub-models (32).** The dedicated server builds bones for hitbox traces in
+  the game DLL, so raising bones would need every server updated as well. The engine never sizes
+  anything by the sub-model count; the real limit is the `body` field width in the server's
+  `delta.lst`.
 - **Map compile tools (8192 leaves).** The bundled `src/utils` tools keep the stock limit. Maps
   above 8192 visible leaves need a newer compiler.
 
@@ -58,3 +63,12 @@ Stock maps stay within 8192 visible leaves and are unaffected by the following.
 - **Compatibility.** Stock clients and stock engines cannot load such maps at all, so a server
   running one locks out stock clients. AMX Mod X or Metamod plugins that keep their own
   1024-byte PVS buffers (sized for 8192 leaves) can overflow on these maps.
+
+## Caveats for models above 2048 vertices
+
+- **Compatibility.** Stock engines size their per-vertex arrays for 2048 vertices, so stock clients
+  may crash or draw such models incorrectly. Servers, stock ones included, are unaffected.
+- **Model compiler.** Compilers built against the stock `studio.h` stop at 2048 vertices per
+  sub-model, so such models need a newer compiler.
+- **Over-limit sub-models.** A sub-model that claims more than 32768 vertices is skipped instead of
+  drawn.
