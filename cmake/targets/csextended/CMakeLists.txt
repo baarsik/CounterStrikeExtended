@@ -24,10 +24,16 @@ add_custom_target(csextended_package_assets
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${deploy}/examples/stats.sma" "${scripting}/example.sma"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${deploy}/examples/forms.sma" "${scripting}/cse_forms_example.sma"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${deploy}/examples/hud_competitive.sma" "${scripting}/cse_hud_competitive.sma"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${deploy}/examples/hud_zombie.sma" "${scripting}/cse_hud_zombie.sma"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${deploy}/examples/hud_deathmatch.sma" "${scripting}/cse_hud_deathmatch.sma"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${deploy}/forms/showcase.xaml" "${deploy}/forms/showcase-mark.webp"
     "${deploy}/forms/showcase-session.rgba" "${data}/"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-    "${CSE_ROOT}/docs/extended-stats.md" "${CSE_ROOT}/docs/server-forms.md" "${CMAKE_BINARY_DIR}/package/"
+    "${CSE_ROOT}/docs/extended-stats.md" "${CSE_ROOT}/docs/server-forms.md" "${CSE_ROOT}/docs/server-hud.md"
+    "${CMAKE_BINARY_DIR}/package/"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CSE_ROOT}/docs/images/server-forms-showcase.png" "${doc_images}/"
   VERBATIM COMMENT "Stage csextended module package assets")

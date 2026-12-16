@@ -172,3 +172,372 @@ native bool:cse_forms_ready(player);
  *                   text fields use UTF-8.
  */
 forward cse_forms_action(player, const form[], control, const value[]);
+
+// Server HUD elements and the score bar.
+//
+// Clients that show server HUD elements set cl_cse_server_hud 1; stock clients
+// never receive the CseHud message and see nothing. Each client has two layers
+// of 64 elements: player 0 draws on the broadcast layer that everyone shares,
+// and a player index draws on that player's own layer. Both layers use element
+// ids 0 to 63 and are drawn together. Calls only update the server's state: the
+// module sends changes from the next frames, at most three messages per player
+// every 20 ms, and setting identical content again sends nothing. A player who
+// enables the HUD later receives everything that is set for them.
+//
+// Coordinates are HUD units offset from the anchor, -4096 to 4096; sizes are 0
+// to 4096. Colors are {red, green, blue, alpha}, 0 to 255. Text is plain UTF-8,
+// cut to 127 bytes; control characters become spaces.
+//
+// Images name a relative path of lowercase letters, digits, '_', '-', '.' and
+// '/', ending in .webp or .tga, at most 63 bytes. Precache plugin images with
+// precache_generic in plugin_precache so clients download them. The client's
+// built-in icons need no precache: cse/ct, cse/t, cse/c4, cse/defuse,
+// cse/player, cse/skull, cse/clock and cse/star.
+//
+// Keep these values in sync with src/public/cse_server_hud.h.
+
+enum CseHudAnchor {
+    CseHudAnchor_TopLeft = 0,
+    CseHudAnchor_Top,
+    CseHudAnchor_TopRight,
+    CseHudAnchor_Left,
+    CseHudAnchor_Center,
+    CseHudAnchor_Right,
+    CseHudAnchor_BottomLeft,
+    CseHudAnchor_Bottom,
+    CseHudAnchor_BottomRight
+};
+
+// Text alignment within the element's width; the default follows the anchor.
+#define CSE_HUD_ALIGN_AUTO      0x0000
+#define CSE_HUD_ALIGN_LEFT      0x0001
+#define CSE_HUD_ALIGN_CENTER    0x0002
+#define CSE_HUD_ALIGN_RIGHT     0x0003
+// Text and timer fonts. CSE_HUD_FONT_NUMBERS uses the HUD's digit sprites.
+#define CSE_HUD_FONT_NORMAL     0x0000
+#define CSE_HUD_FONT_SMALL      0x0004
+#define CSE_HUD_FONT_LARGE      0x0008
+#define CSE_HUD_FONT_NUMBERS    0x000c
+// Panel: Smoked Tactical Glass when the client uses that UI style.
+#define CSE_HUD_GLASS           0x0010
+// Panel, avatar and roster: a one-unit outline. A visible outline color sets it.
+#define CSE_HUD_OUTLINE         0x0020
+// Image: additive blending, as HUD sprites draw.
+#define CSE_HUD_ADDITIVE        0x0040
+// Bar: fill from bottom to top. Roster: stack slots vertically.
+#define CSE_HUD_VERTICAL        0x0080
+// Bar: fill from the far end. Roster: fill slots from the far end.
+#define CSE_HUD_REVERSE         0x0100
+// Avatar and roster: dim dead players.
+#define CSE_HUD_DIM_DEAD        0x0200
+// Roster: each player's name under the avatar.
+#define CSE_HUD_NAMES           0x0400
+// Hide the element while the viewing player is dead or observing.
+#define CSE_HUD_HIDE_WHEN_DEAD  0x0800
+// Text and timer: a dark drop shadow.
+#define CSE_HUD_SHADOW          0x1000
+// Timer: seconds and tenths instead of minutes and seconds.
+#define CSE_HUD_TENTHS          0x2000
+// Timer: a bar that drains over the timer's time instead of digits.
+#define CSE_HUD_TIMER_BAR       0x4000
+
+// Leaves a score bar side's number as the client shows it.
+#define CSE_HUD_KEEP            -1
+
+enum CseHudTeam {
+    // Score bar sides: keep the side's team (CT left and T right by default).
+    CseHudTeam_Auto = 0,
+    CseHudTeam_Terrorist,
+    CseHudTeam_CounterTerrorist,
+    // Rosters only: show the players in the players bit mask.
+    CseHudTeam_Players
+};
+
+enum CseHudSide {
+    CseHudSide_Left = 0,
+    CseHudSide_Right
+};
+
+enum CseHudBarMode {
+    // Shown while both teams have players or a score is not zero.
+    CseHudBar_Auto = 0,
+    CseHudBar_Show,
+    CseHudBar_Hide
+};
+
+enum CseHudTimerMode {
+    // The round and bomb timers.
+    CseHudTimer_Auto = 0,
+    CseHudTimer_Hidden,
+    // A countdown from the given seconds instead of the round timer.
+    CseHudTimer_Countdown,
+    // The given text, up to 15 bytes, instead of the round timer.
+    CseHudTimer_Text
+};
+
+/**
+ * Reports whether a player's client shows server HUD elements.
+ *
+ * @note Detection is asynchronous: this is false until the client answers the
+ *       module's query. cse_hud_ready fires when it becomes true, including
+ *       when the player turns the client option on later.
+ *
+ * @param player    Client index, 1 to MaxClients.
+ * @return          True when the client accepts server HUD elements.
+ * @error           If the index is out of range.
+ */
+native bool:cse_hud_supported(player);
+
+/**
+ * Draws a filled rectangle.
+ *
+ * @param player    0 for the broadcast layer, or a client index for that
+ *                  player's own layer.
+ * @param element   Element id, 0 to 63, in the chosen layer. Replaces the
+ *                  layer's element with this id.
+ * @param anchor    Screen point that x and y offset from; the panel's matching
+ *                  corner, edge midpoint or center sits on it.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param width     Width in HUD units.
+ * @param height    Height in HUD units.
+ * @param color     Fill color.
+ * @param flags     CSE_HUD_GLASS, CSE_HUD_OUTLINE, CSE_HUD_HIDE_WHEN_DEAD.
+ * @param outline   Outline color; a nonzero alpha adds CSE_HUD_OUTLINE.
+ *
+ * @return          True when stored for the broadcast layer, or stored for a
+ *                  player whose client shows server HUD elements. False for a
+ *                  player who is not in game, a bot or an HLTV proxy.
+ * @error           If the player index, element id, anchor, coordinates,
+ *                  sizes or flags are out of range.
+ */
+native bool:cse_hud_panel(player, element, CseHudAnchor:anchor, x, y, width, height, const color[4], flags = 0,
+                          const outline[4] = {0, 0, 0, 0});
+
+/**
+ * Draws a line of text.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ * @param anchor    Screen point that x and y offset from.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param text      Plain UTF-8 text, cut to 127 bytes.
+ * @param color     Text color.
+ * @param flags     CSE_HUD_ALIGN_*, CSE_HUD_FONT_*, CSE_HUD_SHADOW,
+ *                  CSE_HUD_HIDE_WHEN_DEAD.
+ * @param width     Width to align within; 0 sizes the element to the text.
+ *
+ * @return          As cse_hud_panel.
+ * @error           As cse_hud_panel, or if the text is empty.
+ */
+native bool:cse_hud_text(player, element, CseHudAnchor:anchor, x, y, const text[],
+                         const color[4] = {255, 255, 255, 255}, flags = 0, width = 0);
+
+/**
+ * Draws an image tinted by a color.
+ *
+ * @note Precache plugin images with precache_generic. Built-in icons named
+ *       cse/<name> need no precache.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ * @param anchor    Screen point that x and y offset from.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param width     Width in HUD units.
+ * @param height    Height in HUD units.
+ * @param image     Game-relative .webp or .tga path, or a built-in icon name.
+ * @param color     Tint; white keeps the image's colors.
+ * @param flags     CSE_HUD_ADDITIVE, CSE_HUD_HIDE_WHEN_DEAD.
+ *
+ * @return          As cse_hud_panel.
+ * @error           As cse_hud_panel, or if the image path is invalid.
+ */
+native bool:cse_hud_image(player, element, CseHudAnchor:anchor, x, y, width, height, const image[],
+                          const color[4] = {255, 255, 255, 255}, flags = 0);
+
+/**
+ * Draws a progress bar.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ * @param anchor    Screen point that x and y offset from.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param width     Width in HUD units.
+ * @param height    Height in HUD units.
+ * @param fraction  Filled part, 0.0 to 1.0; values outside are clamped.
+ * @param color     Fill color.
+ * @param track     Color of the unfilled part.
+ * @param flags     CSE_HUD_VERTICAL, CSE_HUD_REVERSE, CSE_HUD_HIDE_WHEN_DEAD.
+ *
+ * @return          As cse_hud_panel.
+ * @error           As cse_hud_panel.
+ */
+native bool:cse_hud_bar(player, element, CseHudAnchor:anchor, x, y, width, height, Float:fraction, const color[4],
+                        const track[4] = {0, 0, 0, 128}, flags = 0);
+
+/**
+ * Draws a countdown that the client runs on its own.
+ *
+ * @note Calling again with the same element restarts the countdown. A client
+ *       that receives the timer later gets the time left at that moment;
+ *       with CSE_HUD_TIMER_BAR its bar then drains over that remaining time.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ * @param anchor    Screen point that x and y offset from.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param seconds   Seconds to count down, 0.0 to 86400.0.
+ * @param color     Digit or bar color.
+ * @param flags     CSE_HUD_FONT_*, CSE_HUD_ALIGN_*, CSE_HUD_SHADOW,
+ *                  CSE_HUD_TENTHS, CSE_HUD_TIMER_BAR, CSE_HUD_VERTICAL,
+ *                  CSE_HUD_REVERSE, CSE_HUD_HIDE_WHEN_DEAD.
+ * @param width     With CSE_HUD_TIMER_BAR, the bar's width; otherwise the
+ *                  width to align the digits within.
+ * @param height    With CSE_HUD_TIMER_BAR, the bar's height.
+ * @param track     With CSE_HUD_TIMER_BAR, the color of the drained part.
+ *
+ * @return          As cse_hud_panel.
+ * @error           As cse_hud_panel, or if seconds is out of range.
+ */
+native bool:cse_hud_timer(player, element, CseHudAnchor:anchor, x, y, Float:seconds,
+                          const color[4] = {255, 255, 255, 255}, flags = 0, width = 0, height = 0,
+                          const track[4] = {0, 0, 0, 128});
+
+/**
+ * Draws a player's Steam avatar.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ * @param anchor    Screen point that x and y offset from.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param size      Width and height in HUD units.
+ * @param target    Client index, 1 to 32, of the player whose avatar shows.
+ * @param flags     CSE_HUD_DIM_DEAD, CSE_HUD_OUTLINE, CSE_HUD_HIDE_WHEN_DEAD.
+ * @param outline   Outline color; a nonzero alpha adds CSE_HUD_OUTLINE.
+ *
+ * @return          As cse_hud_panel.
+ * @error           As cse_hud_panel, or if target is out of range.
+ */
+native bool:cse_hud_avatar(player, element, CseHudAnchor:anchor, x, y, size, target, flags = CSE_HUD_DIM_DEAD,
+                           const outline[4] = {0, 0, 0, 0});
+
+/**
+ * Draws a row or column of avatars for a team or for chosen players.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ * @param anchor    Screen point that x and y offset from.
+ * @param x         Horizontal offset in HUD units.
+ * @param y         Vertical offset in HUD units.
+ * @param size      Each avatar's width and height in HUD units.
+ * @param slots     Number of avatar slots, 1 to 32.
+ * @param team      CseHudTeam_Terrorist or CseHudTeam_CounterTerrorist for
+ *                  that team's players, or CseHudTeam_Players for the players
+ *                  in the players mask.
+ * @param flags     CSE_HUD_VERTICAL, CSE_HUD_REVERSE, CSE_HUD_DIM_DEAD,
+ *                  CSE_HUD_NAMES, CSE_HUD_OUTLINE, CSE_HUD_HIDE_WHEN_DEAD.
+ * @param players   With CseHudTeam_Players, bit (n - 1) set for player n.
+ * @param outline   Outline color; a nonzero alpha adds CSE_HUD_OUTLINE.
+ *
+ * @return          As cse_hud_panel.
+ * @error           As cse_hud_panel, or if slots or team is invalid.
+ */
+native bool:cse_hud_roster(player, element, CseHudAnchor:anchor, x, y, size, slots, CseHudTeam:team,
+                           flags = CSE_HUD_DIM_DEAD, players = 0, const outline[4] = {0, 0, 0, 0});
+
+/**
+ * Removes an element.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ * @param element   Element id, 0 to 63.
+ *
+ * @return          True when the layer had an element with this id.
+ * @error           If the player index or element id is out of range.
+ */
+native bool:cse_hud_remove(player, element);
+
+/**
+ * Removes every element of one layer.
+ *
+ * @note Player 0 clears the broadcast layer only; players' own layers and the
+ *       score bar are unchanged.
+ *
+ * @param player    0 for the broadcast layer, or a client index.
+ *
+ * @return          True unless the player is not in game.
+ * @error           If the player index is out of range.
+ */
+native bool:cse_hud_clear(player);
+
+/**
+ * Overrides the score bar's visibility and center timer.
+ *
+ * @note A player's own setting replaces the broadcast setting for that player
+ *       until cse_hud_scorebar_reset(player).
+ *
+ * @param player    0 for everyone, or a client index.
+ * @param mode      Whether the bar shows.
+ * @param timer     What the center of the bar shows.
+ * @param seconds   With CseHudTimer_Countdown, seconds to count down.
+ * @param text      With CseHudTimer_Text, up to 15 bytes, e.g. "MATCH POINT".
+ *
+ * @return          As cse_hud_panel.
+ * @error           If the player index, mode, timer or seconds is invalid.
+ */
+native bool:cse_hud_scorebar(player, CseHudBarMode:mode = CseHudBar_Auto, CseHudTimerMode:timer = CseHudTimer_Auto,
+                             Float:seconds = 0.0, const text[] = "");
+
+/**
+ * Overrides one side of the score bar.
+ *
+ * @note Only the given values change; the others keep their earlier override
+ *       or the client's own value. A player's own values win over the
+ *       broadcast values for that player. Use cse_hud_scorebar_reset to return
+ *       to the client's values.
+ *
+ * @param player    0 for everyone, or a client index.
+ * @param side      Which side to change.
+ * @param team      Team whose live counts the side shows; CseHudTeam_Auto
+ *                  keeps the current team.
+ * @param label     Team name, up to 31 bytes; empty keeps it.
+ * @param color     {red, green, blue}; a negative red keeps it.
+ * @param score     Score, 0 to 32767, or CSE_HUD_KEEP.
+ * @param alive     Players alive, 0 to 32, or CSE_HUD_KEEP.
+ * @param total     Team size, 0 to 32, or CSE_HUD_KEEP.
+ * @param icon      Team icon path or built-in name (cse/ct, cse/t,
+ *                  cse/player, cse/skull, ...); empty keeps it.
+ *
+ * @return          As cse_hud_panel.
+ * @error           If the player index, side, team, counts or icon path is
+ *                  invalid.
+ */
+native bool:cse_hud_scorebar_side(player, CseHudSide:side, CseHudTeam:team = CseHudTeam_Auto, const label[] = "",
+                                  const color[3] = {-1, -1, -1}, score = CSE_HUD_KEEP, alive = CSE_HUD_KEEP,
+                                  total = CSE_HUD_KEEP, const icon[] = "");
+
+/**
+ * Returns the score bar to the client's own values.
+ *
+ * @note Player 0 resets the broadcast overrides only; players' own overrides
+ *       stay until reset for each player.
+ *
+ * @param player    0 for everyone, or a client index.
+ *
+ * @return          True unless the player is not in game.
+ * @error           If the player index is out of range.
+ */
+native bool:cse_hud_scorebar_reset(player);
+
+/**
+ * Called when a player's client starts showing server HUD elements, after
+ * joining or after turning the option on. Elements already set for the player
+ * are sent again automatically.
+ *
+ * @param player    Client index.
+ */
+forward cse_hud_ready(player);

@@ -33,6 +33,11 @@ and [shared startup language selection](interface_language/README.md).
 The Interface language selector has [actual Options control checks](server_browser_ui/README.md#interface-options-page)
 and [strict native preference reader checks](interface_preferences/README.md).
 
+The match bar and server HUD have engine-free fixtures. `match_hud` checks when
+the bar shows, how server overrides resolve each side, clock formatting and the
+bomb clock's sources. `server_hud` checks the `CseHud` message encoding and the
+AMXX module's per-player HUD state, batching and bomb handling.
+
 For a pure component, from the repository root:
 
 ```sh

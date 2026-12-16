@@ -757,6 +757,7 @@ int CHudRoundTimer::MsgFunc_RoundTime(const char *, int size, void *buffer)
 {
 	BEGIN_READ(buffer, size);
 	m_flNewPeriod = (float)READ_SHORT();
+	gHUD.m_matchBar.OnRoundTime((int)m_flNewPeriod);
 	m_bPanicColor = 0;
 	m_flNextToggle = 0;
 	return 1;
@@ -772,6 +773,14 @@ int CHudRoundTimer::Draw(float time)
 	if ((gHUD.m_iHideHUDDisplay & HIDEHUD_TIMER) ||
 		(gViewPortInterface && gViewPortInterface->IsSpectatorGUIVisible()) || IsBombPlanted())
 		return 1;
+	if (gHUD.m_matchBar.DrawsRoundTimer())
+	{
+		// The match bar shows the time at the top; scenario icons keep the timer's place at the bottom.
+		int digitWidth = gHUD.GetSpriteRect(gHUD.m_HUD_number_0).right -
+			gHUD.GetSpriteRect(gHUD.m_HUD_number_0).left;
+		m_closestRight = (ScreenWidth - digitWidth) / 2;
+		return 1;
+	}
 	int seconds = (int)(float)(m_flTimeEnd - time);
 	if (seconds <= 0)
 	{
@@ -841,6 +850,7 @@ int CHudProgressBar::MsgFunc_BarTime(const char *, int size, void *buffer)
 {
 	BEGIN_READ(buffer, size);
 	int period = READ_SHORT();
+	gHUD.m_matchBar.OnLocalBarTime(period);
 	m_tmNewPeriod = period ? (float)period : -1;
 	m_tmNewElapsed = 0;
 	return 1;

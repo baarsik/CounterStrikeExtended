@@ -32,6 +32,17 @@ bool QueueConfig() {
 void CseAttach() {
     StatsAttach();
     FormsAttach();
+    HudAttach();
+}
+
+void CsePluginsLoaded() {
+    FormsPluginsLoaded();
+    HudPluginsLoaded();
+}
+
+void CsePluginsUnloading() {
+    FormsPluginsUnloading();
+    HudPluginsUnloading();
 }
 
 int CseCheckGame(const char* game) {
@@ -44,11 +55,13 @@ int CseCheckGame(const char* game) {
 void CseServerActivate(edict_t*, int, int) {
     StatsServerActivate();
     FormsServerActivate();
+    HudServerActivate();
     RETURN_META(MRES_IGNORED);
 }
 
 void CseServerActivated(edict_t*, int, int) {
     StatsServerActivated();
+    HudServerActivated();
     ConfigPending = QueueConfig();
     RETURN_META(MRES_IGNORED);
 }
@@ -57,6 +70,7 @@ void CseServerDeactivate() {
     ConfigPending = false;
     StatsServerDeactivate();
     FormsServerDeactivate();
+    HudServerDeactivate();
     RETURN_META(MRES_IGNORED);
 }
 
@@ -67,17 +81,64 @@ void CseStartFrame() {
     }
     StatsStartFrame();
     FormsStartFrame();
+    HudStartFrame();
     RETURN_META(MRES_IGNORED);
 }
 
 void CseClientEnter(edict_t* entity) {
     StatsClientEnter(entity);
     FormsClientEnter(entity);
+    HudClientEnter(entity);
     RETURN_META(MRES_IGNORED);
 }
 
 void CseClientLeave(edict_t* entity) {
     StatsClientLeave(entity);
     FormsClientLeave(entity);
+    HudClientLeave(entity);
+    RETURN_META(MRES_IGNORED);
+}
+
+void CseClientCommand(edict_t* entity) {
+    if (HudClientCommand(entity)) {
+        RETURN_META(MRES_SUPERCEDE);
+    }
+    FormsClientCommand(entity);
+}
+
+void CseCvarReply(const edict_t* entity, int request, const char* name, const char* value) {
+    HudCvarReply(entity, request, name, value);
+    StatsCvarReply(entity, request, name, value);
+}
+
+// The server HUD only observes game messages; extended stats runs last and sets the Metamod result. The HUD sees
+// the end first, before extended stats can send its own corrections from the post hook.
+void CseMessageBegin(int destination, int type, const float* origin, edict_t* entity) {
+    HudMessageBegin(destination, type, entity);
+    StatsMessageBegin(destination, type, origin, entity);
+}
+
+void CseMessageEnd() {
+    HudMessageEnd();
+    StatsMessageEnd();
+}
+
+void CseWriteByte(int value) {
+    HudWriteByte(value);
+    StatsWriteByte(value);
+}
+
+void CseWriteShort(int value) {
+    HudWriteShort(value);
+    StatsWriteShort(value);
+}
+
+void CseWriteCoord(float value) {
+    HudWriteCoord(value);
+    RETURN_META(MRES_IGNORED);
+}
+
+void CseWriteString(const char* text) {
+    HudWriteString(text);
     RETURN_META(MRES_IGNORED);
 }

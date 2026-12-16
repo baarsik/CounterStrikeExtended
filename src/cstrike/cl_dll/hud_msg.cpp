@@ -138,7 +138,10 @@ void CHud::MsgFunc_BombDrop( const char*, int size, void* buffer )
 	bomb.playerclass = READ_BYTE();
     RadarHooks_OnBombDrop(bomb.origin, bomb.playerclass != 0);
 	if ( bomb.playerclass == 1 )
+	{
 		m_bShowTimer = false;
+		m_matchBar.OnBombPlanted();
+	}
 	bomb.radarflashon = 1;
 	bomb.radarflash = gHUD.m_flTime;
 	bomb.radarflashes = 99999;
