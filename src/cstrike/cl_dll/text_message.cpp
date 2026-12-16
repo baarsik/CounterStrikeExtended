@@ -134,6 +134,7 @@ int CHudTextMessage::MsgFunc_TextMsg( const char*, int size, void* buffer )
 	static char szMsg[1024];
 	strncpy( szMsg, READ_STRING(), sizeof( szMsg ) );
 	szMsg[sizeof( szMsg ) - 1] = 0;
+	gHUD.m_matchBar.OnTextMessage( szMsg );
 	int arguments = 0;
 	for ( char* scan = szMsg; *scan; scan++ )
 	{

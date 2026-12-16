@@ -75,6 +75,8 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Crosshair shapes (Cross, T, Circle, Dot) and an extra-small size, with live preview | CS client | Cross | Options → Multiplayer, `cl_crosshair_type`, `cl_crosshair_size` |
 | Chat window with 100-line colored history, copy and sent-line recall | CS client | On | Options → Interface, `hud_chat_window` |
 | Killfeed with assists and kill-rarity icons (blind, no-scope, wallbang, smoke and more) | CS client | On with ReGameDLL servers | — |
+| Match bar with team scores, players alive and the round time, and a bomb timer after the plant; hidden on single-team servers | CS client | On | Options → Interface, `hud_scorebar`, `hud_c4timer` |
+| Server HUD elements: panels, text, images, bars, countdowns, Steam avatars and team rosters, and a restyled match bar | CS client | On | Options → Interface, `cl_cse_server_hud`; server support via [AMXX module](#amx-mod-x-module) |
 | Adjustable killfeed rows and display time | CS client | 4 rows | Options → Interface, `hud_deathnotice_max`, `hud_deathnotice_time` |
 | Green and white phosphor night vision styles | CS client | Classic | Options → Interface, `cl_nvgstyle` |
 | Whole-number HUD scaling for 1440p and 4K: sprites and numbers grow 2× or 3× with nearest sampling, while HUD text keeps its size to match the chat window and menus; the crosshair, sniper scope and radar stay in screen pixels, and the killfeed sizes its icons to its text | CS client | Automatic | `hud_scale` |
@@ -264,8 +266,11 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `cl_nvgstyle` | `0` | Night vision: `0` Classic, `1` green phosphor, `2` white phosphor. |
 | `hud_chat_window` | `1` | Open the chat window with history for `messagemode`; `0` uses the engine prompt. |
 | `hud_deathnotice_max` | `4` | Killfeed rows (1–16). |
+| `hud_scorebar` | `1` | Match bar at the top with scores, players alive and the round time. |
+| `hud_c4timer` | `1` | Seconds to the explosion of a planted bomb, in the match bar or on its own. |
 | `hud_scale` | `0` | Screen pixels per HUD pixel. `0` picks the largest whole number that keeps the HUD at least 720 pixels tall (2 at 1440p, 3 at 2160p); `1`–`8` choose one. Capped so the HUD stays at least 640×480. |
 | `cl_cse_server_forms` | `1` | Show server-provided forms; `0` lets plugins fall back after reconnecting. Privileged. |
+| `cl_cse_server_hud` | `1` | Show server HUD elements and match bar styling; `0` removes them at once. |
 
 <details>
 <summary><strong>Advanced radar (<code>hud_radar_*</code>)</strong></summary>
@@ -315,6 +320,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | --- | --- | --- |
 | `cse_extstats_auto` | `1` | Synchronize extended health and armor automatically. |
 | `cse_forms_require_client` | `0` | Reject connecting players whose client lacks server-forms support. This is a compatibility check, not authentication. |
+| `cse_hud_bomb` | `1` | Send clients that show server HUD elements the planted bomb's exact explosion time, and CTs and spectators the defuser. |
 
 ### Changed defaults and values
 
@@ -391,10 +397,11 @@ yourself.
 ## AMX Mod X module
 
 The optional `csextended` module for Windows x86 and Linux x86 Counter-Strike
-servers exposes [extended health and armor](docs/extended-stats.md) and
-[server-provided VGUI2 forms and images](docs/server-forms.md) to Pawn plugins
-through `#include <csextended>`. Clients without CounterStrikeExtended keep the
-stock messages.
+servers exposes [extended health and armor](docs/extended-stats.md),
+[server-provided VGUI2 forms and images](docs/server-forms.md) and
+[server HUD elements](docs/server-hud.md) to Pawn plugins through
+`#include <csextended>`. Clients without CounterStrikeExtended keep the stock
+messages.
 
 ![Server-provided VGUI2 forms](docs/images/server-forms-showcase.png)
 
@@ -410,6 +417,7 @@ stock messages.
 | Learned bot brain and server integration | [docs/bot-brain.md](docs/bot-brain.md) |
 | Extended health and armor | [docs/extended-stats.md](docs/extended-stats.md) |
 | Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
+| Match bar and server HUD elements | [docs/server-hud.md](docs/server-hud.md) |
 | VGUI automation for test scripts | [docs/vgui-automation.md](docs/vgui-automation.md) |
 | Metal renderer benchmarks | [docs/metal-benchmark.md](docs/metal-benchmark.md) |
 | Component tests and qualification tools | [tests/native](tests/native/README.md), [tools/qualification](tools/qualification/README.md) |

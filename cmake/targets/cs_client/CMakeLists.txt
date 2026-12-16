@@ -742,6 +742,11 @@ if(NOT DEFINED CSE_QUERY_OS)
   add_dependencies(cs_client cse_radar_runtime_assets)
 endif()
 
+# The match bar asks servers for mp_c4timer over UDP.
+if(WIN32)
+  target_link_libraries(cs_client PRIVATE ws2_32.lib)
+endif()
+
 # Killfeed status icons are loaded by name from cstrike/sprites/killfeed/.
 set(cse_killfeed_resource_root "${CSE_SDK_DIR}/deploy/killfeed")
 file(GLOB_RECURSE cse_killfeed_resources CONFIGURE_DEPENDS RELATIVE "${cse_killfeed_resource_root}"
@@ -757,4 +762,22 @@ if(NOT DEFINED CSE_QUERY_OS)
       -P "${CMAKE_CURRENT_LIST_DIR}/../../StageKillfeedResources.cmake"
     COMMENT "Staging killfeed status icons" VERBATIM)
   add_dependencies(cs_client cse_killfeed_runtime_assets)
+endif()
+
+# Match bar and server HUD icons are loaded by name from cstrike/gfx/cse_hud/; the killfeed staging script copies
+# any deploy tree's cstrike/ files.
+set(cse_hud_resource_root "${CSE_SDK_DIR}/deploy/hud")
+file(GLOB_RECURSE cse_hud_resources CONFIGURE_DEPENDS RELATIVE "${cse_hud_resource_root}"
+  "${cse_hud_resource_root}/cstrike/*")
+foreach(resource IN LISTS cse_hud_resources)
+  set_property(TARGET cs_client APPEND PROPERTY CSE_QUERY_RESOURCE_SOURCES "${cse_hud_resource_root}/${resource}")
+  set_property(TARGET cs_client APPEND PROPERTY CSE_QUERY_RESOURCE_DESTINATIONS "${resource}")
+endforeach()
+if(NOT DEFINED CSE_QUERY_OS)
+  add_custom_target(cse_hud_runtime_assets
+    COMMAND "${CMAKE_COMMAND}" "-DCSE_KILLFEED_SOURCE=${cse_hud_resource_root}"
+      "-DCSE_KILLFEED_OUTPUT=${CSE_OUTPUT_DIRECTORY}"
+      -P "${CMAKE_CURRENT_LIST_DIR}/../../StageKillfeedResources.cmake"
+    COMMENT "Staging match bar and server HUD icons" VERBATIM)
+  add_dependencies(cs_client cse_hud_runtime_assets)
 endif()

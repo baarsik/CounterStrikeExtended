@@ -145,6 +145,7 @@ struct hostage_info_t
 
 #include "health.h"
 #include "hud_spectator.h"
+#include "hud_match.h"
 
 
 //
@@ -730,6 +731,8 @@ public:
 	CHudNightVision m_NightVision;
 	CHudCareerTaskTimer m_careerTaskTimer;
 	CHudScenarioStatus m_scenarioStatus;
+	CHudMatchBar m_matchBar;
+	CHudServerElements m_serverElements;
 	CHudSniperScope m_sniperScope;
 	CHudVGUI2Print m_VGUI2Print;
 	// The HUD canvas: the screen size divided by m_iHudScale, which ScreenWidth and ScreenHeight report.

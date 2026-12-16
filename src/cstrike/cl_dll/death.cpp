@@ -20,6 +20,7 @@
 #include "cl_util.h"
 #include "parsemsg.h"
 #include "death_message_extra.h"
+#include "hud_glass.h"
 #include "nextclient/hud/radar/integration/RadarHooks.h"
 #include "../../public/hud_scale_api.h"
 #include "../public/game_controls/iviewport.h"
@@ -135,14 +136,12 @@ private:
     bool previous_;
 };
 
-// Kill feed rows are laid out on a canvas of the screen divided by the kill feed's scale; the style service and
-// Smoked metrics use VGUI surface pixels. Everything drawn on the canvas is magnified by that scale, so metrics
-// convert through the canvas-sized surface and only the backdrop is placed in whole surface pixels.
+// Kill feed rows are laid out on a canvas of the screen divided by the kill feed's scale; the Smoked padding is in
+// VGUI surface pixels, so it converts through the canvas-sized surface before the pill is drawn.
 void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int top, int right, int height,
     int pitch) {
-    const auto* style = cse::ui::ControlsStyle();
-    if (involvement == cse::ui::KillfeedInvolvement::None || !cse::ui::ControlsSmokedGlass() || !style ||
-        ScreenWidth <= 0 || ScreenHeight <= 0) {
+    if (involvement == cse::ui::KillfeedInvolvement::None || !HudGlassAvailable() || ScreenWidth <= 0 ||
+        ScreenHeight <= 0) {
         return;
     }
     int surfaceWide = 0;
@@ -162,33 +161,9 @@ void DrawKillfeedGlass(cse::ui::KillfeedInvolvement involvement, int left, int t
     const auto pill = cse::ui::KillfeedPill(left, top, right, height, pitch,
         toHudX(vgui2::smoked::Pixels(cse::ui::KillfeedPaddingX)),
         toHudY(vgui2::smoked::Pixels(cse::ui::KillfeedPaddingY)));
-    if (pill.width <= 0 || pill.height <= 0) {
-        return;
-    }
-    const int surfaceLeft = static_cast<int>(std::lround(static_cast<double>(pill.x) * surfaceWide / ScreenWidth));
-    const int surfaceTop = static_cast<int>(std::lround(static_cast<double>(pill.y) * surfaceTall / ScreenHeight));
-    const int surfaceRight = static_cast<int>(std::lround(
-        static_cast<double>(pill.x + pill.width) * surfaceWide / ScreenWidth));
-    const int surfaceBottom = static_cast<int>(std::lround(
-        static_cast<double>(pill.y + pill.height) * surfaceTall / ScreenHeight));
-    const cse::ui::BackdropRect bounds{surfaceLeft, surfaceTop, surfaceRight - surfaceLeft, surfaceBottom - surfaceTop};
-    const cse::ui::BackdropRect clip{0, 0, surfaceWide, surfaceTall};
-    const int surfaceRadius = vgui2::smoked::Pixels(cse::ui::ControlRadius);
-    // Until the shared scene has been captured, the row keeps its Original look instead of an opaque fill.
-    const float backdropRadius = static_cast<float>(surfaceRadius * gHUD.m_iCanvasScale);
-    if (!style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, backdropRadius)) {
-        return;
-    }
-    const float radius = static_cast<float>(toHudX(surfaceRadius));
-    const auto fill = [&pill](cse::ui::Rgba color) {
-        return [&pill, color](int x0, int y0, int x1, int y1) {
-            gEngfuncs.pfnFillRGBABlend(pill.x + x0, pill.y + y0, x1 - x0, y1 - y0, color.r, color.g, color.b, color.a);
-        };
-    };
-    cse::ui::VisitRoundedFill(pill.width, pill.height, radius, fill(cse::ui::Glaze));
     const auto edge = involvement == cse::ui::KillfeedInvolvement::Credit ? cse::ui::KillfeedCreditEdge
         : cse::ui::Edge;
-    cse::ui::VisitRoundedOutline(pill.width, pill.height, radius, fill(edge));
+    DrawHudGlass(pill, vgui2::smoked::Pixels(cse::ui::ControlRadius), edge);
 }
 
 // Reports the size of a loaded status icon; a file that failed to load has no size.

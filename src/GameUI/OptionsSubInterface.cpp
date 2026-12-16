@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cwchar>
 #include <iterator>
+#include <tuple>
 
 namespace {
 
@@ -71,6 +72,21 @@ constexpr int NightVisionRows = static_cast<int>(std::size(NightVisionChoices));
 constexpr int ClassicNightVision = static_cast<int>(cse::nightvision::Style::Classic);
 constexpr int SmoothInterpolationTabPosition = NightVisionTabPosition + 1;
 constexpr char SmoothInterpolationCvar[] = "cl_smoothinterp";
+constexpr int MatchHudTabPosition = SmoothInterpolationTabPosition + 1;
+
+struct MatchHudSetting {
+    const char* name;
+    const char* label;
+    const char* cvar;
+};
+
+// The score bar and bomb timer share a row; server HUD elements take the next one.
+constexpr MatchHudSetting MatchHudSettings[] = {
+    {"ScoreBar", "#CSEInterface_ScoreBar", "hud_scorebar"},
+    {"BombTimer", "#CSEInterface_BombTimer", "hud_c4timer"},
+    {"ServerHud", "#CSEInterface_ServerHud", "cl_cse_server_hud"},
+};
+constexpr int MatchHudPairedSettings = 2;
 constexpr int VisibleLanguageRows = static_cast<int>(
     sizeof(cse::interface_language::BundledLanguages) / sizeof(cse::interface_language::BundledLanguages[0])) + 1;
 constexpr int LanguageTabPosition = 1;
@@ -223,6 +239,15 @@ COptionsSubInterface::COptionsSubInterface(vgui2::Panel* parent)
     m_smoothInterpolation->AddActionSignalTarget(this);
     m_smoothInterpolation->SetEnabled(engine->pfnGetCvarPointer
         && engine->pfnGetCvarPointer(const_cast<char*>(SmoothInterpolationCvar)) != nullptr);
+    static_assert(std::size(MatchHudSettings) == std::tuple_size_v<decltype(m_matchHud)>);
+    for (std::size_t index = 0; index < m_matchHud.size(); ++index) {
+        const MatchHudSetting& setting = MatchHudSettings[index];
+        m_matchHud[index] = new CCvarToggleCheckButton(this, setting.name, setting.label, setting.cvar);
+        m_matchHud[index]->SetTabPosition(MatchHudTabPosition + static_cast<int>(index));
+        m_matchHud[index]->AddActionSignalTarget(this);
+        m_matchHud[index]->SetEnabled(engine->pfnGetCvarPointer
+            && engine->pfnGetCvarPointer(const_cast<char*>(setting.cvar)) != nullptr);
+    }
     m_saveFailed->SetVisible(false);
     OnResetData();
 }
@@ -281,6 +306,11 @@ void COptionsSubInterface::OnApplyChanges() {
     if (m_smoothInterpolation->IsEnabled() && m_smoothInterpolation->HasBeenModified()) {
         m_smoothInterpolation->ApplyChanges();
     }
+    for (CCvarToggleCheckButton* toggle : m_matchHud) {
+        if (toggle->IsEnabled() && toggle->HasBeenModified()) {
+            toggle->ApplyChanges();
+        }
+    }
     for (int index = 0; index < KillfeedSettingCount; ++index) {
         const int value = m_killfeedSliders[index]->GetValue();
         if (m_killfeedSliders[index]->IsEnabled() && value != m_killfeedApplied[index]) {
@@ -323,6 +353,9 @@ void COptionsSubInterface::OnResetData() {
     }
     m_chatWindow->Reset();
     m_smoothInterpolation->Reset();
+    for (CCvarToggleCheckButton* toggle : m_matchHud) {
+        toggle->Reset();
+    }
     for (int index = 0; index < KillfeedSettingCount; ++index) {
         const float value = engine->pfnGetCvarFloat(const_cast<char*>(KillfeedSettings[index].cvar));
         // SetValue clamps into the slider range, the same way the HUD clamps the cvar.
@@ -479,7 +512,9 @@ void COptionsSubInterface::PerformLayout() {
         const int nightVisionTop = chatTop + (rowHeight + gap) * (KillfeedSettingCount + 1);
         m_nightVisionLabel->SetBounds(inset, nightVisionTop, labelWidth, rowHeight);
         m_nightVisionCombo->SetBounds(fieldX, nightVisionTop, fieldWidth, rowHeight);
-        m_smoothInterpolation->SetBounds(fieldX, nightVisionTop + rowHeight + gap, fieldWidth, rowHeight);
+        const int smoothTop = nightVisionTop + rowHeight + gap;
+        m_smoothInterpolation->SetBounds(fieldX, smoothTop, fieldWidth, rowHeight);
+        LayoutMatchHud(fieldX, smoothTop + rowHeight + gap, fieldWidth, rowHeight, gap);
         return;
     }
     const int inset = GetProportionalScaledValue(ContentInset);
@@ -524,4 +559,17 @@ void COptionsSubInterface::PerformLayout() {
     m_nightVisionCombo->SetBounds(fieldX, top, fieldWidth, comboHeight);
     top += comboHeight + controlGap;
     m_smoothInterpolation->SetBounds(inset, top, width, comboHeight);
+    top += comboHeight + controlGap;
+    LayoutMatchHud(inset, top, width, comboHeight, controlGap);
+}
+
+void COptionsSubInterface::LayoutMatchHud(int x, int top, int width, int rowHeight, int gap) {
+    const int half = (std::max)(0, (width - gap) / 2);
+    for (int index = 0; index < MatchHudPairedSettings; ++index) {
+        m_matchHud[static_cast<std::size_t>(index)]->SetBounds(x + index * (half + gap), top, half, rowHeight);
+    }
+    for (std::size_t index = MatchHudPairedSettings; index < m_matchHud.size(); ++index) {
+        top += rowHeight + gap;
+        m_matchHud[index]->SetBounds(x, top, width, rowHeight);
+    }
 }

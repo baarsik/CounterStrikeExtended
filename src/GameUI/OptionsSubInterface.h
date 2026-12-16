@@ -32,6 +32,7 @@ protected:
     void OnResetData() override;
     void OnApplyChanges() override;
     void PerformLayout() override;
+    void LayoutMatchHud(int x, int top, int width, int rowHeight, int gap);
     MESSAGE_FUNC(OnTextChanged, "TextChanged");
     MESSAGE_FUNC(OnControlModified, "ControlModified");
     MESSAGE_FUNC(OnSliderMoved, "SliderMoved");
@@ -48,6 +49,8 @@ private:
     vgui2::Button* m_radarSettings;
     CCvarToggleCheckButton* m_chatWindow;
     CCvarToggleCheckButton* m_smoothInterpolation;
+    // The CS match bar, its bomb timer and server HUD elements; Half-Life shows them disabled.
+    std::array<CCvarToggleCheckButton*, 3> m_matchHud{};
     vgui2::ComboBox* m_languageCombo;
     vgui2::Label* m_languageLabel;
     vgui2::Label* m_saveFailed;

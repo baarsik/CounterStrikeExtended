@@ -334,6 +334,14 @@ int __MsgFunc_ScoreInfo( const char* name, int size, void* buffer )
 
 int __MsgFunc_TeamScore( const char* name, int size, void* buffer )
 {
+	// Team names are "TERRORIST" and "CT", or a mod's own; longer ones are cut and match neither.
+	constexpr std::size_t kTeamNameBytes = 32;
+	BEGIN_READ( buffer, size );
+	const char* team = READ_STRING();
+	char teamName[kTeamNameBytes];
+	safe_strcpy( teamName, team ? team : "", sizeof( teamName ) );
+	const int score = READ_SHORT();
+	gHUD.m_matchBar.OnTeamScore( teamName, score );
 	return gViewPortMsgs ? gViewPortMsgs->MsgFunc_TeamScore( name, size, buffer ) : 0;
 }
 
@@ -625,6 +633,8 @@ void CHud::Init()
 	m_progressBar.Init();
 	m_careerTaskTimer.Init();
 	m_scenarioStatus.Init();
+	m_matchBar.Init();
+	m_serverElements.Init();
 	m_Menu.Init();
 	m_VGUI2Print.Init();
 	GetClientVoice()->Init( &g_VoiceStatusHelper );
@@ -770,6 +780,8 @@ void CHud::VidInit()
 	m_progressBar.VidInit();
 	m_careerTaskTimer.VidInit();
 	m_scenarioStatus.VidInit();
+	m_matchBar.VidInit();
+	m_serverElements.VidInit();
 	m_flCheatCheckTime = -1;
 	m_flExpensiveCheckTime = -1;
 	m_iFontHeight = GetSpriteRect( m_HUD_number_0 ).bottom - GetSpriteRect( m_HUD_number_0 ).top;

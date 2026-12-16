@@ -880,6 +880,10 @@ void NativeRadar_FlushHudText() {
     HudTextZone_ClearZone();
 }
 
+bool NativeRadar_SetHudTextPassthrough(bool on) {
+    return HudTextZone_SetPassthrough(on);
+}
+
 bool NativeRadar_IsClassicRequired() {
     return !g_NativeRadar || !RadarConfig_IsAdvancedSelected() ||
            !RadarConfig_CheckAdvancedActive(g_NativeRadar->get_draw_context()) ||
