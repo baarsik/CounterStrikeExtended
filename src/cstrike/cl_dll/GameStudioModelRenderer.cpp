@@ -235,15 +235,18 @@ void CGameStudioModelRenderer::RestorePlayerState( entity_state_t* player )
 // A spectator camera can end up inside a player's body: the chase camera stops a few units off a wall
 // the target stands against, and the server starts free look at the target's origin. In-eye mode
 // already hides its target (HUD_AddEntity); hide any player whose collision hull holds the camera.
+// Only rendering calls are skipped: a call without STUDIO_RENDER sets up the bones that a
+// MOVETYPE_FOLLOW entity attached to the player merges with.
 // Experimental: configuring with -DCSE_ENABLE_EXPERIMENTAL=OFF leaves it out.
-static bool SpectatorViewInsidePlayer( const cl_entity_t* entity, const entity_state_t* player )
+static bool SpectatorViewInsidePlayer( int flags, const cl_entity_t* entity, const entity_state_t* player )
 {
     constexpr float kHullHalfWidth = 16.0f;
     constexpr float kStandingHullHalfHeight = 36.0f;
     constexpr float kDuckedHullHalfHeight = 18.0f;
     constexpr int kDuckedHull = 1;
 
-    if ( g_iUser1 == OBS_NONE || entity == nullptr || entity == gEngfuncs.GetLocalPlayer() )
+    if ( !( flags & STUDIO_RENDER ) || g_iUser1 == OBS_NONE || entity == nullptr ||
+        entity == gEngfuncs.GetLocalPlayer() )
     {
         return false;
     }
@@ -264,7 +267,7 @@ static bool SpectatorViewInsidePlayer( const cl_entity_t* entity, const entity_s
 int CGameStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t* player )
 {
 #if CSE_ENABLE_EXPERIMENTAL
-    if ( SpectatorViewInsidePlayer( IEngineStudio.GetCurrentEntity(), player ) )
+    if ( SpectatorViewInsidePlayer( flags, IEngineStudio.GetCurrentEntity(), player ) )
     {
         return 0;
     }
