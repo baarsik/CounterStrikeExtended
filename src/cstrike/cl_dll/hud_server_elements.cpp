@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -63,6 +64,7 @@ struct Fonts {
 };
 
 Fonts g_fonts;
+std::unordered_map<int, Fonts> g_fontsByScale;
 
 vgui2::HFont MakeFont(int tall, int weight) {
     const vgui2::HFont font = vgui2::surface()->CreateFont();
@@ -72,14 +74,21 @@ vgui2::HFont MakeFont(int tall, int weight) {
     return 0;
 }
 
+// The surface keeps fonts until shutdown, so each HUD scale's fonts are made once and kept.
 void PrepareFonts(int scale) {
     if (g_fonts.scale == scale) {
         return;
     }
-    g_fonts.small = MakeFont(kSmallTextHeight * scale, kNormalWeight);
-    g_fonts.normal = MakeFont(kNormalTextHeight * scale, kNormalWeight);
-    g_fonts.large = MakeFont(kLargeTextHeight * scale, kBoldWeight);
-    g_fonts.scale = scale;
+    auto found = g_fontsByScale.find(scale);
+    if (found == g_fontsByScale.end()) {
+        Fonts fonts;
+        fonts.small = MakeFont(kSmallTextHeight * scale, kNormalWeight);
+        fonts.normal = MakeFont(kNormalTextHeight * scale, kNormalWeight);
+        fonts.large = MakeFont(kLargeTextHeight * scale, kBoldWeight);
+        fonts.scale = scale;
+        found = g_fontsByScale.emplace(scale, fonts).first;
+    }
+    g_fonts = found->second;
 }
 
 vgui2::HFont FontFor(std::uint16_t flags) {

@@ -27,8 +27,8 @@ void BombSources() {
     clock.SetRuleLength(35.0f);
     assert(Near(clock.Left(20.0f), 25.0f) && clock.Length() == 35.0f);
 
-    // A RoundTime after the plant (mp_show_bomb_timer) beats the rules.
-    clock.RoundTime(12.0f, 30.0f);
+    // A RoundTime with the plant (mp_show_bomb_timer) beats the rules.
+    clock.RoundTime(10.0f, 32.0f);
     assert(Near(clock.Left(12.0f), 30.0f) && Near(std::optional<float>(clock.Length()), 32.0f));
 
     // The module's exact time beats both, and a later rules value does not undo it.
@@ -54,6 +54,47 @@ void BombSources() {
     hud::BombState over;
     clock.Server(over, 60.0f);
     assert(!clock.Planted(60.0f));
+}
+
+void RoundTimeAfterPlant() {
+    // Without mp_show_bomb_timer a respawn's RoundTime carries the round's time, not the fuse.
+    BombClock clock;
+    clock.SetRuleLength(35.0f);
+    clock.Plant(10.0f);
+    clock.RoundTime(20.0f, 80.0f);
+    assert(Near(clock.Left(20.0f), 25.0f));
+
+    // With it, the fuse arrives with the plant and later syncs keep counting it.
+    BombClock shown;
+    shown.SetRuleLength(35.0f);
+    shown.Plant(10.0f);
+    shown.RoundTime(10.0f, 40.0f);
+    assert(Near(shown.Left(20.0f), 30.0f));
+    shown.RoundTime(20.0f, 29.0f);
+    assert(Near(shown.Left(20.0f), 29.0f));
+}
+
+void DropServer() {
+    BombClock clock;
+    clock.SetRuleLength(35.0f);
+    clock.Plant(10.0f);
+    hud::BombState bomb;
+    bomb.planted = true;
+    bomb.left = 2000;
+    bomb.defuser = 4;
+    bomb.defuseLeft = 300;
+    bomb.defuseLength = 5;
+    clock.Server(bomb, 15.0f);
+    assert(Near(clock.Left(15.0f), 20.0f) && clock.Defuser(15.0f) == 4);
+
+    // Without the module, the bar falls back to the rules and forgets the module's defuser.
+    clock.DropServer();
+    assert(clock.Planted(15.0f) && Near(clock.Left(15.0f), 30.0f) && !clock.Defuser(15.0f));
+
+    // The local player's own defuse is the client's and stays.
+    clock.LocalDefuse(2, 16.0f, 10.0f);
+    clock.DropServer();
+    assert(clock.Defuser(17.0f) == 2);
 }
 
 void LateJoin() {
@@ -144,7 +185,8 @@ void Sides() {
     zombies.score = -1;
     zombies.color = {10, 200, 10, 255};
     left = ResolveSide(hud::Side::Left, zombies, terrorists, counterTerrorists);
-    assert(left.alive == 9 && left.total == 12 && left.score == -1 && left.color == zombies.color);
+    // Scores never show below zero.
+    assert(left.alive == 9 && left.total == 12 && left.score == 0 && left.color == zombies.color);
 }
 
 void Clock() {
@@ -199,6 +241,9 @@ void Rules() {
     assert(split.Add(second.data(), second.size()) == RulesReply::Result::Pending);
     assert(split.Add(first.data(), first.size()) == RulesReply::Result::Complete);
     assert(split.Find("mp_c4timer") == std::optional<std::string>("35"));
+    // A later reply that reuses the id does not complete from the earlier reply's parts.
+    assert(split.Add(first.data(), first.size()) == RulesReply::Result::Pending);
+    assert(split.Add(second.data(), second.size()) == RulesReply::Result::Complete);
 
     // Malformed packets.
     RulesReply bad;
@@ -214,6 +259,8 @@ void Rules() {
 
 int main() {
     BombSources();
+    RoundTimeAfterPlant();
+    DropServer();
     LateJoin();
     Defuse();
     Visibility();

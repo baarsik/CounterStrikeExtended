@@ -334,9 +334,11 @@ int __MsgFunc_ScoreInfo( const char* name, int size, void* buffer )
 
 int __MsgFunc_TeamScore( const char* name, int size, void* buffer )
 {
+	// Team names are "TERRORIST" and "CT", or a mod's own; longer ones are cut and match neither.
+	constexpr std::size_t kTeamNameBytes = 32;
 	BEGIN_READ( buffer, size );
 	const char* team = READ_STRING();
-	char teamName[32];
+	char teamName[kTeamNameBytes];
 	safe_strcpy( teamName, team ? team : "", sizeof( teamName ) );
 	const int score = READ_SHORT();
 	gHUD.m_matchBar.OnTeamScore( teamName, score );

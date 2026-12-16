@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 
 extern vgui2::HFont _font;
 bool IsBombPlanted();
@@ -57,8 +58,11 @@ constexpr int kClassicBackingAlpha = 112;
 constexpr int kClassicUnderlineAlpha = 110;
 constexpr int kDeadPipAlpha = 60;
 constexpr int kOpaque = 255;
-// The stock timer flashes red during the last 30 seconds, faster as time runs out.
+// The stock timer flashes red during the last 30 seconds, faster as time runs out; Smoked text turns red for the
+// last ten.
 constexpr int kPanicSeconds = 30;
+constexpr int kSmokedRedSeconds = 10;
+constexpr int kSecondsPerMinute = 60;
 // The bomb timer pulses during its last ten seconds.
 constexpr float kBombPulseSeconds = 10.0f;
 constexpr float kPulseRate = 6.0f;
@@ -67,6 +71,9 @@ constexpr int kPulseFloorAlpha = 110;
 constexpr float kRulesQueryInterval = 10.0f;
 // InitHUD's BombDrop for a bomb planted before the player joined follows within this many seconds.
 constexpr double kJoinPlantSeconds = 1.0;
+// The game sends a defuser the "Defusing" notice and the progress bar together; a bar without one is a plugin's.
+constexpr float kDefuseNoticeSeconds = 0.5f;
+constexpr const char* kDefuseNotices[] = {"#Defusing_Bomb_With_Defuse_Kit", "#Defusing_Bomb_Without_Defuse_Kit"};
 constexpr char kBombTimerRule[] = "mp_c4timer";
 constexpr char kBombIcon[] = "cse/c4";
 constexpr char kDefuseIcon[] = "cse/defuse";
@@ -99,6 +106,7 @@ struct Fonts {
 };
 
 Fonts g_fonts;
+std::unordered_map<int, Fonts> g_fontsByScale;
 
 vgui2::HFont MakeFont(int tall, int weight) {
     const vgui2::HFont font = vgui2::surface()->CreateFont();
@@ -108,16 +116,22 @@ vgui2::HFont MakeFont(int tall, int weight) {
     return 0;
 }
 
-// Fonts are made in screen pixels for the HUD scale; the engine keeps fonts for the life of the surface, so
-// they are made again only when the scale changes.
+// Fonts are made in screen pixels for the HUD scale. The engine keeps fonts for the life of the surface, so each
+// scale's fonts are made once and kept.
 void PrepareFonts(int scale) {
     if (g_fonts.scale == scale) {
         return;
     }
-    g_fonts.score = MakeFont(kScoreTextHeight * scale, kBoldWeight);
-    g_fonts.timer = MakeFont(kTimerTextHeight * scale, kBoldWeight);
-    g_fonts.label = MakeFont(kLabelTextHeight * scale, kNormalWeight);
-    g_fonts.scale = scale;
+    auto found = g_fontsByScale.find(scale);
+    if (found == g_fontsByScale.end()) {
+        Fonts fonts;
+        fonts.score = MakeFont(kScoreTextHeight * scale, kBoldWeight);
+        fonts.timer = MakeFont(kTimerTextHeight * scale, kBoldWeight);
+        fonts.label = MakeFont(kLabelTextHeight * scale, kNormalWeight);
+        fonts.scale = scale;
+        found = g_fontsByScale.emplace(scale, fonts).first;
+    }
+    g_fonts = found->second;
 }
 
 std::wstring Widen(const std::string& text) {
@@ -225,6 +239,8 @@ void CHudMatchBar::InitHUDData() {
     ClearServerOverrides();
     m_flNextRulesQuery = 0.0f;
     m_flHudInitTime = gEngfuncs.GetAbsoluteTime();
+    m_flDefuseNotice = -1.0f;
+    m_flPendingBarTime = -1.0f;
     RequestRules();
 }
 
@@ -271,13 +287,22 @@ void CHudMatchBar::OnTeamScore(const char* team, int score) {
     if (!team) {
         return;
     }
+    int* stored = nullptr;
     if (!stricmp(team, "TERRORIST")) {
-        m_teamScores[cse::matchhud::kTerrorist] = score;
+        stored = &m_teamScores[cse::matchhud::kTerrorist];
     } else if (!stricmp(team, "CT")) {
-        m_teamScores[cse::matchhud::kCounterTerrorist] = score;
+        stored = &m_teamScores[cse::matchhud::kCounterTerrorist];
     }
-    // Scores are sent when a round ends, which also ends any bomb.
-    m_bomb.End();
+    if (!stored) {
+        return;
+    }
+    // A team winning the round ends any bomb. Scores resent unchanged, by plugins or to a player who just joined,
+    // do not.
+    const bool joining = gEngfuncs.GetAbsoluteTime() - m_flHudInitTime < kJoinPlantSeconds;
+    if (score > *stored && !joining) {
+        m_bomb.End();
+    }
+    *stored = score;
 }
 
 void CHudMatchBar::OnTextMessage(const char* text) {
@@ -292,13 +317,40 @@ void CHudMatchBar::OnTextMessage(const char* text) {
             return;
         }
     }
+    for (const char* notice : kDefuseNotices) {
+        if (!std::strcmp(text, notice)) {
+            m_flDefuseNotice = gHUD.m_flTime;
+            ConfirmLocalDefuse();
+            return;
+        }
+    }
 }
 
 void CHudMatchBar::OnLocalBarTime(int seconds) {
     const int local = LocalPlayer();
-    if (local > 0 && g_PlayerExtraInfo[local].teamnumber == cse::matchhud::kCounterTerrorist) {
-        m_bomb.LocalDefuse(local, gHUD.m_flTime, static_cast<float>(seconds));
+    if (seconds <= 0) {
+        m_flPendingBarTime = -1.0f;
+        if (local > 0) {
+            m_bomb.LocalDefuse(local, gHUD.m_flTime, 0.0f);
+        }
+        return;
     }
+    m_flPendingBarTime = gHUD.m_flTime;
+    m_iPendingBarSeconds = seconds;
+    ConfirmLocalDefuse();
+}
+
+void CHudMatchBar::ConfirmLocalDefuse() {
+    if (m_flPendingBarTime < 0.0f || m_flDefuseNotice < 0.0f ||
+        (std::fabs)(m_flPendingBarTime - m_flDefuseNotice) > kDefuseNoticeSeconds) {
+        return;
+    }
+    const int local = LocalPlayer();
+    if (local > 0 && g_PlayerExtraInfo[local].teamnumber == cse::matchhud::kCounterTerrorist) {
+        m_bomb.LocalDefuse(local, m_flPendingBarTime, static_cast<float>(m_iPendingBarSeconds));
+    }
+    m_flPendingBarTime = -1.0f;
+    m_flDefuseNotice = -1.0f;
 }
 
 void CHudMatchBar::SetServerBar(const hud::BarState& bar) {
@@ -315,6 +367,7 @@ void CHudMatchBar::SetServerBomb(const hud::BombState& bomb) {
 }
 
 void CHudMatchBar::ClearServerOverrides() {
+    m_bomb.DropServer();
     m_serverBar.reset();
     for (auto& side : m_serverSides) {
         side.reset();
@@ -603,7 +656,7 @@ void CHudMatchBar::DrawBar(float time, const SideView& left, const SideView& rig
             case CenterKind::Round:
             case CenterKind::Countdown:
                 if (palette.glass) {
-                    const bool red = center.seconds < kPanicSeconds / 3;
+                    const bool red = center.seconds < kSmokedRedSeconds;
                     const auto clock = Widen(cse::matchhud::FormatClock(center.seconds, false));
                     centerText(clock, red ? kBombRed : palette.timer);
                 }
@@ -642,11 +695,11 @@ void CHudMatchBar::DrawBar(float time, const SideView& left, const SideView& rig
     };
     const auto drawScore = [&](const SideView& side, int rightEdge, bool alignRight) {
         const hud::Color color = Scaled(side.color, kClassicScoreAlpha);
-        const int score = (std::max)(0, side.score);
         // GetNumWidth counts digits, not pixels.
-        const int width = static_cast<int>(std::to_string(score).size()) * digitWide;
+        const int width = static_cast<int>(std::to_string(side.score).size()) * digitWide;
         const int x = alignRight ? rightEdge - width : rightEdge;
-        drawDigits(x, score, 1, false, color);
+        constexpr int kScoreSlots = 1;
+        drawDigits(x, side.score, kScoreSlots, false, color);
     };
     drawScore(left, toCanvas(centerLeft) - kGap - kIconSize - kGap, true);
     drawScore(right, toCanvas(centerRight) + kGap + kIconSize + kGap, false);
@@ -662,9 +715,9 @@ void CHudMatchBar::DrawBar(float time, const SideView& left, const SideView& rig
         const int colonWidth = digitWide / 2;
         int x = canvasCenter - (kClockDigits * digitWide + colonWidth) / 2;
         const int textY = digitTop - (gHUD.m_iFontEngineHeight - gHUD.m_iFontHeight) / 2 - 1;
-        x = drawDigits(x, seconds / 60, kClockFieldDigits, false, color);
+        x = drawDigits(x, seconds / kSecondsPerMinute, kClockFieldDigits, false, color);
         x += gEngfuncs.pfnVGUI2DrawCharacterAdd(x, textY, ':', color.r, color.g, color.b, _font);
-        drawDigits(x, seconds % 60, kClockFieldDigits, true, color);
+        drawDigits(x, seconds % kSecondsPerMinute, kClockFieldDigits, true, color);
     } else if (center.kind == CenterKind::Bomb && center.known) {
         const hud::Color color = Scaled(kBombRed, PulseAlpha(time, center.seconds));
         const int seconds = static_cast<int>(std::ceil(center.seconds));

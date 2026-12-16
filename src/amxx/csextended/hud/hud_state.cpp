@@ -404,6 +404,9 @@ std::vector<Bytes> State::Tick(int player, double now, Viewer viewer, std::size_
             slot->sideDirty[side] = false;
         }
     }
+    if (slot->bombSent && slot->bombViewer != viewer) {
+        slot->bombDirty = true;
+    }
     if (slot->bombDirty && room()) {
         // While disabled nothing is sent, not even an end: a "not planted" would also stop the client's own estimate.
         if (bombEnabled_) {
@@ -412,6 +415,7 @@ std::vector<Bytes> State::Tick(int player, double now, Viewer viewer, std::size_
                 batch.push_back(EncodeBomb(bomb));
             }
             slot->bombSent = bomb.planted;
+            slot->bombViewer = viewer;
         }
         slot->bombDirty = false;
     }

@@ -315,6 +315,10 @@ void BombDefuserHiddenFromTerrorists() {
     tickTime = plant + 12.0 - kStep;
     auto sentToCt = Drain(state, kThird, tickTime, Viewer::CounterTerrorist);
     assert(sentToCt.size() == 1 && sentToCt[0].bomb.defuser == kFirst && sentToCt[0].bomb.left == 2800);
+    // A viewer who joins the Terrorists gets the bomb again, without the defuser.
+    auto switched = Drain(state, kThird, tickTime, Viewer::Terrorist);
+    assert(switched.size() == 1 && switched[0].op == Op::Bomb && switched[0].bomb.defuser == 0);
+    assert(Drain(state, kThird, tickTime, Viewer::Terrorist).empty());
 
     // Stopping someone else's defuse changes nothing; the defuser's own stop clears it.
     state.StopDefuse(kSecond);

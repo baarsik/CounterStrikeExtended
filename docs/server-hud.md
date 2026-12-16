@@ -20,13 +20,16 @@ All three are under Options → Interface.
 The bomb timer uses the best source it has:
 
 1. The exact explosion time from a server running the module with `cse_hud_bomb 1`.
-2. A round time that the server sends after the plant, as ReGameDLL's `mp_show_bomb_timer` does.
+2. A round time that the server sends with the plant, as ReGameDLL's `mp_show_bomb_timer` does. Other round
+   times, such as the one a respawning player gets, carry the round's time and are ignored.
 3. The server's `mp_c4timer`, read from its Steam rules when a round starts, counted from the plant. A player
    who joins while the bomb is planted does not know when it was planted, so this source is skipped until the
    next round.
 
 When none of these is available, the bar shows only the bomb icon. A CT who starts defusing sees the defuse
-progress as a second line under the fuse. With the module, other CTs and spectators see it too.
+progress as a second line under the fuse. With the module, other CTs and spectators see it too. A progress bar
+counts as a defuse only when the game's "Defusing" notice arrives with it, so plugins' own bars are never shown
+as one.
 
 ## For server operators
 

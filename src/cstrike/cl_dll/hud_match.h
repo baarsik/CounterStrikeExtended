@@ -43,6 +43,8 @@ public:
 
 private:
     void RequestRules();
+    // Starts the local defuse line once both its progress bar and the game's "Defusing" notice have arrived.
+    void ConfirmLocalDefuse();
     void DrawBar(float time, const cse::matchhud::SideView& left, const cse::matchhud::SideView& right);
     void DrawBombOnly(float time);
 
@@ -54,6 +56,10 @@ private:
     float m_flNextRulesQuery{};
     // When InitHUD last arrived, on the monotonic clock.
     double m_flHudInitTime{};
+    // HUD times of the last "Defusing" notice and of a progress bar waiting for one; negative when none.
+    float m_flDefuseNotice{-1.0f};
+    float m_flPendingBarTime{-1.0f};
+    int m_iPendingBarSeconds{};
     bool m_bDrawsRoundTimer{};
 };
 

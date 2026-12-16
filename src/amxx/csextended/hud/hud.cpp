@@ -44,6 +44,9 @@ constexpr char kGrenadeClass[] = "grenade";
 constexpr char kC4Model[] = "w_c4.mdl";
 constexpr char kBombDefused[] = "#Bomb_Defused";
 constexpr char kTargetBombed[] = "#Target_Bombed";
+// The game sends a defuser one of these with the progress bar; a bar without one is a plugin's.
+constexpr const char* kDefuseNotices[] = {"#Defusing_Bomb_With_Defuse_Kit", "#Defusing_Bomb_Without_Defuse_Kit"};
+constexpr double kDefuseNoticeSeconds = 0.5;
 // AMXX core's team names for Counter-Strike, kept current from TeamInfo messages.
 constexpr char kTerroristTeam[] = "TERRORIST";
 constexpr char kCounterTerroristTeam[] = "CT";
@@ -88,6 +91,14 @@ struct Watch {
     bool hasDuration = false;
     int duration = 0;
     bool bombEnded = false;
+    bool defuseNotice = false;
+};
+
+// A defuse starts once both the progress bar and the "Defusing" notice have reached the player.
+struct DefuseSignals {
+    double notice = -1.0;
+    double bar = -1.0;
+    int duration = 0;
 };
 
 State Hud;
@@ -101,6 +112,7 @@ int ReadyForward = kInvalidForward;
 bool Sending = false;
 Watch Current;
 std::array<int, kMaxClients + 1> PendingRequest{};
+std::array<DefuseSignals, kMaxClients + 1> Defuses{};
 // gpGlobals->time from which each player's next csehud_enable is honored; the clock restarts with each map.
 std::array<float, kMaxClients + 1> NextEnableCommand{};
 // Never reset, so a reply to a query from an earlier map or connection cannot match a new one.
@@ -234,18 +246,37 @@ void BombPlanted() {
     BlowTimePending = BlowOffset > 0;
 }
 
+void ConfirmDefuse(int index) {
+    DefuseSignals& signals = Defuses[index];
+    if (signals.bar < 0.0 || signals.notice < 0.0 || std::fabs(signals.bar - signals.notice) > kDefuseNoticeSeconds) {
+        return;
+    }
+    if (Hud.Bomb().planted && ViewerOf(index) == Viewer::CounterTerrorist && MF_IsPlayerAlive(index)) {
+        Hud.StartDefuse(index, signals.bar, signals.duration);
+    }
+    signals = {};
+}
+
 void BarTimeSent(int index, int duration) {
     if (index < 1 || index > LastClient()) {
         return;
     }
     if (duration <= 0) {
+        Defuses[index].bar = -1.0;
         Hud.StopDefuse(index);
         return;
     }
-    // While the bomb is planted the game only shows a CT the progress bar to defuse it.
-    if (Hud.Bomb().planted && ViewerOf(index) == Viewer::CounterTerrorist && MF_IsPlayerAlive(index)) {
-        Hud.StartDefuse(index, gpGlobals->time, duration);
+    Defuses[index].bar = gpGlobals->time;
+    Defuses[index].duration = duration;
+    ConfirmDefuse(index);
+}
+
+void DefuseNoticeSent(int index) {
+    if (index < 1 || index > LastClient()) {
+        return;
     }
+    Defuses[index].notice = gpGlobals->time;
+    ConfirmDefuse(index);
 }
 
 void FinishWatch() {
@@ -272,6 +303,9 @@ void FinishWatch() {
             if (watch.bombEnded) {
                 Hud.BombEnded();
                 BlowTimePending = false;
+            }
+            if (watch.defuseNotice && (watch.destination == MSG_ONE || watch.destination == MSG_ONE_UNRELIABLE)) {
+                DefuseNoticeSent(watch.recipient);
             }
             break;
         case Watched::None:
@@ -712,6 +746,7 @@ void HudPluginsUnloading() {
 void HudServerActivate() {
     Hud.Reset();
     PendingRequest = {};
+    Defuses = {};
     NextEnableCommand = {};
     Current = {};
     C4Length = -1.0;
@@ -730,6 +765,7 @@ void HudServerActivated() {
 void HudServerDeactivate() {
     Hud.Reset();
     PendingRequest = {};
+    Defuses = {};
     NextEnableCommand = {};
     Current = {};
     UserMessageId = 0;
@@ -788,6 +824,7 @@ void HudClientLeave(edict_t* entity) {
     if (index >= 1 && index <= LastClient()) {
         Hud.Disconnect(index);
         PendingRequest[index] = 0;
+        Defuses[index] = {};
         NextEnableCommand[index] = 0.0f;
     }
 }
@@ -884,8 +921,15 @@ void HudWriteString(const char* text) {
         return;
     }
     ++Current.field;
-    if (Current.kind == Watched::TextMsg && text &&
-        (std::strcmp(text, kBombDefused) == 0 || std::strcmp(text, kTargetBombed) == 0)) {
+    if (Current.kind != Watched::TextMsg || !text) {
+        return;
+    }
+    if (std::strcmp(text, kBombDefused) == 0 || std::strcmp(text, kTargetBombed) == 0) {
         Current.bombEnded = true;
+    }
+    for (const char* notice : kDefuseNotices) {
+        if (std::strcmp(text, notice) == 0) {
+            Current.defuseNotice = true;
+        }
     }
 }

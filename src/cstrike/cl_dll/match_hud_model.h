@@ -19,6 +19,8 @@ inline constexpr int kTerrorist = 1;
 inline constexpr int kCounterTerrorist = 2;
 // The bomb timer keeps showing zero briefly after the explosion time in case the end message is late.
 inline constexpr float kBombGraceSeconds = 2.0f;
+// mp_show_bomb_timer sends the fuse as a RoundTime in the plant's own frame; one this soon after it counts.
+inline constexpr float kPlantRoundTimeSeconds = 1.0f;
 
 struct TeamCounts {
     int alive{};
@@ -36,8 +38,13 @@ public:
     // A player who joins while the bomb is planted learns of it at once, but not when it was planted; then only the
     // round time or the server can tell when it blows.
     void Plant(float now, bool plantTimeKnown = true);
+    // A RoundTime while planted. ReGameDLL's mp_show_bomb_timer sends the fuse with the plant and again on later
+    // syncs; other RoundTimes, such as a respawn's, carry the round's time and are ignored. For a player who joined
+    // mid-plant, a time no longer than the rules' fuse is taken as the fuse.
     void RoundTime(float now, float seconds);
     void Server(const hud::BombState& bomb, float now);
+    // Forgets what the server HUD module sent, keeping the client's own estimate.
+    void DropServer();
     // The local player's own defuse progress bar while the bomb is planted.
     void LocalDefuse(int player, float now, float seconds);
     void End();
@@ -69,6 +76,7 @@ private:
     int defuser_{};
     float defuseEnd_{};
     float defuseLength_{};
+    bool serverDefuser_{};
 };
 
 struct BarInputs {

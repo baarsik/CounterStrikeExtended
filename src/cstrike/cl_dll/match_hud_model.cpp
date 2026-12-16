@@ -76,9 +76,15 @@ float BombClock::FuseLength(float blowTime, float left) const {
 }
 
 void BombClock::RoundTime(float now, float seconds) {
-    if (planted_ && seconds > 0.0f) {
-        SetBlow(Source::RoundTime, now + seconds, FuseLength(now + seconds, seconds));
+    if (!planted_ || !(seconds > 0.0f)) {
+        return;
     }
+    const bool withPlant = plantTimeKnown_ && now - plantTime_ <= kPlantRoundTimeSeconds;
+    const bool joinedFuse = !plantTimeKnown_ && ruleLength_ > 0.0f && seconds <= ruleLength_;
+    if (source_ != Source::RoundTime && !withPlant && !joinedFuse) {
+        return;
+    }
+    SetBlow(Source::RoundTime, now + seconds, FuseLength(now + seconds, seconds));
 }
 
 void BombClock::Server(const hud::BombState& bomb, float now) {
@@ -94,6 +100,24 @@ void BombClock::Server(const hud::BombState& bomb, float now) {
     defuser_ = bomb.defuser;
     defuseEnd_ = bomb.defuser ? now + Centiseconds(bomb.defuseLeft) : 0.0f;
     defuseLength_ = bomb.defuser ? static_cast<float>(bomb.defuseLength) : 0.0f;
+    serverDefuser_ = bomb.defuser != 0;
+}
+
+void BombClock::DropServer() {
+    if (source_ == Source::Server) {
+        source_ = Source::None;
+        blowTime_ = 0.0f;
+        length_ = 0.0f;
+        if (planted_ && plantTimeKnown_ && ruleLength_ > 0.0f) {
+            SetBlow(Source::Rules, plantTime_ + ruleLength_, ruleLength_);
+        }
+    }
+    if (serverDefuser_) {
+        defuser_ = 0;
+        defuseEnd_ = 0.0f;
+        defuseLength_ = 0.0f;
+        serverDefuser_ = false;
+    }
 }
 
 void BombClock::LocalDefuse(int player, float now, float seconds) {
@@ -109,6 +133,7 @@ void BombClock::LocalDefuse(int player, float now, float seconds) {
     defuser_ = player;
     defuseEnd_ = now + seconds;
     defuseLength_ = seconds;
+    serverDefuser_ = false;
 }
 
 void BombClock::End() {
@@ -221,6 +246,8 @@ SideView ResolveSide(hud::Side side, const std::optional<hud::SideState>& overri
     if (view.total > 0) {
         view.alive = (std::min)(view.alive, view.total);
     }
+    // Both styles show scores from zero up.
+    view.score = (std::max)(0, view.score);
     return view;
 }
 
@@ -283,6 +310,9 @@ RulesReply::Result RulesReply::Add(const std::uint8_t* data, std::size_t size) {
         }
         whole.insert(whole.end(), received_[part]->begin(), received_[part]->end());
     }
+    // The parts are used up, so a later reply that reuses the id cannot complete from them.
+    received_ = {};
+    parts_ = 0;
     return Parse(whole.data(), whole.size());
 }
 

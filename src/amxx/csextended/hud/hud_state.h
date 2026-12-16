@@ -111,6 +111,8 @@ private:
         std::array<bool, kSides> sideDirty{};
         bool bombDirty{};
         bool bombSent{};
+        // Whom the last bomb update was encoded for; a change of team changes who may see the defuser.
+        Viewer bombViewer{};
         std::bitset<kMaxElements> dirty;
         std::bitset<kMaxElements> sent;
         double nextBatch{};
