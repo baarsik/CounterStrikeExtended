@@ -3080,6 +3080,12 @@ qboolean SV_CheckSphereIntersection( edict_t* ent, const float* start, const flo
 	return !( b * b - 4.0f * a * c <= 0.000001f );
 }
 
+// The per-vertex arrays (auxverts, lightpos, chrome...) hold MAXSTUDIOVERTS entries; a sub-model
+// that claims more would overflow them, so it is not drawn.
+static bool R_StudioSubmodelFits() {
+    return psubmodel->numverts >= 0 && psubmodel->numverts <= MAXSTUDIOVERTS;
+}
+
 void GLR_StudioDrawShadow()
 {
 	int i, k;
@@ -3088,6 +3094,10 @@ void GLR_StudioDrawShadow()
 	auxvert_t* av;
 	short* ptricmds;
 	mstudiomesh_t* pmesh;
+
+    if (!R_StudioSubmodelFits()) {
+        return;
+    }
 
 	for ( i = 0; i < psubmodel->nummesh; i++ )
 	{
@@ -3539,6 +3549,10 @@ void R_GLStudioDrawPoints() {
     studiohdr_t* ptexturehdr;
     mstudiotexture_t* ptexture;
     mstudiomesh_t* pmesh;
+
+    if (!R_StudioSubmodelFits()) {
+        return;
+    }
 
     const bool indexedAllowed = r_studio_batch.value != 0.0f &&
         (cse::render::UsingMetal() || cse::render::LegacyIndexedDrawingAllowed());

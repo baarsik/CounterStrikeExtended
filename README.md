@@ -95,7 +95,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Game Info with server rules and advertised ReHLDS/ReGameDLL versions | Server browser | On | — |
 | HTTP downloads with parallel requests, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
-| Raised client limits for temporary entities, beams, visible entities, models and BSP leaves | Client | Always | [Engine limits](docs/engine-limits.md) |
+| Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
 
