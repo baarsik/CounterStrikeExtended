@@ -171,6 +171,7 @@ void Slider::SetButtonOffset( int offset )
 void Slider::SetThumbWidth( int width )
 {
 	_nobSize = (float)width;
+    _explicitThumbWidth = width;
 }
 
 //-----------------------------------------------------------------------------
@@ -509,7 +510,7 @@ void Slider::ApplySchemeSettings( IScheme* panelScheme )
 	BaseClass::ApplySchemeSettings( panelScheme );
     // The Smoked knob is a circle wider than the legacy thumb; size the thumb to it so the knob is never clipped.
     _nobSize = cse::ui::ControlsSmokedGlass() ? static_cast<float>(smoked::Pixels(cse::ui::SliderKnobDiameter))
-        : static_cast<float>(GetProportionalScaledValue( 8 ));
+        : static_cast<float>(_explicitThumbWidth > 0 ? _explicitThumbWidth : GetProportionalScaledValue( 8 ));
     RecomputeNobPosFromValue();
 	SetFgColor( GetSchemeColor( "Slider/SliderFgColor", panelScheme ) );
 	// this line is useful for debugging

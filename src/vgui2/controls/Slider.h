@@ -78,6 +78,8 @@ private:
 	IBorder*	_sliderBorder;
 	IBorder*	_insetBorder;
 	float		_nobSize;
+    // A resource or code thumb width; Classic keeps it across scheme reloads, Smoked sizes the thumb to its knob.
+    int _explicitThumbWidth = 0;
 	TextImage*	_leftCaption;
 	TextImage*	_rightCaption;
 	int			m_nNumTicks;
