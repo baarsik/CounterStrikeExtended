@@ -6,6 +6,7 @@
 #include "RadioButton.h"
 #include "TextImage.h"
 #include "geometry_fixture.h"
+#include "vgui_smoked_glass.h"
 #include "check.h"
 #include <cmath>
 #include <string>
@@ -211,9 +212,24 @@ inline void Run(vgui2::Panel* root, vgui2::HScheme scheme,
                 }
                 return false;
             };
-            check(!covered(x + 13, y + 9), "radio ring has a transparent interior instead of a tinted coin face");
-            check(covered(x + 9, y + 9) == selected,
-                "only a selected radio paints a small central dot");
+            const auto paintedAt = [&](int px, int py) {
+                Color color;
+                for (size_t index = 0; index < geometry.paintedFilledRects.size(); ++index) {
+                    const auto& rect = geometry.paintedFilledRects[index];
+                    if (px >= rect[0] && px < rect[2] && py >= rect[1] && py < rect[3]) {
+                        color = geometry.paintedFilledRectColors[index];
+                    }
+                }
+                return color;
+            };
+            const auto matches = [](Color color, const cse::ui::Rgba& expected) {
+                return color.r() == expected.r && color.g() == expected.g && color.b() == expected.b &&
+                    color.a() == expected.a;
+            };
+            check(covered(x + 13, y + 9), "radio face is a filled field coin in both states");
+            const Color centre = paintedAt(x + 9, y + 9);
+            check(matches(centre, selected ? cse::ui::OnAccentText : cse::ui::Field),
+                "only a selected radio paints a dark central dot on its accent face");
         }
     }
     style = savedStyle;
