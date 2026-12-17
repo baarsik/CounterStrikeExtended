@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(DedicatedAdminTests LANGUAGES CXX)
+if(WIN32)
+    message(FATAL_ERROR "The dedicated admin fixture covers the POSIX dedicated/native admin files only")
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 enable_testing()
