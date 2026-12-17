@@ -9,6 +9,8 @@
 #include <limits>
 #include <string>
 #include <vector>
+// The extracted methods map legacy glyph codes through the shared VGUI1 text encoding.
+#include "VGui1TextEncoding.h"
 
 using uchar = unsigned char;
 #define VGUI_RGBA_BYTES 4

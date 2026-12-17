@@ -14,7 +14,8 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/ext
 option(CSE_RASTER_REFERENCE_ONLY "Only compile the real Windows GDI authored-font reference" OFF)
 if(WIN32)
     add_executable(raster_gdi_reference gdi_reference.cpp)
-    target_include_directories(raster_gdi_reference PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/extracted")
+    target_include_directories(raster_gdi_reference PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/extracted"
+        "${CSE_ROOT}/src/utils/vgui/lib-src/vgui/common")
     target_compile_definitions(raster_gdi_reference PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     target_compile_options(raster_gdi_reference PRIVATE /W4 /WX /EHsc /fp:precise)
     target_link_libraries(raster_gdi_reference PRIVATE gdi32 user32 bcrypt)
@@ -51,6 +52,9 @@ target_include_directories(raster_pixel_tests PRIVATE "${CMAKE_CURRENT_BINARY_DI
 target_link_libraries(raster_pixel_tests PRIVATE legacy_raster)
 if(WIN32)
     target_compile_definitions(raster_pixel_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    # The candidate and replay tests read their data with fopen.
+    target_compile_definitions(raster_candidate_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(raster_replay_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(raster_pixel_tests PRIVATE bcrypt)
     target_compile_options(legacy_raster PRIVATE /EHs-c-)
     target_compile_definitions(legacy_raster PRIVATE _HAS_EXCEPTIONS=0)
