@@ -315,10 +315,19 @@ bool CCreateMultiplayerGameDialog::StartServer()
 				continue;
 
 			static char buffer[128];
-			if ( key->GetDataType() == KeyValues::TYPE_STRING )
-				sprintf( buffer, "%s \"%s\"\n", key->GetName(), key->GetString() );
-			else
-				sprintf( buffer, "%s %d\n", key->GetName(), key->GetInt() );
+            int written = 0;
+            if (key->GetDataType() == KeyValues::TYPE_STRING) {
+                // The value goes inside quotes: a quote or line break in it would start another command.
+                char value[sizeof(buffer)]{};
+                strncpy(value, key->GetString(), sizeof(value) - 1);
+                UTIL_StripQuotedCommandBreaks(value);
+                written = snprintf(buffer, sizeof(buffer), "%s \"%s\"\n", key->GetName(), value);
+            } else {
+                written = snprintf(buffer, sizeof(buffer), "%s %d\n", key->GetName(), key->GetInt());
+            }
+            if (written < 0 || written >= static_cast<int>(sizeof(buffer))) {
+                continue;
+            }
 
 			engine->pfnClientCmd( buffer );
 		}

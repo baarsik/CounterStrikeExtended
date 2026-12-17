@@ -545,12 +545,15 @@ void CGameConsoleDialog::DumpConsoleTextToFile()
 	if ( file )
 	{
 		wchar_t text[512];
-		char ansi[512];
+        // Each chunk holds one character less than the buffer, and a character takes up to four UTF-8 bytes.
+        constexpr int ChunkCharacters = static_cast<int>(sizeof(text) / sizeof(text[0])) - 1;
+        constexpr int MaximumUtf8Bytes = 4;
+        char ansi[ChunkCharacters * MaximumUtf8Bytes + 1];
 		int offset = 0;
 		for ( ;; )
 		{
 			m_pHistory->GetText( offset, text, sizeof( text ) );
-			offset += sizeof( text ) / sizeof( text[0] );
+            offset += ChunkCharacters;
 			if ( !text[0] )
 				break;
 
@@ -644,8 +647,10 @@ void CGameConsoleDialog::AddToHistory( const char* commandText, const char* extr
 #ifdef _MSC_VER
 #pragma warning( suppress: 6053 )
 #endif
-		if ( command[strlen( command ) - 1] == ' ' )
-			command[strlen( command ) - 1] = 0;
+        const size_t length = strlen(command);
+        if (length > 0 && command[length - 1] == ' ') {
+            command[length - 1] = 0;
+        }
 	}
 
 	// strip the quotes off the extra text
