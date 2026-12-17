@@ -1078,8 +1078,14 @@ void Menu::PerformLayout()
         smoked::RestoreMenuRows(this);
         for (int row = 0; row < m_SortedItems.Count(); ++row) {
             MenuItem* item = m_MenuItems[m_SortedItems[row]];
-            if (item && m_hItemFont) {
-                item->SetFont(smoked::MenuItemFont(item, scheme()->GetIScheme(GetScheme()), m_hItemFont));
+            if (!item) {
+                continue;
+            }
+            // A menu with its own text step resizes its rows' own font when it has no item font.
+            const HFont candidate = m_hItemFont ? m_hItemFont :
+                (smoked::MetricsOf(this).textHeight > 0 ? item->GetFont() : 0);
+            if (candidate) {
+                item->SetFont(smoked::MenuItemFont(item, scheme()->GetIScheme(GetScheme()), candidate));
             }
         }
         m_iNumVisibleLines = smoked::MenuVisibleLimit(this, m_iNumVisibleLines);

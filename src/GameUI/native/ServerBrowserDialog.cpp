@@ -2480,6 +2480,7 @@ void ServerBrowserDialog::ShowContextMenu() {
     }
     if (!contextMenu_.Get()) {
         contextMenu_ = new vgui2::Menu(this, "ServerContext");
+        vgui2::smoked::UseMenuMetrics(contextMenu_.Get(), cse::ui::ContextMenuMetrics);
     }
     auto *menu = contextMenu_.Get();
     menu->DeleteAllItems();

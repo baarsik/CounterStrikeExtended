@@ -128,6 +128,13 @@ inline constexpr int GameMenuTextHeight = 22;
 inline constexpr MenuMetrics GameMenuMetrics{GameMenuRowHeight, GameMenuPadding, GameMenuTextInset,
     GameMenuMinimumWidth, GameMenuRowRadius, GameMenuAccentBarInset, GameMenuTextHeight, true};
 
+// Right-click menus are compact: body text in short rows, as in a desktop context menu.
+inline constexpr int ContextMenuRowHeight = 28;
+inline constexpr int ContextMenuTextInset = 12;
+inline constexpr int ContextMenuMinimumWidth = 180;
+inline constexpr MenuMetrics ContextMenuMetrics{ContextMenuRowHeight, MenuPadding, ContextMenuTextInset,
+    ContextMenuMinimumWidth, MenuRowRadius, MenuAccentBarInset, BodyTextHeight, false};
+
 // Pressed menu rows sink below the glaze instead of brightening.
 inline constexpr Rgba MenuPressed{12, 11, 9, 115};
 
