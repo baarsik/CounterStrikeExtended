@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <fenv.h>
 #include <float.h>
 #include <limits.h>
 #include <stdint.h>
@@ -540,7 +541,12 @@ void Mixer_ResetFloatState() {
     // just as the Intel path preserves its complete SIMD control and status register.
 #elif defined(_M_X64) || defined(__x86_64__)
     unsigned int control = _mm_getcsr();
+#if defined(_MSC_VER)
     _fpreset();
+#else
+    // _fpreset is MSVC CRT only; the default environment likewise reinitializes the x87 unit.
+    fesetenv(FE_DFL_ENV);
+#endif
     // The x64 CRT does not support x87 precision control and asserts on _MCW_PC in Debug.
     _mm_setcsr(control);
 #else

@@ -187,7 +187,8 @@ private:
     };
 
     static void Load(Slot& slot) {
-        const CSteamID steamId(slot.steamId);
+        // Steam's uint64 is unsigned long long; std::uint64_t is unsigned long on LP64 Linux.
+        const CSteamID steamId(static_cast<uint64>(slot.steamId));
         const int handle = SteamFriends()->GetMediumFriendAvatar(steamId);
         if (handle == 0) {
             // Unknown users have no avatar until Steam fetches their persona.
