@@ -2569,11 +2569,13 @@ void TextEntry::SetToFullWidth()
 	if ( _multiline )
 		return;
 	PerformLayout();
-	int wide = 6;
+	// The text starts DRAW_OFFSET_X in, so leave as much after it: stock six pixels, and the Smoked inset.
+	int wide = 2 * DRAW_OFFSET_X;
 	int count = m_TextStream.Count();
 	for ( int i = 0; i < count; ++i )
 		wide += getCharWidth( _font, m_TextStream[i] );
 	int tall = surface()->GetFontTall( _font ) + 4;
+	tall += 2 * smoked::TextPadding( this );
 	SetSize( wide, tall );
 	PerformLayout();
 }

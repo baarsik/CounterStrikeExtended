@@ -56,6 +56,9 @@ Tooltip::Tooltip( Panel*, const char* text )
 	// this line prevents the main window from losing focus
 	// when a tooltip pops up
 	s_pTooltipWindow->MakePopup( false, true );
+    // A tooltip only shows text: it must not take the keyboard focus or the hover from the dialog under it.
+    s_pTooltipWindow->SetKeyBoardInputEnabled(false);
+    s_pTooltipWindow->SetMouseInputEnabled(false);
 
 	SetText( text );
 	s_pTooltipWindow->SetText( m_Text.Base() );
@@ -192,6 +195,9 @@ void Tooltip::PerformLayout() {
 	//Panel *currentFocus = s_pTooltipWindow->GetParent();
 
 	s_pTooltipWindow->SetVisible( true );
+    // The shared window has no scheme font until it is first laid out, so the first tooltip would be sized
+    // for a zero-height font. Apply the scheme before the colours below and the sizing.
+    s_pTooltipWindow->MakeReadyForUse();
 
 	IScheme* pScheme = scheme()->GetIScheme( s_pTooltipWindow->GetScheme() );
 	s_pTooltipWindow->SetBgColor(
@@ -240,6 +246,9 @@ void Tooltip::ShowTooltip(Panel* currentPanel) {
     s_pActiveTooltip = this;
     s_pTooltipWindow->SetText(m_Text.Base());
     s_pTooltipWindow->SetParent(currentPanel);
+    // The shared window became a popup when the first tooltip was made, so a dialog opened since then paints
+    // over it. Showing it puts it back on top.
+    surface()->MovePopupToFront(s_pTooltipWindow->GetVPanel());
     _makeVisible = true;
     PerformLayout();
 }
