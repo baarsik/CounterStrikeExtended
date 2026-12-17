@@ -13,7 +13,11 @@ The style can be changed while menus are open. Both styles use the same resource
 save, demo or exported-interface formats.
 
 This page lists the changes made in the `feature/smoked-glass-refresh` branch, with before and after
-screenshots taken at 1920×1080, and at 1024×768 where noted, against `origin/main`. Unless noted otherwise, all screenshots are in Russian.
+screenshots taken at 1920×1080, and at 1024×768 where noted, against `origin/main`. Unless noted otherwise, all
+screenshots are in Russian.
+
+The GameUI dialogs are shared with Half-Life. In Half-Life, Original matches `origin/main` inside every window,
+and Smoked restyles Options and Create Server the same way as in Counter-Strike.
 
 ## Original: bug fixes
 
