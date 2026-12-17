@@ -249,7 +249,7 @@ void CMultiplayerAdvanced::CreateControls()
 		case O_STRING:
 		{
 			vgui2::TextEntry* entry = new vgui2::TextEntry( item, "DescTextEntry" );
-			entry->InsertString( object->defValue );
+            entry->InsertString(DisplayedScriptValue(*object).c_str());
 			item->pControl = entry;
 			break;
 		}

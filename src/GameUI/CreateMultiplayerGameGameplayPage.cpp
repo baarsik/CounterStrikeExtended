@@ -292,7 +292,7 @@ void CCreateMultiplayerGameGameplayPage::LoadGameOptionsList()
 		case O_STRING:
 		{
 			vgui2::TextEntry* entry = new vgui2::TextEntry( item, "DescEdit" );
-			entry->InsertString( !strcmp( object->cvarname, "hostname" ) ? hostName : object->defValue );
+            entry->InsertString(!strcmp(object->cvarname, "hostname") ? hostName : DisplayedScriptValue(*object).c_str());
 			item->pControl = entry;
 			break;
 		}

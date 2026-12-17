@@ -6,12 +6,14 @@
 #include "vgui_controls/Controls.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../public/vgui_background_controls.h"
 
 // CScriptObject and CDescription class definitions
 // 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <cstring>
 #include <string>
 
 #ifndef _WIN32
@@ -45,6 +47,15 @@ void StripFloatTrailingZeros( char* text )
 		*end-- = 0;
 	if ( *end == '.' )
 		*end = 0;
+}
+
+std::string DisplayedScriptValue(const CScriptObject& object) {
+    std::string text = object.defValue;
+    if (object.type == O_NUMBER && cse::ui::ControlsSmokedGlass()) {
+        StripFloatTrailingZeros(text.data());
+        text.resize(std::strlen(text.c_str()));
+    }
+    return text;
 }
 
 mpcontrol_t::mpcontrol_t( vgui2::Panel* parent, const char* panelName )
