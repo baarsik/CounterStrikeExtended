@@ -531,15 +531,14 @@ bool CLoadingDialog::LayoutSmoked() {
     }
     constexpr int MinimumDialogWidth = 480;
     if (!m_pProgress->IsVisible() && !m_bShowingSecondaryProgress) {
-        // A disconnect reason as an alert: the reason (a wrapping label in the error resources) fills the content
-        // width, centred over Close.
+        // A disconnect reason as an alert: the reason (a wrapping label in the error resources) wraps within the
+        // alert's fixed minimum width, centred over Close.
         const int alertInset = vgui2::smoked::Pixels(cse::ui::WindowInset);
-        const int alertWide = (std::max)(GetWide(), vgui2::smoked::Pixels(MinimumDialogWidth));
         m_pInfoLabel->SetContentAlignment(vgui2::Label::a_north);
-        m_pInfoLabel->SetSize(alertWide - alertInset - alertInset, m_pInfoLabel->GetTall());
+        m_pInfoLabel->SetSize(vgui2::smoked::Pixels(MinimumDialogWidth) - alertInset - alertInset,
+            m_pInfoLabel->GetTall());
         m_pInfoLabel->InvalidateLayout(true, false);
-        SetSize(alertWide, GetTall());
-        vgui2::smoked::LayoutAlert(this, m_pInfoLabel, {m_pCancelButton});
+        vgui2::smoked::LayoutAlert(this, m_pInfoLabel, {m_pCancelButton}, MinimumDialogWidth);
         return true;
     }
     constexpr int MinimumActionWidth = 96;

@@ -801,10 +801,12 @@ inline bool Border(Panel* panel, PanelMessageMap* map) {
 }
 
 // Message and query boxes as alerts: the message centred under the header, then a row of equal-width actions
-// across the content width. The box keeps its centre while it resizes.
+// across the content width. The box keeps its centre while it resizes. minimumWidth is in design units.
+inline constexpr int MinimumAlertWidth = 360;
+
 template<typename Box, typename Text, typename Action>
-inline void LayoutAlert(Box* box, Text* message, std::initializer_list<Action*> actions) {
-    constexpr int MinimumAlertWidth = 360;
+inline void LayoutAlert(Box* box, Text* message, std::initializer_list<Action*> actions,
+    int minimumWidth = MinimumAlertWidth) {
     constexpr int MinimumActionWidth = 96;
     constexpr int MessageGap = 20;
     const int inset = Pixels(cse::ui::WindowInset);
@@ -829,7 +831,7 @@ inline void LayoutAlert(Box* box, Text* message, std::initializer_list<Action*> 
     int messageTall = 0;
     message->GetContentSize(messageWide, messageTall);
     const int rowWide = count * actionWide + (count > 1 ? (count - 1) * actionGap : 0);
-    const int wide = (std::max)({Pixels(MinimumAlertWidth), messageWide + inset + inset, rowWide + inset + inset});
+    const int wide = (std::max)({Pixels(minimumWidth), messageWide + inset + inset, rowWide + inset + inset});
     const int tall = header + gap + messageTall + Pixels(MessageGap) + actionTall + inset;
     int x = 0;
     int y = 0;
