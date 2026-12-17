@@ -462,11 +462,18 @@ void CBuySubMenu::ClassHelperPanel::LayoutFacts() {
     int firstX = 0;
     int top = 0;
     facts.front().label->GetPos(firstX, top);
+    // Measure every row first: on short screens the gaps shrink so the last row stays inside the panel.
+    struct Row {
+        size_t first;
+        size_t last;
+        int height;
+    };
+    std::vector<Row> rows;
+    int contentHeight = 0;
     for (size_t first = 0; first < facts.size();) {
-        size_t last = first;
-        int rowHeight = 0;
-        for (; last < facts.size() && facts[last].y == facts[first].y; ++last) {
-            Fact& fact = facts[last];
+        Row row{first, first, 0};
+        for (; row.last < facts.size() && facts[row.last].y == facts[first].y; ++row.last) {
+            Fact& fact = facts[row.last];
             const bool name = fact.x < ValueColumnX;
             // Size the column first so a wrapping value measures the lines it will show.
             fact.label->SetSize(name ? nameWidth : valueWidth, fact.label->GetTall());
@@ -474,11 +481,25 @@ void CBuySubMenu::ClassHelperPanel::LayoutFacts() {
             int width = 0;
             int height = 0;
             fact.label->GetContentSize(width, height);
-            fact.label->SetBounds(name ? 0 : valueX, top, name ? nameWidth : valueWidth, height);
+            fact.label->SetSize(name ? nameWidth : valueWidth, height);
             fact.label->SetFgColor(vgui2::smoked::ColorOf(name ? cse::ui::SecondaryText : cse::ui::Text));
-            rowHeight = (std::max)(rowHeight, height);
+            row.height = (std::max)(row.height, height);
         }
-        top += rowHeight + vgui2::smoked::Pixels(RowGap);
-        first = last;
+        contentHeight += row.height;
+        rows.push_back(row);
+        first = row.last;
+    }
+    int rowGap = vgui2::smoked::Pixels(RowGap);
+    if (rows.size() > 1) {
+        const int gaps = static_cast<int>(rows.size()) - 1;
+        const int spare = GetTall() - top - contentHeight;
+        rowGap = (std::clamp)(spare / gaps, 0, rowGap);
+    }
+    for (const Row& row : rows) {
+        for (size_t index = row.first; index < row.last; ++index) {
+            Fact& fact = facts[index];
+            fact.label->SetPos(fact.x < ValueColumnX ? 0 : valueX, top);
+        }
+        top += row.height + rowGap;
     }
 }
