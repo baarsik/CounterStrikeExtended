@@ -42,6 +42,10 @@ The Original style keeps its stock look. These fixes make it behave as intended.
 | HUD radar settings Apply button | Read "Примен.", the short GameUI token written for narrow stock buttons. | Reads "Применить", the dialog token. |
 | Russian option labels | "Разрешить пользовательские дополнения" and the low-latency description were cut off. The low-latency description repeated its caption. | Shorter labels fit the stock widths, and the description is translated. |
 
+Known issue, not fixed here: on macOS, Counter-Strike client menus in Original draw their Marlett symbols as
+letters. The spectator settings menu shows `g` for its check boxes and `4` for its submenu arrow. This also
+happens on `origin/main`; Smoked draws these symbols itself.
+
 ## Smoked Tactical Glass: redesign
 
 ### Design direction
