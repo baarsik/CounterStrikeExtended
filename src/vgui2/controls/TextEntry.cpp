@@ -29,6 +29,7 @@
 #include "vgui/KeyValues.h"
 #include "AutomationInfo.h"
 
+#include <algorithm>
 #include <cassert>
 #include <climits>
 #include <memory>
@@ -1201,11 +1202,13 @@ int TextEntry::GetStartDrawIndex( int& lineBreakIndexIndex )
 		}
 	}
 
+	// A start line kept from longer text, as in the shared tooltip window, must not index past the
+	// line-break list, whose last entry ends the final line.
+	startLine = ( std::max )( 0, ( std::min )( startLine, m_LineBreaks.Count() - 1 ) );
 	if ( startLine > 0 )
 	{
 		lineBreakIndexIndex = startLine;
-		if ( startLine < m_LineBreaks.Count() )
-			startIndex = m_LineBreaks[startLine - 1];
+		startIndex = m_LineBreaks[startLine - 1];
 	}
 
 	if ( !_horizScrollingAllowed )
