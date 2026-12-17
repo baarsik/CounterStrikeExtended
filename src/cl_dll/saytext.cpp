@@ -148,12 +148,8 @@ int CHudSayText :: Draw( float flTime )
 			{
 				// it's a saytext string
 				char buf[MAX_CHARS_PER_LINE];
-#if defined(_WIN32)
-				int lineLength = strlen( g_szLineBuffer[i] );
-#else
-                // Stored display lines are bounded by MAX_CHARS_PER_LINE.
-                int lineLength = static_cast<int>(strlen(g_szLineBuffer[i]));
-#endif
+				// Stored display lines are bounded by MAX_CHARS_PER_LINE.
+				int lineLength = static_cast<int>(strlen(g_szLineBuffer[i]));
 				if ( lineLength < 0 || lineLength >= MAX_CHARS_PER_LINE )
 					continue;
 
@@ -242,13 +238,9 @@ void CHudSayText::SayTextPrint(const char* pszBuf, int iBufSize, int clientIndex
 
 			if ( nameInString )
 			{
-#if defined(_WIN32)
-				g_iNameLengths[i] = strlen( pName ) + (nameInString - pszBuf);
-#else
-                // This is a matched name's byte offset within the bounded message,
-                // rather than an address or native allocation size.
-                g_iNameLengths[i] = static_cast<int>(strlen(pName) + (nameInString - pszBuf));
-#endif
+				// This is a matched name's byte offset within the bounded message,
+				// rather than an address or native allocation size.
+				g_iNameLengths[i] = static_cast<int>(strlen(pName) + (nameInString - pszBuf));
 				g_pflNameColors[i] = GetClientColor( clientIndex );
 			}
 		}
@@ -347,14 +339,9 @@ void CHudSayText :: EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
 				// copy remaining string into next buffer,  making sure it starts with a space character
 				if ( (char)*last_break == (char)' ' )
 				{
-#if defined(_WIN32)
-					int linelen = strlen(g_szLineBuffer[j]);
-					int remaininglen = strlen(last_break);
-#else
-                    // Both strings point into the retained fixed-size display slots.
-                    int linelen = static_cast<int>(strlen(g_szLineBuffer[j]));
-                    int remaininglen = static_cast<int>(strlen(last_break));
-#endif
+					// Both strings point into the retained fixed-size display slots.
+					int linelen = static_cast<int>(strlen(g_szLineBuffer[j]));
+					int remaininglen = static_cast<int>(strlen(last_break));
 
 					if ( linelen + remaininglen < MAX_CHARS_PER_LINE )
 						strcat( g_szLineBuffer[j], last_break );

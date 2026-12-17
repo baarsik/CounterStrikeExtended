@@ -1337,7 +1337,6 @@ int VOX_FPaintPitchChannelFrom8Offs( portable_samplepair_t* output, channel_t* c
 	constexpr int TIME_COMPRESS_PERCENT_SCALE = 100;
 	constexpr int MAX_COMPRESSION_SCAN = 255;
 	constexpr int QUIET_SAMPLE_LIMIT = 2;
-	constexpr int PAINTBUFFER_SAMPLES = 512;
 	if ( channel->isentence < 0 )
 		return 0;
 	if ( channel->leftvol > MAX_SOUND_VOLUME )

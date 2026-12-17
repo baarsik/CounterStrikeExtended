@@ -393,7 +393,7 @@ int CHudDeathNotice::Draw( float time )
         DrawKillfeedGlass(notice.involvement, x, y, ScreenWidth - gapRight, rowHeight,
             rowPitch);
         // Text and sprites are centered in the row; on a scaled HUD the sprites can be the taller ones.
-        constexpr int rowCenterDivisor = 2;
+        static constexpr int rowCenterDivisor = 2;
         const auto rowCenteredY = [y, rowHeight](int height) {
             return y + (std::max)(0, rowHeight - height) / rowCenterDivisor;
         };

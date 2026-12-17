@@ -22,6 +22,12 @@ class IHTMLChromeController;
 
 #include "cse_vgui.h"
 
+// Windows' wingdi.h maps CreateFont to CreateFontA or CreateFontW. Keep the member's name independent of
+// whether a translation unit included windows.h before this header, as Panel.h does for GetClassName.
+#ifdef CreateFont
+#undef CreateFont
+#endif
+
 namespace vgui2
 {
 

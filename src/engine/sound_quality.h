@@ -285,25 +285,25 @@ inline MixQuality QualityForLoad(MixQuality current, bool recorded, MixQuality r
 // The mixer stops a channel when paint time reaches its last tick. For a cache above the paint rate (hires) it reads
 // that tick as end + length / 2 - length, which is exact when the channel starts at the cache's first sample with
 // end = time + length; for any other cache the last tick is end itself.
-inline int LastPaintTick(int end, int rate, int length, int mixRate) {
-    return rate > mixRate ? end + (length >> 1) - length : end;
+inline int LastPaintTick(int end, int cacheRate, int length, int mixRate) {
+    return cacheRate > mixRate ? end + (length >> 1) - length : end;
 }
 
 // The end the mixer needs to stop a channel at lastTick.
-inline int ChannelEndAt(int lastTick, int rate, int length, int mixRate) {
-    return rate > mixRate ? lastTick - (length >> 1) + length : lastTick;
+inline int ChannelEndAt(int lastTick, int cacheRate, int length, int mixRate) {
+    return cacheRate > mixRate ? lastTick - (length >> 1) + length : lastTick;
 }
 
 // The end that plays a cache from pos through its last sample, starting at tick time, as a loop restart needs. At the
 // paint rate this is the original time + length - pos. A hires loop used that too, which the mixer read as ending at
 // time + length / 2 - pos: a loop starting in the cache's second half then ended before it began and the paint loop
 // restarted it forever without advancing.
-inline int ChannelEndFor(int time, int pos, int length, int rate, int mixRate) {
-    if (mixRate <= 0 || rate <= mixRate) {
+inline int ChannelEndFor(int time, int pos, int length, int cacheRate, int mixRate) {
+    if (mixRate <= 0 || cacheRate <= mixRate) {
         return time + length - pos;
     }
-    const long long remaining = static_cast<long long>((std::max)(length - pos, 0)) * mixRate / rate;
-    return ChannelEndAt(time + static_cast<int>(remaining), rate, length, mixRate);
+    const long long remaining = static_cast<long long>((std::max)(length - pos, 0)) * mixRate / cacheRate;
+    return ChannelEndAt(time + static_cast<int>(remaining), cacheRate, length, mixRate);
 }
 
 // A sample position or count moved to a cache of another rate, within [0, limit].
