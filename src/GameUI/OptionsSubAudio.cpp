@@ -111,6 +111,18 @@ void COptionsSubAudio::PerformLayout()
             m_pSoundQualityCombo->SetPos(x, y - shift);
         }
     }
+    vgui2::Panel* effectsLabel = FindChildByName("sfx label", false);
+    vgui2::Panel* musicLabel = FindChildByName("mp3 label", false);
+    if (cse::ui::ControlsSmokedGlass() && effectsLabel && musicLabel) {
+        // The stock file sets the first volume label 2 units right of the others; Smoked keeps one text edge.
+        int musicX = 0;
+        int musicY = 0;
+        int effectsX = 0;
+        int effectsY = 0;
+        musicLabel->GetPos(musicX, musicY);
+        effectsLabel->GetPos(effectsX, effectsY);
+        effectsLabel->SetPos(musicX, effectsY);
+    }
 	int comboX;
 	int comboY;
 	int comboWide;
