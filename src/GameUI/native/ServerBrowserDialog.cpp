@@ -1987,6 +1987,16 @@ void ServerBrowserDialog::PerformLayout() {
         : OriginalTitleButtonTop;
     settingsButton_->SetBounds(GetWide() - margin - step - side, top, side, side);
     settingsButton_->MoveToFront();
+    // The Smoked footer is laid out in code over the page's resources, and the page is not proportional, so no
+    // resource replay undoes it. Reload the page when the style returns to Original; other tabs reload when shown.
+    if (layoutSmoked_ >= 0 && layoutSmoked_ != static_cast<int>(smoked)) {
+        smokedFooterShape_ = -1;
+        if (!smoked) {
+            layoutSmoked_ = 0;
+            ReloadPage();
+        }
+    }
+    layoutSmoked_ = smoked ? 1 : 0;
 }
 
 void ServerBrowserDialog::Activate() {
