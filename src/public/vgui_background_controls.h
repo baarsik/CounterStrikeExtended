@@ -63,6 +63,11 @@ inline std::map<const void*, unsigned long>& ControlsMenuFonts() {
     static std::map<const void*, unsigned long> fonts;
     return fonts;
 }
+// Read-only text panels that Smoked pads on every side, by their vertical padding in design units.
+inline std::map<const void*, int>& ControlsTextPadding() {
+    static std::map<const void*, int> padding;
+    return padding;
+}
 inline bool MenuVisibleRequest(const void* panel, bool state) {
     auto row = ControlsMenuRows().find(panel);
     if (row != ControlsMenuRows().end()) {
@@ -124,6 +129,7 @@ inline void ForgetControlStyle(const void* panel) {
     ControlsMenuLimits().erase(panel);
     ControlsMenuMetrics().erase(panel);
     ControlsMenuFonts().erase(panel);
+    ControlsTextPadding().erase(panel);
 }
 
 inline const BackgroundEffectsApi*& ControlsBackgroundEffects() {

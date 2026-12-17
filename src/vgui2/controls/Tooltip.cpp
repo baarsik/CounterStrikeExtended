@@ -12,6 +12,7 @@
 //=============================================================================
 
 #include "Tooltip.h"
+#include "SmokedGlass.h"
 #include "TextEntry.h"
 #include "controls.h"
 #include "vgui/IInput.h"
@@ -59,6 +60,10 @@ Tooltip::Tooltip( Panel*, const char* text )
 	// this line prevents the main window from losing focus
 	// when a tooltip pops up
 	s_pTooltipWindow->MakePopup( false, true );
+    // A tooltip only shows text: it must not take the keyboard focus or the hover from the dialog under it.
+    s_pTooltipWindow->SetKeyBoardInputEnabled(false);
+    s_pTooltipWindow->SetMouseInputEnabled(false);
+    smoked::UseTextPadding(s_pTooltipWindow, cse::ui::TooltipTextPadding);
 
 	SetText( text );
 	s_pTooltipWindow->SetText( m_Text.Base() );
@@ -211,6 +216,11 @@ void Tooltip::PerformLayout() {
 	s_pTooltipWindow->SetFgColor(
 		s_pTooltipWindow->GetSchemeColor( "BorderSelection", s_pTooltipWindow->GetFgColor(), pScheme ) );
 	s_pTooltipWindow->SetBorder( pScheme->GetBorder( "ToolTipBorder" ) );
+    if (cse::ui::ControlsSmokedGlass()) {
+        // An opaque plate with body text, as a help tag, instead of the translucent selection tint.
+        s_pTooltipWindow->SetBgColor(smoked::ColorOf(cse::ui::SurfaceFallback));
+        s_pTooltipWindow->SetFgColor(smoked::ColorOf(cse::ui::Text));
+    }
 
 	int cursorX = 0;
 	int cursorY = 0;

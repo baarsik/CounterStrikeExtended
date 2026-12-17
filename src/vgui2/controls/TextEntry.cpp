@@ -685,7 +685,7 @@ void TextEntry::OnSetState( int state )
 int TextEntry::GetYStart()
 {
 	if ( _multiline )
-		return DRAW_OFFSET_Y;
+		return DRAW_OFFSET_Y + smoked::TextPadding( this );
 
 	int fontTall = surface()->GetFontTall( _font );
 	return GetTall() / 2 - fontTall / 2;
@@ -2001,6 +2001,10 @@ void TextEntry::RecalculateLineBreaks()
 	// subtract the scrollbar width
 	if ( _vertScrollBar )
 		wide -= _vertScrollBar->GetWide();
+    // A padded panel keeps the leading text inset free at the trailing edge too.
+    if (smoked::TextPadding(this) > 0) {
+        wide -= DRAW_OFFSET_X;
+    }
 
 	int x = DRAW_OFFSET_X;
 	int y = DRAW_OFFSET_Y;
@@ -2545,7 +2549,8 @@ void TextEntry::SetToFullHeight()
 	int wide = 0;
 	int tall = 0;
 	GetSize( wide, tall );
-	tall = ( surface()->GetFontTall( _font ) + 1 ) * m_LineBreaks.Count() + ClassicDrawOffsetX;
+	tall = ( surface()->GetFontTall( _font ) + 1 ) * m_LineBreaks.Count() + ClassicDrawOffsetX +
+		2 * smoked::TextPadding( this );
 	SetSize( wide, tall );
 	PerformLayout();
 }

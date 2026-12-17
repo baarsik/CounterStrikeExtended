@@ -146,6 +146,8 @@ inline constexpr int ComboButtonSize = 24;
 inline constexpr int ComboButtonInset = 4;
 inline constexpr int ComboDropDownGap = 4;
 inline constexpr int FieldTextInset = 12;
+// Space above and below a tooltip's text; its sides use FieldTextInset.
+inline constexpr int TooltipTextPadding = 8;
 
 inline constexpr int ContentGap = 12;
 inline constexpr int ActionButtonWidth = 88;

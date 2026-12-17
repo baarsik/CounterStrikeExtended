@@ -355,6 +355,21 @@ inline HFont MenuFieldFont(const Menu* menu) {
     return found != fonts.end() ? static_cast<HFont>(found->second) : 0;
 }
 
+// A read-only text panel, such as the tooltip window, that Smoked pads on every side.
+inline void UseTextPadding(const Panel* panel, int vertical) {
+    cse::ui::ControlsTextPadding()[panel] = vertical;
+}
+
+// The padding above and below a registered panel's text in Smoked, in pixels; 0 elsewhere.
+inline int TextPadding(const Panel* panel) {
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return 0;
+    }
+    const auto& padding = cse::ui::ControlsTextPadding();
+    const auto found = padding.find(panel);
+    return found != padding.end() ? Pixels(found->second) : 0;
+}
+
 inline int MenuHeight(const Menu* menu, int original) {
     return cse::ui::ControlsSmokedGlass() ? Pixels(static_cast<float>(MetricsOf(menu).rowHeight)) : original;
 }
