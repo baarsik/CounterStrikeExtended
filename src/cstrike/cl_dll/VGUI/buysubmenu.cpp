@@ -306,6 +306,10 @@ void CBuySubMenu::RestoreOriginalLayout() {
         }
     };
     restore(restore, this);
+    if (auto* section = dynamic_cast<vgui2::Label*>(FindChildByName("selectCategory", false))) {
+        // The stock resource aligns the category header west; Smoked rests it on the first row.
+        section->SetContentAlignment(vgui2::Label::a_west);
+    }
     for (int index = 0; index < GetChildCount(); ++index) {
         if (auto* detail = dynamic_cast<ClassHelperPanel*>(GetChild(index))) {
             int x = 0;
@@ -339,7 +343,17 @@ void CBuySubMenu::PerformLayout() {
     const int sectionTop = vgui2::smoked::Pixels(cse::ui::WindowHeaderHeight + SectionLabelGap);
     const int contentTop = sectionTop + rowHeight;
     cse::gameui::Title(FindChildByName("Title", false), GetWide());
-    cse::gameui::Bounds(this, "selectCategory", inset, sectionTop, columnWidth, rowHeight);
+    if (auto* section = dynamic_cast<vgui2::Label*>(FindChildByName("selectCategory", false))) {
+        // A grouped-list section header: small secondary capitals resting just above the first row.
+        constexpr int SectionLabelBottomGap = 4;
+        section->InvalidateLayout(false, true);
+        section->SetBounds(inset, sectionTop, columnWidth,
+            rowHeight - vgui2::smoked::Pixels(SectionLabelBottomGap));
+        section->SetContentAlignment(vgui2::Label::a_southwest);
+        section->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
+        section->SetFont(vgui2::smoked::TextFont(section, vgui2::scheme()->GetIScheme(section->GetScheme()),
+            section->GetFont(), true, vgui2::smoked::Pixels(cse::ui::SmallTextHeight)));
+    }
     // Resources determine ordering and shortcuts. Layout only the direct action controls;
     // the item pages and nested wizard panels have their own local coordinates.
     std::vector<vgui2::Panel*> actions;
