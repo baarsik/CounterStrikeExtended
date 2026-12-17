@@ -960,8 +960,16 @@ protected:
         pair("PingLabel", "PingText", right, dataTop + line, rightWidth, rightLabel);
         pair("Label1", "SecureText", right, dataTop + line * 2, rightWidth, rightLabel);
 
+        // The version rows continue the label and value columns above.
         const int versionTop = dataTop + line * 3;
-        LayoutVersions(x, versionTop, width, line, gap);
+        const auto versionPair = [&](VersionField field, int left, int total, int labelWidth) {
+            field.label->SetBounds(left, versionTop, labelWidth, line);
+            // The stock names above are dull text; a style switch re-applies the scheme colour.
+            field.label->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
+            field.value->SetBounds(left + labelWidth, versionTop, std::max(0, total - labelWidth), line);
+        };
+        versionPair(engineVersion_, x, leftWidth - gap, leftLabel);
+        versionPair(gameDllVersion_, right, rightWidth, rightLabel);
         const int sheetTop = versionTop + line + gap;
         const int statusTop = footer - gap - line * (retryShown_ ? 3 : 1);
         tabs_->SetBounds(x, sheetTop, width, std::max(0, statusTop - gap - sheetTop));
@@ -1039,12 +1047,6 @@ private:
         labelWidth = std::min(labelWidth + gap, wide / 2);
         field.label->SetBounds(x, y, labelWidth, tall);
         field.value->SetBounds(x + labelWidth, y, wide - labelWidth, tall);
-    }
-
-    void LayoutVersions(int x, int y, int wide, int tall, int gap) {
-        const int half = std::max(0, (wide - gap) / 2);
-        LayoutVersion(engineVersion_, x, y, half, tall, gap);
-        LayoutVersion(gameDllVersion_, x + half + gap, y, half, tall, gap);
     }
 
     void UpdateVersions() {
