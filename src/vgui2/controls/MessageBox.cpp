@@ -16,6 +16,7 @@
 #include "vgui/KeyValues.h"
 #include "Button.h"
 #include "Label.h"
+#include "SmokedGlass.h"
 #include "../../engine/common.h"
 
 namespace vgui2
@@ -193,6 +194,12 @@ void MessageBox::ApplySchemeSettings( IScheme* pScheme )
 
 void MessageBox::PerformLayout()
 {
+    if (cse::ui::ControlsSmokedGlass()) {
+        smoked::LayoutAlert(this, m_pMessageLabel, {m_pOkButton});
+        Frame::PerformLayout();
+        return;
+    }
+
 	int x, y, wide, tall;
 	GetClientArea( x, y, wide, tall );
 	wide += x;

@@ -14,6 +14,7 @@
 //=============================================================================
 
 #include "QueryBox.h"
+#include "../../../vgui2/controls/SmokedGlass.h"
 #include "Button.h"
 #include "vgui/KeyValues.h"
 #include <cstring>
@@ -126,6 +127,12 @@ void QueryBox::SetKeyFocusOnCancelButton()
 //-----------------------------------------------------------------------------
 void QueryBox::PerformLayout()
 {
+    if (cse::ui::ControlsSmokedGlass()) {
+        smoked::LayoutAlert(this, m_pMessageLabel, {m_pOkButton, m_pCancelButton});
+        Frame::PerformLayout();
+        return;
+    }
+
 	MessageBox::PerformLayout();
 
 	int boxWidth, boxTall;

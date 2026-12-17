@@ -8,6 +8,7 @@
 #undef CreateFont
 
 #include "Panel.h"
+#include <algorithm>
 #include <initializer_list>
 #include <cwctype>
 #include <cstdlib>
@@ -793,6 +794,59 @@ inline bool Border(Panel* panel, PanelMessageMap* map) {
     const auto color = focusRing ? cse::ui::Accent : cse::ui::Edge;
     Outline(panel->GetWide(), panel->GetTall(), Radius(panel, role), ColorOf(color));
     return true;
+}
+
+// Message and query boxes as alerts: the message centred under the header, then a row of equal-width actions
+// across the content width. The box keeps its centre while it resizes.
+template<typename Box, typename Text, typename Action>
+inline void LayoutAlert(Box* box, Text* message, std::initializer_list<Action*> actions) {
+    constexpr int MinimumAlertWidth = 360;
+    constexpr int MinimumActionWidth = 96;
+    constexpr int MessageGap = 20;
+    const int inset = Pixels(cse::ui::WindowInset);
+    const int header = Pixels(cse::ui::WindowHeaderHeight);
+    const int gap = Pixels(cse::ui::ContentGap);
+    const int actionGap = Pixels(cse::ui::TitleButtonGap);
+    const int actionTall = Pixels(cse::ui::ControlHeight);
+    const int actionPadding = Pixels(cse::ui::FieldTextInset);
+    int actionWide = Pixels(MinimumActionWidth);
+    int count = 0;
+    for (Action* action : actions) {
+        if (!action || !action->IsVisible()) {
+            continue;
+        }
+        int width = 0;
+        int height = 0;
+        action->GetContentSize(width, height);
+        actionWide = (std::max)(actionWide, width + actionPadding + actionPadding);
+        ++count;
+    }
+    int messageWide = 0;
+    int messageTall = 0;
+    message->GetContentSize(messageWide, messageTall);
+    const int rowWide = count * actionWide + (count > 1 ? (count - 1) * actionGap : 0);
+    const int wide = (std::max)({Pixels(MinimumAlertWidth), messageWide + inset + inset, rowWide + inset + inset});
+    const int tall = header + gap + messageTall + Pixels(MessageGap) + actionTall + inset;
+    int x = 0;
+    int y = 0;
+    box->GetPos(x, y);
+    if (box->GetWide() != wide || box->GetTall() != tall) {
+        box->SetBounds(x + (box->GetWide() - wide) / 2, y + (box->GetTall() - tall) / 2, wide, tall);
+    }
+    message->SetBounds((wide - messageWide) / 2, header + gap, messageWide, messageTall);
+    if (count == 0) {
+        return;
+    }
+    const int span = wide - inset - inset;
+    const int buttonWide = (span - (count - 1) * actionGap) / count;
+    int left = inset;
+    for (Action* action : actions) {
+        if (!action || !action->IsVisible()) {
+            continue;
+        }
+        action->SetBounds(left, tall - inset - actionTall, buttonWide, actionTall);
+        left += buttonWide + actionGap;
+    }
 }
 
 } // namespace smoked

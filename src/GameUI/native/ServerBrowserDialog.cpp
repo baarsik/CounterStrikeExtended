@@ -228,8 +228,14 @@ void ClampFrame(vgui2::Frame &frame, int left, int top) {
     }
     constexpr int MinimumWidth = 640;
     constexpr int MinimumHeight = 384;
-    const int minimumWidth = std::min(width, frame.GetProportionalScaledValue(MinimumWidth));
-    const int minimumHeight = std::min(height, frame.GetProportionalScaledValue(MinimumHeight));
+    // Smoked text and controls are larger; keep room for the footer actions beside the filter summary.
+    constexpr int SmokedMinimumWidth = 820;
+    constexpr int SmokedMinimumHeight = 480;
+    const bool smoked = cse::ui::ControlsSmokedGlass();
+    const int minimumWidth = std::min(width,
+        smoked ? vgui2::smoked::Pixels(SmokedMinimumWidth) : frame.GetProportionalScaledValue(MinimumWidth));
+    const int minimumHeight = std::min(height,
+        smoked ? vgui2::smoked::Pixels(SmokedMinimumHeight) : frame.GetProportionalScaledValue(MinimumHeight));
     frame.SetMinimumSize(minimumWidth, minimumHeight);
     frame.SetSize(std::clamp(frame.GetWide(), minimumWidth, width), std::clamp(frame.GetTall(), minimumHeight, height));
     frame.SetPos(std::clamp(left, x, x + width - frame.GetWide()), std::clamp(top, y, y + height - frame.GetTall()));
@@ -1583,6 +1589,53 @@ protected:
     void PerformLayout() override {
         PropertyPage::PerformLayout();
         scroll->SetBounds(std::max(0, list->GetWide() - ScrollWidth), 0, ScrollWidth, list->GetTall());
+        if (cse::ui::ControlsSmokedGlass()) {
+            LayoutSmokedFooter();
+        }
+    }
+
+private:
+    // Smoked captions are larger than the resource widths allow. Keep the footer row from the resource, but size
+    // its actions to their captions from the right edge; the filter summary takes the space that remains.
+    void LayoutSmokedFooter() {
+        using vgui2::smoked::Pixels;
+        constexpr int MinimumActionWidth = 72;
+        int rowX = 0;
+        int rowY = 0;
+        connect->GetPos(rowX, rowY);
+        const int gap = Pixels(cse::ui::TitleButtonGap);
+        const int padding = Pixels(cse::ui::FieldTextInset);
+        const int rowTall = connect->GetTall();
+        // Right to left, as in the resources; the quick refresh and the favourites actions never show together.
+        std::vector<vgui2::Button *> actions;
+        for (vgui2::Button *action : {connect, refresh, quick, addServer, addCurrent}) {
+            if (action->IsVisible()) {
+                actions.push_back(action);
+            }
+        }
+        int right = connect->GetWide() + rowX;
+        for (vgui2::Button *action : actions) {
+            int width = 0;
+            int height = 0;
+            action->GetContentSize(width, height);
+            width = std::max(Pixels(MinimumActionWidth), width + padding + padding);
+            right -= width;
+            action->SetBounds(right, rowY, width, rowTall);
+            right -= gap;
+        }
+        int toggleX = 0;
+        int toggleY = 0;
+        toggle->GetPos(toggleX, toggleY);
+        if (toggleY != rowY) {
+            return;
+        }
+        int width = 0;
+        int height = 0;
+        toggle->GetContentSize(width, height);
+        width = std::max(toggle->GetWide(), width + padding + padding);
+        toggle->SetBounds(toggleX, rowY, width, rowTall);
+        const int summaryX = toggleX + width + gap;
+        summary->SetBounds(summaryX, rowY, std::max(0, right - summaryX), rowTall);
     }
 };
 
@@ -1849,6 +1902,8 @@ void ServerBrowserDialog::UpdateActions() {
     addServer_->SetVisible(favorites);
     addCurrent_->SetVisible(favorites);
     addCurrent_->SetEnabled(session_.connection.CurrentServer().has_value());
+    // Smoked sizes the footer to these captions and visible actions.
+    page_->InvalidateLayout(false, false);
 }
 
 bool ServerBrowserDialog::ChangeTab(int tab) {
