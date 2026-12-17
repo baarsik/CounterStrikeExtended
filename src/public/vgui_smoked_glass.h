@@ -255,7 +255,8 @@ struct SpectatorRailLayout {
     BackdropRect camera;
 };
 
-inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall) {
+// Without a health readout (free look, or a target without details) the player field takes its place.
+inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall, bool withHealth = true) {
     width = (std::max)(0, width);
     height = (std::max)(0, height);
     fontTall = (std::max)(1, fontTall);
@@ -280,15 +281,16 @@ inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall) {
     const int centerWide = (std::min)(right - left, fontTall * PlayerGroupCells);
     const int center = (std::clamp)((width - centerWide) / 2, left, right - centerWide);
     const int arrowWide = (std::min)(tall, centerWide / 6);
-    const int healthWide = (std::min)(fontTall * HealthTextCells, centerWide / 3);
-    const int nameWide = (std::max)(0, centerWide - arrowWide - arrowWide - healthWide - centerGap * 3);
+    const int healthWide = withHealth ? (std::min)(fontTall * HealthTextCells, centerWide / 3) : 0;
+    const int healthGap = withHealth ? centerGap : 0;
+    const int nameWide = (std::max)(0, centerWide - arrowWide - arrowWide - healthWide - centerGap * 2 - healthGap);
     SpectatorRailLayout result{};
     result.surface = {margin, (std::max)(0, y - centerGap), (std::max)(0, width - margin - margin),
         (std::min)(height - margin - (std::max)(0, y - centerGap), tall + centerGap * 2)};
     result.settings = {margin + gap, y, (std::max)(0, settingsWide - gap), tall};
     result.previous = {center, y, arrowWide, tall};
     result.player = {center + arrowWide + centerGap, y, nameWide, tall};
-    result.health = {result.player.x + nameWide + centerGap, y, healthWide, tall};
+    result.health = {result.player.x + nameWide + healthGap, y, healthWide, tall};
     result.next = {result.health.x + healthWide + centerGap, y, arrowWide, tall};
     result.camera = {width - margin - cameraWide, y, (std::max)(0, cameraWide - gap), tall};
     return result;

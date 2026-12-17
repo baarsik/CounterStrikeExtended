@@ -146,6 +146,11 @@ int main() {
         assert(rail.settings.x + rail.settings.width <= rail.previous.x);
         assert(rail.player.x + rail.player.width <= rail.health.x);
         assert(rail.next.x + rail.next.width <= rail.camera.x);
+        // Without health the player field grows into the health slot and the arrows keep their places.
+        const auto bare = SpectatorRail(width, 144, 24, false);
+        assert(bare.health.width == 0 && bare.player.width >= rail.player.width);
+        assert(bare.previous.x == rail.previous.x && bare.next.x == rail.next.x);
+        assert(bare.player.x + bare.player.width <= bare.next.x);
     }
     constexpr int RasterWidth = 100;
     constexpr int RasterHeight = 60;
