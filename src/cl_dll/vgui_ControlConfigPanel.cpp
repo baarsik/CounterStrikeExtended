@@ -102,7 +102,7 @@ public:
 	}
 	virtual Panel* startCellEditing(int column,int row)
 	{
-		_textEntry->setText("Goat",static_cast<int>(strlen("Goat")));
+        _textEntry->setText("Goat", static_cast<int>(strlen("Goat")));
 		_textEntry->requestFocus();
 		return _textEntry;
 	}
