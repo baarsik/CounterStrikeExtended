@@ -1904,8 +1904,13 @@ void ServerBrowserDialog::UpdateActions() {
     addServer_->SetVisible(favorites);
     addCurrent_->SetVisible(favorites);
     addCurrent_->SetEnabled(session_.connection.CurrentServer().has_value());
-    // Smoked sizes the footer to these captions and visible actions.
-    page_->InvalidateLayout(false, false);
+    // Smoked sizes the footer to these captions and visible actions; this runs every frame, so relayout only when
+    // they change.
+    const int shape = (internet ? 1 : 0) | (favorites ? 2 : 0) | (refreshing ? 4 : 0);
+    if (cse::ui::ControlsSmokedGlass() && shape != smokedFooterShape_) {
+        smokedFooterShape_ = shape;
+        page_->InvalidateLayout(false, false);
+    }
 }
 
 bool ServerBrowserDialog::ChangeTab(int tab) {

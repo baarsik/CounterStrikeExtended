@@ -111,6 +111,8 @@ private:
     void BindPage();
     void ReloadPage();
     void UpdateActions();
+    // Which footer actions and refresh caption the Smoked footer was last laid out for.
+    int smokedFooterShape_ = -1;
     void UpdateFilterSummary();
     bool ChangeTab(int tab);
     bool RefreshPage(ListKind kind, const Filters &filters, bool clearResults = false);
