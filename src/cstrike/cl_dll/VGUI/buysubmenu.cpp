@@ -370,7 +370,8 @@ void CBuySubMenu::PerformLayout() {
         }
         const int y = !stricmp(name, "CancelButton") ? GetTall() - inset - rowHeight :
             (auxiliary ? auxiliaryY : actionY);
-        action->SetBounds(auxiliary ? detailX : inset, y, auxiliary ? detailWidth : columnWidth, rowHeight);
+        // Auto-buy and rebuy form a second column as wide as the categories, as in the stock menu.
+        action->SetBounds(auxiliary ? detailX : inset, y, columnWidth, rowHeight);
         (auxiliary ? auxiliaryY : actionY) += rowHeight + rowGap;
     }
     const bool mainPage = !stricmp(GetName(), "mainmenu");
