@@ -13,7 +13,7 @@ The style can be changed while menus are open. Both styles use the same resource
 save, demo or exported-interface formats.
 
 This page lists the changes made in the `feature/smoked-glass-refresh` branch, with before and after
-screenshots taken at 1920×1080 against `origin/main`. Unless noted otherwise, all screenshots are in Russian.
+screenshots taken at 1920×1080, and at 1024×768 where noted, against `origin/main`. Unless noted otherwise, all screenshots are in Russian.
 
 ## Original: bug fixes
 
@@ -27,7 +27,7 @@ The Original style keeps its stock look. These fixes make it behave as intended.
 | Text drawn after a screen size query | A panel that asked for the screen size drew its text with the HUD message font. | The panel keeps its own font. |
 | Slider thumbs | A resource `thumbwidth` was lost on scheme reload. | It survives in Original. |
 | Combo lists after a live style switch | Lists opened in Smoked kept the Smoked font and row height in Original. | Lists return to the stock font and 33-pixel rows. |
-| Dialogs after a live switch from Smoked | Tab rows and button caption insets kept the sizes of the style they were built in, so Options pages started 5 pixels higher and the window was 8 pixels narrower than after a cold start. Create Server kept its Smoked size, and the add-server, password and browser settings dialogs kept their Smoked layout. | Tab rows and default caption insets follow the style, Create Server returns to its Original size, and the browser dialogs restore their resource layout and label alignment. Options after a switch matches a cold start pixel for pixel. |
+| Dialogs after a live switch from Smoked | Tab rows and button caption insets kept the sizes of the style they were built in, so Options pages started 5 pixels higher and the window was 8 pixels narrower than after a cold start. Create Server kept its Smoked size, and the add-server, password and browser settings dialogs kept their Smoked layout. | Tab rows and default caption insets follow the style, Create Server returns to its Original size, and the browser dialogs restore their resource layout and label alignment. After a round trip to Smoked and back, Options matches a cold start pixel for pixel. |
 | Team menu briefing after a live switch | The map briefing kept the colour of the style it was loaded in, white instead of the Original amber, and a scroll offset that hid its first lines. | The briefing is set again in the new style's colour and shown from the top. |
 | Server browser filter summary | Ended in a stray `;` when no map filter was set, and showed a lone `;` before the game name was known. The game name was read with the buffer's byte size as its character limit. | Separators appear only between parts, and the game name is read with the buffer's character count. |
 | Player list | Selecting a row that disappeared could read a null row. | The selection is checked first. |
@@ -84,8 +84,9 @@ Smoked keeps the Original's layouts and resources, and redraws them as a modern 
 
 ## Screenshots
 
-Each image shows `origin/main` on the left and the branch on the right. Every other Original screen in the
-capture set matches `origin/main` inside its window; only live content such as server rows and bot names differs.
+Each image shows `origin/main` on the left and the branch on the right. Apart from the in-game menus fixed by
+the cold-start change and the screens below, every Original screen in the capture set matches `origin/main`
+inside its window; only live content such as server rows and bot names differs.
 
 ### Smoked Tactical Glass
 
@@ -126,6 +127,16 @@ Create Server. Segmented tabs, an accent Start, and room for every page.
 HUD radar settings. Values end at the dialog edge, Apply reads in full, and the tooltip is an opaque rounded plate.
 
 ### Original
+
+![Team menu at 1024×768](images/vgui-styles/original-1024-02-team.jpg)
+
+Team menu at 1024×768. A cold start in Original kept Smoked-scaled geometry, so the title sat outside a shrunken
+window. The menu now opens in its stock layout. The MOTD, class and buy menus had the same fault, at 1920×1080
+as well.
+
+![Scoreboard at 1024×768](images/vgui-styles/original-1024-05-scores.jpg)
+
+Scoreboard at 1024×768. The same cold-start fault cut the scoreboard to its first column.
 
 ![Parental lock](images/vgui-styles/original-plock.jpg)
 
