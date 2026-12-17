@@ -53,8 +53,7 @@ IBorder* CheckButton::GetBorder( bool, bool, bool, bool )
 }
 
 // The Smoked box marks focus itself; a ring around the whole caption row would read as a text field.
-void CheckButton::DrawFocusBorder( int x0, int y0, int x1, int y1 )
-{
+void CheckButton::DrawFocusBorder( int x0, int y0, int x1, int y1 ) {
     if (!cse::ui::ControlsSmokedGlass()) {
         ToggleButton::DrawFocusBorder(x0, y0, x1, y1);
     }

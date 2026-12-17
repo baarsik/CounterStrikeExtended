@@ -515,8 +515,8 @@ void CLoadingDialog::PerformLayout()
 {
     if (m_isHttpDownloadDialog) {
         LayoutHttpDownloadDialog();
-    } else {
-        LayoutSmoked();
+    } else if (!LayoutSmoked()) {
+        RestoreInfoAlignment();
     }
 	MoveToCenterOfScreen();
 	vgui2::Frame::PerformLayout();
@@ -534,6 +534,9 @@ bool CLoadingDialog::LayoutSmoked() {
         // A disconnect reason as an alert: the reason (a wrapping label in the error resources) wraps within the
         // alert's fixed minimum width, centred over Close.
         const int alertInset = vgui2::smoked::Pixels(cse::ui::WindowInset);
+        if (m_infoAlignment < 0) {
+            m_infoAlignment = static_cast<int>(m_pInfoLabel->GetContentAlignment());
+        }
         m_pInfoLabel->SetContentAlignment(vgui2::Label::a_north);
         m_pInfoLabel->SetSize(vgui2::smoked::Pixels(MinimumDialogWidth) - alertInset - alertInset,
             m_pInfoLabel->GetTall());
@@ -541,6 +544,7 @@ bool CLoadingDialog::LayoutSmoked() {
         vgui2::smoked::LayoutAlert(this, m_pInfoLabel, {m_pCancelButton}, MinimumDialogWidth);
         return true;
     }
+    RestoreInfoAlignment();
     constexpr int MinimumActionWidth = 96;
     constexpr int TextGap = 4;
     const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
@@ -627,6 +631,15 @@ void CLoadingDialog::OnKeyCodePressed( vgui2::KeyCode code )
 		OnCommand( "Cancel" );
 	else
 		vgui2::Frame::OnKeyCodePressed( code );
+}
+
+// Gives the status label back the alignment the Smoked alert replaced, as the error resources set it.
+void CLoadingDialog::RestoreInfoAlignment() {
+    if (m_infoAlignment < 0) {
+        return;
+    }
+    m_pInfoLabel->SetContentAlignment(static_cast<vgui2::Label::Alignment>(m_infoAlignment));
+    m_infoAlignment = -1;
 }
 
 void CLoadingDialog::ApplySchemeSettings( vgui2::IScheme* scheme )

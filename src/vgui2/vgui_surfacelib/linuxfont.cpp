@@ -84,8 +84,7 @@ bool CLinuxFont::ms_bSetFriendlyNameCacheLessFunc = false;
 // Symbol fonts such as Marlett carry no Unicode character map, only a Microsoft Symbol one that places their
 // glyphs at U+F020-U+F0FF, so FreeType opens them with no map selected. Windows maps the single-byte codes there
 // for SYMBOL_CHARSET fonts; select the Symbol map and do the same here.
-static FT_UInt GlyphIndex( FT_Face face, FT_ULong ch )
-{
+static FT_UInt GlyphIndex( FT_Face face, FT_ULong ch ) {
     constexpr FT_ULong SymbolBase = 0xF000;
     constexpr FT_ULong SingleByteLimit = 0x100;
     if ( !face->charmap ) {
@@ -1255,15 +1254,12 @@ void CLinuxFont::GetTreeCharABCWidths( int ch, int& a, int& b, int& c )
 	b = 0;
 	c = 0;
 
-	if ( FT_Load_Glyph( face, GlyphIndex( face, (FT_ULong)ch ), 0 ) )
-	{
+	if ( FT_Load_Glyph( face, GlyphIndex( face, (FT_ULong)ch ), 0 ) ) {
 		finder.abc.a = 0;
 		finder.abc.c = 0;
 		finder.abc.b = (short)( RoundHalfBBox( (int)face->bbox.xMax ) + m_iDropShadowOffset
 			+ 2 * ( m_iOutlineSize + m_iBlur ) );
-	}
-	else
-	{
+	} else {
 		const FT_Glyph_Metrics& metrics = face->glyph->metrics;
 		unsigned char blur = (unsigned char)m_iBlur;
 		unsigned char outline = (unsigned char)m_iOutlineSize;

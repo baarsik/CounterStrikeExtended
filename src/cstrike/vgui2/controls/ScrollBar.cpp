@@ -228,8 +228,7 @@ void ScrollBar::PerformLayout()
 		int wide, tall;
 		GetPaintSize( wide, tall );
 
-		if ( cse::ui::ControlsSmokedGlass() )
-		{
+		if ( cse::ui::ControlsSmokedGlass() ) {
 			// Smoked scroll bars have no arrow buttons; the thumb spans the whole bar.
 			_slider->Panel::SetBounds( 0, 0, wide, tall );
 			_button[0]->Panel::SetBounds( 0, 0, 0, 0 );

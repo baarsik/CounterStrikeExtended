@@ -673,8 +673,7 @@ void PropertySheet::OnKeyCodeTyped( KeyCode code )
 // Purpose: Lays the tabs out as segmented rows. Options balances its segments over rows that fill the sheet;
 //			other sheets keep one row of natural-width segments above the page.
 //-----------------------------------------------------------------------------
-void PropertySheet::LayoutSmokedTabs( bool fillRows )
-{
+void PropertySheet::LayoutSmokedTabs( bool fillRows ) {
     const int count = _pageTabs.GetCount();
     const int width = GetWide();
     const int inset = smoked::Pixels(SmokedTrackInset);
@@ -726,7 +725,8 @@ void PropertySheet::LayoutSmokedTabs( bool fillRows )
             sum += natural[static_cast<size_t>(index)];
         }
         const int segments = last - first;
-        const int extra = fillRows ? available - sum : 0;
+        // Options rows fill the sheet; other rows keep their natural widths unless they would overflow it.
+        const int extra = fillRows || sum > available ? available - sum : 0;
         int x = inset;
         for (int index = first; index < last; ++index) {
             int segmentWidth = natural[static_cast<size_t>(index)];
@@ -752,8 +752,7 @@ void PropertySheet::LayoutSmokedTabs( bool fillRows )
 //-----------------------------------------------------------------------------
 // Purpose: Paints the segmented tab tracks under the tabs
 //-----------------------------------------------------------------------------
-void PropertySheet::PaintBackground()
-{
+void PropertySheet::PaintBackground() {
     BaseClass::PaintBackground();
     if (!cse::ui::ControlsSmokedGlass() || !_showTabs) {
         return;

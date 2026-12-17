@@ -491,8 +491,8 @@ private:
 };
 
 // A Smoked action's width for its caption at the full Smoked size, not at a size fitted to a narrower
-// resource width.
-int SmokedActionWidth(vgui2::Button *action) {
+// resource width. minimumWidth is in design units.
+int SmokedActionWidth(vgui2::Button *action, int minimumWidth = cse::ui::ActionButtonWidth) {
     using vgui2::smoked::Pixels;
     constexpr int CaptionCells = 256;
     wchar_t caption[CaptionCells]{};
@@ -503,7 +503,7 @@ int SmokedActionWidth(vgui2::Button *action) {
     int height = 0;
     vgui2::surface()->GetTextSize(font, caption, width, height);
     const int padding = Pixels(cse::ui::FieldTextInset);
-    return std::max(Pixels(cse::ui::ActionButtonWidth), width + padding + padding);
+    return std::max(Pixels(minimumWidth), width + padding + padding);
 }
 
 class BrowserPasswordDialog final : public vgui2::Frame {
@@ -1827,10 +1827,7 @@ private:
         }
         int right = connect->GetWide() + rowX;
         for (vgui2::Button *action : actions) {
-            int width = 0;
-            int height = 0;
-            action->GetContentSize(width, height);
-            width = std::max(Pixels(MinimumActionWidth), width + padding + padding);
+            const int width = SmokedActionWidth(action, MinimumActionWidth);
             right -= width;
             action->SetBounds(right, rowY, width, rowTall);
             right -= gap;
