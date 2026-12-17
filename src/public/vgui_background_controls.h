@@ -57,6 +57,12 @@ inline std::map<const void*, const MenuMetrics*>& ControlsMenuMetrics() {
     static std::map<const void*, const MenuMetrics*> metrics;
     return metrics;
 }
+// Fonts that Smoked owners hand to their menus, kept apart from the menu's own item font so that the
+// Original style never inherits them.
+inline std::map<const void*, unsigned long>& ControlsMenuFonts() {
+    static std::map<const void*, unsigned long> fonts;
+    return fonts;
+}
 inline bool MenuVisibleRequest(const void* panel, bool state) {
     auto row = ControlsMenuRows().find(panel);
     if (row != ControlsMenuRows().end()) {
@@ -117,6 +123,7 @@ inline void ForgetControlStyle(const void* panel) {
     ControlsMenuRows().erase(panel);
     ControlsMenuLimits().erase(panel);
     ControlsMenuMetrics().erase(panel);
+    ControlsMenuFonts().erase(panel);
 }
 
 inline const BackgroundEffectsApi*& ControlsBackgroundEffects() {

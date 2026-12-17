@@ -396,7 +396,7 @@ void ComboBox::DoMenuLayout()
         // The list continues the field: its font in compact rows, with item text over the field's text, as a
         // macOS pop-up menu opens.
         smoked::UseMenuMetrics(m_pDropDown, cse::ui::ComboMenuMetrics);
-        m_pDropDown->SetFont(GetFont());
+        smoked::UseMenuFieldFont(m_pDropDown, GetFont());
         const int textShift = (std::max)(0, smoked::Pixels(cse::ui::MenuPadding + cse::ui::ComboMenuMetrics.textInset) -
             smoked::Pixels(cse::ui::FieldTextInset));
         // A narrow field must not force long command or translated captions into ellipses.

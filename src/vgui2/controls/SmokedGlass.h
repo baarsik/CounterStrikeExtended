@@ -343,6 +343,18 @@ inline void UseMenuMetrics(const Menu* menu, const cse::ui::MenuMetrics& metrics
     cse::ui::ControlsMenuMetrics()[menu] = &metrics;
 }
 
+// The field font an owner such as a combo box hands its menu. Only Smoked layout reads it, so a switch back to
+// the Original keeps the menu's stock item font and row height.
+inline void UseMenuFieldFont(const Menu* menu, HFont font) {
+    cse::ui::ControlsMenuFonts()[menu] = font;
+}
+
+inline HFont MenuFieldFont(const Menu* menu) {
+    const auto& fonts = cse::ui::ControlsMenuFonts();
+    const auto found = fonts.find(menu);
+    return found != fonts.end() ? static_cast<HFont>(found->second) : 0;
+}
+
 inline int MenuHeight(const Menu* menu, int original) {
     return cse::ui::ControlsSmokedGlass() ? Pixels(static_cast<float>(MetricsOf(menu).rowHeight)) : original;
 }

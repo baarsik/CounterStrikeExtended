@@ -1081,12 +1081,14 @@ void Menu::PerformLayout()
             if (!item) {
                 continue;
             }
+            const HFont fieldFont = smoked::MenuFieldFont(this);
+            const HFont itemFont = fieldFont ? fieldFont : m_hItemFont;
             // A menu with its own text step resizes its rows' own font when it has no item font.
-            const HFont candidate = m_hItemFont ? m_hItemFont :
+            const HFont candidate = itemFont ? itemFont :
                 (smoked::MetricsOf(this).textHeight > 0 ? item->GetFont() : 0);
             // An owner that hands the menu its own Smoked font, as a combo box does, gets it unchanged.
-            if (m_hItemFont && smoked::ReplacementFont(m_hItemFont)) {
-                item->SetFont(m_hItemFont);
+            if (itemFont && smoked::ReplacementFont(itemFont)) {
+                item->SetFont(itemFont);
             } else if (candidate) {
                 item->SetFont(smoked::MenuItemFont(item, scheme()->GetIScheme(GetScheme()), candidate));
             }
