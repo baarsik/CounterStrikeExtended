@@ -16,7 +16,7 @@ if __name__ == '__main__':
     output = Path(sys.argv[4])
     sys.path.insert(0, str(root / 'tools'))
     from cmake_inventory import query_target
-    architecture = sys.argv[5] if len(sys.argv) > 5 else 'x86'
+    architecture = sys.argv[5] if len(sys.argv) > 5 else 'x64'
     evaluated = query_target(root, 'particleman', configuration=config, target_os=target_os,
                              architecture=architecture)
     items = [item for item in evaluated['sources'] if item['language'] in ('C', 'CXX')]

@@ -1,7 +1,5 @@
 /build/
 /out/
-/output/
-/output-debug/
 /CMakeUserPresets.json
 /src/bin/
 __pycache__/

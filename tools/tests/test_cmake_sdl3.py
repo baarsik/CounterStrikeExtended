@@ -12,7 +12,7 @@ class Sdl3CMakeTests(unittest.TestCase):
     def test_shared_consumers_link_the_provider_for_both_configurations(self):
         for target in ('hw_engine', 'swds', 'cs_client', 'hl_client', 'gameui'):
             for configuration in ('Debug', 'Release'):
-                for target_os, architecture in (('windows', 'x86'), ('macos', 'arm64')):
+                for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64')):
                     with self.subTest(target=target, configuration=configuration, target_os=target_os):
                         data = query_target(ROOT, target, configuration, target_os, architecture)
                         self.assertTrue(any('sdl3' in item.lower() for item in data['link_libraries']),

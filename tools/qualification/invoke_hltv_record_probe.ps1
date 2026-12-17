@@ -3,7 +3,6 @@
 [CmdletBinding()]
 param(
     [ValidateSet('producer','reader')][string]$Mode='producer',
-    [ValidateSet('x86','x64')][string]$Architecture='x64',
     [Parameter(Mandatory=$true)][string]$RuntimeDirectory,
     [Parameter(Mandatory=$true)][string]$RuntimeIdentities,
     [Parameter(Mandatory=$true)][string]$GameDataDirectory,
@@ -30,7 +29,7 @@ Set-StrictMode -Version Latest
 foreach($name in @('RuntimeDirectory','GameDataDirectory','ServerDirectory','ClientDirectory','CloneDirectory','HltvDirectory','EvidenceDirectory')){
     if((Get-Variable $name).Value){Set-Variable -Name $name -Value ([IO.Path]::GetFullPath((Get-Variable $name).Value).TrimEnd('\'))}
 }
-if($Mode -eq 'producer' -and (!$CloneDirectory -or !$HltvDirectory -or $Architecture -ne 'x64')){throw 'Producer needs native HLTV and fresh clone paths'}
+if($Mode -eq 'producer' -and (!$CloneDirectory -or !$HltvDirectory)){throw 'Producer needs native HLTV and fresh clone paths'}
 if($Mode -eq 'reader' -and (!(Test-Path $InputDemo -PathType Leaf) -or $InputSha256 -notmatch '^[0-9a-f]{64}$')){throw 'Reader needs sealed input path and producing SHA256'}
 $ownedDirectories=@($ClientDirectory,$EvidenceDirectory)
 if($Mode -eq 'producer'){$ownedDirectories+=@($CloneDirectory,$HltvDirectory)}
@@ -90,9 +89,7 @@ try {
     if($ports.Count){throw 'Allocated clone ports are occupied'}
     if(@(Get-CimInstance Win32_Process -Filter "Name='hl.exe'").Count){throw 'Another desktop game is active'}
     $identities=Get-Content $RuntimeIdentities -Raw|ConvertFrom-Json
-    if($Architecture -eq 'x86'){$identities=@($identities|Where-Object {$_.configuration -eq $Configuration})}
-    $requiredCount=if($Architecture -eq 'x64'){30}else{21}
-    if($identities.Count -ne $requiredCount){throw 'Wrong sealed runtime image count'}
+    if($identities.Count -ne 30){throw 'Wrong sealed runtime image count'}
     foreach($item in $identities){
         if((Get-FileHash (Join-Path $RuntimeDirectory $item.relative) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $item.sha256){throw 'Native producing image changed'}
     }
@@ -148,7 +145,7 @@ try {
     $modeArguments=@()
     if($Mode -eq 'producer'){$modeArguments+=@('--server',$CloneDirectory,'--hltv',$HltvDirectory,'--server-pins',(Join-Path $EvidenceDirectory 'clone-server-pins.json'))}
     else{$modeArguments+=@('--input-demo',$InputDemo,'--input-sha256',$inputHash)}
-    & $PythonPath (Join-Path $PSScriptRoot 'hltv_record_probe.py') --mode $Mode --architecture $Architecture --client $ClientDirectory --evidence $EvidenceDirectory --identities $RuntimeIdentities --module-collector $ModuleCollector --decoder-directory $DecoderDirectory --console-directory $ConsoleDirectory --reconnect-directory $ReconnectDirectory --configuration $Configuration @modeArguments
+    & $PythonPath (Join-Path $PSScriptRoot 'hltv_record_probe.py') --mode $Mode --client $ClientDirectory --evidence $EvidenceDirectory --identities $RuntimeIdentities --module-collector $ModuleCollector --decoder-directory $DecoderDirectory --console-directory $ConsoleDirectory --reconnect-directory $ReconnectDirectory --configuration $Configuration @modeArguments
     $exit=$LASTEXITCODE
     if($exit -ne 0){throw 'Actual HLTV producer/reader failed; see preserved result and logs'}
 } catch {$failure=$_.Exception.Message} finally {

@@ -16,10 +16,9 @@ Ninja and glibc 2.38+ (Ubuntu 24.04 or later); on another host CPU, pass a toolc
 that targets `x86_64-linux-gnu` with `--toolchain`. The server also needs glibc 2.38+ at
 run time: the bundled FreeType and fontconfig archives reference glibc 2.38's C23 `strtol`
 and `sscanf` entry points, as does code compiled against its headers. The Linux presets
-build SDL3 from its bundled source.
+build SDL3 from its bundled source, like every runtime preset.
 
-Windows x86 uses the bundled headers and libraries under `src/external/`
-and `src/lib/`. Windows x64, macOS and Linux x86-64 use packages built from the
+Runtime builds use packages built from the
 [pinned dependency recipes](../cmake/dependencies/vcpkg/README.md), plus external
 Steam and CEF providers. A plain preset configure fills in each input it is not given:
 
@@ -66,7 +65,7 @@ changes preserve the active backend. Metal is listed only in macOS builds that i
 `-metal` selects Metal explicitly; `-gl` selects OpenGL. These launch flags override the
 saved menu choice. Supplying both flags is an error.
 Metal initialization requires SDL_GPU's `metal` driver; failure is reported rather than
-silently creating an OpenGL context. Windows x86/x64 continue to use their existing renderer.
+silently creating an OpenGL context. Windows x64 continues to use its existing renderer.
 
 `CSE_ENABLE_METAL` defaults to `ON` on macOS and `OFF` elsewhere. Metal builds compile
 and embed shaders offline with Apple's Metal toolchain. `tools/build.py` installs it with
@@ -124,14 +123,12 @@ browser host seals.
 | Release preset | Debug preset | Release build directory | Release runtime output |
 | --- | --- | --- | --- |
 | `default` / `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/` | `build/runtime-windows-x64-release/runtime/Release/` |
-| `runtime-x86-release` | `runtime-x86-debug` | `build/release/` | `output/` |
 | `runtime-macos-arm64-release` | `runtime-macos-arm64-debug` | `build/runtime-macos-arm64-release/` | `build/runtime-macos-arm64-release/runtime/Release/` |
 | `runtime-linux-x64-release` | `runtime-linux-x64-debug` | `build/runtime-linux-x64-release/` | `build/runtime-linux-x64-release/runtime/Release/` |
-| `hardware-x86-release` | `hardware-x86-debug` | `build/hardware-release/` | `build/hardware-release/output/Release/` |
 
-Windows x86 Debug uses `build/debug/` and `output-debug/`. Native Debug builds
-use `build/<debug-preset>/runtime/Debug/`; hardware-only Debug uses
-`build/hardware-debug/output/Debug/`.
+Debug builds use `build/<debug-preset>/runtime/Debug/`. The Windows x86 runtime
+has been removed; the 32-bit presets build only the
+[AMX Mod X module](../README.md#amx-mod-x-module).
 
 To choose another runtime root, add `-DCSE_OUTPUT_DIRECTORY=/absolute/game-root`
 when configuring. Keep separate roots for each architecture and configuration.
@@ -174,8 +171,8 @@ controls to add players; the server's initial `bot_quota` remains zero.
 
 ### Counter-Strike server backend
 
-The Counter-Strike server target uses ReGameDLL on Windows x86, x64 and ARM64
-and macOS ARM64. The submodule pins a commit from the official
+The Counter-Strike server target uses ReGameDLL on Windows x64 and ARM64,
+macOS ARM64 and Linux x86-64. The submodule pins a commit from the official
 [ReGameDLL_CS master branch](https://github.com/rehlds/ReGameDLL_CS/tree/master).
 Synchronize its URL and initialize it before configuring the runtime or
 game-module preset for your toolchain:
@@ -207,7 +204,7 @@ or memory layouts needs to target the selected backend.
 Runtime builds bundle English, French, German, Italian, Spanish (Spain), Simplified
 Chinese, Traditional Chinese and Korean text, plus CSE-maintained Russian and
 Polish translations. The shared resource target covers
-Windows x86/x64 and macOS ARM64 in Release and Debug, including custom runtime
+Windows x64 and macOS ARM64 in Release and Debug, including custom runtime
 roots. It restores missing resource files on subsequent builds without relinking
 consumers and leaves unchanged files untouched.
 
@@ -225,15 +222,17 @@ Language identifiers are normalized and validated before forming resource paths.
 
 ## Hardware engine only
 
-From the repository root in an x86 MSVC developer shell:
+Configure a runtime preset with `CSE_HARDWARE_ONLY` in its own build directory,
+from the repository root in an x64 MSVC developer shell:
 
 ```powershell
-cmake --preset hardware-x86-release
-cmake --build --preset hardware-x86-release --parallel
+cmake --preset runtime-windows-x64-release -B build/hardware-windows-x64-release -DCSE_HARDWARE_ONLY=ON
+cmake --build build/hardware-windows-x64-release --parallel
 ```
 
-Use `hardware-x86-debug` for Debug. These builds include `hw.dll`, VGUI1,
-SDL3 and mpg123.
+Use `runtime-windows-x64-debug` and another build directory for Debug. These
+builds include `hw.dll`, VGUI1, SDL3 and mpg123 under `output/<Configuration>/`
+in the build directory.
 
 ## Build options
 
@@ -248,7 +247,6 @@ SDL3 and mpg123.
 | `CSE_MACOS_CODESIGN_IDENTITY` | empty | macOS: sign pinned runtime images and the browser host during the build; see [macOS code signing](#macos-code-signing) |
 | `CSE_MACOS_CODESIGN_HARDENED_RUNTIME` | ON | macOS: add `--options runtime` and browser host entitlements when an identity is set |
 | `CSE_MACOS_CODESIGN_TIMESTAMP` | ON | macOS: request a secure timestamp when an identity is set |
-| `CSE_SDL3_FROM_SOURCE` | OFF for x86; ON in native runtime presets | Build pinned SDL3 from source instead of using the bundled x86 binary |
 
 For example, to omit standalone broadcasting and A3D:
 
@@ -258,7 +256,6 @@ cmake --build --preset default --parallel
 ```
 
 `default` is the Windows x64 Release runtime and shares its build directory.
-Use `runtime-x86-release` for the Windows x86 runtime.
 
 Core and DemoPlayer remain enabled when broadcasting is disabled.
 `CSE_HARDWARE_ONLY` takes precedence over the other runtime options.
@@ -266,11 +263,10 @@ The Windows legacy A3D path requires a compatible external provider.
 
 ## Runtime layout
 
-Windows x86 Release uses the following layout; Windows x64 preserves the same
-relative paths beneath its runtime root:
+Windows x64 Release uses the following layout beneath its runtime root:
 
 ```text
-output/
+build/runtime-windows-x64-release/runtime/Release/
   hl.exe, hw.dll, hlds.exe, swds.dll, ...
   SDL3.dll
   mpg123.dll
@@ -328,9 +324,8 @@ their own requirements.
 
 ## Bundled media dependencies
 
-SDL3 3.4.20 headers, import library and DLL are bundled and hash-checked for x86.
-Native runtime presets build the pinned source instead. Consumers stage the
-shared library in the runtime root. See [SDL3 provenance](../src/external/SDL3/UPSTREAM.md).
+SDL3 3.4.20 headers are bundled and hash-checked. Runtime builds compile the
+pinned SDL3 source and stage the shared library in the runtime root. See [SDL3 provenance](../src/external/SDL3/UPSTREAM.md).
 
 ### Source-built MP3 decoder
 

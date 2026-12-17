@@ -21,11 +21,10 @@ if(CSE_TARGET_OS STREQUAL windows)
 elseif(CSE_TARGET_OS STREQUAL macos)
   set(APPLE TRUE)
 endif()
-if(CSE_TARGET_ARCH STREQUAL x86)
-  set(CMAKE_SIZEOF_VOID_P 4)
-else()
-  set(CMAKE_SIZEOF_VOID_P 8)
+if(NOT CSE_TARGET_ARCH MATCHES "^(x64|arm64)$")
+  message(FATAL_ERROR "Runtime metadata selectors target x64 or arm64, not ${CSE_TARGET_ARCH}")
 endif()
+set(CMAKE_SIZEOF_VOID_P 8)
 include("${CSE_ROOT}/cmake/RuntimeTargets.cmake")
 
 # Bypass provider discovery and binary validation only. Keep the actual target
@@ -114,7 +113,7 @@ foreach(directory IN LISTS children)
   endif()
   get_target_property(target_source_dir ${target} SOURCE_DIR)
   # A derived native export file may be absent precisely because the caller is
-  # regenerating it. Original x86 definition inputs still must exist.
+  # regenerating it. Original Win32 definition inputs still must exist.
   get_target_property(native_definition ${target} CSE_NATIVE_EXPORT_DEFINITION)
   if(native_definition)
     set_source_files_properties("${native_definition}" DIRECTORY "${target_source_dir}" PROPERTIES GENERATED TRUE)

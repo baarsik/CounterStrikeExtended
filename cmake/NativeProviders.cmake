@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Default inputs for native (non-x86) runtime builds, so a plain preset configure needs no paths:
+# Default inputs for runtime builds, so a plain preset configure needs no paths:
 #   CSE_NATIVE_THIRD_PARTY_PREFIX  the bundled pinned dependency prefix under src/external/installed
 #   CSE_STEAM_PROVIDER_FILE        Windows/Linux x64: the pinned steam_api64.dll or libsteam_api.so,
 #                                  downloaded and hash-checked;
@@ -182,7 +182,7 @@ function(_cse_default_cef_root)
 endfunction()
 
 function(cse_default_native_providers)
-  if(CSE_TARGET_ARCH STREQUAL x86 OR CSE_BUILD_INVENTORY)
+  if(CSE_BUILD_INVENTORY)
     return()
   endif()
   _cse_default_dependency_prefix()

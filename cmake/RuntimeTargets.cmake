@@ -118,60 +118,24 @@ function(cse_link_import target config path)
   if(NOT DEFINED CSE_TARGET_ARCH)
     message(FATAL_ERROR "${target}: CSE_TARGET_ARCH must identify the compiler target before importing libraries")
   endif()
-  set(legacy_prefix "${CSE_SDK_DIR}/external/installed/x86-windows-static-md/")
-  string(FIND "${path}" "${legacy_prefix}" retained_dependency)
-  if(NOT CSE_TARGET_ARCH STREQUAL x86 AND DEFINED CSE_SDK_DIR AND retained_dependency EQUAL 0)
-    cse_link_native_runtime_import(${target} "${config}" "${path}")
-    return()
+  # Every import names a logical archive under the retired Win32 dependency
+  # prefix; the pinned native provider for that name is linked instead.
+  set(logical_prefix "${CSE_SDK_DIR}/external/installed/x86-windows-static-md/")
+  string(FIND "${path}" "${logical_prefix}" logical_dependency)
+  if(NOT DEFINED CSE_SDK_DIR OR NOT logical_dependency EQUAL 0)
+    message(FATAL_ERROR "${target}: unknown logical dependency import: ${path}")
   endif()
-  cse_verify_binary("${path}" "${CSE_TARGET_ARCH}")
-  string(SHA256 key "${path}")
-  set(dependency "cse_import_${key}")
-  if(NOT TARGET ${dependency})
-    # UNKNOWN supports both static archives and import libraries. This is an
-    # explicit link input, never a replacement runtime implementation target.
-    add_library(${dependency} UNKNOWN IMPORTED GLOBAL)
-    set_target_properties(${dependency} PROPERTIES IMPORTED_LOCATION "${path}")
-  endif()
-  target_link_libraries(${target} PRIVATE "$<$<CONFIG:${config}>:${dependency}>")
+  cse_link_native_runtime_import(${target} "${config}" "${path}")
 endfunction()
 
 function(cse_target_dependency_include target configuration reference)
-  if(CSE_TARGET_ARCH AND NOT CSE_TARGET_ARCH STREQUAL x86)
-    cse_native_runtime_include("${reference}" resolved)
-  else()
-    set(resolved "${reference}")
-  endif()
+  cse_native_runtime_include("${reference}" resolved)
   target_include_directories(${target} PRIVATE "$<$<CONFIG:${configuration}>:${resolved}>")
 endfunction()
 
 function(cse_source_dependency_include source configuration reference)
-  if(CSE_TARGET_ARCH AND NOT CSE_TARGET_ARCH STREQUAL x86)
-    cse_native_runtime_include("${reference}" resolved)
-  else()
-    set(resolved "${reference}")
-  endif()
+  cse_native_runtime_include("${reference}" resolved)
   set_property(SOURCE "${source}" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:${configuration}>:${resolved}>")
-endfunction()
-
-function(cse_vgui_import_archive)
-  # Must be called from vgui's directory: CMake's TARGET build events belong to
-  # the directory that created the target.
-  if(NOT WIN32 OR NOT CSE_TARGET_ARCH STREQUAL x86)
-    # Native consumers use the compiler-generated import archive and decorated names.
-    return()
-  endif()
-  add_custom_command(TARGET vgui POST_BUILD
-    COMMAND "${CMAKE_AR}" /nologo /machine:x86
-      "/def:${CSE_SDK_DIR}/utils/vgui/vgui_imports.def"
-      "/out:$<TARGET_LINKER_FILE:vgui>"
-    VERBATIM COMMENT "Generate VGUI1 compatibility import library")
-endfunction()
-
-function(cse_win32_module_definition target definition)
-  if(WIN32 AND CSE_TARGET_ARCH STREQUAL x86)
-    target_sources(${target} PRIVATE "${definition}")
-  endif()
 endfunction()
 
 set(CSE_BROWSER_HOST_RELATIVE_PATH "" CACHE STRING "Native browser host path relative to SDL_GetBasePath")
@@ -199,12 +163,8 @@ function(cse_game_module_exports target win32_definition native_definition)
   set_property(TARGET ${target} PROPERTY CSE_WIN32_EXPORT_DEFINITION "${win32_definition}")
   set_property(TARGET ${target} PROPERTY CSE_NATIVE_EXPORT_DEFINITION "${native_definition}")
   if(WIN32)
-    if(CSE_TARGET_ARCH STREQUAL x86)
-      target_sources(${target} PRIVATE "${win32_definition}")
-    else()
-      # C++ EXPORT declarations emit the selected compiler's native decorated names.
-      target_sources(${target} PRIVATE "${native_definition}")
-    endif()
+    # C++ EXPORT declarations emit the selected compiler's native decorated names.
+    target_sources(${target} PRIVATE "${native_definition}")
   endif()
 endfunction()
 

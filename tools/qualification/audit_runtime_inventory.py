@@ -92,7 +92,7 @@ def main():
     parser.add_argument('runtime', type=Path)
     parser.add_argument('--inventory', type=Path, required=True,
                         help='Current JSON from tools/cmake_inventory.py for the Windows runtime being inspected')
-    parser.add_argument('--architecture', choices=['x86', 'x64', 'arm64'], required=True)
+    parser.add_argument('--architecture', choices=['x64', 'arm64'], required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:

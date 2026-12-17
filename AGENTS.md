@@ -21,7 +21,7 @@
 
 ## Architecture
 
-- Runtime builds support Windows x86/x64 and macOS ARM64; Linux x86-64 builds only
+- Runtime builds support Windows x64 and macOS ARM64; Linux x86-64 builds only
   the dedicated server. Standalone AMXX modules target Windows x86 and Linux x86;
   component presets do not imply full runtime support.
 - Production source lives under `src/`. Shared code can affect Counter-Strike,

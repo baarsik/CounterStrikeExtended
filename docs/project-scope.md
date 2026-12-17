@@ -1,8 +1,9 @@
 # Project scope
 
 CounterStrikeExtended retains Counter-Strike 1.6, Half-Life, the shared runtime,
-dedicated servers and HLTV. Runtime builds target Windows x64, Windows x86 and
-macOS Apple Silicon; Windows x64 is the default preset.
+dedicated servers and HLTV. Runtime builds target Windows x64 and macOS Apple
+Silicon, and Linux x86-64 builds the dedicated server; Windows x64 is the default
+preset. The Windows x86 runtime has been removed.
 The runtime has 19 production CMake targets, enabled by default. They preserve
 the runtime scope of 19 of the original 57 non-external MSBuild projects; the
 other 38 projects were removed. The active build is maintained directly in

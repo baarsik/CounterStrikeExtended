@@ -48,7 +48,7 @@ set(CSE_SDK_DIR "${CSE_SOURCE_ROOT}/src")
 set(CSE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime")
 include("${CSE_SOURCE_ROOT}/cmake/RuntimeTargets.cmake")
 add_executable(native_policy_probe probe.cpp "${CSE_SDK_DIR}/common/steam_service.cpp")
-cse_link_steam(native_policy_probe Release "${CSE_SDK_DIR}/lib/public/steam_api.lib")
+cse_link_steam(native_policy_probe Release)
 ''')
         run(['cmake', '-S', str(source), '-B', str(build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
              f'-DCSE_SOURCE_ROOT={ROOT.as_posix()}', f'-DCSE_TARGET_ARCH={architecture}',

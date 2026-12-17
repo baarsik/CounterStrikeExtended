@@ -7,56 +7,9 @@
   },
   "configurePresets": [
     {
-      "name": "windows-x86",
-      "hidden": true,
-      "generator": "Ninja",
-      "cacheVariables": {
-        "CSE_BUILD_DEDICATED": "ON",
-        "CSE_BUILD_BROADCASTING": "ON",
-        "CSE_BUILD_A3D": "ON",
-        "CSE_TARGET_ARCH": "x86"
-      }
-    },
-    {
       "name": "default",
       "displayName": "Default runtime: Windows x64 Release",
       "inherits": "runtime-windows-x64-release"
-    },
-    {
-      "name": "runtime-x86-release",
-      "inherits": "windows-x86",
-      "cacheVariables": {
-        "CSE_HARDWARE_ONLY": "OFF",
-        "CMAKE_BUILD_TYPE": "Release"
-      },
-      "binaryDir": "${sourceDir}/build/release"
-    },
-    {
-      "name": "runtime-x86-debug",
-      "inherits": "windows-x86",
-      "cacheVariables": {
-        "CSE_HARDWARE_ONLY": "OFF",
-        "CMAKE_BUILD_TYPE": "Debug"
-      },
-      "binaryDir": "${sourceDir}/build/debug"
-    },
-    {
-      "name": "hardware-x86-release",
-      "inherits": "windows-x86",
-      "cacheVariables": {
-        "CSE_HARDWARE_ONLY": "ON",
-        "CMAKE_BUILD_TYPE": "Release"
-      },
-      "binaryDir": "${sourceDir}/build/hardware-release"
-    },
-    {
-      "name": "hardware-x86-debug",
-      "inherits": "windows-x86",
-      "cacheVariables": {
-        "CSE_HARDWARE_ONLY": "ON",
-        "CMAKE_BUILD_TYPE": "Debug"
-      },
-      "binaryDir": "${sourceDir}/build/hardware-debug"
     },
     {
       "name": "native-dependencies",
@@ -304,7 +257,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CSE_TARGET_ARCH": "x64",
-        "CSE_SDL3_FROM_SOURCE": "ON",
         "CSE_HARDWARE_ONLY": "OFF",
         "CSE_BUILD_DEDICATED": "ON",
         "CSE_BUILD_BROADCASTING": "ON",
@@ -324,7 +276,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CSE_TARGET_ARCH": "x64",
-        "CSE_SDL3_FROM_SOURCE": "ON",
         "CSE_HARDWARE_ONLY": "OFF",
         "CSE_BUILD_DEDICATED": "ON",
         "CSE_BUILD_BROADCASTING": "ON",
@@ -344,7 +295,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CSE_TARGET_ARCH": "arm64",
-        "CSE_SDL3_FROM_SOURCE": "ON",
         "CSE_HARDWARE_ONLY": "OFF",
         "CSE_BUILD_DEDICATED": "ON",
         "CSE_BUILD_BROADCASTING": "ON",
@@ -364,7 +314,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CSE_TARGET_ARCH": "arm64",
-        "CSE_SDL3_FROM_SOURCE": "ON",
         "CSE_HARDWARE_ONLY": "OFF",
         "CSE_BUILD_DEDICATED": "ON",
         "CSE_BUILD_BROADCASTING": "ON",
@@ -386,7 +335,6 @@
         "CSE_TARGET_ARCH": "arm64",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
-        "CSE_SDL3_FROM_SOURCE": "ON",
         "CSE_HARDWARE_ONLY": "OFF",
         "CSE_BUILD_DEDICATED": "ON",
         "CSE_BUILD_BROADCASTING": "ON",
@@ -409,7 +357,6 @@
         "CSE_TARGET_ARCH": "arm64",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
-        "CSE_SDL3_FROM_SOURCE": "ON",
         "CSE_HARDWARE_ONLY": "OFF",
         "CSE_BUILD_DEDICATED": "ON",
         "CSE_BUILD_BROADCASTING": "ON",
@@ -431,8 +378,7 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CSE_TARGET_ARCH": "x64",
         "CMAKE_C_COMPILER": "clang",
-        "CMAKE_CXX_COMPILER": "clang++",
-        "CSE_SDL3_FROM_SOURCE": "ON"
+        "CMAKE_CXX_COMPILER": "clang++"
       },
       "condition": {
         "type": "equals",
@@ -449,8 +395,7 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CSE_TARGET_ARCH": "x64",
         "CMAKE_C_COMPILER": "clang",
-        "CMAKE_CXX_COMPILER": "clang++",
-        "CSE_SDL3_FROM_SOURCE": "ON"
+        "CMAKE_CXX_COMPILER": "clang++"
       },
       "condition": {
         "type": "equals",
@@ -493,22 +438,6 @@
     {
       "name": "default",
       "configurePreset": "default"
-    },
-    {
-      "name": "runtime-x86-release",
-      "configurePreset": "runtime-x86-release"
-    },
-    {
-      "name": "runtime-x86-debug",
-      "configurePreset": "runtime-x86-debug"
-    },
-    {
-      "name": "hardware-x86-release",
-      "configurePreset": "hardware-x86-release"
-    },
-    {
-      "name": "hardware-x86-debug",
-      "configurePreset": "hardware-x86-debug"
     },
     {
       "name": "deps-windows-x64-release",
@@ -619,34 +548,6 @@
         {
           "type": "build",
           "name": "default"
-        }
-      ]
-    },
-    {
-      "name": "runtime-x86-release",
-      "displayName": "Configure and build runtime-x86-release",
-      "steps": [
-        {
-          "type": "configure",
-          "name": "runtime-x86-release"
-        },
-        {
-          "type": "build",
-          "name": "runtime-x86-release"
-        }
-      ]
-    },
-    {
-      "name": "runtime-x86-debug",
-      "displayName": "Configure and build runtime-x86-debug",
-      "steps": [
-        {
-          "type": "configure",
-          "name": "runtime-x86-debug"
-        },
-        {
-          "type": "build",
-          "name": "runtime-x86-debug"
         }
       ]
     },

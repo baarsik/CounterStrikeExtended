@@ -42,8 +42,8 @@ class CMakeInventoryTests(unittest.TestCase):
     def test_cs_server_reports_stable_regamedll_source_paths(self):
         upstream = ROOT / 'src/external/regamedll'
         integration = ROOT / 'src/cstrike/regamedll'
-        for target_os, architecture in (('windows', 'x86'), ('windows', 'x64'),
-                                        ('windows', 'arm64'), ('macos', 'arm64'), ('linux', 'x64')):
+        for target_os, architecture in (('windows', 'x64'), ('windows', 'arm64'), ('macos', 'arm64'),
+                                        ('linux', 'x64')):
             with self.subTest(target_os=target_os, architecture=architecture):
                 data = query_target(ROOT, 'cs_server', target_os=target_os, architecture=architecture)
                 self.assertEqual(data['source_overlay']['root'], str(upstream))
@@ -74,8 +74,13 @@ class CMakeInventoryTests(unittest.TestCase):
                 else:
                     self.assertFalse(definitions)
 
+    def test_x86_runtime_metadata_is_rejected(self):
+        for target_os in ('windows', 'linux'):
+            with self.subTest(target_os=target_os), self.assertRaisesRegex(ValueError, 'architecture'):
+                query_targets(ROOT, target_os=target_os, architecture='x86')
+
     def test_unsupported_cs_server_platforms_keep_client_inventory(self):
-        for target_os, architecture in (('linux', 'x86'), ('linux', 'arm64'), ('macos', 'x64')):
+        for target_os, architecture in (('linux', 'arm64'), ('macos', 'x64')):
             with self.subTest(target_os=target_os, architecture=architecture):
                 targets = {record['target'] for record in query_targets(ROOT, target_os=target_os,
                                                                          architecture=architecture)}
@@ -124,7 +129,7 @@ class CMakeInventoryTests(unittest.TestCase):
             self.assertIn('_DEBUG' if configuration == 'Debug' else 'NDEBUG', resource['compile_definitions'])
 
     def test_runtime_output_directories_are_relative_to_the_runtime_root(self):
-        for target_os, architecture in (('windows', 'x86'), ('macos', 'arm64')):
+        for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64')):
             for data in query_targets(ROOT, target_os=target_os, architecture=architecture):
                 directory = data['runtime']['directory']
                 self.assertFalse(Path(directory).is_absolute(), data['target'])

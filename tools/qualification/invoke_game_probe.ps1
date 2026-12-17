@@ -122,7 +122,7 @@ $gameDirectory = Join-Path $SandboxDirectory $Game
 $demoPath = Join-Path $gameDirectory 'cseprobe.dem'
 $logs = @((Join-Path $SandboxDirectory 'qconsole.log'), (Join-Path $gameDirectory 'qconsole.log'))
 try {
-    # Full runtime-x86 output contract; a hardware-only directory must not borrow stock DLLs.
+    # Full runtime output contract; a hardware-only directory must not borrow stock DLLs.
     $requiredRuntime = @('hl.exe', 'hw.dll', 'filesystem_stdio.dll', 'vgui.dll', 'vgui2.dll', 'tier0.dll',
         'Core.dll', 'DemoPlayer.dll', 'hlds.exe', 'swds.dll', 'valve\cl_dlls\GameUI.dll',
         'valve\cl_dlls\particleman.dll', 'valve\cl_dlls\client.dll', 'valve\dlls\hl.dll',

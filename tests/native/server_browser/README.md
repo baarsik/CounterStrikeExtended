@@ -76,8 +76,7 @@ ctest --test-dir build/browser-x64-release --output-on-failure -V
 ```
 
 Repeat Debug under the retained x64 MSVC policy. Build the owning native GameUI target using the repository's
-native x64 presets and retained flags. For Win32, run default/runtime-x86-debug GameUI builds and verify the
-new native source selection stays excluded and external module behavior is unchanged. Preserve source/argv,
+native x64 presets and retained flags. Preserve source/argv,
 compile/link warnings, objects, PE imports/exports and exact SDL/provider pins; no native runtime qualification
 is implied by component results. Windows atomic replace/thread paths still require this controller gate.
 

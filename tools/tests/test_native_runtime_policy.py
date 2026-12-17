@@ -44,20 +44,18 @@ class NativeRuntimePolicyTests(unittest.TestCase):
                         self.assertEqual(native['properties']['CXX_STANDARD'],
                                          reference['properties']['CXX_STANDARD'] if target_os == 'windows' else '17')
 
-    def test_machine_and_x86_only_flags_follow_the_selected_target(self):
-        for architecture in ('x86', 'x64', 'arm64'):
+    def test_machine_flags_follow_the_selected_target_without_x86_options(self):
+        for architecture in ('x64', 'arm64'):
             for configuration in ('Debug', 'Release'):
                 data = query_target(ROOT, 'hw_engine', configuration, 'windows', architecture)
                 machine = query_target(ROOT, 'gameui', configuration, 'windows', architecture)
                 self.assertIn('/MACHINE:' + architecture.upper(), machine['link_options'])
                 preferred = query_target(ROOT, 'a3dapi', configuration, 'windows', architecture)
-                self.assertEqual(any(flag.startswith('/BASE:') for flag in preferred['link_options']),
-                                 architecture == 'x86')
+                self.assertFalse(any(flag.startswith('/BASE:') for flag in preferred['link_options']))
                 for source in data['sources']:
                     if source['language'] not in ('C', 'CXX'):
                         continue
-                    self.assertEqual(any(flag.startswith('/arch:') for flag in source['compile_options']),
-                                     architecture == 'x86')
+                    self.assertFalse(any(flag.startswith('/arch:') for flag in source['compile_options']))
 
     @unittest.skipIf(sys.platform == 'win32', 'requires the native Clang portable policy')
     def test_portable_compile_uses_the_owned_crt_boundary(self):
@@ -92,33 +90,12 @@ class NativeRuntimePolicyTests(unittest.TestCase):
             return (ROOT / path).read_text()
         helpers = source('cmake/RuntimeTargets.cmake')
         definitions = source('cmake/targets/vgui/CMakeLists.txt')
-        selected = [line for line in definitions.splitlines() if 'utils/vgui/vgui.def' in line]
-        self.assertEqual(len(selected), 1)
-        bodies = []
+        # Native VGUI1 consumers link the compiler-generated import archive; no Win32
+        # module definition or librarian step remains in the build.
+        self.assertNotIn('vgui.def', definitions)
+        self.assertNotIn('vgui_imports.def', helpers + definitions)
         for name in ('cse_vgui_import_archive', 'cse_win32_module_definition'):
-            match = re.search(r'function\(' + name + r'\b.*?endfunction\(\)', helpers, re.S)
-            if match:
-                bodies.append(match[0])
-        # Evaluate the generated selection and actual helpers; never execute a librarian or compiler.
-        with tempfile.TemporaryDirectory() as directory:
-            script = Path(directory) / 'policy.cmake'
-            receipt = Path(directory) / 'receipt.txt'
-            script.write_text('set(WIN32 TRUE)\n'
-                'function(target_sources)\nfile(APPEND "${CSE_RECEIPT}" "definition;${ARGV}\\n")\nendfunction()\n'
-                'function(add_custom_command)\nfile(APPEND "${CSE_RECEIPT}" "archive;${ARGV}\\n")\nendfunction()\n' +
-                '\n'.join(bodies + selected) + '\ncse_vgui_import_archive()\n')
-            for arch in ('x86', 'x64', 'arm64'):
-                receipt.write_text('')
-                result = subprocess.run(['cmake', f'-DCSE_TARGET_ARCH={arch}', f'-DCSE_RECEIPT={receipt}',
-                                         '-P', str(script)], capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                output = receipt.read_text()
-                if arch == 'x86':
-                    self.assertIn('vgui.def', output)
-                    self.assertIn('/machine:x86', output)
-                    self.assertIn('vgui_imports.def', output)
-                else:
-                    self.assertEqual(output, '')
+            self.assertNotIn(name, helpers + definitions)
         for config in ('Release', 'Debug'):
             exports = [line for line in definitions.splitlines() if '/EXPORT:VguiEmptyString,@395,DATA' in line
                        and f'$<CONFIG:{config}>' in line]
@@ -158,14 +135,18 @@ class NativeRuntimePolicyTests(unittest.TestCase):
             self.assertEqual(values['CMAKE_OSX_DEPLOYMENT_TARGET'], '14.0')
             self.assertEqual(values['CMAKE_BUILD_TYPE'], configuration)
             self.assertEqual(values['CSE_HARDWARE_ONLY'], 'OFF')
-            for option in ('CSE_BUILD_DEDICATED', 'CSE_BUILD_BROADCASTING', 'CSE_BUILD_A3D', 'CSE_SDL3_FROM_SOURCE'):
+            for option in ('CSE_BUILD_DEDICATED', 'CSE_BUILD_BROADCASTING', 'CSE_BUILD_A3D'):
                 self.assertEqual(values[option], 'ON')
             self.assertNotIn('CSE_OUTPUT_DIRECTORY', values)
             self.assertEqual(item['condition']['rhs'], 'Darwin')
         self.assertEqual(configure['default']['inherits'], 'runtime-windows-x64-release')
         workflows = {item['name']: item for item in presets['workflowPresets']}
-        for name in ('default', 'runtime-x86-release', 'runtime-x86-debug'):
+        for name in ('default', 'runtime-windows-x64-release', 'runtime-macos-arm64-release'):
             self.assertEqual([step['name'] for step in workflows[name]['steps']], [name, name])
+        runtime_presets = [item for item in presets['configurePresets']
+                           if not item['name'].startswith('amxx-')]
+        self.assertFalse(any('x86' in item['name'] or item.get('cacheVariables', {}).get('CSE_TARGET_ARCH') == 'x86'
+                             for item in runtime_presets))
 
 
 if __name__ == '__main__':

@@ -17,7 +17,7 @@ class RuntimeBuildTests(unittest.TestCase):
         result = subprocess.run(['cmake', *map(str, arguments)], cwd=cwd, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_game_relative_outputs_and_deleted_sdl_are_restored(self):
+    def test_game_relative_outputs_stay_under_the_runtime_root(self):
         # Native host libraries exercise the layout/build graph, not Windows ABI.
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source'
@@ -35,11 +35,6 @@ foreach(game cstrike valve)
   target_sources(${{game}} PRIVATE stub.c)
   cse_runtime_directory(${{game}} "${{game}}/cl_dlls")
 endforeach()
-set(CMAKE_SIZEOF_VOID_P 4)
-set(SDL_CPU_X86 1)
-include("{ROOT}/cmake/SDL3Dependency.cmake")
-add_library(provider_consumer STATIC stub.c)
-cse_link_sdl3(provider_consumer Release)
 file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/outputs.txt" CONTENT
   "$<TARGET_FILE:cstrike>\\n$<TARGET_FILE:valve>\\n$<TARGET_LINKER_FILE:cstrike>\\n")
 ''')
@@ -52,12 +47,6 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/outputs.txt" CONTENT
             self.assertTrue(Path(hl).is_file())
             if sys.platform == 'win32':
                 self.assertTrue(Path(import_file).is_relative_to(build / 'lib'))
-            staged = output / 'SDL3.dll'
-            expected = (ROOT / 'src/external/SDL3/lib/x86/SDL3.dll').read_bytes()
-            self.assertEqual(staged.read_bytes(), expected)
-            staged.unlink()
-            self.run_cmake('--build', build, '--target', 'provider_consumer')
-            self.assertEqual(staged.read_bytes(), expected)
             self.assertFalse(list(output.rglob('*.pdb')))
             self.assertFalse(list(output.rglob('*.map')))
 
@@ -145,16 +134,17 @@ project(PresetContract NONE)
 file(WRITE "${CMAKE_BINARY_DIR}/configuration.txt"
   "${CMAKE_GENERATOR}\\n${CMAKE_BUILD_TYPE}\\n${CSE_BUILD_DEDICATED}\\n${CSE_BUILD_BROADCASTING}\\n${CSE_BUILD_A3D}\\n")
 ''')
-            old = source / 'build/runtime-x86-release'
+            # The retired Win32 presets configured build/release with a multi-config generator.
+            old = source / 'build/release'
             self.run_cmake('-S', source, '-B', old, '-G', 'Ninja Multi-Config')
             previous_cache = (old / 'CMakeCache.txt').read_bytes()
-            self.run_cmake('--preset', 'runtime-x86-release', cwd=source)
-            self.run_cmake('--build', '--preset', 'runtime-x86-release', cwd=source)
-            self.assertEqual((source / 'build/release/configuration.txt').read_text(),
-                             'Ninja\nRelease\nON\nON\nON\n')
-            self.run_cmake('--preset', 'runtime-x86-debug', cwd=source)
-            self.assertEqual((source / 'build/debug/configuration.txt').read_text(),
-                             'Ninja\nDebug\nON\nON\nON\n')
+            host = {'darwin': 'macos-arm64', 'win32': 'windows-x64'}.get(sys.platform, 'linux-x64')
+            for configuration in ('Release', 'Debug'):
+                preset = f'runtime-{host}-{configuration.lower()}'
+                self.run_cmake('--preset', preset, cwd=source)
+                self.run_cmake('--build', '--preset', preset, cwd=source)
+                generator, build_type = (source / 'build' / preset / 'configuration.txt').read_text().splitlines()[:2]
+                self.assertEqual((generator, build_type), ('Ninja', configuration))
             self.assertEqual((old / 'CMakeCache.txt').read_bytes(), previous_cache)
 
 

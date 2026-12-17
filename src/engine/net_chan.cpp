@@ -6,7 +6,7 @@
 #include "sys.h"
 #include "mem.h"
 #include "filesystem.h"
-#include "bzlib.h"
+#include <bzlib.h>
 #include "client.h"
 #include "server.h"
 #include "protocol.h"

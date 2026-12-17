@@ -20,7 +20,7 @@ def extract(source, root, output):
     from cmake_inventory import query_target
     profiles = {}
     for config in ("Debug", "Release"):
-        target = query_target(root, "vgui2", configuration=config, target_os="windows", architecture="x86")
+        target = query_target(root, "vgui2", configuration=config, target_os="windows", architecture="x64")
         selected = [item for item in target["sources"]
                     if Path(item["path"]) == root / "src/vgui2/src/System.cpp"]
         if len(selected) != 1:
@@ -38,7 +38,7 @@ def extract(source, root, output):
     (output / "profile.json").write_text(json.dumps({
         "source": str(source), "source_sha256": hashlib.sha256(raw).hexdigest(),
         "method_sha256": hashlib.sha256(method).hexdigest(), "method": method.decode("ascii"),
-        "cmake_root": str(root), "target": "vgui2", "target_os": "windows", "architecture": "x86",
+        "cmake_root": str(root), "target": "vgui2", "target_os": "windows", "architecture": "x64",
         "profiles": profiles,
         "binding": "Exact method body; controlled GetCurrentTime double; no production provider or class ABI claim",
     }, indent=2) + "\n")
