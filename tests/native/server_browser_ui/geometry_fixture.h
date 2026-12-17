@@ -67,6 +67,7 @@ private:
     ISurface *real_;
     VPANEL _embeddedPanel = 0;
     int m_iSurfaceBounds[4]{0, 0, 1600, 1200};
+    vgui2::HFont m_hCurrentFont = 0;
     int _proportionalBaseWidth = 640;
     int _proportionalBaseHeight = 480;
     int _proportionalBaseWidth_HD = 1280;
