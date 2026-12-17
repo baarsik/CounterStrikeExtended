@@ -78,6 +78,9 @@ public:
 
 	// Additional offset at the Start of the text (from whichever sides it is aligned)
 	virtual void SetTextInset( int xInset, int yInset );
+    int GetTextInsetX() const {
+        return _textInset[0];
+    }
 
 	// Text colors
 	void SetFgColor( Color color ) override;

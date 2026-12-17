@@ -37,6 +37,11 @@ CUtlSymbolTable g_ButtonSoundNames( 0, 32, false );
 
 namespace vgui2
 {
+namespace {
+// The stock caption inset from the leading edge, in proportional units.
+constexpr int DefaultTextInset = 6;
+} // namespace
+
 //-----------------------------------------------------------------------------
 // Purpose:	Set armed state.
 //-----------------------------------------------------------------------------
@@ -548,7 +553,8 @@ void Button::Init()
 	m_sDepressedSoundName = UTL_INVAL_SYMBOL;
 	m_sReleasedSoundName = UTL_INVAL_SYMBOL;
 
-	SetTextInset( GetProportionalScaledValue( 6 ), 0 );
+	SetTextInset( GetProportionalScaledValue( DefaultTextInset ), 0 );
+    cse::ui::ControlsButtonTextInsets()[this].byStyle[cse::ui::ControlsSmokedGlass()] = GetTextInsetX();
 	SetMouseClickEnabled( MOUSE_LEFT, true );
 	SetButtonActivationType( ACTIVATE_ONPRESSEDANDRELEASED );
 	SetContentAlignment( a_west );
@@ -683,11 +689,36 @@ void Button::OnKeyCodeReleased( KeyCode code )
 	SetArmed( false );
 }
 
+// The default text inset is proportional, and the styles scale proportional values differently. A button keeps
+// the inset of the style it was built in, so on a style change the default follows the style: the value recorded
+// for that style if there is one, which keeps the construction value exact, or a new one. An inset the owner set
+// stays.
+void Button::FollowStyleTextInset() {
+    if (!cse::ui::ControlsStyleChanged(this)) {
+        return;
+    }
+    auto& insets = cse::ui::ControlsButtonTextInsets();
+    const auto found = insets.find(this);
+    if (found == insets.end()) {
+        return;
+    }
+    const bool smoked = cse::ui::ControlsSmokedGlass();
+    int* byStyle = found->second.byStyle;
+    if (byStyle[!smoked] != GetTextInsetX()) {
+        return;
+    }
+    if (byStyle[smoked] < 0) {
+        byStyle[smoked] = GetProportionalScaledValue(DefaultTextInset);
+    }
+    SetTextInset(byStyle[smoked], 0);
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void Button::ApplySchemeSettings( IScheme* scheme )
 {
+    FollowStyleTextInset();
 	Label::ApplySchemeSettings( scheme );
     smoked::FitCaption(this);
 

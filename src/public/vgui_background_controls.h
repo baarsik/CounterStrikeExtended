@@ -68,6 +68,14 @@ inline std::map<const void*, int>& ControlsTextPadding() {
     static std::map<const void*, int> padding;
     return padding;
 }
+// A button's default text inset in pixels for each style, by ControlsSmokedGlass(); -1 is not yet computed.
+struct ButtonTextInsets {
+    int byStyle[2] = {-1, -1};
+};
+inline std::map<const void*, ButtonTextInsets>& ControlsButtonTextInsets() {
+    static std::map<const void*, ButtonTextInsets> insets;
+    return insets;
+}
 inline bool MenuVisibleRequest(const void* panel, bool state) {
     auto row = ControlsMenuRows().find(panel);
     if (row != ControlsMenuRows().end()) {
@@ -130,6 +138,7 @@ inline void ForgetControlStyle(const void* panel) {
     ControlsMenuMetrics().erase(panel);
     ControlsMenuFonts().erase(panel);
     ControlsTextPadding().erase(panel);
+    ControlsButtonTextInsets().erase(panel);
 }
 
 inline const BackgroundEffectsApi*& ControlsBackgroundEffects() {
