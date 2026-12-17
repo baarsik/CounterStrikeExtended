@@ -1,3 +1,4 @@
+#include "../../../vgui2/controls/SmokedGlass.h"
 //========= Copyright © 1996-2003, Valve LLC, All rights reserved. ============
 //
 // The copyright to the contents herein is the property of Valve, L.L.C.
@@ -117,6 +118,24 @@ void ScrollBarSlider::Paint()
 	if ( range <= 0 || range <= _rangeWindow )
 		return;
 
+    if (cse::ui::ControlsSmokedGlass()) {
+        const bool active = _dragging || IsCursorOver();
+        const int thickness = smoked::Pixels(active ? cse::ui::ScrollThumbActiveWidth : cse::ui::ScrollThumbWidth);
+        const int inset = smoked::Pixels(cse::ui::ScrollThumbInset);
+        const Color color = smoked::ColorOf(active ? cse::ui::ScrollThumbActive : cse::ui::ScrollThumb);
+        const float radius = thickness * 0.5f;
+        if (_vertical) {
+            const int top = _nobPos[0] + inset;
+            smoked::Fill((wide - thickness) / 2, top, thickness, (std::max)(thickness, _nobPos[1] - inset - top),
+                radius, color);
+        } else {
+            const int left = _nobPos[0] + inset;
+            smoked::Fill(left, (tall - thickness) / 2, (std::max)(thickness, _nobPos[1] - inset - left), thickness,
+                radius, color);
+        }
+        return;
+    }
+
 	surface()->DrawSetColor( GetFgColor() );
 
 	if ( _vertical )
@@ -141,6 +160,9 @@ void ScrollBarSlider::Paint()
 void ScrollBarSlider::PaintBackground()
 {
 //	BaseClass::PaintBackground();
+    if (cse::ui::ControlsSmokedGlass()) {
+        return; // The Smoked thumb floats over its content without a track.
+    }
 
 	int wide, tall;
 	GetPaintSize( wide, tall );

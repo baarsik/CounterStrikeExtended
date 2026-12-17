@@ -330,7 +330,8 @@ void CBuySubMenu::PerformLayout() {
     }
     const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
     const int gap = vgui2::smoked::Pixels(cse::gameui::ControlGap);
-    const int rowHeight = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const int rowHeight = vgui2::smoked::Pixels(cse::gameui::ActionRowHeight);
+    const int rowGap = vgui2::smoked::Pixels(cse::gameui::ActionRowGap);
     const int columnWidth = (std::min)(vgui2::smoked::Pixels(cse::gameui::ActionColumnWidth),
         static_cast<int>(GetWide() * cse::gameui::MaximumActionWidthFraction));
     constexpr int SectionLabelGap = 8;
@@ -369,7 +370,7 @@ void CBuySubMenu::PerformLayout() {
         const int y = !stricmp(name, "CancelButton") ? GetTall() - inset - rowHeight :
             (auxiliary ? auxiliaryY : actionY);
         action->SetBounds(auxiliary ? detailX : inset, y, auxiliary ? detailWidth : columnWidth, rowHeight);
-        (auxiliary ? auxiliaryY : actionY) += rowHeight + gap;
+        (auxiliary ? auxiliaryY : actionY) += rowHeight + rowGap;
     }
     const bool mainPage = !stricmp(GetName(), "mainmenu");
     for (int index = 0; index < GetChildCount(); ++index) {
@@ -396,7 +397,7 @@ void CBuySubMenu::ClassHelperPanel::PerformLayout() {
     // Stock item pages use a 300-unit canvas, with the preview above paired fact columns.
     // Rebuild from saved resource coordinates, never from already transformed bounds.
     constexpr float ItemCanvasWidth = 300.0f;
-    constexpr int DetailFontHeight = 14;
+    constexpr int DetailFontHeight = 16;
     constexpr float MaximumItemScale = 1.5f;
     const float scale = (std::min)(GetWide() / ItemCanvasWidth, MaximumItemScale);
     for (int index = 0; index < GetChildCount(); ++index) {
@@ -410,6 +411,8 @@ void CBuySubMenu::ClassHelperPanel::PerformLayout() {
         child->SetBounds(pixels(std::atoi(source.x.c_str())), pixels(std::atoi(source.y.c_str())),
             pixels(source.width), pixels(source.height));
         if (auto* label = dynamic_cast<vgui2::Label*>(child)) {
+            // Layout runs parent first: apply the label's scheme now so its scheme font cannot replace this one.
+            label->InvalidateLayout(false, true);
             label->SetFont(vgui2::smoked::TextFont(label, vgui2::scheme()->GetIScheme(label->GetScheme()),
                 label->GetFont(), true, vgui2::smoked::Pixels(DetailFontHeight)));
         }

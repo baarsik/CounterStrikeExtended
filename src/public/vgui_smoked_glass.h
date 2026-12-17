@@ -35,6 +35,12 @@ inline constexpr int SliderKnobDiameter = 18;
 inline constexpr int SliderTrackHeight = 4;
 inline constexpr int SliderTickHeight = 4;
 inline constexpr int SliderTickGap = 6;
+// Scroll bars have no arrows: a thin pill thumb that thickens while it is dragged or hovered.
+inline constexpr Rgba ScrollThumb{235, 232, 226, 84};
+inline constexpr Rgba ScrollThumbActive{235, 232, 226, 150};
+inline constexpr int ScrollThumbWidth = 6;
+inline constexpr int ScrollThumbActiveWidth = 8;
+inline constexpr int ScrollThumbInset = 2;
 inline constexpr Rgba Content{38, 35, 30, 160};
 inline constexpr Rgba SurfaceFallback{43, 39, 33, 255};
 inline constexpr Rgba Field{38, 35, 30, 154};

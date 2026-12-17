@@ -153,7 +153,19 @@ void Button::SetDepressedColor( Color foreground, Color background )
 	}
 }
 
+namespace {
+// Only a dialog's own action row gets the accent fill; buttons inside its pages keep the quiet control style.
+// Game menu rows are a uniform list, where an accent row would read as the current choice.
+bool SmokedPrimary(Button* button, bool defaultButton) {
+    return cse::ui::ControlsSmokedGlass() && defaultButton && button->IsEnabled() && !smoked::GameMenuAction(button) &&
+        button->GetParent() && smoked::Role(button->GetParent()->GetMessageMap()) == cse::ui::MaterialRole::Window;
+}
+} // namespace
+
 Color Button::GetButtonFgColor() {
+    if (SmokedPrimary(this, _defaultButton)) {
+        return smoked::ColorOf(cse::ui::OnAccentText);
+    }
     if (_depressed) {
         return _depressedFgColor;
     }
@@ -164,6 +176,9 @@ Color Button::GetButtonFgColor() {
 }
 
 Color Button::GetButtonBgColor() {
+    if (SmokedPrimary(this, _defaultButton)) {
+        return smoked::ColorOf(_depressed ? cse::ui::AccentPressed : (_armed ? cse::ui::AccentHover : cse::ui::Accent));
+    }
     if (_depressed) {
         return _depressedBgColor;
     }
@@ -645,6 +660,10 @@ void Button::Paint()
 void Button::DrawFocusBorder( int x0, int y0, int x1, int y1 )
 {
     if (cse::ui::ControlsSmokedGlass()) {
+        // Game menus are driven by number keys and the cursor; their hover plate already marks the row.
+        if (smoked::GameMenuAction(this)) {
+            return;
+        }
         smoked::Outline(GetWide(), GetTall(), smoked::Radius(this, cse::ui::MaterialRole::Control),
             smoked::ColorOf(cse::ui::Accent));
         return;

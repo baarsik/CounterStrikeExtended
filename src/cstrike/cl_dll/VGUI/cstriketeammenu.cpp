@@ -105,7 +105,8 @@ void CCSTeamMenu::PerformLayout() {
     const int gap = vgui2::smoked::Pixels(cse::gameui::ControlGap);
     const int columnWidth = (std::min)(vgui2::smoked::Pixels(cse::gameui::ActionColumnWidth),
         static_cast<int>(GetWide() * cse::gameui::MaximumActionWidthFraction));
-    const int rowHeight = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const int rowHeight = vgui2::smoked::Pixels(cse::gameui::ActionRowHeight);
+    const int rowGap = vgui2::smoked::Pixels(cse::gameui::ActionRowGap);
     cse::gameui::Title(FindChildByName("joinTeam", false), GetWide());
     int y = contentTop;
     constexpr const char* Actions[]{"terbutton", "ctbutton", "vipbutton", "autobutton", "specbutton",
@@ -114,7 +115,7 @@ void CCSTeamMenu::PerformLayout() {
         auto* button = FindChildByName(name, false);
         if (button && button->IsVisible()) {
             button->SetBounds(inset, y, columnWidth, rowHeight);
-            y += rowHeight + gap;
+            y += rowHeight + rowGap;
         }
     }
     const int documentX = inset + columnWidth + gap;

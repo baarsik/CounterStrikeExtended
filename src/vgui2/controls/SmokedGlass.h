@@ -130,11 +130,29 @@ inline HFont LayoutFont(Panel* panel, HFont candidate) {
         ? static_cast<HFont>(selection->second.original) : candidate;
 }
 
+// The Counter-Strike team, class and buy menus. Their action rows read as a left-aligned list, like the
+// Original menus, and their text uses the form size, bounded by each label's resource height.
+inline bool InGameMenu(Panel* panel, bool includeBuyMenu) {
+    for (Panel* parent = panel; parent; parent = parent->GetParent()) {
+        const char* name = parent->GetName();
+        if (!std::strcmp(name, "TeamMenu") || !std::strcmp(name, "ClassMenu") ||
+            (includeBuyMenu && !std::strcmp(name, "BuyMenu"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool GameMenuAction(Panel* panel) {
+    return !std::strcmp(panel->GetClassName(), "Button") && InGameMenu(panel, true);
+}
+
 template<typename Action, typename Item>
 inline bool CenterCaption(Item* panel) {
     // Message-map names are inherited by image/map buttons with deliberate custom alignment.
     return cse::ui::ControlsSmokedGlass() && typeid(*panel) == typeid(Action) &&
-        panel->GetImageCount() == 1 && panel->GetImageAtIndex(0) == panel->GetTextImage();
+        panel->GetImageCount() == 1 && panel->GetImageAtIndex(0) == panel->GetTextImage() &&
+        !GameMenuAction(panel);
 }
 
 inline bool DocumentLayout(Panel* panel) {
@@ -146,7 +164,8 @@ inline bool OptionsLayout(Panel* panel) {
 }
 
 inline bool ReadableFormText(Panel* panel) {
-    if (!std::strcmp(panel->GetClassName(), "MenuItem")) {
+    if (!std::strcmp(panel->GetClassName(), "MenuItem") || InGameMenu(panel, true) ||
+        (panel->GetParent() && DocumentLayout(panel->GetParent()))) {
         return true;
     }
     for (Panel* parent = panel->GetParent(); parent; parent = parent->GetParent()) {
@@ -770,7 +789,8 @@ inline bool Border(Panel* panel, PanelMessageMap* map) {
         role == cse::ui::MaterialRole::Window || role == cse::ui::MaterialRole::Menu) {
         return true;
     }
-    const auto color = panel->HasFocus() && panel->IsEnabled() ? cse::ui::Accent : cse::ui::Edge;
+    const bool focusRing = panel->HasFocus() && panel->IsEnabled() && !GameMenuAction(panel);
+    const auto color = focusRing ? cse::ui::Accent : cse::ui::Edge;
     Outline(panel->GetWide(), panel->GetTall(), Radius(panel, role), ColorOf(color));
     return true;
 }
