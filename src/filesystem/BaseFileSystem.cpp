@@ -141,6 +141,9 @@ void CBaseFileSystem::Unmount()
 void CBaseFileSystem::CreateDirHierarchy( const char* path, const char* pathID )
 {
 	CSearchPath* searchPath = GetWritePath( pathID );
+    if (!searchPath) {
+        return;
+    }
 
 	int len = (int)( strlen( path ) + 1 + strlen( searchPath->m_Path.String() ) );
 	char* buf = (char*)_alloca( len + 1 );
@@ -337,12 +340,14 @@ CBaseFileSystem::CSearchPath* CBaseFileSystem::GetWritePath( const char* pathID 
         }
     }
 
-	int iPath = 0;
-	CSearchPath* searchPath = &m_SearchPaths[iPath];
-	while ( searchPath && iPath < m_SearchPaths.Count() && !searchPath->m_bAllowWrite )
-	{
-		searchPath = &m_SearchPaths[++iPath];
-	}
+    // Stop at the end of the list: indexing one past it trips UtlVector's bounds check.
+    CSearchPath* searchPath = nullptr;
+    for (int i = 0; i < m_SearchPaths.Count(); i++) {
+        if (m_SearchPaths[i].m_bAllowWrite) {
+            searchPath = &m_SearchPaths[i];
+            break;
+        }
+    }
 
 	if ( pathID )
 	{
@@ -509,6 +514,9 @@ FileHandle_t CBaseFileSystem::Open( const char* pFileName, const char* pOptions,
 	}
 
 	CSearchPath* searchPath = GetWritePath( pathID );
+    if (!searchPath) {
+        return NULL;
+    }
 	char* pTmpFileName = (char*)_alloca( strlen( pFileName ) + strlen( searchPath->m_Path.String() ) + 2 );
 	strcpy( pTmpFileName, searchPath->m_Path.String() );
 	strcat( pTmpFileName, pFileName );
@@ -947,6 +955,9 @@ char* CBaseFileSystem::ReadLine( char* pOutput, int maxChars, FileHandle_t file 
 void CBaseFileSystem::RemoveFile( const char* pRelativePath, const char* pathID )
 {
 	CSearchPath* searchPath = GetWritePath( pathID );
+    if (!searchPath) {
+        return;
+    }
 	char* pTmpFileName = (char*)_alloca( strlen( searchPath->m_Path.String() ) + strlen( pRelativePath ) + 2 );
 	strcpy( pTmpFileName, searchPath->m_Path.String() );
 	strcat( pTmpFileName, pRelativePath );
