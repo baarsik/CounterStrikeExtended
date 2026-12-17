@@ -135,6 +135,10 @@ inline constexpr int ContextMenuMinimumWidth = 180;
 inline constexpr MenuMetrics ContextMenuMetrics{ContextMenuRowHeight, MenuPadding, ContextMenuTextInset,
     ContextMenuMinimumWidth, MenuRowRadius, MenuAccentBarInset, BodyTextHeight, false};
 
+// A combo box list continues its field: compact rows in the field's own font.
+inline constexpr MenuMetrics ComboMenuMetrics{ContextMenuRowHeight, MenuPadding, ContextMenuTextInset,
+    MenuMinimumWidth, MenuRowRadius, MenuAccentBarInset, 0, false};
+
 // Pressed menu rows sink below the glaze instead of brightening.
 inline constexpr Rgba MenuPressed{12, 11, 9, 115};
 

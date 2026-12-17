@@ -459,9 +459,15 @@ void ComboBox::OnSetText( const wchar_t* newtext )
 void ComboBox::DoMenuLayout()
 {
     if (cse::ui::ControlsSmokedGlass()) {
+        // The list continues the field: its font in compact rows, with item text over the field's text, as a
+        // macOS pop-up menu opens.
+        smoked::UseMenuMetrics(m_pDropDown, cse::ui::ComboMenuMetrics);
+        m_pDropDown->SetFont(GetFont());
+        const int textShift = (std::max)(0, smoked::Pixels(cse::ui::MenuPadding + cse::ui::ComboMenuMetrics.textInset) -
+            smoked::Pixels(cse::ui::FieldTextInset));
         // A narrow field must not force long command or translated captions into ellipses.
         m_pDropDown->SetFixedWidth(0);
-        m_pDropDown->SetMinimumWidth(GetWide());
+        m_pDropDown->SetMinimumWidth(GetWide() + textShift);
         m_pDropDown->MakeReadyForUse();
         m_pDropDown->PerformLayout();
         int x = 0;
@@ -473,6 +479,9 @@ void ComboBox::DoMenuLayout()
             y += m_iOpenOffsetY;
         } else {
             LocalToScreen(x, y);
+        }
+        if (m_iDirection != CURSOR) {
+            x -= textShift;
         }
         const int gap = smoked::Pixels(cse::ui::ComboDropDownGap);
         if (m_iDirection == UP) {
