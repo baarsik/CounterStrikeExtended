@@ -96,7 +96,7 @@ struct FontProviderV1 {
 // Required qualified-provider binding. This initial owner component deliberately
 // contains no fake/default-success native provider. Fixture definitions are not
 // production sources; native provider selection needs its own reviewed gate.
-#if defined(__APPLE__)
+#if !defined(_WIN32)
 __attribute__((visibility("hidden")))
 #endif
 const FontProviderV1& CseVgui1QualifiedFontProviderV1() noexcept;

@@ -589,48 +589,39 @@ extern "C" DIR* __wrap_opendir( const char* path )
 	return opendir( matched.Get() );
 }
 
+// glibc's version argument selects a stat layout (_STAT_VER is 3 on i386 and 1 on
+// x86-64), and glibc 2.33 no longer links __xstat. Every target's native stat()
+// fills the caller's struct stat, so the wrappers ignore the legacy version.
+#if defined(__linux__)
+static_assert(sizeof(struct stat) == sizeof(struct stat64), "LP64 glibc shares the stat and stat64 layouts");
+#endif
+
 extern "C" int __wrap___xstat( int version, const char* path, struct stat* buffer )
 {
 	MatchedPath matched( path, false );
-#if defined(__APPLE__)
     (void)version;
     return stat(matched.Get(), buffer);
-#else
-	return __xstat( version, matched.Get(), buffer );
-#endif
 }
 
 extern "C" int __wrap___lxstat( int version, const char* path, struct stat* buffer )
 {
 	MatchedPath matched( path, false );
-#if defined(__APPLE__)
     (void)version;
     return lstat(matched.Get(), buffer);
-#else
-	return __lxstat( version, matched.Get(), buffer );
-#endif
 }
 
 extern "C" int __wrap___xstat64( int version, const char* path, struct stat* buffer )
 {
 	MatchedPath matched( path, false );
-#if defined(__APPLE__)
     (void)version;
     return stat(matched.Get(), buffer);
-#else
-	return __xstat64( version, matched.Get(), buffer );
-#endif
 }
 
 extern "C" int __wrap___lxstat64( int version, const char* path, struct stat* buffer )
 {
 	MatchedPath matched( path, false );
-#if defined(__APPLE__)
     (void)version;
     return lstat(matched.Get(), buffer);
-#else
-	return __lxstat64( version, matched.Get(), buffer );
-#endif
 }
 
 extern "C" int __wrap_chmod( const char* path, mode_t mode )

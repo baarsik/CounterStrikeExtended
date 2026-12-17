@@ -11,17 +11,19 @@ the developer environment for the target architecture itself; when running CMake
 initialize a developer shell for the target architecture. The build checks the compiler
 target independently of the host CPU. macOS builds require macOS 14+ on Apple Silicon and
 Apple Clang from Xcode or Command Line Tools; Metal builds also need Xcode for the offline
-[Metal toolchain](#macos-graphics-backend).
+[Metal toolchain](#macos-graphics-backend). Linux x86-64 builds require Clang 18+ and
+Ninja; on another host CPU, pass a toolchain file that targets `x86_64-linux-gnu` with
+`--toolchain`. The Linux presets build SDL3 from its bundled source.
 
 Windows x86 uses the bundled headers and libraries under `src/external/`
-and `src/lib/`. Windows x64 and macOS use packages built from the
+and `src/lib/`. Windows x64, macOS and Linux x86-64 use packages built from the
 [pinned dependency recipes](../cmake/dependencies/vcpkg/README.md), plus external
 Steam and CEF providers. A plain preset configure fills in each input it is not given:
 
 | CMake variable | Default | Required input when set explicitly |
 | --- | --- | --- |
-| `CSE_NATIVE_THIRD_PARTY_PREFIX` | The bundled `src/external/installed/x64-windows-static-md` or `cse-arm64-macos` prefix | Absolute path to the architecture-specific install prefix, containing both Release and Debug libraries |
-| `CSE_STEAM_PROVIDER_FILE` | Windows x64: `steam_api64.dll` downloaded from the pinned `ValveSoftware/source-sdk-2013` revision. macOS: `libsteam_api.dylib` from Half-Life in `~/Library/Application Support/Steam` | Absolute path to `steam_api64.dll` on Windows x64 or `libsteam_api.dylib` on macOS, matching the [Steam pin](../tools/qualification/fixtures/steam/lock.json) |
+| `CSE_NATIVE_THIRD_PARTY_PREFIX` | The bundled `src/external/installed/x64-windows-static-md`, `cse-arm64-macos` or `cse-x64-linux` prefix | Absolute path to the architecture-specific install prefix, containing both Release and Debug libraries |
+| `CSE_STEAM_PROVIDER_FILE` | Windows x64 and Linux x86-64: `steam_api64.dll` or `libsteam_api.so` downloaded from the pinned `ValveSoftware/source-sdk-2013` revision. macOS: `libsteam_api.dylib` from Half-Life in `~/Library/Application Support/Steam` | Absolute path to `steam_api64.dll` on Windows x64, `libsteam_api.so` on Linux x86-64 or `libsteam_api.dylib` on macOS, matching the [Steam pin](../tools/qualification/fixtures/steam/lock.json) |
 | `CEF_ROOT` | The pinned archive downloaded from the CEF build server and extracted | Absolute path to the extracted Windows x64 or macOS ARM64 distribution matching the [CEF pin](../tools/qualification/fixtures/cef/lock.json) |
 
 Downloads are checked against the pinned SHA-256 before use and kept in
@@ -30,21 +32,26 @@ Downloads are checked against the pinned SHA-256 before use and kept in
 set the environment variable to share one cache between checkouts and worktrees. The CEF
 archive is deleted once extracted, and a pin update extracts the new version beside the old one.
 Without network access, place the pinned files in that cache or pass the variables above. Only the explicit values are used for the
-dependency inventory (`CSE_BUILD_INVENTORY`), and `CSE_HARDWARE_ONLY` builds skip CEF.
+dependency inventory (`CSE_BUILD_INVENTORY`), and `CSE_HARDWARE_ONLY` and Linux builds skip CEF.
 
 The build verifies provider hashes and binary architecture. CEF helpers,
 resources and locales are staged with the runtime. Rebuild all project modules
 together after native ABI changes; native processes require matching native
 modules and providers.
 
-Full Windows ARM64 and Linux runtime builds are unavailable. Windows ARM64
+Full Windows ARM64 runtime builds are unavailable. Windows ARM64
 component presets are listed under [component builds](#component-builds-and-tests).
+Linux x86-64 builds only the dedicated server: `hlds`, `swds.so`, `filesystem_stdio.so`,
+`tier0.so`, `vgui.so` and the Counter-Strike server module. The Linux `hlds` always uses
+the text console, so `-console` is implied. Like Valve's Linux servers, it needs Steam's
+64-bit `steamclient.so`, which steamcmd installs; the Steam API looks for it in
+`~/.steam/sdk64/`.
 Windows x64 and macOS have partial gameplay, device and provider validation.
 On macOS, an initial microphone permission prompt can delay startup until answered.
 The software client renderer has been removed. The client always loads the
 hardware engine; `-soft` is ignored, and an `EngineDLL` setting saved by an
 older install that names a software engine is replaced with the hardware engine.
-`swds.dll` and `swds.dylib` only host dedicated servers.
+`swds.dll`, `swds.dylib` and `swds.so` only host dedicated servers.
 
 ## macOS graphics backend
 
@@ -116,6 +123,7 @@ browser host seals.
 | `default` / `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/` | `build/runtime-windows-x64-release/runtime/Release/` |
 | `runtime-x86-release` | `runtime-x86-debug` | `build/release/` | `output/` |
 | `runtime-macos-arm64-release` | `runtime-macos-arm64-debug` | `build/runtime-macos-arm64-release/` | `build/runtime-macos-arm64-release/runtime/Release/` |
+| `runtime-linux-x64-release` | `runtime-linux-x64-debug` | `build/runtime-linux-x64-release/` | `build/runtime-linux-x64-release/runtime/Release/` |
 | `hardware-x86-release` | `hardware-x86-debug` | `build/hardware-release/` | `build/hardware-release/output/Release/` |
 
 Windows x86 Debug uses `build/debug/` and `output-debug/`. Native Debug builds

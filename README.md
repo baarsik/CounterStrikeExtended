@@ -357,6 +357,7 @@ Runtime builds require CMake 3.25+, Ninja, Python 3.9+ and a platform toolchain:
 | --- | --- |
 | Windows x64 / x86 | Visual Studio or Build Tools with the **Desktop development with C++** workload |
 | macOS Apple Silicon | macOS 14+, Xcode with the Metal toolchain, and Half-Life installed through Steam |
+| Linux x86-64 (dedicated server only) | Clang 18+; on another host CPU, a toolchain file targeting `x86_64-linux-gnu` |
 
 Build Release for the host from the repository root:
 
@@ -368,7 +369,8 @@ On Windows, run `py tools\build.py` from any terminal; the script enters the MSV
 environment itself. Use `--config Debug`, `--arch x86` (Windows) or `--no-metal`
 (macOS OpenGL only), and `--help` for the remaining options. The script
 initializes the ReGameDLL submodule, installs Apple's Metal toolchain when it is
-missing, and configures and builds the matching preset.
+missing, and configures and builds the matching preset. On Linux, use the
+`runtime-linux-x64-release` preset below; it builds the dedicated server only.
 
 ### CMake presets
 
@@ -385,6 +387,7 @@ On Windows, run CMake from the matching **Native Tools Command Prompt for VS**.
 | Windows x64 | `default` / `runtime-windows-x64-release` | `runtime-windows-x64-debug` | `build/runtime-windows-x64-release/runtime/Release/` |
 | Windows x86 | `runtime-x86-release` | `runtime-x86-debug` | `output/` |
 | macOS Apple Silicon | `runtime-macos-arm64-release` | `runtime-macos-arm64-debug` | `build/runtime-macos-arm64-release/runtime/Release/` |
+| Linux x86-64 | `runtime-linux-x64-release` | `runtime-linux-x64-debug` | `build/runtime-linux-x64-release/runtime/Release/` |
 
 Windows x86 Debug writes to `output-debug/`; other Debug builds use
 `build/<debug-preset>/runtime/Debug/`. Outputs keep the `cstrike/` and `valve/`
@@ -395,12 +398,13 @@ separately. To pass configure options such as `-DCSE_ENABLE_METAL=OFF` or
 
 ### Dependencies
 
-Pinned [native dependencies](cmake/dependencies/vcpkg/README.md) for Windows x64
-and macOS are bundled under `src/external/installed/`. On first configure, CMake
+Pinned [native dependencies](cmake/dependencies/vcpkg/README.md) for Windows x64,
+macOS and Linux x86-64 are bundled under `src/external/installed/`. On first configure, CMake
 downloads and verifies the pinned [Steam API](tools/qualification/fixtures/steam/lock.json)
-(Windows x64) and [CEF](tools/qualification/fixtures/cef/lock.json) (over 300 MB)
+(Windows x64 and Linux x86-64) and [CEF](tools/qualification/fixtures/cef/lock.json) (over 300 MB)
 into `build/providers/`. Set `CSE_PROVIDER_CACHE_DIR` to share that cache between
-checkouts. On macOS the Steam API comes from the Half-Life installation. See
+checkouts. On macOS the Steam API comes from the Half-Life installation; Linux
+skips CEF. See
 [building](docs/building.md#platforms-and-dependencies) to supply dependencies
 yourself.
 

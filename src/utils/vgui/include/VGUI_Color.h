@@ -28,7 +28,7 @@ public:
 	Color();
 	Color(int r,int g,int b,int a);
 	Color(Scheme::SchemeColor sc);
-#if defined(__APPLE__)
+#if !defined(_WIN32)
     Color(const Color&) = default;
     Color& operator=(const Color&) = default;
 #endif

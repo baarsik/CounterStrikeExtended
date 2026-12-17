@@ -89,6 +89,21 @@ if(APPLE)
   target_sources(vgui PRIVATE "${CSE_SDK_DIR}/common/mac_settings_store.cpp")
   target_sources(vgui PRIVATE "${CSE_SDK_DIR}/vgui2/vgui_surfacelib/native/MacFontDiscovery.cpp")
   cse_link_native_font_services(vgui)
+elseif(CSE_TARGET_OS STREQUAL linux)
+  # The Linux dedicated server reuses the SDL App/Surface backend. It never draws
+  # VGUI1 text, so its font provider and settings store hold no native state.
+  set_property(SOURCE "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/win32/App.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  set_property(SOURCE "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/win32/Surface.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  set_property(SOURCE "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/win32/Font.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  target_sources(vgui PRIVATE
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/macos/App.cpp"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/macos/Surface.cpp"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/posix/Font.cpp"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/posix/VGui1FontServices.cpp"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/linux/FontProvider.cpp"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/posix/native/VGui1LegacyRaster.cpp"
+    "${CSE_SDK_DIR}/common/linux_settings_store.cpp"
+  )
 endif()
 if(NOT WIN32)
   set_property(SOURCE "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/win32/Debug.cpp" PROPERTY HEADER_FILE_ONLY TRUE)

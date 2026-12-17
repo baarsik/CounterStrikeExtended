@@ -8,7 +8,7 @@ target_sources(filesystem_stdio PRIVATE
   "${CSE_SDK_DIR}/filesystem/interface.cpp"
   "${CSE_SDK_DIR}/filesystem/utlsymbol.cpp"
 )
-if(APPLE)
+if(NOT WIN32)
   target_sources(filesystem_stdio PRIVATE "${CSE_SDK_DIR}/filesystem/linux_support.cpp")
   target_sources(filesystem_stdio PRIVATE "${CSE_SDK_DIR}/filesystem/pathmatch.cpp")
 endif()

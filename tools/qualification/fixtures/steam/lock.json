@@ -34,6 +34,19 @@
     "slice": "arm64",
     "signing_team": "MXGJJ98X76"
   },
+  "linux_x64": {
+    "repository": "https://github.com/ValveSoftware/source-sdk-2013",
+    "revision": "e1f1fd42271805072f052051c26c21caa2c87b04",
+    "runtime": {
+      "path": "src/lib/public/linux64/libsteam_api.so",
+      "bytes": 421001,
+      "sha256": "c0cc3d2802e5f2463bfa0046c41d2f65a6335baaeefbba6c7dbd5681d5ca7c46"
+    },
+    "sdk_declarations": {
+      "path": "src/public/steam/steam_api.h",
+      "sha256": "9d2f7c898c0698eff8852f8826f0f44424e57a93faea714276c41d38b50e3e4c"
+    }
+  },
   "windows_arm64": {
     "status": "No verified native Steam provider; conditional target remains incomplete"
   }

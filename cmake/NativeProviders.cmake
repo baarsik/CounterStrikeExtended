@@ -2,7 +2,8 @@ include_guard(GLOBAL)
 
 # Default inputs for native (non-x86) runtime builds, so a plain preset configure needs no paths:
 #   CSE_NATIVE_THIRD_PARTY_PREFIX  the bundled pinned dependency prefix under src/external/installed
-#   CSE_STEAM_PROVIDER_FILE        Windows: the pinned steam_api64.dll, downloaded and hash-checked;
+#   CSE_STEAM_PROVIDER_FILE        Windows/Linux x64: the pinned steam_api64.dll or libsteam_api.so,
+#                                  downloaded and hash-checked;
 #                                  macOS: libsteam_api.dylib from the local Steam Half-Life install
 #   CEF_ROOT                       the pinned CEF distribution, downloaded, hash-checked and extracted
 # A value passed on the command line is used unchanged, and every provider is still verified by the
@@ -95,6 +96,8 @@ function(_cse_default_dependency_prefix)
     set(triplet "${CSE_TARGET_ARCH}-windows-static-md")
   elseif(CSE_TARGET_OS STREQUAL macos AND CSE_TARGET_ARCH STREQUAL arm64)
     set(triplet "cse-arm64-macos")
+  elseif(CSE_TARGET_OS STREQUAL linux AND CSE_TARGET_ARCH STREQUAL x64)
+    set(triplet "cse-x64-linux")
   else()
     return()
   endif()
@@ -112,15 +115,17 @@ function(_cse_default_steam_provider)
     return()
   endif()
   file(READ "${CSE_ROOT}/tools/qualification/fixtures/steam/lock.json" lock)
-  if(CSE_TARGET_OS STREQUAL windows AND CSE_TARGET_ARCH STREQUAL x64)
-    string(JSON repository GET "${lock}" windows_x64 repository)
-    string(JSON revision GET "${lock}" windows_x64 revision)
-    string(JSON path GET "${lock}" windows_x64 runtime path)
-    string(JSON sha256 GET "${lock}" windows_x64 runtime sha256)
+  if(CSE_TARGET_ARCH STREQUAL x64 AND (CSE_TARGET_OS STREQUAL windows OR CSE_TARGET_OS STREQUAL linux))
+    # Valve publishes both x64 builds in the Source SDK 2013 repository.
+    set(profile ${CSE_TARGET_OS}_x64)
+    string(JSON repository GET "${lock}" ${profile} repository)
+    string(JSON revision GET "${lock}" ${profile} revision)
+    string(JSON path GET "${lock}" ${profile} runtime path)
+    string(JSON sha256 GET "${lock}" ${profile} runtime sha256)
     string(REPLACE "https://github.com/" "https://raw.githubusercontent.com/" raw "${repository}")
     get_filename_component(name "${path}" NAME)
-    set(destination "${CSE_PROVIDER_CACHE_DIR}/steam/windows_x64/${name}")
-    file(MAKE_DIRECTORY "${CSE_PROVIDER_CACHE_DIR}/steam/windows_x64")
+    set(destination "${CSE_PROVIDER_CACHE_DIR}/steam/${profile}/${name}")
+    file(MAKE_DIRECTORY "${CSE_PROVIDER_CACHE_DIR}/steam/${profile}")
     _cse_download_pinned("${raw}/${revision}/${path}" "${destination}" "${sha256}" "pinned Steam API ${name}")
   elseif(CSE_TARGET_OS STREQUAL macos AND CSE_TARGET_ARCH STREQUAL arm64)
     string(JSON sha256 GET "${lock}" macos_arm64 runtime sha256)

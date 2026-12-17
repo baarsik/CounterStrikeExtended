@@ -267,6 +267,12 @@ if(APPLE)
   target_sources(swds PRIVATE "${CSE_SDK_DIR}/vgui2/vgui_surfacelib/native/MacFontDiscovery.cpp")
   cse_link_native_font_services(swds)
   cse_link_native_voice_mixer(swds)
+elseif(CSE_TARGET_OS STREQUAL linux)
+  # The Linux dedicated server keeps the original mixer stub: it never records a microphone.
+  set_property(SOURCE "${CSE_SDK_DIR}/engine/voice_mixer_controls.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  target_sources(swds PRIVATE "${CSE_SDK_DIR}/engine/voice_mixer_controls_openal.cpp")
+  # It opens no window either, so no native mouse service binds.
+  target_sources(swds PRIVATE "${CSE_SDK_DIR}/engine/native_mouse_unavailable.cpp")
 endif()
 if(APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 8)
   target_sources(swds PRIVATE "${CSE_SDK_DIR}/engine/native_socket_lifetime.cpp")

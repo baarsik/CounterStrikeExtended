@@ -3,8 +3,10 @@
 #include "../../public/dedicated_api.h"
 #include "../../public/game_server_data.h"
 #include "../../public/native_dedicated_lifetime.h"
+#if defined(__APPLE__)
 #include "../../launcher/native/SoftwareImageOwner.h"
 #include "../../launcher/native/SocketImageOwner.h"
+#endif
 #include <string>
 namespace cse::dedicated {
 class DedicatedModuleSet {
@@ -40,12 +42,18 @@ public:
         return vguiFactory_;
     }
     bool IsClosed() const noexcept {
+#if defined(__APPLE__)
         return !engineModule_ && !filesystemModule_ && !vguiModule_ && !fontModule_ && !software_.Active() && !sockets_.Active();
+#else
+        return !engineModule_ && !filesystemModule_ && !vguiModule_ && !fontModule_;
+#endif
     }
 
 private:
+#if defined(__APPLE__)
     software_lifetime::ImageOwner software_;
     socket_lifetime::SocketImageOwner sockets_;
+#endif
     void* fontModule_ = nullptr;
     void* engineModule_ = nullptr;
     void* filesystemModule_ = nullptr;

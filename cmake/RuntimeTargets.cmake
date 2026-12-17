@@ -57,14 +57,19 @@ function(cse_runtime_directory target relative)
   set_target_properties(${target} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CSE_OUTPUT_DIRECTORY}/${relative}$<0:>"
     LIBRARY_OUTPUT_DIRECTORY "${CSE_OUTPUT_DIRECTORY}/${relative}$<0:>")
-  if(APPLE)
+  if(NOT WIN32)
     # The staged dependency directory is shared by root and game-relative images.
     # Do not encode the owning build tree into relocatable runtime load commands.
+    if(APPLE)
+      set(loader_directory "@loader_path")
+    else()
+      set(loader_directory "$ORIGIN")
+    endif()
     file(RELATIVE_PATH runtime_root "${CSE_OUTPUT_DIRECTORY}/${relative}" "${CSE_OUTPUT_DIRECTORY}")
     if(runtime_root)
-      set(runtime_rpath "@loader_path/${runtime_root}")
+      set(runtime_rpath "${loader_directory}/${runtime_root}")
     else()
-      set(runtime_rpath "@loader_path")
+      set(runtime_rpath "${loader_directory}")
     endif()
     set_target_properties(${target} PROPERTIES
       INSTALL_RPATH "${runtime_rpath}" BUILD_WITH_INSTALL_RPATH YES)
@@ -175,6 +180,10 @@ function(cse_configure_native_browser target)
   if(NOT host_path)
     if(WIN32)
       set(host_path "cse_cef_host.exe")
+    elseif(CSE_DEDICATED_SERVER_ONLY)
+      # The engine always compiles the controller, but a dedicated server never
+      # opens a browser, so Linux stages no browser host.
+      set(host_path "cse_cef_host")
     else()
       message(FATAL_ERROR "Set CSE_BROWSER_HOST_RELATIVE_PATH for the staged native application layout")
     endif()
@@ -216,6 +225,16 @@ function(cse_link_native_voice_mixer target)
     message(FATAL_ERROR "Native CoreAudio mixer services are a macOS target policy")
   endif()
   target_link_libraries(${target} PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+endfunction()
+
+# Linux links the named FreeType or fontconfig imports from the pinned source-built prefix.
+function(cse_link_linux_fonts target)
+  if(NOT CSE_TARGET_OS STREQUAL linux)
+    message(FATAL_ERROR "Linux font libraries are a Linux target policy")
+  endif()
+  include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NativeThirdParty.cmake")
+  cse_load_native_third_party()
+  target_link_libraries(${target} PRIVATE ${ARGN})
 endfunction()
 
 # macOS discovers native font faces through CoreText and rasterizes with the

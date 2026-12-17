@@ -9,7 +9,7 @@ inline constexpr int MaximumEncodedArguments = ArgumentCapacity - 1;
 inline constexpr std::size_t CommandCapacity = 1024;
 // Cmd_TokenizeString rejects strlen(token) + 1 >= 516.
 inline constexpr std::size_t MaximumStartupTokenBytes = 514;
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
 // Module-private provenance survives COM_InitArgv's pointer copy. No exported ABI or heap ownership.
 inline bool QuotedArguments[ArgumentCapacity] __attribute__((visibility("hidden"))) = {};
 #endif
