@@ -122,12 +122,17 @@ void CClientMOTD::Activate( const wchar_t* title, const wchar_t* message )
 		FileHandle_t file = vgui2::filesystem()->Open( m_szTempFileName, "w+", "GAMECONFIG" );
 		if ( file )
 		{
-			vgui2::filesystem()->Write( message, (int)wcslen( message ), file );
+            // Write the page as text, not the first wcslen() bytes of the wide string.
+            constexpr size_t MaximumBytesPerCharacter = 4;
+            std::vector<char> text(wcslen(message) * MaximumBytesPerCharacter + 1);
+            vgui2::localize()->ConvertUnicodeToANSI(message, text.data(), static_cast<int>(text.size()));
+            vgui2::filesystem()->Write(text.data(), static_cast<int>(strlen(text.data())), file);
 			vgui2::filesystem()->Close( file );
 			char localURL[4103] = "file:///";
 			size_t length = strlen( localURL );
+            // The path goes after the scheme: only the rest of the buffer is available.
 			vgui2::filesystem()->GetLocalPath( m_szTempFileName, localURL + length,
-				(int)( sizeof( localURL ) + length ) );
+				(int)( sizeof( localURL ) - length ) );
 			m_pMessage->OpenURL( localURL, NULL, false );
 		}
 	}
