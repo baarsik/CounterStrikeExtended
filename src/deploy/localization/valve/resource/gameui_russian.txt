@@ -250,7 +250,7 @@
         "GameUI_AddonsFolder" "Разрешить пользовательские дополнения"
         "GameUI_VSync" "Вертикальная синхронизация"
         "GameUI_RawInputLabel" "Получать данные прямо от мыши"
-        "GameUI_LowLatencyLabel" "Низкая задержка ввода"
+        "GameUI_LowLatencyLabel" "Сокращать время между вводом и отображением"
         "GameUI_RawInput" "Прямой ввод мыши"
         "GameUI_LowVideoDetail" "Низкое качество видео.\nДля слабых видеокарт."
         "GameUI_TextureFiltering" "Фильтрация текстур"
