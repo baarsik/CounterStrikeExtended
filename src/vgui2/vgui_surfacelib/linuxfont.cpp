@@ -81,6 +81,23 @@ bool CLinuxFont::ms_bSetFriendlyNameCacheLessFunc = false;
 #endif
 
 #if !defined( _WIN32 )
+// Symbol fonts such as Marlett carry no Unicode character map, only a Microsoft Symbol one that places their
+// glyphs at U+F020-U+F0FF, so FreeType opens them with no map selected. Windows maps the single-byte codes there
+// for SYMBOL_CHARSET fonts; select the Symbol map and do the same here.
+static FT_UInt GlyphIndex( FT_Face face, FT_ULong ch )
+{
+    constexpr FT_ULong SymbolBase = 0xF000;
+    constexpr FT_ULong SingleByteLimit = 0x100;
+    if ( !face->charmap ) {
+        FT_Select_Charmap( face, FT_ENCODING_MS_SYMBOL );
+    }
+    const FT_UInt glyph = FT_Get_Char_Index( face, ch );
+    if ( glyph != 0 || ch >= SingleByteLimit || !face->charmap || face->charmap->encoding != FT_ENCODING_MS_SYMBOL ) {
+        return glyph;
+    }
+    return FT_Get_Char_Index( face, SymbolBase | ch );
+}
+
 static int Fixed26Dot6ToInt( int value )
 {
 	int rounded = value >> 6;
@@ -855,7 +872,7 @@ bool CLinuxFont::RenderNativeGlyph(int ch, int rgbaX, int rgbaY, int rgbaWide, i
     }
     const FT_Int32 loadFlags = FT_LOAD_RENDER | (m_bAntiAliased
         ? FT_LOAD_TARGET_LIGHT : FT_LOAD_TARGET_MONO | FT_LOAD_MONOCHROME);
-    if (FT_Load_Glyph(face, FT_Get_Char_Index(face, static_cast<FT_ULong>(ch)), loadFlags) != 0) {
+    if (FT_Load_Glyph(face, GlyphIndex(face, static_cast<FT_ULong>(ch)), loadFlags) != 0) {
         return false;
     }
     const FT_GlyphSlot slot = face->glyph;
@@ -954,7 +971,7 @@ void CLinuxFont::GetCharRGBA( int ch, int rgbaX, int rgbaY, int rgbaWide, int rg
         return;
     }
 #else
-	FT_Error error = FT_Load_Glyph( face, FT_Get_Char_Index( face, (FT_ULong)ch ), FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT );
+	FT_Error error = FT_Load_Glyph( face, GlyphIndex( face, (FT_ULong)ch ), FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT );
 	if ( error )
 	{
 		fprintf( stderr, "Error in FL_Load_Glyph: %x\n", (unsigned int)error );
@@ -1129,7 +1146,7 @@ bool CLinuxFont::HasChar(wchar_t wch) {
     if (entry && entry->presenceKnown) {
         return entry->present;
     }
-    const bool present = FT_Get_Char_Index(face, static_cast<FT_ULong>(wch)) != 0;
+    const bool present = GlyphIndex(face, static_cast<FT_ULong>(wch)) != 0;
     if (entry) {
         entry->present = present;
         entry->presenceKnown = true;
@@ -1238,7 +1255,7 @@ void CLinuxFont::GetTreeCharABCWidths( int ch, int& a, int& b, int& c )
 	b = 0;
 	c = 0;
 
-	if ( FT_Load_Char( face, (FT_ULong)ch, 0 ) )
+	if ( FT_Load_Glyph( face, GlyphIndex( face, (FT_ULong)ch ), 0 ) )
 	{
 		finder.abc.a = 0;
 		finder.abc.c = 0;
