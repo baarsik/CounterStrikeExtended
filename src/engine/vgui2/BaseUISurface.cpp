@@ -1348,6 +1348,10 @@ MagnifiedPen magnifiedPen;
 
 bool BaseUISurface::DrawMagnifiedHudChar(wchar_t ch, int penX, int penY, bool additive) {
 #if defined(CSE_DEDICATED_ENGINE)
+    static_cast<void>(ch);
+    static_cast<void>(penX);
+    static_cast<void>(penY);
+    static_cast<void>(additive);
     return false;
 #else
     // The caller lays the glyph out in canvas units with the canvas font's metrics. The glyph itself comes from

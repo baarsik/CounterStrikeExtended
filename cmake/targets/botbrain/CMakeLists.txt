@@ -18,6 +18,8 @@ if(MSVC)
   set_property(TARGET botbrain PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
   target_compile_options(botbrain PRIVATE /W4 /EHsc /fp:precise
     "$<$<CONFIG:Debug>:/Od;/Zi>" "$<$<CONFIG:Release>:/O2>")
+  # The rollout recorder uses portable stdio, like the runtime targets that define this.
+  target_compile_definitions(botbrain PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
   # Callable inside the linking module only; never adds to its exported symbols.
   set_target_properties(botbrain PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)

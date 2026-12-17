@@ -1130,9 +1130,10 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             track.team = enemyTeam;
         }
 
-        const int area = hasMap ? world.AreaFor(callout.position) : -1;
-        const Vec3 place =
-            area >= 0 ? world.Navigation().Areas()[static_cast<std::size_t>(area)].center : callout.position;
+        const int calloutArea = hasMap ? world.AreaFor(callout.position) : -1;
+        const Vec3 place = calloutArea >= 0
+            ? world.Navigation().Areas()[static_cast<std::size_t>(calloutArea)].center
+            : callout.position;
         track.seen = true;
         track.heard = true;
         track.seenTime = heard;

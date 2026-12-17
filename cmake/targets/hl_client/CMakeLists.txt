@@ -182,6 +182,8 @@ cse_runtime_directory(hl_client "valve/cl_dlls")
 cse_link_webp(hl_client)
 if(MSVC)
   set_property(SOURCE "${CSE_SDK_DIR}/common/image_codec.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc)
+  # The command menu parser guards its Windows file parsing with try/catch.
+  set_property(SOURCE "${CSE_SDK_DIR}/cl_dll/vgui_TeamFortressViewport.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc)
 else()
   set_property(SOURCE "${CSE_SDK_DIR}/common/image_codec.cpp" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()

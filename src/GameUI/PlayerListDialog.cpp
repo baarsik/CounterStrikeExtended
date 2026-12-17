@@ -54,7 +54,7 @@ void CPlayerListDialog::PerformLayout() {
     }
     // Smoked puts the list under the header and both actions on one row: the mute toggle acts on the selection
     // at the leading edge, Close at the trailing edge.
-    constexpr int MinimumActionWidth = 96;
+    static constexpr int MinimumActionWidth = 96;
     const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
     const int gap = vgui2::smoked::Pixels(cse::ui::ContentGap);
     const int controlTall = vgui2::smoked::Pixels(cse::ui::ControlHeight);

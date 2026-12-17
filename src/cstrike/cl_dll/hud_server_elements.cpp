@@ -57,7 +57,7 @@ bool g_enableUnsent = false;
 double g_nextEnableCommand = 0.0;
 
 struct Fonts {
-    vgui2::HFont small{};
+    vgui2::HFont smallText{};
     vgui2::HFont normal{};
     vgui2::HFont large{};
     int scale{};
@@ -82,7 +82,7 @@ void PrepareFonts(int scale) {
     auto found = g_fontsByScale.find(scale);
     if (found == g_fontsByScale.end()) {
         Fonts fonts;
-        fonts.small = MakeFont(kSmallTextHeight * scale, kNormalWeight);
+        fonts.smallText = MakeFont(kSmallTextHeight * scale, kNormalWeight);
         fonts.normal = MakeFont(kNormalTextHeight * scale, kNormalWeight);
         fonts.large = MakeFont(kLargeTextHeight * scale, kBoldWeight);
         fonts.scale = scale;
@@ -94,7 +94,7 @@ void PrepareFonts(int scale) {
 vgui2::HFont FontFor(std::uint16_t flags) {
     switch (flags & hud::flag::FontMask) {
         case hud::flag::FontSmall:
-            return g_fonts.small;
+            return g_fonts.smallText;
         case hud::flag::FontLarge:
         case hud::flag::FontNumbers:
             return g_fonts.large;
@@ -552,7 +552,7 @@ void CHudServerElements::DrawElement(const Live& live, float time, int scale) {
             const int slots = element.height;
             const bool vertical = (element.flags & hud::flag::Vertical) != 0;
             const bool names = (element.flags & hud::flag::Names) != 0;
-            const int nameTall = names ? TextTall(g_fonts.small) : 0;
+            const int nameTall = names ? TextTall(g_fonts.smallText) : 0;
             const int step = size + units(kRosterGap) + (vertical ? nameTall : 0);
             const int wide = vertical ? size : slots * step - units(kRosterGap);
             const int tall = vertical ? slots * step - units(kRosterGap) : size + nameTall;
@@ -573,10 +573,10 @@ void CHudServerElements::DrawElement(const Live& live, float time, int scale) {
                 }
                 const int player = players[static_cast<std::size_t>(slot)];
                 DrawAvatar(player, cell, element.flags, element.color2, time, scale);
-                if (names && g_fonts.small) {
-                    const std::wstring name = Fit(g_fonts.small, Widen(g_PlayerInfoList[player].name), cell.wide);
-                    const int nameX = cell.x + (cell.wide - TextWidth(g_fonts.small, name)) / 2;
-                    DrawText(g_fonts.small, nameX, cell.y + cell.tall, name, element.color, false);
+                if (names && g_fonts.smallText) {
+                    const std::wstring name = Fit(g_fonts.smallText, Widen(g_PlayerInfoList[player].name), cell.wide);
+                    const int nameX = cell.x + (cell.wide - TextWidth(g_fonts.smallText, name)) / 2;
+                    DrawText(g_fonts.smallText, nameX, cell.y + cell.tall, name, element.color, false);
                 }
             }
             break;

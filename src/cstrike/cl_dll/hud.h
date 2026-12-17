@@ -41,9 +41,7 @@ void CS_ForgetLanguageService();
 #include "death_message_extra.h"
 #include <vector>
 
-#if !defined(_WIN32)
 #include "cse_vgui.h"
-#endif
 
 #define RGB_YELLOWISH	0x00FFA000 //255,160,0
 #define RGB_REDISH		0x00FF1010 //255,160,0
