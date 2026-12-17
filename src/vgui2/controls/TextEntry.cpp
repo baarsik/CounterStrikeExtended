@@ -29,6 +29,7 @@
 #include "vgui/KeyValues.h"
 #include "AutomationInfo.h"
 
+#include <algorithm>
 #include <cassert>
 #include <climits>
 #include <memory>
@@ -50,7 +51,16 @@
 #define _snprintf snprintf
 #endif
 
-#define DRAW_OFFSET_X 3
+namespace {
+// Classic text starts three pixels inside the field; Smoked fields share the combo box's text inset.
+constexpr int ClassicDrawOffsetX = 3;
+
+int DrawOffsetX() {
+    return cse::ui::ControlsSmokedGlass() ? vgui2::smoked::Pixels(cse::ui::FieldTextInset) : ClassicDrawOffsetX;
+}
+} // namespace
+
+#define DRAW_OFFSET_X DrawOffsetX()
 #define DRAW_OFFSET_Y 1
 #define BUFFER_SIZE 999999
 
@@ -675,7 +685,7 @@ void TextEntry::OnSetState( int state )
 int TextEntry::GetYStart()
 {
 	if ( _multiline )
-		return DRAW_OFFSET_Y;
+		return DRAW_OFFSET_Y + smoked::TextPadding( this );
 
 	int fontTall = surface()->GetFontTall( _font );
 	return GetTall() / 2 - fontTall / 2;
@@ -1192,11 +1202,13 @@ int TextEntry::GetStartDrawIndex( int& lineBreakIndexIndex )
 		}
 	}
 
+	// A start line kept from longer text, as in the shared tooltip window, must not index past the
+	// line-break list, whose last entry ends the final line.
+	startLine = ( std::max )( 0, ( std::min )( startLine, m_LineBreaks.Count() - 1 ) );
 	if ( startLine > 0 )
 	{
 		lineBreakIndexIndex = startLine;
-		if ( startLine < m_LineBreaks.Count() )
-			startIndex = m_LineBreaks[startLine - 1];
+		startIndex = m_LineBreaks[startLine - 1];
 	}
 
 	if ( !_horizScrollingAllowed )
@@ -1899,6 +1911,10 @@ void TextEntry::PaintBackground()
 				// add another line
 				AddAnotherLine( x, y );
 				lineBreakIndexIndex++;
+                // Smoked read-only text starts a wrapped line at its word, not at the space it broke on.
+                if (cse::ui::ControlsSmokedGlass() && !IsEditable() && ch == L' ') {
+                    continue;
+                }
 			}
 			x += DrawChar( ch, useFont, i, x, y );
 		}
@@ -1989,6 +2005,10 @@ void TextEntry::RecalculateLineBreaks()
 	// subtract the scrollbar width
 	if ( _vertScrollBar )
 		wide -= _vertScrollBar->GetWide();
+    // A padded panel keeps the leading text inset free at the trailing edge too.
+    if (smoked::TextPadding(this) > 0) {
+        wide -= DRAW_OFFSET_X;
+    }
 
 	int x = DRAW_OFFSET_X;
 	int y = DRAW_OFFSET_Y;
@@ -2533,7 +2553,8 @@ void TextEntry::SetToFullHeight()
 	int wide = 0;
 	int tall = 0;
 	GetSize( wide, tall );
-	tall = ( surface()->GetFontTall( _font ) + 1 ) * m_LineBreaks.Count() + DRAW_OFFSET_X;
+	tall = ( surface()->GetFontTall( _font ) + 1 ) * m_LineBreaks.Count() + ClassicDrawOffsetX +
+		2 * smoked::TextPadding( this );
 	SetSize( wide, tall );
 	PerformLayout();
 }
@@ -2548,11 +2569,13 @@ void TextEntry::SetToFullWidth()
 	if ( _multiline )
 		return;
 	PerformLayout();
-	int wide = 6;
+	// The text starts DRAW_OFFSET_X in, so leave as much after it: stock six pixels, and the Smoked inset.
+	int wide = 2 * DRAW_OFFSET_X;
 	int count = m_TextStream.Count();
 	for ( int i = 0; i < count; ++i )
 		wide += getCharWidth( _font, m_TextStream[i] );
 	int tall = surface()->GetFontTall( _font ) + 4;
+	tall += 2 * smoked::TextPadding( this );
 	SetSize( wide, tall );
 	PerformLayout();
 }

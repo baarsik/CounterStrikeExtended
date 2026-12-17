@@ -694,18 +694,24 @@ void TeamFortressViewport::DisplayVGUIMenu( int menu )
 		char filename[64];
 		if ( m_sMapName[0] )
 		{
-			strcpy( filename, "maps/" );
-			strcat( filename, m_sMapName );
-			strcat( filename, ".txt" );
+            // The server names the map; a name too long for the path has no briefing to show.
+            const int written = snprintf(filename, sizeof(filename), "maps/%s.txt", m_sMapName);
+            if (written < 0 || written >= static_cast<int>(sizeof(filename))) {
+                return;
+            }
 		}
 		else
 		{
 			const char* level = m_pClientDllInterface->GetLevelName();
 			if ( !level )
 				return;
-			strcpy( filename, level );
-			*strchr( filename, '.' ) = 0;
-			strcat( filename, ".txt" );
+            const char* levelExtension = strrchr(level, '.');
+            const int stem =
+                levelExtension ? static_cast<int>(levelExtension - level) : static_cast<int>(strlen(level));
+            const int written = snprintf(filename, sizeof(filename), "%.*s.txt", stem, level);
+            if (written < 0 || written >= static_cast<int>(sizeof(filename))) {
+                return;
+            }
 			strcpy( m_sMapName, level );
 			char* extension = strchr( m_sMapName, '.' );
 			if ( extension )

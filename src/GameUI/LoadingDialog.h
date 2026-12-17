@@ -55,10 +55,14 @@ protected:
 
 private:
     void LayoutHttpDownloadDialog();
+    bool LayoutSmoked();
+    void RestoreInfoAlignment();
 
     std::string m_failureSource;
     std::string m_extendedFailureSource;
     bool m_hasGenericError = false;
+    // The resource alignment of the status label while the Smoked alert centres it; -1 when not overridden.
+    int m_infoAlignment = -1;
 	vgui2::ProgressBar*	m_pProgress;
 	vgui2::ProgressBar*	m_pProgress2;
 	vgui2::Label*		m_pInfoLabel;

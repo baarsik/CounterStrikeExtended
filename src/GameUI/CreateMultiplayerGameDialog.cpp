@@ -20,6 +20,7 @@
 #include "vgui_controls/Controls.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../vgui2/controls/SmokedGlass.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,10 @@
 
 // Holds a gameplay page value, which CCreateMultiplayerGameGameplayPage::GetValue limits to 127 characters
 static constexpr size_t SERVER_SETTING_TEXT_BYTES = 128;
+
+// The stock dialog size in proportional units, scaled for the active style when it is applied.
+static constexpr int OriginalDialogWidth = 448;
+static constexpr int OriginalDialogHeight = 460;
 
 //-----------------------------------------------------------------------------
 // Purpose: copies a value that goes inside a quoted argument of the server
@@ -48,7 +53,7 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 	BaseClass( parent, "CreateMultiplayerGameDialog" )
 {
 	SetHDProportional( true );
-	SetSize( GetProportionalScaledValue( 448 ), GetProportionalScaledValue( 460 ) );
+	SetSize( GetProportionalScaledValue( OriginalDialogWidth ), GetProportionalScaledValue( OriginalDialogHeight ) );
     m_bBotsEnabled = ModInfo()->SupportsBots();
 
 	SetCloseSound( "sound/UI/launch_dnmenu1.wav" );
@@ -136,6 +141,51 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 	vgui2::RadioButton* button = (vgui2::RadioButton*)m_pServerPage->FindChildByName( buttonName[difficulty], false );
 	if ( button )
 		button->SetSelected( true );
+}
+
+// The stock size leaves the pages no room under the taller Smoked header and tab row: the bot page's last
+// weapon rows would run into the actions. Smoked gives the dialog the height it needs, within the workspace, and
+// restores the Original size when the style changes back, scaled as the Original scales it: the proportional
+// scale differs between the styles, so the size it had before Smoked grew it would be too small.
+void CCreateMultiplayerGameDialog::PerformLayout() {
+    constexpr int SmokedMinimumWidth = 600;
+    constexpr int SmokedMinimumHeight = 680;
+    constexpr int SmokedScreenMargin = 4;
+    const bool smoked = cse::ui::ControlsSmokedGlass();
+    int workspaceX = 0;
+    int workspaceY = 0;
+    int workspaceWide = 0;
+    int workspaceTall = 0;
+    vgui2::surface()->GetWorkspaceBounds(workspaceX, workspaceY, workspaceWide, workspaceTall);
+    int wide = GetWide();
+    int tall = GetTall();
+    if (smoked) {
+        // Short screens, such as 640x480 where the Smoked scale stops at its floor, cap the growth.
+        const int margin = vgui2::smoked::Pixels(SmokedScreenMargin);
+        const int minimumWide = (std::min)(vgui2::smoked::Pixels(SmokedMinimumWidth),
+            (std::max)(wide, workspaceWide - margin - margin));
+        const int minimumTall = (std::min)(vgui2::smoked::Pixels(SmokedMinimumHeight),
+            (std::max)(tall, workspaceTall - margin - margin));
+        if (wide < minimumWide || tall < minimumTall) {
+            m_smokedResized = true;
+        }
+        wide = (std::max)(wide, minimumWide);
+        tall = (std::max)(tall, minimumTall);
+    } else if (m_smokedResized) {
+        wide = GetProportionalScaledValue(OriginalDialogWidth);
+        tall = GetProportionalScaledValue(OriginalDialogHeight);
+        m_smokedResized = false;
+    }
+    if (wide != GetWide() || tall != GetTall()) {
+        int x = 0;
+        int y = 0;
+        GetPos(x, y);
+        // Keep the centre, but never push the dialog past the workspace's top or left edge.
+        x = (std::max)(workspaceX, (std::min)(x + (GetWide() - wide) / 2, workspaceX + workspaceWide - wide));
+        y = (std::max)(workspaceY, (std::min)(y + (GetTall() - tall) / 2, workspaceY + workspaceTall - tall));
+        SetBounds(x, y, wide, tall);
+    }
+    BaseClass::PerformLayout();
 }
 
 //-----------------------------------------------------------------------------
@@ -281,10 +331,19 @@ bool CCreateMultiplayerGameDialog::StartServer()
 				continue;
 
 			static char buffer[128];
-			if ( key->GetDataType() == KeyValues::TYPE_STRING )
-				sprintf( buffer, "%s \"%s\"\n", key->GetName(), key->GetString() );
-			else
-				sprintf( buffer, "%s %d\n", key->GetName(), key->GetInt() );
+            int written = 0;
+            if (key->GetDataType() == KeyValues::TYPE_STRING) {
+                // The value goes inside quotes: a quote or line break in it would start another command.
+                char value[sizeof(buffer)]{};
+                strncpy(value, key->GetString(), sizeof(value) - 1);
+                UTIL_StripQuotedCommandBreaks(value);
+                written = snprintf(buffer, sizeof(buffer), "%s \"%s\"\n", key->GetName(), value);
+            } else {
+                written = snprintf(buffer, sizeof(buffer), "%s %d\n", key->GetName(), key->GetInt());
+            }
+            if (written < 0 || written >= static_cast<int>(sizeof(buffer))) {
+                continue;
+            }
 
 			engine->pfnClientCmd( buffer );
 		}

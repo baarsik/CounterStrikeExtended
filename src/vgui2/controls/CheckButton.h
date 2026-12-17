@@ -42,6 +42,7 @@ protected:
 	void ApplySchemeSettings( IScheme* pScheme ) override;
 	MESSAGE_FUNC_PTR( OnCheckButtonChecked, "CheckButtonChecked", panel );
 	IBorder* GetBorder( bool depressed, bool armed, bool selected, bool keyfocus ) override;
+	void DrawFocusBorder( int x0, int y0, int x1, int y1 ) override;
 
 private:
 	CheckImage* _checkBoxImage;

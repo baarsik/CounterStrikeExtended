@@ -14,6 +14,7 @@
 #include "Button.h"
 #include "cl_entity.h"
 #include <string.h>
+#include <utility>
 
 extern int g_iFreezeTimeOver;
 
@@ -22,6 +23,8 @@ extern int g_iFreezeTimeOver;
 #endif
 CCSTeamMenu::CCSTeamMenu( vgui2::Panel* parent ) : CTeamMenu( parent )
 {
+    // Smoked marks the team rows above their plates.
+    SetPostChildPaintEnabled(true);
 }
 
 //-----------------------------------------------------------------------------
@@ -92,28 +95,6 @@ void CCSTeamMenu::OnCommand( const char* command )
 	vgui2::Frame::OnCommand( command );
 }
 
-void CCSTeamMenu::ApplySchemeSettings(vgui2::IScheme* scheme) {
-    const bool restorePosition = cse::ui::ControlsStyleChanged(this) && !cse::ui::ControlsSmokedGlass();
-    CTeamMenu::ApplySchemeSettings(scheme);
-    auto* viewport = dynamic_cast<CounterStrikeViewport*>(gViewPortInterface);
-    if (restorePosition && viewport && viewport->HasCenteredPersistentWindows()) {
-        // CenterWindow adds the legacy viewport's letterbox offset only on first activation.
-        // Resource restoration removes it, so restore the same offset on a live style switch.
-        constexpr int LegacyViewportWidth = 640;
-        constexpr int LegacyViewportHeight = 480;
-        constexpr float VerticalOffsetScale = 0.67f;
-        int screenWidth = 0;
-        int screenHeight = 0;
-        vgui2::surface()->GetScreenSize(screenWidth, screenHeight);
-        int x = 0;
-        int y = 0;
-        GetPos(x, y);
-        const int offsetX = (screenWidth - GetAlternateProportionalValueFromNormal(LegacyViewportWidth)) / 2;
-        const int offsetY = (screenHeight - GetAlternateProportionalValueFromNormal(LegacyViewportHeight)) / 2;
-        SetPos(x + offsetX, y + static_cast<int>(offsetY * VerticalOffsetScale));
-    }
-}
-
 void CCSTeamMenu::PerformLayout() {
     CTeamMenu::PerformLayout();
     if (!cse::ui::ControlsSmokedGlass()) {
@@ -127,7 +108,8 @@ void CCSTeamMenu::PerformLayout() {
     const int gap = vgui2::smoked::Pixels(cse::gameui::ControlGap);
     const int columnWidth = (std::min)(vgui2::smoked::Pixels(cse::gameui::ActionColumnWidth),
         static_cast<int>(GetWide() * cse::gameui::MaximumActionWidthFraction));
-    const int rowHeight = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const int rowHeight = vgui2::smoked::Pixels(cse::gameui::ActionRowHeight);
+    const int rowGap = vgui2::smoked::Pixels(cse::gameui::ActionRowGap);
     cse::gameui::Title(FindChildByName("joinTeam", false), GetWide());
     int y = contentTop;
     constexpr const char* Actions[]{"terbutton", "ctbutton", "vipbutton", "autobutton", "specbutton",
@@ -136,12 +118,45 @@ void CCSTeamMenu::PerformLayout() {
         auto* button = FindChildByName(name, false);
         if (button && button->IsVisible()) {
             button->SetBounds(inset, y, columnWidth, rowHeight);
-            y += rowHeight + gap;
+            y += rowHeight + rowGap;
         }
     }
     const int documentX = inset + columnWidth + gap;
     cse::gameui::Bounds(this, "MapInfo", documentX, contentTop, GetWide() - documentX - inset,
         GetTall() - contentTop - inset);
+}
+
+// Smoked tags the two team rows with the match bar's team colours, at the trailing end of the row.
+void CCSTeamMenu::PostChildPaint() {
+    CTeamMenu::PostChildPaint();
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return;
+    }
+    constexpr int MarkerDiameter = 10;
+    constexpr int MarkerInset = 14;
+    constexpr cse::ui::Rgba TerroristColor{255, 63, 63, 255};
+    constexpr cse::ui::Rgba CounterTerroristColor{153, 204, 255, 255};
+    constexpr int DisabledAlphaDivisor = 2;
+    const int diameter = vgui2::smoked::Pixels(MarkerDiameter);
+    const int inset = vgui2::smoked::Pixels(MarkerInset);
+    for (const auto& [name, color] : {std::pair{"terbutton", TerroristColor},
+             std::pair{"ctbutton", CounterTerroristColor}}) {
+        vgui2::Panel* button = FindChildByName(name, false);
+        if (!button || !button->IsVisible()) {
+            continue;
+        }
+        int x = 0;
+        int y = 0;
+        int wide = 0;
+        int tall = 0;
+        button->GetBounds(x, y, wide, tall);
+        cse::ui::Rgba shown = color;
+        if (!button->IsEnabled()) {
+            shown.a /= DisabledAlphaDivisor;
+        }
+        vgui2::smoked::Circle(x + wide - inset - diameter, y + (tall - diameter) / 2, diameter,
+            vgui2::smoked::ColorOf(shown));
+    }
 }
 
 void CCSTeamMenu::PaintBackground() {

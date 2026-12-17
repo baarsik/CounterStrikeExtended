@@ -111,6 +111,10 @@ private:
     void BindPage();
     void ReloadPage();
     void UpdateActions();
+    // Which footer actions and refresh caption the Smoked footer was last laid out for.
+    int smokedFooterShape_ = -1;
+    // The style of the last layout, or -1 before the first: Original needs the page's resource geometry again.
+    int layoutSmoked_ = -1;
     void UpdateFilterSummary();
     bool ChangeTab(int tab);
     bool RefreshPage(ListKind kind, const Filters &filters, bool clearResults = false);

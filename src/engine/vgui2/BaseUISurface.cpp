@@ -767,7 +767,11 @@ void BaseUISurface::GetScreenSize( int& width, int& height )
 {
 	SCREENINFO screenInfo;
 	screenInfo.iSize = sizeof( screenInfo );
+	// GetScreenInfo measures the HUD message font through this surface, which selects that font. Panels ask
+	// for the screen size while painting, so keep their text font current.
+	const vgui2::HFont currentFont = m_hCurrentFont;
 	gEngfuncs.pfnGetScreenInfo( &screenInfo );
+	m_hCurrentFont = currentFont;
 	width = screenInfo.iWidth;
 	height = screenInfo.iHeight;
 }
@@ -1068,6 +1072,13 @@ vgui2::HFont BaseUISurface::CreateFont()
 bool BaseUISurface::AddGlyphSetToFont(
 	vgui2::HFont font, const char* name, int tall, int weight, int blur, int scanlines, int flags, int, int )
 {
+#if defined(__APPLE__)
+    // The schemes name the game's symbol font without listing it under CustomFontFiles, because Windows supplies
+    // Marlett as a system font. Without it, menu check marks and submenu arrows draw as plain letters.
+    if (name && strcasecmp(name, "Marlett") == 0) {
+        AddCustomFontFile("resource/marlett.ttf");
+    }
+#endif
 	return FontManager().AddGlyphSetToFont( font, name, tall, weight, blur, scanlines, flags );
 }
 

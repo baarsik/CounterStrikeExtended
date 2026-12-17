@@ -80,13 +80,15 @@ struct MatchHudSetting {
     const char* cvar;
 };
 
-// The score bar and bomb timer share a row; server HUD elements take the next one.
+// The score bar and bomb timer share a row when both captions fit; server HUD elements take the next one.
 constexpr MatchHudSetting MatchHudSettings[] = {
     {"ScoreBar", "#CSEInterface_ScoreBar", "hud_scorebar"},
     {"BombTimer", "#CSEInterface_BombTimer", "hud_c4timer"},
     {"ServerHud", "#CSEInterface_ServerHud", "cl_cse_server_hud"},
 };
 constexpr int MatchHudPairedSettings = 2;
+// The caption inset vgui2::Button applies, in resource units.
+constexpr int ButtonTextInset = 6;
 constexpr int VisibleLanguageRows = static_cast<int>(
     sizeof(cse::interface_language::BundledLanguages) / sizeof(cse::interface_language::BundledLanguages[0])) + 1;
 constexpr int LanguageTabPosition = 1;
@@ -565,6 +567,33 @@ void COptionsSubInterface::PerformLayout() {
 
 void COptionsSubInterface::LayoutMatchHud(int x, int top, int width, int rowHeight, int gap) {
     const int half = (std::max)(0, (width - gap) / 2);
+    // Smoked captions keep their full size, so the paired toggles share a row only when both captions fit.
+    bool paired = true;
+    if (cse::ui::ControlsSmokedGlass()) {
+        using vgui2::smoked::Pixels;
+        constexpr int CaptionCells = 256;
+        constexpr int CaptionPadding = 8;
+        for (int index = 0; index < MatchHudPairedSettings; ++index) {
+            CCvarToggleCheckButton* toggle = m_matchHud[static_cast<std::size_t>(index)];
+            const vgui2::HFont font = vgui2::smoked::TextFont(toggle, vgui2::scheme()->GetIScheme(GetScheme()),
+                toggle->GetFont());
+            wchar_t caption[CaptionCells]{};
+            toggle->GetText(caption, CaptionCells);
+            int textWidth = 0;
+            int textHeight = 0;
+            vgui2::surface()->GetTextSize(font, caption, textWidth, textHeight);
+            const int needed = textWidth + Pixels(cse::ui::CheckBoxSize + cse::ui::RadioTextGap + CaptionPadding) +
+                toggle->GetProportionalScaledValue(ButtonTextInset);
+            paired = paired && needed <= half;
+        }
+    }
+    if (!paired) {
+        for (CCvarToggleCheckButton* toggle : m_matchHud) {
+            toggle->SetBounds(x, top, width, rowHeight);
+            top += rowHeight + gap;
+        }
+        return;
+    }
     for (int index = 0; index < MatchHudPairedSettings; ++index) {
         m_matchHud[static_cast<std::size_t>(index)]->SetBounds(x + index * (half + gap), top, half, rowHeight);
     }

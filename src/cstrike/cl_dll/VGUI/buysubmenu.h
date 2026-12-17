@@ -40,6 +40,7 @@ private:
 
 	private:
         void PerformLayout() override;
+        void LayoutFacts();
 		void ApplySchemeSettings( vgui2::IScheme* scheme ) override;
 		const char* GetClassPage( const char* className );
 		BuyMouseOverPanelButton* m_pAssociatedButton; // used to load class .res and .tga files

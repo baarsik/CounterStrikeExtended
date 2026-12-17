@@ -149,6 +149,7 @@ protected:
 
 private:
 	void Init();
+    void FollowStyleTextInset();
 
 	bool _armed; // whether the mouse is over the button
 	bool _depressed; // whether the button is visual depressed

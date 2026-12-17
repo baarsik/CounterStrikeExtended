@@ -32,6 +32,10 @@ public:
 	Frame( Panel*, const char*, bool, bool );
 	~Frame() override;
     bool RequestInfo(KeyValues* outputData) override;
+    // The default button that resources or code declared, unlike the current default that follows focus.
+    VPANEL GetDeclaredDefaultButton() {
+        return GetFocusNavGroup().GetDefaultButton();
+    }
 
 	// Set the text in the title bar.  Set surfaceTitle=true if you want this to be the taskbar text as well.
 	virtual void SetTitle( const char* title, bool surfaceTitle );

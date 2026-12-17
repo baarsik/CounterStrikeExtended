@@ -12,6 +12,9 @@
 #include "vgui/KeyValues.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../vgui2/controls/SmokedGlass.h"
+
+#include <algorithm>
 
 #include <string.h>
 
@@ -165,7 +168,9 @@ void COptionsSubVoice::StartTestMicrophone()
 		m_pMicBoost->SetEnabled( false );
 		m_pMicrophoneSliderLabel->SetEnabled( false );
 		m_pReceiveSliderLabel->SetEnabled( false );
-		m_pMicMeter2->SetVisible( true );
+        m_micLevel = 0.0f;
+        m_pMicMeter2->SetVisible(!cse::ui::ControlsSmokedGlass());
+        Repaint();
 	}
 	else
 	{
@@ -202,6 +207,8 @@ void COptionsSubVoice::EndTestMicrophone()
 	m_pMicrophoneSliderLabel->SetEnabled( true );
 	m_pReceiveSliderLabel->SetEnabled( true );
 	m_pMicMeter2->SetVisible( false );
+    m_micLevel = 0.0f;
+    Repaint();
 }
 
 //-----------------------------------------------------------------------------
@@ -248,4 +255,44 @@ void COptionsSubVoice::OnThink()
 	m_pMicMeter2->GetSize( wide, tall );
 	m_pMicMeter2->SetSize( width, tall );
 	m_pMicMeter2->Repaint();
+    constexpr float FullScaleVolume = 32768.0f;
+    m_micLevel = (std::clamp)(m_pVoiceTweak->GetSpeakingVolume() / FullScaleVolume, 0.0f, 1.0f);
+    if (cse::ui::ControlsSmokedGlass()) {
+        Repaint();
+    }
+}
+
+void COptionsSubVoice::PerformLayout() {
+    BaseClass::PerformLayout();
+    // Smoked replaces the stock meter bitmaps with the drawn level in Paint.
+    const bool smoked = cse::ui::ControlsSmokedGlass();
+    m_pMicMeter->SetVisible(!smoked);
+    m_pMicMeter2->SetVisible(!smoked && m_bVoiceOn);
+}
+
+// A row of capsules in the meter's place: quiet when idle, lit with the accent up to the speaking level.
+void COptionsSubVoice::Paint() {
+    BaseClass::Paint();
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return;
+    }
+    constexpr int SegmentWidth = 6;
+    constexpr int SegmentGap = 4;
+    constexpr int SegmentHeight = 10;
+    int x = 0;
+    int y = 0;
+    int wide = 0;
+    int tall = 0;
+    m_pMicMeter->GetBounds(x, y, wide, tall);
+    const int segmentWidth = vgui2::smoked::Pixels(SegmentWidth);
+    const int pitch = segmentWidth + vgui2::smoked::Pixels(SegmentGap);
+    const int segmentHeight = (std::min)(tall, vgui2::smoked::Pixels(SegmentHeight));
+    const int segments = (std::max)(1, (wide + pitch - segmentWidth) / pitch);
+    const int lit = m_bVoiceOn ? static_cast<int>(m_micLevel * segments + 0.5f) : 0;
+    const int top = y + (tall - segmentHeight) / 2;
+    for (int index = 0; index < segments; ++index) {
+        const cse::ui::Rgba color = index < lit ? cse::ui::Accent : cse::ui::SliderTrack;
+        vgui2::smoked::Fill(x + index * pitch, top, segmentWidth, segmentHeight, segmentWidth / 2.0f,
+            vgui2::smoked::ColorOf(color));
+    }
 }

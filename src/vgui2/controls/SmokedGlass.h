@@ -8,10 +8,14 @@
 #undef CreateFont
 
 #include "Panel.h"
+#include <algorithm>
 #include <initializer_list>
 #include <cwctype>
 #include <cstdlib>
 #include <typeinfo>
+#include <cstdint>
+#include <map>
+#include <vector>
 #include "vgui/ISurface.h"
 #include "vgui/IPanel.h"
 #include "vgui/IScheme.h"
@@ -85,9 +89,32 @@ inline void RefreshResourceBounds(Panel* panel) {
     int width = 0;
     int height = 0;
     panel->GetBounds(x, y, width, height);
-    panel->SetBounds(position(source.x, screenWidth, x), position(source.y, screenHeight, y),
+    const int left = source.x.empty() ? x : position(source.x, screenWidth, x) + source.offsetX;
+    const int top = source.y.empty() ? y : position(source.y, screenHeight, y) + source.offsetY;
+    panel->SetBounds(left, top,
         source.hasWidth ? panel->GetProportionalScaledValue(source.width) : width,
         source.hasHeight ? panel->GetProportionalScaledValue(source.height) : height);
+}
+
+// Schemes are applied children first, so a parent replayed after its children resizes them again through
+// their auto-resize pins. Replay the parent, then restore its descendants' own resource geometry.
+inline void RefreshResourceTree(Panel* panel) {
+    int width = 0;
+    int height = 0;
+    panel->GetSize(width, height);
+    RefreshResourceBounds(panel);
+    if (panel->GetWide() == width && panel->GetTall() == height) {
+        return;
+    }
+    const auto descendants = [](Panel* parent, const auto& visit) -> void {
+        for (int index = 0; index < parent->GetChildCount(); ++index) {
+            if (Panel* child = parent->GetChild(index)) {
+                RefreshResourceBounds(child);
+                visit(child, visit);
+            }
+        }
+    };
+    descendants(panel, descendants);
 }
 
 inline bool CompactLayout() {
@@ -104,11 +131,29 @@ inline HFont LayoutFont(Panel* panel, HFont candidate) {
         ? static_cast<HFont>(selection->second.original) : candidate;
 }
 
+// The Counter-Strike team, class and buy menus. Their action rows read as a left-aligned list, like the
+// Original menus, and their text uses the form size, bounded by each label's resource height.
+inline bool InGameMenu(Panel* panel, bool includeBuyMenu) {
+    for (Panel* parent = panel; parent; parent = parent->GetParent()) {
+        const char* name = parent->GetName();
+        if (!std::strcmp(name, "TeamMenu") || !std::strcmp(name, "ClassMenu") ||
+            (includeBuyMenu && !std::strcmp(name, "BuyMenu"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool GameMenuAction(Panel* panel) {
+    return !std::strcmp(panel->GetClassName(), "Button") && InGameMenu(panel, true);
+}
+
 template<typename Action, typename Item>
 inline bool CenterCaption(Item* panel) {
     // Message-map names are inherited by image/map buttons with deliberate custom alignment.
     return cse::ui::ControlsSmokedGlass() && typeid(*panel) == typeid(Action) &&
-        panel->GetImageCount() == 1 && panel->GetImageAtIndex(0) == panel->GetTextImage();
+        panel->GetImageCount() == 1 && panel->GetImageAtIndex(0) == panel->GetTextImage() &&
+        !GameMenuAction(panel);
 }
 
 inline bool DocumentLayout(Panel* panel) {
@@ -120,11 +165,13 @@ inline bool OptionsLayout(Panel* panel) {
 }
 
 inline bool ReadableFormText(Panel* panel) {
-    if (!std::strcmp(panel->GetClassName(), "MenuItem")) {
+    if (!std::strcmp(panel->GetClassName(), "MenuItem") || InGameMenu(panel, true) ||
+        (panel->GetParent() && DocumentLayout(panel->GetParent()))) {
         return true;
     }
     for (Panel* parent = panel->GetParent(); parent; parent = parent->GetParent()) {
-        if (!std::strcmp(parent->GetName(), "Interface") || !std::strcmp(parent->GetName(), "bottombar")) {
+        // The Options pages share body text; the Interface page matches its neighbours.
+        if (!std::strcmp(parent->GetName(), "bottombar")) {
             return true;
         }
     }
@@ -132,11 +179,37 @@ inline bool ReadableFormText(Panel* panel) {
 }
 
 // Scheme fonts stay untouched. Only ordinary UI text is replaced; symbol/custom fonts keep their owner.
+struct ReplacementFonts {
+    std::uint64_t generation = 0;
+    std::map<std::pair<int, int>, HFont> fonts;
+};
+
+// Replacement fonts by height and weight, rebuilt when the style generation changes.
+inline ReplacementFonts& ReplacementFontCache() {
+    static ReplacementFonts cache;
+    if (cache.generation != cse::ui::ControlsGeneration()) {
+        cache.fonts.clear();
+        cache.generation = cse::ui::ControlsGeneration();
+    }
+    return cache;
+}
+
+inline bool ReplacementFont(HFont font) {
+    for (const auto& entry : ReplacementFontCache().fonts) {
+        if (entry.second == font) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title = false, int maximumTall = 0) {
     auto& selections = cse::ui::ControlsFonts();
     const auto previous = selections.find(panel);
     HFont original = candidate;
-    if (previous != selections.end() && candidate == previous->second.themed) {
+    // Any replacement font stands for the panel's scheme font, including one computed but not applied
+    // (a caption measured at full size while a fitted size is still on screen).
+    if (previous != selections.end() && (candidate == previous->second.themed || ReplacementFont(candidate))) {
         original = static_cast<HFont>(previous->second.original);
     }
     if (!cse::ui::ControlsSmokedGlass()) {
@@ -184,17 +257,8 @@ inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title
     if (maximumTall > 0) {
         tall = (std::min)(tall, (std::max)(MinimumBodyTextHeight, maximumTall));
     }
-    struct FontCache {
-        std::uint64_t generation = 0;
-        std::map<std::pair<int, int>, HFont> fonts;
-    };
-    static FontCache cache;
-    if (cache.generation != cse::ui::ControlsGeneration()) {
-        cache.fonts.clear();
-        cache.generation = cse::ui::ControlsGeneration();
-    }
     const int weight = bold ? EmphasisWeight : NormalWeight;
-    HFont& font = cache.fonts[{tall, weight}];
+    HFont& font = ReplacementFontCache().fonts[{tall, weight}];
     if (!font) {
         const HFont created = surface()->CreateFont();
         if (surface()->AddGlyphSetToFont(created, "Arial", tall, weight, 0, 0, FontAntialias, 0, 0)) {
@@ -211,47 +275,61 @@ inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title
     return font;
 }
 
+// The largest replacement font whose caption fits the item's current width. Captions are fitted again whenever
+// the owner lays the item out, so a button created narrow and widened later regains its full text size.
 template<typename Item>
-void FitCaption(Item* item) {
+HFont FittedCaptionFont(Item* item) {
+    HFont current = item->GetFont();
     if (!cse::ui::ControlsSmokedGlass() || item->GetWide() <= 0 ||
         !std::strcmp(item->GetClassName(), "MenuItem") || !std::strcmp(item->GetClassName(), "RadioButton") ||
         !std::strcmp(item->GetName(), "tab")) {
-        return;
+        return current;
     }
     const auto selection = cse::ui::ControlsFonts().find(item);
     if (selection == cse::ui::ControlsFonts().end()) {
-        return;
+        return current;
     }
+    IScheme* itemScheme = vgui2::scheme()->GetIScheme(item->GetScheme());
+    const HFont original = static_cast<HFont>(selection->second.original);
+    HFont font = TextFont(item, itemScheme, current);
     constexpr int CaptionCells = 1024;
     wchar_t text[CaptionCells]{};
     item->GetText(text, CaptionCells);
     int width = 0;
     int height = 0;
-    surface()->GetTextSize(item->GetFont(), text, width, height);
+    surface()->GetTextSize(font, text, width, height);
     if (width <= 0) {
-        return;
+        return font;
     }
     constexpr int HorizontalPadding = 8;
     const int availableWidth = (std::max)(1, item->GetWide() - Pixels(HorizontalPadding));
+    if (width <= availableWidth) {
+        return font;
+    }
+    constexpr int MinimumFittedHeight = cse::ui::MinimumBodyTextHeight;
+    const int fontTall = surface()->GetFontTall(font);
+    int fittedTall = (std::max)(MinimumFittedHeight,
+        static_cast<int>(std::floor(static_cast<float>(fontTall) * availableWidth / width)));
+    do {
+        font = TextFont(item, itemScheme, font, false, fittedTall);
+        surface()->GetTextSize(font, text, width, height);
+    } while (width > availableWidth && fittedTall-- > MinimumFittedHeight);
     if (width > availableWidth) {
-        constexpr int MinimumFittedHeight = cse::ui::MinimumBodyTextHeight;
-        const HFont original = static_cast<HFont>(selection->second.original);
-        const int fontTall = surface()->GetFontTall(item->GetFont());
-        int fittedTall = (std::max)(MinimumFittedHeight,
-            static_cast<int>(std::floor(static_cast<float>(fontTall) * availableWidth / width)));
-        do {
-            item->SetFont(TextFont(item, vgui2::scheme()->GetIScheme(item->GetScheme()), item->GetFont(),
-                false, fittedTall));
-            surface()->GetTextSize(item->GetFont(), text, width, height);
-        } while (width > availableWidth && fittedTall-- > MinimumFittedHeight);
-        if (width > availableWidth) {
-            int originalWidth = 0;
-            int originalHeight = 0;
-            surface()->GetTextSize(original, text, originalWidth, originalHeight);
-            if (originalWidth < width) {
-                item->SetFont(original);
-            }
+        int originalWidth = 0;
+        int originalHeight = 0;
+        surface()->GetTextSize(original, text, originalWidth, originalHeight);
+        if (originalWidth < width) {
+            return original;
         }
+    }
+    return font;
+}
+
+template<typename Item>
+void FitCaption(Item* item) {
+    const HFont font = FittedCaptionFont(item);
+    if (font != item->GetFont()) {
+        item->SetFont(font);
     }
 }
 
@@ -263,6 +341,33 @@ inline const cse::ui::MenuMetrics& MetricsOf(const Menu* menu) {
 
 inline void UseMenuMetrics(const Menu* menu, const cse::ui::MenuMetrics& metrics) {
     cse::ui::ControlsMenuMetrics()[menu] = &metrics;
+}
+
+// The field font an owner such as a combo box hands its menu. Only Smoked layout reads it, so a switch back to
+// the Original keeps the menu's stock item font and row height.
+inline void UseMenuFieldFont(const Menu* menu, HFont font) {
+    cse::ui::ControlsMenuFonts()[menu] = font;
+}
+
+inline HFont MenuFieldFont(const Menu* menu) {
+    const auto& fonts = cse::ui::ControlsMenuFonts();
+    const auto found = fonts.find(menu);
+    return found != fonts.end() ? static_cast<HFont>(found->second) : 0;
+}
+
+// A read-only text panel, such as the tooltip window, that Smoked pads on every side.
+inline void UseTextPadding(const Panel* panel, int vertical) {
+    cse::ui::ControlsTextPadding()[panel] = vertical;
+}
+
+// The padding above and below a registered panel's text in Smoked, in pixels; 0 elsewhere.
+inline int TextPadding(const Panel* panel) {
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return 0;
+    }
+    const auto& padding = cse::ui::ControlsTextPadding();
+    const auto found = padding.find(panel);
+    return found != padding.end() ? Pixels(found->second) : 0;
 }
 
 inline int MenuHeight(const Menu* menu, int original) {
@@ -460,24 +565,133 @@ inline cse::ui::MaterialRole Role(PanelMessageMap* map) {
     return cse::ui::MaterialRole::None;
 }
 
+// Coverage of one corner quadrant of a whole-pixel radius, in 1/CornerSamples^2 steps. Row 0 and column 0 are
+// the outermost pixels. Corners are cached per radius and stroke so anti-aliased shapes stay cheap to repaint.
+struct CornerCoverage {
+    int size = 0;
+    std::vector<std::uint8_t> cells;
+};
+
+inline constexpr int CornerSamples = 4;
+inline constexpr int FullCoverage = CornerSamples * CornerSamples;
+
+inline const CornerCoverage& CornerMask(float radius, float stroke) {
+    constexpr float KeyScale = 8.0f;
+    static std::map<std::pair<int, int>, CornerCoverage> cache;
+    const std::pair<int, int> key{static_cast<int>(std::lround(radius * KeyScale)),
+        static_cast<int>(std::lround(stroke * KeyScale))};
+    CornerCoverage& corner = cache[key];
+    if (corner.size != 0 || radius <= 0.0f) {
+        return corner;
+    }
+    corner.size = static_cast<int>(radius);
+    corner.cells.assign(static_cast<size_t>(corner.size * corner.size), 0);
+    const float inner = stroke > 0.0f ? (std::max)(0.0f, radius - stroke) : -1.0f;
+    for (int row = 0; row < corner.size; ++row) {
+        for (int column = 0; column < corner.size; ++column) {
+            int covered = 0;
+            for (int sampleY = 0; sampleY < CornerSamples; ++sampleY) {
+                for (int sampleX = 0; sampleX < CornerSamples; ++sampleX) {
+                    constexpr float SampleCenter = 0.5f;
+                    const float dx = radius - (column + (sampleX + SampleCenter) / CornerSamples);
+                    const float dy = radius - (row + (sampleY + SampleCenter) / CornerSamples);
+                    const float distance = std::sqrt(dx * dx + dy * dy);
+                    covered += distance <= radius && distance > inner ? 1 : 0;
+                }
+            }
+            corner.cells[static_cast<size_t>(row * corner.size + column)] = static_cast<std::uint8_t>(covered);
+        }
+    }
+    return corner;
+}
+
+// Paints the four mirrored corner quadrants; solid runs of full coverage are merged into one rectangle.
+inline void PaintCorners(int x, int y, int width, int height, const CornerCoverage& corner, Color color) {
+    const int size = corner.size;
+    const auto pixel = [&](int column, int row, int coverage, int run) {
+        const int alpha = coverage >= FullCoverage ? color.a() : color.a() * coverage / FullCoverage;
+        if (alpha <= 0) {
+            return;
+        }
+        surface()->DrawSetColor(Color(color.r(), color.g(), color.b(), alpha));
+        const int mirroredColumn = width - column - run;
+        const int mirroredRow = height - row - 1;
+        surface()->DrawFilledRect(x + column, y + row, x + column + run, y + row + 1);
+        if (mirroredColumn >= column + run) {
+            surface()->DrawFilledRect(x + mirroredColumn, y + row, x + mirroredColumn + run, y + row + 1);
+        }
+        if (mirroredRow > row) {
+            surface()->DrawFilledRect(x + column, y + mirroredRow, x + column + run, y + mirroredRow + 1);
+            if (mirroredColumn >= column + run) {
+                surface()->DrawFilledRect(x + mirroredColumn, y + mirroredRow, x + mirroredColumn + run,
+                    y + mirroredRow + 1);
+            }
+        }
+    };
+    for (int row = 0; row < size; ++row) {
+        int column = 0;
+        while (column < size) {
+            const int coverage = corner.cells[static_cast<size_t>(row * size + column)];
+            int run = 1;
+            while (column + run < size && corner.cells[static_cast<size_t>(row * size + column + run)] == coverage) {
+                ++run;
+            }
+            pixel(column, row, coverage, run);
+            column += run;
+        }
+    }
+}
+
+inline float ClampRadius(int width, int height, float radius) {
+    constexpr float Half = 0.5f;
+    if (!std::isfinite(radius) || radius < 1.0f) {
+        return 0.0f;
+    }
+    return std::floor((std::min)(radius, (std::min)(width, height) * Half));
+}
+
 inline void Fill(int x, int y, int width, int height, float radius, Color color) {
     if (width <= 0 || height <= 0 || color.a() == 0) {
         return;
     }
+    radius = ClampRadius(width, height, radius);
+    const CornerCoverage& corner = CornerMask(radius, 0.0f);
+    const int size = corner.size;
     surface()->DrawSetColor(color);
-    cse::ui::VisitRoundedFill(width, height, radius, [x, y](int x0, int y0, int x1, int y1) {
-        surface()->DrawFilledRect(x + x0, y + y0, x + x1, y + y1);
-    });
+    if (size == 0) {
+        surface()->DrawFilledRect(x, y, x + width, y + height);
+        return;
+    }
+    if (height > size + size) {
+        surface()->DrawFilledRect(x, y + size, x + width, y + height - size);
+    }
+    if (width > size + size) {
+        surface()->DrawFilledRect(x + size, y, x + width - size, y + size);
+        surface()->DrawFilledRect(x + size, y + height - size, x + width - size, y + height);
+    }
+    PaintCorners(x, y, width, height, corner, color);
 }
 
 inline void Outline(int width, int height, float radius, Color color, int x = 0, int y = 0) {
     if (width <= 0 || height <= 0) {
         return;
     }
+    radius = ClampRadius(width, height, radius);
+    constexpr float StrokeWidth = 1.0f;
+    const CornerCoverage& corner = CornerMask(radius, StrokeWidth);
+    const int size = corner.size;
     surface()->DrawSetColor(color);
-    cse::ui::VisitRoundedOutline(width, height, radius, [x, y](int x0, int y0, int x1, int y1) {
-        surface()->DrawFilledRect(x + x0, y + y0, x + x1, y + y1);
-    });
+    if (width > size + size) {
+        surface()->DrawFilledRect(x + size, y, x + width - size, y + 1);
+        surface()->DrawFilledRect(x + size, y + height - 1, x + width - size, y + height);
+    }
+    if (height > size + size) {
+        surface()->DrawFilledRect(x, y + size, x + 1, y + height - size);
+        surface()->DrawFilledRect(x + width - 1, y + size, x + width, y + height - size);
+    }
+    if (size > 0) {
+        PaintCorners(x, y, width, height, corner, color);
+    }
 }
 
 // Small circles need coverage at diagonal edges; one-pixel rounded-box outlines leave visible gaps.
@@ -604,10 +818,104 @@ inline bool Border(Panel* panel, PanelMessageMap* map) {
         role == cse::ui::MaterialRole::Window || role == cse::ui::MaterialRole::Menu) {
         return true;
     }
-    const auto color = panel->HasFocus() && panel->IsEnabled() ? cse::ui::Accent : cse::ui::Edge;
+    // Lists show focus through their selection; a ring around the whole table would only add weight.
+    const char* className = panel->GetClassName();
+    const bool list = !std::strcmp(className, "ListPanel") || !std::strcmp(className, "SectionedListPanel");
+    const bool focusRing = panel->HasFocus() && panel->IsEnabled() && !GameMenuAction(panel) && !list;
+    const auto color = focusRing ? cse::ui::Accent : cse::ui::Edge;
     Outline(panel->GetWide(), panel->GetTall(), Radius(panel, role), ColorOf(color));
     return true;
 }
+
+// Message and query boxes as alerts: the message centred under the header, then a row of equal-width actions
+// across the content width. The box keeps its centre while it resizes. minimumWidth is in design units.
+inline constexpr int MinimumAlertWidth = 360;
+
+template<typename Box, typename Text, typename Action>
+inline void LayoutAlert(Box* box, Text* message, std::initializer_list<Action*> actions,
+    int minimumWidth = MinimumAlertWidth) {
+    constexpr int MinimumActionWidth = 96;
+    constexpr int MessageGap = 20;
+    const int inset = Pixels(cse::ui::WindowInset);
+    const int header = Pixels(cse::ui::WindowHeaderHeight);
+    const int gap = Pixels(cse::ui::ContentGap);
+    const int actionGap = Pixels(cse::ui::TitleButtonGap);
+    const int actionTall = Pixels(cse::ui::ControlHeight);
+    const int actionPadding = Pixels(cse::ui::FieldTextInset);
+    int actionWide = Pixels(MinimumActionWidth);
+    int count = 0;
+    for (Action* action : actions) {
+        if (!action || !action->IsVisible()) {
+            continue;
+        }
+        int width = 0;
+        int height = 0;
+        action->GetContentSize(width, height);
+        actionWide = (std::max)(actionWide, width + actionPadding + actionPadding);
+        ++count;
+    }
+    int messageWide = 0;
+    int messageTall = 0;
+    message->GetContentSize(messageWide, messageTall);
+    const int rowWide = count * actionWide + (count > 1 ? (count - 1) * actionGap : 0);
+    const int wide = (std::max)({Pixels(minimumWidth), messageWide + inset + inset, rowWide + inset + inset});
+    const int tall = header + gap + messageTall + Pixels(MessageGap) + actionTall + inset;
+    int x = 0;
+    int y = 0;
+    box->GetPos(x, y);
+    if (box->GetWide() != wide || box->GetTall() != tall) {
+        box->SetBounds(x + (box->GetWide() - wide) / 2, y + (box->GetTall() - tall) / 2, wide, tall);
+    }
+    message->SetBounds((wide - messageWide) / 2, header + gap, messageWide, messageTall);
+    if (count == 0) {
+        return;
+    }
+    const int span = wide - inset - inset;
+    const int buttonWide = (span - (count - 1) * actionGap) / count;
+    int left = inset;
+    for (Action* action : actions) {
+        if (!action || !action->IsVisible()) {
+            continue;
+        }
+        action->SetBounds(left, tall - inset - actionTall, buttonWide, actionTall);
+        left += buttonWide + actionGap;
+    }
+}
+
+// The Original bounds of controls a window lays out differently in Smoked, recorded once its resources are
+// applied so that a change back to the Original can put them where the resources did. The controls must be
+// owned by the window that keeps this record.
+class OriginalBounds {
+public:
+    void Add(Panel* panel) {
+        if (!panel) {
+            return;
+        }
+        Entry entry{panel};
+        panel->GetBounds(entry.x, entry.y, entry.wide, entry.tall);
+        entries_.push_back(entry);
+    }
+    void AddChildren(Panel* window) {
+        for (int index = 0; index < window->GetChildCount(); ++index) {
+            Add(window->GetChild(index));
+        }
+    }
+    void Restore() const {
+        for (const Entry& entry : entries_) {
+            entry.panel->SetBounds(entry.x, entry.y, entry.wide, entry.tall);
+        }
+    }
+
+private:
+    struct Entry {
+        Panel* panel;
+        int x = 0;
+        int y = 0;
+        int wide = 0;
+        int tall = 0;
+    };
+    std::vector<Entry> entries_;
+};
 
 } // namespace smoked
 } // namespace vgui2

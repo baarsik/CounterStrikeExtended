@@ -66,9 +66,6 @@ public:
 	void CenterWindow( vgui2::Frame* window );
     void RefreshLanguage();
     bool ConcealStockMenu(int menu);
-    bool HasCenteredPersistentWindows() const {
-        return m_bCenteredPersistentWindows;
-    }
 
 private:
 	class CCSBackGroundPanel : public TeamFortressViewport::CBackGroundPanel

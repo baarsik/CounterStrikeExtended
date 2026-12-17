@@ -15,6 +15,7 @@
 #include "vgui_controls/Controls.h"
 #include "vgui/KeyValues.h"
 #include "FileSystem.h"
+#include <algorithm>
 #include <vector>
 #include <stdio.h>
 #include <string.h>
@@ -305,6 +306,10 @@ void CBuySubMenu::RestoreOriginalLayout() {
         }
     };
     restore(restore, this);
+    if (auto* section = dynamic_cast<vgui2::Label*>(FindChildByName("selectCategory", false))) {
+        // The stock resource aligns the category header west; Smoked rests it on the first row.
+        section->SetContentAlignment(vgui2::Label::a_west);
+    }
     for (int index = 0; index < GetChildCount(); ++index) {
         if (auto* detail = dynamic_cast<ClassHelperPanel*>(GetChild(index))) {
             int x = 0;
@@ -330,14 +335,25 @@ void CBuySubMenu::PerformLayout() {
     }
     const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
     const int gap = vgui2::smoked::Pixels(cse::gameui::ControlGap);
-    const int rowHeight = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const int rowHeight = vgui2::smoked::Pixels(cse::gameui::ActionRowHeight);
+    const int rowGap = vgui2::smoked::Pixels(cse::gameui::ActionRowGap);
     const int columnWidth = (std::min)(vgui2::smoked::Pixels(cse::gameui::ActionColumnWidth),
         static_cast<int>(GetWide() * cse::gameui::MaximumActionWidthFraction));
     constexpr int SectionLabelGap = 8;
     const int sectionTop = vgui2::smoked::Pixels(cse::ui::WindowHeaderHeight + SectionLabelGap);
     const int contentTop = sectionTop + rowHeight;
     cse::gameui::Title(FindChildByName("Title", false), GetWide());
-    cse::gameui::Bounds(this, "selectCategory", inset, sectionTop, columnWidth, rowHeight);
+    if (auto* section = dynamic_cast<vgui2::Label*>(FindChildByName("selectCategory", false))) {
+        // A grouped-list section header: small secondary capitals resting just above the first row.
+        constexpr int SectionLabelBottomGap = 4;
+        section->InvalidateLayout(false, true);
+        section->SetBounds(inset, sectionTop, columnWidth,
+            rowHeight - vgui2::smoked::Pixels(SectionLabelBottomGap));
+        section->SetContentAlignment(vgui2::Label::a_southwest);
+        section->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
+        section->SetFont(vgui2::smoked::TextFont(section, vgui2::scheme()->GetIScheme(section->GetScheme()),
+            section->GetFont(), true, vgui2::smoked::Pixels(cse::ui::SmallTextHeight)));
+    }
     // Resources determine ordering and shortcuts. Layout only the direct action controls;
     // the item pages and nested wizard panels have their own local coordinates.
     std::vector<vgui2::Panel*> actions;
@@ -368,8 +384,9 @@ void CBuySubMenu::PerformLayout() {
         }
         const int y = !stricmp(name, "CancelButton") ? GetTall() - inset - rowHeight :
             (auxiliary ? auxiliaryY : actionY);
-        action->SetBounds(auxiliary ? detailX : inset, y, auxiliary ? detailWidth : columnWidth, rowHeight);
-        (auxiliary ? auxiliaryY : actionY) += rowHeight + gap;
+        // Auto-buy and rebuy form a second column as wide as the categories, as in the stock menu.
+        action->SetBounds(auxiliary ? detailX : inset, y, columnWidth, rowHeight);
+        (auxiliary ? auxiliaryY : actionY) += rowHeight + rowGap;
     }
     const bool mainPage = !stricmp(GetName(), "mainmenu");
     for (int index = 0; index < GetChildCount(); ++index) {
@@ -396,7 +413,7 @@ void CBuySubMenu::ClassHelperPanel::PerformLayout() {
     // Stock item pages use a 300-unit canvas, with the preview above paired fact columns.
     // Rebuild from saved resource coordinates, never from already transformed bounds.
     constexpr float ItemCanvasWidth = 300.0f;
-    constexpr int DetailFontHeight = 14;
+    constexpr int DetailFontHeight = 16;
     constexpr float MaximumItemScale = 1.5f;
     const float scale = (std::min)(GetWide() / ItemCanvasWidth, MaximumItemScale);
     for (int index = 0; index < GetChildCount(); ++index) {
@@ -410,8 +427,93 @@ void CBuySubMenu::ClassHelperPanel::PerformLayout() {
         child->SetBounds(pixels(std::atoi(source.x.c_str())), pixels(std::atoi(source.y.c_str())),
             pixels(source.width), pixels(source.height));
         if (auto* label = dynamic_cast<vgui2::Label*>(child)) {
+            // Layout runs parent first: apply the label's scheme now so its scheme font cannot replace this one.
+            label->InvalidateLayout(false, true);
             label->SetFont(vgui2::smoked::TextFont(label, vgui2::scheme()->GetIScheme(label->GetScheme()),
                 label->GetFont(), true, vgui2::smoked::Pixels(DetailFontHeight)));
         }
+    }
+    LayoutFacts();
+}
+
+// The facts under the preview form a table: names in a secondary column sized to the longest name, values beside
+// them in the body colour, and rows spaced for reading. Rows follow the resource order; a wrapped value such as an
+// equipment description makes its row taller.
+void CBuySubMenu::ClassHelperPanel::LayoutFacts() {
+    constexpr int ValueColumnX = 100;
+    constexpr int ColumnGap = 16;
+    constexpr int RowGap = 6;
+    struct Fact {
+        vgui2::Label* label;
+        int x;
+        int y;
+    };
+    std::vector<Fact> facts;
+    for (int index = 0; index < GetChildCount(); ++index) {
+        auto* label = dynamic_cast<vgui2::Label*>(GetChild(index));
+        const auto found = cse::ui::ControlsResourceGeometry().find(label);
+        if (label && label->IsVisible() && found != cse::ui::ControlsResourceGeometry().end()) {
+            facts.push_back({label, std::atoi(found->second.x.c_str()), std::atoi(found->second.y.c_str())});
+        }
+    }
+    if (facts.empty()) {
+        return;
+    }
+    std::stable_sort(facts.begin(), facts.end(), [](const Fact& left, const Fact& right) {
+        return left.y < right.y;
+    });
+    int nameWidth = 0;
+    for (const Fact& fact : facts) {
+        if (fact.x < ValueColumnX) {
+            int width = 0;
+            int height = 0;
+            fact.label->GetContentSize(width, height);
+            nameWidth = (std::max)(nameWidth, width);
+        }
+    }
+    const int valueX = nameWidth + vgui2::smoked::Pixels(ColumnGap);
+    const int valueWidth = (std::max)(0, GetWide() - valueX);
+    int firstX = 0;
+    int top = 0;
+    facts.front().label->GetPos(firstX, top);
+    // Measure every row first: on short screens the gaps shrink so the last row stays inside the panel.
+    struct Row {
+        size_t first;
+        size_t last;
+        int height;
+    };
+    std::vector<Row> rows;
+    int contentHeight = 0;
+    for (size_t first = 0; first < facts.size();) {
+        Row row{first, first, 0};
+        for (; row.last < facts.size() && facts[row.last].y == facts[first].y; ++row.last) {
+            Fact& fact = facts[row.last];
+            const bool name = fact.x < ValueColumnX;
+            // Size the column first so a wrapping value measures the lines it will show.
+            fact.label->SetSize(name ? nameWidth : valueWidth, fact.label->GetTall());
+            fact.label->InvalidateLayout(true, false);
+            int width = 0;
+            int height = 0;
+            fact.label->GetContentSize(width, height);
+            fact.label->SetSize(name ? nameWidth : valueWidth, height);
+            fact.label->SetFgColor(vgui2::smoked::ColorOf(name ? cse::ui::SecondaryText : cse::ui::Text));
+            row.height = (std::max)(row.height, height);
+        }
+        contentHeight += row.height;
+        rows.push_back(row);
+        first = row.last;
+    }
+    int rowGap = vgui2::smoked::Pixels(RowGap);
+    if (rows.size() > 1) {
+        const int gaps = static_cast<int>(rows.size()) - 1;
+        const int spare = GetTall() - top - contentHeight;
+        rowGap = (std::clamp)(spare / gaps, 0, rowGap);
+    }
+    for (const Row& row : rows) {
+        for (size_t index = row.first; index < row.last; ++index) {
+            Fact& fact = facts[index];
+            fact.label->SetPos(fact.x < ValueColumnX ? 0 : valueX, top);
+        }
+        top += row.height + rowGap;
     }
 }

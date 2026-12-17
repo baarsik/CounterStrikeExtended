@@ -57,6 +57,27 @@ inline std::map<const void*, const MenuMetrics*>& ControlsMenuMetrics() {
     static std::map<const void*, const MenuMetrics*> metrics;
     return metrics;
 }
+// Fonts that Smoked owners hand to their menus, kept apart from the menu's own item font so that the
+// Original style never inherits them.
+inline std::map<const void*, unsigned long>& ControlsMenuFonts() {
+    static std::map<const void*, unsigned long> fonts;
+    return fonts;
+}
+// Read-only text panels that Smoked pads on every side, by their vertical padding in design units.
+inline std::map<const void*, int>& ControlsTextPadding() {
+    static std::map<const void*, int> padding;
+    return padding;
+}
+// A button's default text inset in pixels for each style, by ControlsSmokedGlass(); -1 is not yet computed.
+// appliedStyle is the style the button's inset was last set for, so the default follows once per style change.
+struct ButtonTextInsets {
+    int byStyle[2] = {-1, -1};
+    int appliedStyle = -1;
+};
+inline std::map<const void*, ButtonTextInsets>& ControlsButtonTextInsets() {
+    static std::map<const void*, ButtonTextInsets> insets;
+    return insets;
+}
 inline bool MenuVisibleRequest(const void* panel, bool state) {
     auto row = ControlsMenuRows().find(panel);
     if (row != ControlsMenuRows().end()) {
@@ -73,6 +94,10 @@ struct ControlResourceGeometry {
     int height = 0;
     bool hasWidth = false;
     bool hasHeight = false;
+    // Owners that move a window after loading its resources (the CS viewport letterbox) record the move
+    // here, so replaying the resource geometry keeps it.
+    int offsetX = 0;
+    int offsetY = 0;
 };
 
 inline std::map<const void*, ControlResourceGeometry>& ControlsResourceGeometry() {
@@ -113,6 +138,9 @@ inline void ForgetControlStyle(const void* panel) {
     ControlsMenuRows().erase(panel);
     ControlsMenuLimits().erase(panel);
     ControlsMenuMetrics().erase(panel);
+    ControlsMenuFonts().erase(panel);
+    ControlsTextPadding().erase(panel);
+    ControlsButtonTextInsets().erase(panel);
 }
 
 inline const BackgroundEffectsApi*& ControlsBackgroundEffects() {

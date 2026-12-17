@@ -893,8 +893,19 @@ void Menu::PerformLayout()
         smoked::RestoreMenuRows(this);
         for (int row = 0; row < m_SortedItems.Count(); ++row) {
             MenuItem* item = m_MenuItems[m_SortedItems[row]];
-            if (item && m_hItemFont) {
-                item->SetFont(smoked::MenuItemFont(item, scheme()->GetIScheme(GetScheme()), m_hItemFont));
+            if (!item) {
+                continue;
+            }
+            const HFont fieldFont = smoked::MenuFieldFont(this);
+            const HFont itemFont = fieldFont ? fieldFont : m_hItemFont;
+            // A menu with its own text step resizes its rows' own font when it has no item font.
+            const HFont candidate = itemFont ? itemFont :
+                (smoked::MetricsOf(this).textHeight > 0 ? item->GetFont() : 0);
+            // An owner that hands the menu its own Smoked font, as a combo box does, gets it unchanged.
+            if (itemFont && smoked::ReplacementFont(itemFont)) {
+                item->SetFont(itemFont);
+            } else if (candidate) {
+                item->SetFont(smoked::MenuItemFont(item, scheme()->GetIScheme(GetScheme()), candidate));
             }
         }
         m_iNumVisibleLines = smoked::MenuVisibleLimit(this, m_iNumVisibleLines);

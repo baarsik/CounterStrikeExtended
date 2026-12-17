@@ -1,3 +1,4 @@
+#include "SmokedGlass.h"
 //========= Copyright © 1996-2003, Valve LLC, All rights reserved. ============
 //
 // The copyright to the contents herein is the property of Valve, L.L.C.
@@ -239,7 +240,13 @@ void ScrollBar::PerformLayout()
 		int wide, tall;
 		GetPaintSize( wide, tall );
 
-		if ( _slider->IsVertical() )
+		if ( cse::ui::ControlsSmokedGlass() ) {
+			// Smoked scroll bars have no arrow buttons; the thumb spans the whole bar.
+			_slider->Panel::SetBounds( 0, 0, wide, tall );
+			_button[0]->Panel::SetBounds( 0, 0, 0, 0 );
+			_button[1]->Panel::SetBounds( 0, 0, 0, 0 );
+		}
+		else if ( _slider->IsVertical() )
 		{
 			_slider->Panel::SetBounds( 0, wide, wide, tall - wide * 2 + 1 );
 			_button[0]->Panel::SetBounds( 0, 0, wide - 1, wide );

@@ -15,6 +15,7 @@
 #include "vgui_controls/Controls.h"
 #include "Button.h"
 #include "FileSystem.h"
+#include <cwctype>
 #include <vector>
 #include <stdio.h>
 #include <string.h>
@@ -150,20 +151,10 @@ void CCSClassMenu::ApplySchemeSettings(vgui2::IScheme* scheme) {
     if (!restoreLayout) {
         return;
     }
-    // The viewport centers each fighter menu once on activation. Resource replay restores
-    // its original canvas; restore the same letterbox offset and the unresourced helper anchors.
-    constexpr int LegacyViewportWidth = 640;
-    constexpr int LegacyViewportHeight = 480;
-    constexpr float VerticalOffsetScale = 0.67f;
-    int screenWidth = 0;
-    int screenHeight = 0;
-    vgui2::surface()->GetScreenSize(screenWidth, screenHeight);
+    // Resource replay restores the original canvas (and the viewport's letterbox offset).
+    // The hover pages have no resources of their own: anchor them to ClassInfo again.
     int x = 0;
     int y = 0;
-    GetPos(x, y);
-    const int offsetX = (screenWidth - GetAlternateProportionalValueFromNormal(LegacyViewportWidth)) / 2;
-    const int offsetY = (screenHeight - GetAlternateProportionalValueFromNormal(LegacyViewportHeight)) / 2;
-    SetPos(x + offsetX, y + static_cast<int>(offsetY * VerticalOffsetScale));
     m_pPanel->GetPos(x, y);
     for (int index = 0; index < GetChildCount(); ++index) {
         if (auto* detail = dynamic_cast<ClassHelperPanel*>(GetChild(index))) {
@@ -196,7 +187,8 @@ void CCSClassMenu::PerformLayout() {
     const int gap = vgui2::smoked::Pixels(cse::gameui::ControlGap);
     const int columnWidth = (std::min)(vgui2::smoked::Pixels(cse::gameui::ActionColumnWidth),
         static_cast<int>(GetWide() * cse::gameui::MaximumActionWidthFraction));
-    const int rowHeight = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const int rowHeight = vgui2::smoked::Pixels(cse::gameui::ActionRowHeight);
+    const int rowGap = vgui2::smoked::Pixels(cse::gameui::ActionRowGap);
     cse::gameui::Title(FindChildByName("joinClass", false), GetWide());
     std::vector<vgui2::Panel*> actions;
     for (int index = 0; index < GetChildCount(); ++index) {
@@ -216,7 +208,7 @@ void CCSClassMenu::PerformLayout() {
     for (auto* action : actions) {
         const int y = !stricmp(action->GetName(), "CancelButton") ? GetTall() - inset - rowHeight : actionY;
         action->SetBounds(inset, y, columnWidth, rowHeight);
-        actionY += rowHeight + gap;
+        actionY += rowHeight + rowGap;
     }
     const int detailX = inset + columnWidth + gap;
     const int detailWidth = GetWide() - detailX - inset;
@@ -237,35 +229,110 @@ void CCSClassMenu::PaintBackground() {
     CClassMenu::PaintBackground();
 }
 
+void CCSClassMenu::ClassHelperPanel::Paint() {
+    vgui2::EditablePanel::Paint();
+    if (!cse::ui::ControlsSmokedGlass() || m_title.empty() || !m_titleFont) {
+        return;
+    }
+    vgui2::surface()->DrawSetTextFont(m_titleFont);
+    vgui2::surface()->DrawSetTextColor(vgui2::smoked::ColorOf(cse::ui::Text));
+    vgui2::surface()->DrawSetTextPos(m_titleX, m_titleY);
+    vgui2::surface()->DrawPrintText(m_title.c_str(), static_cast<int>(m_title.size()));
+}
+
 void CCSClassMenu::ClassHelperPanel::PerformLayout() {
     vgui2::EditablePanel::PerformLayout();
     if (!cse::ui::ControlsSmokedGlass()) {
         return;
     }
-    constexpr float ClassCanvasWidth = 300.0f;
-    constexpr float ClassCanvasHeight = 308.0f;
-    constexpr float MaximumPreviewScale = 1.5f;
-    constexpr int DescriptionFontHeight = 16;
-    const float scale = (std::min)({GetWide() / ClassCanvasWidth, GetTall() / ClassCanvasHeight,
-        MaximumPreviewScale});
-    const auto pixels = [scale](int value) { return static_cast<int>(std::lround(value * scale)); };
-    const int canvasX = (GetWide() - pixels(static_cast<int>(ClassCanvasWidth))) / 2;
+    // The page is composed as one centred block: the class picture, then its name and description. The
+    // description keeps its own line breaks, so the text block is as wide as its longest line.
+    constexpr float ImageCanvasWidth = 256.0f;
+    constexpr float ImageCanvasHeight = 196.0f;
+    constexpr float MaximumImageWidthFraction = 0.8f;
+    constexpr float MaximumImageHeightFraction = 0.6f;
+    constexpr float MaximumPreviewScale = 1.6f;
+    constexpr int TextGap = 6;
+    const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
+    const int gap = vgui2::smoked::Pixels(cse::gameui::ControlGap);
+    const float scale = (std::min)({GetWide() * MaximumImageWidthFraction / ImageCanvasWidth,
+        GetTall() * MaximumImageHeightFraction / ImageCanvasHeight, MaximumPreviewScale});
+    vgui2::Panel* image = FindChildByName("classimage", false);
+    std::vector<vgui2::Label*> labels;
     for (int index = 0; index < GetChildCount(); ++index) {
-        auto* child = GetChild(index);
-        const auto found = cse::ui::ControlsResourceGeometry().find(child);
-        if (found == cse::ui::ControlsResourceGeometry().end()) {
-            continue;
+        auto* label = dynamic_cast<vgui2::Label*>(GetChild(index));
+        if (label && label->IsVisible()) {
+            labels.push_back(label);
         }
-        const auto& source = found->second;
-        int x = canvasX + pixels(std::atoi(source.x.c_str()));
-        const int width = pixels(source.width);
-        if (!stricmp(child->GetName(), "classimage")) {
-            x = (GetWide() - width) / 2;
+    }
+    const auto resourceY = [](vgui2::Panel* panel) {
+        const auto found = cse::ui::ControlsResourceGeometry().find(panel);
+        return found == cse::ui::ControlsResourceGeometry().end() ? 0 : std::atoi(found->second.y.c_str());
+    };
+    std::stable_sort(labels.begin(), labels.end(), [&](auto* left, auto* right) {
+        return resourceY(left) < resourceY(right);
+    });
+    const int imageWidth = image ? static_cast<int>(std::lround(ImageCanvasWidth * scale)) : 0;
+    const int imageHeight = image ? static_cast<int>(std::lround(ImageCanvasHeight * scale)) : 0;
+    const int textGap = vgui2::smoked::Pixels(TextGap);
+    int blockHeight = imageHeight;
+    int textHeight = 0;
+    int titleWide = 0;
+    int titleTall = 0;
+    m_title.clear();
+    if (m_pAssociatedButton) {
+        // "&1 PHOENIX" -> "PHOENIX": the hotkey number belongs to the action row.
+        constexpr int CaptionCharacters = 64;
+        wchar_t caption[CaptionCharacters]{};
+        static_cast<vgui2::Label*>(m_pAssociatedButton)->GetText(caption, CaptionCharacters);
+        const wchar_t* text = caption;
+        while (*text == L'&' || std::iswdigit(*text) || std::iswspace(*text)) {
+            ++text;
         }
-        child->SetBounds(x, pixels(std::atoi(source.y.c_str())), width, pixels(source.height));
-        if (auto* label = dynamic_cast<vgui2::Label*>(child)) {
-            label->SetFont(vgui2::smoked::TextFont(label, vgui2::scheme()->GetIScheme(label->GetScheme()),
-                label->GetFont(), true, vgui2::smoked::Pixels(DescriptionFontHeight)));
+        m_title = text;
+    }
+    if (!m_title.empty()) {
+        vgui2::IScheme* scheme = vgui2::scheme()->GetIScheme(GetScheme());
+        vgui2::HFont candidate = scheme->GetFont("DefaultBold", IsProportional());
+        if (!candidate) {
+            candidate = scheme->GetFont("Default", IsProportional());
+        }
+        m_titleFont =
+            vgui2::smoked::TextFont(this, scheme, candidate, true, vgui2::smoked::Pixels(cse::ui::FormTextHeight));
+        vgui2::surface()->GetTextSize(m_titleFont, m_title.c_str(), titleWide, titleTall);
+        textHeight = titleTall;
+    }
+    std::vector<std::pair<int, int>> textSizes;
+    for (vgui2::Label* label : labels) {
+        // Layout runs parent first, before a freshly loaded label has its scheme font; measure the final text.
+        label->InvalidateLayout(false, true);
+        int width = 0;
+        int height = 0;
+        label->GetContentSize(width, height);
+        width = (std::min)(width + 1, GetWide() - inset - inset);
+        textSizes.emplace_back(width, height);
+        if (height > 0 && width > 1) {
+            textHeight += (textHeight > 0 ? textGap : 0) + height;
+        }
+    }
+    if (textHeight > 0) {
+        blockHeight += (blockHeight > 0 ? gap : 0) + textHeight;
+    }
+    int y = (std::max)(0, (GetTall() - blockHeight) / 2);
+    if (image) {
+        image->SetBounds((GetWide() - imageWidth) / 2, y, imageWidth, imageHeight);
+        y += imageHeight + gap;
+    }
+    if (titleTall > 0) {
+        m_titleX = (GetWide() - titleWide) / 2;
+        m_titleY = y;
+        y += titleTall + textGap;
+    }
+    for (size_t index = 0; index < labels.size(); ++index) {
+        const auto [width, height] = textSizes[index];
+        labels[index]->SetBounds((GetWide() - width) / 2, y, width, height);
+        if (height > 0 && width > 1) {
+            y += height + textGap;
         }
     }
 }

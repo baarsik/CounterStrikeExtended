@@ -12,6 +12,7 @@
 //=============================================================================
 
 #include "Button.h"
+#include "Frame.h"
 #include "controls.h"
 
 #include "../../engine/common.h"
@@ -36,6 +37,11 @@ CUtlSymbolTable g_ButtonSoundNames( 0, 32, false );
 
 namespace vgui2
 {
+namespace {
+// The stock caption inset from the leading edge, in proportional units.
+constexpr int DefaultTextInset = 6;
+} // namespace
+
 //-----------------------------------------------------------------------------
 // Purpose:	Set armed state.
 //-----------------------------------------------------------------------------
@@ -172,7 +178,29 @@ void Button::SetDepressedColor( Color foreground, Color background )
 // Purpose: Get button foreground color
 // Output : Color
 //-----------------------------------------------------------------------------
+namespace {
+// Only a dialog's own action row gets the accent fill; buttons inside its pages keep the quiet control style,
+// so a page's default button never competes with the dialog's.
+// The dialog's declared default keeps the accent while focus moves, as a macOS default button does. A child
+// dialog's current-default flag can be cleared by its owner's focus group, so the declaration decides; dialogs
+// that declare none fall back to the current default.
+bool SmokedPrimary(Button* button, bool defaultButton) {
+    Panel* parent = button->GetParent();
+    if (!cse::ui::ControlsSmokedGlass() || !button->IsEnabled() || !parent ||
+        smoked::Role(parent->GetMessageMap()) != cse::ui::MaterialRole::Window) {
+        return false;
+    }
+    // Only the Frame message map yields the Window role, so the parent is a Frame. HLTV links Button without
+    // Frame's type information, which rules out dynamic_cast.
+    const VPANEL declared = static_cast<Frame*>(parent)->GetDeclaredDefaultButton();
+    return declared ? declared == button->GetVPanel() : defaultButton;
+}
+} // namespace
+
 Color Button::GetButtonFgColor() {
+    if (SmokedPrimary(this, _defaultButton)) {
+        return smoked::ColorOf(cse::ui::OnAccentText);
+    }
     if (_depressed) {
         return _depressedFgColor;
     }
@@ -186,6 +214,9 @@ Color Button::GetButtonFgColor() {
 // Purpose: Get button background color
 //-----------------------------------------------------------------------------
 Color Button::GetButtonBgColor() {
+    if (SmokedPrimary(this, _defaultButton)) {
+        return smoked::ColorOf(_depressed ? cse::ui::AccentPressed : (_armed ? cse::ui::AccentHover : cse::ui::Accent));
+    }
     if (_depressed) {
         return _depressedBgColor;
     }
@@ -455,6 +486,7 @@ void Button::PerformLayout()
 	// set our color
 	SetFgColor( GetButtonFgColor() );
 	SetBgColor( GetButtonBgColor() );
+    smoked::FitCaption(this);
 	Label::PerformLayout();
 }
 
@@ -521,7 +553,13 @@ void Button::Init()
 	m_sDepressedSoundName = UTL_INVAL_SYMBOL;
 	m_sReleasedSoundName = UTL_INVAL_SYMBOL;
 
-	SetTextInset( GetProportionalScaledValue( 6 ), 0 );
+	SetTextInset( GetProportionalScaledValue( DefaultTextInset ), 0 );
+    {
+        auto& inset = cse::ui::ControlsButtonTextInsets()[this];
+        const int style = cse::ui::ControlsSmokedGlass() ? 1 : 0;
+        inset.byStyle[style] = GetTextInsetX();
+        inset.appliedStyle = style;
+    }
 	SetMouseClickEnabled( MOUSE_LEFT, true );
 	SetButtonActivationType( ACTIVATE_ONPRESSEDANDRELEASED );
 	SetContentAlignment( a_west );
@@ -656,11 +694,38 @@ void Button::OnKeyCodeReleased( KeyCode code )
 	SetArmed( false );
 }
 
+// The default text inset is proportional, and the styles scale proportional values differently. A button keeps
+// the inset of the style it was built in, so on the first scheme pass in another style the default follows it:
+// the value recorded for that style if there is one, which keeps the construction value exact, or a new one. A
+// button built in code can meet the other style on its first pass, so this does not wait for a style change on
+// the panel itself. An inset the owner set stays, and later passes in the same style leave the inset alone.
+void Button::FollowStyleTextInset() {
+    auto& insets = cse::ui::ControlsButtonTextInsets();
+    const auto found = insets.find(this);
+    if (found == insets.end()) {
+        return;
+    }
+    const int smoked = cse::ui::ControlsSmokedGlass() ? 1 : 0;
+    if (found->second.appliedStyle == smoked) {
+        return;
+    }
+    found->second.appliedStyle = smoked;
+    int* byStyle = found->second.byStyle;
+    if (byStyle[1 - smoked] < 0 || byStyle[1 - smoked] != GetTextInsetX()) {
+        return;
+    }
+    if (byStyle[smoked] < 0) {
+        byStyle[smoked] = GetProportionalScaledValue(DefaultTextInset);
+    }
+    SetTextInset(byStyle[smoked], GetTextInsetY());
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
 void Button::ApplySchemeSettings( IScheme* scheme )
 {
+    FollowStyleTextInset();
 	Label::ApplySchemeSettings( scheme );
     smoked::FitCaption(this);
 

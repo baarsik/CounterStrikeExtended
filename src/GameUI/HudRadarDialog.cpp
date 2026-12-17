@@ -9,6 +9,7 @@
 #include "Label.h"
 #include "Slider.h"
 #include "Tooltip.h"
+#include "vgui_smoked_glass.h"
 #include "vgui/ISurface.h"
 #include "vgui/KeyValues.h"
 #include "vgui_controls/Controls.h"
@@ -133,7 +134,7 @@ CHudRadarDialog::CHudRadarDialog(vgui2::Panel* parent) : BaseClass(parent, "HudR
     m_cancel = new vgui2::Button(this, "Cancel", "#GameUI_Cancel");
     m_cancel->SetCommand("Close");
     m_cancel->AddActionSignalTarget(this);
-    m_apply = new vgui2::Button(this, "Apply", "#GameUI_Apply");
+    m_apply = new vgui2::Button(this, "Apply", "#PropertyDialog_Apply");
     m_apply->SetCommand("Apply");
     m_apply->AddActionSignalTarget(this);
     m_ok->SetAsDefaultButton(true);
@@ -288,6 +289,9 @@ void CHudRadarDialog::PerformLayout() {
         m_sliders[index]->SetBounds(pixels(FieldX), pixels(top), pixels(fieldWidth - ValueWidth), pixels(RowHeight));
         m_values[index]->SetBounds(pixels(DesignWidth - Inset - ValueWidth), pixels(top), pixels(ValueWidth),
                                    pixels(RowHeight));
+        // Smoked numbers end at the dialog's right edge, clear of the larger slider knob.
+        m_values[index]->SetContentAlignment(cse::ui::ControlsSmokedGlass() ? vgui2::Label::a_east
+                                                                            : vgui2::Label::a_west);
     }
     constexpr int CheckTop = FirstRow + 6 * RowStep;
     constexpr int CheckRowStep = 36;

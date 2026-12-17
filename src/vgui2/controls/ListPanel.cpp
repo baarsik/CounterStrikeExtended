@@ -90,6 +90,8 @@ public:
 protected:
 	void OnMousePressed( MouseCode code ) override;
 	void ApplySchemeSettings( IScheme* scheme ) override;
+    void PaintBackground() override;
+    void PaintBorder() override;
 };
 
 namespace vgui2
@@ -256,6 +258,32 @@ void ColumnButton::OnMousePressed( MouseCode code )
 		// lock mouse input to going to this button
 		input()->SetMouseCapture( GetVPanel() );
 	}
+}
+
+// Smoked headers read as one flat row: a hover or press tint, a hairline under the row and short separators
+// between columns, instead of a raised button per column.
+void ColumnButton::PaintBackground() {
+    if (!cse::ui::ControlsSmokedGlass()) {
+        Button::PaintBackground();
+        return;
+    }
+    if (IsSelected() || IsDepressed() || IsArmed()) {
+        surface()->DrawSetColor(smoked::ColorOf(cse::ui::SegmentHighlight));
+        surface()->DrawFilledRect(0, 0, GetWide(), GetTall());
+    }
+}
+
+void ColumnButton::PaintBorder() {
+    if (!cse::ui::ControlsSmokedGlass()) {
+        Button::PaintBorder();
+        return;
+    }
+    constexpr int SeparatorInset = 4;
+    const int inset = smoked::Pixels(SeparatorInset);
+    surface()->DrawSetColor(smoked::ColorOf(cse::ui::SegmentSeparator));
+    surface()->DrawFilledRect(GetWide() - 1, inset, GetWide(), GetTall() - inset);
+    surface()->DrawSetColor(smoked::ColorOf(cse::ui::Edge));
+    surface()->DrawFilledRect(0, GetTall() - 1, GetWide(), GetTall());
 }
 
 void ColumnButton::ApplySchemeSettings( IScheme* scheme )
@@ -652,7 +680,11 @@ void ListPanel::SetFont( HFont font )
 		return;
 
 	m_pTextImage->SetFont( font );
-	m_iRowHeight = surface()->GetFontTall( font ) + 2;
+    // Smoked rows get room around their text, as in a modern table.
+    constexpr int OriginalRowPadding = 2;
+    constexpr int SmokedRowPadding = 8;
+    m_iRowHeight = surface()->GetFontTall(font) +
+        (cse::ui::ControlsSmokedGlass() ? smoked::Pixels(SmokedRowPadding) : OriginalRowPadding);
 }
 
 void ListPanel::AddColumnHeader( int index, const char* columnName, const char* columnText,

@@ -24,6 +24,7 @@
 #include "vgui_controls/Controls.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../vgui2/controls/SmokedGlass.h"
 #include <SDL3/SDL_keyboard.h>
 
 #include <stdarg.h>
@@ -425,6 +426,36 @@ void COptionsSubKeyboard::FillInCurrentBindings()
 		AddBinding( item, keyname, displayName );
 		m_KeysToUnbind.AddToTail( CUtlSymbol( keyname ) );
 	}
+}
+
+// Smoked lets the bindings list fill the page above its row of actions, which sits on the page's bottom margin.
+void COptionsSubKeyboard::PerformLayout() {
+    vgui2::PropertyPage::PerformLayout();
+    if (!cse::ui::ControlsSmokedGlass() || !m_pKeyBindList) {
+        return;
+    }
+    int listX = 0;
+    int listY = 0;
+    int listWide = 0;
+    int listTall = 0;
+    m_pKeyBindList->GetBounds(listX, listY, listWide, listTall);
+    // The list's left margin is the page margin.
+    const int bottom = GetTall() - listX;
+    int rowTop = bottom;
+    for (vgui2::Panel* action : {FindChildByName("Defaults", false), static_cast<vgui2::Panel*>(m_pSetBindingButton),
+             static_cast<vgui2::Panel*>(m_pClearBindingButton)}) {
+        if (!action) {
+            continue;
+        }
+        int x = 0;
+        int y = 0;
+        action->GetPos(x, y);
+        action->SetPos(x, bottom - action->GetTall());
+        rowTop = (std::min)(rowTop, bottom - action->GetTall());
+    }
+    constexpr int MinimumListHeight = 120;
+    const int gap = vgui2::smoked::Pixels(cse::ui::ContentGap);
+    m_pKeyBindList->SetSize(listWide, (std::max)(vgui2::smoked::Pixels(MinimumListHeight), rowTop - gap - listY));
 }
 
 //-----------------------------------------------------------------------------

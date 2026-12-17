@@ -33,6 +33,7 @@ public:
 
 protected:
 	void OnCommand( const char* command ) override;
+    void PerformLayout() override;
 	MESSAGE_FUNC( OnItemSelected, "ItemSelected" );
 
 private:

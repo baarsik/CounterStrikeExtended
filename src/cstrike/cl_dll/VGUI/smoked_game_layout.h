@@ -8,6 +8,8 @@
 namespace cse::gameui {
 
 inline constexpr int ActionColumnWidth = 248;
+inline constexpr int ActionRowHeight = 40;
+inline constexpr int ActionRowGap = 8;
 inline constexpr int ControlGap = 12;
 inline constexpr float MaximumActionWidthFraction = 0.4f;
 

@@ -15,6 +15,7 @@
 #include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
 #include "vgui_controls/Controls.h"
+#include "SmokedGlass.h"
 
 class CInlineEditPanel : public vgui2::Panel
 {
@@ -31,6 +32,14 @@ void CInlineEditPanel::Paint()
 {
 	int wide, tall;
 	GetSize( wide, tall );
+    if (cse::ui::ControlsSmokedGlass()) {
+        // The cell waiting for a key reads as a focused field: the selection tint inside an accent outline.
+        constexpr float CaptureRadius = static_cast<float>(cse::ui::MenuRowRadius);
+        const float radius = static_cast<float>(vgui2::smoked::Pixels(CaptureRadius));
+        vgui2::smoked::Fill(0, 0, wide, tall, radius, vgui2::smoked::ColorOf(cse::ui::TextSelection));
+        vgui2::smoked::Outline(wide, tall, radius, vgui2::smoked::ColorOf(cse::ui::Accent));
+        return;
+    }
 	vgui2::surface()->DrawSetColor( 149, 136, 49, 255 );
 	vgui2::surface()->DrawFilledRect( 0, 0, wide, tall );
 	vgui2::surface()->DrawSetColor( 45, 49, 40, 255 );
@@ -50,7 +59,7 @@ void CInlineEditPanel::OnKeyCodeTyped( vgui2::KeyCode code )
 void CInlineEditPanel::ApplySchemeSettings( vgui2::IScheme* scheme )
 {
 	Panel::ApplySchemeSettings( scheme );
-	SetBorder( scheme->GetBorder( "DepressedButtonBorder" ) );
+	SetBorder( cse::ui::ControlsSmokedGlass() ? nullptr : scheme->GetBorder( "DepressedButtonBorder" ) );
 }
 
 void CInlineEditPanel::OnMousePressed( vgui2::MouseCode code )

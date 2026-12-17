@@ -9,6 +9,7 @@
 
 #include "Panel.h"
 #include "filesystem.h"
+#include <string>
 
 class CPanelListPanel;
 
@@ -115,5 +116,9 @@ public:
 };
 
 void	StripFloatTrailingZeros( char* text );
+// The text a settings field shows for an object's value. Values read back from cvars keep the "%f" form the
+// config writer gives them; Smoked shows numbers without the zeros of an integral fraction, as the script
+// parser does for defaults.
+std::string DisplayedScriptValue( const CScriptObject& object );
 void	UTIL_StripInvalidCharacters( char* text );
 void	FixupString( char* text );

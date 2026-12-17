@@ -34,6 +34,8 @@ public:
 	void OnApplyChanges() override;
 	void OnCommand( const char* command ) override;
 	void OnThink() override;
+    void PerformLayout() override;
+    void Paint() override;
 
 	MESSAGE_FUNC( OnPageHide, "PageHide" );
 	MESSAGE_FUNC_INT( OnSliderMoved, "SliderMoved", position );
@@ -61,4 +63,6 @@ private:
 	float					m_fReceiveVolume;
 	int						m_nReceiveSliderValue;
 	bool					m_bVoiceOn;
+    // Smoked draws the microphone level itself, as a fraction of full scale.
+    float m_micLevel = 0.0f;
 };

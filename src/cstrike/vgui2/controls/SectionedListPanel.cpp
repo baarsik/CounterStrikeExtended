@@ -1348,7 +1348,8 @@ void CSectionHeader::Paint()
 	int x, y, wide, tall;
 	GetBounds( x, y, wide, tall );
 	y = tall - 2;
-	surface()->DrawSetColor( m_SectionDividerColor );
+    // Smoked dividers are the same quiet hairline as the window header's.
+    surface()->DrawSetColor(cse::ui::ControlsSmokedGlass() ? smoked::ColorOf(cse::ui::Edge) : m_SectionDividerColor);
 	surface()->DrawFilledRect( 1, y, GetWide() - 2, y + 1 );
 }
 

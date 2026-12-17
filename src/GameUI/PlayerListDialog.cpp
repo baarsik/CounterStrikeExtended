@@ -16,6 +16,8 @@
 #include "vgui/ILocalize.h"
 #include "vgui/KeyValues.h"
 #include "vgui_controls/Controls.h"
+#include "SmokedGlass.h"
+#include <algorithm>
 
 #include <stdio.h>
 #include <string.h>
@@ -42,6 +44,33 @@ CPlayerListDialog::CPlayerListDialog( vgui2::Panel* parent )
 	m_pPlayerList->AddColumnHeader( 1, "Properties", "#GameUI_Properties", GetProportionalScaledValue( 80 ), 0 );
 	m_pPlayerList->SetEmptyListText( "#GameUI_NoOtherPlayersInGame" );
 	LoadControlSettings( "Resource/PlayerListDialog.res", NULL );
+}
+
+void CPlayerListDialog::PerformLayout() {
+    BaseClass::PerformLayout();
+    auto* close = dynamic_cast<vgui2::Button*>(FindChildByName("Button1", false));
+    if (!cse::ui::ControlsSmokedGlass() || !close) {
+        return;
+    }
+    // Smoked puts the list under the header and both actions on one row: the mute toggle acts on the selection
+    // at the leading edge, Close at the trailing edge.
+    constexpr int MinimumActionWidth = 96;
+    const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
+    const int gap = vgui2::smoked::Pixels(cse::ui::ContentGap);
+    const int controlTall = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const auto actionWide = [](vgui2::Button* action) {
+        int captionWide = 0;
+        int captionTall = 0;
+        action->GetContentSize(captionWide, captionTall);
+        return (std::max)(vgui2::smoked::Pixels(MinimumActionWidth),
+            captionWide + 2 * vgui2::smoked::Pixels(cse::ui::FieldTextInset));
+    };
+    const int top = vgui2::smoked::Pixels(cse::ui::WindowHeaderHeight) + gap;
+    const int rowY = GetTall() - inset - controlTall;
+    const int closeWide = actionWide(close);
+    close->SetBounds(GetWide() - inset - closeWide, rowY, closeWide, controlTall);
+    m_pMuteButton->SetBounds(inset, rowY, actionWide(m_pMuteButton), controlTall);
+    m_pPlayerList->SetBounds(inset, top, GetWide() - inset - inset, (std::max)(0, rowY - gap - top));
 }
 
 void CPlayerListDialog::RefreshLanguagePresentation() {
@@ -152,6 +181,8 @@ void CPlayerListDialog::OnItemSelected()
 	{
 		m_pMuteButton->SetEnabled( false );
 		m_pMuteButton->SetText( "#GameUI_MuteIngameVoice" );
+        // The Smoked action row sizes the mute toggle to its caption.
+        InvalidateLayout( false, false );
 		return;
 	}
 
@@ -163,8 +194,9 @@ void CPlayerListDialog::OnItemSelected()
 		disabled = botValue && !stricmp( "1", botValue );
 	}
 
-	if ( !engine->PlayerInfo_ValueForKey( player->GetInt( "index" ), "name" ) )
+	if ( !player || !engine->PlayerInfo_ValueForKey( player->GetInt( "index" ), "name" ) ) {
 		disabled = true;
+	}
 
 	if ( player && !disabled && GameClientExports()
 		&& GameClientExports()->IsPlayerGameVoiceMuted( player->GetInt( "index" ) ) )
@@ -173,6 +205,7 @@ void CPlayerListDialog::OnItemSelected()
 		m_pMuteButton->SetText( "#GameUI_MuteIngameVoice" );
 
 	m_pMuteButton->SetEnabled( GameClientExports() && !disabled );
+    InvalidateLayout( false, false );
 }
 
 //-----------------------------------------------------------------------------

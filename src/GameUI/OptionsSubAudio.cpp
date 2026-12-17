@@ -15,6 +15,7 @@
 #include "Label.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../vgui2/controls/SmokedGlass.h"
 
 namespace {
 
@@ -91,6 +92,37 @@ void COptionsSubAudio::OnApplyChanges()
 void COptionsSubAudio::PerformLayout()
 {
 	BaseClass::PerformLayout();
+    vgui2::Panel* suitLabel = FindChildByName("suit label", false);
+    vgui2::Panel* qualityLabel = FindChildByName(SoundQualityLabelName, false);
+    if (cse::ui::ControlsSmokedGlass() && suitLabel && !suitLabel->IsVisible() && qualityLabel) {
+        // Smoked closes the row the hidden HEV suit volume leaves; the Original keeps its stock gap.
+        int suitX = 0;
+        int suitY = 0;
+        int qualityX = 0;
+        int qualityY = 0;
+        suitLabel->GetPos(suitX, suitY);
+        qualityLabel->GetPos(qualityX, qualityY);
+        const int shift = qualityY - suitY;
+        if (shift > 0) {
+            qualityLabel->SetPos(qualityX, suitY);
+            int x = 0;
+            int y = 0;
+            m_pSoundQualityCombo->GetPos(x, y);
+            m_pSoundQualityCombo->SetPos(x, y - shift);
+        }
+    }
+    vgui2::Panel* effectsLabel = FindChildByName("sfx label", false);
+    vgui2::Panel* musicLabel = FindChildByName("mp3 label", false);
+    if (cse::ui::ControlsSmokedGlass() && effectsLabel && musicLabel) {
+        // The stock file sets the first volume label 2 units right of the others; Smoked keeps one text edge.
+        int musicX = 0;
+        int musicY = 0;
+        int effectsX = 0;
+        int effectsY = 0;
+        musicLabel->GetPos(musicX, musicY);
+        effectsLabel->GetPos(effectsX, effectsY);
+        effectsLabel->SetPos(musicX, effectsY);
+    }
 	int comboX;
 	int comboY;
 	int comboWide;

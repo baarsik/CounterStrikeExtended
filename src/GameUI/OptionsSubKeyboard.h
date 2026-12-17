@@ -36,6 +36,7 @@ protected:
 
 	void OnResetData() override;
 	void OnApplyChanges() override;
+    void PerformLayout() override;
 	void OnCommand( const char* command ) override;
 	void OnKeyCodeTyped( vgui2::KeyCode code ) override;
 	void OnKeyTyped( wchar_t unichar ) override;

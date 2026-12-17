@@ -102,16 +102,21 @@ void RadioImage::Paint() {
         int y = 0;
         GetPos(x, y);
         const int side = vgui2::smoked::Pixels(cse::ui::RadioDiameter);
-        const auto color = !_radioButton->IsEnabled() ? cse::ui::DisabledText :
-            (_radioButton->IsSelected() ? cse::ui::Accent : cse::ui::SecondaryText);
-        constexpr float RingStroke = 1.5f;
-        vgui2::smoked::Circle(x, y, side, vgui2::smoked::ColorOf(color),
-            RingStroke * vgui2::smoked::PixelScale());
+        const bool enabled = _radioButton->IsEnabled();
         if (_radioButton->IsSelected()) {
+            // Selected: a filled accent disc with a dark centre dot, like the check box's filled state.
+            const auto fill = vgui2::smoked::ColorOf(enabled ? cse::ui::Accent : cse::ui::DisabledText);
+            vgui2::smoked::Circle(x, y, side, fill);
             const int dot = vgui2::smoked::Pixels(cse::ui::RadioDotDiameter);
             const int inset = (side - dot) / 2;
-            vgui2::smoked::Circle(x + inset, y + inset, dot, vgui2::smoked::ColorOf(color));
+            vgui2::smoked::Circle(x + inset, y + inset, dot, vgui2::smoked::ColorOf(cse::ui::OnAccentText));
+            return;
         }
+        constexpr float RingStroke = 1.0f;
+        const bool highlighted = enabled && (_radioButton->IsArmed() || _radioButton->HasFocus());
+        vgui2::smoked::Circle(x, y, side, vgui2::smoked::ColorOf(cse::ui::Field));
+        vgui2::smoked::Circle(x, y, side, vgui2::smoked::ColorOf(!enabled ? cse::ui::Edge
+            : (highlighted ? cse::ui::Accent : cse::ui::CheckBoxEdge)), RingStroke * vgui2::smoked::PixelScale());
         return;
     }
     vgui2::IImage* image = _radioButton->IsSelected() ? m_pSelected : m_pDefault;

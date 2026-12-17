@@ -18,6 +18,31 @@ inline constexpr Rgba Text{235, 232, 226, 255};
 inline constexpr Rgba SecondaryText{174, 170, 162, 255};
 inline constexpr Rgba DisabledText{132, 136, 136, 255};
 inline constexpr Rgba Accent{228, 177, 55, 255};
+// The default (Enter) button is filled with the accent; its states brighten and sink like the menu rows.
+inline constexpr Rgba AccentHover{240, 194, 84, 255};
+inline constexpr Rgba AccentPressed{194, 148, 40, 255};
+inline constexpr Rgba OnAccentText{30, 24, 14, 255};
+// Segmented tab rows: a quiet track with a raised pill for the selected page.
+inline constexpr Rgba SegmentSelected{235, 232, 226, 38};
+inline constexpr Rgba SegmentHighlight{255, 255, 255, 30};
+inline constexpr Rgba SegmentSeparator{235, 232, 226, 28};
+// Sliders: a thin track filled with the accent up to a round knob.
+inline constexpr Rgba SliderTrack{235, 241, 243, 46};
+inline constexpr Rgba SliderKnob{238, 235, 229, 255};
+inline constexpr Rgba KnobShadow{0, 0, 0, 96};
+inline constexpr Rgba SliderTick{174, 170, 162, 120};
+inline constexpr int SliderKnobDiameter = 18;
+inline constexpr int SliderTrackHeight = 4;
+inline constexpr int SliderTickHeight = 4;
+inline constexpr int SliderTickGap = 6;
+// Progress bars: a capsule track filled with the accent, like the slider track but thicker.
+inline constexpr int ProgressTrackHeight = 6;
+// Scroll bars have no arrows: a thin pill thumb that thickens while it is dragged or hovered.
+inline constexpr Rgba ScrollThumb{235, 232, 226, 84};
+inline constexpr Rgba ScrollThumbActive{235, 232, 226, 150};
+inline constexpr int ScrollThumbWidth = 6;
+inline constexpr int ScrollThumbActiveWidth = 8;
+inline constexpr int ScrollThumbInset = 2;
 inline constexpr Rgba Content{38, 35, 30, 160};
 inline constexpr Rgba SurfaceFallback{43, 39, 33, 255};
 inline constexpr Rgba Field{38, 35, 30, 154};
@@ -38,8 +63,11 @@ inline constexpr int ControlHeight = 32;
 inline constexpr int RadioDotDiameter = 6;
 inline constexpr int RadioDiameter = 18;
 inline constexpr int RadioTextGap = 10;
-inline constexpr float SurfaceRadius = 10.0f;
-inline constexpr float ControlRadius = 6.0f;
+inline constexpr int CheckBoxSize = 18;
+inline constexpr int CheckBoxRadius = 5;
+inline constexpr Rgba CheckBoxEdge{232, 224, 208, 96};
+inline constexpr float SurfaceRadius = 14.0f;
+inline constexpr float ControlRadius = 8.0f;
 
 // Metrics are authored at 1080 lines and scaled between these bounds by every Smoked painter.
 inline constexpr float ReferenceScreenHeight = 1080.0f;
@@ -70,7 +98,7 @@ inline constexpr int MenuTrailingInset = 16;
 inline constexpr int MenuCascadeTrailingInset = 30;
 inline constexpr int MenuCascadeGutter = 24;
 inline constexpr int MenuImageGap = 4;
-inline constexpr int MenuRowRadius = 4;
+inline constexpr int MenuRowRadius = 6;
 inline constexpr int MenuAccentBarWidth = 3;
 inline constexpr int MenuAccentBarInset = 4;
 inline constexpr int MenuMinimumWidth = 120;
@@ -94,11 +122,22 @@ inline constexpr int GameMenuRowHeight = 48; // Matches the Original game menu's
 inline constexpr int GameMenuPadding = 8;
 inline constexpr int GameMenuTextInset = 20;
 inline constexpr int GameMenuMinimumWidth = 320;
-inline constexpr int GameMenuRowRadius = 6;
+inline constexpr int GameMenuRowRadius = 8;
 inline constexpr int GameMenuAccentBarInset = 10;
 inline constexpr int GameMenuTextHeight = 22;
 inline constexpr MenuMetrics GameMenuMetrics{GameMenuRowHeight, GameMenuPadding, GameMenuTextInset,
     GameMenuMinimumWidth, GameMenuRowRadius, GameMenuAccentBarInset, GameMenuTextHeight, true};
+
+// Right-click menus are compact: body text in short rows, as in a desktop context menu.
+inline constexpr int ContextMenuRowHeight = 28;
+inline constexpr int ContextMenuTextInset = 12;
+inline constexpr int ContextMenuMinimumWidth = 180;
+inline constexpr MenuMetrics ContextMenuMetrics{ContextMenuRowHeight, MenuPadding, ContextMenuTextInset,
+    ContextMenuMinimumWidth, MenuRowRadius, MenuAccentBarInset, BodyTextHeight, false};
+
+// A combo box list continues its field: compact rows in the field's own font.
+inline constexpr MenuMetrics ComboMenuMetrics{ContextMenuRowHeight, MenuPadding, ContextMenuTextInset,
+    MenuMinimumWidth, MenuRowRadius, MenuAccentBarInset, 0, false};
 
 // Pressed menu rows sink below the glaze instead of brightening.
 inline constexpr Rgba MenuPressed{12, 11, 9, 115};
@@ -107,6 +146,8 @@ inline constexpr int ComboButtonSize = 24;
 inline constexpr int ComboButtonInset = 4;
 inline constexpr int ComboDropDownGap = 4;
 inline constexpr int FieldTextInset = 12;
+// Space above and below a tooltip's text; its sides use FieldTextInset.
+inline constexpr int TooltipTextPadding = 8;
 
 inline constexpr int ContentGap = 12;
 inline constexpr int ActionButtonWidth = 88;
@@ -216,7 +257,8 @@ struct SpectatorRailLayout {
     BackdropRect camera;
 };
 
-inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall) {
+// Without a health readout (free look, or a target without details) the player field takes its place.
+inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall, bool withHealth = true) {
     width = (std::max)(0, width);
     height = (std::max)(0, height);
     fontTall = (std::max)(1, fontTall);
@@ -241,15 +283,16 @@ inline SpectatorRailLayout SpectatorRail(int width, int height, int fontTall) {
     const int centerWide = (std::min)(right - left, fontTall * PlayerGroupCells);
     const int center = (std::clamp)((width - centerWide) / 2, left, right - centerWide);
     const int arrowWide = (std::min)(tall, centerWide / 6);
-    const int healthWide = (std::min)(fontTall * HealthTextCells, centerWide / 3);
-    const int nameWide = (std::max)(0, centerWide - arrowWide - arrowWide - healthWide - centerGap * 3);
+    const int healthWide = withHealth ? (std::min)(fontTall * HealthTextCells, centerWide / 3) : 0;
+    const int healthGap = withHealth ? centerGap : 0;
+    const int nameWide = (std::max)(0, centerWide - arrowWide - arrowWide - healthWide - centerGap * 2 - healthGap);
     SpectatorRailLayout result{};
     result.surface = {margin, (std::max)(0, y - centerGap), (std::max)(0, width - margin - margin),
         (std::min)(height - margin - (std::max)(0, y - centerGap), tall + centerGap * 2)};
     result.settings = {margin + gap, y, (std::max)(0, settingsWide - gap), tall};
     result.previous = {center, y, arrowWide, tall};
     result.player = {center + arrowWide + centerGap, y, nameWide, tall};
-    result.health = {result.player.x + nameWide + centerGap, y, healthWide, tall};
+    result.health = {result.player.x + nameWide + healthGap, y, healthWide, tall};
     result.next = {result.health.x + healthWide + centerGap, y, arrowWide, tall};
     result.camera = {width - margin - cameraWide, y, (std::max)(0, cameraWide - gap), tall};
     return result;

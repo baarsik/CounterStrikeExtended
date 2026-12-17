@@ -10,6 +10,7 @@
 // $NoKeywords: $
 //=============================================================================
 
+#include "SmokedGlass.h"
 #include "Slider.h"
 
 #include "TextImage.h"
@@ -24,6 +25,11 @@
 #include <stdio.h>
 
 using namespace vgui2;
+
+namespace {
+// Space between the Smoked tick marks and the range captions under them.
+constexpr int SmokedCaptionGap = 2;
+}
 
 //-----------------------------------------------------------------------------
 // Purpose: Create a slider bar with ticks underneath it
@@ -170,6 +176,7 @@ void Slider::SetButtonOffset( int offset )
 void Slider::SetThumbWidth( int width )
 {
 	_nobSize = (float)width;
+    _explicitThumbWidth = width;
 }
 
 //-----------------------------------------------------------------------------
@@ -192,6 +199,18 @@ void Slider::GetTrackRect( int& x, int& y, int& width, int& height )
 	float trackWidth = (float)wide - _nobSize;
 	width = (int)trackWidth;
 	height = GetProportionalScaledValue( 4 );
+    if (cse::ui::ControlsSmokedGlass() && _leftCaption) {
+        // The proportional track offset grows faster than the Smoked knob, ticks and captions under it: on short
+        // screens raise the track so the captions stay inside the slider instead of being clipped.
+        int captionWide = 0;
+        int captionTall = 0;
+        _leftCaption->GetContentSize(captionWide, captionTall);
+        const int radius = smoked::Pixels(cse::ui::SliderKnobDiameter) / 2;
+        const int below = radius + smoked::Pixels(cse::ui::SliderTickGap) + smoked::Pixels(cse::ui::SliderTickHeight) +
+            smoked::Pixels(SmokedCaptionGap) + captionTall;
+        const int centre = (std::max)(radius, (std::min)(y + height / 2, tall - below));
+        y = centre - height / 2;
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -350,6 +369,19 @@ void Slider::DrawTicks()
 {
 	int x, y, wide, tall;
 	GetTrackRect( x, y, wide, tall );
+    if (cse::ui::ControlsSmokedGlass()) {
+        const int top = y + tall / 2 + smoked::Pixels(cse::ui::SliderKnobDiameter) / 2 +
+            smoked::Pixels(cse::ui::SliderTickGap);
+        const int tickHeight = smoked::Pixels(cse::ui::SliderTickHeight);
+        const float leftPixel = _nobSize * 0.5f;
+        const float pixelsPerTick = m_nNumTicks > 0 ? static_cast<float>(wide) / m_nNumTicks : 0.0f;
+        surface()->DrawSetColor(smoked::ColorOf(IsEnabled() ? cse::ui::SliderTick : cse::ui::Edge));
+        for (int tick = 0; tick <= m_nNumTicks; ++tick) {
+            const int pixel = static_cast<int>(std::lround(tick * pixelsPerTick + leftPixel));
+            surface()->DrawFilledRect(pixel, top, pixel + 1, top + tickHeight);
+        }
+        return;
+    }
 	// Figure out how to draw the ticks
 	GetPaintSize( wide, tall );
 	y += (int)_nobSize;
@@ -395,7 +427,19 @@ void Slider::DrawTickLabels()
 	GetTrackRect( x, y, wide, tall );
 	// Figure out how to draw the ticks
 	GetPaintSize( wide, tall );
-	y += GetProportionalScaledValue( 12 );
+    if (cse::ui::ControlsSmokedGlass()) {
+        int trackX = 0;
+        int trackY = 0;
+        int trackWide = 0;
+        int trackTall = 0;
+        GetTrackRect(trackX, trackY, trackWide, trackTall);
+        // Captions sit under the tick marks instead of a fixed resource offset that the larger knob would cover.
+        y = trackY + trackTall / 2 + smoked::Pixels(cse::ui::SliderKnobDiameter) / 2 +
+            smoked::Pixels(cse::ui::SliderTickGap) + smoked::Pixels(cse::ui::SliderTickHeight) +
+            smoked::Pixels(SmokedCaptionGap);
+    } else {
+        y += GetProportionalScaledValue( 12 );
+    }
 	IScheme* panelScheme = scheme()->GetIScheme( GetScheme() );
 	surface()->DrawSetTextColor( GetSchemeColor( IsEnabled() ? "SliderTickColor" : "DisabledFgColor1", panelScheme ) );
 	if ( _leftCaption )
@@ -421,6 +465,19 @@ void Slider::DrawNob()
 {
 	int x, y, wide, tall;
 	GetTrackRect( x, y, wide, tall );
+    if (cse::ui::ControlsSmokedGlass()) {
+        const int diameter = smoked::Pixels(cse::ui::SliderKnobDiameter);
+        const int left = (_nobPos[0] + _nobPos[1] - diameter) / 2;
+        const int top = y + tall / 2 - diameter / 2;
+        constexpr int ShadowOffset = 1;
+        smoked::Circle(left, top + ShadowOffset, diameter, smoked::ColorOf(cse::ui::KnobShadow));
+        smoked::Circle(left, top, diameter, smoked::ColorOf(IsEnabled() ? cse::ui::SliderKnob : cse::ui::DisabledText));
+        if (HasFocus() && IsEnabled()) {
+            constexpr float FocusStroke = 2.0f;
+            smoked::Circle(left, top, diameter, smoked::ColorOf(cse::ui::Accent), FocusStroke);
+        }
+        return;
+    }
 	surface()->DrawSetColor( GetFgColor() );
 	int halfHeight = GetProportionalScaledValue( 16 ) / 2;
 	surface()->DrawFilledRect( _nobPos[0], y + tall / 2 - halfHeight, _nobPos[1], y + tall / 2 + halfHeight );
@@ -467,15 +524,24 @@ void Slider::PerformLayout()
 void Slider::ApplySchemeSettings( IScheme* panelScheme )
 {
 	BaseClass::ApplySchemeSettings( panelScheme );
+    // The Smoked knob is a circle wider than the legacy thumb; size the thumb to it so the knob is never clipped.
+    _nobSize = cse::ui::ControlsSmokedGlass() ? static_cast<float>(smoked::Pixels(cse::ui::SliderKnobDiameter))
+        : static_cast<float>(_explicitThumbWidth > 0 ? _explicitThumbWidth : GetProportionalScaledValue( 8 ));
+    RecomputeNobPosFromValue();
 	SetFgColor( GetSchemeColor( "Slider/SliderFgColor", panelScheme ) );
 	// this line is useful for debugging
 	//SetBgColor(GetSchemeColor("Slider/SliderBgColor"));
 	_sliderBorder = panelScheme->GetBorder( "ButtonBorder" );
 	_insetBorder = panelScheme->GetBorder( "ButtonDepressedBorder" );
+	HFont captionFont = panelScheme->GetFontEx( "DefaultVerySmall", IsProportional(), IsHDProportional() );
+    if (cse::ui::ControlsSmokedGlass()) {
+        constexpr int CaptionTextHeight = cse::ui::SmallTextHeight;
+        captionFont = smoked::TextFont(this, panelScheme, captionFont, true, smoked::Pixels(CaptionTextHeight));
+    }
 	if ( _leftCaption )
-		_leftCaption->SetFont( panelScheme->GetFontEx( "DefaultVerySmall", IsProportional(), IsHDProportional() ) );
+		_leftCaption->SetFont( captionFont );
 	if ( _rightCaption )
-		_rightCaption->SetFont( panelScheme->GetFontEx( "DefaultVerySmall", IsProportional(), IsHDProportional() ) );
+		_rightCaption->SetFont( captionFont );
 }
 
 //-----------------------------------------------------------------------------
@@ -527,9 +593,21 @@ const char* Slider::GetDescription()
 //-----------------------------------------------------------------------------
 void Slider::PaintBackground()
 {
-	BaseClass::PaintBackground();
 	int x, y, wide, tall;
 	GetTrackRect( x, y, wide, tall );
+    if (cse::ui::ControlsSmokedGlass()) {
+        // No plate: the track runs between the knob's centre positions and fills with the accent up to the knob.
+        const int trackTall = smoked::Pixels(cse::ui::SliderTrackHeight);
+        const int left = static_cast<int>(_nobSize * 0.5f);
+        const int top = y + tall / 2 - trackTall / 2;
+        const float radius = trackTall * 0.5f;
+        smoked::Fill(left, top, wide, trackTall, radius, smoked::ColorOf(cse::ui::SliderTrack));
+        const int filled = (_nobPos[0] + _nobPos[1]) / 2 - left;
+        smoked::Fill(left, top, (std::clamp)(filled, 0, wide), trackTall, radius,
+            smoked::ColorOf(IsEnabled() ? cse::ui::Accent : cse::ui::DisabledText));
+        return;
+    }
+	BaseClass::PaintBackground();
 	IScheme* panelScheme = scheme()->GetIScheme( GetScheme() );
 	surface()->DrawSetColor( GetSchemeColor( "SliderTrackColor", panelScheme ) );
 	surface()->DrawFilledRect( x, y, x + wide, y + tall );

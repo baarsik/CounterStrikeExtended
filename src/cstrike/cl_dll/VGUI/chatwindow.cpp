@@ -345,7 +345,7 @@ public:
 
     void Send() {
         wchar_t wide[MaximumChatBytes + 1];
-        entry_->GetText(wide, sizeof(wide));
+        entry_->GetText(wide, static_cast<int>(std::size(wide)));
         if (wide[0]) {
             RememberSent(wide);
             char text[MaximumChatBytes * MaximumUtf8BytesPerCharacter + 1];
@@ -387,7 +387,7 @@ public:
                 return;
             }
             wchar_t current[MaximumChatBytes + 1];
-            entry_->GetText(current, sizeof(current));
+            entry_->GetText(current, static_cast<int>(std::size(current)));
             draft_ = current;
             recall_ = count - 1;
         } else {
@@ -745,7 +745,7 @@ void ChatEntry::OnKeyCodeTyped(vgui2::KeyCode code) {
 void ChatEntry::InsertChar(wchar_t character) {
     if (static_cast<unsigned long>(character) >= FirstPrintableCharacter) {
         wchar_t text[MaximumChatBytes + 1];
-        GetText(text, sizeof(text));
+        GetText(text, static_cast<int>(std::size(text)));
         int bytes = Utf8Bytes(character);
         for (const wchar_t* scan = text; *scan; ++scan) {
             bytes += Utf8Bytes(*scan);

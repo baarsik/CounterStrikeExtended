@@ -15,6 +15,7 @@
 #include "Menu.h"
 #include "RichText.h"
 #include "TextEntry.h"
+#include "../vgui2/controls/SmokedGlass.h"
 #include "IBaseUI.h"
 #include "igameuifuncs.h"
 #include "filesystem.h"
@@ -322,6 +323,30 @@ void CGameConsoleDialog::PerformLayout()
 	m_pEntry->SetBorder( scheme->GetBorder( "DepressedButtonBorder" ) );
 	m_pHistory->SetBorder( scheme->GetBorder( "DepressedButtonBorder" ) );
 
+    if (cse::ui::ControlsSmokedGlass()) {
+        // Smoked: the history fills the client area above a row with the entry and a Submit sized to its caption.
+        using vgui2::smoked::Pixels;
+        constexpr int MinimumSubmitWidth = 96;
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        GetClientArea(x, y, width, height);
+        const int gap = Pixels(cse::ui::ContentGap);
+        const int rowTall = Pixels(cse::ui::ControlHeight);
+        const int padding = Pixels(cse::ui::FieldTextInset);
+        int captionWide = 0;
+        int captionTall = 0;
+        m_pSubmit->GetContentSize(captionWide, captionTall);
+        const int submitWide = (std::max)(Pixels(MinimumSubmitWidth), captionWide + padding + padding);
+        const int rowTop = y + height - rowTall;
+        m_pHistory->SetBounds(x, y, width, (std::max)(0, rowTop - gap - y));
+        m_pEntry->SetBounds(x, rowTop, (std::max)(0, width - submitWide - gap), rowTall);
+        m_pSubmit->SetBounds(x + width - submitWide, rowTop, submitWide, rowTall);
+        UpdateCompletionListPosition();
+        return;
+    }
+
 	// layout controls
 	int wide, tall;
 	GetSize( wide, tall );
@@ -520,12 +545,15 @@ void CGameConsoleDialog::DumpConsoleTextToFile()
 	if ( file )
 	{
 		wchar_t text[512];
-		char ansi[512];
+        // Each chunk holds one character less than the buffer, and a character takes up to four UTF-8 bytes.
+        constexpr int ChunkCharacters = static_cast<int>(sizeof(text) / sizeof(text[0])) - 1;
+        constexpr int MaximumUtf8Bytes = 4;
+        char ansi[ChunkCharacters * MaximumUtf8Bytes + 1];
 		int offset = 0;
 		for ( ;; )
 		{
 			m_pHistory->GetText( offset, text, sizeof( text ) );
-			offset += sizeof( text ) / sizeof( text[0] );
+            offset += ChunkCharacters;
 			if ( !text[0] )
 				break;
 
@@ -619,8 +647,10 @@ void CGameConsoleDialog::AddToHistory( const char* commandText, const char* extr
 #ifdef _MSC_VER
 #pragma warning( suppress: 6053 )
 #endif
-		if ( command[strlen( command ) - 1] == ' ' )
-			command[strlen( command ) - 1] = 0;
+        const size_t length = strlen(command);
+        if (length > 0 && command[length - 1] == ' ') {
+            command[length - 1] = 0;
+        }
 	}
 
 	// strip the quotes off the extra text

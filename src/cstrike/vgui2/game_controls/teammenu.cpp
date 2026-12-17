@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "teammenu.h"
+#include "../../../public/vgui_background_controls.h"
 #include "../../../vgui2/controls/ScrollBar.h"
 #include "../../../vgui2/controls/Button.h"
 #include "../../../vgui2/controls/RichText.h"
@@ -98,8 +99,17 @@ void CTeamMenu::OnTeamButton( int team )
 
 void CTeamMenu::ApplySchemeSettings( vgui2::IScheme* scheme )
 {
+    const bool restyled = cse::ui::ControlsStyleChanged(this);
 	vgui2::Frame::ApplySchemeSettings( scheme );
 	m_pMapInfo->SetFgColor( GetSchemeColor("MapDescriptionText", Color(255, 255, 255, 0), scheme) );
+    if (restyled && m_bMapPageLoaded) {
+        // The briefing keeps the text colour it had when it was set, and its scroll offset belongs to the old
+        // layout; set it again in the new style's colour and show it from the top, as a cold start does.
+        const std::string map = m_mapPageName;
+        InvalidateMapPage();
+        LoadMapPage(map.c_str());
+        m_pMapInfo->GotoTextStart();
+    }
 }
 
 void CTeamMenu::Activate() {

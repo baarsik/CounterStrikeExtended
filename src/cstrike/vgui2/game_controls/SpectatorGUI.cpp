@@ -281,6 +281,7 @@ public:
 	CRightButton*	m_pRightButton;
 	bool			m_bChooseTeamCommand;
 	KeyCode			m_iChooseTeamKey;
+    void SetHealthVisible(bool visible);
     Label* m_pHealthLabel = nullptr;
     cse::ui::BackdropRect m_originalControlBounds[5]{};
     bool m_layoutReady = false;
@@ -358,7 +359,7 @@ void CBottomBar::PerformLayout() {
     }
     const HFont font = m_pHealthLabel->GetFont();
     const int fontTall = surface()->GetFontTall(font);
-    const auto rail = cse::ui::SpectatorRail(GetWide(), GetTall(), fontTall);
+    const auto rail = cse::ui::SpectatorRail(GetWide(), GetTall(), fontTall, m_pHealthLabel->IsVisible());
     const cse::ui::BackdropRect bounds[]{rail.settings, rail.previous, rail.player, rail.next, rail.camera};
     for (std::size_t index = 0; index < std::size(controls); ++index) {
         controls[index]->SetBounds(bounds[index].x, bounds[index].y, bounds[index].width, bounds[index].height);
@@ -379,7 +380,8 @@ void CBottomBar::PaintBackground() {
         return;
     }
     const HFont font = m_pHealthLabel->GetFont();
-    const auto rail = cse::ui::SpectatorRail(GetWide(), GetTall(), surface()->GetFontTall(font));
+    const bool withHealth = m_pHealthLabel->IsVisible();
+    const auto rail = cse::ui::SpectatorRail(GetWide(), GetTall(), surface()->GetFontTall(font), withHealth);
     smoked::Surface(this, rail.surface);
     const int dividerTop = rail.settings.y + rail.settings.height / 4;
     const int dividerHeight = rail.settings.height / 2;
@@ -390,6 +392,9 @@ void CBottomBar::PaintBackground() {
     const int dividers[]{rail.settings.x + rail.settings.width + inset,
         rail.health.x - smoked::Pixels(HealthDividerOffset), rail.camera.x - inset};
     for (const int divider : dividers) {
+        if (divider == dividers[1] && !withHealth) {
+            continue;
+        }
         smoked::Fill(divider, dividerTop, 1, dividerHeight, 0, smoked::ColorOf(cse::ui::Edge));
     }
     if (m_teamNumber > 0) {
@@ -410,11 +415,19 @@ void CBottomBar::SetTarget(const SpectatorPlayerText& target, const wchar_t* fal
         const std::wstring health = target.withDetail
             ? std::wstring(healthWord ? healthWord : L"Health") + L" " + target.detail : L"";
         m_pHealthLabel->SetText(health.c_str());
-        m_pHealthLabel->SetVisible(target.withDetail);
+        SetHealthVisible(target.withDetail);
     } else {
         m_teamNumber = 0;
         m_pPlayerList->TextEntry::SetText(fallback);
-        m_pHealthLabel->SetVisible(false);
+        SetHealthVisible(false);
+    }
+}
+
+void CBottomBar::SetHealthVisible(bool visible) {
+    if (m_pHealthLabel->IsVisible() != visible) {
+        m_pHealthLabel->SetVisible(visible);
+        // The rail gives the player field the health slot while the readout is hidden.
+        InvalidateLayout(false, false);
     }
 }
 
@@ -532,7 +545,7 @@ int CBottomBar::PlayerAddItem( int itemID, wchar_t* text, KeyValues* data )
 
 void CBottomBar::SetPlayerText( const wchar_t* text )
 {
-    m_pHealthLabel->SetVisible(false);
+    SetHealthVisible(false);
     m_teamNumber = 0;
 	int length = (int)wcslen( text ) + 1;
 	CUtlVector<char> ansiText;
