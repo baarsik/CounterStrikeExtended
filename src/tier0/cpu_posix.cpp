@@ -87,10 +87,9 @@ int64 CalculateCPUFreq()
 		usleep( CPU_FREQUENCY_SAMPLE_MICROSECONDS );
 		gettimeofday( &end.m_TimeVal, NULL );
 
-		usecSpan = (int64)MICROSECONDS_PER_SECOND * (int64)start.m_TimeVal.tv_sec
-			- (int64)end.m_TimeVal.tv_usec
-			+ (int64)start.m_TimeVal.tv_usec
-			- (int64)MICROSECONDS_PER_SECOND * (int64)end.m_TimeVal.tv_sec;
+		// Elapsed time is end minus start; the reversed span made every sample negative.
+		usecSpan = (int64)MICROSECONDS_PER_SECOND * ( (int64)end.m_TimeVal.tv_sec - (int64)start.m_TimeVal.tv_sec )
+			+ (int64)end.m_TimeVal.tv_usec - (int64)start.m_TimeVal.tv_usec;
 		freq = (int64)( (double)( __rdtsc() - startTick ) / ( (double)usecSpan / (double)MICROSECONDS_PER_SECOND ) );
 
 		if ( llabs( period1 - period3 ) <= FREQUENCY_TOLERANCE_HZ
