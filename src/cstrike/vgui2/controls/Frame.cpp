@@ -1397,7 +1397,10 @@ void Frame::PerformLayout()
             }
         }
         _captionGrip->SetBounds(inset, 0, (std::max)(0, wide - inset - inset), header);
-        _menuButton->SetBounds(inset, top, side, side);
+        // Alerts have no window menu, as their title is centred over the message.
+        const bool alert = !IsSizeable() && !_closeButton->IsVisible() && !_minimizeButton->IsVisible() &&
+            !_maximizeButton->IsVisible() && !_minimizeToSysTrayButton->IsVisible();
+        _menuButton->SetBounds(inset, top, alert ? 0 : side, alert ? 0 : side);
         int right = wide - inset;
         for (FrameButton* button : {_closeButton, _minimizeToSysTrayButton, _maximizeButton, _minimizeButton}) {
             if (button->IsVisible()) {
@@ -1608,7 +1611,13 @@ void Frame::PaintBackground()
             int clientTall = 0;
             GetClientArea(clientX, clientY, clientWide, clientTall);
             int titleX = smoked::Pixels(cse::ui::WindowInset);
-            if (_menuButton->IsVisible()) {
+            if (_menuButton->IsVisible() && _menuButton->GetWide() == 0) {
+                // An alert (see PerformLayout): centre the title.
+                int titleWide = 0;
+                int titleTall = 0;
+                _title->GetContentSize(titleWide, titleTall);
+                titleX = (std::max)(titleX, (wide - titleWide) / 2);
+            } else if (_menuButton->IsVisible()) {
                 int buttonX = 0;
                 int buttonY = 0;
                 _menuButton->GetPos(buttonX, buttonY);
