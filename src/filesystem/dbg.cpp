@@ -163,7 +163,6 @@ void _LogFunctionTraceMaxTime( const char* pFunctionName, double startTime, doub
 
 #ifndef _WIN32
 extern "C" int __wrap___lxstat( int __ver, const char* __filename, struct stat* __stat_buf );
-extern "C" int __xmknod( int __ver, const char* path, mode_t mode, dev_t* dev );
 #endif
 
 CPerformanceCounter::CPerformanceCounter()
@@ -215,8 +214,4 @@ extern "C" int __lstat( const char* __filename, struct stat* __stat_buf )
 	return __wrap___lxstat( FS_LINUX_STAT_VERSION, __filename, __stat_buf );
 }
 
-extern "C" int mknod( const char* path, mode_t mode, dev_t dev )
-{
-	return __xmknod( FS_LINUX_DEVICE_VERSION, path, mode, &dev );
-}
 #endif

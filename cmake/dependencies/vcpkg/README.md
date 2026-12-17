@@ -32,9 +32,10 @@ iconv/NLS/tools. Source archive SHA512 and recipe/patch SHA256 values are in
 The pinned recipes verify downloaded source archives before extracting them.
 
 Prefixes built from this manifest are committed for Windows x64
-(`src/external/installed/x64-windows-static-md`) and macOS ARM64
-(`src/external/installed/cse-arm64-macos`); native configures use them by default.
-Both pass the audit below. Rebuild and replace a prefix only when these pins change,
+(`src/external/installed/x64-windows-static-md`), macOS ARM64
+(`src/external/installed/cse-arm64-macos`) and Linux x86-64
+(`src/external/installed/cse-x64-linux`); native configures use them by default.
+All three pass the audit below. Rebuild and replace a prefix only when these pins change,
 and keep the vcpkg root, `--x-buildtrees-root`, `--x-packages-root` and
 `--x-install-root` outside any user home path, since archive debug information
 records them. The x86 prefix also builds fontconfig, without the manifest's
@@ -55,7 +56,13 @@ build/native-vcpkg/vcpkg install --triplet cse-arm64-macos --overlay-triplets=cm
 ```
 
 On macOS, the pinned gperf recipe requires `autoconf`, `autoconf-archive`,
-`automake` and `libtool` host tools. Windows uses `bootstrap-vcpkg.bat` and
+`automake` and `libtool` host tools. Linux uses `--triplet cse-x64-linux` and also
+needs `nasm` for libvpx. On an ARM64 Linux host, vcpkg cross-compiles with the
+`x86_64-linux-gnu` GCC packages; let vcpkg fetch its pinned CMake rather than setting
+`VCPKG_FORCE_SYSTEM_BINARIES`, since CMake 3.28 exports libpng's system include
+directory as a relative path that the build rejects. The bundled Linux prefix was built
+on Ubuntu 24.04 with GCC 13, so its FreeType and fontconfig archives need glibc 2.38+;
+supporting older distributions means rebuilding it, and the runtime, against an older sysroot. Windows uses `bootstrap-vcpkg.bat` and
 `vcpkg.exe`, with `x64-windows-static-md` or `arm64-windows-static-md`. The Windows
 triplets preserve static dependency libraries and DLL CRTs (`/MD`, `/MDd`). Both
 Debug and Release are built. Do not set `VCPKG_BUILD_TYPE` to remove one.

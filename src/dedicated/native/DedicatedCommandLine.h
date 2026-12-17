@@ -13,7 +13,12 @@ class DedicatedCommandLine {
     bool Parse(int argc, const char* const* argv, std::string& error) {
         std::string encoded;
         std::vector<std::string> arguments;
+#if defined(__APPLE__)
         bool console = false;
+#else
+        // Linux has no standalone GUI; like hlds_linux it always uses the text console.
+        bool console = true;
+#endif
         if (argc <= 0 || !argv) {
             error = "Missing executable argument";
             return false;

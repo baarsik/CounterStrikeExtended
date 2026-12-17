@@ -21,7 +21,7 @@ def run(arguments, expected=0):
 def check(provider, target):
     target_os, architecture = target.split('-')
     lock = json.loads((ROOT / 'tools/qualification/fixtures/steam/lock.json').read_text())
-    profile = lock['windows_x64' if target == 'windows-x64' else 'macos_arm64']['runtime']
+    profile = lock[f'{target_os}_{architecture}']['runtime']
     expected = profile['sha256']
     if hashlib.sha256(provider.read_bytes()).hexdigest() != expected:
         raise ValueError('Explicit provider does not match the selected pin')
@@ -77,6 +77,6 @@ cse_link_steam(native_policy_probe Release "${CSE_SDK_DIR}/lib/public/steam_api.
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--provider', required=True, type=Path)
-    parser.add_argument('--target', required=True, choices=['windows-x64', 'macos-arm64'])
+    parser.add_argument('--target', required=True, choices=['windows-x64', 'macos-arm64', 'linux-x64'])
     arguments = parser.parse_args()
     check(arguments.provider, arguments.target)

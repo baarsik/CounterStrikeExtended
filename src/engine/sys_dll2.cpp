@@ -19,7 +19,7 @@ cse::NativeGameInitState cse::nativeGameInit;
 #endif
 
 #include "../common/NativeEngineMemory.h"
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
 #include "../public/native_engine_arguments.h"
 #endif
 
@@ -388,7 +388,7 @@ void Sys_ShutdownArgv()
 
 void Sys_InitArgv( char* commandLine )
 {
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
     static_assert(MAX_NUM_ARGVS == cse::native_arguments::ArgumentCapacity,
         "Native encoded argument limit must match the real engine argv storage");
     for (bool& quoted : cse::native_arguments::QuotedArguments) {
@@ -458,7 +458,7 @@ void Sys_InitArgv( char* commandLine )
 
 void Sys_InitMemory()
 {
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
     namespace memory = cse_native_engine_memory;
     int bytes = host_parms.memsize;
     const int parameter = COM_CheckParm("-heapsize");
@@ -539,7 +539,7 @@ void Sys_InitMemory()
 
 void Sys_ShutdownMemory()
 {
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
     if (host_parms.membase && cache_head.next) {
         // Cache users can live outside the hunk (notably mod_known). Retire
         // their data pointers while the linked cache headers still exist.
@@ -1772,14 +1772,10 @@ void Sys_InitMemory()
 
 void Sys_ShutdownMemory()
 {
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
     cse_native_engine_memory::ReleaseHeap(host_parms.membase, host_parms.memsize);
 #else
-#if defined( _WIN32 )
 	GlobalFree( host_parms.membase );
-#else
-	std::free( host_parms.membase );
-#endif
 	host_parms.membase = nullptr;
 	host_parms.memsize = 0;
 #endif

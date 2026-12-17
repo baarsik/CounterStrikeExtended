@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <limits>
 
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
 #include <unistd.h>
 #endif
 
@@ -91,7 +91,7 @@ inline PhysicalMemory ClassifyPhysicalMemory(std::int64_t pages, std::int64_t pa
     return {QueryStatus::Known, count * size};
 }
 
-#if defined(__APPLE__) && !defined(_WIN32)
+#if !defined(_WIN32)
 inline PhysicalMemory QueryPhysicalMemory() noexcept {
     // Use the actual SDK names and full-width return values. Both queries retain
     // their original order even when the first result is unavailable.

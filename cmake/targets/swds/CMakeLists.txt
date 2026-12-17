@@ -459,6 +459,8 @@ target_compile_features(swds PRIVATE cxx_std_17)
 target_compile_options(swds PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
 if(APPLE)
   target_compile_definitions(swds PRIVATE OSX POSIX)
+else()
+  target_compile_definitions(swds PRIVATE POSIX)
 endif()
 if(APPLE)
   target_link_options(swds PRIVATE "-Wl,-no_deduplicate")
@@ -1096,6 +1098,10 @@ set_property(SOURCE "${CSE_SDK_DIR}/engine/VGUI_EngineSurfaceWrap.cpp" APPEND PR
 endif()
 target_link_libraries(swds PRIVATE vgui)
 cse_runtime_directory(swds "")
+if(CSE_TARGET_OS STREQUAL linux)
+  # The original Linux VGUI2 font backend matches fonts through fontconfig.
+  cse_link_linux_fonts(swds Fontconfig::Fontconfig)
+endif()
 
 # Shared image codec uses the same CRT as this module.
 cse_link_webp(swds)

@@ -74,6 +74,20 @@ if(APPLE)
   target_sources(hlds PRIVATE "${CSE_SDK_DIR}/dedicated/native/TextConsolePosix.cpp")
   target_sources(hlds PRIVATE "${CSE_SDK_DIR}/launcher/native/MacRuntimeSession.cpp")
   target_sources(hlds PRIVATE "${CSE_SDK_DIR}/launcher/native/VGui1HostImageOwner.cpp")
+elseif(CSE_TARGET_OS STREQUAL linux)
+  # Linux runs the text console only and loads its cohort like the Windows host.
+  set_property(SOURCE "${CSE_SDK_DIR}/dedicated/sys_ded.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  set_property(SOURCE "${CSE_SDK_DIR}/common/TextConsoleWin32.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  set_property(SOURCE "${CSE_SDK_DIR}/dedicated/AdminServer.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  set_property(SOURCE "${CSE_SDK_DIR}/dedicated/CreateMultiplayerGameServerPage.cpp" PROPERTY HEADER_FILE_ONLY TRUE)
+  target_sources(hlds PRIVATE
+    "${CSE_SDK_DIR}/dedicated/native/main.cpp"
+    "${CSE_SDK_DIR}/dedicated/native/DedicatedSession.cpp"
+    "${CSE_SDK_DIR}/dedicated/native/DedicatedModuleSetLinux.cpp"
+    "${CSE_SDK_DIR}/dedicated/native/NativeGuiUnavailable.cpp"
+    "${CSE_SDK_DIR}/dedicated/native/Signals.cpp"
+    "${CSE_SDK_DIR}/dedicated/native/TextConsolePosix.cpp"
+  )
 endif()
 if(APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 8)
   target_sources(hlds PRIVATE "${CSE_SDK_DIR}/launcher/native/SocketImageOwner.cpp")

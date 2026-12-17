@@ -99,6 +99,19 @@ function(cse_load_native_third_party)
   find_package(Vorbis CONFIG REQUIRED GLOBAL PATHS "${prefix}/share/Vorbis" NO_DEFAULT_PATH)
   find_package(unofficial-libvpx CONFIG REQUIRED GLOBAL PATHS "${prefix}/share/unofficial-libvpx" NO_DEFAULT_PATH)
   find_package(unofficial-libwebm CONFIG REQUIRED GLOBAL PATHS "${prefix}/share/unofficial-libwebm" NO_DEFAULT_PATH)
+  if(CSE_TARGET_OS STREQUAL linux)
+    # The Linux VGUI2 font backend uses fontconfig. Its vcpkg wrapper needs the vcpkg
+    # toolchain, so resolve both archives explicitly, as for BZip2.
+    find_library(CSE_FONTCONFIG_LIBRARY_RELEASE NAMES fontconfig PATHS "${prefix}/lib" NO_DEFAULT_PATH REQUIRED)
+    find_library(CSE_FONTCONFIG_LIBRARY_DEBUG NAMES fontconfig PATHS "${prefix}/debug/lib" NO_DEFAULT_PATH REQUIRED)
+    add_library(Fontconfig::Fontconfig STATIC IMPORTED GLOBAL)
+    set_target_properties(Fontconfig::Fontconfig PROPERTIES
+      IMPORTED_CONFIGURATIONS "RELEASE;DEBUG"
+      IMPORTED_LOCATION_RELEASE "${CSE_FONTCONFIG_LIBRARY_RELEASE}"
+      IMPORTED_LOCATION_DEBUG "${CSE_FONTCONFIG_LIBRARY_DEBUG}"
+      INTERFACE_INCLUDE_DIRECTORIES "${prefix}/include"
+      INTERFACE_LINK_LIBRARIES "Freetype::Freetype;expat::expat")
+  endif()
 
   set(libraries ZLIB::ZLIB BZip2::BZip2 PNG::PNG unofficial::brotli::brotlienc
     unofficial::brotli::brotlidec expat::expat Freetype::Freetype Ogg::ogg

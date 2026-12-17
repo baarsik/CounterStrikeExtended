@@ -1,4 +1,4 @@
-#if defined(__APPLE__)
+#if !defined(_WIN32)
 // Native consumers and the source-built provider share one class contract.
 #include "../lib-src/vgui/include/VGUI_TextGrid.h"
 #else

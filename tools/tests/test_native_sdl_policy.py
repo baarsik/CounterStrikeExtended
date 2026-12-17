@@ -1,4 +1,4 @@
-"""The dedicated launcher selects SDL3 on native POSIX targets only."""
+"""The dedicated launcher selects SDL3 for its macOS GUI only; Linux runs the text console."""
 from pathlib import Path
 import sys
 import unittest
@@ -14,7 +14,7 @@ class NativeSdlPolicyTests(unittest.TestCase):
             for target_os, architecture, expected in (('windows', 'x86', False),
                                                        ('windows', 'x64', False),
                                                        ('macos', 'arm64', True),
-                                                       ('linux', 'x64', True)):
+                                                       ('linux', 'x64', False)):
                 with self.subTest(configuration=configuration, target_os=target_os, architecture=architecture):
                     data = query_target(ROOT, 'hlds', configuration, target_os, architecture)
                     self.assertEqual(any('sdl3' in item.lower() for item in data['link_libraries']), expected)

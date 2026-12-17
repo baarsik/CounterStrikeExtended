@@ -8,7 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -82,6 +84,7 @@ bool DedicatedSession::Open(int argc, const char* const* argv, std::string& erro
     activeSession = this;
     stop_ = false;
     restart_ = false;
+#if defined(__APPLE__)
     std::uint32_t bytes = 0;
     _NSGetExecutablePath(nullptr, &bytes);
     std::vector<char> path(bytes);
@@ -91,6 +94,9 @@ bool DedicatedSession::Open(int argc, const char* const* argv, std::string& erro
         return false;
     }
     char* canonical = realpath(path.data(), nullptr);
+#else
+    char* canonical = realpath("/proc/self/exe", nullptr);
+#endif
     if (!canonical) {
         error = "Cannot canonicalize dedicated executable";
         Close();

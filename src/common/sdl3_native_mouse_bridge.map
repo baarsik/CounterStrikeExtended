@@ -1,0 +1,6 @@
+/* ELF export for the owned SDL3.4.20+CSE mouse-query V1 extension. Upstream's
+   SDL_dynapi.sym hides every symbol it does not list. */
+CSE_SDL3_MOUSE_V1 {
+  global:
+    CseSdl_QueryMouseModeV1;
+};

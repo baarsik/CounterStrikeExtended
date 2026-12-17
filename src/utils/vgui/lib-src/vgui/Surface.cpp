@@ -16,7 +16,7 @@ void Surface::createPopup( Panel* embeddedPanel )
 	new Surface( embeddedPanel );
 }
 
-#if !defined(__APPLE__)
+#if defined(_WIN32)
 void Surface::GetMousePos( int&, int& )
 {
 }

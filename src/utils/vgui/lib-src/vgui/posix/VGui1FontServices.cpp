@@ -1,5 +1,5 @@
-#if !defined(__APPLE__)
-#error This private VGUI1 font owner must be selected only for Apple targets
+#if defined(_WIN32)
+#error This private VGUI1 font owner must be selected only for POSIX targets
 #endif
 
 #include "VGui1FontServices.h"

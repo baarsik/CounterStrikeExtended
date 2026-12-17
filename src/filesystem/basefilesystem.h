@@ -66,8 +66,8 @@ extern "C" _ACRTIMP void __cdecl _wassert( wchar_t const* message, wchar_t const
 #define FS_APPENDED_PACK_MARKER			"PACKAPPE"
 
 #ifndef _WIN32
+// glibc i386 _STAT_VER, kept for the legacy wrapper signature; the wrappers ignore it.
 #define FS_LINUX_STAT_VERSION		3
-#define FS_LINUX_DEVICE_VERSION		1
 #define FS_DIRECTORY_PERMISSIONS	( (mode_t)( S_IRWXU | S_IRGRP | S_IROTH ) )
 #define FS_CTYPE_TABLE_RANGE		383U
 #endif

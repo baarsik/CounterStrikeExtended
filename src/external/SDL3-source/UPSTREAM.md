@@ -27,7 +27,7 @@ symbol settings because the runtime clears CMake's configuration defaults for it
 manifest-owned targets. These settings do not restore global assertion, CRT or
 exception defaults. Release symbols remain opt-in.
 
-Native 64-bit Windows and macOS shared builds additionally compile the owned
+Native 64-bit shared builds additionally compile the owned
 `common/sdl3_native_mouse_bridge.c` extension, declared by its adjacent header.
 It adds `CseSdl_QueryMouseModeV1` to inspect the provider's actual global mouse
 mode without pumping or consuming input. It rejects calls before video readiness,
@@ -36,7 +36,7 @@ The extension uses private SDL interfaces and is deliberately restricted to this
 pinned version; an SDL update requires separate qualification. Upstream archive
 bytes, headers, dynapi and feature defaults remain unchanged. The resulting native
 shared library is SDL 3.4.20 plus this CSE extension. Win32 retains its pinned
-prebuilt provider. Linux does not select the extension yet.
+prebuilt provider.
 
 Native 64-bit macOS builds also compile the owned
 `common/sdl3_native_cocoa_mouse.mm` service, with public declarations in
