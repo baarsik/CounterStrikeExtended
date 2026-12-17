@@ -226,9 +226,15 @@ void PropertyDialog::PerformLayout()
             if (!button->IsVisible()) {
                 continue;
             }
+            // The caption was fitted to the resource width while the scheme was applied. The footer widens the
+            // button to its caption, so give the caption back its full size before measuring it.
+            button->SetFont(smoked::TextFont(button, scheme()->GetIScheme(button->GetScheme()), button->GetFont()));
+            constexpr int CaptionCells = 256;
+            wchar_t caption[CaptionCells]{};
+            button->GetText(caption, CaptionCells);
             int contentWidth = 0;
             int contentHeight = 0;
-            button->GetContentSize(contentWidth, contentHeight);
+            surface()->GetTextSize(button->GetFont(), caption, contentWidth, contentHeight);
             constexpr int CaptionPadding = 24;
             const int buttonWide = (std::max)(smoked::Pixels(cse::ui::ActionButtonWidth),
                 contentWidth + smoked::Pixels(CaptionPadding));

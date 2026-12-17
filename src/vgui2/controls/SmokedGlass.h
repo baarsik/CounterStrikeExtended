@@ -12,6 +12,9 @@
 #include <cwctype>
 #include <cstdlib>
 #include <typeinfo>
+#include <cstdint>
+#include <map>
+#include <vector>
 #include "vgui/ISurface.h"
 #include "vgui/IPanel.h"
 #include "vgui/IScheme.h"
@@ -155,11 +158,37 @@ inline bool ReadableFormText(Panel* panel) {
 }
 
 // Scheme fonts stay untouched. Only ordinary UI text is replaced; symbol/custom fonts keep their owner.
+struct ReplacementFonts {
+    std::uint64_t generation = 0;
+    std::map<std::pair<int, int>, HFont> fonts;
+};
+
+// Replacement fonts by height and weight, rebuilt when the style generation changes.
+inline ReplacementFonts& ReplacementFontCache() {
+    static ReplacementFonts cache;
+    if (cache.generation != cse::ui::ControlsGeneration()) {
+        cache.fonts.clear();
+        cache.generation = cse::ui::ControlsGeneration();
+    }
+    return cache;
+}
+
+inline bool ReplacementFont(HFont font) {
+    for (const auto& entry : ReplacementFontCache().fonts) {
+        if (entry.second == font) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title = false, int maximumTall = 0) {
     auto& selections = cse::ui::ControlsFonts();
     const auto previous = selections.find(panel);
     HFont original = candidate;
-    if (previous != selections.end() && candidate == previous->second.themed) {
+    // Any replacement font stands for the panel's scheme font, including one computed but not applied
+    // (a caption measured at full size while a fitted size is still on screen).
+    if (previous != selections.end() && (candidate == previous->second.themed || ReplacementFont(candidate))) {
         original = static_cast<HFont>(previous->second.original);
     }
     if (!cse::ui::ControlsSmokedGlass()) {
@@ -207,17 +236,8 @@ inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title
     if (maximumTall > 0) {
         tall = (std::min)(tall, (std::max)(MinimumBodyTextHeight, maximumTall));
     }
-    struct FontCache {
-        std::uint64_t generation = 0;
-        std::map<std::pair<int, int>, HFont> fonts;
-    };
-    static FontCache cache;
-    if (cache.generation != cse::ui::ControlsGeneration()) {
-        cache.fonts.clear();
-        cache.generation = cse::ui::ControlsGeneration();
-    }
     const int weight = bold ? EmphasisWeight : NormalWeight;
-    HFont& font = cache.fonts[{tall, weight}];
+    HFont& font = ReplacementFontCache().fonts[{tall, weight}];
     if (!font) {
         const HFont created = surface()->CreateFont();
         if (surface()->AddGlyphSetToFont(created, "Arial", tall, weight, 0, 0, FontAntialias, 0, 0)) {
@@ -234,47 +254,61 @@ inline HFont TextFont(Panel* panel, IScheme* scheme, HFont candidate, bool title
     return font;
 }
 
+// The largest replacement font whose caption fits the item's current width. Captions are fitted again whenever
+// the owner lays the item out, so a button created narrow and widened later regains its full text size.
 template<typename Item>
-void FitCaption(Item* item) {
+HFont FittedCaptionFont(Item* item) {
+    HFont current = item->GetFont();
     if (!cse::ui::ControlsSmokedGlass() || item->GetWide() <= 0 ||
         !std::strcmp(item->GetClassName(), "MenuItem") || !std::strcmp(item->GetClassName(), "RadioButton") ||
         !std::strcmp(item->GetName(), "tab")) {
-        return;
+        return current;
     }
     const auto selection = cse::ui::ControlsFonts().find(item);
     if (selection == cse::ui::ControlsFonts().end()) {
-        return;
+        return current;
     }
+    IScheme* itemScheme = vgui2::scheme()->GetIScheme(item->GetScheme());
+    const HFont original = static_cast<HFont>(selection->second.original);
+    HFont font = TextFont(item, itemScheme, current);
     constexpr int CaptionCells = 1024;
     wchar_t text[CaptionCells]{};
     item->GetText(text, CaptionCells);
     int width = 0;
     int height = 0;
-    surface()->GetTextSize(item->GetFont(), text, width, height);
+    surface()->GetTextSize(font, text, width, height);
     if (width <= 0) {
-        return;
+        return font;
     }
     constexpr int HorizontalPadding = 8;
     const int availableWidth = (std::max)(1, item->GetWide() - Pixels(HorizontalPadding));
+    if (width <= availableWidth) {
+        return font;
+    }
+    constexpr int MinimumFittedHeight = cse::ui::MinimumBodyTextHeight;
+    const int fontTall = surface()->GetFontTall(font);
+    int fittedTall = (std::max)(MinimumFittedHeight,
+        static_cast<int>(std::floor(static_cast<float>(fontTall) * availableWidth / width)));
+    do {
+        font = TextFont(item, itemScheme, font, false, fittedTall);
+        surface()->GetTextSize(font, text, width, height);
+    } while (width > availableWidth && fittedTall-- > MinimumFittedHeight);
     if (width > availableWidth) {
-        constexpr int MinimumFittedHeight = cse::ui::MinimumBodyTextHeight;
-        const HFont original = static_cast<HFont>(selection->second.original);
-        const int fontTall = surface()->GetFontTall(item->GetFont());
-        int fittedTall = (std::max)(MinimumFittedHeight,
-            static_cast<int>(std::floor(static_cast<float>(fontTall) * availableWidth / width)));
-        do {
-            item->SetFont(TextFont(item, vgui2::scheme()->GetIScheme(item->GetScheme()), item->GetFont(),
-                false, fittedTall));
-            surface()->GetTextSize(item->GetFont(), text, width, height);
-        } while (width > availableWidth && fittedTall-- > MinimumFittedHeight);
-        if (width > availableWidth) {
-            int originalWidth = 0;
-            int originalHeight = 0;
-            surface()->GetTextSize(original, text, originalWidth, originalHeight);
-            if (originalWidth < width) {
-                item->SetFont(original);
-            }
+        int originalWidth = 0;
+        int originalHeight = 0;
+        surface()->GetTextSize(original, text, originalWidth, originalHeight);
+        if (originalWidth < width) {
+            return original;
         }
+    }
+    return font;
+}
+
+template<typename Item>
+void FitCaption(Item* item) {
+    const HFont font = FittedCaptionFont(item);
+    if (font != item->GetFont()) {
+        item->SetFont(font);
     }
 }
 
@@ -483,24 +517,133 @@ inline cse::ui::MaterialRole Role(PanelMessageMap* map) {
     return cse::ui::MaterialRole::None;
 }
 
+// Coverage of one corner quadrant of a whole-pixel radius, in 1/CornerSamples^2 steps. Row 0 and column 0 are
+// the outermost pixels. Corners are cached per radius and stroke so anti-aliased shapes stay cheap to repaint.
+struct CornerCoverage {
+    int size = 0;
+    std::vector<std::uint8_t> cells;
+};
+
+inline constexpr int CornerSamples = 4;
+inline constexpr int FullCoverage = CornerSamples * CornerSamples;
+
+inline const CornerCoverage& CornerMask(float radius, float stroke) {
+    constexpr float KeyScale = 8.0f;
+    static std::map<std::pair<int, int>, CornerCoverage> cache;
+    const std::pair<int, int> key{static_cast<int>(std::lround(radius * KeyScale)),
+        static_cast<int>(std::lround(stroke * KeyScale))};
+    CornerCoverage& corner = cache[key];
+    if (corner.size != 0 || radius <= 0.0f) {
+        return corner;
+    }
+    corner.size = static_cast<int>(radius);
+    corner.cells.assign(static_cast<size_t>(corner.size * corner.size), 0);
+    const float inner = stroke > 0.0f ? (std::max)(0.0f, radius - stroke) : -1.0f;
+    for (int row = 0; row < corner.size; ++row) {
+        for (int column = 0; column < corner.size; ++column) {
+            int covered = 0;
+            for (int sampleY = 0; sampleY < CornerSamples; ++sampleY) {
+                for (int sampleX = 0; sampleX < CornerSamples; ++sampleX) {
+                    constexpr float SampleCenter = 0.5f;
+                    const float dx = radius - (column + (sampleX + SampleCenter) / CornerSamples);
+                    const float dy = radius - (row + (sampleY + SampleCenter) / CornerSamples);
+                    const float distance = std::sqrt(dx * dx + dy * dy);
+                    covered += distance <= radius && distance > inner ? 1 : 0;
+                }
+            }
+            corner.cells[static_cast<size_t>(row * corner.size + column)] = static_cast<std::uint8_t>(covered);
+        }
+    }
+    return corner;
+}
+
+// Paints the four mirrored corner quadrants; solid runs of full coverage are merged into one rectangle.
+inline void PaintCorners(int x, int y, int width, int height, const CornerCoverage& corner, Color color) {
+    const int size = corner.size;
+    const auto pixel = [&](int column, int row, int coverage, int run) {
+        const int alpha = coverage >= FullCoverage ? color.a() : color.a() * coverage / FullCoverage;
+        if (alpha <= 0) {
+            return;
+        }
+        surface()->DrawSetColor(Color(color.r(), color.g(), color.b(), alpha));
+        const int mirroredColumn = width - column - run;
+        const int mirroredRow = height - row - 1;
+        surface()->DrawFilledRect(x + column, y + row, x + column + run, y + row + 1);
+        if (mirroredColumn >= column + run) {
+            surface()->DrawFilledRect(x + mirroredColumn, y + row, x + mirroredColumn + run, y + row + 1);
+        }
+        if (mirroredRow > row) {
+            surface()->DrawFilledRect(x + column, y + mirroredRow, x + column + run, y + mirroredRow + 1);
+            if (mirroredColumn >= column + run) {
+                surface()->DrawFilledRect(x + mirroredColumn, y + mirroredRow, x + mirroredColumn + run,
+                    y + mirroredRow + 1);
+            }
+        }
+    };
+    for (int row = 0; row < size; ++row) {
+        int column = 0;
+        while (column < size) {
+            const int coverage = corner.cells[static_cast<size_t>(row * size + column)];
+            int run = 1;
+            while (column + run < size && corner.cells[static_cast<size_t>(row * size + column + run)] == coverage) {
+                ++run;
+            }
+            pixel(column, row, coverage, run);
+            column += run;
+        }
+    }
+}
+
+inline float ClampRadius(int width, int height, float radius) {
+    constexpr float Half = 0.5f;
+    if (!std::isfinite(radius) || radius < 1.0f) {
+        return 0.0f;
+    }
+    return std::floor((std::min)(radius, (std::min)(width, height) * Half));
+}
+
 inline void Fill(int x, int y, int width, int height, float radius, Color color) {
     if (width <= 0 || height <= 0 || color.a() == 0) {
         return;
     }
+    radius = ClampRadius(width, height, radius);
+    const CornerCoverage& corner = CornerMask(radius, 0.0f);
+    const int size = corner.size;
     surface()->DrawSetColor(color);
-    cse::ui::VisitRoundedFill(width, height, radius, [x, y](int x0, int y0, int x1, int y1) {
-        surface()->DrawFilledRect(x + x0, y + y0, x + x1, y + y1);
-    });
+    if (size == 0) {
+        surface()->DrawFilledRect(x, y, x + width, y + height);
+        return;
+    }
+    if (height > size + size) {
+        surface()->DrawFilledRect(x, y + size, x + width, y + height - size);
+    }
+    if (width > size + size) {
+        surface()->DrawFilledRect(x + size, y, x + width - size, y + size);
+        surface()->DrawFilledRect(x + size, y + height - size, x + width - size, y + height);
+    }
+    PaintCorners(x, y, width, height, corner, color);
 }
 
 inline void Outline(int width, int height, float radius, Color color, int x = 0, int y = 0) {
     if (width <= 0 || height <= 0) {
         return;
     }
+    radius = ClampRadius(width, height, radius);
+    constexpr float StrokeWidth = 1.0f;
+    const CornerCoverage& corner = CornerMask(radius, StrokeWidth);
+    const int size = corner.size;
     surface()->DrawSetColor(color);
-    cse::ui::VisitRoundedOutline(width, height, radius, [x, y](int x0, int y0, int x1, int y1) {
-        surface()->DrawFilledRect(x + x0, y + y0, x + x1, y + y1);
-    });
+    if (width > size + size) {
+        surface()->DrawFilledRect(x + size, y, x + width - size, y + 1);
+        surface()->DrawFilledRect(x + size, y + height - 1, x + width - size, y + height);
+    }
+    if (height > size + size) {
+        surface()->DrawFilledRect(x, y + size, x + 1, y + height - size);
+        surface()->DrawFilledRect(x + width - 1, y + size, x + width, y + height - size);
+    }
+    if (size > 0) {
+        PaintCorners(x, y, width, height, corner, color);
+    }
 }
 
 // Small circles need coverage at diagonal edges; one-pixel rounded-box outlines leave visible gaps.

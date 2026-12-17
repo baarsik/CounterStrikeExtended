@@ -71,6 +71,7 @@ public:
 
 protected:
 	void PerformLayout() override;
+	void PaintBackground() override;
 	Panel* HasHotkey( wchar_t key ) override;
 	virtual void ChangeActiveTab( int index );
 	void OnKeyCodeTyped( KeyCode code ) override;
@@ -91,6 +92,7 @@ protected:
 private:
 	// enable/disable the page with title "title" 
 	virtual void EnDisPage( const char* title, bool state );
+	void LayoutSmokedTabs( bool fillRows );
 
 	Dar<Panel*>		_pages;
 	Dar<PageTab*>	_pageTabs;

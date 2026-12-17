@@ -50,7 +50,16 @@
 #define _snprintf snprintf
 #endif
 
-#define DRAW_OFFSET_X 3
+namespace {
+// Classic text starts three pixels inside the field; Smoked fields share the combo box's text inset.
+constexpr int ClassicDrawOffsetX = 3;
+
+int DrawOffsetX() {
+    return cse::ui::ControlsSmokedGlass() ? vgui2::smoked::Pixels(cse::ui::FieldTextInset) : ClassicDrawOffsetX;
+}
+} // namespace
+
+#define DRAW_OFFSET_X DrawOffsetX()
 #define DRAW_OFFSET_Y 1
 #define BUFFER_SIZE 999999
 
@@ -2533,7 +2542,7 @@ void TextEntry::SetToFullHeight()
 	int wide = 0;
 	int tall = 0;
 	GetSize( wide, tall );
-	tall = ( surface()->GetFontTall( _font ) + 1 ) * m_LineBreaks.Count() + DRAW_OFFSET_X;
+	tall = ( surface()->GetFontTall( _font ) + 1 ) * m_LineBreaks.Count() + ClassicDrawOffsetX;
 	SetSize( wide, tall );
 	PerformLayout();
 }

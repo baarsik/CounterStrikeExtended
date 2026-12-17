@@ -1,4 +1,5 @@
 #include "SmokedGlass.h"
+#include <vector>
 //========= Copyright © 1996-2003, Valve LLC, All rights reserved. ============
 //
 // The copyright to the contents herein is the property of Valve, L.L.C.
@@ -32,10 +33,12 @@
 #endif
 
 namespace {
-// Smoked tabs are flat text with an underline; Options wraps them into rows.
-constexpr int SmokedTabPadding = 16;
-constexpr int SmokedTabGap = 4;
-constexpr int SmokedTabRowHeight = 30;
+// Smoked tabs form a segmented control: a quiet track per row with a raised pill on the selected page.
+// Options wraps the segments into balanced rows that fill the sheet's width.
+constexpr int SmokedTabPadding = 24;
+constexpr int SmokedTabGap = 8;
+constexpr int SmokedTabRowHeight = 32;
+constexpr int SmokedTrackInset = 3;
 } // namespace
 
 namespace vgui2
@@ -61,7 +64,11 @@ public:
     Color GetButtonBgColor() override {
         return cse::ui::ControlsSmokedGlass() ? Color(0, 0, 0, 0) : Button::GetButtonBgColor();
     }
+    void PaintBackground() override;
     void PaintBorder() override;
+    bool IsActive() const {
+        return _active;
+    }
 	virtual void SetActive( bool state );
 	bool CanBeDefaultButton() override;
 
@@ -96,20 +103,37 @@ private:
 Color PageTab::GetButtonFgColor()
 {
     if (cse::ui::ControlsSmokedGlass()) {
-        return smoked::ColorOf(_active ? cse::ui::Accent : cse::ui::SecondaryText);
+        if (!IsEnabled()) {
+            return smoked::ColorOf(cse::ui::DisabledText);
+        }
+        return smoked::ColorOf(_active || IsArmed() ? cse::ui::Text : cse::ui::SecondaryText);
     }
 	return _active ? _textColor : _dimTextColor;
 }
 
-void PageTab::PaintBorder() {
+void PageTab::PaintBackground() {
     if (!cse::ui::ControlsSmokedGlass()) {
-        Button::PaintBorder();
+        Button::PaintBackground();
         return;
     }
+    const float radius = static_cast<float>((std::max)(0, smoked::Pixels(cse::ui::ControlRadius) -
+        smoked::Pixels(SmokedTrackInset)));
     if (_active) {
-        constexpr int UnderlineHeight = 2;
-        smoked::Fill(0, GetTall() - UnderlineHeight, GetWide(), UnderlineHeight, 0,
-            smoked::ColorOf(cse::ui::Accent));
+        smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::SegmentSelected));
+        // A one-pixel top highlight gives the pill a raised edge, like the selected segment of a system control.
+        constexpr int HighlightHeight = 1;
+        const int inset = static_cast<int>(radius);
+        smoked::Fill(inset, 0, GetWide() - inset - inset, HighlightHeight, 0.0f,
+            smoked::ColorOf(cse::ui::SegmentHighlight));
+    } else if (IsArmed() && IsEnabled()) {
+        smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::Control));
+    }
+}
+
+void PageTab::PaintBorder() {
+    // The selected pill already marks the page; Smoked tabs draw no border or focus ring.
+    if (!cse::ui::ControlsSmokedGlass()) {
+        Button::PaintBorder();
     }
 }
 
@@ -634,6 +658,138 @@ void PropertySheet::OnKeyCodeTyped( KeyCode code )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Lays the tabs out as segmented rows. Options balances its segments over rows that fill the sheet;
+//			other sheets keep one row of natural-width segments above the page.
+//-----------------------------------------------------------------------------
+void PropertySheet::LayoutSmokedTabs( bool fillRows )
+{
+    const int count = _pageTabs.GetCount();
+    const int width = GetWide();
+    const int inset = smoked::Pixels(SmokedTrackInset);
+    const int rowHeight = fillRows ? smoked::Pixels(SmokedTabRowHeight)
+        : (std::min)(smoked::Pixels(SmokedTabRowHeight), _tabHeight);
+    const int gap = smoked::Pixels(SmokedTabGap);
+    std::vector<int> natural(static_cast<size_t>(count));
+    for (int index = 0; index < count; ++index) {
+        PageTab* tab = _pageTabs[index];
+        constexpr int CaptionCells = 256;
+        wchar_t text[CaptionCells]{};
+        tab->GetText(text, CaptionCells);
+        int textWidth = 0;
+        int textHeight = 0;
+        surface()->GetTextSize(tab->GetFont(), text, textWidth, textHeight);
+        natural[static_cast<size_t>(index)] = textWidth + smoked::Pixels(SmokedTabPadding);
+        tab->SetVisible(true);
+    }
+    const int available = (std::max)(1, width - inset - inset);
+    const auto fits = [&](int perRow) {
+        for (int first = 0; first < count; first += perRow) {
+            int sum = 0;
+            for (int index = first; index < (std::min)(count, first + perRow); ++index) {
+                sum += natural[static_cast<size_t>(index)];
+            }
+            if (sum > available && perRow > 1) {
+                return false;
+            }
+        }
+        return true;
+    };
+    int perRow = (std::max)(1, count);
+    if (fillRows) {
+        while (perRow > 1 && !fits(perRow)) {
+            --perRow;
+        }
+        const int rows = (count + perRow - 1) / perRow;
+        const int balanced = rows > 0 ? (count + rows - 1) / rows : perRow;
+        if (fits(balanced)) {
+            perRow = balanced;
+        }
+    }
+    // Options rows sit below the window header divider; leave the same gap above them as between them.
+    int top = fillRows ? gap : 0;
+    for (int first = 0; first < count; first += perRow) {
+        const int last = (std::min)(count, first + perRow);
+        int sum = 0;
+        for (int index = first; index < last; ++index) {
+            sum += natural[static_cast<size_t>(index)];
+        }
+        const int segments = last - first;
+        const int extra = fillRows ? available - sum : 0;
+        int x = inset;
+        for (int index = first; index < last; ++index) {
+            int segmentWidth = natural[static_cast<size_t>(index)];
+            if (extra >= 0) {
+                segmentWidth += extra / segments + (index - first < extra % segments ? 1 : 0);
+            } else {
+                segmentWidth = segmentWidth * available / (std::max)(1, sum);
+            }
+            _pageTabs[index]->SetBounds(x, top + inset, segmentWidth, (std::max)(0, rowHeight - inset - inset));
+            x += segmentWidth;
+        }
+        top += rowHeight + gap;
+    }
+    const int pageTop = fillRows ? top : _tabHeight;
+    if (_activePage) {
+        _activePage->SetBounds(0, pageTop, width, (std::max)(0, GetTall() - pageTop));
+        _activePage->InvalidateLayout(false, false);
+        _activePage->MoveToFront();
+    }
+    Repaint();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Paints the segmented tab tracks under the tabs
+//-----------------------------------------------------------------------------
+void PropertySheet::PaintBackground()
+{
+    BaseClass::PaintBackground();
+    if (!cse::ui::ControlsSmokedGlass() || !_showTabs) {
+        return;
+    }
+    const int inset = smoked::Pixels(SmokedTrackInset);
+    const float radius = static_cast<float>(smoked::Pixels(cse::ui::ControlRadius));
+    const int count = _pageTabs.GetCount();
+    for (int first = 0; first < count;) {
+        int x = 0;
+        int y = 0;
+        int tall = 0;
+        int right = 0;
+        _pageTabs[first]->GetBounds(x, y, right, tall);
+        right += x;
+        int last = first + 1;
+        while (last < count) {
+            int nextX = 0;
+            int nextY = 0;
+            int nextWide = 0;
+            int nextTall = 0;
+            _pageTabs[last]->GetBounds(nextX, nextY, nextWide, nextTall);
+            if (nextY != y) {
+                break;
+            }
+            right = nextX + nextWide;
+            ++last;
+        }
+        smoked::Fill(x - inset, y - inset, right - x + inset + inset, tall + inset + inset, radius,
+            smoked::ColorOf(cse::ui::Control));
+        // Separators sit between neighbouring segments, except beside the raised selected pill.
+        const int separatorInset = tall / 4;
+        for (int index = first + 1; index < last; ++index) {
+            PageTab* previous = _pageTabs[index - 1];
+            PageTab* next = _pageTabs[index];
+            if (previous->IsActive() || next->IsActive()) {
+                continue;
+            }
+            int separatorX = 0;
+            int separatorY = 0;
+            next->GetPos(separatorX, separatorY);
+            smoked::Fill(separatorX, separatorY + separatorInset, 1, tall - separatorInset - separatorInset, 0.0f,
+                smoked::ColorOf(cse::ui::SegmentSeparator));
+        }
+        first = last;
+    }
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Lays out the dialog
 //-----------------------------------------------------------------------------
 void PropertySheet::PerformLayout()
@@ -645,33 +801,8 @@ void PropertySheet::PerformLayout()
             _activePage->RequestFocus(0);
         }
     }
-    if (cse::ui::ControlsSmokedGlass() && GetParent() && smoked::OptionsLayout(GetParent()) && _showTabs) {
-        const int gap = smoked::Pixels(SmokedTabGap);
-        const int rowHeight = smoked::Pixels(SmokedTabRowHeight);
-        const int width = GetWide();
-        int x = 0;
-        int y = 0;
-        for (int index = 0; index < _pageTabs.GetCount(); ++index) {
-            PageTab* tab = _pageTabs[index];
-            int contentWidth = 0;
-            int contentHeight = 0;
-            tab->GetContentSize(contentWidth, contentHeight);
-            wchar_t text[256]{};
-            tab->GetText(text, 256);
-            surface()->GetTextSize(tab->GetFont(), text, contentWidth, contentHeight);
-            const int tabWidth = (std::min)(width, contentWidth + smoked::Pixels(SmokedTabPadding));
-            if (x > 0 && x + tabWidth > width) {
-                x = 0;
-                y += rowHeight;
-            }
-            tab->SetBounds(x, y, tabWidth, rowHeight);
-            x += tabWidth + gap;
-        }
-        if (_activePage) {
-            const int top = y + rowHeight + gap;
-            _activePage->SetBounds(0, top, width, (std::max)(0, GetTall() - top));
-        }
-        Repaint();
+    if (cse::ui::ControlsSmokedGlass() && _showTabs) {
+        LayoutSmokedTabs(GetParent() && smoked::OptionsLayout(GetParent()));
         return;
     }
 

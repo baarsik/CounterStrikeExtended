@@ -413,6 +413,7 @@ void Button::PerformLayout()
 	// set our color
 	SetFgColor( GetButtonFgColor() );
 	SetBgColor( GetButtonBgColor() );
+    smoked::FitCaption(this);
 	Label::PerformLayout();
 }
 

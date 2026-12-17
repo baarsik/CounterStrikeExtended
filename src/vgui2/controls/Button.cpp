@@ -172,7 +172,19 @@ void Button::SetDepressedColor( Color foreground, Color background )
 // Purpose: Get button foreground color
 // Output : Color
 //-----------------------------------------------------------------------------
+namespace {
+// Only a dialog's own action row gets the accent fill; buttons inside its pages keep the quiet control style,
+// so a page's default button never competes with the dialog's.
+bool SmokedPrimary(Button* button, bool defaultButton) {
+    return cse::ui::ControlsSmokedGlass() && defaultButton && button->IsEnabled() &&
+        button->GetParent() && smoked::Role(button->GetParent()->GetMessageMap()) == cse::ui::MaterialRole::Window;
+}
+} // namespace
+
 Color Button::GetButtonFgColor() {
+    if (SmokedPrimary(this, _defaultButton)) {
+        return smoked::ColorOf(cse::ui::OnAccentText);
+    }
     if (_depressed) {
         return _depressedFgColor;
     }
@@ -186,6 +198,9 @@ Color Button::GetButtonFgColor() {
 // Purpose: Get button background color
 //-----------------------------------------------------------------------------
 Color Button::GetButtonBgColor() {
+    if (SmokedPrimary(this, _defaultButton)) {
+        return smoked::ColorOf(_depressed ? cse::ui::AccentPressed : (_armed ? cse::ui::AccentHover : cse::ui::Accent));
+    }
     if (_depressed) {
         return _depressedBgColor;
     }
@@ -455,6 +470,7 @@ void Button::PerformLayout()
 	// set our color
 	SetFgColor( GetButtonFgColor() );
 	SetBgColor( GetButtonBgColor() );
+    smoked::FitCaption(this);
 	Label::PerformLayout();
 }
 
