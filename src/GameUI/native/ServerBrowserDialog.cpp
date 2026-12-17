@@ -1476,7 +1476,110 @@ protected:
         closing_ = true;
         SetVisible(false);
     }
+public:
+    void Activate() override {
+        Frame::Activate();
+        if (!cse::ui::ControlsSmokedGlass() || !GetParent()) {
+            return;
+        }
+        // Smoked opens the dialog over the middle of the browser rather than at the resource's screen position.
+        PerformLayout();
+        int parentX = 0;
+        int parentY = 0;
+        int parentWide = 0;
+        int parentTall = 0;
+        GetParent()->GetBounds(parentX, parentY, parentWide, parentTall);
+        SetPos(parentX + (parentWide - GetWide()) / 2, parentY + (parentTall - GetTall()) / 2);
+    }
+protected:
+    void PerformLayout() override {
+        Frame::PerformLayout();
+        if (cse::ui::ControlsSmokedGlass()) {
+            LayoutSmoked();
+        } else {
+            smokedTall_ = 0;
+        }
+    }
 private:
+    // Smoked: the prompt and a full-width address field under the header, the examples under them, the test
+    // results once they show, and one row of actions sized to their captions, the primary action trailing.
+    void LayoutSmoked() {
+        using vgui2::smoked::Pixels;
+        constexpr int ResultsHeight = 216;
+        constexpr int PromptGap = 6;
+        auto *info = dynamic_cast<vgui2::Label *>(FindChildByName("InfoLabel", false));
+        auto *examples = dynamic_cast<vgui2::Label *>(FindChildByName("ExampleLabel", false));
+        auto *ok = dynamic_cast<vgui2::Button *>(FindChildByName("OKButton", false));
+        auto *cancel = dynamic_cast<vgui2::Button *>(FindChildByName("CancelButton", false));
+        auto *test = dynamic_cast<vgui2::Button *>(FindChildByName("TestServersButton", false));
+        auto *selected = dynamic_cast<vgui2::Button *>(FindChildByName("SelectedOKButton", false));
+        if (!info || !examples || !ok || !cancel || !test || !selected) {
+            return;
+        }
+        const int inset = Pixels(cse::ui::WindowInset);
+        const int gap = Pixels(cse::ui::ContentGap);
+        const int actionGap = Pixels(cse::ui::TitleButtonGap);
+        const int control = Pixels(cse::ui::ControlHeight);
+        // Larger Smoked captions need more room than the resource width gives the action row.
+        const int rowWide = ActionWidth(test) + ActionWidth(cancel) + ActionWidth(ok) + actionGap + actionGap;
+        if (GetWide() < rowWide + inset + inset) {
+            SetWide(rowWide + inset + inset);
+        }
+        const int content = std::max(0, GetWide() - inset - inset);
+        int width = 0;
+        int height = 0;
+        int y = Pixels(cse::ui::WindowHeaderHeight) + gap;
+        info->GetContentSize(width, height);
+        info->SetBounds(inset, y, content, height);
+        y += height + Pixels(PromptGap);
+        entry_->SetBounds(inset, y, content, control);
+        y += control + gap;
+        examples->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
+        examples->GetContentSize(width, height);
+        examples->SetBounds(inset, y, content, height);
+        y += height + gap;
+        if (tabs_->IsVisible()) {
+            tabs_->SetBounds(inset, y, content, Pixels(ResultsHeight));
+            y += Pixels(ResultsHeight) + actionGap;
+            const int selectedWide = ActionWidth(selected);
+            selected->SetBounds(inset + content - selectedWide, y, selectedWide, control);
+            y += control + gap;
+        }
+        int right = inset + content;
+        for (vgui2::Button *action : {ok, cancel}) {
+            const int actionWide = ActionWidth(action);
+            right -= actionWide;
+            action->SetBounds(right, y, actionWide, control);
+            right -= actionGap;
+        }
+        test->SetBounds(inset, y, std::min(ActionWidth(test), std::max(0, right - inset)), control);
+        const int tall = y + control + inset;
+        if (GetTall() != tall) {
+            SetTall(tall);
+        }
+        // Keep the dialog's centre while it grows for the test results or shrinks back.
+        if (smokedTall_ != 0 && smokedTall_ != tall) {
+            int x = 0;
+            int top = 0;
+            GetPos(x, top);
+            SetPos(x, std::max(0, top - (tall - smokedTall_) / 2));
+        }
+        smokedTall_ = tall;
+    }
+    // The caption's width at its full Smoked size, not at a size fitted to a narrower resource width.
+    static int ActionWidth(vgui2::Button *action) {
+        using vgui2::smoked::Pixels;
+        constexpr int CaptionCells = 256;
+        wchar_t caption[CaptionCells]{};
+        action->GetText(caption, CaptionCells);
+        vgui2::IScheme *style = vgui2::scheme()->GetIScheme(action->GetScheme());
+        const vgui2::HFont font = vgui2::smoked::TextFont(action, style, action->GetFont());
+        int width = 0;
+        int height = 0;
+        vgui2::surface()->GetTextSize(font, caption, width, height);
+        const int padding = Pixels(cse::ui::FieldTextInset);
+        return std::max(Pixels(cse::ui::ActionButtonWidth), width + padding + padding);
+    }
     bool RetireQueries() {
         const bool resolverClosed = !resolver_ || resolver_->BeginClose();
         const bool pingClosed = !ping_ || ping_->BeginClose();
@@ -1498,6 +1601,8 @@ private:
     std::unique_ptr<ServerBrowserPing> ping_;
     std::string input_;
     bool restart_ = false;
+    // The height of the last Smoked layout, 0 before the first one.
+    int smokedTall_ = 0;
     bool direct_ = false;
     bool closing_ = false;
 };
@@ -1868,8 +1973,10 @@ void ServerBrowserDialog::UpdateFilterSummary() {
     if (!filters.gameDirectory.empty()) {
         std::array<wchar_t, 128> game{};
         game_->GetText(game.data(), static_cast<int>(sizeof(game)));
-        summary += game.data();
-        summary += L"; ";
+        if (game[0]) {
+            summary += game.data();
+            summary += L"; ";
+        }
     }
     if (filters.secure != Requirement::Any) {
         summary += localized(filters.secure == Requirement::Yes ? "#ServerBrowser_FilterDescSecureOnly" :
@@ -1889,6 +1996,12 @@ void ServerBrowserDialog::UpdateFilterSummary() {
     std::array<wchar_t, 256> map{};
     vgui2::localize()->ConvertANSIToUnicode(filters.map.c_str(), map.data(), static_cast<int>(sizeof(map)));
     summary += map.data();
+    // Every part but the map ends in a separator; without a map filter the last one would trail the text.
+    constexpr std::wstring_view Separator = L"; ";
+    if (summary.size() >= Separator.size() &&
+        summary.compare(summary.size() - Separator.size(), Separator.size(), Separator) == 0) {
+        summary.resize(summary.size() - Separator.size());
+    }
     filterSummary_->SetText(summary.c_str());
 }
 
