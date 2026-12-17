@@ -1,5 +1,6 @@
 #include "ServerBrowserModel.h"
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <map>
