@@ -750,9 +750,9 @@ bool Floating(Sink& sink, const Field& field, va_list& arguments) noexcept {
         && kBinary64Digits == 53, "Owned formatting requires IEEE754 binary64");
     std::uint64_t bits;
     if (field.length == Length::LongDouble) {
-        static_assert(sizeof(long double) == sizeof(double) && std::numeric_limits<long double>::digits == 53,
-            "Selected native long double is binary64");
-        const long double input = va_arg(arguments, long double);
+        // UCRT long double is binary64. Where the native type is wider (x86-64 Linux), format the
+        // binary64 value the Windows caller would have passed.
+        const double input = static_cast<double>(va_arg(arguments, long double));
         std::memcpy(&bits, &input, sizeof(bits));
     } else {
         const double input = va_arg(arguments, double);

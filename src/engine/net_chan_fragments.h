@@ -29,9 +29,9 @@ constexpr unsigned int MaxNormalFragments =
 // Servers accept only custom resources on the file stream. Custom decals are at most 20480 bytes
 // (com_custom.cpp); the limit leaves headroom for other customization types.
 constexpr int MaxCustomResourceBytes = 65536;
-// File header: filename, compressor name and a 32-bit uncompressed size. MAX_PATH is 260 on Windows
-// and 1024 on macOS; net_chan.cpp asserts that its filename buffer fits this bound.
-constexpr int FilenameBytes = 1024;
+// File header: filename, compressor name and a 32-bit uncompressed size. MAX_PATH is 260 on Windows,
+// 1024 on macOS and 4096 on Linux; net_chan.cpp asserts that its filename buffer fits this bound.
+constexpr int FilenameBytes = 4096;
 constexpr int CompressorNameBytes = 32;
 constexpr int MaxFileHeaderBytes = FilenameBytes + CompressorNameBytes + static_cast<int>(sizeof(std::int32_t));
 constexpr unsigned int MaxUploadFragments =
