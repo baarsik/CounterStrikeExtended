@@ -80,7 +80,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Adjustable killfeed rows and display time | CS client | 4 rows | Options → Interface, `hud_deathnotice_max`, `hud_deathnotice_time` |
 | Green and white phosphor night vision styles | CS client | Classic | Options → Interface, `cl_nvgstyle` |
 | Whole-number HUD scaling for 1440p and 4K: sprites and numbers grow 2× or 3× with nearest sampling, while HUD text keeps its size to match the chat window and menus; the crosshair, sniper scope and radar stay in screen pixels, and the killfeed sizes its icons to its text | CS client | Automatic | `hud_scale` |
-| Smoked Tactical Glass UI style across VGUI windows, menus and the killfeed | All games | Smoked | Options → Interface, `vgui_style` |
+| Smoked Tactical Glass UI style across VGUI windows, menus and the killfeed | All games | Smoked | Options → Interface, `vgui_style`, [VGUI styles](docs/vgui-styles.md) |
 | Live language switching; ten bundled languages including Russian and Polish | All games | Steam language | Options → Interface |
 | Five-digit health and armor (up to 99999) | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
 | Server-provided VGUI2 forms from XAML layouts | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
@@ -265,7 +265,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `http_max_requests_retries` | `3` | Retries for a failed HTTP download (0–10). |
 | `r_studio_batch` | `1` | Draw studio-model meshes as batched, indexed draws. |
 | `snd_mixquality` | `1` | Mixer: `1` High (filtered resampling of non-native rates, peak limiter), `0` Classic, the original mixer. Applies without a restart; a sound already playing switches when it next starts. Privileged. |
-| `vgui_style` | `1` | UI style: `0` Original, `1` Smoked Tactical Glass. |
+| `vgui_style` | `1` | UI style: `0` Original, `1` Smoked Tactical Glass. See [VGUI styles](docs/vgui-styles.md). |
 
 ### Counter-Strike HUD
 
