@@ -35,9 +35,8 @@ protected:
 private:
     bool StartServer();
 
-    // The Original size while Smoked enlarges the dialog, or zero.
-    int m_originalWide = 0;
-    int m_originalTall = 0;
+    // Smoked grew the dialog past its Original size.
+    bool m_smokedResized = false;
 
 	CCreateMultiplayerGameServerPage*		m_pServerPage;
 	CCreateMultiplayerGameGameplayPage*	m_pGameplayPage;

@@ -34,6 +34,10 @@
 // Holds a gameplay page value, which CCreateMultiplayerGameGameplayPage::GetValue limits to 127 characters
 static constexpr size_t SERVER_SETTING_TEXT_BYTES = 128;
 
+// The stock dialog size in proportional units, scaled for the active style when it is applied.
+static constexpr int OriginalDialogWidth = 448;
+static constexpr int OriginalDialogHeight = 460;
+
 //-----------------------------------------------------------------------------
 // Purpose: copies a value that goes inside a quoted argument of the server
 //          command, cutting it to the buffer and removing quotes and line breaks
@@ -49,7 +53,7 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 	BaseClass( parent, "CreateMultiplayerGameDialog" )
 {
 	SetHDProportional( true );
-	SetSize( GetProportionalScaledValue( 448 ), GetProportionalScaledValue( 460 ) );
+	SetSize( GetProportionalScaledValue( OriginalDialogWidth ), GetProportionalScaledValue( OriginalDialogHeight ) );
     m_bBotsEnabled = ModInfo()->SupportsBots();
 
 	SetCloseSound( "sound/UI/launch_dnmenu1.wav" );
@@ -141,7 +145,8 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 
 // The stock size leaves the pages no room under the taller Smoked header and tab row: the bot page's last
 // weapon rows would run into the actions. Smoked gives the dialog the height it needs and restores the
-// Original size when the style changes back.
+// Original size when the style changes back, scaled as the Original scales it: the proportional scale differs
+// between the styles, so the size it had before Smoked grew it would be too small.
 void CCreateMultiplayerGameDialog::PerformLayout() {
     constexpr int SmokedMinimumWidth = 600;
     constexpr int SmokedMinimumHeight = 680;
@@ -151,17 +156,15 @@ void CCreateMultiplayerGameDialog::PerformLayout() {
     if (smoked) {
         const int minimumWide = vgui2::smoked::Pixels(SmokedMinimumWidth);
         const int minimumTall = vgui2::smoked::Pixels(SmokedMinimumHeight);
-        if (!m_originalWide && (wide < minimumWide || tall < minimumTall)) {
-            m_originalWide = wide;
-            m_originalTall = tall;
+        if (wide < minimumWide || tall < minimumTall) {
+            m_smokedResized = true;
         }
         wide = (std::max)(wide, minimumWide);
         tall = (std::max)(tall, minimumTall);
-    } else if (m_originalWide) {
-        wide = m_originalWide;
-        tall = m_originalTall;
-        m_originalWide = 0;
-        m_originalTall = 0;
+    } else if (m_smokedResized) {
+        wide = GetProportionalScaledValue(OriginalDialogWidth);
+        tall = GetProportionalScaledValue(OriginalDialogHeight);
+        m_smokedResized = false;
     }
     if (wide != GetWide() || tall != GetTall()) {
         int x = 0;
