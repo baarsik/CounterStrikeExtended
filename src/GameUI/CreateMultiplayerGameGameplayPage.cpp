@@ -17,6 +17,7 @@
 #include "vgui/KeyValues.h"
 #include "vgui_controls/Controls.h"
 #include "../external/steamworks/isteamfriends.h"
+#include "../vgui2/controls/SmokedGlass.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -113,6 +114,25 @@ CCreateMultiplayerGameGameplayPage::CCreateMultiplayerGameGameplayPage( vgui2::P
 
 CCreateMultiplayerGameGameplayPage::~CCreateMultiplayerGameGameplayPage()
 {
+}
+
+// The stock options list stops short of the page and cuts its last row; Smoked runs it to the page's bottom with
+// the inset it keeps at the top. The resource replay restores the stock bounds on a change back to the Original.
+void CCreateMultiplayerGameGameplayPage::PerformLayout()
+{
+    PropertyPage::PerformLayout();
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return;
+    }
+    int x = 0;
+    int y = 0;
+    int wide = 0;
+    int tall = 0;
+    m_pOptionsList->GetBounds(x, y, wide, tall);
+    const int fullTall = GetTall() - y - y;
+    if (fullTall > tall) {
+        m_pOptionsList->SetSize(wide, fullTall);
+    }
 }
 
 const char* CCreateMultiplayerGameGameplayPage::GetValue( const char* cvarName, const char* defaultValue )

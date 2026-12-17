@@ -28,6 +28,7 @@ public:
 
 protected:
 	void OnApplyChanges() override;
+	void PerformLayout() override;
 	void GatherCurrentValues();
 	void LoadGameOptionsList();
 	const char* GetValue( const char* cvarName, const char* defaultValue );
