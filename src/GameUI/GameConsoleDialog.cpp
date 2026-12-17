@@ -15,6 +15,7 @@
 #include "Menu.h"
 #include "RichText.h"
 #include "TextEntry.h"
+#include "../vgui2/controls/SmokedGlass.h"
 #include "IBaseUI.h"
 #include "igameuifuncs.h"
 #include "filesystem.h"
@@ -321,6 +322,30 @@ void CGameConsoleDialog::PerformLayout()
 	vgui2::IScheme* scheme = vgui2::scheme()->GetIScheme( GetScheme() );
 	m_pEntry->SetBorder( scheme->GetBorder( "DepressedButtonBorder" ) );
 	m_pHistory->SetBorder( scheme->GetBorder( "DepressedButtonBorder" ) );
+
+    if (cse::ui::ControlsSmokedGlass()) {
+        // Smoked: the history fills the client area above a row with the entry and a Submit sized to its caption.
+        using vgui2::smoked::Pixels;
+        constexpr int MinimumSubmitWidth = 96;
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        GetClientArea(x, y, width, height);
+        const int gap = Pixels(cse::ui::ContentGap);
+        const int rowTall = Pixels(cse::ui::ControlHeight);
+        const int padding = Pixels(cse::ui::FieldTextInset);
+        int captionWide = 0;
+        int captionTall = 0;
+        m_pSubmit->GetContentSize(captionWide, captionTall);
+        const int submitWide = (std::max)(Pixels(MinimumSubmitWidth), captionWide + padding + padding);
+        const int rowTop = y + height - rowTall;
+        m_pHistory->SetBounds(x, y, width, (std::max)(0, rowTop - gap - y));
+        m_pEntry->SetBounds(x, rowTop, (std::max)(0, width - submitWide - gap), rowTall);
+        m_pSubmit->SetBounds(x + width - submitWide, rowTop, submitWide, rowTall);
+        UpdateCompletionListPosition();
+        return;
+    }
 
 	// layout controls
 	int wide, tall;

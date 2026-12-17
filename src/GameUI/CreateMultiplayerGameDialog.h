@@ -30,9 +30,14 @@ protected:
 	void OnOK() override;
 	void OnClose() override;
 	void SetTitle( const char* title, bool surfaceTitle ) override;
+    void PerformLayout() override;
 
 private:
     bool StartServer();
+
+    // The Original size while Smoked enlarges the dialog, or zero.
+    int m_originalWide = 0;
+    int m_originalTall = 0;
 
 	CCreateMultiplayerGameServerPage*		m_pServerPage;
 	CCreateMultiplayerGameGameplayPage*	m_pGameplayPage;

@@ -20,6 +20,7 @@
 #include "vgui_controls/Controls.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../vgui2/controls/SmokedGlass.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,6 +137,39 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 	vgui2::RadioButton* button = (vgui2::RadioButton*)m_pServerPage->FindChildByName( buttonName[difficulty], false );
 	if ( button )
 		button->SetSelected( true );
+}
+
+// The stock size leaves the pages no room under the taller Smoked header and tab row: the bot page's last
+// weapon rows would run into the actions. Smoked gives the dialog the height it needs and restores the
+// Original size when the style changes back.
+void CCreateMultiplayerGameDialog::PerformLayout() {
+    constexpr int SmokedMinimumWidth = 600;
+    constexpr int SmokedMinimumHeight = 680;
+    const bool smoked = cse::ui::ControlsSmokedGlass();
+    int wide = GetWide();
+    int tall = GetTall();
+    if (smoked) {
+        const int minimumWide = vgui2::smoked::Pixels(SmokedMinimumWidth);
+        const int minimumTall = vgui2::smoked::Pixels(SmokedMinimumHeight);
+        if (!m_originalWide && (wide < minimumWide || tall < minimumTall)) {
+            m_originalWide = wide;
+            m_originalTall = tall;
+        }
+        wide = (std::max)(wide, minimumWide);
+        tall = (std::max)(tall, minimumTall);
+    } else if (m_originalWide) {
+        wide = m_originalWide;
+        tall = m_originalTall;
+        m_originalWide = 0;
+        m_originalTall = 0;
+    }
+    if (wide != GetWide() || tall != GetTall()) {
+        int x = 0;
+        int y = 0;
+        GetPos(x, y);
+        SetBounds(x + (GetWide() - wide) / 2, y + (GetTall() - tall) / 2, wide, tall);
+    }
+    BaseClass::PerformLayout();
 }
 
 //-----------------------------------------------------------------------------
