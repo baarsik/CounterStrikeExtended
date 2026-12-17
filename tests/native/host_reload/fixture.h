@@ -99,6 +99,12 @@ inline int host_hunklevel = 1;
 inline int giStateInfo = 0;
 inline int cmd_source = src_command;
 inline bool cmd_wait = false;
+// Cbuf_ExecuteFrame's fixed-rate movement wait: the fixture runs the plain one-frame wait.
+inline int cmd_stoppedAtWait = 0;
+inline bool CL_FixedMovementWaitHolds() {
+    return false;
+}
+inline void CL_BeginFixedMovementWait() {}
 inline char com_gamedir[] = "valve";
 inline std::array<byte, CommandBytes> commands{};
 inline std::array<byte, CommandBytes> untrustedCommands{};
@@ -257,6 +263,25 @@ inline void NET_CheckCleanupFakeIPConnection(int, Channel::Address *) {}
 inline void Netchan_Clear(Channel *) {}
 inline void CL_DeallocateDynamicData() {}
 inline void VGuiWrap2_NotifyOfServerDisconnect() {}
+inline void CL_HTTPStop_f() {}
+inline bool Host_IsShuttingDown() {
+    return false;
+}
+// Per-connection client state that CL_ClearState resets.
+struct ConnectionState {
+    void Reset() {}
+};
+inline ConnectionState cl_reGameDLLMovement;
+inline ConnectionState cl_serverStatusProbe;
+inline ConnectionState cl_fixedMovementClock;
+inline ConnectionState cl_fixedMovementInput;
+inline ConnectionState cl_fixedMovementWait;
+struct ServerForms {
+    void EndServerFormsSession() {}
+};
+inline ServerForms *ClientDLL_ServerForms() {
+    return nullptr;
+}
 inline void StopLoadingProgressBar() {}
 inline void CL_ClearClientState() {
     cl = {};

@@ -3,6 +3,7 @@
 #include "../../../src/common/client_module_contracts.h"
 #include "../../../src/common/client_module_entry.h"
 #include "../../../src/public/native_module.h"
+#include "../../../src/public/runtime_module_names.h"
 #include "../strings/high_offset_buffer.h"
 #include <array>
 #include <cstdarg>
@@ -44,7 +45,8 @@ const char* Directory() {
     return host->directory;
 }
 int ExpandFilename(const char* name, char* output, int bytes) {
-    if (std::strcmp(name, "filesystem_stdio.dll") != 0) {
+    // The client asks for its platform's own filesystem module name.
+    if (std::strcmp(name, cse::runtime_modules::FileSystem) != 0) {
         return 0;
     }
     const std::size_t count = std::strlen(name) + 1;

@@ -103,6 +103,14 @@ void Cycles() {
         "repeated reload cleanup or activation count changed");
     check(markers == ReloadCycles && giStateInfo == 0, "repeated reload changed unrelated command/UI state");
 }
+
+void StatusLogRemoval() {
+    filesystemStatusLogRemovals = 0;
+    workingDirectoryStatusLogRemovals = 0;
+    RemoveStatusLog();
+    check(filesystemStatusLogRemovals == 0 && workingDirectoryStatusLogRemovals == 1,
+        "status.log removal without a user data directory left the working directory");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -111,6 +119,7 @@ int main(int argc, char **argv) {
         const std::string mode = argv[1];
         if (mode == "explicit") {
             ExplicitFailures();
+            StatusLogRemoval();
         } else if (mode == "cycles") {
             Cycles();
         } else {
