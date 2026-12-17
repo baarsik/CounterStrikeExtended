@@ -71,6 +71,7 @@ public:
 
 protected:
 	void PerformLayout() override;
+	void ApplySchemeSettings( IScheme* scheme ) override;
 	void PaintBackground() override;
 	Panel* HasHotkey( wchar_t key ) override;
 	virtual void ChangeActiveTab( int index );

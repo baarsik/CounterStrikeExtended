@@ -39,6 +39,8 @@ constexpr int SmokedTabPadding = 24;
 constexpr int SmokedTabGap = 8;
 constexpr int SmokedTabRowHeight = 32;
 constexpr int SmokedTrackInset = 3;
+// The stock tab row height in proportional units.
+constexpr int OriginalTabHeight = 28;
 } // namespace
 
 namespace vgui2
@@ -224,7 +226,7 @@ PropertySheet::PropertySheet( Panel* parent, const char* panelName ) : BaseClass
 	_activePage = NULL;
 	_activeTab = NULL;
 	_tabWidth = GetProportionalScaledValue( 64 );
-	_tabHeight = GetProportionalScaledValue( 28 );
+	_tabHeight = GetProportionalScaledValue( OriginalTabHeight );
 	_activeTabIndex = 0;
 	_showTabs = true;
 	_combo = NULL;
@@ -239,12 +241,23 @@ PropertySheet::PropertySheet( Panel* parent, const char* panelName, ComboBox* co
 	_activePage = NULL;
 	_activeTab = NULL;
 	_tabWidth = GetProportionalScaledValue( 64 );
-	_tabHeight = GetProportionalScaledValue( 28 );
+	_tabHeight = GetProportionalScaledValue( OriginalTabHeight );
 	_activeTabIndex = 0;
 	_combo = combo;
 	_combo->AddActionSignalTarget( this );
 	_showTabs = false;
 	_tabFocus = false;
+}
+
+// The tab row height is a proportional value, and the styles scale proportional values differently. A sheet
+// built in one style would keep that style's row height after a change, so the first scheme pass after a change
+// scales it again.
+void PropertySheet::ApplySchemeSettings( IScheme* scheme )
+{
+    if (cse::ui::ControlsStyleChanged(this)) {
+        _tabHeight = GetProportionalScaledValue(OriginalTabHeight);
+    }
+    BaseClass::ApplySchemeSettings(scheme);
 }
 
 //-----------------------------------------------------------------------------
