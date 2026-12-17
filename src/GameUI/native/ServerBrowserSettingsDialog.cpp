@@ -8,6 +8,7 @@
 #include "../../vgui2/controls/SmokedGlass.h"
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 namespace cse::server_browser {
 namespace {
