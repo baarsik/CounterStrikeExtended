@@ -767,7 +767,11 @@ void BaseUISurface::GetScreenSize( int& width, int& height )
 {
 	SCREENINFO screenInfo;
 	screenInfo.iSize = sizeof( screenInfo );
+	// GetScreenInfo measures the HUD message font through this surface, which selects that font. Panels ask
+	// for the screen size while painting, so keep their text font current.
+	const vgui2::HFont currentFont = m_hCurrentFont;
 	gEngfuncs.pfnGetScreenInfo( &screenInfo );
+	m_hCurrentFont = currentFont;
 	width = screenInfo.iWidth;
 	height = screenInfo.iHeight;
 }
