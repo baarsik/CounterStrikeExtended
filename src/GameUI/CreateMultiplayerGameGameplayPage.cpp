@@ -118,8 +118,7 @@ CCreateMultiplayerGameGameplayPage::~CCreateMultiplayerGameGameplayPage()
 
 // The stock options list stops short of the page and cuts its last row; Smoked runs it to the page's bottom with
 // the inset it keeps at the top. The resource replay restores the stock bounds on a change back to the Original.
-void CCreateMultiplayerGameGameplayPage::PerformLayout()
-{
+void CCreateMultiplayerGameGameplayPage::PerformLayout() {
     PropertyPage::PerformLayout();
     if (!cse::ui::ControlsSmokedGlass()) {
         return;
@@ -130,7 +129,7 @@ void CCreateMultiplayerGameGameplayPage::PerformLayout()
     int tall = 0;
     m_pOptionsList->GetBounds(x, y, wide, tall);
     const int fullTall = GetTall() - y - y;
-    if (fullTall > tall) {
+    if (fullTall > 0 && fullTall != tall) {
         m_pOptionsList->SetSize(wide, fullTall);
     }
 }

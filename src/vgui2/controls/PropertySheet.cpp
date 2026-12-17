@@ -252,8 +252,7 @@ PropertySheet::PropertySheet( Panel* parent, const char* panelName, ComboBox* co
 // The tab row height is a proportional value, and the styles scale proportional values differently. A sheet
 // built in one style would keep that style's row height after a change, so the first scheme pass after a change
 // scales it again.
-void PropertySheet::ApplySchemeSettings( IScheme* scheme )
-{
+void PropertySheet::ApplySchemeSettings(IScheme* scheme) {
     if (cse::ui::ControlsStyleChanged(this)) {
         _tabHeight = GetProportionalScaledValue(OriginalTabHeight);
     }

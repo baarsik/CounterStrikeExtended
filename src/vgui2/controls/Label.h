@@ -71,6 +71,9 @@ public:
 	};
 
 	virtual void SetContentAlignment( Alignment alignment );
+    Alignment GetContentAlignment() const {
+        return _contentAlignment;
+    }
 	void SetEnabled( bool state ) override;
 
 	// Additional offset at the Start of the text (from whichever sides it is aligned)

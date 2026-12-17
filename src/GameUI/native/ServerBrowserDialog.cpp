@@ -519,6 +519,11 @@ public:
         LoadControlSettings("servers/DialogServerPassword.res", "PLATFORM");
         original_.AddChildren(this);
         GetSize(originalWide_, originalTall_);
+        for (const char *name : {"GameLabel", "InfoLabel", "PasswordLabel"}) {
+            if (auto *label = dynamic_cast<vgui2::Label *>(FindChildByName(name, false))) {
+                originalAlignments_.push_back({label, label->GetContentAlignment()});
+            }
+        }
         entry_->SetTextHidden(true);
         // Original UI owns a 64-byte buffer, independently of the engine's 128-byte capacity.
         entry_->SetMaximumCharCount(static_cast<int>(OriginalPasswordCapacity - 1));
@@ -634,10 +639,8 @@ private:
         // The size first: children pinned to an edge would move with it.
         SetSize(originalWide_, originalTall_);
         original_.Restore();
-        for (const char *name : {"GameLabel", "InfoLabel"}) {
-            if (auto *label = dynamic_cast<vgui2::Label *>(FindChildByName(name, false))) {
-                label->SetContentAlignment(vgui2::Label::a_northwest);
-            }
+        for (const auto &[label, alignment] : originalAlignments_) {
+            label->SetContentAlignment(alignment);
         }
         MoveToCenterOfScreen();
         InvalidateLayout(false, true);
@@ -654,6 +657,8 @@ private:
     std::function<void(std::string_view)> submit_;
     vgui2::TextEntry *entry_;
     vgui2::smoked::OriginalBounds original_;
+    // The resource alignment of the labels the Smoked layout realigns.
+    std::vector<std::pair<vgui2::Label *, vgui2::Label::Alignment>> originalAlignments_;
     int originalWide_ = 0;
     int originalTall_ = 0;
     bool smokedLayout_ = false;
