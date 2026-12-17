@@ -25,10 +25,12 @@
 #include "parsemsg.h"
 #include "vgui_controls/Controls.h"
 #include "vgui/ILocalize.h"
+#include "../../../common/legacy_text_encoding.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include <wchar.h>
 
 #include "buildslave_assert.h"
@@ -77,8 +79,10 @@ int TeamFortressViewport::MsgFunc_TeamNames( const char*, int size, void* buffer
 {
 	BEGIN_READ( buffer, size );
 	int teams = READ_BYTE();
-	if ( teams > (int)ARRAYSIZE( m_sTeamNames ) - 2 )
-		return 1;
+    // An empty message reads -1, which would index before the array.
+    if (teams < 0 || teams > static_cast<int>(ARRAYSIZE(m_sTeamNames)) - 2) {
+        return 1;
+    }
 	m_iNumTeams = teams;
 
 	for ( int teamNum = 0; teamNum < m_iNumTeams; teamNum++ )
@@ -164,18 +168,24 @@ int TeamFortressViewport::MsgFunc_TutorText( const char*, int size, void* buffer
     m_tutorToken = token ? token : "";
     m_tutorArguments.clear();
     const int arguments = READ_BYTE();
+    constexpr size_t MaximumArgumentBytes = 1023;
     for (int index = 0; index < arguments; ++index) {
-        std::wstring argument;
+        // Arguments such as player names are UTF-8: decode the whole string, not each byte.
+        std::string bytes;
         int character = READ_BYTE();
         while (character > 0) {
-            if (argument.size() < 1023) {
-                argument.push_back(static_cast<wchar_t>(character));
+            if (bytes.size() < MaximumArgumentBytes) {
+                bytes.push_back(static_cast<char>(character));
             }
             character = READ_BYTE();
         }
         if (character < 0) {
             return 1;
         }
+        std::wstring argument(bytes.size() + 1, L'\0');
+        cse::legacy_text::Utf8ToWideCells(bytes.c_str(), argument.data(),
+            static_cast<int>(argument.size() * sizeof(wchar_t)));
+        argument.resize(wcslen(argument.c_str()));
         m_tutorArguments.push_back(argument);
     }
     std::wstring rendered = RenderTutorText(m_tutorToken, m_tutorArguments);

@@ -432,7 +432,9 @@ int CounterStrikeViewport::MsgFunc_Location( const char*, int size, void* buffer
 	short player = (short)READ_BYTE();
 	if ( player > 0 && player <= MAX_PLAYERS )
 	{
-		strncpy( g_PlayerExtraInfo[player].location, READ_STRING(), 32 );
+        char* location = g_PlayerExtraInfo[player].location;
+        strncpy(location, READ_STRING(), sizeof(g_PlayerExtraInfo[player].location) - 1);
+        location[sizeof(g_PlayerExtraInfo[player].location) - 1] = '\0';
 		GetClientVoiceHud()->UpdateLocation( player, g_PlayerExtraInfo[player].location );
 	}
 	return 1;
