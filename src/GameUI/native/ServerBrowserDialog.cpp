@@ -490,6 +490,22 @@ private:
     ServerBrowserDialog &owner_;
 };
 
+// A Smoked action's width for its caption at the full Smoked size, not at a size fitted to a narrower
+// resource width.
+int SmokedActionWidth(vgui2::Button *action) {
+    using vgui2::smoked::Pixels;
+    constexpr int CaptionCells = 256;
+    wchar_t caption[CaptionCells]{};
+    action->GetText(caption, CaptionCells);
+    vgui2::IScheme *style = vgui2::scheme()->GetIScheme(action->GetScheme());
+    const vgui2::HFont font = vgui2::smoked::TextFont(action, style, action->GetFont());
+    int width = 0;
+    int height = 0;
+    vgui2::surface()->GetTextSize(font, caption, width, height);
+    const int padding = Pixels(cse::ui::FieldTextInset);
+    return std::max(Pixels(cse::ui::ActionButtonWidth), width + padding + padding);
+}
+
 class BrowserPasswordDialog final : public vgui2::Frame {
     DECLARE_CLASS_SIMPLE_NAMED(BrowserPasswordDialog, vgui2::Frame, "Frame");
 public:
@@ -518,6 +534,12 @@ public:
         }
     }
 protected:
+    void PerformLayout() override {
+        Frame::PerformLayout();
+        if (cse::ui::ControlsSmokedGlass()) {
+            LayoutSmoked();
+        }
+    }
     void OnCommand(const char *command) override {
         BrowserUse use(session_);
         if (retiring_ || session_.closing || !session_.active) {
@@ -545,6 +567,61 @@ protected:
         Retire();
     }
 private:
+    // Smoked: the server name and the request under the header, the password field beside its label, then the
+    // actions sized to their captions with Connect trailing. The dialog widens for its text and stays centred.
+    void LayoutSmoked() {
+        using vgui2::smoked::Pixels;
+        constexpr int MinimumWidth = 400;
+        constexpr int TextGap = 4;
+        auto *game = dynamic_cast<vgui2::Label *>(FindChildByName("GameLabel", false));
+        auto *info = dynamic_cast<vgui2::Label *>(FindChildByName("InfoLabel", false));
+        auto *label = dynamic_cast<vgui2::Label *>(FindChildByName("PasswordLabel", false));
+        auto *connect = dynamic_cast<vgui2::Button *>(FindChildByName("ConnectButton", false));
+        auto *cancel = dynamic_cast<vgui2::Button *>(FindChildByName("CancelButton", false));
+        if (!game || !info || !label || !connect || !cancel) {
+            return;
+        }
+        const int inset = Pixels(cse::ui::WindowInset);
+        const int gap = Pixels(cse::ui::ContentGap);
+        const int actionGap = Pixels(cse::ui::TitleButtonGap);
+        const int control = Pixels(cse::ui::ControlHeight);
+        int gameWide = 0;
+        int gameTall = 0;
+        game->GetContentSize(gameWide, gameTall);
+        int infoWide = 0;
+        int infoTall = 0;
+        info->GetContentSize(infoWide, infoTall);
+        const int wide = std::max({Pixels(MinimumWidth), GetWide(), gameWide + inset + inset, infoWide + inset + inset});
+        const int content = wide - inset - inset;
+        int y = Pixels(cse::ui::WindowHeaderHeight) + gap;
+        game->SetContentAlignment(vgui2::Label::a_west);
+        game->SetBounds(inset, y, content, gameTall);
+        y += gameTall + Pixels(TextGap);
+        info->SetContentAlignment(vgui2::Label::a_west);
+        info->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
+        info->SetBounds(inset, y, content, infoTall);
+        y += infoTall + gap;
+        int labelWide = 0;
+        int labelTall = 0;
+        label->GetContentSize(labelWide, labelTall);
+        label->SetContentAlignment(vgui2::Label::a_west);
+        label->SetBounds(inset, y, labelWide, control);
+        const int entryX = inset + labelWide + actionGap;
+        entry_->SetBounds(entryX, y, std::max(0, inset + content - entryX), control);
+        y += control + gap;
+        int right = inset + content;
+        for (vgui2::Button *action : {connect, cancel}) {
+            const int actionWide = SmokedActionWidth(action);
+            right -= actionWide;
+            action->SetBounds(right, y, actionWide, control);
+            right -= actionGap;
+        }
+        const int tall = y + control + inset;
+        if (GetWide() != wide || GetTall() != tall) {
+            SetSize(wide, tall);
+            MoveToCenterOfScreen();
+        }
+    }
     void Clear() {
         std::array<wchar_t, OriginalPasswordCapacity> blank{};
         std::fill(blank.begin(), blank.end() - 1, L' ');
@@ -1521,7 +1598,7 @@ private:
         const int actionGap = Pixels(cse::ui::TitleButtonGap);
         const int control = Pixels(cse::ui::ControlHeight);
         // Larger Smoked captions need more room than the resource width gives the action row.
-        const int rowWide = ActionWidth(test) + ActionWidth(cancel) + ActionWidth(ok) + actionGap + actionGap;
+        const int rowWide = SmokedActionWidth(test) + SmokedActionWidth(cancel) + SmokedActionWidth(ok) + actionGap + actionGap;
         if (GetWide() < rowWide + inset + inset) {
             SetWide(rowWide + inset + inset);
         }
@@ -1541,18 +1618,18 @@ private:
         if (tabs_->IsVisible()) {
             tabs_->SetBounds(inset, y, content, Pixels(ResultsHeight));
             y += Pixels(ResultsHeight) + actionGap;
-            const int selectedWide = ActionWidth(selected);
+            const int selectedWide = SmokedActionWidth(selected);
             selected->SetBounds(inset + content - selectedWide, y, selectedWide, control);
             y += control + gap;
         }
         int right = inset + content;
         for (vgui2::Button *action : {ok, cancel}) {
-            const int actionWide = ActionWidth(action);
+            const int actionWide = SmokedActionWidth(action);
             right -= actionWide;
             action->SetBounds(right, y, actionWide, control);
             right -= actionGap;
         }
-        test->SetBounds(inset, y, std::min(ActionWidth(test), std::max(0, right - inset)), control);
+        test->SetBounds(inset, y, std::min(SmokedActionWidth(test), std::max(0, right - inset)), control);
         const int tall = y + control + inset;
         if (GetTall() != tall) {
             SetTall(tall);
@@ -1565,20 +1642,6 @@ private:
             SetPos(x, std::max(0, top - (tall - smokedTall_) / 2));
         }
         smokedTall_ = tall;
-    }
-    // The caption's width at its full Smoked size, not at a size fitted to a narrower resource width.
-    static int ActionWidth(vgui2::Button *action) {
-        using vgui2::smoked::Pixels;
-        constexpr int CaptionCells = 256;
-        wchar_t caption[CaptionCells]{};
-        action->GetText(caption, CaptionCells);
-        vgui2::IScheme *style = vgui2::scheme()->GetIScheme(action->GetScheme());
-        const vgui2::HFont font = vgui2::smoked::TextFont(action, style, action->GetFont());
-        int width = 0;
-        int height = 0;
-        vgui2::surface()->GetTextSize(font, caption, width, height);
-        const int padding = Pixels(cse::ui::FieldTextInset);
-        return std::max(Pixels(cse::ui::ActionButtonWidth), width + padding + padding);
     }
     bool RetireQueries() {
         const bool resolverClosed = !resolver_ || resolver_->BeginClose();
