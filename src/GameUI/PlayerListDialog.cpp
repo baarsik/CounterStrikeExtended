@@ -194,7 +194,7 @@ void CPlayerListDialog::OnItemSelected()
 		disabled = botValue && !stricmp( "1", botValue );
 	}
 
-	if ( !engine->PlayerInfo_ValueForKey( player->GetInt( "index" ), "name" ) )
+	if ( !player || !engine->PlayerInfo_ValueForKey( player->GetInt( "index" ), "name" ) )
 		disabled = true;
 
 	if ( player && !disabled && GameClientExports()
