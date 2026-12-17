@@ -62,8 +62,9 @@ if(CSE_STR_BUILD_HELPER)
         # The extracted legacy method includes an unselected unsigned-byte %c store.
         # Keep its normal warning profile; the new helper/corpus target above
         # additionally requires -Wconversion/-Wsign-conversion.
+        # The narrowing checks are Clang's; GCC rejects a narrowing pointer cast in C++ anyway.
         target_compile_options(str_integer_consumer_tests PRIVATE -Wall -Wextra -Werror
-            -Werror=shorten-64-to-32 -Werror=pointer-to-int-cast)
+            "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-Werror=shorten-64-to-32;-Werror=pointer-to-int-cast>")
         if(CSE_STR_SANITIZERS)
             target_compile_options(str_integer_consumer_tests PRIVATE -fsanitize=address,undefined
                 -fno-sanitize-recover=all -fno-omit-frame-pointer)
