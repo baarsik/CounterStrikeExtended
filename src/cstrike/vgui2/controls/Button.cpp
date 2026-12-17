@@ -12,6 +12,7 @@
 //=============================================================================
 
 #include "Button.h"
+#include "Frame.h"
 #include "Controls.h"
 
 #include "utlsymbol.h"
@@ -156,9 +157,19 @@ void Button::SetDepressedColor( Color foreground, Color background )
 namespace {
 // Only a dialog's own action row gets the accent fill; buttons inside its pages keep the quiet control style.
 // Game menu rows are a uniform list, where an accent row would read as the current choice.
+// The dialog's declared default keeps the accent while focus moves, as a macOS default button does. A child
+// dialog's current-default flag can be cleared by its owner's focus group, so the declaration decides; dialogs
+// that declare none fall back to the current default.
 bool SmokedPrimary(Button* button, bool defaultButton) {
-    return cse::ui::ControlsSmokedGlass() && defaultButton && button->IsEnabled() && !smoked::GameMenuAction(button) &&
-        button->GetParent() && smoked::Role(button->GetParent()->GetMessageMap()) == cse::ui::MaterialRole::Window;
+    Panel* parent = button->GetParent();
+    if (!cse::ui::ControlsSmokedGlass() || !button->IsEnabled() || !parent || smoked::GameMenuAction(button) ||
+        smoked::Role(parent->GetMessageMap()) != cse::ui::MaterialRole::Window) {
+        return false;
+    }
+    // Only the Frame message map yields the Window role, so the parent is a Frame. HLTV links Button without
+    // Frame's type information, which rules out dynamic_cast.
+    const VPANEL declared = static_cast<Frame*>(parent)->GetDeclaredDefaultButton();
+    return declared ? declared == button->GetVPanel() : defaultButton;
 }
 } // namespace
 
