@@ -114,6 +114,8 @@ CHudRadarDialog::CHudRadarDialog(vgui2::Panel* parent) : BaseClass(parent, "HudR
         m_sliderLabels[index]->SetAssociatedControl(m_sliders[index]);
         const std::string valueName = std::string(setting.name) + "Value";
         m_values[index] = new vgui2::Label(this, valueName.c_str(), "");
+        // Numbers end at the dialog's right edge, clear of the slider knob.
+        m_values[index]->SetContentAlignment(vgui2::Label::a_east);
     }
     for (int index = 0; index < CheckCount; ++index) {
         m_checks[index] = new vgui2::CheckButton(this, CheckSettings[index].name, CheckSettings[index].label);
@@ -133,7 +135,7 @@ CHudRadarDialog::CHudRadarDialog(vgui2::Panel* parent) : BaseClass(parent, "HudR
     m_cancel = new vgui2::Button(this, "Cancel", "#GameUI_Cancel");
     m_cancel->SetCommand("Close");
     m_cancel->AddActionSignalTarget(this);
-    m_apply = new vgui2::Button(this, "Apply", "#GameUI_Apply");
+    m_apply = new vgui2::Button(this, "Apply", "#PropertyDialog_Apply");
     m_apply->SetCommand("Apply");
     m_apply->AddActionSignalTarget(this);
     m_ok->SetAsDefaultButton(true);
