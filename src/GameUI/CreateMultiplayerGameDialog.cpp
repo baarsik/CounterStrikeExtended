@@ -144,18 +144,28 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 }
 
 // The stock size leaves the pages no room under the taller Smoked header and tab row: the bot page's last
-// weapon rows would run into the actions. Smoked gives the dialog the height it needs and restores the
-// Original size when the style changes back, scaled as the Original scales it: the proportional scale differs
-// between the styles, so the size it had before Smoked grew it would be too small.
+// weapon rows would run into the actions. Smoked gives the dialog the height it needs, within the workspace, and
+// restores the Original size when the style changes back, scaled as the Original scales it: the proportional
+// scale differs between the styles, so the size it had before Smoked grew it would be too small.
 void CCreateMultiplayerGameDialog::PerformLayout() {
     constexpr int SmokedMinimumWidth = 600;
     constexpr int SmokedMinimumHeight = 680;
+    constexpr int SmokedScreenMargin = 4;
     const bool smoked = cse::ui::ControlsSmokedGlass();
+    int workspaceX = 0;
+    int workspaceY = 0;
+    int workspaceWide = 0;
+    int workspaceTall = 0;
+    vgui2::surface()->GetWorkspaceBounds(workspaceX, workspaceY, workspaceWide, workspaceTall);
     int wide = GetWide();
     int tall = GetTall();
     if (smoked) {
-        const int minimumWide = vgui2::smoked::Pixels(SmokedMinimumWidth);
-        const int minimumTall = vgui2::smoked::Pixels(SmokedMinimumHeight);
+        // Short screens, such as 640x480 where the Smoked scale stops at its floor, cap the growth.
+        const int margin = vgui2::smoked::Pixels(SmokedScreenMargin);
+        const int minimumWide = (std::min)(vgui2::smoked::Pixels(SmokedMinimumWidth),
+            (std::max)(wide, workspaceWide - margin - margin));
+        const int minimumTall = (std::min)(vgui2::smoked::Pixels(SmokedMinimumHeight),
+            (std::max)(tall, workspaceTall - margin - margin));
         if (wide < minimumWide || tall < minimumTall) {
             m_smokedResized = true;
         }
@@ -170,7 +180,10 @@ void CCreateMultiplayerGameDialog::PerformLayout() {
         int x = 0;
         int y = 0;
         GetPos(x, y);
-        SetBounds(x + (GetWide() - wide) / 2, y + (GetTall() - tall) / 2, wide, tall);
+        // Keep the centre, but never push the dialog past the workspace's top or left edge.
+        x = (std::max)(workspaceX, (std::min)(x + (GetWide() - wide) / 2, workspaceX + workspaceWide - wide));
+        y = (std::max)(workspaceY, (std::min)(y + (GetTall() - tall) / 2, workspaceY + workspaceTall - tall));
+        SetBounds(x, y, wide, tall);
     }
     BaseClass::PerformLayout();
 }
