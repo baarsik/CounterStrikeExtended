@@ -26,6 +26,11 @@
 
 using namespace vgui2;
 
+namespace {
+// Space between the Smoked tick marks and the range captions under them.
+constexpr int SmokedCaptionGap = 2;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Create a slider bar with ticks underneath it
 //-----------------------------------------------------------------------------
@@ -194,6 +199,18 @@ void Slider::GetTrackRect( int& x, int& y, int& width, int& height )
 	float trackWidth = (float)wide - _nobSize;
 	width = (int)trackWidth;
 	height = GetProportionalScaledValue( 4 );
+    if (cse::ui::ControlsSmokedGlass() && _leftCaption) {
+        // The proportional track offset grows faster than the Smoked knob, ticks and captions under it: on short
+        // screens raise the track so the captions stay inside the slider instead of being clipped.
+        int captionWide = 0;
+        int captionTall = 0;
+        _leftCaption->GetContentSize(captionWide, captionTall);
+        const int radius = smoked::Pixels(cse::ui::SliderKnobDiameter) / 2;
+        const int below = radius + smoked::Pixels(cse::ui::SliderTickGap) + smoked::Pixels(cse::ui::SliderTickHeight) +
+            smoked::Pixels(SmokedCaptionGap) + captionTall;
+        const int centre = (std::max)(radius, (std::min)(y + height / 2, tall - below));
+        y = centre - height / 2;
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -417,10 +434,9 @@ void Slider::DrawTickLabels()
         int trackTall = 0;
         GetTrackRect(trackX, trackY, trackWide, trackTall);
         // Captions sit under the tick marks instead of a fixed resource offset that the larger knob would cover.
-        constexpr int CaptionGap = 2;
         y = trackY + trackTall / 2 + smoked::Pixels(cse::ui::SliderKnobDiameter) / 2 +
             smoked::Pixels(cse::ui::SliderTickGap) + smoked::Pixels(cse::ui::SliderTickHeight) +
-            smoked::Pixels(CaptionGap);
+            smoked::Pixels(SmokedCaptionGap);
     } else {
         y += GetProportionalScaledValue( 12 );
     }
