@@ -690,13 +690,11 @@ void Button::OnKeyCodeReleased( KeyCode code )
 }
 
 // The default text inset is proportional, and the styles scale proportional values differently. A button keeps
-// the inset of the style it was built in, so on a style change the default follows the style: the value recorded
-// for that style if there is one, which keeps the construction value exact, or a new one. An inset the owner set
-// stays.
+// the inset of the style it was built in, so once the style differs the default follows it: the value recorded
+// for that style if there is one, which keeps the construction value exact, or a new one. This runs on every
+// scheme pass, because a button built in code can meet the other style on its first pass. An inset the owner
+// set stays.
 void Button::FollowStyleTextInset() {
-    if (!cse::ui::ControlsStyleChanged(this)) {
-        return;
-    }
     auto& insets = cse::ui::ControlsButtonTextInsets();
     const auto found = insets.find(this);
     if (found == insets.end()) {
@@ -704,7 +702,7 @@ void Button::FollowStyleTextInset() {
     }
     const bool smoked = cse::ui::ControlsSmokedGlass();
     int* byStyle = found->second.byStyle;
-    if (byStyle[!smoked] != GetTextInsetX()) {
+    if (byStyle[!smoked] < 0 || byStyle[!smoked] != GetTextInsetX()) {
         return;
     }
     if (byStyle[smoked] < 0) {

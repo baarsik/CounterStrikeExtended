@@ -155,6 +155,9 @@ void Button::SetDepressedColor( Color foreground, Color background )
 }
 
 namespace {
+// The stock caption inset from the leading edge, in proportional units.
+constexpr int DefaultTextInset = 6;
+
 // Only a dialog's own action row gets the accent fill; buttons inside its pages keep the quiet control style.
 // Game menu rows are a uniform list, where an accent row would read as the current choice.
 // The dialog's declared default keeps the accent while focus moves, as a macOS default button does. A child
@@ -505,7 +508,8 @@ void Button::Init()
 	m_sDepressedSoundName = UTL_INVAL_SYMBOL;
 	m_sReleasedSoundName = UTL_INVAL_SYMBOL;
 
-	SetTextInset( GetProportionalScaledValue( 6 ), 0 );
+	SetTextInset( GetProportionalScaledValue( DefaultTextInset ), 0 );
+    cse::ui::ControlsButtonTextInsets()[this].byStyle[cse::ui::ControlsSmokedGlass()] = GetTextInsetX();
 	SetMouseClickEnabled( MOUSE_LEFT, true );
 	SetButtonActivationType( ACTIVATE_ONPRESSEDANDRELEASED );
 	SetTextColorState( CS_LIGHT );
@@ -636,8 +640,31 @@ void Button::OnKeyCodeReleased( KeyCode code )
 	SetArmed( false );
 }
 
+// The default text inset is proportional, and the styles scale proportional values differently. A button keeps
+// the inset of the style it was built in, so once the style differs the default follows it: the value recorded
+// for that style if there is one, which keeps the construction value exact, or a new one. This runs on every
+// scheme pass, because a button built in code can meet the other style on its first pass. An inset the owner
+// set stays.
+void Button::FollowStyleTextInset() {
+    auto& insets = cse::ui::ControlsButtonTextInsets();
+    const auto found = insets.find(this);
+    if (found == insets.end()) {
+        return;
+    }
+    const bool smoked = cse::ui::ControlsSmokedGlass();
+    int* byStyle = found->second.byStyle;
+    if (byStyle[!smoked] < 0 || byStyle[!smoked] != GetTextInsetX()) {
+        return;
+    }
+    if (byStyle[smoked] < 0) {
+        byStyle[smoked] = GetProportionalScaledValue(DefaultTextInset);
+    }
+    SetTextInset(byStyle[smoked], 0);
+}
+
 void Button::ApplySchemeSettings( IScheme* scheme )
 {
+    FollowStyleTextInset();
 	Label::ApplySchemeSettings( scheme );
     smoked::FitCaption(this);
 
