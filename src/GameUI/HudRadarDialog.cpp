@@ -9,6 +9,7 @@
 #include "Label.h"
 #include "Slider.h"
 #include "Tooltip.h"
+#include "vgui_smoked_glass.h"
 #include "vgui/ISurface.h"
 #include "vgui/KeyValues.h"
 #include "vgui_controls/Controls.h"
@@ -114,8 +115,6 @@ CHudRadarDialog::CHudRadarDialog(vgui2::Panel* parent) : BaseClass(parent, "HudR
         m_sliderLabels[index]->SetAssociatedControl(m_sliders[index]);
         const std::string valueName = std::string(setting.name) + "Value";
         m_values[index] = new vgui2::Label(this, valueName.c_str(), "");
-        // Numbers end at the dialog's right edge, clear of the slider knob.
-        m_values[index]->SetContentAlignment(vgui2::Label::a_east);
     }
     for (int index = 0; index < CheckCount; ++index) {
         m_checks[index] = new vgui2::CheckButton(this, CheckSettings[index].name, CheckSettings[index].label);
@@ -290,6 +289,9 @@ void CHudRadarDialog::PerformLayout() {
         m_sliders[index]->SetBounds(pixels(FieldX), pixels(top), pixels(fieldWidth - ValueWidth), pixels(RowHeight));
         m_values[index]->SetBounds(pixels(DesignWidth - Inset - ValueWidth), pixels(top), pixels(ValueWidth),
                                    pixels(RowHeight));
+        // Smoked numbers end at the dialog's right edge, clear of the larger slider knob.
+        m_values[index]->SetContentAlignment(cse::ui::ControlsSmokedGlass() ? vgui2::Label::a_east
+                                                                            : vgui2::Label::a_west);
     }
     constexpr int CheckTop = FirstRow + 6 * RowStep;
     constexpr int CheckRowStep = 36;
