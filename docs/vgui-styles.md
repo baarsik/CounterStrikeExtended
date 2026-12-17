@@ -136,8 +136,8 @@ HUD radar settings. Values end at the dialog edge, Apply reads in full, and the 
 ![Team menu at 1024×768](images/vgui-styles/original-1024-02-team.jpg)
 
 Team menu at 1024×768. A cold start in Original kept Smoked-scaled geometry, so the title sat outside a shrunken
-window. The menu now opens in its stock layout. The MOTD, class and buy menus had the same fault, at 1920×1080
-as well.
+window. The menu now opens in its stock layout. The MOTD, class and buy menus and the scoreboard had the same
+fault, at 1280×720 and 1920×1080 as well.
 
 ![Scoreboard at 1024×768](images/vgui-styles/original-1024-05-scores.jpg)
 
