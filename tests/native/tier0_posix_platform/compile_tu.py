@@ -9,7 +9,8 @@ import subprocess
 
 def run(args):
     database = json.loads(args.database.read_text())
-    selected = [item for item in database if Path(item['file']).as_posix().endswith('/tier0/platform_posix.cpp')]
+    # ReGameDLL also compiles its own public/tier0/platform_posix.cpp; select the engine's tier0 owner.
+    selected = [item for item in database if Path(item['file']).as_posix().endswith('/src/tier0/platform_posix.cpp')]
     assert len(selected) == 1
     item = selected[0]
     original = shlex.split(item['command'])
