@@ -11,9 +11,12 @@ the developer environment for the target architecture itself; when running CMake
 initialize a developer shell for the target architecture. The build checks the compiler
 target independently of the host CPU. macOS builds require macOS 14+ on Apple Silicon and
 Apple Clang from Xcode or Command Line Tools; Metal builds also need Xcode for the offline
-[Metal toolchain](#macos-graphics-backend). Linux x86-64 builds require Clang 18+ and
-Ninja; on another host CPU, pass a toolchain file that targets `x86_64-linux-gnu` with
-`--toolchain`. The Linux presets build SDL3 from its bundled source.
+[Metal toolchain](#macos-graphics-backend). Linux x86-64 builds require Clang 18+,
+Ninja and glibc 2.38+ (Ubuntu 24.04 or later); on another host CPU, pass a toolchain file
+that targets `x86_64-linux-gnu` with `--toolchain`. The server also needs glibc 2.38+ at
+run time: the bundled FreeType and fontconfig archives reference glibc 2.38's C23 `strtol`
+and `sscanf` entry points, as does code compiled against its headers. The Linux presets
+build SDL3 from its bundled source.
 
 Windows x86 uses the bundled headers and libraries under `src/external/`
 and `src/lib/`. Windows x64, macOS and Linux x86-64 use packages built from the

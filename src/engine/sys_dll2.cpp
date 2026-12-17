@@ -1775,11 +1775,7 @@ void Sys_ShutdownMemory()
 #if !defined(_WIN32)
     cse_native_engine_memory::ReleaseHeap(host_parms.membase, host_parms.memsize);
 #else
-#if defined( _WIN32 )
 	GlobalFree( host_parms.membase );
-#else
-	std::free( host_parms.membase );
-#endif
 	host_parms.membase = nullptr;
 	host_parms.memsize = 0;
 #endif

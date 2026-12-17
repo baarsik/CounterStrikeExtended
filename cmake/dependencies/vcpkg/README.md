@@ -60,7 +60,9 @@ On macOS, the pinned gperf recipe requires `autoconf`, `autoconf-archive`,
 needs `nasm` for libvpx. On an ARM64 Linux host, vcpkg cross-compiles with the
 `x86_64-linux-gnu` GCC packages; let vcpkg fetch its pinned CMake rather than setting
 `VCPKG_FORCE_SYSTEM_BINARIES`, since CMake 3.28 exports libpng's system include
-directory as a relative path that the build rejects. Windows uses `bootstrap-vcpkg.bat` and
+directory as a relative path that the build rejects. The bundled Linux prefix was built
+on Ubuntu 24.04 with GCC 13, so its FreeType and fontconfig archives need glibc 2.38+;
+supporting older distributions means rebuilding it, and the runtime, against an older sysroot. Windows uses `bootstrap-vcpkg.bat` and
 `vcpkg.exe`, with `x64-windows-static-md` or `arm64-windows-static-md`. The Windows
 triplets preserve static dependency libraries and DLL CRTs (`/MD`, `/MDd`). Both
 Debug and Release are built. Do not set `VCPKG_BUILD_TYPE` to remove one.

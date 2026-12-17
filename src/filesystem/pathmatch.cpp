@@ -510,11 +510,6 @@ void CopyNativePath(const char* path, char* output, size_t capacity) {
     std::snprintf(output, capacity, "%s", matched.Get());
 }
 
-extern "C" int __xstat( int version, const char* path, struct stat* buffer );
-extern "C" int __lxstat( int version, const char* path, struct stat* buffer );
-extern "C" int __xstat64( int version, const char* path, struct stat* buffer );
-extern "C" int __lxstat64( int version, const char* path, struct stat* buffer );
-
 extern "C" FILE* __wrap_freopen( const char* path, const char* mode, FILE* stream )
 {
 	MatchedPath matched( path, strpbrk( mode, "wa+" ) != NULL );

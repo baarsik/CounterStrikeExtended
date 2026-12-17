@@ -35,8 +35,8 @@ bool DedicatedModuleSet::Open(const char* root, bool gui, std::string& error) {
         error = std::string("Cannot load the dedicated engine: ") + (reason ? reason : enginePath);
         return false;
     }
-    filesystemModule_ =
-        cse_platform::LoadModule((base + "/" + runtime_modules::FileSystem).c_str(), cse_platform::ModuleFallback::None);
+    const std::string filesystemPath = base + "/" + runtime_modules::FileSystem;
+    filesystemModule_ = cse_platform::LoadModule(filesystemPath.c_str(), cse_platform::ModuleFallback::None);
     filesystemFactory_ = filesystem_abi::CheckedFactory(filesystemModule_);
     engineFactory_ = reinterpret_cast<CreateInterfaceFn>(cse_platform::GetSymbol(engineModule_, "CreateInterface"));
     if (!filesystemFactory_ || !engineFactory_) {

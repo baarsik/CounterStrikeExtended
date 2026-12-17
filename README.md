@@ -12,7 +12,8 @@ of maps, models, downloads and network data. It stays wire-compatible with stock
 servers and clients.
 
 - **Native 64-bit runtime** for Windows x64 and macOS ARM64 alongside Windows x86,
-  with SDL3 for platform services and a Metal renderer on macOS.
+  with SDL3 for platform services and a Metal renderer on macOS, plus a Linux
+  x86-64 dedicated server.
 - **Modern client features**, including an advanced radar, a chat window with
   history, custom crosshairs, a reworked killfeed, a new UI style and live
   language switching in ten languages.
@@ -37,10 +38,10 @@ servers and clients.
 
 ## Platform support
 
-| Component | Windows x64 | Windows x86 | macOS ARM64 | Linux x86 |
-| --- | :---: | :---: | :---: | :---: |
-| Client, listen server, dedicated server and HLTV runtime | ✅ Default | ✅ | ✅ macOS 14+ | — |
-| `csextended` AMX Mod X module | — | ✅ | — | ✅ |
+| Component | Windows x64 | Windows x86 | macOS ARM64 | Linux x86-64 | Linux x86 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Client, listen server, dedicated server and HLTV runtime | ✅ Default | ✅ | ✅ macOS 14+ | Dedicated server only, glibc 2.38+ | — |
+| `csextended` AMX Mod X module | — | ✅ | — | — | ✅ |
 
 The software client renderer has been removed. `swds` is a dedicated-server
 engine only. Game assets are not included; Half-Life and Counter-Strike content
@@ -357,7 +358,7 @@ Runtime builds require CMake 3.25+, Ninja, Python 3.9+ and a platform toolchain:
 | --- | --- |
 | Windows x64 / x86 | Visual Studio or Build Tools with the **Desktop development with C++** workload |
 | macOS Apple Silicon | macOS 14+, Xcode with the Metal toolchain, and Half-Life installed through Steam |
-| Linux x86-64 (dedicated server only) | Clang 18+; on another host CPU, a toolchain file targeting `x86_64-linux-gnu` |
+| Linux x86-64 (dedicated server only) | Clang 18+ and glibc 2.38+ (Ubuntu 24.04 or later); on another host CPU, a toolchain file targeting `x86_64-linux-gnu` |
 
 Build Release for the host from the repository root:
 
