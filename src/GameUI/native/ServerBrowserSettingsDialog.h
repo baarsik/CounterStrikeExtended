@@ -22,7 +22,9 @@ public:
 protected:
     void OnCommand(const char* command) override;
     void OnClose() override;
+    void PerformLayout() override;
 private:
+    void LayoutSmoked();
     void Populate();
     std::string Selection() const;
     BrowserSession& session_;

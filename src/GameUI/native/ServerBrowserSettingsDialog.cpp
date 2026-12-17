@@ -5,6 +5,8 @@
 #include "ListPanel.h"
 #include "TextEntry.h"
 #include "vgui/KeyValues.h"
+#include "../../vgui2/controls/SmokedGlass.h"
+#include <algorithm>
 #include <cstring>
 
 namespace cse::server_browser {
@@ -93,6 +95,79 @@ BrowserSettingsDialog::BrowserSettingsDialog(vgui2::Panel* parent, BrowserSessio
     list_->SetTabPosition(1);
     Populate();
     MoveToCenterOfScreen();
+}
+void BrowserSettingsDialog::PerformLayout() {
+    Frame::PerformLayout();
+    if (cse::ui::ControlsSmokedGlass()) {
+        LayoutSmoked();
+    }
+}
+// Smoked: the heading under the header rule, the list, two field rows with their labels centred on the fields and
+// their actions beside them, the format hint in the secondary colour, then OK and Cancel at the bottom right.
+void BrowserSettingsDialog::LayoutSmoked() {
+    using vgui2::smoked::Pixels;
+    constexpr int ListHeight = 144;
+    constexpr int ActionWidth = 104;
+    constexpr int TextGap = 6;
+    auto* heading = dynamic_cast<vgui2::Label*>(FindChildByName("MasterLabel", false));
+    auto* nameLabel = dynamic_cast<vgui2::Label*>(FindChildByName("NameLabel", false));
+    auto* addressLabel = dynamic_cast<vgui2::Label*>(FindChildByName("AddressLabel", false));
+    auto* help = dynamic_cast<vgui2::Label*>(FindChildByName("AddressHelp", false));
+    auto* add = FindChildByName("AddMasterserver", false);
+    auto* ok = FindChildByName("OK", false);
+    auto* cancel = FindChildByName("Cancel", false);
+    if (!heading || !nameLabel || !addressLabel || !help || !add || !ok || !cancel) {
+        return;
+    }
+    const int inset = Pixels(cse::ui::WindowInset);
+    const int gap = Pixels(cse::ui::ContentGap);
+    const int actionGap = Pixels(cse::ui::TitleButtonGap);
+    const int control = Pixels(cse::ui::ControlHeight);
+    const int action = Pixels(ActionWidth);
+    const int content = std::max(0, GetWide() - inset - inset);
+    int width = 0;
+    int height = 0;
+    int y = Pixels(cse::ui::WindowHeaderHeight) + gap;
+    heading->GetContentSize(width, height);
+    heading->SetBounds(inset, y, content, height);
+    y += height + Pixels(TextGap);
+    list_->SetBounds(inset, y, content, Pixels(ListHeight));
+    y += Pixels(ListHeight) + gap;
+    int labelWide = 0;
+    for (vgui2::Label* label : {nameLabel, addressLabel}) {
+        label->GetContentSize(width, height);
+        labelWide = std::max(labelWide, width);
+    }
+    const int fieldX = inset + labelWide + actionGap;
+    const int fieldWide = std::max(0, inset + content - action - actionGap - fieldX);
+    const std::pair<vgui2::Label*, vgui2::TextEntry*> rows[] = {{nameLabel, name_}, {addressLabel, addresses_}};
+    vgui2::Panel* const rowActions[] = {add, remove_};
+    for (size_t row = 0; row < std::size(rows); ++row) {
+        rows[row].first->SetContentAlignment(vgui2::Label::a_west);
+        rows[row].first->SetBounds(inset, y, labelWide, control);
+        rows[row].second->SetBounds(fieldX, y, fieldWide, control);
+        rowActions[row]->SetBounds(inset + content - action, y, action, control);
+        y += control + actionGap;
+    }
+    y += gap - actionGap;
+    help->SetFgColor(vgui2::smoked::ColorOf(cse::ui::SecondaryText));
+    help->GetContentSize(width, height);
+    help->SetBounds(inset, y, content, height);
+    y += height;
+    error_->GetContentSize(width, height);
+    error_->SetBounds(inset, y, content, height);
+    y += height + gap;
+    int right = inset + content;
+    for (vgui2::Panel* button : {cancel, ok}) {
+        right -= action;
+        button->SetBounds(right, y, action, control);
+        right -= actionGap;
+    }
+    const int tall = y + control + inset;
+    if (GetTall() != tall) {
+        SetTall(tall);
+        MoveToCenterOfScreen();
+    }
 }
 std::string BrowserSettingsDialog::Selection() const {
     if (!list_->GetSelectedItemsCount()) {
