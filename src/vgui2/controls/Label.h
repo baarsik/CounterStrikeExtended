@@ -81,6 +81,9 @@ public:
     int GetTextInsetX() const {
         return _textInset[0];
     }
+    int GetTextInsetY() const {
+        return _textInset[1];
+    }
 
 	// Text colors
 	void SetFgColor( Color color ) override;

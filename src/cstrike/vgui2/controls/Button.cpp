@@ -509,7 +509,12 @@ void Button::Init()
 	m_sReleasedSoundName = UTL_INVAL_SYMBOL;
 
 	SetTextInset( GetProportionalScaledValue( DefaultTextInset ), 0 );
-    cse::ui::ControlsButtonTextInsets()[this].byStyle[cse::ui::ControlsSmokedGlass()] = GetTextInsetX();
+    {
+        auto& inset = cse::ui::ControlsButtonTextInsets()[this];
+        const int style = cse::ui::ControlsSmokedGlass() ? 1 : 0;
+        inset.byStyle[style] = GetTextInsetX();
+        inset.appliedStyle = style;
+    }
 	SetMouseClickEnabled( MOUSE_LEFT, true );
 	SetButtonActivationType( ACTIVATE_ONPRESSEDANDRELEASED );
 	SetTextColorState( CS_LIGHT );
@@ -641,25 +646,29 @@ void Button::OnKeyCodeReleased( KeyCode code )
 }
 
 // The default text inset is proportional, and the styles scale proportional values differently. A button keeps
-// the inset of the style it was built in, so once the style differs the default follows it: the value recorded
-// for that style if there is one, which keeps the construction value exact, or a new one. This runs on every
-// scheme pass, because a button built in code can meet the other style on its first pass. An inset the owner
-// set stays.
+// the inset of the style it was built in, so on the first scheme pass in another style the default follows it:
+// the value recorded for that style if there is one, which keeps the construction value exact, or a new one. A
+// button built in code can meet the other style on its first pass, so this does not wait for a style change on
+// the panel itself. An inset the owner set stays, and later passes in the same style leave the inset alone.
 void Button::FollowStyleTextInset() {
     auto& insets = cse::ui::ControlsButtonTextInsets();
     const auto found = insets.find(this);
     if (found == insets.end()) {
         return;
     }
-    const bool smoked = cse::ui::ControlsSmokedGlass();
+    const int smoked = cse::ui::ControlsSmokedGlass() ? 1 : 0;
+    if (found->second.appliedStyle == smoked) {
+        return;
+    }
+    found->second.appliedStyle = smoked;
     int* byStyle = found->second.byStyle;
-    if (byStyle[!smoked] < 0 || byStyle[!smoked] != GetTextInsetX()) {
+    if (byStyle[1 - smoked] < 0 || byStyle[1 - smoked] != GetTextInsetX()) {
         return;
     }
     if (byStyle[smoked] < 0) {
         byStyle[smoked] = GetProportionalScaledValue(DefaultTextInset);
     }
-    SetTextInset(byStyle[smoked], 0);
+    SetTextInset(byStyle[smoked], GetTextInsetY());
 }
 
 void Button::ApplySchemeSettings( IScheme* scheme )

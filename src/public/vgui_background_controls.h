@@ -69,8 +69,10 @@ inline std::map<const void*, int>& ControlsTextPadding() {
     return padding;
 }
 // A button's default text inset in pixels for each style, by ControlsSmokedGlass(); -1 is not yet computed.
+// appliedStyle is the style the button's inset was last set for, so the default follows once per style change.
 struct ButtonTextInsets {
     int byStyle[2] = {-1, -1};
+    int appliedStyle = -1;
 };
 inline std::map<const void*, ButtonTextInsets>& ControlsButtonTextInsets() {
     static std::map<const void*, ButtonTextInsets> insets;

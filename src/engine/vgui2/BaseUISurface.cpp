@@ -1075,7 +1075,7 @@ bool BaseUISurface::AddGlyphSetToFont(
 #if defined(__APPLE__)
     // The schemes name the game's symbol font without listing it under CustomFontFiles, because Windows supplies
     // Marlett as a system font. Without it, menu check marks and submenu arrows draw as plain letters.
-    if (name && std::strcmp(name, "Marlett") == 0) {
+    if (name && strcasecmp(name, "Marlett") == 0) {
         AddCustomFontFile("resource/marlett.ttf");
     }
 #endif
