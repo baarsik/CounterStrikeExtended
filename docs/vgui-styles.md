@@ -6,7 +6,7 @@ and spectator menus support two styles. Pick one under Options → Interface →
 
 | Style | `vgui_style` | Intent |
 | --- | --- | --- |
-| Original | `0` | The stock Counter-Strike 1.6 look. It gets bug fixes only, so a screen looks as it did before. |
+| Original | `0` | The stock Counter-Strike 1.6 look. It gets bug fixes only, so every screen keeps its stock look. |
 | Smoked Tactical Glass | `1` | A modern take on the same layouts: dark smoked glass, a warm amber accent, larger type and room around controls, in the spirit of current macOS. |
 
 The style can be changed while menus are open. Both styles use the same resources and do not change network,
@@ -27,7 +27,7 @@ The Original style keeps its stock look. These fixes make it behave as intended.
 | --- | --- | --- |
 | Parental lock dialog (Options → Content → Parental lock) | Opened as a 192×314 strip without OK and Cancel, because the Options window fitted its popup child to its own width. | Opens at its resource size, 492×375, with both buttons. A stray add-ons check box that the shipped resource lists is hidden. |
 | Tooltips (for example the HUD radar settings) | The first tooltip of a session was sized for a zero-height font and dialogs opened later painted over it. Raising it crashed the client through a stale text line index. | The tooltip is sized with its font, shows above the dialog that owns it, takes no keyboard or mouse input, and the text line index is clamped. The Counter-Strike client's copy of the tooltip gets the same window fixes. |
-| Cold start in Original | CS menus loaded their layouts before `config.cfg` set the style, so a start in Original kept Smoked-scaled geometry. | Menus replay their resource layout when the saved style differs from the one they loaded with. Button captions return to the stock inset, 13 pixels at 1080p instead of the Smoked 6. |
+| Cold start in Original | CS menus loaded their layouts before `config.cfg` set the style, so a start in Original kept Smoked-scaled geometry. | Menus replay their resource layout when the saved style differs from the one they loaded with. Button captions return to the stock inset instead of the narrower Smoked one. |
 | Text drawn after a screen size query | A panel that asked for the screen size drew its text with the HUD message font. | The panel keeps its own font. |
 | Slider thumbs | A resource `thumbwidth` was lost on scheme reload. | It survives in Original. |
 | Combo lists after a live style switch | Lists opened in Smoked kept the Smoked font and row height in Original. | Lists return to the stock font and 33-pixel rows. |
