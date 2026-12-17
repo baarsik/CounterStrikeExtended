@@ -73,6 +73,10 @@ struct ControlResourceGeometry {
     int height = 0;
     bool hasWidth = false;
     bool hasHeight = false;
+    // Owners that move a window after loading its resources (the CS viewport letterbox) record the move
+    // here, so replaying the resource geometry keeps it.
+    int offsetX = 0;
+    int offsetY = 0;
 };
 
 inline std::map<const void*, ControlResourceGeometry>& ControlsResourceGeometry() {

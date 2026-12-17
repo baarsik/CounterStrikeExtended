@@ -45,6 +45,7 @@
 #include "game_controls/vguitextwindow.h"
 #include "vgui_controls/Controls.h"
 #include "vgui/IScheme.h"
+#include "../../../public/vgui_background_controls.h"
 #include "voice_status.h"
 #include "parsemsg.h" // BEGIN_READ, READ_*
 #include "r_studioint.h"
@@ -616,15 +617,31 @@ void CounterStrikeViewport::UpdateSpectatorPanel()
 	m_pSpectatorGUI->UpdateTimer();
 }
 
-void CounterStrikeViewport::CenterWindow( vgui2::Frame* window )
-{
-	if ( window && m_pCSBackGround )
-	{
-		int x, y, offsetX, offsetY;
-		window->GetPos( x, y );
-		m_pCSBackGround->GetOffset( offsetX, offsetY );
-		window->SetPos( x + offsetX, y - (int)( offsetY * -0.67f ) );
-	}
+void CounterStrikeViewport::CenterWindow(vgui2::Frame* window) {
+    if (!window || !m_pCSBackGround) {
+        return;
+    }
+    // The legacy menus are authored on the 640x480 background canvas. Derive its letterbox from the
+    // screen: the background caches its own offset only after its resources have been laid out.
+    constexpr int LegacyViewportWidth = 640;
+    constexpr int LegacyViewportHeight = 480;
+    constexpr float VerticalOffsetScale = 0.67f;
+    int screenWidth = 0;
+    int screenHeight = 0;
+    vgui2::surface()->GetScreenSize(screenWidth, screenHeight);
+    const int offsetX = (screenWidth - GetAlternateProportionalValueFromNormal(LegacyViewportWidth)) / 2;
+    const int offsetY = static_cast<int>(
+        (screenHeight - GetAlternateProportionalValueFromNormal(LegacyViewportHeight)) / 2 * VerticalOffsetScale);
+    int x = 0;
+    int y = 0;
+    window->GetPos(x, y);
+    window->SetPos(x + offsetX, y + offsetY);
+    // Resource replays (style switches, a cold start in Original) must keep the letterbox.
+    const auto geometry = cse::ui::ControlsResourceGeometry().find(static_cast<vgui2::Panel*>(window));
+    if (geometry != cse::ui::ControlsResourceGeometry().end()) {
+        geometry->second.offsetX += offsetX;
+        geometry->second.offsetY += offsetY;
+    }
 }
 
 void CounterStrikeViewport::DisplayVGUIMenu( int menu )

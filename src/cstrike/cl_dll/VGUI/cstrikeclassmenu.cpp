@@ -150,20 +150,10 @@ void CCSClassMenu::ApplySchemeSettings(vgui2::IScheme* scheme) {
     if (!restoreLayout) {
         return;
     }
-    // The viewport centers each fighter menu once on activation. Resource replay restores
-    // its original canvas; restore the same letterbox offset and the unresourced helper anchors.
-    constexpr int LegacyViewportWidth = 640;
-    constexpr int LegacyViewportHeight = 480;
-    constexpr float VerticalOffsetScale = 0.67f;
-    int screenWidth = 0;
-    int screenHeight = 0;
-    vgui2::surface()->GetScreenSize(screenWidth, screenHeight);
+    // Resource replay restores the original canvas (and the viewport's letterbox offset).
+    // The hover pages have no resources of their own: anchor them to ClassInfo again.
     int x = 0;
     int y = 0;
-    GetPos(x, y);
-    const int offsetX = (screenWidth - GetAlternateProportionalValueFromNormal(LegacyViewportWidth)) / 2;
-    const int offsetY = (screenHeight - GetAlternateProportionalValueFromNormal(LegacyViewportHeight)) / 2;
-    SetPos(x + offsetX, y + static_cast<int>(offsetY * VerticalOffsetScale));
     m_pPanel->GetPos(x, y);
     for (int index = 0; index < GetChildCount(); ++index) {
         if (auto* detail = dynamic_cast<ClassHelperPanel*>(GetChild(index))) {

@@ -1416,6 +1416,10 @@ void Panel::PerformApplySchemeSettings()
 		ISchemeManager* manager = scheme();
 		HScheme handle = GetScheme();
 		IScheme* pScheme = manager->GetIScheme( handle );
+        if (pScheme && cse::ui::ControlsStyleChanged(this)) {
+            // Some owners apply a scheme without the reload path; geometry must follow the style first.
+            smoked::RefreshResourceTree(this);
+        }
 #ifdef _WIN32
 		ASSERT_AT( pScheme, 1868 );
         ApplySchemeSettings(pScheme);
@@ -2479,9 +2483,11 @@ void Panel::ApplySettings( KeyValues* settings )
         auto& source = cse::ui::ControlsResourceGeometry()[this];
         if (settings->FindKey("xpos", false)) {
             source.x = settings->GetString("xpos", "");
+            source.offsetX = 0;
         }
         if (settings->FindKey("ypos", false)) {
             source.y = settings->GetString("ypos", "");
+            source.offsetY = 0;
         }
         if (settings->FindKey("wide", false)) {
             source.width = settings->GetInt("wide", 0);
@@ -2490,6 +2496,11 @@ void Panel::ApplySettings( KeyValues* settings )
         if (settings->FindKey("tall", false)) {
             source.height = settings->GetInt("tall", 0);
             source.hasHeight = true;
+        }
+        // Resource pixels below are scaled for the current style. A panel loaded before its first scheme
+        // pass (the archived style is read after the client creates its menus) must still replay them.
+        if (cse::ui::ControlsStyles().find(this) == cse::ui::ControlsStyles().end()) {
+            cse::ui::RememberControlStyle(this);
         }
     }
 

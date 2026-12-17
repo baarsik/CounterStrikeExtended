@@ -85,9 +85,32 @@ inline void RefreshResourceBounds(Panel* panel) {
     int width = 0;
     int height = 0;
     panel->GetBounds(x, y, width, height);
-    panel->SetBounds(position(source.x, screenWidth, x), position(source.y, screenHeight, y),
+    const int left = source.x.empty() ? x : position(source.x, screenWidth, x) + source.offsetX;
+    const int top = source.y.empty() ? y : position(source.y, screenHeight, y) + source.offsetY;
+    panel->SetBounds(left, top,
         source.hasWidth ? panel->GetProportionalScaledValue(source.width) : width,
         source.hasHeight ? panel->GetProportionalScaledValue(source.height) : height);
+}
+
+// Schemes are applied children first, so a parent replayed after its children resizes them again through
+// their auto-resize pins. Replay the parent, then restore its descendants' own resource geometry.
+inline void RefreshResourceTree(Panel* panel) {
+    int width = 0;
+    int height = 0;
+    panel->GetSize(width, height);
+    RefreshResourceBounds(panel);
+    if (panel->GetWide() == width && panel->GetTall() == height) {
+        return;
+    }
+    const auto descendants = [](Panel* parent, const auto& visit) -> void {
+        for (int index = 0; index < parent->GetChildCount(); ++index) {
+            if (Panel* child = parent->GetChild(index)) {
+                RefreshResourceBounds(child);
+                visit(child, visit);
+            }
+        }
+    };
+    descendants(panel, descendants);
 }
 
 inline bool CompactLayout() {

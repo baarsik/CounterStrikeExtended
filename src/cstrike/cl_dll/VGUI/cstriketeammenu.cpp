@@ -92,28 +92,6 @@ void CCSTeamMenu::OnCommand( const char* command )
 	vgui2::Frame::OnCommand( command );
 }
 
-void CCSTeamMenu::ApplySchemeSettings(vgui2::IScheme* scheme) {
-    const bool restorePosition = cse::ui::ControlsStyleChanged(this) && !cse::ui::ControlsSmokedGlass();
-    CTeamMenu::ApplySchemeSettings(scheme);
-    auto* viewport = dynamic_cast<CounterStrikeViewport*>(gViewPortInterface);
-    if (restorePosition && viewport && viewport->HasCenteredPersistentWindows()) {
-        // CenterWindow adds the legacy viewport's letterbox offset only on first activation.
-        // Resource restoration removes it, so restore the same offset on a live style switch.
-        constexpr int LegacyViewportWidth = 640;
-        constexpr int LegacyViewportHeight = 480;
-        constexpr float VerticalOffsetScale = 0.67f;
-        int screenWidth = 0;
-        int screenHeight = 0;
-        vgui2::surface()->GetScreenSize(screenWidth, screenHeight);
-        int x = 0;
-        int y = 0;
-        GetPos(x, y);
-        const int offsetX = (screenWidth - GetAlternateProportionalValueFromNormal(LegacyViewportWidth)) / 2;
-        const int offsetY = (screenHeight - GetAlternateProportionalValueFromNormal(LegacyViewportHeight)) / 2;
-        SetPos(x + offsetX, y + static_cast<int>(offsetY * VerticalOffsetScale));
-    }
-}
-
 void CCSTeamMenu::PerformLayout() {
     CTeamMenu::PerformLayout();
     if (!cse::ui::ControlsSmokedGlass()) {

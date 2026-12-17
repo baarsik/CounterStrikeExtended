@@ -21,7 +21,6 @@ public:
 	void Update( const char* mapName, bool allowSpectators, const char** teamNames, int numTeams );
 
 protected:
-    void ApplySchemeSettings(vgui2::IScheme* scheme) override;
     void PerformLayout() override;
     void PaintBackground() override;
 
