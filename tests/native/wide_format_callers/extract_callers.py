@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -36,10 +37,16 @@ end = voice.index('\n#ifdef _MSC_VER', start)
 for name, variable, output in [('GameUI/labelslidercombo.cpp', 'text', 'actual_numeric64.inc'),
                                ('GameUI/CareerGameTasks.cpp', 'repeat', 'actual_numeric16.inc')]:
     text = read('src/' + name)
-    call = text.index('swprintf( ' + variable)
+    call = re.search(r'swprintf\(\s*' + variable + r'\b', text).start()
     line = text.rfind('\n', 0, call) + 1
-    start = text.rfind('#if defined(_WIN32)', 0, line)
-    assert start >= 0
-    end = text.index('#endif', call) + len('#endif')
+    previous = text.rfind('\n', 0, line - 1) + 1
+    if text[previous:line].strip() == '#if defined(_WIN32)':
+        # A platform split keeps both formatting branches.
+        start = previous
+        end = text.index('#endif', call) + len('#endif')
+    else:
+        # A single portable call is imported as its statement.
+        start = line
+        end = text.index(';', call) + 1
     (args.output / output).write_text(text[start:end] + '\n')
 (args.output / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
