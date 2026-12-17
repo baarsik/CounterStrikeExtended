@@ -97,7 +97,8 @@ foreach(directory IN LISTS children)
     # The isolated AMXX package is not a game-relative runtime target.
     continue()
   endif()
-  if(target STREQUAL "cs_server" AND NOT (WIN32 OR (APPLE AND CSE_TARGET_ARCH STREQUAL arm64)))
+  if(target STREQUAL "cs_server" AND NOT (WIN32 OR (APPLE AND CSE_TARGET_ARCH STREQUAL arm64) OR
+      (CSE_TARGET_OS STREQUAL linux AND CSE_TARGET_ARCH STREQUAL x64)))
     # These metadata selectors have no Counter-Strike GameDLL recipe.
     continue()
   endif()

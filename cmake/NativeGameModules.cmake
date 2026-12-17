@@ -4,8 +4,9 @@ set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CSE_ROOT}/cmake/MSVCDefaults.cmake")
 project(CounterStrikeExtendedGameModules VERSION 0.1 LANGUAGES C CXX)
 include("${CSE_ROOT}/cmake/TargetPlatform.cmake")
 if(NOT (MSVC AND CSE_TARGET_OS STREQUAL windows) AND
-   NOT (CSE_TARGET_OS STREQUAL macos AND CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$"))
-  message(FATAL_ERROR "Game module components currently support Windows MSVC and macOS Clang")
+   NOT (CSE_TARGET_OS STREQUAL macos AND CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$") AND
+   NOT (CSE_TARGET_OS STREQUAL linux AND CSE_TARGET_ARCH STREQUAL x64 AND CMAKE_CXX_COMPILER_ID STREQUAL Clang))
+  message(FATAL_ERROR "Game module components currently support Windows MSVC, macOS Clang and Linux x64 Clang")
 endif()
 if(CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_CONFIGURATION_TYPES "Debug;Release" CACHE STRING "Supported configurations" FORCE)

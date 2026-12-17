@@ -263,6 +263,40 @@
       }
     },
     {
+      "name": "game-modules-linux-x64-release",
+      "displayName": "Owned game modules only: Linux x64 Release",
+      "inherits": "native-game-modules",
+      "binaryDir": "${sourceDir}/build/game-modules-linux-x64-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CSE_TARGET_ARCH": "x64",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "game-modules-linux-x64-debug",
+      "displayName": "Owned game modules only: Linux x64 Debug",
+      "inherits": "native-game-modules",
+      "binaryDir": "${sourceDir}/build/game-modules-linux-x64-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CSE_TARGET_ARCH": "x64",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
       "name": "runtime-windows-x64-release",
       "displayName": "Native runtime bring-up: Windows x64 Release",
       "generator": "Ninja",
@@ -487,6 +521,14 @@
     {
       "name": "game-modules-macos-arm64-debug",
       "configurePreset": "game-modules-macos-arm64-debug"
+    },
+    {
+      "name": "game-modules-linux-x64-release",
+      "configurePreset": "game-modules-linux-x64-release"
+    },
+    {
+      "name": "game-modules-linux-x64-debug",
+      "configurePreset": "game-modules-linux-x64-debug"
     },
     {
       "name": "runtime-windows-x64-release",

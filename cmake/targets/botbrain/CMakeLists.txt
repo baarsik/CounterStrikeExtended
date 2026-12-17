@@ -4,7 +4,12 @@
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 add_library(botbrain STATIC ${CSE_BOTBRAIN_SOURCES})
 target_include_directories(botbrain PUBLIC "${CSE_BOTBRAIN_INCLUDE_DIR}")
-target_include_directories(botbrain PRIVATE "${CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR}")
+if(MSVC)
+  target_include_directories(botbrain PRIVATE "${CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR}")
+else()
+  # Quoted includes only: the library's features.h must not hide glibc's <features.h>.
+  target_compile_options(botbrain PRIVATE "-iquote${CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR}")
+endif()
 target_compile_features(botbrain PRIVATE cxx_std_17)
 set_target_properties(botbrain PROPERTIES
   CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO

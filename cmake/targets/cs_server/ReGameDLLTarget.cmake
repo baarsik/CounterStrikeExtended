@@ -87,7 +87,9 @@ else()
   target_compile_options(cs_server PRIVATE -U_FORTIFY_SOURCE -Wall -fno-exceptions -fno-builtin
     -Wno-unknown-pragmas -ffunction-sections -fdata-sections)
   target_link_libraries(cs_server PRIVATE dl)
-  target_link_options(cs_server PRIVATE -Wl,-no_deduplicate)
+  if(APPLE)
+    target_link_options(cs_server PRIVATE -Wl,-no_deduplicate)
+  endif()
   set_property(SOURCE "${saved_callbacks}" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
   target_compile_options(cs_server PRIVATE
     "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-O0;-g>"

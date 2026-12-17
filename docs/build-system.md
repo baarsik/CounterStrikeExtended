@@ -120,9 +120,9 @@ the root argument (pass `None` for the current repository) and a target name.
 Both inspect the same CMake-owned definitions as the CLI. Add `--diagnostics`
 to the CLI, or use `diagnostics=True`, to include opt-in Release diagnostics.
 
-Windows and macOS ARM64 inventories include the ReGameDLL recipe for
+Windows, macOS ARM64 and Linux x64 inventories include the ReGameDLL recipe for
 `cs_server`. Initialize `src/external/regamedll` before querying those
-inventories. Linux and non-ARM64 macOS metadata selectors omit `cs_server`.
+inventories. Other Linux and macOS metadata selectors omit `cs_server`.
 Native export generation uses the original Win32 definitions and native
 destinations declared by the owning CMake targets.
 
