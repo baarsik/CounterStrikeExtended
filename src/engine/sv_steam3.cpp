@@ -633,7 +633,8 @@ void CSteam3Server::NotifyClientDisconnect( client_t* client )
 	int idtype = client->network_userid.idtype;
 	if ( idtype != STEAM_AUTH_ID_TYPE && idtype != STEAM_DISCONNECT_ID_TYPE )
 		return;
-	SteamGameServer()->SendUserDisconnect_DEPRECATED( CSteamID( client->network_userid.m_SteamID ) );
+    const CSteamID steamId(static_cast<uint64>(client->network_userid.m_SteamID));
+    SteamGameServer()->SendUserDisconnect_DEPRECATED(steamId);
 }
 
 void Steam_NotifyClientDisconnect( client_t* client )
@@ -1058,7 +1059,8 @@ void CSteam3Server::RunFrame()
 			if ( !client.active )
 				continue;
 			uint32 score = static_cast<uint32>( static_cast<int>( client.edict->v.frags ) );
-			SteamGameServer()->BUpdateUserData( CSteamID( client.network_userid.m_SteamID ), client.name, score );
+            const CSteamID steamId(static_cast<uint64>(client.network_userid.m_SteamID));
+            SteamGameServer()->BUpdateUserData(steamId, client.name, score);
 		}
         if (PollRestartRequest()) {
 			Con_Printf( "%cMasterRequestRestart\n", 3 );

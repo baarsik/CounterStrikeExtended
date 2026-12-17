@@ -52,11 +52,16 @@ extern "C" TIER0_API unsigned int Plat_GetCurrentThreadID()
 	return Plat_CurrentThreadID;
 }
 
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
 #include <limits>
+#include <type_traits>
+#if defined(__APPLE__)
 #include <mach/port.h>
 #include <pthread.h>
-#include <type_traits>
+#else
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 // Preserve the existing exported unsigned-long storage; logical IDs remain 32-bit.
 unsigned long Plat_PrimaryThreadID = 0;
@@ -69,11 +74,18 @@ thread_local unsigned int Plat_CurrentThreadID = kUnregisteredThreadId;
 unsigned int NativeCurrentThreadId() {
     static_assert(std::numeric_limits<unsigned int>::digits == kLogicalThreadIdBits,
         "Logical thread IDs require 32-bit storage");
+#if defined(__APPLE__)
     static_assert(std::is_same<mach_port_t, unsigned int>::value,
         "The native Mach port identity must already have the logical ID type");
     // This is the borrowed task-local thread-port name, not a pthread pointer or an acquired send right.
     const mach_port_t identity = pthread_mach_thread_np(pthread_self());
     return MACH_PORT_VALID(identity) ? identity : kUnregisteredThreadId;
+#else
+    static_assert(std::is_same<pid_t, int>::value, "Kernel thread IDs must fit the logical ID type");
+    // The kernel thread ID is positive; a glibc pthread_t is a 64-bit address and must not be narrowed.
+    const pid_t identity = gettid();
+    return identity > 0 ? static_cast<unsigned int>(identity) : kUnregisteredThreadId;
+#endif
 }
 }
 
@@ -98,32 +110,5 @@ unsigned int Plat_GetCurrentThreadID() {
 }
 
 #else
-#include <pthread.h>
-
-unsigned long Plat_PrimaryThreadID;
-unsigned long Plat_CurrentThreadID;
-
-void Plat_SetThreadName( unsigned int, const char* )
-{
-}
-
-unsigned int Plat_RegisterThread( const char* )
-{
-	return pthread_self();
-}
-
-pthread_t Plat_RegisterPrimaryThread()
-{
-	pthread_t result;
-
-	result = pthread_self();
-	Plat_PrimaryThreadID = result;
-	return result;
-}
-
-unsigned int Plat_GetCurrentThreadID()
-{
-	return Plat_CurrentThreadID;
-}
-
+#error "tier0 thread IDs need a platform implementation"
 #endif

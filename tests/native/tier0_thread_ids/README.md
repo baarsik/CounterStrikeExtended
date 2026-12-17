@@ -42,7 +42,8 @@ return is corrected from the uncompilable `pthread_t` implementation to
 `unsigned int`. Existing non-template C++ exported symbol spellings and parameter
 types are preserved, as are the primary data type and symbol. This does not claim
 compatibility with an external binary that expected a pthread pointer return.
-Windows and Linux branches remain byte-identical after source selection.
+The Windows branch remains byte-identical after source selection. Linux returns the
+positive kernel thread ID from `gettid()` instead of narrowing a 64-bit `pthread_t` address.
 
 Seven cases cover initial zero state and storage widths, stable native identity,
 16 concurrently live registered workers, coordinated primary replacement and
@@ -57,4 +58,4 @@ only simultaneously live identities must be distinct.
 Windows qualification reuses the frozen actual V11 x86/x64 Release/Debug build
 receipts after proving identical Windows-selected source bytes/tokens and the
 unchanged project header. No new Windows compiler invocation or VM action occurs
-in this fixture. Linux runtime behavior is preserved, with no new Linux execution.
+in this fixture. This fixture does not execute the Linux branch.
