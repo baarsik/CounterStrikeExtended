@@ -170,7 +170,8 @@ inline bool ReadableFormText(Panel* panel) {
         return true;
     }
     for (Panel* parent = panel->GetParent(); parent; parent = parent->GetParent()) {
-        if (!std::strcmp(parent->GetName(), "Interface") || !std::strcmp(parent->GetName(), "bottombar")) {
+        // The Options pages share body text; the Interface page matches its neighbours.
+        if (!std::strcmp(parent->GetName(), "bottombar")) {
             return true;
         }
     }
