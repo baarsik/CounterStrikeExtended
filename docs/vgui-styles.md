@@ -32,6 +32,7 @@ The Original style keeps its stock look. These fixes make it behave as intended.
 | Slider thumbs | A resource `thumbwidth` was lost on scheme reload. | It survives in Original. |
 | Combo lists after a live style switch | Lists opened in Smoked kept the Smoked font and row height in Original. | Lists return to the stock font and 33-pixel rows. |
 | Dialogs after a live switch from Smoked | Tab rows and button caption insets kept the sizes of the style they were built in, so Options pages started 5 pixels higher and the window was 8 pixels narrower than after a cold start. Create Server kept its Smoked size, the server browser footer kept its Smoked button widths, and the add-server, password and browser settings dialogs kept their Smoked layout. | Tab rows and default caption insets follow the style, Create Server returns to its Original size, the server browser reloads its page, and the browser dialogs restore their resource layout and label alignment. After a round trip to Smoked and back, Options matches a cold start pixel for pixel. |
+| Menu symbols on macOS | Counter-Strike client menus and the spectator bar drew their Marlett symbols as letters: `g` for check boxes, `4` for submenu arrows, and `3` and `4` for the previous and next player buttons. The bundled font was never registered for the game surface, and its Symbol-only character map was not used. | The symbols render as on Windows: solid check boxes in the menu colour and triangles for submenus and player buttons. |
 | Team menu briefing after a live switch | The map briefing kept the colour of the style it was loaded in, white instead of the Original amber, and a scroll offset that hid its first lines. | The briefing is set again in the new style's colour and shown from the top. |
 | Server browser filter summary | Ended in a stray `;` when no map filter was set, and showed a lone `;` before the game name was known. The game name was read with the buffer's byte size as its character limit. | Separators appear only between parts, and the game name is read with the buffer's character count. |
 | Player list | Selecting a row that disappeared could read a null row. | The selection is checked first. |
@@ -41,10 +42,6 @@ The Original style keeps its stock look. These fixes make it behave as intended.
 | Russian and Polish scoreboard counts | Two to four players read "4 игроков" and "3 graczy". | The count reads as a label, "игроков: 4" and "graczy: 3", which is correct for every number. |
 | HUD radar settings Apply button | Read "Примен.", the short GameUI token written for narrow stock buttons. | Reads "Применить", the dialog token. |
 | Russian option labels | "Разрешить пользовательские дополнения" and the low-latency description were cut off. The low-latency description repeated its caption. | Shorter labels fit the stock widths, and the description is translated. |
-
-Known issue, not fixed here: on macOS, Counter-Strike client menus in Original draw their Marlett symbols as
-letters. The spectator settings menu shows `g` for its check boxes and `4` for its submenu arrow. This also
-happens on `origin/main`; Smoked draws these symbols itself.
 
 ## Smoked Tactical Glass: redesign
 
@@ -145,6 +142,10 @@ as well.
 ![Scoreboard at 1024×768](images/vgui-styles/original-1024-05-scores.jpg)
 
 Scoreboard at 1024×768. The same cold-start fault cut the scoreboard to its first column.
+
+![Spectator bar and settings menu](images/vgui-styles/original-x5-spectator.jpg)
+
+Spectator bar and settings menu on macOS. Marlett symbols drew as letters; they now render as on Windows.
 
 ![Parental lock](images/vgui-styles/original-plock.jpg)
 
