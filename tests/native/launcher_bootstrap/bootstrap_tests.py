@@ -30,6 +30,8 @@ def run(args):
         (app / 'root-marker.txt').write_text('owned-root-marker')
         log = root / 'events.tsv'
         env = dict(os.environ)
+        # Keep the dummy engine's registry in the fixture runtime, never the player's Application Support.
+        env['CSE_USER_DATA_DIR'] = str(app)
         env.update(CSE_BOOTSTRAP_LOG=str(log), CSE_BOOTSTRAP_COUNTER=str(root / 'counter'),
                    CSE_BOOTSTRAP_PLAN='restart' if args.case in
                    ['restart', 'retained', 'restart-options', 'restart-metal-to-gl', 'restart-gl-to-metal', 'restart-retired-soft', 'restart-exec-failure', 'menu-metal-to-gl', 'menu-gl-to-metal', 'command-size-only', 'command-renderer-only'] else 'normal')

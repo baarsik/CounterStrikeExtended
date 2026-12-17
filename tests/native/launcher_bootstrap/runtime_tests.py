@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(prefix='cse actual startup ') as temporary:
     def launch(case, cwd, executable=None, arguments=(), error=None, expected_error=None):
         (app / 'hl.conf').write_text(owned_settings)
         case_env = dict(env)
+        # The macOS launcher otherwise selects the player's Application Support directory for hl.conf.
+        case_env['CSE_USER_DATA_DIR'] = str(app)
         if error:
             case_env['CSE_BOOTSTRAP_PATH_ERROR'] = error
         result = subprocess.run([str(executable or app / 'hl'), *arguments], cwd=cwd, env=case_env,

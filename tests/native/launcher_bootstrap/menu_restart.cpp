@@ -2,6 +2,8 @@
 #include "engine/utlvector.h"
 #include "public/native_restart_command_line.h"
 #include "engine/native_video_restart.h"
+// The registry resolves hl.conf through the user data root; unset, it stays in the working directory.
+#include "common/user_data_directory.h"
 #include <cassert>
 #include <climits>
 #include <algorithm>
