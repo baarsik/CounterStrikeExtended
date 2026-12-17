@@ -658,18 +658,22 @@ diff --git a/regamedll/dlls/multiplay_gamerules.cpp b/regamedll/dlls/multiplay_g
 index 3c7176e..a05271a 100644
 --- a/regamedll/dlls/multiplay_gamerules.cpp
 +++ b/regamedll/dlls/multiplay_gamerules.cpp
-@@ -1,5 +1,10 @@
+@@ -1,5 +1,14 @@
  #include "precompiled.h"
  
-+// Legacy public timer export, mirrored from the active multiplayer rules.
++// Legacy public timer export, mirrored from the active multiplayer rules. The Windows
++// definition file exports it; native images export it by default visibility.
 +extern "C" {
++#if !defined(_WIN32)
++__attribute__((visibility("default")))
++#endif
 +float g_flTimeLimit = 0.0f;
 +}
 +
  CCStrikeGameMgrHelper g_GameMgrHelper;
  CHalfLifeMultiplay *g_pMPGameRules = nullptr;
  RewardAccount CHalfLifeMultiplay::m_rgRewardAccountRules[RR_END];
-@@ -543,7 +548,7 @@ CHalfLifeMultiplay::CHalfLifeMultiplay()
+@@ -543,7 +552,7 @@ CHalfLifeMultiplay::CHalfLifeMultiplay()
  	m_bSkipShowMenu = false;
  	m_bNeededPlayers = false;
  	m_flEscapeRatio = 0.0f;
@@ -678,7 +682,7 @@ index 3c7176e..a05271a 100644
  	m_flGameStartTime = 0.0f;
  	m_bTeamBalanced = false;
  
-@@ -1779,7 +1784,7 @@ void EXT_FUNC CHalfLifeMultiplay::__API_HOOK(RestartRound)()
+@@ -1779,7 +1788,7 @@ void EXT_FUNC CHalfLifeMultiplay::__API_HOOK(RestartRound)()
  
  		// Reset timelimit
  		if (timelimit.value)
@@ -687,7 +691,7 @@ index 3c7176e..a05271a 100644
  
  		// Reset total # of rounds played
  		m_iTotalRoundsPlayed = 0;
-@@ -2672,7 +2677,7 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
+@@ -2672,7 +2681,7 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
  	{
  		if (timelimit.value)
  		{
@@ -696,7 +700,7 @@ index 3c7176e..a05271a 100644
  
  			if (gpGlobals->time >= m_flTimeLimit)
  			{
-@@ -2690,7 +2695,8 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
+@@ -2690,7 +2699,8 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
  		if (timeRemaining != lastTime)
  		{
  			lastTime = timeRemaining;
@@ -706,7 +710,7 @@ index 3c7176e..a05271a 100644
  		}
  #endif
  	}
-@@ -2766,7 +2772,7 @@ bool CHalfLifeMultiplay::CheckFragLimit()
+@@ -2766,7 +2776,7 @@ bool CHalfLifeMultiplay::CheckFragLimit()
  	if (fragsRemaining != lastFrags)
  	{
  		lastFrags = fragsRemaining;
