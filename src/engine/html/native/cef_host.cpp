@@ -253,6 +253,18 @@ public:
         disabledFeatures += "MacAppCodeSignClone";
         commandLine->AppendSwitchWithValue(DisableFeaturesSwitch, disabledFeatures);
     }
+#elif defined(_WIN32)
+    void OnBeforeCommandLineProcessing(const CefString& processType, CefRefPtr<CefCommandLine> commandLine) override {
+        if (!processType.empty()) {
+            return;
+        }
+
+        // An elevated browser process relaunches itself without elevation and exits with
+        // CEF_RESULT_CODE_NORMAL_EXIT_AUTO_DE_ELEVATED. The relaunched process has no pipe to the game, so a game
+        // run as administrator lost its browser. The host stays at the game's integrity level; renderers keep
+        // their own sandbox.
+        commandLine->AppendSwitch("do-not-de-elevate");
+    }
 #endif
 
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {
