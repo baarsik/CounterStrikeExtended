@@ -790,7 +790,10 @@ inline bool Border(Panel* panel, PanelMessageMap* map) {
         role == cse::ui::MaterialRole::Window || role == cse::ui::MaterialRole::Menu) {
         return true;
     }
-    const bool focusRing = panel->HasFocus() && panel->IsEnabled() && !GameMenuAction(panel);
+    // Lists show focus through their selection; a ring around the whole table would only add weight.
+    const char* className = panel->GetClassName();
+    const bool list = !std::strcmp(className, "ListPanel") || !std::strcmp(className, "SectionedListPanel");
+    const bool focusRing = panel->HasFocus() && panel->IsEnabled() && !GameMenuAction(panel) && !list;
     const auto color = focusRing ? cse::ui::Accent : cse::ui::Edge;
     Outline(panel->GetWide(), panel->GetTall(), Radius(panel, role), ColorOf(color));
     return true;

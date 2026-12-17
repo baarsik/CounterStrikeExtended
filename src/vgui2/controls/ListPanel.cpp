@@ -652,7 +652,11 @@ void ListPanel::SetFont( HFont font )
 		return;
 
 	m_pTextImage->SetFont( font );
-	m_iRowHeight = surface()->GetFontTall( font ) + 2;
+    // Smoked rows get room around their text, as in a modern table.
+    constexpr int OriginalRowPadding = 2;
+    constexpr int SmokedRowPadding = 8;
+    m_iRowHeight = surface()->GetFontTall(font) +
+        (cse::ui::ControlsSmokedGlass() ? smoked::Pixels(SmokedRowPadding) : OriginalRowPadding);
 }
 
 void ListPanel::AddColumnHeader( int index, const char* columnName, const char* columnText,

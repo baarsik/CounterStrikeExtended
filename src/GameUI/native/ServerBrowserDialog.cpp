@@ -400,7 +400,7 @@ public:
         if (!font) {
             font = style->GetFont("DefaultSmall", IsProportional());
         }
-        SetFont(font);
+        SetFont(vgui2::smoked::TextFont(this, style, font, true, vgui2::smoked::Pixels(cse::ui::SmallTextHeight)));
     }
 
 protected:
