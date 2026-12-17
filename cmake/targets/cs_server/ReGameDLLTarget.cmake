@@ -84,8 +84,10 @@ else()
     _LINUX LINUX _GLIBCXX_USE_CXX11_ABI=0
     _stricmp=strcasecmp _strnicmp=strncasecmp _strdup=strdup _unlink=unlink _snprintf=snprintf
     _vsnprintf=vsnprintf _write=write _close=close _access=access _vsnwprintf=vswprintf)
+  # Like /fp:precise and the client's shared player movement, keep multiply-adds unfused. Clang fuses them on
+  # ARM64 by default, which rounds server movement differently from the client's prediction.
   target_compile_options(cs_server PRIVATE -U_FORTIFY_SOURCE -Wall -fno-exceptions -fno-builtin
-    -Wno-unknown-pragmas -ffunction-sections -fdata-sections)
+    -Wno-unknown-pragmas -ffunction-sections -fdata-sections -ffp-contract=off)
   target_link_libraries(cs_server PRIVATE dl)
   if(APPLE)
     target_link_options(cs_server PRIVATE -Wl,-no_deduplicate)
