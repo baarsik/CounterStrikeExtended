@@ -35,6 +35,8 @@ inline constexpr int SliderKnobDiameter = 18;
 inline constexpr int SliderTrackHeight = 4;
 inline constexpr int SliderTickHeight = 4;
 inline constexpr int SliderTickGap = 6;
+// Progress bars: a capsule track filled with the accent, like the slider track but thicker.
+inline constexpr int ProgressTrackHeight = 6;
 // Scroll bars have no arrows: a thin pill thumb that thickens while it is dragged or hovered.
 inline constexpr Rgba ScrollThumb{235, 232, 226, 84};
 inline constexpr Rgba ScrollThumbActive{235, 232, 226, 150};

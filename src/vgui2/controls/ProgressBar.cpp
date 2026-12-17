@@ -11,6 +11,7 @@
 //=============================================================================
 
 #include "ProgressBar.h"
+#include "SmokedGlass.h"
 #include "controls.h"
 #include "../../engine/controls.h"
 #include "vgui/ISurface.h"
@@ -116,6 +117,19 @@ void ProgressBar::PaintBackground()
 {
 	int wide, tall;
 	GetSize( wide, tall );
+
+    if (cse::ui::ControlsSmokedGlass()) {
+        const int trackTall = (std::min)(tall, smoked::Pixels(cse::ui::ProgressTrackHeight));
+        const int top = (tall - trackTall) / 2;
+        const float radius = trackTall / 2.0f;
+        smoked::Fill(0, top, wide, trackTall, radius, smoked::ColorOf(cse::ui::SliderTrack));
+        const float progress = (std::clamp)(_progress, 0.0f, 1.0f);
+        const int filled = static_cast<int>(wide * progress + 0.5f);
+        if (filled > 0) {
+            smoked::Fill(0, top, (std::max)(filled, trackTall), trackTall, radius, smoked::ColorOf(cse::ui::Accent));
+        }
+        return;
+    }
 
 	surface()->DrawSetColor( GetBgColor() );
 	surface()->DrawFilledRect( 0, 0, wide, tall );

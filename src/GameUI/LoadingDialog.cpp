@@ -25,6 +25,9 @@
 #include "vgui_controls/Controls.h"
 #include "wrect.h"
 #include "cl_dll.h"
+#include "../vgui2/controls/SmokedGlass.h"
+
+#include <algorithm>
 
 #include <stdio.h>
 #include <string.h>
@@ -309,6 +312,7 @@ void CLoadingDialog::SetStatusText( const char* statusText )
     }
     if (!separator) {
         m_pInfoLabel->SetText(statusText);
+        InvalidateLayout(false, false);
         return;
     }
     const std::string totals(statusText, separator - statusText);
@@ -511,9 +515,70 @@ void CLoadingDialog::PerformLayout()
 {
     if (m_isHttpDownloadDialog) {
         LayoutHttpDownloadDialog();
+    } else {
+        LayoutSmoked();
     }
 	MoveToCenterOfScreen();
 	vgui2::Frame::PerformLayout();
+}
+
+// Smoked lays out the plain connection states itself: the status line over a progress row with Cancel, a
+// second row for downloads, or an alert for a disconnect reason. Career, Steam/VAC and HTTP layouts keep
+// their resources.
+bool CLoadingDialog::LayoutSmoked() {
+    if (!cse::ui::ControlsSmokedGlass() || m_isCareerLoadingDialog || m_bShowingVACInfo || m_bShowingVACError) {
+        return false;
+    }
+    constexpr int MinimumDialogWidth = 480;
+    if (!m_pProgress->IsVisible() && !m_bShowingSecondaryProgress) {
+        // A disconnect reason as an alert: the reason (a wrapping label in the error resources) fills the content
+        // width, centred over Close.
+        const int alertInset = vgui2::smoked::Pixels(cse::ui::WindowInset);
+        const int alertWide = (std::max)(GetWide(), vgui2::smoked::Pixels(MinimumDialogWidth));
+        m_pInfoLabel->SetContentAlignment(vgui2::Label::a_north);
+        m_pInfoLabel->SetSize(alertWide - alertInset - alertInset, m_pInfoLabel->GetTall());
+        m_pInfoLabel->InvalidateLayout(true, false);
+        SetSize(alertWide, GetTall());
+        vgui2::smoked::LayoutAlert(this, m_pInfoLabel, {m_pCancelButton});
+        return true;
+    }
+    constexpr int MinimumActionWidth = 96;
+    constexpr int TextGap = 4;
+    const int inset = vgui2::smoked::Pixels(cse::ui::WindowInset);
+    const int gap = vgui2::smoked::Pixels(cse::ui::ContentGap);
+    const int textGap = vgui2::smoked::Pixels(TextGap);
+    const int controlTall = vgui2::smoked::Pixels(cse::ui::ControlHeight);
+    const int textTall = vgui2::smoked::Pixels(cse::ui::FormTextHeight);
+    const int wide = (std::max)(GetWide(), vgui2::smoked::Pixels(MinimumDialogWidth));
+    const int contentWide = wide - inset - inset;
+    int captionWide = 0;
+    int captionTall = 0;
+    m_pCancelButton->GetContentSize(captionWide, captionTall);
+    const int actionWide = (std::max)(vgui2::smoked::Pixels(MinimumActionWidth),
+        captionWide + 2 * vgui2::smoked::Pixels(cse::ui::FieldTextInset));
+    const int progressWide = contentWide - actionWide - gap;
+    int y = vgui2::smoked::Pixels(cse::ui::WindowHeaderHeight) + gap;
+    m_pInfoLabel->SetBounds(inset, y, contentWide, textTall);
+    y += textTall + gap;
+    if (m_bShowingSecondaryProgress) {
+        // Overall progress spans the row; the current file's label, time left and bar follow with Cancel.
+        m_pProgress->SetBounds(inset, y, contentWide, controlTall);
+        y += controlTall + gap;
+        for (const char* name : {"SecondaryProgressLabel", "TimeRemainingLabel"}) {
+            vgui2::Panel* label = FindChildByName(name, false);
+            if (label && label->IsVisible()) {
+                label->SetBounds(inset, y, contentWide, textTall);
+                y += textTall + textGap;
+            }
+        }
+        y += gap - textGap;
+        m_pProgress2->SetBounds(inset, y, progressWide, controlTall);
+    } else {
+        m_pProgress->SetBounds(inset, y, progressWide, controlTall);
+    }
+    m_pCancelButton->SetBounds(inset + progressWide + gap, y, actionWide, controlTall);
+    SetSize(wide, y + controlTall + inset);
+    return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -574,6 +639,8 @@ void CLoadingDialog::ApplySchemeSettings( vgui2::IScheme* scheme )
 
 void CLoadingDialog::RefreshLanguagePresentation() {
     if (m_hasGenericError) {
+        // The reason decides the Smoked alert's height.
+        InvalidateLayout(false, false);
         if (!m_extendedFailureSource.empty()) {
             const auto resolve = [](const std::string& source) {
                 const wchar_t* localized = source[0] == '#' ? vgui2::localize()->Find(source.c_str()) : nullptr;

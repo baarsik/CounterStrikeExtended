@@ -55,6 +55,7 @@ protected:
 
 private:
     void LayoutHttpDownloadDialog();
+    bool LayoutSmoked();
 
     std::string m_failureSource;
     std::string m_extendedFailureSource;
