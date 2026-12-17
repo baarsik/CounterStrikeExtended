@@ -23,6 +23,7 @@ public:
 protected:
     void PerformLayout() override;
     void PaintBackground() override;
+    void PostChildPaint() override;
 
 private:
 	void OnCommand( const char* command ) override;

@@ -15,6 +15,7 @@
 #include "vgui_controls/Controls.h"
 #include "Button.h"
 #include "FileSystem.h"
+#include <cwctype>
 #include <vector>
 #include <stdio.h>
 #include <string.h>
@@ -228,6 +229,17 @@ void CCSClassMenu::PaintBackground() {
     CClassMenu::PaintBackground();
 }
 
+void CCSClassMenu::ClassHelperPanel::Paint() {
+    vgui2::EditablePanel::Paint();
+    if (!cse::ui::ControlsSmokedGlass() || m_title.empty() || !m_titleFont) {
+        return;
+    }
+    vgui2::surface()->DrawSetTextFont(m_titleFont);
+    vgui2::surface()->DrawSetTextColor(vgui2::smoked::ColorOf(cse::ui::Text));
+    vgui2::surface()->DrawSetTextPos(m_titleX, m_titleY);
+    vgui2::surface()->DrawPrintText(m_title.c_str(), static_cast<int>(m_title.size()));
+}
+
 void CCSClassMenu::ClassHelperPanel::PerformLayout() {
     vgui2::EditablePanel::PerformLayout();
     if (!cse::ui::ControlsSmokedGlass()) {
@@ -265,6 +277,30 @@ void CCSClassMenu::ClassHelperPanel::PerformLayout() {
     const int textGap = vgui2::smoked::Pixels(TextGap);
     int blockHeight = imageHeight;
     int textHeight = 0;
+    int titleWide = 0;
+    int titleTall = 0;
+    m_title.clear();
+    if (m_pAssociatedButton) {
+        // "&1 PHOENIX" -> "PHOENIX": the hotkey number belongs to the action row.
+        constexpr int CaptionCharacters = 64;
+        wchar_t caption[CaptionCharacters]{};
+        static_cast<vgui2::Label*>(m_pAssociatedButton)->GetText(caption, CaptionCharacters);
+        const wchar_t* text = caption;
+        while (*text == L'&' || std::iswdigit(*text) || std::iswspace(*text)) {
+            ++text;
+        }
+        m_title = text;
+    }
+    if (!m_title.empty()) {
+        vgui2::IScheme* scheme = vgui2::scheme()->GetIScheme(GetScheme());
+        vgui2::HFont candidate = scheme->GetFont("DefaultBold", IsProportional());
+        if (!candidate) {
+            candidate = scheme->GetFont("Default", IsProportional());
+        }
+        m_titleFont = vgui2::smoked::TextFont(this, scheme, candidate, true, vgui2::smoked::Pixels(cse::ui::FormTextHeight));
+        vgui2::surface()->GetTextSize(m_titleFont, m_title.c_str(), titleWide, titleTall);
+        textHeight = titleTall;
+    }
     std::vector<std::pair<int, int>> textSizes;
     for (vgui2::Label* label : labels) {
         // Layout runs parent first, before a freshly loaded label has its scheme font; measure the final text.
@@ -285,6 +321,11 @@ void CCSClassMenu::ClassHelperPanel::PerformLayout() {
     if (image) {
         image->SetBounds((GetWide() - imageWidth) / 2, y, imageWidth, imageHeight);
         y += imageHeight + gap;
+    }
+    if (titleTall > 0) {
+        m_titleX = (GetWide() - titleWide) / 2;
+        m_titleY = y;
+        y += titleTall + textGap;
     }
     for (size_t index = 0; index < labels.size(); ++index) {
         const auto [width, height] = textSizes[index];

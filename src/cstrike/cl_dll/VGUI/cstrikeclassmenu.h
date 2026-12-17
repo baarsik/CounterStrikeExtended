@@ -10,6 +10,7 @@
 
 #include "game_controls/classmenu.h"
 #include "EditablePanel.h"
+#include <string>
 
 //-----------------------------------------------------------------------------
 // Purpose: Draws the class menu
@@ -39,9 +40,15 @@ private:
 
 	private:
         void PerformLayout() override;
+        void Paint() override;
 		void ApplySchemeSettings( vgui2::IScheme* scheme ) override;
 		const char* GetClassPage( const char* className );
 		vgui2::Panel* m_pAssociatedButton;
+        // Smoked heads the description with the class name from the associated button.
+        std::wstring m_title;
+        vgui2::HFont m_titleFont = 0;
+        int m_titleX = 0;
+        int m_titleY = 0;
 	};
 
 	void SetVisibleButton( const char* name, bool state );

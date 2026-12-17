@@ -14,6 +14,7 @@
 #include "Button.h"
 #include "cl_entity.h"
 #include <string.h>
+#include <utility>
 
 extern int g_iFreezeTimeOver;
 
@@ -22,6 +23,8 @@ extern int g_iFreezeTimeOver;
 #endif
 CCSTeamMenu::CCSTeamMenu( vgui2::Panel* parent ) : CTeamMenu( parent )
 {
+    // Smoked marks the team rows above their plates.
+    SetPostChildPaintEnabled(true);
 }
 
 //-----------------------------------------------------------------------------
@@ -121,6 +124,39 @@ void CCSTeamMenu::PerformLayout() {
     const int documentX = inset + columnWidth + gap;
     cse::gameui::Bounds(this, "MapInfo", documentX, contentTop, GetWide() - documentX - inset,
         GetTall() - contentTop - inset);
+}
+
+// Smoked tags the two team rows with the match bar's team colours, at the trailing end of the row.
+void CCSTeamMenu::PostChildPaint() {
+    CTeamMenu::PostChildPaint();
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return;
+    }
+    constexpr int MarkerDiameter = 10;
+    constexpr int MarkerInset = 14;
+    constexpr cse::ui::Rgba TerroristColor{255, 63, 63, 255};
+    constexpr cse::ui::Rgba CounterTerroristColor{153, 204, 255, 255};
+    constexpr int DisabledAlphaDivisor = 2;
+    const int diameter = vgui2::smoked::Pixels(MarkerDiameter);
+    const int inset = vgui2::smoked::Pixels(MarkerInset);
+    for (const auto& [name, color] : {std::pair{"terbutton", TerroristColor},
+             std::pair{"ctbutton", CounterTerroristColor}}) {
+        vgui2::Panel* button = FindChildByName(name, false);
+        if (!button || !button->IsVisible()) {
+            continue;
+        }
+        int x = 0;
+        int y = 0;
+        int wide = 0;
+        int tall = 0;
+        button->GetBounds(x, y, wide, tall);
+        cse::ui::Rgba shown = color;
+        if (!button->IsEnabled()) {
+            shown.a /= DisabledAlphaDivisor;
+        }
+        vgui2::smoked::Circle(x + wide - inset - diameter, y + (tall - diameter) / 2, diameter,
+            vgui2::smoked::ColorOf(shown));
+    }
 }
 
 void CCSTeamMenu::PaintBackground() {
