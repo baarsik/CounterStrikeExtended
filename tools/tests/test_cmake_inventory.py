@@ -43,7 +43,7 @@ class CMakeInventoryTests(unittest.TestCase):
         upstream = ROOT / 'src/external/regamedll'
         integration = ROOT / 'src/cstrike/regamedll'
         for target_os, architecture in (('windows', 'x86'), ('windows', 'x64'),
-                                        ('windows', 'arm64'), ('macos', 'arm64')):
+                                        ('windows', 'arm64'), ('macos', 'arm64'), ('linux', 'x64')):
             with self.subTest(target_os=target_os, architecture=architecture):
                 data = query_target(ROOT, 'cs_server', target_os=target_os, architecture=architecture)
                 self.assertEqual(data['source_overlay']['root'], str(upstream))
@@ -75,9 +75,10 @@ class CMakeInventoryTests(unittest.TestCase):
                     self.assertFalse(definitions)
 
     def test_unsupported_cs_server_platforms_keep_client_inventory(self):
-        for target_os in ('linux', 'macos'):
-            with self.subTest(target_os=target_os):
-                targets = {record['target'] for record in query_targets(ROOT, target_os=target_os, architecture='x64')}
+        for target_os, architecture in (('linux', 'x86'), ('linux', 'arm64'), ('macos', 'x64')):
+            with self.subTest(target_os=target_os, architecture=architecture):
+                targets = {record['target'] for record in query_targets(ROOT, target_os=target_os,
+                                                                         architecture=architecture)}
                 self.assertIn('cs_client', targets)
                 self.assertNotIn('cs_server', targets)
 

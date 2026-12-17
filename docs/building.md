@@ -352,8 +352,10 @@ keeps the probe in `bin/`.
 
 The `game-modules-<platform>-<cpu>-release` / `-debug` presets build only the
 Half-Life and Counter-Strike server modules. Available combinations are
-`windows-x64`, `windows-arm64` and `macos-arm64`. They reuse production sources,
-exports and per-file policies, retaining game-relative runtime paths.
+`windows-x64`, `windows-arm64`, `macos-arm64` and `linux-x64`. They reuse production
+sources, exports and per-file policies, retaining game-relative runtime paths.
+Linux x64 uses Clang; on another host CPU, pass a toolchain file that targets
+`x86_64-linux-gnu` with `--toolchain`.
 
 [Native fixture READMEs](../tests/native/README.md) provide component commands,
 provider inputs and coverage. For decoder, player and worker tests:

@@ -23,14 +23,16 @@ add_executable(nav_bench nav_bench.cpp ${CSE_BOTBRAIN_SOURCES})
 
 foreach(test_target botbrain_tests map_tests demo_container_tests demo_parser_tests features_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
-  target_include_directories(${test_target} PRIVATE
-    "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR}" "${CSE_SDK_DIR}")
+  target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
+    target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR}")
     # The demo readers use the standard C file functions.
     target_compile_definitions(${test_target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(${test_target} PRIVATE /W4 /WX /EHsc /fp:precise
       "$<$<CONFIG:Release>:/O2>" "$<$<CONFIG:Debug>:/Od>")
   else()
+    # Quoted includes only: the library's features.h must not hide glibc's <features.h>.
+    target_compile_options(${test_target} PRIVATE "-iquote${CSE_BOTBRAIN_PRIVATE_INCLUDE_DIR}")
     # No fused multiply-add: features must match the runtime library's and numpy's.
     target_compile_options(${test_target} PRIVATE -Wall -Wextra -Werror -fno-exceptions -ffp-contract=off
       "$<$<CONFIG:Release>:-O2>" "$<$<CONFIG:Debug>:-O0>")
