@@ -34,7 +34,9 @@ foreach(variant IN ITEMS shared cs public)
   target_include_directories(vgui_focus_${variant} PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
   if(variant STREQUAL "cs")
-    target_include_directories(vgui_focus_${variant} BEFORE PRIVATE "${CSE_ROOT}/src/cstrike/public")
+    # cs_client resolves KeyValues.cpp's Controls.h from vgui_controls; a case-sensitive filesystem needs it too.
+    target_include_directories(vgui_focus_${variant} BEFORE PRIVATE "${CSE_ROOT}/src/cstrike/public"
+      "${CSE_ROOT}/src/cstrike/public/vgui_controls")
     target_compile_definitions(vgui_focus_${variant} PRIVATE CSE_FOCUS_CS)
   elseif(variant STREQUAL "public")
     target_include_directories(vgui_focus_${variant} BEFORE PRIVATE
@@ -46,8 +48,10 @@ foreach(variant IN ITEMS shared cs public)
     target_compile_options(vgui_focus_${variant} PRIVATE /W4 /EHsc)
   else()
     target_include_directories(vgui_focus_${variant} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat")
-    target_compile_definitions(vgui_focus_${variant} PRIVATE _vsnprintf=vsnprintf)
-    target_compile_options(vgui_focus_${variant} PRIVATE -Wall -Wextra -fshort-wchar)
+    # Like the runtime targets: native 4-byte wchar_t and the legacy CRT names from cse_posix_crt.h.
+    target_sources(vgui_focus_${variant} PRIVATE "${CSE_ROOT}/src/common/legacy_wide_format.cpp")
+    target_compile_options(vgui_focus_${variant} PRIVATE -Wall -Wextra
+      "SHELL:-include \"${CSE_ROOT}/src/public/cse_posix_crt.h\"")
     if(CSE_VGUI_FOCUS_SANITIZERS)
       target_compile_options(vgui_focus_${variant} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
       target_link_options(vgui_focus_${variant} PRIVATE -fsanitize=address,undefined)

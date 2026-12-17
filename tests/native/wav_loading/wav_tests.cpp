@@ -4,6 +4,7 @@
 #include "conprint.h"
 #include "mem.h"
 #include "sound_callback.h"
+#include "sound_quality.h"
 #include "sys.h"
 #include "vox_word.h"
 #include "zone.h"
@@ -42,6 +43,10 @@ volatile dma_t *shm = nullptr;
 cvar_t hisound{};
 cvar_t loadas8bit{};
 cvar_t fs_precache_timings{};
+cvar_t snd_mixquality{};
+cse::sound::MixQuality S_MixQuality() {
+    return cse::sound::MixQualityFromCvar(snd_mixquality.value);
+}
 int total_channels = 0;
 int paintedtime = 0;
 float g_SND_VoiceOverdrive = 1.0f;

@@ -23,6 +23,8 @@ foreach(target panel_visibility_tests panel_visibility_cs_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(MSVC)
+        # Production Windows targets define WIN32; tier1/interface.h selects its export macro from it.
+        target_compile_definitions(${target} PRIVATE WIN32)
         target_compile_options(${target} PRIVATE /W4 /WX /EHsc /fp:precise
             "$<$<CONFIG:Release>:/O2>" "$<$<CONFIG:Debug>:/Od>")
     else()

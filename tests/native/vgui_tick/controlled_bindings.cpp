@@ -36,20 +36,20 @@ int App::getClipboardText(int, char*, int) {
     return 0;
 }
 
-int App::getRegistryString(const char*, char*, int) {
-    return 0;
+bool App::getRegistryString(const char*, char*, int) {
+    return false;
 }
 
-int App::setRegistryString(const char*, const char*) {
-    return 0;
+bool App::setRegistryString(const char*, const char*) {
+    return false;
 }
 
-int App::setRegistryInteger(const char*, int) {
-    return 0;
+bool App::setRegistryInteger(const char*, int) {
+    return false;
 }
 
-int App::getRegistryInteger(const char*, int&) {
-    return 0;
+bool App::getRegistryInteger(const char*, int&) {
+    return false;
 }
 
 Scheme::Scheme() : _color{}, _font{}, _cursor{} {
