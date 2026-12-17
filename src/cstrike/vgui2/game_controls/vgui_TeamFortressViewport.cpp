@@ -706,7 +706,8 @@ void TeamFortressViewport::DisplayVGUIMenu( int menu )
 			if ( !level )
 				return;
             const char* levelExtension = strrchr(level, '.');
-            const int stem = levelExtension ? static_cast<int>(levelExtension - level) : static_cast<int>(strlen(level));
+            const int stem =
+                levelExtension ? static_cast<int>(levelExtension - level) : static_cast<int>(strlen(level));
             const int written = snprintf(filename, sizeof(filename), "%.*s.txt", stem, level);
             if (written < 0 || written >= static_cast<int>(sizeof(filename))) {
                 return;

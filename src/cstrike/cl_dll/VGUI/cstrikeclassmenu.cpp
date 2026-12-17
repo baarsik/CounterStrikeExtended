@@ -297,7 +297,8 @@ void CCSClassMenu::ClassHelperPanel::PerformLayout() {
         if (!candidate) {
             candidate = scheme->GetFont("Default", IsProportional());
         }
-        m_titleFont = vgui2::smoked::TextFont(this, scheme, candidate, true, vgui2::smoked::Pixels(cse::ui::FormTextHeight));
+        m_titleFont =
+            vgui2::smoked::TextFont(this, scheme, candidate, true, vgui2::smoked::Pixels(cse::ui::FormTextHeight));
         vgui2::surface()->GetTextSize(m_titleFont, m_title.c_str(), titleWide, titleTall);
         textHeight = titleTall;
     }

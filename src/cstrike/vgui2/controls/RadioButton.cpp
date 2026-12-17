@@ -105,7 +105,8 @@ void RadioImage::Paint() {
         const bool enabled = _radioButton->IsEnabled();
         if (_radioButton->IsSelected()) {
             // Selected: a filled accent disc with a dark centre dot, like the check box's filled state.
-            vgui2::smoked::Circle(x, y, side, vgui2::smoked::ColorOf(enabled ? cse::ui::Accent : cse::ui::DisabledText));
+            const auto fill = vgui2::smoked::ColorOf(enabled ? cse::ui::Accent : cse::ui::DisabledText);
+            vgui2::smoked::Circle(x, y, side, fill);
             const int dot = vgui2::smoked::Pixels(cse::ui::RadioDotDiameter);
             const int inset = (side - dot) / 2;
             vgui2::smoked::Circle(x + inset, y + inset, dot, vgui2::smoked::ColorOf(cse::ui::OnAccentText));
