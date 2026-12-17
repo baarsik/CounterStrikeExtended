@@ -509,7 +509,7 @@ void OriginalAccountAndHistoryData() {
 
 void OfflineSavedRowsWithCurrentGameFilters() {
     constexpr size_t RowBudget = 37;
-    constexpr int MaximumAcceptedPing = 100;
+    static constexpr int MaximumAcceptedPing = 100;
     struct Game {
         AppId_t app;
         const char* directory;
@@ -632,7 +632,7 @@ void OfflineSavedRowsWithCurrentGameFilters() {
 }
 
 void FailedSavedRowsRetainSuccessfulMetadata() {
-    constexpr int MaximumAcceptedPing = 100;
+    static constexpr int MaximumAcceptedPing = 100;
     for (const ListKind kind : {ListKind::Favorites, ListKind::History}) {
         Provider provider;
         auto responded = Server();

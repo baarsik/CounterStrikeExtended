@@ -43,6 +43,8 @@ if(APPLE)
     COMPILE_OPTIONS "-include;${CSE_ROOT}/src/public/cse_posix_crt.h;-Wno-writable-strings")
 endif()
 target_compile_features(filesystem_tests PRIVATE cxx_std_17)
+# Like filesystem_stdio: user_data_directory.h reads the environment with getenv.
+target_compile_definitions(filesystem_tests PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>")
 target_include_directories(filesystem_tests PRIVATE "${CSE_ROOT}/src/filesystem")
 target_link_libraries(filesystem_tests PRIVATE "${CMAKE_DL_LIBS}")
 add_dependencies(filesystem_tests filesystem_stdio)

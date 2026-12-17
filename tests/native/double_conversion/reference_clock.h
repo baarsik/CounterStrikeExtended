@@ -1,6 +1,8 @@
 #ifndef CSE_DOUBLE_REFERENCE_CLOCK_H
 #define CSE_DOUBLE_REFERENCE_CLOCK_H
 
+// The Win64 GetTimeMillis body truncates through the legacy x86 helper.
+#include "../../../src/common/legacy_double_to_int.h"
 #include <cstdint>
 
 // Controlled binding for the exact extracted arithmetic method, not a replacement
