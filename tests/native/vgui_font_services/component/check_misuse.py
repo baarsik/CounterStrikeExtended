@@ -7,7 +7,7 @@ for mode, message in (
         ('pending', 'font resources are not bound'),
         ('unavailable', 'owned model unavailable'),
         ('released', 'font resources are not bound'),
-        ('glyph', 'outside the legacy byte domain'),
+        ('glyph', 'outside the legacy byte/Unicode BMP domain'),
         ('canvas', 'invalid legacy raster canvas')):
     result = subprocess.run([sys.argv[1], mode, sys.argv[2]], capture_output=True, text=True, timeout=5)
     assert result.returncode == -signal.SIGABRT, (mode, result.returncode, result.stderr)

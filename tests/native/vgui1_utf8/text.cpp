@@ -24,6 +24,25 @@ void Require(bool value, const char* message) {
 }
 }
 
+namespace cse_vgui1 {
+namespace smoked {
+// No style is bound in this fixture, so the production helper returns the panel color unchanged.
+struct FixtureRgba {
+    int r;
+    int g;
+    int b;
+    int a;
+};
+
+template <typename Color>
+FixtureRgba TextColor(Color& original) {
+    FixtureRgba color{};
+    original.getColor(color.r, color.g, color.b, color.a);
+    return color;
+}
+} // namespace smoked
+} // namespace cse_vgui1
+
 namespace vgui {
 class Panel {};
 class Color {

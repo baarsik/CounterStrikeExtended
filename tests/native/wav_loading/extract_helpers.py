@@ -34,5 +34,6 @@ signatures = (
     "static void SND_PaintChannelFrom8Offs(",
     "static void SND_PaintChannelFrom16Offs(",
     "void S_MixChannelsToPaintbuffer(",
+    "void VOX_FollowRebuiltCache(",
 )
 Path(sys.argv[2]).write_text("\n\n".join([limited, *(function(mix, sig) for sig in signatures)]) + "\n")

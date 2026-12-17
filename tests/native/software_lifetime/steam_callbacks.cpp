@@ -136,7 +136,7 @@ struct DownloadResponse {
 
 struct DownloadSink {
     int completions = 0;
-    void Completed(DownloadResponse*, bool) {
+    void Completed(DownloadResponse*, bool, SteamAPICall_t) {
         ++completions;
     }
 };

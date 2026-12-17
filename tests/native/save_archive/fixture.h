@@ -236,6 +236,24 @@ inline void COM_DefaultExtension(char *name, const char *extension) {
         std::strcat(name, extension);
     }
 }
+// Host_Load's status.log removal: no user data directory, and no real file is removed.
+namespace cse {
+namespace user_data {
+inline const char *Directory() {
+    return nullptr;
+}
+} // namespace user_data
+} // namespace cse
+inline int filesystemStatusLogRemovals = 0;
+inline int workingDirectoryStatusLogRemovals = 0;
+inline void FS_RemoveFile(const char *, const char *) {
+    ++filesystemStatusLogRemovals;
+}
+inline int FixtureUnlink(const char *) {
+    ++workingDirectoryStatusLogRemovals;
+    return 0;
+}
+#define _unlink FixtureUnlink
 // Independent, manually placed disk fields. No production encoding helpers are used.
 inline Bytes entry(std::size_t width, const std::string &name, const Bytes &payload, unsigned char padding = 0) {
     Bytes result(width, padding);

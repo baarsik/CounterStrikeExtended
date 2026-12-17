@@ -170,6 +170,16 @@ struct CHud {
     }
     int DrawHudString(int, int, int, const char*, int, int, int);
     void MeasureLayoutFont();
+    // An unscaled canvas uses the font as is.
+    vgui2::HFont HudTextFont(vgui2::HFont font) {
+        return font;
+    }
+    // The fixture covers the bottom timer; the match bar does not take it over.
+    struct MatchBar {
+        bool DrawsRoundTimer() const {
+            return false;
+        }
+    } m_matchBar;
 } gHUD;
 struct CHudMessage {
     int m_HUD_title_half = 0;

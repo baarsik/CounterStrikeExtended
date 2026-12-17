@@ -9,6 +9,8 @@
 #include "public/filesystem.h"
 #include "engine/registry.h"
 #include "engine/utlvector.h"
+// The registry resolves hl.conf through the user data root; unset, it stays in the working directory.
+#include "common/user_data_directory.h"
 #include <cassert>
 #include <cerrno>
 #include <cstdio>

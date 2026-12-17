@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(CseWideFormatCallers LANGUAGES C CXX)
+if(WIN32)
+    message(FATAL_ERROR "The wide-format callers are POSIX-only; Windows keeps the CRT swprintf calls")
+endif()
 get_filename_component(CSE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)

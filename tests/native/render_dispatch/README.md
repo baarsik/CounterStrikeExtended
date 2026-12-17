@@ -62,7 +62,8 @@ Generated names remain explicitly unsupported in capture under locked R2/R3; Ref
 ShadowCapture retain the actual driver's full-width outputs/returns, including zero.
 R6 limits capture to float2 UV/XY, interleaved four-float stride, GL_QUADS, first zero. Negative,
 unsupported, null-positive, checked extent-overflow and quota rows have independent refusals.
-The high-address case fails unless the actual source pointer is above UINT32_MAX on a 64-bit run.
+The high-address case fails unless the actual source pointer is above UINT32_MAX on a 64-bit run,
+so it is registered only for 64-bit builds.
 
 Prepared checkpoints are under Source `build/production-render-dispatch-2b-red-preparation-v1/checkpoint/`:
 `preimages/`, `api-absence/`, and `missing-route/`. The API-absence checkpoint is DATA evidence

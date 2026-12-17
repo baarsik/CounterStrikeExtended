@@ -20,8 +20,8 @@ extern "C" void CseSteamModuleInitialize() {}
 client_state_t cl{};
 vec3_t vec3_origin{};
 movevars_t movevars{};
-model_t sprite{};
-model_t* cl_sprite_ricochet = &sprite;
+model_t fixtureSprite{};
+model_t* cl_sprite_ricochet = &fixtureSprite;
 TEMPENTITY temps[4]{};
 TEMPENTITY* gpTempEntFree = temps;
 TEMPENTITY* gpTempEntActive = nullptr;
@@ -119,7 +119,7 @@ int ModelFrameCount(model_t*) {
     return 8;
 }
 model_t* CL_GetModelByIndex(int) {
-    return &sprite;
+    return &fixtureSprite;
 }
 int Draw_DecalIndex(int value) {
     return value;
@@ -220,17 +220,17 @@ void Particles() {
 void Temporary() {
     Reset();
     float origin[3] = {0, 0, std::numeric_limits<float>::infinity()};
-    Check(CL_TempEntAlloc(origin, &sprite) == nullptr && CL_TempEntAllocNoModel(origin) == nullptr &&
-        CL_TempEntAllocHigh(origin, &sprite) == nullptr && gpTempEntFree == temps && gpTempEntActive == nullptr,
+    Check(CL_TempEntAlloc(origin, &fixtureSprite) == nullptr && CL_TempEntAllocNoModel(origin) == nullptr &&
+        CL_TempEntAllocHigh(origin, &fixtureSprite) == nullptr && gpTempEntFree == temps && gpTempEntActive == nullptr,
         "Shared allocators reject invalid origins without consuming or evicting entities");
     origin[2] = 1;
-    Check(CL_TempEntAlloc(origin, &sprite) == &temps[0], "Finite direct allocation remains available");
+    Check(CL_TempEntAlloc(origin, &fixtureSprite) == &temps[0], "Finite direct allocation remains available");
     temps[0].next = &temps[1];
     temps[1].next = &temps[2];
     temps[2].next = nullptr;
     gpTempEntFree = &temps[3];
     temps[1].entity.baseline.origin[0] = std::numeric_limits<float>::infinity();
-    cl.worldmodel = &sprite;
+    cl.worldmodel = &fixtureSprite;
     CL_TempEntUpdate();
     Check(updates == 1 && gpTempEntFree == &temps[1] && temps[1].next == &temps[3],
         "Invalid callback output is reclaimed before the next client simulation");
@@ -242,7 +242,7 @@ void Visibility() {
         "A model-less entity cannot reach the model drawing list");
     Check(CL_AddVisibleEntity(ET_BEAM, &entity) == 1 && cl_numbeamentities == 1,
         "Beams use their own list and do not require an entity model");
-    entity.model = &sprite;
+    entity.model = &fixtureSprite;
     Check(CL_AddVisibleEntity(ET_NORMAL, &entity) == 1 && cl_numvisedicts == 1,
         "Finite entities with a model remain visible");
     entity.origin[0] = std::numeric_limits<float>::infinity();
@@ -256,7 +256,7 @@ void Visibility() {
 
 void Beams() {
     cl.time = 10;
-    attachmentEntity.model = &sprite;
+    attachmentEntity.model = &fixtureSprite;
     tri.RenderMode = [](int) {};
     tri.SpriteTexture = [](model_s*, int) {
         return 1;

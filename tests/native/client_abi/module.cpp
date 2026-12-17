@@ -1,6 +1,7 @@
 #include "fixture_types.h"
 #include "../../../src/public/interface.h"
 #include "../../../src/common/client_module_entry.h"
+#include "../../../src/public/runtime_module_names.h"
 
 #if defined(_WIN32)
 #define FIXTURE_EXPORT __declspec(dllexport)

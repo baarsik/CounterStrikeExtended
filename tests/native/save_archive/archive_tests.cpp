@@ -722,6 +722,14 @@ void corpusReader(const char *path, unsigned int start, int count, unsigned int 
               << " records=" << count << "; no full-game/envelope/entity restoration claim\n";
 }
 
+void statusLogRemoval() {
+    filesystemStatusLogRemovals = 0;
+    workingDirectoryStatusLogRemovals = 0;
+    RemoveStatusLog();
+    check(filesystemStatusLogRemovals == 0 && workingDirectoryStatusLogRemovals == 1,
+        "status.log removal without a user data directory left the working directory");
+}
+
 int main(int argc, char **argv) {
     try {
         if (argc == 4 && std::string(argv[1]) == "--repeat") {
@@ -752,6 +760,7 @@ int main(int argc, char **argv) {
             repeatFaults(width);
         }
         repeatResources();
+        statusLogRemoval();
         std::cout << "canonical writer, compatible readers, actual owner integrations and fault matrix passed; host="
             << MAX_PATH << '\n';
         return 0;

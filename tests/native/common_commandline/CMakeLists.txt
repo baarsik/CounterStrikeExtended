@@ -10,6 +10,7 @@ add_executable(common_commandline_tests
     "${CSE_ROOT}/src/common/commandline.cpp")
 set_target_properties(common_commandline_tests PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 target_include_directories(common_commandline_tests PRIVATE "${CSE_ROOT}/src/common")
+target_compile_definitions(common_commandline_tests PRIVATE CSE_COMMON_COMMANDLINE=1)
 target_compile_options(common_commandline_tests PRIVATE -include "${CSE_ROOT}/src/public/cse_posix_crt.h"
     -Wall -Wextra -Werror -Wno-unknown-pragmas
     -Wno-error=sign-compare -Wno-error=deprecated-declarations)

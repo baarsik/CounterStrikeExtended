@@ -6,6 +6,9 @@
 #include <utility>
 #include <vector>
 
+// Panel::SetVisible routes the request through the menu row visibility of the shared controls.
+#include "../../../src/public/vgui_background_controls.h"
+
 static void Check(bool condition, const char* message) {
     if (!condition) {
         std::fprintf(stderr, "FAIL: %s\n", message);

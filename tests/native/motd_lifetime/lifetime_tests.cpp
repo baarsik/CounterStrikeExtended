@@ -171,9 +171,9 @@ class Frame : public Panel {
 public:
     void Activate() {}
     void SetTitle(const wchar_t* text, bool) {
-        title = text;
+        capturedTitle = text;
     }
-    std::wstring title;
+    std::wstring capturedTitle;
 };
 
 struct Label : Panel {
@@ -284,7 +284,7 @@ int main(int argc, char** argv) {
         const bool html = std::strcmp(argv[1], "close-html") == 0;
         const char* payload = html ? "<!DOCTYPE html><p>Full MOTD</p>" : "http://fixture.invalid/motd";
         owner->Activate("#fixture", payload);
-        passed = owner->title == L"#fixture" && owner->m_pServerName->text == owner->title && passed;
+        passed = owner->capturedTitle == L"#fixture" && owner->m_pServerName->text == owner->capturedTitle && passed;
         const char* expectedURL = html ? "file:///C:/fixture/motd_temp.html" : "http://fixture.invalid/motd";
         passed = child->m_sPendingURLLoad.m_pchString &&
             std::strcmp(child->m_sPendingURLLoad.m_pchString, expectedURL) == 0 && passed;

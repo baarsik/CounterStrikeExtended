@@ -150,9 +150,9 @@ void Bench(const std::string &directory, const std::string &name) {
                 std::size_t probes = 0;
                 std::size_t grounded = 0;
                 for (std::size_t index = 1; index < points.size(); index++) {
-                    const Vec3 &start = points[index - 1].point;
+                    const Vec3 &segmentStart = points[index - 1].point;
                     const Vec3 &end = points[index].point;
-                    smoothed += Length(end - start);
+                    smoothed += Length(end - segmentStart);
                     if (points[index].move != NavMove::Walk) {
                         continue;
                     }
@@ -160,19 +160,19 @@ void Bench(const std::string &directory, const std::string &name) {
                     // Ground between the ends' heights counts, as the
                     // ground need not rise or fall evenly between them.
                     constexpr float LevelSpacing = 48.0f;
-                    const float low = std::min(start.z, end.z);
-                    const float high = std::max(start.z, end.z);
-                    const int count = std::max(1, static_cast<int>(Length2D(end - start) / ProbeSpacing));
+                    const float low = std::min(segmentStart.z, end.z);
+                    const float high = std::max(segmentStart.z, end.z);
+                    const int count = std::max(1, static_cast<int>(Length2D(end - segmentStart) / ProbeSpacing));
                     for (int probe = 0; probe <= count; probe++) {
                         const float fraction = static_cast<float>(probe) / static_cast<float>(count);
-                        const Vec3 point = start + (end - start) * fraction;
-                        bool found = false;
-                        for (float z = high; z >= low - LevelSpacing && !found; z -= LevelSpacing) {
-                            found = graph.AreaAt(Vec3(point.x, point.y, z)) >= 0;
+                        const Vec3 point = segmentStart + (end - segmentStart) * fraction;
+                        bool onGround = false;
+                        for (float z = high; z >= low - LevelSpacing && !onGround; z -= LevelSpacing) {
+                            onGround = graph.AreaAt(Vec3(point.x, point.y, z)) >= 0;
                         }
 
                         probes++;
-                        grounded += found ? 1 : 0;
+                        grounded += onGround ? 1 : 0;
                     }
                 }
 

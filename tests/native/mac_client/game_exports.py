@@ -11,7 +11,8 @@ from macho_game_exports import check_exports
 runtime = Path(sys.argv[1]).resolve(strict=True)
 images = (
     ('cstrike/cl_dlls/client.dylib', 'cmake/exports/win32/cstrike_cdll.def'),
-    ('cstrike/dlls/mp.dylib', 'cmake/exports/win32/cstrikedll.def'),
+    # ReGameDLL keeps the stock public C exports through its own native definition.
+    ('cstrike/dlls/mp.dylib', 'cmake/exports/cs_server.def'),
     ('valve/cl_dlls/client.dylib', 'cmake/exports/win32/hl_cdll.def'),
     ('valve/dlls/hl.dylib', 'src/dlls/hl.def'),
 )

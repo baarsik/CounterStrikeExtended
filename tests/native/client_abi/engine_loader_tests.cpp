@@ -4,8 +4,10 @@
 #include "../../../src/common/client_module_entry.h"
 #include "../../../src/common/client_module_required_exports.h"
 #include "../../../src/public/native_module.h"
+#include "../../../src/public/runtime_module_names.h"
 #include "../../../src/engine/blob.h"
 #include <cstdarg>
+#include <cstdint>
 #include <stdexcept>
 
 #if !defined(_WIN32)
@@ -26,6 +28,13 @@ BlobFootprint_t g_blobfootprintClient = {};
 static CseInitializeClient initializeOwnedClient = nullptr;
 static CseExchangeClient exchangeOwnedClient = nullptr;
 static CseClientStudio getOwnedClientStudio = nullptr;
+// Loader state outside the ABI contract: the bodies clear it, and the fixture client offers no server forms.
+static void* serverForms = nullptr;
+#if defined(__APPLE__) && INTPTR_MAX > INT32_MAX
+static bool nativeClientMouseRequested = false;
+static bool nativeClientMouseActive = false;
+#endif
+static void QueryClientServerForms() {}
 
 void* FS_LoadLibrary(const char* name) {
     return cse_platform::LoadModule(name, cse_platform::ModuleFallback::None);
@@ -50,7 +59,8 @@ const char* Directory() {
     return "controlled engine loader";
 }
 int ExpandFilename(const char* name, char* destination, int bytes) {
-    if (std::strcmp(name, "filesystem_stdio.dll") != 0) {
+    // The client asks for its platform's own filesystem module name.
+    if (std::strcmp(name, cse::runtime_modules::FileSystem) != 0) {
         return 0;
     }
     const auto size = std::strlen(name) + 1;

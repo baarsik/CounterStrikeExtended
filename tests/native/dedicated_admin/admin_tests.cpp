@@ -1,10 +1,11 @@
-#include "admin_actual.inc"
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <functional>
 #include <string>
 #include <type_traits>
+// The extracted admin code uses std::string without including it.
+#include "admin_actual.inc"
 #define CHECK(expr)                                                                                                    \
     do {                                                                                                               \
         if (!(expr)) {                                                                                                 \

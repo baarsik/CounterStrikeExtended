@@ -57,9 +57,14 @@ foreach(case lifecycle mixed-owner matrices-queries shadow-failure capture-refus
 endforeach()
 
 # T2b additive CPU cases; no compiler/runtime admission is implied by registration.
-foreach(case t2b-slot-lifecycle t2b-mixed-texture t2b-texture-mapping t2b-unpack-owned t2b-ui-lightmap-trace
-    t2b-array-copy-time t2b-array-refusal t2b-list-routing t2b-list-immediate-state t2b-list-refusal
+set(t2b_cases t2b-slot-lifecycle t2b-mixed-texture t2b-texture-mapping t2b-unpack-owned t2b-ui-lightmap-trace
+    t2b-array-refusal t2b-list-routing t2b-list-immediate-state t2b-list-refusal
     t2b-generated-names t2b-extension-ownership t2b-shadow-after-refusal t2b-state-no-frame)
+# The copy-time case needs a source address above UINT32_MAX, which only a 64-bit process has.
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    list(APPEND t2b_cases t2b-array-copy-time)
+endif()
+foreach(case IN LISTS t2b_cases)
     add_test(NAME render-dispatch-${case} COMMAND render_dispatch_tests ${case})
 endforeach()
 

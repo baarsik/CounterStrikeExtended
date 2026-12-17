@@ -509,7 +509,7 @@ void TestExport(const std::string &directory) {
         CHECK(bytes[label + 4] == 0);
         // Frame 6's attack falls in the first labelled window of each part.
         CHECK(bytes[label + 5] == (first ? (1u << ActionAttack) : 0u));
-        CHECK((bytes[label + 6] & TrainingHasPrevious) == (first ? 0u : TrainingHasPrevious));
+        CHECK(static_cast<unsigned>(bytes[label + 6] & TrainingHasPrevious) == (first ? 0u : TrainingHasPrevious));
         CHECK(Near(F32(bytes, label + 8), TurnRate, 0.5f));
         CHECK(U32(bytes, label + 16) == (index < SamplesPerPart ? 0u : 1u));
         const auto feature = [&](const std::string &name) {
@@ -871,7 +871,6 @@ void TestSeenPlayers() {
     constexpr float Interp = 0.1f;
     constexpr float Step = 0.05f;
     constexpr float Speed = 1000.0f;
-    constexpr int EnemyEntity = SelfEntity + 1;
     SeenPlayers seen(Interp);
     SnapshotFrame frame;
     const auto show = [&](float time, float enemyX, bool enemyPresent) {

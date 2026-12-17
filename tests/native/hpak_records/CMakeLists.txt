@@ -36,7 +36,8 @@ else()
         "$<$<CONFIG:Release>:-Os>" "$<$<CONFIG:Debug>:-O0>" "$<$<CONFIG:Debug>:-g>")
     set_source_files_properties("${CSE_HPAK_SOURCE}" "${CSE_HPAK_SDK_ROOT}/engine/crc.cpp"
         PROPERTIES COMPILE_OPTIONS "-Wno-error=unused-parameter;-Wno-error=writable-strings;-Wno-error=sign-compare")
-    target_link_options(hpak_archive_tests PRIVATE -Wl,-dead_strip)
+    # Drop unreferenced sections with the native linker spelling: ld64 and GNU ld differ.
+    target_link_options(hpak_archive_tests PRIVATE "$<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>")
     if(CSE_HPAK_SANITIZERS)
         target_compile_options(hpak_archive_tests PRIVATE -fsanitize=address,undefined
             -fno-sanitize-recover=all -fno-omit-frame-pointer)

@@ -52,6 +52,7 @@ struct Localize {
 Surface testSurface;
 Localize testLocalize;
 namespace vgui2 {
+using HFont = int;
 Surface* surface() {
     return &testSurface;
 }
@@ -59,6 +60,13 @@ Localize* localize() {
     return &testLocalize;
 }
 }
+
+// An unscaled canvas measures with the font as is.
+struct CHud {
+    vgui2::HFont HudTextFont(vgui2::HFont font) {
+        return font;
+    }
+} gHUD;
 
 struct CHudVGUI2Print {
     int m_hudfont = 1;

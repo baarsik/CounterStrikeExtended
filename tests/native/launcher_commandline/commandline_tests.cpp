@@ -199,7 +199,8 @@ bool ArgvOverflow() {
 #endif
 }
 
-#if defined(__APPLE__)
+// Only the launcher command line restores a canonical Mac restart; src/common/commandline.cpp has no restore.
+#if defined(__APPLE__) && !defined(CSE_COMMON_COMMANDLINE)
 bool CanonicalRestart() {
     const std::string canonical = "\"launcher with spaces\" -game cstrike -name \"player with spaces\" "
                                   "-value backslash\\quote\"literal @unexpanded-response";
@@ -220,7 +221,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     bool passed = false;
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(CSE_COMMON_COMMANDLINE)
     if (std::strcmp(argv[1], "canonical-restart") == 0) {
         passed = CanonicalRestart();
     }

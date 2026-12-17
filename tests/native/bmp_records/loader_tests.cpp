@@ -136,7 +136,8 @@ static void WriteInfo(MemoryFile& file, const cse_bmp::InfoHeader& info) {
 
 // Malformed VGUI images must be rejected without touching the output beyond its size or reporting dimensions.
 static bool VguiRejects(MemoryFile file, std::size_t outputBytes) {
-    constexpr byte Guard = 0xcd;
+    // Static, so the guard check lambda can read it without a capture under MSVC.
+    static constexpr byte Guard = 0xcd;
     constexpr std::size_t GuardBytes = 16;
     std::vector<byte> output(outputBytes + GuardBytes, Guard);
     int width = 0;

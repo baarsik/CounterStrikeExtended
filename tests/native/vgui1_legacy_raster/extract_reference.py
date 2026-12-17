@@ -14,7 +14,11 @@ end = text.index('\n\t}\n\n\tvirtual ~FontPlat()', start)
 (output / 'actual_constructor.inc').write_text(text[start:end] + '\n')
 start = text.index('\tvirtual void getCharRGBA(')
 end = text.index('\n\tvirtual void drawSetTextFont(', start)
-(output / 'actual_methods.inc').write_text(text[start:end] + '\n')
+methods = text[start:end]
+# getCharRGBA and getCharABCwide take their widths from the private CharacterMetrics helper.
+start = text.index('    ABC CharacterMetrics(int character) {')
+end = text.index('\n    }\n', start) + len('\n    }\n')
+(output / 'actual_methods.inc').write_text(methods + '\n' + text[start:end])
 start = text.index('\t\t\t\tconst float blue =')
 end = text.index('\n\t\t\t}', start)
 (output / 'actual_pixel.inc').write_text(text[start:end] + '\n')

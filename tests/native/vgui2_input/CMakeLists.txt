@@ -15,8 +15,12 @@ foreach(target key_states input_methods)
   target_include_directories(${target} PRIVATE "${CSE_ROOT}/src/vgui2/src"
     "${CSE_ROOT}/src/vgui2/src/public" "${CSE_ROOT}/src/public"
     "${CSE_ROOT}/src/external/SDL3/include" "${CMAKE_CURRENT_BINARY_DIR}/imports")
-  set_target_properties(${target} PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-  target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+  set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /WX)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+  endif()
 endforeach()
 option(INPUT_SANITIZERS "Instrument controlled pure input services" OFF)
 if(INPUT_SANITIZERS)
@@ -29,5 +33,8 @@ enable_testing()
 add_test(NAME packed-key-snapshot COMMAND key_states)
 add_test(NAME actual-methods-vs-windows COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/compare_methods.py"
   "$<TARGET_FILE:input_methods>" "${INPUT_GOLDEN}" "${CMAKE_CURRENT_BINARY_DIR}/actual-methods.jsonl")
-add_test(NAME explicit-failure-children COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/failure_children.py"
-  "$<TARGET_FILE:input_methods>")
+if(NOT WIN32)
+  # failure_children.py limits the children with the POSIX-only resource module.
+  add_test(NAME explicit-failure-children COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/failure_children.py"
+    "$<TARGET_FILE:input_methods>")
+endif()

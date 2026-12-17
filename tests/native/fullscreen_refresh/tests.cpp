@@ -26,10 +26,10 @@ constexpr float RequestedRate = 144.0f;
 constexpr float DesktopRate = 60.0f;
 char argument[] = "144";
 char *com_argv[]{nullptr, nullptr, argument};
-bool requested = true;
+bool refreshArgumentPresent = true;
 
 int COM_CheckParm(const char *name) {
-    return requested && std::strcmp(name, "-freq") == 0 ? 1 : 0;
+    return refreshArgumentPresent && std::strcmp(name, "-freq") == 0 ? 1 : 0;
 }
 
 void Con_DPrintf(const char *, ...) {}
@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
             offered.pixel_density = 1.0f;
         }
         if (name == "absent") {
-            requested = false;
+            refreshArgumentPresent = false;
         }
         if (name == "unsupported") {
             offered.refresh_rate = 120.0f;

@@ -26,7 +26,9 @@ int main(int argc, char** argv) {
         int a = 0;
         int b = 0;
         int c = 0;
-        font.getCharABCwide(256, a, b, c);
+        // Characters above the legacy bytes are BMP scalars; a lone surrogate is outside both domains.
+        constexpr int LoneSurrogate = 0xd800;
+        font.getCharABCwide(LoneSurrogate, a, b, c);
     } else if (std::strcmp(argv[1], "canvas") == 0) {
         std::array<unsigned char, 4> pixel{};
         font.getCharRGBA('A', 0, 0, INT_MAX, INT_MAX, pixel.data());

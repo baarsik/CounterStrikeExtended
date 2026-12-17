@@ -26,7 +26,16 @@ foreach(view public engine cs)
     "${CSE_ROOT}/src/vgui2/src/public" "${CSE_ROOT}/src/public")
   add_test(NAME vgui-header-${view} COMMAND vgui_headers_${view})
 endforeach()
-add_executable(vgui_panel_tests panel_tests.cpp "${CSE_ROOT}/src/vgui2/src/VPanel.cpp")
+# 64-bit VPanel::SetVisible sends its visibility message as a production KeyValues.
+add_executable(vgui_panel_tests panel_tests.cpp "${CSE_ROOT}/src/vgui2/src/VPanel.cpp"
+  "${CSE_ROOT}/src/vgui2/src/public/KeyValues.cpp" "${CSE_ROOT}/src/vgui2/src/public/UtlBuffer.cpp")
+if(MSVC)
+  target_compile_definitions(vgui_panel_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  # Like the runtime vgui2 target: the legacy CRT names come from cse_posix_crt.h.
+  target_sources(vgui_panel_tests PRIVATE "${CSE_ROOT}/src/common/legacy_wide_format.cpp")
+  target_compile_options(vgui_panel_tests PRIVATE "SHELL:-include \"${CSE_ROOT}/src/public/cse_posix_crt.h\"")
+endif()
 target_compile_features(vgui_panel_tests PRIVATE cxx_std_17)
 target_include_directories(vgui_panel_tests PRIVATE
   "${CSE_ROOT}/src/vgui2/src" "${CSE_ROOT}/src/vgui2/src/public"

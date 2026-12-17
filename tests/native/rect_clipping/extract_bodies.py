@@ -28,7 +28,7 @@ def generate(source, output, windows, baseline_types=False):
     text = source.read_text()
     output.mkdir(parents=True, exist_ok=True)
     signatures = [
-        'float RectCoordinateDifference(', 'bool ScissorRect_TCoords(',
+        'float RectCoordinateDifference(', 'bool ClipTexturedRect(', 'bool ScissorRect_TCoords(',
         'bool SurfaceIntersectRect( RECT* dest, const RECT* src1, const RECT* src2 )\n{',
         'bool ScissorRect( int x0, int y0, int x1, int y1, RECT* pOut )',
     ]
@@ -59,7 +59,9 @@ def generate(source, output, windows, baseline_types=False):
     (output / 'imported_surface.cpp').write_text(code)
     screen = source.with_name('gl_screen.cpp')
     screen_text = function(screen.read_text(), 'void SCR_ScreenShot_f()')
-    dimensions = screen_text[screen_text.index('\tint width;'):screen_text.index('\n\tchar tgaName')]
+    # The window/video size block runs from its declarations to the first blank line.
+    dimensions_start = screen_text.rindex('\n', 0, screen_text.index('int width;')) + 1
+    dimensions = screen_text[dimensions_start:screen_text.index('\n\n', dimensions_start)]
     screen_code = prefix + '#include "vid.h"\nRECT window_rect;\nviddef_t vid{};\nint bDoScaledFBO;\n'
     screen_code += 'int windowedResult;\nint windowedCalls;\nextern "C" int VideoMode_IsWindowed() { ++windowedCalls; return windowedResult; }\n'
     screen_code += 'void ImportedScreenDimensions(int& outputWidth, int& outputHeight) {\n' + dimensions

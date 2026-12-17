@@ -31,8 +31,11 @@ function(double_fixture_profile target)
     target_compile_options(${target} PRIVATE /W4 /WX /EHsc /fp:precise /Zi /FS /Bv
       "$<$<CONFIG:Debug>:/Od>" "$<$<CONFIG:Release>:/O2>")
   else()
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -ffp-model=precise -ffp-contract=off
-      -Wno-overriding-option "$<$<CONFIG:Debug>:-O0>" "$<$<CONFIG:Release>:-O2>")
+    # GCC has no -ffp-model; its default model is already precise once contraction is off.
+    # -ffp-model=precise turns contraction on, so -ffp-contract=off must follow it.
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror
+      "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-ffp-model=precise;-Wno-overriding-option>" -ffp-contract=off
+      "$<$<CONFIG:Debug>:-O0>" "$<$<CONFIG:Release>:-O2>")
     if(CSE_DOUBLE_SANITIZERS)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
       target_link_options(${target} PRIVATE -fsanitize=address,undefined)

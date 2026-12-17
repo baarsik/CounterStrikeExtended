@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(CseRectClipping LANGUAGES C CXX)
+if(MSVC)
+    message(FATAL_ERROR "This fixture builds the native bodies; run_windows_reference.py produces the Windows side")
+endif()
 get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(RECT_SOURCE "${CSE_ROOT}/src/engine/vgui_EngineSurfaceHW.cpp" CACHE FILEPATH "Real scalar source import")
