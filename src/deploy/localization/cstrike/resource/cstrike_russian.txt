@@ -66,7 +66,7 @@
         "Cstrike_ScoreBoard_Ter" "Террористы"
         "Cstrike_ScoreBoard_CT" "Спецназ"
         "Cstrike_ScoreBoard_Player" "%s1    -   %s2 игрок"
-        "Cstrike_ScoreBoard_Players" "%s1    -   %s2 игроков"
+        "Cstrike_ScoreBoard_Players" "%s1    -   игроков: %s2"
         "Cstrike_DEAD" "Мёртв"
         "Cstrike_VIP" "VIP"
         "Cstrike_BOMB" "Бомба"

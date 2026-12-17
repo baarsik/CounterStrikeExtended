@@ -67,7 +67,7 @@
         "Cstrike_ScoreBoard_Ter" "Terroryści"
         "Cstrike_ScoreBoard_CT" "Antyterroryści"
         "Cstrike_ScoreBoard_Player" "%s1    -   %s2 gracz"
-        "Cstrike_ScoreBoard_Players" "%s1    -   %s2 graczy"
+        "Cstrike_ScoreBoard_Players" "%s1    -   graczy: %s2"
         "Cstrike_DEAD" "Martwy"
         "Cstrike_VIP" "VIP"
         "Cstrike_BOMB" "Bomba"
