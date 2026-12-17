@@ -621,6 +621,11 @@ void EditablePanel::OnSizeChanged( int wide, int tall )
 		Panel* child = GetChild( i );
 		if ( !child )
 			continue;
+        // A popup child, such as a dialog opened from this panel, sits in screen space: fitting it to this
+        // panel's local bounds cut it down whenever this panel changed size.
+        if (child->IsPopup()) {
+            continue;
+        }
 
 		int x, y, w, t;
 		child->GetBounds( x, y, w, t );

@@ -52,6 +52,11 @@ CContentControlDialog::CContentControlDialog( vgui2::Panel* parent )
 	m_szGorePW[0] = 0;
 	ResetPassword();
 	LoadControlSettings( "Resource\\ContentControlDialog.res", NULL );
+    // The shipped resource also lists the Content page's add-ons check box, which the build group creates
+    // here as a control with no handler; it was only hidden while the dialog opened cut down.
+    if (vgui2::Panel* stray = FindChildByName("AddonsFolder", false)) {
+        stray->SetVisible(false);
+    }
 //	Explain("");
 //	UpdateContentControlStatus();
 }
