@@ -2072,7 +2072,7 @@ void ServerBrowserDialog::UpdateFilterSummary() {
     };
     if (!filters.gameDirectory.empty()) {
         std::array<wchar_t, 128> game{};
-        game_->GetText(game.data(), static_cast<int>(sizeof(game)));
+        game_->GetText(game.data(), static_cast<int>(game.size()));
         if (game[0]) {
             summary += game.data();
             summary += L"; ";
