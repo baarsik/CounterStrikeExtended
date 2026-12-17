@@ -189,7 +189,8 @@ void TestStayOut() {
         adapted = nv::Adapt(adapted, DarkScene, StayOutTint, hold, weight, weight);
     }
     const float measured = nv::MeasuredWithFade(DarkScene, StayOutTint);
-    const float expected = measured + (DaylightAdaptation - measured) * std::pow(1.0f - weight, steps);
+    const auto expected = static_cast<float>(
+        measured + (DaylightAdaptation - measured) * std::pow(1.0f - weight, steps));
     REQUIRE(Near(adapted, expected, LooseTolerance));
     REQUIRE(adapted - measured <= (DaylightAdaptation - measured) * std::exp(-SettleTimeConstants) + LooseTolerance);
     REQUIRE(nv::Gain(adapted, 0.0f) > nv::Gain(DaylightAdaptation, 0.0f));

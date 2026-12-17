@@ -76,10 +76,10 @@ struct ScrollGeometry {
 
 class HTML {
 public:
-    ScrollBar horizontal;
-    ScrollBar vertical;
-    ScrollBar* _hbar = &horizontal;
-    ScrollBar* _vbar = &vertical;
+    ScrollBar horizontalBar;
+    ScrollBar verticalBar;
+    ScrollBar* _hbar = &horizontalBar;
+    ScrollBar* _vbar = &verticalBar;
     Serializer serializer;
     Serializer* m_Serializer = &serializer;
     ScrollGeometry m_scrollHorizontal;
@@ -164,35 +164,35 @@ int main(int argc, char** argv) {
                 host.Geometry(false, 640, 480, 640, 0);
                 host.Geometry(true, 640, 480, 480, 0);
             }
-            Require(!widget.vertical.visible && !widget.horizontal.visible, "fitted page acquired scrollbars");
+            Require(!widget.verticalBar.visible && !widget.horizontalBar.visible, "fitted page acquired scrollbars");
             Require(widget.serializer.width == 640 && widget.serializer.height == 480,
                 "fitted page lost browser viewport space");
         } else if (scenario == "vertical") {
             host.Geometry(true, 640, 480, 960, 0);
-            Require(widget.vertical.visible && widget.serializer.width == 619,
+            Require(widget.verticalBar.visible && widget.serializer.width == 619,
                 "first overflowing geometry did not show the retained vertical border");
             host.Geometry(true, 640, 480, 480, 0);
-            Require(!widget.vertical.visible && widget.serializer.width == 640,
+            Require(!widget.verticalBar.visible && widget.serializer.width == 640,
                 "overflow-to-fit geometry did not restore the full viewport immediately");
         } else if (scenario == "horizontal") {
             host.Geometry(false, 640, 480, 1280, 0);
-            Require(widget.horizontal.visible && widget.serializer.height == 459,
+            Require(widget.horizontalBar.visible && widget.serializer.height == 459,
                 "first overflowing geometry did not show the retained horizontal border");
             host.Geometry(false, 640, 480, 640, 0);
-            Require(!widget.horizontal.visible && widget.serializer.height == 480,
+            Require(!widget.horizontalBar.visible && widget.serializer.height == 480,
                 "horizontal overflow-to-fit geometry did not restore the full viewport immediately");
         } else if (scenario == "both") {
             host.Geometry(false, 640, 480, 1280, 0);
             host.Geometry(true, 640, 480, 960, 0);
-            Require(widget.vertical.visible && widget.horizontal.visible, "two-axis overflow lost a scrollbar");
+            Require(widget.verticalBar.visible && widget.horizontalBar.visible, "two-axis overflow lost a scrollbar");
             host.Geometry(true, 640, 480, 480, 0);
-            Require(!widget.vertical.visible && widget.horizontal.visible && widget.serializer.width == 640,
+            Require(!widget.verticalBar.visible && widget.horizontalBar.visible && widget.serializer.width == 640,
                 "removing vertical overflow disturbed the horizontal scrollbar");
         } else if (scenario == "disabled") {
             widget.m_bScrollBarEnabled = false;
             host.Geometry(false, 640, 480, 1280, 0);
             host.Geometry(true, 640, 480, 960, 0);
-            Require(!widget.vertical.visible && !widget.horizontal.visible,
+            Require(!widget.verticalBar.visible && !widget.horizontalBar.visible,
                 "disabled widget displayed scrollbars");
             Require(widget.serializer.width == 640 && widget.serializer.height == 480,
                 "disabled scrollbars reduced the viewport");

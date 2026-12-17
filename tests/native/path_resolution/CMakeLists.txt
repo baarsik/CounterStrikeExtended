@@ -11,6 +11,8 @@ target_include_directories(path_resolution_tests PRIVATE "${CMAKE_CURRENT_BINARY
 target_compile_features(path_resolution_tests PRIVATE cxx_std_17)
 if(MSVC)
   target_compile_options(path_resolution_tests PRIVATE /W4 /WX /EHsc)
+  # The fixture copies fixed test paths with the standard C functions.
+  target_compile_definitions(path_resolution_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
   target_compile_options(path_resolution_tests PRIVATE -Wall -Wextra -Werror)
 endif()

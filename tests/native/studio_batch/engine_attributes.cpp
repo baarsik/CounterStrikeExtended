@@ -48,7 +48,7 @@ void Equal(float actual, float expected, const char* message) {
 cse::studio::MeshCache studioMeshCache;
 std::vector<DrawVertex> studioDrawVertices;
 std::vector<cse::render::Vertex> studioNativeVertices;
-bool useMetal = false;
+bool fixtureUsesMetal = false;
 studiohdr_t* pstudiohdr = nullptr;
 mstudiomodel_t submodel{};
 mstudiomodel_t* psubmodel = &submodel;
@@ -185,7 +185,7 @@ void RunAttributes(const GLFunctions& gl, const mstudiomesh_t& mesh, const vec3_
         "actual production helper accepts source mesh");
     Check(draws == priorDraws + 1 && emitted.size() == ExpectedCorners.size(), "batched complete output");
     constexpr std::size_t kUniqueVertices = 5;
-    Check((useMetal ? studioNativeVertices.size() : studioDrawVertices.size()) == kUniqueVertices,
+    Check((fixtureUsesMetal ? studioNativeVertices.size() : studioDrawVertices.size()) == kUniqueVertices,
         "full tuple dedup preserves normal and UV seams");
     Check(lambertCalls == (forcedChrome ? 0 : 5), "light once per unique tuple and inherit forced color");
     const auto& expectedUV = forcedChrome ? ExpectedForcedUV : chromeTexture ? ExpectedChromeUV : ExpectedOrdinaryUV;
@@ -217,7 +217,7 @@ void RunAttributes(const GLFunctions& gl, const mstudiomesh_t& mesh, const vec3_
 
 namespace cse::render {
 bool UsingMetal() {
-    return useMetal;
+    return fixtureUsesMetal;
 }
 
 Status SubmitNativeIndexed(const std::vector<Vertex>& vertices, const std::vector<std::uint32_t>& indices,
@@ -284,7 +284,7 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
     for (bool metal : {false, true}) {
-        useMetal = metal;
+        fixtureUsesMetal = metal;
         r_blend = 0.625f;
         studioDrawVertices.clear();
         studioNativeVertices.clear();
@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
         }
         RunAttributes(gl, mesh, normals, 0.25f, 0.125f, false, false, false, true);
 
-        Check(useMetal ? studioDrawVertices.empty() : studioNativeVertices.empty(),
+        Check(fixtureUsesMetal ? studioDrawVertices.empty() : studioNativeVertices.empty(),
             "only the selected renderer needs a vertex staging vector");
     }
     const int previousDraws = draws;

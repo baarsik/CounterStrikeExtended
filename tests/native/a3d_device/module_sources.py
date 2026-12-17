@@ -67,4 +67,8 @@ output.write_text("\n".join(lines) + "\n")
 output.with_suffix(".json").write_text(json.dumps(evaluated, indent=2) + "\n")
 text = (source / "A3d3.cpp").read_text(encoding="cp1252")
 first = text.index("static const CLSID s_A3dDalClassId")
+# The class IDs sit inside an `#ifdef _WIN32` block; copy its opening line to balance its `#endif`.
+guard = "#ifdef _WIN32\n"
+assert text.rfind(guard, 0, first) + len(guard) == first
+first -= len(guard)
 (output.parent / "factory_ids.inc").write_text(text[first:text.index("CA3dClassFactory::CA3dClassFactory", first)])

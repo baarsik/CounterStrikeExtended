@@ -358,9 +358,11 @@ constexpr Network Networks[] = {
 void TestStrafeSimulation() {
     // A player strafing left and right, drawn at 240 fps after 30 ms latency. Over each network the smoothed path
     // must have less frame-to-frame acceleration than the classic path and stay at least as close to the true path.
-    constexpr double Pi = 3.14159265358979323846;
-    constexpr double StrafeAmplitude = 40.0;
-    constexpr double StrafeHertz = 1.5;
+
+    // Static: MSVC requires captures for local constexpr values that lambdas use.
+    static constexpr double Pi = 3.14159265358979323846;
+    static constexpr double StrafeAmplitude = 40.0;
+    static constexpr double StrafeHertz = 1.5;
     constexpr double Latency = 0.03;
     constexpr double FrameTime = 1.0 / 240.0;
     constexpr double Duration = 5.0;

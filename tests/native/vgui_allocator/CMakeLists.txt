@@ -20,6 +20,8 @@ foreach(target vgui_allocator_tests vgui_printf_tests vgui_taskbar_compile)
   set_property(TARGET ${target} PROPERTY
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
   if(MSVC)
+    # Production Windows targets define WIN32; tier1/interface.h selects its export macro from it.
+    target_compile_definitions(${target} PRIVATE WIN32)
     target_compile_options(${target} PRIVATE /W4 /WX /EHsc /utf-8
       "$<$<CONFIG:Release>:/O2>" "$<$<CONFIG:Debug>:/Od>" "$<$<CONFIG:Debug>:/Zi>")
   else()
