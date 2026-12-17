@@ -15,6 +15,7 @@
 #include "vgui_controls/Controls.h"
 #include "vgui/KeyValues.h"
 #include "FileSystem.h"
+#include <algorithm>
 #include <vector>
 #include <stdio.h>
 #include <string.h>
@@ -416,5 +417,67 @@ void CBuySubMenu::ClassHelperPanel::PerformLayout() {
             label->SetFont(vgui2::smoked::TextFont(label, vgui2::scheme()->GetIScheme(label->GetScheme()),
                 label->GetFont(), true, vgui2::smoked::Pixels(DetailFontHeight)));
         }
+    }
+    LayoutFacts();
+}
+
+// The facts under the preview form a table: names in a secondary column sized to the longest name, values beside
+// them in the body colour, and rows spaced for reading. Rows follow the resource order; a wrapped value such as an
+// equipment description makes its row taller.
+void CBuySubMenu::ClassHelperPanel::LayoutFacts() {
+    constexpr int ValueColumnX = 100;
+    constexpr int ColumnGap = 16;
+    constexpr int RowGap = 6;
+    struct Fact {
+        vgui2::Label* label;
+        int x;
+        int y;
+    };
+    std::vector<Fact> facts;
+    for (int index = 0; index < GetChildCount(); ++index) {
+        auto* label = dynamic_cast<vgui2::Label*>(GetChild(index));
+        const auto found = cse::ui::ControlsResourceGeometry().find(label);
+        if (label && label->IsVisible() && found != cse::ui::ControlsResourceGeometry().end()) {
+            facts.push_back({label, std::atoi(found->second.x.c_str()), std::atoi(found->second.y.c_str())});
+        }
+    }
+    if (facts.empty()) {
+        return;
+    }
+    std::stable_sort(facts.begin(), facts.end(), [](const Fact& left, const Fact& right) {
+        return left.y < right.y;
+    });
+    int nameWidth = 0;
+    for (const Fact& fact : facts) {
+        if (fact.x < ValueColumnX) {
+            int width = 0;
+            int height = 0;
+            fact.label->GetContentSize(width, height);
+            nameWidth = (std::max)(nameWidth, width);
+        }
+    }
+    const int valueX = nameWidth + vgui2::smoked::Pixels(ColumnGap);
+    const int valueWidth = (std::max)(0, GetWide() - valueX);
+    int firstX = 0;
+    int top = 0;
+    facts.front().label->GetPos(firstX, top);
+    for (size_t first = 0; first < facts.size();) {
+        size_t last = first;
+        int rowHeight = 0;
+        for (; last < facts.size() && facts[last].y == facts[first].y; ++last) {
+            Fact& fact = facts[last];
+            const bool name = fact.x < ValueColumnX;
+            // Size the column first so a wrapping value measures the lines it will show.
+            fact.label->SetSize(name ? nameWidth : valueWidth, fact.label->GetTall());
+            fact.label->InvalidateLayout(true, false);
+            int width = 0;
+            int height = 0;
+            fact.label->GetContentSize(width, height);
+            fact.label->SetBounds(name ? 0 : valueX, top, name ? nameWidth : valueWidth, height);
+            fact.label->SetFgColor(vgui2::smoked::ColorOf(name ? cse::ui::SecondaryText : cse::ui::Text));
+            rowHeight = (std::max)(rowHeight, height);
+        }
+        top += rowHeight + vgui2::smoked::Pixels(RowGap);
+        first = last;
     }
 }
