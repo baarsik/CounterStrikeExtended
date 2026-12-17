@@ -882,6 +882,41 @@ inline void LayoutAlert(Box* box, Text* message, std::initializer_list<Action*> 
     }
 }
 
+// The Original bounds of controls a window lays out differently in Smoked, recorded once its resources are
+// applied so that a change back to the Original can put them where the resources did. The controls must be
+// owned by the window that keeps this record.
+class OriginalBounds {
+public:
+    void Add(Panel* panel) {
+        if (!panel) {
+            return;
+        }
+        Entry entry{panel};
+        panel->GetBounds(entry.x, entry.y, entry.wide, entry.tall);
+        entries_.push_back(entry);
+    }
+    void AddChildren(Panel* window) {
+        for (int index = 0; index < window->GetChildCount(); ++index) {
+            Add(window->GetChild(index));
+        }
+    }
+    void Restore() const {
+        for (const Entry& entry : entries_) {
+            entry.panel->SetBounds(entry.x, entry.y, entry.wide, entry.tall);
+        }
+    }
+
+private:
+    struct Entry {
+        Panel* panel;
+        int x = 0;
+        int y = 0;
+        int wide = 0;
+        int tall = 0;
+    };
+    std::vector<Entry> entries_;
+};
+
 } // namespace smoked
 } // namespace vgui2
 

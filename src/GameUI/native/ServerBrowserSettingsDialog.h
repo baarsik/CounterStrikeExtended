@@ -2,6 +2,7 @@
 
 #include "ServerBrowserMasterservers.h"
 #include "Frame.h"
+#include "../../vgui2/controls/SmokedGlass.h"
 #include <functional>
 
 namespace vgui2 {
@@ -35,6 +36,8 @@ private:
     vgui2::TextEntry* addresses_;
     vgui2::Button* remove_;
     vgui2::Label* error_;
+    vgui2::smoked::OriginalBounds original_;
+    bool smokedLayout_ = false;
     bool retired_ = false;
 };
 }

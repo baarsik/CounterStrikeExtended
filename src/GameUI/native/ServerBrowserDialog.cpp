@@ -517,6 +517,8 @@ public:
         SetTitle("#ServerBrowser_ServerRequiresPasswordTitle", true);
         entry_ = new vgui2::TextEntry(this, "PasswordEntry");
         LoadControlSettings("servers/DialogServerPassword.res", "PLATFORM");
+        original_.AddChildren(this);
+        GetSize(originalWide_, originalTall_);
         entry_->SetTextHidden(true);
         // Original UI owns a 64-byte buffer, independently of the engine's 128-byte capacity.
         entry_->SetMaximumCharCount(static_cast<int>(OriginalPasswordCapacity - 1));
@@ -537,7 +539,11 @@ protected:
     void PerformLayout() override {
         Frame::PerformLayout();
         if (cse::ui::ControlsSmokedGlass()) {
+            smokedLayout_ = true;
             LayoutSmoked();
+        } else if (smokedLayout_) {
+            smokedLayout_ = false;
+            RestoreOriginal();
         }
     }
     void OnCommand(const char *command) override {
@@ -591,7 +597,8 @@ private:
         int infoWide = 0;
         int infoTall = 0;
         info->GetContentSize(infoWide, infoTall);
-        const int wide = std::max({Pixels(MinimumWidth), GetWide(), gameWide + inset + inset, infoWide + inset + inset});
+        const int textWide = std::max(gameWide, infoWide) + inset + inset;
+        const int wide = std::max({Pixels(MinimumWidth), GetWide(), textWide});
         const int content = wide - inset - inset;
         int y = Pixels(cse::ui::WindowHeaderHeight) + gap;
         game->SetContentAlignment(vgui2::Label::a_west);
@@ -622,6 +629,19 @@ private:
             MoveToCenterOfScreen();
         }
     }
+    // Back to the resource geometry and alignment; the scheme pass that follows restores the label colours.
+    void RestoreOriginal() {
+        // The size first: children pinned to an edge would move with it.
+        SetSize(originalWide_, originalTall_);
+        original_.Restore();
+        for (const char *name : {"GameLabel", "InfoLabel"}) {
+            if (auto *label = dynamic_cast<vgui2::Label *>(FindChildByName(name, false))) {
+                label->SetContentAlignment(vgui2::Label::a_northwest);
+            }
+        }
+        MoveToCenterOfScreen();
+        InvalidateLayout(false, true);
+    }
     void Clear() {
         std::array<wchar_t, OriginalPasswordCapacity> blank{};
         std::fill(blank.begin(), blank.end() - 1, L' ');
@@ -633,6 +653,10 @@ private:
     BrowserSession &session_;
     std::function<void(std::string_view)> submit_;
     vgui2::TextEntry *entry_;
+    vgui2::smoked::OriginalBounds original_;
+    int originalWide_ = 0;
+    int originalTall_ = 0;
+    bool smokedLayout_ = false;
     bool retiring_ = false;
 };
 
@@ -1397,6 +1421,9 @@ public:
         tabs_->SetVisible(false);
         FindChildByName("SelectedOKButton", false)->SetVisible(false);
         SetTall(CollapsedHeight);
+        // Recorded at the collapsed size: children pinned to the bottom right move as the window changes size.
+        original_.AddChildren(this);
+        originalWide_ = GetWide();
         entry_->RequestFocus(0);
     }
     void RefreshLanguagePresentation() {
@@ -1573,8 +1600,15 @@ protected:
         Frame::PerformLayout();
         if (cse::ui::ControlsSmokedGlass()) {
             LayoutSmoked();
-        } else {
+        } else if (smokedTall_ != 0) {
+            // Back to the resource geometry; the scheme pass that follows restores the examples colour.
             smokedTall_ = 0;
+            SetSize(originalWide_, CollapsedHeight);
+            original_.Restore();
+            if (tabs_->IsVisible()) {
+                SetTall(ExpandedHeight);
+            }
+            InvalidateLayout(false, true);
         }
     }
 private:
@@ -1598,7 +1632,8 @@ private:
         const int actionGap = Pixels(cse::ui::TitleButtonGap);
         const int control = Pixels(cse::ui::ControlHeight);
         // Larger Smoked captions need more room than the resource width gives the action row.
-        const int rowWide = SmokedActionWidth(test) + SmokedActionWidth(cancel) + SmokedActionWidth(ok) + actionGap + actionGap;
+        const int actionsWide = SmokedActionWidth(test) + SmokedActionWidth(cancel) + SmokedActionWidth(ok);
+        const int rowWide = actionsWide + actionGap + actionGap;
         if (GetWide() < rowWide + inset + inset) {
             SetWide(rowWide + inset + inset);
         }
@@ -1664,8 +1699,10 @@ private:
     std::unique_ptr<ServerBrowserPing> ping_;
     std::string input_;
     bool restart_ = false;
-    // The height of the last Smoked layout, 0 before the first one.
+    // The height of the last Smoked layout, 0 before the first one and in the Original.
     int smokedTall_ = 0;
+    vgui2::smoked::OriginalBounds original_;
+    int originalWide_ = 0;
     bool direct_ = false;
     bool closing_ = false;
 };
