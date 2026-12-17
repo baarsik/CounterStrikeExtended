@@ -1647,6 +1647,10 @@ void TextEntry::PaintBackground()
 			{
 				AddAnotherLine( x, y );
 				lineBreakIndexIndex++;
+                // Smoked read-only text starts a wrapped line at its word, not at the space it broke on.
+                if (cse::ui::ControlsSmokedGlass() && !IsEditable() && ch == L' ') {
+                    continue;
+                }
 			}
 			x += DrawChar( ch, useFont, i, x, y );
 		}
