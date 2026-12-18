@@ -935,7 +935,7 @@ Other players are placed where the recorder's client drew them: interpolated
 `ex_interp` seconds behind the newest packet, between the two packets around
 that time, and at once after a jump. A bot sees players where they are, so
 learning against the newest positions would teach it to trail moving targets.
-`--interp` gives the recorder's `ex_interp`; the default is the game's 0.1.
+`--interp` gives the recorder's `ex_interp`; the default is 0.1, the stock client's value.
 Players who set it lower (often 0.01 with `cl_updaterate 101`) should be
 exported with their value, since the demo does not record it.
 

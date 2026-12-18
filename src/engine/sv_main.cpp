@@ -730,7 +730,9 @@ cvar_t sv_enableoldqueries = { "sv_enableoldqueries", "0" };
 cvar_t sv_instancedbaseline = { "sv_instancedbaseline", "1" };
 cvar_t sv_contact = { "sv_contact", "", FCVAR_SERVER };
 cvar_t sv_filterban = { "sv_filterban", "1" };
-cvar_t sv_maxupdaterate = { "sv_maxupdaterate", "30.0" };
+// Matches the client's cl_updaterate default; also restored when sv_maxupdaterate is set to an invalid value.
+constexpr char DEFAULT_MAX_UPDATE_RATE[] = "101.0";
+cvar_t sv_maxupdaterate = { "sv_maxupdaterate", const_cast<char*>( DEFAULT_MAX_UPDATE_RATE ) };
 cvar_t sv_minupdaterate = { "sv_minupdaterate", "10.0" };
 cvar_t sv_logrelay = { "sv_logrelay", "0" };
 cvar_t sv_lan = { "sv_lan", "0" };
@@ -3845,7 +3847,7 @@ void SV_CheckUpdateRate( double* messageInterval )
 	float maximum = sv_maxupdaterate.value;
 	if ( maximum <= MINIMUM_CONFIGURED_UPDATE_RATE && maximum != 0.0f )
 	{
-		Cvar_Set( "sv_maxupdaterate", "30.0" );
+		Cvar_Set( "sv_maxupdaterate", DEFAULT_MAX_UPDATE_RATE );
 		maximum = sv_maxupdaterate.value;
 	}
 	float minimum = sv_minupdaterate.value;
