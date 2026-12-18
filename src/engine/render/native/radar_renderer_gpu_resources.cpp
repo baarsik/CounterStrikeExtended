@@ -14,16 +14,17 @@ RadarRendererGpu::Impl::~Impl() {
         Release(texture.second);
     }
     Release(white);
-    Release(radarBlur.filtered);
-    Release(radarBlur.scratch);
-    Release(smokedBlur.filtered);
-    Release(smokedBlur.scratch);
+    ReleaseBlur(radarBlur);
+    ReleaseBlur(smokedBlur);
     ReleaseNightVision();
     for (auto& pipeline : pipelines) {
         SDL_ReleaseGPUGraphicsPipeline(device, pipeline.second);
     }
     if (vertex) {
         SDL_ReleaseGPUShader(device, vertex);
+    }
+    if (glassVertex) {
+        SDL_ReleaseGPUShader(device, glassVertex);
     }
     for (auto* fragment : fragments) {
         if (fragment) {
@@ -276,7 +277,7 @@ SDL_GPUShader* RadarRendererGpu::Impl::Shader(const char* entry, bool isVertex, 
     info.entrypoint = entry;
     info.format = SDL_GPU_SHADERFORMAT_METALLIB;
     info.stage = isVertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
-    info.num_samplers = isVertex ? 0 : samplers;
+    info.num_samplers = samplers;
     info.num_uniform_buffers = 1;
     return SDL_CreateGPUShader(device, &info);
 }
@@ -287,16 +288,19 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
     if (found != pipelines.end()) {
         return found->second;
     }
-    if (!vertex) {
-        vertex = Shader("RadarVertex", true);
+    const bool glass = effect == kGlassEffect;
+    SDL_GPUShader*& stage = glass ? glassVertex : vertex;
+    if (!stage) {
+        // GlassVertex reads the coarse blur level to measure the backdrop.
+        stage = glass ? Shader("GlassVertex", true, 1) : Shader("RadarVertex", true, 0);
     }
     if (!fragments[effect]) {
         constexpr std::array<const char*, kEffectCount> kEntries{{"RadarPrimitive", "RadarMask", "RadarMesh",
             "RadarTone", "RadarFilter", "RadarBackdrop", "NightVisionBright", "NightVisionAdapt",
-            "NightVisionComposite"}};
+            "NightVisionComposite", "GlassFragment"}};
         fragments[effect] = Shader(kEntries[effect], false, SamplerCount(effect));
     }
-    if (!vertex || !fragments[effect]) {
+    if (!stage || !fragments[effect]) {
         return nullptr;
     }
     SDL_GPUVertexBufferDescription buffer{};
@@ -313,7 +317,7 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
     SDL_GPUColorTargetDescription target{};
     target.format = effect == kNightVisionAdaptEffect ? kNightVisionAdaptationFormat :
         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    target.blend_state.enable_blend = effect < 2 || effect == 5;
+    target.blend_state.enable_blend = effect < 2 || effect == 5 || glass;
     target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
     target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     target.blend_state.src_color_blendfactor = blend == CSE_RADAR_BLEND_PREMULTIPLIED ?
@@ -323,7 +327,7 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
         SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     target.blend_state.dst_alpha_blendfactor = target.blend_state.dst_color_blendfactor;
     SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vertex;
+    info.vertex_shader = stage;
     info.fragment_shader = fragments[effect];
     info.vertex_input_state.vertex_buffer_descriptions = &buffer;
     info.vertex_input_state.num_vertex_buffers = 1;
@@ -444,6 +448,10 @@ CseRadarResult RadarRendererGpu::Impl::Draw(const std::vector<CseRadarPrimitiveV
     if (samplers == 3) {
         SDL_GPUTextureSamplerBinding extra{third->gpu, third->sampler};
         SDL_BindGPUFragmentSamplers(pass, 2, &extra, 1);
+    }
+    if (effect == kGlassEffect) {
+        SDL_GPUTextureSamplerBinding measured{lightmap->gpu, lightmap->sampler};
+        SDL_BindGPUVertexSamplers(pass, 0, &measured, 1);
     }
     auto uniforms = parameters;
     // Full target viewport with an explicit HUD transform also handles clipped/negative viewports.

@@ -77,7 +77,6 @@
 
         "GameUI_HudRadarSettings" "HUD Radar..."
         "GameUI_HudRadar_Advanced" "Advanced"
-        "GameUI_HudRadar_BlurBackground" "Blurred backdrop"
         "GameUI_HudRadar_Classic" "Classic"
         "GameUI_HudRadar_Defaults" "Use Defaults"
         "GameUI_HudRadar_FullMap" "Full map view (TAB)"

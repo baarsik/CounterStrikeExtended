@@ -24,16 +24,19 @@ constexpr unsigned kFilterEffect = 4;
 constexpr unsigned kNightVisionBrightEffect = 6;
 constexpr unsigned kNightVisionAdaptEffect = 7;
 constexpr unsigned kNightVisionCompositeEffect = 8;
-constexpr unsigned kEffectCount = 9;
+// The Smoked glass composite: GlassVertex measures the coarse blur level, GlassFragment reads both levels.
+constexpr unsigned kGlassEffect = 9;
+constexpr unsigned kEffectCount = 10;
 // The adapted brightness keeps full float precision: half floats stall at high frame rates, where one frame's step
 // falls below half a half-float ULP.
 constexpr SDL_GPUTextureFormat kNightVisionAdaptationFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 
-// Fragment samplers an effect reads: the lightmapped mesh and the bright and adapt passes read two, the night
-// vision composite three.
+// Fragment samplers an effect reads: the lightmapped mesh, the bright and adapt passes and the glass composite read
+// two, the night vision composite three.
 constexpr unsigned SamplerCount(unsigned effect) {
     return effect == kNightVisionCompositeEffect ? 3 :
-        effect == kMeshEffect || effect == kNightVisionBrightEffect || effect == kNightVisionAdaptEffect ? 2 : 1;
+        effect == kMeshEffect || effect == kNightVisionBrightEffect || effect == kNightVisionAdaptEffect ||
+        effect == kGlassEffect ? 2 : 1;
 }
 
 struct Uniforms {
@@ -45,6 +48,12 @@ struct Uniforms {
     std::array<float, 4> color{};
     std::array<float, 4> alpha{};
     std::array<float, 4> depth{};
+    // Smoked glass composite only; the layout matches RadarUniforms in radar.metal.
+    std::array<float, 4> glassRect{};
+    std::array<float, 4> glassShape{};
+    std::array<float, 4> glassOptics{};
+    std::array<float, 4> glassTone{};
+    std::array<float, 4> glassFade{};
 };
 
 inline bool Finite(const float* values, std::size_t count) {
@@ -144,6 +153,12 @@ struct RadarRendererGpu::Impl {
     struct Blur {
         Texture filtered;
         Texture scratch;
+        // Smoked only: a second level GlassCoarseScale times smaller, filtered again, for the frosted glass face
+        // and the backdrop measurement.
+        Texture coarse;
+        Texture coarseScratch;
+        unsigned coarseWidth = 0;
+        unsigned coarseHeight = 0;
         unsigned width = 0;
         unsigned height = 0;
         int originX = 0;
@@ -154,7 +169,7 @@ struct RadarRendererGpu::Impl {
         std::vector<CseRadarPrimitiveVertex> vertices;
         SDL_GPUBuffer* gpu = nullptr;
     };
-    std::map<std::array<std::uint32_t, 14>, PanelMesh> panels;
+    std::map<std::array<std::uint32_t, 10>, PanelMesh> panels;
     std::size_t panelBytes = 0;
     void ClearPanels();
     bool smokedRequested = false;
@@ -183,6 +198,7 @@ struct RadarRendererGpu::Impl {
     const std::uint64_t epoch;
     SDL_GPUDevice* device;
     SDL_GPUShader* vertex = nullptr;
+    SDL_GPUShader* glassVertex = nullptr;
     std::array<SDL_GPUShader*, kEffectCount> fragments{};
     std::map<unsigned, SDL_GPUGraphicsPipeline*> pipelines;
 
@@ -198,6 +214,14 @@ struct RadarRendererGpu::Impl {
 
     bool CaptureBlur(Blur& blur, int x, int y, unsigned width, unsigned height, bool smoked);
 
+    bool CaptureCoarse(Blur& blur);
+
+    bool FilterLevel(Texture& level, Texture& scratch, unsigned width, unsigned height, bool smoked);
+
+    bool AllocateLevel(Texture& texture, unsigned width, unsigned height);
+
+    void ReleaseBlur(Blur& blur);
+
     void ReleaseNightVision();
 
     bool AllocateNightVision(unsigned width, unsigned height, unsigned sceneWidth, unsigned sceneHeight);
@@ -211,7 +235,7 @@ struct RadarRendererGpu::Impl {
 
     SDL_GPUSampler* NearestSampler();
 
-    SDL_GPUShader* Shader(const char* entry, bool isVertex, unsigned samplers = 1);
+    SDL_GPUShader* Shader(const char* entry, bool isVertex, unsigned samplers);
 
     SDL_GPUGraphicsPipeline* Pipeline(unsigned blend, SDL_GPUSampleCount samples, unsigned effect, bool bottom);
 

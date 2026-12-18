@@ -1,27 +1,83 @@
+#include "../../../public/vgui_glass_optics.h"
 #include "../../../public/vgui_smoked_glass.h"
 #include "radar_renderer_gpu_internal.h"
 namespace cse {
 namespace render {
+namespace {
+// The sharp blur levels are this many times smaller than the captured scene on each axis.
+constexpr unsigned kSmokedDownsample = 4;
+constexpr unsigned kRadarDownsample = 2;
+
+unsigned ReducedSize(unsigned size, unsigned factor) {
+    return std::max(1u, (size + factor - 1) / factor);
+}
+} // namespace
+
+// Separable Gaussian of one blur level: horizontally into scratch, then vertically back into the level.
+bool RadarRendererGpu::Impl::FilterLevel(Texture& level, Texture& scratch, unsigned width, unsigned height,
+    bool smoked) {
+    std::string error;
+    static const auto quad = Quad(0, 0, 1, 1);
+    if (!filterVertices) {
+        // Both passes use the same normalized geometry. Draw can still stream it
+        // if allocating the small retained buffer fails.
+        filterVertices = session.CreateEffectMesh(quad.data(), quad.size() * sizeof(quad[0]), error);
+    }
+    MetalEffectAccess target{device, scratch.gpu, nullptr, width, height, SDL_GPU_SAMPLECOUNT_1};
+    RasterState raster;
+    raster.viewport = {{0, 0, static_cast<int>(width), static_cast<int>(height)}};
+    Uniforms uniforms;
+    uniforms.transform = {{2, -2, -1, 1}};
+    uniforms.effects = {{1.0f / width, 0, smoked ? 1.0f : 0.0f, 0}};
+    if (Draw(quad, {1, 1}, uniforms, 0, raster, &level, kFilterEffect, &target, nullptr,
+        nullptr, true, false, false, filterVertices) != CSE_RADAR_OK) {
+        return false;
+    }
+    target.color = level.gpu;
+    uniforms.effects[0] = 0;
+    uniforms.effects[1] = 1.0f / height;
+    return Draw(quad, {1, 1}, uniforms, 0, raster, &scratch, kFilterEffect, &target, nullptr,
+        nullptr, true, false, false, filterVertices) == CSE_RADAR_OK;
+}
+
+bool RadarRendererGpu::Impl::AllocateLevel(Texture& texture, unsigned width, unsigned height) {
+    texture.gpu = Target(width, height);
+    texture.sampler = LinearSampler();
+    return texture.gpu && texture.sampler;
+}
+
+void RadarRendererGpu::Impl::ReleaseBlur(Blur& blur) {
+    Release(blur.filtered);
+    Release(blur.scratch);
+    Release(blur.coarse);
+    Release(blur.coarseScratch);
+}
+
 bool RadarRendererGpu::Impl::CaptureBlur(Blur& blur, int x, int y, unsigned width, unsigned height, bool smoked) {
     const auto scene = session.EffectAccess();
     if (!scene.color || x < 0 || y < 0 || !width || !height || std::uint64_t(x) + width > scene.width ||
         std::uint64_t(y) + height > scene.height) {
         return false;
     }
-    const unsigned downsample = smoked ? 4 : 2;
-    const unsigned smallWidth = std::max(1u, (width + (smoked ? downsample - 1 : 0)) / downsample);
-    const unsigned smallHeight = std::max(1u, (height + (smoked ? downsample - 1 : 0)) / downsample);
+    // Smoked levels round up so the last partial block keeps its texels; the radar keeps its truncating size.
+    const unsigned downsample = smoked ? kSmokedDownsample : kRadarDownsample;
+    const unsigned smallWidth = smoked ? ReducedSize(width, downsample) : std::max(1u, width / downsample);
+    const unsigned smallHeight = smoked ? ReducedSize(height, downsample) : std::max(1u, height / downsample);
     if (blur.width != width || blur.height != height) {
-        Release(blur.filtered);
-        Release(blur.scratch);
+        ReleaseBlur(blur);
         blur = {};
-        blur.filtered.gpu = Target(smallWidth, smallHeight);
-        blur.filtered.sampler = LinearSampler();
-        blur.scratch.gpu = Target(smallWidth, smallHeight);
-        blur.scratch.sampler = LinearSampler();
-        if (!blur.filtered.gpu || !blur.filtered.sampler ||
-            !blur.scratch.gpu || !blur.scratch.sampler) {
+        if (!AllocateLevel(blur.filtered, smallWidth, smallHeight) ||
+            !AllocateLevel(blur.scratch, smallWidth, smallHeight)) {
             return false;
+        }
+        if (smoked) {
+            const unsigned scale = static_cast<unsigned>(ui::GlassCoarseScale);
+            blur.coarseWidth = ReducedSize(smallWidth, scale);
+            blur.coarseHeight = ReducedSize(smallHeight, scale);
+            if (!AllocateLevel(blur.coarse, blur.coarseWidth, blur.coarseHeight) ||
+                !AllocateLevel(blur.coarseScratch, blur.coarseWidth, blur.coarseHeight)) {
+                return false;
+            }
         }
         blur.width = width;
         blur.height = height;
@@ -52,27 +108,31 @@ bool RadarRendererGpu::Impl::CaptureBlur(Blur& blur, int x, int y, unsigned widt
     capture.filter = SDL_GPU_FILTER_LINEAR;
     SDL_BlitGPUTexture(command, &capture);
     session.CountRenderPass();
-    static const auto quad = Quad(0, 0, 1, 1);
-    if (!filterVertices) {
-        // Both passes use the same normalized geometry. Draw can still stream it
-        // if allocating the small retained buffer fails.
-        filterVertices = session.CreateEffectMesh(quad.data(), quad.size() * sizeof(quad[0]), error);
-    }
-    MetalEffectAccess target{device, blur.scratch.gpu, nullptr, smallWidth, smallHeight, SDL_GPU_SAMPLECOUNT_1};
-    RasterState raster;
-    raster.viewport = {{0, 0, static_cast<int>(smallWidth), static_cast<int>(smallHeight)}};
-    Uniforms uniforms;
-    uniforms.transform = {{2, -2, -1, 1}};
-    uniforms.effects = {{1.0f / smallWidth, 0, smoked ? 1.0f : 0.0f, 0}};
-    if (Draw(quad, {1, 1}, uniforms, 0, raster, &blur.filtered, 4, &target, nullptr,
-        nullptr, true, false, false, filterVertices) != CSE_RADAR_OK) {
+    if (!FilterLevel(blur.filtered, blur.scratch, smallWidth, smallHeight, smoked)) {
         return false;
     }
-    target.color = blur.filtered.gpu;
-    uniforms.effects[0] = 0;
-    uniforms.effects[1] = 1.0f / smallHeight;
-    return Draw(quad, {1, 1}, uniforms, 0, raster, &blur.scratch, 4, &target, nullptr,
-        nullptr, true, false, false, filterVertices) == CSE_RADAR_OK;
+    return !smoked || CaptureCoarse(blur);
+}
+
+// The coarse level continues from the filtered sharp level, so it is blurred twice over a larger footprint.
+bool RadarRendererGpu::Impl::CaptureCoarse(Blur& blur) {
+    std::string error;
+    auto* command = session.Commands(error);
+    if (!command || !blur.coarse.gpu) {
+        return false;
+    }
+    SDL_GPUBlitInfo reduce{};
+    reduce.source.texture = blur.filtered.gpu;
+    reduce.source.w = ReducedSize(blur.width, kSmokedDownsample);
+    reduce.source.h = ReducedSize(blur.height, kSmokedDownsample);
+    reduce.destination.texture = blur.coarse.gpu;
+    reduce.destination.w = blur.coarseWidth;
+    reduce.destination.h = blur.coarseHeight;
+    reduce.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    reduce.filter = SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(command, &reduce);
+    session.CountRenderPass();
+    return FilterLevel(blur.coarse, blur.coarseScratch, blur.coarseWidth, blur.coarseHeight, true);
 }
 
 CseRadarResult RadarRendererGpu::DrawRadarBackdrop(const CseRadarBackdropDraw& draw, const RasterState& raster) {
@@ -149,7 +209,8 @@ bool RadarRendererGpu::CaptureSmoked(int x, int y, int width, int height) {
 }
 
 bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::BackdropRect& clip, int width, int height,
-    const ui::BackdropStyle& style, float radius, const RasterState& raster, float ceiling) {
+    const ui::BackdropStyle& style, float radius, const RasterState& raster, float ceiling,
+    const ui::GlassMaterial* material) {
     impl_->smokedRequested = true;
     const auto access = impl_->session.EffectAccess();
     if (!impl_->smokedCaptured || impl_->capturedSceneWidth != access.width || impl_->capturedSceneHeight != access.height ||
@@ -164,19 +225,14 @@ bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::Backd
     if (left >= right || top >= bottom) {
         return true;
     }
-    const auto floatBits = [](float value) {
-        std::uint32_t bits;
-        std::memcpy(&bits, &value, sizeof(bits));
-        return bits;
-    };
-    const std::array<std::uint32_t, 14> key{{static_cast<std::uint32_t>(panel.x),
+    // The visible rectangle is one quad; the outline, fade and material are uniforms, so a panel keeps its retained
+    // quad across style and material changes.
+    const std::array<std::uint32_t, 10> key{{static_cast<std::uint32_t>(panel.x),
         static_cast<std::uint32_t>(panel.y), static_cast<std::uint32_t>(panel.width),
         static_cast<std::uint32_t>(panel.height), static_cast<std::uint32_t>(clip.x),
         static_cast<std::uint32_t>(clip.y), static_cast<std::uint32_t>(clip.width),
         static_cast<std::uint32_t>(clip.height), static_cast<std::uint32_t>(width),
-        static_cast<std::uint32_t>(height), floatBits(ui::UnitValue(style.opacityTop)),
-        floatBits(ui::UnitValue(style.opacityBottom)), floatBits(ui::UnitValue(style.darkness)),
-        floatBits(std::isfinite(radius) && radius > 0 ? radius : 0)}};
+        static_cast<std::uint32_t>(height)}};
     auto found = impl_->panels.find(key);
     if (found == impl_->panels.end()) {
         constexpr std::size_t kMaximumPanelCacheBytes = 8 * 1024 * 1024;
@@ -185,72 +241,36 @@ bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::Backd
             impl_->ClearPanels();
         }
         Impl::PanelMesh cached;
-        const float tint = 1.0f - ui::UnitValue(style.darkness);
-        auto& vertices = cached.vertices;
-        auto append = [&](float x0, float y0, float x1, float y1, float alpha0, float alpha1) {
-            std::array<CseRadarPrimitiveVertex, 4> corners{};
-            constexpr float kCoordinates[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-            for (std::size_t index = 0; index < corners.size(); ++index) {
-                auto& vertex = corners[index];
-                vertex.position[0] = x0 + kCoordinates[index][0] * (x1 - x0);
-                vertex.position[1] = y0 + kCoordinates[index][1] * (y1 - y0);
-                const float alpha = vertex.position[1] == y0 ? alpha0 : alpha1;
-                vertex.color[0] = tint;
-                vertex.color[1] = tint;
-                vertex.color[2] = tint;
-                vertex.color[3] = alpha;
-                vertex.triangle[0] = vertex.position[0] / width;
-                vertex.triangle[1] = vertex.position[1] / height;
-            }
-            for (auto index : kQuadTriangles) {
-                vertices.push_back(corners[index]);
-            }
-        };
-        if (std::isfinite(radius) && radius > 0) {
-            for (auto row = top; row < bottom; ++row) {
-                const float localY = static_cast<float>(row - panel.y) + 0.5f;
-                const float inset = ui::RoundedInset(float(panel.width), float(panel.height), radius, localY);
-                const float x0 = std::max(float(left), panel.x + inset);
-                const float x1 = std::min(float(right), panel.x + panel.width - inset);
-                if (x0 < x1) {
-                    const float alpha = ui::BackdropOpacity(style, localY / panel.height);
-                    append(x0, float(row), x1, float(row + 1), alpha, alpha);
-                }
-            }
-        } else {
-            constexpr int kGradientStrips = 32;
-            for (int strip = 0; strip < kGradientStrips; ++strip) {
-                const float y0 = float(top) + float(bottom - top) * strip / kGradientStrips;
-                const float y1 = float(top) + float(bottom - top) * (strip + 1) / kGradientStrips;
-                append(float(left), y0, float(right), y1, ui::BackdropOpacity(style, (y0 - panel.y) / panel.height),
-                    ui::BackdropOpacity(style, (y1 - panel.y) / panel.height));
-            }
-        }
-        if (!cached.vertices.empty()) {
-            std::string error;
-            cached.gpu = impl_->session.CreateEffectMesh(cached.vertices.data(),
-                cached.vertices.size() * sizeof(cached.vertices[0]), error);
-            if (!cached.gpu) {
-                return false;
-            }
+        cached.vertices = Quad(float(left), float(top), float(right - left), float(bottom - top));
+        std::string error;
+        cached.gpu = impl_->session.CreateEffectMesh(cached.vertices.data(),
+            cached.vertices.size() * sizeof(cached.vertices[0]), error);
+        if (!cached.gpu) {
+            return false;
         }
         impl_->panelBytes += cached.vertices.size() * sizeof(cached.vertices[0]);
         found = impl_->panels.emplace(key, std::move(cached)).first;
     }
     const auto& cached = found->second;
-    if (cached.vertices.empty()) {
-        return true;
-    }
     Uniforms uniforms;
-    uniforms.effectMode[0] = 5;
-    // The ceiling is a uniform rather than vertex data, so cached panel meshes stay valid for every value.
-    uniforms.effects[3] = std::isfinite(ceiling) && ceiling > 0 ? ui::UnitValue(ceiling) : 0.0f;
+    uniforms.glassRect = {{float(panel.x), float(panel.y), float(panel.width), float(panel.height)}};
+    uniforms.glassShape = {{std::isfinite(radius) && radius > 0 ? radius : 0.0f, ui::GlassCornerExponent,
+        float(width), float(height)}};
+    uniforms.glassTone = {{1.0f - ui::UnitValue(style.darkness),
+        std::isfinite(ceiling) && ceiling > 0 ? ui::UnitValue(ceiling) : 0.0f, 0.0f, 0.0f}};
+    uniforms.glassFade = {{ui::UnitValue(style.opacityTop), ui::UnitValue(style.opacityBottom), 0.0f, 0.0f}};
+    if (material && material->liquid) {
+        uniforms.glassOptics = {{material->bevel, material->refraction, material->dispersion, material->rim}};
+        uniforms.glassTone[2] = ui::UnitValue(material->frost);
+        uniforms.glassTone[3] = 1.0f;
+        uniforms.glassFade[2] = material->rimWidth;
+    }
     auto mapping = raster;
     mapping.viewport = {{impl_->smokedBlur.originX, impl_->smokedBlur.originY,
         static_cast<int>(impl_->smokedBlur.width), static_cast<int>(impl_->smokedBlur.height)}};
     return impl_->Draw(cached.vertices, {float(width), float(height)}, uniforms, 0, mapping,
-        &impl_->smokedBlur.filtered, 5, nullptr, nullptr, nullptr, false, false, false, cached.gpu) ==
-        CSE_RADAR_OK;
+        &impl_->smokedBlur.filtered, kGlassEffect, nullptr, &impl_->smokedBlur.coarse, nullptr, false, false, false,
+        cached.gpu) == CSE_RADAR_OK;
 }
 
 }

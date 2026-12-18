@@ -21,18 +21,4 @@ enum {
     kMaskFadeAmt,
     kMaskCount,
 };
-
-enum {
-    kBlurCenter,
-    kBlurRadius,
-    kBlurFeather,
-    kBlurSquare,
-    kBlurDirection,
-    kBlurFilterPass,
-    kBlurDarken,
-    kBlurAlpha,
-    kBlurFadeColor,
-    kBlurFadeAmt,
-    kBlurCount,
-};
 } // namespace RadarDrawUniform

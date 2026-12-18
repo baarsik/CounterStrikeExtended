@@ -383,18 +383,6 @@ RADAR_TEST_F(RadarGpuTest, ResetRecreatesShadersAndEndFrameClearsClipAndFade) {
     CHECK_EQ(Pixels(), reference);
 }
 
-RADAR_TEST_F(RadarGpuTest, BackgroundUsesBlurWhenAvailableAndSafelyFallsBackOtherwise) {
-    glClearColor(1, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    const bool available = glGenFramebuffers && glBindFramebuffer && glFramebufferTexture2D && glBlitFramebuffer;
-    CHECK_EQ(draw_.DrawBlurBackground(32, 32, 64, true, 0.5f, 1.0f, 128, 128), available);
-    if (available) {
-        CHECK_NEAR(Pixel(64, 64)[0], 127, 2);
-    } else {
-        CHECK_EQ(Pixel(64, 64)[0], 255);
-    }
-}
-
 RADAR_TEST_F(RadarGpuTest, GeneratedTexturedAndFlatFloorLayersRenderActualPixels) {
     RadarMapLayerFixture fixture;
     fixture.AddFloor(0.0f, {{0, 512}, {1024, 768}});

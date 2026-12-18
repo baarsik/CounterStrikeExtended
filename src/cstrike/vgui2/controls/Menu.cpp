@@ -92,6 +92,8 @@ void Menu::MakeItemsVisibleInScrollRange()
 
 void Menu::Paint()
 {
+    smoked::PaintMenuPlate(this, m_MenuItems.IsValidIndex(m_iCurrentlySelectedItemID) ?
+        m_MenuItems[m_iCurrentlySelectedItemID] : nullptr);
 	if ( m_pScroller->IsVisible() )
 	{
 		int width;

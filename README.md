@@ -305,7 +305,6 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `hud_radar_tracks` | `0` | 0–1 | Show player movement tracks. |
 | `hud_radar_map_mask` | `1` | 0–1 | Mask the map to the radar shape. |
 | `hud_radar_map_smoothing` | `0` | 0–1 | Smooth the map texture. |
-| `hud_radar_bg` | `0` | 0–1 | Draw a blurred backdrop behind the radar. |
 | `hud_radar_allies` | `1` | 0–1 | `1` show teammates the server reveals; `0` require line of sight. |
 
 </details>

@@ -77,7 +77,6 @@
 
         "GameUI_HudRadarSettings" "Ustawienia radaru..."
         "GameUI_HudRadar_Advanced" "Zaawansowany"
-        "GameUI_HudRadar_BlurBackground" "Rozmyte tło"
         "GameUI_HudRadar_Classic" "Klasyczny"
         "GameUI_HudRadar_Defaults" "Domyślne"
         "GameUI_HudRadar_FullMap" "Pełna mapa (TAB)"

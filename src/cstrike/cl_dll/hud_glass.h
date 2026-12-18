@@ -9,3 +9,11 @@ bool HudGlassAvailable();
 // rectangle is in units of the current HUD canvas and the radius in VGUI surface pixels. Returns false, drawing
 // nothing, when the Original style is selected or the backdrop cannot be drawn yet.
 bool DrawHudGlass(const cse::ui::BackdropRect& rect, int surfaceRadius, cse::ui::Rgba edge);
+
+// Draws only the blurred scene of a Smoked Tactical Glass panel, for callers that paint their own glaze and edge.
+// The rectangle and radius are in screen pixels (GetScreenInfo), and opacity fades the whole surface. Returns false,
+// drawing nothing, when the Original style is selected or the backdrop cannot be drawn yet.
+bool DrawHudGlassBackdrop(const cse::ui::BackdropRect& rect, float radius, float opacity);
+
+// The glaze over a HUD glass backdrop: thinner when the style service composites liquid glass.
+cse::ui::Rgba HudGlassGlaze();

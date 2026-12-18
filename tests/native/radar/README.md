@@ -27,7 +27,7 @@ ctest --test-dir /tmp/cse-radar-tests --output-on-failure
 Pass `-DCSE_RADAR_SANITIZERS=ON` on Clang/GCC to enable AddressSanitizer and
 UndefinedBehaviorSanitizer.
 
-To exercise the actual radar shaders, glyph clipping, marker state handoff, blur,
+To exercise the actual radar shaders, glyph clipping, marker state handoff,
 generated textured/flat map images and context replacement against the existing SDL3
 runtime and a real desktop OpenGL driver:
 

@@ -352,12 +352,6 @@ void MenuItem::Paint() {
         return;
     }
     const Color foreground = IsEnabled() ? GetButtonFgColor() : GetDisabledFgColor2();
-    if (IsArmed() && IsEnabled() && !(metrics.quietFocus && IsCursorOver())) {
-        const int barInset = smoked::Pixels(metrics.accentBarInset);
-        const int barHeight = GetTall() - smoked::Pixels(metrics.accentBarInset * 2);
-        smoked::Fill(0, barInset, smoked::Pixels(cse::ui::MenuAccentBarWidth), barHeight,
-            0, smoked::ColorOf(cse::ui::Accent));
-    }
     int textX = smoked::MenuTextInset(GetParentMenu());
     TextImage* text = GetTextImage();
     for (int index = 0; index < GetImageCount(); ++index) {
@@ -416,18 +410,11 @@ void MenuItem::PaintBackground() {
         return;
     }
     const auto& metrics = smoked::MetricsOf(GetParentMenu());
-    const float radius = static_cast<float>(smoked::Pixels(metrics.rowRadius));
-    if (!metrics.quietFocus) {
-        if (IsArmed()) {
-            smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::Selection));
-        }
-        return;
-    }
-    // Focus alone is the accent bar drawn by Paint; the plate marks the row under the cursor.
-    if (IsDepressed()) {
+    // The selection plate and accent bar belong to the menu, which glides them between rows
+    // (smoked::PaintMenuPlate).
+    if (metrics.quietFocus && IsDepressed()) {
+        const float radius = static_cast<float>(smoked::Pixels(metrics.rowRadius));
         smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::MenuPressed));
-    } else if (IsArmed() && IsCursorOver()) {
-        smoked::Fill(0, 0, GetWide(), GetTall(), radius, smoked::ColorOf(cse::ui::Selection));
     }
 }
 

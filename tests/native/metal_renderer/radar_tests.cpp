@@ -530,15 +530,17 @@ int main() {
     session.EnableDiagnostics(true);
     frame.events[0].clear.color = {{0, 0, 1, 1}};
     CHECK(session.Render(frame, error));
-    // Exact rounded tessellation remains cached, but cache turnover cannot bypass upload pressure.
-    constexpr int kPressurePanelHeight = 16384;
-    const cse::ui::BackdropRect pressurePanel{0, 0, 64, kPressurePanelHeight};
+    // A panel is one retained quad whatever its height; the outline, fade and material are uniforms, so style
+    // changes reuse the quad instead of uploading new geometry.
+    constexpr int kTallPanelHeight = 16384;
+    const cse::ui::BackdropRect tallPanel{0, 0, 64, kTallPanelHeight};
+    CHECK(effects.DrawSmoked(tallPanel, tallPanel, 64, kTallPanelHeight, glass, 8, raster));
+    const auto tallUploadBytes = session.Diagnostics().uploadBytes;
     for (unsigned version = 0; version < 20; ++version) {
-        const cse::ui::BackdropStyle pressureStyle{0.8f + version * 0.001f, 1, 0};
-        CHECK(effects.DrawSmoked(pressurePanel, pressurePanel, 64, kPressurePanelHeight,
-            pressureStyle, 8, raster));
+        const cse::ui::BackdropStyle tallStyle{0.8f + version * 0.001f, 1, 0};
+        CHECK(effects.DrawSmoked(tallPanel, tallPanel, 64, kTallPanelHeight, tallStyle, 8, raster));
     }
-    CHECK(session.Diagnostics().commandBuffers >= 1);
+    CHECK(session.Diagnostics().uploadBytes == tallUploadBytes);
     CHECK(session.ReadPixels(32, 31, 1, 1, 4, 4, pixels.data(), error));
     CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 255);
     std::cout << "Metal radar primitives, map layers, texture lifetime and blur pixels passed\n";

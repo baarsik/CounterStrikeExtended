@@ -48,7 +48,6 @@ constexpr Setting CheckSettings[] = {
     {"hud_radar_round", "#GameUI_HudRadar_Round"},
     {"hud_radar_fullmap", "#GameUI_HudRadar_FullMap"},
     {"hud_radar_rotate", "#GameUI_HudRadar_Rotation"},
-    {"hud_radar_bg", "#GameUI_HudRadar_BlurBackground"},
     {"hud_radar_map_smoothing", "#GameUI_HudRadar_MapSmoothing"},
     {"hud_radar_map_shift", "#GameUI_HudRadar_MapShift"},
     {"hud_radar_names", "#GameUI_HudRadar_Names"},

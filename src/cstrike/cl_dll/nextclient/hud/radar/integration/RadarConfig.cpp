@@ -34,7 +34,6 @@ void RadarConfig_Init() {
     g_RadarCfg.map_mode = RegisterCvar("hud_radar_map_mode");
     g_RadarCfg.map_mask = RegisterCvar("hud_radar_map_mask");
     g_RadarCfg.map_smoothing = RegisterCvar("hud_radar_map_smoothing");
-    g_RadarCfg.bg = RegisterCvar("hud_radar_bg");
 
     g_RadarCfg.health_size = RegisterCvar("hud_radar_health_size");
     g_RadarCfg.name_size = RegisterCvar("hud_radar_name_size");

@@ -52,8 +52,8 @@ no extra GPU synchronization.
 
 `metal-session-device` additionally compares separate and batched UI pixels exactly at
 1x/4x MSAA with translucent overlap, flat/smooth shading, wire/fill and invalid neighboring
-quads. `metal-radar-effects` checks more than 64 effects in one pending frame, retained panel
-geometry without repeated uploads, and pressure submissions for changing textures/panels.
+quads. `metal-radar-effects` checks more than 64 effects in one pending frame, one retained quad per
+panel that style changes reuse without uploads, and pressure submissions for changing textures.
 `metal-swapchain-missing-drawable` forces a nil CAMetalLayer drawable against the
 real source-built SDL provider. The acquisition must return no swapchain texture,
 then a later acquisition must still work. This checks the macOS provider patch.
@@ -118,6 +118,7 @@ Metal-only no-GL requirement is verified separately in actual-game audits.
 | `metal-lifetime-queued-reuse` | Deleted/reused numeric name, distinct generations/service handles, independent old/new queued pixels and final source retirement |
 | `radar-gl-metal-parity` | 94 actual GL/Metal full-image comparisons: all eleven primitives, player direction/offscreen transitions, clipping/fade, mask/ring alpha comparisons, gamma, generated premultiplied AA edges/color ties and both tone modes |
 | `metal-blur-oracle` | Actual 33-tap radar and five-tap Smoked filters versus independent double-precision separable convolution with RGBA8 intermediate quantization, plus the Smoked composite ceiling on a saturated scene |
+| `metal-glass-composite` | Smoked glass composite: anti-aliased corner arcs with crisp straight edges, the flat material for a null material, the flat ceiling clipping a two-tone scene while liquid exposure keeps its contrast under the ceiling, a bright warm scene keeping its hue where the flat ceiling turns it gray, a rim lit from the upper left, and red bent further than blue at the rim |
 | `legacy-gl-metal-parity` | 303 actual GL/Metal cases: fog, alpha comparisons, blend factors, flat provoking colors, overlapping viewports, incomplete images, texture formats/environments/wrap and all six min filters over twelve scales |
 | `metal-night-vision-uniform-green`, `-uniform-white`, `-monochrome`, `-adaptation`, `-fade`, `-fade-hold`, `-fade-release`, `-glare-green`, `-glare-white`, `-halo`, `-grain` | Phosphor night vision (`RadarRendererGpu::DrawNightVision`) against the `night_vision_policy.h` oracle: ramp, vignette, equal-luminance colors, partial adaptation, bright fades, the adaptation hold under them, its release when the hold flag is off, and their glare at frozen full gain, halo falloff and per-pixel grain |
 | `metal-night-vision-sub-rectangle`, `-resize` | Pixels outside the rectangle unchanged and the rectangle's own vignette at full size, 64×48, full size again and after re-creating the effect owner, with frames that never request a reset |
