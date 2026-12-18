@@ -28,7 +28,7 @@ The SPDX creator hash identifies **vcpkg-tool**, not the ports registry.
 Defaults are disabled: this retains FreeType without HarfBuzz, libpng without
 APNG, VPX without high-bit-depth/realtime-only options, and fontconfig without
 iconv/NLS/tools. Source archive SHA512 and recipe/patch SHA256 values are in
-`src/external/installed/x86-windows-static-md/share/<package>/vcpkg.spdx.json`.
+`src/external/installed/<prefix>/share/<package>/vcpkg.spdx.json` of each committed prefix.
 The pinned recipes verify downloaded source archives before extracting them.
 
 Prefixes built from this manifest are committed for Windows x64
@@ -38,8 +38,9 @@ Prefixes built from this manifest are committed for Windows x64
 All three pass the audit below. Rebuild and replace a prefix only when these pins change,
 and keep the vcpkg root, `--x-buildtrees-root`, `--x-packages-root` and
 `--x-install-root` outside any user home path, since archive debug information
-records them. The x86 prefix also builds fontconfig, without the manifest's
-platform filter, because the audit uses it as the provenance reference.
+records them. The audit compares each prefix with the other committed prefixes that
+build the same package from source, never with itself. Windows-only dirent has no
+independent reference; the report lists it with no reference prefixes.
 
 Use an isolated vcpkg checkout; do not update its registry while qualifying:
 
@@ -79,7 +80,7 @@ The macOS triplet pins deployment to 14.0. The unmodified upstream `arm64-osx`
 triplet otherwise inherits the host SDK minimum and is not a product build
 contract. Every Mach-O archive member is checked for its actual minimum version.
 
-The audit compares recipe/source identities with the retained Win32 provenance
+The audit compares recipe/source identities with those committed reference records
 and inspects actual archives in both configurations. It does not prove
 source-to-binary reproducibility or runtime equivalence by itself. Preserve the
 build logs and vcpkg status/SPDX records with the report.

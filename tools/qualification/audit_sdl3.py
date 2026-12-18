@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SDL3_DLL_SHA256 = '6d7e653aa9c762ceda4fffc054a504dcce273e016eb9f1fe079b6409a058a9f7'
+WINDOWS_MACHINES = {'x64': 0x8664, 'arm64': 0xaa64}
 HISTORY_SHA256 = 'fdf26d0c6987a707d18470ef699e020647acf1c047f527a3427eafaa0cdb7ac2'
 REQUIRED_RUNTIME = ['hl.exe', 'hw.dll', 'filesystem_stdio.dll', 'vgui.dll', 'vgui2.dll', 'tier0.dll',
                     'Core.dll', 'DemoPlayer.dll', 'hlds.exe', 'swds.dll', 'valve/cl_dlls/GameUI.dll',
@@ -183,11 +183,11 @@ def forbidden(name):
     return bool(re.search(r'(?i)(?:^|[/\\])(?:lib)?sdl2(?:d)?(?:[.\-_]|$)|sdl[23][-_]compat', name))
 
 
-def require_native_sdl3(name, info, enforce_x86=True):
+def require_native_sdl3(name, info, architecture=None):
     if forbidden(name) or any(forbidden(edge) for edge in info['imports']):
         raise ValueError(f'SDL2/compatibility dependency: {name}: {info["imports"]}')
-    if enforce_x86 and info['format'] == 'PE' and info['machine'] != 0x14c:
-        raise ValueError(f'Windows provider is not x86: {name}: {info["machine"]:#x}')
+    if architecture and info['format'] == 'PE' and info['machine'] != WINDOWS_MACHINES[architecture]:
+        raise ValueError(f'Windows provider is not {architecture}: {name}: {info["machine"]:#x}')
 
 
 def check_source(name, text):
@@ -239,12 +239,6 @@ def inspect_binary(path, llvm_readobj):
 def audit_repository(root, llvm_readobj):
     files = tracked_files(root)
     records = {}
-    active_libraries = set()
-    for target in (root / 'cmake/targets').rglob('CMakeLists.txt'):
-        for name in re.findall(r'cse_link_import\([^\n]*?"\$\{CSE_SDK_DIR\}/([^"\n]+)"', target.read_text()):
-            active_libraries.add('src/' + name)
-    active_libraries.update({'src/external/SDL3/lib/x86/SDL3.lib',
-                             'src/external/SDL3/lib/x86/SDL3.dll'})
     checked = 0
     source_suffixes = {'.h', '.hpp', '.c', '.cpp', '.cc', '.cxx', '.cmake', '.inc', '.inl', '.mk'}
     for path in files:
@@ -261,18 +255,8 @@ def audit_repository(root, llvm_readobj):
         kind = binary_kind(path)
         if kind:
             info = inspect_binary(path, llvm_readobj)
-            active = relative in active_libraries
-            require_native_sdl3(relative, info, enforce_x86=active)
-            if active and info['format'] == 'archive':
-                if not info['coff_formats'] or any(not value.endswith('i386') for value in info['coff_formats']):
-                    raise ValueError(f'Active archive is not x86 COFF: {relative}: {info}')
-            info['scope'] = 'active Windows provider' if active else 'retained artifact/tooling'
+            require_native_sdl3(relative, info)
             records[relative] = info | {'sha256': sha256(path)}
-    if not active_libraries <= set(records):
-        raise ValueError(f'Active library/provider missing from binary audit: {active_libraries - set(records)}')
-    sdl_import = records['src/external/SDL3/lib/x86/SDL3.lib']
-    if sdl_import['imports'] != ['SDL3.dll']:
-        raise ValueError('Pinned SDL3 import archive does not identify SDL3.dll')
     historical = root / 'docs/msbuild/upstream-manifests.zip'
     if sha256(historical) != HISTORY_SHA256:
         raise ValueError('Immutable upstream manifest archive changed')
@@ -285,7 +269,7 @@ def is_system_dll(name):
             or lower.removesuffix('.dll') in SYSTEM_DLLS)
 
 
-def audit_runtime(root):
+def audit_runtime(root, architecture='x64'):
     records = {}
     available = set()
     locations = {}
@@ -301,15 +285,13 @@ def audit_runtime(root):
         if kind != 'PE':
             raise ValueError(f'Non-PE native artifact in Windows runtime: {relative}')
         info = pe_info(path.read_bytes())
-        require_native_sdl3(relative, info)
+        require_native_sdl3(relative, info, architecture)
         records[relative] = info | {'sha256': sha256(path)}
         available.add(path.name.lower())
         locations[relative.lower()] = relative
     if not records or 'sdl3.dll' not in available:
         raise ValueError('Runtime has no native SDL3.dll provider')
     for relative, info in records.items():
-        if Path(relative).name.lower() == 'sdl3.dll' and info['sha256'] != SDL3_DLL_SHA256:
-            raise ValueError(f'Runtime provider differs from pinned SDL3 3.4.20 x86 DLL: {relative}')
         for edge in info['imports']:
             sibling = (Path(relative).parent / edge).as_posix().lower()
             if edge.lower() not in locations and sibling not in locations and not is_system_dll(edge):
@@ -333,7 +315,7 @@ def overlay_inventory(data):
             for path in data.rglob('*') if path.is_file() and binary_kind(path)}
 
 
-def prepare_fixture(data, runtime, destination, decisions):
+def prepare_fixture(data, runtime, destination, decisions, architecture='x64'):
     """Copy all non-native game data; native overlays require exhaustive explicit decisions."""
     data = data.resolve()
     runtime = runtime.resolve()
@@ -354,7 +336,7 @@ def prepare_fixture(data, runtime, destination, decisions):
         path = runtime / relative
         if not path.is_file():
             raise ValueError(f'Missing source-built runtime output: {relative}')
-        require_native_sdl3(relative, pe_info(path.read_bytes()))
+        require_native_sdl3(relative, pe_info(path.read_bytes()), architecture)
         hashes[relative] = sha256(path)
     inventory = overlay_inventory(data)
     providers = {safe_relative(name) for name in decisions.get('providers', [])}
@@ -367,7 +349,7 @@ def prepare_fixture(data, runtime, destination, decisions):
     if any(not isinstance(reason, str) or not reason.strip() for reason in excluded.values()):
         raise ValueError('Each excluded artifact requires a documented reason')
     for name in providers:
-        require_native_sdl3(name, pe_info((data / name).read_bytes()))
+        require_native_sdl3(name, pe_info((data / name).read_bytes()), architecture)
     destination.mkdir(parents=True, exist_ok=True)
     for path in data.rglob('*'):
         if not path.is_file():
@@ -383,7 +365,7 @@ def prepare_fixture(data, runtime, destination, decisions):
             target = destination / path.relative_to(runtime)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-    report = audit_runtime(destination)
+    report = audit_runtime(destination, architecture)
     for name, expected in hashes.items():
         if sha256(destination / name) != expected:
             raise ValueError(f'Source-built runtime hash mismatch: {name}')
@@ -400,6 +382,7 @@ def main():
     repository.add_argument('--llvm-readobj', default='llvm-readobj')
     runtime = sub.add_parser('runtime')
     runtime.add_argument('directory', type=Path)
+    runtime.add_argument('--architecture', choices=sorted(WINDOWS_MACHINES), default='x64')
     inventory = sub.add_parser('inventory')
     inventory.add_argument('data', type=Path)
     fixture = sub.add_parser('fixture')
@@ -407,17 +390,19 @@ def main():
     fixture.add_argument('--runtime', type=Path, required=True)
     fixture.add_argument('--destination', type=Path, required=True)
     fixture.add_argument('--decisions', type=Path, required=True)
+    fixture.add_argument('--architecture', choices=sorted(WINDOWS_MACHINES), default='x64')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.command == 'repository':
             report = audit_repository(args.root, args.llvm_readobj)
         elif args.command == 'runtime':
-            report = audit_runtime(args.directory)
+            report = audit_runtime(args.directory, args.architecture)
         elif args.command == 'inventory':
             report = overlay_inventory(args.data)
         else:
-            report = prepare_fixture(args.data, args.runtime, args.destination, json.loads(args.decisions.read_text()))
+            report = prepare_fixture(args.data, args.runtime, args.destination, json.loads(args.decisions.read_text()),
+                                     args.architecture)
         args.output.write_text(json.dumps(report, indent=2) + '\n')
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f'SDL3 audit failed: {error}', file=sys.stderr)

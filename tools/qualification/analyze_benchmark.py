@@ -149,7 +149,7 @@ def main():
     try:
         result = {'schema_version': 1, 'success': True, 'series': [analyze_series(path) for path in args.series],
                   'limits': [
-                      'VM1 Windows x86 emulation; results do not predict native hardware.',
+                      'VM1 Windows x64 emulation on ARM64; results do not predict native hardware.',
                       'host_speeds/condebug and 100 ms window observations are instrumentation overhead.',
                       'Profiles include demo load/sign-on host frames before EOF; not presentation events.',
                       'Nearest-rank profile quantiles bound integer-FPS-derived frame times; midpoint is only an estimate.',

@@ -37,7 +37,7 @@ class PortableGameGenerationTests(unittest.TestCase):
         for target in ('hl_server', 'cs_server'):
             selections = []
             for configuration in ('Debug', 'Release'):
-                for target_os, architecture in (('windows', 'x86'), ('macos', 'arm64')):
+                for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64')):
                     data = query_target(ROOT, target, configuration, target_os, architecture)
                     selected = {Path(item['path']) for item in data['sources'] if item['language'] in ('C', 'CXX')}
                     self.assertTrue(selected)
@@ -54,7 +54,7 @@ class PortableGameGenerationTests(unittest.TestCase):
 
     def test_per_file_engine_overrides_keep_exception_and_float_policy(self):
         for configuration in ('Debug', 'Release'):
-            for target_os, architecture, exception, floating in (('windows', 'x86', '/EHsc', '/fp:precise'),
+            for target_os, architecture, exception, floating in (('windows', 'x64', '/EHsc', '/fp:precise'),
                                                                  ('macos', 'arm64', '-fexceptions', '-ffp-model=precise')):
                 with self.subTest(configuration=configuration, target_os=target_os):
                     data = query_target(ROOT, 'hw_engine', configuration, target_os, architecture)

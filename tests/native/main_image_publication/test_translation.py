@@ -19,7 +19,6 @@ class CMakeSelectionTests(unittest.TestCase):
         for owner in OWNERS:
             for configuration in ('Debug', 'Release'):
                 for target_os, architecture, expected in (('macos', 'arm64', True), ('macos', 'x64', True),
-                                                           ('macos', 'x86', False), ('windows', 'x86', False),
                                                            ('windows', 'x64', False), ('linux', 'x64', False)):
                     with self.subTest(owner=owner, configuration=configuration,
                                       target_os=target_os, architecture=architecture):

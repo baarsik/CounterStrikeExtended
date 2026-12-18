@@ -15,8 +15,9 @@ as [archived provenance](msbuild/README.md).
 | `cmake/RuntimeTargets.cmake` and dependency modules | Shared runtime, dependency, staging, export and generated-input helpers |
 | `cmake/MSVCDefaults.cmake` | MSVC configuration defaults policy |
 
-Use the root `hardware-x86-release` or `hardware-x86-debug` presets for
-hardware-only builds with the same target definitions.
+Configure a runtime preset with `-DCSE_HARDWARE_ONLY=ON` in its own build
+directory for hardware-only builds with the same target definitions; see
+[hardware engine only](building.md#hardware-engine-only).
 
 Keep source properties in the directory that creates the owning target. A shared
 source can have different forced includes, definitions, optimization, FP or EH
@@ -76,12 +77,9 @@ git -C src/external/regamedll diff <old-pin> <new-pin> -- regamedll/engine/eifac
 ```
 
 The original Windows x86 module-definition files retain their bytes and basenames
-under `cmake/exports/win32/`; other source-owned `.def` files remain with their
-implementations. Keep exports and architecture conditions in the owning target
+under `cmake/exports/win32/` as inputs for native export generation; other
+source-owned `.def` files remain with their implementations. Keep exports and architecture conditions in the owning target
 definition synchronized with the appropriate export file.
-
-VGUI1 rebuilds its Windows x86 compatibility import archive from the names-only
-`src/utils/vgui/vgui_imports.def` after linking `vgui.dll`.
 
 The reference A3D build has 16 ordinary compile inputs and five generated geometry
 translation units. `cse_a3d_geometry_source` creates unique wrappers for OBJECTS,
@@ -95,23 +93,24 @@ settings in `cmake/targets/a3dapi/CMakeLists.txt`. This preserves the upstream
 Produce an inventory for the platform, CPU and configuration under review:
 
 ```sh
-python3 tools/cmake_inventory.py --target-os windows --architecture x86 \
+python3 tools/cmake_inventory.py --target-os windows --architecture x64 \
   --configuration Release --output build/runtime-inventory.json
 ```
 
 The tool uses CMake File API metadata from a host-compiler configure with symbolic
 external dependencies. Records describe targets, runtime outputs, sources and
 effective CMake compiler settings for the selected configuration. Supported
-metadata selectors are `windows`, `macos` or `linux`; `x86`, `x64` or `arm64`; and
-`Debug` or `Release`. A selector does not establish support for building that
+metadata selectors are `windows`, `macos` or `linux`; `x64` or `arm64`; and
+`Debug` or `Release`. The Windows x86 runtime has been removed, so `x86` is
+rejected. A selector does not establish support for building that
 runtime; see [supported platforms](building.md#platforms-and-dependencies).
 
 Python consumers import these functions from `tools/cmake_inventory.py`:
 
 ```python
-query_targets(root=None, configuration="Release", target_os="windows", architecture="x86",
+query_targets(root=None, configuration="Release", target_os="windows", architecture="x64",
               diagnostics=False)
-query_target(root, target, configuration="Release", target_os="windows", architecture="x86",
+query_target(root, target, configuration="Release", target_os="windows", architecture="x64",
              diagnostics=False)
 ```
 
@@ -151,7 +150,7 @@ The Windows runtime binary audit requires an explicitly supplied CMake-derived i
 
 ```sh
 python3 tools/qualification/audit_runtime_inventory.py /absolute/game-runtime \
-  --inventory build/runtime-inventory.json --architecture x86 \
+  --inventory build/runtime-inventory.json --architecture x64 \
   --output /absolute/evidence/runtime-inventory.json
 ```
 

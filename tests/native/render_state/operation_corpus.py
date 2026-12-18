@@ -15,7 +15,7 @@ def main():
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT / 'tools'))
     from cmake_inventory import query_target
-    evaluated = query_target(ROOT, 'hw_engine', configuration='Release', target_os='windows', architecture='x86')
+    evaluated = query_target(ROOT, 'hw_engine', configuration='Release', target_os='windows', architecture='x64')
     files = {}
     calls = []
     for item in evaluated['sources']:
@@ -36,7 +36,7 @@ def main():
                           'operation': match[1] + match[2], 'raw_bypass': match[1] == 'gl'})
     cmake_inputs = sorted((ROOT / 'cmake').rglob('*.cmake')) + sorted((ROOT / 'cmake').rglob('CMakeLists.txt'))
     cmake_inputs += [ROOT / 'CMakeLists.txt', ROOT / 'tools/cmake_inventory.py']
-    result = {'scope': 'Owning CMake Windows x86 Release source inventory; metadata and lexical calls, not runtime coverage',
+    result = {'scope': 'Owning CMake Windows x64 Release source inventory; metadata and lexical calls, not runtime coverage',
               'cmake_input_hashes': {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
                                      for path in cmake_inputs},
               'selected_source_hashes': files, 'calls': calls,

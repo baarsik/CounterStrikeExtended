@@ -228,20 +228,16 @@ def run(args):
     from server_lifecycle_probe import RetainedConsoleProcess, await_text
 
     expected_rows = json.loads(args.identities.read_text(encoding='utf-8-sig'))
-    if args.architecture == 'x86':
-        expected_rows = [row for row in expected_rows if row['configuration'] == args.configuration]
     expected = {row['relative'].lower(): row for row in expected_rows}
     result = {'success': False, 'mode': args.mode, 'configuration': args.configuration,
-              'architecture': args.architecture, 'python_pid': os.getpid()}
+              'architecture': 'x64', 'python_pid': os.getpid()}
     player = None
     server = None
     hltv = None
     streams = []
     critical_client = {'hl.exe', 'hw.dll', 'filesystem_stdio.dll', 'vgui.dll', 'vgui2.dll', 'tier0.dll', 'core.dll',
                        'demoplayer.dll', 'sdl3.dll', 'mpg123.dll', 'cstrike/cl_dlls/client.dll',
-                       'valve/cl_dlls/gameui.dll', 'valve/cl_dlls/particleman.dll'}
-    if args.architecture == 'x64':
-        critical_client.add('steam_api64.dll')
+                       'valve/cl_dlls/gameui.dll', 'valve/cl_dlls/particleman.dll', 'steam_api64.dll'}
 
     def client_console():
         return '\n'.join(path.read_text(errors='replace') for path in
@@ -271,14 +267,11 @@ def run(args):
         result['client_pid'] = process.pid
         return process
 
-    def modules(pid, base, wanted, tag, required, machine, legacy=False):
+    def modules(pid, base, wanted, tag, required, machine):
         raw = args.evidence / (tag + '-modules.txt')
         subprocess.run([str(args.module_collector), str(pid), str(raw)], check=True, capture_output=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         observed = {}
-        extras = []
-        allowed = {'steam_api.dll', 'chromehtml.dll', 'libcef.dll', 'icudt.dll', 'avcodec-53.dll',
-                   'avutil-51.dll', 'avformat-53.dll', 'platform/servers/serverbrowser.dll', 'vstdlib.dll'}
         for line in raw.read_text(encoding='utf-8-sig').splitlines():
             path = Path(line)
             try:
@@ -292,9 +285,7 @@ def run(args):
             if actual_machine != machine:
                 raise ValueError('wrong loaded owned image machine: ' + relative)
             if key not in wanted:
-                if not legacy or key not in allowed:
-                    raise ValueError('unrecognized loaded owned module: ' + relative)
-                extras.append(row)
+                raise ValueError('unrecognized loaded owned module: ' + relative)
             else:
                 if row['sha256'] != wanted[key]['sha256']:
                     raise ValueError('loaded image differs: ' + relative)
@@ -306,7 +297,7 @@ def run(args):
             raise ValueError('missing live required images: ' + ','.join(sorted(required - observed.keys())))
         if 'cstrike/dlls/mp.dll' in observed and tag in ('player', 'reader'):
             raise ValueError('remote/demo client loaded server DLL')
-        report = {'matched': list(observed.values()), 'legacy_provider_observations': extras}
+        report = {'matched': list(observed.values())}
         save(args.evidence / (tag + '-modules.json'), report)
         return report
 
@@ -326,8 +317,7 @@ def run(args):
                 text = client_console()
                 if not collected and time.monotonic() - started >= 3 and 'Playing demo from cse_hltv_broadcast.dem' in text:
                     result['reader_modules'] = modules(player.pid, args.client, expected, 'reader', critical_client,
-                                                       0x8664 if args.architecture == 'x64' else 0x14c,
-                                                       legacy=args.architecture == 'x86')
+                                                       0x8664)
                     collected = True
                 if time.monotonic() - started > 90:
                     raise TimeoutError('actual maintained-reader replay')
@@ -503,7 +493,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('producer', 'reader'), required=True)
     parser.add_argument('--configuration', choices=('Release', 'Debug'), required=True)
-    parser.add_argument('--architecture', choices=('x86', 'x64'), default='x64')
     for name in ['client', 'evidence', 'identities', 'module-collector', 'decoder-directory', 'console-directory',
                  'reconnect-directory']:
         parser.add_argument('--' + name, type=Path, required=True)

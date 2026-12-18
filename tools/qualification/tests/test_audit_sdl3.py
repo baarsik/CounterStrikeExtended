@@ -7,25 +7,32 @@ import tempfile
 import unittest
 
 SPEC = importlib.util.spec_from_file_location('audit_sdl3', Path(__file__).parents[1] / 'audit_sdl3.py')
-PINNED_DLL = Path(__file__).resolve().parents[3] / 'src/external/SDL3/lib/x86/SDL3.dll'
 audit = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(audit)
 
 
 def pe(import_name='SDL3.dll', delayed=False, machine=0x14c):
+    # PE32 for x86 images, PE32+ for 64-bit ones; structural tests patch the PE32 layout.
+    wide = machine != 0x14c
+    optional_bytes = 240 if wide else 224
+    directories = 152 + (112 if wide else 96)
     data = bytearray(2048)
     data[:2] = b'MZ'
     struct.pack_into('<I', data, 60, 128)
     data[128:132] = b'PE\0\0'
     struct.pack_into('<HH', data, 132, machine, 1)
-    struct.pack_into('<H', data, 148, 224)
-    struct.pack_into('<H', data, 152, 0x10b)
-    struct.pack_into('<I', data, 152 + 28, 0x400000)
+    struct.pack_into('<H', data, 148, optional_bytes)
+    if wide:
+        struct.pack_into('<H', data, 152, 0x20b)
+        struct.pack_into('<Q', data, 152 + 24, 0x180000000)
+    else:
+        struct.pack_into('<H', data, 152, 0x10b)
+        struct.pack_into('<I', data, 152 + 28, 0x400000)
     struct.pack_into('<I', data, 152 + 60, 512)
-    struct.pack_into('<I', data, 152 + 92, 16)
+    struct.pack_into('<I', data, directories - 4, 16)
     index = 13 if delayed else 1
-    struct.pack_into('<II', data, 152 + 96 + index * 8, 0x1000, 64 if delayed else 40)
-    struct.pack_into('<IIII', data, 376 + 8, 1536, 0x1000, 1536, 512)
+    struct.pack_into('<II', data, directories + index * 8, 0x1000, 64 if delayed else 40)
+    struct.pack_into('<IIII', data, 152 + optional_bytes + 8, 1536, 0x1000, 1536, 512)
     if delayed:
         struct.pack_into('<II', data, 512, 1, 0x1100)
     else:
@@ -33,6 +40,13 @@ def pe(import_name='SDL3.dll', delayed=False, machine=0x14c):
     name = import_name.encode() + b'\0'
     data[768:768 + len(name)] = name
     return bytes(data)
+
+
+X64 = 0x8664
+
+
+def sdl3_provider():
+    return pe('KERNEL32.dll', machine=X64)
 
 
 class ImportTests(unittest.TestCase):
@@ -49,9 +63,12 @@ class ImportTests(unittest.TestCase):
         struct.pack_into('<II', data, 512, 0, 0x401100)
         self.assertEqual(audit.pe_info(data)['imports'], ['SDL3.dll'])
 
-    def test_x64_machine_and_malformed_rva_rejected(self):
-        with self.assertRaisesRegex(ValueError, 'x86'):
-            audit.require_native_sdl3('provider.dll', audit.pe_info(pe(machine=0x8664)))
+    def test_wrong_machine_and_malformed_rva_rejected(self):
+        self.assertEqual(audit.pe_info(pe(machine=X64))['imports'], ['SDL3.dll'])
+        audit.require_native_sdl3('provider.dll', audit.pe_info(pe(machine=X64)), 'x64')
+        for machine in (0x14c, 0xaa64):
+            with self.subTest(machine=machine), self.assertRaisesRegex(ValueError, 'not x64'):
+                audit.require_native_sdl3('provider.dll', audit.pe_info(pe(machine=machine)), 'x64')
         data = bytearray(pe())
         struct.pack_into('<I', data, 512 + 12, 0x9000)
         with self.assertRaisesRegex(ValueError, 'RVA'):
@@ -70,15 +87,18 @@ class ImportTests(unittest.TestCase):
     def test_runtime_audits_transitive_and_unreferenced_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'hl.exe').write_bytes(pe())
-            shutil.copyfile(PINNED_DLL, root / 'SDL3.dll')
+            (root / 'hl.exe').write_bytes(pe(machine=X64))
+            (root / 'SDL3.dll').write_bytes(sdl3_provider())
             report = audit.audit_runtime(root)
             self.assertEqual(len(report['binaries']), 2)
-            (root / 'old.dll').write_bytes(pe('SDL2.dll', delayed=True))
+            (root / 'old.dll').write_bytes(pe('SDL2.dll', delayed=True, machine=X64))
             with self.assertRaisesRegex(ValueError, 'SDL2'):
                 audit.audit_runtime(root)
-            (root / 'old.dll').write_bytes(pe('missing_provider.dll'))
+            (root / 'old.dll').write_bytes(pe('missing_provider.dll', machine=X64))
             with self.assertRaisesRegex(ValueError, 'missing_provider'):
+                audit.audit_runtime(root)
+            (root / 'old.dll').write_bytes(pe('KERNEL32.dll'))
+            with self.assertRaisesRegex(ValueError, 'not x64'):
                 audit.audit_runtime(root)
 
     def test_fixture_requires_explicit_decisions_for_every_native_overlay(self):
@@ -89,13 +109,13 @@ class ImportTests(unittest.TestCase):
             data.mkdir()
             runtime.mkdir()
             (data / 'SDL2.dll').write_bytes(pe('KERNEL32.dll'))
-            (data / 'mss32.dll').write_bytes(pe('KERNEL32.dll'))
+            (data / 'mss32.dll').write_bytes(pe('KERNEL32.dll', machine=X64))
             (data / 'pak0.pak').write_bytes(b'licensed data')
             for relative in audit.REQUIRED_RUNTIME:
                 path = runtime / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(pe())
-            shutil.copyfile(PINNED_DLL, runtime / 'SDL3.dll')
+                path.write_bytes(pe(machine=X64))
+            (runtime / 'SDL3.dll').write_bytes(sdl3_provider())
             with self.assertRaisesRegex(ValueError, 'decision'):
                 audit.prepare_fixture(data, runtime, root / 'fixture', {})
             decisions = {'providers': ['mss32.dll'], 'excluded': {'SDL2.dll': 'replaced by pinned native SDL3'}}
@@ -106,20 +126,20 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(len(report['excluded']), 1)
             self.assertEqual(report['runtime_hashes']['hl.exe'], audit.sha256(runtime / 'hl.exe'))
 
-    def test_runtime_requires_pinned_sdl3_provider(self):
+    def test_runtime_requires_sdl3_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'SDL3.dll').write_bytes(pe('KERNEL32.dll'))
-            with self.assertRaisesRegex(ValueError, 'pinned SDL3'):
+            (root / 'hl.exe').write_bytes(pe('KERNEL32.dll', machine=X64))
+            with self.assertRaisesRegex(ValueError, 'SDL3.dll'):
                 audit.audit_runtime(root)
 
     def test_same_basename_in_unsearched_subdirectory_is_not_provider_closure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copyfile(PINNED_DLL, root / 'SDL3.dll')
-            (root / 'hl.exe').write_bytes(pe('required.dll'))
+            (root / 'SDL3.dll').write_bytes(sdl3_provider())
+            (root / 'hl.exe').write_bytes(pe('required.dll', machine=X64))
             (root / 'unrelated').mkdir()
-            (root / 'unrelated/required.dll').write_bytes(pe('KERNEL32.dll'))
+            (root / 'unrelated/required.dll').write_bytes(pe('KERNEL32.dll', machine=X64))
             with self.assertRaisesRegex(ValueError, 'required.dll'):
                 audit.audit_runtime(root)
 
@@ -132,7 +152,7 @@ class ImportTests(unittest.TestCase):
                 path = runtime / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(pe())
-            shutil.copyfile(PINNED_DLL, runtime / 'SDL3.dll')
+            (runtime / 'SDL3.dll').write_bytes(sdl3_provider())
             with self.assertRaisesRegex(ValueError, 'data/runtime'):
                 audit.prepare_fixture(root / 'missing-data', runtime, root / 'fixture', {})
 
@@ -179,14 +199,14 @@ class ImportTests(unittest.TestCase):
                 self.assertFalse(audit.is_system_dll(name))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copyfile(PINNED_DLL, root / 'SDL3.dll')
-            (root / 'libcef.dll').write_bytes(pe('WINSPOOL.DRV'))
-            (root / 'swds.dll').write_bytes(pe('DDRAW.dll'))
+            (root / 'SDL3.dll').write_bytes(sdl3_provider())
+            (root / 'libcef.dll').write_bytes(pe('WINSPOOL.DRV', machine=X64))
+            (root / 'swds.dll').write_bytes(pe('DDRAW.dll', machine=X64))
             report = audit.audit_runtime(root)
             self.assertIn('libcef.dll', report['binaries'])
             self.assertIn('swds.dll', report['binaries'])
             self.assertIn('WINSPOOL.DRV', report['system_imports'])
             self.assertIn('DDRAW.dll', report['system_imports'])
-            (root / 'unknown.dll').write_bytes(pe('CUSTOM.DRV'))
+            (root / 'unknown.dll').write_bytes(pe('CUSTOM.DRV', machine=X64))
             with self.assertRaisesRegex(ValueError, 'CUSTOM.DRV'):
                 audit.audit_runtime(root)

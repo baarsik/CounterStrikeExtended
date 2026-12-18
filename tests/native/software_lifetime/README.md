@@ -20,7 +20,7 @@ Run each Python runner serially, with its output directory as the first argument
 `run_controller_completion.py` also requires the exact source-built SDL image as
 its second argument. `metadata_policy.py` checks selected owning metadata and
 fail-closed negatives; an optional saved before-selection JSON verifies retained
-Win32 effective metadata. Run the actual dedicated host suite separately.
+Windows x64 effective metadata. Run the actual dedicated host suite separately.
 
 `../dedicated_host/actual_runtime` prepares the actual-source ModuleSet/Session
 consumer for explicitly admitted isolated no-init checks and controller-only complete dedicated runs. `--module-only`

@@ -17,15 +17,12 @@ class SteamCMakeTests(unittest.TestCase):
         expected = str(ROOT / 'src/common/steam_service.cpp')
         for target in OWNERS:
             for configuration in ('Release', 'Debug'):
-                for target_os, architecture in (('windows', 'x86'), ('macos', 'arm64')):
+                for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64')):
                     with self.subTest(target=target, configuration=configuration, target_os=target_os):
                         data = query_target(ROOT, target, configuration, target_os, architecture)
                         self.assertEqual([item['path'] for item in data['sources']].count(expected), 1)
-                        if architecture == 'x86':
-                            self.assertIn(str(ROOT / 'src/lib/public/steam_api.lib'), data['link_libraries'])
-                        else:
-                            service = next(item for item in data['sources'] if item['path'] == expected)
-                            self.assertIn('CSE_OWNED_STEAM_PROVIDER=1', service['compile_definitions'])
+                        service = next(item for item in data['sources'] if item['path'] == expected)
+                        self.assertIn('CSE_OWNED_STEAM_PROVIDER=1', service['compile_definitions'])
 
     def test_unverified_native_payload_and_conditional_provider_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -18,8 +18,7 @@ def compiled_sources(data):
 class PlatformSourceMembershipTests(unittest.TestCase):
     def test_native_browser_and_base_replacement_follow_pointer_width(self):
         for configuration in ('Debug', 'Release'):
-            for target_os, architecture, native in (('windows', 'x86', False),
-                                                     ('windows', 'x64', True),
+            for target_os, architecture, native in (('windows', 'x64', True),
                                                      ('macos', 'arm64', True),
                                                      ('linux', 'x64', True)):
                 for target in ('hw_engine', 'swds', 'gameui'):
@@ -41,8 +40,7 @@ class PlatformSourceMembershipTests(unittest.TestCase):
     def test_macos_mouse_and_voice_backends_do_not_leak_to_other_platforms(self):
         for target in ('hw_engine', 'swds'):
             for configuration in ('Debug', 'Release'):
-                for target_os, architecture in (('windows', 'x86'), ('windows', 'x64'),
-                                                ('macos', 'arm64'), ('linux', 'x64')):
+                for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64'), ('linux', 'x64')):
                     with self.subTest(target=target, configuration=configuration, target_os=target_os):
                         data = query_target(ROOT, target, configuration, target_os, architecture)
                         sources = compiled_sources(data)
@@ -51,7 +49,7 @@ class PlatformSourceMembershipTests(unittest.TestCase):
                         self.assertEqual(str(ROOT / 'src/engine/voice_mixer_controls_coreaudio.cpp') in sources,
                                          target_os == 'macos')
                         self.assertEqual(str(ROOT / 'src/engine/native_mouse_windows.cpp') in sources,
-                                         target_os == 'windows' and architecture != 'x86')
+                                         target_os == 'windows')
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Requires the actual Apple Objective-C++ compiler')
     def test_runtime_defaults_do_not_inject_assertion_or_configuration_policy_into_objcxx(self):

@@ -12,7 +12,7 @@ CLIPBOARD = str(ROOT / 'src/common/TextEntryClipboard.cpp')
 reference = {}
 for configuration in ('Debug', 'Release'):
     for target_os, architecture in (('macos', 'arm64'), ('macos', 'x64'),
-                                    ('windows', 'x86'), ('windows', 'x64'), ('linux', 'x64')):
+                                    ('windows', 'x64'), ('linux', 'x64')):
         data = query_target(ROOT, 'swds', configuration, target_os, architecture)
         selected = {item['path']: item for item in data['sources'] if item['language']}
         expected = target_os == 'macos'
@@ -26,7 +26,7 @@ for configuration in ('Debug', 'Release'):
             assert exceptions[-1] == '-fexceptions', (configuration, options)
             assert '-ffp-model=precise' in options
             assert '-ffp-contract=off' in options
-        if target_os == 'windows' and architecture == 'x86':
+        if target_os == 'windows':
             reference[configuration] = {
                 'sources': [{key: item[key] for key in ('path', 'language', 'compile_options',
                                                         'include_directories', 'compile_definitions')}
@@ -37,5 +37,5 @@ for configuration in ('Debug', 'Release'):
     assert not any(item['path'] == TERMINAL and item['language'] for item in hardware['sources'])
 if len(sys.argv) > 1:
     before = json.loads(Path(sys.argv[1]).read_text())
-    assert reference == before, 'Reference Win32 CMake compiler recipe changed'
-print('PASS Apple terminal/clipboard ownership, exception policy and retained Win32 CMake recipes')
+    assert reference == before, 'Reference Windows CMake compiler recipe changed'
+print('PASS Apple terminal/clipboard ownership, exception policy and retained Windows CMake recipes')

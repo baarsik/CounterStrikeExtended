@@ -1,4 +1,4 @@
-# Included by the root before the Win32 runtime's platform gate. This entry point
+# Included by the root before the runtime's platform gate. This entry point
 # builds real native providers and their bounded ABI probe, not a partial game.
 include("${CSE_ROOT}/cmake/PlatformDefaults.cmake")
 project(CounterStrikeExtendedDependencies VERSION 0.1 LANGUAGES C CXX)
@@ -8,7 +8,6 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "^(Release|Debug)$")
 endif()
 set(CSE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime")
 include("${CSE_ROOT}/cmake/RuntimeTargets.cmake")
-set(CSE_SDL3_FROM_SOURCE ON)
 include("${CSE_ROOT}/cmake/SDL3Dependency.cmake")
 include("${CSE_ROOT}/cmake/Mpg123Dependency.cmake")
 add_executable(cse_dependency_probe "${CSE_ROOT}/tests/native/dependency_probe.c")

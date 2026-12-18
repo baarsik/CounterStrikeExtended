@@ -3,7 +3,6 @@
 
     python3 tools/build.py                     native Release build for this machine
     python3 tools/build.py --config Debug      Debug build
-    python3 tools/build.py --arch x86          Windows x86 build
     python3 tools/build.py -- -DCSE_BUILD_A3D=OFF
                                                extra arguments after -- go to the CMake configure step
 
@@ -27,14 +26,13 @@ ROOT = Path(__file__).resolve().parents[1]
 MINIMUM_PYTHON = (3, 9)
 MINIMUM_CMAKE = (3, 25)
 PRESETS = {
-    ("Windows", "x86"): "runtime-x86-{config}",
     ("Windows", "x64"): "runtime-windows-x64-{config}",
     ("Darwin", "arm64"): "runtime-macos-arm64-{config}",
 }
 DEFAULT_ARCHITECTURE = {"Windows": "x64", "Darwin": "arm64"}
 # vcvarsall.bat argument for each target; the x64 tools also run under emulation on ARM64 Windows.
-VCVARS_ARCHITECTURE = {"x86": "x86", "x64": "amd64"}
-VSCMD_TARGET = {"x86": "x86", "x64": "x64"}
+VCVARS_ARCHITECTURE = {"x64": "amd64"}
+VSCMD_TARGET = {"x64": "x64"}
 
 
 class BuildError(Exception):
@@ -200,9 +198,7 @@ def check_cmake(cmake, environment):
             *MINIMUM_CMAKE, output.splitlines()[0] if output else "unknown"))
 
 
-def runtime_location(architecture, configuration, build_directory):
-    if architecture == "x86":
-        return ROOT / ("output-debug" if configuration == "Debug" else "output")
+def runtime_location(configuration, build_directory):
     return build_directory / "runtime" / configuration
 
 
@@ -237,7 +233,7 @@ def main():
     if arguments.target:
         build += ["--target", arguments.target]
     run(build, environment)
-    log(f"Done. Runtime: {runtime_location(architecture, arguments.config, build_directory)}")
+    log(f"Done. Runtime: {runtime_location(arguments.config, build_directory)}")
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ class NativeDependencyTests(unittest.TestCase):
             report = audit_dependencies(installed, reference, ['freetype'], 'x64')
             self.assertEqual(len(report['binaries']), 2)
             self.assertEqual(report['packages']['freetype']['version'], '2.14.3')
+            self.assertEqual(len(report['packages']['freetype']['reference_prefixes']), 1)
             self.assertFalse(report['qualified'])
 
     def test_different_recipe_or_source_hash_rejected(self):
@@ -53,6 +54,17 @@ class NativeDependencyTests(unittest.TestCase):
                 (installed / 'share/freetype/vcpkg.spdx.json').write_text(json.dumps(changed))
                 with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'source|recipe'):
                     audit_dependencies(installed, reference, ['freetype'], 'x64')
+
+    def test_audited_prefix_is_never_its_own_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reference, installed, original = self.fixture(Path(directory))
+            changed = copy.deepcopy(original)
+            changed['files'][0]['checksums'][0]['checksumValue'] = 'c' * 64
+            (installed / 'share/freetype/vcpkg.spdx.json').write_text(json.dumps(changed))
+            report = audit_dependencies(installed, [installed / 'share'], ['freetype'], 'x64')
+            self.assertEqual(report['packages']['freetype']['reference_prefixes'], [])
+            with self.assertRaisesRegex(ValueError, 'source|recipe'):
+                audit_dependencies(installed, [installed / 'share', reference], ['freetype'], 'x64')
 
     def test_platform_binary_metadata_does_not_change_source_identity(self):
         with tempfile.TemporaryDirectory() as directory:

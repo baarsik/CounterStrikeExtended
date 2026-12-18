@@ -22,7 +22,7 @@ def main():
     options.output.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(ROOT / 'tools'))
     from cmake_inventory import query_targets
-    records = query_targets(ROOT, configuration='Release', target_os='windows', architecture='x86')
+    records = query_targets(ROOT, configuration='Release', target_os='windows', architecture='x64')
     database = json.loads(options.mac_database.read_text())
     owners = {record['target'] for record in records}
     assert len(owners) == 19

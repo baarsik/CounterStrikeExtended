@@ -16,7 +16,7 @@ An example wrapper, with paths supplied by the operator:
 ```powershell
 & 'C:\source\tools\qualification\invoke_game_probe.ps1' `
     -Game cstrike `
-    -RuntimeDirectory 'C:\source\output' `
+    -RuntimeDirectory 'C:\source\build\runtime-windows-x64-release\runtime\Release' `
     -GameDataDirectory 'C:\game-data\Half-Life' `
     -SandboxDirectory 'C:\qualification\cs-sandbox' `
     -EvidenceDirectory 'C:\qualification\evidence' `
@@ -49,7 +49,7 @@ Before launch, the probe clears prior `HalfLife*.webp` captures only in the owne
 sandbox's game directory. It copies new WebP captures to the evidence directory
 with the run prefix, preserving their original bytes.
 
-Compile the optional collector directly from an x86 MSVC developer environment:
+Compile the optional collector directly from an x64 MSVC developer environment:
 
 ```powershell
 cl /nologo /W4 /WX /EHsc /Fe:runtime_modules.exe tools/qualification/native/runtime_modules.cpp
@@ -125,8 +125,7 @@ python3 tools/qualification/audit_sdl3.py --output repository-audit.json reposit
 
 This scans retained source/CMake definitions and all tracked native artifacts, including
 optional targets, COFF import identities, ELF/Mach-O needed libraries, and active
-Windows library architecture. Retained x64 package tooling is inventoried separately
-from selected x86 runtime providers. Upstream SDL3 headers remain unmodified, including
+Windows library architecture. Upstream SDL3 headers remain unmodified, including
 `SDL_oldnames.h`; production must never opt into compatibility names. Original
 `docs/msbuild/upstream-manifests.zip` remains immutable historical evidence. SDL2
 platform providers and legacy prebuilt VGUI/control libraries have been removed.
@@ -168,14 +167,15 @@ providers, then overlays the complete source-built runtime:
 
 ```powershell
 python tools/qualification/audit_sdl3.py --output fixture-audit.json fixture `
-  --data C:\game-data\Half-Life --runtime C:\source\output `
+  --data C:\game-data\Half-Life --runtime C:\source\build\runtime-windows-x64-release\runtime\Release `
   --destination C:\qualification\sdl3-fixture --decisions overlay-decisions.json
 ```
 
 The destination must be empty and separate from sources. The report preserves
 hashes/reasons for exclusions, retained provider hashes, replacement paths, and
 all 16 source-built runtime output hashes plus SDL3.dll. It rejects SDL2/compatibility
-artifacts anywhere, non-x86 PEs, and unresolved non-system imports/delay imports,
+artifacts anywhere, runtime outputs and retained providers whose PE machine differs
+from `--architecture` (x64 by default), and unresolved non-system imports/delay imports,
 including dependencies of unused retained providers. System-import names are an
 explicit list/API-set families, not an arbitrary missing-DLL exemption. This is
 formal closure evidence; it does not execute providers or prove dynamically loaded
@@ -270,7 +270,7 @@ midpoints are labeled estimates, and JSON `null` upper bounds mean unbounded.
 Zero/slow frames stay in the distribution. Profiles include load/sign-on frames
 between the start marker and EOF. Rounded aggregate CLI timings remain separate.
 
-These are instrumented VM1 Windows x86-emulation measurements. Host profiling,
+These are instrumented VM1 Windows x64-emulation measurements. Host profiling,
 console logging and window observations cost time. Seven descriptive pairs provide
 no native-hardware prediction or statistical significance guarantee. PresentMon's
 sparse OpenGL/ComposedCopy GPU-GDI events are excluded from engine pacing claims;

@@ -85,9 +85,9 @@ Provider lifetime must outlast its consumers and serialized window calls.
 Component hidden-window and C++ consumer unload tests do not qualify full engine
 unload or physical camera behavior.
 
-`CSE_SDL3_FROM_SOURCE=ON` selects this provider. The pinned Win32 binary remains
-the default during reference qualification. Native dependency presets select
-the source provider. This is dependency compilation support, not game acceptance.
+Every runtime and dependency preset builds this provider; the pinned Win32 binary
+was removed with the Windows x86 runtime. This is dependency compilation support,
+not game acceptance.
 
 `CseSdl_SetCocoaGameplayShortcutsV1` is an additive, initially unused CSE export
 with keyboard contract version 1 and the existing Cocoa result values (only

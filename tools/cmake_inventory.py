@@ -60,7 +60,7 @@ def _arguments(configuration, target_os, architecture):
         raise ValueError('Configuration must be Debug or Release')
     if target_os not in ('windows', 'macos', 'linux'):
         raise ValueError('Unsupported target OS: ' + target_os)
-    if architecture not in ('x86', 'x64', 'arm64'):
+    if architecture not in ('x64', 'arm64'):
         raise ValueError('Unsupported architecture: ' + architecture)
 
 
@@ -185,7 +185,7 @@ def _query(root, configuration, target_os, architecture, diagnostics, signature)
         return sorted(targets, key=lambda record: record['target'])
 
 
-def query_targets(root=None, configuration='Release', target_os='windows', architecture='x86', diagnostics=False):
+def query_targets(root=None, configuration='Release', target_os='windows', architecture='x64', diagnostics=False):
     """Return isolated records; source membership/settings are evaluated by CMake."""
     _arguments(configuration, target_os, architecture)
     root = Path(root or ROOT).resolve()
@@ -193,7 +193,7 @@ def query_targets(root=None, configuration='Release', target_os='windows', archi
                                 _definition_signature(root)))
 
 
-def query_target(root, target, configuration='Release', target_os='windows', architecture='x86', diagnostics=False):
+def query_target(root, target, configuration='Release', target_os='windows', architecture='x64', diagnostics=False):
     for record in query_targets(root, configuration, target_os, architecture, diagnostics):
         if record['target'] == target:
             return record
@@ -204,7 +204,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--configuration', choices=('Debug', 'Release'), default='Release')
     parser.add_argument('--target-os', choices=('windows', 'macos', 'linux'), default='windows')
-    parser.add_argument('--architecture', choices=('x86', 'x64', 'arm64'), default='x86')
+    parser.add_argument('--architecture', choices=('x64', 'arm64'), default='x64')
     parser.add_argument('--diagnostics', action='store_true')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()

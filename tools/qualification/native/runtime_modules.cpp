@@ -1,4 +1,4 @@
-// Build in the x86 MSVC environment: cl /nologo /W4 /WX /EHsc runtime_modules.cpp
+// Build in the x64 MSVC environment: cl /nologo /W4 /WX /EHsc runtime_modules.cpp
 // Usage: runtime_modules.exe PID [UTF8-output-file]
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

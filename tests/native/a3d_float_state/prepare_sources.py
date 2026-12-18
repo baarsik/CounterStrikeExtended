@@ -13,8 +13,8 @@ output = Path(sys.argv[5]).resolve()
 sys.path.insert(0, str(root / "tools"))
 from cmake_inventory import query_target
 
-evaluated = query_target(root, "a3dapi", configuration=config, target_os="windows",
-                         architecture=architecture if architecture in ("x86", "x64") else "x64")
+# Windows runtime metadata exists for 64-bit targets only; ARM64 shares the x64 recipe.
+evaluated = query_target(root, "a3dapi", configuration=config, target_os="windows", architecture="x64")
 item = next(item for item in evaluated["sources"] if Path(item["path"]).name == "a2d.cpp")
 options = [value for value in item["compile_options"]
            if value in ("/Od", "/O1", "/O2", "/Ox", "/Oi", "/Oi-")
@@ -22,8 +22,6 @@ options = [value for value in item["compile_options"]
 assert next(value for value in reversed(options) if value in ("/Od", "/O1", "/O2", "/Ox")) == "/O2"
 assert next(value for value in reversed(options) if value.startswith("/fp:")) == "/fp:precise"
 assert next(value for value in reversed(options) if value in ("/Oi", "/Oi-")) == "/Oi"
-if architecture == "x86":
-    assert next(value for value in reversed(options) if value.startswith("/arch:")) == "/arch:IA32"
 output.mkdir(parents=True, exist_ok=True)
 (output / "selected_policy.cmake").write_text("set(CSE_A3D_SUBJECT_OPTIONS " + " ".join(options) + ")\n")
 (output / "selected_policy.json").write_text(json.dumps(item, indent=2) + "\n")

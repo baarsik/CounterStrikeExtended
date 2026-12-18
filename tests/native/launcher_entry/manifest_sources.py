@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'filesystem'))
 from manifest_sources import sources
 
 root = Path(sys.argv[1]).resolve()
-architecture = sys.argv[4] if len(sys.argv) > 4 else 'x86'
+architecture = sys.argv[4] if len(sys.argv) > 4 else 'x64'
 selected, evaluated = sources(root, sys.argv[2], 'launcher', architecture)
 standards = {value['properties']['CXX_STANDARD'] for value in evaluated.values()}
 if len(standards) != 1:

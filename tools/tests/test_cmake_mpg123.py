@@ -12,7 +12,7 @@ class Mpg123CMakeTests(unittest.TestCase):
     def test_engine_recipes_use_source_producer_for_each_platform_and_configuration(self):
         for target in ('hw_engine', 'swds'):
             for configuration in ('Debug', 'Release'):
-                for target_os, architecture in (('windows', 'x86'), ('macos', 'arm64')):
+                for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64')):
                     with self.subTest(target=target, configuration=configuration, target_os=target_os):
                         data = query_target(ROOT, target, configuration, target_os, architecture)
                         libraries = data['link_libraries']
