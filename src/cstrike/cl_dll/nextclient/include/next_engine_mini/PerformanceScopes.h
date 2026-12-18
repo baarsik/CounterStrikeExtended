@@ -12,7 +12,6 @@ class PerformanceMonitorInterface;
 namespace PerfStage {
 inline constexpr ncl_perf::PerfScopeId_t Radar = 0;
 inline constexpr ncl_perf::PerfScopeId_t RadarBackdrop = 1;
-inline constexpr ncl_perf::PerfScopeId_t RadarBackdropCapture = 2;
 inline constexpr ncl_perf::PerfScopeId_t RadarBatch = 3;
 inline constexpr ncl_perf::PerfScopeId_t RadarCapture = 4;
 inline constexpr ncl_perf::PerfScopeId_t RadarDraw = 5;

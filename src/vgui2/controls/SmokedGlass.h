@@ -19,13 +19,16 @@
 #include "vgui/ISurface.h"
 #include "vgui/IPanel.h"
 #include "vgui/IScheme.h"
+#include "vgui/ISystem.h"
 #include "../../public/vgui_background_controls.h"
+#include "../../public/vgui_glass_optics.h"
 #include "../../public/vgui_smoked_glass.h"
 
 namespace vgui2 {
 ISurface* surface();
 IPanel* ipanel();
 ISchemeManager* scheme();
+ISystem* system();
 class Menu;
 namespace smoked {
 
@@ -741,6 +744,73 @@ inline float Radius(Panel* panel, cse::ui::MaterialRole role) {
     return static_cast<float>(Pixels(radius));
 }
 
+// The selection plate of a Smoked menu. It glides between rows on springs and fades in and out instead of jumping
+// with the armed row; items paint only their pressed plate. Call from the menu's Paint, which runs after its glass
+// background and before its items.
+template<typename Item>
+void PaintMenuPlate(const Menu* menu, Item* armed) {
+    if (!cse::ui::ControlsSmokedGlass()) {
+        return;
+    }
+    const auto& metrics = MetricsOf(menu);
+    auto& plate = cse::ui::ControlsMenuPlates()[menu];
+    // A menu that was not painted for this long, such as one that was closed, opens with its plate in place.
+    constexpr double ResumeSeconds = 0.25;
+    const double now = system()->GetFrameTime();
+    const bool resumed = plate.painted > 0.0 && now >= plate.painted && now - plate.painted < ResumeSeconds;
+    const float seconds = resumed ? static_cast<float>(now - plate.painted) : 0.0f;
+    plate.painted = now;
+    const bool selectable = armed && armed->IsVisible() && armed->IsEnabled() && armed->IsArmed() &&
+        !MenuSeparator(armed);
+    const bool hovered = selectable && armed->IsCursorOver();
+    // Quiet menus fill the row under the mouse and mark keyboard focus with the bar alone, and a pressed row takes
+    // MenuPressed from its item; the other menus keep the plate and bar on the armed row, pressed or not.
+    const bool filled = selectable && (!metrics.quietFocus || (hovered && !armed->IsDepressed()));
+    const bool accented = selectable && !(metrics.quietFocus && hovered);
+    if (selectable) {
+        int x = 0;
+        int y = 0;
+        int wide = 0;
+        int tall = 0;
+        armed->GetBounds(x, y, wide, tall);
+        if (!resumed || (plate.opacity.Value() <= 0.0f && plate.accent.Value() <= 0.0f)) {
+            plate.top.Set(static_cast<float>(y));
+            plate.height.Set(static_cast<float>(tall));
+        } else {
+            plate.top.Step(static_cast<float>(y), cse::ui::SmoothSpring, seconds);
+            plate.height.Step(static_cast<float>(tall), cse::ui::SmoothSpring, seconds);
+        }
+        plate.x = x;
+        plate.wide = wide;
+    }
+    const auto fade = [&](cse::ui::Spring& spring, bool on) {
+        const float target = on ? 1.0f : 0.0f;
+        if (resumed) {
+            spring.Step(target, cse::ui::SnapSpring, seconds);
+        } else {
+            spring.Set(target);
+        }
+        return (std::clamp)(spring.Value(), 0.0f, 1.0f);
+    };
+    const float fill = fade(plate.opacity, filled);
+    const float accent = fade(plate.accent, accented);
+    const int top = static_cast<int>(std::lround(plate.top.Value()));
+    const int height = static_cast<int>(std::lround(plate.height.Value()));
+    const auto faded = [](cse::ui::Rgba color, float opacity) {
+        const Color base = ColorOf(color);
+        return Color(base.r(), base.g(), base.b(), static_cast<int>(std::lround(base.a() * opacity)));
+    };
+    if (fill > 0.0f) {
+        Fill(plate.x, top, plate.wide, height, static_cast<float>(Pixels(metrics.rowRadius)),
+            faded(cse::ui::Selection, fill));
+    }
+    if (accent > 0.0f) {
+        const int barInset = Pixels(metrics.accentBarInset);
+        Fill(plate.x, top + barInset, Pixels(cse::ui::MenuAccentBarWidth), height - barInset - barInset, 0,
+            faded(cse::ui::Accent, accent));
+    }
+}
+
 // Custom dialog shells retain their resource geometry and share the same material.
 inline void Decorations(std::initializer_list<Panel*> panels) {
     auto& visibility = cse::ui::ControlsDecorations();
@@ -776,11 +846,13 @@ inline void Surface(Panel* panel, const cse::ui::BackdropRect& local,
     // SmokedBackdrop is fully opaque, so popups cover the foreground controls behind them completely.
     static_assert(cse::ui::SmokedBackdrop.opacityTop == 1.0f && cse::ui::SmokedBackdrop.opacityBottom == 1.0f,
         "Smoked surfaces and popup menus rely on an opaque captured-world composite");
-    if (!style || !style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, Radius(panel, role))) {
+    const bool drawn = style && style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, Radius(panel, role));
+    if (!drawn) {
         const Color fallback = ColorOf(cse::ui::SurfaceFallback);
         Fill(local.x, local.y, bounds.width, bounds.height, Radius(panel, role), fallback);
     }
-    Fill(local.x, local.y, bounds.width, bounds.height, Radius(panel, role), ColorOf(cse::ui::Glaze));
+    const Color glaze = ColorOf(cse::ui::GlazeFor(drawn && cse::ui::LiquidGlass(style)));
+    Fill(local.x, local.y, bounds.width, bounds.height, Radius(panel, role), glaze);
     Outline(bounds.width, bounds.height, Radius(panel, role), ColorOf(cse::ui::Edge), local.x, local.y);
 }
 

@@ -28,7 +28,7 @@ class CHudRadarDialog : public vgui2::Frame {
 
   private:
     static constexpr int SliderCount = 4;
-    static constexpr int CheckCount = 10;
+    static constexpr int CheckCount = 9;
     void LoadValues(bool defaults);
     void ApplyValues();
     void UpdateControls();

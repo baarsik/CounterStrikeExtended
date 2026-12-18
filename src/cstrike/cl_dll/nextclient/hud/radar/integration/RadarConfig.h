@@ -22,8 +22,6 @@ struct RadarConfig {
     cvar_t* map_mask;
     cvar_t* map_smoothing{};
 
-    cvar_t* bg; // 0 black, 1 blurred backdrop
-
     cvar_t* health_size;
     cvar_t* name_size;
     cvar_t* allies; // 0 forces teammates through the line-of-sight gate

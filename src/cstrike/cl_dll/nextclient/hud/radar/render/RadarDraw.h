@@ -79,7 +79,6 @@ class RadarDrawContext {
     bool program_done_{};
     ncl_gl::Program mask_{};
     ncl_gl::Program prim_{};
-    ncl_gl::Program blur_{};
     ncl_math::ColorF fade_color_{};
     float fade_amt_{};
     ncl_math::Vector2 clip_center_{};
@@ -94,14 +93,6 @@ class RadarDrawContext {
     PrimBatch batch_{};
     int prim_region_{};
     RadarDrawStats stats_{};
-    GLuint bg_tex_{};
-    GLuint bg_fbo_{};
-    GLuint bg_small_{};
-    GLuint bg_small_fbo_{};
-    GLuint bg_temp_{};
-    GLuint bg_temp_fbo_{};
-    int bg_tex_w_{};
-    int bg_tex_h_{};
 
   public:
     explicit RadarDrawContext(radar::integration::Performance& performance) : performance_(performance) {}
@@ -185,7 +176,7 @@ class RadarDrawContext {
     void FlushPrims();
 
     // Flashbang wash: every radar primitive blends its color toward (r,g,b) by alpha/255,
-    // instead of an overlay fill, which haloed the blurred backdrop. Changing the fade flushes
+    // instead of an overlay fill, which haloed the backdrop. Changing the fade flushes
     // any pending marker batch, so queued markers keep the fade they were drawn under.
     void SetFade(ncl_math::Color color);
     void ClearFade();
@@ -196,6 +187,11 @@ class RadarDrawContext {
 
     // For the non-shader paths, which cannot read the fade uniform.
     ncl_math::Color ApplyFade(ncl_math::Color color);
+
+    // The flashbang wash, 0 (none) to 1 (the fade color alone).
+    float get_fade_amount() const {
+        return fade_amt_;
+    }
 
     void DrawTriangle(ncl_math::Vector2 p0, ncl_math::Vector2 p1, ncl_math::Vector2 p2, ncl_math::Color color);
 
@@ -212,13 +208,6 @@ class RadarDrawContext {
 
     void DrawCone(ncl_math::Vector2 apex, ncl_math::Vector2 dir, float length, float spread, ncl_math::Color color,
                   float peak_alpha);
-
-    // Captures the framebuffer, so it runs before the map and the markers. hud_w/hud_h are the HUD
-    // coordinate space (GetScreenInfo) the captured rect is scaled to the framebuffer through: taking
-    // that scale from the projection matrix instead gives a black backdrop under fullscreen and
-    // -stretchaspect, which render into an FBO.
-    bool DrawBlurBackground(float box_x, float box_y, float box_size, bool square, float darken, float alpha,
-                            float hud_w, float hud_h);
 
     // GL_CLAMP_TO_EDGE on the currently bound 2D texture: without it GL_LINEAR samples past the
     // tile edge and leaves transparent seams between adjacent overview tiles.
@@ -239,7 +228,4 @@ class RadarDrawContext {
     void AddShapeQuad(const ShapeParams& p, GLenum blend_src, GLenum blend_dst, ncl_math::Aabb2 quad);
     void EnsurePrograms();
     ncl_gl::Program& GetMaskProgram();
-    ncl_gl::Program& GetBlurProgram();
-    void InitEffectsGl(ncl_gl::Program& blur);
-    void ResetEffectsGl(bool release);
 };

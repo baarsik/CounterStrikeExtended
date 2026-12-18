@@ -28,6 +28,7 @@
 #include <SDL3/SDL.h>
 #include "../filesystem.h"
 #include "../../common/interface_language.h"
+#include "../../public/vgui_glass_optics.h"
 #include "../../public/vgui_style.h"
 #include "../ivideomode.h"
 #include "../vid.h"
@@ -88,6 +89,10 @@ cvar_t sdl_double_click_size = { "sdl_double_click_size", "2" };
 cvar_t sdl_double_click_time = { "sdl_double_click_time", "400" };
 cvar_t vgui_style = {
     const_cast<char*>(cse::ui::VGuiStyleCvar), const_cast<char*>("1"), FCVAR_ARCHIVE
+};
+// Smoked surfaces draw the liquid optics by default; 0 keeps the flat smoked composite.
+cvar_t vgui_glass_optics = {
+    const_cast<char*>(cse::ui::GlassOpticsCvar), const_cast<char*>("1"), FCVAR_ARCHIVE
 };
 
 static vgui2::Dar<vgui2::VPANEL> staticPopupList;
@@ -410,6 +415,7 @@ void BaseUISurface::Init( VPANEL embeddedPanel, IEngineSurface* engineSurface, I
 	Cvar_RegisterVariable( &sdl_double_click_size );
 	Cvar_RegisterVariable( &sdl_double_click_time );
     Cvar_RegisterVariable(&vgui_style);
+    Cvar_RegisterVariable(&vgui_glass_optics);
 
 	m_pChromeController = chromeController;
 	if ( m_pChromeController )

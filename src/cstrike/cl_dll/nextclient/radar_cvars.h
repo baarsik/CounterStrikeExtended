@@ -70,7 +70,6 @@ inline constexpr cvars::CvarDefinition kCvarDefinitions[] = {
     {"hud_radar_map_mode", "5", 1.0f, 6.0f, kArchiveFlag},
     {"hud_radar_map_mask", "1", 0.0f, 1.0f, kArchiveFlag},
     {"hud_radar_map_smoothing", "0", 0.0f, 1.0f, kArchiveFlag},
-    {"hud_radar_bg", "0", 0.0f, 1.0f, kArchiveFlag},
     {"hud_radar_health_size", "1.0", 0.3f, 4.0f, kArchiveFlag},
     {"hud_radar_name_size", "0.8", 0.6f, 2.0f, kArchiveFlag},
     // 1: show the teammates the server reveals, 0: gate teammates by line of sight like enemies.

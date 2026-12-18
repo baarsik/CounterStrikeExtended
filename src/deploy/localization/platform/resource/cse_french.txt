@@ -77,7 +77,6 @@
 
         "GameUI_HudRadarSettings" "Réglages du radar..."
         "GameUI_HudRadar_Advanced" "Avancé"
-        "GameUI_HudRadar_BlurBackground" "Arrière-plan flouté"
         "GameUI_HudRadar_Classic" "Classique"
         "GameUI_HudRadar_Defaults" "Par défaut"
         "GameUI_HudRadar_FullMap" "Carte complète (TAB)"

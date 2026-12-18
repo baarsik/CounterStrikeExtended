@@ -1,4 +1,5 @@
 #include "vgui_background_controls.h"
+#include "vgui_glass_optics.h"
 #include "vgui_smoked_glass.h"
 #include "vgui_style_service.h"
 #include <cassert>
@@ -44,6 +45,7 @@ double Contrast(cse::ui::Rgba text, const double surface[3]) {
 int CSE_ABI_CALL Style() { return cse::ui::SmokedTacticalGlassVGuiStyle; }
 bool CSE_ABI_CALL Draw(const cse::ui::BackdropRect*, const cse::ui::BackdropRect*,
     const cse::ui::BackdropStyle*, float) { return true; }
+int CSE_ABI_CALL Optics() { return cse::ui::LiquidGlassOptics; }
 cse::ui::StyleApi api{sizeof(api), cse::ui::StyleApiVersion, Style, Draw};
 void* Factory(const char* name, int*) {
     return std::strcmp(name, cse::ui::StyleInterface) == 0 ? &api : nullptr;
@@ -55,6 +57,16 @@ int main() {
     assert(QueryStyle(Factory) == &api && !QueryStyle(nullptr));
     api.size = 0;
     assert(!QueryStyle(Factory));
+    api.size = sizeof(api);
+    // Engines that predate GlassOptics still bind and keep the flat Glaze.
+    api.size = MinimumStyleApiSize;
+    assert(QueryStyle(Factory) == &api && !LiquidGlass(&api));
+    api.size = sizeof(api);
+    assert(!LiquidGlass(&api) && !LiquidGlass(nullptr));
+    api.GlassOptics = Optics;
+    assert(LiquidGlass(&api));
+    api.size = MinimumStyleApiSize;
+    assert(!LiquidGlass(&api));
     api.size = sizeof(api);
     assert(RoundedInset(100, 60, 8, 0.5f) > 4.0f);
     assert(RoundedInset(100, 60, 8, 30) == 0.0f);
@@ -78,6 +90,25 @@ int main() {
     assert(Contrast(Accent, brightest) >= TextContrastFloor);
     assert(Contrast(DisabledText, brightest) >= DisabledContrastFloor);
     assert(SmokedBackdropCeiling < 1.0f - SmokedBackdrop.darkness);
+    static_assert(LiquidGlaze.a < Glaze.a, "Liquid glass paints a thinner Glaze");
+    // The thinner liquid Glaze leaves room for a higher ceiling with the same contrast floors.
+    const double liquid = LiquidGlaze.a / ByteMaximum;
+    const double liquidCeiling = LiquidGlassCeiling * ByteMaximum;
+    static_assert(LiquidGlassCeiling > SmokedBackdropCeiling, "Liquid glass lets more of the scene through");
+    const double liquidBrightest[3]{liquidCeiling + (LiquidGlaze.r - liquidCeiling) * liquid,
+        liquidCeiling + (LiquidGlaze.g - liquidCeiling) * liquid,
+        liquidCeiling + (LiquidGlaze.b - liquidCeiling) * liquid};
+    assert(Contrast(Text, liquidBrightest) >= TextContrastFloor);
+    assert(Contrast(SecondaryText, liquidBrightest) >= TextContrastFloor);
+    assert(Contrast(Accent, liquidBrightest) >= TextContrastFloor);
+    assert(Contrast(DisabledText, liquidBrightest) >= DisabledContrastFloor);
+    assert(GlassCeilingFor(true) == LiquidGlassCeiling && GlassCeilingFor(false) == SmokedBackdropCeiling);
+    const BackdropStyle clear = GlassBackdropFor(SmokedBackdrop, true);
+    assert(clear.darkness == LiquidGlassDarkness && clear.darkness < SmokedBackdrop.darkness);
+    assert(clear.opacityTop == SmokedBackdrop.opacityTop && clear.opacityBottom == SmokedBackdrop.opacityBottom);
+    assert(GlassBackdropFor(SmokedBackdrop, false).darkness == SmokedBackdrop.darkness);
+    assert(LiquidGlassCeiling < 1.0f - clear.darkness);
+    assert(&GlazeFor(true) == &LiquidGlaze && &GlazeFor(false) == &Glaze);
     constexpr int CompactHeight = 480;
     constexpr int ReferenceHeight = 1080;
     constexpr int UltraHighHeight = 2160;

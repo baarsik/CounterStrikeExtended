@@ -27,7 +27,12 @@ struct RadarUniforms {
     float4 color;
     float4 alpha;
     float4 depth;
-
+    // Smoked glass composite only (GlassVertex and GlassFragment).
+    float4 glassRect; // surface x, y, width, height
+    float4 glassShape; // corner radius, corner exponent, surface width, surface height
+    float4 glassOptics; // bevel, refraction, dispersion, rim
+    float4 glassTone; // tint, ceiling (0 for none), frost, liquid (0 or 1)
+    float4 glassFade; // opacity at the top, opacity at the bottom, rim width, unused
 };
 vertex RadarVarying RadarVertex(RadarVertexIn input [[stage_in]], constant RadarUniforms& u [[buffer(0)]]) {
     RadarVarying out;
@@ -451,4 +456,148 @@ fragment float4 NightVisionComposite(RadarVarying input [[stage_in]], constant R
     float noise = (NightVisionHash(float3(pixel, u.alpha.y)) - kNightVisionCenter) * 2.0f;
     toned = clamp(toned + noise * NightVisionGrainShape(toned, gain, u) * u.color.w, 0.0f, 1.0f);
     return float4(NightVisionRamp(toned, u) * NightVisionVignette(uv, u), 1);
+}
+
+// Smoked Tactical Glass composite. Mirrors vgui_glass_optics.h (ported from rust-glass, MIT; see
+// LICENSES/MIT.txt) and the OpenGL program in vgui_background_blur_gl.cpp.
+// Policy constants that have no uniform slot; each names the C++ constant it mirrors.
+constant float3 kGlassLuma = float3(0.299f, 0.587f, 0.114f); // GlassLumaRed, GlassLumaGreen, GlassLumaBlue
+constant int kGlassMeasureGrid = 8; // GlassMeasureGrid
+constant float kGlassEdgeGain = 2.5f; // GlassEdgeGain
+constant float kGlassEdgeCeiling = 0.6f; // GlassEdgeCeiling
+constant float kGlassExposureSpread = 1.5f; // GlassExposureSpread
+constant float kGlassMinimumBrightness = 1.0e-3f; // MinimumGlassBrightness
+constant float kGlassShadowShare = 0.25f; // GlassShadowShare
+constant float kGlassVibrancy = 1.4f; // GlassVibrancy
+constant float2 kGlassLight = float2(-0.6f, -0.8f); // GlassLightX, GlassLightY
+constant float kGlassRimAmbient = 0.3f; // GlassRimAmbient
+constant float kGlassRimBackGlint = 0.3f; // GlassRimBackGlint
+constant float kGlassRimDarkScale = 1.25f; // GlassRimDarkScale
+constant float kGlassRimBrightScale = 0.6f; // GlassRimBrightScale
+constant float kGlassRimBrightMean = 0.5f; // GlassRimBrightMean
+constant float3 kGlassRimColor = float3(235.0f, 232.0f, 226.0f) / 255.0f; // Text
+
+struct GlassVarying {
+    float4 position [[position]];
+    float2 screen;
+    // Mean and standard deviation of the backdrop luminance behind the whole surface.
+    float2 backdrop [[flat]];
+};
+
+// GlassSquircle: x = signed distance, yz = outward normal.
+float3 GlassSquircle(float2 p, float2 halfSize, float radius, float power) {
+    float r = max(min(radius, min(halfSize.x, halfSize.y)), 1.0e-3f);
+    float2 s = select(float2(-1.0f), float2(1.0f), p >= 0.0f);
+    float2 q = abs(p) - (halfSize - r);
+    if (q.x > 0.0f && q.y > 0.0f) {
+        float2 u = q / r;
+        float l = pow(pow(u.x, power) + pow(u.y, power), 1.0f / power);
+        float k = pow(l, 1.0f - power);
+        float2 g = float2(pow(u.x, power - 1.0f), pow(u.y, power - 1.0f)) * k / r;
+        float gl = max(length(g), 1.0e-5f);
+        return float3((l - 1.0f) / gl, s * g / gl);
+    }
+    float2 e = q - r;
+    if (e.x > e.y) {
+        return float3(e.x, s.x, 0.0f);
+    }
+    return float3(e.y, 0.0f, s.y);
+}
+
+// The measurement runs per vertex: every vertex of the surface quad reads the same grid of the coarse level.
+vertex GlassVarying GlassVertex(RadarVertexIn input [[stage_in]], constant RadarUniforms& u [[buffer(0)]],
+    texture2d<float> coarse [[texture(0)]], sampler sampling [[sampler(0)]]) {
+    GlassVarying out;
+    out.position = float4(input.position * u.transform.xy + u.transform.zw, 0, 1);
+    out.screen = input.position;
+    float2 surface = max(u.glassShape.zw, float2(1.0f));
+    float mean = 0.0f;
+    float square = 0.0f;
+    for (int y = 0; y < kGlassMeasureGrid; ++y) {
+        for (int x = 0; x < kGlassMeasureGrid; ++x) {
+            float2 cell = (float2(x, y) + 0.5f) / float(kGlassMeasureGrid);
+            float2 p = u.glassRect.xy + u.glassRect.zw * cell;
+            float luma = dot(coarse.sample(sampling, p / surface, level(0.0f)).rgb, kGlassLuma);
+            mean += luma;
+            square += luma * luma;
+        }
+    }
+    float count = float(kGlassMeasureGrid * kGlassMeasureGrid);
+    mean /= count;
+    out.backdrop = float2(mean, sqrt(max(square / count - mean * mean, 0.0f)));
+    return out;
+}
+
+// GlassBend
+float GlassBend(float face) {
+    float rim = 1.0f - clamp(face, 0.0f, 1.0f);
+    return 1.0f - sqrt(max(0.0f, 1.0f - rim * rim));
+}
+
+fragment float4 GlassFragment(GlassVarying input [[stage_in]], constant RadarUniforms& u [[buffer(0)]],
+    texture2d<float> sharp [[texture(0)]], sampler sharpSampling [[sampler(0)]],
+    texture2d<float> coarse [[texture(1)]], sampler coarseSampling [[sampler(1)]]) {
+    float2 p = input.screen;
+    float2 halfSize = u.glassRect.zw * 0.5f;
+    float3 field = GlassSquircle(p - (u.glassRect.xy + halfSize), halfSize, u.glassShape.x, u.glassShape.y);
+    // One device pixel of coverage ramp at any surface-to-drawable scale.
+    float coverage = clamp(0.5f - field.x / max(fwidth(field.x), 1.0e-3f), 0.0f, 1.0f);
+    if (coverage <= 0.0f) {
+        discard_fragment();
+    }
+    // BackdropOpacity
+    float position = clamp((p.y - u.glassRect.y) / max(u.glassRect.w, 1.0f), 0.0f, 1.0f);
+    float alpha = coverage * mix(u.glassFade.x, u.glassFade.y, position * position * (3.0f - 2.0f * position));
+    float2 surface = max(u.glassShape.zw, float2(1.0f));
+    float tint = u.glassTone.x;
+    float ceiling = u.glassTone.y;
+    float3 rgb;
+    if (u.glassTone.w < 0.5f) {
+        rgb = sharp.sample(sharpSampling, p / surface).rgb * tint;
+        if (ceiling > 0.0f) {
+            rgb = min(rgb, float3(ceiling));
+        }
+        return float4(rgb, alpha);
+    }
+    float depth = max(-field.x, 0.0f);
+    float face = clamp(depth / max(u.glassOptics.x, 1.0e-3f), 0.0f, 1.0f);
+    float2 normal = field.yz;
+    float2 inward = -normal * (GlassBend(face) * u.glassOptics.y);
+    float dispersion = u.glassOptics.z;
+    float3 refracted = float3(
+        sharp.sample(sharpSampling, (p + inward * (1.0f + dispersion)) / surface).r,
+        sharp.sample(sharpSampling, (p + inward) / surface).g,
+        sharp.sample(sharpSampling, (p + inward * (1.0f - dispersion)) / surface).b);
+    float3 frosted = coarse.sample(coarseSampling, p / surface).rgb;
+    float3 blended = mix(refracted, frosted, u.glassTone.z * face);
+    // GlassVibrancy
+    float3 backdrop = max(mix(float3(dot(blended, kGlassLuma)), blended, kGlassVibrancy), 0.0f);
+    // GlassExposureFor and GlassFace
+    float2 measured = input.backdrop;
+    float3 faceColor = backdrop * tint;
+    if (ceiling > 0.0f) {
+        float spread = kGlassExposureSpread * measured.y;
+        float bright = max(measured.x + spread, kGlassMinimumBrightness);
+        float gain = min(tint, ceiling / bright);
+        float slope = clamp(ceiling * (1.0f - kGlassShadowShare) / max(2.0f * spread, kGlassMinimumBrightness),
+            gain, tint);
+        // The exposure maps luminance; the colour is scaled as a whole, with no channel past the ceiling, so
+        // clipping never shifts its hue.
+        float luma = max(dot(backdrop, kGlassLuma), kGlassMinimumBrightness);
+        float target = clamp(min(luma * tint, ceiling + (luma - bright) * slope), 0.0f, ceiling);
+        float peak = max(max(backdrop.r, backdrop.g), max(backdrop.b, kGlassMinimumBrightness));
+        faceColor = backdrop * min(target / luma, ceiling / peak);
+    }
+    float edgeCeiling = ceiling > 0.0f ? max(kGlassEdgeCeiling, ceiling) : 1.0f;
+    float3 edgeColor = min(backdrop * min(1.0f, tint * kGlassEdgeGain), float3(edgeCeiling));
+    float band = 1.0f - face;
+    rgb = mix(faceColor, edgeColor, band);
+    // GlassRimScale
+    float rimScale = mix(kGlassRimDarkScale, kGlassRimBrightScale,
+        clamp(measured.x / kGlassRimBrightMean, 0.0f, 1.0f));
+    float facing = dot(normal, normalize(kGlassLight));
+    float rim = u.glassOptics.w * rimScale * exp(-depth / max(u.glassFade.z, 1.0e-3f)) *
+        (kGlassRimAmbient + (1.0f - kGlassRimAmbient) * max(facing, 0.0f) + kGlassRimBackGlint * max(-facing, 0.0f));
+    rgb = min(rgb + kGlassRimColor * rim, float3(1.0f));
+    return float4(rgb, alpha);
 }

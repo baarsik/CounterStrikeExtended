@@ -3,6 +3,7 @@
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
 #include "vgui_background_blur_gl.h"
+#include "../public/vgui_glass_optics.h"
 
 #include <array>
 #include <cstdio>
@@ -325,6 +326,110 @@ void ExerciseCeiling() {
     Require(glGetError() == GL_NO_ERROR, "Ceiling path must not generate GL errors");
     blur.Shutdown();
 }
+
+// A linked program the caller leaves bound across the glass draw that first builds the glass program.
+GLuint CallerProgram() {
+    const auto createShader = reinterpret_cast<PFNGLCREATESHADERPROC>(SDL_GL_GetProcAddress("glCreateShader"));
+    const auto shaderSource = reinterpret_cast<PFNGLSHADERSOURCEPROC>(SDL_GL_GetProcAddress("glShaderSource"));
+    const auto compileShader = reinterpret_cast<PFNGLCOMPILESHADERPROC>(SDL_GL_GetProcAddress("glCompileShader"));
+    const auto createProgram = reinterpret_cast<PFNGLCREATEPROGRAMPROC>(SDL_GL_GetProcAddress("glCreateProgram"));
+    const auto attachShader = reinterpret_cast<PFNGLATTACHSHADERPROC>(SDL_GL_GetProcAddress("glAttachShader"));
+    const auto linkProgram = reinterpret_cast<PFNGLLINKPROGRAMPROC>(SDL_GL_GetProcAddress("glLinkProgram"));
+    const auto getProgram = reinterpret_cast<PFNGLGETPROGRAMIVPROC>(SDL_GL_GetProcAddress("glGetProgramiv"));
+    Require(createShader && shaderSource && compileShader && createProgram && attachShader && linkProgram &&
+        getProgram, "Shader entry points required");
+    const char* vertexText = "void main() { gl_Position = ftransform(); }";
+    const char* fragmentText = "void main() { gl_FragColor = vec4(1.0); }";
+    const GLuint vertex = createShader(GL_VERTEX_SHADER);
+    shaderSource(vertex, 1, &vertexText, nullptr);
+    compileShader(vertex);
+    const GLuint fragment = createShader(GL_FRAGMENT_SHADER);
+    shaderSource(fragment, 1, &fragmentText, nullptr);
+    compileShader(fragment);
+    const GLuint program = createProgram();
+    attachShader(program, vertex);
+    attachShader(program, fragment);
+    linkProgram(program);
+    GLint linked = GL_FALSE;
+    getProgram(program, GL_LINK_STATUS, &linked);
+    Require(linked == GL_TRUE, "Caller program must link");
+    return program;
+}
+
+int Gray(const std::vector<unsigned char>& pixels, int x, int y) {
+    const auto* pixel = &pixels[((Height - 1 - y) * Width + x) * Channels];
+    return (pixel[0] + pixel[1] + pixel[2]) / 3;
+}
+
+// The shader composite: an anti-aliased outline in both materials, and the liquid rim over a lit face that keeps the
+// Smoked ceiling. Caller texture units and program survive the draw.
+void ExerciseGlass() {
+    constexpr int CeilingByte = 48;
+    constexpr float PanelRadius = 12.0f;
+    constexpr cse::ui::BackdropRect Panel{16, 16, 96, 64};
+    constexpr cse::ui::BackdropStyle Black{1, 1, 1};
+    Scene();
+    glClearColor(1, 1, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    cse::ui::BackgroundBlur blur;
+    const cse::ui::BackdropRect screen{0, 0, Width, Height};
+    const auto flat = cse::ui::GlassMaterialFor(false, Panel.width, Panel.height, Height);
+    blur.Draw(Panel, screen, Width, Height, Black, PanelRadius, 0.0f, &flat);
+    blur.BeginFrame();
+    Require(blur.Capture(0, 0, Width, Height), "Glass surface must request the shared scene");
+    const auto activeTexture = reinterpret_cast<PFNGLACTIVETEXTUREPROC>(SDL_GL_GetProcAddress("glActiveTexture"));
+    Require(activeTexture != nullptr, "Active texture entry point required");
+    GLuint callerTexture = 0;
+    glGenTextures(1, &callerTexture);
+    activeTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, callerTexture);
+    const auto useProgram = reinterpret_cast<PFNGLUSEPROGRAMPROC>(SDL_GL_GetProcAddress("glUseProgram"));
+    const auto deleteProgram = reinterpret_cast<PFNGLDELETEPROGRAMPROC>(SDL_GL_GetProcAddress("glDeleteProgram"));
+    Require(useProgram && deleteProgram, "Program entry points required");
+    const GLuint callerProgram = CallerProgram();
+    useProgram(callerProgram);
+    Require(blur.Draw(Panel, screen, Width, Height, Black, PanelRadius, 0.0f, &flat), "Flat glass must composite");
+    GLint active = 0;
+    GLint bound = 0;
+    GLint program = -1;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    Require(active == GL_TEXTURE1 && bound == static_cast<GLint>(callerTexture) &&
+        program == static_cast<GLint>(callerProgram),
+        "Glass must restore the caller's texture unit, binding and program, also when it builds its program");
+    useProgram(0);
+    deleteProgram(callerProgram);
+    activeTexture(GL_TEXTURE0);
+    const auto outline = Pixels();
+    Require(Gray(outline, 64, 48) <= 2, "Flat glass face must be opaque");
+    Require(Gray(outline, 16, 16) >= 253, "The corner outside the arc must keep the scene");
+    int blended = 0;
+    for (int y = 16; y < 28; ++y) {
+        for (int x = 16; x < 28; ++x) {
+            const int gray = Gray(outline, x, y);
+            blended += gray > 16 && gray < 239;
+        }
+    }
+    constexpr int MinimumBlended = 6;
+    Require(blended >= MinimumBlended, "Glass corners must be anti-aliased");
+    glClearColor(0.25f, 0.25f, 0.25f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    blur.BeginFrame();
+    Require(blur.Capture(0, 0, Width, Height), "Liquid glass must capture");
+    const auto liquid = cse::ui::GlassMaterialFor(true, Panel.width, Panel.height, Height);
+    Require(blur.Draw(Panel, screen, Width, Height, cse::ui::SmokedBackdrop, PanelRadius,
+        cse::ui::SmokedBackdropCeiling, &liquid), "Liquid glass must composite");
+    const auto lit = Pixels();
+    const int top = Gray(lit, 64, 16);
+    const int face = Gray(lit, 64, 48);
+    constexpr int MinimumLift = 15;
+    Require(top >= face + MinimumLift, "The lit rim must be brighter than the face");
+    Require(face <= CeilingByte + 2, "The liquid face must keep the Smoked ceiling");
+    glDeleteTextures(1, &callerTexture);
+    Require(glGetError() == GL_NO_ERROR, "Glass must not generate GL errors");
+    blur.Shutdown();
+}
 } // namespace
 
 int main() {
@@ -341,12 +446,13 @@ int main() {
         ExerciseCallerState();
         ExerciseRoundedSurface();
         ExerciseCeiling();
+        ExerciseGlass();
         ExerciseFramebuffer(false);
         ExerciseFramebuffer(true);
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();
-        std::puts("Backdrop pixels, gradient, clipping, foreground, ceiling, demand and lifecycle passed");
+        std::puts("Backdrop pixels, gradient, clipping, foreground, ceiling, glass, demand and lifecycle passed");
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

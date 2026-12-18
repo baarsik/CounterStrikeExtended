@@ -1,6 +1,7 @@
 #include "vgui_background_effects.h"
 #include "vgui_background_blur_gl.h"
 #include "../public/vgui_background_effects.h"
+#include "../public/vgui_glass_optics.h"
 #include "../public/vgui_smoked_glass.h"
 #include "../public/vgui_style_service.h"
 #include "../public/vgui_style.h"
@@ -58,6 +59,14 @@ int CSE_ABI_CALL CurrentStyle() {
     return Cvar_VariableValue(VGuiStyleCvar) > 0.0f ? SmokedTacticalGlassVGuiStyle : OriginalVGuiStyle;
 }
 
+bool LiquidGlassEnabled() {
+    return Cvar_VariableValue(GlassOpticsCvar) > 0.0f;
+}
+
+int CSE_ABI_CALL GlassOptics() {
+    return LiquidGlassEnabled() ? LiquidGlassOptics : FlatGlassOptics;
+}
+
 bool CSE_ABI_CALL DrawSurface(const BackdropRect* bounds, const BackdropRect* clip,
     const BackdropStyle* style, float radius) {
     if (!bounds || !clip || !style || (!render::UsingMetal() && !render::LegacyIndexedDrawingAllowed())) {
@@ -67,15 +76,20 @@ bool CSE_ABI_CALL DrawSurface(const BackdropRect* bounds, const BackdropRect* cl
     int height = 0;
     g_BaseUISurface.GetScreenSize(width, height);
     g_BaseUISurface.DrawFlushText();
+    const bool liquid = LiquidGlassEnabled();
+    const GlassMaterial material = GlassMaterialFor(liquid, static_cast<float>(bounds->width),
+        static_cast<float>(bounds->height), height);
+    const BackdropStyle backdrop = GlassBackdropFor(*style, liquid);
+    const float ceiling = GlassCeilingFor(liquid);
 #if defined(CSE_ENABLE_METAL)
     if (render::UsingMetal()) {
-        return DrawMetalBackground(*bounds, *clip, width, height, *style, radius, SmokedBackdropCeiling);
+        return DrawMetalBackground(*bounds, *clip, width, height, backdrop, radius, ceiling, &material);
     }
 #endif
-    return backgroundBlur.Draw(*bounds, *clip, width, height, *style, radius, SmokedBackdropCeiling);
+    return backgroundBlur.Draw(*bounds, *clip, width, height, backdrop, radius, ceiling, &material);
 }
 
-StyleApi styleApi{sizeof(StyleApi), StyleApiVersion, CurrentStyle, DrawSurface};
+StyleApi styleApi{sizeof(StyleApi), StyleApiVersion, CurrentStyle, DrawSurface, GlassOptics};
 
 void* CreateStyle() {
     return &styleApi;

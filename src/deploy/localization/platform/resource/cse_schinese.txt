@@ -77,7 +77,6 @@
 
         "GameUI_HudRadarSettings" "雷达设置..."
         "GameUI_HudRadar_Advanced" "高级"
-        "GameUI_HudRadar_BlurBackground" "模糊背景"
         "GameUI_HudRadar_Classic" "经典"
         "GameUI_HudRadar_Defaults" "恢复默认"
         "GameUI_HudRadar_FullMap" "完整地图（TAB）"

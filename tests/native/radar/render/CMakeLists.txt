@@ -3,7 +3,7 @@ set(CSE_SDL3_LIBRARY "" CACHE FILEPATH "Existing SDL3 runtime library for real r
 if(NOT EXISTS "${CSE_SDL3_LIBRARY}")
     message(FATAL_ERROR "CSE_RADAR_GL_TESTS requires CSE_SDL3_LIBRARY pointing to the existing SDL3 runtime library")
 endif()
-set(shader_names radar.vert radar_backdrop.frag radar_mask.frag radar_prim.frag radar_prim.vert)
+set(shader_names radar.vert radar_mask.frag radar_prim.frag radar_prim.vert)
 set(shader_index 0)
 foreach(shader IN LISTS shader_names)
     file(READ "${RADAR_ROOT}/shaders/${shader}" CSE_RADAR_SHADER_${shader_index})

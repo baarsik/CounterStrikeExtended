@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../../public/vgui_glass_optics.h"
 #include "../../../../public/vgui_smoked_glass.h"
 #include "../../../../public/vgui_style_service.h"
 #include "VGUI_Panel.h"
@@ -86,7 +87,7 @@ void Background(vgui::Panel* panel, bool material, cse::ui::Rgba color, Paint pa
         Fill(width, height, radius, material ? cse::ui::SurfaceFallback : color, paint);
     }
     if (material) {
-        Fill(width, height, radius, cse::ui::Glaze, paint);
+        Fill(width, height, radius, cse::ui::GlazeFor(drawn && cse::ui::LiquidGlass(Style())), paint);
     }
     if (material || panel->hasFocus()) {
         const auto edge = panel->hasFocus() ? cse::ui::Accent : cse::ui::Edge;

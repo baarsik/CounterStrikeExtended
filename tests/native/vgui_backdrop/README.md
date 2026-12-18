@@ -34,6 +34,12 @@ original coordinates under parent clipping. The legacy style fixture compiles th
 background owner, material helper and HL scoreboard hover painter; local-player/team, fading killer and
 mute-hover RGB/inverse-alpha survive styling, while literal foreground colors stay producer-owned.
 
+`vgui-glass-policy` pins the glass outline to `RoundedInset` with unit normals, the bevel inside the window
+inset, the exposure gain under the tint and at the ceiling, and the spring: a first step that snaps, the same
+motion at 60 and 240 frames a second, overshoot only when underdamped, rest on the target, long frames and
+non-finite targets. The real-GL glass case runs the GLSL composite: anti-aliased corners, a lit rim over a
+face under the ceiling, and restored texture units, binding and program.
+
 The native Options fixture in `tests/native/server_browser_ui` also exercises Original ↔ Smoked Tactical
 Glass through the real settings page and shared controls under ASan/UBSan. It checks the renamed option,
 retained open-page/selection/input, absence of Original material requests, restoration of original colors,

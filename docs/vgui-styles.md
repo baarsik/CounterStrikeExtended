@@ -61,6 +61,27 @@ Smoked keeps the Original's layouts and resources, and redraws them as a modern 
   and radio buttons are drawn rather than bitmaps, scroll bars are a floating pill thumb, list headers are one
   flat row, and the dialog's default button is filled with the accent.
 
+### Glass optics
+
+The blurred backdrop behind Smoked panels is composited by a shader on both renderers: Metal, and OpenGL on
+Windows and with `-gl`. `vgui_glass_optics` (archived, default `1`) picks its material:
+
+| `vgui_glass_optics` | Material |
+| --- | --- |
+| `0` | Flat smoked glass: the blurred scene tinted and clamped to the Smoked contrast ceiling. |
+| `1` | Liquid glass. Along a bevel inside the outline the backdrop is refracted towards the edge, with red, green and blue bent by slightly different amounts, and a rim light from the upper left traces the outline. The face is clearer than flat smoke: it darkens the scene less, saturates its colours, paints a thinner glaze and allows a slightly brighter ceiling, which the thinner glaze keeps within the same text contrast floors. Over bright scenes the face keeps the scene's contrast and hue and lowers its level instead of scaling it into the ceiling, so the backdrop stays recognisable, and the rim is stronger over dark scenes. |
+
+In both materials the outline is a signed distance field, so the corners of the composite are anti-aliased
+and follow the same circular arcs that VGUI paints the glaze and edge with. The bevel and rim widths scale
+with the screen height, and stay inside the 16-pixel window inset, so window text sits on the even face.
+
+Menus and combo lists draw their selection plate and accent bar once per menu and glide them between rows
+with a spring instead of jumping, at the same speed at any frame rate.
+
+The shape, exposure, optics and spring math are adapted from
+[rust-glass](https://github.com/MasterKPG/rust-glass) at `92ca11a5`, under the
+[MIT License](../LICENSES/MIT.txt).
+
 ### Changes by area
 
 | Area | Before | After |
@@ -73,6 +94,7 @@ Smoked keeps the Original's layouts and resources, and redraws them as a modern 
 | Tooltips | A translucent selection tint, with wrapped lines starting one space in. Single-line tooltips, such as server list column hints, were clipped. | An opaque rounded plate with body text and padding on every side. Wrapped lines start at their word, and single-line tooltips fit their text. |
 | Options pages | Labels and controls followed the Original pixel grid, numeric fields showed `%f` zeros, and Sound kept the gap of the hidden HEV volume. | Body text throughout, trimmed numbers, the Sound gap closed with its labels on one edge, the key bindings list fills its page, the key-capture cell is a focused field, and the microphone test is a capsule meter. |
 | HUD radar settings | Value labels started against the larger Smoked slider knob. | Values end at the dialog edge. |
+| HUD radar | A black backdrop, or with `hud_radar_bg 1` a separate, darker blur that did not match the panels. | The radar sits on the same glass as the other panels, in its own round or square shape, and fades with `hud_radar_opacity` and flashbangs. `hud_radar_bg` is gone. Original keeps the black backdrop. |
 | Server browser | Footer actions clipped their captions, and the filter summary could overlap them. | Footer actions fit their captions, the summary takes the remaining space, and the window opens large enough for Smoked text. The right-click menu uses compact rows. |
 | Add server dialog | The prompt sat on the header rule. The actions were a column of small-font buttons beside a larger Cancel, and the dialog opened off-centre. | A form: prompt and full-width address field under the header, examples in the secondary colour, and one row of actions with the primary action trailing. It opens centred on the browser and stays centred as test results expand it. |
 | Server password dialog | The title was cut ("Сервер требует п..."), the server name overlapped the header rule, and the request was clipped. | The dialog widens for its text. Name and request sit under the header, the field sits beside its label, and Connect trails Cancel. |

@@ -2,6 +2,7 @@
 
 #include "vgui_background_effects.h"
 #include "vgui_style_service.h"
+#include "vgui_spring.h"
 #include "vgui_style.h"
 #include <map>
 #include <string>
@@ -78,6 +79,20 @@ inline std::map<const void*, ButtonTextInsets>& ControlsButtonTextInsets() {
     static std::map<const void*, ButtonTextInsets> insets;
     return insets;
 }
+// The Smoked highlight plate of a menu, which glides between rows on springs. Positions are menu pixels.
+struct MenuPlate {
+    Spring top;
+    Spring height;
+    Spring opacity; // the Selection fill
+    Spring accent;  // the Accent bar on the leading edge
+    int x = 0;
+    int wide = 0;
+    double painted = 0.0; // frame time of the last paint; 0 before the first
+};
+inline std::map<const void*, MenuPlate>& ControlsMenuPlates() {
+    static std::map<const void*, MenuPlate> plates;
+    return plates;
+}
 inline bool MenuVisibleRequest(const void* panel, bool state) {
     auto row = ControlsMenuRows().find(panel);
     if (row != ControlsMenuRows().end()) {
@@ -141,6 +156,7 @@ inline void ForgetControlStyle(const void* panel) {
     ControlsMenuFonts().erase(panel);
     ControlsTextPadding().erase(panel);
     ControlsButtonTextInsets().erase(panel);
+    ControlsMenuPlates().erase(panel);
 }
 
 inline const BackgroundEffectsApi*& ControlsBackgroundEffects() {
@@ -159,6 +175,7 @@ inline void BindBackgroundEffects(CreateInterfaceFn* factories, int count) {
     ControlsSeparators().clear();
     ControlsMenuRows().clear();
     ControlsMenuLimits().clear();
+    ControlsMenuPlates().clear();
     ++ControlsGeneration();
     for (int index = 0; index < count; ++index) {
         if (!effects) {
@@ -180,6 +197,7 @@ inline void ClearBackgroundEffects() {
     ControlsSeparators().clear();
     ControlsMenuRows().clear();
     ControlsMenuLimits().clear();
+    ControlsMenuPlates().clear();
     ++ControlsGeneration();
 }
 

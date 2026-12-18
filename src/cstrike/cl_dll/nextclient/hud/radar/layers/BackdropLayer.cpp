@@ -13,6 +13,7 @@
 #include <ncl_math/clip.h>
 #include <ncl_math/color.h>
 #include "radar_cvars.h"
+#include "hud_glass.h"
 
 #include "hud/radar/integration/RadarConfig.h"
 #include "hud/radar/render/RadarDraw.h"
@@ -22,6 +23,8 @@
 namespace {
 constexpr cvars::CvarDefinition kOpacityCvar = radar::FindCvar("hud_radar_opacity");
 static_assert(kOpacityCvar.name);
+
+constexpr float kColorByteMaximum = 255.0f;
 
 // Matches SmokeRegistry's own table size: the registry never reports more.
 constexpr int kMaxSmokeDiscs = 16;
@@ -92,7 +95,7 @@ void BackdropLayer::Draw(const RadarFrame& frame) {
 
 void BackdropLayer::DrawBackground(const RadarFrame& frame) {
     float opacity = ComputeOpacityFraction();
-    int a = (int)(opacity * 255.0f);
+    int a = (int)(opacity * kColorByteMaximum);
 
     if (a <= 0) {
         return;
@@ -100,17 +103,24 @@ void BackdropLayer::DrawBackground(const RadarFrame& frame) {
 
     const RadarBox& box = frame.box;
     bool round = frame.shape.round;
+    ncl_math::Color fill{0, 0, 0, a};
 
-    if (g_RadarCfg.bg->value != 0.0f &&
-        draw_.DrawBlurBackground(box.x, box.y, box.size, !round, 0.35f, opacity, box.screen_w, box.screen_h)) {
-        return;
+    // Smoked Tactical Glass puts the radar on the same glass as the other panels; Original keeps it black.
+    draw_.FlushPrims();
+    const cse::ui::BackdropRect rect{(int)std::lround(box.x), (int)std::lround(box.y), (int)std::lround(box.size),
+        (int)std::lround(box.size)};
+    if (DrawHudGlassBackdrop(rect, round ? box.size * 0.5f : 0.0f, opacity)) {
+        const cse::ui::Rgba glaze = HudGlassGlaze();
+        // A flashbang washes the whole backdrop, as it did the black one, so the glaze thickens with the fade.
+        const float glaze_alpha = glaze.a + (kColorByteMaximum - glaze.a) * draw_.get_fade_amount();
+        fill = {glaze.r, glaze.g, glaze.b, (int)(glaze_alpha * opacity)};
     }
 
     if (round) {
-        draw_.DrawDisc(frame.shape.center, frame.shape.radius, {0, 0, 0, a});
+        draw_.DrawDisc(frame.shape.center, frame.shape.radius, fill);
     } else {
-        ncl_math::Color c = draw_.ApplyFade({0, 0, 0});
-        gEngfuncs.pfnFillRGBABlend((int)box.x, (int)box.y, (int)box.size, (int)box.size, c.r, c.g, c.b, a);
+        ncl_math::Color c = draw_.ApplyFade(fill);
+        gEngfuncs.pfnFillRGBABlend(rect.x, rect.y, rect.width, rect.height, c.r, c.g, c.b, fill.a);
     }
 }
 

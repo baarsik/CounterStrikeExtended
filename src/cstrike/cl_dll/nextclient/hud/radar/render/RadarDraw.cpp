@@ -51,13 +51,7 @@ constexpr const char* kPrimAttribs[] = {
     "aPos", "aShape", "aCenter", "aColor", "aTri", "aTri2",
 };
 
-constexpr const char* kBlurUniforms[RadarDrawUniform::kBlurCount] = {
-    "uCenter",     "uRadius", "uFeather", "uSquare",    "uDirection",
-    "uFilterPass", "uDarken", "uAlpha",   "uFadeColor", "uFadeAmt",
-};
-
-static_assert(RadarDrawUniform::kMaskCount <= ncl_gl::kMaxUniforms && kPrimCount <= ncl_gl::kMaxUniforms &&
-              RadarDrawUniform::kBlurCount <= ncl_gl::kMaxUniforms);
+static_assert(RadarDrawUniform::kMaskCount <= ncl_gl::kMaxUniforms && kPrimCount <= ncl_gl::kMaxUniforms);
 
 std::string LoadShaderSource(const char* name) {
     return NativeRadar_Shader(name);
@@ -96,8 +90,6 @@ bool RadarDrawContext::CheckPrimsAvailable() {
 }
 
 void RadarDrawContext::ResetGl(bool release) {
-    ResetEffectsGl(release);
-
     if (release && ncl_gl::IsLoaded()) {
         if (mask_.prog) {
             glDeleteProgram(mask_.prog);
@@ -105,10 +97,6 @@ void RadarDrawContext::ResetGl(bool release) {
 
         if (prim_.prog) {
             glDeleteProgram(prim_.prog);
-        }
-
-        if (blur_.prog) {
-            glDeleteProgram(blur_.prog);
         }
     }
 
@@ -123,7 +111,6 @@ void RadarDrawContext::ResetGl(bool release) {
     program_done_ = false;
     mask_ = ncl_gl::Program{};
     prim_ = ncl_gl::Program{};
-    blur_ = ncl_gl::Program{};
     current_program_ = 0;
     batch_ = PrimBatch{};
     blend_set_ = false;
@@ -526,10 +513,6 @@ ncl_gl::Program& RadarDrawContext::GetMaskProgram() {
     return mask_;
 }
 
-ncl_gl::Program& RadarDrawContext::GetBlurProgram() {
-    return blur_;
-}
-
 void RadarDrawContext::DrawLayerIndicator(ncl_math::Vector2 screen, int vertical, int size, ncl_math::Color color) {
     constexpr float kIndicatorHalfSpanScale = 0.6f;
     constexpr float kIndicatorWidthScale = 0.3f;
@@ -561,7 +544,6 @@ void RadarDrawContext::Init() {
     std::string prim_vs_src = LoadShaderSource("radar_prim.vert");
     std::string mask_src = LoadShaderSource("radar_mask.frag");
     std::string prim_src = LoadShaderSource("radar_prim.frag");
-    std::string backdrop_src = LoadShaderSource("radar_backdrop.frag");
 
     ncl_gl::ProgramBuildCallbacks callbacks = performance_.ProgramCallbacks();
     std::string error_log;
@@ -594,22 +576,6 @@ void RadarDrawContext::Init() {
         glUseProgram(prim_.prog);
         glUniform1i(glGetUniformLocation(prim_.prog, "uAtlas"), 0);
         glUseProgram(0);
-    }
-
-    error_log.clear();
-    ncl_gl::LoadProgram(blur_, vs_src.c_str(), backdrop_src.c_str(), kBlurUniforms, RadarDrawUniform::kBlurCount,
-                        nullptr, 0, &error_log, &callbacks);
-
-    if (!blur_.ok) {
-        gEngfuncs.Con_DPrintf(const_cast<char*>("radar backdrop shader failed: %s\n"), error_log.c_str());
-    }
-
-    if (blur_.ok) {
-        glUseProgram(blur_.prog);
-        glUniform1i(glGetUniformLocation(blur_.prog, "uTex"), 0);
-        glUseProgram(0);
-
-        InitEffectsGl(blur_);
     }
 }
 

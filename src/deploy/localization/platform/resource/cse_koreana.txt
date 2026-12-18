@@ -77,7 +77,6 @@
 
         "GameUI_HudRadarSettings" "레이더 설정..."
         "GameUI_HudRadar_Advanced" "고급"
-        "GameUI_HudRadar_BlurBackground" "흐린 배경"
         "GameUI_HudRadar_Classic" "기본"
         "GameUI_HudRadar_Defaults" "기본값"
         "GameUI_HudRadar_FullMap" "전체 지도 (TAB)"

@@ -1,3 +1,4 @@
+#include "vgui_glass_optics.h"
 #include "vgui_smoked_glass.h"
 #include "vgui_style_service.h"
 #include <cassert>
