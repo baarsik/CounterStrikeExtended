@@ -6,7 +6,7 @@
 
 #include <cstddef>
 
-cvar_t ex_interp = { "ex_interp", "0.1", FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT };
+cvar_t ex_interp = { "ex_interp", "0.01", FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT };
 // Smoothed interpolation of other players (entity_interpolation_policy.h). It keeps the ex_interp delay, so the
 // lerp_msec sent to the server's lag compensation is unchanged.
 cvar_t cl_smoothinterp = { const_cast<char*>( "cl_smoothinterp" ), const_cast<char*>( "1" ),

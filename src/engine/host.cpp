@@ -78,7 +78,7 @@ cvar_t host_killtime = { const_cast<char*>( "host_killtime" ), const_cast<char*>
 cvar_t sys_ticrate = {
 	const_cast<char*>( "sys_ticrate" ), const_cast<char*>( "100.0" ), FCVAR_FILTERSTUFFTEXT, 0, nullptr };
 cvar_t fps_max = {
-	const_cast<char*>( "fps_max" ), const_cast<char*>( "100.0" ), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0, nullptr };
+	const_cast<char*>( "fps_max" ), const_cast<char*>( "360" ), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0, nullptr };
 cvar_t fps_override = { const_cast<char*>( "fps_override" ), const_cast<char*>( "1" ), FCVAR_ARCHIVE, 0, nullptr };
 #if !defined(CSE_DEDICATED_ENGINE)
 // 1 sleeps until the next frame is due instead of spinning the engine loop; 0 keeps the legacy spin.

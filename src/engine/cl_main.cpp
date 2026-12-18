@@ -1780,7 +1780,7 @@ cvar_t skin = { "skin", "", FCVAR_ARCHIVE | FCVAR_USERINFO };
 cvar_t topcolor = { "topcolor", "0", FCVAR_ARCHIVE | FCVAR_USERINFO };
 cvar_t bottomcolor = { "bottomcolor", "0", FCVAR_ARCHIVE | FCVAR_USERINFO };
 cvar_t rate = { "rate", "30000", FCVAR_ARCHIVE | FCVAR_USERINFO | FCVAR_FILTERSTUFFTEXT };
-cvar_t cl_updaterate = { "cl_updaterate", "60", FCVAR_ARCHIVE | FCVAR_USERINFO };
+cvar_t cl_updaterate = { "cl_updaterate", "101", FCVAR_ARCHIVE | FCVAR_USERINFO };
 cvar_t cl_lc = { "cl_lc", "1", FCVAR_ARCHIVE | FCVAR_USERINFO };
 cvar_t cl_dlmax = { "cl_dlmax", "512", FCVAR_ARCHIVE | FCVAR_USERINFO };
 cvar_t fs_perf_warnings = { "fs_perf_warnings", "0" };
@@ -1794,7 +1794,7 @@ cvar_t rcon_port = { "rcon_port", "0", FCVAR_PRIVILEGED };
 cvar_t cl_solid_players = { "cl_solid_players", "1" };
 cvar_t cl_allow_download = { "cl_allowdownload", "1", FCVAR_ARCHIVE };
 cvar_t cl_allow_upload = { "cl_allowupload", "1", FCVAR_ARCHIVE };
-cvar_t cl_cmdrate = { "cl_cmdrate", "60", FCVAR_ARCHIVE };
+cvar_t cl_cmdrate = { "cl_cmdrate", "101", FCVAR_ARCHIVE };
 cvar_t cl_showfps = { "cl_showfps", "0", FCVAR_ARCHIVE };
 cvar_t cl_needinstanced = { "cl_needinstanced", "0" };
 cvar_t cl_logofile = { "cl_logofile", "lambda", FCVAR_ARCHIVE };
@@ -1989,8 +1989,8 @@ void CL_Init()
 	Info_SetValueForStarKey( cls.userinfo, "name", name, sizeof( cls.userinfo ) );
 	Info_SetValueForStarKey( cls.userinfo, "topcolor", "0", sizeof( cls.userinfo ) );
 	Info_SetValueForStarKey( cls.userinfo, "bottomcolor", "0", sizeof( cls.userinfo ) );
-	Info_SetValueForStarKey( cls.userinfo, "rate", "2500", sizeof( cls.userinfo ) );
-	Info_SetValueForStarKey( cls.userinfo, "cl_updaterate", "20", sizeof( cls.userinfo ) );
+	Info_SetValueForStarKey( cls.userinfo, "rate", rate.string, sizeof( cls.userinfo ) );
+	Info_SetValueForStarKey( cls.userinfo, "cl_updaterate", cl_updaterate.string, sizeof( cls.userinfo ) );
 	Info_SetValueForStarKey( cls.userinfo, "cl_lw", "1", sizeof( cls.userinfo ) );
 	Info_SetValueForStarKey( cls.userinfo, "cl_lc", "1", sizeof( cls.userinfo ) );
 
