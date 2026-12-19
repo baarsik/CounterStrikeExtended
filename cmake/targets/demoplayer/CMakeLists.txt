@@ -2,176 +2,86 @@
 cse_add_runtime(demoplayer SHARED "DemoPlayer")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/GS>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/D_MBCS>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-set_property(TARGET demoplayer PROPERTY CXX_STANDARD 14)
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_USE_MATH_DEFINES>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/HLTV/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public/steam>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-set_property(TARGET demoplayer APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebugDLL>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/WX>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/LARGEADDRESSAWARE>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/DYNAMICBASE>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/NXCOMPAT>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL:NO>")
-target_link_libraries(demoplayer PRIVATE "$<$<CONFIG:Debug>:kernel32.lib>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GS>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/D_MBCS>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-set_property(TARGET demoplayer PROPERTY CXX_STANDARD 14)
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:_USE_MATH_DEFINES>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/HLTV/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public/steam>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-set_property(TARGET demoplayer APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreadedDLL>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/OPT:ICF>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/OPT:REF>")
-target_link_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/WX>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/LARGEADDRESSAWARE>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/DYNAMICBASE>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/NXCOMPAT>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(demoplayer PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-target_link_libraries(demoplayer PRIVATE "$<$<CONFIG:Release>:kernel32.lib>")
+  target_compile_options(demoplayer PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/EHsc>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/GS>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/D_MBCS>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/MP>")
+  set_property(TARGET demoplayer PROPERTY CXX_STANDARD 14)
+  target_compile_definitions(demoplayer PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    WIN32
+    _WINDOWS
+    _USRDLL
+    _USE_MATH_DEFINES)
+  target_include_directories(demoplayer PRIVATE
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/common"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/HLTV/common"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public/steam"
+    "${CSE_SDK_DIR}"
+    "${CSE_SDK_DIR}/common")
+  set_property(TARGET demoplayer APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  target_link_options(demoplayer PRIVATE
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<CONFIG:Release>:/OPT:ICF>"
+    "$<$<CONFIG:Release>:/OPT:REF>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /WX
+    /LARGEADDRESSAWARE
+    /DYNAMICBASE
+    /NXCOMPAT
+    "/MACHINE:${CSE_MSVC_MACHINE}"
+    /SUBSYSTEM:WINDOWS
+    /INCREMENTAL:NO)
+  target_link_libraries(demoplayer PRIVATE kernel32.lib)
 else()
-target_compile_features(demoplayer PRIVATE cxx_std_17)
-target_compile_options(demoplayer PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(demoplayer PRIVATE OSX POSIX)
-endif()
-if(APPLE)
-  target_link_options(demoplayer PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Debug>:_USE_MATH_DEFINES>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/HLTV/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public/steam>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(demoplayer PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(demoplayer PRIVATE "$<$<CONFIG:Release>:_USE_MATH_DEFINES>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/HLTV/common>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public/steam>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}>")
-target_include_directories(demoplayer PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
+  target_compile_features(demoplayer PRIVATE cxx_std_17)
+  target_compile_options(demoplayer PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(demoplayer PRIVATE OSX POSIX)
+    target_link_options(demoplayer PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(demoplayer PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(demoplayer PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    _USRDLL
+    _USE_MATH_DEFINES)
+  target_include_directories(demoplayer PRIVATE
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/common"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/HLTV/common"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public"
+    "${CSE_SDK_DIR}/HLTV/DemoPlayer/private/public/steam"
+    "${CSE_SDK_DIR}"
+    "${CSE_SDK_DIR}/common")
 endif()
 cse_runtime_directory(demoplayer "")

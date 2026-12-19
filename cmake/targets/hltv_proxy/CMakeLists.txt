@@ -2,180 +2,91 @@
 cse_add_runtime(hltv_proxy SHARED "proxy")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/RTC1>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-set_property(TARGET hltv_proxy PROPERTY CXX_STANDARD 17)
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:NOMINMAX>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_WARNINGS>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_WINSOCK_DEPRECATED_NO_WARNINGS>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private/public>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Director>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-set_property(TARGET hltv_proxy APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebugDLL>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:/WX>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:/EXPORT:CreateInterface,@1>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL:NO>")
-target_link_libraries(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:ws2_32.lib>")
-cse_link_steam(hltv_proxy Debug)
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-set_property(TARGET hltv_proxy PROPERTY CXX_STANDARD 17)
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:NOMINMAX>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_WARNINGS>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_WINSOCK_DEPRECATED_NO_WARNINGS>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private/public>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Director>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-set_property(TARGET hltv_proxy APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreadedDLL>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/OPT:ICF>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/OPT:REF>")
-target_link_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/WX>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/EXPORT:CreateInterface,@1>")
-target_link_options(hltv_proxy PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-target_link_libraries(hltv_proxy PRIVATE "$<$<CONFIG:Release>:ws2_32.lib>")
-cse_link_steam(hltv_proxy Release)
+  target_compile_options(hltv_proxy PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/EHsc>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/GR>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/RTC1>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
+  set_property(TARGET hltv_proxy PROPERTY CXX_STANDARD 17)
+  target_compile_definitions(hltv_proxy PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    WIN32
+    _WINDOWS
+    _USRDLL
+    NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_WARNINGS
+    _WINSOCK_DEPRECATED_NO_WARNINGS)
+  target_include_directories(hltv_proxy PRIVATE
+    "${CSE_SDK_DIR}/HLTV/Core/private"
+    "${CSE_SDK_DIR}/HLTV/Core/private/public"
+    "${CSE_SDK_DIR}/HLTV/Core/private/common"
+    "${CSE_SDK_DIR}/HLTV/Director"
+    "${CSE_SDK_DIR}/HLTV/common"
+    "${CSE_SDK_DIR}"
+    "${CSE_SDK_DIR}/game_shared"
+    "${CSE_SDK_DIR}/public")
+  set_property(TARGET hltv_proxy APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  target_link_options(hltv_proxy PRIVATE
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<CONFIG:Release>:/OPT:ICF>"
+    "$<$<CONFIG:Release>:/OPT:REF>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /WX
+    "/MACHINE:${CSE_MSVC_MACHINE}"
+    /SUBSYSTEM:WINDOWS
+    "/EXPORT:CreateInterface,@1"
+    /INCREMENTAL:NO)
+  target_link_libraries(hltv_proxy PRIVATE ws2_32.lib)
+  cse_link_steam(hltv_proxy Debug)
+  target_compile_options(hltv_proxy PRIVATE
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
+  cse_link_steam(hltv_proxy Release)
 else()
-target_compile_features(hltv_proxy PRIVATE cxx_std_17)
-target_compile_options(hltv_proxy PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(hltv_proxy PRIVATE OSX POSIX)
-endif()
-if(APPLE)
-  target_link_options(hltv_proxy PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:NOMINMAX>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:_WINSOCK_DEPRECATED_NO_WARNINGS>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private/public>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Director>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-cse_link_steam(hltv_proxy Debug)
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(hltv_proxy PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:NOMINMAX>")
-target_compile_definitions(hltv_proxy PRIVATE "$<$<CONFIG:Release>:_WINSOCK_DEPRECATED_NO_WARNINGS>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private/public>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Director>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hltv_proxy PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-cse_link_steam(hltv_proxy Release)
+  target_compile_features(hltv_proxy PRIVATE cxx_std_17)
+  target_compile_options(hltv_proxy PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(hltv_proxy PRIVATE OSX POSIX)
+    target_link_options(hltv_proxy PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(hltv_proxy PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(hltv_proxy PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    _USRDLL
+    NOMINMAX
+    _WINSOCK_DEPRECATED_NO_WARNINGS)
+  target_include_directories(hltv_proxy PRIVATE
+    "${CSE_SDK_DIR}/HLTV/Core/private"
+    "${CSE_SDK_DIR}/HLTV/Core/private/public"
+    "${CSE_SDK_DIR}/HLTV/Core/private/common"
+    "${CSE_SDK_DIR}/HLTV/Director"
+    "${CSE_SDK_DIR}/HLTV/common"
+    "${CSE_SDK_DIR}"
+    "${CSE_SDK_DIR}/game_shared"
+    "${CSE_SDK_DIR}/public")
+  cse_link_steam(hltv_proxy Debug)
+  cse_link_steam(hltv_proxy Release)
 endif()
 cse_runtime_directory(hltv_proxy "")
 

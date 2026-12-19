@@ -13,6 +13,7 @@ as [archived provenance](msbuild/README.md).
 | `cmake/targets/<target>/CMakeLists.txt` | Target kind, output name/path, compile/link settings, libraries, exports, resources, assets and generated inputs |
 | `cmake/targets/<target>/Sources.cmake` | Source membership, configuration exclusions and platform replacement sources |
 | `cmake/RuntimeTargets.cmake` and dependency modules | Shared runtime, dependency, staging, export and generated-input helpers |
+| `cmake/ClangNonfatalWarnings.cmake` | Clang warnings that stay reported without failing `-Werror` builds; separate so fixtures that include a `Sources.cmake` get it without the runtime helpers |
 | `cmake/MSVCDefaults.cmake` | MSVC configuration defaults policy |
 
 Configure a runtime preset with `-DCSE_HARDWARE_ONLY=ON` in its own build

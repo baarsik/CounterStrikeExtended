@@ -2,307 +2,128 @@
 cse_add_runtime(hltv EXECUTABLE "hltv")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/RTC1>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-set_property(TARGET hltv PROPERTY CXX_STANDARD 17)
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:HLTV_CONSOLE>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:CLIENT_DLL>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:NOMINMAX>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:UTL_ENGINE_ASSERTS>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_WARNINGS>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Console>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/vgui2/src/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}>")
-set_property(TARGET hltv APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebugDLL>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/OPT:REF>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/WX>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/LARGEADDRESSAWARE>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/EXPORT:CreateInterface,@1>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL:NO>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Console/System.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Console/TextConsole.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Console/TextConsoleWin32.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/common/common.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/common/random.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Core/private/common/BaseSystemModule.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/ObjectList.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TokenLine.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/KeyValues.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/utlbuffer.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/utlsymbol.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/MemPool.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/controls.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/controls.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Panel.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Tooltip.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/TextEntry.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Menu.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/ScrollBar.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/MenuItem.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/TextImage.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/ScrollBarSlider.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Label.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Button.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Image.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/EHsc>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-set_property(TARGET hltv PROPERTY CXX_STANDARD 17)
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:HLTV_CONSOLE>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:CLIENT_DLL>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:NOMINMAX>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:UTL_ENGINE_ASSERTS>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_WARNINGS>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Console>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/vgui2/src/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}>")
-set_property(TARGET hltv APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreadedDLL>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/OPT:REF>")
-target_link_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/WX>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/LARGEADDRESSAWARE>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/EXPORT:CreateInterface,@1>")
-target_link_options(hltv PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Console/System.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Console/TextConsole.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Console/TextConsoleWin32.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/common/common.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/common/random.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/HLTV/Core/private/common/BaseSystemModule.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/ObjectList.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TokenLine.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/KeyValues.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/utlbuffer.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/utlsymbol.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/MemPool.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/engine/controls.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/controls.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Panel.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Tooltip.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/TextEntry.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Menu.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/ScrollBar.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/MenuItem.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/TextImage.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/ScrollBarSlider.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Label.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Button.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
-set_property(SOURCE "${CSE_SDK_DIR}/vgui2/controls/Image.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/EHsc>")
+  target_compile_options(hltv PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/GR>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/RTC1>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/Gy>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
+  set_property(TARGET hltv PROPERTY CXX_STANDARD 17)
+  target_compile_definitions(hltv PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    WIN32
+    _WINDOWS
+    HLTV_CONSOLE
+    CLIENT_DLL
+    NOMINMAX
+    UTL_ENGINE_ASSERTS
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_WARNINGS)
+  target_include_directories(hltv PRIVATE
+    "${CSE_SDK_DIR}/HLTV/Core/private"
+    "${CSE_SDK_DIR}/HLTV/Core/private/common"
+    "${CSE_SDK_DIR}/HLTV/Console"
+    "${CSE_SDK_DIR}/HLTV/common"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/vgui2/src/public"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}")
+  set_property(TARGET hltv APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  target_link_options(hltv PRIVATE
+    /OPT:REF
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /WX
+    /LARGEADDRESSAWARE
+    "/MACHINE:${CSE_MSVC_MACHINE}"
+    /SUBSYSTEM:WINDOWS
+    "/EXPORT:CreateInterface,@1"
+    /INCREMENTAL:NO)
+  target_compile_options(hltv PRIVATE
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
+  set_property(SOURCE
+    "${CSE_SDK_DIR}/HLTV/Console/System.cpp"
+    "${CSE_SDK_DIR}/HLTV/Console/TextConsole.cpp"
+    "${CSE_SDK_DIR}/HLTV/Console/TextConsoleWin32.cpp"
+    "${CSE_SDK_DIR}/HLTV/common/common.cpp"
+    "${CSE_SDK_DIR}/HLTV/common/random.cpp"
+    "${CSE_SDK_DIR}/HLTV/Core/private/common/BaseSystemModule.cpp"
+    "${CSE_SDK_DIR}/common/ObjectList.cpp"
+    "${CSE_SDK_DIR}/common/TokenLine.cpp"
+    "${CSE_SDK_DIR}/engine/interface.cpp"
+    "${CSE_SDK_DIR}/engine/KeyValues.cpp"
+    "${CSE_SDK_DIR}/engine/utlbuffer.cpp"
+    "${CSE_SDK_DIR}/engine/utlsymbol.cpp"
+    "${CSE_SDK_DIR}/engine/MemPool.cpp"
+    "${CSE_SDK_DIR}/engine/controls.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/controls.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/Panel.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/Tooltip.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/TextEntry.cpp"
+    "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/Menu.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/ScrollBar.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/MenuItem.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/TextImage.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/ScrollBarSlider.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/Label.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/Button.cpp"
+    "${CSE_SDK_DIR}/vgui2/controls/Image.cpp"
+    APPEND PROPERTY COMPILE_OPTIONS /EHsc)
 else()
-target_compile_features(hltv PRIVATE cxx_std_17)
-target_compile_options(hltv PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(hltv PRIVATE OSX POSIX)
-endif()
-if(APPLE)
-  target_link_options(hltv PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:HLTV_CONSOLE>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:CLIENT_DLL>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:NOMINMAX>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:UTL_ENGINE_ASSERTS>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/Console>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/vgui2/src/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O0>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wall>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wextra>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror=shorten-64-to-32>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror=pointer-to-int-cast>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-ffp-model=precise>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-ffp-contract=off>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-parameter>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unknown-pragmas>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=writable-strings>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=overloaded-virtual>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=deprecated-declarations>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=missing-field-initializers>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=sign-compare>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=switch>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=invalid-offsetof>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=missing-braces>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=inconsistent-missing-override>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=nontrivial-memcall>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=null-arithmetic>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=null-conversion>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=logical-op-parentheses>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=pointer-bool-conversion>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=tautological-pointer-compare>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-value>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-but-set-variable>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=unused-private-field>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-error=delete-abstract-non-virtual-dtor>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Wno-overriding-option>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-Werror>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-fexceptions>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-frtti>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-funwind-tables>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(hltv PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:HLTV_CONSOLE>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:CLIENT_DLL>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:NOMINMAX>")
-target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Release>:UTL_ENGINE_ASSERTS>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Core/private/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/Console>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/HLTV/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/vgui2/src/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-target_include_directories(hltv PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wall>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wextra>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror=shorten-64-to-32>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror=pointer-to-int-cast>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-ffp-model=precise>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-ffp-contract=off>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-parameter>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unknown-pragmas>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=writable-strings>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=overloaded-virtual>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=deprecated-declarations>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=missing-field-initializers>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=sign-compare>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=switch>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=invalid-offsetof>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=missing-braces>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=inconsistent-missing-override>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=nontrivial-memcall>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=null-arithmetic>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=null-conversion>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=logical-op-parentheses>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=pointer-bool-conversion>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=tautological-pointer-compare>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-value>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-but-set-variable>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=unused-private-field>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-error=delete-abstract-non-virtual-dtor>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Wno-overriding-option>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-Werror>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-fexceptions>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-frtti>")
-set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-funwind-tables>")
+  target_compile_features(hltv PRIVATE cxx_std_17)
+  target_compile_options(hltv PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(hltv PRIVATE OSX POSIX)
+    target_link_options(hltv PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(hltv PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(hltv PRIVATE "$<$<CONFIG:Debug>:_DEBUG>" HLTV_CONSOLE CLIENT_DLL NOMINMAX UTL_ENGINE_ASSERTS)
+  target_include_directories(hltv PRIVATE
+    "${CSE_SDK_DIR}/HLTV/Core/private"
+    "${CSE_SDK_DIR}/HLTV/Core/private/common"
+    "${CSE_SDK_DIR}/HLTV/Console"
+    "${CSE_SDK_DIR}/HLTV/common"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/vgui2/src/public"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}")
+  set_property(SOURCE "${CSE_SDK_DIR}/common/TextEntryClipboard.cpp" APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<CONFIG:Debug>:-O0>"
+    "$<$<CONFIG:Release>:-O2>"
+    -Wall
+    -Wextra
+    -Werror=shorten-64-to-32
+    -Werror=pointer-to-int-cast
+    -ffp-model=precise
+    -ffp-contract=off
+    ${CSE_CLANG_NONFATAL_WARNINGS}
+    -Wno-overriding-option
+    -Werror
+    -fexceptions
+    -frtti
+    -funwind-tables)
 endif()
 cse_runtime_directory(hltv "")

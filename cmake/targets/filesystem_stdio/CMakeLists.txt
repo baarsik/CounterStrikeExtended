@@ -2,148 +2,76 @@
 cse_add_runtime(filesystem_stdio SHARED "filesystem_stdio")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/RTC1>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/sdl>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/permissive->")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/D_MBCS>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-set_property(TARGET filesystem_stdio PROPERTY CXX_STANDARD 14)
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_DEPRECATE>")
-target_include_directories(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/filesystem>")
-set_property(TARGET filesystem_stdio APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebugDLL>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:/WX>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:/EXPORT:CreateInterface>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:/MANIFESTUAC:level='asInvoker'>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Oi>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/sdl>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/permissive->")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/D_MBCS>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-set_property(TARGET filesystem_stdio PROPERTY CXX_STANDARD 14)
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_DEPRECATE>")
-target_include_directories(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/filesystem>")
-set_property(TARGET filesystem_stdio APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreadedDLL>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/OPT:ICF>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/OPT:REF>")
-target_link_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/WX>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/EXPORT:CreateInterface>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-target_link_options(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:/MANIFESTUAC:level='asInvoker'>")
+  target_compile_options(filesystem_stdio PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/RTC1>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Oi>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/sdl>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/permissive->"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/D_MBCS>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/MP>")
+  set_property(TARGET filesystem_stdio PROPERTY CXX_STANDARD 14)
+  target_compile_definitions(filesystem_stdio PRIVATE
+    WIN32
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    _WINDOWS
+    _USRDLL
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_DEPRECATE)
+  target_include_directories(filesystem_stdio PRIVATE "${CSE_SDK_DIR}/filesystem")
+  set_property(TARGET filesystem_stdio APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  target_link_options(filesystem_stdio PRIVATE
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<CONFIG:Release>:/OPT:ICF>"
+    "$<$<CONFIG:Release>:/OPT:REF>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /WX
+    /SUBSYSTEM:WINDOWS
+    /EXPORT:CreateInterface
+    "$<$<CONFIG:Debug>:/INCREMENTAL>"
+    "$<$<CONFIG:Release>:/INCREMENTAL:NO>"
+    "/MANIFESTUAC:level='asInvoker'")
 else()
-target_compile_features(filesystem_stdio PRIVATE cxx_std_17)
-target_compile_options(filesystem_stdio PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(filesystem_stdio PRIVATE OSX POSIX)
-else()
-  target_compile_definitions(filesystem_stdio PRIVATE POSIX)
-endif()
-if(APPLE)
-  target_link_options(filesystem_stdio PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fno-exceptions>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_DEPRECATE>")
-target_include_directories(filesystem_stdio PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/filesystem>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fno-exceptions>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(filesystem_stdio PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_DEPRECATE>")
-target_include_directories(filesystem_stdio PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/filesystem>")
+  target_compile_features(filesystem_stdio PRIVATE cxx_std_17)
+  target_compile_options(filesystem_stdio PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(filesystem_stdio PRIVATE OSX POSIX)
+  else()
+    target_compile_definitions(filesystem_stdio PRIVATE POSIX)
+  endif()
+  if(APPLE)
+    target_link_options(filesystem_stdio PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(filesystem_stdio PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(filesystem_stdio PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    _USRDLL
+    _CRT_NONSTDC_NO_DEPRECATE)
+  target_include_directories(filesystem_stdio PRIVATE "${CSE_SDK_DIR}/filesystem")
 endif()
 cse_runtime_directory(filesystem_stdio "")
 

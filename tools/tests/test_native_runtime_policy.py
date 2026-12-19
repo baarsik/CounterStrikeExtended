@@ -97,8 +97,9 @@ class NativeRuntimePolicyTests(unittest.TestCase):
         for name in ('cse_vgui_import_archive', 'cse_win32_module_definition'):
             self.assertNotIn(name, helpers + definitions)
         for config in ('Release', 'Debug'):
+            # A line applies to a configuration when it is unguarded or guarded by that configuration.
             exports = [line for line in definitions.splitlines() if '/EXPORT:VguiEmptyString,@395,DATA' in line
-                       and f'$<CONFIG:{config}>' in line]
+                       and (f'$<$<CONFIG:{config}>:' in line or '$<' not in line)]
             self.assertEqual(len(exports), 1, 'VGUI empty-string DATA ordinal must survive native export selection')
 
     def test_apple_runtime_keeps_inline_registries_local_to_their_module(self):
