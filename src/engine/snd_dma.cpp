@@ -73,6 +73,12 @@ cvar_t hisound = { const_cast<char*>( "hisound" ), const_cast<char*>( "1.0" ), F
 cvar_t loadas8bit = { const_cast<char*>( "loadas8bit" ), const_cast<char*>( "0" ), 0, 0.0f, nullptr };
 cvar_t volume = {
 	const_cast<char*>( "volume" ), const_cast<char*>( "0.7" ), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0.0f, nullptr };
+// The playback device's name as SDL reports it; empty follows the system's default output.
+cvar_t snd_device = {
+    const_cast<char*>("snd_device"), const_cast<char*>(""), FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT, 0.0f, nullptr};
+#if CSE_SOUND_USE_SDL
+extern "C" void SNDDMA_UpdateDevice();
+#endif
 
 sfx_t* S_FindName( char* name, int* inCache )
 {
@@ -330,6 +336,7 @@ void S_Init()
 	Cvar_RegisterVariable( &_snd_mixahead );
 	Cvar_RegisterVariable( &speak_enable );
 	Cvar_RegisterVariable( &snd_mixquality );
+    Cvar_RegisterVariable( &snd_device );
 	if ( host_parms.memsize < SOUND_MINIMUM_16BIT_MEMORY )
 	{
 		Cvar_Set( "loadas8bit", "1" );
@@ -1041,6 +1048,12 @@ void S_Update( vec_t* origin, vec_t* forward, vec_t* right, vec_t* up )
 {
 	if ( !sound_started || snd_blocked > 0 )
 		return;
+#if CSE_SOUND_USE_SDL
+    SNDDMA_UpdateDevice();
+    if (!sound_started) {
+        return;
+    }
+#endif
 	S_ApplyMixQuality();
 	listener_origin[0] = origin[0];
 	listener_origin[1] = origin[1];

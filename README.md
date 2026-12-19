@@ -106,10 +106,13 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
 | Native Metal renderer through SDL_GPU, with 4× MSAA | macOS | On | Options → Video → Renderer, `-metal`, `-gl`, `-nomsaa` |
+| Monitor choice for fullscreen and windowed play, remembered by the monitor's name; resolutions show their aspect ratio and the native size | Client | Primary monitor | Options → Video → Monitor |
+| Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
 | WebP images for UI, fonts, logos and HLTV banners; lossless WebP screenshots | Client, HLTV | On | — |
 | SDL3 windowing, input, audio and video playback | All | Always | — |
 | MP3 music through libmpg123 in place of Miles | Client | Always | — |
+| Output device and microphone choice; a chosen device that disconnects falls back to the system default and comes back when it reconnects | Client | System default | Options → Audio → Output device, Options → Voice → Microphone, `snd_device`, `voice_device` |
 | High-quality mixer: filtered resampling of 8, 16 and 44.1 kHz sounds and a peak limiter instead of hard clipping, with the original timbre of 11 and 22 kHz sounds; switches live | Client | High | Options → Audio → Mixer quality, `snd_mixquality` |
 | Player files kept in `~/Library/Application Support` instead of the app bundle | macOS | Always | — |
 
@@ -267,8 +270,11 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `http_max_active_requests` | `5` | Parallel HTTP resource downloads (1–30). |
 | `http_max_requests_retries` | `3` | Retries for a failed HTTP download (0–10). |
 | `r_studio_batch` | `1` | Draw studio-model meshes as batched, indexed draws. |
+| `snd_device` | `""` | Sound output device by name; empty follows the system default. A device that is not connected plays through the default until it returns. Privileged. |
 | `snd_mixquality` | `1` | Mixer: `1` High (filtered resampling of non-native rates, peak limiter), `0` Classic, the original mixer. Applies without a restart; a sound already playing switches when it next starts. Privileged. |
 | `vgui_style` | `1` | UI style: `0` Original, `1` Smoked Tactical Glass. See [VGUI styles](docs/vgui-styles.md). |
+| `vid_stretch_aspect` | `0` | Fullscreen resolution of another shape than the monitor: `0` keeps its aspect ratio with black bars, `1` stretches it. Applies at once. Privileged. |
+| `voice_device` | `""` | Microphone by name; empty follows the system default. Ignored while Steam records the voice, which uses the microphone chosen in Steam. Privileged. |
 
 ### Counter-Strike HUD
 

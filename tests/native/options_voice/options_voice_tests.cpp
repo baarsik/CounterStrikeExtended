@@ -20,12 +20,15 @@
 #include "vgui/IScheme.h"
 #include "vgui/KeyValues.h"
 #include "filesystem.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <vector>
 
 extern "C" void CseSteamModuleInitialize() {}
 
@@ -47,7 +50,7 @@ int endCalls = 0;
 int cvarWrites = 0;
 std::map<std::string, float> audioValues = {{"volume", 1.0f}, {"suitvolume", 1.0f},
     {"mp3volume", 0.5f}, {"hisound", 1.0f}};
-std::string audioCommand;
+std::vector<std::string> audioCommands;
 
 class TestAudio : public COptionsSubAudio {
 public:
@@ -101,8 +104,16 @@ void SetCvar(char* name, float value) {
     }
 }
 
+// A saved output device that is not connected, so the page lists it as missing.
+char missingOutputDevice[] = "Disconnected Fixture Speaker";
+
+char* GetCvarString(char* name) {
+    static char empty[] = "";
+    return std::strcmp(name, "snd_device") == 0 ? missingOutputDevice : empty;
+}
+
 int ClientCommand(char* command) {
-    audioCommand = command;
+    audioCommands.emplace_back(command);
     return 1;
 }
 
@@ -124,6 +135,11 @@ void CheckRetiredCredit(vgui2::Panel& page, const char* name) {
 
 void CheckCredit(COptionsSubVoice& page) {
     CheckRetiredCredit(page, "MilesVoiceLabel");
+    // The fixture reports Steam voice capture, which picks its own microphone.
+    auto* microphoneList = page.FindChildByName("Microphone", false);
+    auto* steamNote = page.FindChildByName("SteamDeviceNote", false);
+    Require(microphoneList && !microphoneList->IsVisible() && steamNote && steamNote->IsVisible(),
+        "Steam voice capture replaces the microphone list with its note");
     for (const char* name : {"VoiceVolume", "VoiceReceive", "voice_modenable", "MicBoost", "TestMicrophone"}) {
         auto* control = page.FindChildByName(name, false);
         Require(control && control->IsVisible() && control->GetWide() > 0 && control->GetTall() > 0,
@@ -181,6 +197,7 @@ int main(int argc, char** argv) {
         IVoiceTweak voice = {StartVoice, EndVoice, SetVoice, GetVoice, SpeakingVolume};
         gEngfuncs.pVoiceTweak = &voice;
         gEngfuncs.pfnGetCvarFloat = GetCvar;
+        gEngfuncs.pfnGetCvarString = GetCvarString;
         gEngfuncs.Cvar_SetValue = SetCvar;
         gEngfuncs.pfnClientCmd = ClientCommand;
 
@@ -214,12 +231,26 @@ int main(int argc, char** argv) {
         auto* quality = dynamic_cast<CLabeledCommandComboBox*>(audio->FindChildByName("Sound Quality", false));
         Require(quality && quality->IsVisible() && quality->IsEnabled(), "existing sound quality remains usable");
         quality->ActivateItem(1);
+        auto* outputDevice = dynamic_cast<vgui2::ComboBox*>(audio->FindChildByName("OutputDevice", false));
+        auto* missingNote = audio->FindChildByName("DeviceMissingNote", false);
+        Require(outputDevice && outputDevice->IsVisible() && missingNote && missingNote->IsVisible(),
+            "a saved output device that is not connected stays listed with a note");
+        wchar_t deviceText[256]{};
+        outputDevice->GetText(deviceText, sizeof(deviceText));
+        Require(std::wcsstr(deviceText, L"Disconnected Fixture Speaker") != nullptr,
+            "the missing output device remains the selection");
+        // The first row is the system default, which clears the saved device.
+        outputDevice->ActivateItemByRow(0);
         audio->OnApplyChanges();
+        Require(std::find(audioCommands.begin(), audioCommands.end(), "snd_device \"\"\n") != audioCommands.end(),
+            "choosing the system default clears the saved output device");
         for (const char* name : {"volume", "suitvolume", "mp3volume"}) {
             Require(std::fabs(audioValues.at(name) - AppliedAudioVolume) < FloatTolerance,
                 "existing audio sliders apply through actual owner");
         }
-        Require(audioCommand == "hisound 0", "existing sound quality applies through actual owner");
+        // Mix quality applies after sound quality, so look for the command among everything the page sent.
+        Require(std::find(audioCommands.begin(), audioCommands.end(), "hisound 0") != audioCommands.end(),
+            "existing sound quality applies through actual owner");
         CheckRetiredCredit(*audio, "MilesAudioLabel");
         delete audio;
         audioResource->deleteThis();
@@ -254,13 +285,15 @@ int main(int argc, char** argv) {
         delete page;
         gEngfuncs.pVoiceTweak = nullptr;
         auto* unsupported = new COptionsSubVoice(root);
+        unsupported->SetBounds(0, 0, ScreenWidth, ScreenHeight);
         Settle(*root);
         CheckCredit(*unsupported);
         Require(!unsupported->FindChildByName("VoiceVolume", false)->IsEnabled() &&
             !unsupported->FindChildByName("TestMicrophone", false)->IsEnabled(),
             "missing voice API still disables existing controls");
         std::ofstream(output / "voice-results.txt") << "PASS: official Audio/Voice credits retired; resource/scheme reload; "
-            "existing controls; apply; voice test; missing voice API. Controlled cvar writes: " << cvarWrites << '\n';
+            "existing controls; devices; apply; voice test; missing voice API. Controlled cvar writes: "
+            << cvarWrites << '\n';
         resource->deleteThis();
         vgui2::surface()->SetEmbeddedPanel(0);
         delete root;

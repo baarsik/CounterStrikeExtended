@@ -143,8 +143,10 @@ public:
     Settings m_OrigSettings;
     Control* m_pMode = nullptr;
     Control* m_pRenderer = nullptr;
-    Control* m_pWindowed = nullptr;
+    Control* m_pDisplayMode = nullptr;
     Control* m_pVsync = nullptr;
+    static constexpr int kFullscreenRow = 0;
+    static constexpr int kWindowedRow = 1;
     static constexpr int kOpenGLRendererRow = 0;
     static constexpr int kMetalRendererRow = 1;
     int m_iStartRenderer = -1;
@@ -163,7 +165,7 @@ void FixtureApplyVideoSettings(char* restart, const char* renderer) {
     const char* requestedResolution = std::getenv("CSE_BOOTSTRAP_MENU_RESOLUTION");
     Control mode{requestedResolution ? requestedResolution : "1024 x 768", false};
     Control selectedRenderer{renderer, false};
-    Control window{"", false};
+    Control displayMode{"", false, COptionsSubVideo::kFullscreenRow};
     COptionsSubVideo menu;
     if (const char* activeMetal = std::getenv("CSE_BOOTSTRAP_ACTIVE_METAL")) {
         cse::render::fixtureMetal = std::strcmp(activeMetal, "1") == 0;
@@ -172,7 +174,7 @@ void FixtureApplyVideoSettings(char* restart, const char* renderer) {
     }
     menu.m_pMode = &mode;
     menu.m_pRenderer = &selectedRenderer;
-    menu.m_pWindowed = &window;
+    menu.m_pDisplayMode = &displayMode;
     if (std::strcmp(renderer, "@size-only") == 0) {
         ClientCommand(const_cast<char*>("_setvideomode 1024 768 16"));
         ClientCommand(const_cast<char*>("_restart"));

@@ -9,13 +9,20 @@ extern "C" void SetMouseEnable(qboolean) {
 #if CSE_SOUND_USE_SDL
 
 #include "sdl3_audio_backend.h"
+#include "cvar.h"
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 extern int snd_blocked;
+extern double realtime;
+extern cvar_t snd_device;
+extern "C" void VOX_ReadSentenceFile();
 
 static cse::SdlAudioBackend audioBackend;
 static int snd_buffer_count;
+// The snd_device value the open stream was asked for, to notice a new choice.
+static std::string openedDeviceName;
 
 extern "C" void Snd_ReleaseBuffer() {
     if (--snd_buffer_count == 0) {
@@ -67,7 +74,9 @@ extern "C" qboolean SNDDMA_Init() {
     setenv("PULSE_PROP_media.role", "game", 1);
 #endif
 
-    if (!audioBackend.Open(shm->dmaspeed, shm->channels, cse::AudioRing::PlaybackPolicy::PreserveSamples)) {
+    openedDeviceName = snd_device.string ? snd_device.string : "";
+    if (!audioBackend.Open(shm->dmaspeed, shm->channels, cse::AudioRing::PlaybackPolicy::PreserveSamples,
+            openedDeviceName.c_str())) {
         std::puts("SDL audio initialization failed.");
         return false;
     }
@@ -82,6 +91,34 @@ extern "C" qboolean SNDDMA_Init() {
         return false;
     }
     return true;
+}
+
+// Moves the output to the device chosen in snd_device, to the default device while the chosen one is disconnected,
+// and back once it returns. Called once a frame by S_Update: a new choice applies at once, connection changes are
+// checked about once a second.
+extern "C" void SNDDMA_UpdateDevice() {
+    constexpr double DeviceCheckSeconds = 1.0;
+    static double nextDeviceCheck = 0.0;
+    if (fakedma || !audioBackend.IsOpen()) {
+        return;
+    }
+    const char* requested = snd_device.string ? snd_device.string : "";
+    const bool changed = openedDeviceName != requested;
+    if (!changed && realtime < nextDeviceCheck) {
+        return;
+    }
+    nextDeviceCheck = realtime + DeviceCheckSeconds;
+    openedDeviceName = requested;
+    if (!audioBackend.NeedsDeviceMove(requested)) {
+        return;
+    }
+    // Reopen the stream directly: the SDL backend never takes the buffer reference that Snd_ReleaseBuffer and
+    // Snd_AcquireBuffer count. Channels and their sounds survive. S_Shutdown frees the sentence texts, so read them
+    // again, but keep the word tables that playing sentences still use.
+    S_ClearBuffer();
+    S_Shutdown();
+    S_Startup();
+    VOX_ReadSentenceFile();
 }
 
 extern "C" bool SNDDMA_LockBuffer() {

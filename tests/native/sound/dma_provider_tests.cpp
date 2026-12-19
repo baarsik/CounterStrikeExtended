@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstring>
 #include "../../../src/engine/sound.h"
+#include "cvar.h"
 #include <SDL3/SDL.h>
 
 volatile dma_t *shm = nullptr;
@@ -11,6 +12,11 @@ int starts = 0;
 int stops = 0;
 int clears = 0;
 int startupFailures = 0;
+int sentenceReads = 0;
+// The device choice and clock the adapter reads to follow snd_device.
+char defaultDevice[] = "";
+cvar_t snd_device = {const_cast<char*>("snd_device"), defaultDevice, 0, 0.0f, nullptr};
+double realtime = 0.0;
 
 extern "C" qboolean SNDDMA_Init();
 extern "C" void SNDDMA_Shutdown();
@@ -19,6 +25,11 @@ extern "C" void Snd_AcquireBuffer();
 extern "C" void Snd_ReleaseBuffer();
 extern "C" void S_BlockSound();
 extern "C" void S_UnblockSound();
+extern "C" void SNDDMA_UpdateDevice();
+
+extern "C" void VOX_ReadSentenceFile() {
+    ++sentenceReads;
+}
 
 // Owned engine callbacks drive the production DMA adapter's focus/lifecycle entry points.
 extern "C" void S_Startup() {
@@ -83,8 +94,28 @@ int main() {
         CHECK(snd_blocked == 0);
         SNDDMA_Shutdown();
     }
+    // A snd_device choice that resolves to the device already playing, such as a missing one while the default
+    // plays, keeps the stream instead of reopening it, now and on the later connection checks.
+    Snd_AcquireBuffer();
+    const int openedStarts = starts;
+    SNDDMA_UpdateDevice();
+    CHECK(starts == openedStarts && sentenceReads == 0);
+    char missingDevice[] = "Fixture Missing Device";
+    snd_device.string = missingDevice;
+    SNDDMA_UpdateDevice();
+    CHECK(starts == openedStarts && startupFailures == 0 && sentenceReads == 0);
+    CHECK(shm == &sn && sn.soundalive && sn.buffer != nullptr);
+    realtime += 2.0;
+    SNDDMA_UpdateDevice();
+    CHECK(starts == openedStarts && sentenceReads == 0);
+    snd_device.string = defaultDevice;
+    SNDDMA_UpdateDevice();
+    CHECK(starts == openedStarts && sentenceReads == 0 && sn.soundalive);
+    Snd_ReleaseBuffer();
+    CHECK(shm == nullptr && !sn.soundalive);
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     CHECK(SDL_WasInit(SDL_INIT_AUDIO) == 0);
-    std::puts("Production native DMA adapter preserves format, nested ownership, focus pause and shutdown");
+    std::puts("Production native DMA adapter preserves format, nested ownership, focus pause, device changes and "
+        "shutdown");
     return 0;
 }

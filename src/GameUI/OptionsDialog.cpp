@@ -58,15 +58,16 @@ COptionsDialog::COptionsDialog(vgui2::Panel* parent)
     if (ModInfo()->IsMultiplayerOnly() && !ModInfo()->IsSinglePlayerOnly()) {
         AddPage(new COptionsSubMultiplayer(this), "#GameUI_Multiplayer");
     }
-    AddPage(new COptionsSubAudio(this), "#GameUI_Audio");
+    // Picture and sound pages first, then input, then the game's own presentation and content.
     AddPage(new COptionsSubVideo(this), "#GameUI_Video");
-    m_interfacePage = new COptionsSubInterface(this);
-    AddPage(m_interfacePage, "#CSEInterface_Tab");
-    AddPage(new COptionsSubMouse(this), "#GameUI_Mouse");
-    AddPage(new COptionsSubKeyboard(this), "#GameUI_Keyboard");
+    AddPage(new COptionsSubAudio(this), "#GameUI_Audio");
     if (!ModInfo()->IsSinglePlayerOnly() || !stricmp(ModInfo()->GetGameDescription(), "Half-Life")) {
         AddPage(new COptionsSubVoice(this), "#GameUI_Voice");
     }
+    AddPage(new COptionsSubMouse(this), "#GameUI_Mouse");
+    AddPage(new COptionsSubKeyboard(this), "#GameUI_Keyboard");
+    m_interfacePage = new COptionsSubInterface(this);
+    AddPage(m_interfacePage, "#CSEInterface_Tab");
     AddPage(new COptionsSubAdvanced(this), "#GameUI_Content");
     if (ModInfo()->IsSinglePlayerOnly() && stricmp(ModInfo()->GetGameDescription(), "Half-Life")) {
         AddPage(new CMultiplayerAdvancedPage(this), "#GameUI_AdvancedNoEllipsis");

@@ -73,8 +73,11 @@ extern "C" void VideoMode_SwitchMode(int hardware, int windowed) {
 #include "filesystem.h"
 #include "sys.h"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 #include <cstring>
 #if defined(_WIN32)
@@ -82,6 +85,7 @@ extern "C" void VideoMode_SwitchMode(int hardware, int windowed) {
 #define alloca _alloca
 #endif
 #include "video_platform.h"
+#include "../common/display_preference.h"
 #include "buildslave_assert.h"
 #define ASSERT_FILE BUILDSLAVE_PATH(L"engine\\sys_getmodes.cpp")
 #if !defined(_WIN32)
@@ -260,12 +264,36 @@ float CVideoMode_Common::CalculatePixelAspect( unsigned int width, unsigned int 
 	return (float)( (double)height / (int)width * ( 4.0f / 3.0f ) );
 }
 
+SDL_DisplayID VideoMode_SelectedDisplay() {
+    SDL_DisplayID selected = SDL_GetPrimaryDisplay();
+    int count = 0;
+    SDL_DisplayID* displays = SDL_GetDisplays(&count);
+    if (!displays) {
+        return selected;
+    }
+    std::vector<std::string> names;
+    names.reserve(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; ++index) {
+        const char* name = SDL_GetDisplayName(displays[index]);
+        names.emplace_back(name ? name : "");
+    }
+    const cse::display::Preference preference{
+        registry->ReadString(cse::display::NameKey, ""),
+        registry->ReadInt(cse::display::IndexKey, cse::display::PrimaryDisplay)};
+    const int position = cse::display::Resolve(names, preference);
+    if (position != cse::display::PrimaryDisplay) {
+        selected = displays[position];
+    }
+    SDL_free(displays);
+    return selected;
+}
+
 void SetupSDLVideoModes() {
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         Sys_Error("SDL video initialization failed: %s", SDL_GetError());
     }
     int count = 0;
-    SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(SDL_GetPrimaryDisplay(), &count);
+    SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(VideoMode_SelectedDisplay(), &count);
     for (int index = 0; index < count; ++index) {
         if (!videomode->AddMode(modes[index]->w, modes[index]->h, 32)) {
             break;
@@ -301,7 +329,8 @@ bool CVideoMode_Common::Init(void *) {
         return false;
     }
 
-    const SDL_DisplayMode *desktopMode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    const SDL_DisplayID display = VideoMode_SelectedDisplay();
+    const SDL_DisplayMode *desktopMode = SDL_GetDesktopDisplayMode(display);
     if (!desktopMode) {
         Sys_Error("SDL desktop mode unavailable: %s", SDL_GetError());
     }
@@ -345,7 +374,7 @@ bool CVideoMode_Common::Init(void *) {
     if (IsWindowedMode()) {
         SDL_Rect bounds;
 
-        if (SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &bounds)) {
+        if (SDL_GetDisplayBounds(display, &bounds)) {
             if (width > bounds.w) {
                 width = bounds.w;
             }
@@ -391,19 +420,12 @@ bool CVideoMode_Common::Init(void *) {
 }
 
 void CVideoMode_Common::CenterEngineWindow(CseGameWindowHandle window, int width, int height) {
-    SDL_Rect bounds;
-    int x, y;
+    SDL_Rect bounds{};
+    SDL_GetDisplayBounds(VideoMode_SelectedDisplay(), &bounds);
 
-    SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &bounds);
-
-    x = (bounds.w - width) / 2;
-    y = (bounds.h - height) / 2;
-    if (x < 0) {
-        x = 0;
-    }
-    if (y < 0) {
-        y = 0;
-    }
+    // Display bounds share one desktop coordinate space, so a secondary display starts away from the origin.
+    const int x = bounds.x + (std::max)(0, (bounds.w - width) / 2);
+    const int y = bounds.y + (std::max)(0, (bounds.h - height) / 2);
 
     game->SetWindowXY(x, y);
     SDL_SetWindowPosition((SDL_Window *)window, x, y);
@@ -431,8 +453,11 @@ void CVideoMode_Common::AdjustWindowForMode()
 	{
 		width = mode->width;
 		height = mode->height;
+        // SDL makes a window fullscreen on the display that holds it, so move it there first.
+        SDL_Rect bounds{};
+        SDL_GetDisplayBounds(VideoMode_SelectedDisplay(), &bounds);
+        SDL_SetWindowPosition(reinterpret_cast<SDL_Window*>(game->GetMainWindow()), bounds.x, bounds.y);
 		ChangeDisplaySettingsToFullscreen();
-		SDL_SetWindowPosition( (SDL_Window*)game->GetMainWindow(), 0, 0 );
 	}
 
 	game->SetWindowSize( width, height );
@@ -584,7 +609,7 @@ CVideoMode_Common::CVideoMode_Common() : m_nNumModes(0), m_nGameMode(0), m_bInit
     }
     SDL_DisplayMode mode;
 
-    const SDL_DisplayMode *desktopMode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    const SDL_DisplayMode *desktopMode = SDL_GetDesktopDisplayMode(VideoMode_SelectedDisplay());
     if (!desktopMode) {
         Sys_Error("SDL desktop mode unavailable: %s", SDL_GetError());
     }

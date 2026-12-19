@@ -95,6 +95,7 @@ public:
 	void _CDReset( int, int );
 	void _CDUpdate( int, int );
 	void FreeAllocatedTracks();
+    void FollowOutputDevice();
 
 	float m_flPlayTime;
 	double m_dStartTime;

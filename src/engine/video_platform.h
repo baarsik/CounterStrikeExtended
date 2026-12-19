@@ -14,3 +14,8 @@ using CseVideoDC = void*;
 using CseVideoContext = SDL_GLContext;
 using CseGLModule = void*;
 #endif
+
+#if !defined(CSE_DEDICATED_ENGINE)
+// The display chosen in Options -> Video (the cse::display registry keys), or the primary display.
+SDL_DisplayID VideoMode_SelectedDisplay();
+#endif

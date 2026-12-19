@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "PropertyPage.h"
+#include "OptionsFormPage.h"
 
 class CCvarNegateCheckButton;
 class CCvarToggleCheckButton;
@@ -15,33 +15,35 @@ class CCvarSlider;
 
 namespace vgui2
 {
+class Label;
 class TextEntry;
 }
 
-class COptionsSubMouse : public vgui2::PropertyPage
+// Aim: mouse sensitivity, typed or dragged, the sensitivity while zoomed, and how mouse movement is read.
+class COptionsSubMouse : public COptionsFormPage
 {
-	DECLARE_CLASS_SIMPLE_NAMED( COptionsSubMouse, vgui2::PropertyPage, "vgui::PropertyPage" );
+    DECLARE_CLASS_SIMPLE(COptionsSubMouse, COptionsFormPage);
 
 public:
-	COptionsSubMouse( vgui2::Panel* parent );
-	~COptionsSubMouse() override;
+    COptionsSubMouse(vgui2::Panel* parent);
+    ~COptionsSubMouse() override;
 
-	void OnResetData() override;
-	void OnApplyChanges() override;
-
-protected:
-	void ApplySchemeSettings( vgui2::IScheme* scheme ) override;
+    void OnResetData() override;
+    void OnApplyChanges() override;
 
 private:
-	MESSAGE_FUNC_PTR( OnControlModified, "ControlModified", panel );
-	MESSAGE_FUNC_PTR( OnTextChanged, "TextChanged", panel );
-	void UpdateSensitivityLabel();
+    MESSAGE_FUNC_PTR(OnControlModified, "ControlModified", panel);
+    MESSAGE_FUNC_PTR(OnTextChanged, "TextChanged", panel);
+    MESSAGE_FUNC(OnSliderMoved, "SliderMoved");
+    void UpdateSensitivityLabel();
+    void UpdateZoomValue();
 
-	CCvarNegateCheckButton*	m_pReverseMouseCheckBox;
-	CCvarToggleCheckButton*	m_pLowLatencyCheckBox;
-	CCvarToggleCheckButton*	m_pMouseFilterCheckBox;
-	CCvarToggleCheckButton*	m_pMouseRawInputCheckBox;
-	CCvarSlider*			m_pMouseSensitivitySlider;
-	vgui2::TextEntry*		m_pMouseSensitivityLabel;
-	CCvarToggleCheckButton*	m_pAutoAimCheckBox;
+    CCvarSlider* m_pMouseSensitivitySlider;
+    vgui2::TextEntry* m_pMouseSensitivityLabel;
+    CCvarSlider* m_pZoomSensitivitySlider;
+    vgui2::Label* m_pZoomSensitivityValue;
+    CCvarNegateCheckButton* m_pReverseMouseCheckBox;
+    CCvarToggleCheckButton* m_pMouseRawInputCheckBox;
+    CCvarToggleCheckButton* m_pMouseFilterCheckBox;
+    CCvarToggleCheckButton* m_pAutoAimCheckBox;
 };

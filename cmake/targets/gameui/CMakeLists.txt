@@ -66,6 +66,7 @@ if(MSVC)
   cse_link_sdl3(gameui Release)
   set_property(SOURCE
     "${CSE_SDK_DIR}/common/steam_service.cpp"
+    "${CSE_SDK_DIR}/GameUI/AudioDeviceChoice.cpp"
     "${CSE_SDK_DIR}/GameUI/BackgroundMenuButton.cpp"
     "${CSE_SDK_DIR}/GameUI/BasePanel.cpp"
     "${CSE_SDK_DIR}/GameUI/BitmapButton.cpp"
@@ -113,6 +114,7 @@ if(MSVC)
     "${CSE_SDK_DIR}/GameUI/MusicManager.cpp"
     "${CSE_SDK_DIR}/GameUI/NewGameDialog.cpp"
     "${CSE_SDK_DIR}/GameUI/OptionsDialog.cpp"
+    "${CSE_SDK_DIR}/GameUI/OptionsFormPage.cpp"
     "${CSE_SDK_DIR}/GameUI/OptionsSubAdvanced.cpp"
     "${CSE_SDK_DIR}/GameUI/OptionsSubAudio.cpp"
     "${CSE_SDK_DIR}/GameUI/OptionsSubMouse.cpp"

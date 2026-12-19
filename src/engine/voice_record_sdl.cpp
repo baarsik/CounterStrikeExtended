@@ -1,6 +1,7 @@
 #include "voice_record_sdl.h"
 #include "ivoicerecord.h"
 #include "conprint.h"
+#include "sdl3_audio_device.h"
 
 #include <SDL3/SDL.h>
 #include <climits>
@@ -9,9 +10,16 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <string>
 
 namespace cse {
 namespace {
+
+// The device later recorders open, where the latest working recorder records, and a device the choice resolved to
+// whose recorder could not be created.
+std::string requestedDevice;
+audio::StreamDevice createdDevice;
+SDL_AudioDeviceID failedTarget = 0;
 
 constexpr std::size_t pcmSampleBytes = sizeof(short);
 constexpr std::size_t waveInHeaderBytes = 256;
@@ -50,7 +58,10 @@ public:
         }
         ownsAudioReference_ = true;
         const SDL_AudioSpec requested = {SDL_AUDIO_S16LE, 1, sampleRate};
-        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &requested, Receive, this);
+        // A microphone that refuses to open leaves the default one recording, like a missing microphone.
+        audio::StreamDevice device;
+        stream_ = audio::OpenStream(requestedDevice.c_str(), true, requested, Receive, this, device);
+        failedTarget = device.target;
         if (stream_ == nullptr) {
             return false;
         }
@@ -59,7 +70,12 @@ public:
                 || actual.channels != requested.channels || actual.freq != requested.freq) {
             return false;
         }
-        return SDL_ResumeAudioStreamDevice(stream_);
+        if (!SDL_ResumeAudioStreamDevice(stream_)) {
+            return false;
+        }
+        createdDevice = device;
+        failedTarget = 0;
+        return true;
     }
 
     bool RecordStart() override {
@@ -299,6 +315,18 @@ private:
     bool ownsAudioReference_ = false;
 };
 
+}
+
+void SetVoiceRecordDevice(const char* name) {
+    requestedDevice = name ? name : "";
+}
+
+bool VoiceRecordNeedsMove() {
+    if (createdDevice.target == 0 || !SDL_WasInit(SDL_INIT_AUDIO)) {
+        return false;
+    }
+    const char* name = requestedDevice.c_str();
+    return audio::FindDevice(name, true) != failedTarget && createdDevice.NeedsMove(name, true);
 }
 
 IVoiceRecord* CreateVoiceRecordSDL(int sampleRate, VoiceCapturePolicy policy) {

@@ -24,14 +24,15 @@ bool Mpg123MusicPlayer::Init() {
     return EnsureAudio();
 }
 
-bool Mpg123MusicPlayer::Open(const char *filename, bool looping) {
+bool Mpg123MusicPlayer::Open(const char *filename, bool looping, const char *deviceName) {
     std::lock_guard<std::mutex> control(controlMutex_);
     StopLocked();
     if (!EnsureAudio() || !decoder_.Open(filename)) {
         return false;
     }
     const SDL_AudioSpec format = decoder_.Format();
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, nullptr, nullptr);
+    // Like the effects stream, play on the default device while the chosen one cannot be opened.
+    stream_ = audio::OpenStream(deviceName, false, format, nullptr, nullptr, device_);
     if (!stream_) {
         decoder_.Close();
         return false;
@@ -81,6 +82,15 @@ void Mpg123MusicPlayer::StopLocked() {
     started_ = false;
     paused_ = false;
     finished_ = false;
+}
+
+bool Mpg123MusicPlayer::NeedsDeviceMove(const char *deviceName) {
+    // Called from the main thread; skip a check rather than wait for a track that is being opened.
+    std::unique_lock<std::mutex> control(controlMutex_, std::try_to_lock);
+    if (!control.owns_lock() || !stream_) {
+        return false;
+    }
+    return device_.NeedsMove(deviceName, false);
 }
 
 void Mpg123MusicPlayer::Stop() {
