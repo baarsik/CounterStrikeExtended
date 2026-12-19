@@ -88,6 +88,7 @@ Use the common configure/build/CTest pattern above with the project directory.
 | `cpu` | Actual CPU discovery and fasttimer bodies; topology, counter units and conversion against an independent clock |
 | `numerics` | `CSE_NUMERIC_SOURCE_DIR` selects current or pinned engine source; compares legacy conversion, angle bytes and cvar strings under their owning FP policies |
 | `abi`, `callbacks` | ABI/table/callback and selected game-library fixtures; loading real game modules is separate from compile/layout checks |
+| `entity_tools` | Engine-free [entity tools](../../docs/entity-tools.md) policy: selectors, patterns, class names, the `ent_fire` action table, value parsing, engine state rules, access, edict headroom and output budget; no running server |
 | `demo`, `navigation` | Explicit legacy records, bounds and round trips; no full game replay or navigation gameplay acceptance |
 | `module_loading` | `CSE_MODULE_SOURCE_ROOT` selects current/pinned SDK loader sources; actual owning/borrowed loads, factories and repeated leaf reloads |
 

@@ -27,4 +27,7 @@ int EntityCalls() {
 int ModuleValue() {
     return kModuleValue;
 }
+// Every game library exports this entry point; ownership checks use it to find the library image.
+void GiveFnptrsToDll(void*, void*) {
+}
 }

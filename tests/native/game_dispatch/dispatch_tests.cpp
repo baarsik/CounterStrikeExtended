@@ -57,9 +57,18 @@ int main(int count, char** paths) {
     g_rgextdll[0].lDLLHandle = first;
     GetEntityInit("Entity")(nullptr);
     Check(Counter(first)() == 2 && Counter(second)() == 1, "Bounded module count ignored");
+    // Entity tools resolve player-supplied class names; only symbols defined in the game library may run.
+    Check(GetGameLibraryEntityInit("Entity") == GetEntityInit("Entity"), "Owned entity factory rejected");
+    Check(GetGameLibraryEntityInit("missing") == nullptr, "Missing owned factory accepted");
+#if !defined(_WIN32)
+    // dlsym on a library handle also searches its dependencies, so the plain lookup reaches the C runtime.
+    Check(GetEntityInit("abort") != nullptr, "Dependency search premise changed");
+#endif
+    Check(GetGameLibraryEntityInit("abort") == nullptr, "Dependency symbol accepted as an entity factory");
     g_iextdllMac = 0;
     Check(GetEntityInit("Entity") == nullptr, "Cleared registry still resolves entities");
+    Check(GetGameLibraryEntityInit("Entity") == nullptr, "Cleared registry still resolves owned entities");
     cse_platform::UnloadModule(second);
     cse_platform::UnloadModule(first);
-    std::puts("PASS actual typed entity/dispatch lookup, ordered owned modules and high addresses");
+    std::puts("PASS actual typed entity/dispatch lookup, ordered owned modules, owned factories and high addresses");
 }

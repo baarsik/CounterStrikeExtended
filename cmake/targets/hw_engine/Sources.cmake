@@ -113,6 +113,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/snd_sdl.cpp"
   "${CSE_SDK_DIR}/engine/snd_win.cpp"
   "${CSE_SDK_DIR}/engine/steamid.cpp"
+  "${CSE_SDK_DIR}/engine/sv_enttools.cpp"
   "${CSE_SDK_DIR}/engine/sv_log.cpp"
   "${CSE_SDK_DIR}/engine/sv_main.cpp"
   "${CSE_SDK_DIR}/engine/sv_move.cpp"

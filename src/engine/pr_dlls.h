@@ -35,3 +35,4 @@ void				LoadEntityDLLs( char* basedir );
 void				LoadThisDll( char* filename );
 DISPATCHFUNCTION	GetDispatch( const char* name );
 ENTITYINIT			GetEntityInit( const char* classname );
+ENTITYINIT			GetGameLibraryEntityInit( const char* classname );

@@ -3,3 +3,4 @@ EXPORTS
     Entity
     EntityCalls
     ModuleValue
+    GiveFnptrsToDll

@@ -135,6 +135,7 @@ Experimental features are built by default. Configure with
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
 | VGUI automation: inspect and operate VGUI2 controls from the console | Client | `developer 1` | `vgui_*`, [VGUI automation](docs/vgui-automation.md) |
+| Entity tools: list, inspect, change and create map entities on a running server | Server | Off | `sv_enttools_enable`, `ent_*`, [Entity tools](docs/entity-tools.md) |
 | Component tests and runtime qualification tools | Build | — | [Tests](tests/native/README.md), [qualification](tools/qualification/README.md) |
 
 ## Bug fixes
@@ -323,6 +324,17 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
 | `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
+| `sv_enttools_enable` | `0` | Enable the entity tools for the server console, rcon and the listen-server host. See [Entity tools](docs/entity-tools.md). |
+| `sv_enttools_players` | `0` | Also let connected players run the entity tools. |
+| `sv_enttools_maxfire` | `5` | Most entities one `ent_fire` acts on when it selects by name or class; `0` or less does nothing. |
+
+| Command | Description |
+| --- | --- |
+| `ent_list [pattern]` | List entities, or those whose classname or targetname matches a `*`/`?` pattern. |
+| `ent_info <entity>` | Print an entity's position, class, names, model, movement, render settings and flags. |
+| `ent_getvars <entity>` | Store the entity in the `ent_last_*` cvars and run the `ent_getvars_cb` alias. |
+| `ent_fire <entity> <action> [values]` | Change, move, touch, use or remove entities; `ent_fire 0 help` lists the actions. |
+| `ent_create <classname> [key value ...] [\| key value ...]` | Create an entity in front of the player or at a given `origin`. |
 
 ### AMX Mod X module
 
@@ -432,6 +444,7 @@ messages.
 | Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
 | Match bar and server HUD elements | [docs/server-hud.md](docs/server-hud.md) |
 | VGUI automation for test scripts | [docs/vgui-automation.md](docs/vgui-automation.md) |
+| Entity tools for server operators | [docs/entity-tools.md](docs/entity-tools.md) |
 | Metal renderer benchmarks | [docs/metal-benchmark.md](docs/metal-benchmark.md) |
 | Component tests and qualification tools | [tests/native](tests/native/README.md), [tools/qualification](tools/qualification/README.md) |
 
