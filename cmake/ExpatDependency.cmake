@@ -30,11 +30,14 @@ function(cse_link_form_xml target)
     set_target_properties(expat PROPERTIES C_VISIBILITY_PRESET hidden
       ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>/expat")
     if(CSE_STAGE_DISTRIBUTION_MATERIALS)
+      set(staged_materials "${materials}/COPYING" "${materials}/UPSTREAM.md")
+      if(NOT CSE_STAGE_NOTICES_ONLY)
+        list(APPEND staged_materials "${archive}")
+      endif()
       add_custom_target(cse_stage_expat_materials
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CSE_OUTPUT_DIRECTORY}/licenses/expat"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-          "${materials}/COPYING" "${materials}/UPSTREAM.md" "${archive}"
-          "${CSE_OUTPUT_DIRECTORY}/licenses/expat"
+          ${staged_materials} "${CSE_OUTPUT_DIRECTORY}/licenses/expat"
         VERBATIM COMMENT "Stage Expat distribution materials")
     endif()
   endif()

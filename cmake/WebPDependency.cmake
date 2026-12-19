@@ -15,11 +15,14 @@ function(cse_link_webp target)
   if(CSE_STAGE_DISTRIBUTION_MATERIALS)
     if(NOT TARGET cse_stage_webp_materials)
       set(materials "${CSE_ROOT}/src/external/libwebp-source")
+      set(staged_materials "${materials}/COPYING" "${materials}/PATENTS" "${materials}/UPSTREAM.md")
+      if(NOT CSE_STAGE_NOTICES_ONLY)
+        list(APPEND staged_materials "${materials}/libwebp-1.6.0.tar.gz")
+      endif()
       add_custom_target(cse_stage_webp_materials
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CSE_OUTPUT_DIRECTORY}/licenses/libwebp"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-          "${materials}/COPYING" "${materials}/PATENTS" "${materials}/UPSTREAM.md"
-          "${materials}/libwebp-1.6.0.tar.gz" "${CSE_OUTPUT_DIRECTORY}/licenses/libwebp"
+          ${staged_materials} "${CSE_OUTPUT_DIRECTORY}/licenses/libwebp"
         VERBATIM COMMENT "Stage libwebp distribution materials")
     endif()
     add_dependencies(${target} cse_stage_webp_materials)

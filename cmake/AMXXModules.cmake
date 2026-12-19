@@ -11,6 +11,8 @@ set(CSE_AMXX_SDK "${CSE_ROOT}/src/external/amxx-sdk")
 set(CSE_AMXX_PACKAGE "${CMAKE_BINARY_DIR}/package/addons/amxmodx")
 set(CSE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/package")
 set(CSE_STAGE_DISTRIBUTION_MATERIALS ON)
+# Module packages ship dependency notices only; the sources live in the repository.
+set(CSE_STAGE_NOTICES_ONLY ON)
 # Forms use small icons, and the legacy Linux x86 compiler lacks a WebP AVX2 intrinsic.
 set(WEBP_ENABLE_SIMD OFF)
 include("${CSE_ROOT}/cmake/WebPDependency.cmake")

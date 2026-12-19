@@ -2,13 +2,17 @@
 #define CSEXTENDED_MODULECONFIG_H
 
 #define MODULE_NAME "csextended"
-#define MODULE_VERSION "202611.2"
+#define MODULE_VERSION CSE_AMXX_MODULE_VERSION
 #define MODULE_AUTHOR "baarsik"
 #define MODULE_URL "https://github.com/baarsik/CounterStrikeExtended"
 #define MODULE_LOGTAG "CSEXTENDED"
 #define MODULE_LIBRARY "csextended"
 #define MODULE_LIBCLASS ""
-#define MODULE_DATE "2026-11-19"
+#ifdef CSE_AMXX_MODULE_DATE
+#define MODULE_DATE CSE_AMXX_MODULE_DATE
+#else
+#define MODULE_DATE __DATE__
+#endif
 #define USE_METAMOD
 #define NO_ALLOC_OVERRIDES
 #define FN_AMXX_ATTACH CseAttach
