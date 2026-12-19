@@ -9,8 +9,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CSE_DISPATCH_S
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract_dispatch.py"
     "${CSE_DISPATCH_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/actual_dispatch.inc" COMMAND_ERROR_IS_FATAL ANY)
 option(CSE_DISPATCH_SANITIZERS "Instrument owned modules and actual dispatch" OFF)
+add_library(dispatch_dependency SHARED dependency.cpp)
+target_compile_definitions(dispatch_dependency PRIVATE CSE_DISPATCH_DEPENDENCY_BUILD)
 foreach(name first second)
     add_library(dispatch_${name} SHARED module.cpp)
+    # The modules call into this library, so the linker keeps it as a dependency even with --as-needed.
+    target_link_libraries(dispatch_${name} PRIVATE dispatch_dependency)
     target_compile_definitions(dispatch_${name} PRIVATE "$<$<STREQUAL:${name},first>:CSE_FIRST_MODULE>")
     if(WIN32)
         if(name STREQUAL "second")
@@ -23,7 +27,7 @@ endforeach()
 add_executable(game_dispatch_tests dispatch_tests.cpp)
 target_include_directories(game_dispatch_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(game_dispatch_tests PRIVATE ${CMAKE_DL_LIBS})
-foreach(target dispatch_first dispatch_second game_dispatch_tests)
+foreach(target dispatch_dependency dispatch_first dispatch_second game_dispatch_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${CSE_ROOT}/src/engine"
         "${CSE_ROOT}/src/public")

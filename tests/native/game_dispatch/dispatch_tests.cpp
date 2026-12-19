@@ -61,10 +61,12 @@ int main(int count, char** paths) {
     Check(GetGameLibraryEntityInit("Entity") == GetEntityInit("Entity"), "Owned entity factory rejected");
     Check(GetGameLibraryEntityInit("missing") == nullptr, "Missing owned factory accepted");
 #if !defined(_WIN32)
-    // dlsym on a library handle also searches its dependencies, so the plain lookup reaches the C runtime.
-    Check(GetEntityInit("abort") != nullptr, "Dependency search premise changed");
+    // dlsym on a library handle also searches its dependencies, so the plain lookup reaches the
+    // dependency library the modules link against.
+    Check(GetEntityInit("DependencyEntity") != nullptr, "Dependency search premise changed");
 #endif
-    Check(GetGameLibraryEntityInit("abort") == nullptr, "Dependency symbol accepted as an entity factory");
+    Check(GetGameLibraryEntityInit("DependencyEntity") == nullptr, "Dependency symbol accepted as an entity factory");
+    Check(GetGameLibraryEntityInit("abort") == nullptr, "C runtime symbol accepted as an entity factory");
     g_iextdllMac = 0;
     Check(GetEntityInit("Entity") == nullptr, "Cleared registry still resolves entities");
     Check(GetGameLibraryEntityInit("Entity") == nullptr, "Cleared registry still resolves owned entities");

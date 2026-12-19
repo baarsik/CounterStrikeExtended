@@ -1257,6 +1257,10 @@ int PF_precache_generic_I( char* s )
 
 	if ( !s )
 	{
+		if ( SV_EntTools_RefuseLateResource( "generic resource", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_generic_I: NULL pointer" );
 	}
 
@@ -1307,11 +1311,19 @@ unsigned short EV_Precache( int type, const char* psz )
 
 	if ( !psz )
 	{
+		if ( SV_EntTools_RefuseLateResource( "event", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "EV_Precache: NULL pointer" );
 	}
 
 	if ( PR_IsEmptyString( psz ) )
 	{
+		if ( SV_EntTools_RefuseLateResource( "event", psz ) )
+		{
+			return 0;
+		}
 		Host_Error( "EV_Precache: Bad string '%s'", psz );
 	}
 
@@ -1432,11 +1444,19 @@ int PF_precache_model_I( char* s )
 
 	if ( !s )
 	{
+		if ( SV_EntTools_RefuseLateResource( "model", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_model_I: NULL pointer" );
 	}
 
 	if ( PR_IsEmptyString( s ) )
 	{
+		if ( SV_EntTools_RefuseLateResource( "model", s ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_model_I: Bad string '%s'", s );
 	}
 
@@ -1486,16 +1506,28 @@ int PF_precache_sound_I( char* s )
 
 	if ( !s )
 	{
+		if ( SV_EntTools_RefuseLateResource( "sound", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: NULL pointer" );
 	}
 
 	if ( PR_IsEmptyString( s ) )
 	{
+		if ( SV_EntTools_RefuseLateResource( "sound", s ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: Bad string '%s'", s );
 	}
 
 	if ( s[0] == '!' )
 	{
+		if ( SV_EntTools_RefuseLateResource( "sound", s ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: '%s' do not precache sentence names!", s );
 	}
 
@@ -2124,9 +2156,21 @@ int PF_CanSkipPlayer( const edict_t* entity )
 void PF_ForceUnmodified( FORCE_TYPE type, float* mins, float* maxs, const char* filename )
 {
 	if ( !filename )
+	{
+		if ( SV_EntTools_RefuseLateResource( "consistency file", "" ) )
+		{
+			return;
+		}
 		Host_Error( "PF_ForceUnmodified: NULL pointer" );
+	}
 	if ( filename[0] <= ' ' )
+	{
+		if ( SV_EntTools_RefuseLateResource( "consistency file", filename ) )
+		{
+			return;
+		}
 		Host_Error( "PF_ForceUnmodified: Bad string '%s'", filename );
+	}
 
 	if ( sv.state != ss_loading )
 	{

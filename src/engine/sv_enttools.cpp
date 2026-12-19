@@ -125,8 +125,13 @@ void Print( CommandContext* context, const char* format, ... ) {
     const int freeBytes = message->maxsize - message->cursize;
     if ( !cse::enttools::FitsRemoteOutput( freeBytes, std::strlen( text ) + 2 ) ) {
         context->truncated = true;
-        MSG_WriteByte( message, svc_print );
-        MSG_WriteString( message, "... output truncated; narrow the filter\n" );
+        constexpr char TRUNCATION_NOTICE[] = "... output truncated; narrow the filter\n";
+        // The svc_print byte plus the notice and its terminator; an overflowing reliable write drops the player.
+        constexpr int NOTICE_BYTES = 1 + static_cast<int>( sizeof( TRUNCATION_NOTICE ) );
+        if ( freeBytes >= NOTICE_BYTES ) {
+            MSG_WriteByte( message, svc_print );
+            MSG_WriteString( message, TRUNCATION_NOTICE );
+        }
         return;
     }
     MSG_WriteByte( message, svc_print );
@@ -375,11 +380,30 @@ model_t* ModelForIndexChecked( int modelIndex ) {
     return sv.models[modelIndex];
 }
 
+int FindPrecachedModel( const char* name ) {
+    for ( int index = 1; index < MAX_MODELS && sv.model_precache[index]; ++index ) {
+        if ( Q_strcasecmp( sv.model_precache[index], name ) == 0 ) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+// The game turns a player's view and weapon model names into indexes every frame, and the engine stops
+// with a fatal error when a name is not precached. Keyvalues set these names without precaching them.
+bool IsPrecachedModelName( string_t name ) {
+    const char* text = StringOf( name );
+    return !text[0] || FindPrecachedModel( text ) != 0;
+}
+
 // Whether the engine can simulate, collide and send these entity variables without a fatal error or a
 // client-side out-of-range model.
 bool IsStateSafe( const entvars_t& variables, int index ) {
     if ( variables.modelindex < 0 || variables.modelindex >= MAX_MODELS
         || ( variables.modelindex > 0 && !sv.model_precache[variables.modelindex] ) ) {
+        return false;
+    }
+    if ( !IsPrecachedModelName( variables.viewmodel ) || !IsPrecachedModelName( variables.weaponmodel ) ) {
         return false;
     }
     const model_t* model = ModelForIndexChecked( variables.modelindex );
@@ -411,15 +435,6 @@ void Relink( edict_t* entity, qboolean touchTriggers ) {
     if ( entity != sv.edicts && !entity->free ) {
         SV_LinkEdict( entity, touchTriggers );
     }
-}
-
-int FindPrecachedModel( const char* name ) {
-    for ( int index = 1; index < MAX_MODELS && sv.model_precache[index]; ++index ) {
-        if ( Q_strcasecmp( sv.model_precache[index], name ) == 0 ) {
-            return index;
-        }
-    }
-    return 0;
 }
 
 // The spot ent_create and movehere use: ahead of the caller along its view yaw, raised off the floor.
@@ -1124,10 +1139,11 @@ void EntCreate_f() {
             && ( cse::enttools::ChangesEngineOwnedFlags( spawned.flags, entity->v.flags )
                  || !IsStateSafe( entity->v, index ) ) ) {
             entity->v = spawned;
-            Relink( entity, FALSE );
             Print( &context, "#%d: keyvalues after \"|\" refused; they would leave an invalid movetype, solid, "
                              "model, size or engine flag.\n", index );
         }
+        // Keyvalues write origin and bounds directly; relink so collision and visibility follow them.
+        Relink( entity, FALSE );
     }
 }
 
