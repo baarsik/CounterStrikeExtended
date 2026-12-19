@@ -1274,7 +1274,9 @@ int PF_precache_generic_I( char* s )
 				return i;
 		}
 		if ( SV_EntTools_RefuseLateResource( "generic resource", s ) )
+		{
 			return 0;
+		}
 		Host_Error( "PF_precache_generic_I: '%s' Precache can only be done in spawn functions", s );
 	}
 
@@ -1321,7 +1323,9 @@ unsigned short EV_Precache( int type, const char* psz )
 				return (unsigned short)i;
 		}
 		if ( SV_EntTools_RefuseLateResource( "event", psz ) )
+		{
 			return 0;
+		}
 		Host_Error( "EV_Precache: '%s' Precache can only be done in spawn functions", psz );
 	}
 
@@ -1405,7 +1409,9 @@ void PF_setmodel_I( edict_t* e, const char* m )
 	if ( !sv.model_precache[i] )
 	{
 		if ( SV_EntTools_RefuseLateResource( "model", m ) )
+		{
 			return;
+		}
 		Host_Error( "no precache: %s\n", m );
 	}
 
@@ -1446,7 +1452,9 @@ int PF_precache_model_I( char* s )
 				return i;
 		}
 		if ( SV_EntTools_RefuseLateResource( "model", s ) )
+		{
 			return 0;
+		}
 		Host_Error( "PF_precache_model_I: '%s' Precache can only be done in spawn functions", s );
 	}
 
@@ -1499,7 +1507,9 @@ int PF_precache_sound_I( char* s )
 				return i;
 		}
 		if ( SV_EntTools_RefuseLateResource( "sound", s ) )
+		{
 			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: '%s' Precache can only be done in spawn functions", s );
 	}
 
@@ -2127,7 +2137,9 @@ void PF_ForceUnmodified( FORCE_TYPE type, float* mins, float* maxs, const char* 
 				return;
 		}
 		if ( SV_EntTools_RefuseLateResource( "consistency file", filename ) )
+		{
 			return;
+		}
 		Host_Error( "ForceUnmodified: '%s' Precache can only be done in spawn functions", filename );
 	}
 

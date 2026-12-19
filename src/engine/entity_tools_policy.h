@@ -412,6 +412,18 @@ inline bool IsEngineOwnedFlagBit(int bit) {
     return bit >= 0 && bit <= MAX_FLAG_BIT && (ENGINE_OWNED_FLAGS & static_cast<int>(1u << bit)) != 0;
 }
 
+// Whether a change of flags touches one the engine manages. Keyvalues reach flags too ("set flags ..."),
+// so every change is checked, not only setflag and clearflag.
+inline bool ChangesEngineOwnedFlags(int before, int after) {
+    return ((before ^ after) & ENGINE_OWNED_FLAGS) != 0;
+}
+
+// Actions only the server console, rcon and the listen-server host may run, even with sv_enttools_players 1.
+// kill frees the game object without the game's own cleanup, and game code may still point to it.
+inline bool IsOperatorOnly(FireAction action) {
+    return action == FireAction::Kill;
+}
+
 // Movement types SV_Physics simulates for ordinary edicts; any other value ends the server with
 // "bad movetype". Players are moved by player movement code instead, which understands a smaller set.
 inline bool IsValidMovetype(int movetype, bool isPlayer) {

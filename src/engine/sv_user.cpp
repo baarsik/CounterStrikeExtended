@@ -294,7 +294,9 @@ void SV_ParseStringCommand( client_t* )
 		}
 	}
 	if ( SV_EntTools_HandleClientCommand( text ) )
+	{
 		return;
+	}
 	if ( Q_strlen( text ) > MAX_GAME_CLIENT_COMMAND_LENGTH )
 		text[MAX_GAME_CLIENT_COMMAND_LENGTH] = 0;
 	Cmd_TokenizeString( text );

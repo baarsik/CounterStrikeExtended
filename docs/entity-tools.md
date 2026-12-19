@@ -26,6 +26,11 @@ The three cvars cannot be set by a server the client connects to.
 | Connected player | Passed to the game DLL | Allowed only with `sv_enttools_players 1` |
 
 A player can run the commands only after they have fully entered the game.
+Allowed players can drive map logic with `use`, `touch` and `ent_create`.
+With ReGameDLL's `mp_allow_point_servercommand 1`, that includes a
+`point_servercommand` entity, which runs server console commands. Only allow
+players you would give rcon.
+
 Every command a player runs is written to the server log (`log on`) and, with
 `developer 1`, to the server console:
 
@@ -108,7 +113,7 @@ each. `ent_fire 0 help` lists the actions.
 | `becomeowner`, `becomeenemy`, `becomeaiment` | `[entity]` | Sets the target's owner, enemy or aim entity to the given entity, by default the caller. |
 | `setflag`, `clearflag` | `<bit 0–31>` | Sets or clears a bit of `flags`. |
 | `setspawnflag`, `clearspawnflag` | `<bit 0–31>` | Sets or clears a bit of `spawnflags`. |
-| `kill` | — | Removes the target at the end of the frame. |
+| `kill` | — | Removes the target at the end of the frame. Server operator only. |
 | `help` | — | Lists the actions. |
 
 Vectors are three values (`rendercolor 255 0 0`) or one quoted value
@@ -149,7 +154,12 @@ Bad input must not crash or exploit the server, whoever sends it:
   type the engine can simulate, finite coordinates within the map limits and a
   valid bounding box. Otherwise the change is undone and reported.
 - The engine's own flags (client, fake client, proxy and pending removal) cannot
-  be set or cleared. `kill` refuses the world and player slots.
+  be set or cleared, whether by `setflag`, `clearflag` or a `flags` keyvalue.
+- `kill` is limited to the server console, rcon and the listen-server host. It
+  refuses the world, player slots and items a player carries. It removes the
+  entity without the game's own cleanup, so game code that still points to the
+  entity can fail later: in Counter-Strike, do not kill spawn points or
+  hostages on a live server.
 - Numbers must be finite and within the field's range; keys and values must be
   shorter than 256 characters.
 - Values sent to a player's console are stripped of quotes, semicolons and
@@ -159,7 +169,7 @@ Bad input must not crash or exploit the server, whoever sends it:
 
 - The server console, rcon and the listen-server host can run the commands.
   Connected players need `sv_enttools_players 1`.
-- `kill` is added.
+- `kill` is added, for the server operator only.
 - The input checks and undo described above are added, and error messages differ.
 - Vectors can be given as one quoted value.
 - `sv_enttools_maxfire` is not archived.

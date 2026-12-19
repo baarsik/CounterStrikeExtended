@@ -158,6 +158,11 @@ void TestNumbers() {
         "client, bot, proxy and kill flags are engine-owned");
     Check(!IsEngineOwnedFlagBit(0) && !IsEngineOwnedFlagBit(5) && !IsEngineOwnedFlagBit(31),
         "ordinary flags are not engine-owned");
+    Check(ChangesEngineOwnedFlags(0, 1 << 30) && ChangesEngineOwnedFlags(1 << 3, 0),
+        "setting or clearing an engine-owned flag through any path is a change");
+    Check(!ChangesEngineOwnedFlags(1 << 3, (1 << 3) | (1 << 5)), "ordinary flag changes beside engine ones pass");
+    Check(IsOperatorOnly(FireAction::Kill) && !IsOperatorOnly(FireAction::Use) && !IsOperatorOnly(FireAction::Set),
+        "only kill is limited to the server operator");
 }
 
 void TestVectors() {

@@ -384,7 +384,8 @@ bool IsStateSafe( const entvars_t& variables, int index ) {
     }
     const model_t* model = ModelForIndexChecked( variables.modelindex );
     const bool brushModel = model && model->type == mod_brush;
-    if ( index != 0 && !cse::enttools::IsValidMovetype( variables.movetype, IsPlayerIndex( index ) ) ) {
+    // The world is simulated too, so it gets the same movetype check as any other edict.
+    if ( !cse::enttools::IsValidMovetype( variables.movetype, IsPlayerIndex( index ) ) ) {
         return false;
     }
     if ( !cse::enttools::IsValidSolid( variables.solid, variables.movetype, brushModel ) ) {
@@ -393,6 +394,17 @@ bool IsStateSafe( const entvars_t& variables, int index ) {
     return IsFiniteVector( variables.origin ) && IsFiniteVector( variables.angles )
         && IsFiniteVector( variables.velocity ) && IsFiniteVector( variables.mins ) && IsFiniteVector( variables.maxs )
         && cse::enttools::IsValidHull( variables.mins, variables.maxs );
+}
+
+edict_t* LiveEdictOrNull( edict_t* entity ) {
+    return entity && !entity->free ? entity : nullptr;
+}
+
+// Weapons and other items a player carries point back to the player, and the game keeps them in the
+// player's inventory, which a plain removal would leave pointing at freed memory.
+bool IsAttachedToPlayer( const entvars_t& variables ) {
+    return ( variables.owner && IsPlayerIndex( EdictIndex( variables.owner ) ) )
+        || ( variables.aiment && IsPlayerIndex( EdictIndex( variables.aiment ) ) );
 }
 
 void Relink( edict_t* entity, qboolean touchTriggers ) {
@@ -803,7 +815,8 @@ void ApplyFireAction( CommandContext* context, edict_t* entity, const FireAction
     }
     case FireAction::Touch:
     case FireAction::Use: {
-        if ( !entity->pvPrivateData || values.other == entity ) {
+        // An action on an earlier target may have removed the other entity.
+        if ( !entity->pvPrivateData || values.other == entity || values.other->free || !values.other->pvPrivateData ) {
             return;
         }
         ScopedResourceGuard guard;
@@ -842,13 +855,13 @@ void ApplyFireAction( CommandContext* context, edict_t* entity, const FireAction
         break;
     }
     case FireAction::Becomeowner:
-        v.owner = values.other;
+        v.owner = LiveEdictOrNull( values.other );
         break;
     case FireAction::Becomeenemy:
-        v.enemy = values.other;
+        v.enemy = LiveEdictOrNull( values.other );
         break;
     case FireAction::Becomeaiment:
-        v.aiment = values.other;
+        v.aiment = LiveEdictOrNull( values.other );
         break;
     case FireAction::Setflag:
         v.flags |= static_cast<int>( 1u << values.integer );
@@ -871,6 +884,10 @@ void ApplyFireAction( CommandContext* context, edict_t* entity, const FireAction
             Print( context, "#%d is the world or a player slot and cannot be removed.\n", index );
             return;
         }
+        if ( IsAttachedToPlayer( v ) ) {
+            Print( context, "#%d belongs to a player; the game must remove it.\n", index );
+            return;
+        }
         // The game library's own deferred removal: the engine frees the edict after its next think.
         v.flags |= cse::enttools::FLAG_KILLME;
         v.targetname = 0;
@@ -879,10 +896,13 @@ void ApplyFireAction( CommandContext* context, edict_t* entity, const FireAction
         return;
     }
 
-    if ( !entity->free && IsStateSafe( before, index ) && !IsStateSafe( v, index ) ) {
+    if ( !entity->free
+        && ( cse::enttools::ChangesEngineOwnedFlags( before.flags, v.flags )
+             || ( IsStateSafe( before, index ) && !IsStateSafe( v, index ) ) ) ) {
         v = before;
         Relink( entity, FALSE );
-        Print( context, "#%d: refused; the result would be an invalid movetype, solid, model or size.\n", index );
+        Print( context, "#%d: refused; the result would be an invalid movetype, solid, model, size or engine flag.\n",
+            index );
         return;
     }
     Relink( entity, touchTriggers );
@@ -908,6 +928,10 @@ void EntFire_f() {
     }
     if ( action->action == FireAction::Help ) {
         PrintFireHelp( &context );
+        return;
+    }
+    if ( cse::enttools::IsOperatorOnly( action->action ) && context.caller == Caller::RemoteClient ) {
+        Print( &context, "\"%s\" is limited to the server operator.\n", action->name );
         return;
     }
     if ( action->requirement == Requirement::CallerPlayer && !context.player ) {
@@ -1069,7 +1093,8 @@ void EntCreate_f() {
             PF_droptofloor_I( entity );
         }
     }
-    if ( failed || g_resourceGuard.failed || !IsStateSafe( entity->v, EdictIndex( entity ) ) ) {
+    if ( failed || g_resourceGuard.failed || !IsStateSafe( entity->v, EdictIndex( entity ) )
+        || cse::enttools::ChangesEngineOwnedFlags( 0, entity->v.flags ) ) {
         if ( !entity->free ) {
             ED_Free( entity );
         }
@@ -1078,7 +1103,8 @@ void EntCreate_f() {
         } else if ( failed ) {
             Print( &context, "Invalid entity! \"%s\" refused to spawn here.\n", classname );
         } else {
-            Print( &context, "\"%s\" spawned with an invalid movetype, solid, model or size and was removed.\n",
+            Print( &context,
+                "\"%s\" spawned with an invalid movetype, solid, model, size or engine flag and was removed.\n",
                 classname );
         }
         return;
@@ -1090,8 +1116,18 @@ void EntCreate_f() {
         SendLastEntity( &context, entity );
     }
     if ( separator < Cmd_Argc() ) {
+        const entvars_t spawned = entity->v;
         ApplyKeyvalues( &context, entity, separator + 1, Cmd_Argc() );
         ReportGuardFailure( &context );
+        const int index = EdictIndex( entity );
+        if ( !entity->free
+            && ( cse::enttools::ChangesEngineOwnedFlags( spawned.flags, entity->v.flags )
+                 || !IsStateSafe( entity->v, index ) ) ) {
+            entity->v = spawned;
+            Relink( entity, FALSE );
+            Print( &context, "#%d: keyvalues after \"|\" refused; they would leave an invalid movetype, solid, "
+                             "model, size or engine flag.\n", index );
+        }
     }
 }
 
