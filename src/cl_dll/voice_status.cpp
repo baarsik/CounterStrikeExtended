@@ -697,7 +697,13 @@ void CVoiceStatus::HandleVoiceMaskMsg(int iSize, void *pbuf)
 		}
 	}
 
-	m_bServerModEnable = READ_BYTE();
+	// The game DLL's VoiceMask message ends after the masks; a missing byte must not overwrite the state
+	// UpdateServerState sent.
+	const int serverModEnable = READ_BYTE();
+	if ( READ_OK() )
+	{
+		m_bServerModEnable = serverModEnable;
+	}
 }
 
 void CVoiceStatus::HandleReqStateMsg(int iSize, void *pbuf)

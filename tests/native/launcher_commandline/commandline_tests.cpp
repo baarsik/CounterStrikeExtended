@@ -81,10 +81,27 @@ bool Mutators() {
 bool Quoted() {
     cmdline->CreateCmdLine("hl -title \"hello world\" -path \"a\\b\" +map de_dust2");
     bool passed = Line("hl -title \"hello world\" -path \"a\\b\" +map de_dust2", "quoted raw bytes");
-    // The retained parser extracts until a literal space; it does not unquote values.
-    passed = Value("-title", "\"hello") && Value("-path", "\"a\\b\"") && passed;
+    // Values are whole tokens; a quoted value keeps its spaces and loses its quotes.
+    passed = Value("-title", "hello world") && Value("-path", "a\\b") && passed;
     cmdline->SetParm("-title", "\"two words\"");
-    return Value("-title", "\"two") && passed;
+    passed = Value("-title", "two words") && passed;
+    // Parameters match complete tokens, never a prefix of a longer one.
+    cmdline->CreateCmdLine("hl -gamedll dlls/mod.dll -game cstrike +map de_dust2");
+    passed = Value("-game", "cstrike") && Value("-gamedll", "dlls/mod.dll") && passed;
+    cmdline->RemoveParm("-game");
+    passed = Line("hl -gamedll dlls/mod.dll +map de_dust2", "remove whole token") && passed;
+    passed = Check(cmdline->CheckParm("-gam", nullptr) == nullptr, "prefix is not a parameter") && passed;
+    // A value longer than the old 128-byte limit is returned whole.
+    const std::string longValue(300, 'v');
+    cmdline->CreateCmdLine(("hl -name " + longValue).c_str());
+    passed = Value("-name", longValue.c_str()) && passed;
+    // Recreating from the current line copies it before releasing it.
+    cmdline->CreateCmdLine("hl -keep yes");
+    cmdline->CreateCmdLine(cmdline->GetCmdLine());
+    passed = Line("hl -keep yes", "recreate from current line") && passed;
+    cmdline->RemoveParm("-keep");
+    cmdline->RemoveParm("hl");
+    return Line("", "remove every token") && passed;
 }
 
 bool Response() {

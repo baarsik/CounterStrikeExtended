@@ -54,7 +54,9 @@ void CDemoPlayerFileDialog::LoadDemoList()
 			index = demoNames.NextInorder( index ) )
 	{
 		KeyValues* data = new KeyValues( "data", "demoname", demoNames[index].String() );
+		// The list keeps its own copy
 		m_pDemoList->AddItem( data, 0, false, false );
+		data->deleteThis();
 	}
 	demoNames.RemoveAll();
 	if ( m_pDemoList->GetItemCount() > 0 )

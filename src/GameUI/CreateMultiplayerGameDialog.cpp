@@ -40,12 +40,12 @@ static constexpr int OriginalDialogHeight = 460;
 
 //-----------------------------------------------------------------------------
 // Purpose: copies a value that goes inside a quoted argument of the server
-//          command, cutting it to the buffer and removing quotes and line breaks
+//          command, cutting it to the buffer at a whole UTF-8 character and
+//          removing quotes and line breaks
 //-----------------------------------------------------------------------------
 static void CopyQuotedServerSetting( char* buffer, size_t bufferSize, const char* value )
 {
-    strncpy( buffer, value ? value : "", bufferSize - 1 );
-    buffer[bufferSize - 1] = '\0';
+    UTIL_CopyUtf8Prefix( buffer, bufferSize, value );
     UTIL_StripQuotedCommandBreaks( buffer );
 }
 
@@ -329,6 +329,12 @@ bool CCreateMultiplayerGameDialog::StartServer()
 		{
 			if ( !stricmp( key->GetName(), "map" ) )
 				continue;
+            // CSBotConfig.vdf can be edited by hand and the cvar name goes into the command unquoted,
+            // so a name that could add commands is skipped
+            if ( !UTIL_IsUnquotedCommandArgument( key->GetName() ) )
+            {
+                continue;
+            }
 
 			static char buffer[128];
             int written = 0;

@@ -732,7 +732,8 @@ void CTaskbar::CreateGameMenu()
 	KeyValues* data = new KeyValues( "GameMenu" );
 	if ( !data->LoadFromFile( vgui2::filesystem(), "resource/GameMenu.res" ) )
 	{
-		ASSERT_AT( !("Could not load file resource/GameMenu.res"), 789 );
+		engine->Con_Printf( "Warning: could not load resource/GameMenu.res; using an empty game menu.\n" );
+		data->Clear();
 	}
 
 	m_pGameMenu = RecursiveLoadGameMenu( data );
@@ -1217,7 +1218,16 @@ void CTaskbar::OnOpenDemoDialog()
 {
 	if ( !m_hDemoPlayerDialog.Get() )
 	{
-		m_hDemoPlayerDialog = new CDemoPlayerDialog( this );
+		CDemoPlayerDialog* dialog = new CDemoPlayerDialog( this );
+		if ( !dialog->AreModulesLoaded() )
+		{
+			// The engine provides no demo player modules
+			dialog->MarkForDeletion();
+			engine->Con_Printf( "viewdemo not available.\n" );
+			return;
+		}
+
+		m_hDemoPlayerDialog = dialog;
 		PositionDialog( m_hDemoPlayerDialog );
 	}
 	m_hDemoPlayerDialog.Get()->Activate();

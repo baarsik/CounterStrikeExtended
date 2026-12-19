@@ -460,8 +460,10 @@ void CBottomBar::CommandComboBox::SetMenuCvarChecks( Menu* menu )
 			{
 				char cvarName[64];
 				_snprintf( cvarName, sizeof( cvarName ), "%s_internal", command );
+				cvarName[sizeof( cvarName ) - 1] = 0;
 				item->SetChecked( gViewPortInterface->GetClientDllInterface()->CvarGetFloat( cvarName ) > 0 );
 			}
+			data->deleteThis();
 		}
 		if ( item->HasMenu() )
 			SetMenuCvarChecks( item->GetMenu() );
@@ -547,11 +549,7 @@ void CBottomBar::SetPlayerText( const wchar_t* text )
 {
     SetHealthVisible(false);
     m_teamNumber = 0;
-	int length = (int)wcslen( text ) + 1;
-	CUtlVector<char> ansiText;
-	ansiText.AddMultipleToTail( length );
-	localize()->ConvertUnicodeToANSI( text, ansiText.Base(), length );
-	m_pPlayerList->SetText( ansiText.Base() );
+	m_pPlayerList->SetText( text );
 }
 
 CSpectatorGUI::CSpectatorGUI( Panel* parent ) : Frame( parent, "SpectatorGUI", true, false )
@@ -971,6 +969,7 @@ void CSpectatorGUI::UpdateSpectatorPlayerList()
 		{
 			char teamToken[64];
 			_snprintf( teamToken, sizeof( teamToken ), "#%s", info.teamname );
+			teamToken[sizeof( teamToken ) - 1] = 0;
 			wchar_t* teamName = localize()->Find( teamToken );
 			if ( !teamName )
 			{
@@ -1001,6 +1000,8 @@ void CSpectatorGUI::UpdateSpectatorPlayerList()
 			m_pBottomBar->m_pPlayerList->UpdateItem( itemID++, playerText, data );
 		else
 			itemID = m_pBottomBar->m_pPlayerList->AddItem( playerText, data ) + 1;
+		// The combo box keeps its own copy of the user data.
+		data->deleteThis();
         presentation.rows[itemID - 1] = row;
 	}
 }

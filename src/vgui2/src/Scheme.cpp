@@ -43,17 +43,17 @@ const char* CSchemeManager::s_pszSearchString = NULL;
 //-----------------------------------------------------------------------------
 bool CSchemeManager::BitmapHandleSearchFunc( const CachedBitmapHandle_t& lhs, const CachedBitmapHandle_t& rhs )
 {
-	if ( lhs.bitmap )
-	{
-		if ( rhs.bitmap )
-		{
-			return strcasecmp( lhs.bitmap->GetName(), rhs.bitmap->GetName() ) > 0;
-		}
+	const char* lhsName = lhs.bitmap ? lhs.bitmap->GetName() : s_pszSearchString;
+	const char* rhsName = rhs.bitmap ? rhs.bitmap->GetName() : s_pszSearchString;
 
-		return strcasecmp( lhs.bitmap->GetName(), s_pszSearchString ) > 0;
+	const int result = strcasecmp( lhsName, rhsName );
+	if ( result != 0 )
+	{
+		return result > 0;
 	}
 
-	return strcasecmp( s_pszSearchString, rhs.bitmap->GetName() ) > 0;
+	// the same image is cached once per filtering mode
+	return lhs.hardwareFiltered > rhs.hardwareFiltered;
 }
 
 CSchemeManager g_Scheme;
@@ -97,6 +97,23 @@ HScheme CSchemeManager::GetScheme( const char* tag )
 	return 1; // default scheme
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: reads a scheme file, returns NULL if it can't be read
+//-----------------------------------------------------------------------------
+static KeyValues* LoadSchemeData( const char* fileName )
+{
+	KeyValues* pData = new KeyValues( "Scheme" );
+
+	if ( pData->LoadFromFile( g_pFileSystem, fileName, "SKIN" )
+		|| pData->LoadFromFile( g_pFileSystem, fileName, NULL ) )
+	{
+		return pData;
+	}
+
+	pData->deleteThis();
+	return NULL;
+}
+
 void CSchemeManager::Shutdown( bool full )
 {
 #if defined(__APPLE__)
@@ -126,30 +143,7 @@ void CSchemeManager::Shutdown( bool full )
 
 	for ( int i = 1; i < _scheme.Count(); ++i )
 	{
-		CScheme* pScheme = _scheme[i];
-
-		for ( int j = 0; j < pScheme->m_BorderList.Count(); ++j )
-		{
-			if ( !pScheme->m_BorderList[j].bSharedBorder )
-			{
-				Border* pBorder = pScheme->m_BorderList[j].border;
-
-				if ( pBorder )
-				{
-					delete pBorder;
-				}
-			}
-		}
-
-		pScheme->_baseBorder = NULL;
-		pScheme->m_BorderList.RemoveAll();
-		pScheme->_borders = NULL;
-
-		if ( full && pScheme->data )
-		{
-			pScheme->data->deleteThis();
-			pScheme->data = NULL;
-		}
+		_scheme[i]->Shutdown( full );
 	}
 }
 
@@ -158,14 +152,19 @@ void CSchemeManager::Shutdown( bool full )
 //-----------------------------------------------------------------------------
 void CSchemeManager::ReloadSchemes()
 {
-	int count = _scheme.Count();
-
-	Shutdown( false );
-
-	// reload the scheme
-	for ( int i = 1; i < count; ++i )
+	// Reload every scheme in place so the handles stay valid. LoadSchemeFromFile would return the
+	// cached slot without reading the file again.
+	for ( int i = 1; i < _scheme.Count(); ++i )
 	{
-		LoadSchemeFromFile( _scheme[i]->fileName, _scheme[i]->tag );
+		KeyValues* pData = LoadSchemeData( _scheme[i]->fileName );
+
+		// keep the previous data and borders if the file can't be read
+		if ( !pData )
+		{
+			continue;
+		}
+
+		_scheme[i]->Reload( pData );
 	}
 }
 
@@ -341,6 +340,14 @@ CSchemeManager::~CSchemeManager()
 	{
 		_scheme[i]->Shutdown( false );
 	}
+
+	// the manager owns every scheme, including the null scheme in slot 0
+	for ( i = 0; i < _scheme.Count(); ++i )
+	{
+		delete _scheme[i];
+	}
+
+	_scheme.RemoveAll();
 }
 
 CScheme::CScheme()
@@ -383,6 +390,13 @@ void CScheme::Shutdown( bool full )
 	_baseBorder = NULL;
 	m_BorderList.RemoveAll();
 	_borders = NULL;
+
+	for ( i = 0; i < m_RetiredBorders.Count(); ++i )
+	{
+		delete m_RetiredBorders[i];
+	}
+
+	m_RetiredBorders.RemoveAll();
 
 	if ( full && data )
 	{
@@ -430,18 +444,16 @@ HScheme CSchemeManager::LoadSchemeFromFile( const char* fileName, const char* ta
 		return hScheme;
 	}
 
-	pData = new KeyValues( "Scheme" );
+	pData = LoadSchemeData( fileName );
 
-	if ( pData->LoadFromFile( g_pFileSystem, fileName, "SKIN" )
-		|| pData->LoadFromFile( g_pFileSystem, fileName, NULL ) )
+	if ( !pData )
 	{
-		pScheme = new CScheme();
-		pScheme->LoadFromFile( fileName, tag, pData );
-		return _scheme.AddToTail( pScheme );
+		return 0;
 	}
 
-	pData->deleteThis();
-	return 0;
+	pScheme = new CScheme();
+	pScheme->LoadFromFile( fileName, tag, pData );
+	return _scheme.AddToTail( pScheme );
 }
 
 void CScheme::LoadFromFile( const char* inFilename, const char* inTag, KeyValues* inKeys )
@@ -488,6 +500,41 @@ void CScheme::LoadFromFile( const char* inFilename, const char* inTag, KeyValues
 	// need to copy tag before loading fonts
 	LoadFonts();
 	LoadBorders();
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: replaces the scheme data, reusing the borders panels may still point at
+//			Existing font aliases keep their handles, so panels holding them stay valid.
+//-----------------------------------------------------------------------------
+void CScheme::Reload( KeyValues* inKeys )
+{
+	char inFilename[sizeof( fileName )];
+	char inTag[sizeof( tag )];
+
+	// LoadFromFile copies into fileName and tag, so don't pass them in directly
+	strcpy( inFilename, fileName );
+	strcpy( inTag, tag );
+
+	// panels hold raw pointers to these, so LoadBorders reuses them by name instead of deleting them
+	for ( int i = 0; i < m_BorderList.Count(); ++i )
+	{
+		if ( !m_BorderList[i].bSharedBorder && m_BorderList[i].border )
+		{
+			m_RetiredBorders.AddToTail( m_BorderList[i].border );
+		}
+	}
+
+	_baseBorder = NULL;
+	m_BorderList.RemoveAll();
+	_borders = NULL;
+
+	if ( data )
+	{
+		data->deleteThis();
+		data = NULL;
+	}
+
+	LoadFromFile( inFilename, inTag, inKeys );
 }
 
 //-----------------------------------------------------------------------------
@@ -811,8 +858,17 @@ void CScheme::LoadBorders()
 
 		index = m_BorderList.AddToTail();
 
-		pBorder = new Border();
-		pBorder->SetName( kv->GetName() );
+		// a border of the same name from before a reload keeps its address
+		pBorder = TakeRetiredBorder( kv->GetName() );
+		if ( pBorder )
+		{
+			pBorder->ResetSettings();
+		}
+		else
+		{
+			pBorder = new Border();
+			pBorder->SetName( kv->GetName() );
+		}
 		pBorder->ApplySchemeSettings( this, kv );
 
 		m_BorderList[index].border = pBorder;
@@ -844,6 +900,26 @@ void CScheme::LoadBorders()
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: removes a retired border from the list and returns it, NULL if there is none of that name
+//-----------------------------------------------------------------------------
+Border* CScheme::TakeRetiredBorder( const char* borderName )
+{
+	for ( int i = 0; i < m_RetiredBorders.Count(); ++i )
+	{
+		Border* pBorder = m_RetiredBorders[i];
+		const char* retiredName = pBorder->GetName();
+
+		if ( retiredName && !strcasecmp( retiredName, borderName ) )
+		{
+			m_RetiredBorders.Remove( i );
+			return pBorder;
+		}
+	}
+
+	return NULL;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: returns a pointer to an image
 //-----------------------------------------------------------------------------
 IImage* CSchemeManager::GetImage( const char* imageName, bool hardwareFiltered )
@@ -854,6 +930,7 @@ IImage* CSchemeManager::GetImage( const char* imageName, bool hardwareFiltered )
 
 	s_pszSearchString = imageName;
 	searchBitmap.bitmap = NULL;
+	searchBitmap.hardwareFiltered = hardwareFiltered;
 
 	i = m_Bitmaps.Find( searchBitmap );
 
@@ -865,6 +942,7 @@ IImage* CSchemeManager::GetImage( const char* imageName, bool hardwareFiltered )
 	CachedBitmapHandle_t bitmap;
 
 	bitmap.bitmap = new Bitmap( imageName, hardwareFiltered );
+	bitmap.hardwareFiltered = hardwareFiltered;
 	m_Bitmaps.Insert( bitmap );
 	return (IImage*)bitmap.bitmap;
 }

@@ -10,15 +10,18 @@ void PutInteger(std::vector<unsigned char> &bytes, std::size_t index, std::int32
     }
 }
 
+constexpr std::int32_t TableCount = 2;
+
 std::vector<unsigned char> MakeSave() {
     // Twelve token bytes align the legacy Win32 table but misalign a native 8-byte table.
     const unsigned char tokens[] = {'a', 'l', 'p', 'h', 'a', 0, 0, 'b', 'e', 't', 'a', 0};
-    const unsigned char data[] = {0x91, 0, 0x5a};
+    // Two ETABLE rows need at least two eight-byte field group markers.
+    const unsigned char data[] = {0x91, 0, 0x5a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
     std::vector<unsigned char> bytes(HeaderBytes);
     PutInteger(bytes, 0, SAVEFILE_HEADER);
     PutInteger(bytes, 1, SAVEGAME_VERSION);
     PutInteger(bytes, 2, sizeof(data));
-    PutInteger(bytes, 3, 2);
+    PutInteger(bytes, 3, TableCount);
     PutInteger(bytes, 4, 3);
     PutInteger(bytes, 5, sizeof(tokens));
     bytes.insert(bytes.end(), std::begin(tokens), std::end(tokens));
@@ -33,10 +36,12 @@ bool CheckLayout() {
         return false;
     }
     const bool valid = reinterpret_cast<std::uintptr_t>(save->pTable) % alignof(ENTITYTABLE) == 0
-        && save->tableCount == 2 && save->tokenCount == 3 && save->tokenSize == 12 && save->bufferSize == 3
+        && save->tableCount == TableCount && save->tokenCount == 3 && save->tokenSize == 12
+        && save->bufferSize == static_cast<int>(input.bytes.size() - HeaderBytes - 12)
         && save->pTokens && std::strcmp(save->pTokens[0], "alpha") == 0 && save->pTokens[1] == nullptr
         && std::strcmp(save->pTokens[2], "beta") == 0 && save->pCurrentData == save->pBaseData
-        && std::memcmp(save->pBaseData, input.bytes.data() + HeaderBytes + save->tokenSize, 3) == 0
+        && std::memcmp(save->pBaseData, input.bytes.data() + HeaderBytes + save->tokenSize,
+            static_cast<std::size_t>(save->bufferSize)) == 0
         && input.closes == 1 && gGlobalVariables.pSaveData == save;
     FreeSave(save);
     return valid && allocations.empty();
@@ -83,6 +88,11 @@ bool CheckMalformed() {
     }
     bad = valid;
     std::fill(bad.begin() + HeaderBytes, bad.end(), 'x');
+    if (!Rejected(bad)) {
+        return false;
+    }
+    bad = valid;
+    PutInteger(bad, 3, TableCount + 1); // More ETABLE rows than the payload can hold markers for.
     if (!Rejected(bad)) {
         return false;
     }

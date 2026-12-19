@@ -30,6 +30,17 @@ bool FakeImagePanel::isWithin( int, int )
 	return false;
 }
 
+// addModeInfo strdup's every mode name.
+void FreeModeInfo( Dar<char*>& modeInfoDar )
+{
+	for ( int i = 0; i < modeInfoDar.getCount(); ++i )
+	{
+		free( modeInfoDar[i] );
+	}
+
+	modeInfoDar.removeAll();
+}
+
 }
 
 #if defined( _MSC_VER )
@@ -50,6 +61,7 @@ SurfaceBase::SurfaceBase( Panel* embeddedPanel )
 SurfaceBase::~SurfaceBase()
 {
 	App::getInstance()->surfaceBaseDeleted( this );
+	FreeModeInfo( _modeInfoDar );
 }
 
 Panel* SurfaceBase::getPanel()
@@ -64,7 +76,7 @@ void SurfaceBase::requestSwap()
 
 void SurfaceBase::resetModeInfo()
 {
-	_modeInfoDar.removeAll();
+	FreeModeInfo( _modeInfoDar );
 }
 
 int SurfaceBase::getModeInfoCount()

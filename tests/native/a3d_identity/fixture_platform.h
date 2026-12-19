@@ -33,8 +33,9 @@ constexpr HRESULT S_OK = 0;
 constexpr HRESULT E_FAIL = -1;
 constexpr HRESULT E_INVALIDARG = -2;
 #endif
-// Error values are not exercised by the selected valid Begin modes.
+// Error values are not exercised by the selected valid Begin modes or successful list allocations.
 constexpr HRESULT A3DERROR_INVALID_BEGIN_MODE = -3;
+constexpr HRESULT A3DERROR_MEMORY_ALLOCATION = -4;
 using A3DVAL = float;
 using LPA3DVAL = float*;
 using A3DVERTEX = float[4];

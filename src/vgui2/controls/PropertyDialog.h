@@ -56,6 +56,8 @@ protected:
 	void PerformLayout() override;
 	void OnKeyCodeTyped( KeyCode code ) override;
 	virtual void OnOK();
+	// whether the classic layout widens the dialog until every tab shows; a dialog that sizes itself returns false
+	virtual bool WidensToFitTabs() { return true; }
 	MESSAGE_FUNC( OnApplyButtonEnable, "ApplyButtonEnable" );
 
 private:

@@ -210,6 +210,44 @@ static void ReviewRegressions() {
     assert(!Accepted(fixture));
 }
 
+#if !defined(BSP_LOADING_BASELINE)
+// A standalone .bsp model must keep its first submodel and leave the map's "*N" inline models alone.
+static void InlineModelOwnership() {
+    Fixture fixture = Triangle();
+    dmodel_t world = fixture.Get<dmodel_t>(LUMP_MODELS);
+    dmodel_t door = world;
+    door.firstface = 0;
+    door.numfaces = 0;
+    door.mins[0] = -8;
+    door.maxs[0] = 8;
+    fixture.Lump<dmodel_t>(LUMP_MODELS, {world, door});
+    for (const bool currentMap : {false, true}) {
+        std::memset(mod_known, 0, sizeof(mod_known));
+        std::strcpy(sv.modelname, "maps/fixture.bsp");
+        loadmodel = &mod_known[0];
+        std::strcpy(loadmodel->name, currentMap ? "maps/fixture.bsp" : "models/standalone.bsp");
+        std::strcpy(com_gamedir, "valve");
+        hunkAllocations.clear();
+        inlineModelLookups = 0;
+        auto bytes = fixture.bytes;
+        Mod_LoadBrushModel(loadmodel, bytes.data(), static_cast<int>(bytes.size()));
+        assert(mod_known[0].numsubmodels == 2);
+        assert(mod_known[0].nummodelsurfaces == world.numfaces);
+        assert(mod_known[0].mins[0] == mod_known[0].submodels[0].mins[0]);
+        assert(mod_known[0].submodels[0].mins[0] != mod_known[0].submodels[1].mins[0]);
+        assert(inlineModelLookups == (currentMap ? 1 : 0));
+        if (currentMap) {
+            assert(std::strcmp(mod_known[1].name, "*1") == 0);
+            assert(mod_known[1].nummodelsurfaces == door.numfaces);
+            assert(mod_known[1].mins[0] == mod_known[0].submodels[1].mins[0]);
+        } else {
+            assert(mod_known[1].name[0] == '\0');
+        }
+    }
+    sv.modelname[0] = '\0';
+}
+#endif
+
 static void Rejections() {
     Fixture fixture = Triangle();
     fixture.header.lumps[LUMP_VERTEXES].fileofs = static_cast<int>(fixture.bytes.size());
@@ -448,6 +486,7 @@ int main(int argc, char** argv) {
     ReviewRegressions();
     UnstyledLightSpans();
 #if !defined(BSP_LOADING_BASELINE)
+    InlineModelOwnership();
 #if !defined(CSE_DEDICATED_ENGINE)
     UnstyledFaceBlocksLightTrace();
 #endif

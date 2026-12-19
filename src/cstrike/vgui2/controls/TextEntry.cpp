@@ -462,6 +462,12 @@ void TextEntry::FireActionSignal()
 
 void TextEntry::GetText( wchar_t* wbuf, int bufLen )
 {
+	// nothing can be written to a missing buffer or one without room for the terminator
+	if ( !wbuf || bufLen <= 0 )
+	{
+		return;
+	}
+
 	int count = m_TextStream.Count();
 	if ( !count )
 	{
@@ -821,6 +827,12 @@ void TextEntry::OnCursorMoved( int, int )
 //-----------------------------------------------------------------------------
 void TextEntry::GetText( char* buf, int bufLen )
 {
+	// nothing can be written to a missing buffer or one without room for the terminator
+	if ( !buf || bufLen <= 0 )
+	{
+		return;
+	}
+
 	if ( m_TextStream.Count() )
 	{
 		// temporarily null terminate the text stream so we can use the conversion function
@@ -2480,7 +2492,12 @@ void TextEntry::OnKeyCodeTyped( KeyCode code )
 			int value = _vertScrollBar != NULL ? _vertScrollBar->GetValue() : 0;
 			if ( _multiline )
 			{
+				// Page by at least one line, also for a height shorter than one line.
 				int lines = GetTall() / ( surface()->GetFontTall( _font ) + 1 );
+				if ( lines < 1 )
+				{
+					lines = 1;
+				}
 				for ( int i = 0; i < lines; ++i )
 					GotoUp();
 			}
@@ -2499,7 +2516,12 @@ void TextEntry::OnKeyCodeTyped( KeyCode code )
 			int value = _vertScrollBar != NULL ? _vertScrollBar->GetValue() : 0;
 			if ( _multiline )
 			{
+				// Page by at least one line, also for a height shorter than one line.
 				int lines = GetTall() / ( surface()->GetFontTall( _font ) + 1 );
+				if ( lines < 1 )
+				{
+					lines = 1;
+				}
 				for ( int i = 0; i < lines; ++i )
 					GotoDown();
 			}

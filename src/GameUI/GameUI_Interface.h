@@ -74,7 +74,6 @@ private:
 	int					m_iGameIP;
 	int					m_iGamePort;
 	bool				m_bActivatedUI;
-	float				m_flRetryPlatformReleaseMessageTime;
 	const char*			m_pszCurrentProgressType;
 	float				m_flProgressStartTime;
 	CSocket*			m_pMaster;

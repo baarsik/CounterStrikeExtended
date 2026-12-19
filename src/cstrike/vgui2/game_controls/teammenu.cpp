@@ -82,7 +82,7 @@ CTeamMenu::~CTeamMenu()
 //-----------------------------------------------------------------------------
 void CTeamMenu::OnTeamButton( int team )
 {
-	char command[64];
+	char command[64] = {};
 	if ( m_iNumTeams > team )
 		_snprintf( command, sizeof( command ), "jointeam %i", team + 1 );
 	else if ( m_iNumTeams == team )
@@ -92,7 +92,11 @@ void CTeamMenu::OnTeamButton( int team )
 		DuckMessage( "#Spec_Duck" );
 		gViewPortInterface->HideBackGround();
 	}
-	gViewPortInterface->GetClientDllInterface()->CallEnghudClientCmd( command );
+	// Spectating has no join command.
+	if ( command[0] )
+	{
+		gViewPortInterface->GetClientDllInterface()->CallEnghudClientCmd( command );
+	}
 	SetVisible( false );
 	OnClose();
 }

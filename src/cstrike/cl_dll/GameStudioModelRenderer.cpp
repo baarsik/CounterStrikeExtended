@@ -80,14 +80,16 @@ static const char* s_boneNames[BONE_MAX] =
 
 void GetSequenceInfo( void* model, client_anim_state_t* state, float* frameRate, float* groundSpeed )
 {
+	*frameRate = 0;
+	*groundSpeed = 0;
 	if ( !model )
+	{
 		return;
+	}
 
 	studiohdr_t* header = (studiohdr_t*)model;
 	if ( state->sequence < 0 || state->sequence >= header->numseq )
 	{
-		*frameRate = 0;
-		*groundSpeed = 0;
 		return;
 	}
 
@@ -499,8 +501,8 @@ void CGameStudioModelRenderer::SetupClientAnimation( entity_state_t* player )
 		memcpy( g_clientstate.lv.prevcontroller, g_clientstate.controller, sizeof( g_clientstate.controller ) );
 	}
 	void* model = IEngineStudio.Mod_Extradata( ent->model );
-	float frameRate;
-	float groundSpeed;
+	float frameRate = 0;
+	float groundSpeed = 0;
 	GetSequenceInfo( model, &g_clientstate, &frameRate, &groundSpeed );
 	g_clientstate.m_fSequenceLoops = GetSequenceFlags( model, &g_clientstate ) & STUDIO_LOOPING;
 	StudioFrameAdvance( &g_clientstate, frameRate, elapsed );
@@ -684,12 +686,18 @@ void CGameStudioModelRenderer::StudioSetupBones( void )
 	mstudioseqdesc_t* sequences = (mstudioseqdesc_t*)((byte*)m_pStudioHeader + m_pStudioHeader->seqindex);
 	mstudioseqdesc_t* sequence = sequences + m_pCurrentEntity->curstate.sequence;
 	mstudioanim_t* animation = StudioGetAnim( m_pRenderModel, sequence );
-	if ( m_pPlayerInfo )
+	// Gait history belongs to the drawn player, not the entity: a dead player's corpse is a separate entity that is
+	// drawn with the player's index.
+	if ( m_pPlayerInfo && m_nPlayerIndex >= 0 && m_nPlayerIndex < static_cast<int>( ARRAYSIZE( m_nPlayerGaitSequences ) ) )
 	{
-		int index = m_pCurrentEntity->index - 1;
-		if ( m_nPlayerGaitSequences[index] != 6 && m_pPlayerInfo->gaitsequence == 6 )
+		// The gait sequence whose gait frame restarts from 0 when a player enters it.
+		constexpr int restartedGaitSequence = 6;
+		int& previousGaitSequence = m_nPlayerGaitSequences[m_nPlayerIndex];
+		if ( previousGaitSequence != restartedGaitSequence && m_pPlayerInfo->gaitsequence == restartedGaitSequence )
+		{
 			m_pPlayerInfo->gaitframe = 0;
-		m_nPlayerGaitSequences[index] = m_pPlayerInfo->gaitsequence;
+		}
+		previousGaitSequence = m_pPlayerInfo->gaitsequence;
 	}
 	float frame = StudioEstimateFrame( sequence );
     if ( m_pPlayerInfo && m_pPlayerInfo->gaitsequence == 3 )

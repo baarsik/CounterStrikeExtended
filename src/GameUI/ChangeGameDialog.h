@@ -30,6 +30,7 @@ public:
 
 private:
 	void LoadModList();
+	void AddMod( const char* dirName );
 
 	vgui2::ListPanel*	m_pModList;
 };

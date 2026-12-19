@@ -15,6 +15,7 @@
 #include "Button.h"
 #include "FocusNavGroup.h"
 #include "Controls.h"
+#include "vgui/IPanel.h"
 #include "vgui/IVGui.h"
 #include "vgui/KeyValues.h"
 #include <cstring>
@@ -207,13 +208,16 @@ KeyValues* WizardPanel::GetWizardData()
 
 void WizardPanel::ResetKeyFocus()
 {
-	Panel* focus = GetFocusNavGroup().GetCurrentFocus();
+	// Forward through the VPANEL, since the focused panel may belong to another controls module.
+	VPANEL focus = GetFocusNavGroup().GetCurrentFocusVPanel();
 	if ( focus )
 	{
-		if ( focus->IsEnabled() && focus->IsVisible() )
-			focus->RequestFocus( 0 );
+		if ( ipanel()->IsEnabled( focus ) && ipanel()->IsVisible( focus ) )
+		{
+			ipanel()->RequestFocus( focus, 0 );
+		}
 		else
-			focus->RequestFocusNext( 0 );
+			ipanel()->RequestFocusNext( focus, 0 );
 	}
 	ResetDefaultButton();
 }
@@ -283,6 +287,12 @@ void WizardPanel::InternalActivateNextSubPanel( Panel* panel )
 
 void WizardPanel::ActivateNextSubPanel( WizardSubPanel* panel )
 {
+	if ( !panel )
+	{
+		ivgui()->DPrintf( "Error: WizardPanel::ActivateNextSubPanel(): no panel to activate\n" );
+		return;
+	}
+
 	WizardSubPanel* previous = _currentSubPanel;
 	if ( previous && previous->ShouldDisplayPanel() )
 	{
@@ -330,6 +340,12 @@ void WizardPanel::ActivateNextSubPanel( WizardSubPanel* panel )
 //-----------------------------------------------------------------------------
 void WizardPanel::ActivatePrevSubPanel()
 {
+	if ( !_currentSubPanel )
+	{
+		ivgui()->DPrintf( "Error: WizardPanel::ActivatePrevSubPanel(): no previous panel to go back to\n" );
+		return;
+	}
+
 	_currentSubPanel->SetVisible( false );
 	WizardSubPanel* panel = NULL;
 	if ( _subPanelStack.GetCount() )

@@ -24,10 +24,11 @@ public:
 protected:
 	virtual void paintBackground() override;
 
-private:
+protected:
 	int		_xy[2];
-	Color	_bgColor;
-	Color	_fgColor;
+	// Declared as in the public header; TextGrid draws with Panel's colors and never uses them.
+	int		_bgColor[3];
+	int		_fgColor[3];
 
 	char*	_grid;
 	int		_gridSize[2];

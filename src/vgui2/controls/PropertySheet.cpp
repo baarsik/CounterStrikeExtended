@@ -317,6 +317,26 @@ void PropertySheet::SetTabWidth( int pixels )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: returns the width the tabs take as PerformLayout places them, 1 pixel apart
+//-----------------------------------------------------------------------------
+int PropertySheet::GetTabsWide()
+{
+	if ( !_showTabs )
+	{
+		return 0;
+	}
+
+	constexpr int TabGap = 1;
+	int tabsWide = 0;
+	const int count = _pageTabs.GetCount();
+	for ( int i = 0; i < count; i++ )
+	{
+		tabsWide += _pageTabs[i]->GetWide() + TabGap;
+	}
+	return count > 0 ? tabsWide - TabGap : 0;
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: gets a pointer to the currently active page
 // Output : Panel
 //-----------------------------------------------------------------------------
@@ -519,7 +539,13 @@ Panel* PropertySheet::HasHotkey( wchar_t key )
 	{
 		for ( int i = 0; i < _activePage->GetChildCount(); i++ )
 		{
-			Panel* panel = _activePage->GetChild( i )->HasHotkey( key );
+			// A child from another controls module does not resolve to a Panel here.
+			Panel* child = _activePage->GetChild( i );
+			if ( !child )
+			{
+				continue;
+			}
+			Panel* panel = child->HasHotkey( key );
 			if ( panel )
 				return panel;
 		}

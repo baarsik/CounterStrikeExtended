@@ -385,6 +385,22 @@ void COsprey::UpdateGoal( )
 }
 
 
+// Returns the path entity named by target, or NULL when the name is empty or matches nothing.
+static CBaseEntity *OspreyPathTarget( string_t target )
+{
+    if (FStringNull(target)) {
+        return NULL;
+    }
+
+    edict_t *pentTarget = FIND_ENTITY_BY_TARGETNAME(NULL, STRING(target));
+    if (FNullEnt(pentTarget)) {
+        return NULL;
+    }
+
+    return CBaseEntity::Instance(pentTarget);
+}
+
+
 void COsprey::FlyThink( void )
 {
 	StudioFrameAdvance( );
@@ -392,20 +408,30 @@ void COsprey::FlyThink( void )
 
 	if ( m_pGoalEnt == NULL && !FStringNull(pev->target) )// this monster has a target
 	{
-		m_pGoalEnt = CBaseEntity::Instance( FIND_ENTITY_BY_TARGETNAME ( NULL, STRING( pev->target ) ) );
+		m_pGoalEnt = OspreyPathTarget( pev->target );
 		UpdateGoal( );
 	}
 
-	if (gpGlobals->time > m_startTime + m_dTime)
+    // Without a path the osprey keeps its current flight; a broken chain keeps the last goal.
+	if (m_pGoalEnt && gpGlobals->time > m_startTime + m_dTime)
 	{
 		if (m_pGoalEnt->pev->speed == 0)
 		{
 			SetThink( &COsprey::DeployThink );
 		}
-		do {
-			m_pGoalEnt = CBaseEntity::Instance( FIND_ENTITY_BY_TARGETNAME ( NULL, STRING( m_pGoalEnt->pev->target ) ) );
-		} while (m_pGoalEnt->pev->speed < 400 && !HasDead());
-		UpdateGoal( );
+
+        // Skip slow corners, but stop after one pass over every entity if they form a loop.
+        CBaseEntity *pNext = m_pGoalEnt;
+        int remainingCorners = gpGlobals->maxEntities;
+        do {
+            pNext = OspreyPathTarget(pNext->pev->target);
+            --remainingCorners;
+        } while (pNext && pNext->pev->speed < 400 && !HasDead() && remainingCorners > 0);
+
+        if (pNext) {
+            m_pGoalEnt = pNext;
+            UpdateGoal();
+        }
 	}
 
 	Flight( );

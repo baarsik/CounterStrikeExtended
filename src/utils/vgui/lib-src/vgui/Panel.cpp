@@ -172,9 +172,22 @@ void Panel::repaint()
 #endif
 }
 
+// A panel on no surface repaints the top of its own tree, which is painted in full when the tree is
+// next on a surface.
 void Panel::repaintAll()
 {
-	_surfaceBase->getPanel()->repaint();
+	if ( _surfaceBase != NULL )
+	{
+		_surfaceBase->getPanel()->repaint();
+		return;
+	}
+
+	Panel* root = this;
+	while ( root->_parent != NULL )
+	{
+		root = root->_parent;
+	}
+	root->repaint();
 }
 
 void Panel::getAbsExtents( int& x0, int& y0, int& x1, int& y1 )
@@ -225,10 +238,11 @@ void Panel::insertChildAt( Panel* child, int index )
 	child->setSurfaceBaseTraverse( _surfaceBase );
 }
 
+// The child's whole tree leaves this panel's surface.
 void Panel::removeChild( Panel* child )
 {
 	child->_parent = NULL;
-	child->_surfaceBase = NULL;
+	child->setSurfaceBaseTraverse( NULL );
 	_childDar.removeElement( child );
 }
 
@@ -514,7 +528,10 @@ void Panel::setEnabled( bool state )
 void Panel::setBuildGroup( BuildGroup* buildGroup, const char* panelPersistanceName )
 {
 	_buildGroup = buildGroup;
-	buildGroup->panelAdded( this, panelPersistanceName );
+	if ( buildGroup != NULL )
+	{
+		buildGroup->panelAdded( this, panelPersistanceName );
+	}
 }
 
 bool Panel::isBuildGroupEnabled()
@@ -524,9 +541,13 @@ bool Panel::isBuildGroupEnabled()
 	return _buildGroup->isEnabled();
 }
 
+// Detaches every child as removeChild does, without deleting them or calling a removeChild override.
 void Panel::removeAllChildren()
 {
-	_childDar.removeAll();
+	while ( _childDar.getCount() > 0 )
+	{
+		Panel::removeChild( _childDar[_childDar.getCount() - 1] );
+	}
 }
 
 void Panel::repaintParent()
@@ -547,21 +568,19 @@ Panel* Panel::createPropertyPanel()
 	return root;
 }
 
-void Panel::getPersistanceText( char* buf, int )
+void Panel::getPersistanceText( char* buf, int bufLen )
 {
+	if ( buf == NULL || bufLen <= 0 )
+	{
+		return;
+	}
+
 	int x;
 	int y;
 	int wide;
 	int tall;
 	getBounds( x, y, wide, tall );
-#if defined( _MSC_VER )
-#pragma warning( push )
-#pragma warning( disable : 4996 )
-#endif
-	sprintf( buf, "->setBounds(%d,%d,%d,%d);\n", x, y, wide, tall );
-#if defined( _MSC_VER )
-#pragma warning( pop )
-#endif
+	snprintf( buf, (size_t)bufLen, "->setBounds(%d,%d,%d,%d);\n", x, y, wide, tall );
 }
 
 void Panel::applyPersistanceText( const char* )

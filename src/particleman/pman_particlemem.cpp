@@ -201,13 +201,33 @@ void CMiniMem::ProcessAll()
 		CCoreTriangleEffect* effect = (CCoreTriangleEffect*)currentBlock->Memory();
 
 		if ( !effect )
+		{
+			currentBlock = currentBlock->next;
 			continue;
+		}
 
 		m_iTotalParticles++;
 
+		// Think and expire first, so a particle freed this frame is never queued for drawing.
+		if ( !IsGamePaused() )
+		{
+			effect->Think( time );
+		}
+
+		if ( effect->m_flDieTime != 0 && time >= effect->m_flDieTime )
+		{
+			effect->Die();
+
+			MemoryBlock* deadBlock = currentBlock;
+			currentBlock = currentBlock->next;
+			deleteBlock( deadBlock );
+			continue;
+		}
+
 		if ( effect->CheckVisibility() == true )
 		{
-			Vector playerOrigin = gEngfuncs.GetLocalPlayer()->origin;
+			cl_entity_t* localPlayer = gEngfuncs.GetLocalPlayer();
+			Vector playerOrigin = localPlayer ? localPlayer->origin : Vector( 0, 0, 0 );
 			float distance = 0;
 
 			for ( int axis = 0; axis < 3; axis++ )
@@ -222,21 +242,7 @@ void CMiniMem::ProcessAll()
 			CMiniMem::Instance()->IncreaseParticlesDrawn();
 		}
 
-		if ( !IsGamePaused() )
-			effect->Think( time );
-
-		if ( effect->m_flDieTime != 0 && time >= effect->m_flDieTime )
-		{
-			effect->Die();
-
-			MemoryBlock* deadBlock = currentBlock;
-			currentBlock = currentBlock->next;
-			deleteBlock( deadBlock );
-		}
-		else
-		{
-			currentBlock = currentBlock->next;
-		}
+		currentBlock = currentBlock->next;
 	}
 
 	qsort( m_pVisibleParticles, m_iParticlesDrawn, sizeof( visibleparticles_t ), ParticleSortFn );

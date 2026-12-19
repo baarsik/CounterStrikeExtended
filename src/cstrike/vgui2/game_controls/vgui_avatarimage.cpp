@@ -28,6 +28,10 @@ CAvatarImage::CAvatarImage( vgui2::IImage* blockedImage, vgui2::IImage* friendIm
 
 CAvatarImage::~CAvatarImage()
 {
+	if ( m_iTextureID != NoTextureID )
+	{
+		vgui2::surface()->DeleteTextureByID( m_iTextureID );
+	}
 }
 
 void CAvatarImage::ClearAvatarSteamID()

@@ -1001,6 +1001,7 @@ void CL_DLLEXPORT HUD_Shutdown( void )
 {
 //	RecClShutdown();
 
+	gHUD.FreeSpriteList();
 	ShutdownInput();
 
 #if defined( _TFC )

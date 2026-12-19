@@ -619,8 +619,9 @@ void CHudSayText::SayTextPrint( const char* text, int, int client, char* arg1, c
 		;
 	if ( line == MAX_LINES )
 	{
-		ScrollTextUp();
-		line = MAX_LINES - 1;
+		// A scroll that also moves a wrapped continuation frees more than one line; take the first free one, or the
+		// wrapped part of this text would land in the free line above it
+		line = MAX_LINES - ScrollTextUp();
 	}
 	wchar_t finalBuffer[256] = { 0 };
 	char buffer[512] = { 0 };

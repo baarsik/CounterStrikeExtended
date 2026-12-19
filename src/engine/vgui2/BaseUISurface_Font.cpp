@@ -7,6 +7,7 @@
 #include "../../vgui2/controls/controls.h"
 #include "../../vgui2/vgui_surfacelib/FontManager.h"
 
+#include <climits>
 #include <cstring>
 
 #pragma pack( push, 1 )
@@ -26,6 +27,9 @@ struct TGAFileHeader
 	unsigned char m_ImageDescriptor;
 };
 #pragma pack( pop )
+
+// A bitmap font atlas holds one column of glyph cells per byte value.
+constexpr int BitmapGlyphCount = static_cast<int>( sizeof( VFontData::m_CharWidths ) / sizeof( int ) );
 
 class FontPlatDar : public vgui2::Dar<BaseFontPlat*>
 {
@@ -183,8 +187,8 @@ bool FontPlat_Bitmap::equals( const char* name, int, int, float, int, bool, bool
 void FontPlat_Bitmap::getCharRGBA( int ch, int rgbaX, int rgbaY, int rgbaWide, int rgbaTall, unsigned char* rgba )
 {
 	int chIndex;
-	if ( ch > 255 )
-		chIndex = 256;
+	if ( ch >= BitmapGlyphCount )
+		chIndex = BitmapGlyphCount - 1;
 	else if ( ch < 0 )
 		chIndex = 0;
 	else
@@ -257,22 +261,22 @@ void EngineFont::Init( const char* name, void* pFileData, int fileDataLen, int t
 	_name = new char[strlen( name ) + 1];
 	strcpy( _name, name );
 	_id = -1;
+	_plat = NULL;
 
 	if ( pFileData )
 	{
 		FileImageStream_Memory memStream( pFileData, fileDataLen );
-		_id = staticFontId;
 		FontPlat_Bitmap* bitmap = FontPlat_Bitmap::Create( name, &memStream, staticFontId );
-		if ( !bitmap )
+		if ( bitmap )
+		{
+			_id = staticFontId++;
+			_plat = bitmap;
+			staticFontPlatDar.AddElement( bitmap );
 			return;
-
-		_plat = bitmap;
-		staticFontPlatDar.AddElement( bitmap );
-		staticFontId++;
-		return;
+		}
+		// Invalid bitmap data creates the font from the given parameters instead, as VGUI_Font.h documents.
 	}
 
-	_plat = NULL;
 	for ( int i = 0; i < staticFontPlatDar.GetCount(); i++ )
 	{
 		BaseFontPlat* plat = staticFontPlatDar[i];
@@ -378,9 +382,15 @@ bool Load32BitTGA(FileImageStream* fp, FileImage* pImage) {
 	for ( int i = 0; i < hdr.m_IDLength; i++ )
 		fp->Read( &dummyChar, 1 );
 
+    // The pixel buffer and its row offsets are int arithmetic; reject images whose size does not fit.
+    constexpr int TgaBytesPerPixel = 4;
+    if (hdr.m_Width != 0 && hdr.m_Height > INT_MAX / TgaBytesPerPixel / hdr.m_Width) {
+        return false;
+    }
+
 	pImage->m_Width = hdr.m_Width;
 	pImage->m_Height = hdr.m_Height;
-	pImage->m_pData = new unsigned char[4 * pImage->m_Width * pImage->m_Height];
+	pImage->m_pData = new unsigned char[TgaBytesPerPixel * pImage->m_Width * pImage->m_Height];
 	if ( !pImage->m_pData )
 		return false;
 
@@ -418,7 +428,8 @@ bool Load32BitTGA(FileImageStream* fp, FileImage* pImage) {
 		}
 	}
 
-	return true;
+	// A truncated stream pads its reads with zeros; reject it instead of returning a blank image.
+	return !fp->ErrorStatus();
 }
 
 bool LoadVFontDataFrom32BitTGA( FileImageStream* fp, VFontData* pData )
@@ -427,12 +438,13 @@ bool LoadVFontDataFrom32BitTGA( FileImageStream* fp, VFontData* pData )
 	memset( &fileImage, 0, sizeof( fileImage ) );
 
 	bool success = false;
-	if ( Load32BitTGA( fp, &fileImage ) )
+	// An image narrower than one column per glyph, or with no rows, would load as a font of empty glyphs.
+	if ( Load32BitTGA( fp, &fileImage ) && fileImage.m_Width >= BitmapGlyphCount && fileImage.m_Height > 0 )
 	{
 		pData->m_pBitmap = new unsigned char[fileImage.m_Height * fileImage.m_Width];
 		if ( pData->m_pBitmap )
 		{
-			pData->m_BitmapCharWidth = fileImage.m_Width / 256;
+			pData->m_BitmapCharWidth = fileImage.m_Width / BitmapGlyphCount;
 			pData->m_BitmapCharHeight = fileImage.m_Height;
 
 			const int charWide = pData->m_BitmapCharWidth;

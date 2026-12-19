@@ -127,7 +127,20 @@ float GlowBlend( cl_entity_t* pEntity )
 		return 0.0f;
 
 	if ( pEntity->curstate.renderfx == kRenderFxNoDissipation )
-		return (float)( pEntity->curstate.renderamt * ( 1.0 / 255.0 ) );
+	{
+		// renderamt is a full int on the client; keep the glow blend in the 0..1 range.
+		constexpr int fullRenderAmount = 255;
+		int renderAmount = pEntity->curstate.renderamt;
+		if ( renderAmount < 0 )
+		{
+			renderAmount = 0;
+		}
+		else if ( renderAmount > fullRenderAmount )
+		{
+			renderAmount = fullRenderAmount;
+		}
+		return (float)( renderAmount * ( 1.0 / fullRenderAmount ) );
+	}
 
 	// UNDONE: Tweak these magic numbers (19000 - falloff & 200 - sprite size)
 	brightness = (float)( 19000.0 / ( dist * dist ) );

@@ -203,15 +203,20 @@ void CBuyPresetEditMenu::OnCommand( const char* command )
 			next = SharedParse( next );
 		}
 	}
-	BuyPreset* preset = TheBuyPresets->GetEditPreset( thePresetIndex );
-	if ( !preset && stricmp( command, "Cancel" ) )
-		command = "vguicancel";
 	if ( !stricmp( commandBuf, "Cancel" ) )
 	{
 		if ( numArgs == 1 && !stricmp( args[0], "clear" ) )
 			m_selectedIndex = -1;
 		UpdateButtons();
 		Frame::OnCommand( command );
+		return;
+	}
+	// Every remaining command edits or restores the preset, so close the menu when it no longer exists.
+	BuyPreset* preset = TheBuyPresets->GetEditPreset( thePresetIndex );
+	if ( !preset )
+	{
+		ShowBuyPresetMainMenu( false, REOPEN_DONTCHANGE );
+		Frame::OnCommand( "vguicancel" );
 		return;
 	}
 	if ( !stricmp( command, "close_with_save_check" ) )

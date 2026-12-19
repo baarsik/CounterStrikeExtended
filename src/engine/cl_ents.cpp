@@ -162,6 +162,17 @@ void CL_AddStateToEntlist( physent_t* pe, entity_state_t* state )
 	pe->classnumber = state->playerclass;
 }
 
+// A standalone .bsp model's clip hulls start at clipnode 0, like the world's, so hull 1 alone cannot tell it apart
+// from a model without collision.
+static bool CL_IsPredictionModel( const model_t* model )
+{
+	if ( model->hulls[1].firstclipnode || model->type == mod_studio )
+	{
+		return true;
+	}
+	return model->type == mod_brush && model->name[0] != '*' && model != cl.worldmodel;
+}
+
 //======================================================================
 /*
 ===============
@@ -219,7 +230,7 @@ void CL_SetSolidEntities()
 			 && static_cast<unsigned int>( state->owner ) - 1u == static_cast<unsigned int>( cl.playernum ) )
 			continue;
 
-        if ( ( model->hulls[1].firstclipnode || model->type == mod_studio ) && pmove->numvisent < MAX_PHYSENTS )
+        if ( CL_IsPredictionModel( model ) && pmove->numvisent < MAX_PHYSENTS )
         {
 			CL_AddStateToEntlist( &pmove->visents[pmove->numvisent++], state );
         }
@@ -231,7 +242,7 @@ void CL_SetSolidEntities()
 			continue;
 
 		VectorSubtract( state->maxs, state->mins, size );
-		if ( Length( size ) == 0.0f || ( !model->hulls[1].firstclipnode && model->type != mod_studio ) )
+		if ( Length( size ) == 0.0f || !CL_IsPredictionModel( model ) )
 			continue;
 
 		if ( state->solid == SOLID_NOT && state->skin == CONTENTS_LADDER )

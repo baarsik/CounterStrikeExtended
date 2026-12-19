@@ -168,10 +168,11 @@ int main() {
 
 def keyboard():
     text = source('OptionsSubKeyboard.cpp')
-    method = function(text, 'void COptionsSubKeyboard::ParseActionDescriptions(')
+    method = function(text, 'static bool ReadKeyBindingList(') + function(text, 'void COptionsSubKeyboard::ParseActionDescriptions(')
     # The parser copies tokens with the production GameUI string helpers.
     harness = '#include "' + str(ROOT / 'src/GameUI/ConsoleCommandText.h') + '"\n' + r'''
 #include <cassert>
+#include <climits>
 #include <cstring>
 #include <cstdio>
 #include <map>
@@ -179,7 +180,6 @@ def keyboard():
 #include <vector>
 #include <strings.h>
 #define stricmp strcasecmp
-constexpr int KEYBIND_PATH_MAX = 128;
 struct KeyValues {
     std::map<std::string, std::string> values;
     explicit KeyValues(const char*) {}
@@ -203,9 +203,10 @@ struct List {
     void AddColumnToSection(int, const char*, const char*, int, int, int) { assert(false); }
     void AddItem(int, KeyValues*) { assert(false); }
 };
-struct File { std::string input; size_t Size(void*) { return input.size(); }
+struct File { std::string input; int shortRead = 0; size_t Size(void*) { return input.size(); }
     void* Open(const char*, const char*, void*) { return this; }
-    void Read(void* dest, int size, void*) { std::memcpy(dest, input.data(), size); }
+    // Text mode CRLF translation copies the whole file but reports fewer bytes.
+    int Read(void* dest, int size, void*) { std::memcpy(dest, input.data(), size); return size - shortRead; }
     void Close(void*) {}
 } file;
 using FileHandle_t = void*;
@@ -261,6 +262,13 @@ int main() {
     file.input = "+attack \"" + longText + "\"\n" + longText + " \"Long binding\"\n+attack \"Shoot again\"\n";
     page.ParseActionDescriptions(true);
     assert(list.items.size() == 1 && list.items[0].values["Action"] == "Shoot again");
+    // The list ends after the bytes actually read, not after the file size.
+    const std::string stale = "+attack \"Stale\"\n";
+    file.input = "+attack \"Shoot short\"\n" + stale;
+    file.shortRead = static_cast<int>(stale.size());
+    page.ParseActionDescriptions(true);
+    file.shortRead = 0;
+    assert(list.items.size() == 1 && list.items[0].values["Action"] == "Shoot short");
 }
 '''
     # The real filesystem returns an int, as does CUtlBuffer's constructor.

@@ -1382,9 +1382,15 @@ HRESULT ResManStatBuffer::ProcessNotifications( DWORD dwTime )
 	(void)dwTime;
 
 	DWORD dwPreviousPosition = m_dwPreviousPosition;
-	DWORD dwReadPosition;
-	DWORD dwWritePosition;
-	GetCurrentPosition( &dwReadPosition, &dwWritePosition );
+	DWORD dwReadPosition = 0;
+	DWORD dwWritePosition = 0;
+	// Without a stream the positions are not written; keep the previous position for the next pass
+	const HRESULT hr = GetCurrentPosition( &dwReadPosition, &dwWritePosition );
+	if ( FAILED( hr ) )
+	{
+		return hr;
+	}
+
 	m_dwPreviousPosition = dwReadPosition;
 
 	if ( m_hNotificationMutex != NULL )

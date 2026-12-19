@@ -197,7 +197,7 @@ void Dragger::SetMovable( bool state )
 void Dragger::OnMouseDoublePressed( MouseCode )
 {
 	if ( m_bMovable )
-		PostMessage( GetParent(), new KeyValues( "ResizeColumnToContents", "column", m_iDragger ), 0.0f );
+		PostMessage( GetVParent(), new KeyValues( "ResizeColumnToContents", "column", m_iDragger ), 0.0f );
 }
 
 //-----------------------------------------------------------------------------
@@ -608,8 +608,41 @@ int ListPanel::GetNumColumnHeaders() const
 //-----------------------------------------------------------------------------
 void ListPanel::SetImageList( ImageList* imageList, bool deleteImageListWhenDone )
 {
-	if ( m_pImageList && m_bDeleteImageListWhenDone )
-		delete m_pImageList;
+	// Setting the same list again only changes its ownership; deleting it would leave a freed list in use.
+	if ( imageList != m_pImageList )
+	{
+		// a column header shows an image of the old list, so it takes the image at the same index of the new list
+		if ( m_pImageList )
+		{
+			for ( unsigned char column = m_ColumnsData.Head(); column != m_ColumnsData.InvalidIndex();
+				column = m_ColumnsData.Next( column ) )
+			{
+				Button* header = m_ColumnsData[column].m_pHeader;
+				IImage* image = header->GetImageCount() ? header->GetImageAtIndex( 0 ) : NULL;
+				if ( !image )
+				{
+					continue;
+				}
+
+				for ( int index = 0; index < m_pImageList->GetImageCount(); index++ )
+				{
+					if ( m_pImageList->GetImage( index ) != image )
+					{
+						continue;
+					}
+
+					const bool valid = imageList && imageList->IsValidIndex( index );
+					header->SetImageAtIndex( 0, valid ? imageList->GetImage( index ) : NULL, 0 );
+					break;
+				}
+			}
+		}
+
+		if ( m_bDeleteImageListWhenDone )
+		{
+			delete m_pImageList;
+		}
+	}
 	m_bDeleteImageListWhenDone = deleteImageListWhenDone;
 	m_pImageList = imageList;
 }
@@ -777,7 +810,9 @@ void ListPanel::DeleteAllItems()
 		m_ColumnsData[m_ColumnsHistory[i]].m_SortedTree.RemoveAll();
 	for ( int i = m_DataItems.Head(); i != m_DataItems.InvalidIndex(); i = m_DataItems.Next( i ) )
 	{
-		ListPanelItem* item = m_DataItems[i];
+		// AddItem creates FastSortListPanelItem and ListPanelItem has no virtual destructor, so delete it as
+		// that type, as RemoveItem does
+		FastSortListPanelItem* item = (FastSortListPanelItem*)m_DataItems[i];
 		if ( item )
 		{
 			if ( item->kv )
@@ -999,6 +1034,11 @@ void ListPanel::OpenColumnChoiceMenu()
 //-----------------------------------------------------------------------------
 void ListPanel::SetColumnHeaderImage( int column, int image )
 {
+	if ( !m_CurrentColumns.IsValidIndex( column ) )
+	{
+		return;
+	}
+
 	ASSERT_AT( m_pImageList, 690 );
 	Button* header = m_ColumnsData[m_CurrentColumns[column]].m_pHeader;
 	header->SetTextImageIndex( -1 );
@@ -1011,6 +1051,11 @@ void ListPanel::SetColumnHeaderImage( int column, int image )
 //-----------------------------------------------------------------------------
 void ListPanel::SetColumnHeaderTooltip( int column, const char* text )
 {
+	if ( !m_CurrentColumns.IsValidIndex( column ) )
+	{
+		return;
+	}
+
 	m_ColumnsData[m_CurrentColumns[column]].m_pHeader->GetTooltip()->SetText( text );
 	m_ColumnsData[m_CurrentColumns[column]].m_pHeader->GetTooltip()->SetTooltipFormatToSingleLine();
 	m_ColumnsData[m_CurrentColumns[column]].m_pHeader->GetTooltip()->SetTooltipDelay( 0 );
@@ -1021,6 +1066,12 @@ void ListPanel::AddColumnHeader( int index, const char* columnName, const char* 
 {
 	ASSERT_AT( minWidth <= width, 547 );
 	ASSERT_AT( maxWidth >= width, 548 );
+
+	// a new column can go before any current column or after the last one
+	if ( index < 0 || index > m_CurrentColumns.Count() )
+	{
+		return;
+	}
 
 	// get our permanent index
 	unsigned char columnIndex = m_ColumnsData.AddToTail();
@@ -1069,6 +1120,11 @@ void ListPanel::AddColumnHeader( int index, const char* columnName, const char* 
 //-----------------------------------------------------------------------------
 void ListPanel::RemoveColumn( int column )
 {
+	if ( !m_CurrentColumns.IsValidIndex( column ) )
+	{
+		return;
+	}
+
 	unsigned char columnIndex = m_CurrentColumns[column];
 	// remove it from the current columns
 	m_CurrentColumns.Remove( column );
@@ -1099,7 +1155,10 @@ void ListPanel::RemoveColumn( int column )
 //-----------------------------------------------------------------------------
 void ListPanel::ResortColumnRBTree( int col )
 {
-	ASSERT_AT( m_CurrentColumns.IsValidIndex(col), 615 );
+	if ( !m_CurrentColumns.IsValidIndex( col ) )
+	{
+		return;
+	}
 
 	unsigned char dataColumnIndex = m_CurrentColumns[col];
 	int columnHistoryIndex = m_ColumnsHistory.Find( dataColumnIndex );

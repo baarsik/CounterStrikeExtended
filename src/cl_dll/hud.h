@@ -500,7 +500,6 @@ private:
 
 	int m_HUD_title_life;
 	int m_HUD_title_half;
-	bool m_bEndAfterMessage;
 
 #ifdef _MSC_VER
 #pragma warning( suppress : 26495 )
@@ -688,6 +687,7 @@ public:
 
 	void Init( void );
 	void VidInit( void );
+	void FreeSpriteList();
 	void Think(void);
 	int Redraw( float flTime, int intermission );
 	int UpdateClientData( client_data_t *cdata, float time );

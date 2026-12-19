@@ -515,6 +515,17 @@ void CCSClientScoreBoardDialog::UpdateTeamInfo()
 	}
 }
 
+// GetPlayerScoreInfo fills the health and money cells under these conditions.
+static bool HasVisibleScoreboardHealth( const extra_player_info_t& player )
+{
+	return player.teamnumber != 0 && player.sb_health >= 0 && !player.dead;
+}
+
+static bool HasVisibleScoreboardAccount( const extra_player_info_t& player )
+{
+	return player.teamnumber != 0 && player.sb_account >= 0;
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Adds a new row to the scoreboard, from the playerinfo structure
 //-----------------------------------------------------------------------------
@@ -584,7 +595,7 @@ void CCSClientScoreBoardDialog::UpdatePlayerAvatar( int playerIndex, KeyValues* 
     }
 
     // Each slot keeps one image. It follows the player's avatar as Steam downloads or changes it, and is
-    // reassigned when another player takes the slot, since the image list never frees its images.
+    // reassigned when another player takes the slot, since the image list frees its images only with the list.
     if ( !cachedImage ) {
         const int height = GetAvatarHeightForScreenHeight( -1 );
         CAvatarImage* image = new CAvatarImage( vgui2::scheme()->GetImage( "resource/icon_blocked", true ),
@@ -801,11 +812,13 @@ void CCSClientScoreBoardDialog::ApplySchemeSettings( vgui2::IScheme* scheme )
 	m_pTopRightBorderPanel->m_bgColor = m_borderColor;
 	m_pBottomLeftBorderPanel->m_bgColor = m_borderColor;
 	m_pBottomRightBorderPanel->m_bgColor = m_borderColor;
-	if ( m_pImageList )
-		delete m_pImageList;
-	m_pImageList = new vgui2::ImageList( false );
+	// The player list items show images of the old list, so they drop them before it is deleted. The list
+	// holds only the avatar images UpdatePlayerAvatar creates, so it deletes them.
+	vgui2::ImageList* oldImageList = m_pImageList;
+	m_pImageList = new vgui2::ImageList( true );
 	memset( m_iImageAvatars, 0, sizeof( m_iImageAvatars ) );
 	m_pPlayerList->SetImageList( m_pImageList, false );
+	delete oldImageList;
 }
 
 void CCSClientScoreBoardDialog::UpdatePlayerInfo()
@@ -820,6 +833,15 @@ void CCSClientScoreBoardDialog::UpdatePlayerInfo()
     for (int i = 1; i <= maxPlayers; ++i) {
         if (client->CallEnghudGetPlayerInfo(i).name) {
             ++playersToShow;
+            // Detect the first health and money stats before the optional columns are sized, so the
+            // first rows are not built without them.
+            const extra_player_info_t& extra = g_PlayerExtraInfo[i];
+            if (HasVisibleScoreboardHealth(extra)) {
+                m_bHealthUpdateReceived = true;
+            }
+            if (HasVisibleScoreboardAccount(extra)) {
+                m_bMoneyUpdateReceived = true;
+            }
         }
     }
 	m_iPlayersToShow = playersToShow;
@@ -848,12 +870,15 @@ void CCSClientScoreBoardDialog::UpdatePlayerInfo()
 			free( safeName );
 			int item = FindItemIDForPlayerIndex( i );
 			int section = player.teamnumber ? player.teamnumber : 3;
-			if ( player.thisplayer )
-				selectedItem = item;
 			if ( item == -1 )
 				item = m_pPlayerList->AddItem( section, data );
 			else
 				m_pPlayerList->ModifyItem( item, section, data );
+			// a row added just now has no ID before AddItem
+			if ( player.thisplayer )
+			{
+				selectedItem = item;
+			}
 			m_pPlayerList->SetItemFgColor( item, GetTeamColor( player.teamnumber ) );
 			data->deleteThis();
 		}

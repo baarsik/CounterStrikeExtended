@@ -110,7 +110,7 @@ static void CheckModState() {
 
     static const ModifierKey_t modifierKeys[] = {
         {SDL_KMOD_LSHIFT, vgui2::KEY_LSHIFT}, {SDL_KMOD_LALT, vgui2::KEY_LALT}, {SDL_KMOD_LCTRL, vgui2::KEY_LCONTROL},
-        {SDL_KMOD_RSHIFT, vgui2::KEY_LSHIFT}, {SDL_KMOD_RALT, vgui2::KEY_RALT}, {SDL_KMOD_RCTRL, vgui2::KEY_RCONTROL},
+        {SDL_KMOD_RSHIFT, vgui2::KEY_RSHIFT}, {SDL_KMOD_RALT, vgui2::KEY_RALT}, {SDL_KMOD_RCTRL, vgui2::KEY_RCONTROL},
         {SDL_KMOD_CAPS, vgui2::KEY_CAPSLOCK}, {SDL_KMOD_LGUI, vgui2::KEY_LWIN}, {SDL_KMOD_RGUI, vgui2::KEY_RWIN},
     };
     static Uint32 s_lastModifierCode;
@@ -437,7 +437,11 @@ void BaseUISurface::Shutdown() {
 
 #if defined(_WIN32)
     for (int i = 0; i < m_CustomFontFileNames.Count(); i++) {
-        RemoveFontResourceExA(m_CustomFontFileNames[i].String(), FR_PRIVATE, NULL);
+        // AddCustomFontFile falls back to a public registration when the private one fails.
+        const char* fontPath = m_CustomFontFileNames[i].String();
+        if (!RemoveFontResourceExA(fontPath, FR_PRIVATE, NULL)) {
+            RemoveFontResourceA(fontPath);
+        }
     }
 #elif defined(__APPLE__)
     cse::fonts::ReleaseMacCustomFonts(this);
@@ -1009,20 +1013,39 @@ void BaseUISurface::PopMakeCurrent( vgui2::VPANEL )
 	_engineSurface->popMakeCurrent();
 }
 
-bool BaseUISurface::AddCustomFontFile( const char* filename )
-{
-#if defined( _WIN32 )
-	char localPath[MAX_PATH];
-	vgui2::filesystem()->GetLocalPath( filename, localPath, sizeof( localPath ) );
-	m_CustomFontFileNames.AddToTail( CUtlSymbol( filename ) );
-	return AddFontResourceExA( localPath, FR_PRIVATE, NULL ) > 0 || AddFontResourceA( localPath ) > 0;
-#elif defined(__APPLE__)
+bool BaseUISurface::AddCustomFontFile(const char* filename) {
+#if defined(__APPLE__)
     return cse::fonts::RegisterMacCustomFontFile(this, vgui2::filesystem(), filename);
 #else
-	char localPath[4096];
-	vgui2::filesystem()->GetLocalPath( filename, localPath, sizeof( localPath ) );
-	m_CustomFontFileNames.AddToTail( CUtlSymbol( filename ) );
-	return FcInit() == FcTrue && FcConfigAppFontAddFile( NULL, (const FcChar8*)localPath ) == FcTrue;
+#if defined(_WIN32)
+    char localPath[MAX_PATH];
+#else
+    constexpr int FontPathBytes = 4096;
+    char localPath[FontPathBytes];
+#endif
+    const char* resolvedPath =
+        vgui2::filesystem()->GetLocalPath(filename, localPath, static_cast<int>(sizeof(localPath)));
+    if (!resolvedPath || !resolvedPath[0]) {
+        return false;
+    }
+
+    // Shutdown unregisters the tracked paths, so record the path that was registered, once, and only on success.
+    const CUtlSymbol fontPath(resolvedPath);
+    for (int i = 0; i < m_CustomFontFileNames.Count(); i++) {
+        if (m_CustomFontFileNames[i] == fontPath) {
+            return true;
+        }
+    }
+
+#if defined(_WIN32)
+    const bool added = AddFontResourceExA(resolvedPath, FR_PRIVATE, NULL) > 0 || AddFontResourceA(resolvedPath) > 0;
+#else
+    const bool added = FcInit() == FcTrue && FcConfigAppFontAddFile(NULL, (const FcChar8*)resolvedPath) == FcTrue;
+#endif
+    if (added) {
+        m_CustomFontFileNames.AddToTail(fontPath);
+    }
+    return added;
 #endif
 }
 

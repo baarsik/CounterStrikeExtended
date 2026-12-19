@@ -1,6 +1,7 @@
 #if !defined(_WIN32)
 #include "../../../common/keyvalues_directories.h"
 #endif
+#include "../../../common/legacy_float_to_int.h"
    //=========== (C) Copyright 2000 Valve, L.L.C. All rights reserved. ===========
 //
 // The copyright to the contents herein is the property of Valve, L.L.C.
@@ -163,8 +164,14 @@ static char* ReadUnquotedToken( char** buffer, unsigned char current, int len )
 	return TerminateToken( len );
 }
 
-static char* ReadToken( char** buffer )
+// wasQuoted, when given, tells a quoted "{" or "}" value from an unquoted brace, which the original reader did not
+static char* ReadToken( char** buffer, bool* wasQuoted = NULL )
 {
+	if ( wasQuoted )
+	{
+		*wasQuoted = false;
+	}
+
 	for ( ;; )
 	{
 		signed char current;
@@ -183,6 +190,10 @@ static char* ReadToken( char** buffer )
 		{
 			if ( current == '"' )
 			{
+				if ( wasQuoted )
+				{
+					*wasQuoted = true;
+				}
 				return ReadQuotedToken( buffer, 0 );
 			}
 
@@ -208,6 +219,10 @@ static char* ReadToken( char** buffer )
 
 		if ( next == '"' )
 		{
+			if ( wasQuoted )
+			{
+				*wasQuoted = true;
+			}
 			return ReadQuotedToken( buffer, 1 );
 		}
 
@@ -377,7 +392,8 @@ int KeyValues::GetInt( const char* keyName, int defaultValue )
 	switch ( dat->m_iDataType )
 	{
 	case TYPE_FLOAT:
-		return (int)dat->m_flValue;
+		// out of range and NaN values give INT_MIN, as the x86 conversion did
+		return CseLegacyTruncateFloatToInt( dat->m_flValue );
 
 	case TYPE_STRING:
 		return atoi( dat->m_sValue );
@@ -761,7 +777,7 @@ const wchar_t* KeyValues::GetWString( const char* keyName, const wchar_t* defaul
 #if defined(_WIN32)
 		swprintf( wbuf, 64, L"%I64i", *(long long*)dat->m_sValue );
 #else
-        _snwprintf( wbuf, 64, L"%I64i", *(long long*)dat->m_sValue );
+        _snwprintf( wbuf, 64, L"%lli", *(long long*)dat->m_sValue );
 #endif
 		SetWString( keyName, wbuf );
 		break;
@@ -1051,9 +1067,11 @@ void KeyValues::deleteThis()
 
 void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 {
+	// only unquoted braces delimit blocks, so a saved "{" or "}" key or value reads back as one
+	bool wasQuoted = false;
 	for ( ;; )
 	{
-		char* token = ReadToken( buffer );
+		char* token = ReadToken( buffer, &wasQuoted );
 
 		if ( token == NULL )
 		{
@@ -1066,23 +1084,23 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 			char* value;
 			unsigned int length;
 
-			if ( *token == 0 || strcmp( token, "}" ) == 0 )
+			if ( *token == 0 || ( !wasQuoted && strcmp( token, "}" ) == 0 ) )
 			{
 				return;
 			}
 
 			dat = FindKey( token, true );
-			value = ReadToken( buffer );
+			value = ReadToken( buffer, &wasQuoted );
 
-			if ( value == NULL || strcmp( value, "}" ) == 0 )
+			if ( value == NULL || ( !wasQuoted && strcmp( value, "}" ) == 0 ) )
 			{
 				return;
 			}
 
-			if ( strcmp( value, "{" ) == 0 )
+			if ( !wasQuoted && strcmp( value, "{" ) == 0 )
 			{
 				dat->RecursiveLoadFromBuffer( buffer );
-				token = ReadToken( buffer );
+				token = ReadToken( buffer, &wasQuoted );
 
 				if ( token == NULL )
 				{
@@ -1112,9 +1130,10 @@ void KeyValues::LoadFromBuffer( const char* buffer )
 		m_iKeyName = keyvalues()->GetSymbolForString( token );
 	}
 
-	token = ReadToken( &current );
+	bool wasQuoted = false;
+	token = ReadToken( &current, &wasQuoted );
 
-	if ( m_iKeyName >= 0 && token != NULL && *token == '{' )
+	if ( m_iKeyName >= 0 && token != NULL && !wasQuoted && *token == '{' )
 	{
 		RecursiveLoadFromBuffer( &current );
 	}
@@ -1167,9 +1186,10 @@ bool KeyValues::LoadFromFile( IFileSystem* filesystem, const char* resourceName,
 		m_iKeyName = keyvalues()->GetSymbolForString( token );
 	}
 
-	token = ReadToken( &current );
+	bool wasQuoted = false;
+	token = ReadToken( &current, &wasQuoted );
 
-	if ( m_iKeyName >= 0 && token != NULL && *token == '{' )
+	if ( m_iKeyName >= 0 && token != NULL && !wasQuoted && *token == '{' )
 	{
 		RecursiveLoadFromBuffer( &current );
 	}
@@ -1283,6 +1303,12 @@ bool KeyValues::SaveToFile( IFileSystem* filesystem, const char* resourceName, c
 
 			pathSize = (int)( slash - current );
 
+			// stop before a directory path that would not fit, including its separator and terminator
+			if ( strlen( szBuf ) + 1 + pathSize >= sizeof( szBuf ) )
+			{
+				break;
+			}
+
 			if ( szBuf[0] )
 			{
 				strcat( szBuf, "\\" );
@@ -1375,7 +1401,7 @@ unsigned long long KeyValues::GetUint64( const char* keyName, unsigned long long
 		return (unsigned long long)strtol( dat->m_sValue, NULL, 10 );
 
 	case TYPE_FLOAT:
-		return (unsigned long long)(int)dat->m_flValue;
+		return (unsigned long long)CseLegacyTruncateFloatToInt( dat->m_flValue );
 
 	case TYPE_WSTRING:
 		return (unsigned long long)wcstol( (const wchar_t*)dat->m_pValue, NULL, 10 );
@@ -1419,10 +1445,10 @@ Color KeyValues::GetColor( const char* keyName )
 
 			if ( sscanf( dat->m_sValue, "%f %f %f %f", &red, &green, &blue, &alpha ) <= 0 )
 				break;
-			color[0] = (unsigned char)(int)red;
-			color[1] = (unsigned char)(int)green;
-			color[2] = (unsigned char)(int)blue;
-			color[3] = (unsigned char)(int)alpha;
+			color[0] = (unsigned char)CseLegacyTruncateFloatToInt( red );
+			color[1] = (unsigned char)CseLegacyTruncateFloatToInt( green );
+			color[2] = (unsigned char)CseLegacyTruncateFloatToInt( blue );
+			color[3] = (unsigned char)CseLegacyTruncateFloatToInt( alpha );
 			break;
 		}
 
@@ -1431,7 +1457,7 @@ Color KeyValues::GetColor( const char* keyName )
 		break;
 
 	case TYPE_FLOAT:
-		color[0] = (unsigned char)(int)dat->m_flValue;
+		color[0] = (unsigned char)CseLegacyTruncateFloatToInt( dat->m_flValue );
 		break;
 
 	case TYPE_COLOR:

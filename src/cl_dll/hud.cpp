@@ -401,6 +401,15 @@ CHud :: ~CHud()
 	ServersShutdown();
 }
 
+// The engine allocates the hud.txt list, so release it while the engine is still loaded.
+void CHud::FreeSpriteList()
+{
+    if (m_pSpriteList) {
+        gEngfuncs.COM_FreeFile(m_pSpriteList);
+        m_pSpriteList = NULL;
+    }
+}
+
 // GetSpriteIndex()
 // searches through the sprite list loaded from hud.txt for a name matching SpriteName
 // returns an index into the gHUD.m_rghSprites[] array

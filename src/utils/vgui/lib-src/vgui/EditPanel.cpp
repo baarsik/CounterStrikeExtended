@@ -376,20 +376,18 @@ void EditPanel::doCursorDelete()
 
 void EditPanel::doCursorPrintf( char* format, ... )
 {
-	char buf[8192];
+	constexpr size_t formatBufferBytes = 8192;
+	char buf[formatBufferBytes] = {};
 	va_list args;
 	va_start( args, format );
-#if defined( _MSC_VER )
-#pragma warning( push )
-#pragma warning( disable : 4996 )
-#endif
-	vsprintf( buf, format, args );
-#if defined( _MSC_VER )
-#pragma warning( pop )
-#endif
+	int ret = vsnprintf( buf, sizeof( buf ), format, args );
 	va_end( args );
+	if ( ret < 0 )
+	{
+		buf[0] = 0;
+	}
 
-	for ( int i = 0; i < 8192; i++ )
+	for ( int i = 0; i < (int)sizeof( buf ); i++ )
 	{
 		char ch = buf[i];
 		if ( ch == 0 )
@@ -447,6 +445,11 @@ void EditPanel::setFont( Font* font )
 
 void EditPanel::getText( int lineIndex, int offset, char* buf, int bufLen )
 {
+	if ( buf == NULL || bufLen <= 0 )
+	{
+		return;
+	}
+
 	if ( lineIndex < 0 || lineIndex >= _lineDarDar.getCount() )
 	{
 		return;

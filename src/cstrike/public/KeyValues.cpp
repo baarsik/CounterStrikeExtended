@@ -1,6 +1,7 @@
 #if !defined(_WIN32)
 #include "../../common/keyvalues_directories.h"
 #endif
+#include "../../common/legacy_float_to_int.h"
    //=========== (C) Copyright 2000 Valve, L.L.C. All rights reserved. ===========
 //
 // The copyright to the contents herein is the property of Valve, L.L.C.
@@ -166,12 +167,17 @@ static signed char ReadTokenChar( char** buffer )
     return character;
 }
 
-static char* ReadToken( char** buffer )
+// wasQuoted, when given, tells a quoted "{" or "}" value from an unquoted brace, which the original reader did not
+static char* ReadToken( char** buffer, bool* wasQuoted = nullptr )
 {
 	constexpr unsigned TOKEN_BUFFER_BYTES = 512;
 	static char buf[TOKEN_BUFFER_BYTES];
 	unsigned length = 0;
 	signed char character;
+	if ( wasQuoted )
+	{
+		*wasQuoted = false;
+	}
 	for ( ;; )
 	{
 		do
@@ -191,6 +197,10 @@ static char* ReadToken( char** buffer )
 	}
 	if ( character == '"' )
 	{
+		if ( wasQuoted )
+		{
+			*wasQuoted = true;
+		}
         character = ReadTokenChar( buffer );
 		while ( character != '"' && character != 0 )
 		{
@@ -496,14 +506,16 @@ Color KeyValues::GetColor( const char* name )
 		float alpha = 0.0f;
 		if ( std::sscanf( key->m_sValue, "%f %f %f %f", &red, &green, &blue, &alpha ) <= 0 )
 			break;
-		color.SetColor( (int)red, (int)green, (int)blue, (int)alpha );
+		// out of range and NaN components give INT_MIN, as the x86 conversion did
+		color.SetColor( CseLegacyTruncateFloatToInt( red ), CseLegacyTruncateFloatToInt( green ),
+			CseLegacyTruncateFloatToInt( blue ), CseLegacyTruncateFloatToInt( alpha ) );
 		break;
 	}
 	case TYPE_INT:
 		color.SetColor( key->m_iValue, 0, 0, 0 );
 		break;
 	case TYPE_FLOAT:
-		color.SetColor( (int)key->m_flValue, 0, 0, 0 );
+		color.SetColor( CseLegacyTruncateFloatToInt( key->m_flValue ), 0, 0, 0 );
 		break;
 	case TYPE_COLOR:
 		color.SetColor( key->m_Color[0], key->m_Color[1], key->m_Color[2], key->m_Color[3] );
@@ -548,7 +560,7 @@ const char* KeyValues::GetString( const char* name, const char* defaultValue )
 #if defined(_WIN32)
 		_snprintf( formatted, FORMAT_VALUE_CHARACTERS, "%I64i", value );
 #else
-		_snprintf( formatted, FORMAT_VALUE_CHARACTERS, "%lli", value );
+		_snprintf( formatted, FORMAT_VALUE_CHARACTERS, "%lli", static_cast<long long>( value ) );
 #endif
 		break;
 	}
@@ -591,7 +603,11 @@ const wchar_t* KeyValues::GetWString( const char* name, const wchar_t* defaultVa
 	{
 		uint64 value;
 		std::memcpy( &value, key->m_pValue, sizeof( value ) );
+#if defined(_WIN32)
 		_snwprintf( formatted, FORMAT_VALUE_CHARACTERS, L"%I64i", value );
+#else
+		_snwprintf( formatted, FORMAT_VALUE_CHARACTERS, L"%lli", static_cast<long long>( value ) );
+#endif
 		break;
 	}
 	default:
@@ -797,22 +813,31 @@ void KeyValues::LoadFromBuffer( const char* buffer )
 	char* token = ReadToken( &cursor );
 	if ( token )
 		m_iKeyName = keyvalues()->GetSymbolForString( token );
-	token = ReadToken( &cursor );
-	if ( m_iKeyName >= 0 && token && token[0] == '{' )
+	bool wasQuoted = false;
+	token = ReadToken( &cursor, &wasQuoted );
+	if ( m_iKeyName >= 0 && token && !wasQuoted && token[0] == '{' )
+	{
 		RecursiveLoadFromBuffer( &cursor );
+	}
 }
 
 void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 {
-	for ( char* token = ReadToken( buffer ); token; token = ReadToken( buffer ) )
+	// only unquoted braces delimit blocks, so a saved "{" or "}" key or value reads back as one
+	bool wasQuoted = false;
+	for ( char* token = ReadToken( buffer, &wasQuoted ); token; token = ReadToken( buffer, &wasQuoted ) )
 	{
-		if ( !token[0] || std::strcmp( token, "}" ) == 0 )
+		if ( !token[0] || ( !wasQuoted && std::strcmp( token, "}" ) == 0 ) )
+		{
 			return;
+		}
 		KeyValues* child = FindKey( token, true );
-		const char* value = ReadToken( buffer );
-		if ( !value || std::strcmp( value, "}" ) == 0 )
+		const char* value = ReadToken( buffer, &wasQuoted );
+		if ( !value || ( !wasQuoted && std::strcmp( value, "}" ) == 0 ) )
+		{
 			return;
-		if ( std::strcmp( value, "{" ) == 0 )
+		}
+		if ( !wasQuoted && std::strcmp( value, "{" ) == 0 )
 		{
 			child->RecursiveLoadFromBuffer( buffer );
 		}

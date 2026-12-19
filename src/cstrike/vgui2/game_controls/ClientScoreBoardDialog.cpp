@@ -251,6 +251,7 @@ void CClientScoreBoardDialog::AddSection( int teamType, VGuiLibraryTeamInfo_t* t
 		wchar_t numPlayers[6];
 		wchar_t* teamName = vgui2::localize()->Find( team_info->name );
 		_snwprintf( numPlayers, 6, L"%i", team_info->players );
+		numPlayers[sizeof( numPlayers ) / sizeof( numPlayers[0] ) - 1] = L'\0';
 		if ( !teamName )
 		{
 			vgui2::localize()->ConvertANSIToUnicode( team_info->name, name, sizeof( name ) );
@@ -298,7 +299,8 @@ void CClientScoreBoardDialog::ApplySchemeSettings( vgui2::IScheme* scheme )
 		int scaledWide = GetProportionalScaledValue( wide );
 		image->SetSize( scaledWide, scaledTall );
 	}
-	m_pPlayerList->SetImageList( images, false );
+	// A new list is made on every scheme change; the player list deletes it when it is replaced or destroyed.
+	m_pPlayerList->SetImageList( images, true );
 	m_pPlayerList->SetVisible( true );
 }
 
@@ -442,12 +444,15 @@ void CClientScoreBoardDialog::UpdatePlayerInfo()
 			data->SetInt("__cse_literal_name", 1);
             data->SetString( "name", name.Base() );
 			int item = FindItemIDForPlayerIndex( player );
-			if ( playerInfo.thisplayer )
-				selectedRow = item;
 			if ( item == -1 )
 				item = m_pPlayerList->AddItem( playerInfo.teamnumber, data );
 			else
 				m_pPlayerList->ModifyItem( item, playerInfo.teamnumber, data );
+			// a row added just now has no ID before AddItem
+			if ( playerInfo.thisplayer )
+			{
+				selectedRow = item;
+			}
 			m_pPlayerList->SetItemFgColor( item, GetTeamColor( playerInfo.teamnumber ) );
 			data->deleteThis();
 		}

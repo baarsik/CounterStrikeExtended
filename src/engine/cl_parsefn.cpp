@@ -375,6 +375,11 @@ qboolean ValidStuffText( const char* cmd )
 	bGoodCommand &= Q_stristr( cmd, "writecfg" ) == NULL;
 	bGoodCommand &= Q_stristr( cmd, "cl_filterstuffcmd" ) == NULL;
 	bGoodCommand &= Q_stristr( cmd, "unbindall" ) == NULL;
+    // Demo edits rewrite and delete local files, and voice_inputfromfile reads arbitrary local files.
+    bGoodCommand &= !StuffTextHasCommand(cmd, "setdemoinfo");
+    bGoodCommand &= !StuffTextHasCommand(cmd, "swapdemo");
+    bGoodCommand &= !StuffTextHasCommand(cmd, "removedemo");
+    bGoodCommand &= !StuffTextHasCommand(cmd, "voice_inputfromfile");
 
 	if ( cl_filterstuffcmd.value > 0.0f )
 	{

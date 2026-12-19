@@ -58,6 +58,9 @@ constexpr int FONT_TEXTURE_SIZE = 512;
 constexpr int FONT_TEXTURE_BYTES = FONT_TEXTURE_SIZE * FONT_TEXTURE_SIZE * 4;
 constexpr float FONT_TEXTURE_COORD_SCALE = 0.001953125f;
 constexpr int FONT_PAGE_LIMIT = 8;
+constexpr int FONT_GLYPH_COUNT = 256;
+// pageForChar value for glyphs that were never packed into a page; drawPrintText skips them.
+constexpr int FONT_PAGE_UNPACKED = -1;
 #endif
 constexpr int CURSOR_SLOT_COUNT = 20;
 
@@ -94,8 +97,21 @@ static_assert(SDL_KMOD_CAPS == 0x2000, "keymod");
 static vgui::Font* staticFont = nullptr;
 static FontInfoVGUI* staticFontInfoVGUI = nullptr;
 static vgui::Dar<FontInfoVGUI*> staticFontInfoVGUIDar;
+// Platform of each staticFontInfoVGUIDar entry: fonts that reuse a cached platform all report ID -1,
+// so the ID alone cannot tell their atlases apart.
+static vgui::Dar<vgui::BaseFontPlat*> staticFontInfoVGUIPlatDar;
 static int staticContextCount = 0;
 static unsigned char staticRGBA[FONT_TEXTURE_BYTES];
+
+static void FreeFontInfos() {
+    for (int index = 0; index < staticFontInfoVGUIDar.getCount(); ++index) {
+        delete staticFontInfoVGUIDar[index];
+    }
+    staticFontInfoVGUIDar.setCount(0);
+    staticFontInfoVGUIPlatDar.setCount(0);
+    staticFontInfoVGUI = nullptr;
+}
+
 struct UnicodeGlyphTexture {
     int texture = 0;
     int side = 0;
@@ -151,8 +167,7 @@ EngineSurfaceWrap::EngineSurfaceWrap(vgui::Panel *embeddedPanel, IEngineSurface 
     }
 #else
     staticFont = nullptr;
-    staticFontInfoVGUI = nullptr;
-    staticFontInfoVGUIDar.setCount(0);
+    FreeFontInfos();
     staticUnicodeGlyphs.clear();
     ++staticContextCount;
 #endif
@@ -194,6 +209,10 @@ EngineSurfaceWrap::EngineSurfaceWrap(vgui::Panel *embeddedPanel, IEngineSurface 
 
 EngineSurfaceWrap::~EngineSurfaceWrap() {
     ::operator delete(_mouseBitmap);
+#if !defined(__APPLE__)
+    staticFont = nullptr;
+    FreeFontInfos();
+#endif
     for (int index = 0; index < CURSOR_SLOT_COUNT; ++index) {
         if (staticDefaultCursor[index] != nullptr) {
             SDL_DestroyCursor(staticDefaultCursor[index]);
@@ -283,8 +302,10 @@ void EngineSurfaceWrap::drawSetTextFont( vgui::Font* font )
 	for ( int index = 0; index < staticFontInfoVGUIDar.getCount(); ++index )
 	{
 		FontInfoVGUI* info = staticFontInfoVGUIDar[index];
-		if ( info->id != staticFont->getId() )
+		if ( info->id != staticFont->getId() || staticFontInfoVGUIPlatDar[index] != staticFont->getPlat() )
+		{
 			continue;
+		}
 
 		staticFontInfoVGUI = staticFontInfoVGUIDar[index];
 		if ( staticFontInfoVGUI->contextCount != staticContextCount )
@@ -301,27 +322,27 @@ void EngineSurfaceWrap::drawSetTextFont( vgui::Font* font )
 	}
 	else
 	{
-		FontInfoVGUI* created = static_cast<FontInfoVGUI*>( ::operator new( sizeof( FontInfoVGUI ) ) );
-		created->id = 0;
-		created->pageCount = 0;
-		created->bindIndex[0] = 0;
-		created->bindIndex[1] = 0;
-		created->bindIndex[2] = 0;
-		created->bindIndex[3] = 0;
-		std::memset( created->pageForChar, 0, sizeof( created->pageForChar ) );
+		// Value-initialize so every bindIndex slot starts as "no texture yet".
+		FontInfoVGUI* created = new FontInfoVGUI();
 		created->contextCount = -1;
 		staticFontInfoVGUI = created;
 		created->id = staticFont->getId();
 		staticFontInfoVGUIDar.addElement( created );
+		staticFontInfoVGUIPlatDar.addElement( staticFont->getPlat() );
 	}
 
 	staticFontInfoVGUI->contextCount = staticContextCount;
+	for ( int character = 0; character < FONT_GLYPH_COUNT; ++character )
+	{
+		staticFontInfoVGUI->pageForChar[character] = FONT_PAGE_UNPACKED;
+	}
+	std::memset( staticFontInfoVGUI->texCoord, 0, sizeof( staticFontInfoVGUI->texCoord ) );
 	std::memset( staticRGBA, 0, sizeof( staticRGBA ) );
 
 	int page = 0;
 	int penX = 0;
 	int penY = 0;
-	for ( int character = 0; character < 256; )
+	for ( int character = 0; character < FONT_GLYPH_COUNT; )
 	{
 		int abcA = 0;
 		int abcB = 0;
@@ -359,7 +380,9 @@ void EngineSurfaceWrap::drawSetTextFont( vgui::Font* font )
 				texture, reinterpret_cast<const char*>( staticRGBA ), FONT_TEXTURE_SIZE, FONT_TEXTURE_SIZE );
 			++page;
 			if ( page == FONT_PAGE_LIMIT )
+			{
 				break;
+			}
 
 			std::memset( staticRGBA, 0, sizeof( staticRGBA ) );
 			penX = 0;
@@ -379,13 +402,18 @@ void EngineSurfaceWrap::drawSetTextFont( vgui::Font* font )
 		++character;
 	}
 
-	int* textureSlot = reinterpret_cast<int*>(
-		reinterpret_cast<unsigned char*>( staticFontInfoVGUI ) + offsetof( FontInfoVGUI, bindIndex ) + page * sizeof( int ) );
-	int texture = *textureSlot;
+	// Every page is already uploaded when the limit stopped packing; the glyphs left over stay unpacked.
+	if ( page == FONT_PAGE_LIMIT )
+	{
+		staticFontInfoVGUI->pageCount = FONT_PAGE_LIMIT;
+		return;
+	}
+
+	int texture = staticFontInfoVGUI->bindIndex[page];
 	if ( texture == 0 )
 	{
 		texture = createNewTextureID();
-		*textureSlot = texture;
+		staticFontInfoVGUI->bindIndex[page] = texture;
 	}
 	drawSetTextureRGBA( texture, reinterpret_cast<const char*>( staticRGBA ), FONT_TEXTURE_SIZE, FONT_TEXTURE_SIZE );
 	staticFontInfoVGUI->pageCount = page + 1;
@@ -437,11 +465,13 @@ void EngineSurfaceWrap::drawPrintText( const char* text, int textLen )
 #else
 			const int wide = staticFont->getWide();
 #endif
-            constexpr int LegacyGlyphCount = 256;
-            if (character < LegacyGlyphCount) {
-                drawSetTexture(staticFontInfoVGUI->bindIndex[staticFontInfoVGUI->pageForChar[character]]);
-                const float* coord = staticFontInfoVGUI->texCoord[character];
-                drawPrintChar(x, y, wide, tall, coord[0], coord[1], coord[2], coord[3]);
+            if (character < FONT_GLYPH_COUNT) {
+                const int page = staticFontInfoVGUI->pageForChar[character];
+                if (page != FONT_PAGE_UNPACKED) {
+                    drawSetTexture(staticFontInfoVGUI->bindIndex[page]);
+                    const float* coord = staticFontInfoVGUI->texCoord[character];
+                    drawPrintChar(x, y, wide, tall, coord[0], coord[1], coord[2], coord[3]);
+                }
             } else if (wide > 0 && wide < FONT_TEXTURE_SIZE && tall > 0 && tall < FONT_TEXTURE_SIZE) {
                 auto& glyph = staticUnicodeGlyphs[staticFont->getPlat()][character];
                 if (glyph.texture == 0) {

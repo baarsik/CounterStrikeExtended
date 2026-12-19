@@ -1,6 +1,8 @@
 #ifndef CSE_LEGACY_GRAPH_RECORDS_H
 #define CSE_LEGACY_GRAPH_RECORDS_H
 
+#include <climits>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -17,6 +19,16 @@ constexpr std::size_t GraphRangeCount = 256;
 constexpr std::size_t GraphCacheCount = 128;
 constexpr std::size_t GraphHashPrimeCount = 16;
 constexpr std::size_t GraphHullCount = 4;
+constexpr std::size_t GraphCapabilityCount = 2;
+constexpr std::size_t GraphAxisCount = 3;
+// MAX_NODES in the game DLL's graph builder.
+constexpr std::int32_t GraphMaximumNodes = 1024;
+// Hash buckets store link indices as shorts.
+constexpr std::int32_t GraphMaximumLinks = SHRT_MAX;
+constexpr std::int16_t GraphEmptyHashEntry = -1;
+constexpr std::int16_t GraphNoNode = -1;
+// Far beyond any reachable world coordinate, small enough that region math stays in int range.
+constexpr float GraphMaximumRegionCoordinate = 1000000.0f;
 
 #pragma pack(push, 4)
 struct LegacyGraphCache {
@@ -148,6 +160,117 @@ inline void DecodeGraphVector(const float (&disk)[3], NativeVector &native) {
     CopyGraphBits(native.z, disk[2]);
 }
 
+template<typename NativeVector>
+inline bool FiniteGraphVector(const NativeVector &vector) {
+    return std::isfinite(vector.x) && std::isfinite(vector.y) && std::isfinite(vector.z);
+}
+
+inline bool GraphStepCoprime(std::int32_t step, std::int32_t tableSize) {
+    std::int32_t dividend = tableSize;
+    std::int32_t divisor = step;
+    while (divisor) {
+        const std::int32_t remainder = dividend % divisor;
+        dividend = divisor;
+        divisor = remainder;
+    }
+    return dividend == 1;
+}
+
+// Only the table start is checked. CGraph::NextNodeInRoute bounds every phrase it decodes, and the
+// builder can emit a short table when a next hop is more than 128 nodes away ("Nodes need sorting"),
+// so rejecting malformed phrases would rebuild those graphs on every load.
+inline bool GraphRouteOffsetValid(std::int32_t routeBytes, std::int32_t offset) {
+    return offset >= 0 && offset < routeBytes;
+}
+} // namespace detail
+
+// Rejects a decoded graph whose counts, indices, routes or hash table would let navigation read out of
+// bounds or loop forever. The caller rebuilds the graph instead of installing it.
+template<typename NativeGraph>
+inline bool ValidateLegacyGraph(const NativeGraph &graph) {
+    const std::int32_t nodeCount = graph.m_cNodes;
+    const std::int32_t linkCount = graph.m_cLinks;
+    if (nodeCount <= 0 || nodeCount > GraphMaximumNodes || linkCount < 0 || linkCount > GraphMaximumLinks
+        || graph.m_nRouteInfo <= 0 || graph.m_nHashLinks <= linkCount
+        || !graph.m_pNodes || !graph.m_di || !graph.m_pRouteInfo || !graph.m_pHashLinks
+        || (linkCount && !graph.m_pLinkPool)) {
+        return false;
+    }
+    const auto validNode = [nodeCount](std::int32_t index) { return index >= 0 && index < nodeCount; };
+    for (std::int32_t index = 0; index < nodeCount; ++index) {
+        const auto &node = graph.m_pNodes[index];
+        if (!detail::FiniteGraphVector(node.m_vecOrigin) || !detail::FiniteGraphVector(node.m_vecOriginPeek)
+            || !std::isfinite(node.m_flHintYaw)) {
+            return false;
+        }
+        if (node.m_iFirstLink < 0 || node.m_iFirstLink > linkCount
+            || node.m_cNumLinks < 0 || node.m_cNumLinks > linkCount - node.m_iFirstLink) {
+            return false;
+        }
+        for (std::int32_t link = 0; link < node.m_cNumLinks; ++link) {
+            if (graph.m_pLinkPool[node.m_iFirstLink + link].m_iSrcNode != index) {
+                return false;
+            }
+        }
+        for (std::size_t hull = 0; hull < GraphHullCount; ++hull) {
+            for (std::size_t capability = 0; capability < GraphCapabilityCount; ++capability) {
+                if (!detail::GraphRouteOffsetValid(graph.m_nRouteInfo, node.m_pNextBestNode[hull][capability])) {
+                    return false;
+                }
+            }
+        }
+        for (std::size_t axis = 0; axis < GraphAxisCount; ++axis) {
+            if (!validNode(graph.m_di[index].m_SortedBy[axis])) {
+                return false;
+            }
+        }
+    }
+    for (std::int32_t index = 0; index < linkCount; ++index) {
+        const auto &link = graph.m_pLinkPool[index];
+        if (!validNode(link.m_iSrcNode) || !validNode(link.m_iDestNode)
+            || !std::isfinite(link.m_flWeight) || link.m_flWeight < 0.0f) {
+            return false;
+        }
+    }
+    for (std::size_t axis = 0; axis < GraphAxisCount; ++axis) {
+        const float minimum = graph.m_RegionMin[axis];
+        const float maximum = graph.m_RegionMax[axis];
+        if (!std::isfinite(minimum) || !std::isfinite(maximum) || minimum < -GraphMaximumRegionCoordinate
+            || maximum > GraphMaximumRegionCoordinate || minimum > maximum) {
+            return false;
+        }
+        for (std::size_t range = 0; range < GraphRangeCount; ++range) {
+            const std::int32_t first = graph.m_RangeStart[axis][range];
+            const std::int32_t last = graph.m_RangeEnd[axis][range];
+            if (first <= last && (!validNode(first) || !validNode(last))) {
+                return false;
+            }
+        }
+    }
+    for (std::size_t index = 0; index < GraphCacheCount; ++index) {
+        const std::int32_t cached = graph.m_Cache[index].n;
+        if (cached != GraphNoNode && !validNode(cached)) {
+            return false;
+        }
+    }
+    bool hasEmptyBucket = false;
+    for (std::int32_t index = 0; index < graph.m_nHashLinks; ++index) {
+        const std::int16_t link = graph.m_pHashLinks[index];
+        if (link == GraphEmptyHashEntry) {
+            hasEmptyBucket = true;
+        } else if (link < 0 || link >= linkCount) {
+            return false;
+        }
+    }
+    for (const std::int32_t step : graph.m_HashPrimes) {
+        if (step <= 0 || step >= graph.m_nHashLinks || !detail::GraphStepCoprime(step, graph.m_nHashLinks)) {
+            return false;
+        }
+    }
+    return hasEmptyBucket;
+}
+
+namespace detail {
 template<typename NativeVector>
 inline void EncodeGraphVector(const NativeVector &native, float (&disk)[3]) {
     CopyGraphBits(disk[0], native.x);

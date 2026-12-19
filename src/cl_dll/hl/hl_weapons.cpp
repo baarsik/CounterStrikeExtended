@@ -127,7 +127,10 @@ void HUD_PrepEntity( CBaseEntity *pEntity, CBasePlayer *pWeaponOwner )
 		
 		((CBasePlayerWeapon *)pEntity)->GetItemInfo( &info );
 
-		g_pWpns[ info.iId ] = (CBasePlayerWeapon *)pEntity;
+		if ( info.iId >= 0 && info.iId < static_cast<int>( ARRAYSIZE( g_pWpns ) ) )
+		{
+			g_pWpns[ info.iId ] = (CBasePlayerWeapon *)pEntity;
+		}
 	}
 }
 
@@ -151,13 +154,18 @@ CBasePlayerWeapon :: DefaultReload
 BOOL CBasePlayerWeapon :: DefaultReload( int iClipSize, int iAnim, float fDelay, int body )
 {
 
-	if (m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] <= 0)
+	const int ammo = m_pPlayer->AmmoInventory( m_iPrimaryAmmoType );
+	if ( ammo <= 0 )
+	{
 		return FALSE;
+	}
 
-	int j = min(iClipSize - m_iClip, m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]);	
+	int j = min( iClipSize - m_iClip, ammo );
 
-	if (j == 0)
+	if ( j <= 0 )
+	{
 		return FALSE;
+	}
 
 	m_pPlayer->m_flNextAttack = UTIL_WeaponTimeBase() + fDelay;
 
@@ -187,11 +195,11 @@ BOOL CBasePlayerWeapon :: CanDeploy( void )
 
 	if ( pszAmmo1() )
 	{
-		bHasAmmo |= (m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] != 0);
+		bHasAmmo |= (m_pPlayer->AmmoInventory( m_iPrimaryAmmoType ) > 0);
 	}
 	if ( pszAmmo2() )
 	{
-		bHasAmmo |= (m_pPlayer->m_rgAmmo[m_iSecondaryAmmoType] != 0);
+		bHasAmmo |= (m_pPlayer->AmmoInventory( m_iSecondaryAmmoType ) > 0);
 	}
 	if (m_iClip > 0)
 	{
@@ -347,7 +355,7 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 
 	if ((m_pPlayer->pev->button & IN_ATTACK2) && (m_flNextSecondaryAttack <= 0.0))
 	{
-		if ( pszAmmo2() && !m_pPlayer->m_rgAmmo[SecondaryAmmoIndex()] )
+		if ( pszAmmo2() && m_pPlayer->AmmoInventory( SecondaryAmmoIndex() ) <= 0 )
 		{
 			m_fFireOnEmpty = TRUE;
 		}
@@ -357,7 +365,8 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 	}
 	else if ((m_pPlayer->pev->button & IN_ATTACK) && (m_flNextPrimaryAttack <= 0.0))
 	{
-		if ( (m_iClip == 0 && pszAmmo1()) || (iMaxClip() == -1 && !m_pPlayer->m_rgAmmo[PrimaryAmmoIndex()] ) )
+		if ( (m_iClip == 0 && pszAmmo1())
+			|| (iMaxClip() == -1 && pszAmmo1() && m_pPlayer->AmmoInventory( PrimaryAmmoIndex() ) <= 0) )
 		{
 			m_fFireOnEmpty = TRUE;
 		}

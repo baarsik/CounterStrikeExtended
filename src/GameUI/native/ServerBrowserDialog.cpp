@@ -2443,20 +2443,24 @@ void ServerBrowserDialog::UpdateRows() {
         item->SetString("Players", row.responded
             ? (std::to_string(humans) + " / " + std::to_string(row.maxPlayers)).c_str() : "");
         item->SetString("Ping", row.responded ? std::to_string(row.ping).c_str() : "");
-        std::array<char, 64> played{};
+        // Wide text: a narrow date is in the locale's multibyte encoding, which the list would read as UTF-8.
+        std::array<wchar_t, 64> played{};
         const std::time_t playedTime = row.lastPlayed;
+        size_t length = 0;
         if (row.lastPlayed) {
             if (const auto *local = std::localtime(&playedTime)) {
-                std::strftime(played.data(), played.size(), "%a %d %b %I:%M%p", local);
+                length = std::wcsftime(played.data(), played.size(), L"%a %d %b %I:%M%p", local);
             }
         }
-        const size_t length = std::strlen(played.data());
-        for (size_t index = length > 4 ? length - 4 : 0; index < length; ++index) {
-            if (played[index] >= 'A' && played[index] <= 'Z') {
-                played[index] += 'a' - 'A';
-            }
+        played[length] = L'\0';
+        // Lowercase a trailing English AM/PM; localized markers are kept.
+        constexpr size_t MeridiemLength = 2;
+        if (length >= MeridiemLength && played[length - 1] == L'M' &&
+            (played[length - 2] == L'A' || played[length - 2] == L'P')) {
+            played[length - 2] += L'a' - L'A';
+            played[length - 1] = L'm';
         }
-        item->SetString("LastPlayed", played.data());
+        item->SetWString("LastPlayed", played.data());
         list_->ApplyItemChanges(slots_[slot]);
         if (std::find(selectedKeys_.begin(), selectedKeys_.end(), row.key) != selectedKeys_.end()) {
             list_->AddSelectedItem(slots_[slot]);

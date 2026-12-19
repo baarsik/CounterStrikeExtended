@@ -62,7 +62,9 @@ void CDemoEventsDialog::OnUpdate()
 				(unsigned int)( (int)hundredths % 100 ) );
 		sprintf( index, "%i", command->m_Index );
 		KeyValues* data = new KeyValues( index, "time", time, "type", command->ToString() );
+		// The list keeps its own copy
 		m_EventList->AddItem( data, 0, false, false );
+		data->deleteThis();
 	}
 
 	m_CurrentCmd = m_DemoPlayer->GetLastCommand();

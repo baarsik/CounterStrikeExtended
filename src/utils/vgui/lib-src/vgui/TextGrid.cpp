@@ -46,6 +46,8 @@ TextGrid::TextGrid( int gridWide, int gridTall, int x, int y, int wide, int tall
 	_grid = NULL;
 	_gridSize[0] = 0;
 	_gridSize[1] = 0;
+	memset( _bgColor, 0, sizeof( _bgColor ) );
+	memset( _fgColor, 0, sizeof( _fgColor ) );
 	setXY( 0, 0 );
 	setBgColor( 255, 255, 255, 0 );
 	setFgColor( 0, 0, 0, 0 );
@@ -100,15 +102,13 @@ void TextGrid::newLine()
 
 int TextGrid::vprintf( const char* format, va_list argList )
 {
-	char buf[2048];
-#if defined( _MSC_VER )
-#pragma warning( push )
-#pragma warning( disable : 4996 )
-#endif
-	int ret = vsprintf( buf, format, argList );
-#if defined( _MSC_VER )
-#pragma warning( pop )
-#endif
+	constexpr size_t formatBufferBytes = 2048;
+	char buf[formatBufferBytes] = {};
+	int ret = vsnprintf( buf, sizeof( buf ), format, argList );
+	if ( ret < 0 )
+	{
+		buf[0] = 0;
+	}
 	for ( int i = 0; i < (int)sizeof( buf ) && buf[i] != 0; ++i )
 	{
 		if ( buf[i] == '\n' )

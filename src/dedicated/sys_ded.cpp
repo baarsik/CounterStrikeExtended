@@ -478,8 +478,8 @@ int Main( int, wchar_t** )
 		return -1;
 	pFileSystem->Mount();
 	g_bVGUI = true;
-	char* consoleValue = NULL;
-	if ( !cmdline->CheckParm( "-steam", NULL ) && cmdline->CheckParm( "-console", &consoleValue ) && consoleValue )
+	// -console takes no value; CheckParm leaves the value NULL when it is the last argument.
+	if ( !cmdline->CheckParm( "-steam", NULL ) && cmdline->CheckParm( "-console", NULL ) )
 		g_bVGUI = false;
 	if ( g_bVGUI )
 	{

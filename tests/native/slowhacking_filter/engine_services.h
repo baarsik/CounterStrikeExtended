@@ -56,6 +56,7 @@ static int cmd_argc;
 static char* cmd_argv[MAX_CMD_ARGS];
 static char* cmd_args;
 static int cmd_wait;
+static qboolean cmd_stoppedAtWait;
 static bool s_bCurrentCommandIsPrivileged;
 static bool s_com_token_unget;
 static bool com_ignorecolons;

@@ -296,6 +296,7 @@ extern "C" void EXPORT HUD_Init()
 
 extern "C" void EXPORT HUD_Shutdown()
 {
+    gHUD.FreeSpriteList();
     NativeRadar_Shutdown();
     cse::forms::EndServerFormsSession();
 	CS_ForgetLanguageService();

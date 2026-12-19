@@ -18,7 +18,7 @@ entries = json.loads((options.build / 'compile_commands.json').read_text())
 
 
 def function(text, name):
-    match = re.search(r'(?m)^(?:static )?(?:void|int|byte\*|colorVec) ' + name + r'\([^)]*\)\s*\{', text)
+    match = re.search(r'(?m)^(?:static )?(?:void|int|bool|byte\*|colorVec) ' + name + r'\([^)]*\)\s*\{', text)
     masked = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
                     lambda item: ' ' * len(item.group()), text)
     end = masked.index('{', match.start()) + 1
@@ -35,7 +35,7 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('dedicated', 'model.cpp')]:
              'Mod_LoadVisibility', 'Mod_LoadPlanes', 'Mod_LoadTexinfo', 'CalcSurfaceExtents',
              'Mod_LoadFaces', 'Mod_LoadMarksurfaces', 'Mod_LoadLeafs', 'Mod_SetParent',
              'Mod_LoadNodes', 'Mod_LoadClipnodes', 'Mod_LoadSubmodels', 'Mod_MakeHull0',
-             'Mod_LoadTextures', 'Mod_LoadBrushModel']
+             'Mod_LoadTextures', 'Mod_OwnsInlineModels', 'Mod_LoadBrushModel']
     if mode == 'hardware':
         names.insert(0, 'Mod_LumpCount')
     (output / 'brush_loader.inc').write_text('\n\n'.join(function(owner, name) for name in names))

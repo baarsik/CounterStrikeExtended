@@ -2866,7 +2866,8 @@ void R_DecalShoot_( texture_t* ptexture, int index, int entity, int modelIndex, 
 		hull_t* phull;
 		vec3_t temp;
 
-		if ( gDecalModel->firstmodelsurface )
+		// A standalone .bsp model also starts at surface 0, so compare against the world itself.
+		if ( gDecalModel != cl.worldmodel )
 		{
 			phull = &gDecalModel->hulls[0];
 
@@ -3072,7 +3073,8 @@ void R_FireCustomDecal( int textureIndex, int entity, int modelIndex, vec_t* pos
 		hull_t* phull;
 		vec3_t temp;
 
-		if ( gDecalModel->firstmodelsurface )
+		// A standalone .bsp model also starts at surface 0, so compare against the world itself.
+		if ( gDecalModel != cl.worldmodel )
 		{
 			phull = &gDecalModel->hulls[0];
 

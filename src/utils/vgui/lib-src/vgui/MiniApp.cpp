@@ -12,25 +12,19 @@ MiniApp::MiniApp()
 
 void MiniApp::getName( char* name, int nameLen )
 {
-	int len;
+	vgui_strcpy( name, nameLen, _name );
+}
 
+// The previous name is not freed: the exported operator= copies MiniApps shallowly, so another
+// MiniApp may share it.
+void MiniApp::setName( const char* name )
+{
 	if ( name == NULL )
 	{
+		_name = (char*)"";
 		return;
 	}
 
-	len = (int)strlen( _name ) + 1;
-	if ( len > nameLen )
-	{
-		len = nameLen;
-	}
-
-	memcpy( name, _name, len - 1 );
-	name[len - 1] = 0;
-}
-
-void MiniApp::setName( const char* name )
-{
 #if defined( _WIN32 )
 	_name = _strdup( name );
 #else

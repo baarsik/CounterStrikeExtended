@@ -27,6 +27,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <string>
+#include <vector>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -396,7 +398,7 @@ int CSystem::GetClipboardText( int offset, char* buf, int bufLen )
 		return 0;
 	}
 
-	if ( bufLen <= 0 )
+	if ( bufLen <= 0 || offset < 0 )
 	{
 		return 0;
 	}
@@ -455,31 +457,33 @@ int CSystem::GetClipboardText( int offset, wchar_t* buf, int bufLen )
 		return 0;
 	}
 
+	// offset counts wide characters and bufLen counts bytes; copy the text from offset through its terminator,
+	// cut to the buffer, and return the wide characters copied
 	HANDLE hmem = GetClipboardData( CF_UNICODETEXT );
 	if ( hmem )
 	{
-		count = (int)GlobalSize( hmem ) - offset;
-		if ( count <= 0 )
-		{
-			CloseClipboard();
-			return 0;
-		}
-
-		if ( bufLen < count )
-		{
-			count = bufLen;
-		}
-
-		void* ptr = GlobalLock( hmem );
+		const wchar_t* ptr = (const wchar_t*)GlobalLock( hmem );
 		if ( ptr )
 		{
-			memcpy( buf, (wchar_t*)ptr + offset, count );
+			const int units = (int)( GlobalSize( hmem ) / sizeof( wchar_t ) );
+			const int length = (int)wcsnlen( ptr, units );
+			const int textUnits = length < units ? length + 1 : length;
+			const int capacity = bufLen / (int)sizeof( wchar_t );
+			if ( offset >= 0 && offset < textUnits )
+			{
+				count = textUnits - offset;
+				if ( count > capacity )
+				{
+					count = capacity;
+				}
+				memcpy( buf, ptr + offset, count * sizeof( wchar_t ) );
+			}
 			GlobalUnlock( hmem );
 		}
 	}
 
 	CloseClipboard();
-	return (int)( count / sizeof( wchar_t ) );
+	return count;
 }
 
 static bool staticSplitRegistryKey( const char* key, char* key0, int key0Len, char* key1, int key1Len )
@@ -550,6 +554,14 @@ bool CSystem::SetRegistryString( const char* key, const char* value )
 		NULL, &hKey, NULL ) != ERROR_SUCCESS )
 	{
 		return false;
+	}
+
+	// a NULL value deletes the registry value; one that is already gone counts as deleted
+	if ( !value )
+	{
+		const LONG result = RegDeleteValueA( hKey, key1 );
+		RegCloseKey( hKey );
+		return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
 	}
 
 	if ( RegSetValueExA( hKey, key1, 0, REG_SZ, (const BYTE*)value, (DWORD)strlen( value ) + 1 ) == ERROR_SUCCESS )
@@ -751,11 +763,62 @@ int CSystem::GetAvailableDrives( char* buf, int bufLen )
 //-----------------------------------------------------------------------------
 // Purpose: returns whether or not the parameter was on the command line
 //-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+// Purpose: splits a Windows command line into arguments; spaces and tabs separate them and double quotes keep
+//			spaces inside one
+//-----------------------------------------------------------------------------
+static std::vector<std::string> SplitCommandLine( const char* cmdLine )
+{
+	std::vector<std::string> args;
+	std::string arg;
+	bool inArg = false;
+	bool quoted = false;
+	for ( const char* p = cmdLine ? cmdLine : ""; *p; ++p )
+	{
+		if ( *p == '"' )
+		{
+			quoted = !quoted;
+			inArg = true;
+		}
+		else if ( !quoted && ( *p == ' ' || *p == '\t' ) )
+		{
+			if ( inArg )
+			{
+				args.push_back( arg );
+				arg.clear();
+				inArg = false;
+			}
+		}
+		else
+		{
+			arg += *p;
+			inArg = true;
+		}
+	}
+	if ( inArg )
+	{
+		args.push_back( arg );
+	}
+	return args;
+}
+
 bool CSystem::CommandLineParamExists( const char* paramName )
 {
-	const char* cmdLine = GetFullCommandLine();
-	const char* loc = strstr( cmdLine, paramName );
-	return ( loc != NULL );
+	if ( !paramName )
+	{
+		return false;
+	}
+
+	// match whole arguments after the executable, so a longer parameter that starts with the name does not count
+	const std::vector<std::string> args = SplitCommandLine( GetFullCommandLine() );
+	for ( size_t i = 1; i < args.size(); i++ )
+	{
+		if ( args[i] == paramName )
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -768,20 +831,28 @@ const char* CSystem::GetFullCommandLine()
 
 bool CSystem::GetCommandLineParamValue( const char* paramName, char* value, int valueBufferSize )
 {
-	const char* cmdLine = GetFullCommandLine();
-	const char* loc = strstr( cmdLine, paramName );
-	if ( !loc )
+	if ( !paramName || !value || valueBufferSize <= 0 )
 	{
 		return false;
 	}
 
-	loc += strlen( paramName );
-
-	char token[512];
-	ParseFile( loc, token, NULL, NULL );
-	strncpy( value, token, valueBufferSize - 1 );
-	value[valueBufferSize - 1] = 0;
-	return true;
+	// the value is the whole argument after the parameter; a parameter without one, or a value that does not
+	// fit, reports failure as on the other platforms
+	const std::vector<std::string> args = SplitCommandLine( GetFullCommandLine() );
+	for ( size_t i = 1; i + 1 < args.size(); i++ )
+	{
+		if ( args[i] == paramName )
+		{
+			const std::string& argValue = args[i + 1];
+			if ( argValue.size() >= static_cast<size_t>( valueBufferSize ) )
+			{
+				return false;
+			}
+			memcpy( value, argValue.c_str(), argValue.size() + 1 );
+			return true;
+		}
+	}
+	return false;
 }
 
 bool CSystem::GetCurrentTimeAndDate( int* year, int* month, int* dayOfWeek, int* day, int* hour, int* minute, int* second )

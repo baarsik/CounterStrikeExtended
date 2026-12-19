@@ -89,7 +89,10 @@ void VGui_Startup()
 	root->setBgColor(128,128,0,0);
 	//root->setNonPainted(false);
 	//root->setBorder(new LineBorder());
-	root->setLayout(new BorderLayout(0));
+
+	// The engine's root panel outlives every VidInit and never frees its layout, so share one for the process.
+	static BorderLayout *rootLayout = new BorderLayout(0);
+	root->setLayout(rootLayout);
 
 	
 	//root->getSurfaceBase()->setEmulatedCursorVisible(true);

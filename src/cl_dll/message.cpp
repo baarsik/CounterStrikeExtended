@@ -65,7 +65,6 @@ void CHudMessage::Reset(void) {
         m_ownedMessages[index].Clear();
     }
     m_ownedGameTitle.Clear();
-    m_bEndAfterMessage = false;
     m_gameTitleTime = 0;
     m_pGameTitle = nullptr;
 }
@@ -378,8 +377,12 @@ int CHudMessage::Draw( float fTime )
             MessageDrawScan(pMessage, messageTime);
             ++drawn;
         } else {
+            // END3 closes the Half-Life credits: leave the game once that message itself has faded out,
+            // not when another message queued beside it expires first.
+            constexpr const char *EndingMessageName = "END3";
+            const bool endingMessage = pMessage->pName && !strcmp(pMessage->pName, EndingMessageName);
             ReleaseMessage(i);
-            if (m_bEndAfterMessage) {
+            if (endingMessage) {
                 gEngfuncs.pfnClientCmd("wait\nwait\nwait\nwait\nwait\nwait\nwait\ndisconnect\n");
             }
         }
@@ -468,14 +471,6 @@ int CHudMessage::MsgFunc_HudText( const char *pszName,  int iSize, void *pbuf )
 	BEGIN_READ( pbuf, iSize );
 
 	char *pString = READ_STRING();
-
-	bool bIsEnding = false;
-	const char *HL1_ENDING_STR = "END3";
-
-	if (strlen(pString) == strlen(HL1_ENDING_STR) && strcmp(HL1_ENDING_STR, pString) == 0)
-	{
-		m_bEndAfterMessage = true;
-	}
 
 	MessageAdd( pString, gHUD.m_flTime );
 	// Remember the time -- to fix up level transitions

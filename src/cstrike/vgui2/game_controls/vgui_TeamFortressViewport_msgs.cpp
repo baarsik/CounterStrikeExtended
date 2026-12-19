@@ -36,6 +36,40 @@
 #include "buildslave_assert.h"
 #define ASSERT_FILE BUILDSLAVE_PATH( L"vgui2\\game_controls\\vgui_TeamFortressViewport_msgs.cpp" )
 
+//-----------------------------------------------------------------------------
+// Purpose: copies UTF-8 text into a fixed buffer, cut before a character that
+//			does not fit whole, so a long name never ends in a broken character
+//-----------------------------------------------------------------------------
+static void CopyUtf8Text( char* destination, size_t capacity, const char* source )
+{
+	if ( capacity == 0 )
+	{
+		return;
+	}
+
+	constexpr unsigned char ContinuationMask = 0xC0;
+	constexpr unsigned char ContinuationBits = 0x80;
+	size_t length = source ? strlen( source ) : 0;
+	if ( length >= capacity )
+	{
+		length = capacity - 1;
+		// the first byte left out continues a character; drop that character's leading bytes as well
+		if ( ( (unsigned char)source[length] & ContinuationMask ) == ContinuationBits )
+		{
+			while ( length > 0 && ( (unsigned char)source[length] & ContinuationMask ) == ContinuationBits )
+			{
+				length--;
+			}
+		}
+	}
+
+	if ( length > 0 )
+	{
+		memcpy( destination, source, length );
+	}
+	destination[length] = 0;
+}
+
 void DuckMessage( const char* text )
 {
 	static char tempString[128];
@@ -258,8 +292,7 @@ int TeamFortressViewport::MsgFunc_RandomPC( const char*, int size, void* buffer 
 int TeamFortressViewport::MsgFunc_ServerName( const char*, int size, void* buffer )
 {
 	BEGIN_READ( buffer, size );
-	strncpy( m_szServerName, READ_STRING(), sizeof( m_szServerName ) );
-	m_szServerName[sizeof( m_szServerName ) - 1] = 0;
+	CopyUtf8Text( m_szServerName, sizeof( m_szServerName ), READ_STRING() );
 	return 1;
 }
 
@@ -299,10 +332,12 @@ int TeamFortressViewport::MsgFunc_TeamScore( const char*, int size, void* buffer
 	int team;
 	for ( team = 1; team <= m_iNumTeams; team++ )
 	{
-		size_t length = strlen( name );
+		// match the whole team name, so a name that is a prefix of another team's does not take its score
 		const char* teamName = m_pClientScoreBoard->GetTeamName( team );
-		if ( teamName && !_strnicmp( name, teamName, length ) )
+		if ( teamName && !_stricmp( name, teamName ) )
+		{
 			break;
+		}
 	}
 	if ( team > m_iNumTeams && team <= (int)ARRAYSIZE( m_sTeamNames ) - 2 )
 	{
@@ -335,7 +370,8 @@ int TeamFortressViewport::MsgFunc_TeamInfo( const char*, int size, void* buffer 
 	short player = (short)READ_BYTE();
 	if ( (unsigned short)( player - 1 ) <= 63 )
 	{
-		strncpy( g_PlayerExtraInfo[player].teamname, READ_STRING(), sizeof( g_PlayerExtraInfo[player].teamname ) );
+		strncpy( g_PlayerExtraInfo[player].teamname, READ_STRING(), sizeof( g_PlayerExtraInfo[player].teamname ) - 1 );
+		g_PlayerExtraInfo[player].teamname[sizeof( g_PlayerExtraInfo[player].teamname ) - 1] = 0;
 	}
 	GetAllPlayersInfo();
 	bool spectator = m_pSpectatorGUI->IsVisible();

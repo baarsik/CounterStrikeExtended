@@ -135,18 +135,6 @@ void CGameUI::RunVguiTestScript( const char* filename )
 }
 #endif
 
-#ifdef _WIN32
-static WHANDLE g_hMutex;
-static WHANDLE g_hWaitMutex;
-
-static int __stdcall EnumFunc( WHANDLE window, int )
-{
-	unsigned int message = Sys_RegisterWindowMessage( "ShutdownValvePlatform" );
-	Sys_PostMessage( window, message, 0, 1 );
-	return 1;
-}
-#endif
-
 //-----------------------------------------------------------------------------
 // Purpose: singleton accessor
 //-----------------------------------------------------------------------------
@@ -225,7 +213,6 @@ void CGameUI::Initialize( CreateInterfaceFn* factories, int count )
 	baseuifuncs = (IBaseUI*)engineFactory( "BaseUI001", NULL );
 	if ( clientFactory )
 		g_pGameClientExports = (IGameClientExports*)clientFactory( "GameClientExports001", NULL );
-	m_flRetryPlatformReleaseMessageTime = 0;
 }
 
 void CGameUI::Start( cl_enginefuncs_s* engineFunctions, int, IBaseSystem* system )
@@ -276,50 +263,15 @@ void CGameUI::Start( cl_enginefuncs_s* engineFunctions, int, IBaseSystem* system
 // FOR SRC
 //	vgui::surface()->SetWorkspaceInsets( 0, 0, 0, g_pTaskbar->GetTall() );
 
-	// Start loading tracker
+	// Start loading tracker. The platform modules load on the first frame on every platform:
+	// Windows used to wait on the process-wide ValvePlatformUIMutex and post "ShutdownValvePlatform"
+	// to every top-level window so the standalone platform.exe would hand the modules over. That
+	// program is gone, so the only other holder was a second game instance, which then never loaded
+	// the platform modules (including the server browser).
 	if ( m_szPlatformDir[0] )
 	{
 		vgui2::ivgui()->DPrintf2( "Initializing platform...\n" );
-		// open a mutex
-		Sys_SetLastError( 0 );
-#ifdef _WIN32
-		// primary mutex is the platform.exe name
-		char platformPath[sizeof( m_szPlatformDir ) + 32];
-		sprintf( platformPath, "%splatform.exe", m_szPlatformDir );
-		for ( char* cursor = platformPath; *cursor; ++cursor )
-		{
-			*cursor = (char)tolower( *cursor );
-			if ( *cursor == '\\' )
-				*cursor = '/';
-		}
-		g_hMutex = Sys_CreateMutex( "ValvePlatformUIMutex" );
-		g_hWaitMutex = Sys_CreateMutex( "ValvePlatformWaitMutex" );
-		if ( g_hMutex && g_hWaitMutex && Sys_GetLastError() != ERROR_INVALID_HANDLE )
-		{
-			unsigned int result = Sys_WaitForSingleObject( g_hMutex, 0 );
-			if ( result != WAIT_OBJECT_0 && result != WAIT_ABANDONED )
-			{
-				result = Sys_WaitForSingleObject( g_hWaitMutex, 0 );
-				if ( result == WAIT_OBJECT_0 || result == WAIT_ABANDONED )
-					Sys_EnumWindows( (void*)EnumFunc, 1 );
-				m_flRetryPlatformReleaseMessageTime = (float)( vgui2::system()->GetCurrentTime() + 2.0 );
-			}
-			m_bTryingToLoadTracker = true;
-		}
-		else
-		{
-			if ( g_hMutex )
-				Sys_ReleaseMutex( g_hMutex );
-			if ( g_hWaitMutex )
-				Sys_ReleaseMutex( g_hWaitMutex );
-			g_hMutex = NULL;
-			g_hWaitMutex = NULL;
-			vgui2::ivgui()->DPrintf2( "Tracker Error: Could not access Tracker, bad mutex\n" );
-			return;
-		}
-#else
 		m_bTryingToLoadTracker = true;
-#endif
 	// now we are set up to check every frame to see if we can Start tracker
 	}
 	staticPanel->SetBackgroundRenderState( CBasePanel::BACKGROUND_DESKTOPIMAGE );
@@ -351,12 +303,6 @@ void CGameUI::Shutdown()
 	g_VModuleLoader.UnloadPlatformModules();
 	// free mod info
 	ModInfo()->FreeModInfo();
-#ifdef _WIN32
-	if ( g_hMutex )
-		Sys_ReleaseMutex( g_hMutex );
-	if ( g_hWaitMutex )
-		Sys_ReleaseMutex( g_hWaitMutex );
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -377,25 +323,9 @@ void CGameUI::RunFrame()
 	g_VModuleLoader.RunFrame();
 	if ( g_pTaskbar )
 		g_pTaskbar->RunFrame();
-	bool loadPlatform = m_bTryingToLoadTracker;
-#ifdef _WIN32
-	loadPlatform = loadPlatform && g_hMutex && g_hWaitMutex;
-	if ( loadPlatform )
-	{
-		// try and load tracker
-		unsigned int result = Sys_WaitForSingleObject( g_hMutex, 0 );
-		loadPlatform = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
-		if ( !loadPlatform && vgui2::system()->GetFrameTime() > m_flRetryPlatformReleaseMessageTime )
-		{
-			Sys_EnumWindows( (void*)EnumFunc, 1 );
-			m_flRetryPlatformReleaseMessageTime = (float)( vgui2::system()->GetFrameTime() + 5.0 );
-		}
-	}
-#endif
-	if ( loadPlatform )
+	if ( m_bTryingToLoadTracker )
 	{
 		m_bTryingToLoadTracker = false;
-		m_flRetryPlatformReleaseMessageTime = 0;
 		g_VModuleLoader.LoadPlatformModules( m_FactoryList, m_iNumFactories, false );
 		// get our own interfaces
 		for ( int i = 0; i < g_VModuleLoader.GetModuleCount(); ++i )
@@ -406,11 +336,6 @@ void CGameUI::RunFrame()
 				g_pFriendsUser = (IFriendsUser*)factory( "FriendsUser001", NULL );
 			}
 		}
-#ifdef _WIN32
-		Sys_ReleaseMutex( g_hWaitMutex );
-#else
-		Sys_ReleaseMutex( 0 );
-#endif
 		KeyValues* message = new KeyValues( "ActiveGameName" );
 		message->SetString( "name", engine->pfnGetGameDirectory() );
 		message->SetInt( "type", 1 );

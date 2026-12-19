@@ -64,8 +64,45 @@ SAVERESTOREDATA *AllocateSaveArena(int dataBytes, int tableCount, int tokenCount
     return save;
 }
 
+// Moves a write arena to a larger data area. The data area ends the allocation, the token table is
+// allocated separately and table rows hold offsets, so only the arena's own pointers are rebased.
+// Read arenas keep their token strings inside the allocation, so they are refused.
+SAVERESTOREDATA *GrowSaveArena(SAVERESTOREDATA *save, int dataBytes) {
+    if (!save || !save->pTable || dataBytes < save->bufferSize
+        || save->pBaseData != reinterpret_cast<char *>(save->pTable + save->tableCount)) {
+        return nullptr;
+    }
+    constexpr std::size_t MaximumAllocationBytes = INT_MAX;
+    auto *arena = reinterpret_cast<char *>(save);
+    const auto prefixBytes = static_cast<std::size_t>(save->pBaseData - arena);
+    const auto currentOffset = save->pCurrentData - save->pBaseData;
+    const auto tableOffset = reinterpret_cast<char *>(save->pTable) - arena;
+    if (prefixBytes > MaximumAllocationBytes
+        || static_cast<std::size_t>(dataBytes) > MaximumAllocationBytes - prefixBytes) {
+        return nullptr;
+    }
+    const bool published = gGlobalVariables.pSaveData == save;
+    auto *grown = static_cast<SAVERESTOREDATA *>(Mem_Realloc(save, prefixBytes + dataBytes));
+    if (!grown) {
+        return nullptr;
+    }
+    arena = reinterpret_cast<char *>(grown);
+    std::memset(arena + prefixBytes + grown->bufferSize, 0, static_cast<std::size_t>(dataBytes - grown->bufferSize));
+    grown->pTable = reinterpret_cast<ENTITYTABLE *>(arena + tableOffset);
+    grown->pBaseData = arena + prefixBytes;
+    grown->pCurrentData = grown->pBaseData + currentOffset;
+    grown->bufferSize = dataBytes;
+    if (published) {
+        gGlobalVariables.pSaveData = grown;
+    }
+    return grown;
+}
+
 SAVERESTOREDATA *ReadSaveArena(FileHandle_t file, int dataBytes, int tableCount, int tokenCount, int tokenBytes) {
-    if (dataBytes < 0 || tokenBytes < 0 || tokenCount < 0 || tokenCount > tokenBytes) {
+    // Every saved ETABLE row starts with a field group marker: record bytes, token and field count.
+    constexpr int MinimumSaveRecordBytes = 2 * sizeof(unsigned short) + LegacySaveIntegerBytes;
+    if (dataBytes < 0 || tokenBytes < 0 || tokenCount < 0 || tokenCount > tokenBytes || tableCount < 0
+        || tableCount > dataBytes / MinimumSaveRecordBytes) {
         return nullptr;
     }
     const auto position = FS_Tell(file);

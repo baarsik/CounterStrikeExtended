@@ -1,6 +1,7 @@
 #if !defined(_WIN32)
 #include "../common/keyvalues_directories.h"
 #endif
+#include "../common/legacy_float_to_int.h"
 #include "vgui/KeyValues.h"
 #include "IKeyValues.h"
 #include "controls.h"
@@ -180,12 +181,17 @@ static signed char ReadTokenChar( char** buffer )
     return character;
 }
 
-static char* ReadToken( char** buffer )
+//-----------------------------------------------------------------------------
+// Purpose: Reads the next token; wasQuoted tells a quoted "{" or "}" value
+//			from an unquoted block delimiter
+//-----------------------------------------------------------------------------
+static char* ReadToken( char** buffer, bool& wasQuoted )
 {
 	constexpr unsigned TOKEN_BUFFER_BYTES = 512;
 	static char buf[TOKEN_BUFFER_BYTES];
 	unsigned length = 0;
 	signed char character;
+	wasQuoted = false;
 	for ( ;; )
 	{
 		do // eat whitespaces
@@ -205,6 +211,7 @@ static char* ReadToken( char** buffer )
 	}
 	if ( character == '"' )
 	{
+		wasQuoted = true;
         character = ReadTokenChar( buffer );
 		while ( character != '"' && character != 0 )
 		{
@@ -426,13 +433,7 @@ int KeyValues::GetInt( const char* name, int defaultValue )
 	case TYPE_STRING:
 		return std::atoi( key->m_sValue );
 	case TYPE_FLOAT:
-	{
-		constexpr double INTEGER_LIMIT = 2147483648.0;
-		double value = key->m_flValue;
-		if ( value >= -INTEGER_LIMIT && value < INTEGER_LIMIT )
-			return static_cast<int>( value );
-		return ( std::numeric_limits<int>::min )();
-	}
+		return CseLegacyTruncateFloatToInt( key->m_flValue );
 	case TYPE_WSTRING:
 		return _wtoi( reinterpret_cast<const wchar_t*>( key->m_sValue ) );
 	case TYPE_UINT64:
@@ -456,14 +457,7 @@ uint64 KeyValues::GetUint64( const char* name, uint64 defaultValue )
 	case TYPE_STRING:
 		return static_cast<uint64>( std::atoi( key->m_sValue ) );
 	case TYPE_FLOAT:
-	{
-		constexpr double INTEGER_LIMIT = 2147483648.0;
-		double value = key->m_flValue;
-		int integer = ( std::numeric_limits<int>::min )();
-		if ( value >= -INTEGER_LIMIT && value < INTEGER_LIMIT )
-			integer = static_cast<int>( value );
-		return static_cast<uint64>( integer );
-	}
+		return static_cast<uint64>( CseLegacyTruncateFloatToInt( key->m_flValue ) );
 	case TYPE_WSTRING:
 		return static_cast<uint64>( _wtoi( static_cast<const wchar_t*>( key->m_pValue ) ) );
 	case TYPE_UINT64:
@@ -528,15 +522,15 @@ Color KeyValues::GetColor( const char* name )
 		float alpha = 0.0f;
 		if ( std::sscanf( key->m_sValue, "%f %f %f %f", &red, &green, &blue, &alpha ) <= 0 )
 			break;
-		color.SetColor(
-			static_cast<int>( red ), static_cast<int>( green ), static_cast<int>( blue ), static_cast<int>( alpha ) );
+		color.SetColor( CseLegacyTruncateFloatToInt( red ), CseLegacyTruncateFloatToInt( green ),
+			CseLegacyTruncateFloatToInt( blue ), CseLegacyTruncateFloatToInt( alpha ) );
 		break;
 	}
 	case TYPE_INT:
 		color.SetColor( key->m_iValue, 0, 0, 0 );
 		break;
 	case TYPE_FLOAT:
-		color.SetColor( static_cast<int>( key->m_flValue ), 0, 0, 0 );
+		color.SetColor( CseLegacyTruncateFloatToInt( key->m_flValue ), 0, 0, 0 );
 		break;
 	case TYPE_COLOR:
 		color.SetColor( key->m_Color[0], key->m_Color[1], key->m_Color[2], key->m_Color[3] );
@@ -578,11 +572,7 @@ const char* KeyValues::GetString( const char* name, const char* defaultValue )
 	{
 		std::int64_t value;
 		std::memcpy( &value, key->m_pValue, sizeof( value ) );
-#if defined(_WIN32)
-		_snprintf( formatted, FORMAT_VALUE_CHARACTERS, "%I64i", static_cast<long long>( value ) );
-#else
-		_snprintf( formatted, FORMAT_VALUE_CHARACTERS, "%lli", static_cast<long long>( value ) );
-#endif
+		_snprintf( formatted, FORMAT_VALUE_CHARACTERS, "%lld", static_cast<long long>( value ) );
 		break;
 	}
 	default:
@@ -624,7 +614,7 @@ const wchar_t* KeyValues::GetWString( const char* name, const wchar_t* defaultVa
 	{
 		std::int64_t value;
 		std::memcpy( &value, key->m_pValue, sizeof( value ) );
-		_snwprintf( formatted, FORMAT_VALUE_CHARACTERS, L"%I64i", static_cast<long long>( value ) );
+		_snwprintf( formatted, FORMAT_VALUE_CHARACTERS, L"%lld", static_cast<long long>( value ) );
 		break;
 	}
 	default:
@@ -831,25 +821,28 @@ void KeyValues::deleteThis()
 void KeyValues::LoadFromBuffer( const char* buffer )
 {
 	char* cursor = const_cast<char*>( buffer );
-	char* token = ReadToken( &cursor );
+	bool wasQuoted = false;
+	char* token = ReadToken( &cursor, wasQuoted );
 	if ( token )
 		m_iKeyName = keyvalues()->GetSymbolForString( token );
-	token = ReadToken( &cursor );
-	if ( m_iKeyName >= 0 && token && token[0] == '{' )
+	token = ReadToken( &cursor, wasQuoted );
+	if ( m_iKeyName >= 0 && token && !wasQuoted && token[0] == '{' )
 		RecursiveLoadFromBuffer( &cursor );
 }
 
 void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 {
-	for ( char* token = ReadToken( buffer ); token; token = ReadToken( buffer ) )
+	bool wasQuoted = false;
+	for ( char* token = ReadToken( buffer, wasQuoted ); token; token = ReadToken( buffer, wasQuoted ) )
 	{
-		if ( !token[0] || std::strcmp( token, "}" ) == 0 )
+		// Only unquoted braces delimit blocks, so a saved "{" or "}" string reads back as a value.
+		if ( !token[0] || ( !wasQuoted && std::strcmp( token, "}" ) == 0 ) )
 			return;
 		KeyValues* child = FindKey( token, true );
-		const char* value = ReadToken( buffer );
-		if ( !value || std::strcmp( value, "}" ) == 0 )
+		const char* value = ReadToken( buffer, wasQuoted );
+		if ( !value || ( !wasQuoted && std::strcmp( value, "}" ) == 0 ) )
 			return;
-		if ( std::strcmp( value, "{" ) == 0 )
+		if ( !wasQuoted && std::strcmp( value, "{" ) == 0 )
 		{
 			child->RecursiveLoadFromBuffer( buffer );
 		}

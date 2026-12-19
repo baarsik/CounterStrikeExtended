@@ -371,10 +371,11 @@ model_t* Mod_LoadModel( model_t* mod, qboolean crash, qboolean trackCRC )
             }
             length = static_cast<int>(fileBytes);
             buf = static_cast<byte*>(Hunk_TempAlloc(length + 1));
-            const int initializedBytes = FS_Read(buf, length, 1, file);
+            // A full hunk returns NULL; skip the read and report the model as not loaded below.
+            const int initializedBytes = buf ? FS_Read(buf, length, 1, file) : 0;
             FS_Close(file);
             file = nullptr;
-            if (initializedBytes != length) {
+            if (buf && initializedBytes != length) {
                 Sys_Error("Mod_LoadModel: incomplete read of %s", mod->name);
             }
         }
@@ -1819,6 +1820,12 @@ void Mod_LoadTextures(lump_t* l) {
     Con_DPrintf("Texture load: %6.1fms\n", (Sys_FloatTime() - starttime) * 1000.0);
 }
 
+// Only the current map owns the global "*1".."*N" inline model names. A standalone .bsp model loaded after it, such
+// as one a game DLL precaches from models/, keeps its first submodel and must not replace the map's inline models.
+static bool Mod_OwnsInlineModels(const model_t* mod) {
+    return Q_strcasecmp(mod->name, sv.modelname) == 0 || Q_strcasecmp(mod->name, cl.levelname) == 0;
+}
+
 /*
 =================
 Mod_LoadBrushModel
@@ -1916,6 +1923,7 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     //
     // set up the submodels (FIXME: this is confusing)
     //
+    const bool ownsInlineModels = Mod_OwnsInlineModels(mod);
     for (i = 0; i < mod->numsubmodels; i++) {
         bm = &mod->submodels[i];
 
@@ -1939,6 +1947,9 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
         }
         mod->numleafs = bm->visleafs;
 
+        if (!ownsInlineModels) {
+            break;
+        }
         if (i < mod->numsubmodels - 1) {
             // duplicate the basic information
             snprintf(name, sizeof(name), "*%i", i + 1);

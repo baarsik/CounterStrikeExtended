@@ -563,9 +563,29 @@ qboolean Voice_RecordStart( const char* pUncompressedFile, const char* pDecompre
 
 	if ( pMicInputFile )
 	{
-		int wBitsPerSample, nChannels, nSamplesPerSec;
-		ReadWaveFile(
-			pMicInputFile, g_pMicInputFileData, g_nMicInputFileBytes, wBitsPerSample, nChannels, nSamplesPerSec );
+		int wBitsPerSample = 0;
+		int nChannels = 0;
+		int nSamplesPerSec = 0;
+		if ( !ReadWaveFile(
+				 pMicInputFile, g_pMicInputFileData, g_nMicInputFileBytes, wBitsPerSample, nChannels, nSamplesPerSec ) )
+		{
+			Con_Printf( "Voice - couldn't read %s as a PCM wave file\n", pMicInputFile );
+			return FALSE;
+		}
+
+		// The samples are fed straight into the capture path, so they must already be in its format.
+		const int voiceBitsPerSample = static_cast<int>( g_VoiceSampleFormat.wBitsPerSample );
+		const int voiceChannels = static_cast<int>( g_VoiceSampleFormat.nChannels );
+		const int voiceSamplesPerSec = static_cast<int>( g_VoiceSampleFormat.nSamplesPerSec );
+		if ( wBitsPerSample != voiceBitsPerSample || nChannels != voiceChannels || nSamplesPerSec != voiceSamplesPerSec )
+		{
+			Con_Printf( "Voice - %s must be %d-bit, %d channel(s), %d Hz\n", pMicInputFile, voiceBitsPerSample,
+				voiceChannels, voiceSamplesPerSec );
+			delete[] g_pMicInputFileData;
+			g_pMicInputFileData = NULL;
+			g_nMicInputFileBytes = 0;
+			return FALSE;
+		}
 		g_CurMicInputFileByte = 0;
 		g_MicStartTime = Sys_FloatTime();
 	}

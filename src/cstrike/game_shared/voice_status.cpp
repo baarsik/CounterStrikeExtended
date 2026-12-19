@@ -242,7 +242,13 @@ void CVoiceStatus::HandleVoiceMaskMsg( int size, void* buffer )
 			gEngfuncs.pfnConsolePrint( text );
 		}
 	}
-	m_bServerModEnable = READ_BYTE();
+	// Stock servers end VoiceMask after the masks; take the mod-enable byte only from a server that sends it, so a
+	// missing byte does not overwrite the state UpdateServerState sent.
+	const int serverModEnable = READ_BYTE();
+	if ( READ_OK() )
+	{
+		m_bServerModEnable = serverModEnable;
+	}
 }
 
 void CVoiceStatus::HandleReqStateMsg( int, void* )

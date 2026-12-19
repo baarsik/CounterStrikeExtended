@@ -33,15 +33,14 @@
 #include <string.h>
 #include <string>
 #include <limits.h>
+#include <vector>
 
 #ifdef _WIN32
-#define KEYBIND_PATH_MAX	_MAX_PATH
 #define MOUSE4_KEYNAME	"MOUSE4"
 #define MOUSE5_KEYNAME	"MOUSE5"
 #else
 #include <strings.h>
 #define stricmp			strcasecmp
-#define KEYBIND_PATH_MAX	PATH_MAX
 #define MOUSE4_KEYNAME	"MOUSE5"
 #define MOUSE5_KEYNAME	"MOUSE4"
 #endif
@@ -601,28 +600,47 @@ void COptionsSubKeyboard::OnApplyChanges()
 	ApplyAllBindings();
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: reads a key binding list and ends it with a NUL after the bytes
+//          actually read, so COM_ParseFile stops at the end of the file data
+//-----------------------------------------------------------------------------
+static bool ReadKeyBindingList( const char* filename, std::vector<char>& buffer )
+{
+    FileHandle_t file = vgui2::filesystem()->Open( filename, "rb", NULL );
+    if ( !file )
+    {
+        return false;
+    }
+    const unsigned int fileSize = vgui2::filesystem()->Size( file );
+    const int size = fileSize > INT_MAX - 1 ? 0 : (int)fileSize;
+    buffer.assign( (size_t)size + 1, '\0' );
+    const int read = size > 0 ? vgui2::filesystem()->Read( buffer.data(), size, file ) : 0;
+    vgui2::filesystem()->Close( file );
+    // A short read ends the data where the read stopped
+    buffer[read > 0 ? read : 0] = '\0';
+    return true;
+}
+
 void COptionsSubKeyboard::FillInDefaultBindings()
 {
-	char filename[KEYBIND_PATH_MAX];
-	sprintf( filename, "%s/kb_def.lst", "gfx/shell" );
-	FileHandle_t file = vgui2::filesystem()->Open( filename, "rb", NULL );
-	if ( !file )
-		return;
-	int size = vgui2::filesystem()->Size( file );
-	CUtlBuffer buffer( 0, size, true );
-	vgui2::filesystem()->Read( buffer.Base(), size, file );
-	vgui2::filesystem()->Close( file );
+    std::vector<char> buffer;
+    if ( !ReadKeyBindingList( "gfx/shell/kb_def.lst", buffer ) )
+    {
+        return;
+    }
 	// Clear out all current bindings
 	ClearBindItems();
 
-	char* data = (char*)buffer.Base();
+	char* data = buffer.data();
 	while ( true )
 	{
 		data = engine->COM_ParseFile( data, token );
 		if ( !token[0] )
 			break;
 		char keyname[256];
-        const bool keynameCopied = UTIL_CopyString( keyname, sizeof( keyname ), token );
+        // Stock kb_def.lst spells the backslash key with two backslashes
+        const char* defaultKey = !strcmp( token, "\\\\" ) ? "\\" : token;
+        const bool keynameCopied = UTIL_CopyString( keyname, sizeof( keyname ), defaultKey );
 		data = engine->COM_ParseFile( data, token );
 		if ( !token[0] )
 			break;
@@ -668,17 +686,12 @@ void COptionsSubKeyboard::RefreshLanguagePresentation() {
 
 void COptionsSubKeyboard::ParseActionDescriptions(bool presentationOnly)
 {
-	char filename[KEYBIND_PATH_MAX];
-	sprintf( filename, "%s/kb_act.lst", "gfx/shell" );
-	FileHandle_t file = vgui2::filesystem()->Open( filename, "rb", NULL );
-	if ( !file )
-		return;
-	int size = vgui2::filesystem()->Size( file );
-	CUtlBuffer buffer( 0, size + 1, true );
-	vgui2::filesystem()->Read( buffer.Base(), size, file );
-	vgui2::filesystem()->Close( file );
-	char* data = (char*)buffer.Base();
-	data[size] = 0;
+    std::vector<char> buffer;
+    if ( !ReadKeyBindingList( "gfx/shell/kb_act.lst", buffer ) )
+    {
+        return;
+    }
+	char* data = buffer.data();
 	int section = 0;
 	while ( true )
 	{

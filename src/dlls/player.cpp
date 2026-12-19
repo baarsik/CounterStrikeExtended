@@ -726,14 +726,19 @@ void CBasePlayer::PackDeadPlayerItems( void )
 						// this is the active item. Pack it.
 						rgpPackWeapons[nIndex] = pWeapon;
 
-						//Reload the weapon before dropping it if we have ammo
-						int j = min( pWeapon->iMaxClip() - pWeapon->m_iClip, m_rgAmmo[pWeapon->m_iPrimaryAmmoType] );
+						// Reload the weapon before dropping it if we have ammo. Weapons without a clip or
+						// without an ammo type (index -1, such as the crowbar) have nothing to load.
+						const int ammo = AmmoInventory( pWeapon->m_iPrimaryAmmoType );
+						if ( pWeapon->iMaxClip() != WEAPON_NOCLIP && ammo > 0 )
+						{
+							int j = min( pWeapon->iMaxClip() - pWeapon->m_iClip, ammo );
 
-						// Add them to the clip
-						pWeapon->m_iClip += j;
-						m_rgAmmo[pWeapon->m_iPrimaryAmmoType] -= j;
+							// Add them to the clip
+							pWeapon->m_iClip += j;
+							m_rgAmmo[pWeapon->m_iPrimaryAmmoType] -= j;
 
-						TabulateAmmo();
+							TabulateAmmo();
+						}
 					}
 					break;
 
@@ -4034,7 +4039,7 @@ void CBasePlayer::ItemPostFrame()
 
 int CBasePlayer::AmmoInventory( int iAmmoIndex )
 {
-	if (iAmmoIndex == -1)
+	if ( iAmmoIndex < 0 || iAmmoIndex >= MAX_AMMO_SLOTS )
 	{
 		return -1;
 	}

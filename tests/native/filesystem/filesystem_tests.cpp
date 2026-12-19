@@ -249,6 +249,30 @@ void TestFind(IFileSystem* filesystem, const std::filesystem::path& root) {
     Require(name && std::string(name) == "level.v2.Hl1", "save enumeration includes dotted map basenames");
     Require(!filesystem->FindNext(handle), "save enumeration excludes backup extensions");
     filesystem->FindClose(handle);
+
+    // first (GAME), second (FALLBACK), third (GAME), then first again under FALLBACK.
+    const auto third = root / "third";
+    WriteFile(third / "folder/c.txt", "c");
+    filesystem->AddSearchPath(third.string().c_str(), "GAME");
+    filesystem->AddSearchPath(first.string().c_str(), "FALLBACK");
+    const auto findAll = [filesystem](const char* pathID) {
+        std::vector<std::string> found;
+        FileFindHandle_t findHandle = -1;
+        const char* foundName = filesystem->FindFirst("folder/*.txt", &findHandle, pathID);
+        while (foundName) {
+            found.emplace_back(foundName);
+            foundName = filesystem->FindNext(findHandle);
+        }
+        if (findHandle != -1) {
+            filesystem->FindClose(findHandle);
+        }
+        std::sort(found.begin(), found.end());
+        return found;
+    };
+    Require(findAll("GAME") == std::vector<std::string>({"a.txt", "c.txt", "same.txt"}),
+        "path-ID limited search skips paths with another ID instead of stopping");
+    Require(findAll(nullptr) == std::vector<std::string>({"a.txt", "b.txt", "c.txt", "same.txt", "same.txt"}),
+        "directory registered under two path IDs is enumerated once");
 }
 
 void TestCase(IFileSystem* filesystem, const std::filesystem::path& root) {

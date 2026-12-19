@@ -62,6 +62,38 @@ inline bool UTIL_CopyString( char* buffer, size_t bufferSize, const char* source
     return true;
 }
 
+// Copies the longest prefix of source that fits into buffer without splitting a UTF-8 character;
+// returns the number of bytes copied before the terminator
+inline size_t UTIL_CopyUtf8Prefix( char* buffer, size_t bufferSize, const char* source )
+{
+    constexpr unsigned char UTF8_CONTINUATION_MASK = 0xC0;
+    constexpr unsigned char UTF8_CONTINUATION_BYTE = 0x80;
+
+    if ( !bufferSize )
+    {
+        return 0;
+    }
+
+    size_t length = source ? strlen( source ) : 0;
+    if ( length >= bufferSize )
+    {
+        length = bufferSize - 1;
+        // Back up to the lead byte of a character that would be cut
+        while ( length && ( static_cast<unsigned char>( source[length] ) & UTF8_CONTINUATION_MASK ) ==
+            UTF8_CONTINUATION_BYTE )
+        {
+            --length;
+        }
+    }
+
+    if ( length )
+    {
+        memmove( buffer, source, length );
+    }
+    buffer[length] = '\0';
+    return length;
+}
+
 // Formats into buffer; returns false and leaves buffer empty when the result does not fit,
 // so that a cut command is never run. Also correct where vsnprintf is mapped to _vsnprintf.
 inline bool UTIL_FormatString( char* buffer, size_t bufferSize, const char* format, ... )

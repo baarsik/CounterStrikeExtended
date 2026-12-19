@@ -28,9 +28,11 @@
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
+#include <climits>
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
+#include <memory>
 
 namespace vgui2
 {
@@ -301,23 +303,32 @@ bool ComboBox::UpdateItem( int itemID, const char* text, const KeyValues* userDa
 bool ComboBox::UpdateItem( int itemID, const wchar_t* text, const KeyValues* userData )
 {
 	if ( !m_pDropDown->IsValidMenuID( itemID ) )
+	{
 		return false;
-	int length = (int)wcslen( text ) + 1;
-	CUtlVector<char> ansi;
-	ansi.AddMultipleToTail( length );
-	localize()->ConvertUnicodeToANSI( text, ansi.Base(), length );
-	m_pDropDown->UpdateMenuItem( itemID, text, new KeyValues( "SetText", "text", ansi.Base() ), userData );
+	}
+	// Keep both the visible label and the selection command in their original Unicode form.
+	m_pDropDown->UpdateMenuItem( itemID, text, new KeyValues( "SetText", "text", text ), userData );
 	InvalidateLayout( false, false );
 	return true;
 }
 
 int ComboBox::AddItem( const wchar_t* text, const KeyValues* userData )
 {
-	int length = (int)wcslen( text ) + 1;
-	CUtlVector<char> ansi;
-	ansi.AddMultipleToTail( length );
-	localize()->ConvertUnicodeToANSI( text, ansi.Base(), length );
-	return m_pDropDown->AddMenuItem( ansi.Base(), new KeyValues( "SetText", "text", text ), this, userData );
+	// UTF-8 needs at most four bytes per wide character, plus the string terminator.
+	constexpr std::size_t MaximumUtf8BytesPerWideCharacter = 4;
+	constexpr std::size_t StringTerminatorBytes = 1;
+	constexpr std::size_t MaximumWideCharacters =
+		( INT_MAX - StringTerminatorBytes ) / MaximumUtf8BytesPerWideCharacter;
+	const std::size_t length = wcslen( text );
+	if ( length > MaximumWideCharacters )
+	{
+		return m_pDropDown->GetInvalidMenuID();
+	}
+	const int bufferBytes = static_cast<int>( length * MaximumUtf8BytesPerWideCharacter + StringTerminatorBytes );
+	std::unique_ptr<char[]> panelName( new char[bufferBytes]{} );
+	localize()->ConvertUnicodeToANSI( text, panelName.get(), bufferBytes );
+	// The converted name identifies the panel; rendering and selection retain the wide text.
+	return m_pDropDown->AddMenuItem( panelName.get(), text, new KeyValues( "SetText", "text", text ), this, userData );
 }
 
 //-----------------------------------------------------------------------------
@@ -495,7 +506,7 @@ void ComboBox::DoClick()
 		m_pDropDown->GetMenuItem( m_pDropDown->GetMenuID( row ) )->GetText( itemText, 255 );
 		if ( !wcscmp( itemText, text ) )
 		{
-			m_pDropDown->SetCurrentlyHighlightedItem( row );
+			m_pDropDown->SetCurrentlyHighlightedItem( m_pDropDown->GetMenuID( row ) );
 			break;
 		}
 	}
@@ -561,7 +572,7 @@ void ComboBox::MoveAlongMenuItemList( int direction )
 	m_pDropDown->GetMenuItem( m_pDropDown->GetMenuID( row ) )->GetText( itemText, 255 );
 	OnSetText( itemText );
 	SelectAllText( false );
-	m_pDropDown->ActivateItem( row );
+	m_pDropDown->ActivateItemByRow( row );
 }
 
 bool ComboBox::GetSelectedRange(int& start, int& end) {
@@ -780,33 +791,42 @@ void ComboBox::OnKeyTyped( wchar_t character )
 		TextEntry::OnKeyTyped( character );
 		return;
 	}
-	int selected = m_pDropDown->GetActiveItem();
-	if ( selected < 0 )
-		selected = 0;
-	int row = selected + 1;
-	if ( row >= m_pDropDown->GetItemCount() )
-		row = 0;
-	wchar_t text[255];
-	while ( row != selected )
-	{
-		m_pDropDown->GetMenuItem( m_pDropDown->GetMenuID( row ) )->GetText( text, 254 );
-		if ( towlower( text[0] ) == towlower( character ) )
-		{
-			selected = row;
-			break;
-		}
-		if ( ++row >= m_pDropDown->GetItemCount() )
-			row = 0;
-	}
-	if ( selected >= m_pDropDown->GetItemCount() )
+	const int count = m_pDropDown->GetItemCount();
+	if ( count <= 0 )
 	{
 		TextEntry::OnKeyTyped( character );
 		return;
 	}
-	m_pDropDown->GetMenuItem( m_pDropDown->GetMenuID( selected ) )->GetText( text, 255 );
-	OnSetText( text );
-	SelectAllText( false );
-	m_pDropDown->ActivateItem( selected );
+	// The active item is an item ID while the search walks rows.
+	const int activeItemID = m_pDropDown->GetActiveItem();
+	int activeRow = -1;
+	for ( int row = 0; row < count; ++row )
+	{
+		if ( m_pDropDown->GetMenuID( row ) == activeItemID )
+		{
+			activeRow = row;
+			break;
+		}
+	}
+	// Start after the active row and check it last, so each row is visited once.
+	wchar_t text[255];
+	for ( int step = 1; step <= count; ++step )
+	{
+		const int row = ( activeRow + step ) % count;
+		MenuItem* item = m_pDropDown->GetMenuItem( m_pDropDown->GetMenuID( row ) );
+		if ( !item )
+		{
+			continue;
+		}
+		item->GetText( text, 254 );
+		if ( towlower( text[0] ) == towlower( character ) )
+		{
+			OnSetText( text );
+			SelectAllText( false );
+			m_pDropDown->ActivateItemByRow( row );
+			return;
+		}
+	}
 }
 }
 

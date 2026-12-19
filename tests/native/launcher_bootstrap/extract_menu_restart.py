@@ -34,6 +34,8 @@ host = read('engine/host_cmd.cpp')
 parts = []
 if 'void Host_ResetNativeVideoRestart()' in host:
     parts += ['cse_restart::VideoSettings nativeVideoRestart;', body(host, 'void Host_ResetNativeVideoRestart()')]
+if 'static bool Host_AppendPostRestartArgs(' in host:
+    parts.append(body(host, 'static bool Host_AppendPostRestartArgs('))
 for name in ['Host_SetRenderer_f', 'Host_SetVideoMode_f', 'Host_Quit_Restart_f']:
     parts.append(body(host, 'void ' + name + '()'))
 (out / 'menu_host.inc').write_text('\n\n'.join(parts) + '\n')

@@ -46,12 +46,23 @@ namespace vgui
 
 void vgui_strcpy( char* dst, int dstLen, const char* src )
 {
+	if ( dst == NULL || dstLen <= 0 )
+	{
+		return;
+	}
+
+	if ( src == NULL )
+	{
+		src = "";
+	}
+
 	int srcLen = (int)strlen( src ) + 1;
 	if ( srcLen > dstLen )
 	{
 		srcLen = dstLen;
 	}
-	memcpy( dst, src, srcLen - 1 );
+	// src may point into dst, as when a TextImage is given text from its own buffer.
+	memmove( dst, src, srcLen - 1 );
 	dst[srcLen - 1] = 0;
 }
 

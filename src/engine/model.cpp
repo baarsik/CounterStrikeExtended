@@ -1360,6 +1360,12 @@ float RadiusFromBounds( vec_t* mins, vec_t* maxs )
 	return Length( corner );
 }
 
+// Only the current map owns the global "*1".."*N" inline model names. A standalone .bsp model loaded after it, such
+// as one a game DLL precaches from models/, keeps its first submodel and must not replace the map's inline models.
+static bool Mod_OwnsInlineModels(const model_t* mod) {
+    return Q_strcasecmp(mod->name, sv.modelname) == 0;
+}
+
 /*
 =================
 Mod_LoadBrushModel
@@ -1444,6 +1450,7 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     //
     // set up the submodels (FIXME: this is confusing)
     //
+    const bool ownsInlineModels = Mod_OwnsInlineModels(mod);
     for (int i = 0; i < mod->numsubmodels; i++) {
         dmodel_t* sub = &mod->submodels[i];
         mod->hulls[0].firstclipnode = sub->headnode[0];
@@ -1462,6 +1469,9 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
         }
         mod->numleafs = sub->visleafs;
 
+        if (!ownsInlineModels) {
+            break;
+        }
         if (i < mod->numsubmodels - 1) { // duplicate the basic information
             char name[10];
             _snprintf(name, sizeof(name), "*%i", i + 1);

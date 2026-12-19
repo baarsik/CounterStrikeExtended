@@ -42,9 +42,44 @@ int main(int argc, char **argv) {
     for (const auto failure : {0, 1}) {
         input = {{'a', 0, 0x12, 0x34}};
         input.shortReadAt = failure;
-        CHECK(!ReadSaveArena(&input, 2, 1, 1, 2));
+        CHECK(!ReadSaveArena(&input, 2, 0, 1, 2));
         CHECK(allocations.empty() && input.closes == 0 && gGlobalVariables.pSaveData == previousSave);
     }
+    // Each ETABLE row needs at least one field group marker in the payload.
+    input = {std::vector<unsigned char>(16)};
+    CHECK(!ReadSaveArena(&input, 15, 2, 0, 0) && input.cursor == 0);
+    CHECK(!ReadSaveArena(&input, 8, -1, 0, 0) && input.cursor == 0);
+
+    // Growing keeps written data, rebases the arena pointers and republishes the active save.
+    save = AllocateSaveArena(DataBytes, EntityCount, TokenSlots, 0);
+    CHECK(save);
+    std::memset(save->pBaseData, 0x5a, DataBytes);
+    save->pTable[EntityCount - 1].location = DataBytes / 2;
+    save->pCurrentData = save->pBaseData + DataBytes / 2;
+    gGlobalVariables.pSaveData = save;
+    char **tokens = save->pTokens;
+    auto *grown = GrowSaveArena(save, DataBytes * 4);
+    CHECK(grown && grown->bufferSize == DataBytes * 4 && grown->pTokens == tokens);
+    CHECK(grown->pBaseData == reinterpret_cast<char *>(grown->pTable + EntityCount));
+    CHECK(grown->pCurrentData == grown->pBaseData + DataBytes / 2);
+    CHECK(grown->pTable[EntityCount - 1].location == DataBytes / 2);
+    CHECK(gGlobalVariables.pSaveData == grown);
+    for (int index = 0; index < DataBytes * 4; ++index) {
+        CHECK(grown->pBaseData[index] == (index < DataBytes ? 0x5a : 0));
+    }
+    CHECK(!GrowSaveArena(grown, DataBytes));
+    auto *tokenArena = AllocateSaveArena(DataBytes, EntityCount, TokenSlots, DataBytes);
+    CHECK(tokenArena && !GrowSaveArena(tokenArena, DataBytes * 2));
+    FreeSave(tokenArena);
+    gGlobalVariables.pSaveData = grown;
+    allocationAttempt = 0;
+    failAllocation = 0;
+    CHECK(!GrowSaveArena(grown, DataBytes * 8));
+    failAllocation = -1;
+    CHECK(gGlobalVariables.pSaveData == grown && grown->bufferSize == DataBytes * 4);
+    FreeSave(grown);
+    CHECK(allocations.empty());
+
     gGlobalVariables.pSaveData = nullptr;
     if (argc == 2) {
         std::ifstream file(argv[1], std::ios::binary);
