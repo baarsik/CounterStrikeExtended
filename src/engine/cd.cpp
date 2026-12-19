@@ -966,6 +966,8 @@ bool CCDAudio::MP3_InitStream(int trackNum, bool looping) {
         Con_Printf("Unable to open MP3 music: %s\n", g_pszMP3trackFileMap[trackNum]);
         return false;
     }
+    // A fade cut short by the previous track ending leaves m_MP3.volume at the faded level.
+    m_flMP3Volume = MP3_SetVolume(MP3Volume.value);
     SetStreamVolumePan(m_MP3.volume);
     Q_strncpy(m_MP3.trackname, g_pszMP3trackFileMap[trackNum], sizeof(m_MP3.trackname));
     return true;

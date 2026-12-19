@@ -1463,6 +1463,14 @@ void GetBonePosition( const edict_t* pEdict, int iBone, float* rgflOrigin, float
     }
     pstudiohdr = static_cast<studiohdr_t*>(Mod_Extradata(model));
 
+    // The game DLL supplies the bone index; keep it inside this model and the bone transform table.
+    if (iBone < 0 || iBone >= pstudiohdr->numbones || iBone >= MAXSTUDIOBONES) {
+        if (rgflOrigin) {
+            VectorCopy(pEdict->v.origin, rgflOrigin);
+        }
+        return;
+    }
+
     g_pSvBlendingAPI->SV_StudioSetupBones(model, pEdict->v.frame, pEdict->v.sequence,
         pEdict->v.angles, pEdict->v.origin, pEdict->v.controller, pEdict->v.blending, iBone, pEdict);
 
@@ -1488,7 +1496,20 @@ void GetAttachment( const edict_t* pEdict, int iAttachment, float* rgflOrigin, f
     }
     pstudiohdr = static_cast<studiohdr_t*>(Mod_Extradata(model));
 
+    // The game DLL supplies the attachment index; the attachment's bone must also have a transform.
+    if (iAttachment < 0 || iAttachment >= pstudiohdr->numattachments) {
+        if (rgflOrigin) {
+            VectorCopy(pEdict->v.origin, rgflOrigin);
+        }
+        return;
+    }
 	pattachment = (mstudioattachment_t*)( (byte*)pstudiohdr + pstudiohdr->attachmentindex ) + iAttachment;
+    if (pattachment->bone < 0 || pattachment->bone >= pstudiohdr->numbones || pattachment->bone >= MAXSTUDIOBONES) {
+        if (rgflOrigin) {
+            VectorCopy(pEdict->v.origin, rgflOrigin);
+        }
+        return;
+    }
 
 	angles[PITCH] = -pEdict->v.angles[PITCH];
 	angles[YAW] = pEdict->v.angles[YAW];
@@ -4639,6 +4660,14 @@ void GetBonePosition( const edict_t* pEdict, int iBone, float* rgflOrigin, float
     }
     pstudiohdr = static_cast<studiohdr_t*>(Mod_Extradata(model));
 
+    // The game DLL supplies the bone index; keep it inside this model and the bone transform table.
+    if (iBone < 0 || iBone >= pstudiohdr->numbones || iBone >= MAXSTUDIOBONES) {
+        if (rgflOrigin) {
+            VectorCopy(pEdict->v.origin, rgflOrigin);
+        }
+        return;
+    }
+
     g_pSvBlendingAPI->SV_StudioSetupBones(model, pEdict->v.frame, pEdict->v.sequence,
         pEdict->v.angles, pEdict->v.origin, pEdict->v.controller, pEdict->v.blending, iBone, pEdict);
 
@@ -4664,7 +4693,20 @@ void GetAttachment( const edict_t* pEdict, int iAttachment, float* rgflOrigin, f
     }
     pstudiohdr = static_cast<studiohdr_t*>(Mod_Extradata(model));
 
+    // The game DLL supplies the attachment index; the attachment's bone must also have a transform.
+    if (iAttachment < 0 || iAttachment >= pstudiohdr->numattachments) {
+        if (rgflOrigin) {
+            VectorCopy(pEdict->v.origin, rgflOrigin);
+        }
+        return;
+    }
 	pattachment = (mstudioattachment_t*)( (byte*)pstudiohdr + pstudiohdr->attachmentindex ) + iAttachment;
+    if (pattachment->bone < 0 || pattachment->bone >= pstudiohdr->numbones || pattachment->bone >= MAXSTUDIOBONES) {
+        if (rgflOrigin) {
+            VectorCopy(pEdict->v.origin, rgflOrigin);
+        }
+        return;
+    }
 
 	angles[PITCH] = -pEdict->v.angles[PITCH];
 	angles[YAW] = pEdict->v.angles[YAW];

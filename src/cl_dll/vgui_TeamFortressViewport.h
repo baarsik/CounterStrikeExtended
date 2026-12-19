@@ -521,6 +521,8 @@ private:
 	float		 m_flScoreBoardLastUpdated;
 	float		 m_flSpectatorPanelLastUpdated;
 	int			 m_iNumMenus;
+	// Submenus of the command menu being parsed stop here, leaving room for the root menus still to come.
+	int			 m_iCommandMenuLimit;
 	int			 m_iCurrentTeamNumber;
 	int			 m_iCurrentPlayerClass;
 	int			 m_iUser1;
@@ -575,7 +577,7 @@ public:
 	void Initialize( void );
     void RefreshLanguage(const char* language);
 
-	int		CreateCommandMenu( char * menuFile, int direction, int yOffset, bool flatDesign, float flButtonSizeX, float flButtonSizeY, int xOffset );
+	int		CreateCommandMenu( char * menuFile, int direction, int yOffset, bool flatDesign, float flButtonSizeX, float flButtonSizeY, int xOffset, int reservedMenus );
 	void	CreateScoreBoard( void );
 	void	CreateServerBrowser( void );
 	CommandButton * CreateCustomButton( char *pButtonText, char * pButtonName, int  iYOffset );

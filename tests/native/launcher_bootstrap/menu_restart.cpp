@@ -256,7 +256,22 @@ int main() {
     Host_Quit_Restart_f();
 #if defined(CSE_MENU_WIN32_BEHAVIOR)
     assert(output[0] == '\0');
-    std::puts("retained non-Apple host command branch: no native restart flags");
+    // The reconnect suffix is bounded by the launcher's buffer and dropped whole when it does not fit.
+    cls.state = ca_active;
+    std::strcpy(cls.trueaddress, "loopback");
+    std::strcpy(cls.servername, "localhost:27015");
+    Host_Quit_Restart_f();
+    assert(std::strcmp(output, " +connect localhost:27015") == 0);
+    const std::string suffix = " +connect localhost:27015";
+    std::fill(std::begin(output), std::end(output), 'x');
+    output[sizeof(output) - suffix.size()] = '\0';
+    const std::string full = output;
+    diagnostic.clear();
+    Host_Quit_Restart_f();
+    assert(full == output && diagnostic.find("too long") != std::string::npos);
+    output[0] = '\0';
+    cls.state = 0;
+    std::puts("retained non-Apple host command branch: no native restart flags, bounded resume suffix");
 #else
     assert(std::strcmp(output, " -gl -fullscreen -w 1024 -h 768") == 0);
     output[0] = '\0';

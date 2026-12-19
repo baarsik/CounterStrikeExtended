@@ -46,10 +46,25 @@ CDemoPlayerDialog::CDemoPlayerDialog( vgui2::Panel* parent )
 	m_DemoPlayer = NULL;
 	m_System = NULL;
 	m_World = NULL;
+	m_pLableTimeCode = NULL;
+	m_pTimeSlider = NULL;
+	m_MasterButton = NULL;
+	m_pButtonPlay = NULL;
+	m_pButtonStepF = NULL;
+	m_pButtonFaster = NULL;
+	m_pButtonSlower = NULL;
+	m_pButtonStepB = NULL;
+	m_pButtonPause = NULL;
+	m_pButtonStart = NULL;
+	m_pButtonEnd = NULL;
+	m_pButtonLoad = NULL;
+	m_pButtonStop = NULL;
 	m_Serial = 4001;	//HACK HACK, assuming we will never load more than 4000 modules
 	m_SystemTime = 0.0;
-	if ( !LoadModules() )
+	m_bModulesLoaded = LoadModules();
+	if ( !m_bModulesLoaded )
 	{
+		// The controls below are not created; CTaskbar deletes the dialog instead of showing it
 		SetVisible( false );
 		return;
 	}
@@ -103,8 +118,10 @@ CDemoPlayerDialog::~CDemoPlayerDialog()
 void CDemoPlayerDialog::OnThink()
 {
 	BaseClass::OnThink();
-	if ( m_DemoPlayer && m_DemoPlayer->IsActive() )
+	if ( m_bModulesLoaded && m_DemoPlayer->IsActive() )
+	{
 		Update();
+	}
 }
 
 void CDemoPlayerDialog::OnClose()
@@ -215,6 +232,11 @@ bool CDemoPlayerDialog::LoadModules()
     }
 #endif
 	return true;
+}
+
+bool CDemoPlayerDialog::AreModulesLoaded() const
+{
+	return m_bModulesLoaded;
 }
 
 void CDemoPlayerDialog::OnLoadDemo( const char* demoname )
@@ -398,6 +420,11 @@ void CDemoPlayerDialog::OnCommand( const char* command )
 void CDemoPlayerDialog::ApplySchemeSettings( vgui2::IScheme* scheme )
 {
 	BaseClass::ApplySchemeSettings( scheme );
+	// A scheme reload reaches the dialog even while it is hidden, and without the modules it has no buttons
+	if ( !m_bModulesLoaded )
+	{
+		return;
+	}
 	m_pButtonLoad->SetImageAtIndex( 0, vgui2::scheme()->GetImage( "Resource\\icon_load", false ), 0 );
 	m_pButtonPlay->SetImageAtIndex( 0, vgui2::scheme()->GetImage( "Resource\\icon_play", false ), 0 );
 	m_pButtonPause->SetImageAtIndex( 0, vgui2::scheme()->GetImage( "Resource\\icon_pause", false ), 0 );

@@ -211,37 +211,34 @@ CSteam3Server::~CSteam3Server()
 {
 }
 
-CSteam3Client::CSteam3Client()
-	: m_CallbackClientGameServerDeny( this, &CSteam3Client::OnClientGameServerDeny ),
-	  m_CallbackGameServerChangeRequested( this, &CSteam3Client::OnGameServerChangeRequested ),
-	  m_CallbackGameOverlayActivated( this, &CSteam3Client::OnGameOverlayActivated )
-{
-}
+CSteam3Client::CSteam3Client() = default;
 
 CSteam3Client::~CSteam3Client()
 {
 }
 
-CSteam3Client::CCallbackInternal_OnNewUrlLaunchParameters::~CCallbackInternal_OnNewUrlLaunchParameters()
-{
+void CSteam3Client::RegisterCallbacks() {
+    if (m_bCallbacksRegistered) {
+        return;
+    }
+    m_CallbackClientGameServerDeny.Register(this, &CSteam3Client::OnClientGameServerDeny);
+    m_CallbackGameServerChangeRequested.Register(this, &CSteam3Client::OnGameServerChangeRequested);
+    m_CallbackGameOverlayActivated.Register(this, &CSteam3Client::OnGameOverlayActivated);
+    m_CallbackNewUrlLaunchParameters.Register(this, &CSteam3Client::OnNewUrlLaunchParameters);
+    m_CallbackGameRichPresenceJoinRequested.Register(this, &CSteam3Client::OnGameRichPresenceJoinRequested);
+    m_bCallbacksRegistered = true;
 }
 
-void CSteam3Client::CCallbackInternal_OnNewUrlLaunchParameters::Run( void* pvParam )
-{
-	CSteam3Client* outer = reinterpret_cast<CSteam3Client*>(
-		reinterpret_cast<char*>( this ) - offsetof( CSteam3Client, m_steamcallback_OnNewUrlLaunchParameters ) );
-	outer->OnNewUrlLaunchParameters( static_cast<NewUrlLaunchParameters_t*>( pvParam ) );
-}
-
-CSteam3Client::CCallbackInternal_OnGameRichPresenceJoinRequested::~CCallbackInternal_OnGameRichPresenceJoinRequested()
-{
-}
-
-void CSteam3Client::CCallbackInternal_OnGameRichPresenceJoinRequested::Run( void* pvParam )
-{
-	CSteam3Client* outer = reinterpret_cast<CSteam3Client*>(
-		reinterpret_cast<char*>( this ) - offsetof( CSteam3Client, m_steamcallback_OnGameRichPresenceJoinRequested ) );
-	outer->OnGameRichPresenceJoinRequested( static_cast<GameRichPresenceJoinRequested_t*>( pvParam ) );
+void CSteam3Client::UnregisterCallbacks() {
+    if (!m_bCallbacksRegistered) {
+        return;
+    }
+    m_CallbackClientGameServerDeny.Unregister();
+    m_CallbackGameServerChangeRequested.Unregister();
+    m_CallbackGameOverlayActivated.Unregister();
+    m_CallbackNewUrlLaunchParameters.Unregister();
+    m_CallbackGameRichPresenceJoinRequested.Unregister();
+    m_bCallbacksRegistered = false;
 }
 
 CSteam3Server::CSteam3Server()
@@ -1329,6 +1326,8 @@ void CSteam3Client::Shutdown() {
     if (SteamInput()) {
         SteamInput()->Shutdown();
     }
+    // The launcher can unload the engine for a restart while the Steam client stays loaded.
+    UnregisterCallbacks();
 #if defined(__APPLE__)
     // Native macOS restarts replace the process. Retire the anonymous server
     // transport while SteamClient is alive, including the restart quitting state.
@@ -1609,7 +1608,11 @@ void CSteam3Client::InitClient()
 		}
 	}
 	if ( !SteamAPI_Init() )
+	{
 		Sys_Error( "Failed to initalize authentication interface. Exiting...\n" );
+		return;
+	}
+    RegisterCallbacks();
     m_RichPresence.clear();
 	if ( SteamInput() )
 		SteamInput()->Init( false );

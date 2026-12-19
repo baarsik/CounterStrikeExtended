@@ -28,16 +28,13 @@
 #endif
 
 #define COMMAND_BUFFER_SIZE			4096
-#define PARAMETER_VALUE_LIMIT		128
 #define FORMATTED_INTEGER_LENGTH	64
 #define PARAMETER_FILE_MARK			( (char)'@' )
 
 #if defined(_WIN32)
 #define PARAMETER_FILE_BUFFER_SIZE	MAX_PATH
-#define PARAMETER_VALUE_BUFFER_SIZE	PARAMETER_VALUE_LIMIT
 #else
 #define PARAMETER_FILE_BUFFER_SIZE	COMMAND_BUFFER_SIZE
-#define PARAMETER_VALUE_BUFFER_SIZE	( PARAMETER_VALUE_LIMIT + 1 )
 #endif
 
 static bool IsCommandWhitespace( char character )
@@ -47,6 +44,34 @@ static bool IsCommandWhitespace( char character )
 #else
     return std::isspace(static_cast<unsigned char>(character)) != 0;
 #endif
+}
+
+// Token scanning reads every byte value, so unlike the retained Windows expansion path it
+// never passes a negative char to isspace.
+static bool IsTokenWhitespace( char character )
+{
+    return std::isspace(static_cast<unsigned char>(character)) != 0;
+}
+
+// Returns the end of the command-line token at token, past its closing quote when it is quoted.
+static const char* CommandTokenEnd( const char* token )
+{
+    if (*token == '"') {
+        ++token;
+        while (*token && *token != '"') {
+            ++token;
+        }
+        return *token ? token + 1 : token;
+    }
+    while (*token && !IsTokenWhitespace(*token)) {
+        ++token;
+    }
+    return token;
+}
+
+static char* CommandTokenEnd( char* token )
+{
+    return const_cast<char*>(CommandTokenEnd(static_cast<const char*>(token)));
 }
 
 class CCommandLine : public ICommandLine
@@ -170,18 +195,16 @@ void CCommandLine::CreateCmdLine( const char* commandLine )
 	char expanded[COMMAND_BUFFER_SIZE];
 	char fileName[PARAMETER_FILE_BUFFER_SIZE];
 
-	delete[] m_pszCmdLine;
+	// Copy the input before releasing the current line, which may be the input itself.
+	if ( commandLine == NULL )
+	{
+		commandLine = "";
+	}
+	char* copy = new char[strlen( commandLine ) + 1];
+	strcpy( copy, commandLine );
 
-	char* copy;
-	if ( commandLine != NULL )
-	{
-		copy = new char[strlen( commandLine ) + 1];
-		strcpy( copy, commandLine );
-	}
-	else
-	{
-		copy = NULL;
-	}
+	delete[] m_pszCmdLine;
+	m_pszCmdLine = NULL;
 
 	char* out = expanded;
 	const char* cursor = copy;
@@ -225,7 +248,8 @@ void CCommandLine::CreateCmdLine( const char* commandLine )
 			FILE* parameterFile = fopen( fileName, "r" );
 			if ( parameterFile != NULL )
 			{
-				char next = (char)fgetc( parameterFile );
+				// Keep fgetc's int result so a 0xFF byte is data, not EOF.
+				int next = fgetc( parameterFile );
 				while ( next != EOF )
 				{
 					if ( (size_t)( out - expanded ) >= sizeof( expanded ) - 2 )
@@ -238,8 +262,8 @@ void CCommandLine::CreateCmdLine( const char* commandLine )
 						next = ' ';
 					}
 
-					*out++ = next;
-					next = (char)fgetc( parameterFile );
+					*out++ = (char)next;
+					next = fgetc( parameterFile );
 				}
 
 				// Add a terminating space character
@@ -267,36 +291,54 @@ void CCommandLine::CreateCmdLine( const char* commandLine )
 
 const char* CCommandLine::CheckParm( const char* parameter, char** value )
 {
-	static char parameterValue[PARAMETER_VALUE_BUFFER_SIZE];
+    // Match complete tokens and keep whole, unquoted values; the value buffer holds the whole command line.
+    static char parameterValue[COMMAND_BUFFER_SIZE];
 
-	if ( m_pszCmdLine == NULL )
-	{
-		return NULL;
-	}
+    if (value) {
+        *value = NULL;
+    }
+    if (m_pszCmdLine == NULL || parameter == NULL) {
+        return NULL;
+    }
 
-	char* match = strstr( m_pszCmdLine, parameter );
-	if ( match != NULL && value != NULL )
-	{
-		*value = NULL;
-
-		char* separator = match;
-		while ( *separator != '\0' && *separator != ' ' )
-		{
-			++separator;
-		}
-
-		int index = 0;
-		while ( index < PARAMETER_VALUE_LIMIT && separator[index + 1] != '\0' && separator[index + 1] != ' ' )
-		{
-			parameterValue[index] = separator[index + 1];
-			++index;
-		}
-
-		parameterValue[index] = '\0';
-		*value = parameterValue;
-	}
-
-	return match;
+    const std::size_t parameterLength = std::strlen(parameter);
+    const char* cursor = m_pszCmdLine;
+    while (*cursor) {
+        while (IsTokenWhitespace(*cursor)) {
+            ++cursor;
+        }
+        // Callers read the parameter's text at the returned token, so only an unquoted token matches.
+        const char* token = cursor;
+        cursor = CommandTokenEnd(token);
+        if (static_cast<std::size_t>(cursor - token) != parameterLength ||
+            std::strncmp(token, parameter, parameterLength) != 0) {
+            continue;
+        }
+        if (value == NULL) {
+            return token;
+        }
+        while (IsTokenWhitespace(*cursor)) {
+            ++cursor;
+        }
+        if (!*cursor) {
+            return token;
+        }
+        const char* valueEnd = CommandTokenEnd(cursor);
+        const bool valueQuoted = *cursor == '"';
+        const char* valueBegin = valueQuoted ? cursor + 1 : cursor;
+        if (valueQuoted && valueEnd > valueBegin && valueEnd[-1] == '"') {
+            --valueEnd;
+        }
+        const std::size_t valueLength = static_cast<std::size_t>(valueEnd - valueBegin);
+        if (valueLength >= sizeof(parameterValue)) {
+            return token;
+        }
+        std::memcpy(parameterValue, valueBegin, valueLength);
+        parameterValue[valueLength] = '\0';
+        *value = parameterValue;
+        return token;
+    }
+    return NULL;
 }
 
 void CCommandLine::RemoveParm( const char* parameter )
@@ -306,73 +348,31 @@ void CCommandLine::RemoveParm( const char* parameter )
 		return;
 	}
 
-#if defined(__APPLE__)
-    // Edit exact spans in the already-expanded canonical line. Rebuilding it
+    // Edit exact token spans in the already-expanded line. Rebuilding it
     // from native argv would lose its existing quoting and response-file text.
-    const auto tokenEnd = [](char* token) {
-        if (*token == '"') {
-            ++token;
-            while (*token && *token != '"') {
-                ++token;
-            }
-            return *token ? token + 1 : token;
-        }
-        while (*token && !IsCommandWhitespace(*token)) {
-            ++token;
-        }
-        return token;
-    };
     const std::size_t parameterLength = std::strlen(parameter);
     char* cursor = m_pszCmdLine;
     while (*cursor) {
-        while (IsCommandWhitespace(*cursor)) {
+        while (IsTokenWhitespace(*cursor)) {
             ++cursor;
         }
-        char* end = tokenEnd(cursor);
+        char* end = CommandTokenEnd(cursor);
         if (static_cast<std::size_t>(end - cursor) != parameterLength ||
             std::strncmp(cursor, parameter, parameterLength) != 0) {
             cursor = end;
             continue;
         }
         while (*end) {
-            while (IsCommandWhitespace(*end)) {
+            while (IsTokenWhitespace(*end)) {
                 ++end;
             }
             if (!*end || *end == '-' || *end == '+') {
                 break;
             }
-            end = tokenEnd(end);
+            end = CommandTokenEnd(end);
         }
         std::memmove(cursor, end, std::strlen(end) + 1);
     }
-#else
-	char* command = m_pszCmdLine;
-	size_t length = strlen( command );
-
-	for ( char* match = strstr( command, parameter ); match != NULL; match = strstr( command, parameter ) )
-	{
-		char* nextParameter = match + 1;
-		while ( nextParameter != NULL && *nextParameter != '\0' && *nextParameter != '-' && *nextParameter != '+' )
-		{
-			++nextParameter;
-		}
-
-		if ( nextParameter != NULL && *nextParameter != '\0' )
-		{
-			const size_t tail = length - (size_t)( nextParameter - command );
-			memmove( match, nextParameter, tail );
-			match[tail] = '\0';
-		}
-		else
-		{
-			memset( match, 0, (size_t)( nextParameter - match ) );
-		}
-
-		command = m_pszCmdLine;
-		length = strlen( command );
-	}
-
-#endif
 
 	for ( ;; )
 	{

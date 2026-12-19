@@ -54,8 +54,12 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('software', 'model.cpp')]:
             parts.append(function(owner, 'void SW_Mod_Init()'))
         inline = owner[owner.index('// set up the submodels'):]
         loop = function(inline, 'for (')
+        # The fixture model stands for the current map, which owns the "*N" inline model names
+        # (bsp_loading covers standalone models that must not publish them).
+        owner_flag = 'const bool ownsInlineModels = true;\n' if 'ownsInlineModels' in loop else ''
         parts.append('static void LoadInlineModels(model_t* mod) {\n' +
-                     ('int i; int j; dmodel_t* bm; char name[10];\n' if mode == 'hardware' else '') + loop + '\n}')
+                     ('int i; int j; dmodel_t* bm; char name[10];\n' if mode == 'hardware' else '') +
+                     owner_flag + loop + '\n}')
     (output / 'owner.inc').write_text('\n\n'.join(parts))
     entry = next(e for e in entries if e['file'].endswith('/' + source))
     command = shlex.split(entry['command'])

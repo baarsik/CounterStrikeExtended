@@ -29,16 +29,15 @@ CA3dCommandBuffer::CA3dCommandBuffer( int cCapacity, int iBufferType )
 	{
 		m_cCapacity = cCapacity;
 		m_iCursor = 0;
+		memset( m_pCommands, 0, allocationBytes );
 	}
-
-    memset(m_pCommands, 0, allocationBytes);
 	m_iBufferType = iBufferType;
 }
 
 CA3dCommandBuffer::~CA3dCommandBuffer()
 {
-	if ( m_cCapacity > 0 )
-		::operator delete( m_pCommands );
+	// A zero-capacity buffer still owns the allocation operator new returned for it
+	::operator delete( m_pCommands );
 }
 
 int __cdecl CommandBuffer_CheckFit( const CA3dCommandBuffer* pDest, int iDest,

@@ -506,6 +506,18 @@ int main() {
     Check(LoadVFontDataFrom32BitTGA(&atlasStream, &fontData) && fontData.m_BitmapCharWidth == 1
               && fontData.m_BitmapCharHeight == 1 && fontData.m_pBitmap[65] == 1 && fontData.m_pBitmap[64] == 0,
           "engine WebP font atlas preserves glyph coverage extraction");
+    std::vector<byte> truncatedRle = rleFont;
+    truncatedRle.pop_back();
+    FileImageStream_Memory truncatedRleStream(truncatedRle.data(), static_cast<int>(truncatedRle.size()));
+    Check(!Load32BitTGA(&truncatedRleStream, &fontImage), "truncated RLE TGA font stream is rejected");
+    fontImage.Term();
+    constexpr int NarrowAtlasWidth = 255;
+    std::vector<byte> narrowAtlas(NarrowAtlasWidth * 4, 0);
+    std::vector<byte> narrowEncoded = WebPFixture(narrowAtlas, NarrowAtlasWidth, 1);
+    FileImageStream_Memory narrowStream(narrowEncoded.data(), static_cast<int>(narrowEncoded.size()));
+    VFontData narrowFont;
+    Check(!LoadVFontDataFrom32BitTGA(&narrowStream, &narrowFont) && narrowFont.m_pBitmap == nullptr,
+          "font atlas narrower than one column per glyph is rejected");
     EngineSurface surface;
     constexpr std::size_t TargaHeaderBytes = 18;
     std::vector<byte> compressedTarga = TargaFixture();

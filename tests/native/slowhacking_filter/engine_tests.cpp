@@ -64,6 +64,11 @@ int main() {
         Require(Execute("fps_max 75", false), level == 0, "fps_max 75", level);
         Require(Execute("echo harmless", false), true, "echo harmless", level);
         Require(Execute("echo gamma", false), true, "echo gamma argument", level);
+        // Demo edits and voice file input touch local files, so a server cannot stuff them at any level.
+        for (const char* localFileCommand : {"setdemoinfo demo 2 title x", "swapdemo demo 2 3", "removedemo demo 2",
+                                             "echo ok; SwapDemo demo 2 3", "voice_inputfromfile 1"}) {
+            Require(ValidStuffText(localFileCommand), false, localFileCommand, level);
+        }
         for (const char* name : extended) {
             const std::string payload = std::string(name) + " 1";
             Require(Execute(payload, false), level < 2, payload, level);

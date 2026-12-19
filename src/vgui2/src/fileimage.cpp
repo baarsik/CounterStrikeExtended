@@ -15,6 +15,7 @@
 #include "vgui_internal.h"
 #include "FileSystem.h"
 
+#include <climits>
 #include <string.h>
 
 // TGA header.
@@ -155,13 +156,22 @@ bool Load32BitTGA( FileImageStream* fp, FileImage* pImage )
 		fp->Read( &dummyChar, 1 );
 	}
 
-	pImage->m_Width = hdr.m_Width;
-	pImage->m_Height = hdr.m_Height;
-	pImage->m_pData = new unsigned char[hdr.m_Width * hdr.m_Height * 4];
-	if ( !pImage->m_pData )
+	if ( fp->ErrorStatus() )
 	{
 		return false;
 	}
+
+	// The pixel buffer and its row offsets use int arithmetic; reject images larger than a decoded image may be.
+	static_assert( cse::image::MaximumDecodedBytes <= INT_MAX, "TGA pixel offsets must fit in int" );
+	const std::size_t pixelBytes = static_cast<std::size_t>( hdr.m_Width ) * hdr.m_Height * PixelChannels;
+	if ( pixelBytes > cse::image::MaximumDecodedBytes )
+	{
+		return false;
+	}
+
+	pImage->m_Width = hdr.m_Width;
+	pImage->m_Height = hdr.m_Height;
+	pImage->m_pData = new unsigned char[pixelBytes];
 
 	// Read in the data..
 	for ( y = pImage->m_Height - 1; y >= 0; y-- )
@@ -172,16 +182,28 @@ bool Load32BitTGA( FileImageStream* fp, FileImage* pImage )
 		while ( curOut < pImage->m_Width )
 		{
 			fp->Read( &packetHeader, 1 );
+			// A truncated stream pads its reads with zeros; reject it instead of returning a partial image.
+			if ( fp->ErrorStatus() )
+			{
+				pImage->Term();
+				return false;
+			}
 
 			runLength = (int)( packetHeader & ~( 1 << 7 ) ) + 1;
 			if ( curOut + runLength > pImage->m_Width )
 			{
+				pImage->Term();
 				return false;
 			}
 
 			if ( packetHeader & ( 1 << 7 ) )
 			{
 				fp->Read(color, sizeof(color));
+				if ( fp->ErrorStatus() )
+				{
+					pImage->Term();
+					return false;
+				}
 				for ( x = 0; x < runLength; x++ )
 				{
 					memcpy(pLine, color, sizeof(color));
@@ -193,6 +215,11 @@ bool Load32BitTGA( FileImageStream* fp, FileImage* pImage )
 				for ( x = 0; x < runLength; x++ )
 				{
 					fp->Read(color, sizeof(color));
+					if ( fp->ErrorStatus() )
+					{
+						pImage->Term();
+						return false;
+					}
 					memcpy(pLine, color, sizeof(color));
 					pLine += 4;
 				}

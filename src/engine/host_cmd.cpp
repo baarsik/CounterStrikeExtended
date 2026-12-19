@@ -6,6 +6,7 @@
 #include "native_video_restart.h"
 #include "render/backend.h"
 #endif
+#include "../public/native_restart_command_line.h"
 #include "world.h"
 #include "registry.h"
 #include "pr_dlls.h"
@@ -41,6 +42,7 @@
 #include <Windows.h>
 #include <intrin.h>
 #endif
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -137,6 +139,7 @@ qboolean Steam_GSBLoggedOn();
 const char* Steam_GetGSUniverse();
 void Steam_ShowOnScreenKeyboard( int fieldX, int fieldY );
 void SCR_BeginLoadingPlaque( qboolean reconnect );
+void SCR_EndLoadingPlaque();
 void SCR_UpdateScreen();
 void Voice_Deinit();
 void NotifyDedicatedServerUI( const char* message );
@@ -166,7 +169,7 @@ char* Host_SaveGameDirectory();
 void Host_ClearSaveDirectory();
 void Host_ClearGameState();
 void Host_InitializeGameDLL();
-void Host_Map( qboolean bIsDemo, char* mapstring, char* mapName, qboolean loadGame );
+static bool Host_Map( qboolean bIsDemo, char* mapstring, char* mapName, qboolean loadGame );
 int __cdecl Host_Load( const char* name );
 namespace {
 enum class HostLoadFailurePolicy {
@@ -478,6 +481,27 @@ void Host_Quit_f()
 	}
 }
 
+// Appends arguments for the next start to the launcher's restart buffer, which the engine receives
+// without a size. Arguments that do not fit are dropped whole.
+static bool Host_AppendPostRestartArgs( const char* args, const char* value )
+{
+	if ( !g_pPostRestartCmdLineArgs )
+	{
+		return false;
+	}
+
+	const size_t length = strlen( g_pPostRestartCmdLineArgs );
+	if ( length + strlen( args ) + strlen( value ) >= cse_restart::GeneratedCommandCapacity )
+	{
+		Con_Printf( "Couldn't add \"%s%s\" to the restart command line (too long)\n", args, value );
+		return false;
+	}
+
+	strcpy( g_pPostRestartCmdLineArgs + length, args );
+	strcat( g_pPostRestartCmdLineArgs + length, value );
+	return true;
+}
+
 void Host_Quit_Restart_f()
 {
 #if defined(__APPLE__)
@@ -492,8 +516,7 @@ void Host_Quit_Restart_f()
         resumeCommands = " +connect ";
         resumeCommands += cls.servername;
 #else
-		strcat( g_pPostRestartCmdLineArgs, " +connect " );
-		strcat( g_pPostRestartCmdLineArgs, cls.servername );
+		Host_AppendPostRestartArgs( " +connect ", cls.servername );
 #endif
 	}
 
@@ -504,7 +527,7 @@ void Host_Quit_Restart_f()
 #if defined(__APPLE__)
         resumeCommands += " +load quick";
 #else
-		strcat( g_pPostRestartCmdLineArgs, " +load quick" );
+		Host_AppendPostRestartArgs( " +load quick", "" );
 #endif
 	}
 
@@ -1580,7 +1603,13 @@ int Host_LoadWithFailurePolicy(const char *pName, HostLoadFailurePolicy failureP
 
 	_snprintf( name, sizeof( name ), "map %s\n", gameHeader.mapName );
 	CL_Disconnect();
-	Host_Map( FALSE, name, gameHeader.mapName, TRUE );
+    if (!Host_Map(FALSE, name, gameHeader.mapName, TRUE)) {
+        if (failurePolicy == HostLoadFailurePolicy::Disconnect) {
+            giStateInfo = STATE_ENDTRAINING;
+            Cbuf_AddText("\ndisconnect\n");
+        }
+        return 0;
+    }
 
 	return 1;
 }
@@ -1685,48 +1714,192 @@ TYPEDESCRIPTION gLightstyleDescription[] =
 };
 
 
-void ParseSaveTables( SAVERESTOREDATA* pSaveData, SAVE_HEADER* pHeader, int updateGlobals )
-{
-	int i;
-
-	// Re-base the savedata since we re-ordered the entity/table / restore fields
-	for ( i = 0; i < pSaveData->tableCount; i++ )
-	{
-		gEntityInterface.pfnSaveReadFields( pSaveData, "ETABLE", &pSaveData->pTable[i], gEntityTableDescription,
-			ARRAYSIZE( gEntityTableDescription ) );
-		pSaveData->pTable[i].pent = NULL;
-	}
-
-	pSaveData->pBaseData = pSaveData->pCurrentData;
-	pSaveData->size = 0;
-
-	gEntityInterface.pfnSaveReadFields(
-		pSaveData, "Save Header", pHeader, gSaveHeaderDescription, ARRAYSIZE( gSaveHeaderDescription ) );
-
-	pSaveData->connectionCount = pHeader->connectionCount;
-	pSaveData->time = pHeader->time;
-	pSaveData->fUseLandmark = 1;
-	VectorClear( pSaveData->vecLandmarkOffset );
-
-	// Read adjacency list
-	for ( i = 0; i < pSaveData->connectionCount; i++ )
-	{
-		gEntityInterface.pfnSaveReadFields( pSaveData, "ADJACENCY", &pSaveData->levelList[i], gAdjacencyDescription,
-			ARRAYSIZE( gAdjacencyDescription ) );
-	}
-
-    if (updateGlobals) {
-        memset(sv.lightstyles, 0, sizeof(sv.lightstyles));
+namespace {
+// Checks one saved field payload against the width the game DLL copies for its description.
+bool SavedFieldFits(const TYPEDESCRIPTION &field, const char *payload, unsigned short bytes) {
+    if (field.fieldType == FIELD_STRING) {
+        int terminators = 0;
+        for (unsigned short offset = 0; offset < bytes; ++offset) {
+            if (payload[offset] == '\0') {
+                ++terminators;
+            }
+        }
+        return terminators >= field.fieldSize;
     }
 
-    for (i = 0; i < pHeader->lightStyleCount; i++) {
-        SAVELIGHTSTYLE light{};
-        gEntityInterface.pfnSaveReadFields(
-            pSaveData, "LIGHTSTYLE", &light, gLightstyleDescription, ARRAYSIZE(gLightstyleDescription));
+    // Integers, floats, times and entity indices are four bytes on disk.
+    constexpr unsigned int SavedScalarBytes = 4;
+    constexpr unsigned int SavedVectorComponents = 3;
+    unsigned int width = 0;
+    switch (field.fieldType) {
+    case FIELD_CHARACTER:
+        width = sizeof(char);
+        break;
+    case FIELD_VECTOR:
+    case FIELD_POSITION_VECTOR:
+        width = SavedScalarBytes * SavedVectorComponents;
+        break;
+    case FIELD_INTEGER:
+    case FIELD_FLOAT:
+    case FIELD_TIME:
+    case FIELD_EDICT:
+        width = SavedScalarBytes;
+        break;
+    default:
+        return false;
+    }
+    return field.fieldSize >= 0 && bytes == width * static_cast<unsigned int>(field.fieldSize);
+}
 
-        if (!updateGlobals) {
-            continue;
+// Engine tables are a field group marker (record bytes, token, field count) followed by a
+// (bytes, token, payload) header per field. Game DLLs trust these headers, so the record is
+// checked against its description before the DLL reads it. Returns the record end, or null.
+const char *SaveRecordEnd(const SAVERESTOREDATA *save, const char *name, const TYPEDESCRIPTION *fields,
+    int fieldCount) {
+    const char *cursor = save->pCurrentData;
+    const char *const end = save->pBaseData + save->bufferSize;
+    if (!cursor || cursor < save->pBaseData || cursor > end) {
+        return nullptr;
+    }
+
+    const auto readHeader = [&](unsigned short &bytes, const char *&tokenName) {
+        unsigned short token = 0;
+        if (static_cast<std::size_t>(end - cursor) < sizeof(bytes) + sizeof(token)) {
+            return false;
         }
+        std::memcpy(&bytes, cursor, sizeof(bytes));
+        cursor += sizeof(bytes);
+        std::memcpy(&token, cursor, sizeof(token));
+        cursor += sizeof(token);
+        if (bytes > end - cursor || !save->pTokens || token >= save->tokenCount || !save->pTokens[token]) {
+            return false;
+        }
+        tokenName = save->pTokens[token];
+        return true;
+    };
+
+    unsigned short bytes = 0;
+    const char *tokenName = nullptr;
+    std::int32_t savedFieldCount = 0;
+    if (!readHeader(bytes, tokenName) || bytes != sizeof(savedFieldCount) || Q_strcmp(tokenName, name)) {
+        return nullptr;
+    }
+    std::memcpy(&savedFieldCount, cursor, sizeof(savedFieldCount));
+    cursor += sizeof(savedFieldCount);
+    // Game DLLs count the saved fields with an unsigned short.
+    if (savedFieldCount < 0 || savedFieldCount > USHRT_MAX) {
+        return nullptr;
+    }
+
+    for (std::int32_t savedField = 0; savedField < savedFieldCount; ++savedField) {
+        if (!readHeader(bytes, tokenName)) {
+            return nullptr;
+        }
+        for (int index = 0; index < fieldCount; ++index) {
+            if (Q_strcasecmp(fields[index].fieldName, tokenName)) {
+                continue;
+            }
+            if (!SavedFieldFits(fields[index], cursor, bytes)) {
+                return nullptr;
+            }
+            break;
+        }
+        cursor += bytes;
+    }
+    return cursor;
+}
+
+bool ReadSaveRecord(SAVERESTOREDATA *save, const char *name, int index, void *output, TYPEDESCRIPTION *fields,
+    int fieldCount) {
+    const char *end = SaveRecordEnd(save, name, fields, fieldCount);
+    if (end) {
+        gEntityInterface.pfnSaveReadFields(save, name, output, fields, fieldCount);
+        if (save->pCurrentData == end) {
+            return true;
+        }
+    }
+    Con_Printf("Invalid saved %s record %d\n", name, index);
+    return false;
+}
+
+bool SaveTextTerminated(const char *text, std::size_t bytes) {
+    return std::memchr(text, '\0', bytes) != nullptr;
+}
+
+// Reads the entity table, save header, adjacency list and lightstyles. Nothing global changes
+// unless every record and table range is valid.
+bool ReadSaveTables(SAVERESTOREDATA *pSaveData, SAVE_HEADER *pHeader, int updateGlobals) {
+    for (int i = 0; i < pSaveData->tableCount; i++) {
+        if (!ReadSaveRecord(pSaveData, "ETABLE", i, &pSaveData->pTable[i], gEntityTableDescription,
+                ARRAYSIZE(gEntityTableDescription))) {
+            return false;
+        }
+        pSaveData->pTable[i].pent = NULL;
+    }
+
+    // Re-base the savedata since we re-ordered the entity/table / restore fields
+    pSaveData->bufferSize -= pSaveData->size;
+    pSaveData->pBaseData = pSaveData->pCurrentData;
+    pSaveData->size = 0;
+
+    std::memset(pHeader, 0, sizeof(*pHeader));
+    if (!ReadSaveRecord(pSaveData, "Save Header", 0, pHeader, gSaveHeaderDescription,
+            ARRAYSIZE(gSaveHeaderDescription))) {
+        return false;
+    }
+    if (!pHeader->mapName[0] || !SaveTextTerminated(pHeader->mapName, sizeof(pHeader->mapName))
+        || !SaveTextTerminated(pHeader->skyName, sizeof(pHeader->skyName)) || pHeader->connectionCount < 0
+        || pHeader->connectionCount > static_cast<int>(ARRAYSIZE(pSaveData->levelList))
+        || pHeader->lightStyleCount < 0 || pHeader->lightStyleCount > MAX_LIGHTSTYLES) {
+        Con_Printf("Invalid saved header values in %s\n", pSaveData->szCurrentMapName);
+        return false;
+    }
+
+    pSaveData->connectionCount = pHeader->connectionCount;
+    pSaveData->time = pHeader->time;
+    pSaveData->fUseLandmark = 1;
+    VectorClear(pSaveData->vecLandmarkOffset);
+
+    // Read adjacency list
+    for (int i = 0; i < pSaveData->connectionCount; i++) {
+        LEVELLIST &link = pSaveData->levelList[i];
+        if (!ReadSaveRecord(pSaveData, "ADJACENCY", i, &link, gAdjacencyDescription,
+                ARRAYSIZE(gAdjacencyDescription))) {
+            return false;
+        }
+        if (!SaveTextTerminated(link.mapName, sizeof(link.mapName))
+            || !SaveTextTerminated(link.landmarkName, sizeof(link.landmarkName))) {
+            Con_Printf("Invalid saved ADJACENCY record %d\n", i);
+            return false;
+        }
+    }
+
+    SAVELIGHTSTYLE lights[MAX_LIGHTSTYLES] = {};
+    for (int i = 0; i < pHeader->lightStyleCount; i++) {
+        if (!ReadSaveRecord(pSaveData, "LIGHTSTYLE", i, &lights[i], gLightstyleDescription,
+                ARRAYSIZE(gLightstyleDescription))) {
+            return false;
+        }
+    }
+
+    // Entity data must follow the tables, and player rows index svs.clients by id.
+    for (int i = 0; i < pSaveData->tableCount; i++) {
+        const ENTITYTABLE &entry = pSaveData->pTable[i];
+        if (entry.id < 0 || entry.location < 0 || entry.location > pSaveData->bufferSize || entry.size < 0
+            || entry.size > pSaveData->bufferSize - entry.location
+            || (entry.size != 0 && entry.location < pSaveData->size)) {
+            Con_Printf("Invalid saved ETABLE range %d in %s\n", i, pSaveData->szCurrentMapName);
+            return false;
+        }
+    }
+
+    if (!updateGlobals) {
+        return true;
+    }
+
+    memset(sv.lightstyles, 0, sizeof(sv.lightstyles));
+    for (int i = 0; i < pHeader->lightStyleCount; i++) {
+        SAVELIGHTSTYLE &light = lights[i];
         if (light.index < 0 || light.index >= MAX_LIGHTSTYLES) {
             Con_Printf("Ignoring invalid saved lightstyle index %d\n", light.index);
             continue;
@@ -1737,7 +1910,9 @@ void ParseSaveTables( SAVERESTOREDATA* pSaveData, SAVE_HEADER* pHeader, int upda
         sv.lightstyles[light.index] = static_cast<char*>(Hunk_Alloc(styleBytes));
         Q_memcpy(sv.lightstyles[light.index], light.style, styleBytes);
     }
+    return true;
 }
+} // namespace
 
 //-----------------------------------------------------------------------------
 // Purpose: Read the list of entities that are no longer in the save file for this level (they've been moved to another level)
@@ -1749,7 +1924,6 @@ void EntityPatchRead( SAVERESTOREDATA* pSaveData, const char* level )
 {
 	char name[MAX_PATH];
 	FileHandle_t pFile;
-	int i, size, entityId;
 
 	_snprintf( name, sizeof( name ), "%s%s.HL3", Host_SaveGameDirectory(), level );
 	COM_FixSlashes( name );
@@ -1758,12 +1932,18 @@ void EntityPatchRead( SAVERESTOREDATA* pSaveData, const char* level )
 	if ( !pFile )
 		return;
 
-	FS_Read( &size, sizeof( int ), 1, pFile );
-	for ( i = 0; i < size; i++ )
-	{
-		FS_Read( &entityId, sizeof( int ), 1, pFile );
-		pSaveData->pTable[entityId].flags = FENTTABLE_REMOVED;
-	}
+    std::int32_t count = 0;
+    if (!ReadSaveInteger(pFile, count) || count < 0 || count > pSaveData->tableCount) {
+        FS_Close(pFile);
+        return;
+    }
+    for (std::int32_t i = 0; i < count; i++) {
+        std::int32_t entityId = 0;
+        if (!ReadSaveInteger(pFile, entityId) || entityId < 0 || entityId >= pSaveData->tableCount) {
+            break;
+        }
+        pSaveData->pTable[entityId].flags = FENTTABLE_REMOVED;
+    }
 
 	FS_Close( pFile );
 }
@@ -1811,7 +1991,10 @@ int LoadGamestate( char* level, int createPlayers )
 	if ( !pSaveData ) // Couldn't load the file
 		return 0;
 
-	ParseSaveTables( pSaveData, &header, 1 );
+    if (!ReadSaveTables(pSaveData, &header, 1)) {
+        SaveExit(pSaveData);
+        return 0;
+    }
 	EntityPatchRead( pSaveData, level );
 
 	Cvar_SetValue( "skill", (float)header.skillLevel );
@@ -1893,7 +2076,7 @@ int LoadGamestate( char* level, int createPlayers )
 	return 1;
 }
 
-void Host_Map( qboolean bIsDemo, char* mapstring, char* mapName, qboolean loadGame )
+static bool Host_Map( qboolean bIsDemo, char* mapstring, char* mapName, qboolean loadGame )
 {
 	int i;
 	UserMsg* pMsg;
@@ -1912,26 +2095,38 @@ void Host_Map( qboolean bIsDemo, char* mapstring, char* mapName, qboolean loadGa
 	Q_strncpy( cls.mapstring, mapstring, sizeof( cls.mapstring ) - 1 );
 	cls.mapstring[sizeof( cls.mapstring ) - 1] = '\0';
 
-	if ( !SV_SpawnServer( bIsDemo, mapName, NULL ) )
-		return;
-
-	ContinueLoadingProgressBar( "Server", 7, 0.0f );
+    bool mapReady = SV_SpawnServer(bIsDemo, mapName, NULL) != 0;
+    if (mapReady) {
+        ContinueLoadingProgressBar("Server", 7, 0.0f);
+        // A save that cannot be restored must not fall back to a fresh map under the save's state.
+        if (loadGame) {
+            mapReady = LoadGamestate(mapName, 1) != 0;
+        }
+    }
+    if (!mapReady) {
+        Host_ClearMemory(TRUE);
+        SCR_EndLoadingPlaque();
+        return false;
+    }
 
 	if ( loadGame )
 	{
-		if ( !LoadGamestate( mapName, 1 ) )
-			SV_LoadEntities();
-
 		sv.paused = TRUE;
 		sv.loadgame = TRUE;
 		SV_ActivateServer( 0 );
+        if (!sv.active) {
+            SCR_EndLoadingPlaque();
+            return false;
+        }
 	}
 	else
 	{
 		SV_LoadEntities();
 		SV_ActivateServer( 1 );
-		if ( !sv.active )
-			return;
+        if (!sv.active) {
+            SCR_EndLoadingPlaque();
+            return false;
+        }
 
 		if ( cls.state != ca_dedicated )
 		{
@@ -1965,6 +2160,7 @@ void Host_Map( qboolean bIsDemo, char* mapstring, char* mapName, qboolean loadGa
 		Cmd_ExecuteString( "connect local", src_command );
 
 	Steam_UpdateRichPresence();
+    return true;
 }
 
 void Host_InitializeGameDLL()
@@ -2200,38 +2396,53 @@ int CreateEntityList( SAVERESTOREDATA* pSaveData, int levelMask )
 	return movedCount;
 }
 
-void EntityPatchWrite( SAVERESTOREDATA* pSaveData, const char* level )
+// Writes the level's .HL3 list of entities moved to another level. A missing or short list would
+// restore those entities twice, so callers must not continue when this fails.
+static bool WriteEntityPatch( SAVERESTOREDATA* pSaveData, const char* level )
 {
 	char name[MAX_PATH];
 	FileHandle_t pFile;
 	int i, size;
 
 	_snprintf( name, sizeof( name ), "%s%s.HL3", Host_SaveGameDirectory(), level );
+	name[sizeof( name ) - 1] = '\0';
 	COM_FixSlashes( name );
 
 	pFile = FS_OpenPathID( name, "wb", "GAMECONFIG" );
 	if ( !pFile )
-		return;
+	{
+		return false;
+	}
 
 	size = 0;
 	for ( i = 0; i < pSaveData->tableCount; i++ )
 	{
 		if ( pSaveData->pTable[i].flags & FENTTABLE_REMOVED )
+		{
 			size++;
+		}
 	}
 
 	// Patch count
-	FS_Write( &size, sizeof( int ), 1, pFile );
-	for ( i = 0; i < pSaveData->tableCount; i++ )
-	{
-		if ( pSaveData->pTable[i].flags & FENTTABLE_REMOVED )
-			FS_Write( &i, sizeof( int ), 1, pFile );
-	}
+    bool written = cse::save_archive::WriteExact(pFile, &size, sizeof(size));
+    for (i = 0; written && i < pSaveData->tableCount; i++) {
+        if (pSaveData->pTable[i].flags & FENTTABLE_REMOVED) {
+            written = cse::save_archive::WriteExact(pFile, &i, sizeof(i));
+        }
+    }
+    if (written) {
+        FS_Flush(pFile);
+        written = FS_IsOk(pFile) != 0;
+    }
 
 	FS_Close( pFile );
+    if (!written) {
+        FS_RemoveFile(name, "GAMECONFIG");
+    }
+    return written;
 }
 
-void LoadAdjacentEntities( const char* pOldLevel, const char* pLandmarkName )
+static bool RestoreAdjacentEntities( const char* pOldLevel, const char* pLandmarkName )
 {
 	SAVERESTOREDATA currentLevelData;
 	SAVERESTOREDATA* pSaveData;
@@ -2240,7 +2451,6 @@ void LoadAdjacentEntities( const char* pOldLevel, const char* pLandmarkName )
 	const char* pLevel;
 	int i, test, index;
 	uint32_t flags;
-	int movedCount = 0;
 
 	Q_memset( &currentLevelData, 0, sizeof( SAVERESTOREDATA ) );
 	gGlobalVariables.pSaveData = &currentLevelData;
@@ -2267,7 +2477,10 @@ void LoadAdjacentEntities( const char* pOldLevel, const char* pLandmarkName )
 		if ( !pSaveData )
 			continue;
 
-		ParseSaveTables( pSaveData, &header, 0 );
+        if (!ReadSaveTables(pSaveData, &header, 0)) {
+            SaveExit(pSaveData);
+            continue;
+        }
 		EntityPatchRead( pSaveData, pLevel );
 		pSaveData->fUseLandmark = 1;
 		pSaveData->time = (float)sv.time;
@@ -2277,6 +2490,7 @@ void LoadAdjacentEntities( const char* pOldLevel, const char* pLandmarkName )
 		VectorSubtract( landmarkOrigin, oldLandmarkOrigin, pSaveData->vecLandmarkOffset );
 
 		flags = 0;
+		int movedCount = 0;
 		if ( !Q_strcmp( pLevel, pOldLevel ) )
 			flags |= FENTTABLE_PLAYER;
 
@@ -2288,13 +2502,17 @@ void LoadAdjacentEntities( const char* pOldLevel, const char* pLandmarkName )
 
 		if ( flags )
 			movedCount = CreateEntityList( pSaveData, (int)flags );
-		if ( movedCount )
-			EntityPatchWrite( pSaveData, pLevel );
+        if (movedCount && !WriteEntityPatch(pSaveData, pLevel)) {
+            Con_Printf("Unable to update the entity patch file for %s.\n", pLevel);
+            SaveExit(pSaveData);
+            return false;
+        }
 
 		SaveExit( pSaveData );
 	}
 
 	gGlobalVariables.pSaveData = NULL;
+    return true;
 }
 
 void Host_EndSection( const char* pszSection )
@@ -2322,11 +2540,93 @@ void Host_EndSection( const char* pszSection )
 	Cbuf_AddText( "\ndisconnect\n" );
 }
 
+namespace {
+// The stock 512 KiB save area grows between game DLL callbacks, up to 256 MiB. Each callback gets
+// at least 256 KiB of room, or twice the largest single write so far.
+constexpr int SaveInitialBufferBytes = 0x80000;
+constexpr int SaveMinimumHeadroomBytes = 0x40000;
+constexpr int SaveMaximumBufferBytes = 0x10000000;
+constexpr int SaveTokenSlots = 0xFFF;
+
+bool SaveBufferValid(const SAVERESTOREDATA *save) {
+    // CSave::BufferData sets size to bufferSize instead of writing past the end.
+    return save->size >= 0 && save->size < save->bufferSize && save->pCurrentData == save->pBaseData + save->size;
+}
+
+bool SaveGrow(SAVERESTOREDATA *&save, std::int64_t requiredBytes) {
+    if (requiredBytes <= save->bufferSize) {
+        return true;
+    }
+    if (requiredBytes > SaveMaximumBufferBytes) {
+        return false;
+    }
+    std::int64_t bufferBytes = save->bufferSize > 0 ? save->bufferSize : SaveInitialBufferBytes;
+    while (bufferBytes < requiredBytes) {
+        bufferBytes *= 2;
+    }
+    bufferBytes = (std::min)(bufferBytes, static_cast<std::int64_t>(SaveMaximumBufferBytes));
+    auto *grown = GrowSaveArena(save, static_cast<int>(bufferBytes));
+    if (!grown) {
+        return false;
+    }
+    save = grown;
+    return true;
+}
+
+// Runs one game DLL write with room to spare. A write that still overflows is never replayed,
+// because DLL save callbacks may change entities; the caller discards the save instead.
+template <typename Write>
+bool SaveWriteChecked(SAVERESTOREDATA *&save, int &largestWrite, Write write) {
+    if (!SaveBufferValid(save)) {
+        return false;
+    }
+    const std::int64_t headroom =
+        (std::max)(static_cast<std::int64_t>(SaveMinimumHeadroomBytes), 2 * static_cast<std::int64_t>(largestWrite));
+    const std::int64_t requiredBytes =
+        (std::min)(save->size + headroom, static_cast<std::int64_t>(SaveMaximumBufferBytes));
+    if (!SaveGrow(save, requiredBytes)) {
+        return false;
+    }
+    const int start = save->size;
+    write(save);
+    if (!SaveBufferValid(save) || save->size < start) {
+        return false;
+    }
+    largestWrite = (std::max)(largestWrite, save->size - start);
+    return true;
+}
+
+// Copies the token strings after the saved data and returns their start, or null if they do not fit.
+const char *SaveWriteTokens(SAVERESTOREDATA *&save) {
+    std::int64_t tokenBytes = 0;
+    for (int index = 0; save->pTokens && index < save->tokenCount; ++index) {
+        tokenBytes += (save->pTokens[index] ? Q_strlen(save->pTokens[index]) : 0) + 1;
+    }
+    if (!SaveBufferValid(save) || !SaveGrow(save, save->size + tokenBytes)) {
+        return nullptr;
+    }
+    char *const tokenData = save->pCurrentData;
+    char *next = tokenData;
+    for (int index = 0; save->pTokens && index < save->tokenCount; ++index) {
+        const char *token = save->pTokens[index] ? save->pTokens[index] : "";
+        const int bytes = Q_strlen(token) + 1;
+        Q_memcpy(next, token, bytes);
+        next += bytes;
+    }
+    save->tokenSize = static_cast<int>(next - tokenData);
+    return tokenData;
+}
+
+SAVERESTOREDATA *DiscardSave(SAVERESTOREDATA *save) {
+    Con_Printf("Save/Restore overflow or invalid game DLL write. The save was discarded.\n");
+    SaveExit(save);
+    return nullptr;
+}
+} // namespace
+
 SAVERESTOREDATA *SaveInit(int size) {
-    constexpr int DefaultSaveBufferBytes = 0x80000;
-    constexpr int SaveTokenSlots = 0xFFF;
     if (size <= 0) {
-        size = DefaultSaveBufferBytes;
+        size = SaveInitialBufferBytes;
     }
     auto *save = AllocateSaveArena(size, sv.num_edicts, SaveTokenSlots, 0);
     if (!save) {
@@ -2374,15 +2674,13 @@ void CL_Save(const char* name) {
 SAVERESTOREDATA* SaveGamestate()
 {
 	char name[256];
-	char* pTableData;
-	char* pTokenData;
-	const char* pTokenList;
 	FileHandle_t pFile;
 	SAVERESTOREDATA* pSaveData;
 	SAVE_HEADER header;
 	SAVELIGHTSTYLE light;
 	edict_t* pent;
 	int i, tag, dataSize, tableSize;
+	int largestWrite = 0;
 
 	if ( !gEntityInterface.pfnParmsChangeLevel )
 		return NULL;
@@ -2422,16 +2720,24 @@ SAVERESTOREDATA* SaveGamestate()
 			header.lightStyleCount++;
 	}
 
-	gEntityInterface.pfnSaveWriteFields(
-		pSaveData, "Save Header", &header, gSaveHeaderDescription, ARRAYSIZE( gSaveHeaderDescription ) );
+    if (!SaveWriteChecked(pSaveData, largestWrite, [&](SAVERESTOREDATA *save) {
+            gEntityInterface.pfnSaveWriteFields(
+                save, "Save Header", &header, gSaveHeaderDescription, ARRAYSIZE(gSaveHeaderDescription));
+        })) {
+        return DiscardSave(pSaveData);
+    }
 
 	pSaveData->time = header.time;
 
 	// Write adjacency list
 	for ( i = 0; i < pSaveData->connectionCount; i++ )
 	{
-		gEntityInterface.pfnSaveWriteFields( pSaveData, "ADJACENCY", &pSaveData->levelList[i], gAdjacencyDescription,
-			ARRAYSIZE( gAdjacencyDescription ) );
+        if (!SaveWriteChecked(pSaveData, largestWrite, [&](SAVERESTOREDATA *save) {
+                gEntityInterface.pfnSaveWriteFields(
+                    save, "ADJACENCY", &save->levelList[i], gAdjacencyDescription, ARRAYSIZE(gAdjacencyDescription));
+            })) {
+            return DiscardSave(pSaveData);
+        }
 	}
 
 	// write the light styles
@@ -2443,8 +2749,12 @@ SAVERESTOREDATA* SaveGamestate()
 		light.index = i;
 		Q_strncpy( light.style, sv.lightstyles[i], sizeof( light.style ) - 1 );
 		light.style[sizeof( light.style ) - 1] = '\0';
-		gEntityInterface.pfnSaveWriteFields(
-			pSaveData, "LIGHTSTYLE", &light, gLightstyleDescription, ARRAYSIZE( gLightstyleDescription ) );
+        if (!SaveWriteChecked(pSaveData, largestWrite, [&](SAVERESTOREDATA *save) {
+                gEntityInterface.pfnSaveWriteFields(
+                    save, "LIGHTSTYLE", &light, gLightstyleDescription, ARRAYSIZE(gLightstyleDescription));
+            })) {
+            return DiscardSave(pSaveData);
+        }
 	}
 
 	for ( i = 0; i < sv.num_edicts; i++ )
@@ -2458,71 +2768,80 @@ SAVERESTOREDATA* SaveGamestate()
 		if ( pent->free )
 			continue;
 
-		gEntityInterface.pfnSave( pent, pSaveData );
+        if (!SaveWriteChecked(pSaveData, largestWrite, [&](SAVERESTOREDATA *save) {
+                gEntityInterface.pfnSave(pent, save);
+            })) {
+            return DiscardSave(pSaveData);
+        }
 
 		if ( i > 0 && i <= svs.maxclients )
 			pSaveData->pTable[i].flags |= FENTTABLE_PLAYER;
 	}
 
 	dataSize = pSaveData->size;
-	pTableData = pSaveData->pCurrentData;
 
 	for ( i = 0; i < sv.num_edicts; i++ )
 	{
-		gEntityInterface.pfnSaveWriteFields( pSaveData, "ETABLE", &pSaveData->pTable[i], gEntityTableDescription,
-			ARRAYSIZE( gEntityTableDescription ) );
+        if (!SaveWriteChecked(pSaveData, largestWrite, [&](SAVERESTOREDATA *save) {
+                gEntityInterface.pfnSaveWriteFields(save, "ETABLE", &save->pTable[i], gEntityTableDescription,
+                    ARRAYSIZE(gEntityTableDescription));
+            })) {
+            return DiscardSave(pSaveData);
+        }
 	}
 
 	tableSize = pSaveData->size - dataSize;
 
 	// Write entity string token table
-	pTokenData = pSaveData->pCurrentData;
-	if ( pSaveData->pTokens )
-	{
-		for ( i = 0; i < pSaveData->tokenCount; i++ )
-		{
-			pTokenList = pSaveData->pTokens[i];
-			if ( pTokenList )
-			{
-				do
-				{
-					*pSaveData->pCurrentData++ = *pTokenList;
-				} while ( *pTokenList++ );
-			}
-			else
-			{
-				*pSaveData->pCurrentData++ = '\0';
-			}
-		}
-	}
-	pSaveData->tokenSize = (int)( pSaveData->pCurrentData - pTokenData );
+    const char *pTokenData = SaveWriteTokens(pSaveData);
+    if (!pTokenData) {
+        return DiscardSave(pSaveData);
+    }
+    // The arena does not move after the token table is written.
+    const char *pTableData = pSaveData->pBaseData + dataSize;
 
 	COM_CreatePath( name );
 
 	pFile = FS_OpenPathID( name, "wb", "GAMECONFIG" );
 	if ( !pFile )
 	{
-		Con_Printf( "Unable to open save game file %s.", name );
+		Con_Printf( "Unable to open save game file %s.\n", name );
+        SaveExit(pSaveData);
 		return NULL;
 	}
 
 	// Write the header -- THIS SHOULD NEVER CHANGE STRUCTURE, USE SAVE_HEADER FOR NEW HEADER INFORMATION
 	tag = SAVEFILE_HEADER;
-	FS_Write( &tag, sizeof( int ), 1, pFile );
+    bool written = cse::save_archive::WriteExact(pFile, &tag, sizeof(tag));
 	tag = SAVEGAME_VERSION;
-	FS_Write( &tag, sizeof( int ), 1, pFile );
-	FS_Write( &pSaveData->size, sizeof( int ), 1, pFile ); // Does not include token table
-	FS_Write( &pSaveData->tableCount, sizeof( int ), 1, pFile );
-	// Write out the tokens first so we can load them before we load the entities
-	FS_Write( &pSaveData->tokenCount, sizeof( int ), 1, pFile );
-	FS_Write( &pSaveData->tokenSize, sizeof( int ), 1, pFile );
-
-	FS_Write( pTokenData, pSaveData->tokenSize, 1, pFile );
-	FS_Write( pTableData, tableSize, 1, pFile );
-	FS_Write( pSaveData->pBaseData, dataSize, 1, pFile );
+    written = written && cse::save_archive::WriteExact(pFile, &tag, sizeof(tag))
+        // Does not include token table
+        && cse::save_archive::WriteExact(pFile, &pSaveData->size, sizeof(pSaveData->size))
+        && cse::save_archive::WriteExact(pFile, &pSaveData->tableCount, sizeof(pSaveData->tableCount))
+        // Write out the tokens first so we can load them before we load the entities
+        && cse::save_archive::WriteExact(pFile, &pSaveData->tokenCount, sizeof(pSaveData->tokenCount))
+        && cse::save_archive::WriteExact(pFile, &pSaveData->tokenSize, sizeof(pSaveData->tokenSize))
+        && cse::save_archive::WriteExact(pFile, pTokenData, pSaveData->tokenSize)
+        && cse::save_archive::WriteExact(pFile, pTableData, tableSize)
+        && cse::save_archive::WriteExact(pFile, pSaveData->pBaseData, dataSize);
+    if (written) {
+        FS_Flush(pFile);
+        written = FS_IsOk(pFile) != 0;
+    }
 	FS_Close( pFile );
+    if (!written) {
+        Con_Printf("Unable to write save game file %s.\n", name);
+        FS_RemoveFile(name, "GAMECONFIG");
+        SaveExit(pSaveData);
+        return NULL;
+    }
 
-	EntityPatchWrite( pSaveData, sv.name );
+    if (!WriteEntityPatch(pSaveData, sv.name)) {
+        Con_Printf("Unable to write the entity patch file for %s.\n", sv.name);
+        FS_RemoveFile(name, "GAMECONFIG");
+        SaveExit(pSaveData);
+        return NULL;
+    }
 
 	_snprintf( name, sizeof( name ), "%s%s.HL2", Host_SaveGameDirectory(), sv.name );
 	COM_FixSlashes( name );
@@ -2539,8 +2858,6 @@ void Host_Changelevel2_f()
 	char* startspot;
 	SAVERESTOREDATA* pSaveData;
 	int restored;
-
-	giActive = DLL_TRANS;
 
 	if ( Cmd_Argc() < 2 )
 	{
@@ -2560,6 +2877,7 @@ void Host_Changelevel2_f()
 		return;
 	}
 
+	giActive = DLL_TRANS;
 	SCR_BeginLoadingPlaque( TRUE );
 	S_StopAllSounds( TRUE );
 
@@ -2578,22 +2896,33 @@ void Host_Changelevel2_f()
 	Q_strncpy( oldlevel, sv.name, sizeof( oldlevel ) - 1 );
 	oldlevel[sizeof( oldlevel ) - 1] = '\0';
 
+	// Like the original engine, an unsaved level does not stop the transition: PF_changelevel_I accepts one
+	// request per spawn, so returning here would leave the player unable to leave the level.
 	pSaveData = SaveGamestate();
+    if (pSaveData) {
+        SaveExit(pSaveData);
+    } else {
+        Con_Printf("WARNING: Could not save %s; changing level without its saved state.\n", oldlevel);
+    }
 	SV_ServerShutdown();
 	FS_LogLevelLoadStarted( level );
 
 	if ( !SV_SpawnServer( FALSE, level, startspot ) )
 		Sys_Error( "Host_Changelevel2: Couldn't load map %s\n", level );
 
-	if ( pSaveData )
-		SaveExit( pSaveData );
-
 	// try to restore the new level
 	restored = LoadGamestate( level, 0 );
 	if ( !restored )
 		SV_LoadEntities();
 
-	LoadAdjacentEntities( oldlevel, startspot );
+    if (!RestoreAdjacentEntities(oldlevel, startspot)) {
+        Host_ShutdownServer(FALSE);
+        Host_ClearMemory(TRUE);
+        giActive = DLL_ACTIVE;
+        SCR_EndLoadingPlaque();
+        Cbuf_AddText("\ndisconnect\n");
+        return;
+    }
 
 	sv.paused = TRUE;
 	sv.loadgame = TRUE;
@@ -2884,8 +3213,14 @@ int SaveReadHeader_0(FileHandle_t file, GAME_HEADER *header, int readGlobalState
         return 0;
     }
     save->pTable = nullptr;
-    gEntityInterface.pfnSaveReadFields(
-        save, "GameHeader", header, gGameHeaderDescription, ARRAYSIZE(gGameHeaderDescription));
+    std::memset(header, 0, sizeof(*header));
+    if (!ReadSaveRecord(save, "GameHeader", 0, header, gGameHeaderDescription, ARRAYSIZE(gGameHeaderDescription))
+        || !header->mapName[0] || !SaveTextTerminated(header->mapName, sizeof(header->mapName))
+        || !SaveTextTerminated(header->comment, sizeof(header->comment)) || header->mapCount < 0) {
+        SaveExit(save);
+        FS_Close(file);
+        return 0;
+    }
     if (readGlobalState) {
         gEntityInterface.pfnRestoreGlobalState(save);
     }
@@ -3262,7 +3597,7 @@ void Host_SetGameDir_f()
 {
 	const char* pszGameDir;
 
-	if ( Cmd_Argc() < 1 || !g_pPostRestartCmdLineArgs )
+	if ( Cmd_Argc() < 2 || !g_pPostRestartCmdLineArgs )
 		return;
 
 	pszGameDir = Cmd_Argv( 1 );
@@ -3273,8 +3608,7 @@ void Host_SetGameDir_f()
 		return;
 	}
 
-	strcat( g_pPostRestartCmdLineArgs, " -game " );
-	strcat( g_pPostRestartCmdLineArgs, pszGameDir );
+	Host_AppendPostRestartArgs( " -game ", pszGameDir );
 }
 
 void Host_SetRenderer_f() {
@@ -3714,13 +4048,21 @@ void Host_Map_f()
 	ContinueLoadingProgressBar( "Server", 1, 0.0f );
 
 	Cvar_Set( "HostMap", name );
-	Host_Map( FALSE, mapstring, name, FALSE );
+    const bool mapLoaded = Host_Map(FALSE, mapstring, name, FALSE);
 
 	if ( COM_CheckParm( "-steam" ) && PF_IsDedicatedServer() )
 	{
 		g_bMajorMapChange = FALSE;
 		Sys_Printf( "\n" );
 	}
+
+    if (!mapLoaded) {
+        if (g_careerState == CAREER_LOADING) {
+            g_careerState = CAREER_NONE;
+        }
+        SetCareerAudioState(0);
+        return;
+    }
 
 	ContinueLoadingProgressBar( "Server", 11, 0.0f );
 	NotifyDedicatedServerUI( "UpdateMap" );

@@ -16,6 +16,8 @@
 // nodes.cpp - AI node tree stuff.
 //=========================================================
 
+#include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -110,6 +112,7 @@ void CGraph :: InitGraph( void)
 	m_cNodes = 0;
 	m_cLinks = 0;
 	m_nRouteInfo = 0;
+	m_nHashLinks = 0;
 
 	m_iLastActiveIdleSearch = 0;
 	m_iLastCoverSearch = 0;
@@ -523,15 +526,32 @@ float CGraph::PathLength( int iStart, int iDest, int iHull, int afCapMask )
 // Parse the routing table at iCurrentNode for the next node on the shortest path to iDest
 int CGraph::NextNodeInRoute( int iCurrentNode, int iDest, int iHull, int iCap )
 {
+    constexpr int CapabilityCount = 2;
+    if (!m_pNodes || !m_pRouteInfo || m_nRouteInfo <= 0
+        || iCurrentNode < 0 || iCurrentNode >= m_cNodes || iDest < 0 || iDest >= m_cNodes
+        || iHull < 0 || iHull >= MAX_NODE_HULLS || iCap < 0 || iCap >= CapabilityCount) {
+        return iCurrentNode;
+    }
+
+    const int routeOffset = m_pNodes[iCurrentNode].m_pNextBestNode[iHull][iCap];
+    if (routeOffset < 0 || routeOffset >= m_nRouteInfo) {
+        return iCurrentNode;
+    }
+
 	int iNext = iCurrentNode;
 	int nCount = iDest+1;
-	char *pRoute = m_pRouteInfo + m_pNodes[ iCurrentNode ].m_pNextBestNode[iHull][iCap];
+	const char *pRoute = m_pRouteInfo + routeOffset;
+    const char *const pRouteEnd = m_pRouteInfo + m_nRouteInfo;
 
 	// Until we decode the next best node
 	//
 	while (nCount > 0)
 	{
-		char ch = *pRoute++;
+        if (pRoute >= pRouteEnd) {
+            return iCurrentNode;
+        }
+        // Phrases are signed bytes on every target; a 128-node sequence is stored as -128.
+		int ch = static_cast<signed char>( *pRoute++ );
 		//ALERT(at_aiconsole, "C(%d)", ch);
 		if (ch < 0)
 		{
@@ -553,14 +573,20 @@ int CGraph::NextNodeInRoute( int iCurrentNode, int iDest, int iHull, int iCap )
 		else
 		{
 			//ALERT(at_aiconsole, "C(%d)", *pRoute);
+            if (pRoute >= pRouteEnd) {
+                return iCurrentNode;
+            }
 
 			// Repeat phrase
 			//
 			if (nCount <= ch+1)
 			{
-				iNext = iCurrentNode + *pRoute;
+				iNext = iCurrentNode + static_cast<signed char>( *pRoute );
 				if (iNext >= m_cNodes) iNext -= m_cNodes;
 				else if (iNext < 0) iNext += m_cNodes;
+                if (iNext < 0 || iNext >= m_cNodes) {
+                    return iCurrentNode;
+                }
 				nCount = 0;
 				//ALERT(at_aiconsole, "REP: iNext=%d\n", iNext);
 			}
@@ -597,9 +623,15 @@ int CGraph :: FindShortestPath ( int *piPath, int iStart, int iDest, int iHull, 
 		return FALSE;
 	}
 	
-	if ( iStart < 0 || iStart > m_cNodes )
+	if ( iStart < 0 || iStart >= m_cNodes )
 	{// The start node is bad?
 		ALERT ( at_aiconsole, "Can't build a path, iStart is %d!\n", iStart );
+		return FALSE;
+	}
+
+	if ( iDest < 0 || iDest >= m_cNodes )
+	{
+		ALERT ( at_aiconsole, "Can't build a path, iDest is %d!\n", iDest );
 		return FALSE;
 	}
 
@@ -810,7 +842,11 @@ void inline CalcBounds(int &Lower, int &Upper, int Goal, int Best)
 //
 inline int CALC_RANGE(int x, int lower, int upper)
 {
-	return NUM_RANGES*(x-lower)/((upper-lower+1));
+    const std::int64_t span = static_cast<std::int64_t>(upper) - lower + 1;
+    if (span <= 0) {
+        return 0;
+    }
+    return static_cast<int>(NUM_RANGES * (static_cast<std::int64_t>(x) - lower) / span);
 }
 
 
@@ -2412,7 +2448,15 @@ int CGraph::FLoadGraph(char *szMapName) {
     if (view.hashCount) {
         memcpy(loaded.m_pHashLinks, view.hashes, static_cast<std::size_t>(view.hashCount) * sizeof(std::int16_t));
     }
+    if (!cse::navigation::ValidateLegacyGraph(loaded)) {
+        ALERT(at_aiconsole, "**ERROR** Inconsistent navigation graph %s, rebuilding\n", szFilename);
+        loaded.InitGraph();
+        FREE_FILE(fileBytes);
+        return FALSE;
+    }
     loaded.m_CheckedCounter = 0;
+    loaded.m_iLastActiveIdleSearch = 0;
+    loaded.m_iLastCoverSearch = 0;
     loaded.m_fRoutingComplete = TRUE;
     loaded.m_fGraphPresent = TRUE;
     loaded.m_fGraphPointersSet = FALSE;
@@ -2620,6 +2664,11 @@ void CGraph::HashInsert(int iSrcNode, int iDestNode, int iKey)
 
 void CGraph::HashSearch(int iSrcNode, int iDestNode, int &iKey)
 {
+    iKey = ENTRY_STATE_EMPTY;
+    if (!m_pHashLinks || m_nHashLinks <= 0) {
+        return;
+    }
+
 	struct tagNodePair np;
 
 	np.iSrc  = iSrcNode;
@@ -2631,20 +2680,24 @@ void CGraph::HashSearch(int iSrcNode, int iDestNode, int &iKey)
 
     int di = m_HashPrimes[dwHash&15];
     int i = (dwHash >> 4) % m_nHashLinks;
-    while (m_pHashLinks[i] != ENTRY_STATE_EMPTY)
-    {
-		CLink &link = Link(m_pHashLinks[i]);
-        if (iSrcNode == link.m_iSrcNode && iDestNode == link.m_iDestNode)
-        {
-			break;
+    // A full table or a step sharing a factor with its size would otherwise probe forever.
+    for (int probes = 0; probes < m_nHashLinks; ++probes) {
+        const int link = m_pHashLinks[i];
+        if (link == ENTRY_STATE_EMPTY) {
+            return;
         }
-        else
-        {
-            i += di;
-            if (i >= m_nHashLinks) i -= m_nHashLinks;
+        if (link >= 0 && link < m_cLinks) {
+            const CLink &candidate = Link(link);
+            if (iSrcNode == candidate.m_iSrcNode && iDestNode == candidate.m_iDestNode) {
+                iKey = link;
+                return;
+            }
+        }
+        i += di;
+        if (i >= m_nHashLinks) {
+            i -= m_nHashLinks;
         }
     }
-	iKey = m_pHashLinks[i];
 }
 
 #define NUMBER_OF_PRIMES 177
@@ -3085,8 +3138,8 @@ void CGraph :: ComputeStaticRoutingTables( void )
 					char *p = pRoute;
 					for (int i = 0; i < m_cNodes; i++)
 					{
-						BOOL CanRepeat = ((BestNextNodes[i] == iLastNode) && cRepeats < 127);
-						BOOL CanSequence = (BestNextNodes[i] == i && cSequence < 128);
+						BOOL CanRepeat = ((BestNextNodes[i] == iLastNode) && cRepeats < SCHAR_MAX);
+						BOOL CanSequence = (BestNextNodes[i] == i && cSequence < SCHAR_MAX);
 
 						if (cRepeats)
 						{

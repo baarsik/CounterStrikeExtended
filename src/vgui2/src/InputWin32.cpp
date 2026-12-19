@@ -658,17 +658,20 @@ void CInputWin32::PanelDeleted( VPANEL focus, InputContext_t& context )
 	{
 		context._mouseFocus = NULL;
 	}
-	// NOTE: These two will only ever happen for the default context at the moment
 	if ( context._mouseCapture == panel )
 	{
-		ASSERT_AT( &context == &m_DefaultInputContext, 598 );
-		SetMouseCapture( NULL );
+		// SetMouseCapture works on the active context, and only that context
+		// holds the platform capture; an inactive context just drops its record
+		if ( &context == GetInputContext( m_hContext ) )
+		{
+			SetMouseCapture( NULL );
+		}
 		context._mouseCapture = NULL;
 	}
+	// the panel may belong to a context other than the active one
 	if ( context._appModalPanel == panel )
 	{
-		ASSERT_AT( &context == &m_DefaultInputContext, 604 );
-		ReleaseAppModalSurface();
+		context._appModalPanel = NULL;
 	}
 }
 
@@ -965,6 +968,18 @@ void CInputWin32::GetKeyCodeText( KeyCode code, char* buf, int buflen )
 {
 	if ( !buf )
 	{
+		return;
+	}
+
+	if ( buflen <= 0 )
+	{
+		return;
+	}
+
+	// unknown codes and keys without a table entry have no name
+	if ( code < 0 || code >= KEY_LAST || !_keyTrans[code] )
+	{
+		buf[0] = 0;
 		return;
 	}
 
@@ -1318,17 +1333,18 @@ void CInputWin32::PostKeyMessage( KeyValues* message )
 	message->deleteThis();
 }
 
+// The modal surface belongs to the active input context, which IsChildOfModalPanel also reads.
 VPANEL CInputWin32::GetAppModalSurface()
 {
-	return (VPANEL)m_DefaultInputContext._appModalPanel;
+	return (VPANEL)GetInputContext( m_hContext )->_appModalPanel;
 }
 
 void CInputWin32::SetAppModalSurface( VPANEL panel )
 {
-	m_DefaultInputContext._appModalPanel = (VPanel*)panel;
+	GetInputContext( m_hContext )->_appModalPanel = (VPanel*)panel;
 }
 
 void CInputWin32::ReleaseAppModalSurface()
 {
-	m_DefaultInputContext._appModalPanel = NULL;
+	GetInputContext( m_hContext )->_appModalPanel = NULL;
 }

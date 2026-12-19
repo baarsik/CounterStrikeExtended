@@ -282,6 +282,11 @@ int hudIsNoClipping()
 cl_entity_t* hudGetLocalPlayer()
 {
 	g_engdstAddrs.GetLocalPlayer();
+	if ( !cl_entities )
+	{
+		return NULL;
+	}
+
 	return &cl_entities[cl.playernum + 1];
 }
 
@@ -869,7 +874,7 @@ unsigned short hudPrecacheEvent( int type, const char* psz )
 
 	g_engdstAddrs.pfnPrecacheEvent( &type, &psz );
 
-	for ( i = 1; cl.event_precache[i].filename; i++ )
+	for ( i = 1; i < (int)ARRAYSIZE( cl.event_precache ) && cl.event_precache[i].filename; i++ )
 	{
 		if ( !Q_strcasecmp( cl.event_precache[i].filename, psz ) )
 			return (unsigned short)i;

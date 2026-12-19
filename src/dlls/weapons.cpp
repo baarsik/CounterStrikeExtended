@@ -254,10 +254,14 @@ void AddAmmoNameToAmmoRegistry( const char *szAmmoname )
 	}
 
 
+	// Slot 0 is never assigned; a full registry drops the new type instead of wrapping over slot 0.
+	if ( giAmmoIndex + 1 >= MAX_AMMO_SLOTS )
+	{
+		ALERT( at_error, "Ammo registry is full, can't add %s\n", szAmmoname );
+		return;
+	}
+
 	giAmmoIndex++;
-	ASSERT( giAmmoIndex < MAX_AMMO_SLOTS );
-	if ( giAmmoIndex >= MAX_AMMO_SLOTS )
-		giAmmoIndex = 0;
 
 	CBasePlayerItem::AmmoInfoArray[giAmmoIndex].pszName = szAmmoname;
 	CBasePlayerItem::AmmoInfoArray[giAmmoIndex].iId = giAmmoIndex;   // yes, this info is redundant
@@ -285,6 +289,13 @@ void UTIL_PrecacheOtherWeapon( const char *szClassname )
 		memset( &II, 0, sizeof II );
 		if ( ((CBasePlayerItem*)pEntity)->GetItemInfo( &II ) )
 		{
+			if ( II.iId < 0 || II.iId >= MAX_WEAPONS )
+			{
+				ALERT( at_error, "Invalid weapon ID %d for %s\n", II.iId, szClassname );
+				REMOVE_ENTITY( pent );
+				return;
+			}
+
 			CBasePlayerItem::ItemInfoArray[II.iId] = II;
 
 			if ( II.pszAmmo1 && *II.pszAmmo1 )
@@ -659,12 +670,16 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 {
 	if ((m_fInReload) && ( m_pPlayer->m_flNextAttack <= UTIL_WeaponTimeBase() ) )
 	{
-		// complete the reload. 
-		int j = min( iMaxClip() - m_iClip, m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]);	
+		// complete the reload. Weapons without an ammo type (index -1) have nothing to load.
+		const int ammo = m_pPlayer->AmmoInventory( m_iPrimaryAmmoType );
+		if ( ammo > 0 )
+		{
+			int j = min( iMaxClip() - m_iClip, ammo );
 
-		// Add them to the clip
-		m_iClip += j;
-		m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] -= j;
+			// Add them to the clip
+			m_iClip += j;
+			m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] -= j;
+		}
 
 		m_pPlayer->TabulateAmmo();
 
@@ -678,7 +693,7 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 
 	if ((m_pPlayer->pev->button & IN_ATTACK2) && CanAttack( m_flNextSecondaryAttack, gpGlobals->time, UseDecrement() ) )
 	{
-		if ( pszAmmo2() && !m_pPlayer->m_rgAmmo[SecondaryAmmoIndex()] )
+		if ( pszAmmo2() && m_pPlayer->AmmoInventory( SecondaryAmmoIndex() ) <= 0 )
 		{
 			m_fFireOnEmpty = TRUE;
 		}
@@ -689,7 +704,8 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 	}
 	else if ((m_pPlayer->pev->button & IN_ATTACK) && CanAttack( m_flNextPrimaryAttack, gpGlobals->time, UseDecrement() ) )
 	{
-		if ( (m_iClip == 0 && pszAmmo1()) || (iMaxClip() == -1 && !m_pPlayer->m_rgAmmo[PrimaryAmmoIndex()] ) )
+		if ( (m_iClip == 0 && pszAmmo1())
+			|| (iMaxClip() == -1 && pszAmmo1() && m_pPlayer->AmmoInventory( PrimaryAmmoIndex() ) <= 0) )
 		{
 			m_fFireOnEmpty = TRUE;
 		}
@@ -962,7 +978,7 @@ BOOL CBasePlayerWeapon :: IsUseable( void )
 {
 	if ( m_iClip <= 0 )
 	{
-		if ( m_pPlayer->m_rgAmmo[ PrimaryAmmoIndex() ] <= 0 && iMaxAmmo1() != -1 )			
+		if ( iMaxAmmo1() != -1 && m_pPlayer->AmmoInventory( PrimaryAmmoIndex() ) <= 0 )
 		{
 			// clip is empty (or nonexistant) and the player has no more ammo of this type. 
 			return CanDeploy();
@@ -984,11 +1000,11 @@ BOOL CBasePlayerWeapon :: CanDeploy( void )
 
 	if ( pszAmmo1() )
 	{
-		bHasAmmo |= (m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] != 0);
+		bHasAmmo |= (m_pPlayer->AmmoInventory( m_iPrimaryAmmoType ) > 0);
 	}
 	if ( pszAmmo2() )
 	{
-		bHasAmmo |= (m_pPlayer->m_rgAmmo[m_iSecondaryAmmoType] != 0);
+		bHasAmmo |= (m_pPlayer->AmmoInventory( m_iSecondaryAmmoType ) > 0);
 	}
 	if (m_iClip > 0)
 	{
@@ -1023,13 +1039,18 @@ BOOL CBasePlayerWeapon :: DefaultDeploy( char *szViewModel, char *szWeaponModel,
 
 BOOL CBasePlayerWeapon :: DefaultReload( int iClipSize, int iAnim, float fDelay, int body )
 {
-	if (m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType] <= 0)
+	const int ammo = m_pPlayer->AmmoInventory( m_iPrimaryAmmoType );
+	if ( ammo <= 0 )
+	{
 		return FALSE;
+	}
 
-	int j = min(iClipSize - m_iClip, m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]);	
+	int j = min( iClipSize - m_iClip, ammo );
 
-	if (j == 0)
+	if ( j <= 0 )
+	{
 		return FALSE;
+	}
 
 	m_pPlayer->m_flNextAttack = UTIL_WeaponTimeBase() + fDelay;
 

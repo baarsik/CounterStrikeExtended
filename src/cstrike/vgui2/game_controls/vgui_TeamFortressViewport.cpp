@@ -437,9 +437,13 @@ void TeamFortressViewport::ChatInputPosition( int*, int* y )
 		*y = m_pSpectatorGUI->GetTopBarHeight() + 5;
 	else
 	{
-		int x, top, dummy;
-		m_pClientDllInterface->InsetValues( x, top, dummy, dummy );
-		*y = top + 5;
+		// place the chat input line below the picture in picture inset, not at its top
+		int x;
+		int top;
+		int wide;
+		int tall;
+		m_pClientDllInterface->InsetValues( x, top, wide, tall );
+		*y = top + tall + 5;
 	}
 }
 

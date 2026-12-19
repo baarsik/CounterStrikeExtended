@@ -184,8 +184,11 @@ void TablePanel::getSelectedCell( int& column, int& row )
 
 void TablePanel::setHeaderPanel( HeaderPanel* headerPanel )
 {
-	headerPanel->addChangeSignal( new FooVGuiTablePanelHandler( this ) );
-	headerPanel->fireChangeSignal();
+	if ( headerPanel != NULL )
+	{
+		headerPanel->addChangeSignal( new FooVGuiTablePanelHandler( this ) );
+		headerPanel->fireChangeSignal();
+	}
 	repaint();
 }
 

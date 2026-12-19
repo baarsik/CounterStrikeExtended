@@ -1,4 +1,5 @@
 #include "VGUI_BuildGroup.h"
+#include "DefaultBorder.h"
 
 #include "VGUI_App.h"
 #include "VGUI_ChangeSignal.h"
@@ -7,6 +8,7 @@
 #include "VGUI_LineBorder.h"
 #include "VGUI_Panel.h"
 
+#include <stdio.h>
 #include <string.h>
 
 namespace vgui
@@ -75,26 +77,29 @@ Panel* BuildGroup::getCurrentPanel()
 #endif
 void BuildGroup::copyPropertiesToClipboard()
 {
-	char text[32768];
+	constexpr size_t clipboardTextBytes = 32768;
+	constexpr size_t persistanceTextBytes = 512;
+	char text[clipboardTextBytes];
+	size_t textLen = 0;
 
 	text[0] = '\0';
 	for ( int i = 0; i < _panelDar.getCount(); ++i )
 	{
-		char buf[512];
+		char buf[persistanceTextBytes] = {};
 
 		_panelDar[i]->getPersistanceText( buf, sizeof( buf ) );
-#if defined( _MSC_VER )
-#pragma warning( push )
-#pragma warning( disable : 4996 )
-#endif
-		strcat( text, _panelNameDar[i] );
-		strcat( text, buf );
-#if defined( _MSC_VER )
-#pragma warning( pop )
-#endif
+		const size_t remaining = sizeof( text ) - textLen;
+		const int written = snprintf( text + textLen, remaining, "%s%s", _panelNameDar[i], buf );
+		if ( written < 0 || (size_t)written >= remaining )
+		{
+			// Drop the entry that does not fit so the clipboard only holds complete lines.
+			text[textLen] = '\0';
+			break;
+		}
+		textLen += (size_t)written;
 	}
 
-	App::getInstance()->setClipboardText( text, (int)strlen( text ) );
+	App::getInstance()->setClipboardText( text, (int)textLen );
 	vgui_printf( "Copied to clipboard\n" );
 }
 
@@ -150,13 +155,11 @@ void BuildGroup::mousePressed( MouseCode code, Panel* panel )
 		int lx;
 		int ly;
 		Label* newPanel;
-		LineBorder* border;
 
 		panel->getApp()->getCursorPos( lx, ly );
 		panel->screenToLocal( lx, ly );
 		newPanel = new Label( "Label", lx, ly, 0, 0 );
-		border = new LineBorder();
-		newPanel->setBorder( border );
+		newPanel->setBorder( defaultBorder<LineBorder>() );
 		newPanel->setParent( panel );
 		newPanel->setBuildGroup( this, "Label" );
 		panel = newPanel;

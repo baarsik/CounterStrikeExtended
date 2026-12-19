@@ -7,8 +7,7 @@
 
 #pragma once
 
-// Load in a wave file. This isn't very flexible and is only guaranteed to work with files
-// saved with WriteWaveFile.
+// Load the PCM samples of a RIFF/WAVE file. The outputs are changed only on success.
 bool	ReadWaveFile( const char* filename, char*& data, int& dataBytes, int& bitsPerSample, int& channels,
 			int& samplesPerSecond );
 bool	WriteWaveFile( const char* filename, const char* data, int dataBytes, int bitsPerSample, int channels,

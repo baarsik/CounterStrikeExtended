@@ -85,6 +85,12 @@ HKeySymbol CVGuiKeyValues::GetSymbolForString( const char* name )
 	int length;
 	HKeySymbol symbol;
 
+	// KeyValues( NULL ) and SetName( NULL ) name a key with no string; treat it as an empty name.
+	if ( !name )
+	{
+		name = "";
+	}
+
 	bucket = CaseInsensitiveHash( name, m_HashTable.Count() );
 	item = &m_HashTable[bucket];
 

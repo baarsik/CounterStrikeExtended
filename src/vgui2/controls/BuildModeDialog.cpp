@@ -111,7 +111,7 @@ BuildModeDialog::~BuildModeDialog()
 //-----------------------------------------------------------------------------
 void BuildModeDialog::DoUndo()
 {
-	if ( _undoSettings )
+	if ( _undoSettings && m_pCurrentPanel )
 	{
 		m_pCurrentPanel->ApplySettings( _undoSettings );
 		UpdateControlData( m_pCurrentPanel );
@@ -172,6 +172,12 @@ KeyValues* BuildModeDialog::StoreSettings()
 //-----------------------------------------------------------------------------
 void BuildModeDialog::DoCopy()
 {
+	// nothing selected, keep the last copy
+	if ( !m_pCurrentPanel )
+	{
+		return;
+	}
+
 	if ( _copySettings )
 	{
 		_copySettings->deleteThis();
@@ -197,7 +203,7 @@ void BuildModeDialog::OnSetClipboardText( const char* text )
 //-----------------------------------------------------------------------------
 void BuildModeDialog::StoreUndoSettings()
 {
-	bool editable = m_pCurrentPanel->IsBuildModeEditable();
+	bool editable = m_pCurrentPanel && m_pCurrentPanel->IsBuildModeEditable();
 
 	if ( _undoSettings )
 		_undoSettings->deleteThis();
@@ -212,13 +218,18 @@ void BuildModeDialog::StoreUndoSettings()
 //-----------------------------------------------------------------------------
 void BuildModeDialog::OnDeletePanel()
 {
-	if ( !m_pCurrentPanel->IsBuildModeEditable() )
+	if ( !m_pCurrentPanel || !m_pCurrentPanel->IsBuildModeEditable() )
+	{
 		return;
+	}
 
 	m_pBuildGroup->RemoveSettings();
 	SetActiveControl( m_pBuildGroup->GetCurrentPanel() );
 
-	_undoSettings->deleteThis();
+	if ( _undoSettings )
+	{
+		_undoSettings->deleteThis();
+	}
 	_undoSettings = NULL;
 	m_pSaveButton->SetEnabled( true );
 }
@@ -254,7 +265,10 @@ void BuildModeDialog::UpdateEditControl( PanelItem_t& panelItem, const char* dat
 		{
 			wchar_t unicode[512];
 			localize()->ConvertANSIToUnicode( datstring, unicode, sizeof( unicode ) );
-			panelItem.m_EditPanel->SetText( unicode );
+			if ( panelItem.m_EditPanel )
+			{
+				panelItem.m_EditPanel->SetText( unicode );
+			}
 		}
 		break;
 	}
@@ -287,6 +301,12 @@ void BuildModeDialog::UpdateControlData( Panel* control )
 //-----------------------------------------------------------------------------
 void BuildModeDialog::DoPaste()
 {
+	// nothing copied yet
+	if ( !_copySettings )
+	{
+		return;
+	}
+
 	int x = 0;
 	int y = 0;
 	input()->GetCursorPos( x, y );
@@ -559,6 +579,14 @@ void BuildModeDialog::SetActiveControl( Panel* controlToEdit )
 
 	// reset the data
 	m_pCurrentPanel = controlToEdit;
+
+	// the undo settings belong to the previous panel
+	if ( _undoSettings )
+	{
+		_undoSettings->deleteThis();
+	}
+	_undoSettings = NULL;
+
 	RemoveAllControls();
 	m_pPanelList->m_pControls->MoveScrollBarToTop();
 
@@ -800,6 +828,12 @@ void BuildModeDialog::CreateControls()
 
 void BuildModeDialog::ApplyDataToControls()
 {
+	// nothing selected, nothing to apply
+	if ( !m_pCurrentPanel )
+	{
+		return;
+	}
+
 	// don't apply if the panel is not editable
 	if ( !m_pCurrentPanel->IsBuildModeEditable() )
 	{
@@ -833,6 +867,8 @@ void BuildModeDialog::ApplyDataToControls()
 
 	KeyValues* settings = BuildModeDialog::StoreSettings();
 	m_pCurrentPanel->ApplySettings( settings );
+	// ApplySettings only borrows the settings
+	settings->deleteThis();
 
 	m_pApplyButton->SetEnabled( false );
 	m_pSaveButton->SetEnabled( true );

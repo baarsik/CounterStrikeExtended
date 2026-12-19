@@ -380,16 +380,17 @@ void RadioButton::OnRadioButtonChecked( int tabPosition )
 //-----------------------------------------------------------------------------
 RadioButton* RadioButton::FindBestRadioButton( int direction )
 {
-	Panel* parent = GetParent();
+	// Walk the siblings by VPANEL, since the parent may belong to another controls module.
+	VPANEL parent = GetVParent();
 	if ( !parent )
 		return NULL;
 
 	RadioButton* bestRadio = NULL;
 	int highestRadio = 0;
 
-	for ( int i = 0; i < parent->GetChildCount(); i++ )
+	for ( int i = 0; i < ipanel()->GetChildCount( parent ); i++ )
 	{
-		Panel* childPanel = parent->GetChild( i );
+		Panel* childPanel = ipanel()->GetPanel( ipanel()->GetChild( parent, i ), GetModuleName() );
 		if ( !childPanel )
 			continue;
 

@@ -66,6 +66,26 @@ VPANEL FocusNavGroup::GetCurrentDefaultButton()
 	return _currentDefaultButton.Get();
 }
 
+//-----------------------------------------------------------------------------
+// Purpose: Returns the tab position of a visible, enabled child, or 0 if it can't take the focus.
+//			A child of another controls module has no Panel here, so it is read through IPanel.
+//-----------------------------------------------------------------------------
+static int GetTabbableChildPosition( VPANEL child )
+{
+	Panel* panel = ipanel()->GetPanel( child, GetControlsModuleName() );
+	if ( panel )
+	{
+		return panel->IsVisible() && panel->IsEnabled() ? panel->GetTabPosition() : 0;
+	}
+	IPanel* panels = ipanel();
+	return panels->IsVisible( child ) && panels->IsEnabled( child ) ? panels->GetTabPosition( child ) : 0;
+}
+
+VPANEL FocusNavGroup::GetCurrentFocusVPanel()
+{
+	return _currentFocus.Get();
+}
+
 Panel* FocusNavGroup::GetCurrentFocus()
 {
 	if ( !_currentFocus.Get() )
@@ -76,15 +96,16 @@ Panel* FocusNavGroup::GetCurrentFocus()
 
 void FocusNavGroup::SetDefaultButton( Panel* panel )
 {
-	if ( !panel && !_defaultButton.Get() )
+	// a NULL panel clears the default button
+	const VPANEL vpanel = panel ? panel->GetVPanel() : 0;
+	if ( vpanel == _defaultButton.Get() )
+	{
 		return;
+	}
 
-	if ( panel->GetVPanel() == _defaultButton.Get() )
-		return;
+	ASSERT_AT( !vpanel || CanButtonBeDefault(vpanel), 297 );
 
-	ASSERT_AT( CanButtonBeDefault(panel->GetVPanel()), 297 );
-
-	_defaultButton.Set( panel->GetVPanel() );
+	_defaultButton.Set( vpanel );
 	SetCurrentDefaultButton( _defaultButton.Get(), true );
 }
 
@@ -154,7 +175,7 @@ bool FocusNavGroup::RequestFocusPrev( VPANEL panel )
 
 	bool found = false;
 	bool repeat = true;
-	Panel* best = NULL;
+	VPANEL best = 0;
 	while ( 1 )
 	{
 		newPosition--;
@@ -165,11 +186,12 @@ bool FocusNavGroup::RequestFocusPrev( VPANEL panel )
 			// look for the next tab position
 			for ( int i = 0; i < _mainPanel->GetChildCount(); i++ )
 			{
-				Panel* child = _mainPanel->GetChild( i );
-				if ( !child || !child->IsVisible() || !child->IsEnabled() || !child->GetTabPosition() )
+				VPANEL child = ipanel()->GetChild( _mainPanel->GetVPanel(), i );
+				const int tabPosition = GetTabbableChildPosition( child );
+				if ( !tabPosition )
+				{
 					continue;
-
-				int tabPosition = child->GetTabPosition();
+				}
 				if ( tabPosition == newPosition )
 				{
 					best = child;
@@ -205,13 +227,13 @@ bool FocusNavGroup::RequestFocusPrev( VPANEL panel )
 
 	if ( best )
 	{
-		_currentFocus.Set( best->GetVPanel() );
-		best->RequestFocus( -1 );
+		_currentFocus.Set( best );
+		ipanel()->RequestFocus( best, -1 );
 		found = true;
 
-		if ( CanButtonBeDefault( best->GetVPanel() ) )
+		if ( CanButtonBeDefault( best ) )
 		{
-			SetCurrentDefaultButton( best->GetVPanel(), true );
+			SetCurrentDefaultButton( best, true );
 		}
 		else if ( _defaultButton.Get() )
 		{
@@ -246,7 +268,7 @@ bool FocusNavGroup::RequestFocusNext( VPANEL panel )
 
 	bool found = false;
 	bool repeat = true;
-	Panel* best = NULL;
+	VPANEL best = 0;
 	while ( 1 )
 	{
 		newPosition++;
@@ -255,11 +277,12 @@ bool FocusNavGroup::RequestFocusNext( VPANEL panel )
 		// look for the next tab position
 		for ( int i = 0; i < _mainPanel->GetChildCount(); i++ )
 		{
-			Panel* child = _mainPanel->GetChild( i );
-			if ( !child || !child->IsVisible() || !child->IsEnabled() || !child->GetTabPosition() )
+			VPANEL child = ipanel()->GetChild( _mainPanel->GetVPanel(), i );
+			const int tabPosition = GetTabbableChildPosition( child );
+			if ( !tabPosition )
+			{
 				continue;
-
-			int tabPosition = child->GetTabPosition();
+			}
 			if ( tabPosition == newPosition )
 			{
 				best = child;
@@ -295,13 +318,13 @@ bool FocusNavGroup::RequestFocusNext( VPANEL panel )
 
 	if ( best )
 	{
-		_currentFocus.Set( best->GetVPanel() );
-		best->RequestFocus( 1 );
+		_currentFocus.Set( best );
+		ipanel()->RequestFocus( best, 1 );
 		found = true;
 
-		if ( CanButtonBeDefault( best->GetVPanel() ) )
+		if ( CanButtonBeDefault( best ) )
 		{
-			SetCurrentDefaultButton( best->GetVPanel(), true );
+			SetCurrentDefaultButton( best, true );
 		}
 		else if ( _defaultButton.Get() )
 		{

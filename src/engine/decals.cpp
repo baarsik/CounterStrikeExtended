@@ -1849,7 +1849,8 @@ int R_DecalUnProject( decal_t* decal, vec_t* position )
 		position[2] = DotProduct( temp, up );
 	}
 
-	if ( model->firstmodelsurface )
+	// A standalone .bsp model also starts at surface 0, so compare against the world itself.
+	if ( model != sv.worldmodel )
 	{
 		VectorAdd( position, model->hulls[0].clip_mins, position );
 		VectorAdd( position, ent->v.origin, position );

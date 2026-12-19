@@ -935,14 +935,10 @@ HRESULT STDMETHODCALLTYPE ResManBuffer::GetCurrentPosition( LPDWORD pdwReadPosit
     }
     return S_OK;
 #else
-	if ( m_dwOverridePosition != A3D_BUFFER_POSITION_UNSET )
+	DWORD dwPosition = m_dwOverridePosition;
+	if ( m_dwOverridePosition == A3D_BUFFER_POSITION_UNSET )
 	{
-		if ( pdwReadPosition )
-			*pdwReadPosition = m_dwOverridePosition;
-	}
-	else
-	{
-		DWORD dwPosition = m_dwReadPosition;
+		dwPosition = m_dwReadPosition;
 		if ( m_pStream )
 		{
 			DWORD dwStreamPosition;
@@ -952,12 +948,17 @@ HRESULT STDMETHODCALLTYPE ResManBuffer::GetCurrentPosition( LPDWORD pdwReadPosit
 			else
 				dwPosition -= dwStreamPosition;
 		}
-
-		*pdwReadPosition = dwPosition;
 	}
 
+	// DirectSound accepts a NULL read or write position
+	if ( pdwReadPosition )
+	{
+		*pdwReadPosition = dwPosition;
+	}
 	if ( pdwWritePosition )
-		*pdwWritePosition = *pdwReadPosition;
+	{
+		*pdwWritePosition = dwPosition;
+	}
 
 	return DS_OK;
 #endif

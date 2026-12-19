@@ -1342,12 +1342,18 @@ void Frame::OnKeyCodeTyped( KeyCode code )
 			VPANEL embedded = surface()->GetEmbeddedPanel();
 			if ( embedded != 0 )
 			{
-				Panel* embeddedPanel = ipanel()->GetPanel( embedded, GetModuleName() );
-				if ( embeddedPanel != nullptr )
+				// reload the data file
+				scheme()->ReloadSchemes();
+
+				// The embedded panel usually belongs to another module, so reload the scheme of this
+				// module's top level panels; it chains down to their children.
+				for ( int i = 0; i < ipanel()->GetChildCount( embedded ); i++ )
 				{
-					// reload the data file
-					scheme()->ReloadSchemes();
-					embeddedPanel->InvalidateLayout( false, true );
+					Panel* topLevel = ipanel()->GetPanel( ipanel()->GetChild( embedded, i ), GetModuleName() );
+					if ( topLevel != nullptr )
+					{
+						topLevel->InvalidateLayout( false, true );
+					}
 				}
 			}
 			return;

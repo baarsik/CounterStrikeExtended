@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <vector>
 #if defined(_MSC_VER)
@@ -159,6 +160,112 @@ int main(int argc, char **argv) {
     CHECK(DecodeLegacyGraphHeader(view, *native));
     CHECK(!native->m_fGraphPresent && !native->m_pNodes && !native->m_di);
     CHECK(!DecodeLegacyGraphNode(view, 0, node));
+    {
+        // A built two-node graph: links 0->1 and 1->0, one shared sequence route, a six-bucket hash table.
+        CNode nodes[2]{};
+        CLink links[2]{};
+        DIST_INFO distances[2]{};
+        char routes[1] = {-2};
+        short hashes[6] = {0, 1, -1, -1, -1, -1};
+        auto graph = std::make_unique<CGraph>();
+        const auto reset = [&]() {
+            *graph = CGraph{};
+            for (int index = 0; index < 2; ++index) {
+                nodes[index] = CNode{};
+                nodes[index].m_vecOrigin = Vector(static_cast<float>(index) * 10.0f, 0.0f, 0.0f);
+                nodes[index].m_iFirstLink = index;
+                nodes[index].m_cNumLinks = 1;
+                links[index] = CLink{};
+                links[index].m_iSrcNode = index;
+                links[index].m_iDestNode = 1 - index;
+                links[index].m_flWeight = 10.0f;
+                for (auto &sorted : distances[index].m_SortedBy) {
+                    sorted = index;
+                }
+            }
+            routes[0] = -2;
+            const short builtHashes[6] = {0, 1, -1, -1, -1, -1};
+            std::memcpy(hashes, builtHashes, sizeof(hashes));
+            graph->m_pNodes = nodes;
+            graph->m_pLinkPool = links;
+            graph->m_di = distances;
+            graph->m_pRouteInfo = routes;
+            graph->m_pHashLinks = hashes;
+            graph->m_cNodes = 2;
+            graph->m_cLinks = 2;
+            graph->m_nRouteInfo = 1;
+            graph->m_nHashLinks = 6;
+            for (auto &step : graph->m_HashPrimes) {
+                step = 1;
+            }
+            for (auto &axis : graph->m_RangeStart) {
+                for (auto &first : axis) {
+                    first = 255;
+                }
+            }
+            graph->m_RangeStart[0][0] = 0;
+            graph->m_RangeEnd[0][0] = 1;
+            graph->m_RegionMax[0] = 10.0f;
+            graph->m_Cache[0].n = -1;
+        };
+        reset();
+        CHECK(ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_nHashLinks = 0;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        for (auto &hash : hashes) {
+            hash = 0;
+        }
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        hashes[1] = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_HashPrimes[3] = 0;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_HashPrimes[3] = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        nodes[1].m_iFirstLink = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        nodes[0].m_cNumLinks = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        links[1].m_iDestNode = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        nodes[1].m_pNextBestNode[3][1] = 1;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        // Malformed phrases are left to NextNodeInRoute, which bounds them; the builder itself can emit them.
+        routes[0] = -1;
+        CHECK(ValidateLegacyGraph(*graph));
+        reset();
+        routes[0] = 1;
+        CHECK(ValidateLegacyGraph(*graph));
+        reset();
+        distances[1].m_SortedBy[2] = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_RangeEnd[0][0] = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_Cache[5].n = 2;
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        nodes[0].m_vecOriginPeek.y = std::numeric_limits<float>::quiet_NaN();
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_RegionMax[2] = std::numeric_limits<float>::infinity();
+        CHECK(!ValidateLegacyGraph(*graph));
+        reset();
+        graph->m_cNodes = 0;
+        CHECK(!ValidateLegacyGraph(*graph));
+        *graph = CGraph{};
+    }
     if (argc > 1) {
         CHECK(argc <= 3);
         std::ifstream input(argv[1], std::ios::binary);

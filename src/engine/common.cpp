@@ -305,7 +305,12 @@ void COM_InitArgv( int argc, char** argv )
 
 void Q_strcpy( char* destination, const char* source )
 {
-	while ( destination && source && *source )
+	if ( !destination )
+	{
+		return;
+	}
+
+	while ( source && *source )
 	{
 		*destination++ = *source++;
 	}
@@ -314,10 +319,14 @@ void Q_strcpy( char* destination, const char* source )
 
 void Q_strcat( char* destination, const char* source )
 {
-	if ( destination )
+	if ( !destination )
 	{
-		while ( *destination )
-			++destination;
+		return;
+	}
+
+	while ( *destination )
+	{
+		++destination;
 	}
 
 	Q_strcpy( destination, source );
@@ -560,18 +569,17 @@ char* Q_strstr( const char* text, const char* substring )
 char* va( const char* format, ... )
 {
 	constexpr int VA_BUFFER_COUNT = 16;
-	constexpr int VA_BUFFER_STRIDE = 16;
 	constexpr int VA_FORMAT_SIZE = 1024;
-	constexpr int VA_STORAGE_SIZE = 16384;
-	static char string[VA_STORAGE_SIZE];
+	static char string[VA_BUFFER_COUNT][VA_FORMAT_SIZE];
 	static int current;
 
 	va_list arguments;
 	va_start( arguments, format );
 	current = ( current + 1 ) & ( VA_BUFFER_COUNT - 1 );
-	_vsnprintf( string + current * VA_BUFFER_STRIDE, VA_FORMAT_SIZE, format, arguments );
+	_vsnprintf( string[current], VA_FORMAT_SIZE, format, arguments );
+	string[current][VA_FORMAT_SIZE - 1] = 0;
 	va_end( arguments );
-	return string + current * VA_BUFFER_STRIDE;
+	return string[current];
 }
 
 char* vstr( vec_t* vector )
@@ -870,11 +878,14 @@ int Q_memcmp( const void* first, const void* second, int count )
 			return STRING_NOT_EQUAL;
 	}
 
+	const int tailOffset = wordCount * MEMORY_WORD_BYTES;
 	int remainder = count & ( MEMORY_WORD_BYTES - 1 );
 	for ( int index = 0; index < remainder; ++index )
 	{
-		if ( firstBytes[index] != secondBytes[index] )
+		if ( firstBytes[tailOffset + index] != secondBytes[tailOffset + index] )
+		{
 			return STRING_NOT_EQUAL;
+		}
 	}
 	return 0;
 }
@@ -2280,15 +2291,19 @@ void COM_NormalizeAngles( vec_t* angles )
 	for ( int i = 0; i < 3; ++i )
 	{
 		float angle = angles[i];
-		if ( angle > HALF_TURN_DEGREES )
+		if ( angle > HALF_TURN_DEGREES || angle < -HALF_TURN_DEGREES )
 		{
-			float remainder = static_cast<float>( std::fmod( static_cast<double>( angle ), DEGREES_PER_TURN ) );
-			angles[i] = static_cast<float>( static_cast<double>( remainder ) - DEGREES_PER_TURN );
-		}
-		else if ( -HALF_TURN_DEGREES > angle )
-		{
-			float remainder = static_cast<float>( std::fmod( static_cast<double>( angle ), DEGREES_PER_TURN ) );
-			angles[i] = static_cast<float>( static_cast<double>( remainder ) + DEGREES_PER_TURN );
+			// fmod keeps the sign, so wrap the remainder once more for angles beyond a full turn.
+			double remainder = std::fmod( static_cast<double>( angle ), DEGREES_PER_TURN );
+			if ( remainder > HALF_TURN_DEGREES )
+			{
+				remainder -= DEGREES_PER_TURN;
+			}
+			else if ( remainder < -HALF_TURN_DEGREES )
+			{
+				remainder += DEGREES_PER_TURN;
+			}
+			angles[i] = static_cast<float>( remainder );
 		}
 	}
 }

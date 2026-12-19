@@ -111,6 +111,31 @@ int main(int argc, char** argv) {
     Check(Load32BitTGA(&legacyStream, &legacy) && legacy.m_Width == 1 && legacy.m_pData[0] == 3,
           "Legacy RLE TGA atlas remains usable");
 
+    // A header whose RGBA byte count does not fit an int is rejected before any allocation.
+    constexpr unsigned char MaximumByte = 255;
+    std::vector<unsigned char> oversizedTrueColor(18, 0);
+    oversizedTrueColor[2] = 2;
+    oversizedTrueColor[12] = oversizedTrueColor[13] = MaximumByte;
+    oversizedTrueColor[14] = 1;
+    oversizedTrueColor[15] = 128;
+    oversizedTrueColor[16] = 32;
+    UnknownLengthStream oversizedStream(oversizedTrueColor);
+    vgui::BitmapTGA oversizedBitmap(&oversizedStream, true);
+    Check(oversizedBitmap.width == 0 && oversizedBitmap.pixels.empty(),
+          "BitmapTGA rejects 65535x32769 before its int pixel offsets overflow");
+    std::vector<unsigned char> oversizedAtlas(18, 0);
+    oversizedAtlas[2] = 10;
+    oversizedAtlas[12] = oversizedAtlas[13] = oversizedAtlas[14] = oversizedAtlas[15] = MaximumByte;
+    oversizedAtlas[16] = 32;
+    FileImageStream_Memory oversizedAtlasStream(oversizedAtlas.data(), static_cast<int>(oversizedAtlas.size()));
+    FileImage oversizedImage;
+    Check(!Load32BitTGA(&oversizedAtlasStream, &oversizedImage) && !oversizedImage.m_pData,
+          "Font atlas rejects a 65535x65535 header before allocating");
+    std::vector<unsigned char> truncatedTga(tga.begin(), tga.end() - 1);
+    FileImageStream_Memory truncatedTgaStream(truncatedTga.data(), static_cast<int>(truncatedTga.size()));
+    FileImage truncatedAtlas;
+    Check(!Load32BitTGA(&truncatedTgaStream, &truncatedAtlas), "Truncated RLE TGA atlas is rejected");
+
     const std::string base = std::string(argv[2]) + "/replacement";
     Write(base + ".webp", webp);
     Write(base + ".tga", tga);
@@ -133,6 +158,12 @@ int main(int argc, char** argv) {
     vgui::FileInputStream fallback((base + ".tga").c_str(), false);
     vgui::BitmapTGA fromFallback(&fallback, true);
     Check(fromFallback.width == 1 && fromFallback.height == 1, "Invalid replacement falls back to legacy TGA");
-    fallback.close();
+    bool closed = false;
+    fallback.close(closed);
+    bool closedAgain = true;
+    fallback.close(closedAgain);
+    bool readAfterClose = true;
+    fallback.readUChar(readAfterClose);
+    Check(closed && !closedAgain && !readAfterClose, "A closed FileInputStream is not closed or read again");
     return failures ? 1 : 0;
 }

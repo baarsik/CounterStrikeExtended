@@ -112,17 +112,18 @@ void CPlayerListDialog::Activate()
 		// get the player info from the engine
 		char szPlayerIndex[32];
 		sprintf( szPlayerIndex, "%d", playerIndex );
-		// collate user data then add it to the table
-		KeyValues* player = new KeyValues( szPlayerIndex );
 		const char* playerName = engine->PlayerInfo_ValueForKey( playerIndex, "name" );
 		if ( !playerName || !playerName[0] )
 			continue;
 
+		// collate user data then add it to the table
+		KeyValues* player = new KeyValues( szPlayerIndex );
 		player->SetString( "Name", playerName );
         player->SetInt("__cse_literal_Name", 1);
 		player->SetInt( "index", playerIndex );
-		// add to the list
+		// add to the list, which keeps its own copy
 		m_pPlayerList->AddItem( player, 0, false, false );
+		player->deleteThis();
 	}
 
 	// refresh player properties info

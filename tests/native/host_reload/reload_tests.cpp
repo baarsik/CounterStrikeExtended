@@ -7,6 +7,7 @@ void Reset(const std::string &mode) {
     recentSave = mode == "absent" ? "" : "slot";
     headerValid = mode != "header";
     spawnSucceeds = mode != "spawn";
+    mapLoads = mode != "map";
     allocations = 0;
     retirements = 0;
     entityCallbacks = 0;
@@ -61,6 +62,10 @@ void Reload(const std::string &mode) {
     if (mode == "success" || mode == "repeat-success") {
         check(mapped == 1 && entityCallbacks == 0 && activations == 0, "successful load fell back");
         check(files.at("SAVE/saved.HL1").data == Bytes({0x12, 0x34}), "archive extraction changed");
+    } else if (mode == "map") {
+        // A saved map that fails to spawn or restore falls back to restarting the current map.
+        check(mapped == 1 && entityCallbacks == 1 && activations == 1, "failed saved map did not fall back");
+        check(sv.active && sv.edicts == allocation.get(), "fallback after a failed saved map lost the server");
     } else if (mode == "spawn") {
         check(entityCallbacks == 0 && activations == 0, "failed spawn still invokes game callbacks");
         check(sv.max_edicts == 0 && !allocation, "failed spawn leaked entity storage");
@@ -88,6 +93,14 @@ void ExplicitFailures() {
         const auto disconnects = std::count(events.begin(), events.end(), "execute disconnect");
         check(disconnects == (mode == "missing" ? 0 : 1), "explicit-load disconnect behavior changed");
     }
+    Reset("map");
+    Cbuf_AddText("marker\n");
+    check(Host_Load("slot") == 0 && mapped == 1, "explicit load accepted a saved map that failed");
+    check(entityCallbacks == 0 && activations == 0 && giStateInfo == STATE_ENDTRAINING,
+        "failed saved map started a fallback or kept the load UI state");
+    Cbuf_Execute();
+    check(markers == 1 && std::count(events.begin(), events.end(), "execute disconnect") == 1,
+        "failed saved map did not leave the session");
 }
 
 void Cycles() {

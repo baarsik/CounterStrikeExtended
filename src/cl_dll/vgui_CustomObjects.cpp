@@ -419,9 +419,10 @@ void CImageLabel::LoadImage(const char * pImageName)
 
 		char sz[256];
         snprintf(sz, sizeof(sz), "%s/%s",gEngfuncs.pfnGetGameDirectory(), pImageName );
-		FileInputStream* fis = new FileInputStream( sz, false );
-		m_pTGA = new BitmapTGA(fis,true);
-		fis->close();
+		// BitmapTGA reads the whole stream while it is constructed, so the stream need not outlive it.
+		FileInputStream fis( sz, false );
+		m_pTGA = new BitmapTGA( &fis, true );
+		fis.close();
 	}
 
 	if ( m_pTGA == NULL )

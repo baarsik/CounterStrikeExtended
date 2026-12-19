@@ -128,11 +128,21 @@ bool Load32BitTGA( FileImageStream* stream, FileImage* image )
 		stream->Read( &ignored, 1 );
 	}
 
+	// Keep the pixel byte count and row offsets within int.
+	if ( header.wide != 0 && header.tall > INT_MAX / TGA_PIXEL_BYTES / header.wide )
+	{
+		return false;
+	}
+
 	image->m_Width = header.wide;
 	image->m_Height = header.tall;
 	image->m_pData = new unsigned char[TGA_PIXEL_BYTES * image->m_Width * image->m_Height];
 	if ( image->m_pData == NULL )
+	{
+		image->m_Width = 0;
+		image->m_Height = 0;
 		return false;
+	}
 
 	for ( int y = image->m_Height - 1; y >= 0; --y )
 	{
@@ -160,9 +170,15 @@ bool Load32BitTGA( FileImageStream* stream, FileImage* image )
 				destination += TGA_PIXEL_BYTES;
 			}
 		}
+
+		// A truncated stream pads its reads with zeros; reject it instead of returning a blank image.
+		if ( stream->ErrorStatus() )
+		{
+			return false;
+		}
 	}
 
-	return true;
+	return !stream->ErrorStatus();
 }
 
 void Save32BitTGA( FILE* file, FileImage* image )

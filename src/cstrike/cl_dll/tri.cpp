@@ -192,9 +192,17 @@ void CPartSmokeGrenade::Think( float time )
 CPartSmokeGrenade* CPartSmokeGrenade::Create( Vector origin, Vector normal, model_s* sprite,
 	float size, float brightness, const char* )
 {
-	CPartSmokeGrenade* particle = new CPartSmokeGrenade;
-	if ( !sprite || !particle )
+	// Check the sprite before allocating, so a missing sprite does not leave an uninitialised particle behind
+	if ( !sprite )
+	{
 		return NULL;
+	}
+
+	CPartSmokeGrenade* particle = new CPartSmokeGrenade;
+	if ( !particle )
+	{
+		return NULL;
+	}
 	particle->InitializeSprite( origin, normal, sprite, size, brightness );
 	return particle;
 }

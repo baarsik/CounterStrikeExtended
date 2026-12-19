@@ -18,6 +18,11 @@
 
 namespace vgui2
 {
+// unscaled layout metrics; scaled to the current proportional state in PerformLayout
+constexpr int ScrollbarBaseSize = 18;
+constexpr int DefaultHeightBase = 24;
+constexpr int PanelBufferBase = 5;
+
 PanelListPanel::PanelListPanel( Panel* parent, const char* panelName ) : Panel( parent, panelName ), m_DataItems( 0, 0 )
 {
 	SetBounds( 0, 0, 100, 100 );
@@ -34,25 +39,9 @@ PanelListPanel::PanelListPanel( Panel* parent, const char* panelName ) : Panel( 
 
 	m_iFirstColumnWidth = 100; // default width
 
-	if ( IsProportional() )
-	{
-		int width, height;
-		GetProportionalBase( width, height );
-
-		int sw, sh;
-		surface()->GetScreenSize( sw, sh );
-
-		float scale = (float)sw / (float)width;
-		m_iScrollbarSize = (int)( 18.0f * scale );
-		m_iDefaultHeight = (int)( 24.0f * scale );
-		m_iPanelBuffer = (int)( 5.0f * scale );
-	}
-	else
-	{
-		m_iScrollbarSize = 18;
-		m_iDefaultHeight = 24;
-		m_iPanelBuffer = 5;
-	}
+	m_iScrollbarSize = ScrollbarBaseSize;
+	m_iDefaultHeight = DefaultHeightBase;
+	m_iPanelBuffer = PanelBufferBase;
 }
 
 //-----------------------------------------------------------------------------
@@ -208,6 +197,12 @@ void PanelListPanel::MoveScrollBarToTop()
 //-----------------------------------------------------------------------------
 void PanelListPanel::RemoveAll()
 {
+	// the caller owns the item panels, only free the item records
+	for ( int i = m_DataItems.Head(); i != m_DataItems.InvalidIndex(); i = m_DataItems.Next( i ) )
+	{
+		delete m_DataItems[i];
+	}
+
 	m_DataItems.RemoveAll();
 	m_SortedItems.RemoveAll();
 
@@ -239,6 +234,11 @@ void PanelListPanel::OnSizeChanged( int wide, int tall )
 //-----------------------------------------------------------------------------
 void PanelListPanel::PerformLayout()
 {
+	// recompute from the base sizes so proportional, resolution and scheme changes are picked up
+	m_iScrollbarSize = GetProportionalScaledValue( ScrollbarBaseSize );
+	m_iDefaultHeight = GetProportionalScaledValue( DefaultHeightBase );
+	m_iPanelBuffer = GetProportionalScaledValue( PanelBufferBase );
+
 	int wide, tall;
 	GetSize( wide, tall );
 

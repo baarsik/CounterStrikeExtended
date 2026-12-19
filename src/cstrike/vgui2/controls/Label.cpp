@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwctype>
+#include <memory>
 
 #include "buildslave_assert.h"
 #define ASSERT_FILE BUILDSLAVE_PATH( L"vgui2\\controls\\Label.cpp" )
@@ -981,8 +982,14 @@ void Label::ApplySettings( KeyValues* settings )
 void Label::GetSettings( KeyValues* settings )
 {
 	Panel::GetSettings( settings );
-	char buffer[256];
-	_textImage->GetUnlocalizedText( buffer, 255 );
+	// Holds any labelText TextImage keeps: up to 32766 wide characters, each at most 4 UTF-8 bytes.
+	constexpr int LabelTextWideCharacters = 32766;
+	constexpr int Utf8BytesPerWideCharacter = 4;
+	constexpr int LabelTextBytes = LabelTextWideCharacters * Utf8BytesPerWideCharacter + 1;
+	std::unique_ptr<char[]> labelText( new char[LabelTextBytes] );
+	char* buffer = labelText.get();
+	buffer[0] = '\0';
+	_textImage->GetUnlocalizedText( buffer, LabelTextBytes );
 	const char* text = _strnicmp( buffer, "#var_", 5 ) == 0 ? buffer + 5 : buffer;
 	settings->SetString( "labelText", text );
 	const char* alignment;

@@ -49,6 +49,18 @@ void FooDefaultScrollBarIntChangeSignal::intChanged( int, Panel* )
 	_scrollBar->fireIntChangeSignal();
 }
 
+// The new part is added before the old one goes, so it may have been a child of the old one. An old part
+// that is not a child of the bar, as in a copied ScrollBar, is not touched.
+void RemovePart( ScrollBar* scrollBar, Panel* part )
+{
+	if ( part == NULL || part->getParent() != scrollBar )
+	{
+		return;
+	}
+
+	scrollBar->removeChild( part );
+}
+
 }
 
 namespace vgui
@@ -134,6 +146,12 @@ bool ScrollBar::hasFullRange()
 
 Button* ScrollBar::getButton( int index )
 {
+	constexpr int buttonCount = static_cast<int>( sizeof( _button ) / sizeof( _button[0] ) );
+	if ( index < 0 || index >= buttonCount )
+	{
+		return NULL;
+	}
+
 	return _button[index];
 }
 
@@ -186,29 +204,35 @@ void ScrollBar::validate()
 	setSize( wide, tall );
 }
 
+// Setting the current part again would add a second relay, so it does nothing.
 void ScrollBar::setSlider( Slider* slider )
 {
-	if ( _slider != NULL )
+	if ( slider == NULL || slider == _slider )
 	{
-		removeChild( _slider );
+		return;
 	}
 
+	Slider* old = _slider;
 	_slider = slider;
 	addChild( _slider );
 	_slider->addIntChangeSignal( new FooDefaultScrollBarIntChangeSignal( this ) );
+	RemovePart( this, old );
 	validate();
 }
 
 void ScrollBar::setButton( Button* button, int index )
 {
-	if ( _button[index] != NULL )
+	constexpr int buttonCount = static_cast<int>( sizeof( _button ) / sizeof( _button[0] ) );
+	if ( index < 0 || index >= buttonCount || button == NULL || button == _button[0] || button == _button[1] )
 	{
-		removeChild( _button[index] );
+		return;
 	}
 
+	Button* old = _button[index];
 	_button[index] = button;
 	addChild( button );
 	button->addActionSignal( new FooDefaultButtonSignal( this, index ) );
+	RemovePart( this, old );
 	validate();
 }
 
@@ -228,10 +252,11 @@ void ScrollBar::doButtonPressed( int buttonIndex )
 	_slider->setValue( value );
 }
 
+// setSlider already relays the slider's changes to fireIntChangeSignal; one more relay per signal would
+// call every signal once per relay.
 void ScrollBar::addIntChangeSignal( IntChangeSignal* s )
 {
 	_intChangeSignalDar.putElement( s );
-	_slider->addIntChangeSignal( new FooDefaultScrollBarIntChangeSignal( this ) );
 }
 
 void ScrollBar::fireIntChangeSignal()

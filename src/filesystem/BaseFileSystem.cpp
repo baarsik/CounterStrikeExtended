@@ -586,7 +586,12 @@ void CBaseFileSystem::Close( FileHandle_t file )
 	if ( !fh->m_pFile )
 	{
 		Warning( FILESYSTEM_WARNING, "FS:  Tried to Close NULL file pointer inside valid file handle!\n" );
-		return;
+		// Only a pack whose stream failed to open or prepare has no stream; nothing borrows it, so release it.
+		if ( !fh->m_bPack )
+		{
+			delete fh;
+			return;
+		}
 	}
 
     if (fh->m_bPack) {
@@ -1144,6 +1149,11 @@ bool CBaseFileSystem::AddPackFileFromPath( const char* pPath, const char* pakfil
 	sp->m_lPackFileTime = GetFileTime( pakfile );
 	sp->m_hPackFile = new CFileHandle;
 	sp->m_hPackFile->m_pFile = Trace_FOpen( fullpath, "rb", false );
+	if ( !sp->m_hPackFile->m_pFile )
+	{
+		m_SearchPaths.Remove( size );
+		return false;
+	}
 
 	long long headeroffset = 0;
 
@@ -1168,8 +1178,10 @@ bool CBaseFileSystem::AddPackFileFromPath( const char* pPath, const char* pakfil
 		return true;
 	}
 
-	// Failed for some reason, ignore it
+	// Failed for some reason, ignore it. Removing the search path releases the handle; clear the closed stream so
+	// that release does not close it again.
 	Trace_FClose( sp->m_hPackFile->m_pFile );
+	sp->m_hPackFile->m_pFile = NULL;
 	m_SearchPaths.Remove( size );
 	return false;
 }
@@ -1394,6 +1406,34 @@ const char* CBaseFileSystem::SearchPakFile( const char* pWildCard, int currentSe
 	return NULL;
 }
 
+// A directory registered under several path IDs is enumerated once: the search skips it when an earlier path the
+// same search covers names the same directory.
+bool CBaseFileSystem::IsDuplicateFindDirectory( int searchPath, int limitedPathID ) const
+{
+	const CSearchPath& current = m_SearchPaths[searchPath];
+	if ( current.m_bIsPackFile )
+	{
+		return false;
+	}
+
+	for ( int i = 0; i < searchPath; i++ )
+	{
+		const CSearchPath& previous = m_SearchPaths[i];
+		if ( limitedPathID != -1 && previous.m_PathID != limitedPathID )
+		{
+			continue;
+		}
+
+		// Registration already normalizes separators, case and the trailing separator.
+		if ( !previous.m_bIsPackFile && previous.m_Path == current.m_Path )
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
 const char* CBaseFileSystem::FindFirst( const char* pWildCard, FileFindHandle_t* pHandle, const char* pathID )
 {
 	ASSERT_AT( pWildCard, 1450 );
@@ -1424,6 +1464,11 @@ const char* CBaseFileSystem::FindFirst( const char* pWildCard, FileFindHandle_t*
 		else
 		{
 			pFindData->limitedPathID = -1;
+		}
+
+		if ( IsDuplicateFindDirectory( pFindData->currentSearchPathID, pFindData->limitedPathID ) )
+		{
+			continue;
 		}
 
 		const char* fileName = FindFirstHelper( pWildCard, pHandle, pFindData->currentSearchPathID, pFindData );
@@ -1552,16 +1597,26 @@ bool CBaseFileSystem::FindNextFileHelper( FindData_t* pFindData )
 
 	while ( pFindData->currentSearchPathID < m_SearchPaths.Count() )
 	{
-		if ( pFindData->limitedPathID != -1 &&
-			 m_SearchPaths[pFindData->currentSearchPathID].m_PathID != pFindData->limitedPathID )
-			return false;
+		// Paths under another ID can sit between paths of the limited ID, so skip them rather than stop
+		if ( ( pFindData->limitedPathID != -1 &&
+			   m_SearchPaths[pFindData->currentSearchPathID].m_PathID != pFindData->limitedPathID ) ||
+			 IsDuplicateFindDirectory( pFindData->currentSearchPathID, pFindData->limitedPathID ) )
+		{
+			pFindData->currentSearchPathID++;
+			continue;
+		}
 
 		if ( m_SearchPaths[pFindData->currentSearchPathID].m_bIsPackFile )
 		{
 			const char* file = SearchPakFile( pFindData->wildCardString.Base(), pFindData->currentSearchPathID, true );
 			if ( file )
 			{
-				strcpy( pFindData->findData.cFileName, strrchr( file, CORRECT_PATH_SEPARATOR ) + 1 );
+				const char* pFileNameNoPath = strrchr( file, CORRECT_PATH_SEPARATOR );
+				if ( pFileNameNoPath )
+				{
+					file = pFileNameNoPath + 1;
+				}
+				strcpy( pFindData->findData.cFileName, file );
 				FixSlashes( pFindData->findData.cFileName );
 				return true;
 			}

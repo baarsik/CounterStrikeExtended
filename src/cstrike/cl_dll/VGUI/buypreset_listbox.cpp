@@ -11,6 +11,11 @@
 
 using namespace vgui2;
 
+// unscaled layout metrics; scaled to the current proportional state in PerformLayout
+constexpr int ScrollbarBaseSize = 18;
+constexpr int DefaultHeightBase = 24;
+constexpr int PanelBufferBase = 5;
+
 BuyPresetListBox::BuyPresetListBox( Panel* parent, const char* panelName ) : Panel( parent, panelName )
 {
 	m_visibleIndex = 0;
@@ -24,25 +29,9 @@ BuyPresetListBox::BuyPresetListBox( Panel* parent, const char* panelName ) : Pan
 	m_pPanelEmbedded->SetBounds( 0, 0, 20, 20 );
 	m_pPanelEmbedded->SetPaintBackgroundEnabled( false );
 	m_pPanelEmbedded->SetPaintBorderEnabled( false );
-	if ( IsProportional() )
-	{
-		int baseWide, baseTall, wide, tall;
-		surface()->GetProportionalBase( baseWide, baseTall );
-		surface()->GetScreenSize( wide, tall );
-		long double scale = (long double)wide / baseWide;
-		float scrollbarSize = (float)( 18 * scale );
-		float defaultHeight = (float)( 24 * scale );
-		float panelBuffer = (float)( 5 * scale );
-		m_iScrollbarSize = (int)scrollbarSize;
-		m_iDefaultHeight = (int)defaultHeight;
-		m_iPanelBuffer = (int)panelBuffer;
-	}
-	else
-	{
-		m_iScrollbarSize = 18;
-		m_iDefaultHeight = 24;
-		m_iPanelBuffer = 5;
-	}
+	m_iScrollbarSize = ScrollbarBaseSize;
+	m_iDefaultHeight = DefaultHeightBase;
+	m_iPanelBuffer = PanelBufferBase;
 }
 
 BuyPresetListBox::~BuyPresetListBox()
@@ -154,6 +143,10 @@ int BuyPresetListBox::computeVPixelsNeeded()
 
 void BuyPresetListBox::PerformLayout()
 {
+	// recompute from the base sizes so proportional, resolution and scheme changes are picked up
+	m_iScrollbarSize = GetProportionalScaledValue( ScrollbarBaseSize );
+	m_iDefaultHeight = GetProportionalScaledValue( DefaultHeightBase );
+	m_iPanelBuffer = GetProportionalScaledValue( PanelBufferBase );
 	int wide, tall;
 	GetSize( wide, tall );
 	int pixels = computeVPixelsNeeded();

@@ -95,6 +95,20 @@ void *Mem_Calloc(int count, std::size_t size) {
     }
     return memory;
 }
+void *Mem_Realloc(void *memory, std::size_t size) {
+    if (allocationAttempt++ == failAllocation || size > FixtureAllocationLimit) {
+        return nullptr;
+    }
+    if (memory && allocations.find(memory) == allocations.end()) {
+        std::abort();
+    }
+    void *grown = std::realloc(memory, size);
+    if (grown) {
+        allocations.erase(memory);
+        allocations[grown] = size;
+    }
+    return grown;
+}
 void Mem_Free(void *memory) {
     if (memory) {
         if (allocations.erase(memory) != 1) {

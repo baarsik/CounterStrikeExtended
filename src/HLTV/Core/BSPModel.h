@@ -48,22 +48,23 @@ public:
 	virtual int TruePointContents( float* point ) override;
 
 private:
-	void LoadTextures( lump_t* l );
-	void LoadEdges( lump_t* l );
+	bool LoadTextures( lump_t* l );
+	bool LoadEdges( lump_t* l );
 	bool LoadFromBuffer( unsigned int* buffer, int length, const char* name );
-	void LoadLeafs( lump_t* l );
-	void LoadNodes( lump_t* l );
-	void LoadVisibility( lump_t* l );
-	void LoadPlanes( lump_t* l );
-	void LoadVertexes( lump_t* l );
-	void LoadTexinfo( lump_t* l );
-	void LoadClipnodes( lump_t* l );
-	void LoadMarksurfaces( lump_t* l );
-	void LoadFaces( lump_t* l );
-	void LoadLighting( lump_t* l );
-	void LoadEntities( lump_t* l );
-	void LoadSurfedges( lump_t* l );
-	void LoadSubmodels( lump_t* l );
+	bool FailLoad( unsigned int* buffer );
+	bool LoadLeafs( lump_t* l );
+	bool LoadNodes( lump_t* l );
+	bool LoadVisibility( lump_t* l );
+	bool LoadPlanes( lump_t* l );
+	bool LoadVertexes( lump_t* l );
+	bool LoadTexinfo( lump_t* l );
+	bool LoadClipnodes( lump_t* l );
+	bool LoadMarksurfaces( lump_t* l );
+	bool LoadFaces( lump_t* l );
+	bool LoadLighting( lump_t* l );
+	bool LoadEntities( lump_t* l );
+	bool LoadSurfedges( lump_t* l );
+	bool LoadSubmodels( lump_t* l );
 
 	int HullPointContents( hull_t* hull, int num, const vec_t* point );
 	bool RecursiveHullCheck( hull_t* hull, int num, float p1f, float p2f, vec_t* p1, vec_t* p2, trace_t* trace );

@@ -199,6 +199,15 @@ void TruncatedBufferStops(const char* text, const char* message) {
     root->deleteThis();
 }
 
+void QuotedBracesAreValues() {
+    // Saved "{" and "}" strings are quoted, so they must read back as values rather than block delimiters.
+    KeyValues* root = LoadExact("root { open \"{\" close \"}\" after \"1\" }");
+    Check(std::strcmp(root->GetString("open", ""), "{") == 0, "A quoted opening brace was not read as a value");
+    Check(std::strcmp(root->GetString("close", ""), "}") == 0, "A quoted closing brace was not read as a value");
+    Check(std::strcmp(root->GetString("after", ""), "1") == 0, "A quoted brace ended the block");
+    root->deleteThis();
+}
+
 void LongPathSegmentFits() {
     // A segment longer than the reader's 256-byte name buffer is cut to fit it.
     constexpr std::size_t LongSegmentLength = 300;
@@ -241,6 +250,8 @@ int main(int argc, char** argv) {
         TruncatedBufferStops("root { a \"1\" /", "A slash at the end was not stopped");
         TruncatedBufferStops("root { a \"1\" b", "A key without a value was not stopped");
         CheckReleased("Truncated buffers leaked");
+        QuotedBracesAreValues();
+        CheckReleased("Quoted brace values leaked");
     }
     if (test == "findkey" || test == "all") {
         LongPathSegmentFits();

@@ -123,39 +123,17 @@ private:
 
     // Values Steam last accepted, by key. Each write is a blocking call into the Steam client.
     std::map<std::string, std::string> m_RichPresence;
-	CCallback<CSteam3Client, ClientGameServerDeny_t, false> m_CallbackClientGameServerDeny;
-	CCallback<CSteam3Client, GameServerChangeRequested_t, false> m_CallbackGameServerChangeRequested;
-	CCallback<CSteam3Client, GameOverlayActivated_t, false> m_CallbackGameOverlayActivated;
+    void RegisterCallbacks();
+    void UnregisterCallbacks();
 
-	struct CCallbackInternal_OnNewUrlLaunchParameters : private CCallbackImpl<sizeof( NewUrlLaunchParameters_t )>
-	{
-		CCallbackInternal_OnNewUrlLaunchParameters()
-		{
-			SteamAPI_RegisterCallback( this, NewUrlLaunchParameters_t::k_iCallback );
-		}
-
-		~CCallbackInternal_OnNewUrlLaunchParameters() override;
-
-	private:
-		void Run( void* pvParam ) override;
-	};
-
-	struct CCallbackInternal_OnGameRichPresenceJoinRequested
-		: private CCallbackImpl<sizeof( GameRichPresenceJoinRequested_t )>
-	{
-		CCallbackInternal_OnGameRichPresenceJoinRequested()
-		{
-			SteamAPI_RegisterCallback( this, GameRichPresenceJoinRequested_t::k_iCallback );
-		}
-
-		~CCallbackInternal_OnGameRichPresenceJoinRequested() override;
-
-	private:
-		void Run( void* pvParam ) override;
-	};
-
-	CCallbackInternal_OnNewUrlLaunchParameters m_steamcallback_OnNewUrlLaunchParameters;
-	CCallbackInternal_OnGameRichPresenceJoinRequested m_steamcallback_OnGameRichPresenceJoinRequested;
+    // Registered only while SteamAPI is initialized, so an engine unloaded for an in-process
+    // restart leaves no callbacks in the Steam client that point into it.
+    CCallbackManual<CSteam3Client, ClientGameServerDeny_t> m_CallbackClientGameServerDeny;
+    CCallbackManual<CSteam3Client, GameServerChangeRequested_t> m_CallbackGameServerChangeRequested;
+    CCallbackManual<CSteam3Client, GameOverlayActivated_t> m_CallbackGameOverlayActivated;
+    CCallbackManual<CSteam3Client, NewUrlLaunchParameters_t> m_CallbackNewUrlLaunchParameters;
+    CCallbackManual<CSteam3Client, GameRichPresenceJoinRequested_t> m_CallbackGameRichPresenceJoinRequested;
+    bool m_bCallbacksRegistered = false;
 };
 
 CSteam3Server*	Steam3Server();

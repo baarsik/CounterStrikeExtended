@@ -814,6 +814,16 @@ CHud::~CHud()
 	g_ShellQueue.Update( 99999 );
 }
 
+// The engine allocates the hud.txt list, so release it while the engine is still loaded.
+void CHud::FreeSpriteList()
+{
+	if ( m_pSpriteList )
+	{
+		gEngfuncs.COM_FreeFile( m_pSpriteList );
+		m_pSpriteList = NULL;
+	}
+}
+
 void CHud::AddHudElem( CHudBase* element )
 {
 	if ( !element )

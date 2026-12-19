@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "CreateMultiplayerGameGameplayPage.h"
+#include "ConsoleCommandText.h"
 #include "PanelListPanel.h"
 #include "ScriptObject.h"
 
@@ -41,62 +42,6 @@ public:
 	void WriteFileHeader( FileHandle_t file ) override;
 	void WriteScriptHeader( FileHandle_t file ) override;
 };
-
-static void SanitizeToAscii( char* destination, int destinationSize, const char* text )
-{
-	const unsigned char* source = (const unsigned char*)text;
-	const unsigned char* sourceEnd = source + strlen( text );
-	char* end = destination + destinationSize - 1;
-
-	while ( source != sourceEnd && destination != end )
-	{
-		unsigned char first = *source;
-		unsigned int glyph;
-		if ( first < 0x80 )
-		{
-			glyph = first;
-			++source;
-		}
-		else if ( first < 0xC0 )
-		{
-			do
-			{
-				++source;
-			}
-			while ( source < sourceEnd && ( *source & 0xC0 ) == 0x80 );
-			continue;
-		}
-		else
-		{
-			int length = sizeof( unsigned int ) * CHAR_BIT;
-			if ( first != 0xFF )
-			{
-				length = 0;
-				for ( unsigned int mask = 0x80; first & mask; mask >>= 1 )
-					++length;
-			}
-			if ( sourceEnd - source < length )
-				break;
-
-			if ( first < 0xE0 )
-				glyph = ( ( first & 0x1F ) << 6 ) | ( source[1] & 0x3F );
-			else if ( first < 0xF0 )
-				glyph = ( ( first & 0x0F ) << 12 ) | ( ( source[1] & 0x3F ) << 6 ) | ( source[2] & 0x3F );
-			else if ( first < 0xF8 )
-			{
-				glyph = ( ( first & 7 ) << 18 ) | ( ( source[1] & 0x3F ) << 12 ) |
-					( ( source[2] & 0x3F ) << 6 ) | ( source[3] & 0x3F );
-			}
-			else
-				glyph = 0xFFFD;
-			source += length;
-		}
-
-		if ( glyph < 0x80 )
-			*destination++ = (char)first;
-	}
-	*destination = 0;
-}
 
 //-----------------------------------------------------------------------------
 // Purpose: Constructor
@@ -146,8 +91,8 @@ const char* CCreateMultiplayerGameGameplayPage::GetValue( const char* cvarName, 
 		const char* value = defaultValue;
 		if ( item->pControl->RequestInfo( data ) )
 			value = data->GetString( "text", defaultValue );
-		strncpy( buffer, value, sizeof( buffer ) - 1 );
-		buffer[sizeof( buffer ) - 1] = 0;
+		// The text is UTF-8; a value that does not fit ends at a whole character
+		UTIL_CopyUtf8Prefix( buffer, sizeof( buffer ), value );
 		data->deleteThis();
 		return buffer;
 	}
@@ -273,25 +218,17 @@ void CCreateMultiplayerGameGameplayPage::LoadGameOptionsList()
 
 	CScriptObject* object = m_pDescription->pObjList;
 	vgui2::Panel* parent = m_pOptionsList;
-	char personaName[128] = { 0 };
-	char hostName[256];
-	if ( SteamFriends() && SteamFriends()->GetPersonaName() )
-	{
-		SanitizeToAscii( personaName, sizeof( personaName ), SteamFriends()->GetPersonaName() );
-		if ( !personaName[0] || !strlen( personaName ) )
-		{
-			strncpy( personaName, "Someone", sizeof( personaName ) - 1 );
-			personaName[sizeof( personaName ) - 1] = 0;
-		}
-		for ( size_t length = strlen( personaName ); length && personaName[length - 1] == ' '; --length )
-			personaName[length - 1] = 0;
-	}
-#ifdef _WIN32
-	_snprintf( hostName, sizeof( hostName ) - 1, "%s's Server", personaName );
-#else
-	snprintf( hostName, sizeof( hostName ) - 1, "%s's Server", personaName );
-#endif
-	hostName[sizeof( hostName ) - 1] = 0;
+    // The default hostname keeps the UTF-8 Steam name, cut at a whole character so the suffix fits
+    char hostName[256];
+    const char* personaName = SteamFriends() ? SteamFriends()->GetPersonaName() : NULL;
+    if ( !personaName || !personaName[0] )
+    {
+        personaName = "Someone";
+    }
+    constexpr char hostNameSuffix[] = "'s Server";
+    const size_t nameBytes = UTIL_CopyUtf8Prefix( hostName, sizeof( hostName ) - sizeof( hostNameSuffix ) + 1,
+        personaName );
+    memcpy( hostName + nameBytes, hostNameSuffix, sizeof( hostNameSuffix ) );
 
 	for ( ; object; object = object->pNext )
 	{
@@ -312,6 +249,10 @@ void CCreateMultiplayerGameGameplayPage::LoadGameOptionsList()
 		{
 			vgui2::TextEntry* entry = new vgui2::TextEntry( item, "DescEdit" );
             const bool hostNameField = !strcmp(object->cvarname, "hostname");
+            if (hostNameField) {
+                // Server names are UTF-8; quotes and line breaks are removed when the server starts
+                entry->SetAllowNonAsciiCharacters(true);
+            }
             entry->InsertString(hostNameField ? hostName : DisplayedScriptValue(*object).c_str());
 			item->pControl = entry;
 			break;

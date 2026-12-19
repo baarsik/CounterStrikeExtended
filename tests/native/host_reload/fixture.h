@@ -115,6 +115,7 @@ inline std::vector<std::string> events;
 inline std::string recentSave = "slot";
 inline bool headerValid = true;
 inline bool spawnSucceeds = true;
+inline bool mapLoads = true;
 inline int allocations = 0;
 inline int retirements = 0;
 inline int entityCallbacks = 0;
@@ -216,10 +217,11 @@ inline void SV_ActivateServer(int runPhysics) {
     ++activations;
     sv.active = true;
 }
-inline void Host_Map(qboolean demo, char *, char *map, qboolean loadGame) {
+inline bool Host_Map(qboolean demo, char *, char *map, qboolean loadGame) {
     check(!demo && loadGame && std::strcmp(map, "saved") == 0, "successful load map changed");
     ++mapped;
     events.emplace_back("load saved map");
+    return mapLoads;
 }
 inline void Host_ShutdownServer(qboolean) {
     // Outside the reproducer: the fallback has sv.active=false, so this leaf is never reached there.

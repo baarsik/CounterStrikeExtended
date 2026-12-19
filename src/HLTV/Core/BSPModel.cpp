@@ -182,7 +182,7 @@ void BSPModel::Clear()
 	currentLeaf = NULL;
 }
 
-void BSPModel::LoadTextures( lump_t* l )
+bool BSPModel::LoadTextures( lump_t* l )
 {
 	int* header;
 	int num;
@@ -198,7 +198,7 @@ void BSPModel::LoadTextures( lump_t* l )
 	if ( l->filelen == 0 )
 	{
 		model.textures = NULL;
-		return;
+		return true;
 	}
 
 	header = (int*)( mod_base + l->fileofs );
@@ -207,7 +207,10 @@ void BSPModel::LoadTextures( lump_t* l )
 	model.numtextures = num;
 	model.textures = (texture_t**)Mem_ZeroMalloc( sizeof( *model.textures ) * num );
 	if ( model.textures == NULL )
+	{
 		m_System->Errorf( "BSPModel::LoadTextures: not enough memory to load planes from %s", model.name );
+		return false;
+	}
 
 	for ( i = 0; i < header[0]; i++ )
 	{
@@ -227,11 +230,16 @@ void BSPModel::LoadTextures( lump_t* l )
 		if ( ( ( width | height ) & 0xF ) != 0 )
 		{
 			m_System->Errorf( "Texture %s is not 16 aligned", mt->name );
-			width = mt->width;
-			height = mt->height;
+			return false;
 		}
 
 		tex = (char*)Mem_ZeroMalloc( 85 * ( ( width * height ) >> 6 ) + 66 );
+		if ( tex == NULL )
+		{
+			m_System->Errorf( "BSPModel::LoadTextures: not enough memory to load textures from %s", model.name );
+			return false;
+		}
+
 		model.textures[i] = (texture_t*)tex;
 		memcpy( tex, mt->name, 16 );
 		if ( strchr( tex, '~' ) != NULL )
@@ -242,6 +250,8 @@ void BSPModel::LoadTextures( lump_t* l )
 		out->height = mt->height;
 		m_System->Printf( "Texture: %s %i,%i\n", tex, out->width, out->height );
 	}
+
+	return true;
 }
 
 int BSPModel::TruePointContents( vec_t* p )
@@ -319,7 +329,7 @@ int PM_HullPointContents( hull_t* hull, int num, vec_t* p )
 	}
 }
 
-void BSPModel::LoadLeafs( lump_t* l )
+bool BSPModel::LoadLeafs( lump_t* l )
 {
 	dleaf_t* in;
 	mleaf_t* out;
@@ -330,12 +340,18 @@ void BSPModel::LoadLeafs( lump_t* l )
 
 	in = (dleaf_t*)( mod_base + l->fileofs );
 	if ( l->filelen % sizeof( *in ) != 0 )
+	{
 		m_System->Errorf( "BSPModel::LoadLeafs: funny lump size in %s", model.name );
+		return false;
+	}
 
 	count = l->filelen / sizeof( *in );
 	out = (mleaf_t*)Mem_ZeroMalloc( count * sizeof( mleaf_t ) );
 	if ( out == NULL )
+	{
 		m_System->Errorf( "BSPModel::LoadLeafs: not enough memory to load leafs from %s", model.name );
+		return false;
+	}
 
 	model.leafs = out;
 	model.numleafs = count;
@@ -361,6 +377,8 @@ void BSPModel::LoadLeafs( lump_t* l )
 		for ( j = 0; j < 4; j++ )
 			out->ambient_sound_level[j] = in->ambient_level[j];
 	}
+
+	return true;
 }
 
 void BSPModel::SetParent( mnode_t* node, mnode_t* parent )
@@ -373,7 +391,7 @@ void BSPModel::SetParent( mnode_t* node, mnode_t* parent )
 	SetParent( node->children[1], node );
 }
 
-void BSPModel::LoadNodes( lump_t* l )
+bool BSPModel::LoadNodes( lump_t* l )
 {
 	dnode_t* in;
 	mnode_t* out;
@@ -384,14 +402,17 @@ void BSPModel::LoadNodes( lump_t* l )
 
 	in = (dnode_t*)( mod_base + l->fileofs );
 	if ( l->filelen % sizeof( *in ) != 0 )
+	{
 		m_System->Errorf( "BSPModel::LoadNodes: funny lump size in %s", model.name );
+		return false;
+	}
 
 	count = l->filelen / sizeof( *in );
 	out = (mnode_t*)Mem_ZeroMalloc( count * sizeof( mnode_t ) );
 	if ( out == NULL )
 	{
 		m_System->Errorf( "BSPModel::LoadNodes: not enough memory to load nodes from %s", model.name );
-		return;
+		return false;
 	}
 
 	model.nodes = out;
@@ -420,6 +441,8 @@ void BSPModel::LoadNodes( lump_t* l )
 
 	if ( count != 0 )
 		SetParent( model.nodes, NULL );
+
+	return true;
 }
 
 unsigned char* BSPModel::LeafPVS( mleaf_t* leaf )
@@ -640,7 +663,7 @@ bool BSPModel::InPVS( vec_t* point )
 	return PVSNode( model.nodes, mins, maxs ) != NULL;
 }
 
-void BSPModel::LoadPlanes( lump_t* l )
+bool BSPModel::LoadPlanes( lump_t* l )
 {
 	int count;
 	dplane_t* in;
@@ -653,7 +676,7 @@ void BSPModel::LoadPlanes( lump_t* l )
 	if ( l->filelen % sizeof( dplane_t ) != 0 )
 	{
 		m_System->Errorf( "BSPModel::LoadPlanes: funny lump size in %s", model.name );
-		return;
+		return false;
 	}
 
 	in = (dplane_t*)( mod_base + l->fileofs );
@@ -661,6 +684,7 @@ void BSPModel::LoadPlanes( lump_t* l )
 	if ( out == NULL )
 	{
 		m_System->Errorf( "BSPModel::LoadPlanes: not enough memory to load planes from %s", model.name );
+		return false;
 	}
 
 	model.planes = out;
@@ -679,27 +703,30 @@ void BSPModel::LoadPlanes( lump_t* l )
 		out->type = (unsigned char)LittleLong( in->type );
 		out->signbits = (byte)bits;
 	}
+
+	return true;
 }
 
-void BSPModel::LoadVisibility( lump_t* l )
+bool BSPModel::LoadVisibility( lump_t* l )
 {
 	unsigned char* out;
 
 	if ( l->filelen == 0 )
 	{
 		model.visdata = NULL;
-		return;
+		return true;
 	}
 
 	out = (unsigned char*)Mem_ZeroMalloc( l->filelen );
 	model.visdata = out;
 	if ( out == NULL )
 	{
-		m_System->Errorf( "BSPModel::LoadPlanes: not enough memory to load planes from %s", model.name );
-		return;
+		m_System->Errorf( "BSPModel::LoadVisibility: not enough memory to load visibility from %s", model.name );
+		return false;
 	}
 
 	memcpy( out, mod_base + l->fileofs, l->filelen );
+	return true;
 }
 
 void BSPModel::GetDimension( vec_t* min, vec_t* max )
@@ -732,7 +759,7 @@ void BSPModel::GetDimension( vec_t* min, vec_t* max )
 	}
 }
 
-void BSPModel::LoadVertexes( lump_t* l )
+bool BSPModel::LoadVertexes( lump_t* l )
 {
 	unsigned int filelen;
 	unsigned char* in;
@@ -745,11 +772,17 @@ void BSPModel::LoadVertexes( lump_t* l )
 	if ( filelen != 12 * ( filelen / 12 ) )
 	{
 		m_System->Errorf( "BSPModel::LoadVertexes: funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen / 12;
 	out = (mvertex_t*)Mem_ZeroMalloc( sizeof( *out ) * count );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadVertexes: not enough memory to load vertexes from %s", model.name );
+		return false;
+	}
+
 	model.numvertexes = count;
 	model.vertexes = out;
 	for ( i = 0; i < count; i++, in += 12, out++ )
@@ -758,6 +791,8 @@ void BSPModel::LoadVertexes( lump_t* l )
 		out->position[1] = LittleFloat( *(float*)( in + 4 ) );
 		out->position[2] = LittleFloat( *(float*)( in + 8 ) );
 	}
+
+	return true;
 }
 
 static int BSPPlaneIndex(const mplane_t* plane, const mplane_t* planes, int count) {
@@ -790,6 +825,14 @@ void BSPModel::MakeHull0()
 	count = model.numnodes;
 	in = model.nodes;
 	out = (dclipnode_t*)Mem_ZeroMalloc( sizeof( *out ) * count );
+	if ( out == NULL )
+	{
+		model.hulls[0].lastclipnode = -1;
+		char error[] = "BSPModel::MakeHull0: not enough memory to load hull from %s";
+		m_System->Errorf( error, model.name );
+		return;
+	}
+
 	model.hulls[0].clipnodes = out;
 	model.hulls[0].planes = model.planes;
 	model.hulls[0].firstclipnode = 0;
@@ -849,7 +892,11 @@ bool BSPModel::RecursiveHullCheck( hull_t* hull, int num, float p1f, float p2f, 
 	}
 
 	if ( num < hull->firstclipnode || num > hull->lastclipnode || hull->planes == NULL )
+	{
+		// The hull has no such node; leave the trace unobstructed
 		m_System->Errorf( "BSPModel::RecursiveHullCheck: bad node number" );
+		return true;
+	}
 
 	node = &hull->clipnodes[num];
 	plane = &hull->planes[node->planenum];
@@ -954,7 +1001,11 @@ int BSPModel::HullPointContents( hull_t* hull, int num, const vec_t* p )
 	while ( num >= 0 )
 	{
 		if ( num < hull->firstclipnode || num > hull->lastclipnode )
+		{
+			// The hull has no such node; report open space
 			m_System->Errorf( "BSPModel::HullPointContents: bad node number" );
+			return CONTENTS_EMPTY;
+		}
 
 		node = &hull->clipnodes[num];
 		plane = &hull->planes[node->planenum];
@@ -967,7 +1018,7 @@ int BSPModel::HullPointContents( hull_t* hull, int num, const vec_t* p )
 	return num;
 }
 
-void BSPModel::LoadEdges( lump_t* l )
+bool BSPModel::LoadEdges( lump_t* l )
 {
 	unsigned int filelen;
 	short* in;
@@ -980,11 +1031,17 @@ void BSPModel::LoadEdges( lump_t* l )
 	if ( ( filelen & 3 ) != 0 )
 	{
 		m_System->Errorf( "BSPModel::LoadEdges funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen >> 2;
 	out = (medge_t*)Mem_ZeroMalloc( sizeof( *out ) * ( count + 1 ) );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadEdges: not enough memory to load edges from %s", model.name );
+		return false;
+	}
+
 	model.numedges = count;
 	model.edges = out;
 	for ( i = 0; i < count; i++, in += 2, out++ )
@@ -992,9 +1049,11 @@ void BSPModel::LoadEdges( lump_t* l )
 		out->v[0] = LittleShort( in[0] );
 		out->v[1] = LittleShort( in[1] );
 	}
+
+	return true;
 }
 
-void BSPModel::LoadSurfedges( lump_t* l )
+bool BSPModel::LoadSurfedges( lump_t* l )
 {
 	unsigned int filelen;
 	int count;
@@ -1006,19 +1065,27 @@ void BSPModel::LoadSurfedges( lump_t* l )
 	if ( ( filelen & 3 ) != 0 )
 	{
 		m_System->Errorf( "BSPModel::LoadSurfedges; funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen >> 2;
 	out = (int*)Mem_ZeroMalloc( sizeof( *out ) * count );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadSurfedges: not enough memory to load surfedges from %s", model.name );
+		return false;
+	}
+
 	model.numsurfedges = count;
 	model.surfedges = out;
 	in = mod_base + l->fileofs;
 	for ( i = 0; i < count; i++ )
 		out[i] = LittleLong( *(int*)( in + 4 * i ) );
+
+	return true;
 }
 
-void BSPModel::LoadEntities( lump_t* l )
+bool BSPModel::LoadEntities( lump_t* l )
 {
 	char* ents;
 	char* data;
@@ -1026,22 +1093,30 @@ void BSPModel::LoadEntities( lump_t* l )
 	if ( l->filelen == 0 )
 	{
 		model.entities = NULL;
-		return;
+		return true;
 	}
 
-	ents = (char*)malloc( l->filelen );
+	// The lump need not end with a terminator; parsing stops at the one added here.
+	ents = (char*)malloc( l->filelen + 1 );
+	if ( ents == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadEntities: not enough memory to load entities from %s", model.name );
+		return false;
+	}
+
 	model.entities = ents;
 	memcpy( ents, mod_base + l->fileofs, l->filelen );
+	ents[l->filelen] = '\0';
 
 	data = COM_Parse( ents );
 	if ( *data == 0 || com_token[0] == '}' )
-		return;
+		return true;
 
 	while ( strcmp( com_token, "wad" ) != 0 )
 	{
 		data = COM_Parse( data );
 		if ( *data == 0 || com_token[0] == '}' )
-			return;
+			return true;
 	}
 
 	COM_Parse( data );
@@ -1050,24 +1125,32 @@ void BSPModel::LoadEntities( lump_t* l )
 #else
 	m_wadpath = strdup( com_token );
 #endif
+	return true;
 }
 
-void BSPModel::LoadLighting( lump_t* l )
+bool BSPModel::LoadLighting( lump_t* l )
 {
 	color24* out;
 
 	if ( l->filelen == 0 )
 	{
 		model.lightdata = NULL;
-		return;
+		return true;
 	}
 
 	out = (color24*)malloc( l->filelen );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadLighting: not enough memory to load lighting from %s", model.name );
+		return false;
+	}
+
 	model.lightdata = out;
 	memcpy( out, mod_base + l->fileofs, l->filelen );
+	return true;
 }
 
-void BSPModel::LoadFaces( lump_t* l )
+bool BSPModel::LoadFaces( lump_t* l )
 {
 	unsigned int filelen;
 	dface_t* in;
@@ -1082,11 +1165,17 @@ void BSPModel::LoadFaces( lump_t* l )
 	if ( filelen != 20 * ( filelen / 20 ) )
 	{
 		m_System->Errorf( "BSPModel::LoadFaces: funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen / 20;
 	out = (msurface_t*)malloc( sizeof( *out ) * count );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadFaces: not enough memory to load faces from %s", model.name );
+		return false;
+	}
+
 	model.surfaces = out;
 	model.numsurfaces = count;
 	for ( i = 0; i < count; i++, in++, out++ )
@@ -1101,7 +1190,15 @@ void BSPModel::LoadFaces( lump_t* l )
 			out->flags |= SURF_PLANEBACK;
 
 		out->plane = &model.planes[planenum];
-		out->texinfo = &model.texinfo[(short)LittleShort( in->texinfo )];
+		// The texture name is read through the texinfo below
+		const int texinfo = (short)LittleShort( in->texinfo );
+		if ( texinfo < 0 || texinfo >= model.numtexinfo )
+		{
+			m_System->Errorf( "BSPModel::LoadFaces: bad texinfo number in %s", model.name );
+			return false;
+		}
+
+		out->texinfo = &model.texinfo[texinfo];
 		out->styles[0] = in->styles[0];
 		out->styles[1] = in->styles[1];
 		out->styles[2] = in->styles[2];
@@ -1116,9 +1213,11 @@ void BSPModel::LoadFaces( lump_t* l )
 		if ( out->texinfo->texture != NULL && strncmp( out->texinfo->texture->name, "aaatrigger", 3 ) == 0 )
 			out->flags |= SURF_DRAWSKY | SURF_DRAWTILED;
 	}
+
+	return true;
 }
 
-void BSPModel::LoadMarksurfaces( lump_t* l )
+bool BSPModel::LoadMarksurfaces( lump_t* l )
 {
 	unsigned int filelen;
 	int count;
@@ -1131,25 +1230,37 @@ void BSPModel::LoadMarksurfaces( lump_t* l )
 	if ( ( filelen & 1 ) != 0 )
 	{
 		m_System->Errorf( "BSPModel::LoadMarksurfaces: funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen >> 1;
 	out = (msurface_t**)malloc( sizeof( *out ) * count );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadMarksurfaces: not enough memory to load marksurfaces from %s", model.name );
+		return false;
+	}
+
 	model.nummarksurfaces = count;
 	model.marksurfaces = out;
 	in = mod_base + l->fileofs;
 	for ( i = 0; i < count; i++ )
 	{
-		surf = (short)LittleShort( *(short*)( in + 2 * i ) );
+		// Unsigned like the engine's loader, so maps with 32768 or more faces stay valid.
+		surf = (unsigned short)LittleShort( *(short*)( in + 2 * i ) );
 		if ( surf >= model.numsurfaces )
+		{
 			m_System->Errorf( "BSPModel::LoadMarksurfaces: bad surface number" );
+			return false;
+		}
 
 		out[i] = &model.surfaces[surf];
 	}
+
+	return true;
 }
 
-void BSPModel::LoadClipnodes( lump_t* l )
+bool BSPModel::LoadClipnodes( lump_t* l )
 {
 	unsigned int filelen;
 	int count;
@@ -1163,11 +1274,17 @@ void BSPModel::LoadClipnodes( lump_t* l )
 	if ( ( filelen & 7 ) != 0 )
 	{
 		m_System->Errorf( "BSPModel::LoadClipnodes: funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen >> 3;
 	out = (dclipnode_t*)malloc( sizeof( *out ) * count );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadClipnodes: not enough memory to load clipnodes from %s", model.name );
+		return false;
+	}
+
 	model.numclipnodes = count;
 	model.clipnodes = out;
 	planes = model.planes;
@@ -1211,9 +1328,11 @@ void BSPModel::LoadClipnodes( lump_t* l )
 		out->children[0] = LittleShort( in->children[0] );
 		out->children[1] = LittleShort( in->children[1] );
 	}
+
+	return true;
 }
 
-void BSPModel::LoadSubmodels( lump_t* l )
+bool BSPModel::LoadSubmodels( lump_t* l )
 {
 	unsigned int filelen;
 	int count;
@@ -1227,11 +1346,17 @@ void BSPModel::LoadSubmodels( lump_t* l )
 	if ( ( filelen & 0x3F ) != 0 )
 	{
 		m_System->Errorf( "BSPModel::LoadSubmodels: funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen >> 6;
 	out = (dmodel_t*)malloc( count * (int)sizeof( dmodel_t ) );
+	if ( out == NULL )
+	{
+		m_System->Errorf( "BSPModel::LoadSubmodels: not enough memory to load submodels from %s", model.name );
+		return false;
+	}
+
 	model.numsubmodels = count;
 	model.submodels = out;
 	for ( i = 0; i < count; i++, in++, out++ )
@@ -1250,9 +1375,11 @@ void BSPModel::LoadSubmodels( lump_t* l )
 		out->firstface = LittleLong( in->firstface );
 		out->numfaces = LittleLong( in->numfaces );
 	}
+
+	return true;
 }
 
-void BSPModel::LoadTexinfo( lump_t* l )
+bool BSPModel::LoadTexinfo( lump_t* l )
 {
 	unsigned int filelen;
 	texinfo_t* in;
@@ -1270,20 +1397,29 @@ void BSPModel::LoadTexinfo( lump_t* l )
 	if ( filelen != 40 * ( filelen / 40 ) )
 	{
 		m_System->Errorf( "BSPModel::LoadTexinfo: funny lump size in %s", model.name );
-		filelen = l->filelen;
+		return false;
 	}
 
 	count = filelen / 40;
 	out = (mtexinfo_t*)Mem_ZeroMalloc( sizeof( *out ) * count );
 	if ( out == NULL )
-		m_System->Errorf( "BSPModel::LoadTexinfo: not enough memory to load planes from %s", model.name );
+	{
+		m_System->Errorf( "BSPModel::LoadTexinfo: not enough memory to load texinfo from %s", model.name );
+		return false;
+	}
 
 	model.texinfo = out;
 	model.numtexinfo = count;
 	for ( i = 0; i < count; i++, in++, out++ )
 	{
-		for ( j = 0; j < 8; j++ )
-			out->vecs[0][j] = LittleFloat( ( (float*)in->vecs )[j] );
+		// Copy each row of the two texture axes on its own; indexing past the first row is out of its bounds.
+		for ( j = 0; j < 2; j++ )
+		{
+			for ( int k = 0; k < 4; k++ )
+			{
+				out->vecs[j][k] = LittleFloat( in->vecs[j][k] );
+			}
+		}
 
 		len1 = (float)sqrt(
 			out->vecs[0][0] * out->vecs[0][0]
@@ -1312,14 +1448,27 @@ void BSPModel::LoadTexinfo( lump_t* l )
 		}
 		else
 		{
-			if ( miptex >= model.numtextures )
+			if ( miptex < 0 || miptex >= model.numtextures )
+			{
 				m_System->Errorf( "miptex >= loadmodel->numtextures" );
+				return false;
+			}
 
 			out->texture = model.textures[miptex];
 			if ( out->texture == NULL )
 				out->flags = 0;
 		}
 	}
+
+	return true;
+}
+
+// Errorf reports a fatal error and returns, so a failed load stops here instead of using what it could not load.
+bool BSPModel::FailLoad( unsigned int* buffer )
+{
+	m_System->FreeFile( (unsigned char*)buffer );
+	Clear();
+	return false;
 }
 
 bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* name )
@@ -1353,6 +1502,7 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 			model.name,
 			ident,
 			BSPVERSION );
+		return FailLoad( buffer );
 	}
 
 	mod_base = (unsigned char*)buffer;
@@ -1362,29 +1512,44 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 	lumps = (lump_t*)( buffer + 1 );
 	if ( !m_IsMinimal )
 	{
-		LoadVertexes( &lumps[LUMP_VERTEXES] );
-		LoadEdges( &lumps[LUMP_EDGES] );
-		LoadSurfedges( &lumps[LUMP_SURFEDGES] );
-		LoadEntities( &lumps[LUMP_ENTITIES] );
-		LoadTextures( &lumps[LUMP_TEXTURES] );
-		LoadLighting( &lumps[LUMP_LIGHTING] );
+		if ( !LoadVertexes( &lumps[LUMP_VERTEXES] ) || !LoadEdges( &lumps[LUMP_EDGES] )
+			|| !LoadSurfedges( &lumps[LUMP_SURFEDGES] ) || !LoadEntities( &lumps[LUMP_ENTITIES] )
+			|| !LoadTextures( &lumps[LUMP_TEXTURES] ) || !LoadLighting( &lumps[LUMP_LIGHTING] ) )
+		{
+			return FailLoad( buffer );
+		}
 	}
 
-	LoadPlanes( &lumps[LUMP_PLANES] );
+	if ( !LoadPlanes( &lumps[LUMP_PLANES] ) )
+	{
+		return FailLoad( buffer );
+	}
+
 	if ( !m_IsMinimal )
 	{
-		LoadTexinfo( &lumps[LUMP_TEXINFO] );
-		LoadFaces( &lumps[LUMP_FACES] );
-		LoadMarksurfaces( &lumps[LUMP_MARKSURFACES] );
+		if ( !LoadTexinfo( &lumps[LUMP_TEXINFO] ) || !LoadFaces( &lumps[LUMP_FACES] )
+			|| !LoadMarksurfaces( &lumps[LUMP_MARKSURFACES] ) )
+		{
+			return FailLoad( buffer );
+		}
 	}
 
-	LoadVisibility( &lumps[LUMP_VISIBILITY] );
-	LoadLeafs( &lumps[LUMP_LEAFS] );
-	LoadNodes( &lumps[LUMP_NODES] );
-	if ( !m_IsMinimal )
-		LoadClipnodes( &lumps[LUMP_CLIPNODES] );
+	if ( !LoadVisibility( &lumps[LUMP_VISIBILITY] ) || !LoadLeafs( &lumps[LUMP_LEAFS] )
+		|| !LoadNodes( &lumps[LUMP_NODES] ) )
+	{
+		return FailLoad( buffer );
+	}
 
-	LoadSubmodels( &lumps[LUMP_MODELS] );
+	if ( !m_IsMinimal && !LoadClipnodes( &lumps[LUMP_CLIPNODES] ) )
+	{
+		return FailLoad( buffer );
+	}
+
+	if ( !LoadSubmodels( &lumps[LUMP_MODELS] ) )
+	{
+		return FailLoad( buffer );
+	}
+
 	MakeHull0();
 
 	model.numframes = 2;

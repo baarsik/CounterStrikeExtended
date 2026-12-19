@@ -474,12 +474,13 @@ extern DLL_GLOBAL BOOL		g_fGameOver;
 void CWorld :: Spawn( void )
 {
     m_worldMapTeamsKnown = true;
-	g_fGameOver = FALSE;
 	Precache( );
 }
 
 void CWorld :: Precache( void )
 {
+    // A restored world runs Precache without Spawn, so clear the previous level's game-over state here.
+    g_fGameOver = FALSE;
     EnsureMapTeamList();
 
 	g_pLastSpawn = NULL;

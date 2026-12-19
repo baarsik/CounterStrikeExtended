@@ -26,8 +26,23 @@
 #include <windows.h>
 #endif
 
-#define MAX_PARAMETER_LEN	128
 #define COMMAND_LINE_SIZE	4096
+
+// Returns the end of the command-line token at token, past its closing quote when it is quoted.
+static char* CommandTokenEnd( char* token )
+{
+    if (*token == '"') {
+        ++token;
+        while (*token && *token != '"') {
+            ++token;
+        }
+        return *token ? token + 1 : token;
+    }
+    while (*token && !isspace(static_cast<unsigned char>(*token))) {
+        ++token;
+    }
+    return token;
+}
 
 class CCommandLine : public ICommandLine
 {
@@ -137,15 +152,17 @@ void CCommandLine::CreateCmdLine(int argc, const char** argv) {
 void CCommandLine::CreateCmdLine( const char* commandline )
 {
 	char szFull[COMMAND_LINE_SIZE];
-	char* pOrig = NULL;
+
+	// Copy the input before releasing the current line, which may be the input itself.
+	if ( !commandline )
+	{
+		commandline = "";
+	}
+	char* pOrig = new char[strlen( commandline ) + 1];
+	strcpy( pOrig, commandline );
 
 	delete[] m_pszCmdLine;
-
-	if ( commandline )
-	{
-		pOrig = new char[strlen( commandline ) + 1];
-		strcpy( pOrig, commandline );
-	}
+	m_pszCmdLine = NULL;
 
 	char* pSrc = pOrig;
 	char* pDst = szFull;
@@ -188,12 +205,13 @@ void CCommandLine::CreateCmdLine( const char* commandline )
 				continue;
 			}
 
-			char c = (char)fgetc( fp );
+			// Keep fgetc's int result so a 0xFF byte is data, not EOF.
+			int c = fgetc( fp );
 			while ( c != EOF && pDst - szFull < sizeof( szFull ) - 2 )
 			{
-				*pDst++ = c == '\n' ? ' ' : c;
+				*pDst++ = c == '\n' ? ' ' : (char)c;
 				// Get the next character, if there are more
-				c = (char)fgetc( fp );
+				c = fgetc( fp );
 			}
 
 			// Add a terminating space character
@@ -222,30 +240,34 @@ void CCommandLine::RemoveParm( const char* pszParm )
 	if ( !m_pszCmdLine || !pszParm || !*pszParm )
 		return;
 
-	char* found;
-	while ( ( found = strstr( m_pszCmdLine, pszParm ) ) != NULL )
-	{
-		int curlen = (int)strlen( m_pszCmdLine );
-		char* pnextparam = found + 1;
+    // Remove each complete, unquoted-equal token and its values up to the next - or + parameter.
+    const size_t parameterLength = strlen(pszParm);
+    char* cursor = m_pszCmdLine;
+    while (*cursor) {
+        while (isspace(static_cast<unsigned char>(*cursor))) {
+            ++cursor;
+        }
+        char* end = CommandTokenEnd(cursor);
+        if (static_cast<size_t>(end - cursor) != parameterLength || strncmp(cursor, pszParm, parameterLength) != 0) {
+            cursor = end;
+            continue;
+        }
+        while (*end) {
+            while (isspace(static_cast<unsigned char>(*end))) {
+                ++end;
+            }
+            if (!*end || *end == '-' || *end == '+') {
+                break;
+            }
+            end = CommandTokenEnd(end);
+        }
+        memmove(cursor, end, strlen(end) + 1);
+    }
 
-		while ( pnextparam && *pnextparam && *pnextparam != '-' && *pnextparam != '+' )
-			++pnextparam;
-
-		if ( pnextparam && *pnextparam )
-		{
-			int curpos = (int)( pnextparam - m_pszCmdLine );
-			int n = curlen - curpos;
-			memmove( found, pnextparam, n );
-			found[n] = '\0';
-		}
-		else
-		{
-			memset( found, 0, pnextparam - found );
-		}
-	}
-
-	while ( m_pszCmdLine[strlen( m_pszCmdLine ) - 1] == ' ' )
-		m_pszCmdLine[strlen( m_pszCmdLine ) - 1] = '\0';
+    size_t length = strlen(m_pszCmdLine);
+    while (length > 0 && m_pszCmdLine[length - 1] == ' ') {
+        m_pszCmdLine[--length] = '\0';
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -314,9 +336,7 @@ const char* CCommandLine::GetCmdLine()
 
 char* CCommandLine::CheckParm( const char* psz, char** ppszValue )
 {
-#if !defined(_WIN32)
-    // Match complete tokens and preserve quoted UTF-8 values. The Windows
-    // parser remains unchanged; native dedicated argv is validated upstream.
+    // Match complete tokens and keep whole, unquoted values; the value buffer holds the whole command line.
     static char value[COMMAND_LINE_SIZE];
     if (ppszValue) {
         *ppszValue = nullptr;
@@ -370,28 +390,4 @@ char* CCommandLine::CheckParm( const char* psz, char** ppszValue )
         return token;
     }
     return nullptr;
-#else
-
-	static char sz[MAX_PARAMETER_LEN];
-	if ( !m_pszCmdLine )
-		return NULL;
-
-	char* pret = strstr( m_pszCmdLine, psz );
-	if ( !pret || !ppszValue )
-		return pret;
-
-	*ppszValue = NULL;
-	char* p1 = pret;
-	while ( *p1 && *p1 != ' ' )
-		++p1;
-
-	char* p2 = p1 + 1;
-	int i = 0;
-	while ( i < MAX_PARAMETER_LEN && *p2 && *p2 != ' ' )
-		sz[i++] = *p2++;
-
-	sz[i] = '\0';
-	*ppszValue = sz;
-	return pret;
-#endif
 }

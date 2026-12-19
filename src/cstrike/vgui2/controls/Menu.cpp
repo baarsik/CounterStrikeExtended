@@ -406,6 +406,10 @@ void Menu::DeleteAllItems()
 
 	m_MenuItems.RemoveAll();
 	m_SortedItems.RemoveAll();
+	// The deleted items can no longer be highlighted or active and their IDs are reused,
+	// so return to the state of a newly constructed menu.
+	m_iCurrentlySelectedItemID = -1;
+	m_iActivatedItem = 0;
 	InvalidateLayout( false, false );
 }
 
@@ -614,6 +618,10 @@ void Menu::OnCursorEnteredMenuItem(KeyValues *message) {
 		IPanel* panels = ipanel();
 		const char* module = GetModuleName();
 		MenuItem* item = (MenuItem*)panels->GetPanel( panelIdentity, module );
+		if ( !item )
+		{
+			return;
+		}
 		// arm the menu
 		item->ArmItem();
 		// open the cascading menu if there is one.
@@ -637,7 +645,10 @@ void Menu::OnCursorExitedMenuItem(KeyValues *message) {
 		MenuItem* item = (MenuItem*)panels->GetPanel( panelIdentity, module );
 		// unhighlight the item.
 		// note menuItems with cascading menus will stay lit.
-		item->DisarmItem();
+		if ( item )
+		{
+			item->DisarmItem();
+		}
 	}
 }
 

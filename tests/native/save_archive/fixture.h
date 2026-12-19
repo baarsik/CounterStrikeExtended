@@ -324,16 +324,23 @@ inline struct {
 inline int giStateInfo = 0;
 inline char com_gamedir[] = "valve";
 inline int mapped = 0;
+inline bool mapLoads = true;
+inline int disconnects = 0;
 inline void Host_SaveAgeList(const char *, int) {}
 inline void Host_InitializeGameDLL() {}
 inline void Host_ClearGameState() {}
-inline void Host_Map(int, char *, char *, int) {
+inline bool Host_Map(int, char *, char *, int) {
     ++mapped;
+    return mapLoads;
 }
 inline void SV_InactivateClients() {}
 inline void SCR_BeginLoadingPlaque(int) {}
 inline void CL_Disconnect() {}
-inline void Cbuf_AddText(const char *) {}
+inline void Cbuf_AddText(const char *text) {
+    if (std::strstr(text, "disconnect")) {
+        ++disconnects;
+    }
+}
 inline void Cvar_SetValue(const char *, int) {}
 inline void Con_Printf(const char *, ...) {}
 inline void Con_DPrintf(const char *, ...) {}

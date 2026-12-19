@@ -306,6 +306,10 @@ void SourcePlayback(Module& module) {
     float zeroAngles[3]{};
     CHECK(source->SetOrientationAngles3fv(zeroAngles) == S_OK);
     CHECK(source->GetOrientationAngles3fv(readVector) == S_OK);
+    float distinctAngles[3]{10, 20, 30};
+    CHECK(source->SetOrientationAngles3fv(distinctAngles) == S_OK);
+    CHECK(source->GetOrientationAngles3f(&readVector[0], &readVector[1], &readVector[2]) == S_OK);
+    CHECK(readVector[0] == 10 && readVector[1] == 20 && readVector[2] == 30);
     CHECK(source->SetOrientationAngles3f(0, 0, 0) == S_OK);
     CHECK(source->GetOrientationAngles3f(&readVector[0], &readVector[1], &readVector[2]) == S_OK);
     CHECK(std::isfinite(readVector[0]));

@@ -105,7 +105,7 @@ foreach(target particleman_objects particle_boundary_tests particle_pool_tests p
   endif()
 endforeach()
 add_test(NAME particle-layout COMMAND particle_layout_probe)
-foreach(scenario capacity construction restart phase exit-active)
+foreach(scenario capacity construction processing restart phase exit-active)
   add_test(NAME particle-pool-${scenario} COMMAND particle_pool_tests "${scenario}")
 endforeach()
 option(CSE_PARTICLE_MEMORY_LEAK_CHECKS "Run actual pool/module ownership scenarios through Apple's leaks tool" OFF)

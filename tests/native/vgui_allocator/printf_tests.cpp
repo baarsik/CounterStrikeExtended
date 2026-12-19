@@ -126,12 +126,30 @@ void TestOverlongOutput() {
     Expect(std::string(maximumPrintedBytes, 'y'), requestBytes, "%s", overlong.c_str());
 }
 
+void TestBoundedCopy() {
+    constexpr char Sentinel = 'z';
+    char untouched[4] = {Sentinel, Sentinel, Sentinel, Sentinel};
+    vgui::vgui_strcpy(untouched, 0, "abc");
+    vgui::vgui_strcpy(untouched, -1, "abc");
+    Require(untouched[0] == Sentinel && untouched[3] == Sentinel, "non-positive capacity writes nothing");
+    vgui::vgui_strcpy(nullptr, 4, "abc");
+    vgui::vgui_strcpy(untouched, 4, nullptr);
+    Require(untouched[0] == '\0' && untouched[1] == Sentinel, "null source copies an empty string");
+    vgui::vgui_strcpy(untouched, 1, "abc");
+    Require(untouched[0] == '\0' && untouched[1] == Sentinel, "capacity one writes only the terminator");
+    char overlap[] = "abcdef";
+    vgui::vgui_strcpy(overlap, static_cast<int>(sizeof(overlap)), overlap + 2);
+    Require(std::strcmp(overlap, "cdef") == 0, "source inside the destination copies like memmove");
+}
+
 }
 
 int main(int argc, char** argv) {
-    Require(argc == 2, "select defined or overlong formatting case");
+    Require(argc == 2, "select defined, overlong or copy case");
     if (std::strcmp(argv[1], "defined") == 0) {
         TestDefinedOutput();
+    } else if (std::strcmp(argv[1], "copy") == 0) {
+        TestBoundedCopy();
     } else {
         Require(std::strcmp(argv[1], "overlong") == 0, "known formatting case");
         TestOverlongOutput();

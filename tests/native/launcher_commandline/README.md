@@ -17,8 +17,9 @@ truncation, Remove/Append/Set, integer values, POSIX argv spacing and quoting,
 and exact/overflow boundaries of the 4096-byte buffer. Windows high-bit bytes
 are not fed to its retained signed-char ctype expression.
 
-The parser's legacy response-file cursor behavior and space-based quoted-value
-extraction are deliberately pinned. POSIX argv assembly quotes only arguments
+The parser's legacy response-file cursor behavior is deliberately pinned.
+`CheckParm` and `RemoveParm` match complete tokens, and `CheckParm` returns whole,
+unquoted values. POSIX argv assembly quotes only arguments
 containing literal spaces, retains empty-argument spacing and embedded quote
 bytes, and allows 4095 encoded payload bytes plus the terminator. Larger encoded
 argv inputs throw `std::length_error("Command line exceeds 4095 bytes")` before
@@ -26,8 +27,9 @@ the current command changes. The caller is responsible for reporting that error.
 Raw-string and response-file truncation behavior remains unchanged.
 
 On Windows, `-DCSE_COMMANDLINE_REFERENCE=<preserved-commandline.cpp>` builds the
-original parser separately and compares six actual result transcripts with the
-edited parser. This is a headless component test; it launches no game/provider.
+original parser separately and compares five actual result transcripts with the
+edited parser. The quoted case is left out because its token and value handling
+intentionally differs from the original parser. This is a headless component test; it launches no game/provider.
 
 Generated commands, response files, and binaries stay within the selected build
 directory or temporary comparison directories. No default runtime target or root

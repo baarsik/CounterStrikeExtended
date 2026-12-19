@@ -1,15 +1,23 @@
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <new>
 #include <vector>
 
 namespace {
 constexpr std::size_t kRiffHeaderBytes = 44;
-constexpr std::size_t kLegacyReadDataOffset = 48;
+constexpr std::size_t kRiffSizeOffset = 4;
+constexpr std::size_t kFormatSizeOffset = 16;
+constexpr std::size_t kFormatTagOffset = 20;
+constexpr std::size_t kFormatChunkOffset = 12;
+constexpr std::size_t kDataChunkOffset = 36;
+constexpr std::size_t kDataSizeOffset = 40;
+constexpr std::size_t kTruncatedReadSlack = 16;
 constexpr std::size_t kApproxHeaderBytes = 128;
 constexpr std::size_t kDwordBytes = 4;
 constexpr int kCallLimit = 100;
@@ -23,6 +31,7 @@ struct MemoryFile {
     int reads = 0;
     int writes = 0;
     bool missing = false;
+    bool allowShortReads = false;
 };
 MemoryFile memoryFile;
 int diagnostics = 0;
@@ -55,12 +64,17 @@ void FS_Close(FileHandle_t current) {
 int FS_Read(void* output, int size, int count, FileHandle_t current) {
     Check(current == &memoryFile && size >= 0 && count == 1, "Invalid read");
     Check(++memoryFile.reads < kCallLimit, "Read loop");
-    const std::size_t bytes = static_cast<std::size_t>(size);
-    Check(memoryFile.position <= memoryFile.bytes.size() && bytes <= memoryFile.bytes.size() - memoryFile.position,
+    std::size_t bytes = static_cast<std::size_t>(size);
+    const std::size_t available =
+        memoryFile.position <= memoryFile.bytes.size() ? memoryFile.bytes.size() - memoryFile.position : 0;
+    Check(memoryFile.allowShortReads || bytes <= available,
         "Fixture forbids short reads and uninitialized-byte comparisons");
-    std::memcpy(output, memoryFile.bytes.data() + memoryFile.position, bytes);
+    bytes = std::min(bytes, available);
+    if (bytes != 0) {
+        std::memcpy(output, memoryFile.bytes.data() + memoryFile.position, bytes);
+    }
     memoryFile.position += bytes;
-    return count;
+    return static_cast<int>(bytes);
 }
 int FS_Write(const void* input, int size, int count, FileHandle_t current) {
     Check(current == &memoryFile && size >= 0 && count == 1, "Invalid write");
@@ -145,31 +159,103 @@ void TestWrite() {
     CheckClosed();
     PrintBytes("written", memoryFile.bytes);
 }
-void TestRead() {
+void PutWord(std::vector<unsigned char>& bytes, std::size_t offset, std::uint16_t value) {
+    constexpr unsigned int kBitsPerByte = 8;
+    constexpr std::uint16_t kByteMask = 0xff;
+    bytes[offset] = static_cast<unsigned char>(value & kByteMask);
+    bytes[offset + 1] = static_cast<unsigned char>(value >> kBitsPerByte);
+}
+std::vector<unsigned char> ValidVoiceWave() {
+    constexpr char kPcm[]{1, 2, 3, 4, 5, 6, 7, 8};
     Reset();
-    constexpr std::uint32_t kSamplesWord = 0x80000001u;
-    constexpr std::size_t kPcmBytes = 7;
-    memoryFile.bytes.resize(kLegacyReadDataOffset + kPcmBytes);
-    memoryFile.bytes[22] = 2;
-    memoryFile.bytes[34] = 16;
-    PutDword(memoryFile.bytes, 24, kSamplesWord);
-    PutDword(memoryFile.bytes, 40, static_cast<std::uint32_t>(kPcmBytes));
-    PutDword(memoryFile.bytes, 44, 0x44332211);
-    for (std::size_t index = 0; index < kPcmBytes; ++index) {
-        memoryFile.bytes[kLegacyReadDataOffset + index] = static_cast<unsigned char>(index + 1);
-    }
-    char* pcm = nullptr;
-    int bytes = 0;
-    int bits = 0;
-    int channels = 0;
-    int samples = 0;
-    Check(ReadWaveFile("owned", pcm, bytes, bits, channels, samples), "Read failed");
-    Check(bytes == kPcmBytes && bits == 16 && channels == 2, "Read metadata differs");
-    Check(static_cast<std::uint32_t>(samples) == kSamplesWord, "Sample-rate word differs");
-    Check(std::memcmp(pcm, memoryFile.bytes.data() + kLegacyReadDataOffset, kPcmBytes) == 0, "Legacy PCM offset differs");
+    Check(WriteWaveFile("owned", kPcm, sizeof(kPcm), 16, 1, 11025), "Voice write failed");
+    return memoryFile.bytes;
+}
+bool ReadVoiceWave(const std::vector<unsigned char>& bytes, unsigned int reportedSize, bool allowShortReads) {
+    Reset();
+    memoryFile.bytes = bytes;
+    memoryFile.reportedSize = reportedSize;
+    memoryFile.allowShortReads = allowShortReads;
+    char marker = 0;
+    char* pcm = &marker;
+    int dataBytes = -1;
+    int bits = -2;
+    int channels = -3;
+    int samples = -4;
+    const bool read = ReadWaveFile("owned", pcm, dataBytes, bits, channels, samples);
     CheckClosed();
-    std::printf("read=%u,%d,%d,%d,%zu\n", static_cast<unsigned int>(samples), bytes, bits, channels, memoryFile.position);
+    if (!read) {
+        Check(pcm == &marker && dataBytes == -1 && bits == -2 && channels == -3 && samples == -4,
+            "Rejected read mutates outputs");
+        return false;
+    }
+    const std::size_t pcmOffset = bytes.size() - static_cast<std::size_t>(dataBytes);
+    Check(dataBytes == 8 && bits == 16 && channels == 1 && samples == 11025, "Read metadata differs");
+    Check(std::memcmp(pcm, bytes.data() + pcmOffset, static_cast<std::size_t>(dataBytes)) == 0, "PCM differs");
     delete[] pcm;
+    return true;
+}
+bool ReadVoiceWave(const std::vector<unsigned char>& bytes) {
+    return ReadVoiceWave(bytes, static_cast<unsigned int>(bytes.size()), false);
+}
+void TestRead() {
+    const std::vector<unsigned char> valid = ValidVoiceWave();
+    Check(ReadVoiceWave(valid), "Written wave does not read back");
+    std::printf("read=%zu\n", valid.size());
+
+    // Every truncation is rejected before any read can run past the file.
+    for (std::size_t size = 0; size < valid.size(); ++size) {
+        const std::vector<unsigned char> truncated(valid.begin(), valid.begin() + static_cast<std::ptrdiff_t>(size));
+        Check(!ReadVoiceWave(truncated), "Truncated wave accepted");
+    }
+    for (const std::size_t offset : {std::size_t{0}, std::size_t{8}, kFormatChunkOffset, kDataChunkOffset}) {
+        std::vector<unsigned char> damaged = valid;
+        damaged[offset] = '?';
+        Check(!ReadVoiceWave(damaged), "Damaged chunk tag accepted");
+    }
+    for (const std::uint32_t dataBytes : {std::uint32_t{0}, std::uint32_t{9}, std::uint32_t{0xffffffffu}}) {
+        std::vector<unsigned char> damaged = valid;
+        PutDword(damaged, kDataSizeOffset, dataBytes);
+        Check(!ReadVoiceWave(damaged), "Invalid data length accepted");
+    }
+    {
+        std::vector<unsigned char> damaged = valid;
+        PutDword(damaged, kFormatSizeOffset, 15);
+        Check(!ReadVoiceWave(damaged), "Short fmt chunk accepted");
+    }
+    {
+        constexpr std::uint16_t kFloatFormatTag = 3;
+        std::vector<unsigned char> damaged = valid;
+        PutWord(damaged, kFormatTagOffset, kFloatFormatTag);
+        Check(!ReadVoiceWave(damaged), "Non-PCM format accepted");
+    }
+    {
+        // A file system that reports more bytes than it delivers must not yield uninitialized PCM.
+        std::vector<unsigned char> damaged = valid;
+        PutDword(damaged, kRiffSizeOffset, static_cast<std::uint32_t>(damaged.size() + kTruncatedReadSlack - 8));
+        PutDword(damaged, kDataSizeOffset, static_cast<std::uint32_t>(8 + kTruncatedReadSlack));
+        Check(!ReadVoiceWave(damaged, static_cast<unsigned int>(damaged.size() + kTruncatedReadSlack), true),
+            "Short PCM read accepted");
+    }
+    {
+        // data before fmt.
+        std::vector<unsigned char> reordered = valid;
+        std::rotate(reordered.begin() + kFormatChunkOffset, reordered.begin() + kDataChunkOffset, reordered.end());
+        Check(!ReadVoiceWave(reordered), "Data before fmt accepted");
+    }
+    {
+        // Odd-sized unknown chunks are skipped with their pad byte; extended fmt chunks are accepted.
+        constexpr unsigned char kJunk[]{'J', 'U', 'N', 'K', 1, 0, 0, 0, 'x', 0};
+        std::vector<unsigned char> padded = valid;
+        padded.insert(padded.begin() + kDataChunkOffset, std::begin(kJunk), std::end(kJunk));
+        PutDword(padded, kRiffSizeOffset, static_cast<std::uint32_t>(padded.size() - 8));
+        Check(ReadVoiceWave(padded), "Padded unknown chunk rejected");
+        std::vector<unsigned char> extended = valid;
+        extended.insert(extended.begin() + kDataChunkOffset, 2, 0);
+        PutDword(extended, kFormatSizeOffset, 18);
+        PutDword(extended, kRiffSizeOffset, static_cast<std::uint32_t>(extended.size() - 8));
+        Check(ReadVoiceWave(extended), "Extended fmt chunk rejected");
+    }
 }
 void TestApprox() {
     struct Case { unsigned int size; std::uint32_t average; unsigned int expected; };
@@ -229,5 +315,5 @@ int main() {
     TestRead();
     TestApprox();
     TestMissing();
-    std::puts("PASS actual WAVE readers, writer, fixed records and existing read-offset semantics");
+    std::puts("PASS actual WAVE readers, writer, fixed records and voice chunk validation");
 }

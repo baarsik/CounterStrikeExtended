@@ -144,15 +144,19 @@ void FileInputStream::readUChar( uchar* buf, int count, bool& success )
 	success = fread( buf, count, 1, _fp ) == 1;
 }
 
+// Clears _fp first, so a second close or a read after close fails instead of using a closed stream.
 void FileInputStream::close( bool& success )
 {
-	if ( _fp == NULL )
+	FILE* fp = _fp;
+	_fp = NULL;
+
+	if ( fp == NULL )
 	{
 		success = false;
 		return;
 	}
 
-	success = fclose( _fp ) == 0;
+	success = fclose( fp ) == 0;
 }
 
 void FileInputStream::close()

@@ -67,6 +67,18 @@ void validReaders() {
         check(Host_Load("slot") == 1 && mapped == 1, "actual Host_Load failed");
         assertPayloads();
         check(files.at("SAVE/slot.sav").data == original, "Host_Load modified input");
+        // A map that fails to spawn or restore must fail the load and leave the session.
+        reset();
+        files["SAVE/slot.sav"].data = original;
+        declaredCount = 3;
+        mapped = 0;
+        mapLoads = false;
+        disconnects = 0;
+        giStateInfo = 0;
+        check(Host_Load("slot") == 0 && mapped == 1 && disconnects == 1 && giStateInfo == STATE_ENDTRAINING,
+            "Host_Load accepted a map that failed to load");
+        mapLoads = true;
+        giStateInfo = 0;
     }
     for (auto width : {260, 1024}) {
         reset();

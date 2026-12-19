@@ -615,11 +615,13 @@ TeamFortressViewport::TeamFortressViewport(int x,int y,int wide,int tall) : Pane
 	CreateScoreBoard();
 	// Init command menus
 	m_iNumMenus = 0;
+	m_iCommandMenuLimit = MAX_MENUS;
 	m_iCurrentTeamNumber = m_iUser1 = m_iUser2 = m_iUser3 = 0;
 
-	m_StandardMenu = CreateCommandMenu("commandmenu.txt", 0, CMENU_TOP, false, CMENU_SIZE_X, BUTTON_SIZE_Y, 0 );
-	m_SpectatorOptionsMenu = CreateCommandMenu("spectatormenu.txt", 1, PANEL_HEIGHT, true, CMENU_SIZE_X, BUTTON_SIZE_Y / 2, 0 );	// above bottom bar, flat design
-	m_SpectatorCameraMenu = CreateCommandMenu("spectcammenu.txt", 1, PANEL_HEIGHT, true, XRES( 200 ), BUTTON_SIZE_Y / 2, ScreenWidth - ( XRES ( 200 ) + 15 ) );	// above bottom bar, flat design
+	// Each command menu file reserves a slot for every root menu created after it, the player menu included.
+	m_StandardMenu = CreateCommandMenu("commandmenu.txt", 0, CMENU_TOP, false, CMENU_SIZE_X, BUTTON_SIZE_Y, 0, 3 );
+	m_SpectatorOptionsMenu = CreateCommandMenu("spectatormenu.txt", 1, PANEL_HEIGHT, true, CMENU_SIZE_X, BUTTON_SIZE_Y / 2, 0, 2 );	// above bottom bar, flat design
+	m_SpectatorCameraMenu = CreateCommandMenu("spectcammenu.txt", 1, PANEL_HEIGHT, true, XRES( 200 ), BUTTON_SIZE_Y / 2, ScreenWidth - ( XRES ( 200 ) + 15 ), 1 );	// above bottom bar, flat design
 
 	m_PlayerMenu =  m_iNumMenus;
 	m_iNumMenus++;
@@ -696,12 +698,13 @@ class CException;
 // Purpose: Read the Command Menu structure from the txt file and create the menu.
 //			Returns Index of menu in m_pCommandMenus
 //-----------------------------------------------------------------------------
-int TeamFortressViewport::CreateCommandMenu( char * menuFile, int direction, int yOffset, bool flatDesign, float flButtonSizeX, float flButtonSizeY, int xOffset )
+int TeamFortressViewport::CreateCommandMenu( char * menuFile, int direction, int yOffset, bool flatDesign, float flButtonSizeX, float flButtonSizeY, int xOffset, int reservedMenus )
 {
 	// COMMAND MENU
 	// Create the root of this new Command Menu
 
 	int newIndex = m_iNumMenus;
+    m_iCommandMenuLimit = MAX_MENUS - reservedMenus;
 	
 	m_pCommandMenus[newIndex] = new CCommandMenu(NULL, direction, xOffset, yOffset, flButtonSizeX, 300);	// This will be resized once we know how many items are in it
 	m_pCommandMenus[newIndex]->setParent(this);
@@ -747,6 +750,21 @@ try
     constexpr int CommandMenuLabelBytes = 1024;
     char szLastButtonText[CommandMenuLabelBytes] = "file start";
     std::map<std::string, int> labelOccurrences;
+    // Consumes the entries of a submenu that was not created, through its closing brace.
+    const auto skipSubmenu = [&]() {
+        int depth = 1;
+        while (depth > 0) {
+            pfile = gEngfuncs.COM_ParseFile(pfile, token);
+            if (!token[0]) {
+                return;
+            }
+            if (token[0] == '{') {
+                ++depth;
+            } else if (token[0] == '}') {
+                --depth;
+            }
+        }
+    };
 	pfile = gEngfuncs.COM_ParseFile(pfile, token);
 	while ( ( strlen ( token ) > 0 ) && ( m_iNumMenus < MAX_MENUS ) )
 	{
@@ -851,11 +869,14 @@ try
             const int labelOccurrence = labelOccurrences[labelCommand]++;
 
 			iButtonY = (BUTTON_SIZE_Y-1) * m_pCurrentCommandMenu->GetNumButtons();
+            const bool menuFull = m_pCurrentCommandMenu->GetNumButtons() >= MAX_BUTTONS;
 			
 			// Custom button handling
 			if ( iCustom )
 			{
-				pButton = CreateCustomButton( cText, cCommand, iButtonY );
+                if (!menuFull) {
+                    pButton = CreateCustomButton( cText, cCommand, iButtonY );
+                }
 
 				// Get the next token to see if we're a menu
 				pfile = gEngfuncs.COM_ParseFile(pfile, token);
@@ -869,6 +890,10 @@ try
 					bGetExtraToken = false;
 				}
 			}
+            else if (menuFull)
+            {
+                // No room for another button in this menu.
+            }
 			else if ( szMap[0] != '\0' )
 			{
 				// create a map button
@@ -909,11 +934,21 @@ try
 			}
 
 			// Find out if it's a submenu or a button we're dealing with
-			if ( cCommand[0] == '{' )
+			if ( !pButton )
 			{
-				if ( m_iNumMenus >= MAX_MENUS )
+				// A full menu or an unknown custom button creates nothing; drop the entry and any submenu it opens.
+				gEngfuncs.Con_DPrintf( "Skipping command menu entry '%s' in %s\n", szLastButtonText, menuFile );
+				if ( cCommand[0] == '{' )
+				{
+					skipSubmenu();
+				}
+			}
+			else if ( cCommand[0] == '{' )
+			{
+				if ( m_iNumMenus >= m_iCommandMenuLimit )
 				{
 					gEngfuncs.Con_Printf( "Too many menus in %s past '%s'\n",menuFile, szLastButtonText );
+					skipSubmenu();
 				}
 				else
 				{
@@ -942,6 +977,13 @@ try
 		}
 
 		// Move back up a menu
+		if ( !m_pCurrentCommandMenu )
+		{
+			// A closing brace with no open submenu
+			gEngfuncs.Con_Printf("Error in %s file after '%s'.\n",menuFile, szLastButtonText );
+			m_iInitialized = false;
+			return newIndex;
+		}
 		m_pCurrentCommandMenu = m_pCurrentCommandMenu->GetParentMenu();
 
 		pfile = gEngfuncs.COM_ParseFile(pfile, token);
@@ -1005,6 +1047,13 @@ CommandButton *TeamFortressViewport::CreateCustomButton( char *pButtonText, char
 {
 	CommandButton *pButton = NULL;
 	CCommandMenu  *pMenu = NULL;
+
+	// These custom buttons build their own submenu, which needs a free menu slot.
+	const bool needsSubmenu = !strcmp( pButtonName, "!CHANGETEAM" ) || !strcmp( pButtonName, "!CHANGECLASS" );
+	if ( needsSubmenu && m_iNumMenus >= m_iCommandMenuLimit )
+	{
+		return NULL;
+	}
 
 	// ChangeTeam
 	if ( !strcmp( pButtonName, "!CHANGETEAM" ) )
@@ -2502,6 +2551,11 @@ int TeamFortressViewport::MsgFunc_ScoreInfo( const char *pszName, int iSize, voi
 // if this message is never received, then scores will simply be the combined totals of the players.
 int TeamFortressViewport::MsgFunc_TeamScore( const char *pszName, int iSize, void *pbuf )
 {
+	if (!m_pScoreBoard)
+	{
+		return 1;
+	}
+
 	BEGIN_READ( pbuf, iSize );
 	char *TeamName = READ_STRING();
 

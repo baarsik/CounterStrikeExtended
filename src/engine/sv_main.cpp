@@ -2081,7 +2081,9 @@ static void SV_WriteDeltaDescriptionsToClient( sizebuf_t* message )
 void SV_SendServerinfo( sizebuf_t* message, client_t* client )
 {
 	constexpr int SERVER_INFO_TEXT_BYTES = 2048;
-	constexpr int MAPCYCLE_TEXT_BYTES = 8192;
+	// MSG_ReadString stops after 8191 characters without consuming the terminator,
+	// so cap mapcycle text at 8190 characters to keep the client's stream aligned.
+	constexpr int MAX_MAPCYCLE_TEXT_LENGTH = 8190;
 	constexpr int SERVER_PRINT_COLOR = 2;
 	char text[SERVER_INFO_TEXT_BYTES];
 	if ( developer.value != 0 || svs.maxclients > 1 )
@@ -2112,8 +2114,10 @@ void SV_SendServerinfo( sizebuf_t* message, client_t* client )
 	byte* mapcycle = COM_LoadFileForMe( mapcyclefile.string, &length );
 	if ( mapcycle && length )
 	{
-		if ( length > MAPCYCLE_TEXT_BYTES )
-			mapcycle[MAPCYCLE_TEXT_BYTES - 1] = 0;
+		if ( length > MAX_MAPCYCLE_TEXT_LENGTH )
+		{
+			mapcycle[MAX_MAPCYCLE_TEXT_LENGTH] = 0;
+		}
 		MSG_WriteString( message, reinterpret_cast<char*>( mapcycle ) );
 		COM_FreeFile( mapcycle );
 	}
@@ -4391,11 +4395,17 @@ qboolean SV_BuildSoundMsg( edict_t* entity, int channel, const char* sample, int
 	if ( static_cast<unsigned int>( pitch ) > SOUND_PITCH_MAX )
 	{
 		Con_Printf( "SV_StartSound: pitch = %i", pitch );
-		pitch = pitch < 0 ? 0 : SOUND_CHANNEL_MAX;
+		pitch = pitch < 0 ? 0 : SOUND_PITCH_MAX;
+	}
+
+	if ( !sample )
+	{
+		Con_Printf( "SV_StartSound: NULL sample\n" );
+		return 0;
 	}
 
 	int soundIndex;
-	if ( sample && *sample == CHAR_SENTENCE )
+	if ( *sample == CHAR_SENTENCE )
 	{
 		flags |= SND_SENTENCE;
 		soundIndex = Q_atoi( sample + 1 );
@@ -4405,7 +4415,7 @@ qboolean SV_BuildSoundMsg( edict_t* entity, int channel, const char* sample, int
 			return 0;
 		}
 	}
-	else if ( sample && *sample == '#' )
+	else if ( *sample == '#' )
 	{
 		flags |= SND_SENTENCE;
 		soundIndex = static_cast<int>( static_cast<unsigned int>( Q_atoi( sample + 1 ) ) + MAX_SENTENCES );

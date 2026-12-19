@@ -86,6 +86,11 @@ BuildGroup::~BuildGroup()
 
 void BuildGroup::LoadControlSettings( const char* resourceName, const char* pathID )
 {
+	if ( !resourceName )
+	{
+		return;
+	}
+
 	// make sure the file is registered
 	RegisterControlSettingsFile( resourceName, pathID );
 

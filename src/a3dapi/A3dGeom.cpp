@@ -2024,6 +2024,11 @@ HRESULT STDMETHODCALLTYPE CA3dList::End()
 	}
 
 	m_pCommands = new ( std::nothrow ) CA3dCommandBuffer( nCommands, 1 );
+	if ( !m_pCommands )
+	{
+		return A3DERROR_MEMORY_ALLOCATION;
+	}
+
 	if ( m_pBeginBuffer == m_pEndBuffer )
 	{
 		m_pCommands->m_cCommands = CommandBuffer_Copy( m_pCommands, 0, m_pBeginBuffer,
@@ -2071,6 +2076,12 @@ HRESULT STDMETHODCALLTYPE CA3dList::End()
 
 HRESULT STDMETHODCALLTYPE CA3dList::Call()
 {
+	// End failed to allocate the recorded commands, or the list was never ended
+	if ( !m_pCommands )
+	{
+		return E_FAIL;
+	}
+
 	m_pOwner->AppendGeometryPool( m_pCommands );
 	return m_pCommands->m_cCommands;
 }

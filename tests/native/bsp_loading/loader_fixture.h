@@ -1,6 +1,7 @@
 #pragma once
 
 #include "client.h"
+#include "server.h"
 #include "sys.h"
 #if !defined(CSE_DEDICATED_ENGINE)
 #include "glquake.h"
@@ -110,9 +111,12 @@ int TEX_LoadLump(char*, byte*, int) {
 }
 void R_InitSky() {}
 
-model_t* Mod_FindName(qboolean, const char*) {
-    assert(false); // The synthetic fixtures have one submodel.
-    return nullptr;
+// Only the current map may publish "*N" inline models; most synthetic fixtures have one submodel.
+static int inlineModelLookups;
+model_t* Mod_FindName(qboolean, const char* name) {
+    assert(name[0] == '*');
+    ++inlineModelLookups;
+    return &mod_known[inlineModelLookups];
 }
 
 #if !defined(CSE_DEDICATED_ENGINE)

@@ -195,6 +195,10 @@ void CHudStatusBar::ParseStatusString(int line, bool updatePlayerState)
 							strcpy(replacement, "Hostage");
                         }
 						break;
+					default:
+						// An unknown relation prints nothing instead of the previous replacement
+						replacement[0] = 0;
+						break;
 					}
 					break;
 				default:

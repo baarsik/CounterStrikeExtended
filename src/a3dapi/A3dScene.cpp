@@ -442,10 +442,17 @@ HRESULT STDMETHODCALLTYPE CA3dScene::FindRoom( A3DVAL x, A3DVAL y, A3DVAL z, CA3
 
 HRESULT STDMETHODCALLTYPE CA3dScene::NewTransform( CA3dTransform** ppTransform )
 {
-	if ( ppTransform )
+	if ( !ppTransform )
+	{
 		return E_INVALIDARG;
+	}
 
 	CA3dTransform* pTransform = new( std::nothrow ) CA3dTransform;
+	if ( !pTransform )
+	{
+		return A3DERROR_MEMORY_ALLOCATION;
+	}
+
 	*ppTransform = pTransform;
 	pTransform->AddRef();
 	return S_OK;
@@ -1017,6 +1024,11 @@ HRESULT STDMETHODCALLTYPE CA3dRoom::SetTransform( const CA3dTransform* pTransfor
 
 HRESULT STDMETHODCALLTYPE CA3dRoom::NewTransform( CA3dTransform** ppTransform )
 {
+	if ( !ppTransform )
+	{
+		return E_INVALIDARG;
+	}
+
 	CA3dTransform* pTransform = new( std::nothrow ) CA3dTransform;
 	if ( !pTransform )
 		return A3DERROR_MEMORY_ALLOCATION;

@@ -780,6 +780,7 @@ public:
 	int GetSpriteIndex( const char* name );
 	void Init();
 	void VidInit();
+	void FreeSpriteList();
 	void Think();
 	int Redraw( float time, int intermission );
 	// Reads the screen size and divides it into the HUD canvas.

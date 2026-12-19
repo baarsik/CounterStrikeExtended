@@ -212,8 +212,42 @@ bool PropertyDialog::IsApplyButtonEnabled()
 //-----------------------------------------------------------------------------
 void PropertyDialog::PerformLayout()
 {
-	Frame::PerformLayout();
 	int x, y, wide, tall;
+	if ( !cse::ui::ControlsSmokedGlass() && WidensToFitTabs() )
+	{
+		// The classic sheet places its tabs in one row without clipping them to its width, so widen the dialog
+		// until all tabs show, as far as the workspace allows, before the frame lays out for the width.
+		GetClientArea( x, y, wide, tall );
+		const int tabsWide = _propertySheet->GetTabsWide();
+		if ( tabsWide > wide )
+		{
+			int workspaceX;
+			int workspaceY;
+			int workspaceWide;
+			int workspaceTall;
+			surface()->GetWorkspaceBounds( workspaceX, workspaceY, workspaceWide, workspaceTall );
+			int dialogX;
+			int dialogY;
+			int dialogWide;
+			int dialogTall;
+			GetBounds( dialogX, dialogY, dialogWide, dialogTall );
+			const int neededWide = (std::min)( dialogWide + tabsWide - wide, workspaceWide );
+			if ( neededWide > dialogWide )
+			{
+				if ( dialogX + neededWide > workspaceX + workspaceWide )
+				{
+					dialogX = workspaceX + workspaceWide - neededWide;
+				}
+				if ( dialogX < workspaceX )
+				{
+					dialogX = workspaceX;
+				}
+				SetBounds( dialogX, dialogY, neededWide, dialogTall );
+			}
+		}
+	}
+
+	Frame::PerformLayout();
 	GetClientArea( x, y, wide, tall );
     if (cse::ui::ControlsSmokedGlass() && smoked::OptionsLayout(this)) {
         constexpr int FooterHeight = 48;

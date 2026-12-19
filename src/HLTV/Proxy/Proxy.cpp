@@ -1769,7 +1769,9 @@ void Proxy::ReplyConnect( NetAddress* to, int protocol, int challenge, char*, ch
 		ProxyClient* proxyClient = new ProxyClient( this );
 		if ( !m_System->AddModule( proxyClient, to->ToString() ) )
 		{
-			free( proxyClient );
+			// The system rejects a client it cannot create (for example while stopping) before Init, so it is still
+			// ours; it was created with new.
+			delete proxyClient;
 			RejectConnection( to, false, "HLTV proxy is overloaded.\n" );
 			return;
 		}

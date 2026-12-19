@@ -1,4 +1,6 @@
 #include "pman_main.h"
+#include "pman_force.h"
+#include "cvardef.h"
 #include "pman_misc.h"
 #include "native_particle_phase.h"
 #include "../../../src/cstrike/cl_dll/tri.h"
@@ -19,6 +21,7 @@ int overflowWarnings = 0;
 int constructedParticles = 0;
 int particleThinks = 0;
 int particleDeaths = 0;
+int particleDraws = 0;
 
 void Require(bool condition, const char* description) {
     if (!condition) {
@@ -137,6 +140,80 @@ void TestConstruction(IParticleMan_Active& manager) {
         "reset preserves its existing behavior of recycling storage without a Die callback");
 }
 
+class DyingVisibleParticle final : public CBaseParticle {
+public:
+    DyingVisibleParticle() {
+        m_flDieTime = 2;
+    }
+
+    bool CheckVisibility() override {
+        return true;
+    }
+
+    void Think(float) override {
+        ++particleThinks;
+    }
+
+    void Draw() override {
+        ++particleDraws;
+    }
+
+    void Die() override {
+        ++particleDeaths;
+    }
+};
+
+cl_entity_t* MissingLocalPlayer() {
+    return nullptr;
+}
+
+cvar_t registeredVariable = {};
+
+cvar_t* RegisterVariable(char*, char*, int) {
+    return &registeredVariable;
+}
+
+void TestProcessing(IParticleMan_Active& manager) {
+    gEngfuncs.GetLocalPlayer = MissingLocalPlayer;
+    clientTime = 1;
+    particleThinks = 0;
+    particleDeaths = 0;
+    DyingVisibleParticle* particle = new DyingVisibleParticle;
+    Require(particle != nullptr, "allocate a visible particle");
+    CMiniMem::Instance()->ProcessAll();
+    Require(particleDraws == 1 && CMiniMem::Instance()->GetDrawnParticles() == 1,
+        "a visible particle draws without a local player");
+    clientTime = 2;
+    CMiniMem::Instance()->ProcessAll();
+    Require(particleDeaths == 1 && particleDraws == 1 && CMiniMem::Instance()->GetDrawnParticles() == 0
+        && CMiniMem::Instance()->PercentUsed() == 100, "a particle that expires this frame is never drawn");
+
+    ForceList forces;
+    ForceMember* members[4] = {};
+    for (ForceMember*& member : members) {
+        member = forces.AddForceMember();
+        Require(member != nullptr, "allocate a force");
+    }
+    members[0]->m_flDieTime = 1;
+    members[2]->m_flDieTime = 1;
+    members[3]->m_flDieTime = 1;
+    forces.UpdateForce(clientTime);
+    Require(forces.m_iElements == 1 && forces.pFirst == members[1] && forces.pLast == members[1]
+        && forces.pCurrent == members[1] && !members[1]->m_pPrevious && !members[1]->m_pNext,
+        "expired first, middle and last forces are unlinked");
+    Require(forces.AddForceMember() != nullptr && forces.pLast->m_pPrevious == members[1] && forces.m_iElements == 2,
+        "a force appends after expired forces were released");
+    forces.ClearForceMembers();
+    Require(forces.m_iElements == 0 && !forces.pFirst && !forces.pLast && !forces.pCurrent,
+        "clearing forces resets the list");
+
+    g_pParticleMan = nullptr;
+    cl_enginefunc_t engine = gEngfuncs;
+    engine.pfnRegisterVariable = RegisterVariable;
+    manager.SetUp(&engine);
+    Require(g_pParticleMan == &manager, "setup binds the particle manager before the first update");
+}
+
 void TestPhase() {
     using cse::particle_memory::SpiralAddressPhase;
     Require(SpiralAddressPhase(0) == 0 && SpiralAddressPhase(INT32_MAX) == INT32_MAX,
@@ -186,6 +263,8 @@ int main(int argc, char** argv) {
                     "module lifetime owns an active block at process exit");
                 std::puts("Actual particle pool exit-active passed");
                 return EXIT_SUCCESS;
+            } else if (std::strcmp(argv[1], "processing") == 0) {
+                TestProcessing(manager);
             } else {
                 Require(std::strcmp(argv[1], "construction") == 0, "known pool scenario");
                 TestConstruction(manager);

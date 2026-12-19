@@ -104,8 +104,10 @@ void EditablePanel::ApplyUserConfigSettings( KeyValues* userConfig )
 	for ( int i = 0; i < GetChildCount(); i++ )
 	{
 		Panel* child = GetChild( i );
-		if ( !child->HasUserConfigSettings() )
+		if ( !child || !child->HasUserConfigSettings() )
+		{
 			continue;
+		}
 
 		const char* name = child->GetName();
 		if ( name && *name )
@@ -121,8 +123,10 @@ void EditablePanel::GetUserConfigSettings( KeyValues* userConfig )
 	for ( int i = 0; i < GetChildCount(); i++ )
 	{
 		Panel* child = GetChild( i );
-		if ( !child->HasUserConfigSettings() )
+		if ( !child || !child->HasUserConfigSettings() )
+		{
 			continue;
+		}
 
 		const char* name = child->GetName();
 		if ( name && *name )
@@ -441,7 +445,13 @@ Panel* EditablePanel::HasHotkey( wchar_t key )
 
 	for ( int i = 0; i < GetChildCount(); i++ )
 	{
-		Panel* hot = GetChild( i )->HasHotkey( key );
+		// A child from another controls module does not resolve to a Panel here.
+		Panel* child = GetChild( i );
+		if ( !child )
+		{
+			continue;
+		}
+		Panel* hot = child->HasHotkey( key );
 		if ( hot && hot->IsVisible() && hot->IsEnabled() )
 			return hot;
 	}
@@ -485,18 +495,19 @@ bool EditablePanel::RequestFocusPrev( VPANEL panel )
 //-----------------------------------------------------------------------------
 void EditablePanel::OnSetFocus()
 {
-	Panel* focus = m_NavGroup.GetCurrentFocus();
-	if ( focus && focus != this )
+	// Forward through the VPANEL, since the focused panel may belong to another controls module.
+	VPANEL focus = m_NavGroup.GetCurrentFocusVPanel();
+	if ( focus && focus != GetVPanel() )
 	{
-		focus->RequestFocus( 0 );
+		ipanel()->RequestFocus( focus, 0 );
 	}
 	else
 	{
-		focus = m_NavGroup.GetDefaultPanel();
-		if ( focus )
+		Panel* defaultPanel = m_NavGroup.GetDefaultPanel();
+		if ( defaultPanel )
 		{
-			focus->RequestFocus( 0 );
-			focus->OnSetFocus();
+			defaultPanel->RequestFocus( 0 );
+			defaultPanel->OnSetFocus();
 		}
 	}
 
@@ -515,17 +526,23 @@ void EditablePanel::OnRequestFocus( VPANEL subFocus, VPANEL defaultPanel )
 //-----------------------------------------------------------------------------
 VPANEL EditablePanel::GetCurrentKeyFocus()
 {
-	Panel* focus = m_NavGroup.GetCurrentFocus();
-	if ( focus == this )
+	VPANEL focus = m_NavGroup.GetCurrentFocusVPanel();
+	if ( focus == GetVPanel() )
+	{
 		return 0;
+	}
 
-	if ( !focus || focus->IsPopup() )
+	if ( !focus || ipanel()->IsPopup( focus ) )
+	{
 		return Panel::GetCurrentKeyFocus();
+	}
 
 	// chain down the editpanel hierarchy
-	VPANEL subFocus = focus->GetCurrentKeyFocus();
+	VPANEL subFocus = ipanel()->GetCurrentKeyFocus( focus );
 	if ( !subFocus )
-		return focus->GetVPanel();
+	{
+		return focus;
+	}
 	return subFocus;
 }
 

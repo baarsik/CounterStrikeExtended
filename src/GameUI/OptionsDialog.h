@@ -26,6 +26,10 @@ public:
 
 protected:
     void PerformLayout() override;
+    // PerformLayout picks the width itself, within the workspace margins.
+    bool WidensToFitTabs() override {
+        return false;
+    }
     void OnCommand(const char* command) override;
     void OnThink() override;
 	void SetTitle( const char* title, bool surfaceTitle ) override;

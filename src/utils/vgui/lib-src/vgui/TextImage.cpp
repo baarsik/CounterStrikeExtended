@@ -182,15 +182,21 @@ void TextImage::setText( int textBufferLen, const char* text )
 {
 	if ( textBufferLen > _textBufferLen )
 	{
-		::operator delete( _text );
-		_textBufferLen = textBufferLen;
-		_text = new char[textBufferLen];
-		if ( _text == NULL )
-			_textBufferLen = 0;
-	}
+		// Copy before freeing: text may point into the current buffer.
+		char* newText = new char[textBufferLen];
+		if ( newText != NULL )
+		{
+			vgui_strcpy( newText, textBufferLen, text );
+		}
 
-	if ( _text != NULL )
+		delete[] _text;
+		_text = newText;
+		_textBufferLen = _text != NULL ? textBufferLen : 0;
+	}
+	else if ( _text != NULL )
+	{
 		vgui_strcpy( _text, _textBufferLen, text );
+	}
 
 	int wide;
 	int tall;
@@ -200,6 +206,11 @@ void TextImage::setText( int textBufferLen, const char* text )
 
 void TextImage::setText( const char* text )
 {
+	if ( text == NULL )
+	{
+		text = "";
+	}
+
 	setText( (int)( strlen( text ) + 1 ), text );
 }
 

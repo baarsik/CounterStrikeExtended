@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "hud.h"
+#include <memory>
 #include "cl_util.h"
 #include "cl_entity.h"
 #include "triangleapi.h"
@@ -1318,8 +1319,6 @@ bool CHudSpectator::ParseOverviewFile( )
 	char token[1024];
 	float height;
 
-	char *pfile  = NULL;
-
 	memset( &m_OverviewData, 0, sizeof(m_OverviewData));
 	SCREENINFO screenInfo;
 	screenInfo.iSize = sizeof( screenInfo );
@@ -1360,13 +1359,21 @@ bool CHudSpectator::ParseOverviewFile( )
 
 	sprintf(filename, "overviews/%s.txt", levelname );
 
-	pfile = (char *)gEngfuncs.COM_LoadFile( filename, 5, NULL);
+	char* const fileBuffer = (char *)gEngfuncs.COM_LoadFile( filename, 5, NULL);
 
-	if (!pfile)
+	if (!fileBuffer)
 	{
 		gEngfuncs.Con_DPrintf("Couldn't open file %s. Using default values for overiew mode.\n", filename );
 		return false;
 	}
+
+	// Parsing advances the cursor to NULL at the end of the file, so free the buffer COM_LoadFile returned on every
+	// exit.
+	auto releaseFile = []( char* buffer ) {
+		gEngfuncs.COM_FreeFile( buffer );
+	};
+	std::unique_ptr<char, decltype( releaseFile )> fileOwner( fileBuffer, releaseFile );
+	char* pfile = fileBuffer;
 
 
 	while (true)
@@ -1457,7 +1464,10 @@ bool CHudSpectator::ParseOverviewFile( )
 				if ( !stricmp( token, "image" ) )
 				{
 					pfile = gEngfuncs.COM_ParseFile(pfile,token);
-					strcpy(m_OverviewData.layersImages[ m_OverviewData.layers ], token);
+					char* image = m_OverviewData.layersImages[ m_OverviewData.layers ];
+					constexpr size_t imageSize = sizeof( m_OverviewData.layersImages[0] );
+					strncpy( image, token, imageSize - 1 );
+					image[imageSize - 1] = 0;
 
 
 				}
@@ -1480,8 +1490,6 @@ bool CHudSpectator::ParseOverviewFile( )
 
 		}
 	}
-
-	gEngfuncs.COM_FreeFile( pfile );
 
 	m_mapZoom = m_OverviewData.zoom;
 	m_mapOrigin = m_OverviewData.origin;

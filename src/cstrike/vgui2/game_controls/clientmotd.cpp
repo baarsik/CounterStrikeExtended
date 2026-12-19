@@ -27,9 +27,15 @@ public:
 	{
 	}
 
-	virtual bool OnStartURL( const char* url, const char*, bool )
+	bool OnStartRequest( const char* url, const char* target, const char* pchPostData, bool bIsRedirect ) override
 	{
-		return _strnicmp( "steam://", url, 8 ) != 0;
+		// Server-supplied MOTD pages must not launch Steam client commands.
+		static constexpr char SteamScheme[] = "steam://";
+		if ( url && !_strnicmp( url, SteamScheme, sizeof( SteamScheme ) - 1 ) )
+		{
+			return false;
+		}
+		return vgui2::HTML::OnStartRequest( url, target, pchPostData, bIsRedirect );
 	}
 };
 
@@ -69,8 +75,29 @@ CClientMOTD::~CClientMOTD()
 
 bool CClientMOTD::IsURL( const char* text )
 {
-	return strlen( text ) > 7 && text[0] == 'h' && text[1] == 't' && text[2] == 't'
-		&& text[3] == 'p' && text[4] == ':' && text[5] == '/' && text[6] == '/';
+	// a web address starts with http:// or https:// in any letter case and names something after the scheme
+	static constexpr const char* WebSchemes[] = { "http://", "https://" };
+	for ( const char* scheme : WebSchemes )
+	{
+		size_t index = 0;
+		for ( ; scheme[index]; index++ )
+		{
+			char character = text[index];
+			if ( character >= 'A' && character <= 'Z' )
+			{
+				character = static_cast<char>( character - 'A' + 'a' );
+			}
+			if ( character != scheme[index] )
+			{
+				break;
+			}
+		}
+		if ( !scheme[index] && text[index] )
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void CClientMOTD::Activate( const char* title, const char* message )

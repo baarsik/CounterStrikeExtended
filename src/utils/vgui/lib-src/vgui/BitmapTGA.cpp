@@ -53,6 +53,9 @@ bool BitmapTGA::loadTGA( InputStream* is, bool invertAlpha )
             return false;
         }
         setSize(image.width, image.height);
+        if (_rgba == NULL) {
+            return false;
+        }
         std::memcpy(_rgba, image.rgba.data(), image.rgba.size());
         if (!invertAlpha) {
             for (std::size_t alpha = VGUI_RGBA_BYTES - 1; alpha < image.rgba.size(); alpha += VGUI_RGBA_BYTES) {
@@ -126,7 +129,7 @@ bool BitmapTGA::loadTGA( InputStream* is, bool invertAlpha )
 	if ( pixelSize != TGA_RGB_BITS && pixelSize != TGA_RGBA_BITS )
 		return false;
 
-	if ( wide * tall > INT_MAX / VGUI_RGBA_BYTES )
+	if ( wide != 0 && tall > INT_MAX / VGUI_RGBA_BYTES / wide )
 		return false;
 
 	setSize( wide, tall );

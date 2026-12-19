@@ -170,10 +170,13 @@ KeyValues* MenuItem::GetUserData()
 
 void MenuItem::SetUserData( const KeyValues* data )
 {
-	if ( m_pUserData )
-		m_pUserData->deleteThis();
-	if ( data )
-		m_pUserData = data->MakeCopy();
+	// Copy before freeing, since data may be the current user data. NULL clears it.
+	KeyValues* oldData = m_pUserData;
+	m_pUserData = data ? data->MakeCopy() : NULL;
+	if ( oldData )
+	{
+		oldData->deleteThis();
+	}
 }
 
 bool MenuItem::HasMenu()

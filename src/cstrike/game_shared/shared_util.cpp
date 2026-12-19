@@ -183,8 +183,15 @@ skipWhitespace:
 		++data;
 		while ( length < (int)sizeof( s_shared_token ) - 1 )
 		{
-			character = *data++;
-			if ( character == s_shared_quote || !character )
+			character = *data;
+			if ( !character )
+			{
+				// An unterminated quote ends at the terminator; stepping over it would read past the data
+				s_shared_token[length] = '\0';
+				return data;
+			}
+			++data;
+			if ( character == s_shared_quote )
 			{
 				s_shared_token[length] = '\0';
 				return data;
@@ -220,6 +227,12 @@ skipWhitespace:
  */
 bool SharedTokenWaiting( const char* buffer )
 {
+	// SharedParse returns NULL at the end of the data
+	if ( !buffer )
+	{
+		return false;
+	}
+
 	while ( *buffer && *buffer != '\n' )
 	{
 		if ( !isspace( *buffer ) || isalnum( *buffer ) )

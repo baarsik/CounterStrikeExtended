@@ -342,7 +342,7 @@ HRESULT STDMETHODCALLTYPE CA3dSource::GetOrientationAngles3fv( LPA3DVAL pAngles 
 {
 	pAngles[0] = m_vOrientationAngles[0];
 	pAngles[1] = m_vOrientationAngles[1];
-	pAngles[1] = m_vOrientationAngles[2];
+	pAngles[2] = m_vOrientationAngles[2];
 	return S_OK;
 }
 

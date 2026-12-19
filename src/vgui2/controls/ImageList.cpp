@@ -37,12 +37,19 @@ void BlankImage::GetSize( int& width, int& height )
 	height = 0;
 }
 
+// The blank image has no state, so every list shares one instance instead of leaking its own.
+static BlankImage* SharedBlankImage()
+{
+	static BlankImage blankImage;
+	return &blankImage;
+}
+
 namespace vgui2
 {
 ImageList::ImageList( bool deleteImagesWhenDone )
 	: m_bDeleteImagesWhenDone( deleteImagesWhenDone )
 {
-	m_Images.AddToTail( new BlankImage );
+	m_Images.AddToTail( SharedBlankImage() );
 }
 
 //-----------------------------------------------------------------------------
@@ -53,7 +60,12 @@ ImageList::~ImageList()
 	if ( m_bDeleteImagesWhenDone )
 	{
 		for ( int index = 1; index < m_Images.Count(); index++ )
-			delete m_Images[index];
+		{
+			if ( m_Images[index] != SharedBlankImage() )
+			{
+				delete m_Images[index];
+			}
+		}
 	}
 }
 

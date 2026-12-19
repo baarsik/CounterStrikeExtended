@@ -2440,15 +2440,26 @@ int CRestore::ReadFields( const char *pname, void *pBaseData, TYPEDESCRIPTION *p
         }
 	}
 
-	for ( i = 0; i < fileCount; i++ )
-	{
-		BufferReadHeader( &header );
-		lastField = ReadField( pBaseData, pFields, fieldCount, lastField, header.size, m_pdata->pTokens[header.token], header.pData );
+    for (int index = 0; index < fileCount; ++index) {
+        constexpr int headerBytes = 2 * sizeof(short);
+        const int remaining = m_pdata->bufferSize - m_pdata->size;
+        if (remaining < headerBytes) {
+            return 0;
+        }
+
+        BufferReadHeader(&header);
+        if (header.size > remaining - headerBytes || !m_pdata->pTokens || header.token >= m_pdata->tokenCount
+            || !m_pdata->pTokens[header.token]) {
+            return 0;
+        }
+
+        lastField = ReadField(pBaseData, pFields, fieldCount, lastField, header.size,
+            m_pdata->pTokens[header.token], header.pData);
         if (lastField == InvalidSavedField) {
             return 0;
         }
-		lastField++;
-	}
+        lastField++;
+    }
 	
 	return 1;
 }

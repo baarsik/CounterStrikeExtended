@@ -519,6 +519,10 @@ void Menu::DeleteAllItems()
 
 	m_MenuItems.RemoveAll();
 	m_SortedItems.RemoveAll();
+	// The deleted items can no longer be highlighted or active and their IDs are reused,
+	// so return to the state of a newly constructed menu.
+	m_iCurrentlySelectedItemID = -1;
+	m_iActivatedItem = 0;
 	InvalidateLayout( false, false );
 }
 
@@ -781,6 +785,10 @@ void Menu::OnCursorEnteredMenuItem(KeyValues *message) {
 		IPanel* panels = ipanel();
 		const char* module = GetModuleName();
 		MenuItem* item = static_cast<MenuItem*>( panels->GetPanel( panelIdentity, module ) );
+		if ( !item )
+		{
+			return;
+		}
 		// arm the menu
 		item->ArmItem();
 		item->OpenCascadeMenu();
@@ -799,7 +807,10 @@ void Menu::OnCursorExitedMenuItem(KeyValues *message) {
 		IPanel* panels = ipanel();
 		const char* module = GetModuleName();
 		MenuItem* item = static_cast<MenuItem*>( panels->GetPanel( panelIdentity, module ) );
-		item->DisarmItem();
+		if ( item )
+		{
+			item->DisarmItem();
+		}
 	}
 }
 

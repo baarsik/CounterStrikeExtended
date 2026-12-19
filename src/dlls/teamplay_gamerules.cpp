@@ -313,6 +313,9 @@ void CHalfLifeTeamplay::ChangePlayerTeam( CBasePlayer *pPlayer, const char *pTea
 //=========================================================
 void CHalfLifeTeamplay::ClientUserInfoChanged( CBasePlayer *pPlayer, char *infobuffer )
 {
+	// Set preferences such as cl_autowepswitch before the team checks return early
+	CHalfLifeMultiplay::ClientUserInfoChanged( pPlayer, infobuffer );
+
 	char text[1024];
 
 	// prevent skin/color/model changes

@@ -39,6 +39,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "FAIL: VGUI2 legacy RLE TGA atlas keeps exact 4-byte pixel layout\n");
         return 1;
     }
+    std::vector<unsigned char> truncatedTga(tga.begin(), tga.end() - 2);
+    FileImageStream_Memory truncatedRle(truncatedTga.data(), static_cast<int>(truncatedTga.size()));
+    FileImage partial;
+    if (Load32BitTGA(&truncatedRle, &partial) || partial.m_pData) {
+        std::fprintf(stderr, "FAIL: VGUI2 truncated RLE TGA atlas is rejected without pixel data\n");
+        return 1;
+    }
+    std::vector<unsigned char> oversizedTga(tga.begin(), tga.begin() + 18);
+    oversizedTga[12] = 0xFF; oversizedTga[13] = 0xFF; oversizedTga[14] = 0xFF; oversizedTga[15] = 0xFF;
+    FileImageStream_Memory oversized(oversizedTga.data(), static_cast<int>(oversizedTga.size()));
+    FileImage huge;
+    if (Load32BitTGA(&oversized, &huge) || huge.m_pData) {
+        std::fprintf(stderr, "FAIL: VGUI2 TGA atlas beyond the decoded-size limit is rejected\n");
+        return 1;
+    }
     FILE* saved = std::tmpfile();
     Save32BitTGA(saved, &image);
     std::rewind(saved);

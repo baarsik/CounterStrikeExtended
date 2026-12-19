@@ -41,6 +41,20 @@
 namespace vgui2
 {
 //-----------------------------------------------------------------------------
+// Purpose: clears the image list of a label and frees the text images it created,
+//			since the label's image list does not own its images
+//-----------------------------------------------------------------------------
+static void FreeTextImages( Label* label, CUtlVector<TextImage*>& textImages )
+{
+	label->ClearImages();
+	for ( int i = 0; i < textImages.Count(); i++ )
+	{
+		delete textImages[i];
+	}
+	textImages.RemoveAll();
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: header label that seperates and names each section
 //-----------------------------------------------------------------------------
 class CSectionHeader : public Label
@@ -71,6 +85,11 @@ public:
 		MakeReadyForUse();
 	}
 
+	~CSectionHeader() override
+	{
+		FreeTextImages( this, m_TextImages );
+	}
+
 	void SetColor( Color color )
 	{
 		m_SectionDividerColor = color;
@@ -86,6 +105,7 @@ private:
 	int					m_iSectionID;
 	Color				m_SectionDividerColor;
 	SectionedListPanel*	m_pListPanel;
+	CUtlVector<TextImage*>	m_TextImages;
 };
 
 //-----------------------------------------------------------------------------
@@ -110,7 +130,7 @@ public:
 	{
 		if ( m_pData )
 			m_pData->deleteThis();
-		SetSectionID( -1 );
+		FreeTextImages( this, m_TextImages );
 	}
 
 	void Clear()
@@ -120,7 +140,8 @@ public:
 		m_iSectionID = -1;
 		SetPaintBackgroundEnabled( false );
 		SetTextImageIndex( -1 );
-		ClearImages();
+		// a recycled item has no section, so its text images are freed here
+		FreeTextImages( this, m_TextImages );
 	}
 
 	int GetID() { return m_iID; }
@@ -131,13 +152,16 @@ public:
 		if ( sectionID != m_iSectionID )
 		{
 			// free any existing textimage list 
-			ClearImages();
-			for ( int i = 0; i < m_TextImages.Count(); i++ )
-				delete m_TextImages[i];
-			m_TextImages.RemoveAll();
-			InvalidateLayout( false, false );
+			ResetColumnImages();
 		}
 		m_iSectionID = sectionID;
+	}
+
+	// Drops the column images; the next layout rebuilds them and takes the image list images again.
+	void ResetColumnImages()
+	{
+		FreeTextImages( this, m_TextImages );
+		InvalidateLayout( false, false );
 	}
 
 	void SetData( const KeyValues* data )
@@ -250,6 +274,10 @@ SectionedListPanel::SectionedListPanel( Panel* parent, const char* name ) : Pane
 
 SectionedListPanel::~SectionedListPanel()
 {
+	if ( m_bDeleteImageListWhenDone )
+	{
+		delete m_pImageList;
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -603,6 +631,18 @@ int SectionedListPanel::GetItemIDFromRow( int row )
 //-----------------------------------------------------------------------------
 void SectionedListPanel::SetImageList( ImageList* imageList, bool deleteImageListWhenDone )
 {
+	if ( imageList != m_pImageList )
+	{
+		// the items show images of the old list, so they drop them before it is deleted
+		for ( int i = m_Items.Head(); i != m_Items.InvalidIndex(); i = m_Items.Next( i ) )
+		{
+			m_Items[i]->ResetColumnImages();
+		}
+		if ( m_bDeleteImageListWhenDone )
+		{
+			delete m_pImageList;
+		}
+	}
 	m_bDeleteImageListWhenDone = deleteImageListWhenDone;
 	m_pImageList = imageList;
 }
@@ -952,12 +992,15 @@ void CSectionHeader::PerformLayout()
 	int count = m_pListPanel->GetColumnCountBySection( m_iSectionID );
 	if ( count != GetImageCount() )
 	{
+		// rebuild the column images, the old ones are freed first
+		FreeTextImages( this, m_TextImages );
 		for ( int i = 0; i < count; i++ )
 		{
 			TextImage* image = NULL;
 			if ( !( m_pListPanel->GetColumnFlagsBySection( m_iSectionID, i ) & SectionedListPanel::COLUMN_HEADER_IMAGE ) )
 			{
 				image = new TextImage( "" );
+				m_TextImages.AddToTail( image );
 				image->SetFont( GetFont() );
 				HFont font = m_pListPanel->GetColumnFallbackFontBySection( m_iSectionID, i );
 				if ( font )
@@ -1071,6 +1114,8 @@ void CItemButton::PerformLayout()
 	}
 	if ( count != GetImageCount() )
 	{
+		// rebuild the column images, the old ones are freed first
+		FreeTextImages( this, m_TextImages );
 		for ( int i = 0; i < count; i++ )
 		{
 			if ( m_pListPanel->GetColumnFlagsBySection( m_iSectionID, i ) & SectionedListPanel::COLUMN_IMAGE )
@@ -1355,8 +1400,11 @@ void SectionedListPanel::PerformLayout()
 	{
 		m_pScrollBar->SetVisible( true );
 		m_pScrollBar->MoveToFront();
-		m_pScrollBar->SetPos( cwide - m_iScrollbarSize - 2, 0 );
-		m_pScrollBar->SetSize( m_iScrollbarSize, ctall - 2 );
+		// unscaled gap between the scrollbar and the right/bottom edges
+		constexpr int ScrollbarInsetBase = 2;
+		const int scrollbarInset = GetProportionalScaledValue( ScrollbarInsetBase );
+		m_pScrollBar->SetPos( cwide - m_iScrollbarSize - scrollbarInset, 0 );
+		m_pScrollBar->SetSize( m_iScrollbarSize, ctall - scrollbarInset );
 		m_pScrollBar->SetRangeWindow( ctall );
 		m_pScrollBar->SetRange( 0, m_iContentHeight );
 		m_pScrollBar->InvalidateLayout( false, false );

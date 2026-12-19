@@ -1,6 +1,3 @@
-#if !defined(_WIN32)
-#include <cstdint>
-#endif
 #include "VGUI_Cursor.h"
 
 #include "VGUI_Bitmap.h"
@@ -11,10 +8,9 @@ namespace
 class CursorBitmap : public vgui::Bitmap
 {
 public:
+	// dc_none returns before drawing, so its hotspot stays zero.
 	CursorBitmap( vgui::Cursor::DefaultCursor cursor )
-#if !defined(_WIN32) && UINTPTR_MAX > UINT32_MAX
-        : _hotspot{0, 0}
-#endif
+		: _hotspot{ 0, 0 }
 	{
 		if ( cursor == vgui::Cursor::dc_none )
 			return;
@@ -53,7 +49,8 @@ vgui::Cursor::Cursor( DefaultCursor dc )
 {
 	_dc = dc;
 	CursorBitmap* bitmap = new CursorBitmap( dc );
-	int x, y;
+	int x = 0;
+	int y = 0;
 	bitmap->getHotspot( x, y );
 	privateInit( bitmap, x, y );
 }

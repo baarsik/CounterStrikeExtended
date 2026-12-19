@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "hud.h"
+#include <memory>
 #include "cl_util.h"
 #include "cl_entity.h"
 #include "triangleapi.h"
@@ -1254,8 +1255,6 @@ bool CHudSpectator::ParseOverviewFile( )
 	char levelname[255];
 	char token[1024];
 	float height;
-	
-	char *pfile  = NULL;
 
 	memset( &m_OverviewData, 0, sizeof(m_OverviewData));
 
@@ -1291,13 +1290,18 @@ bool CHudSpectator::ParseOverviewFile( )
 	
 	sprintf(filename, "overviews/%s.txt", levelname );
 
-	pfile = (char *)gEngfuncs.COM_LoadFile( filename, 5, NULL);
+	char *const fileBuffer = (char *)gEngfuncs.COM_LoadFile( filename, 5, NULL);
 
-	if (!pfile)
+	if (!fileBuffer)
 	{
 		gEngfuncs.Con_DPrintf("Couldn't open file %s. Using default values for overiew mode.\n", filename );
 		return false;
 	}
+
+	// The parse cursor ends as NULL, so release the loaded buffer itself on every exit.
+	auto releaseFile = []( char *buffer ) { gEngfuncs.COM_FreeFile( buffer ); };
+	std::unique_ptr<char, decltype( releaseFile )> fileOwner( fileBuffer, releaseFile );
+	char *pfile = fileBuffer;
 	
 	
 	while (true)
@@ -1366,7 +1370,7 @@ bool CHudSpectator::ParseOverviewFile( )
 		{
 			// parse a layer data
 
-			if ( m_OverviewData.layers == OVERVIEW_MAX_LAYERS )
+			if ( m_OverviewData.layers >= OVERVIEW_MAX_LAYERS )
 			{
 				gEngfuncs.Con_Printf("Error parsing overview file %s. ( too many layers )\n", filename );
 				return false;
@@ -1388,9 +1392,9 @@ bool CHudSpectator::ParseOverviewFile( )
 				if ( !stricmp( token, "image" ) )
 				{
 					pfile = gEngfuncs.COM_ParseFile(pfile,token);
-					strcpy(m_OverviewData.layersImages[ m_OverviewData.layers ], token);
-					
-					
+					char *layerImage = m_OverviewData.layersImages[ m_OverviewData.layers ];
+					strncpy( layerImage, token, sizeof( m_OverviewData.layersImages[0] ) - 1 );
+					layerImage[sizeof( m_OverviewData.layersImages[0] ) - 1] = '\0';
 				} 
 				else if ( !stricmp( token, "height" ) )
 				{
@@ -1411,8 +1415,6 @@ bool CHudSpectator::ParseOverviewFile( )
 
 		}
 	}
-
-	gEngfuncs.COM_FreeFile( pfile );
 
 	m_mapZoom = m_OverviewData.zoom;
 	m_mapOrigin = m_OverviewData.origin;
