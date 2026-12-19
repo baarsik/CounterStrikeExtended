@@ -366,6 +366,42 @@ ENTITYINIT GetEntityInit(const char* classname) {
     return FindGameDispatch<ENTITYINIT>(classname);
 }
 
+// Like GetEntityInit, but only accepts a symbol defined inside the game library that exported it. dlsym
+// also searches a library's dependencies, so a name such as "abort" would otherwise resolve to the C runtime.
+ENTITYINIT GetGameLibraryEntityInit(const char* classname) {
+    for (int index = 0; index < g_iextdllMac; ++index) {
+        const CseGameLibraryHandle library = g_rgextdll[index].lDLLHandle;
+#if defined(_WIN32)
+        FARPROC function = GetProcAddress(library, classname);
+        if (!function) {
+            continue;
+        }
+        HMODULE owner = nullptr;
+        constexpr DWORD OWNER_LOOKUP_FLAGS =
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        if (!GetModuleHandleExA(OWNER_LOOKUP_FLAGS, reinterpret_cast<LPCSTR>(function), &owner) || owner != library) {
+            return nullptr;
+        }
+        return reinterpret_cast<ENTITYINIT>(function);
+#else
+        void* function = dlsym(library, classname);
+        if (!function) {
+            continue;
+        }
+        // Every game library defines GiveFnptrsToDll itself; its image base identifies the library.
+        void* anchor = dlsym(library, "GiveFnptrsToDll");
+        Dl_info functionInfo{};
+        Dl_info anchorInfo{};
+        if (!anchor || !dladdr(function, &functionInfo) || !dladdr(anchor, &anchorInfo)
+            || functionInfo.dli_fbase != anchorInfo.dli_fbase) {
+            return nullptr;
+        }
+        return reinterpret_cast<ENTITYINIT>(function);
+#endif
+    }
+    return nullptr;
+}
+
 #if !defined(_WIN32)
 static void LoadNativeGameLibrary(const char* configuredName, const char* gameDirectory, bool legacyLinuxSuffix,
     char* filename, int filenameBytes) {

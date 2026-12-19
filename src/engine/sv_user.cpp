@@ -16,6 +16,7 @@
 #include "engine_edict.h"
 #include "protocol.h"
 #include "eiface.h"
+#include "sv_enttools.h"
 
 #include <cmath>
 #include <cstdio>
@@ -291,6 +292,10 @@ void SV_ParseStringCommand( client_t* )
 			Cmd_ExecuteString( text, src_client );
 			return;
 		}
+	}
+	if ( SV_EntTools_HandleClientCommand( text ) )
+	{
+		return;
 	}
 	if ( Q_strlen( text ) > MAX_GAME_CLIENT_COMMAND_LENGTH )
 		text[MAX_GAME_CLIENT_COMMAND_LENGTH] = 0;

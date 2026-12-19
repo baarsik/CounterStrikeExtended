@@ -38,6 +38,7 @@
 #include "inst_baseline.h"
 #include "modinfo.h"
 #include "enginecallbacks.h"
+#include "sv_enttools.h"
 #include "vgui_intwrap2.h"
 #include "steam_api.h"
 #include "../common/in_buttons.h"
@@ -1626,6 +1627,7 @@ void SV_Init()
 	Cvar_RegisterVariable( &sv_use_steam_networking );
 	Cvar_RegisterVariable( &ui_cmd_on_connect );
 	Cvar_RegisterVariable( &_sv_override_scientist_mdl );
+	SV_EntTools_Init();
 
 	for ( i = 0; i < MAX_MODELS; i++ )
 		_snprintf( localmodels[i], sizeof( localmodels[i] ), "*%i", i );

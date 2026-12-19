@@ -25,6 +25,7 @@
 #include "../common/legacy_double_to_int.h"
 #include "../common/legacy_float_to_int.h"
 #include "eiface.h"
+#include "sv_enttools.h"
 
 #include <cassert>
 #include <climits>
@@ -1256,6 +1257,10 @@ int PF_precache_generic_I( char* s )
 
 	if ( !s )
 	{
+		if ( SV_EntTools_RefuseLateResource( "generic resource", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_generic_I: NULL pointer" );
 	}
 
@@ -1271,6 +1276,10 @@ int PF_precache_generic_I( char* s )
 		{
 			if ( sv.generic_precache[i] && !Q_strcmp( sv.generic_precache[i], s ) )
 				return i;
+		}
+		if ( SV_EntTools_RefuseLateResource( "generic resource", s ) )
+		{
+			return 0;
 		}
 		Host_Error( "PF_precache_generic_I: '%s' Precache can only be done in spawn functions", s );
 	}
@@ -1302,11 +1311,19 @@ unsigned short EV_Precache( int type, const char* psz )
 
 	if ( !psz )
 	{
+		if ( SV_EntTools_RefuseLateResource( "event", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "EV_Precache: NULL pointer" );
 	}
 
 	if ( PR_IsEmptyString( psz ) )
 	{
+		if ( SV_EntTools_RefuseLateResource( "event", psz ) )
+		{
+			return 0;
+		}
 		Host_Error( "EV_Precache: Bad string '%s'", psz );
 	}
 
@@ -1316,6 +1333,10 @@ unsigned short EV_Precache( int type, const char* psz )
 		{
 			if ( sv.event_precache[i].filename && !Q_strcasecmp( sv.event_precache[i].filename, psz ) )
 				return (unsigned short)i;
+		}
+		if ( SV_EntTools_RefuseLateResource( "event", psz ) )
+		{
+			return 0;
 		}
 		Host_Error( "EV_Precache: '%s' Precache can only be done in spawn functions", psz );
 	}
@@ -1398,7 +1419,13 @@ void PF_setmodel_I( edict_t* e, const char* m )
 	}
 
 	if ( !sv.model_precache[i] )
+	{
+		if ( SV_EntTools_RefuseLateResource( "model", m ) )
+		{
+			return;
+		}
 		Host_Error( "no precache: %s\n", m );
+	}
 
 	e->v.model = CseStringOffset(pr_strings, m);
 	e->v.modelindex = i;
@@ -1417,11 +1444,19 @@ int PF_precache_model_I( char* s )
 
 	if ( !s )
 	{
+		if ( SV_EntTools_RefuseLateResource( "model", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_model_I: NULL pointer" );
 	}
 
 	if ( PR_IsEmptyString( s ) )
 	{
+		if ( SV_EntTools_RefuseLateResource( "model", s ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_model_I: Bad string '%s'", s );
 	}
 
@@ -1435,6 +1470,10 @@ int PF_precache_model_I( char* s )
 		{
 			if ( sv.model_precache[i] && !Q_strcasecmp( sv.model_precache[i], s ) )
 				return i;
+		}
+		if ( SV_EntTools_RefuseLateResource( "model", s ) )
+		{
+			return 0;
 		}
 		Host_Error( "PF_precache_model_I: '%s' Precache can only be done in spawn functions", s );
 	}
@@ -1467,16 +1506,28 @@ int PF_precache_sound_I( char* s )
 
 	if ( !s )
 	{
+		if ( SV_EntTools_RefuseLateResource( "sound", "" ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: NULL pointer" );
 	}
 
 	if ( PR_IsEmptyString( s ) )
 	{
+		if ( SV_EntTools_RefuseLateResource( "sound", s ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: Bad string '%s'", s );
 	}
 
 	if ( s[0] == '!' )
 	{
+		if ( SV_EntTools_RefuseLateResource( "sound", s ) )
+		{
+			return 0;
+		}
 		Host_Error( "PF_precache_sound_I: '%s' do not precache sentence names!", s );
 	}
 
@@ -1486,6 +1537,10 @@ int PF_precache_sound_I( char* s )
 		{
 			if ( sv.sound_precache[i] && !Q_strcasecmp( sv.sound_precache[i], s ) )
 				return i;
+		}
+		if ( SV_EntTools_RefuseLateResource( "sound", s ) )
+		{
+			return 0;
 		}
 		Host_Error( "PF_precache_sound_I: '%s' Precache can only be done in spawn functions", s );
 	}
@@ -2101,9 +2156,21 @@ int PF_CanSkipPlayer( const edict_t* entity )
 void PF_ForceUnmodified( FORCE_TYPE type, float* mins, float* maxs, const char* filename )
 {
 	if ( !filename )
+	{
+		if ( SV_EntTools_RefuseLateResource( "consistency file", "" ) )
+		{
+			return;
+		}
 		Host_Error( "PF_ForceUnmodified: NULL pointer" );
+	}
 	if ( filename[0] <= ' ' )
+	{
+		if ( SV_EntTools_RefuseLateResource( "consistency file", filename ) )
+		{
+			return;
+		}
 		Host_Error( "PF_ForceUnmodified: Bad string '%s'", filename );
+	}
 
 	if ( sv.state != ss_loading )
 	{
@@ -2112,6 +2179,10 @@ void PF_ForceUnmodified( FORCE_TYPE type, float* mins, float* maxs, const char* 
 			consistency_t* entry = &sv.consistency_list[index];
 			if ( entry->filename && !Q_stricmp( entry->filename, filename ) )
 				return;
+		}
+		if ( SV_EntTools_RefuseLateResource( "consistency file", filename ) )
+		{
+			return;
 		}
 		Host_Error( "ForceUnmodified: '%s' Precache can only be done in spawn functions", filename );
 	}
