@@ -2,157 +2,73 @@
 cse_add_runtime(vgui SHARED "vgui")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-set_property(TARGET vgui PROPERTY CXX_STANDARD 17)
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:VGUI_EXPORTS>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/include>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/common>")
-set_property(TARGET vgui APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebug>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/WX>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/EXPORT:VguiEmptyString,@395,DATA,EXPORTAS,??_C@_00A@?$AA@>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Debug>:/MANIFEST:NO>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Debug>:kernel32.lib>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Debug>:user32.lib>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Debug>:gdi32.lib>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Debug>:advapi32.lib>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-set_property(TARGET vgui PROPERTY CXX_STANDARD 17)
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:VGUI_EXPORTS>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/include>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/common>")
-set_property(TARGET vgui APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreaded>")
-target_link_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Release>:/WX>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Release>:/MACHINE:${CSE_MSVC_MACHINE}>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Release>:/EXPORT:VguiEmptyString,@395,DATA,EXPORTAS,??_C@_00A@?$AA@>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-target_link_options(vgui PRIVATE "$<$<CONFIG:Release>:/MANIFEST:NO>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Release>:kernel32.lib>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Release>:user32.lib>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Release>:gdi32.lib>")
-target_link_libraries(vgui PRIVATE "$<$<CONFIG:Release>:advapi32.lib>")
+  target_compile_options(vgui PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/EHsc>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/MP>")
+  set_property(TARGET vgui PROPERTY CXX_STANDARD 17)
+  target_compile_definitions(vgui PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    WIN32
+    _WINDOWS
+    _USRDLL
+    VGUI_EXPORTS)
+  target_include_directories(vgui PRIVATE
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/include"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/common")
+  set_property(TARGET vgui APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_options(vgui PRIVATE
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /WX
+    "/MACHINE:${CSE_MSVC_MACHINE}"
+    /SUBSYSTEM:WINDOWS
+    "/EXPORT:VguiEmptyString,@395,DATA,EXPORTAS,??_C@_00A@?$AA@"
+    "$<$<CONFIG:Debug>:/INCREMENTAL>"
+    "$<$<CONFIG:Release>:/INCREMENTAL:NO>"
+    /MANIFEST:NO)
+  target_link_libraries(vgui PRIVATE kernel32.lib user32.lib gdi32.lib advapi32.lib)
 else()
-target_compile_features(vgui PRIVATE cxx_std_17)
-target_compile_options(vgui PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(vgui PRIVATE OSX POSIX)
-else()
-  target_compile_definitions(vgui PRIVATE POSIX)
-endif()
-if(APPLE)
-  target_link_options(vgui PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:_USRDLL>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:VGUI_EXPORTS>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/include>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/common>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(vgui PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:_USRDLL>")
-target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Release>:VGUI_EXPORTS>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/include>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui>")
-target_include_directories(vgui PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/common>")
+  target_compile_features(vgui PRIVATE cxx_std_17)
+  target_compile_options(vgui PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(vgui PRIVATE OSX POSIX)
+  else()
+    target_compile_definitions(vgui PRIVATE POSIX)
+  endif()
+  if(APPLE)
+    target_link_options(vgui PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(vgui PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(vgui PRIVATE "$<$<CONFIG:Debug>:_DEBUG>" "$<$<CONFIG:Release>:NDEBUG>" _USRDLL VGUI_EXPORTS)
+  target_include_directories(vgui PRIVATE
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/include"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui"
+    "${CSE_SDK_DIR}/utils/vgui/lib-src/vgui/common")
 endif()
 cse_runtime_directory(vgui "")
 if(NOT WIN32)

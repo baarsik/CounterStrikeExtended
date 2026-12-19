@@ -2,178 +2,93 @@
 cse_add_runtime(hl_client SHARED "client")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W3>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:CLIENT_DLL>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:CLIENT_WEAPONS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:HL_DLL>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_WARNINGS>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/include>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external/SDL3/include>")
-set_property(TARGET hl_client APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebug>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL>")
-cse_game_module_exports(hl_client "${CSE_ROOT}/cmake/exports/win32/hl_cdll.def" "${CSE_ROOT}/cmake/exports/hl_client.def")
-target_link_libraries(hl_client PRIVATE "$<$<CONFIG:Debug>:wsock32.lib>")
-cse_link_sdl3(hl_client Debug)
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W3>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Oi>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GL>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/MP>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:CLIENT_DLL>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:CLIENT_WEAPONS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:HL_DLL>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_WARNINGS>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/include>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external/SDL3/include>")
-set_property(TARGET hl_client APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreaded>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:/OPT:ICF>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:/OPT:REF>")
-target_link_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:/LTCG>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-target_link_libraries(hl_client PRIVATE "$<$<CONFIG:Release>:wsock32.lib>")
-cse_link_sdl3(hl_client Release)
+  target_compile_options(hl_client PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W3>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/GR>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Oi>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GL>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/MP>")
+  target_compile_definitions(hl_client PRIVATE
+    WIN32
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    _WINDOWS
+    CLIENT_DLL
+    CLIENT_WEAPONS
+    HL_DLL
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_WARNINGS)
+  target_include_directories(hl_client PRIVATE
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/cl_dll"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/pm_shared"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/utils/vgui/include"
+    "${CSE_SDK_DIR}/game_shared"
+    "${CSE_SDK_DIR}/external"
+    "${CSE_SDK_DIR}/external/SDL3/include")
+  set_property(TARGET hl_client APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_options(hl_client PRIVATE
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<CONFIG:Release>:/OPT:ICF>"
+    "$<$<CONFIG:Release>:/OPT:REF>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /SUBSYSTEM:WINDOWS
+    "$<$<CONFIG:Debug>:/INCREMENTAL>")
+  cse_game_module_exports(hl_client "${CSE_ROOT}/cmake/exports/win32/hl_cdll.def" "${CSE_ROOT}/cmake/exports/hl_client.def")
+  target_link_libraries(hl_client PRIVATE wsock32.lib)
+  cse_link_sdl3(hl_client Debug)
+  target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:/LTCG>" "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
+  cse_link_sdl3(hl_client Release)
 else()
-target_compile_features(hl_client PRIVATE cxx_std_17)
-target_compile_options(hl_client PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(hl_client PRIVATE OSX POSIX)
-endif()
-target_compile_options(hl_client PRIVATE "$<$<CONFIG:Release>:-flto>")
-target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:-flto>")
-if(APPLE)
-  target_link_options(hl_client PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fno-exceptions>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:CLIENT_DLL>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:CLIENT_WEAPONS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Debug>:HL_DLL>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/utils/vgui/include>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external/SDL3/include>")
-cse_link_sdl3(hl_client Debug)
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fno-exceptions>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(hl_client PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:CLIENT_DLL>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:CLIENT_WEAPONS>")
-target_compile_definitions(hl_client PRIVATE "$<$<CONFIG:Release>:HL_DLL>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/utils/vgui/include>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/game_shared>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external>")
-target_include_directories(hl_client PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external/SDL3/include>")
-cse_link_sdl3(hl_client Release)
+  target_compile_features(hl_client PRIVATE cxx_std_17)
+  target_compile_options(hl_client PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(hl_client PRIVATE OSX POSIX)
+  endif()
+  target_compile_options(hl_client PRIVATE "$<$<CONFIG:Release>:-flto>")
+  target_link_options(hl_client PRIVATE "$<$<CONFIG:Release>:-flto>")
+  if(APPLE)
+    target_link_options(hl_client PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(hl_client PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(hl_client PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    CLIENT_DLL
+    CLIENT_WEAPONS
+    HL_DLL)
+  target_include_directories(hl_client PRIVATE
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/cl_dll"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/pm_shared"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/utils/vgui/include"
+    "${CSE_SDK_DIR}/game_shared"
+    "${CSE_SDK_DIR}/external"
+    "${CSE_SDK_DIR}/external/SDL3/include")
+  cse_link_sdl3(hl_client Debug)
+  cse_link_sdl3(hl_client Release)
 endif()
 target_link_libraries(hl_client PRIVATE vgui)
 cse_runtime_directory(hl_client "valve/cl_dlls")

@@ -1,3 +1,5 @@
+# Set the shared warning list in every scope that includes this file, not only the first one.
+include("${CMAKE_CURRENT_LIST_DIR}/ClangNonfatalWarnings.cmake")
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/MainImagePublication.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/BinaryArchitecture.cmake")

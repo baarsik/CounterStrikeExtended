@@ -2,257 +2,132 @@
 cse_add_runtime(particleman SHARED "particleman")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 if(MSVC)
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/MP4>")
-set_property(TARGET particleman PROPERTY CXX_STANDARD 17)
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:WIN32>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:_WINDOWS>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:CLIENT_DLL>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_WARNINGS>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external/SDL3/include>")
-set_property(TARGET particleman APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Debug>:MultiThreadedDebugDLL>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Debug>:/OPT:REF>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Debug>:/DEBUG>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Debug>:/WX>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Debug>:/SUBSYSTEM:WINDOWS>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Debug>:/INCREMENTAL:NO>")
-cse_game_module_exports(particleman "${CSE_ROOT}/cmake/exports/win32/particleman.def" "${CSE_ROOT}/cmake/exports/particleman.def")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/FI${CSE_SDK_DIR}/particleman/compat/extdll.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/FI${CSE_SDK_DIR}/particleman/compat/util.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:/FI${CSE_SDK_DIR}/particleman/compat/cbase.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:BASEMONSTER_H>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:_DEBUG>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:WIN32>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:_WINDOWS>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:CLIENT_DLL>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:_CRT_SECURE_NO_WARNINGS>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:_CRT_NONSTDC_NO_WARNINGS>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman/compat>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/cl_dll>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/pm_shared>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external/SDL3/include>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/W4>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/WX>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/EHsc>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/GR>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/fp:precise>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/MP4>")
-set_property(TARGET particleman PROPERTY CXX_STANDARD 17)
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:WIN32>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:_WINDOWS>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:CLIENT_DLL>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:_CRT_SECURE_NO_WARNINGS>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_WARNINGS>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external/SDL3/include>")
-set_property(TARGET particleman APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "$<$<CONFIG:Release>:MultiThreadedDLL>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Release>:/OPT:ICF>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Release>:/OPT:REF>")
-target_link_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Release>:/WX>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>")
-target_link_options(particleman PRIVATE "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/FI${CSE_SDK_DIR}/particleman/compat/extdll.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/FI${CSE_SDK_DIR}/particleman/compat/util.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:/FI${CSE_SDK_DIR}/particleman/compat/cbase.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:BASEMONSTER_H>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:NDEBUG>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:WIN32>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:_WINDOWS>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:CLIENT_DLL>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:_CRT_SECURE_NO_WARNINGS>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:_CRT_NONSTDC_NO_WARNINGS>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman/compat>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/cl_dll>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/pm_shared>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external/SDL3/include>")
+  target_compile_options(particleman PRIVATE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Od>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/EHsc>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/GR>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Gy>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>,$<COMPILE_LANGUAGE:C,CXX>>:/Zi>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/MP4>")
+  set_property(TARGET particleman PROPERTY CXX_STANDARD 17)
+  target_compile_definitions(particleman PRIVATE
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    WIN32
+    _WINDOWS
+    CLIENT_DLL
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_WARNINGS)
+  target_include_directories(particleman PRIVATE
+    "${CSE_SDK_DIR}/particleman"
+    "${CSE_SDK_DIR}/cl_dll"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/pm_shared"
+    "${CSE_SDK_DIR}/external"
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/external/SDL3/include")
+  set_property(TARGET particleman APPEND_STRING PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  target_link_options(particleman PRIVATE
+    "$<$<CONFIG:Release>:/OPT:ICF>"
+    /OPT:REF
+    "$<$<CONFIG:Debug>:/DEBUG>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:/DEBUG>"
+    /WX
+    /SUBSYSTEM:WINDOWS
+    /INCREMENTAL:NO)
+  cse_game_module_exports(particleman "${CSE_ROOT}/cmake/exports/win32/particleman.def" "${CSE_ROOT}/cmake/exports/particleman.def")
+  set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS
+    "/FI${CSE_SDK_DIR}/particleman/compat/extdll.h"
+    "/FI${CSE_SDK_DIR}/particleman/compat/util.h"
+    "/FI${CSE_SDK_DIR}/particleman/compat/cbase.h")
+  set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS
+    BASEMONSTER_H
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    WIN32
+    _WINDOWS
+    CLIENT_DLL
+    _CRT_SECURE_NO_WARNINGS
+    _CRT_NONSTDC_NO_WARNINGS)
+  set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CSE_SDK_DIR}/particleman/compat"
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/particleman"
+    "${CSE_SDK_DIR}/cl_dll"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/pm_shared"
+    "${CSE_SDK_DIR}/external"
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/external/SDL3/include")
 else()
-target_compile_features(particleman PRIVATE cxx_std_17)
-target_compile_options(particleman PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
-if(APPLE)
-  target_compile_definitions(particleman PRIVATE OSX POSIX)
-endif()
-if(APPLE)
-  target_link_options(particleman PRIVATE "-Wl,-no_deduplicate")
-endif()
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:CLIENT_DLL>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external/SDL3/include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman/compat/extdll.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman/compat/util.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman/compat/cbase.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:BASEMONSTER_H>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:_DEBUG>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Debug>:CLIENT_DLL>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman/compat>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/particleman>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/cl_dll>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/engine>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/public>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/pm_shared>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Debug>:${CSE_SDK_DIR}/external/SDL3/include>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wall>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wextra>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=shorten-64-to-32>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror=pointer-to-int-cast>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-model=precise>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-ffp-contract=off>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-parameter>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unknown-pragmas>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=writable-strings>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=overloaded-virtual>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-copy-with-user-provided-copy>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=deprecated-declarations>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-field-initializers>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=sign-compare>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=switch>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=invalid-offsetof>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=missing-braces>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=inconsistent-missing-override>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=nontrivial-memcall>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-arithmetic>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=null-conversion>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=logical-op-parentheses>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=pointer-bool-conversion>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=tautological-pointer-compare>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-value>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-but-set-variable>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=unused-private-field>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-non-abstract-non-virtual-dtor>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-error=delete-abstract-non-virtual-dtor>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Wno-overriding-option>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-Werror>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-fexceptions>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-frtti>")
-target_compile_options(particleman PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-funwind-tables>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:NDEBUG>")
-target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Release>:CLIENT_DLL>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/cl_dll>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/pm_shared>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-target_include_directories(particleman PRIVATE "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external/SDL3/include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman/compat/extdll.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman/compat/util.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-include>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman/compat/cbase.h>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:BASEMONSTER_H>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:NDEBUG>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "$<$<CONFIG:Release>:CLIENT_DLL>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman/compat>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/particleman>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/cl_dll>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/engine>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/common>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/public>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/pm_shared>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/dlls>")
-set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "$<$<CONFIG:Release>:${CSE_SDK_DIR}/external/SDL3/include>")
+  target_compile_features(particleman PRIVATE cxx_std_17)
+  target_compile_options(particleman PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")
+  if(APPLE)
+    target_compile_definitions(particleman PRIVATE OSX POSIX)
+    target_link_options(particleman PRIVATE "-Wl,-no_deduplicate")
+  endif()
+  target_compile_options(particleman PRIVATE
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O0>"
+    "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-O2>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shorten-64-to-32>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror=pointer-to-int-cast>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-model=precise>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:${CSE_CLANG_NONFATAL_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-overriding-option>"
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>"
+    "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-g>"
+    "$<$<AND:$<CONFIG:Release>,$<BOOL:${CSE_RELEASE_DIAGNOSTICS}>>:-g>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-frtti>"
+    "$<$<COMPILE_LANGUAGE:CXX>:-funwind-tables>")
+  target_compile_definitions(particleman PRIVATE "$<$<CONFIG:Debug>:_DEBUG>" "$<$<CONFIG:Release>:NDEBUG>" CLIENT_DLL)
+  target_include_directories(particleman PRIVATE
+    "${CSE_SDK_DIR}/particleman"
+    "${CSE_SDK_DIR}/cl_dll"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/pm_shared"
+    "${CSE_SDK_DIR}/external"
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/external/SDL3/include")
+  set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_OPTIONS
+    -include
+    "${CSE_SDK_DIR}/particleman/compat/extdll.h"
+    -include
+    "${CSE_SDK_DIR}/particleman/compat/util.h"
+    -include
+    "${CSE_SDK_DIR}/particleman/compat/cbase.h")
+  set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY COMPILE_DEFINITIONS
+    BASEMONSTER_H
+    "$<$<CONFIG:Debug>:_DEBUG>"
+    "$<$<CONFIG:Release>:NDEBUG>"
+    CLIENT_DLL)
+  set_property(SOURCE "${CSE_SDK_DIR}/public/interface.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CSE_SDK_DIR}/particleman/compat"
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/particleman"
+    "${CSE_SDK_DIR}/cl_dll"
+    "${CSE_SDK_DIR}/engine"
+    "${CSE_SDK_DIR}/common"
+    "${CSE_SDK_DIR}/public"
+    "${CSE_SDK_DIR}/pm_shared"
+    "${CSE_SDK_DIR}/external"
+    "${CSE_SDK_DIR}/dlls"
+    "${CSE_SDK_DIR}/external/SDL3/include")
 endif()
 cse_runtime_directory(particleman "valve/cl_dlls")
