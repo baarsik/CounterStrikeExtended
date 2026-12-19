@@ -21,11 +21,15 @@ cmake --preset amxx-linux32-release
 cmake --build --preset amxx-linux32-release
 ```
 
-The manual **Build AMXX module** GitHub Actions workflow builds both platforms.
-Open **Actions → Build AMXX module →
-Run workflow**, select the ref to build, and download the `csextended-win32` or
-`csextended-linux32` artifact. Each archive includes the module, configuration,
-Pawn includes and examples, dependency notices, and corresponding source.
+Local builds report the version `devbuild`. Release builds come from the manual
+**Build AMXX module** GitHub Actions workflow, which builds both platforms. Open
+**Actions → Build AMXX module → Run workflow**, select the ref to build, enter the
+release version as `YYYYMM.N` (for example `202612.1`), and download the
+`csextended-win32` or `csextended-linux32` artifact. No source edit is needed to
+change the version. Each archive includes the module, configuration, Pawn includes
+and examples, documentation, and dependency notices. The source for each release is in the
+[CounterStrikeExtended repository](https://github.com/baarsik/CounterStrikeExtended)
+under its `amxx-module-<version>` tag.
 
 The configuration, Pawn API, and examples live in `src/amxx/csextended/deploy/`.
 CMake stages them into the package's AMXX directories during the build.

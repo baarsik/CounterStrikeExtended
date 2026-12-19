@@ -4,6 +4,14 @@ cse_link_webp(csextended)
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")
 cse_link_form_xml(csextended)
 
+# The Build AMXX module workflow passes the release version and commit date.
+set(CSE_AMXX_MODULE_VERSION "devbuild" CACHE STRING "Version reported by the csextended AMXX module")
+set(CSE_AMXX_MODULE_DATE "" CACHE STRING "Date reported by the csextended AMXX module; empty uses the compile date")
+target_compile_definitions(csextended PRIVATE "CSE_AMXX_MODULE_VERSION=\"${CSE_AMXX_MODULE_VERSION}\"")
+if(CSE_AMXX_MODULE_DATE)
+  target_compile_definitions(csextended PRIVATE "CSE_AMXX_MODULE_DATE=\"${CSE_AMXX_MODULE_DATE}\"")
+endif()
+
 set(deploy "${CSE_ROOT}/src/amxx/csextended/deploy")
 set(configs "${CSE_AMXX_PACKAGE}/configs")
 set(scripting "${CSE_AMXX_PACKAGE}/scripting")
