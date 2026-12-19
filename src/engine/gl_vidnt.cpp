@@ -76,6 +76,9 @@ extern int bNeedsFullScreenModeSwitch;
 cvar_t gl_ztrick = { "gl_ztrick_old", "0" };
 cvar_t gl_vsync = { "gl_vsync", "1", FCVAR_ARCHIVE };
 cvar_t gl_lowlatency = { "gl_lowlatency", "0", FCVAR_ARCHIVE };
+// A fullscreen resolution of another shape than the display: 0 keeps its aspect ratio with black bars, 1 stretches
+// it over the whole display.
+cvar_t vid_stretch_aspect = { "vid_stretch_aspect", "0", FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT };
 cvar_t gl_lowlatency_minslop_ms = { "gl_lowlatency_minslop_ms", "2", FCVAR_ARCHIVE };
 cvar_t gl_lowlatency_maxslop_ms = { "gl_lowlatency_maxslop_ms", "5", FCVAR_ARCHIVE };
 cvar_t gl_lowlatency_debugoutput = { "gl_lowlatency_debugoutput", "0", FCVAR_ARCHIVE };
@@ -89,7 +92,8 @@ struct FBO_Container_t
 };
 
 static int bDoMSAAFBO = 1;
-static int s_bEnforceAspect = 1;
+// -stretchaspect stretches the picture for the whole run; otherwise vid_stretch_aspect chooses live.
+static bool s_bStretchAspectParm = false;
 static qboolean s_bSupportsBlitTexturing;
 static int vsync;
 static float s_fXMouseAspectAdjustment = 1.0f;
@@ -145,6 +149,7 @@ extern "C" int VID_Init( unsigned short* )
 	Cvar_RegisterVariable( &gl_ztrick );
 	Cvar_RegisterVariable( &gl_vsync );
 	Cvar_RegisterVariable( &gl_lowlatency );
+    Cvar_RegisterVariable( &vid_stretch_aspect );
 	Cvar_RegisterVariable( &gl_lowlatency_minslop_ms );
 	Cvar_RegisterVariable( &gl_lowlatency_maxslop_ms );
 	Cvar_RegisterVariable( &gl_lowlatency_debugoutput );
@@ -455,8 +460,16 @@ extern "C" void VID_UpdateWindowVars(RECT *rect, int x, int y) {
     window_rect = *rect;
 }
 
+static bool EnforceAspect() {
+    return !s_bStretchAspectParm && vid_stretch_aspect.value == 0.0f;
+}
+
 int GetRefreshRate() {
-    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+    SDL_DisplayID display = SDL_GetDisplayForWindow(reinterpret_cast<SDL_Window*>(game->GetMainWindow()));
+    if (!display) {
+        display = VideoMode_SelectedDisplay();
+    }
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(display);
     return cse::RefreshRateOrDefault(mode ? mode->refresh_rate : 0.0f);
 }
 
@@ -584,7 +597,7 @@ void GL_EndRendering()
 		dstX2 = winWide;
 		dstY2 = winTall;
 
-		if ( s_bEnforceAspect )
+        if ( EnforceAspect() )
 		{
 #if defined( _WIN32 )
 			float srcAspect = (float)srcWide / (float)srcTall;
@@ -703,7 +716,7 @@ void GL_EndRendering()
         cse::render::BackendDrawableSize(drawableWidth, drawableHeight);
         s_fXMouseAspectAdjustment = 1.0f;
         s_fYMouseAspectAdjustment = 1.0f;
-        if (s_bEnforceAspect && drawableWidth > 0 && drawableHeight > 0 && vid.width > 0 && vid.height > 0) {
+        if (EnforceAspect() && drawableWidth > 0 && drawableHeight > 0 && vid.width > 0 && vid.height > 0) {
             const double sourceAspect = static_cast<double>(vid.width) / vid.height;
             const double windowAspect = static_cast<double>(drawableWidth) / drawableHeight;
             if (windowAspect > sourceAspect) {
@@ -712,7 +725,7 @@ void GL_EndRendering()
                 s_fYMouseAspectAdjustment = static_cast<float>(sourceAspect / windowAspect);
             }
         }
-        cse::render::PresentBackendFrame(gl_vsync.value > 0, s_bEnforceAspect != 0);
+        cse::render::PresentBackendFrame(gl_vsync.value > 0, EnforceAspect());
     } else {
         VID_FlipScreen();
     }
@@ -869,7 +882,7 @@ int GL_SetMode(CseGameWindowHandle mainwindow, CseVideoDC *pmaindc, CseVideoCont
     }
 #endif
 
-    s_bEnforceAspect = !COM_CheckParm("-stretchaspect");
+    s_bStretchAspectParm = COM_CheckParm("-stretchaspect") != 0;
     if (COM_CheckParm("-nomsaa")) {
         bDoMSAAFBO = 0;
     }
@@ -1017,7 +1030,7 @@ int GL_SetMode(CseGameWindowHandle mainwindow, CseVideoDC *pmaindc, CseVideoCont
         requested.w = wide;
         requested.h = tall;
         requested.refresh_rate = static_cast<float>(refresh);
-        const SDL_DisplayID display = SDL_GetPrimaryDisplay();
+        const SDL_DisplayID display = VideoMode_SelectedDisplay();
         const bool standardMode = SDL_GetClosestFullscreenDisplayMode(display, requested.w, requested.h,
             requested.refresh_rate, false, &mode);
         if (!standardMode || mode.w != wide || mode.h != tall ||

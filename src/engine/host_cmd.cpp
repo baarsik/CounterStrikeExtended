@@ -48,6 +48,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "../common/user_data_directory.h"
+#include "../common/display_preference.h"
 #include <cstdarg>
 #include <cmath>
 #include <climits>
@@ -204,6 +205,7 @@ void Host_Soundfade_f();
 void Host_Status_Formatted_f();
 void Host_SetRenderer_f();
 void Host_SetVideoMode_f();
+void Host_SetDisplay_f();
 void Host_SetGameDir_f();
 void Host_Map_f();
 void Host_Career_f();
@@ -681,6 +683,7 @@ void Host_InitCommands()
 		Cmd_AddCommandWithFlags( "_restart", Host_Quit_Restart_f, CMD_FLAG_PRIVILEGED );
 		Cmd_AddCommandWithFlags( "_setrenderer", Host_SetRenderer_f, CMD_FLAG_PRIVILEGED );
 		Cmd_AddCommandWithFlags( "_setvideomode", Host_SetVideoMode_f, CMD_FLAG_PRIVILEGED );
+        Cmd_AddCommandWithFlags( "_setdisplay", Host_SetDisplay_f, CMD_FLAG_PRIVILEGED );
 		Cmd_AddCommandWithFlags( "_setgamedir", Host_SetGameDir_f, CMD_FLAG_PRIVILEGED );
 		Cmd_AddCommandWithFlags( "_sethdmodels", Host_SetHDModels_f, CMD_FLAG_PRIVILEGED );
 		Cmd_AddCommandWithFlags( "_setaddons_folder", Host_SetAddonsFolder_f, CMD_FLAG_PRIVILEGED );
@@ -3323,6 +3326,24 @@ void Host_SetVideoMode_f()
 #if defined(__APPLE__)
     nativeVideoRestart.SetSize(width, height);
 #endif
+}
+
+// _setdisplay <position> ["name"]: the display to open on after the next restart, as its position in SDL's display
+// order and its name (see cse::display::Resolve). A negative position returns to the primary display.
+void Host_SetDisplay_f() {
+    if (cls.state == ca_dedicated || (Cmd_Argc() != 2 && Cmd_Argc() != 3)) {
+        Con_Printf("Usage: _setdisplay <position> [\"name\"]\n");
+        return;
+    }
+    const int position = Q_atoi(Cmd_Argv(1));
+    if (position < 0) {
+        registry->WriteInt(cse::display::IndexKey, cse::display::PrimaryDisplay);
+        registry->WriteString(cse::display::NameKey, "");
+        return;
+    }
+    registry->WriteInt(cse::display::IndexKey, position);
+    const std::string name = cse::display::StoredName(Cmd_Argc() == 3 ? Cmd_Argv(2) : "");
+    registry->WriteString(cse::display::NameKey, name.c_str());
 }
 
 void Host_ShowOSK_f()

@@ -9,13 +9,20 @@ extern "C" void SetMouseEnable(qboolean) {
 #if CSE_SOUND_USE_SDL
 
 #include "sdl3_audio_backend.h"
+#include "cvar.h"
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 extern int snd_blocked;
+extern double realtime;
+extern cvar_t snd_device;
+extern "C" void VOX_Init();
 
 static cse::SdlAudioBackend audioBackend;
 static int snd_buffer_count;
+// The snd_device value the open stream was asked for, to notice a new choice.
+static std::string openedDeviceName;
 
 extern "C" void Snd_ReleaseBuffer() {
     if (--snd_buffer_count == 0) {
@@ -67,7 +74,9 @@ extern "C" qboolean SNDDMA_Init() {
     setenv("PULSE_PROP_media.role", "game", 1);
 #endif
 
-    if (!audioBackend.Open(shm->dmaspeed, shm->channels, cse::AudioRing::PlaybackPolicy::PreserveSamples)) {
+    openedDeviceName = snd_device.string ? snd_device.string : "";
+    if (!audioBackend.Open(shm->dmaspeed, shm->channels, cse::AudioRing::PlaybackPolicy::PreserveSamples,
+            openedDeviceName.c_str())) {
         std::puts("SDL audio initialization failed.");
         return false;
     }
@@ -82,6 +91,35 @@ extern "C" qboolean SNDDMA_Init() {
         return false;
     }
     return true;
+}
+
+// Moves the output to the device chosen in snd_device, or back to the default device once the chosen one is
+// disconnected. Called once a frame by S_Update; the check for a disconnected device runs about once a second.
+extern "C" void SNDDMA_UpdateDevice() {
+    constexpr double DeviceCheckSeconds = 1.0;
+    static double nextDeviceCheck = 0.0;
+    if (fakedma || !audioBackend.IsOpen()) {
+        return;
+    }
+    const char* requested = snd_device.string ? snd_device.string : "";
+    bool reopen = openedDeviceName != requested;
+    if (!reopen && !openedDeviceName.empty() && realtime >= nextDeviceCheck) {
+        nextDeviceCheck = realtime + DeviceCheckSeconds;
+        // A disconnected choice falls back to the default device, and returns once it is connected again.
+        const bool returned = audioBackend.OpenedDefault() &&
+            cse::audio::FindDevice(requested, false) != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+        reopen = !audioBackend.DeviceConnected() || returned;
+    }
+    if (!reopen) {
+        return;
+    }
+    // Reopen the stream directly: the SDL backend never takes the buffer reference that Snd_ReleaseBuffer and
+    // Snd_AcquireBuffer count. Channels and their sounds survive; sentences are reloaded after the shutdown.
+    openedDeviceName = requested;
+    S_ClearBuffer();
+    S_Shutdown();
+    S_Startup();
+    VOX_Init();
 }
 
 extern "C" bool SNDDMA_LockBuffer() {

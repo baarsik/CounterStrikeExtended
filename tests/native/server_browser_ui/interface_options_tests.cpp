@@ -745,7 +745,10 @@ int main(int argc, char** argv) {
                     interfaceIndex = index;
                 }
             }
-            Require(interfaceIndex == (kind == 0 ? 3 : 2), "Interface must immediately follow Video");
+            // Multiplayer (multiplayer-only games), Video, Audio, Voice (not single-player-only mods), Mouse and
+            // Keyboard come first.
+            constexpr int InterfaceIndexByKind[] = {6, 5, 4};
+            Require(interfaceIndex == InterfaceIndexByKind[kind], "Interface must follow the input pages");
             auto* page = dynamic_cast<COptionsSubInterface*>(sheet->GetPage(interfaceIndex));
             sheet->SetActivePage(page);
             Settle(*root);

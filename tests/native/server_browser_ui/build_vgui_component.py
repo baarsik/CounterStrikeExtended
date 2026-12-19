@@ -81,10 +81,7 @@ if args.driver == 'interface_options':
         reset_path = repo / f'src/GameUI/OptionsSub{page}.cpp'
         reset_source = reset_path.read_text(encoding='cp1252')
         reset_receipt[str(reset_path.relative_to(repo))] = hashlib.sha256(reset_path.read_bytes()).hexdigest()
-        methods = ['OnDataChanged()', 'OnButtonChecked(']
-        if page == 'Video':
-            methods.append('PrepareResolutionList(')
-        for method in methods:
+        for method in ('OnDataChanged()', 'OnButtonChecked('):
             start = reset_source.index(f'void COptionsSub{page}::{method}')
             brace = reset_source.index('{', start)
             depth = 1
@@ -104,8 +101,8 @@ if args.driver == 'interface_options':
         'sourceSha256': hashlib.sha256((repo / 'src/GameUI/OptionsDialog.cpp').read_bytes()).hexdigest(),
         'bodySha256': hashlib.sha256(body.encode()).hexdigest()}, indent=2) + '\n')
 if args.driver == 'options_voice':
-    for name in ('OptionsSubVoice', 'OptionsSubAudio', 'CvarSlider', 'CvarToggleCheckButton',
-                 'LabeledCommandComboBox', 'ModInfo'):
+    for name in ('OptionsSubVoice', 'OptionsSubAudio', 'OptionsFormPage', 'AudioDeviceChoice', 'CvarSlider',
+                 'CvarToggleCheckButton', 'LabeledCommandComboBox', 'ModInfo'):
         selected.append(dict(owner, file=str(repo / 'src/GameUI' / (name + '.cpp'))))
     driver_source = repo / 'tests/native/options_voice/options_voice_tests.cpp'
 elif args.driver == 'label_layout':

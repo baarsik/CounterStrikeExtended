@@ -1,6 +1,7 @@
 #include "voice_record_sdl.h"
 #include "ivoicerecord.h"
 #include "conprint.h"
+#include "sdl3_audio_device.h"
 
 #include <SDL3/SDL.h>
 #include <climits>
@@ -9,9 +10,14 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <string>
 
 namespace cse {
 namespace {
+
+// The device later recorders open, and the choice the latest working recorder was opened for.
+std::string requestedDevice;
+std::string createdDevice;
 
 constexpr std::size_t pcmSampleBytes = sizeof(short);
 constexpr std::size_t waveInHeaderBytes = 256;
@@ -50,7 +56,12 @@ public:
         }
         ownsAudioReference_ = true;
         const SDL_AudioSpec requested = {SDL_AUDIO_S16LE, 1, sampleRate};
-        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &requested, Receive, this);
+        const SDL_AudioDeviceID device = audio::FindDevice(requestedDevice.c_str(), true);
+        stream_ = SDL_OpenAudioDeviceStream(device, &requested, Receive, this);
+        if (stream_ == nullptr && device != SDL_AUDIO_DEVICE_DEFAULT_RECORDING) {
+            // A microphone that refuses to open leaves the default one recording, like a missing microphone.
+            stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &requested, Receive, this);
+        }
         if (stream_ == nullptr) {
             return false;
         }
@@ -59,7 +70,11 @@ public:
                 || actual.channels != requested.channels || actual.freq != requested.freq) {
             return false;
         }
-        return SDL_ResumeAudioStreamDevice(stream_);
+        if (!SDL_ResumeAudioStreamDevice(stream_)) {
+            return false;
+        }
+        createdDevice = requestedDevice;
+        return true;
     }
 
     bool RecordStart() override {
@@ -299,6 +314,14 @@ private:
     bool ownsAudioReference_ = false;
 };
 
+}
+
+void SetVoiceRecordDevice(const char* name) {
+    requestedDevice = name ? name : "";
+}
+
+const char* VoiceRecordDeviceName() {
+    return createdDevice.c_str();
 }
 
 IVoiceRecord* CreateVoiceRecordSDL(int sampleRate, VoiceCapturePolicy policy) {

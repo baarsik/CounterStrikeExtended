@@ -16,7 +16,8 @@ public:
     Mpg123MusicPlayer &operator=(const Mpg123MusicPlayer &) = delete;
 
     bool Init();
-    bool Open(const char *filename, bool looping);
+    // deviceName selects the playback device by name, like snd_device; empty plays on the default device.
+    bool Open(const char *filename, bool looping, const char *deviceName = nullptr);
     bool Start();
     void Stop();
     void Shutdown();
@@ -24,6 +25,9 @@ public:
     void SetVolume(float volume);
     void SetLooping(bool looping);
     bool IsPlaying();
+    // Whether the open track plays somewhere other than deviceName now resolves to: the choice changed, its device
+    // disconnected, or a missing device is connected again. False while another call holds the player.
+    bool NeedsDeviceMove(const char *deviceName);
 
 private:
     bool EnsureAudio();
@@ -41,6 +45,8 @@ private:
     // stack frame. Only the joined producer accesses it while a track is open.
     std::array<unsigned char, decodeBufferBytes> decodeBuffer_{};
     SDL_AudioStream *stream_ = nullptr;
+    // The device the open track was asked to play on.
+    SDL_AudioDeviceID device_ = 0;
     bool ownsAudio_ = false;
     bool stopping_ = false;
     bool started_ = false;

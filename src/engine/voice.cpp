@@ -22,10 +22,14 @@
 #include "voice_gain.h"
 #include "voice_mixer_controls.h"
 #include "voice_wavefile.h"
+#if INTPTR_MAX > INT32_MAX
+#include "voice_record_sdl.h"
+#endif
 
 #include "../external/steamworks/isteamuser.h"
 
 #include <cstdint>
+#include <string>
 #if defined(_WIN32)
 #include <windows.h>
 #include <mmsystem.h>
@@ -208,6 +212,11 @@ cvar_t voice_showchannels = { "voice_showchannels", "0" };
 cvar_t voice_showincoming = { "voice_showincoming", "0" };
 cvar_t voice_enable = { "voice_enable", "1", FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT };
 cvar_t voice_dsound = { "voice_dsound", "1" };
+// The microphone by name as SDL reports it; empty follows the system's default input.
+cvar_t voice_device = { "voice_device", "", FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT };
+// 1 while Steam captures the microphone. Steam records from the input chosen in its own voice settings and ignores
+// voice_device; Options -> Voice reads this to say so.
+cvar_t voice_steamcapture = { "_voice_steamcapture", "0" };
 cvar_t voice_forcemicrecord = { "voice_forcemicrecord", "1", FCVAR_ARCHIVE };
 
 void CVoiceChannel::Init( int nEntity )
@@ -520,6 +529,8 @@ void Voice_RegisterCvars()
 	Cvar_RegisterVariable( &voice_showincoming );
 	Cvar_RegisterVariable( &voice_enable );
 	Cvar_RegisterVariable( &voice_dsound );
+    Cvar_RegisterVariable( &voice_device );
+    Cvar_RegisterVariable( &voice_steamcapture );
 	Cvar_RegisterVariable( &voice_forcemicrecord );
 	VoiceSE_RegisterCvars();
 }
@@ -779,8 +790,38 @@ void Voice_UpdateVoiceTweakMode()
 	Voice_AddIncomingData( TWEAKMODE_CHANNELINDEX, uchVoiceData, nDataLength, 0 );
 }
 
+// Publishes who captures the microphone, and reopens the engine's own capture on a newly chosen voice_device.
+// The recorder is replaced only between transmissions, so a change made while talking applies afterwards.
+static void Voice_UpdateCaptureDevice() {
+    const float steamCapture = SteamUser() ? 1.0f : 0.0f;
+    if (voice_steamcapture.value != steamCapture) {
+        Cvar_SetValue(voice_steamcapture.name, steamCapture);
+    }
+#if INTPTR_MAX > INT32_MAX
+    // Each new choice is tried once, so a microphone that cannot be opened is not retried every frame.
+    static std::string attemptedDevice;
+    const char* requested = voice_device.string ? voice_device.string : "";
+    cse::SetVoiceRecordDevice(requested);
+    if (!g_pVoiceRecord || g_bVoiceRecording || attemptedDevice == requested ||
+        !strcmp(cse::VoiceRecordDeviceName(), requested)) {
+        return;
+    }
+    attemptedDevice = requested;
+    const int sampleRate = static_cast<int>(g_VoiceSampleFormat.nSamplesPerSec);
+    IVoiceRecord* replacement = voice_dsound.value ? CreateVoiceRecord_DSound(sampleRate)
+        : CreateVoiceRecord_WaveIn(sampleRate);
+    if (!replacement) {
+        Con_Printf("Unable to open the microphone \"%s\"; keeping the previous one.\n", requested);
+        return;
+    }
+    g_pVoiceRecord->Release();
+    g_pVoiceRecord = replacement;
+#endif
+}
+
 void Voice_Idle( float frametime )
 {
+    Voice_UpdateCaptureDevice();
 	if ( !voice_enable.value )
 	{
 		Voice_Deinit();

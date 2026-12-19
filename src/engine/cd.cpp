@@ -17,6 +17,8 @@
 #include <string.h>
 #include <time.h>
 #include <chrono>
+#include <mutex>
+#include <string>
 
 #if defined( _WIN32 )
 #include <windows.h>
@@ -50,6 +52,19 @@ static int ParseNativeMp3Track(const char* argument) {
 extern cvar_t bgmvolume;
 extern cvar_t MP3Volume;
 extern cvar_t MP3FadeTime;
+extern cvar_t snd_device;
+
+namespace {
+// snd_device as the main thread last read it. The music thread opens tracks on this copy, because the cvar's
+// string is freed and replaced on the main thread whenever it changes.
+std::mutex musicDeviceMutex;
+std::string musicDevice;
+
+std::string MusicDevice() {
+    std::lock_guard<std::mutex> lock(musicDeviceMutex);
+    return musicDevice;
+}
+}
 
 struct SDL_Window;
 extern SDL_Window** pmainwindow;
@@ -576,7 +591,35 @@ void CCDAudio::Frame()
 	if ( !m_dFadeOutTime && MP3Volume.value != m_flMP3Volume )
 		m_flMP3Volume = MP3_SetVolume( MP3Volume.value );
 
+    FollowOutputDevice();
 	thread->AddThreadItem( &CCDAudio::_CDUpdate, 0, 0 );
+}
+
+// Music follows snd_device like the effects do: a new choice moves it at once, and about once a second it moves
+// off a disconnected device or back to a chosen one that is connected again. A stream cannot change its device,
+// so the track starts again there.
+void CCDAudio::FollowOutputDevice() {
+    constexpr double DeviceCheckSeconds = 1.0;
+    static double nextDeviceCheck = 0.0;
+    const char* requested = snd_device.string ? snd_device.string : "";
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(musicDeviceMutex);
+        changed = musicDevice != requested;
+        if (changed) {
+            musicDevice = requested;
+        }
+    }
+    if (!changed && realtime < nextDeviceCheck) {
+        return;
+    }
+    nextDeviceCheck = realtime + DeviceCheckSeconds;
+    if (!m_bIsPlaying || !m_MP3.inuse || m_dFadeOutTime || !m_MP3.trackname[0]) {
+        return;
+    }
+    if (musicPlayer.NeedsDeviceMove(requested)) {
+        PlayFile(m_MP3.trackname, m_bIsLooping);
+    }
 }
 
 void CCDAudio::_CDUpdate( int, int )
@@ -919,7 +962,7 @@ bool CCDAudio::MP3_InitStream(int trackNum, bool looping) {
     FS_GetLocalCopy(fullPath);
     _Stop(0, 0);
     m_dFadeOutTime = 0.0;
-    if (!musicPlayer.Open(fullPath, looping)) {
+    if (!musicPlayer.Open(fullPath, looping, MusicDevice().c_str())) {
         Con_Printf("Unable to open MP3 music: %s\n", g_pszMP3trackFileMap[trackNum]);
         return false;
     }
