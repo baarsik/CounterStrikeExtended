@@ -49,4 +49,34 @@ inline bool DeviceConnected(SDL_AudioDeviceID device, bool recording) {
     return connected;
 }
 
+// Where a stream plays or records: the device its choice resolved to when it was opened, and the device that
+// opened. They differ when the chosen device refused to open and the default device took its place.
+struct StreamDevice {
+    SDL_AudioDeviceID target = 0;
+    SDL_AudioDeviceID opened = 0;
+
+    // Whether the stream should be reopened: the choice now resolves to another device (a new choice, or the chosen
+    // device was connected or disconnected), or the opened device is gone. A device that refused to open is not
+    // retried while the choice still resolves to it, so the stream on the default device keeps running.
+    bool NeedsMove(const char* name, bool recording) const {
+        return FindDevice(name, recording) != target || !DeviceConnected(opened, recording);
+    }
+};
+
+// Opens a stream on the named device, or on the default device when that one is missing or refuses to open, and
+// records where it went in device.
+inline SDL_AudioStream* OpenStream(const char* name, bool recording, const SDL_AudioSpec& spec,
+    SDL_AudioStreamCallback callback, void* userdata, StreamDevice& device) {
+    const SDL_AudioDeviceID fallback =
+        recording ? SDL_AUDIO_DEVICE_DEFAULT_RECORDING : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    device.target = FindDevice(name, recording);
+    device.opened = device.target;
+    SDL_AudioStream* stream = SDL_OpenAudioDeviceStream(device.target, &spec, callback, userdata);
+    if (!stream && device.target != fallback) {
+        device.opened = fallback;
+        stream = SDL_OpenAudioDeviceStream(fallback, &spec, callback, userdata);
+    }
+    return stream;
+}
+
 } // namespace cse::audio

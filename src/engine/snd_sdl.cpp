@@ -17,7 +17,7 @@ extern "C" void SetMouseEnable(qboolean) {
 extern int snd_blocked;
 extern double realtime;
 extern cvar_t snd_device;
-extern "C" void VOX_Init();
+extern "C" void VOX_ReadSentenceFile();
 
 static cse::SdlAudioBackend audioBackend;
 static int snd_buffer_count;
@@ -93,8 +93,9 @@ extern "C" qboolean SNDDMA_Init() {
     return true;
 }
 
-// Moves the output to the device chosen in snd_device, or back to the default device once the chosen one is
-// disconnected. Called once a frame by S_Update; the check for a disconnected device runs about once a second.
+// Moves the output to the device chosen in snd_device, to the default device while the chosen one is disconnected,
+// and back once it returns. Called once a frame by S_Update: a new choice applies at once, connection changes are
+// checked about once a second.
 extern "C" void SNDDMA_UpdateDevice() {
     constexpr double DeviceCheckSeconds = 1.0;
     static double nextDeviceCheck = 0.0;
@@ -102,24 +103,22 @@ extern "C" void SNDDMA_UpdateDevice() {
         return;
     }
     const char* requested = snd_device.string ? snd_device.string : "";
-    bool reopen = openedDeviceName != requested;
-    if (!reopen && !openedDeviceName.empty() && realtime >= nextDeviceCheck) {
-        nextDeviceCheck = realtime + DeviceCheckSeconds;
-        // A disconnected choice falls back to the default device, and returns once it is connected again.
-        const bool returned = audioBackend.OpenedDefault() &&
-            cse::audio::FindDevice(requested, false) != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
-        reopen = !audioBackend.DeviceConnected() || returned;
+    const bool changed = openedDeviceName != requested;
+    if (!changed && realtime < nextDeviceCheck) {
+        return;
     }
-    if (!reopen) {
+    nextDeviceCheck = realtime + DeviceCheckSeconds;
+    openedDeviceName = requested;
+    if (!audioBackend.NeedsDeviceMove(requested)) {
         return;
     }
     // Reopen the stream directly: the SDL backend never takes the buffer reference that Snd_ReleaseBuffer and
-    // Snd_AcquireBuffer count. Channels and their sounds survive; sentences are reloaded after the shutdown.
-    openedDeviceName = requested;
+    // Snd_AcquireBuffer count. Channels and their sounds survive. S_Shutdown frees the sentence texts, so read them
+    // again, but keep the word tables that playing sentences still use.
     S_ClearBuffer();
     S_Shutdown();
     S_Startup();
-    VOX_Init();
+    VOX_ReadSentenceFile();
 }
 
 extern "C" bool SNDDMA_LockBuffer() {

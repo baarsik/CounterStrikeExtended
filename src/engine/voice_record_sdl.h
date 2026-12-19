@@ -13,10 +13,14 @@ enum class VoiceCapturePolicy {
 // Private engine factory. Callers retain ownership through IVoiceRecord::Release.
 IVoiceRecord* CreateVoiceRecordSDL(int sampleRate, VoiceCapturePolicy policy);
 
-// The recording device that later recorders open, by name as SDL reports it; empty or unknown uses the default
-// device. VoiceRecordDeviceName returns the choice the most recent working recorder was created for.
+// The recording device that later recorders open, by name as SDL reports it; empty, unknown or failing to open
+// uses the default device.
 void SetVoiceRecordDevice(const char* name);
-const char* VoiceRecordDeviceName();
+
+// Whether a new recorder would record somewhere else: the choice changed, the chosen microphone was connected or
+// disconnected, or the one recording is gone. False before any recorder has worked, and while the choice resolves
+// to a microphone whose recorder could not be created. SDL audio must be initialized for a true answer.
+bool VoiceRecordNeedsMove();
 
 }
 

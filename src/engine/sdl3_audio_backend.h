@@ -36,13 +36,7 @@ public:
         ring_.Reset();
         playbackPolicy_ = policy;
         const SDL_AudioSpec input = {SDL_AUDIO_S16LE, channelCount, frequency};
-        requested_ = audio::FindDevice(deviceName, false);
-        stream_ = SDL_OpenAudioDeviceStream(requested_, &input, Feed, this);
-        if (!stream_ && requested_ != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
-            // A named device can vanish or refuse to open; play on the default one until it can be used again.
-            requested_ = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
-            stream_ = SDL_OpenAudioDeviceStream(requested_, &input, Feed, this);
-        }
+        stream_ = audio::OpenStream(deviceName, false, input, Feed, this, device_);
         if (!stream_) {
             Close();
             return false;
@@ -57,7 +51,7 @@ public:
             SDL_DestroyAudioStream(stream_);
             stream_ = nullptr;
         }
-        requested_ = 0;
+        device_ = {};
         if (ownsAudio_) {
             SDL_QuitSubSystem(SDL_INIT_AUDIO);
             ownsAudio_ = false;
@@ -76,14 +70,9 @@ public:
         return paused ? SDL_PauseAudioStreamDevice(stream_) : SDL_ResumeAudioStreamDevice(stream_);
     }
 
-    // False once a device chosen by name has been disconnected; the default device never is.
-    bool DeviceConnected() const {
-        return !stream_ || audio::DeviceConnected(requested_, false);
-    }
-
-    // Whether the stream follows SDL's default device, either by choice or because the named one was missing.
-    bool OpenedDefault() const {
-        return requested_ == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    // Whether the open stream should move to follow the device chosen by this name; see audio::StreamDevice.
+    bool NeedsDeviceMove(const char* deviceName) const {
+        return stream_ && device_.NeedsMove(deviceName, false);
     }
 
     SDL_AudioDeviceID Device() const {
@@ -129,8 +118,7 @@ private:
     AudioRing ring_;
     AudioRing::PlaybackPolicy playbackPolicy_ = AudioRing::PlaybackPolicy::LegacyByteZero;
     SDL_AudioStream *stream_ = nullptr;
-    // The device the stream was opened on: a physical device, or SDL's default playback device.
-    SDL_AudioDeviceID requested_ = 0;
+    audio::StreamDevice device_;
     bool ownsAudio_ = false;
 };
 

@@ -74,7 +74,7 @@ private:
     const DisplayInfo* SelectedDisplay() const;
     void PrepareResolutionList(int preferredWidth, int preferredHeight);
     void PrepareFrameRateList();
-    bool ApplyDisplaySelection();
+    bool ApplyDisplaySelection(bool restarting);
     void ApplyFrameRateLimit();
     bool SelectedResolution(int& width, int& height) const;
     bool RestartPending() const;

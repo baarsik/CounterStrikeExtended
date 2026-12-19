@@ -1,5 +1,4 @@
 #include "mpg123_music.h"
-#include "sdl3_audio_device.h"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -32,13 +31,8 @@ bool Mpg123MusicPlayer::Open(const char *filename, bool looping, const char *dev
         return false;
     }
     const SDL_AudioSpec format = decoder_.Format();
-    device_ = audio::FindDevice(deviceName, false);
-    stream_ = SDL_OpenAudioDeviceStream(device_, &format, nullptr, nullptr);
-    if (!stream_ && device_ != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
-        // Like the effects stream, play on the default device while the chosen one cannot be opened.
-        device_ = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
-        stream_ = SDL_OpenAudioDeviceStream(device_, &format, nullptr, nullptr);
-    }
+    // Like the effects stream, play on the default device while the chosen one cannot be opened.
+    stream_ = audio::OpenStream(deviceName, false, format, nullptr, nullptr, device_);
     if (!stream_) {
         decoder_.Close();
         return false;
@@ -96,7 +90,7 @@ bool Mpg123MusicPlayer::NeedsDeviceMove(const char *deviceName) {
     if (!control.owns_lock() || !stream_) {
         return false;
     }
-    return audio::FindDevice(deviceName, false) != device_ || !audio::DeviceConnected(device_, false);
+    return device_.NeedsMove(deviceName, false);
 }
 
 void Mpg123MusicPlayer::Stop() {

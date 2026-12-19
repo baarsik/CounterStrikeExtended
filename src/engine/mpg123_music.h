@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mpg123_decoder.h"
+#include "sdl3_audio_device.h"
 #include <array>
 #include <condition_variable>
 #include <mutex>
@@ -45,8 +46,8 @@ private:
     // stack frame. Only the joined producer accesses it while a track is open.
     std::array<unsigned char, decodeBufferBytes> decodeBuffer_{};
     SDL_AudioStream *stream_ = nullptr;
-    // The device the open track was asked to play on.
-    SDL_AudioDeviceID device_ = 0;
+    // Where the open track plays, to follow snd_device.
+    cse::audio::StreamDevice device_;
     bool ownsAudio_ = false;
     bool stopping_ = false;
     bool started_ = false;

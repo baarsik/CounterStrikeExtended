@@ -549,17 +549,20 @@ void COptionsSubVideo::ApplyVidSettings( bool forceRefresh )
     }
 }
 
-// Saves the chosen monitor for the next start, and returns whether it changed.
-bool COptionsSubVideo::ApplyDisplaySelection() {
+// Saves the chosen monitor for the next start, and returns whether it changed. The form starts on the monitor the
+// window is on; a window can be dragged off the saved monitor, so that one is saved too when the game restarts.
+bool COptionsSubVideo::ApplyDisplaySelection(bool restarting) {
     const int index = ChoiceValue(m_pDisplay, m_startDisplay);
     const DisplayInfo* display = SelectedDisplay();
-    if (index == m_startDisplay || !display) {
+    const bool changed = index != m_startDisplay;
+    const bool moved = restarting && m_OrigSettings.windowed != 0;
+    if (!display || (!changed && !moved)) {
         return false;
     }
     const std::string command = "_setdisplay " + std::to_string(index) + " \"" +
         cse::CommandSafeText(display->name) + "\"\n";
     engine->pfnClientCmd(const_cast<char*>(command.c_str()));
-    return true;
+    return changed;
 }
 
 void COptionsSubVideo::ApplyFrameRateLimit() {
@@ -576,6 +579,8 @@ void COptionsSubVideo::ApplyFrameRateLimit() {
 }
 
 void COptionsSubVideo::OnApplyChanges() {
+    // Read before the sliders apply, while gamma still compares with its saved value.
+    const bool restarting = RestartPending();
     bool restart = GammaChanged();
     m_pBrightnessSlider->ApplyChanges();
     m_pGammaSlider->ApplyChanges();
@@ -593,6 +598,6 @@ void COptionsSubVideo::OnApplyChanges() {
         m_startScaling = scaling;
     }
     ApplyFrameRateLimit();
-    restart = ApplyDisplaySelection() || restart;
+    restart = ApplyDisplaySelection(restarting) || restart;
     ApplyVidSettings(restart);
 }

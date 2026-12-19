@@ -12,7 +12,7 @@ int starts = 0;
 int stops = 0;
 int clears = 0;
 int startupFailures = 0;
-int voxInits = 0;
+int sentenceReads = 0;
 // The device choice and clock the adapter reads to follow snd_device.
 char defaultDevice[] = "";
 cvar_t snd_device = {const_cast<char*>("snd_device"), defaultDevice, 0, 0.0f, nullptr};
@@ -27,8 +27,8 @@ extern "C" void S_BlockSound();
 extern "C" void S_UnblockSound();
 extern "C" void SNDDMA_UpdateDevice();
 
-extern "C" void VOX_Init() {
-    ++voxInits;
+extern "C" void VOX_ReadSentenceFile() {
+    ++sentenceReads;
 }
 
 // Owned engine callbacks drive the production DMA adapter's focus/lifecycle entry points.
@@ -94,21 +94,23 @@ int main() {
         CHECK(snd_blocked == 0);
         SNDDMA_Shutdown();
     }
-    // A new snd_device reopens the stream once, even when the named device is missing and the default plays.
+    // A snd_device choice that resolves to the device already playing, such as a missing one while the default
+    // plays, keeps the stream instead of reopening it, now and on the later connection checks.
     Snd_AcquireBuffer();
     const int openedStarts = starts;
     SNDDMA_UpdateDevice();
-    CHECK(starts == openedStarts && voxInits == 0);
+    CHECK(starts == openedStarts && sentenceReads == 0);
     char missingDevice[] = "Fixture Missing Device";
     snd_device.string = missingDevice;
     SNDDMA_UpdateDevice();
-    CHECK(starts == openedStarts + 1 && startupFailures == 0 && voxInits == 1);
+    CHECK(starts == openedStarts && startupFailures == 0 && sentenceReads == 0);
     CHECK(shm == &sn && sn.soundalive && sn.buffer != nullptr);
+    realtime += 2.0;
     SNDDMA_UpdateDevice();
-    CHECK(starts == openedStarts + 1 && voxInits == 1);
+    CHECK(starts == openedStarts && sentenceReads == 0);
     snd_device.string = defaultDevice;
     SNDDMA_UpdateDevice();
-    CHECK(starts == openedStarts + 2 && voxInits == 2 && sn.soundalive);
+    CHECK(starts == openedStarts && sentenceReads == 0 && sn.soundalive);
     Snd_ReleaseBuffer();
     CHECK(shm == nullptr && !sn.soundalive);
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
