@@ -1,0 +1,379 @@
+// Production client functions on top of small stand-ins for the renderer, sound, network and file services.
+#include "fixture.h"
+
+#if defined(_WIN32)
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#endif
+
+constexpr int CLIENT_FRAME_COUNT = 64; // frames kept for each client
+constexpr int FORMATTED_TEXT_BYTES = 1024;
+
+// State that the engine owns.
+client_state_t cl;
+client_static_t cls;
+server_t sv;
+sizebuf_t net_message;
+cl_entity_t* cl_entities;
+playermove_t g_clmove;
+playermove_t* pmove = &g_clmove;
+local_state_t spectatorState;
+movevars_t movevars;
+double parsecounttime;
+double g_flLatency;
+double realtime = 100.0;
+int CL_UPDATE_BACKUP = CLIENT_FRAME_COUNT;
+int CL_UPDATE_MASK = CLIENT_FRAME_COUNT - 1;
+int gHostSpawnCount;
+int cszrawsentences;
+char* rgpszrawsentence[MAX_SENTENCES];
+char com_token[COM_TOKEN_SIZE];
+qboolean com_ignorecolons;
+char** com_argv;
+modinfo_t gmodinfo;
+vec3_t player_mins[4] = {};
+vec3_t player_maxs[4] = {};
+lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
+cvar_t cl_solid_players = { "cl_solid_players", "1", 0, 1.0f };
+cvar_t cl_needinstanced = { "cl_needinstanced", "0" };
+cvar_t cl_allow_download = { "cl_allowdownload", "1", 0, 1.0f };
+cvar_t cl_download_ingame = { "cl_download_ingame", "1", 0, 1.0f };
+cvar_t fs_startup_timings = { "fs_startup_timings", "0" };
+cvar_t mp_decals = { "mp_decals", "300", 0, 300.0f };
+cvar_t sp_decals = { "sp_decals", "4096", 0, 4096.0f };
+cvar_t sv_cheats = { "sv_cheats", "0" };
+
+namespace fixture {
+std::vector<std::string> sounds;
+std::vector<std::string> requests;
+std::vector<int> fragments;
+std::vector<std::string> gameDirectories;
+std::map<std::string, std::vector<byte>> files;
+int directorBytes;
+int registrations;
+int packets;
+int movePlayer;
+int moveHull;
+}
+
+// Host and console.
+static std::string Format( const char* format, va_list arguments ) {
+    char text[FORMATTED_TEXT_BYTES];
+    vsnprintf( text, sizeof( text ), format, arguments );
+    return text;
+}
+
+void Host_Error( const char* format, ... ) {
+    va_list arguments;
+    va_start( arguments, format );
+    const std::string text = Format( format, arguments );
+    va_end( arguments );
+    throw fixture::HostError( text );
+}
+
+void Host_EndGame( const char* format, ... ) {
+    va_list arguments;
+    va_start( arguments, format );
+    const std::string text = Format( format, arguments );
+    va_end( arguments );
+    throw fixture::HostEndGame( text );
+}
+
+void Sys_Error( const char* format, ... ) {
+    std::fprintf( stderr, "engine error: %s\n", format );
+    std::abort();
+}
+
+void Con_Printf( const char*, ... ) {}
+void Con_DPrintf( const char*, ... ) {}
+void Con_NXPrintf( con_nprint_s*, char*, ... ) {}
+void Cmd_AddCommand( char*, xcommand_t ) {}
+void Cvar_SetValue( char*, float ) {}
+
+void Cvar_DirectSet( cvar_t* variable, const char* value ) {
+    variable->value = static_cast<float>( std::atof( value ) );
+}
+
+// Strings and memory.
+int Q_strlen( const char* text ) {
+    return static_cast<int>( std::strlen( text ) );
+}
+
+int Q_strcasecmp( const char* first, const char* second ) {
+    return strcasecmp( first, second );
+}
+
+int Q_stricmp( const char* first, const char* second ) {
+    return strcasecmp( first, second );
+}
+
+void Q_strncpy( char* destination, const char* source, int count ) {
+    std::strncpy( destination, source, static_cast<size_t>( count ) );
+}
+
+// Only older reference sources use this one.
+void Q_strcpy( char* destination, const char* source ) {
+    std::strcpy( destination, source );
+}
+
+int Q_atoi( const char* text ) {
+    return std::atoi( text );
+}
+
+float Q_atof( const char* text ) {
+    return static_cast<float>( std::atof( text ) );
+}
+
+void Q_memset( void* destination, int value, int count ) {
+    std::memset( destination, value, static_cast<size_t>( count ) );
+}
+
+void Q_memcpy( void* destination, const void* source, int count ) {
+    std::memcpy( destination, source, static_cast<size_t>( count ) );
+}
+
+int Q_memcmp( const void* first, const void* second, int count ) {
+    return std::memcmp( first, second, static_cast<size_t>( count ) );
+}
+
+void* Mem_ZeroMalloc( size_t size ) {
+    return std::calloc( 1, size );
+}
+
+char* Mem_Strdup( const char* text ) {
+    return strdup( text );
+}
+
+void Mem_Free( void* memory ) {
+    std::free( memory );
+}
+
+static int KeepLong( int value ) {
+    return value;
+}
+int ( *LittleLong )( int ) = KeepLong;
+
+char* va( const char* format, ... ) {
+    static char text[FORMATTED_TEXT_BYTES];
+    va_list arguments;
+    va_start( arguments, format );
+    vsnprintf( text, sizeof( text ), format, arguments );
+    va_end( arguments );
+    return text;
+}
+
+const char* Info_ValueForKey( const char*, const char* ) {
+    return "";
+}
+
+char* COM_BinPrintf( byte*, int ) {
+    static char text[] = "00";
+    return text;
+}
+
+int COM_CheckParm( const char* ) {
+    return 0;
+}
+
+void COM_FixSlashes( char* ) {}
+
+char* COM_FileBase( const char*, char* base ) {
+    return base;
+}
+
+void COM_Munge( byte*, int, int ) {}
+void COM_UnMunge( byte*, int, int ) {}
+void COM_UnMunge3( byte*, int, int ) {}
+
+void COM_AddDefaultDir( char* directory ) {
+    fixture::gameDirectories.emplace_back( directory );
+}
+
+// Files. The demo functions work on ordinary files.
+byte* COM_LoadFile( char*, int, int* ) {
+    return nullptr;
+}
+
+int FS_FileExists( const char* name ) {
+    return fixture::files.count( name ) != 0;
+}
+
+int FS_Read( void* output, int size, int count, FileHandle_t file ) {
+    const size_t bytes = static_cast<size_t>( size ) * static_cast<size_t>( count );
+    return static_cast<int>( std::fread( output, 1, bytes, static_cast<FILE*>( file ) ) );
+}
+
+int FS_Write( const void* input, int size, int count, FileHandle_t file ) {
+    const size_t bytes = static_cast<size_t>( size ) * static_cast<size_t>( count );
+    return static_cast<int>( std::fwrite( input, 1, bytes, static_cast<FILE*>( file ) ) );
+}
+
+void FS_Flush( FileHandle_t file ) {
+    std::fflush( static_cast<FILE*>( file ) );
+}
+
+void FS_LogLevelLoadStarted( const char* ) {}
+
+int MD5_Hash_File( byte* digest, char* name, int, int, uint32_t* ) {
+    const auto file = fixture::files.find( name );
+    if ( file == fixture::files.end() ) {
+        return 0;
+    }
+    std::memcpy( digest, file->second.data(), std::min<size_t>( file->second.size(), MD5_DIGEST_BYTES ) );
+    return 1;
+}
+
+void CRC32_Init( CRC32_t* ) {}
+
+CRC32_t CRC32_Final( CRC32_t crc ) {
+    return crc;
+}
+
+int CRC_File( CRC32_t*, char* ) {
+    return 1;
+}
+
+qboolean HPAK_GetDataPointer( const char*, resource_t*, byte**, int* ) {
+    return false;
+}
+
+void HPAK_CheckSize( const char* ) {}
+
+// Models, sound and drawing.
+model_t* CL_GetModelByIndex( int ) {
+    return nullptr;
+}
+
+qboolean Mod_ValidateCRC( const char*, CRC32_t ) {
+    return true;
+}
+
+int R_GetStudioBounds( const char*, float*, float* ) {
+    return 1;
+}
+
+void Mod_NeedCRC( const char*, qboolean ) {}
+void R_AllocObjects( int ) {}
+void R_DestroyObjects() {}
+void R_ForceCVars( qboolean ) {}
+void R_KillDeadBeams( int ) {}
+
+static void RecordSound( const sfx_t* sound ) {
+    fixture::sounds.emplace_back( sound ? sound->name : "none" );
+}
+
+void S_StartStaticSound( int, int, sfx_t* sound, vec_t*, float, float, int, int ) {
+    RecordSound( sound );
+}
+
+void S_StartDynamicSound( int, int, sfx_t* sound, vec_t*, float, float, int, int ) {
+    RecordSound( sound );
+}
+
+void ContinueLoadingProgressBar( const char*, int, float ) {}
+void SetLoadingProgressBarStatusText( const char* ) {}
+void SetSecondaryProgressBar( float ) {}
+void VGuiWrap2_LoadingStarted( const char*, const char* ) {}
+double Sys_FloatTime() {
+    return realtime;
+}
+
+// Client services around the extracted functions.
+static void ParseFileNotification( char**, char** ) {}
+cl_enginefunc_dst_t g_engdstAddrs = [] {
+    cl_enginefunc_dst_t table{};
+    table.COM_ParseFile = ParseFileNotification;
+    return table;
+}();
+
+void ClientDLL_DirectorMessage( int size, void* ) {
+    fixture::directorBytes = size;
+}
+
+void ClientDLL_MoveClient( playermove_s* move ) {
+    fixture::movePlayer = move->player_index;
+    fixture::moveHull = move->usehull;
+}
+
+void ClientDLL_HudVidInit() {}
+void ClientDLL_PostRunCmd( local_state_s*, local_state_s*, usercmd_s*, int, double, unsigned int ) {}
+void ClientDLL_TxferPredictionData( entity_state_s*, const entity_state_s*, clientdata_s*, const clientdata_s*,
+    weapon_data_s*, const weapon_data_s* ) {}
+void PM_CL_PlaySound( int, const char*, float, float, int, int ) {}
+const char* PM_CL_TraceTexture( int, float*, float* ) {
+    return nullptr;
+}
+void PM_CL_PlaybackEventFull( int, int, unsigned short, float, float*, float*, float, float, int, int, int, int ) {}
+const char* CL_PredictionPhysicsInfo( const char*, const char* ) {
+    return "";
+}
+
+void CL_ProcessPacket( frame_t* ) {
+    ++fixture::packets;
+}
+
+void CL_RegisterResources( sizebuf_t* ) {
+    ++fixture::registrations;
+}
+
+qboolean CL_PrecacheResources() {
+    return true;
+}
+
+qboolean CL_CheckCRCs( char* ) {
+    return true;
+}
+
+qboolean CL_CheckGameDirectory( char* ) {
+    return true;
+}
+
+qboolean IsSafeFileToDownload( const char* ) {
+    return true;
+}
+
+qboolean COM_CreateCustomization( customization_t*, resource_t*, int, int, customization_t**, int* ) {
+    return true;
+}
+
+int CL_CanUseHTTPDownload() {
+    return false;
+}
+
+int CL_GetDownloadQueueSize() {
+    return 0;
+}
+
+void CL_QueueHTTPDownload( const char*, int ) {}
+void CL_BeginHTTPDownloads() {}
+void CL_MarkMapAsUsingHTTPDownload() {}
+void CL_HTTPStop_f() {}
+void COM_ClearCustomizationList( customization_t*, qboolean ) {}
+void CL_ServerStatusPlayerUpdated( int ) {}
+void CL_ComputePlayerOrigin( cl_entity_t* ) {}
+void CL_ResetFrameStats( frame_t* ) {}
+void CL_HudMessage( const char* ) {}
+void CL_SignonReply() {}
+void CL_BeginDemoStartup() {}
+void CL_ClearState( qboolean ) {}
+void CL_Disconnect() {}
+void Steam_UpdateRichPresence() {}
+
+qboolean NET_LeaveGroup( netsrc_t, netadr_t ) {
+    return true;
+}
+
+// Each queued fragment list is one transfer. Record its size and its text commands.
+void Netchan_CreateFragments( qboolean, netchan_t*, sizebuf_t* message ) {
+    if ( !message->cursize ) {
+        return;
+    }
+    fixture::fragments.push_back( message->cursize );
+    for ( int position = 0; position < message->cursize; ) {
+        const std::string request = reinterpret_cast<const char*>( message->data ) + position + 1;
+        fixture::requests.push_back( request );
+        position += static_cast<int>( request.size() ) + 2;
+    }
+}
+
+void Netchan_FragSend( netchan_t* ) {}

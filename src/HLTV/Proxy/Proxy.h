@@ -11,6 +11,7 @@
 #include "Master.h"
 #include "Director.h"
 #include "DirectorNull.h"
+#include "RequestLimits.h"
 
 class INetwork;
 class InfoString;
@@ -235,6 +236,7 @@ protected:
 	bool IsValidPassword( int clientType, char* password );
 	void WriteHUDMsg( textmessage_t* message, BitBuffer* stream );
 	void ExecuteLoopCommands();
+    bool ReplyQuery(NetAddress* from, char* token);
 	unsigned int GetChallengeNumber( NetAddress* address );
 	bool CheckChallenge( NetAddress* address, unsigned int challenge );
 	void CreateServerInfoString( InfoString* info );
@@ -318,6 +320,8 @@ protected:
 	BitBuffer		m_InfoDetails;
 	BitBuffer		m_InfoInfo;
 	BitBuffer		m_InfoString;
+    ReplyLimiter m_ReplyLimiter;
+    PasswordGuard m_AdminPasswordGuard;
 };
 
 #ifdef _MSC_VER

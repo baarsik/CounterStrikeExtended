@@ -784,6 +784,24 @@ void UTIL_ScreenFade( CBaseEntity *pEntity, const Vector &color, float fadeTime,
 }
 
 
+// Returns the text, or as much of it as fits into the buffer, without half a UTF-8 character at the end.
+template <std::size_t Size>
+static const char *FitText(const char *text, char (&buffer)[Size]) {
+    if (strlen(text) < Size) {
+        return text;
+    }
+
+    constexpr unsigned char ContinuationMask = 0xC0;
+    constexpr unsigned char ContinuationByte = 0x80;
+    std::size_t length = Size - 1;
+    while (length > 0 && (text[length] & ContinuationMask) == ContinuationByte) {
+        --length;
+    }
+    memcpy(buffer, text, length);
+    buffer[length] = '\0';
+    return buffer;
+}
+
 void UTIL_HudMessage( CBaseEntity *pEntity, const hudtextparms_t &textparms, const char *pMessage )
 {
 	if ( !pEntity || !pEntity->IsNetClient() )
@@ -814,17 +832,11 @@ void UTIL_HudMessage( CBaseEntity *pEntity, const hudtextparms_t &textparms, con
 		if ( textparms.effect == 2 )
 			WRITE_SHORT( FixedUnsigned16( textparms.fxTime, 1<<8 ) );
 		
-		if ( strlen( pMessage ) < 512 )
-		{
-			WRITE_STRING( pMessage );
-		}
-		else
-		{
-			char tmp[512];
-			strncpy( tmp, pMessage, 511 );
-			tmp[511] = 0;
-			WRITE_STRING( tmp );
-		}
+        // The engine builds a message in 512 bytes, the fields above take up to 23 of them.
+        constexpr std::size_t MessageBufferBytes = 512;
+        constexpr std::size_t TextFieldBytes = 23;
+        char text[MessageBufferBytes - TextFieldBytes];
+        WRITE_STRING(FitText(pMessage, text));
 	MESSAGE_END();
 }
 
@@ -883,46 +895,48 @@ void UTIL_SayText( const char *pText, CBaseEntity *pEntity )
 	if ( !pEntity->IsNetClient() )
 		return;
 
+    char text[MAX_USER_MESSAGE_BYTES - 1];
 	MESSAGE_BEGIN( MSG_ONE, gmsgSayText, NULL, pEntity->edict() );
 		WRITE_BYTE( pEntity->entindex() );
-		WRITE_STRING( pText );
+		WRITE_STRING( FitText(pText, text) );
 	MESSAGE_END();
 }
 
 void UTIL_SayTextAll( const char *pText, CBaseEntity *pEntity )
 {
+    char text[MAX_USER_MESSAGE_BYTES - 1];
 	MESSAGE_BEGIN( MSG_ALL, gmsgSayText, NULL );
 		WRITE_BYTE( pEntity->entindex() );
-		WRITE_STRING( pText );
+		WRITE_STRING( FitText(pText, text) );
 	MESSAGE_END();
 }
 
 
 char *UTIL_dtos1( int d )
 {
-	static char buf[8];
-	sprintf( buf, "%d", d );
+	static char buf[16];
+	snprintf( buf, sizeof(buf), "%d", d );
 	return buf;
 }
 
 char *UTIL_dtos2( int d )
 {
-	static char buf[8];
-	sprintf( buf, "%d", d );
+	static char buf[16];
+	snprintf( buf, sizeof(buf), "%d", d );
 	return buf;
 }
 
 char *UTIL_dtos3( int d )
 {
-	static char buf[8];
-	sprintf( buf, "%d", d );
+	static char buf[16];
+	snprintf( buf, sizeof(buf), "%d", d );
 	return buf;
 }
 
 char *UTIL_dtos4( int d )
 {
-	static char buf[8];
-	sprintf( buf, "%d", d );
+	static char buf[16];
+	snprintf( buf, sizeof(buf), "%d", d );
 	return buf;
 }
 
@@ -931,8 +945,9 @@ void UTIL_ShowMessage( const char *pString, CBaseEntity *pEntity )
 	if ( !pEntity || !pEntity->IsNetClient() )
 		return;
 
+    char text[MAX_USER_MESSAGE_BYTES];
 	MESSAGE_BEGIN( MSG_ONE, gmsgHudText, NULL, pEntity->edict() );
-	WRITE_STRING( pString );
+	WRITE_STRING( FitText(pString, text) );
 	MESSAGE_END();
 }
 
@@ -1089,7 +1104,7 @@ char* UTIL_VarArgs( char *format, ... )
 	static char		string[1024];
 	
 	va_start (argptr, format);
-	vsprintf (string, format,argptr);
+	vsnprintf(string, sizeof(string), format, argptr);
 	va_end (argptr);
 
 	return string;	
@@ -1607,7 +1622,7 @@ void UTIL_LogPrintf( char *fmt, ... )
 	static char		string[1024];
 	
 	va_start ( argptr, fmt );
-	vsprintf ( string, fmt, argptr );
+	vsnprintf(string, sizeof(string), fmt, argptr);
 	va_end   ( argptr );
 
 	// Print to server console
@@ -1751,7 +1766,7 @@ int	CSaveRestoreBuffer :: EntityFlagsSet( int entityIndex, int flags )
 {
 	if ( !m_pdata || entityIndex < 0 )
 		return 0;
-	if ( entityIndex > m_pdata->tableCount )
+	if ( entityIndex >= m_pdata->tableCount )
 		return 0;
 
 	m_pdata->pTable[ entityIndex ].flags |= flags;

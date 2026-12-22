@@ -13,6 +13,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+namespace {
+
+// A repeated request is served by the copy that is still waiting. The first fragment starts with the file name.
+bool IsFileQueued(const NetChannel& channel, const char* fileName) {
+    constexpr int FileStream = 1;
+    for (const auto* file = channel.waitlist[FileStream]; file != NULL; file = file->next) {
+        if (file->fragbufs != NULL && !strcasecmp(reinterpret_cast<const char*>(file->fragbufs->data), fileName)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}
+
 #ifdef _MSC_VER
 #pragma warning( suppress : 26495 )
 #endif
@@ -81,8 +96,12 @@ void ProxyClient::DownloadFile( char* fileName )
 		resource_t* resource = m_Proxy->GetResource( fileName );
 		if ( resource )
 		{
-			clientChannel.CreateFragmentsFromBuffer( resource->data, resource->nDownloadSize, 1, fileName );
-			return;
+            if (IsFileQueued(clientChannel, fileName)
+                || clientChannel.CreateFragmentsFromBuffer(resource->data, resource->nDownloadSize, 1, fileName)) {
+                return;
+            }
+            DownloadFailed(fileName);
+            return;
 		}
 
 		if ( clientChannel.CreateFragmentsFromFile( fileName ) )
@@ -167,11 +186,7 @@ bool ProxyClient::ProcessStringCmd( char* string )
 		else if ( m_Proxy->IsPublicGame() )
 		{
 			char commandLine[64];
-#ifdef _WIN32
-			_snprintf( commandLine, sizeof( commandLine ), "connect %s\n", m_World->GetGameServerAddress()->ToString() );
-#else
 			snprintf( commandLine, sizeof( commandLine ), "connect %s\n", m_World->GetGameServerAddress()->ToString() );
-#endif
 			clientChannel.reliableStream.WriteByte( svc_stufftext );
 			clientChannel.reliableStream.WriteString( commandLine );
 		}
@@ -284,7 +299,14 @@ void ProxyClient::SendDatagram()
 
 void ProxyClient::ParseVoiceData( NetPacket* packet )
 {
+    BitBuffer& data = packet->data;
 	int length = packet->data.ReadShort();
+    // Stops parsing the packet, like any other message that ends early.
+    if (data.sizeError || length < 0 || length > data.maxSize - data.CurrentSize()) {
+        data.sizeError = true;
+        return;
+    }
+
 	BitBuffer voiceMsg( length + 8 );
 	if ( type == TYPE_COMMENTATOR )
 	{

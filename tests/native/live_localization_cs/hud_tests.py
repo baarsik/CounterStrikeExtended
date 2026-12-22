@@ -103,7 +103,8 @@ float* GetClientColor(int) {return g_ColorYellow;}
 struct client_textmessage_t { const char* pMessage; };
 const char* healthText="Health";
 client_textmessage_t* TextMessageGet(const char*) {static client_textmessage_t text; text.pMessage=healthText; return &text;}
-struct { const char* name="#LiteralPlayer";} g_PlayerInfoList[33];
+constexpr int MAX_PLAYERS=64;
+struct { const char* name="#LiteralPlayer";} g_PlayerInfoList[MAX_PLAYERS+1];
 struct {int health=0;float showhealth=0;} g_PlayerExtraInfo[33];
 void CSE_UpdateLegacyHealth(int player, int health) {g_PlayerExtraInfo[player].health=health;}
 struct {

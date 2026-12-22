@@ -3,6 +3,7 @@
 #include "CvarSlider.h"
 #include "CvarToggleCheckButton.h"
 #include "GameUI_Interface.h"
+#include "../common/command_safe_text.h"
 
 #include "Button.h"
 #include "CheckButton.h"
@@ -199,7 +200,7 @@ void COptionsSubVoice::OnTextChanged(vgui2::Panel* panel) {
 void COptionsSubVoice::OnApplyChanges() {
     const std::string device = m_devices.Selected();
     if (device != m_startDevice) {
-        const std::string command = std::string(DeviceCvar) + " \"" + device + "\"\n";
+        const std::string command = std::string(DeviceCvar) + " \"" + cse::CommandSafeText(device) + "\"\n";
         engine->pfnClientCmd(const_cast<char*>(command.c_str()));
         m_startDevice = device;
     }

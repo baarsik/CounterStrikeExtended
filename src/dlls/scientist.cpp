@@ -1182,7 +1182,7 @@ void CDeadScientist :: Spawn( )
 	else
 		pev->skin = 0;
 
-	pev->sequence = LookupSequence( m_szPoses[m_iPose] );
+	pev->sequence = m_iPose >= 0 && m_iPose < ARRAYSIZE(m_szPoses) ? LookupSequence( m_szPoses[m_iPose] ) : -1;
 	if (pev->sequence == -1)
 	{
 		ALERT ( at_console, "Dead scientist with bad pose\n" );

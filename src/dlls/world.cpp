@@ -305,7 +305,9 @@ void CGlobalState :: DumpGlobals( void )
 	pTest = m_pList;
 	while ( pTest )
 	{
-		ALERT( at_console, "%s: %s (%s)\n", pTest->name, pTest->levelName, estates[pTest->state] );
+        const int state = pTest->state;
+        const char *stateName = state >= 0 && state < ARRAYSIZE(estates) ? estates[state] : "Unknown";
+		ALERT( at_console, "%s: %s (%s)\n", pTest->name, pTest->levelName, stateName );
 		pTest = pTest->pNext;
 	}
 }
@@ -316,6 +318,12 @@ void CGlobalState :: EntityAdd( string_t globalname, string_t mapName, GLOBALEST
 {
 	ASSERT( !Find(globalname) );
 
+    // A cut name would never be found again.
+    if (strlen(STRING(globalname)) >= sizeof(globalentity_t::name)) {
+        ALERT(at_console, "Global entity name is too long: %s\n", STRING(globalname));
+        return;
+    }
+
 	globalentity_t *pNewEntity = (globalentity_t *)calloc( sizeof( globalentity_t ), 1 );
 	ASSERT( pNewEntity != NULL );
 	if ( !pNewEntity )
@@ -323,8 +331,8 @@ void CGlobalState :: EntityAdd( string_t globalname, string_t mapName, GLOBALEST
 
 	pNewEntity->pNext = m_pList;
 	m_pList = pNewEntity;
-	strcpy( pNewEntity->name, STRING( globalname ) );
-	strcpy( pNewEntity->levelName, STRING(mapName) );
+	UTIL_StringCopy( pNewEntity->name, STRING( globalname ) );
+	UTIL_StringCopy( pNewEntity->levelName, STRING(mapName) );
 	pNewEntity->state = state;
 	m_listCount++;
 }
@@ -395,7 +403,7 @@ int CGlobalState::Save( CSave &save )
 int CGlobalState::Restore( CRestore &restore )
 {
 	int i, listCount;
-	globalentity_t tmpEntity;
+	globalentity_t tmpEntity = {};
 
 
 	ClearStates();
@@ -409,7 +417,12 @@ int CGlobalState::Restore( CRestore &restore )
 	{
 		if ( !restore.ReadFields( "GENT", &tmpEntity, gGlobalEntitySaveData, ARRAYSIZE(gGlobalEntitySaveData) ) )
 			return 0;
-		EntityAdd( MAKE_STRING(tmpEntity.name), MAKE_STRING(tmpEntity.levelName), tmpEntity.state );
+        tmpEntity.name[sizeof(tmpEntity.name) - 1] = '\0';
+        tmpEntity.levelName[sizeof(tmpEntity.levelName) - 1] = '\0';
+        int state = GLOBAL_OFF;
+        memcpy(&state, &tmpEntity.state, sizeof(tmpEntity.state));
+        state = CheckedSavedIndex(state, GLOBAL_DEAD + 1, GLOBAL_OFF);
+		EntityAdd( MAKE_STRING(tmpEntity.name), MAKE_STRING(tmpEntity.levelName), static_cast<GLOBALESTATE>(state) );
 	}
 	return 1;
 }
@@ -419,7 +432,7 @@ void CGlobalState::EntityUpdate( string_t globalname, string_t mapname )
 	globalentity_t *pEnt = Find( globalname );
 
 	if ( pEnt )
-		strcpy( pEnt->levelName, STRING(mapname) );
+		UTIL_StringCopy( pEnt->levelName, STRING(mapname) );
 }
 
 

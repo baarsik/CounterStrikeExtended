@@ -777,7 +777,7 @@ int CHudServers::LoadMasterAddresses( int maxservers, int *count, netadr_t *padr
 	i = gEngfuncs.CheckParm( "-comm", &pstart );
 	if ( i && pstart )
 	{
-		strcpy (szMasterFile, pstart );
+        snprintf( szMasterFile, sizeof( szMasterFile ), "%s", pstart );
 	}
 
 	// Read them in from proper file
@@ -826,7 +826,7 @@ int CHudServers::LoadMasterAddresses( int maxservers, int *count, netadr_t *padr
 			if ( !stricmp ( m_szToken, "}" ) )
 				break;
 			
-			sprintf( base, "%s", m_szToken );
+			snprintf( base, sizeof( base ), "%s", m_szToken );
 				
 			pstart = gEngfuncs.COM_ParseFile( pstart, m_szToken );
 			
@@ -845,7 +845,12 @@ int CHudServers::LoadMasterAddresses( int maxservers, int *count, netadr_t *padr
 			if ( !nPort )
 				nPort = nDefaultPort;
 
-			sprintf( szAdr, "%s:%i", base, nPort );
+            // Skip a name that does not fit instead of resolving a part of it
+			const int adrLength = snprintf( szAdr, sizeof( szAdr ), "%s:%i", base, nPort );
+            if ( adrLength < 0 || adrLength >= static_cast<int>( sizeof( szAdr ) ) )
+            {
+                continue;
+            }
 
 			// Can we resolve it any better
 			if ( !NET_API->StringToAdr( szAdr, &adr ) )

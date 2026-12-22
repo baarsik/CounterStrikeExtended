@@ -218,7 +218,9 @@ void CCreateMultiplayerGameServerPage::LoadModList()
 	const char* directory = vgui2::filesystem()->FindFirst( "*.*", &handle, NULL );
 	while ( directory )
 	{
-		if ( directory[0] != '.' && vgui2::filesystem()->FindIsDirectory( handle ) )
+        // a directory whose name does not fit the game record cannot be selected
+        if ( directory[0] != '.' && strlen( directory ) < sizeof( game.gameDir )
+            && vgui2::filesystem()->FindIsDirectory( handle ) )
 		{
 			char filename[1024];
 			_snprintf( filename, 1023, "%s\\liblist.gam", directory );

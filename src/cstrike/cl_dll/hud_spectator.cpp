@@ -156,8 +156,9 @@ void SpectatorSpray(void)
 	pmtrace_t * trace = gEngfuncs.PM_TraceLine( v_origin, forward, PM_TRACELINE_PHYSENTSONLY, 2, -1 );
 	if ( trace->fraction != 1.0 )
 	{
-		sprintf(string, "drc_spray %.2f %.2f %.2f %i",
+        _snprintf( string, sizeof( string ) - 1, "drc_spray %.2f %.2f %.2f %i",
 			trace->endpos[0], trace->endpos[1], trace->endpos[2], trace->ent );
+        string[sizeof( string ) - 1] = 0;
 		gEngfuncs.pfnServerCmd(string);
 	}
 
@@ -328,7 +329,8 @@ int UTIL_FindEntityInMap(char * name, float * origin, float * angle)
 				return 0;
 			};
 
-			strcpy (keyname, token);
+            strncpy( keyname, token, sizeof( keyname ) - 1 );
+            keyname[sizeof( keyname ) - 1] = 0;
 
 			// another hack to fix keynames with trailing spaces
 			n = static_cast<int>(strlen(keyname));
@@ -1037,9 +1039,10 @@ void CHudSpectator::FindPlayer(const char *name)
 	// if we are NOT in HLTV mode, spectator targets are set on server
 	if ( !gEngfuncs.IsSpectateOnly() )
 	{
-		char cmdstring[32];
+        char cmdstring[MAX_PLAYER_NAME_LENGTH + sizeof( "follow " )];
 		// forward command to server
-		sprintf(cmdstring,"follow %s",name);
+        _snprintf( cmdstring, sizeof( cmdstring ) - 1, "follow %s", name );
+        cmdstring[sizeof( cmdstring ) - 1] = 0;
 		gEngfuncs.pfnServerCmd(cmdstring);
 		return;
 	}

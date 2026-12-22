@@ -564,13 +564,46 @@ static void Cache() {
     g_modfuncs.m_pfnTextureLoad = nullptr;
 }
 
+// A name that is taken by a texture of another size gets another fourth character.
+static void RenamedTextures() {
+    constexpr int kVariants = 256;
+    std::vector<byte> source(kVariants + 2, 1);
+    std::array<byte, 768> palette{};
+    const auto load = [&](const char* original, int width) {
+        struct {
+            char name[8];
+            char guard[8];
+        } buffer{};
+        std::strcpy(buffer.name, original);
+        const std::size_t length = std::strlen(original);
+        std::memset(buffer.name + length + 1, 'x', sizeof(buffer) - length - 1);
+        uploads.clear();
+        assert(GL_LoadTexture2(buffer.name, GLT_STUDIO, width, 1, source.data(), FALSE, TEX_TYPE_NONE,
+            palette.data(), GL_LINEAR) != 0);
+        assert(buffer.name[length] == 0 && buffer.name[length + 1] == 'x');
+        return std::string(buffer.name);
+    };
+    assert(load("skin1", 1) == "skin1");
+    assert(load("skin1", 2) == "skio1");
+    assert(load("skin1", 2) == "skio1" && numgltextures == 2);
+
+    for (const char* name : {"a", "abc", "abcd"}) {
+        Reset();
+        for (int width = 1; width <= kVariants + 2; ++width) {
+            load(name, width);
+        }
+        assert(numgltextures > 1);
+    }
+}
+
 int main(int argc, char** argv) {
     const std::string selected = argc > 1 ? argv[1] : "all";
     for (const auto& test : {std::pair{"ordinary", Ordinary}, {"large-indexed", LargeIndexed},
         {"large-palette", LargePalette}, {"luminance", Luminance}, {"narrow", Narrow}, {"wide", Wide},
         {"invalid", Invalid}, {"cache", Cache},
         {"sampling", Sampling}, {"anisotropy", Anisotropy}, {"palette-modes", PaletteModes}, {"unaligned", Unaligned},
-        {"bounded-views", BoundedViews}, {"recycled-binding", RecycledBinding}, {"reload-player-palette", ReloadPlayerPalette}}) {
+        {"bounded-views", BoundedViews}, {"recycled-binding", RecycledBinding}, {"reload-player-palette", ReloadPlayerPalette},
+        {"renamed", RenamedTextures}}) {
         if (selected == "all" || selected == test.first) {
             Reset();
             test.second();

@@ -193,7 +193,8 @@ void ControlConfigPanel::AddCVarFromInputStream(InputStream* is)
 		{
 			break;
 		}
-		if(sscanf(buf,"\"%[^\"]\" \"%[^\"]\"",cvar,desc)==2)
+        buf[sizeof(buf)-1]='\0'; // a line that fills the buffer has no terminator
+		if(sscanf(buf,"\"%127[^\"]\" \"%127[^\"]\"",cvar,desc)==2)
 		{
 			AddCVar(cvar,desc);
 		}
@@ -202,8 +203,8 @@ void ControlConfigPanel::AddCVarFromInputStream(InputStream* is)
 
 void ControlConfigPanel::GetCVarBind(const char* cvar,char* bind,int bindLen,char* bindAlt,int bindAltLen)
 {
-	sprintf(bind,"%s : Bind",cvar);
-	sprintf(bindAlt,"%s : BindAlt",cvar);
+	snprintf(bind,bindLen,"%s : Bind",cvar);
+	snprintf(bindAlt,bindAltLen,"%s : BindAlt",cvar);
 }
 
 void ControlConfigPanel::SetCVarBind(const char* cvar,const char* bind,const char* bindAlt)

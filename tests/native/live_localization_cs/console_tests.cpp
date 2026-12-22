@@ -12,6 +12,7 @@
 
 using qboolean = int;
 #include "localized_titles.h"
+#include "message_format.h"
 #include "resource_text.h"
 
 #define Q_strlen std::strlen
@@ -47,6 +48,8 @@ constexpr int HUD_PRINTCONSOLE = 2;
 constexpr int HUD_PRINTTALK = 3;
 constexpr int HUD_PRINTCENTER = 4;
 constexpr int ScreenHeight = 480;
+constexpr std::size_t NetworkTextBytes = 512;
+constexpr std::size_t TextMessageBytes = 128;
 std::string console;
 void ConsolePrint(const char* text) { console += text; }
 struct Viewport {
@@ -60,7 +63,11 @@ struct CenterText {
     void VGUI2HudPrintArgs(const char*, char*, char*, char*, char*, int, int, int, double, double) {}
     void CaptureTextMessageSources(const char*, const std::string (&)[4]) {}
 };
+struct MatchBar {
+    void OnTextMessage(const char*) {}
+};
 struct Hud {
+    MatchBar m_matchBar;
     SayText m_SayText;
     CenterText m_VGUI2Print;
 } gHUD;
@@ -89,11 +96,12 @@ const char* packet[5]{};
 #define READ_STRING() packet[nextString++]
 #include "client.inc"
 
-void Send(int target, const char* format, const char* argument = "") {
+void Send(int target, const char* format, const char* argument = "", const char* second = "") {
     packetDestination = target;
     packet[0] = format;
     packet[1] = argument;
-    packet[2] = packet[3] = packet[4] = "";
+    packet[2] = second;
+    packet[3] = packet[4] = "";
     CHudTextMessage owner;
     assert(owner.MsgFunc_TextMsg("TextMsg", 0, nullptr) == 1);
 }
@@ -128,6 +136,36 @@ void CheckSyntheticConsole(bool crlf) {
     assert(console == expected);
 }
 
+// TE_TEXTMESSAGE stores the server's text unchanged, and TextMsg can name it as its format.
+void CheckNetworkText() {
+    char body[] = "%n%s%s%s%s%s%s%s%s 100% %d";
+    gNetworkTextMessage[0].pName = "__NETMESSAGE__1";
+    gNetworkTextMessage[0].pMessage = body;
+    for (const char* name : {"#__NETMESSAGE__1", "__NETMESSAGE__1"}) {
+        const client_textmessage_t* stored = TextMessageGet(name + (*name == '#'));
+        assert(stored && stored->pMessage == body);
+    }
+    console.clear();
+    Send(HUD_PRINTNOTIFY, "#__NETMESSAGE__1", "one");
+    Send(HUD_PRINTCONSOLE, "#__NETMESSAGE__1", "two");
+    assert(console == "\1%none 100% %d%ntwo 100% %d");
+    char longFormat[NetworkTextBytes];
+    std::memset(longFormat, 'x', sizeof(longFormat));
+    longFormat[sizeof(longFormat) - 1] = 0;
+    longFormat[TextMessageBytes - 2] = '%';
+    gNetworkTextMessage[0].pMessage = longFormat;
+    console.clear();
+    Send(HUD_PRINTCONSOLE, "#__NETMESSAGE__1", "two");
+    assert(console == std::string(longFormat, TextMessageBytes - 1));
+    gNetworkTextMessage[0] = {};
+}
+
+void CheckTimeLeft() {
+    console.clear();
+    Send(HUD_PRINTCONSOLE, "#Game_timelimit", "12", "345");
+    assert(console == "Time Remaining:  12:34\n");
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string root = argv[1];
@@ -135,6 +173,12 @@ int main(int argc, char** argv) {
     loadedFile.assign(russian.begin(), russian.end());
     TextMessageInit();
     CheckRussianConsole();
+    CheckNetworkText();
+    TextMessageShutdown();
+    const std::string english = Read(root + "/cstrike/titles.txt");
+    loadedFile.assign(english.begin(), english.end());
+    TextMessageInit();
+    CheckTimeLeft();
     TextMessageShutdown();
 
     cse::localization::TitleSnapshots snapshots;

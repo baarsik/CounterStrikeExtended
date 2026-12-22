@@ -125,6 +125,7 @@ Mod_ClearAll
 */
 void Mod_ClearAll()
 {
+    Mod_FreeIncompleteStudioModels();
     cse::render::ClearBackendSurfaceMeshes();
     CM_FreePAS();
 
@@ -134,6 +135,12 @@ void Mod_ClearAll()
 
 	for ( i = 0, mod = mod_known; i < mod_numknown; i++, mod++ )
 	{
+        if ( mod->type == mod_studio )
+        {
+            // A missing texture companion may have been downloaded for the next map.
+            mod->texinfo = NULL;
+        }
+
 		if ( mod->type == mod_alias || mod->needload == ( NL_NEEDS_LOADED | NL_UNREFERENCED ) )
 			continue;
 
@@ -198,6 +205,12 @@ model_t* Mod_FindName( qboolean trackCRC, const char* name )
 			Sys_Error( "mod_numknown >= MAX_KNOWN_MODELS" );
 		mod = avail;
 		i = (int)( mod - mod_known );
+        // The cached model belongs to the old name, and the surfaces were freed with the old map.
+        if ( ( mod->type == mod_studio || mod->type == mod_alias ) && Cache_Check( &mod->cache ) )
+        {
+            Cache_Free( &mod->cache );
+        }
+        mod->numsurfaces = 0;
 	}
 
     CM_InvalidatePAS(mod);
@@ -442,7 +455,9 @@ model_t* Mod_LoadModel( model_t* mod, qboolean crash, qboolean trackCRC )
 	switch (LittleLong(ModelLoading::Read<int>(buf)))
 	{
 	case IDPOLYHEADER:
-		Mod_LoadAliasModel( mod, buf );
+        // The alias loader trusts every count in the file, and no Half-Life content uses the format.
+        Con_Printf( "Model %s has an unsupported format and will not be drawn\n", mod->name );
+        Mod_LoadEmptyStudioModel( mod );
 		break;
 
 	case IDSPRITEHEADER:
@@ -525,6 +540,10 @@ static void* LoadSpriteFrame(void* pin, mspriteframe_t** ppframe, int framenum, 
         break;
     case SPR_ALPHTEST:
         textureType = TEX_TYPE_ALPHA;
+        break;
+    default:
+        // The initial value is a size or a frame count, not a texture type.
+        textureType = TEX_TYPE_NONE;
         break;
     }
     if (pTextureType) {

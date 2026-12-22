@@ -313,7 +313,7 @@ void SV_ParseVoiceData( client_t* client )
 	constexpr int MAX_VOICE_DATA_LENGTH = 4096;
 	constexpr int VOICE_DATAGRAM_RESERVE_BYTES = 6;
 	constexpr int VOICE_STREAM_WORD_BITS = 32;
-	char received[MAX_VOICE_DATA_LENGTH];
+    char received[MAX_VOICE_DATA_LENGTH] = {};
 	int clientIndex = static_cast<int>( client - svs.clients );
 	unsigned int length = static_cast<unsigned int>( MSG_ReadShort() );
 	if ( length > MAX_VOICE_DATA_LENGTH )
@@ -323,6 +323,9 @@ void SV_ParseVoiceData( client_t* client )
 		return;
 	}
 	MSG_ReadBuf( length, received );
+    if ( msg_badread ) {
+        return;
+    }
 	client->m_lastvoicetime = sv.time;
 	if ( sv_voiceenable.value == 0.0f )
 		return;
@@ -509,6 +512,10 @@ void SV_ExecuteClientMessage( client_t* client )
 		}
 		if ( sv_clcfuncs[command].pfnParse )
 			sv_clcfuncs[command].pfnParse( client );
+        // The client is dropped this frame, so do not let the rest of the message queue more replies.
+        if ( client->netchan.message.flags & FSB_OVERFLOWED ) {
+            return;
+        }
 	}
 }
 
@@ -553,6 +560,7 @@ void SV_ParseMove( client_t* sender )
 	usercmd_t nullCommand;
 	usercmd_t commands[CMD_BACKUP];
 	Q_memset( &nullCommand, 0, sizeof( nullCommand ) );
+    Q_memset( commands, 0, sizeof( commands ) );
 	int checksumIndex = msg_readcount + 1;
 	int length = MSG_ReadByte();
 	byte checksum = static_cast<byte>( MSG_ReadByte() );

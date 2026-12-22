@@ -281,8 +281,51 @@ void TestNavigation() {
     wrongMagic[0] = 0;
     CHECK(!mesh.Load(wrongMagic.data(), wrongMagic.size(), error));
     CHECK(!mesh.Load(nullptr, 0, error));
+
+    // An area with swapped corners is kept, as in ZBot, and so is one with
+    // absurd extents; both must stay inside the lookup grid.
+    constexpr float Huge = 1.0e30f;
+    const std::vector<std::uint8_t> swapped = NavFile({ { 1, 1000.0f, 1000.0f, 650.0f, 100.0f, 0.0f, {} } });
+    CHECK(mesh.Load(swapped.data(), swapped.size(), error));
+    CHECK(mesh.AreaAt(Vec3(800.0f, 500.0f, StandingOrigin)) == -1);
+    const std::vector<std::uint8_t> endless = NavFile({ TestAreas[0], { 2, -Huge, Huge, Huge, -Huge, 0.0f, {} } });
+    CHECK(mesh.Load(endless.data(), endless.size(), error));
+    CHECK(mesh.Areas().size() == 2);
 }
 
+// Overwrites one float of a model's record: mins, then maxs.
+void SetModelBound(std::vector<std::uint8_t> &file, int model, int bound, float value) {
+    constexpr std::size_t DirectoryEntryBytes = 2 * sizeof(std::int32_t);
+    constexpr std::size_t TestModelBytes = 64;
+    std::int32_t offset = 0;
+    std::memcpy(&offset, file.data() + sizeof(std::int32_t) + LumpModels * DirectoryEntryBytes, sizeof(offset));
+    std::memcpy(file.data() + static_cast<std::size_t>(offset) + static_cast<std::size_t>(model) * TestModelBytes
+            + static_cast<std::size_t>(bound) * sizeof(value),
+        &value, sizeof(value));
+}
+
+void TestWorldBounds() {
+    constexpr int MinX = 0;
+    constexpr int MaxY = 4;
+    std::string error;
+    for (const float bound : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+             1.0e9f }) {
+        std::vector<std::uint8_t> file = RoomMap();
+        SetModelBound(file, 0, MaxY, bound);
+        Bsp map;
+        CHECK(!map.Load(file.data(), file.size(), error));
+    }
+
+    // A ladder without sensible bounds is searched for within the grid only.
+    std::vector<std::uint8_t> file = RoomMap();
+    SetModelBound(file, 1, MinX, -1.0e30f);
+    SetModelBound(file, 1, MaxY, std::numeric_limits<float>::infinity());
+    Bsp map;
+    CHECK(map.Load(file.data(), file.size(), error));
+    NavGraph graph;
+    graph.Build(map, NavBuildParams());
+    CHECK(!graph.Areas().empty());
+}
 
 void TestClearSpans() {
     const std::vector<std::uint8_t> file = RoomMap();
@@ -701,6 +744,7 @@ int main() {
     TestTraces();
     TestVisibility();
     TestNavigation();
+    TestWorldBounds();
     TestClearSpans();
     TestMovement();
     TestNavAbility();

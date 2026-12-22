@@ -40,11 +40,7 @@ char* DemoClient::GetStatusLine()
 	static char string[256];
 	float demoTime = m_DemoFile.GetDemoTime();
 
-#ifdef _WIN32
-	_snprintf( string, sizeof( string ), "Recording to %s (%.1f seconds)\n", m_DemoFile.GetFileName(), demoTime );
-#else
 	snprintf( string, sizeof( string ), "Recording to %s (%.1f seconds)\n", m_DemoFile.GetFileName(), demoTime );
-#endif
 	return string;
 }
 
@@ -206,11 +202,7 @@ void DemoClient::WriteDatagram( double time, frame_t* frame )
 		char mapname[260];
 
 		COM_FileBase( m_World->GetLevelName(), mapname );
-#ifdef _WIN32
-		_snprintf( fileName, sizeof( fileName ), "%s-%s-%s.dem", m_BaseFileName, COM_TimeString(), mapname );
-#else
 		snprintf( fileName, sizeof( fileName ), "%s-%s-%s.dem", m_BaseFileName, COM_TimeString(), mapname );
-#endif
 		m_DemoFile.StartRecording( fileName );
 		m_Proxy->WriteSignonData( TYPE_DEMO, &m_DemoChannel.reliableStream );
 	}

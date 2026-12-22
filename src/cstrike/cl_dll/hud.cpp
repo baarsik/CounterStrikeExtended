@@ -952,9 +952,11 @@ int CHud::MsgFunc_HLTV( const char*, int size, void* buffer )
 			if ( value < 90 )
 				value = 90;
 		}
-		if ( player )
+        if ( player > 0 && player < MAX_PLAYERS )
+        {
 			m_PlayerFOV[player] = value;
-		else
+        }
+        else if ( !player )
 		{
 			for ( int i = 0; i < MAX_PLAYERS; i++ )
 				m_PlayerFOV[i] = value;

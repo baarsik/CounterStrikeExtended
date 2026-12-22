@@ -16,6 +16,7 @@
 #include "engine_image.h"
 #include "render/backend.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -72,8 +73,17 @@ void BoundPoly( int numverts, float* verts, vec3_t mins, vec3_t maxs )
 	int i, j;
 	float* v;
 
-	mins[0] = mins[1] = mins[2] = 9999;
-	maxs[0] = maxs[1] = maxs[2] = -9999;
+    // Start from a vertex: a fixed start value would be part of the bounds of a polygon that lies beyond it.
+    if ( numverts > 0 )
+    {
+        VectorCopy( verts, mins );
+        VectorCopy( verts, maxs );
+    }
+    else
+    {
+        VectorClear( mins );
+        VectorClear( maxs );
+    }
 	v = verts;
 	for ( i = 0; i < numverts; i++ )
 	{
@@ -93,20 +103,26 @@ void SubdividePolygon( int numverts, float* verts )
 	vec3_t mins, maxs;
 	float m;
 	float* v;
-	vec3_t front[64], back[64];
+    constexpr int MAX_SUBDIVIDED_VERTS = 64;
+    constexpr int MAX_VERTS_PER_EDGE = 2;
+    // Splitting adds vertices, so a polygon near the limit is kept in one piece.
+    constexpr int MAX_SPLIT_VERTS = 60;
+    // Twice the size of the largest possible map. Anything longer would only be split until the memory runs out.
+    constexpr float MAX_SPLIT_EXTENT = 131072.0f;
+	vec3_t front[MAX_SUBDIVIDED_VERTS], back[MAX_SUBDIVIDED_VERTS];
 	int f, b;
-	float dist[64];
+	float dist[MAX_SUBDIVIDED_VERTS];
 	float frac;
 	glpoly_t* poly;
 	float s, t;
 
-	if ( numverts > 60 )
-		Sys_Error( "numverts = %i", numverts );
-
 	BoundPoly( numverts, verts, mins, maxs );
 
-	for ( i = 0; i < 3; i++ )
+	for ( i = 0; i < 3 && numverts <= MAX_SPLIT_VERTS; i++ )
 	{
+        if ( !( maxs[i] - mins[i] <= MAX_SPLIT_EXTENT ) )
+            continue;
+
 		m = (float)( ( mins[i] + maxs[i] ) * 0.5 );
 		m = (float)( SUBDIVIDE_SIZE * floor( m / SUBDIVIDE_SIZE + 0.5 ) );
 		if ( !( maxs[i] - m >= 8 && m - mins[i] >= 8 ) )
@@ -126,6 +142,9 @@ void SubdividePolygon( int numverts, float* verts )
 		v = verts;
 		for ( j = 0; j < numverts; j++, v += 3 )
 		{
+            if ( (std::max)( f, b ) > MAX_SUBDIVIDED_VERTS - MAX_VERTS_PER_EDGE )
+                break;
+
 			if ( dist[j] >= 0 )
 			{
 				VectorCopy( v, front[f] );
@@ -148,6 +167,10 @@ void SubdividePolygon( int numverts, float* verts )
 				b++;
 			}
 		}
+
+        // Only a polygon that crosses the plane again and again gets here early.
+        if ( j < numverts )
+            continue;
 
 		SubdividePolygon( f, front[0] );
 		SubdividePolygon( b, back[0] );
@@ -716,8 +739,12 @@ void ClipSkyPolygon( int nump, float* vecs, int stage )
 	int newc[2];
 	int i, j;
 
-	if ( nump > MAX_CLIP_VERTS - 2 )
-		Sys_Error( "ClipSkyPolygon: MAX_CLIP_VERTS" );
+    constexpr int MAX_VERTS_PER_EDGE = 2;
+    if ( nump > MAX_CLIP_VERTS - MAX_VERTS_PER_EDGE )
+    {
+        // No map compiler makes such a face; go without its part of the sky.
+        return;
+    }
 
 	if ( stage == 6 )
 	{
@@ -761,6 +788,11 @@ void ClipSkyPolygon( int nump, float* vecs, int stage )
 
 	for ( i = 0, v = vecs; i < nump; i++, v += 3 )
 	{
+        if ( (std::max)( newc[0], newc[1] ) > MAX_CLIP_VERTS - MAX_VERTS_PER_EDGE )
+        {
+            return;
+        }
+
 		switch ( sides[i] )
 		{
 		case SIDE_FRONT:
@@ -883,6 +915,11 @@ void R_DrawSkyChain( msurface_t* s )
 	{
 		for ( p = fa->polys; p; p = p->next )
 		{
+            if ( p->numverts > MAX_CLIP_VERTS )
+            {
+                continue;
+            }
+
 			for ( i = 0; i < p->numverts; i++ )
 				VectorSubtract( p->verts[i], r_origin, verts[i] );
 

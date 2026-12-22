@@ -1,6 +1,7 @@
 #include "common/ObjectDictionary.h"
 #include "HLTV/common/mem.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -256,8 +257,8 @@ bool ObjectDictionary::CheckSize()
 	if ( entries && size != 0 )
 	{
 		std::memcpy( newEntries, entries, sizeof( entry_t ) * size );
-		std::free( entries );
 	}
+    std::free(entries);
 
 	entries = newEntries;
 	maxSize = newSize;
@@ -267,6 +268,10 @@ bool ObjectDictionary::CheckSize()
 bool ObjectDictionary::Add( void* object, float key )
 {
 	entry_t* p;
+
+    if (std::isnan(key)) {
+        return false;
+    }
 
 	if ( size == maxSize )
 	{
@@ -464,6 +469,10 @@ bool ObjectDictionary::RemoveIndexRange( int minIndex, int maxIndex )
 		maxIndex = size - 1;
 	}
 
+    if (minIndex > maxIndex) {
+        return false;
+    }
+
 	offset = maxIndex - minIndex + 1;
 	size -= offset;
 	CheckSize();
@@ -477,14 +486,14 @@ bool ObjectDictionary::RemoveKey( float key )
 
 	i = FindClosestAsIndex( key );
 
-	if ( entries[i].key != key )
+	if ( i < 0 || entries[i].key != key )
 	{
 		return false;
 	}
 
 	j = i;
 
-	while ( entries[j + 1].key == key )
+	while ( j + 1 < size && entries[j + 1].key == key )
 	{
 		j++;
 	}
@@ -502,10 +511,10 @@ int ObjectDictionary::FindClosestAsIndex( float key )
 	float keyMiddle;
 	float keyNext;
 
-	if ( size <= 0 )
-	{
-		return -1;
-	}
+    // No key compares with NaN, so the search below would not end.
+    if (size <= 0 || std::isnan(key)) {
+        return -1;
+    }
 
 	if ( entries[0].key >= key )
 	{
@@ -565,7 +574,7 @@ int ObjectDictionary::FindClosestAsIndex( float key )
 		}
 	}
 
-	while ( key == entries[middle - 1].key )
+	while ( middle > 0 && key == entries[middle - 1].key )
 	{
 		middle--;
 	}
@@ -593,7 +602,7 @@ void* ObjectDictionary::FindExactKey( float key )
 	index = FindClosestAsIndex( key );
 	currentEntry = index;
 
-	if ( entries[index].key != key )
+	if ( index < 0 || entries[index].key != key )
 	{
 		return NULL;
 	}
@@ -608,6 +617,10 @@ bool ObjectDictionary::ChangeKey( void* object, float newKey )
 	int newpos;
 	entry_t* e;
 	entry_t* p;
+
+    if (std::isnan(newKey)) {
+        return false;
+    }
 
 	e = NULL;
 	pos = -1;

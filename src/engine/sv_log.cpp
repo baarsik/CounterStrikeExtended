@@ -57,6 +57,20 @@ void Log_Close()
 	svs.log.file = NULL;
 }
 
+// Copies remote text for a log line. Control characters become spaces, so the text cannot start a line of its own.
+void Log_CopySingleLine( char* output, std::size_t outputSize, const char* text )
+{
+    constexpr unsigned char FIRST_PRINTABLE_CHARACTER = ' ';
+    constexpr unsigned char DELETE_CHARACTER = 0x7F;
+    std::size_t length = 0;
+    for ( ; text[length] && length + 1 < outputSize; ++length ) {
+        const unsigned char character = static_cast<unsigned char>( text[length] );
+        const bool isControl = character < FIRST_PRINTABLE_CHARACTER || character == DELETE_CHARACTER;
+        output[length] = isControl ? ' ' : text[length];
+    }
+    output[length] = '\0';
+}
+
 void Log_Printf( const char* format, ... )
 {
 	static char string[1024];

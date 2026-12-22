@@ -1709,7 +1709,7 @@ void CPlayerPanel::AddBanByID( const char* id, const char* newtime )
 	_snprintf( cmd, sizeof( cmd ) - 1, "%s %s %s\n", isIPAddress ? "addip" : "banid", newtime, id );
 	cmd[sizeof( cmd ) - 1] = 0;
 	RemoteServer().SendCommand( cmd );
-	RemoteServer().SendCommand( isIPAddress ? "writeid" : "writeip" );
+	RemoteServer().SendCommand( isIPAddress ? "writeip" : "writeid" );
 
 	OnResetData();
 }

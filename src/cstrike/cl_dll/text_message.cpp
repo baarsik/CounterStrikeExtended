@@ -23,6 +23,7 @@
 #include "hud.h"
 #include "cl_util.h"
 #include "parsemsg.h"
+#include "message_format.h"
 #include "../public/game_controls/iviewport.h"
 #include <stdlib.h>
 
@@ -162,15 +163,19 @@ int CHudTextMessage::MsgFunc_TextMsg( const char*, int size, void* buffer )
 	if ( gViewPortInterface && !gViewPortInterface->AllowedToPrintText() )
 		return 1;
 	char* output = szBuf[5];
+	const char* const formatArguments[cse::messageformat::kMaxArguments] = { szBuf[1], szBuf[2], szBuf[3], szBuf[4] };
 	switch ( destination )
 	{
 	case HUD_PRINTNOTIFY:
 		output[0] = 1;
-		safe_sprintf( output + 1, 127, szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
+		// The looked up text can hold any specifier: it can come from TE_TEXTMESSAGE
+		safe_strcpy( output + 1, cse::messageformat::Expand( szBuf[0], formatArguments,
+			cse::messageformat::Style::Printf ).c_str(), sizeof( szBuf[5] ) - 1 );
 		ConsolePrint( ConvertCRtoNL( output ) );
 		break;
 	case HUD_PRINTCONSOLE:
-		safe_sprintf( output, 128, szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4] );
+		safe_strcpy( output, cse::messageformat::Expand( szBuf[0], formatArguments,
+			cse::messageformat::Style::Printf ).c_str(), sizeof( szBuf[5] ) );
 		ConsolePrint( ConvertCRtoNL( output ) );
 		break;
 	case HUD_PRINTTALK:

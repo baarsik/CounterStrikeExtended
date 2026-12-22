@@ -9,10 +9,20 @@
 #include "common/TokenLine.h"
 #include "common/hltv.h"
 
+#include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+namespace {
+
+// A client asks for the full state twice per level change. Each reply takes up to 64 KiB in 256-byte fragments.
+constexpr double MaximumStateRequests = 8.0;
+constexpr double StateRequestsPerSecond = 1.0;
+constexpr int MaximumQueuedReplies = 4;
+
+}
 
 const BaseClient::clc_func_t BaseClient::PARSEFUNCS[] =
 {
@@ -35,6 +45,20 @@ const BaseClient::clc_func_t BaseClient::PARSEFUNCS[] =
 #endif
 BaseClient::BaseClient()
 {
+    m_World = NULL;
+    m_Socket = NULL;
+    type = TYPE_CLIENT;
+    state = CLIENT_UNDEFINED;
+    memset(name, 0, sizeof(name));
+    lastFrameSeqNr = 0;
+    deltaFrameSeqNr = 0;
+    clientDelta = 0;
+    memset(SeqNrMap, 0, sizeof(SeqNrMap));
+    crcValue = 0;
+    voiceEnabled = false;
+    voiceQuery = false;
+    stateRequests = MaximumStateRequests;
+    stateRequestTime = 0.0;
 }
 
 BaseClient::~BaseClient()
@@ -48,11 +72,7 @@ bool BaseClient::Init( IBaseSystem* system, int serial, char* moduleName )
 
 	if ( moduleName == NULL )
 	{
-#ifdef _WIN32
-		_snprintf( m_Name, sizeof( m_Name ), "client001" );
-#else
 		snprintf( m_Name, sizeof( m_Name ), "client001" );
-#endif
 	}
 
 	SetState( CLIENT_INITILAZING );
@@ -82,7 +102,13 @@ bool BaseClient::IsActive()
 
 bool BaseClient::IsHearingVoices()
 {
-	return !BanMask[m_World->GetSlotNumber()] && voiceEnabled;
+	return IsVoiceSlotValid() && !BanMask[m_World->GetSlotNumber()] && voiceEnabled;
+}
+
+// The slot comes from the game server.
+bool BaseClient::IsVoiceSlotValid() {
+    const int slot = m_World->GetSlotNumber();
+    return slot >= 0 && slot < VOICE_MAX_PLAYERS;
 }
 
 bool BaseClient::HasChatEnabled()
@@ -126,11 +152,7 @@ void BaseClient::PrintfToClient( char* fmt, ... )
 	static char string[1024];
 	va_list args;
 	va_start( args, fmt );
-#ifdef _WIN32
-	_vsnprintf( string, sizeof( string ), fmt, args );
-#else
 	vsnprintf( string, sizeof( string ), fmt, args );
-#endif
 	va_end( args );
 
 	clientChannel.reliableStream.WriteByte( svc_print );
@@ -179,8 +201,14 @@ void BaseClient::Send( unsigned char* data, int length, bool isReliable )
 void BaseClient::SetName( char* newName )
 {
 	char temp[1024];
-	COM_RemoveEvilChars( newName );
-	COM_TrimSpace( newName, temp );
+    char limited[sizeof(temp)];
+    if (newName == NULL) {
+        return;
+    }
+    strncpy(limited, newName, sizeof(limited) - 1);
+    limited[sizeof(limited) - 1] = 0;
+	COM_RemoveEvilChars( limited );
+	COM_TrimSpace( limited, temp );
 	if ( strlen( temp ) > sizeof( name ) - 1 )
 		temp[sizeof( name )] = 0;
 
@@ -195,7 +223,7 @@ void BaseClient::SetName( char* newName )
 void BaseClient::UpdateVoiceMask( BitBuffer* stream )
 {
 	int msg = m_World->FindUserMsgByName( "VoiceMask" );
-	if ( !msg || !m_World->IsVoiceEnabled() )
+	if ( !msg || !m_World->IsVoiceEnabled() || !IsVoiceSlotValid() )
 	{
 		m_System->DPrintf( "WARNING! Client::UpdateVoiceMask(): could find User Msg VoiceMaks.\n" );
 		return;
@@ -220,7 +248,11 @@ void BaseClient::ParseDelta( NetPacket* packet )
 {
 	if ( state == CLIENT_RUNNING )
 	{
-		clientDelta = packet->data.ReadByte();
+        const int requested = packet->data.ReadByte();
+        if (packet->data.sizeError || requested < 0) {
+            return;
+        }
+        clientDelta = static_cast<unsigned int>(requested);
 		deltaFrameSeqNr = SeqNrMap[clientDelta];
 	}
 	else
@@ -249,11 +281,7 @@ char* BaseClient::GetStatusLine()
 	static char string[256];
 	float in, out;
 	clientChannel.GetFlowStats( &in, &out );
-#ifdef _WIN32
-	_snprintf( string, sizeof( string ), "ID: %i, Name \"%s\", Time %s, IP %s, In %.2f, Out %.2f.\n",
-#else
 	snprintf( string, sizeof( string ), "ID: %i, Name \"%s\", Time %s, IP %s, In %.2f, Out %.2f.\n",
-#endif
 			BaseSystemModule::GetSerial(), name, COM_FormatTime( (float)( m_SystemTime - clientChannel.connect_time ) ),
 			clientChannel.GetTargetAddress()->ToString(), in, out );
 	return string;
@@ -274,12 +302,14 @@ void BaseClient::UpdateUserInfo( char* userinfostring )
 	buffer[sizeof( buffer ) - 1] = 0;
 	SetName( buffer );
 
-	type = atoi( userinfo.ValueForKey( "*hltv" ) );
-	if ( type < 0 )
-	{
-		m_System->DPrintf( "WARNING! BaseClient::UpdateUserInfo: invalid client ype %i\n", type );
-		type = TYPE_CLIENT;
-	}
+    // The type decides what a client may do and which password it needs, so only a connection sets it.
+    if (userinfostring) {
+        type = atoi(userinfo.ValueForKey("*hltv"));
+        if (type < 0) {
+            m_System->DPrintf("WARNING! BaseClient::UpdateUserInfo: invalid client ype %i\n", type);
+            type = TYPE_CLIENT;
+        }
+    }
 
 	char* value = userinfo.ValueForKey( "rate" );
 	if ( value[0] )
@@ -388,6 +418,9 @@ void BaseClient::ProcessMessage( NetPacket* packet )
 		}
 
 		( this->*parser->func )( packet );
+        if (state == CLIENT_DISCONNECTED) {
+            return;
+        }
 	}
 
 	m_System->Printf( "Client::ProcessMessage: packet read overflow\n" );
@@ -420,7 +453,7 @@ void BaseClient::RunFrame( double time )
 		{
 			m_Socket->AddPacket( packet );
 		}
-		else if ( count < 32 )
+		else if ( count < 32 && state != CLIENT_DISCONNECTED )
 		{
 			count++;
 			ProcessMessage( packet );
@@ -445,7 +478,8 @@ void BaseClient::RunFrame( double time )
 		break;
 
 	default:
-		m_System->Errorf( "Client::RunFrame: not valid state.\n" );
+		m_System->Printf( "Client::RunFrame: not valid state.\n" );
+        Disconnect(const_cast<char*>("Invalid client state.\n"));
 		break;
 	}
 }
@@ -484,7 +518,11 @@ void BaseClient::SetState( ClientState newState )
 
 	if ( invalid )
 	{
-		m_System->Errorf( "Client::SetState: not valid state (%i -> %i).\n", state, newState );
+        // Clients choose when to send the commands that lead here, so only this one is affected.
+        m_System->DPrintf("Client::SetState: not valid state (%i -> %i).\n", state, newState);
+        if (state != CLIENT_DISCONNECTED) {
+            Disconnect(const_cast<char*>("Invalid client state.\n"));
+        }
 		return;
 	}
 
@@ -508,6 +546,10 @@ bool BaseClient::Connect( INetSocket* socket, NetAddress* adr, char* userinfostr
 		clientChannel.Create( m_System, m_Socket, adr );
 	}
 
+    // A disconnected client that connects again before its removal starts over.
+    if (state == CLIENT_DISCONNECTED) {
+        SetState(CLIENT_INITILAZING);
+    }
 	SetState( CLIENT_CONNECTING );
 	clientChannel.SetUpdateRate( 20 );
 	clientChannel.SetRate( 20000 );
@@ -530,6 +572,9 @@ void BaseClient::Reset()
 
 void BaseClient::Reconnect()
 {
+    if (state == CLIENT_DISCONNECTED) {
+        return;
+    }
 	Reset();
 	clientChannel.reliableStream.WriteByte( svc_stufftext );
 	clientChannel.reliableStream.WriteString( "reconnect\n" );
@@ -543,6 +588,26 @@ void BaseClient::SetWorld( IWorld* world )
 	m_World = world;
 }
 
+bool BaseClient::AllowStateRequest(bool queued) {
+    const double refill = std::max(0.0, m_SystemTime - stateRequestTime) * StateRequestsPerSecond;
+    stateRequests = std::min(MaximumStateRequests, stateRequests + refill);
+    stateRequestTime = m_SystemTime;
+
+    int waiting = 0;
+    if (queued) {
+        for (const auto* reply = clientChannel.waitlist[0]; reply != NULL; reply = reply->next) {
+            ++waiting;
+        }
+    }
+    if (stateRequests < 1.0 || waiting >= MaximumQueuedReplies) {
+        m_System->DPrintf("Ignoring repeated state request from %s.\n",
+            clientChannel.GetTargetAddress()->ToString());
+        return false;
+    }
+    stateRequests -= 1.0;
+    return true;
+}
+
 bool BaseClient::ProcessStringCmd( char* string )
 {
 	TokenLine cmdLine;
@@ -553,12 +618,20 @@ bool BaseClient::ProcessStringCmd( char* string )
 	}
 
 	char* command = cmdLine.GetToken( 0 );
+    if (command == NULL) {
+        return true;
+    }
+
 	if ( !strcasecmp( command, "name" ) )
 	{
 		SetName( cmdLine.GetRestOfLine( 1 ) );
 	}
 	else if ( !strcasecmp( command, "spawn" ) )
 	{
+        if (!AllowStateRequest(true)) {
+            return true;
+        }
+
 		if ( cmdLine.CountToken() == 3 )
 		{
 			int crc = atoi( cmdLine.GetToken( 2 ) );
@@ -572,14 +645,19 @@ bool BaseClient::ProcessStringCmd( char* string )
 	}
 	else if ( !strcasecmp( command, "new" ) )
 	{
-		ReplyNew();
+        // This reply replaces everything that is still queued.
+        if (AllowStateRequest(false)) {
+            ReplyNew();
+        }
 	}
 	else if ( !strcasecmp( command, "sendres" ) )
 	{
 	}
 	else if ( !strcasecmp( command, "fullupdate" ) )
 	{
-		ReplyFullUpdate();
+        if (AllowStateRequest(true)) {
+            ReplyFullUpdate();
+        }
 	}
 	else if ( !strcasecmp( command, "dropclient" ) )
 	{
@@ -594,7 +672,8 @@ bool BaseClient::ProcessStringCmd( char* string )
 	}
 	else if ( !strcasecmp( command, "setinfo" ) )
 	{
-		if ( cmdLine.CountToken() == 3 )
+        // Keys that start with a star are fixed when a client connects.
+		if ( cmdLine.CountToken() == 3 && cmdLine.GetToken( 1 )[0] != '*' )
 		{
 			char* value = cmdLine.GetToken( 2 );
 			userinfo.SetValueForKey( cmdLine.GetToken( 1 ), value );
@@ -603,7 +682,10 @@ bool BaseClient::ProcessStringCmd( char* string )
 	}
 	else if ( !strcasecmp( command, "showinfo" ) )
 	{
-		PrintfToClient( "%s\n", m_World->GetServerInfoString() );
+        InfoString* serverInfo = m_World->GetServerInfoString();
+        if (serverInfo != NULL && serverInfo->GetString() != NULL) {
+            PrintfToClient("%s\n", serverInfo->GetString());
+        }
 	}
 	else if ( !strcasecmp( command, "sendents" ) )
 	{

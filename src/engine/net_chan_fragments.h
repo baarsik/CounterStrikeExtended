@@ -41,6 +41,12 @@ constexpr unsigned int MaxUploadFragments =
 // get a generous ceiling: far above any GoldSrc map or model, yet a bound on a hostile declared size.
 constexpr int MaxDownloadBytes = 256 * 1024 * 1024;
 
+// Outgoing file requests one channel can hold. A stock client asks for every missing resource at once, and the resource
+// list has at most 1280 entries; twice that leaves room for names listed under two types.
+constexpr int MaxWaitingFiles = 2 * 1280;
+// Outgoing customizations are queued with their data. Each player has one, and a server has at most 32 players.
+constexpr int MaxWaitingBuffers = 64;
+
 constexpr unsigned int Number(std::uint32_t id) {
     return id >> NumberShift;
 }

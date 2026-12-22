@@ -49,6 +49,15 @@ inline bool Pixels(int width, int height, std::size_t& pixels) {
     return true;
 }
 
+// A model without bones, bodies or hitboxes, for content that cannot be used.
+inline void EmptyStudio(studiohdr_t& header, int& allocationBytes) {
+    header = {};
+    std::memcpy(header.name, "bogus", sizeof("bogus"));
+    header.length = sizeof(header);
+    header.texturedataindex = sizeof(header);
+    allocationBytes = sizeof(header);
+}
+
 inline bool Studio(const void* buffer, int fileBytes, studiohdr_t& header, int& allocationBytes) {
     if (!buffer || fileBytes < static_cast<int>(sizeof(header))) {
         return false;
@@ -56,11 +65,7 @@ inline bool Studio(const void* buffer, int fileBytes, studiohdr_t& header, int& 
     header = Read<studiohdr_t>(buffer);
     if (LittleLong(header.version) != STUDIO_VERSION) {
         // A complete unsupported-version header retains the historical bogus-model fallback.
-        header = {};
-        std::memcpy(header.name, "bogus", sizeof("bogus"));
-        header.length = sizeof(header);
-        header.texturedataindex = sizeof(header);
-        allocationBytes = sizeof(header);
+        EmptyStudio(header, allocationBytes);
         return NativeAllocation(0, allocationBytes, 1, cse::memory::MaximumCachePayloadBytes);
     }
     if (header.length < static_cast<int>(sizeof(header)) || header.length > fileBytes ||

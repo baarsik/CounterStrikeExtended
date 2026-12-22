@@ -9,8 +9,8 @@ no game, renderer, Steam session or external server runs.
 The cases cover zero and the last valid slot; negative, first-out-of-range,
 12-bit wire-maximum and `INT_MAX` indices; missing sounds; lazy and inline
 models; event filename/script loading; decal termination; unchanged client
-state on invalid input; and continued traversal to valid resources after
-malformed entries. Removing a production guard admits invalid input to a
+state on invalid input; continued traversal to valid resources after malformed
+entries; and a connection that ends while a model loads. Removing a production guard admits invalid input to a
 loader/allocator, changes the captured client state, or triggers a sanitizer.
 
 ```sh

@@ -480,12 +480,32 @@ static void UnstyledFaceBlocksLightTrace() {
 }
 #endif
 
+#if !defined(BSP_LOADING_BASELINE)
+// A chain of nodes, where every node is the first child of the one before it.
+static void TreeDepth() {
+    using BrushModelLoading::GraphDepth;
+    using BrushModelLoading::MaximumTreeDepth;
+    const auto chain = [](int count) {
+        return GraphDepth(count, [count](int node, int side) {
+            return side == 0 && node + 1 < count ? node + 1 : -1;
+        });
+    };
+    assert(chain(1) == 1 && chain(MaximumTreeDepth) == MaximumTreeDepth);
+    assert(chain(MaximumTreeDepth + 1) == MaximumTreeDepth + 1);
+    // The root comes after its subtrees, which are visited first.
+    constexpr int kNodes = 100;
+    assert(GraphDepth(kNodes, [](int node, int side) { return side == 1 && node > 0 ? node - 1 : -1; }) == kNodes);
+    assert(GraphDepth(kNodes, [](int node, int) { return (node + 1) % kNodes; }) == 0);
+}
+#endif
+
 int main(int argc, char** argv) {
     Compatibility();
     Rejections();
     ReviewRegressions();
     UnstyledLightSpans();
 #if !defined(BSP_LOADING_BASELINE)
+    TreeDepth();
     InlineModelOwnership();
 #if !defined(CSE_DEDICATED_ENGINE)
     UnstyledFaceBlocksLightTrace();

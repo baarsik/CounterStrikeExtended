@@ -1,5 +1,6 @@
 #include "hud.h"
 #include "cl_util.h"
+#include "message_format.h"
 #include "vgui/IScheme.h"
 #include "vgui/ISurface.h"
 #include "../../engine/controls.h"
@@ -65,25 +66,10 @@ void CHudVGUI2Print::FormatCenterMessage() {
     } else {
         wchar_t format[2048]{};
         vgui2::localize()->ConvertANSIToUnicode(m_centerSource.c_str(), format, sizeof(format));
-        std::wstring expanded;
-        int sequential = 0;
-        for (std::size_t index = 0; format[index] && expanded.size() < ARRAYSIZE(m_wCharBuf) - 1; ++index) {
-            if (format[index] == L'%' && format[index + 1] == L'%') {
-                expanded += L'%';
-                ++index;
-            } else if (format[index] == L'%' && format[index + 1] == L's') {
-                index += 1;
-                int argument = sequential++;
-                if (format[index + 1] >= L'1' && format[index + 1] <= L'4') {
-                    argument = format[++index] - L'1';
-                }
-                if (argument < 4) {
-                    expanded += arguments[argument];
-                }
-            } else {
-                expanded += format[index];
-            }
-        }
+        const wchar_t* const formatArguments[cse::messageformat::kMaxArguments] = {arguments[0], arguments[1],
+            arguments[2], arguments[3]};
+        const std::wstring expanded = cse::messageformat::Expand<wchar_t>(format, formatArguments,
+            cse::messageformat::Style::Localized);
         wcsncpy(m_wCharBuf, expanded.c_str(), ARRAYSIZE(m_wCharBuf) - 1);
         m_wCharBuf[ARRAYSIZE(m_wCharBuf) - 1] = 0;
     }
@@ -127,7 +113,8 @@ int CHudVGUI2Print::DrawVGUI2String( wchar_t* text, int x, int y, float r, float
 		int length = 0;
 		while ( *text && *text != '\r' )
 		{
-			if ( *text != '\n' )
+            // A translated string has no length limit; characters past the buffer are not drawn.
+            if ( *text != '\n' && length < static_cast<int>( ARRAYSIZE( line ) ) - 1 )
 				line[length++] = *text;
 			text++;
 		}
@@ -265,13 +252,13 @@ void CHudVGUI2Print::VGUI2HudPrintArgs( char* text, char* arg1, char* arg2, char
 		vgui2::localize()->ConstructString( m_wCharBuf, sizeof( m_wCharBuf ), localized, 4, first, second, third, fourth );
 		return;
 	}
-#ifdef _WIN32
-	wchar_t format[1024];
-#else
 	wchar_t format[2048];
-#endif
 	vgui2::localize()->ConvertANSIToUnicode( text, format, sizeof( format ) );
-	_snwprintf( m_wCharBuf, ARRAYSIZE( m_wCharBuf ), format, first, second, third, fourth );
+	const wchar_t* const formatArguments[cse::messageformat::kMaxArguments] = { first, second, third, fourth };
+	const std::wstring expanded = cse::messageformat::Expand<wchar_t>( format, formatArguments,
+		cse::messageformat::Style::Printf );
+	wcsncpy( m_wCharBuf, expanded.c_str(), ARRAYSIZE( m_wCharBuf ) - 1 );
+	m_wCharBuf[ARRAYSIZE( m_wCharBuf ) - 1] = 0;
 }
 
 int CHudVGUI2Print::GetHudFontHeight()

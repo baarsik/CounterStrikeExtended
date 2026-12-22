@@ -89,8 +89,9 @@ void CVoiceLabel::SetLocation( const char *location )
 	else
 	{
 		// just convert the ANSI version to Unicode
-		wchar_t *tmpBuf = new wchar_t[ strlen(location) + 1 ];
-		localize()->ConvertANSIToUnicode( location, tmpBuf, sizeof(tmpBuf) );
+        const int tmpBufCharacters = static_cast<int>( strlen(location) + 1 );
+		wchar_t *tmpBuf = new wchar_t[ tmpBufCharacters ];
+		localize()->ConvertANSIToUnicode( location, tmpBuf, tmpBufCharacters * static_cast<int>( sizeof(wchar_t) ) );
 
 		if ( m_locationString && wcscmp( tmpBuf, m_locationString ) )
 		{

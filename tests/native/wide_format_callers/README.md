@@ -23,7 +23,8 @@ production HUD/chat branches, the complete voice label rebuilding method, the
 GameUI numeric call statements and shared wrapper bodies are extracted without
 semantic rewriting. Controlled localization/label bindings do not execute an
 actual UI or qualify those services. Controls cover repeated mutable/const-backed
-formats, UTF16 precision including a split surrogate, raw legacy truncation,
+formats, UTF16 precision including a split surrogate, terminated truncation,
+surplus and non-string specifiers in HUD and chat text,
 Valve numbered-placeholder dispatch, custom voice/fallback/name-only formatting,
 wrapper ownership/count/extra-NUL policy and signed32 extrema in the proved
 standard-call capacities. Prefix controls compile actual C and extern-C-wrapped
@@ -50,9 +51,7 @@ to the parent's separate KeyValues work. game_shared/shared_util.cpp is not in t
 selected Mac database; its obsolete local native alias removal is source cleanup
 only. No extra source ownership or link acceptance is inferred.
 
-Caller-owned raw legacy truncation is retained. In particular, the extracted HUD
-512-cell branch can fill every cell without a terminator on oversized output,
-matching its existing Windows call. This packet does not claim subsequent UI
-consumption is safe for unterminated oversized text and introduces no new caller
-termination policy. The qualified helper's explicit encoding/numeric contexts
+HUD and chat text comes from the server, so those two branches expand it with
+message_format.h instead of the formatter, and always terminate a truncated
+result. The other callers keep raw legacy truncation. The qualified helper's explicit encoding/numeric contexts
 and hardware-FP-status limitations continue to apply.

@@ -447,7 +447,8 @@ TYPEDESCRIPTION	CBasePlayerItem::m_SaveData[] =
 	// DEFINE_FIELD( CBasePlayerItem, m_iIdPrimary, FIELD_INTEGER ),
 	// DEFINE_FIELD( CBasePlayerItem, m_iIdSecondary, FIELD_INTEGER ),
 };
-IMPLEMENT_SAVERESTORE( CBasePlayerItem, CBaseAnimating );
+IMPLEMENT_SAVERESTORE_CHECKED(CBasePlayerItem, CBaseAnimating,
+    m_iId = CheckedSavedIndex(m_iId, MAX_WEAPONS, 0))
 
 
 TYPEDESCRIPTION	CBasePlayerWeapon::m_SaveData[] = 
@@ -469,7 +470,9 @@ TYPEDESCRIPTION	CBasePlayerWeapon::m_SaveData[] =
 //  DEFINE_FIELD( CBasePlayerWeapon, m_iClientWeaponState, FIELD_INTEGER ), reset to zero on load so hud gets updated correctly
 };
 
-IMPLEMENT_SAVERESTORE( CBasePlayerWeapon, CBasePlayerItem );
+IMPLEMENT_SAVERESTORE_CHECKED(CBasePlayerWeapon, CBasePlayerItem,
+    m_iPrimaryAmmoType = CheckedSavedIndex(m_iPrimaryAmmoType, MAX_AMMO_SLOTS, -1);
+    m_iSecondaryAmmoType = CheckedSavedIndex(m_iSecondaryAmmoType, MAX_AMMO_SLOTS, -1))
 
 
 void CBasePlayerItem :: SetObjectCollisionBox( void )

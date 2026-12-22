@@ -92,7 +92,7 @@ void WeaponsResource :: LoadWeaponSprites( WEAPON *pWeapon )
 	else
 		iRes = 320;
 
-	char sz[128];
+    char sz[MAX_WEAPON_NAME + sizeof("sprites/.txt")];
 
 	if ( !pWeapon )
 		return;
@@ -373,7 +373,7 @@ int CHudAmmo::VidInit(void)
 		client_sprite_t *crosshair = GetSpriteList(sprites, "crosshair", ScreenWidth >= 640 ? 640 : 320, count);
 		if (crosshair)
 		{
-			char name[32];
+            char name[sizeof(crosshair->szSprite) + sizeof("sprites/.spr")];
 			sprintf(name, "sprites/%s.spr", crosshair->szSprite);
 			m_hObserverCrosshair = SPR_Load(name);
 			m_rcObserverCrosshair = crosshair->rc;
@@ -538,7 +538,7 @@ int CHudAmmo::MsgFunc_AmmoX(const char *, int iSize, void *pbuf)
 	int iIndex = READ_BYTE();
 	int iCount = READ_BYTE();
 
-    if ( iIndex >= MAX_AMMO_TYPES )
+    if ( iIndex < 0 || iIndex >= MAX_AMMO_TYPES )
     {
         return 0;
     }
@@ -567,7 +567,7 @@ int CHudAmmo::MsgFunc_WeapPickup( const char *, int iSize, void *pbuf )
 	BEGIN_READ( pbuf, iSize );
 	int iIndex = READ_BYTE();
 
-    if ( iIndex >= MAX_WEAPONS )
+    if ( iIndex < 0 || iIndex >= MAX_WEAPONS )
     {
         return 0;
     }
@@ -718,7 +718,7 @@ int CHudAmmo::MsgFunc_WeaponList(const char *, int iSize, void *pbuf )
 {
 	BEGIN_READ( pbuf, iSize );
 
-	WEAPON Weapon;
+    WEAPON Weapon = {};
 
 	strncpy( Weapon.szName, READ_STRING(), MAX_WEAPON_NAME );
 	Weapon.szName[ sizeof(Weapon.szName) - 1 ] = '\0';

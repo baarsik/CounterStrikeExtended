@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 namespace {
 struct DmaState {
@@ -93,6 +94,20 @@ int main() {
     position = 1024;
     S_Update_();
     Check(soundtime == 1024 && paintedEnd == 1512, "Mono sample timing changed");
+    // Every mix-ahead value keeps the end between the play position and one buffer past it.
+    constexpr int PlayedPairs = 512;
+    constexpr int BufferPairs = 2048;
+    const float unusual[][2] = {{0.0f, 0}, {-1.0f, 0}, {-1e30f, 0}, {std::numeric_limits<float>::quiet_NaN(), 0},
+        {-std::numeric_limits<float>::infinity(), 0}, {std::numeric_limits<float>::infinity(), 1},
+        {1e30f, 1}, {268500.0f, 1}};
+    for (const auto& ahead : unusual) {
+        Reset(&stereo);
+        position = PlayedPairs * stereo.channels;
+        _snd_mixahead.value = ahead[0];
+        S_Update_();
+        Check(paintedEnd == (PlayedPairs + (ahead[1] != 0.0f ? BufferPairs : 0)) / 2, "Mix-ahead left the buffer");
+    }
+    _snd_mixahead.value = 0.25f;
     Reset(&stereo);
     sound_started = 0;
     S_Update_();

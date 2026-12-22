@@ -1,6 +1,7 @@
 #include "map/bsp.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -45,6 +46,8 @@ constexpr float FatPvsRadius = 8.0f;
 // Deepest node tree accepted, far beyond what map compilers produce; it bounds
 // the recursion of every query.
 constexpr int MaxTreeDepth = 1024;
+// Nothing in a map lies farther out along an axis; what does is not used.
+constexpr float MaxWorldCoordinate = 32768.0f;
 
 struct HullBox {
     Vec3 mins;
@@ -304,7 +307,7 @@ Vec3 BspEntity::Origin() const {
     for (float &component : components) {
         char *end = nullptr;
         component = std::strtof(cursor, &end);
-        if (end == cursor) {
+        if (end == cursor || !(std::fabs(component) <= MaxWorldCoordinate)) {
             return Vec3();
         }
 
@@ -467,6 +470,16 @@ bool Bsp::Load(const std::uint8_t *data, std::size_t size, std::string &error) {
         if (index == 0) {
             visLeaves = ReadS32(record + VisLeavesOffset);
         }
+    }
+
+    // The navigation graph samples the whole world box.
+    const auto inWorld = [](const Vec3 &point) {
+        return std::fabs(point.x) <= MaxWorldCoordinate && std::fabs(point.y) <= MaxWorldCoordinate
+            && std::fabs(point.z) <= MaxWorldCoordinate;
+    };
+    if (!inWorld(m_models[0].mins) || !inWorld(m_models[0].maxs)) {
+        error = "the map's world bounds are invalid";
+        return false;
     }
 
     if (m_models[0].headNodes[0] < 0 || m_models[0].headNodes[0] >= static_cast<int>(m_nodes.size())
@@ -759,7 +772,8 @@ bool Bsp::RecursiveHullCheck(HullTrace &trace, int node, float p1f, float p2f, c
     result.normal = side == 0 ? plane.normal : -plane.normal;
     while (HullContents(*trace.nodes, trace.head, mid) == ContentsSolid) {
         fraction -= BackupFraction;
-        if (fraction < 0.0f) {
+        // Also ends for the NaN of a trace to a point at infinity.
+        if (!(fraction >= 0.0f)) {
             result.fraction = midf;
             result.end = mid;
             return false;

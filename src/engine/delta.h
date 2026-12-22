@@ -78,6 +78,7 @@ extern delta_t g_MetaDelta;
 qboolean				DELTA_Load( char* name, delta_t** description, char* filename );
 void					DELTA_RegisterDescription( char* name );
 delta_t**				DELTA_LookupRegistration( char* name );
+bool					DELTA_IsValidUsercmdDescription( const delta_t& description );
 void					DELTA_AddEncoder( char* name, encoder_t conditionalencode );
 void					DELTA_Shutdown();
 

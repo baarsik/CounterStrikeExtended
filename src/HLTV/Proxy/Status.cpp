@@ -15,6 +15,17 @@
 
 #define STATUS_PRIVATE	0x8000
 
+namespace {
+
+// Far above any real network, and low enough that the sums over all relays fit an int.
+constexpr int MaximumReportedClients = 1000000;
+
+bool IsClientCount(int count) {
+    return count >= 0 && count <= MaximumReportedClients;
+}
+
+}
+
 #ifdef _MSC_VER
 #pragma warning( suppress : 26495 )
 #endif
@@ -29,11 +40,7 @@ Status::~Status()
 bool Status::Init( IBaseSystem* system, int serial, char* name )
 {
 	BaseSystemModule::Init( system, serial, name );
-#ifdef _WIN32
-	_snprintf( m_Name, sizeof( m_Name ), "status" );
-#else
 	snprintf( m_Name, sizeof( m_Name ), "status" );
-#endif
 	m_Proxies.Init();
 	m_System->RegisterCommand( "proxies", this, CMD_ID_PROXIES );
 	Reset();
@@ -121,11 +128,7 @@ char* Status::GetType()
 char* Status::GetStatusLine()
 {
 	static char string[256];
-#ifdef _WIN32
-	_snprintf( string, sizeof( string ), "Global Status: Proxies %i, Slots %i, Spectators %i (max %i)\n",
-#else
 	snprintf( string, sizeof( string ), "Global Status: Proxies %i, Slots %i, Spectators %i (max %i)\n",
-#endif
 			m_NumberOfProxies, m_NumberOfSlots, m_NumberOfSpectators, m_MaxNumberOfSpectators );
 	return string;
 }
@@ -149,9 +152,15 @@ void Status::ParseStatusMsg( BitBuffer* stream )
 		return;
 	}
 
-	m_NumberOfProxies = stream->ReadWord();
-	m_NumberOfSlots = stream->ReadLong();
-	m_NumberOfSpectators = stream->ReadLong();
+    const int proxies = stream->ReadWord();
+    const int slots = static_cast<int>(stream->ReadLong());
+    const int spectators = static_cast<int>(stream->ReadLong());
+    if (stream->sizeError) {
+        return;
+    }
+    m_NumberOfProxies = proxies;
+    m_NumberOfSlots = slots;
+    m_NumberOfSpectators = spectators;
 	ReplyStatusReport();
 	SendStatusUpdate();
 }
@@ -194,6 +203,10 @@ void Status::ParseStatusReport( NetAddress* from, BitBuffer* stream )
 	int proxies = stream->ReadWord();
 	int slots = stream->ReadLong();
 	int spectators = stream->ReadLong();
+    if (stream->sizeError || !IsClientCount(slots) || !IsClientCount(spectators)) {
+        m_System->DPrintf("WARNING! Status::ParseStatusReport: ignoring an invalid report.\n");
+        return;
+    }
 	bool isPrivate = ( proxies & STATUS_PRIVATE ) != 0;
 	proxies &= ~STATUS_PRIVATE;
 

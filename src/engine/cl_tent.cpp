@@ -1,6 +1,7 @@
 // cl_tent.c -- client side temporary entities
 #include "client.h"
 #include "common.h"
+#include "host.h"
 #include "gl_model.h"
 #include "conprint.h"
 #include "enginecallbacks.h"
@@ -970,7 +971,7 @@ void R_Projectile( vec_t* origin, vec_t* velocity, int modelIndex, int life, int
 
 		if ( frameCount >= 10 )
 		{
-			pTemp->entity.curstate.framerate = (float)( frameCount / life );
+			pTemp->entity.curstate.framerate = (float)( frameCount / ( life ? life : 1 ) );
 		}
 		else
 		{
@@ -1178,6 +1179,12 @@ void R_MuzzleFlash( float* pos1, int type )
         return;
     }
 
+    // The type comes from the options of a model event.
+    if ( type < 0 )
+    {
+        return;
+    }
+
 	TEMPENTITY* pTemp;
 	int index, frameCount;
 	float scale;
@@ -1322,13 +1329,17 @@ void R_BloodSprite( vec_t* org, int colorindex, int modelIndex, int modelIndex2,
 	model_t* model2;
 	color24 impactColor, splatterColor;
 
-	colorindex = 4 * ( colorindex + RandomLong( 1, 3 ) );
-	impactColor.r = (byte)host_basepal[colorindex + 2];
-	impactColor.g = (byte)host_basepal[colorindex + 1];
-	impactColor.b = (byte)host_basepal[colorindex];
-	splatterColor.r = (byte)host_basepal[colorindex - 2];
-	splatterColor.g = (byte)host_basepal[colorindex - 3];
-	splatterColor.b = (byte)host_basepal[colorindex - 4];
+    // The palette has 256 colors of four values each, and the color index can be any byte.
+    constexpr int PALETTE_INDEX_MASK = 255;
+	colorindex += RandomLong( 1, 3 );
+	const unsigned short* impact = &host_basepal[4 * ( colorindex & PALETTE_INDEX_MASK )];
+	const unsigned short* splash = &host_basepal[4 * ( ( colorindex - 1 ) & PALETTE_INDEX_MASK )];
+	impactColor.r = (byte)impact[2];
+	impactColor.g = (byte)impact[1];
+	impactColor.b = (byte)impact[0];
+	splatterColor.r = (byte)splash[2];
+	splatterColor.g = (byte)splash[1];
+	splatterColor.b = (byte)splash[0];
 
 	if ( modelIndex2 )
 	{
@@ -1406,13 +1417,25 @@ void R_BloodSprite( vec_t* org, int colorindex, int modelIndex, int modelIndex2,
 	pTemp->bounceFactor = 0;
 }
 
+// Decal indexes come from server messages, and the server may never have named the decal.
+static void CL_ShootDecal( int decal, int entity, int modelIndex, float* position, int flags )
+{
+    if ( decal < 0 || decal >= MAX_BASE_DECALS || !decal_names[decal][0] )
+    {
+        Con_DPrintf( "Decal: invalid index %i\n", decal );
+        return;
+    }
+
+    efx.R_DecalShoot( efx.Draw_DecalIndex( decal ), entity, modelIndex, position, flags );
+}
+
 void R_MultiGunshot( vec_t* org, vec_t* dir, vec_t* noise, int count, int decalCount, int* decalIndices )
 {
 	pmtrace_t trace;
 	vec3_t angles, right, up;
 	vec3_t spreadRight, spreadUp, vecDir, vecEnd;
 	float x, y;
-	int i, decal, entity, texture;
+	int i, decal, entity;
 
 	VectorAngles( dir, angles );
 	AngleVectors( angles, NULL, right, up );
@@ -1447,8 +1470,7 @@ void R_MultiGunshot( vec_t* org, vec_t* dir, vec_t* noise, int count, int decalC
 			if ( r_decals.value )
 			{
 				entity = pmove->physents[trace.ent].info;
-				texture = efx.Draw_DecalIndex( decalIndices[decal] );
-				efx.R_DecalShoot( texture, entity, 0, trace.endpos, 0 );
+				CL_ShootDecal( decalIndices[decal], entity, 0, trace.endpos, 0 );
 			}
 		}
 	}
@@ -1502,7 +1524,9 @@ void CL_ParseTextMessage( void )
 	int channel;
 	client_textmessage_t* pNetMessage;
 
-	channel = MSG_ReadByte() % MAX_NETWORK_TEXT_MESSAGES;
+    constexpr int CHANNEL_MASK = MAX_NETWORK_TEXT_MESSAGES - 1;
+    static_assert( ( MAX_NETWORK_TEXT_MESSAGES & CHANNEL_MASK ) == 0, "The mask needs a power of two" );
+	channel = MSG_ReadByte() & CHANNEL_MASK;
 	pNetMessage = &gNetworkTextMessage[channel];
 
 	pNetMessage->x = (float)( MSG_ReadShort() / 8192.0 );
@@ -1970,7 +1994,8 @@ void CL_ParseTEnt( void )
 		colorStart = MSG_ReadByte();
 		colorLength = MSG_ReadByte();
 
-		efx.R_ParticleExplosion2( pos, colorStart, colorLength );
+		// The effect divides by the number of colors.
+		efx.R_ParticleExplosion2( pos, colorStart, colorLength ? colorLength : 1 );
 
 		dl = efx.CL_AllocDlight( 0 );
 		VectorCopy( pos, dl->origin );
@@ -2020,7 +2045,7 @@ void CL_ParseTEnt( void )
         }
 
 		if ( r_decals.value )
-			efx.R_DecalShoot( efx.Draw_DecalIndex( decal ), entity, modelIndex, pos, flags );
+			CL_ShootDecal( decal, entity, modelIndex, pos, flags );
 		break;
 	}
 
@@ -2168,7 +2193,7 @@ void CL_ParseTEnt( void )
 		}
 
 		if ( r_decals.value )
-			efx.R_DecalShoot( efx.Draw_DecalIndex( decal ), entity, 0, pos, 0 );
+			CL_ShootDecal( decal, entity, 0, pos, 0 );
 		break;
 	}
 
@@ -2243,7 +2268,7 @@ void CL_ParseTEnt( void )
 			}
 			else
 			{
-				efx.R_DecalShoot( efx.Draw_DecalIndex( decal ), entity, 0, pos, FDECAL_CUSTOM );
+				CL_ShootDecal( decal, entity, 0, pos, FDECAL_CUSTOM );
 			}
 		}
 		break;
@@ -2417,12 +2442,18 @@ void CL_ParseTEnt( void )
 		color = MSG_ReadByte();
 		length = (float)( MSG_ReadByte() / 10.0 );
 
+        constexpr int TRACER_COLOR_COUNT = 12; // gTracerColors of r_part.cpp
+        if ( color < 0 || color >= TRACER_COLOR_COUNT )
+        {
+            Con_DPrintf( "User tracer: invalid color %i\n", color );
+            break;
+        }
 		efx.R_UserTracerParticle( pos, dir, life, color, length, 0, NULL );
 		break;
 	}
 
 	default:
-		Sys_Error( "CL_ParseTEnt: bad type" );
+		Host_EndGame( "CL_ParseTEnt: bad type %i\n", type );
 		break;
 	}
 }
@@ -2527,7 +2558,11 @@ void R_PlayerSprites( int client, int modelIndex, int count, int size )
 		return;
 	}
 
-	pEnt = &cl_entities[client];
+	pEnt = CL_GetEntityIfValid( client );
+    if ( !pEnt )
+    {
+        return;
+    }
 
 	pModel = CL_GetModelByIndex( modelIndex );
 	if ( !pModel )
@@ -3040,9 +3075,9 @@ void R_AttachTentToPlayer2( int client, model_t* pModel, float zoffset, float li
 		return;
 	}
 
-	pClient = &cl_entities[client];
+	pClient = CL_GetEntityIfValid( client );
 
-	if ( pClient->curstate.messagenum != cl.parsecount )
+	if ( !pClient || pClient->curstate.messagenum != cl.parsecount )
 		return;
 
 	VectorCopy( pClient->origin, position );

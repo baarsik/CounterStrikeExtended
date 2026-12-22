@@ -115,7 +115,8 @@ TYPEDESCRIPTION	CISlave::m_SaveData[] =
 
 };
 
-IMPLEMENT_SAVERESTORE( CISlave, CSquadMonster );
+IMPLEMENT_SAVERESTORE_CHECKED(CISlave, CSquadMonster,
+    m_iBeams = CheckedSavedIndex(m_iBeams, ISLAVE_MAX_BEAMS + 1, 0))
 
 
 
@@ -778,7 +779,7 @@ void CISlave :: BeamGlow( )
 
 	for (int i = 0; i < m_iBeams; i++)
 	{
-		if (m_pBeam[i]->GetBrightness() != 255) 
+		if (m_pBeam[i] && m_pBeam[i]->GetBrightness() != 255)
 		{
 			m_pBeam[i]->SetBrightness( b );
 		}

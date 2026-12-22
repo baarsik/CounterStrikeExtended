@@ -657,11 +657,18 @@ private:
 public:
 	HSPRITE GetSprite( int index ) 
 	{
-		return (index < 0) ? 0 : m_rghSprites[index];
+		return (index < 0 || index >= m_iSpriteCount) ? 0 : m_rghSprites[index];
 	}
 
 	wrect_t& GetSpriteRect( int index )
 	{
+        // hud.txt may lack a sprite, and GetSpriteIndex returns -1 for it
+        if (index < 0 || index >= m_iSpriteCount)
+        {
+            static wrect_t emptyRect;
+            emptyRect = {};
+            return emptyRect;
+        }
 		return m_rgrcRects[index];
 	}
 

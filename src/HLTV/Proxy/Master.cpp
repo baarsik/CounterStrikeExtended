@@ -151,7 +151,8 @@ void Master::RunFrame( double time )
 			char mapName[260];
 			char hostName[260];
 			COM_FileBase( m_Proxy->GetWorld()->GetLevelName(), mapName );
-			strncpy( hostName, m_Proxy->GetWorld()->GetHostName(), sizeof( hostName ) );
+			strncpy( hostName, m_Proxy->GetWorld()->GetHostName(), sizeof( hostName ) - 1 );
+            hostName[sizeof(hostName) - 1] = 0;
 
 			int proxies;
 			int slots;
@@ -259,10 +260,6 @@ void Master::SendShutdown()
 char* Master::GetStatusLine()
 {
 	static char string[256];
-#ifdef _WIN32
-	_snprintf( string, sizeof( string ), "Master servers: 0\n" );
-#else
 	snprintf( string, sizeof( string ), "Master servers: 0\n" );
-#endif
 	return string;
 }

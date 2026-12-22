@@ -12,6 +12,7 @@
 #include "HLTV/common/IDirector.h"
 #include "public/tier1/interface.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,10 @@ constexpr unsigned int WorldFrameStoragePaddingBytes = sizeof(std::uint32_t);
 #define WORLD_EMPTY_ENTITY_TYPE		0x40000000
 #define WORLD_FULLFRAME_DELTA		0xFFFFFFFFu
 #define WORLD_VARIABLE_USER_MESSAGE	255
+
+// Message numbers and the resource count travel in 8 and 12 bits.
+constexpr int WorldMaxUserMessages = 256;
+constexpr int WorldMaxResources = 4095;
 
 char g_DownloadURL[128];
 
@@ -55,6 +60,15 @@ static delta_t* DeltaFields( bool custom, int entityNumber, World* world )
 	if ( world->IsPlayerIndex( entityNumber ) )
 		return g_pplayerdelta;
 	return g_pentitydelta;
+}
+
+// The descriptions arrive in their own messages, which a broken server or demo can leave out.
+static bool HasEntityDeltas() {
+    return g_pcustomentitydelta != NULL && g_pplayerdelta != NULL && g_pentitydelta != NULL;
+}
+
+static bool ValidEntityNumber(int number) {
+    return number >= 0 && number < MAX_WORLD_ENTITIES;
 }
 
 UserMsg* World::GetUserMsg( int msgNumber )
@@ -254,6 +268,10 @@ bool World::AddResource( resource_t* resource )
 {
 	resource_t* copy;
 
+    if (num_resources >= WorldMaxResources) {
+        return false;
+    }
+
 	copy = (resource_t*)Mem_ZeroMalloc( sizeof( resource_t ) );
 	if ( copy == NULL )
 		return false;
@@ -295,8 +313,9 @@ void World::SetServerInfo( int protocol, CRC32_t nserverCRC, unsigned char* ncli
 	m_Protocol = protocol;
 	serverCRC = nserverCRC;
 	memcpy( clientdllmd5, nclientdllmd5, sizeof( clientdllmd5 ) );
-	playernum = nplayernum;
-	maxclients = nmaxclients;
+    // Both values index the player table.
+    playernum = std::clamp(nplayernum, 0, MAX_WORLD_CLIENT_INDEX);
+    maxclients = std::clamp(nmaxclients, 1, MAX_WORLD_CLIENTS);
 	gametype = ngametype;
 	strncpy( gamedir, ngamedir, sizeof( gamedir ) );
 	gamedir[sizeof( gamedir ) - 1] = 0;
@@ -356,7 +375,12 @@ frame_t* World::GetLastFrame()
 
 void World::ParseEvent( BitBuffer* stream )
 {
-	event_args_t nullargs;
+    event_args_t nullargs{};
+
+    if (g_peventdelta == NULL) {
+        stream->sizeError = true;
+        return;
+    }
 
     DELTA_ParseDelta( stream, (unsigned char*)&nullargs, (unsigned char*)&nullargs, g_peventdelta, sizeof( nullargs ) );
 }
@@ -373,7 +397,7 @@ int World::FindUserMsgByName( char* name )
 	message = ClientUserMsgs;
 	if ( message == NULL )
 		return 0;
-	while ( strcmp( message->szName, name ) != 0 )
+	while ( strncmp( message->szName, name, sizeof( message->szName ) ) != 0 )
 	{
 		message = message->next;
 		if ( message == NULL )
@@ -392,6 +416,7 @@ bool World::AddUserMessage( int msgNumber, int size, char* name )
 	UserMsg* message;
 	UserMsg* created;
 	int storedSize;
+	int count;
 	bool found;
 
 	storedSize = size;
@@ -399,9 +424,12 @@ bool World::AddUserMessage( int msgNumber, int size, char* name )
 		storedSize = -1;
 
 	found = false;
+	count = 0;
 	for ( message = ClientUserMsgs; message != NULL; message = message->next )
 	{
-		if ( strcasecmp( message->szName, name ) == 0 )
+		++count;
+        // A name that fills the field has no terminator.
+		if ( strncasecmp( message->szName, name, sizeof( message->szName ) ) == 0 )
 		{
 			message->iMsg = msgNumber;
 			message->iSize = storedSize;
@@ -410,6 +438,11 @@ bool World::AddUserMessage( int msgNumber, int size, char* name )
 	}
 	if ( ClientUserMsgs != NULL && found )
 		return false;
+
+    if (count >= WorldMaxUserMessages) {
+        m_System->DPrintf("WARNING! World::AddUserMessage: too many user messages.\n");
+        return false;
+    }
 
 	created = (UserMsg*)malloc( sizeof( UserMsg ) );
 	created->iMsg = msgNumber;
@@ -434,7 +467,7 @@ void World::ParseDeltaDescription( BitBuffer* stream )
 	name = stream->ReadString();
 	if ( name == NULL || name[0] == 0 )
 	{
-		m_System->Errorf( "ParseDeltaDescription:  Illegible description name\n" );
+		m_System->Printf( "WARNING! World::ParseDeltaDescription: illegible description name.\n" );
         stream->sizeError = true;
 		return;
 	}
@@ -455,6 +488,12 @@ void World::ParseDeltaDescription( BitBuffer* stream )
     }
 	stream->StartBitMode();
 	count = stream->ReadBits( 16 );
+    if (stream->sizeError || count < 0 || count > MaxDeltaFields) {
+        m_System->Printf("WARNING! World::ParseDeltaDescription: bad field count for %s.\n", szDesc);
+        stream->sizeError = true;
+        DELTA_UpdateDescriptions();
+        return;
+    }
 	*ppdelta = (delta_t*)Mem_ZeroMalloc( sizeof( delta_t ) );
 	pdesc = (delta_description_t*)Mem_ZeroMalloc( sizeof( delta_description_t ) * count );
 	( *ppdelta )->dynamic = 1;
@@ -467,8 +506,16 @@ void World::ParseDeltaDescription( BitBuffer* stream )
         }
         DELTA_ParseDelta( stream, (unsigned char*)&nulldesc, (unsigned char*)&pdesc[i], &g_MetaDelta,
                 sizeof( delta_description_t ) );
+        pdesc[i].fieldName[sizeof(pdesc[i].fieldName) - 1] = 0;
     }
 	( *ppdelta )->pdd = pdesc;
+    if (stream->sizeError || !DELTA_ValidDescription(*ppdelta, DELTA_ObjectSize(szDesc))) {
+        m_System->Printf("WARNING! World::ParseDeltaDescription: invalid field in %s.\n", szDesc);
+        stream->sizeError = true;
+        DELTA_FreeDescription(ppdelta);
+        DELTA_UpdateDescriptions();
+        return;
+    }
 	stream->EndBitMode();
 	DELTA_UpdateDescriptions();
 }
@@ -570,8 +617,11 @@ void World::UpdateServerInfo()
 	name = GetHostName();
 	strncpy( detailedServerInfo.name, name, 0x4Fu );
 	detailedServerInfo.name[79] = 0;
-	COM_FileBase( levelname, detailedServerInfo.map );
-	detailedServerInfo.map[15] = 0;
+    char mapName[sizeof(levelname)] = "";
+    if (levelname[0] != 0) {
+        COM_FileBase(levelname, mapName);
+    }
+    snprintf(detailedServerInfo.map, sizeof(detailedServerInfo.map), "%s", mapName);
 	strncpy( detailedServerInfo.gamedir, gamedir, 0xFFu );
 	detailedServerInfo.gamedir[255] = 0;
 	strncpy( detailedServerInfo.description, "HLTV", 0xFFu );
@@ -607,7 +657,8 @@ void World::ParseBaseline( BitBuffer* stream )
 	if ( entityDelta == NULL || *entityDelta == NULL || customDelta == NULL || *customDelta == NULL ||
 			playerDelta == NULL || *playerDelta == NULL )
 	{
-		m_System->Errorf( "Server::ParseBaseline: needed delta encoder missing.\n" );
+		m_System->Printf( "WARNING! World::ParseBaseline: needed delta encoder missing.\n" );
+        stream->sizeError = true;
 		return;
 	}
 
@@ -616,7 +667,7 @@ void World::ParseBaseline( BitBuffer* stream )
 	max_baseline = 0;
 	ClearBaseline();
 	count = 0;
-	while ( stream->PeekBits( 16 ) != 0xFFFF )
+	while ( !stream->sizeError && stream->PeekBits( 16 ) != 0xFFFF )
 	{
 		delta_t* fields;
 
@@ -640,6 +691,9 @@ void World::ParseBaseline( BitBuffer* stream )
 	stream->ReadBits( 16 );
 	ClearInstancedBaseline();
 	max_instanced_baseline = stream->ReadBits( 6 );
+    if (stream->sizeError) {
+        max_instanced_baseline = 0;
+    }
 	for ( i = 0; (int)i < max_instanced_baseline; ++i )
 	{
 		memset( &entstate, 0, sizeof( entstate ) );
@@ -660,6 +714,12 @@ void World::NewGame( int newServerCount )
 	SetState( WORLD_CONNECTING );
 }
 
+static void ClearFrameEntities(frame_t* frame) {
+    frame->entities = NULL;
+    frame->entitynum = 0;
+    frame->entitiesSize = 0;
+}
+
 bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream )
 {
 	entity_state_t* to;
@@ -670,6 +730,12 @@ bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream )
 
 	to = (entity_state_t*)frame->entities;
 	expected = frame->entitynum;
+    if (!HasEntityDeltas()) {
+        m_System->Printf("WARNING! World::UncompressEntitiesFromStream: needed delta encoder missing.\n");
+        ClearFrameEntities(frame);
+        stream->sizeError = true;
+        return false;
+    }
 	DELTA_SetTime( frame->time );
 	stream->StartBitMode();
 	failed = stream->sizeError;
@@ -703,20 +769,26 @@ bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream )
 			if ( max_instanced_baseline != 0 && stream->ReadBit() != 0 )
 			{
 				instancedIndex = stream->ReadBits( 6 );
-				if ( entityNumber > MAX_WORLD_ENTITY_INDEX )
+                if (stream->sizeError) {
+                    break;
+                }
+				if ( !ValidEntityNumber( entityNumber ) )
 					goto entity_overflow;
 				from = (unsigned char*)&instanced_baselines[instancedIndex];
 			}
 			else if ( stream->ReadBit() == 0 )
 			{
-				if ( entityNumber > MAX_WORLD_ENTITY_INDEX )
+				if ( !ValidEntityNumber( entityNumber ) )
 					goto entity_overflow;
 				from = (unsigned char*)&baselines[entityNumber];
 			}
 			else
 			{
 				offset = stream->ReadBits( 6 );
-				if ( entityNumber > MAX_WORLD_ENTITY_INDEX )
+                if (stream->sizeError) {
+                    break;
+                }
+				if ( !ValidEntityNumber( entityNumber ) )
 					goto entity_overflow;
                 // A nonzero offset names an earlier entity of this frame
                 if ( offset > (unsigned int)newindex )
@@ -765,8 +837,9 @@ bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream )
 	return true;
 
 entity_overflow:
-	m_System->Errorf( "World::GetUncompressedFrame: entity number %i > MAX_ENTITIES\n", entityNumber );
-	memset( frame, 0, sizeof( *frame ) );
+	m_System->Printf( "WARNING! World::UncompressEntitiesFromStream: bad entity number %i.\n", entityNumber );
+    ClearFrameEntities(frame);
+    stream->sizeError = true;
 	return false;
 }
 
@@ -886,7 +959,7 @@ void World::WriteBaseline( BitBuffer* stream )
 
 	if ( g_pcustomentitydelta == NULL || g_pentitydelta == NULL || g_pplayerdelta == NULL )
 	{
-		m_System->Errorf( "World::WriteBaseline: delta encoder not found.\n" );
+		m_System->Printf( "WARNING! World::WriteBaseline: delta encoder not found.\n" );
 		return;
 	}
 
@@ -930,13 +1003,13 @@ void World::WriteDeltaDescriptions( BitBuffer* stream )
 		unsigned int count;
 		unsigned int i;
 
-		stream->WriteByte( svc_deltadescription );
-		stream->WriteString( entry->name );
 		if ( entry->pdesc == NULL )
 		{
-			m_System->Errorf( "World::WriteDeltaDescriptions : missing delta for %s\n", entry->name );
-			return;
+			m_System->Printf( "WARNING! World::WriteDeltaDescriptions: missing delta for %s\n", entry->name );
+			continue;
 		}
+		stream->WriteByte( svc_deltadescription );
+		stream->WriteString( entry->name );
 		count = (unsigned int)entry->pdesc->fieldCount;
 		stream->StartBitMode();
 		stream->WriteBits( count, 16 );
@@ -1176,6 +1249,11 @@ int World::CompressFrame( frame_t* from, BitBuffer* stream )
 		return 0;
 	}
 
+    if (!HasEntityDeltas()) {
+        stream->sizeError = true;
+        return 0;
+    }
+
 	memset( &header, 0, sizeof( header ) );
 	header.full = true;
 	header.instanced_baseline = max_instanced_baseline > 0;
@@ -1288,6 +1366,11 @@ void World::WritePacketEntities( BitBuffer* stream, frame_t* frame, frame_t* del
 		return;
 	}
 
+    if (!HasEntityDeltas()) {
+        stream->sizeError = true;
+        return;
+    }
+
 	memset( &header, 0, sizeof( header ) );
 	header.full = false;
 	header.instanced_baseline = max_instanced_baseline > 0;
@@ -1399,7 +1482,7 @@ bool World::GetClientData( frame_t* frame, clientdata_t* clientData )
 {
 	clientdata_t baseline;
 
-	if ( frame == NULL || frame->clientData == NULL || frame->clientDataSize == 0 )
+	if ( frame == NULL || frame->clientData == NULL || frame->clientDataSize == 0 || g_pclientdelta == NULL )
 		return false;
 	memset( &baseline, 0, sizeof( baseline ) );
 	{
@@ -1427,7 +1510,10 @@ bool World::GetUncompressedFrame( frame_t* deltaFrame, frame_t* frame )
 	frame->delta = 0;
 	frame->entitiesSize = sizeof( entity_state_t ) * deltaFrame->entitynum;
 	if ( frame->entitynum > (unsigned int)MAX_PACKET_ENTITIES )
-		m_System->Errorf( "World::GetUncompressedFrame: entnum>=MAX_PACKET_ENTITIES.\n" );
+    {
+		m_System->Printf( "WARNING! World::GetUncompressedFrame: entnum>=MAX_PACKET_ENTITIES.\n" );
+        return false;
+    }
 	if ( frame->entitynum == 0 )
 		return true;
 	if ( !GetFrameFromCache( deltaFrame->seqnr, &cached ) )
@@ -1454,11 +1540,17 @@ bool World::WriteDeltaEntities( BitBuffer* stream, frame_t* fullFrame, unsigned 
 		if ( !GetUncompressedFrame( deltaSeqNr, &deltaFrame ) )
 		{
 			m_System->DPrintf( "WARNING! World::WriteFrame: delta frame too old (%i).\n", deltaSeqNr );
+            // The cache slot is already named after this pair but still holds another update.
+            buffer->sizeError = true;
 			return false;
 		}
 		buffer->Resize( fullFrame->entitiesSize );
 		WritePacketEntities( buffer, fullFrame, &deltaFrame );
 	}
+    // An update that did not fit is incomplete; the caller sends a full one instead.
+    if (buffer->sizeError) {
+        return false;
+    }
 	stream->WriteByte( svc_deltapacketentities );
 	stream->WriteShort( (int)fullFrame->entitynum );
 	stream->WriteByte( (int)clientDelta );
@@ -1482,6 +1574,11 @@ bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream, uns
 		stream->sizeError = true;
 		return false;
 	}
+    if (!HasEntityDeltas()) {
+        m_System->Printf("WARNING! World::UncompressEntitiesFromStream: needed delta encoder missing.\n");
+        stream->sizeError = true;
+        return false;
+    }
 
 	DELTA_SetTime( frame->time );
 	stream->StartBitMode();
@@ -1491,7 +1588,7 @@ bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream, uns
 	offset = 0;
 	oldEnts = (entity_state_t*)deltaFrame.entities;
 	newEnts = (entity_state_t*)frame->entities;
-	while ( stream->PeekBits( 16 ) != 0 )
+	while ( !stream->sizeError && stream->PeekBits( 16 ) != 0 )
 	{
 		bool remove;
 		bool custom;
@@ -1505,6 +1602,11 @@ bool World::UncompressEntitiesFromStream( frame_t* frame, BitBuffer* stream, uns
 		newbl = false;
 		newblindex = 0;
 		newnum = ParseDeltaHeader( stream, &remove, &custom, &numbase, &newbl, &newblindex, false, &offset );
+        if (stream->sizeError || !ValidEntityNumber(newnum)) {
+            m_System->DPrintf("WARNING! World::UncompressEntitiesFromStream: bad entity number.\n");
+            stream->sizeError = true;
+            return false;
+        }
 		oldnum = WORLD_ENTITY_SENTINEL;
 		if ( oldindex < deltaFrame.entitynum )
 			oldnum = oldEnts[oldindex].number;
@@ -1617,7 +1719,13 @@ void World::ParseClientData( BitBuffer* stream, unsigned int deltaSeqNr, BitBuff
 {
 	clientdata_t nullClientData;
 	clientdata_t fromClientData;
-	weapon_data_t nullWeaponData;
+    weapon_data_t nullWeaponData{};
+
+    if (g_pclientdelta == NULL || g_pweapondelta == NULL) {
+        m_System->Printf("WARNING! World::ParseClientData: needed delta encoder missing.\n");
+        stream->sizeError = true;
+        return;
+    }
 
 	memset( &nullClientData, 0, sizeof( nullClientData ) );
 	memset( &fromClientData, 0, sizeof( fromClientData ) );
@@ -1627,10 +1735,13 @@ void World::ParseClientData( BitBuffer* stream, unsigned int deltaSeqNr, BitBuff
 
     DELTA_ParseDelta( stream, (unsigned char*)&fromClientData, (unsigned char*)clientData, g_pclientdelta,
             sizeof( clientdata_t ) );
+    if (stream->sizeError) {
+        return;
+    }
 	to->StartBitMode();
 	DELTA_WriteDelta( to, (unsigned char*)&nullClientData, (unsigned char*)clientData, true, g_pclientdelta, NULL );
 	to->EndBitMode();
-	while ( stream->ReadBit() != 0 )
+	while ( stream->ReadBit() > 0 )
 	{
 		stream->ReadBits( 6 );
         DELTA_ParseDelta( stream, (unsigned char*)&nullWeaponData, (unsigned char*)&nullWeaponData, g_pweapondelta,
@@ -1680,6 +1791,7 @@ void World::RearrangeFrame( frame_t* frame, int seqNrOffset, float timeOffset )
 		{
 			m_System->Printf( "WARNING! World::RearrangeFrame: wrong entities size (%i != %i).\n",
 					frame->entitiesSize, compressed );
+            DELTA_SetLargeTimeBufferSize(false);
 			return;
 		}
 		frame->entitiesSize = (unsigned int)compressed;
@@ -1707,9 +1819,9 @@ void World::UpdatePlayer( int playerNum, int userId, char* infostring, char* has
 	InfoString infostr( infostring );
 	char* value;
 
-	if ( playerNum > MAX_WORLD_CLIENT_INDEX )
+	if ( playerNum < 0 || playerNum > MAX_WORLD_CLIENT_INDEX )
 	{
-		m_System->Errorf( "World::UpdatePlayer: player number %i > MAX_CLIENTS\n", playerNum );
+		m_System->Printf( "WARNING! World::UpdatePlayer: bad player number %i.\n", playerNum );
 		return;
 	}
 	if ( infostring[0] == 0 )
@@ -1764,6 +1876,14 @@ bool World::Init( IBaseSystem* system, int serial, char* name )
 	resourcesList = NULL;
 	num_resources = 0;
 	m_Protocol = PROTOCOL_VERSION;
+    // A stream can use these before the messages that set them.
+    maxclients = 0;
+    playernum = 0;
+    max_baseline = 0;
+    max_instanced_baseline = 0;
+    gamedir[0] = 0;
+    levelname[0] = 0;
+    memset(&movevars, 0, sizeof(movevars));
 	signonData.Resize( WORLD_SIGNON_BYTES );
 	serverinfo.SetMaxSize( WORLD_SERVERINFO_BYTES );
 	memset( hostName, 0, sizeof( hostName ) );
@@ -1860,7 +1980,7 @@ void World::WriteFrame( frame_t* frame, unsigned int lastFrameSeqnr, BitBuffer* 
 		BitBuffer* unreliableStream, unsigned int deltaSeqNr, unsigned int clientDelta, bool addVoice )
 {
 	frame_t fullFrame;
-	clientdata_t clientData;
+    clientdata_t clientData{};
 	clientdata_t nullClientData;
 	frame_t* packed;
 
@@ -2059,6 +2179,7 @@ int World::AddFrame( frame_t* newFrame )
 		if ( newFrame->delta != 0 )
 		{
 			m_System->Errorf( "World::AddFrame: only uncompressed frames accepted.\n" );
+            free(currentFrame);
 			return 0;
 		}
 		BitBuffer tempStream( entityBuffer, WORLD_ENTITYBUFFER_BYTES );
@@ -2069,6 +2190,7 @@ int World::AddFrame( frame_t* newFrame )
 		if ( tempStream.sizeError )
 		{
 			m_System->Printf( "WARNING! World::AddFrame: couldn't compress frame entities.\n" );
+            free(currentFrame);
 			return 0;
 		}
 		packed = (unsigned int)compressed;

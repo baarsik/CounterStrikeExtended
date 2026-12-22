@@ -476,7 +476,10 @@ void V_CalcNormalRefdef ( struct ref_params_s *pparams )
 				pwater = gEngfuncs.GetEntityByIndex( waterEntity );
 				if ( pwater && ( pwater->model != NULL ) )
 				{
-					waterDist += ( pwater->curstate.scale * 16 );	// Add in wave height
+                    // The server sets the scale, and each unit is one trace below.
+                    constexpr float MAX_WAVE_HEIGHT = 1024.0f;
+                    const float waveHeight = pwater->curstate.scale * 16; // Add in wave height
+                    waterDist += waveHeight <= MAX_WAVE_HEIGHT ? max( waveHeight, -MAX_WAVE_HEIGHT ) : MAX_WAVE_HEIGHT;
 				}
 			}
 		}
@@ -1302,10 +1305,9 @@ void V_GetMapChasePosition(int target, float * cl_angles, float * origin, float 
 {
 	vec3_t forward;
 
-	if ( target )
+    cl_entity_t* ent = target ? gEngfuncs.GetEntityByIndex( target ) : NULL;
+    if ( ent )
 	{
-		cl_entity_t	 *	ent = gEngfuncs.GetEntityByIndex( target );
-
 		if ( gHUD.m_Spectator.m_autoDirector->value )
 		{
 			// this is done to get the angles made by director mode

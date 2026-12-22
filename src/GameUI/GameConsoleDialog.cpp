@@ -222,9 +222,10 @@ const char* CGameConsoleDialog::CompletionItem::GetItemText()
 		}
 		else
 		{
-			strcpy( text, m_text->GetText() );
+            strncpy( text, m_text->GetText(), sizeof( text ) );
 		}
 	}
+    text[sizeof( text ) - 1] = 0;
 	return text;
 }
 
@@ -232,8 +233,11 @@ const char* CGameConsoleDialog::CompletionItem::GetCommand()
 {
 	static char text[256];
 	text[0] = 0;
-	if ( m_text )
-		strcpy( text, m_text->GetText() );
+    if ( m_text )
+    {
+        strncpy( text, m_text->GetText(), sizeof( text ) );
+    }
+    text[sizeof( text ) - 1] = 0;
 
 	return text;
 }

@@ -11,6 +11,23 @@
 #pragma once
 #endif
 
+// Any precached model can be named by index, and only studio models have a studio header.
+inline bool IsStudioModel( const model_t* model )
+{
+    return model && model->type == mod_studio;
+}
+
+// Header counts come from the model file, while the arrays they index have a fixed size.
+constexpr int StudioCount( int count, int capacity )
+{
+    return count < 0 ? 0 : count > capacity ? capacity : count;
+}
+
+constexpr bool IsStudioIndex( int index, int capacity )
+{
+    return index >= 0 && index < capacity;
+}
+
 /*
 ====================
 CStudioModelRenderer
@@ -142,6 +159,12 @@ public:
 
 	// Pointer to header block for studio model data
 	studiohdr_t		*m_pStudioHeader;
+
+    int StudioBoneCount( void ) const
+    {
+        return StudioCount( m_pStudioHeader->numbones, MAXSTUDIOBONES );
+    }
+
 	
 	// Pointers to current body part and submodel
 	mstudiobodyparts_t *m_pBodyPart;

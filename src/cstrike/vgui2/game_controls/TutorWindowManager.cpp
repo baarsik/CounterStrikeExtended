@@ -144,6 +144,7 @@ void TutorWindowManager::InsertPlayerNames( wchar_t* string, int stringLength )
 		if ( match )
 		{
 			VGuiLibraryPlayer_t player = gViewPortInterface->GetClientDllInterface()->CallEnghudGetPlayerInfo( i );
+            playerName[0] = 0;
 			vgui2::localize()->ConvertANSIToUnicode( player.name, playerName, sizeof( playerName ) );
 			playerName[sizeof( playerName ) / sizeof( playerName[0] ) - 1] = 0;
 			size_t prefix = match - string;

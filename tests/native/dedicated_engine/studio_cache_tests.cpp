@@ -17,6 +17,15 @@ void *Cache_Alloc(cache_user_t *cache, int bytes, const char *) {
     cache->data = allocation.data();
     return cache->data;
 }
+void Cache_Free(cache_user_t *cache) {
+    cache->data = nullptr;
+}
+void Con_Printf(const char *, ...) {}
+void Con_DPrintf(const char *, ...) {}
+byte *COM_LoadFileForMe(char *, int *) {
+    return nullptr;
+}
+void COM_FreeFile(void *) {}
 void Q_memset(void *target, int value, int bytes) {
     std::memset(target, value, bytes);
 }

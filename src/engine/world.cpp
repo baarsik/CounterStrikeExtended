@@ -586,6 +586,11 @@ int SV_HullPointContents( hull_t* hull, int num, const float* p )
 	dclipnode_t* node;
 	mplane_t* plane;
 
+    // Compilers write a root one past the last clip node for a brush model with an empty hull.
+    if ( num > hull->lastclipnode ) {
+        return CONTENTS_EMPTY;
+    }
+
 	while ( num >= 0 )
 	{
 		if ( num < hull->firstclipnode || num > hull->lastclipnode )
@@ -734,6 +739,11 @@ qboolean SV_RecursiveHullCheck( hull_t* hull, int num, float p1f, float p2f, flo
 	vec3_t mid;
 	int side;
 	float midf;
+
+    // Compilers write a root one past the last clip node for a brush model with an empty hull.
+    if ( num > hull->lastclipnode ) {
+        num = CONTENTS_EMPTY;
+    }
 
 	// check for empty
 	if ( num < 0 )

@@ -3162,6 +3162,14 @@ int CBasePlayer::Restore( CRestore &restore )
 
 	int status = restore.ReadFields( "PLAYER", this, m_playerSaveData, ARRAYSIZE(m_playerSaveData) );
 
+    m_iSuitPlayNext = CheckedSavedIndex(m_iSuitPlayNext, CSUITPLAYLIST, 0);
+    for (int &sentence : m_rgSuitPlayList) {
+        // Negative values are sentence groups, checked when they are played.
+        if (sentence >= CVOXFILESENTENCEMAX) {
+            sentence = 0;
+        }
+    }
+
 	SAVERESTOREDATA *pSaveData = (SAVERESTOREDATA *)gpGlobals->pSaveData;
 	// landmark isn't present.
 	if ( !pSaveData->fUseLandmark )
@@ -3592,26 +3600,25 @@ void CBasePlayer::ImpulseCommands( )
 	case 99:
 		{
 
-		int iOn;
+        // The message keeps its number: each registration takes one of the server's 256.
+        static bool logoShown = false;
 
 		if (!gmsgLogo)
 		{
-			iOn = 1;
 			gmsgLogo = REG_USER_MSG("Logo", 1);
 		} 
-		else 
-		{
-			iOn = 0;
-		}
-		
-		ASSERT( gmsgLogo > 0 );
+
+        if (gmsgLogo <= 0) {
+            break;
+        }
+
+        logoShown = !logoShown;
+        const int iOn = logoShown ? 1 : 0;
+
 		// send "health" update message
 		MESSAGE_BEGIN( MSG_ONE, gmsgLogo, NULL, pev );
 			WRITE_BYTE(iOn);
 		MESSAGE_END();
-
-		if(!iOn)
-			gmsgLogo = 0;
 		break;
 		}
 	case 100:
@@ -4914,7 +4921,7 @@ void CDeadHEV :: Spawn( void )
 	pev->body			= 1;
 	m_bloodColor		= BLOOD_COLOR_RED;
 
-	pev->sequence = LookupSequence( m_szPoses[m_iPose] );
+	pev->sequence = m_iPose >= 0 && m_iPose < ARRAYSIZE(m_szPoses) ? LookupSequence( m_szPoses[m_iPose] ) : -1;
 
 	if (pev->sequence == -1)
 	{

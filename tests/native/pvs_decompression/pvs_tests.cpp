@@ -48,6 +48,9 @@ void Q_memset(void* output, int value, int count) {
 
 void Con_DPrintf(const char*, ...) {}
 
+// Studio models are not part of this fixture.
+void Mod_FreeIncompleteStudioModels() {}
+
 static int liveCacheAllocations;
 static int failAllocationAfter = -1;
 static std::vector<void*> hunkAllocations;

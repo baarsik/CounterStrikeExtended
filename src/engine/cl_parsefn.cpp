@@ -146,7 +146,7 @@ void CL_Parse_Disconnect()
 	if ( reason && reason[0] )
 	{
 		COM_ExplainDisconnection( true, "#GameUI_DisconnectedFromServerExtended" );
-		COM_ExtendedExplainDisconnection( true, reason );
+		COM_ExtendedExplainDisconnection( true, "%s", reason );
 
 		if ( !_strnicmp( reason, "Invalid VALVE CD Key\n", sizeof( "Invalid VALVE CD Key\n" ) - 1 ) )
 			ValidateCDKey( 1, 1 );
@@ -223,6 +223,12 @@ void CL_Parse_Director()
 	int size;
 
 	size = MSG_ReadByte();
+    if ( size < 0 || size > net_message.cursize - msg_readcount )
+    {
+        msg_badread = 1;
+        return;
+    }
+
 	ClientDLL_DirectorMessage( size, net_message.data + msg_readcount );
 	msg_readcount += size;
 }
@@ -331,7 +337,8 @@ qboolean ValidStuffText( const char* cmd )
 	bool bGoodCommand;
 	int i, len;
 
-	if ( Host_IsSinglePlayerGame() && !cls.demoplayback )
+    // Without a local server the player count comes from the remote one, which could then switch the filter off.
+	if ( Host_IsServerActive() && Host_IsSinglePlayerGame() && !cls.demoplayback )
 		return true;
 
 	Cmd_TokenizeString( cmd );
@@ -581,7 +588,7 @@ void CL_Parse_Timescale()
 {
 	sys_timescale.value = MSG_ReadFloat();
 
-	if ( ( !cls.spectator && !cls.demoplayback ) || sys_timescale.value < 0.1 )
+	if ( ( !cls.spectator && !cls.demoplayback ) || !( sys_timescale.value >= 0.1 ) )
 		sys_timescale.value = 1.0f;
 }
 
@@ -633,14 +640,19 @@ void CL_Parse_PacketEntities()
 void CL_Parse_LightStyle()
 {
 	int i;
+	const char* map;
 	lightstyle_t* ls;
 
 	i = MSG_ReadByte();
-	if ( i >= MAX_LIGHTSTYLES )
-		Sys_Error( "svc_lightstyle > MAX_LIGHTSTYLES" );
+	map = MSG_ReadString();
+    if ( i < 0 || i >= MAX_LIGHTSTYLES )
+    {
+        Con_DPrintf( "Ignoring light style %i\n", i );
+        return;
+    }
 
 	ls = &cl_lightstyle[i];
-	Q_strncpy( ls->map, MSG_ReadString(), sizeof( ls->map ) - 1 );
+	Q_strncpy( ls->map, map, sizeof( ls->map ) - 1 );
 	ls->map[sizeof( ls->map ) - 1] = 0;
 	ls->length = Q_strlen( ls->map );
 }
@@ -651,7 +663,7 @@ void CL_Parse_Pings()
 
 	MSG_StartBitReading( &net_message );
 
-	while ( MSG_ReadBits( 1 ) )
+	while ( MSG_ReadBits( 1 ) && !msg_badread )
 	{
 		slot = (int)MSG_ReadBits( PING_SLOT_BITS );
 		ping = (int)MSG_ReadBits( PING_VALUE_BITS );
@@ -674,6 +686,12 @@ void CL_Parse_DecalName()
 	Draw_DecalSetName( index, name );
 }
 
+// The server names a game directory next to the engine, so anything that leads elsewhere is refused.
+static bool IsPlainDirectoryName(const char* name)
+{
+    return !strpbrk(name, "/\\:") && !strstr(name, "..");
+}
+
 void CL_Set_ServerExtraInfo()
 {
 	char* gamedir;
@@ -685,6 +703,11 @@ void CL_Set_ServerExtraInfo()
 
 	snprintf( value, sizeof( value ), "%d", cheats );
 	Cvar_DirectSet( &sv_cheats, value );
+    if ( !IsPlainDirectoryName( gamedir ) )
+    {
+        Con_DPrintf( "Ignoring fallback game directory %s\n", gamedir );
+        return;
+    }
 	COM_AddDefaultDir( gamedir );
 }
 
@@ -853,6 +876,12 @@ event_info_t* CL_FindUnreliableEvent()
 void CL_QueueEvent( int flags, int index, float delay, event_args_t* args )
 {
 	event_info_t* ei;
+
+    if ( index < 0 || index >= static_cast<int>( ARRAYSIZE( cl.event_precache ) ) )
+    {
+        Con_DPrintf( "CL_QueueEvent:  Invalid event index %i\n", index );
+        return;
+    }
 
 	ei = CL_FindEmptyEvent();
 	if ( !ei && ( flags & FEV_RELIABLE ) )
@@ -1058,6 +1087,10 @@ void CL_Parse_VoiceData()
 	if ( size > sizeof( received ) )
 		size = sizeof( received );
 	MSG_ReadBuf( (int)size, received );
+    if ( msg_badread )
+    {
+        return;
+    }
 
 	frame = &cl.frames[cl.parsecountmod];
 	frame->voicebytes = (unsigned short)( msg_readcount + frame->voicebytes - start );
@@ -1106,7 +1139,8 @@ void CL_Exec()
 		if ( (unsigned int)Q_strlen( cl.levelname ) < sizeof( mapName ) - 1 )
 		{
 			COM_FileBase( cl.levelname, mapName );
-			if ( mapName[0] )
+			// The name goes into command text, so it must not be able to end or split the command.
+			if ( mapName[0] && !strpbrk( mapName, "\";\r\n" ) )
 			{
 				snprintf( exec, sizeof( exec ), "exec %s.cfg\n", mapName );
 				Cbuf_AddText( exec );

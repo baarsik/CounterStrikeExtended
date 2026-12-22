@@ -482,6 +482,17 @@ typedef struct
 	int CurrentAngle;
 } viewinterp_t;
 
+// The server sets the scale of a water entity, and the view searches this distance one unit at a time.
+static int V_LimitWaterDist( float distance )
+{
+    constexpr float maxWaterDist = 1024.0f;
+    if ( !( distance > -maxWaterDist ) )
+    {
+        return static_cast<int>( -maxWaterDist );
+    }
+    return static_cast<int>( distance < maxWaterDist ? distance : maxWaterDist );
+}
+
 /*
 ==================
 V_CalcRefdef
@@ -548,7 +559,7 @@ void V_CalcNormalRefdef ( struct ref_params_s *pparams )
 	{
 		int		i, contents, waterDist, waterEntity;
 		vec3_t	point;
-		waterDist = cl_waterdist->value;
+		waterDist = V_LimitWaterDist( cl_waterdist->value );
 
 		if ( pparams->hardware )
 		{
@@ -558,7 +569,7 @@ void V_CalcNormalRefdef ( struct ref_params_s *pparams )
 				pwater = gEngfuncs.GetEntityByIndex( waterEntity );
 				if ( pwater && ( pwater->model != NULL ) )
 				{
-					waterDist += ( pwater->curstate.scale * 16 );	// Add in wave height
+					waterDist = V_LimitWaterDist( waterDist + ( pwater->curstate.scale * 16 ) );	// Add in wave height
 				}
 			}
 		}
@@ -807,10 +818,13 @@ void V_CalcNormalRefdef ( struct ref_params_s *pparams )
 		pitch /= -3.0;
 
 		// Slam local player's pitch value
-		ent->angles[ 0 ] = pitch;
-		ent->curstate.angles[ 0 ] = pitch;
-		ent->prevstate.angles[ 0 ] = pitch;
-		ent->latched.prevangles[ 0 ] = pitch;
+        if ( ent )
+        {
+			ent->angles[ 0 ] = pitch;
+			ent->curstate.angles[ 0 ] = pitch;
+			ent->prevstate.angles[ 0 ] = pitch;
+			ent->latched.prevangles[ 0 ] = pitch;
+        }
 	}
 
 	// override all previous settings if the viewent isn't the client
@@ -1355,10 +1369,10 @@ void V_GetMapChasePosition(int target, float * cl_angles, float * origin, float 
 {
 	vec3_t forward;
 
-	if ( target )
-	{
-		cl_entity_t	 *	ent = gEngfuncs.GetEntityByIndex( target );
+    cl_entity_t	 *	ent = target ? gEngfuncs.GetEntityByIndex( target ) : NULL;
 
+	if ( ent )
+	{
 		if ( gHUD.m_Spectator.m_autoDirector->value )
 		{
 			// this is done to get the angles made by director mode
@@ -1442,7 +1456,7 @@ int V_FindViewModelByWeaponModel(int weaponindex)
         const size_t len = strlen(weaponModel->name);
 		int i = 0;
 
-		while ( modelmap[i] != NULL )
+		while ( modelmap[i][0] != NULL )
 		{
 			if ( !strnicmp( weaponModel->name, modelmap[i][0], len ) )
 			{

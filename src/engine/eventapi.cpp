@@ -20,7 +20,7 @@ void EV_PlaySound( int ent, float* origin, int channel, const char* sample, floa
 
 	if ( fFlags & SND_SENTENCE )
 	{
-		snprintf( sentence.name, sizeof( sentence.name ), "!%s", rgpszrawsentence[Q_atoi( sample + 1 )] );
+		snprintf( sentence.name, sizeof( sentence.name ), "!%s", CL_GetSentenceName( Q_atoi( sample + 1 ) ) );
 		sfx = &sentence;
 	}
 	else
@@ -122,7 +122,7 @@ unsigned short EV_PrecacheEvent( int, const char* psz )
 {
 	int i;
 
-	for ( i = 1; cl.event_precache[i].filename; i++ )
+	for ( i = 1; i < static_cast<int>( ARRAYSIZE( cl.event_precache ) ) && cl.event_precache[i].filename; i++ )
 	{
 		if ( !Q_strcasecmp( cl.event_precache[i].filename, psz ) )
 			return (unsigned short)i;

@@ -326,12 +326,32 @@ void Cvar_RemoveHudCvars()
 	}
 }
 
+// Writes a value inside the quotes of a config line. A quote or a line break in the value would end it there, and the
+// rest would run as commands when the file is executed.
+static void Cvar_WriteQuotedValue( FileHandle_t file, const char* value )
+{
+    constexpr char UNQUOTABLE_CHARACTERS[] = "\"\r\n";
+    while ( *value ) {
+        const int length = static_cast<int>( std::strcspn( value, UNQUOTABLE_CHARACTERS ) );
+        if ( length > 0 ) {
+            FS_FPrintf( file, "%.*s", length, value );
+        }
+        value += length;
+        if ( *value ) {
+            ++value;
+        }
+    }
+}
+
 void Cvar_WriteVariables( FileHandle_t file )
 {
 	for ( cvar_t* var = cvar_vars; var; var = var->next )
 	{
-		if ( var->flags & FCVAR_ARCHIVE )
-			FS_FPrintf( file, "%s \"%s\"\n", var->name, var->string );
+        if ( var->flags & FCVAR_ARCHIVE ) {
+            FS_FPrintf( file, "%s \"", var->name );
+            Cvar_WriteQuotedValue( file, var->string );
+            FS_FPrintf( file, "\"\n" );
+        }
 	}
 }
 

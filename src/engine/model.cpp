@@ -107,6 +107,7 @@ Mod_ClearAll
 */
 void Mod_ClearAll()
 {
+    Mod_FreeIncompleteStudioModels();
     CM_FreePAS();
 
 	for ( int i = 0; i < mod_numknown; i++ )
@@ -164,6 +165,11 @@ model_t* Mod_FindName( qboolean trackCRC, const char* name )
 			Sys_Error( "mod_numknown >= MAX_KNOWN_MODELS" );
 		mod = avail;
 		i = (int)( mod - mod_known );
+        // The cached model belongs to the old name.
+        if ( ( mod->type == mod_studio || mod->type == mod_alias ) && Cache_Check( &mod->cache ) )
+        {
+            Cache_Free( &mod->cache );
+        }
 	}
 
     CM_InvalidatePAS(mod);
@@ -332,7 +338,9 @@ model_t* Mod_LoadModel( model_t* mod, qboolean crash, qboolean trackCRC )
 	switch (LittleLong(ModelLoading::Read<int>(buffer)))
 	{
 	case IDPOLYHEADER:
-		Mod_LoadAliasModel( mod, buffer );
+        // The alias loader trusts every count in the file, and no Half-Life content uses the format.
+        Con_Printf( "Model %s has an unsupported format and will not be drawn\n", mod->name );
+        Mod_LoadEmptyStudioModel( mod );
 		break;
 	case IDSPRITEHEADER:
 		Mod_LoadSpriteModel( mod, buffer, length );

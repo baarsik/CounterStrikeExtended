@@ -113,5 +113,36 @@ int main() {
     Require(ValidStuffText("reconnect"), true, "live reconnect", 2);
     Require(ValidStuffText("echo \"unfinished"), true, "quoted argument ending at the terminator", 2);
 
+    // A remote server can claim a single player game, so only a local one switches the filter off.
+    constexpr const char* filteredCommand = "unbindall";
+    singlePlayer = true;
+    Require(ValidStuffText(filteredCommand), false, "single player claimed by a remote server", 2);
+    serverActive = true;
+    Require(ValidStuffText(filteredCommand), true, "local single player game", 2);
+    cls.demoplayback = true;
+    Require(ValidStuffText(filteredCommand), false, "demo playback", 2);
+    cls.demoplayback = false;
+    singlePlayer = false;
+    Require(ValidStuffText(filteredCommand), false, "local multiplayer game", 2);
+    serverActive = false;
+
+    // A remote client only reaches registered commands: not the aliases, cvars or connection of the listen server.
+    SetFilter(0);
+    cmdalias_t alias{"local_alias", "echo expanded", nullptr};
+    cmd_alias = &alias;
+    for (const char* text : {"local_alias", "name changed", "fps_max 1", "not_a_command 1"}) {
+        values.clear();
+        executed.clear();
+        cmd_text.cursize = 0;
+        cls.state = ca_active;
+        Cmd_ExecuteStringWithPrivilegeCheck(text, src_client, TRUE);
+        Require(!executed.empty() || !values.empty() || cmd_text.cursize != 0, false, std::string("client ") + text, 0);
+    }
+    executed.clear();
+    Cmd_ExecuteStringWithPrivilegeCheck("snapshot", src_client, TRUE);
+    Require(!executed.empty(), true, "client command", 0);
+    cmd_alias = nullptr;
+    cls.state = ca_dedicated;
+
     std::puts("PASS engine filter levels, default, trusted commands, mixed case, quotes, aliases and split buffers");
 }

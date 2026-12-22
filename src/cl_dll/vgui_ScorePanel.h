@@ -155,7 +155,8 @@ public:
 	{
 		// strip any non-alnum characters from the end
 		char buf[512];
-		strcpy(buf, text);
+		strncpy(buf, text, sizeof(buf) - 1);
+        buf[sizeof(buf) - 1] = '\0';
 
         int len = static_cast<int>(strlen(buf));
 		while (len && isspace(buf[--len]))
@@ -291,6 +292,7 @@ public:
 
 	void SortTeams( void );
 	void SortPlayers( int iTeam, char *team );
+    void AddRow( int iTeam, int iSorted );
 	void RebuildTeams( void );
 
 	void FillGrid();

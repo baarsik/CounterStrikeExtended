@@ -55,7 +55,15 @@ static void FS_Seek(FileHandle_t file, int position, FileSystemSeek_t origin) {
     }
     file->cursor = static_cast<std::size_t>(base + position);
 }
+static int allocationsBeforeFailure = -1;
+
 static void* Mem_Malloc(std::size_t bytes) {
+    if (allocationsBeforeFailure == 0) {
+        return nullptr;
+    }
+    if (allocationsBeforeFailure > 0) {
+        --allocationsBeforeFailure;
+    }
     void* result = std::calloc(bytes, 1);
     if (!result) {
         std::abort();
@@ -209,6 +217,50 @@ static int MalformedVguiImages() {
     return 0;
 }
 
+static bool Bmp8Rejects(MemoryFile file, int allocations) {
+    byte* palette = nullptr;
+    byte* image = nullptr;
+    int paletteCount = 0;
+    int width = 1;
+    int height = 1;
+    allocationsBeforeFailure = allocations;
+    LoadBMP8(&file, &palette, &paletteCount, &image, &width, &height);
+    allocationsBeforeFailure = -1;
+    return !palette && !image && width == 0 && height == 0 && file.closes == 1;
+}
+
+static int MalformedBmp8Images() {
+    constexpr int Unlimited = -1;
+    const MemoryFile valid = AuthoredBmp(5, 3);
+    MemoryFile file = valid;
+    cse_bmp::InfoHeader info = ReadInfo(file);
+    info.biWidth = 0x10000; // the product wraps to 0x20000 in 32 bits
+    info.biHeight = 0x10002;
+    file.bytes.resize(file.bytes.size() + 0x20000);
+    cse_bmp::FileHeader header{};
+    std::memcpy(&header, file.bytes.data(), sizeof(header));
+    header.bfSize = static_cast<std::uint32_t>(file.bytes.size());
+    std::memcpy(file.bytes.data(), &header, sizeof(header));
+    WriteInfo(file, info);
+    if (!Bmp8Rejects(file, Unlimited)) {
+        return 20;
+    }
+    file = valid;
+    std::memcpy(&header, file.bytes.data(), sizeof(header));
+    header.bfSize = sizeof(header); // the declared size ends before the pixels
+    std::memcpy(file.bytes.data(), &header, sizeof(header));
+    if (!Bmp8Rejects(file, Unlimited)) {
+        return 21;
+    }
+    for (int allocations = 0; allocations < 2; ++allocations) {
+        if (!Bmp8Rejects(valid, allocations)) {
+            return 22;
+        }
+    }
+    std::printf("bmp8-malformed-rejected\n");
+    return 0;
+}
+
 static void PrintBytes(const byte* bytes, std::size_t count) {
     for (std::size_t index = 0; index < count; ++index) {
         std::printf("%02x", static_cast<unsigned int>(bytes[index]));
@@ -257,5 +309,6 @@ int main() {
             PrintBytes(rgba.data(), rgba.size());
         }
     }
-    return MalformedVguiImages();
+    const int malformed = MalformedBmp8Images();
+    return malformed ? malformed : MalformedVguiImages();
 }

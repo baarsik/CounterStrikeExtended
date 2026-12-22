@@ -381,18 +381,35 @@ void CL_DemoCopyFileChunk( FILE* dst, FILE* src, int nSize )
 {
 	char copybuf[COM_COPY_CHUNK_SIZE];
 
-	while ( nSize > COM_COPY_CHUNK_SIZE )
-	{
-		FS_Read( copybuf, COM_COPY_CHUNK_SIZE, 1, src );
-		FS_Write( copybuf, COM_COPY_CHUNK_SIZE, 1, dst );
-		nSize -= COM_COPY_CHUNK_SIZE;
-	}
+    // The size comes from the demo's own directory, so it can be negative or reach past the end of the file.
+    while ( nSize > 0 )
+    {
+        const int wanted = nSize < COM_COPY_CHUNK_SIZE ? nSize : COM_COPY_CHUNK_SIZE;
+        const int bytesRead = FS_Read( copybuf, wanted, 1, src );
+        if ( bytesRead <= 0 )
+        {
+            break;
+        }
 
-	FS_Read( copybuf, nSize, 1, src );
-	FS_Write( copybuf, nSize, 1, dst );
+        FS_Write( copybuf, bytesRead, 1, dst );
+        nSize -= bytesRead;
+    }
 
 	FS_Flush( src );
 	FS_Flush( dst );
+}
+
+// Entries that a damaged directory does not contain stay zeroed. The descriptions are printed and shown as titles.
+static demoentry_t* CL_ReadDemoEntries( FileHandle_t file, int count )
+{
+    auto* entries = static_cast<demoentry_t*>( Mem_ZeroMalloc( sizeof( demoentry_t ) * count ) );
+    FS_Read( entries, static_cast<int>( sizeof( demoentry_t ) ) * count, 1, file );
+    for ( int index = 0; index < count; ++index )
+    {
+        char* description = entries[index].szDescription;
+        description[sizeof( entries[index].szDescription ) - 1] = 0;
+    }
+    return entries;
 }
 
 void CL_BeginDemoStartup( void )
@@ -542,8 +559,9 @@ void CL_DemoQueueSound( int channel, const char* sample, float volume, float att
 
 void CL_DemoParseEvent( void )
 {
-	int value, flags, idx;
-	float delay;
+	int value = 0;
+	int flags, idx;
+	float delay = 0.0f;
 	event_args_t args;
 
 	FS_Read( &value, sizeof( value ), 1, cls.demofile );
@@ -552,18 +570,25 @@ void CL_DemoParseEvent( void )
 	idx = LittleLong( value );
 	FS_Read( &delay, sizeof( delay ), 1, cls.demofile );
 	delay = LittleFloat( delay );
-	FS_Read( &args, sizeof( args ), 1, cls.demofile );
+	if ( FS_Read( &args, sizeof( args ), 1, cls.demofile ) != static_cast<int>( sizeof( args ) ) )
+	{
+		return;
+	}
 
 	CL_QueueEvent( flags, idx, delay, &args );
 }
 
 void CL_DemoParseAnim( void )
 {
-	int value, anim, body;
+	int value = 0;
+	int anim, body;
 
 	FS_Read( &value, sizeof( value ), 1, cls.demofile );
 	anim = LittleLong( value );
-	FS_Read( &value, sizeof( value ), 1, cls.demofile );
+	if ( FS_Read( &value, sizeof( value ), 1, cls.demofile ) != static_cast<int>( sizeof( value ) ) )
+	{
+		return;
+	}
 	body = LittleLong( value );
 
 	hudWeaponAnim( anim, body );
@@ -576,7 +601,7 @@ void CL_DemoPlaySound( int channel, char* sample, float attenuation, float volum
 
 	if ( flags & SND_SENTENCE )
 	{
-		snprintf( sentence.name, sizeof( sentence.name ), "!%s", rgpszrawsentence[Q_atoi( sample + 1 )] );
+		snprintf( sentence.name, sizeof( sentence.name ), "!%s", CL_GetSentenceName( Q_atoi( sample + 1 ) ) );
 		sfx = &sentence;
 	}
 	else
@@ -594,10 +619,12 @@ void CL_DemoPlaySound( int channel, char* sample, float attenuation, float volum
 
 void CL_DemoParseSound( void )
 {
-	char sample[256];
-	int value, channel, flags, pitch;
+	char sample[256] = {};
+	int value = 0;
+	int channel, flags, pitch;
 	unsigned int length;
-	float f, volume, attenuation;
+	float f = 0.0f;
+	float volume, attenuation;
 
 	FS_Read( &value, sizeof( value ), 1, cls.demofile );
 	channel = LittleLong( value );
@@ -615,7 +642,10 @@ void CL_DemoParseSound( void )
 	attenuation = LittleFloat( f );
 	FS_Read( &value, sizeof( value ), 1, cls.demofile );
 	flags = LittleLong( value );
-	FS_Read( &value, sizeof( value ), 1, cls.demofile );
+	if ( FS_Read( &value, sizeof( value ), 1, cls.demofile ) != static_cast<int>( sizeof( value ) ) )
+	{
+		return;
+	}
 	pitch = LittleLong( value );
 
 	CL_DemoPlaySound( channel, sample, volume, attenuation, flags, pitch );
@@ -627,7 +657,7 @@ void CL_DemoParseSound( void )
 void CL_ReadClientDLLData( void )
 {
 	byte buffer[32768];
-	int size;
+	int size = 0;
 	unsigned int length;
 
 	Q_memset( buffer, 0, sizeof( buffer ) );
@@ -637,7 +667,10 @@ void CL_ReadClientDLLData( void )
 	if ( length > sizeof( buffer ) )
 		length = sizeof( buffer );
 
-	FS_Read( buffer, (int)length, 1, cls.demofile );
+	if ( FS_Read( buffer, (int)length, 1, cls.demofile ) != static_cast<int>( length ) )
+	{
+		return;
+	}
 	ClientDLL_ReadDemoBuffer( (int)length, buffer );
 }
 
@@ -762,6 +795,7 @@ void CL_PlayDemo_f( void )
 
 	// open the demo file
 	Q_strncpy( name, Cmd_Argv( 1 ), sizeof( name ) - sizeof( ".dem" ) );
+	name[sizeof( name ) - sizeof( ".dem" )] = 0;
 	COM_DefaultExtension( name, ".dem" );
 
 	Con_Printf( "Playing demo from %s.\n", name );
@@ -773,8 +807,8 @@ void CL_PlayDemo_f( void )
 		return;
 	}
 
-	FS_Read( &demoheader, sizeof( demoheader ), 1, cls.demofile );
-	if ( Q_strncmp( demoheader.szFileStamp, "HLDEMO", sizeof( "HLDEMO" ) - 1 ) )
+	if ( FS_Read( &demoheader, sizeof( demoheader ), 1, cls.demofile ) != static_cast<int>( sizeof( demoheader ) )
+		|| Q_strncmp( demoheader.szFileStamp, "HLDEMO", sizeof( "HLDEMO" ) - 1 ) )
 	{
 		Con_Printf( "%s is not a demo file\n", name );
 		FS_Close( cls.demofile );
@@ -791,6 +825,7 @@ void CL_PlayDemo_f( void )
 
 	// Now read in the directory structure.
 	FS_Seek( cls.demofile, demoheader.nDirectoryOffset, FILESYSTEM_SEEK_HEAD );
+	demodir.nEntries = 0;
 	FS_Read( &demodir.nEntries, sizeof( demodir.nEntries ), 1, cls.demofile );
 	if ( demodir.nEntries < 1 || demodir.nEntries > MAX_DEMO_ENTRIES )
 	{
@@ -802,8 +837,7 @@ void CL_PlayDemo_f( void )
 		return;
 	}
 
-	demodir.p_rgEntries = (demoentry_t*)Mem_Malloc( sizeof( demoentry_t ) * demodir.nEntries );
-	FS_Read( demodir.p_rgEntries, sizeof( demoentry_t ) * demodir.nEntries, 1, cls.demofile );
+	demodir.p_rgEntries = CL_ReadDemoEntries( cls.demofile, demodir.nEntries );
 
 	nCurEntryIndex = 0;
 	pCurrentEntry = demodir.p_rgEntries;
@@ -1165,10 +1199,16 @@ qboolean CL_ReadDemoMessage_OLD( void )
 		curpos = (int)FS_Tell( cls.demofile );
 		net_message.cursize = 0;
 
-		FS_Read( &cmd, sizeof( cmd ), 1, cls.demofile );
-		FS_Read( &f, sizeof( f ), 1, cls.demofile );
+        // A demo that breaks off ends the section, as its missing stop command would.
+        f = 0.0f;
+        frame = 0;
+        if ( FS_Read( &cmd, sizeof( cmd ), 1, cls.demofile ) != static_cast<int>( sizeof( cmd ) )
+             || FS_Read( &f, sizeof( f ), 1, cls.demofile ) != static_cast<int>( sizeof( f ) )
+             || FS_Read( &frame, sizeof( frame ), 1, cls.demofile ) != static_cast<int>( sizeof( frame ) ) )
+        {
+            cmd = DEMO_STOP;
+        }
 		f = LittleFloat( f );
-		FS_Read( &frame, sizeof( frame ), 1, cls.demofile );
 		frame = LittleLong( frame );
 
 		t = CL_DemoInTime();
@@ -1206,7 +1246,10 @@ qboolean CL_ReadDemoMessage_OLD( void )
 			continue;
 
 		case DEMO_CLIENT_DATA:
-			FS_Read( &cdata, sizeof( cdata ), 1, cls.demofile );
+			if ( FS_Read( &cdata, sizeof( cdata ), 1, cls.demofile ) != static_cast<int>( sizeof( cdata ) ) )
+			{
+				continue;
+			}
 			ClientDLL_DemoUpdateClientData( &cdata );
 			scr_fov_value = cdata.fov;
 			continue;
@@ -1676,8 +1719,8 @@ void CL_ListDemo_f( void )
 	}
 
 	// Read in the header
-	FS_Read( &header, sizeof( header ), 1, cls.demofile );
-	if ( Q_strncmp( header.szFileStamp, "HLDEMO", sizeof( "HLDEMO" ) - 1 ) )
+	if ( FS_Read( &header, sizeof( header ), 1, cls.demofile ) != static_cast<int>( sizeof( header ) )
+		|| Q_strncmp( header.szFileStamp, "HLDEMO", sizeof( "HLDEMO" ) - 1 ) )
 	{
 		Con_Printf( "%s is not a demo file\n", name );
 		FS_Close( cls.demofile );
@@ -1685,6 +1728,8 @@ void CL_ListDemo_f( void )
 		return;
 	}
 
+	header.szMapName[sizeof( header.szMapName ) - 1] = 0;
+	header.szDllDir[sizeof( header.szDllDir ) - 1] = 0;
 	Con_Printf( "Demo file protocols %iN:%iD\nServer protocols at %iN:%iD\n", header.nNetProtocolVersion,
 		header.nDemoProtocol, PROTOCOL_VERSION, DEMO_PROTOCOL );
 	Con_Printf( "Map name :  %s\n", header.szMapName );
@@ -1692,6 +1737,7 @@ void CL_ListDemo_f( void )
 
 	// Now read in the directory structure.
 	FS_Seek( cls.demofile, header.nDirectoryOffset, FILESYSTEM_SEEK_HEAD );
+	dir.nEntries = 0;
 	FS_Read( &dir.nEntries, sizeof( dir.nEntries ), 1, cls.demofile );
 	if ( dir.nEntries < 1 || dir.nEntries > MAX_DEMO_ENTRIES )
 	{
@@ -1701,8 +1747,7 @@ void CL_ListDemo_f( void )
 		return;
 	}
 
-	dir.p_rgEntries = (demoentry_t*)Mem_Malloc( sizeof( demoentry_t ) * dir.nEntries );
-	FS_Read( dir.p_rgEntries, sizeof( demoentry_t ) * dir.nEntries, 1, cls.demofile );
+	dir.p_rgEntries = CL_ReadDemoEntries( cls.demofile, dir.nEntries );
 
 	Con_Printf( "\n" );
 
@@ -2323,6 +2368,7 @@ void CL_ViewDemo_f( void )
 	CL_Disconnect();
 
 	Q_strncpy( name, Cmd_Argv( 1 ), sizeof( name ) - sizeof( ".dem" ) );
+	name[sizeof( name ) - sizeof( ".dem" )] = 0;
 	COM_DefaultExtension( name, ".dem" );
 
 	Con_Printf( "Playing demo from %s.\n", name );

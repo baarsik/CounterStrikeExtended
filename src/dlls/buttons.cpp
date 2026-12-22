@@ -145,7 +145,8 @@ TYPEDESCRIPTION CMultiSource::m_SaveData[] =
 	DEFINE_FIELD( CMultiSource, m_globalstate, FIELD_STRING ),
 };
 
-IMPLEMENT_SAVERESTORE( CMultiSource, CBaseEntity );
+IMPLEMENT_SAVERESTORE_CHECKED(CMultiSource, CBaseEntity,
+    m_iTotal = CheckedSavedIndex(m_iTotal, MS_MAX_TARGETS + 1, 0))
 
 LINK_ENTITY_TO_CLASS( multisource, CMultiSource );
 //

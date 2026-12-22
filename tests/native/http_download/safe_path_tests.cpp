@@ -1,5 +1,6 @@
 // Compiles the production IsSafeFileToDownload body, extracted from src/engine/sv_main.cpp at configure time,
 // against minimal string helpers with the engine's semantics.
+#include "engine/download_name_folding.h"
 #include "test_check.h"
 
 #include <cctype>
@@ -102,6 +103,44 @@ void TestExistingRules() {
     CHECK(IsSafeFileToDownload(nullptr) == FALSE);
 }
 
+// Spellings that a case-insensitive APFS or HFS+ volume opens as a refused ASCII name.
+void TestFoldedNames() {
+    CHECK(!Safe("pa\xE2\x84\xAA" "0.pa\xE2\x84\xAA"));
+    CHECK(!Safe("PA\xE2\x84\xAA" "0.PAK"));
+    CHECK(!Safe("addons/x.\xC5\xBFo"));
+    CHECK(!Safe("addons/x.\xC5\xBFys"));
+    CHECK(!Safe("addons/x.a\xC5\xBFi"));
+    CHECK(!Safe("addons/x.vb\xC5\xBF"));
+    CHECK(!Safe("addons/x.l\xEF\xAC\x85"));
+    CHECK(!Safe("addons/x.l\xEF\xAC\x86"));
+    CHECK(!Safe("addons/x.\xEF\xAC\x82t"));
+    CHECK(!Safe("hal\xEF\xAC\x82ife.wad"));
+    CHECK(!Safe("half\xE2\x80\x8Dlife.wad"));
+    CHECK(!Safe("autoexec.c\xE2\x80\x8C" "fg"));
+    CHECK(!Safe("autoexec.\xEF\xBB\xBF" "cfg"));
+    CHECK(!Safe("autoexec.cf\xE2\x81\xAFg"));
+
+    // The same characters in names that stay clear of the refused text, and characters that do not fold.
+    CHECK(Safe("maps/stra\xC3\x9F" "e.bsp"));
+    CHECK(Safe("sound/\xEF\xAC\x81sh.wav"));
+    CHECK(Safe("sound/\xE2\x84\xAA.wav"));
+    CHECK(Safe("sound/\xD9\x85\xDB\x8C\xE2\x80\x8C\xD8\xB1.wav"));
+    CHECK(Safe("pa\xEF\xBD\x8B" "0.wad"));
+    CHECK(Safe("maps/x\xE2.bsp"));
+    CHECK(Safe("maps/x.bsp\xE2\x80"));
+
+    for (const download_names::Folding& folding : download_names::Foldings) {
+        CHECK(std::strlen(folding.ascii) <= std::strlen(folding.utf8));
+    }
+    std::string ascii;
+    for (int character = 1; character < 0x80; ++character) {
+        ascii.push_back(static_cast<char>(character));
+    }
+    std::string folded = ascii;
+    download_names::FoldName(folded.data());
+    CHECK(folded == ascii);
+}
+
 void TestLength() {
     // The engine copies the name into a 260 byte buffer; the longest accepted name leaves room for its terminator.
     constexpr std::size_t LOWERCASE_BUFFER_BYTES = 260;
@@ -118,6 +157,7 @@ int main() {
     TestOrdinaryNames();
     TestCommandCharacters();
     TestExistingRules();
+    TestFoldedNames();
     TestLength();
     return FinishTests("safe_path");
 }

@@ -24,7 +24,7 @@ void LoadBMP8( FileHandle_t hFile, byte** pPalette, int*, byte** pImage, int* nW
 	RGBQUAD rgrgbPalette[256];
 	unsigned int cbBmpBits;
 	unsigned int biTrueWidth;
-	unsigned int biNumPixels;
+	unsigned long long biNumPixels;
 	unsigned int i;
 	int cbPalBytes;
 	int row;
@@ -58,12 +58,15 @@ void LoadBMP8( FileHandle_t hFile, byte** pPalette, int*, byte** pImage, int* nW
 	if ( FS_Read( rgrgbPalette, cbPalBytes, 1, hFile ) != cbPalBytes )
 		goto GetOut;
 
+	if ( bmfh.bfSize < FS_Tell( hFile ) )
+		goto GetOut;
+
 	cbBmpBits = bmfh.bfSize - FS_Tell( hFile );
 
 	// data is actually stored with the width being rounded up to a multiple of 4
 	biTrueWidth = ( (unsigned int)bmih.biWidth + 3 ) & ~3u;
-	biNumPixels = bmih.biHeight * biTrueWidth;
-	if ( biNumPixels < biTrueWidth || biNumPixels < (unsigned int)bmih.biHeight || biNumPixels > cbBmpBits )
+	biNumPixels = (unsigned long long)bmih.biHeight * biTrueWidth;
+	if ( biNumPixels > cbBmpBits )
 		goto GetOut;
 
 	// convert to a packed 768 byte palette
@@ -87,6 +90,13 @@ void LoadBMP8( FileHandle_t hFile, byte** pPalette, int*, byte** pImage, int* nW
 	if ( pbBmpBits && FS_Read( pbBmpBits, cbBmpBits, 1, hFile ) == (int)cbBmpBits )
 	{
 		*pImage = (byte*)Mem_Malloc( cbBmpBits );
+		if ( !*pImage )
+		{
+			free( *pPalette );
+			*pPalette = NULL;
+			Mem_Free( pbBmpBits );
+			goto GetOut;
+		}
 
 		src = pbBmpBits + biTrueWidth * ( bmih.biHeight - 1 );
 		dest = *pImage;

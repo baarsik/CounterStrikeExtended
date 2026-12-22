@@ -38,7 +38,9 @@ extern IParticleMan* g_pParticleMan;
 extern int g_iShotsFired;
 extern cvar_t* cl_righthand;
 extern bool g_bHoldingShield;
-static int tracerCount[32];
+constexpr int MAX_TRACER_CLIENTS = 32;
+// Slot 0 is shared by events whose entity is not a client.
+static int tracerCount[MAX_TRACER_CLIENTS + 1];
 static int g_xWindDirection = 1;
 static int g_yWindDirection = 1;
 static float g_xWindMagnitude;
@@ -273,8 +275,10 @@ char EV_HLDM_PlayTextureSound( int, pmtrace_t* trace, float* source, float* end,
 			char name[64], buffer[64];
 			strcpy( name, texture );
 			char* start = name;
-			if ( *start == '-' || *start == '+' )
+            if ( ( *start == '-' || *start == '+' ) && start[1] )
+            {
 				start += 2;
+            }
 			if ( *start == '~' || *start == '{' || *start == ' ' || *start == '!' )
 				++start;
 			strcpy( buffer, start );
@@ -403,6 +407,11 @@ void EV_HLDM_DecalGunshot( pmtrace_t* trace, int, float scale, int red, int gree
 	EV_HLDM_CreateSmoke( origin, trace->plane.normal, 25, scale, red, green, blue, 2, NULL, true, 35 );
 }
 
+static int* TracerCounter( int index )
+{
+    return &tracerCount[index > 0 && index <= MAX_TRACER_CLIENTS ? index : 0];
+}
+
 int EV_HLDM_CheckTracer( int index, float* source, float* end, float* forward, float* right, int, int frequency, int* count )
 {
 	bool player = index > 0 && index <= gEngfuncs.GetMaxClients();
@@ -428,8 +437,10 @@ char UTIL_TextureHit( pmtrace_t* trace, Vector source, Vector end )
 	char name[64], buffer[64];
 	strcpy( name, texture );
 	char* start = name;
-	if ( *start == '+' || *start == '-' )
+    if ( ( *start == '+' || *start == '-' ) && start[1] )
+    {
 		start += 2;
+    }
 	if ( *start == '~' || *start == '{' || *start == ' ' || *start == '!' )
 		++start;
 	strcpy( buffer, start );
@@ -799,7 +810,7 @@ extern "C" void EV_FireGlock1( event_args_t* args )
 	gEngfuncs.pEventAPI->EV_PlaySound( index, origin, CHAN_WEAPON, "weapons/pl_gun3.wav", volume, ATTN_NORM, 0, pitch );
 	EV_GetGunPosition( args, source, origin );
 	Vector spread( 0.01, 0.01, 0.01 );
-	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_9MM, 0, &tracerCount[index - 1], 1 );
+	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_9MM, 0, TracerCounter( index ), 1 );
 	if ( EV_IsLocal( index ) )
 		V_PunchAxis( 0, -2 );
 }
@@ -823,7 +834,7 @@ extern "C" void EV_FireGlock2( event_args_t* args )
 	gEngfuncs.pEventAPI->EV_PlaySound( index, origin, CHAN_WEAPON, "weapons/pl_gun3.wav", volume, ATTN_NORM, 0, pitch );
 	EV_GetGunPosition( args, source, origin );
 	Vector spread( 0.1, 0.1, 0.1 );
-	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_9MM, 0, &tracerCount[index - 1], 1 );
+	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_9MM, 0, TracerCounter( index ), 1 );
 	if ( EV_IsLocal( index ) )
 		V_PunchAxis( 0, -2 );
 }
@@ -852,12 +863,12 @@ extern "C" void EV_FireShotGunDouble( event_args_t* args )
 	if ( gEngfuncs.GetMaxClients() <= 1 )
 	{
 		Vector spread( 0.08716, 0.08716, 0.08716 );
-		EV_HLDM_FireBullets( index, forward, right, up, 12, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, &tracerCount[index - 1], 1 );
+		EV_HLDM_FireBullets( index, forward, right, up, 12, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, TracerCounter( index ), 1 );
 	}
 	else
 	{
 		Vector spread( 0.17365, 0.04362, 0.0 );
-		EV_HLDM_FireBullets( index, forward, right, up, 8, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, &tracerCount[index - 1], 1 );
+		EV_HLDM_FireBullets( index, forward, right, up, 8, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, TracerCounter( index ), 1 );
 	}
 	if ( EV_IsLocal( index ) )
 		V_PunchAxis( 0, -10 );
@@ -884,12 +895,12 @@ extern "C" void EV_FireShotGunSingle( event_args_t* args )
 	if ( gEngfuncs.GetMaxClients() <= 1 )
 	{
 		Vector spread( 0.08716, 0.08716, 0.08716 );
-		EV_HLDM_FireBullets( index, forward, right, up, 6, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, &tracerCount[index - 1], 1 );
+		EV_HLDM_FireBullets( index, forward, right, up, 6, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, TracerCounter( index ), 1 );
 	}
 	else
 	{
 		Vector spread( 0.08716, 0.04362, 0.0 );
-		EV_HLDM_FireBullets( index, forward, right, up, 4, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, &tracerCount[index - 1], 1 );
+		EV_HLDM_FireBullets( index, forward, right, up, 4, source, forward, spread, 2048, BULLET_PLAYER_BUCKSHOT, 0, TracerCounter( index ), 1 );
 	}
 	if ( EV_IsLocal( index ) )
 		V_PunchAxis( 0, -5 );
@@ -918,7 +929,7 @@ extern "C" void EV_FireMP5( event_args_t* args )
 		spread = Vector( 0.02618, 0.02618, 0.02618 );
 	else
 		spread = Vector( 0.05234, 0.05234, 0.05234 );
-	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_MP5, 2, &tracerCount[index - 1], 1 );
+	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_MP5, 2, TracerCounter( index ), 1 );
 	if ( EV_IsLocal( index ) )
 		V_PunchAxis( 0, gEngfuncs.pfnRandomFloat( -2, 2 ) );
 }
@@ -940,7 +951,7 @@ extern "C" void EV_FirePython( event_args_t* args )
 	gEngfuncs.pEventAPI->EV_PlaySound( index, origin, CHAN_WEAPON, sound, volume, ATTN_NORM, 0, PITCH_NORM );
 	EV_GetGunPosition( args, source, origin );
 	Vector spread( 0.00873, 0.00873, 0.00873 );
-	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_357, 0, &tracerCount[index - 1], 1 );
+	EV_HLDM_FireBullets( index, forward, right, up, 1, source, forward, spread, 8192, BULLET_PLAYER_357, 0, TracerCounter( index ), 1 );
 	if ( EV_IsLocal( index ) )
 		V_PunchAxis( 0, -10 );
 }
@@ -1134,7 +1145,7 @@ void EV_FireEliteLeft( event_args_t* args )
 	source.y -= 5.0 * right.y;
 	source.z -= 5.0 * right.z;
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_50AE, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_50AE, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireEliteRight( event_args_t* args )
@@ -1194,7 +1205,7 @@ void EV_FireEliteRight( event_args_t* args )
 	source.z += 5.0 * right.z;
 	Vector spread( args->fparam2, (float)( args->iparam1 / 100.0 ), args->fparam2 );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_50AE, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_50AE, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireUSP( event_args_t* args )
@@ -1282,7 +1293,7 @@ void EV_FireUSP( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 4096,
-		BULLET_PLAYER_45ACP, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_45ACP, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireGlock18( event_args_t* args )
@@ -1333,7 +1344,7 @@ void EV_FireGlock18( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, args->fparam1 );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 4096,
-		BULLET_PLAYER_9MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_9MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireM4A1( event_args_t* args )
@@ -1397,7 +1408,7 @@ void EV_FireM4A1( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_556MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_556MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireAK47( event_args_t* args )
@@ -1440,7 +1451,7 @@ void EV_FireAK47( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_762MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_762MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireUMP45( event_args_t* args )
@@ -1483,7 +1494,7 @@ void EV_FireUMP45( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_45ACP, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_45ACP, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireScout( event_args_t* args )
@@ -1517,7 +1528,7 @@ void EV_FireScout( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1 / 1000.0, args->fparam2 / 1000.0, 0.0 );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_762MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_762MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireAWP( event_args_t* args )
@@ -1551,7 +1562,7 @@ void EV_FireAWP( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_338MAG, 0, &tracerCount[index - 1], 3 );
+		BULLET_PLAYER_338MAG, 0, TracerCounter( index ), 3 );
 }
 
 void EV_FireDeagle( event_args_t* args )
@@ -1606,7 +1617,7 @@ void EV_FireDeagle( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_50AE, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_50AE, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireFiveSeven( event_args_t* args )
@@ -1661,7 +1672,7 @@ void EV_FireFiveSeven( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_57MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_57MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireP228( event_args_t* args )
@@ -1726,7 +1737,7 @@ void EV_FireP228( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_357SIG, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_357SIG, 0, TracerCounter( index ), 2 );
 }
 
 void EV_Knife( event_args_t* args )
@@ -1765,7 +1776,7 @@ void EV_FireM3( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( 0.0675f, 0.0675f, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 9, source, direction, spread, 8192,
-		BULLET_PLAYER_BUCKSHOT, 0, &tracerCount[index - 1], 1 );
+		BULLET_PLAYER_BUCKSHOT, 0, TracerCounter( index ), 1 );
 }
 
 void EV_FireXM1014( event_args_t* args )
@@ -1813,7 +1824,7 @@ void EV_FireXM1014( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( 0.0725f, 0.0725f, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 6, source, direction, spread, 8192,
-		BULLET_PLAYER_BUCKSHOT, 0, &tracerCount[index - 1], 1 );
+		BULLET_PLAYER_BUCKSHOT, 0, TracerCounter( index ), 1 );
 }
 
 void EV_FireG3SG1( event_args_t* args )
@@ -1862,7 +1873,7 @@ void EV_FireG3SG1( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, args->fparam1 );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_762MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_762MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireSG550( event_args_t* args )
@@ -1911,7 +1922,7 @@ void EV_FireSG550( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, args->fparam1 );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_556MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_556MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireSG552( event_args_t* args )
@@ -1956,7 +1967,7 @@ void EV_FireSG552( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_556MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_556MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireTMP( event_args_t* args )
@@ -2001,7 +2012,7 @@ void EV_FireTMP( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_9MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_9MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireMac10( event_args_t* args )
@@ -2046,7 +2057,7 @@ void EV_FireMac10( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_9MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_9MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireP90( event_args_t* args )
@@ -2091,7 +2102,7 @@ void EV_FireP90( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_57MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_57MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireM249( event_args_t* args )
@@ -2136,7 +2147,7 @@ void EV_FireM249( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_556MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_556MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireMP5N( event_args_t* args )
@@ -2179,7 +2190,7 @@ void EV_FireMP5N( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_9MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_9MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireAug( event_args_t* args )
@@ -2224,7 +2235,7 @@ void EV_FireAug( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_556MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_556MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireGalil( event_args_t* args )
@@ -2268,7 +2279,7 @@ void EV_FireGalil( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_762MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_762MM, 0, TracerCounter( index ), 2 );
 }
 
 void EV_FireFamas( event_args_t* args )
@@ -2314,5 +2325,5 @@ void EV_FireFamas( event_args_t* args )
 	Vector direction = forward;
 	Vector spread( args->fparam1, args->fparam2, 0.0f );
 	EV_HLDM_FireBullets( index, forward, right, up, 1, source, direction, spread, 8192,
-		BULLET_PLAYER_556MM, 0, &tracerCount[index - 1], 2 );
+		BULLET_PLAYER_556MM, 0, TracerCounter( index ), 2 );
 }

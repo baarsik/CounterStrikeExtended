@@ -20,6 +20,8 @@ python3 tests/native/live_localization_cs/compile_production.py
 - separate connect, team-join and scoring console lines from bundled Russian titles,
   through the actual cold/live title parsers, engine lookup and CS TextMsg consumer;
 - identical final LF/CRLF title separators, stripped argument separators and unchanged literal console fragments;
+- server text used as a message format: network text messages and chat words that name localized strings
+  cannot add arguments, and every bundled title and translation still formats as before;
 - nested command menu text refresh preserving objects, actions, active selection and popup visibility.
 
 The bounded text fixture first reproduced an ASan stack overflow in the previous production implementation. Snapshot/menu/chat additions were preceded by missing-feature checks. These tests do not write user settings and do not send gameplay/network commands.

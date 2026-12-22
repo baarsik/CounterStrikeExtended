@@ -2,6 +2,7 @@
 
 #include "HLTV/common/mem.h"
 
+#include <cmath>
 #include <stdlib.h>
 #include <string.h>
 
@@ -138,8 +139,10 @@ int ObjectDictionary::FindClosestAsIndex( float key )
 	int middle;
 	int index;
 
-	if ( size <= 0 )
-		return -1;
+    // No key compares with NaN, so the search below would not end.
+    if (size <= 0 || std::isnan(key)) {
+        return -1;
+    }
 
 	if ( entries[0].key >= key )
 		return 0;
@@ -182,7 +185,7 @@ int ObjectDictionary::FindClosestAsIndex( float key )
 		}
 	}
 
-	while ( key == entries[last - 1].key )
+	while ( last > 0 && key == entries[last - 1].key )
 		--last;
 
 	AddToCache( &entries[last], key );
@@ -240,8 +243,8 @@ bool ObjectDictionary::CheckSize()
 		if ( size != 0 )
 		{
 			memcpy( newEntries, entries, sizeof( entry_t ) * size );
-			free( entries );
 		}
+        free(entries);
 	}
 
 	entries = newEntries;
@@ -253,6 +256,10 @@ bool ObjectDictionary::Add( void* object, float key )
 {
 	entry_t* entry;
 	entry_t* end;
+
+    if (std::isnan(key)) {
+        return false;
+    }
 
 	if ( size == maxSize )
 	{
@@ -388,6 +395,9 @@ bool ObjectDictionary::RemoveIndexRange( int minIndex, int maxIndex )
 		minIndex = 0;
 	if ( maxIndex >= size )
 		maxIndex = size - 1;
+    if (minIndex > maxIndex) {
+        return false;
+    }
 
 	span = maxIndex - minIndex + 1;
 	size -= span;
@@ -401,11 +411,11 @@ bool ObjectDictionary::RemoveKey( float key )
 	int maxIndex;
 
 	index = FindClosestAsIndex( key );
-	if ( entries[index].key != key )
+	if ( index < 0 || entries[index].key != key )
 		return false;
 
 	maxIndex = index;
-	while ( entries[maxIndex + 1].key == key )
+	while ( maxIndex + 1 < size && entries[maxIndex + 1].key == key )
 		++maxIndex;
 
 	return RemoveIndexRange( index, maxIndex );
@@ -482,6 +492,10 @@ bool ObjectDictionary::ChangeKey( void* object, float newKey )
 	int closest;
 	entry_t* entry;
 	entry_t* dest;
+
+    if (std::isnan(newKey)) {
+        return false;
+    }
 
 	index = FindObjectInCache( object );
 	if ( index < 0 )

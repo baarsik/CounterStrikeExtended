@@ -209,8 +209,6 @@ TYPEDESCRIPTION	CHGrunt::m_SaveData[] =
 	DEFINE_FIELD( CHGrunt, m_iSentence, FIELD_INTEGER ),
 };
 
-IMPLEMENT_SAVERESTORE( CHGrunt, CSquadMonster );
-
 const char *CHGrunt::pGruntSentences[] = 
 {
 	"HG_GREN", // grenade scared grunt
@@ -233,6 +231,9 @@ enum
 	HGRUNT_SENT_CHARGE,
 	HGRUNT_SENT_TAUNT,
 } HGRUNT_SENTENCE_TYPES;
+
+IMPLEMENT_SAVERESTORE_CHECKED(CHGrunt, CSquadMonster,
+    m_iSentence = CheckedSavedIndex(m_iSentence, ARRAYSIZE(pGruntSentences), HGRUNT_SENT_NONE))
 
 //=========================================================
 // Speak Sentence - say your cued up sentence.
@@ -2482,7 +2483,7 @@ void CDeadHGrunt :: Spawn( void )
 	pev->sequence		= 0;
 	m_bloodColor		= BLOOD_COLOR_RED;
 
-	pev->sequence = LookupSequence( m_szPoses[m_iPose] );
+	pev->sequence = m_iPose >= 0 && m_iPose < ARRAYSIZE(m_szPoses) ? LookupSequence( m_szPoses[m_iPose] ) : -1;
 
 	if (pev->sequence == -1)
 	{

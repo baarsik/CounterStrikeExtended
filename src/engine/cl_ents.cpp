@@ -20,6 +20,7 @@
 extern word* host_basepal;
 #endif
 
+#include <climits>
 #include <cstdio>
 
 #include "buildslave_assert.h"
@@ -416,10 +417,6 @@ void CL_FlushEntityPacket( qboolean needbitencodingframe )
 	ppentity = DELTA_LookupRegistration( "entity_state_t" );
 	ppcustom = DELTA_LookupRegistration( "custom_entity_state_t" );
 
-#if defined( _WIN32 )
-	ASSERT_AT( ppentity && *ppentity && ppcustom && *ppcustom && ppplayer && *ppplayer, 333 );
-#endif
-
 	Con_NXPrintf( &np, "WARNING:  CL_FlushEntityPacket" );
 
 	Q_memset( &olde, 0, sizeof( olde ) );
@@ -472,6 +469,28 @@ void CL_FlushEntityPacket( qboolean needbitencodingframe )
 		MSG_EndBitReading( &net_message );
 }
 
+// The packet array holds the announced number of entities. A packet that contains more, such as one that inherits
+// stale entities from the old frame, moves to the largest array.
+static void CL_ReservePacketEntity( packet_entities_t* pack, int* capacity, int index )
+{
+    if ( index < *capacity )
+    {
+        return;
+    }
+
+    if ( index >= MAX_PACKET_ENTITIES )
+    {
+        Host_EndGame( "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES" );
+        return;
+    }
+
+    auto* largest = static_cast<entity_state_t*>( Mem_ZeroMalloc( sizeof( entity_state_t ) * MAX_PACKET_ENTITIES ) );
+    Q_memcpy( largest, pack->entities, sizeof( entity_state_t ) * *capacity );
+    Mem_Free( pack->entities );
+    pack->entities = largest;
+    *capacity = MAX_PACKET_ENTITIES;
+}
+
 /*
 ==================
 CL_ParsePacketEntities
@@ -482,7 +501,10 @@ rest of the data stream.
 */
 void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 {
+    // Above every entity number, so an exhausted old frame never matches a received one.
+    constexpr int NO_OLD_ENTITY = INT_MAX;
 	int count, from, bits;
+    int capacity;
 	int oldindex, newindex;
 	int newnum, oldnum;
 	int numbase = 0;
@@ -501,10 +523,6 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 	ppplayer = DELTA_LookupRegistration( "entity_state_player_t" );
 	ppcustom = DELTA_LookupRegistration( "custom_entity_state_t" );
 
-#if defined( _WIN32 )
-	ASSERT_AT( ppentity && *ppentity && ppcustom && *ppcustom && ppplayer && *ppplayer, 929 );
-#endif
-
 	if ( cls.signon == 1 )
 	{
 		// We are done with signon sequence.
@@ -517,10 +535,19 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 	newp = &frame->packet_entities;
 
 	count = MSG_ReadShort();
+    if ( count < 0 )
+    {
+        count = 0;
+    }
+    else if ( count > MAX_PACKET_ENTITIES )
+    {
+        count = MAX_PACKET_ENTITIES;
+    }
+    capacity = count > 0 ? count : 1;
 
 	if ( newp->entities )
 		Mem_Free( newp->entities );
-	newp->entities = (entity_state_t*)Mem_ZeroMalloc( sizeof( entity_state_t ) * ( count < 1 ? 1 : count ) );
+	newp->entities = (entity_state_t*)Mem_ZeroMalloc( sizeof( entity_state_t ) * capacity );
 	newp->num_entities = count;
 	Q_memset( newp->flags, 0, sizeof( newp->flags ) );
 
@@ -581,10 +608,10 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 		else
 			newnum = MSG_ReadBits( 16 );
 
-		if ( !newnum )
+		if ( !newnum || msg_badread )
 			break; // done
 
-		oldnum = oldindex < oldp->num_entities ? oldp->entities[oldindex].number : 9999;
+		oldnum = oldindex < oldp->num_entities ? oldp->entities[oldindex].number : NO_OLD_ENTITY;
 
 		while ( newnum > oldnum )
 		{
@@ -598,11 +625,10 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 
 //Con_Printf ("copy %i\n", oldp->entities[oldindex].number);
 			// copy one of the old entities over to the new packet unchanged
-			if ( newindex >= MAX_PACKET_ENTITIES )
-				Host_EndGame( "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES" );
+            CL_ReservePacketEntity( newp, &capacity, newindex );
 			newp->entities[newindex++] = oldp->entities[oldindex++];
 
-			oldnum = oldindex < oldp->num_entities ? oldp->entities[oldindex].number : 9999;
+			oldnum = oldindex < oldp->num_entities ? oldp->entities[oldindex].number : NO_OLD_ENTITY;
 		}
 
 		if ( newnum < oldnum )
@@ -621,17 +647,27 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 			}
 
 //Con_Printf ("copy %i\n", oldnum);
-			if ( newindex >= MAX_PACKET_ENTITIES )
-				Host_EndGame( "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES" );
-
-			if ( newbl )
-				baseline = &cl.instanced_baseline[newblindex];
-			else if ( offset )
-				baseline = &newp->entities[newindex - offset];
-			else
-				baseline = &cl_entities[newnum].baseline;
+            CL_ReservePacketEntity( newp, &capacity, newindex );
 
 			CL_EntityNum( newnum );
+
+			if ( newbl )
+			{
+				baseline = &cl.instanced_baseline[newblindex];
+			}
+			else if ( offset )
+			{
+                if ( offset > newindex )
+                {
+                    Host_EndGame( "CL_ParsePacketEntities: bad baseline offset\n" );
+                    return;
+                }
+				baseline = &newp->entities[newindex - offset];
+			}
+			else
+			{
+				baseline = &cl_entities[newnum].baseline;
+			}
 
 			state = &newp->entities[newindex];
 			pdesc = custom ? *ppcustom : ( CL_IsPlayerIndex( newnum ) ? *ppplayer : *ppentity );
@@ -644,8 +680,8 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 
 			if ( cl_needinstanced.value && newnum > cl.highentity && !newbl )
 			{
-				Con_DPrintf( "Non-instanced %i %s without baseline\n", newnum,
-					state->modelindex ? cl.model_precache[state->modelindex]->name : "?" );
+                const model_t* model = CL_GetModelByIndex( state->modelindex );
+				Con_DPrintf( "Non-instanced %i %s without baseline\n", newnum, model ? model->name : "?" );
 			}
 
 			if ( !full || !cls.passive )
@@ -668,6 +704,7 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 				continue;
 			}
 
+            CL_ReservePacketEntity( newp, &capacity, newindex );
 			state = &newp->entities[newindex];
 			pdesc = custom ? *ppcustom : ( CL_IsPlayerIndex( newnum ) ? *ppplayer : *ppentity );
 			bits = DELTA_ParseDelta( (byte*)&oldp->entities[oldindex], (byte*)state, pdesc, sizeof( entity_state_t ) );
@@ -684,8 +721,7 @@ void CL_ParsePacketEntities( qboolean delta, int* playerbits )
 	// copy all the rest of the entities from the old packet
 	while ( oldindex < oldp->num_entities )
 	{
-		if ( newindex >= MAX_PACKET_ENTITIES )
-			Host_EndGame( "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES" );
+        CL_ReservePacketEntity( newp, &capacity, newindex );
 		newp->entities[newindex++] = oldp->entities[oldindex++];
 	}
 
@@ -719,10 +755,6 @@ void CL_ParseClientdata()
 
 	ppdelta = DELTA_LookupRegistration( "clientdata_t" );
 	ppweapon = DELTA_LookupRegistration( "weapon_data_t" );
-
-#if defined( _WIN32 )
-	ASSERT_AT( ppdelta != NULL && *ppdelta != NULL && ppweapon != NULL && *ppweapon != NULL, 738 );
-#endif
 
 	Q_memset( &nullcd, 0, sizeof( nullcd ) );
 
@@ -797,7 +829,7 @@ void CL_ParseClientdata()
 
 	Q_memset( &nullwd, 0, sizeof( nullwd ) );
 
-	while ( MSG_ReadBits( 1 ) )
+	while ( MSG_ReadBits( 1 ) && !msg_badread )
 	{
 		i = MSG_ReadBits( 6 );
 		if ( fromframe )
@@ -924,7 +956,7 @@ void CL_SetUpPlayerPrediction( qboolean, qboolean bIncludeLocalClient )
 
 		pplayer->movetype = state->movetype;
 		pplayer->solid = state->solid;
-		pplayer->usehull = state->usehull;
+		pplayer->usehull = CL_ValidPlayerHull( state->usehull );
 		pplayer->active = TRUE;
 
 		// note that the local player is special, since he moves locally
@@ -983,6 +1015,12 @@ void CL_SetSolidPlayers( int playernum )
 
 		if ( !pplayer->solid )
 			continue;
+
+        if ( pmove->numphysent >= MAX_PHYSENTS )
+        {
+            Con_DPrintf( "CL_SetSolidPlayers:  pmove->numphysent >= MAX_PHYSENTS\n" );
+            break;
+        }
 
 		state = &frame->playerstate[j];
 		pent = &pmove->physents[pmove->numphysent];
@@ -1311,7 +1349,13 @@ static void CL_MoveAiments()
 	{
 		ent = cl_visedicts[i];
 		if ( ent->curstate.aiment && ent->curstate.movetype == MOVETYPE_FOLLOW )
-			VectorCopy( cl_entities[ent->curstate.aiment].origin, ent->origin );
+		{
+            const cl_entity_t* target = CL_GetEntityIfValid( ent->curstate.aiment );
+            if ( target )
+            {
+                VectorCopy( target->origin, ent->origin );
+            }
+		}
 	}
 }
 
@@ -1549,10 +1593,13 @@ void CL_AddModelEffects( int keynum, cl_entity_t* ent, model_s* model )
 
 void CL_LinkCustomEntity( cl_entity_t* ent, entity_state_t* state )
 {
-	ent->curstate.movetype = state->modelindex;
+    if ( ent->model->type != mod_sprite )
+    {
+        Con_DPrintf( "Bad model on beam %i ( not sprite )\n", ent->index );
+        return;
+    }
 
-	if ( ent->model->type != mod_sprite )
-		Sys_Error( "Bad model on beam ( not sprite ) " );
+	ent->curstate.movetype = state->modelindex;
 
 	ent->prevstate = ent->curstate;
 	ent->latched.prevsequence = ent->curstate.sequence;

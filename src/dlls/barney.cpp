@@ -835,7 +835,7 @@ void CDeadBarney :: Spawn( )
 	pev->sequence		= 0;
 	m_bloodColor		= BLOOD_COLOR_RED;
 
-	pev->sequence = LookupSequence( m_szPoses[m_iPose] );
+	pev->sequence = m_iPose >= 0 && m_iPose < ARRAYSIZE(m_szPoses) ? LookupSequence( m_szPoses[m_iPose] ) : -1;
 	if (pev->sequence == -1)
 	{
 		ALERT ( at_console, "Dead barney with bad pose\n" );

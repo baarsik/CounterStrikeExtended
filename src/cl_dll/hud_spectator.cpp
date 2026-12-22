@@ -234,6 +234,14 @@ void UTIL_StringToVector( float * pVector, const char *pString )
 	}
 }
 
+// The engine fills the whole buffer for the longest tokens, which leaves no room for a terminator.
+static char *ParseFileToken( char *data, char (&token)[1024] )
+{
+    data = gEngfuncs.COM_ParseFile( data, token );
+    token[sizeof( token ) - 1] = '\0';
+    return data;
+}
+
 int UTIL_FindEntityInMap(char * name, float * origin, float * angle)
 {
     int found = 0;
@@ -250,7 +258,7 @@ int UTIL_FindEntityInMap(char * name, float * origin, float * angle)
 
 	while (data)
 	{
-		data = gEngfuncs.COM_ParseFile(data, token);
+		data = ParseFileToken(data, token);
 		
 		if ( (token[0] == '}') ||  (token[0]==0) )
 			break;
@@ -272,7 +280,7 @@ int UTIL_FindEntityInMap(char * name, float * origin, float * angle)
 		while ( 1 )
 		{	
 			// parse key
-			data = gEngfuncs.COM_ParseFile(data, token);
+			data = ParseFileToken(data, token);
 			if (token[0] == '}')
 				break; // finish parsing this entity
 
@@ -282,7 +290,8 @@ int UTIL_FindEntityInMap(char * name, float * origin, float * angle)
 				return 0;
 			};
 			
-			strcpy (keyname, token);
+			strncpy( keyname, token, sizeof( keyname ) - 1 );
+            keyname[sizeof( keyname ) - 1] = '\0';
 
 			// another hack to fix keynames with trailing spaces
             size_t n = strlen(keyname);
@@ -293,7 +302,7 @@ int UTIL_FindEntityInMap(char * name, float * origin, float * angle)
 			}
 			
 			// parse value	
-			data = gEngfuncs.COM_ParseFile(data, token);
+			data = ParseFileToken(data, token);
 			if (!data)
 			{	
 				gEngfuncs.Con_DPrintf("UTIL_FindEntityInMap: EOF without closing brace\n");
@@ -968,9 +977,9 @@ void CHudSpectator::FindPlayer(const char *name)
 	// if we are NOT in HLTV mode, spectator targets are set on server
 	if ( !gEngfuncs.IsSpectateOnly() )
 	{
-		char cmdstring[32];
+		char cmdstring[MAX_COMMAND_SIZE];
 		// forward command to server
-		sprintf(cmdstring,"follow %s",name);
+		snprintf(cmdstring,sizeof(cmdstring),"follow %s",name);
 		gEngfuncs.pfnServerCmd(cmdstring);
 		return;
 	}
@@ -1306,7 +1315,7 @@ bool CHudSpectator::ParseOverviewFile( )
 	
 	while (true)
 	{
-		pfile = gEngfuncs.COM_ParseFile(pfile, token);
+		pfile = ParseFileToken(pfile, token);
 
 		if (!pfile)
 			break;
@@ -1314,45 +1323,45 @@ bool CHudSpectator::ParseOverviewFile( )
 		if ( !stricmp( token, "global" ) )
 		{
 			// parse the global data
-			pfile = gEngfuncs.COM_ParseFile(pfile, token);
+			pfile = ParseFileToken(pfile, token);
 			if ( stricmp( token, "{" ) ) 
 			{
 				gEngfuncs.Con_Printf("Error parsing overview file %s. (expected { )\n", filename );
 				return false;
 			}
 
-			pfile = gEngfuncs.COM_ParseFile(pfile,token);
+			pfile = ParseFileToken(pfile,token);
 
 			while (stricmp( token, "}") )
 			{
 				if ( !stricmp( token, "zoom" ) )
 				{
-					pfile = gEngfuncs.COM_ParseFile(pfile,token);
+					pfile = ParseFileToken(pfile,token);
 					m_OverviewData.zoom = atof( token );
 				} 
 				else if ( !stricmp( token, "origin" ) )
 				{
-					pfile = gEngfuncs.COM_ParseFile(pfile, token); 
+					pfile = ParseFileToken(pfile, token); 
 					m_OverviewData.origin[0] = atof( token );
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					m_OverviewData.origin[1] = atof( token );
-					pfile = gEngfuncs.COM_ParseFile(pfile, token); 
+					pfile = ParseFileToken(pfile, token); 
 					m_OverviewData.origin[2] = atof( token );
 				}
 				else if ( !stricmp( token, "rotated" ) )
 				{
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					m_OverviewData.rotated = atoi( token );
 				}
 				else if ( !stricmp( token, "inset" ) )
 				{
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					m_OverviewData.insetWindowX = atof( token );
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					m_OverviewData.insetWindowY = atof( token );
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					m_OverviewData.insetWindowWidth = atof( token );
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					m_OverviewData.insetWindowHeight = atof( token );
 
 				}
@@ -1362,7 +1371,7 @@ bool CHudSpectator::ParseOverviewFile( )
 					return false;
 				}
 
-				pfile = gEngfuncs.COM_ParseFile(pfile,token); // parse next token
+				pfile = ParseFileToken(pfile,token); // parse next token
 
 			}
 		}
@@ -1376,7 +1385,7 @@ bool CHudSpectator::ParseOverviewFile( )
 				return false;
 			}
 
-			pfile = gEngfuncs.COM_ParseFile(pfile,token);
+			pfile = ParseFileToken(pfile,token);
 
 				
 			if ( stricmp( token, "{" ) ) 
@@ -1385,20 +1394,20 @@ bool CHudSpectator::ParseOverviewFile( )
 				return false;
 			}
 
-			pfile = gEngfuncs.COM_ParseFile(pfile,token);
+			pfile = ParseFileToken(pfile,token);
 
 			while (stricmp( token, "}") )
 			{
 				if ( !stricmp( token, "image" ) )
 				{
-					pfile = gEngfuncs.COM_ParseFile(pfile,token);
+					pfile = ParseFileToken(pfile,token);
 					char *layerImage = m_OverviewData.layersImages[ m_OverviewData.layers ];
 					strncpy( layerImage, token, sizeof( m_OverviewData.layersImages[0] ) - 1 );
 					layerImage[sizeof( m_OverviewData.layersImages[0] ) - 1] = '\0';
 				} 
 				else if ( !stricmp( token, "height" ) )
 				{
-					pfile = gEngfuncs.COM_ParseFile(pfile,token); 
+					pfile = ParseFileToken(pfile,token); 
 					height = atof(token);
 					m_OverviewData.layersHeights[ m_OverviewData.layers ] = height;
 				}
@@ -1408,7 +1417,7 @@ bool CHudSpectator::ParseOverviewFile( )
 					return false;
 				}
 
-				pfile = gEngfuncs.COM_ParseFile(pfile,token); // parse next token
+				pfile = ParseFileToken(pfile,token); // parse next token
 			}
 
 			m_OverviewData.layers++;

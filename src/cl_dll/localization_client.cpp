@@ -86,15 +86,15 @@ std::string HudTextSource::Render() const {
     char text[TextMessageBytes];
     if (presentation == Presentation::VoiceStatus) {
         char status[TextMessageBytes];
-        safe_sprintf(status, sizeof(status), expanded[0].c_str(), expanded[1].c_str());
+        FormatHudText(status, sizeof(status), expanded[0].c_str(), {expanded[1].c_str(), "", "", ""});
         if (expanded[VoiceExplanationIndex].empty()) {
             safe_sprintf(text, sizeof(text), "** %s\n", status);
         } else {
             safe_sprintf(text, sizeof(text), "** %s %s\n", status, expanded[VoiceExplanationIndex].c_str());
         }
     } else {
-        safe_sprintf(text, sizeof(text), expanded[0].c_str(), expanded[1].c_str(), expanded[2].c_str(),
-            expanded[3].c_str(), expanded[4].c_str());
+        FormatHudText(text, sizeof(text), expanded[0].c_str(), {expanded[1].c_str(), expanded[2].c_str(),
+            expanded[3].c_str(), expanded[4].c_str()});
     }
     const char* sources[]{expanded[0].c_str(), expanded[1].c_str(), expanded[2].c_str(),
         expanded[3].c_str(), expanded[4].c_str()};

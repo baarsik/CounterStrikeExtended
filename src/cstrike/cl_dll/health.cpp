@@ -620,7 +620,7 @@ int CHudHealth::MsgFunc_ClCorpse(const char *, int size, void *buffer)
 	}
 	else if (team == 2)
 	{
-        if (player <= MAX_PLAYERS && g_PlayerExtraInfo[player].vip)
+        if (player >= 0 && player <= MAX_PLAYERS && g_PlayerExtraInfo[player].vip)
         {
 			strcpy(model, "models/player/vip/vip.mdl");
         }

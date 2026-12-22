@@ -18,6 +18,15 @@ unsigned int InfoStringCapacity(std::size_t length, unsigned int minimum) {
     return static_cast<unsigned int>(required < minimum ? minimum : required);
 }
 
+constexpr std::size_t TokenBytes = 512;
+
+// Stores the characters that fit in a key or value buffer; the rest of an oversized token is still stepped over.
+void AppendCharacter(char*& cursor, const char (&buffer)[TokenBytes], char character) {
+    if (cursor < buffer + TokenBytes - 1) {
+        *cursor++ = character;
+    }
+}
+
 } // namespace
 
 InfoString::InfoString()
@@ -133,9 +142,9 @@ char* InfoString::GetString()
 
 char* InfoString::ValueForKey( const char* key )
 {
-	static char value[4][512];
+	static char value[4][TokenBytes];
 	static int valueindex;
-	char pkey[512];
+	char pkey[TokenBytes];
 	char* s;
 	char* out;
 	char* pk;
@@ -158,7 +167,7 @@ char* InfoString::ValueForKey( const char* key )
 
 			do
 			{
-				*pk++ = *s++;
+                AppendCharacter(pk, pkey, *s++);
 				if ( *s == 0 )
 					return (char*)"";
 			}
@@ -170,8 +179,9 @@ char* InfoString::ValueForKey( const char* key )
 		dst = out;
 		if ( *s != '\\' )
 		{
-			while ( *s != 0 && *s != '\\' )
-				*dst++ = *s++;
+            while (*s != 0 && *s != '\\') {
+                AppendCharacter(dst, value[valueindex], *s++);
+            }
 		}
 
 		*dst = 0;
@@ -187,8 +197,8 @@ char* InfoString::ValueForKey( const char* key )
 
 bool InfoString::RemoveKey( const char* key )
 {
-	char pkey[512];
-	char value[512];
+	char pkey[TokenBytes];
+	char value[TokenBytes];
 	char* s;
 	char* start;
 	char* pk;
@@ -216,7 +226,7 @@ bool InfoString::RemoveKey( const char* key )
 				pk = pkey;
 				do
 				{
-					*pk++ = *s++;
+                    AppendCharacter(pk, pkey, *s++);
 					if ( *s == 0 )
 						return false;
 				}
@@ -231,7 +241,7 @@ bool InfoString::RemoveKey( const char* key )
 			pk = pkey;
 			do
 			{
-				*pk++ = *s++;
+                AppendCharacter(pk, pkey, *s++);
 				if ( *s == 0 )
 					return false;
 			}
@@ -243,19 +253,16 @@ bool InfoString::RemoveKey( const char* key )
 		dst = value;
 		if ( *s != '\\' )
 		{
-			while ( *s != 0 && *s != '\\' )
-				*dst++ = *s++;
+            while (*s != 0 && *s != '\\') {
+                AppendCharacter(dst, value, *s++);
+            }
 		}
 
 		*dst = 0;
 		if ( !strcmp( key, pkey ) )
 		{
-#if INTPTR_MAX > INT32_MAX
             // Removing a key shifts the remaining suffix within this same buffer.
             memmove(start, s, strlen(s) + 1);
-#else
-			strcpy( start, s );
-#endif
 			return true;
 		}
 
@@ -387,8 +394,10 @@ bool InfoString::SetValueForStarKey( const char* key, const char* value )
 		unsigned char c;
 
 		c = (unsigned char)( *v & 127 );
+        // A high-bit character must not turn into a separator and start another key.
+        const bool newSeparator = c == '\\' && *v != '\\';
 		v++;
-		if ( c > 13 )
+		if ( c > 13 && !newSeparator )
 			*dst++ = (char)c;
 	}
 

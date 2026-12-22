@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -290,6 +291,9 @@ void BSPModel::SetPVS( vec_t* point )
 	mleaf_t* leaf;
 
 	leaf = PointInLeaf( point );
+    if (leaf == NULL) {
+        return;
+    }
 	if ( currentLeaf != leaf )
 	{
 		PVSMark( LeafPVS( leaf ) );
@@ -329,7 +333,7 @@ int PM_HullPointContents( hull_t* hull, int num, vec_t* p )
 	}
 }
 
-bool BSPModel::LoadLeafs( lump_t* l )
+bool BSPModel::LoadLeafs( lump_t* l, int visibilityBytes )
 {
 	dleaf_t* in;
 	mleaf_t* out;
@@ -364,11 +368,11 @@ bool BSPModel::LoadLeafs( lump_t* l )
 		}
 
 		out->contents = LittleLong( in->contents );
-		out->firstmarksurface = &model.marksurfaces[in->firstmarksurface];
+		out->firstmarksurface = model.marksurfaces != NULL ? &model.marksurfaces[in->firstmarksurface] : NULL;
 		out->nummarksurfaces = (short)LittleShort( in->nummarksurfaces );
 
 		visofs = LittleLong( in->visofs );
-		if ( visofs == -1 )
+		if ( visofs < 0 || visofs >= visibilityBytes )
 			out->compressed_vis = NULL;
 		else
 			out->compressed_vis = model.visdata + visofs;
@@ -381,14 +385,22 @@ bool BSPModel::LoadLeafs( lump_t* l )
 	return true;
 }
 
+// CheckMap refuses maps whose nodes do not form a tree, so this visits each node once.
 void BSPModel::SetParent( mnode_t* node, mnode_t* parent )
 {
 	node->parent = parent;
-	if ( node->contents < 0 )
-		return;
-
-	SetParent( node->children[0], node );
-	SetParent( node->children[1], node );
+    std::vector<mnode_t*> pending{node};
+    while (!pending.empty()) {
+        mnode_t* current = pending.back();
+        pending.pop_back();
+        if (current->contents < 0) {
+            continue;
+        }
+        for (mnode_t* child : current->children) {
+            child->parent = current;
+            pending.push_back(child);
+        }
+    }
 }
 
 bool BSPModel::LoadNodes( lump_t* l )
@@ -549,7 +561,7 @@ mleaf_t* BSPModel::PointInLeaf( vec_t* p )
 	node = model.nodes;
 	if ( node == NULL )
 	{
-		m_System->Errorf( "BSPModel::PointInLeaf: bad model, no leafs." );
+		m_System->Printf( "WARNING! BSPModel::PointInLeaf: bad model, no leafs.\n" );
 		return NULL;
 	}
 
@@ -652,6 +664,10 @@ bool BSPModel::InPVS( vec_t* point )
 {
 	vec_t mins[3];
 	vec_t maxs[3];
+
+    if (model.nodes == NULL) {
+        return false;
+    }
 
 	mins[0] = point[0] - 32.0f;
 	maxs[0] = point[0] + 32.0f;
@@ -1109,13 +1125,13 @@ bool BSPModel::LoadEntities( lump_t* l )
 	ents[l->filelen] = '\0';
 
 	data = COM_Parse( ents );
-	if ( *data == 0 || com_token[0] == '}' )
+	if ( data == NULL || *data == 0 || com_token[0] == '}' )
 		return true;
 
 	while ( strcmp( com_token, "wad" ) != 0 )
 	{
 		data = COM_Parse( data );
-		if ( *data == 0 || com_token[0] == '}' )
+		if ( data == NULL || *data == 0 || com_token[0] == '}' )
 			return true;
 	}
 
@@ -1150,7 +1166,7 @@ bool BSPModel::LoadLighting( lump_t* l )
 	return true;
 }
 
-bool BSPModel::LoadFaces( lump_t* l )
+bool BSPModel::LoadFaces( lump_t* l, int lightingBytes )
 {
 	unsigned int filelen;
 	dface_t* in;
@@ -1189,7 +1205,7 @@ bool BSPModel::LoadFaces( lump_t* l )
 		if ( (unsigned short)LittleShort( in->side ) != 0 )
 			out->flags |= SURF_PLANEBACK;
 
-		out->plane = &model.planes[planenum];
+		out->plane = &model.planes[(unsigned short)planenum];
 		// The texture name is read through the texinfo below
 		const int texinfo = (short)LittleShort( in->texinfo );
 		if ( texinfo < 0 || texinfo >= model.numtexinfo )
@@ -1205,7 +1221,7 @@ bool BSPModel::LoadFaces( lump_t* l )
 		out->styles[3] = in->styles[3];
 
 		lightofs = LittleLong( in->lightofs );
-		if ( lightofs == -1 )
+		if ( lightofs < 0 || lightofs >= lightingBytes )
 			out->samples = NULL;
 		else
 			out->samples = (color24*)( (unsigned char*)model.lightdata + lightofs );
@@ -1463,6 +1479,205 @@ bool BSPModel::LoadTexinfo( lump_t* l )
 	return true;
 }
 
+static bool InRange(std::int64_t first, std::int64_t count, std::int64_t capacity) {
+    return first >= 0 && count >= 0 && first <= capacity && count <= capacity - first;
+}
+
+template <class T> static T LumpRecord(const unsigned char* base, const lump_t& lump, int index) {
+    T record;
+    memcpy(&record, base + lump.fileofs + static_cast<std::size_t>(index) * sizeof(T), sizeof(T));
+    return record;
+}
+
+static const char* CheckTextures(const unsigned char* base, const lump_t& lump) {
+    constexpr int NoTexture = -1;
+    // Keeps the size of the four mip levels inside an int.
+    constexpr std::int64_t MaximumTexturePixels = 1 << 24;
+    if (lump.filelen == 0) {
+        return nullptr;
+    }
+    if (lump.filelen < static_cast<int>(sizeof(int))) {
+        return "truncated texture directory";
+    }
+    const int count = LittleLong(LumpRecord<int>(base, lump, 0));
+    if (count < 0 || !InRange(sizeof(int), static_cast<std::int64_t>(count) * sizeof(int), lump.filelen)) {
+        return "invalid texture directory";
+    }
+    for (int index = 0; index < count; ++index) {
+        const int offset = LittleLong(LumpRecord<int>(base, lump, index + 1));
+        if (offset == NoTexture) {
+            continue;
+        }
+        if (!InRange(offset, sizeof(miptex_t), lump.filelen)) {
+            return "texture outside lump";
+        }
+        miptex_t texture;
+        memcpy(&texture, base + lump.fileofs + offset, sizeof(texture));
+        const std::int64_t width = static_cast<unsigned int>(LittleLong(texture.width));
+        const std::int64_t height = static_cast<unsigned int>(LittleLong(texture.height));
+        if (width > MaximumTexturePixels || height > MaximumTexturePixels || width * height > MaximumTexturePixels) {
+            return "oversized texture";
+        }
+    }
+    return nullptr;
+}
+
+// Every node may have one parent at most, so the nodes below a root form a tree unless some of them form a ring.
+static const char* CheckNodeTree(const std::vector<dnode_t>& nodes) {
+    // Tracing and visibility tests recurse once per level.
+    constexpr int MaximumNodeDepth = 2048;
+    struct Entry {
+        int node;
+        int depth;
+    };
+    std::vector<bool> hasParent(nodes.size(), false);
+    for (const dnode_t& node : nodes) {
+        for (const short child : node.children) {
+            if (child < 0) {
+                continue;
+            }
+            if (hasParent[static_cast<std::size_t>(child)]) {
+                return "node with two parents";
+            }
+            hasParent[static_cast<std::size_t>(child)] = true;
+        }
+    }
+
+    std::vector<Entry> pending;
+    for (std::size_t root = 0; root < nodes.size(); ++root) {
+        if (!hasParent[root]) {
+            pending.push_back({static_cast<int>(root), 1});
+        }
+    }
+    std::size_t visited = 0;
+    while (!pending.empty()) {
+        const Entry entry = pending.back();
+        pending.pop_back();
+        ++visited;
+        if (entry.depth > MaximumNodeDepth) {
+            return "node tree too deep";
+        }
+        for (const short child : nodes[static_cast<std::size_t>(entry.node)].children) {
+            if (child >= 0) {
+                pending.push_back({child, entry.depth + 1});
+            }
+        }
+    }
+    return visited == nodes.size() ? nullptr : "cyclic nodes";
+}
+
+// Checks everything the loaders index or allocate by. The lump table is already in host byte order.
+static const char* CheckMap(const unsigned char* base, int length, const lump_t* lumps, bool minimal,
+    int maximumVisibleLeafs) {
+    constexpr std::size_t RecordSizes[HEADER_LUMPS] = {1, sizeof(dplane_t), 1, sizeof(dvertex_t), 1, sizeof(dnode_t),
+        sizeof(texinfo_t), sizeof(dface_t), 1, sizeof(dclipnode_t), sizeof(dleaf_t), sizeof(unsigned short),
+        sizeof(dedge_t), sizeof(int), sizeof(dmodel_t)};
+    int counts[HEADER_LUMPS];
+    for (int index = 0; index < HEADER_LUMPS; ++index) {
+        const int recordSize = static_cast<int>(RecordSizes[index]);
+        if (!InRange(lumps[index].fileofs, lumps[index].filelen, length)) {
+            return "lump outside file";
+        }
+        if (lumps[index].filelen % recordSize != 0) {
+            return "partial lump record";
+        }
+        counts[index] = lumps[index].filelen / recordSize;
+    }
+    if (counts[LUMP_NODES] == 0 || counts[LUMP_LEAFS] == 0) {
+        return "no nodes or leafs";
+    }
+
+    for (int index = 0; index < counts[LUMP_LEAFS]; ++index) {
+        const dleaf_t leaf = LumpRecord<dleaf_t>(base, lumps[LUMP_LEAFS], index);
+        // Nodes and leafs share pointers; only negative contents, stored in 16 bits, mark a leaf.
+        const int contents = LittleLong(leaf.contents);
+        if (contents >= 0 || contents < INT16_MIN) {
+            return "invalid leaf contents";
+        }
+        if (!minimal && !InRange(static_cast<unsigned short>(LittleShort(leaf.firstmarksurface)),
+                            static_cast<unsigned short>(LittleShort(leaf.nummarksurfaces)),
+                            counts[LUMP_MARKSURFACES])) {
+            return "invalid leaf surfaces";
+        }
+    }
+
+    std::vector<dnode_t> nodes(static_cast<std::size_t>(counts[LUMP_NODES]));
+    for (int index = 0; index < counts[LUMP_NODES]; ++index) {
+        dnode_t& node = nodes[static_cast<std::size_t>(index)];
+        node = LumpRecord<dnode_t>(base, lumps[LUMP_NODES], index);
+        if (!InRange(LittleLong(node.planenum), 1, counts[LUMP_PLANES])) {
+            return "invalid node plane";
+        }
+        for (short& child : node.children) {
+            child = LittleShort(child);
+            if (child >= 0 ? child >= counts[LUMP_NODES] : ~child >= counts[LUMP_LEAFS]) {
+                return "invalid node child";
+            }
+        }
+    }
+    if (const char* error = CheckNodeTree(nodes)) {
+        return error;
+    }
+
+    if (counts[LUMP_MODELS] != 0) {
+        const dmodel_t world = LumpRecord<dmodel_t>(base, lumps[LUMP_MODELS], 0);
+        const int visibleLeafs = LittleLong(world.visleafs);
+        if (!InRange(LittleLong(world.headnode[0]), 1, counts[LUMP_NODES])) {
+            return "invalid world node";
+        }
+        if (visibleLeafs < 0 || visibleLeafs > maximumVisibleLeafs || visibleLeafs > counts[LUMP_LEAFS]) {
+            return "invalid visible leaf count";
+        }
+    } else if (counts[LUMP_LEAFS] > maximumVisibleLeafs) {
+        return "too many visible leafs";
+    }
+    if (minimal) {
+        return nullptr;
+    }
+
+    for (int index = 0; index < counts[LUMP_FACES]; ++index) {
+        const dface_t face = LumpRecord<dface_t>(base, lumps[LUMP_FACES], index);
+        if (!InRange(static_cast<unsigned short>(LittleShort(face.planenum)), 1, counts[LUMP_PLANES])) {
+            return "invalid face plane";
+        }
+    }
+    return CheckTextures(base, lumps[LUMP_TEXTURES]);
+}
+
+// Whether a compressed row ends inside the lump.
+static bool VisibilityRowComplete(const unsigned char* row, const unsigned char* end, int rowBytes) {
+    int decoded = 0;
+    while (decoded < rowBytes) {
+        if (row >= end) {
+            return false;
+        }
+        if (*row != 0) {
+            ++row;
+            ++decoded;
+            continue;
+        }
+        if (end - row < 2) {
+            return false;
+        }
+        decoded += row[1];
+        row += 2;
+    }
+    return true;
+}
+
+// A leaf without a usable row sees everything, like a leaf of a map that was compiled without visibility.
+// The leaf records include the solid leaf 0, which the visible leaf count leaves out.
+void BSPModel::DropTruncatedVisibility(int length, int leafRecords) {
+    const int rowBytes = (model.numleafs + BitsPerByte - 1) / BitsPerByte;
+    const unsigned char* end = model.visdata + length;
+    for (int i = 0; i < leafRecords; ++i) {
+        mleaf_t& leaf = model.leafs[i];
+        if (leaf.compressed_vis != NULL && !VisibilityRowComplete(leaf.compressed_vis, end, rowBytes)) {
+            leaf.compressed_vis = NULL;
+        }
+    }
+}
+
 // Errorf reports a fatal error and returns, so a failed load stops here instead of using what it could not load.
 bool BSPModel::FailLoad( unsigned int* buffer )
 {
@@ -1475,6 +1690,7 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 {
 	int ident;
 	int i;
+    constexpr int HeaderWords = 1 + HEADER_LUMPS * 2;
 	lump_t* lumps;
 	dmodel_t* sub;
 	int lastclip;
@@ -1485,20 +1701,23 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 	m_System->DPrintf( "Loading model: %s (%i kB)\n", name, length / 1024 );
 	model.needload = 0;
 
+    if (length < HeaderWords * static_cast<int>(sizeof(*buffer))) {
+        m_System->Printf("WARNING! BSPModel::Load: %s is too short.\n", model.name);
+        return FailLoad(buffer);
+    }
+
 	ident = LittleLong( (int)buffer[0] );
 	if ( ident == IDSPRITEHEADER || ident == IDSTUDIOHEADER || ident == IDPOLYHEADER )
 	{
 		m_System->Printf( "ERROR! BSPModel::Load: only .BSP models supported.\n" );
-		m_System->FreeFile( (unsigned char*)buffer );
-
-		return false;
+		return FailLoad( buffer );
 	}
 
 	model.type = mod_brush;
 	if ( ident != BSPVERSION )
 	{
-		m_System->Errorf(
-			"Mod_LoadBrushModel: %s has wrong version number (%i should be %i)",
+		m_System->Printf(
+			"WARNING! BSPModel::Load: %s has wrong version number (%i should be %i).\n",
 			model.name,
 			ident,
 			BSPVERSION );
@@ -1506,10 +1725,14 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 	}
 
 	mod_base = (unsigned char*)buffer;
-	for ( i = 0; i < 1 + HEADER_LUMPS * 2; i++ )
+	for ( i = 0; i < HeaderWords; i++ )
 		buffer[i] = (unsigned int)LittleLong( (int)buffer[i] );
 
 	lumps = (lump_t*)( buffer + 1 );
+    if (const char* error = CheckMap(mod_base, length, lumps, m_IsMinimal, MaximumVisibleLeaves)) {
+        m_System->Printf("WARNING! BSPModel::Load: %s in %s.\n", error, model.name);
+        return FailLoad(buffer);
+    }
 	if ( !m_IsMinimal )
 	{
 		if ( !LoadVertexes( &lumps[LUMP_VERTEXES] ) || !LoadEdges( &lumps[LUMP_EDGES] )
@@ -1527,14 +1750,14 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 
 	if ( !m_IsMinimal )
 	{
-		if ( !LoadTexinfo( &lumps[LUMP_TEXINFO] ) || !LoadFaces( &lumps[LUMP_FACES] )
+		if ( !LoadTexinfo( &lumps[LUMP_TEXINFO] ) || !LoadFaces( &lumps[LUMP_FACES], lumps[LUMP_LIGHTING].filelen )
 			|| !LoadMarksurfaces( &lumps[LUMP_MARKSURFACES] ) )
 		{
 			return FailLoad( buffer );
 		}
 	}
 
-	if ( !LoadVisibility( &lumps[LUMP_VISIBILITY] ) || !LoadLeafs( &lumps[LUMP_LEAFS] )
+	if ( !LoadVisibility( &lumps[LUMP_VISIBILITY] ) || !LoadLeafs( &lumps[LUMP_LEAFS], lumps[LUMP_VISIBILITY].filelen )
 		|| !LoadNodes( &lumps[LUMP_NODES] ) )
 	{
 		return FailLoad( buffer );
@@ -1551,6 +1774,9 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 	}
 
 	MakeHull0();
+    if (model.hulls[0].clipnodes == NULL) {
+        return FailLoad(buffer);
+    }
 
 	model.numframes = 2;
 	model.flags = 0;
@@ -1577,13 +1803,8 @@ bool BSPModel::LoadFromBuffer( unsigned int* buffer, int length, const char* nam
 		model.numleafs = sub->visleafs;
 	}
 
-	if ( model.numleafs < 0 || model.numleafs > MaximumVisibleLeaves )
-	{
-		m_System->Errorf( "BSPModel::LoadFromBuffer: %s has %i visible leafs (limit %i)", model.name, model.numleafs,
-			MaximumVisibleLeaves );
-		m_System->FreeFile( (unsigned char*)buffer );
-		return false;
-	}
+    DropTruncatedVisibility(lumps[LUMP_VISIBILITY].filelen,
+        lumps[LUMP_LEAFS].filelen / static_cast<int>(sizeof(dleaf_t)));
 
 	m_System->FreeFile( (unsigned char*)buffer );
 	return true;

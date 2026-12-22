@@ -923,7 +923,7 @@ void CSteam3Server::OnGSClientDenyHelper( client_t* client, EDenyReason reason, 
 		dropText = "Client dropped by server";
 		break;
 	}
-	SV_DropClient( client, false, dropText );
+    SV_DropClient( client, false, "%s", dropText );
 }
 
 void CSteam3Server::OnGSClientApprove( GSClientApprove_t* result )

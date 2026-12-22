@@ -2,6 +2,7 @@
 #define CSE_HL_LOCALIZATION_CLIENT_H
 
 #include "localization_service.h"
+#include "hud_text_format.h"
 #include <string>
 
 struct HudTextSource {

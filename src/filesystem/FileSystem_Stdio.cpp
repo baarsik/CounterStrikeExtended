@@ -72,17 +72,12 @@ void CFileSystem_Stdio::FS_fclose( FILE* fp )
 
 void CFileSystem_Stdio::FS_fseek( FILE* fp, long long pos, int seekType )
 {
+    // Seek positions come from file contents; a failed seek leaves the position unchanged on every platform.
 #ifdef _WIN32
-	int ret = fseek( fp, (long)pos, seekType );
+	(void)fseek( fp, (long)pos, seekType );
 #else
     const int legacyPosition = LegacyFileOffset32(pos);
-    const int ret = fseek(fp, static_cast<long>(legacyPosition), seekType);
-#endif
-#ifdef _WIN32
-	if ( ret != 0 )
-		_wassert( L"ret == 0", FILESYSTEM_STDIO_SOURCE, 147 );
-#else
-	(void)ret;
+    (void)fseek(fp, static_cast<long>(legacyPosition), seekType);
 #endif
 }
 
@@ -228,7 +223,7 @@ FILE* CFileSystem_Stdio::FS_fopen( const char* filename, const char* options, bo
 #ifdef _WIN32
 	(void)bFromCache;
 	if ( strchr( filename, '\n' ) || strchr( filename, '\r' ) )
-		_wassert( L"!strchr(filename, '\\n') && !strchr(filename, '\\r')", FILESYSTEM_STDIO_SOURCE, 115 );
+		return NULL;
 	return fopen( filename, options );
 #else
 	FILE* opened;

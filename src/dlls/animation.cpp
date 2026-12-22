@@ -57,12 +57,17 @@ extern globalvars_t				*gpGlobals;
 
 
 
+// Maps, saved games and failed lookups (-1) can set a sequence the model does not have.
+static bool SequenceExists(const studiohdr_t *header, int sequence) {
+    return header && sequence >= 0 && sequence < header->numseq;
+}
+
 int ExtractBbox( void *pmodel, int sequence, float *mins, float *maxs )
 {
 	studiohdr_t *pstudiohdr;
 	
 	pstudiohdr = (studiohdr_t *)pmodel;
-	if (! pstudiohdr)
+	if (!SequenceExists( pstudiohdr, sequence ))
 		return 0;
 
 	mstudioseqdesc_t	*pseqdesc;
@@ -234,7 +239,7 @@ void GetSequenceInfo( void *pmodel, entvars_t *pev, float *pflFrameRate, float *
 
 	mstudioseqdesc_t	*pseqdesc;
 
-	if (pev->sequence >= pstudiohdr->numseq)
+	if (!SequenceExists( pstudiohdr, pev->sequence ))
 	{
 		*pflFrameRate = 0.0;
 		*pflGroundSpeed = 0.0;
@@ -262,7 +267,7 @@ int GetSequenceFlags( void *pmodel, entvars_t *pev )
 	studiohdr_t *pstudiohdr;
 	
 	pstudiohdr = (studiohdr_t *)pmodel;
-	if ( !pstudiohdr || pev->sequence >= pstudiohdr->numseq )
+	if ( !SequenceExists( pstudiohdr, pev->sequence ) )
 		return 0;
 
 	mstudioseqdesc_t	*pseqdesc;
@@ -277,7 +282,7 @@ int GetAnimationEvent( void *pmodel, entvars_t *pev, MonsterEvent_t *pMonsterEve
 	studiohdr_t *pstudiohdr;
 	
 	pstudiohdr = (studiohdr_t *)pmodel;
-	if ( !pstudiohdr || pev->sequence >= pstudiohdr->numseq || !pMonsterEvent )
+	if ( !SequenceExists( pstudiohdr, pev->sequence ) || !pMonsterEvent )
 		return 0;
 
 	int events = 0;
@@ -379,7 +384,7 @@ float SetBlending( void *pmodel, entvars_t *pev, int iBlender, float flValue )
 	studiohdr_t *pstudiohdr;
 	
 	pstudiohdr = (studiohdr_t *)pmodel;
-	if (! pstudiohdr)
+	if (!SequenceExists( pstudiohdr, pev->sequence ))
 		return flValue;
 
 	mstudioseqdesc_t	*pseqdesc;
@@ -423,7 +428,7 @@ int FindTransition( void *pmodel, int iEndingAnim, int iGoalAnim, int *piDir )
 	studiohdr_t *pstudiohdr;
 	
 	pstudiohdr = (studiohdr_t *)pmodel;
-	if (! pstudiohdr)
+	if (!SequenceExists( pstudiohdr, iEndingAnim ) || !SequenceExists( pstudiohdr, iGoalAnim ))
 		return iGoalAnim;
 
 	mstudioseqdesc_t	*pseqdesc;
@@ -453,6 +458,13 @@ int FindTransition( void *pmodel, int iEndingAnim, int iGoalAnim, int *piDir )
 		*piDir = 1;
 		return iGoalAnim;
 	}
+
+    // Nodes count from 1; the model decides which ones its sequences use.
+    const int goalNode = pseqdesc[iGoalAnim].entrynode;
+    if (iEndNode < 1 || iEndNode > pstudiohdr->numtransitions || goalNode < 1
+        || goalNode > pstudiohdr->numtransitions) {
+        return iGoalAnim;
+    }
 
 	byte *pTransition = ((byte *)pstudiohdr + pstudiohdr->transitionindex);
 
@@ -493,12 +505,12 @@ void SetBodygroup( void *pmodel, entvars_t *pev, int iGroup, int iValue )
 	if (! pstudiohdr)
 		return;
 
-	if (iGroup > pstudiohdr->numbodyparts)
+	if (iGroup < 0 || iGroup >= pstudiohdr->numbodyparts)
 		return;
 
 	mstudiobodyparts_t *pbodypart = (mstudiobodyparts_t *)((byte *)pstudiohdr + pstudiohdr->bodypartindex) + iGroup;
 
-	if (iValue >= pbodypart->nummodels)
+	if (iValue >= pbodypart->nummodels || pbodypart->nummodels <= 0 || pbodypart->base <= 0)
 		return;
 
 	int iCurrent = (pev->body / pbodypart->base) % pbodypart->nummodels;
@@ -515,12 +527,12 @@ int GetBodygroup( void *pmodel, entvars_t *pev, int iGroup )
 	if (! pstudiohdr)
 		return 0;
 
-	if (iGroup > pstudiohdr->numbodyparts)
+	if (iGroup < 0 || iGroup >= pstudiohdr->numbodyparts)
 		return 0;
 
 	mstudiobodyparts_t *pbodypart = (mstudiobodyparts_t *)((byte *)pstudiohdr + pstudiohdr->bodypartindex) + iGroup;
 
-	if (pbodypart->nummodels <= 1)
+	if (pbodypart->nummodels <= 1 || pbodypart->base <= 0)
 		return 0;
 
 	int iCurrent = (pev->body / pbodypart->base) % pbodypart->nummodels;

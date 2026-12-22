@@ -320,6 +320,8 @@ int				SV_CreatePacketEntities( sv_delta_t type, client_t* client, packet_entiti
 void			SV_EmitEvents( client_t* client, packet_entities_t* packet, sizebuf_t* message );
 void			SV_WriteEntitiesToClient( client_t* client, sizebuf_t* message );
 void			SV_UpdateToReliableMessages();
+void			SV_ReserveReliableDatagram( int bytes );
+void			SV_BroadcastClientUpdate( client_t* client );
 void			SV_SendClientMessages();
 void			SV_ForceFullClientsUpdate();
 int				SV_FullUpdate_Internal();

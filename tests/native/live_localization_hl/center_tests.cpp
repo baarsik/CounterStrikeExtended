@@ -1,6 +1,7 @@
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -26,7 +27,8 @@ int replaced = 0;
 std::string center;
 float expiry = 22.0f;
 void CenterPrint(const char* text) { center = text; ++printed; }
-void ConsolePrint(const char*) {}
+std::string console;
+void ConsolePrint(const char* text) { console = text; }
 bool Replace(const char* expected, const char* replacement) {
     if (center != expected) { return false; }
     center = replacement;
@@ -134,6 +136,64 @@ void CheckLocalCenter(void (*produce)(), const char* title) {
     assert(center == "Polska wskazowka");
     assert(printed == initialPrints && expiry == 22.0f);
 }
+void CheckExpansion(int messageDestination, const char* format, const char* expected) {
+    destination = messageDestination;
+    packet[0] = format;
+    packet[1] = "one";
+    packet[2] = "%n%s%d";
+    packet[3] = "three";
+    packet[4] = "four";
+    CHudTextMessage hud;
+    hud.MsgFunc_TextMsg("TextMsg", 0, nullptr);
+    std::string actual = center;
+    if (messageDestination == HUD_PRINTTALK) {
+        actual = gHUD.m_SayText.text;
+    } else if (messageDestination != HUD_PRINTCENTER) {
+        actual = console;
+    }
+    const std::string marker = messageDestination == HUD_PRINTNOTIFY ? "\1" : "";
+    if (actual != marker + expected) {
+        fprintf(stderr, "destination %d, format \"%s\": got \"%s\"\n", messageDestination, format, actual.c_str());
+        abort();
+    }
+    for (const char*& field : packet) {
+        field = "";
+    }
+    destination = HUD_PRINTCENTER;
+}
+
+// Message formats come from the server, so only text arguments may be substituted.
+void CheckServerFormats() {
+    for (const int target : {HUD_PRINTNOTIFY, HUD_PRINTCONSOLE, HUD_PRINTTALK, HUD_PRINTCENTER}) {
+        CheckExpansion(target, "plain text\n", "plain text\n");
+        CheckExpansion(target, "%s killed %s with %s, %s", "one killed %n%s%d with three, four");
+        CheckExpansion(target, "%s1: %.2s|%-6s|%6s", "one1: %n|three |  four");
+        CheckExpansion(target, "health 100%% %s", "health 100% one");
+        CheckExpansion(target, "health 100%", "health 100%");
+        CheckExpansion(target, "%d %x %p %c %f %ls %*s", "%d %x %p %c %f %ls %*s");
+        CheckExpansion(target, "%n%hn%hhn%4$n", "%n%hn%hhn%4$n");
+        CheckExpansion(target, "%s%s%s%s[%s%s%s]", "one%n%s%dthreefour[]");
+        CheckExpansion(target, "%.99999999999999999999s", "one");
+        const int marker = target == HUD_PRINTNOTIFY ? 1 : 0;
+        CheckExpansion(target, "%99999999999999999999s", std::string(127 - marker, ' ').c_str());
+    }
+    titles["Muted"] = "%n%s%s%s%s%s%x";
+    titles["No_longer_hear_that_player"] = "%n";
+    gHUD.m_TextMessage.PrintLocalVoiceStatus("player %n", true);
+    assert(gHUD.m_SayText.text == "** %nplayer %n%x %n\n");
+
+    titles["REFRESHED"] = "%s";
+    packet[0] = "#REFRESHED";
+    packet[1] = "value";
+    CHudTextMessage hud;
+    hud.MsgFunc_TextMsg("TextMsg", 0, nullptr);
+    assert(center == "value");
+    titles["REFRESHED"] = "%n%s %s%s%s%s%d";
+    hud.RefreshLanguage();
+    assert(center == "%nvalue %d");
+    packet[0] = packet[1] = "";
+}
+
 int main() {
     engine.ReplaceCenterText = Replace;
     CHudTextMessage hud;
@@ -218,5 +278,6 @@ int main() {
     titles["LONG_PARAMETER"] = prefix + static_cast<char>(0xe9) + "x";
     hud.MsgFunc_TextMsg("TextMsg", 0, nullptr);
     assert(center == prefix + static_cast<char>(0xe9));
+    CheckServerFormats();
     puts("PASS actual HL center owner: typed sources, literal parameters, stale rejection and no event replay");
 }

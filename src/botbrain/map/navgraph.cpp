@@ -594,10 +594,15 @@ void Generator::LinkLadders() {
         // Samples by the ladder, from below its bottom to above its top, that
         // see it.
         std::vector<int> nearby;
-        const int x0 = static_cast<int>((mins.x - LadderReach - originX) / m_params.cellSize);
-        const int x1 = static_cast<int>((maxs.x + LadderReach - originX) / m_params.cellSize);
-        const int y0 = static_cast<int>((mins.y - LadderReach - originY) / m_params.cellSize);
-        const int y1 = static_cast<int>((maxs.y + LadderReach - originY) / m_params.cellSize);
+        // Kept within the grid and one cell around it; no sample is outside.
+        const auto cellAt = [this](float position, float start, int count) {
+            const float cell = (position - start) / m_params.cellSize;
+            return cell > -1.0f ? static_cast<int>(std::min(cell, static_cast<float>(count))) : -1;
+        };
+        const int x0 = cellAt(mins.x - LadderReach, originX, width);
+        const int x1 = cellAt(maxs.x + LadderReach, originX, width);
+        const int y0 = cellAt(mins.y - LadderReach, originY, height);
+        const int y1 = cellAt(maxs.y + LadderReach, originY, height);
         for (int y = y0; y <= y1; y++) {
             for (int x = x0; x <= x1; x++) {
                 const int column = ColumnIndex(x, y);

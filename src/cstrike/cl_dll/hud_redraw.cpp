@@ -78,7 +78,7 @@ void CHud::Think()
 	{
 		if ( g_iUser1 == OBS_IN_EYE && g_iUser2 )
 		{
-			if ( gEngfuncs.GetMaxClients() >= g_iUser2 )
+            if ( g_iUser2 > 0 && g_iUser2 < MAX_PLAYERS && gEngfuncs.GetMaxClients() >= g_iUser2 )
 				m_iFOV = m_PlayerFOV[g_iUser2];
 			else
 				m_iFOV = default_fov->value >= 90 ? (int)default_fov->value : 90;

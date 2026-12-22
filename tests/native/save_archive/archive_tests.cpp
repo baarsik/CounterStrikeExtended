@@ -131,6 +131,15 @@ void rejected(const Bytes &data, int count) {
     check(files.at("SAVE/bad.sav").data == data, "Host_Load modified malformed input");
 }
 
+// The number after the underscore has room for four digits.
+void numberedSlots() {
+    reset();
+    mapped = 0;
+    for (const char *name : {"_12345", "_123456789", "_1234", "_0", "_13"}) {
+        check(Host_Load(name) == 0 && mapped == 0, "Host_Load accepted a slot number out of range");
+    }
+}
+
 // DOS device names must fail complete archive validation before the valid first output opens.
 void reservedDeviceNames() {
     bool allSafe = true;
@@ -755,6 +764,7 @@ int main(int argc, char **argv) {
         }
         check(argc == 1, "unexpected fixture arguments");
         validReaders();
+        numberedSlots();
         reservedDeviceNames();
         malformedReaders();
         writers();

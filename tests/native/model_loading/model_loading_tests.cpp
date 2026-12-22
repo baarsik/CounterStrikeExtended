@@ -122,6 +122,15 @@ int GL_LoadTexture(char*, GL_TEXTURETYPE, int width, int height, byte* pixels, i
     return FixtureTextureNumber;
 }
 #endif
+void Con_Printf(const char*, ...) {}
+void Con_DPrintf(const char*, ...) {}
+void Cache_Free(cache_user_t* cache) {
+    cache->data = nullptr;
+}
+byte* COM_LoadFileForMe(char*, int*) {
+    return nullptr;
+}
+void COM_FreeFile(void*) {}
 #include "studio_loader.inc"
 #if __has_include("../../../src/engine/model_loading.h")
 #include "../../../src/engine/model_loading.h"
@@ -241,6 +250,13 @@ static void Reject(bool studio, std::vector<byte> bytes) {
     }
     catch (const std::runtime_error&) {
         rejected = true;
+    }
+    // An unusable studio model leaves an empty one behind instead of ending the process.
+    if (studio && !rejected) {
+        const auto* header = static_cast<const studiohdr_t*>(model.cache.data);
+        assert(model.type == mod_studio && header && header->numbodyparts == 0 && header->numbones == 0);
+        assert(allocations == 1 && uploads == 0);
+        return;
     }
     if (!rejected) {
         std::fprintf(stderr, "NOT REJECTED studio=%d size=%zu allocations=%d\n", studio, bytes.size(), allocations);
@@ -377,7 +393,10 @@ static void StudioUploadInteractions(bool overlappingPalette, UploadCacheAction 
         rejected = true;
     }
     if (overlappingPalette) {
-        assert(rejected && allocations == 0 && uploads == 0);
+        // An empty model takes the place of the unusable one.
+        constexpr int EmptyModelAllocations = 1;
+        assert(!rejected && allocations == EmptyModelAllocations && uploads == 0);
+        assert(model.type == mod_studio && static_cast<const studiohdr_t*>(model.cache.data)->numbodyparts == 0);
         assert(std::memcmp(bytes.data(), originalPrefix.data(), originalPrefix.size()) == 0);
     } else {
         assert(!rejected && uploads == header.numtextures);
@@ -547,7 +566,7 @@ int main(int argc, char** argv) {
     catch (const std::runtime_error&) {
         expansionRejected = true;
     }
-    assert(expansionRejected && allocations == 0 && uploads == 0);
+    assert(!expansionRejected && allocations == 1 && uploads == 0);
     r_pixbytes = 2;
     Reset();
     auto twoByteSprite = Sprite(false);

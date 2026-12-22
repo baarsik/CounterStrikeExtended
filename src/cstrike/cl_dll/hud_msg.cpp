@@ -172,7 +172,7 @@ void CHud::MsgFunc_HostagePos( const char*, int size, void* buffer )
 	BEGIN_READ( buffer, size );
 	int flash = READ_BYTE();
 	int index = READ_BYTE();
-	if ( index <= 24 )
+    if ( index >= 0 && index < static_cast<int>( ARRAYSIZE( g_HostageInfo ) ) )
 	{
 		hostage_info_t& hostage = g_HostageInfo[index];
 		hostage.origin.x = READ_COORD();
@@ -194,7 +194,7 @@ void CHud::MsgFunc_HostageK( const char*, int size, void* buffer )
 {
 	BEGIN_READ( buffer, size );
 	int index = READ_BYTE();
-	if ( index <= 24 )
+    if ( index >= 0 && index < static_cast<int>( ARRAYSIZE( g_HostageInfo ) ) )
 	{
 		g_HostageInfo[index].radarflash = gHUD.m_flTime;
 		g_HostageInfo[index].radarflashes = 15;
@@ -299,15 +299,34 @@ int CHud::MsgFunc_BotVoice( const char*, int size, void* buffer )
 	qboolean talking = READ_BYTE();
 	int entity = READ_BYTE();
 	HUD_VoiceStatus( entity, talking );
-	if ( talking )
-		m_botVoiceEntities.push_back( entity );
-	else
-	{
-		std::vector<int>::iterator item = std::find( m_botVoiceEntities.begin(), m_botVoiceEntities.end(), entity );
-		if ( item != m_botVoiceEntities.end() )
-			m_botVoiceEntities.erase( item );
-	}
+    const std::vector<int>::iterator item =
+        std::find( m_botVoiceEntities.begin(), m_botVoiceEntities.end(), entity );
+    const bool listed = item != m_botVoiceEntities.end();
+    if ( talking && !listed )
+    {
+        m_botVoiceEntities.push_back( entity );
+    }
+    else if ( !talking && listed )
+    {
+        m_botVoiceEntities.erase( item );
+    }
 	return 0;
+}
+
+// Adds a word read from a file to a quoted console command. A quote or a line break inside the word would end the
+// command and run the rest of the word as another one.
+static void AppendCommandWord( char* command, size_t commandBytes, const char* word )
+{
+    size_t used = strlen( command );
+    for ( ; *word && used + 1 < commandBytes; ++word )
+    {
+        const unsigned char character = static_cast<unsigned char>( *word );
+        if ( character >= ' ' && character != '"' )
+        {
+            command[used++] = *word;
+        }
+    }
+    command[used] = 0;
 }
 
 void CHud::SendAutoBuyString()
@@ -320,7 +339,7 @@ void CHud::SendAutoBuyString()
 	char* scan = gEngfuncs.COM_ParseFile( file, token );
 	while ( scan )
 	{
-		strncat( command, token, sizeof( command ) - strlen( command ) - 1 );
+        AppendCommandWord( command, sizeof( command ), token );
 		scan = gEngfuncs.COM_ParseFile( scan, token );
 		if ( scan )
 			strncat( command, " ", sizeof( command ) - strlen( command ) - 1 );
@@ -345,7 +364,7 @@ void CHud::SendRebuyString()
 		{
 			if ( !first )
 				strncat( command, " ", sizeof( command ) - strlen( command ) - 1 );
-			strncat( command, token, sizeof( command ) - strlen( command ) - 1 );
+            AppendCommandWord( command, sizeof( command ), token );
 			first = false;
 		}
 	}

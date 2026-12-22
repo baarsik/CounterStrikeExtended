@@ -9,6 +9,8 @@
 #include "cvar.h"
 #include "../common/con_nprint.h"
 
+#include <cstddef>
+
 extern qboolean con_forcedup; // because no entities to refresh
 extern cvar_t con_shifttoggleconsole;
 
@@ -28,3 +30,4 @@ void		Log_Open();
 void		Log_Close();
 void		Log_Printf( const char* format, ... );
 void		Log_PrintServerVars();
+void		Log_CopySingleLine( char* output, std::size_t outputSize, const char* text );

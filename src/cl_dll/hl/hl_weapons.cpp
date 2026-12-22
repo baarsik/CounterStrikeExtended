@@ -81,11 +81,11 @@ void AlertMessage( ALERT_TYPE atype, char *szFmt, ... )
 	static char	string[1024];
 	
 	va_start (argptr, szFmt);
-	vsprintf (string, szFmt,argptr);
+	vsnprintf (string, sizeof( string ), szFmt,argptr);
 	va_end (argptr);
 
 	gEngfuncs.Con_Printf( "cl:  " );
-	gEngfuncs.Con_Printf( string );
+	gEngfuncs.Con_Printf( "%s", string );
 }
 
 //Returns if it's multiplayer.
@@ -934,7 +934,8 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 	to->client.m_iId					= from->client.m_iId;
 
 	// Now see if we issued a changeweapon command ( and we're not dead )
-	if ( cmd->weaponselect && ( player.pev->deadflag != ( DEAD_DISCARDBODY + 1 ) ) )
+	if ( cmd->weaponselect && cmd->weaponselect < ARRAYSIZE( g_pWpns )
+        && ( player.pev->deadflag != ( DEAD_DISCARDBODY + 1 ) ) )
 	{
 		// Switched to a different weapon?
 		if ( from->weapondata[ cmd->weaponselect ].m_iId == cmd->weaponselect )

@@ -14,9 +14,11 @@ struct=s[s.index('struct ChatSource {'):s.index('std::wstring RenderChatSource('
 body+=function(s,'std::vector<std::wstring> WrapChatSource(')
 refresh=function(s,'void CHudSayText::RefreshLanguage(')
 h=r'''
+#include "message_format.h"
 #include <cassert>
 #include <cstring>
 #include <cwchar>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,7 +27,10 @@ constexpr int MAX_LINES=5;
 constexpr int LINE_START=10;
 constexpr int MAX_LINE_WIDTH=250;
 struct client_textmessage_t {const char* pName;const char* pMessage;};
-client_textmessage_t* TextMessageGet(const char*) {return nullptr;}
+client_textmessage_t timeTitle{"Game_timelimit","Time Remaining:  %s:%.2s\r"};
+client_textmessage_t* TextMessageGet(const char* name) {
+ return std::strcmp(name,"Game_timelimit")==0 ? &timeTitle : nullptr;
+}
 const wchar_t* chatFormat=L"(All) %s1: %s2";
 const wchar_t* radioText=L"Cover me";
 namespace vgui2 {
@@ -33,6 +38,7 @@ namespace vgui2 {
   wchar_t* Find(const char* token) {
    if(std::strcmp(token,"#Cstrike_Chat_All")==0) {return const_cast<wchar_t*>(chatFormat);}
    if(std::strcmp(token,"#Radio")==0) {return const_cast<wchar_t*>(radioText);}
+   if(token[0]!='#') {return nullptr;}
    return const_cast<wchar_t*>(L"Incorrectly translated payload");
   }
   void ConvertANSIToUnicode(const char* text,wchar_t* out,int size) {
@@ -57,7 +63,10 @@ struct SayTextLine {
  void SetSource(const std::shared_ptr<ChatSource>& value) {source=value;}
  void Clear() {text.clear();source.reset();}
  void SetText(wchar_t* value,int index) {text=value;client=index;}
+ void AddToChatWindow() const {}
 };
+void ChatWindow_ClearHistory() {}
+std::deque<std::shared_ptr<ChatSource>> g_chatWindowSources;
 SayTextLine g_sayTextLine[MAX_LINES+1];
 float flScrollTime=123;
 int Y_START=0;
@@ -78,10 +87,13 @@ int main() {
  source->argumentTokens[1]="#Radio";
  radioText=L"Osłaniaj mnie";
  owner.RefreshLanguage();
+ ChatSource timeLeft;
+ timeLeft.titleKey="Game_timelimit";timeLeft.arguments[0]=L"12";timeLeft.arguments[1]=L"345";
+ assert(RenderChatSource(timeLeft)==L"Time Remaining:  12:34");
  assert(g_sayTextLine[0].text==L"(Wszyscy) #LiteralPlayer: Osłaniaj mnie");
  assert(flScrollTime==123 && owner.m_iFlags==7);
 }
 '''
 (out/'chat.cpp').write_text(h)
-subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(out/'chat.cpp'),'-o',str(out/'chat')],check=True)
+subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(root/'src/cstrike/cl_dll'),str(out/'chat.cpp'),'-o',str(out/'chat')],check=True)
 subprocess.run([str(out/'chat')],check=True)

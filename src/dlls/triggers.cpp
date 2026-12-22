@@ -327,7 +327,9 @@ TYPEDESCRIPTION	CMultiManager::m_SaveData[] =
 	DEFINE_ARRAY( CMultiManager, m_flTargetDelay, FIELD_FLOAT, MAX_MULTI_TARGETS ),
 };
 
-IMPLEMENT_SAVERESTORE(CMultiManager,CBaseToggle);
+IMPLEMENT_SAVERESTORE_CHECKED(CMultiManager, CBaseToggle,
+    m_cTargets = CheckedSavedIndex(m_cTargets, MAX_MULTI_TARGETS + 1, 0);
+    m_index = CheckedSavedIndex(m_index, m_cTargets + 1, m_cTargets))
 
 void CMultiManager :: KeyValue( KeyValueData *pkvd )
 {
@@ -723,7 +725,7 @@ void PlayCDTrack( int iTrack )
 
 	if ( iTrack < -1 || iTrack > 30 )
 	{
-		ALERT ( at_console, "TriggerCDAudio - Track %d out of range\n" );
+		ALERT ( at_console, "TriggerCDAudio - Track %d out of range\n", iTrack );
 		return;
 	}
 
@@ -1393,7 +1395,9 @@ TYPEDESCRIPTION	CChangeLevel::m_SaveData[] =
 	DEFINE_FIELD( CChangeLevel, m_changeTargetDelay, FIELD_FLOAT ),
 };
 
-IMPLEMENT_SAVERESTORE(CChangeLevel,CBaseTrigger);
+IMPLEMENT_SAVERESTORE_CHECKED(CChangeLevel, CBaseTrigger,
+    m_szMapName[cchMapNameMost - 1] = '\0';
+    m_szLandmarkName[cchMapNameMost - 1] = '\0')
 
 //
 // Cache user-entity-field values until spawn is called.
@@ -1705,11 +1709,13 @@ int CChangeLevel::ChangeList( LEVELLIST *pLevelList, int maxList )
 							flags |= FENTTABLE_GLOBAL;
 						if ( flags )
 						{
+							if (entityCount >= MAX_ENTITY) {
+								ALERT( at_error, "Too many entities across a transition!" );
+								break;
+							}
 							pEntList[ entityCount ] = pEntity;
 							entityFlags[ entityCount ] = flags;
 							entityCount++;
-							if ( entityCount > MAX_ENTITY )
-								ALERT( at_error, "Too many entities across a transition!" );
 						}
 //						else
 //							ALERT( at_console, "Failed %s\n", STRING(pEntity->pev->classname) );

@@ -112,7 +112,7 @@ CHalfLifeMultiplay :: CHalfLifeMultiplay()
 			char szCommand[256];
 			
 			ALERT( at_console, "Executing listen server config file\n" );
-			sprintf( szCommand, "exec %s\n", lservercfgfile );
+			snprintf( szCommand, sizeof(szCommand), "exec %s\n", lservercfgfile );
 			SERVER_COMMAND( szCommand );
 		}
 	}
@@ -1183,6 +1183,7 @@ char *COM_Parse (char *data)
 {
 	int             c;
 	int             len;
+    constexpr int MaxTokenLength = sizeof(com_token) - 1;
 	
 	len = 0;
 	com_token[0] = 0;
@@ -1218,10 +1219,13 @@ skipwhite:
 			if (c=='\"' || !c)
 			{
 				com_token[len] = 0;
-				return data;
+                // Stay on the end of the text if the closing quote is missing.
+				return c ? data : data - 1;
 			}
-			com_token[len] = c;
-			len++;
+            if (len < MaxTokenLength) {
+                com_token[len] = c;
+                len++;
+            }
 		}
 	}
 
@@ -1237,9 +1241,11 @@ skipwhite:
 // parse a regular word
 	do
 	{
-		com_token[len] = c;
+        if (len < MaxTokenLength) {
+            com_token[len] = c;
+            len++;
+        }
 		data++;
-		len++;
 		c = *data;
 	if (c=='{' || c=='}'|| c==')'|| c=='(' || c=='\'' || c == ',' )
 			break;
@@ -1263,7 +1269,7 @@ int COM_TokenWaiting( char *buffer )
 	p = buffer;
 	while ( *p && *p!='\n')
 	{
-		if ( !isspace( *p ) || isalnum( *p ) )
+		if ( !isspace( static_cast<unsigned char>(*p) ) || isalnum( static_cast<unsigned char>(*p) ) )
 			return 1;
 
 		p++;
@@ -1453,7 +1459,10 @@ void ExtractCommandString( char *s, char *szCommand )
 		{
 			if ( !*s )
 				return;
-			*o++ = *s++;
+            if (o < pkey + sizeof(pkey) - 1) {
+                *o++ = *s;
+            }
+            s++;
 		}
 		*o = 0;
 		s++;
@@ -1464,7 +1473,10 @@ void ExtractCommandString( char *s, char *szCommand )
 		{
 			if (!*s)
 				return;
-			*o++ = *s++;
+            if (o < value + sizeof(value) - 1) {
+                *o++ = *s;
+            }
+            s++;
 		}
 		*o = 0;
 
@@ -1500,6 +1512,7 @@ void CHalfLifeMultiplay :: ChangeLevel( void )
 	char szRules[ 1500 ];
 	int minplayers = 0, maxplayers = 0;
 	strcpy( szFirstMapInList, "hldm1" );  // the absolute default level is hldm1
+	strcpy( szNextMap, szFirstMapInList );
 
 	int	curplayers;
 	BOOL do_cycle = TRUE;
@@ -1536,8 +1549,8 @@ void CHalfLifeMultiplay :: ChangeLevel( void )
 		mapcycle_item_s *item;
 
 		// Assume current map
-		strcpy( szNextMap, STRING(gpGlobals->mapname) );
-		strcpy( szFirstMapInList, STRING(gpGlobals->mapname) );
+		UTIL_StringCopy( szNextMap, STRING(gpGlobals->mapname) );
+		UTIL_StringCopy( szFirstMapInList, STRING(gpGlobals->mapname) );
 
 		// Traverse list
 		for ( item = mapcycle.next_item; item->next != mapcycle.next_item; item = item->next )

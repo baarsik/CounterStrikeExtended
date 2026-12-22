@@ -98,9 +98,12 @@ CCreateMultiplayerGameServerPage::~CCreateMultiplayerGameServerPage()
 void CCreateMultiplayerGameServerPage::OnApplyChanges()
 {
 	strncpy( m_szHostName, GetControlString( "ServerNameEdit", "Half-Life" ), sizeof( m_szHostName ) );
+    m_szHostName[sizeof( m_szHostName ) - 1] = 0;
 	strncpy( m_szPassword, GetControlString( "PasswordEdit", "" ), sizeof( m_szPassword ) );
+    m_szPassword[sizeof( m_szPassword ) - 1] = 0;
 	m_iMaxPlayers = atoi( GetControlString( "MaxPlayersEdit", "8" ) );
 	strncpy( m_szMapName, m_pMapList->GetActiveItemUserData()->GetString( "mapname", "" ), sizeof( m_szMapName ) );
+    m_szMapName[sizeof( m_szMapName ) - 1] = 0;
 	if ( !stricmp( ModInfo()->GetGameDescription(), "Condition Zero" ) )
 		m_pEnableTutorCheck->ApplyChanges();
 }

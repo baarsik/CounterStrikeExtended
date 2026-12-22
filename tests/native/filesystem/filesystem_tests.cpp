@@ -17,6 +17,7 @@
 #if defined(__APPLE__)
 extern IFileSystem* g_pFileSystem;
 void FS_Rename(const char* originalName, const char* newName);
+void FS_Unlink(const char* fileName);
 #endif
 
 namespace {
@@ -199,6 +200,192 @@ void TestPack(IFileSystem* filesystem, const std::filesystem::path& root) {
     Require(!filesystem->FileExists("only-one.txt"), "removing mounted archives clears their virtual entries");
     filesystem->AddSearchPath(root.string().c_str(), "GAME");
     Require(Read(filesystem, "only-zero.txt") == "zero", "archive can reopen after all prior views and mounts detach");
+}
+
+struct PackRecord {
+    std::string name;
+    std::int32_t position;
+    std::int32_t length;
+};
+
+constexpr std::int32_t PackHeaderBytes = 12;
+constexpr std::int32_t PackRecordBytes = 64;
+constexpr std::size_t PackNameBytes = 56;
+constexpr std::int32_t WholeDirectory = -1;
+
+// The directory follows the header and the contents follow the directory.
+void WriteRawPack(const std::filesystem::path& path, const std::vector<PackRecord>& records,
+    const std::string& contents, std::int32_t directoryBytes = WholeDirectory,
+    std::int32_t directoryOffset = PackHeaderBytes) {
+    if (directoryBytes == WholeDirectory) {
+        directoryBytes = static_cast<std::int32_t>(records.size()) * PackRecordBytes;
+    }
+    std::ofstream output(path, std::ios::binary);
+    output.write("PACK", 4);
+    Write32(output, static_cast<std::uint32_t>(directoryOffset));
+    Write32(output, static_cast<std::uint32_t>(directoryBytes));
+    for (const PackRecord& record : records) {
+        char name[PackNameBytes] = {};
+        std::memcpy(name, record.name.data(), (std::min)(record.name.size(), sizeof(name)));
+        output.write(name, sizeof(name));
+        Write32(output, static_cast<std::uint32_t>(record.position));
+        Write32(output, static_cast<std::uint32_t>(record.length));
+    }
+    output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    Require(output.good(), "write authored PACK fixture");
+}
+
+void Write64(std::ofstream& output, std::int64_t value) {
+    constexpr int halfBits = 32;
+    Write32(output, static_cast<std::uint32_t>(value));
+    Write32(output, static_cast<std::uint32_t>(static_cast<std::uint64_t>(value) >> halfBits));
+}
+
+void WriteRawPack64(const std::filesystem::path& path, std::int64_t directoryOffset, std::int64_t directoryBytes,
+    std::int64_t position, std::int64_t length, const std::string& contents) {
+    constexpr std::size_t nameBytes = 112;
+    std::ofstream output(path, std::ios::binary);
+    output.write("PK64", 4);
+    Write64(output, directoryOffset);
+    Write64(output, directoryBytes);
+    const std::string name = std::string("wide.txt") + std::string(nameBytes - std::strlen("wide.txt"), '\0');
+    output.write(name.data(), static_cast<std::streamsize>(name.size()));
+    Write64(output, position);
+    Write64(output, length);
+    output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    Require(output.good(), "write authored PK64 fixture");
+}
+
+void TestMalformedPack(IFileSystem* filesystem, const std::filesystem::path& root) {
+    std::filesystem::create_directories(root);
+    const auto pack = root / "authored.pak";
+    const std::string packName = pack.string();
+    const std::string contents = "contents";
+    constexpr std::int32_t firstContent = PackHeaderBytes + PackRecordBytes;
+    const auto contentBytes = static_cast<std::int32_t>(contents.size());
+    const PackRecord valid = {"valid.txt", firstContent, contentBytes};
+    const auto mount = [&] {
+        filesystem->RemoveAllSearchPaths();
+        // AddPackFile requires a footer, so mount through the numbered automatic pack instead.
+        std::filesystem::rename(pack, root / "pak0.pak");
+        filesystem->AddSearchPath(root.string().c_str(), "GAME");
+    };
+
+    WriteRawPack(pack, {valid}, contents);
+    mount();
+    Require(Read(filesystem, "valid.txt") == contents, "a well-formed directory still loads");
+
+    // A directory length that is not a multiple of the record size holds one record, not a longer read.
+    WriteRawPack(pack, {valid}, contents + std::string(PackRecordBytes, 'x'), PackRecordBytes * 2 - 1);
+    mount();
+    Require(Read(filesystem, "valid.txt") == contents, "trailing directory bytes are ignored");
+
+    for (const std::int32_t directoryBytes : {-PackRecordBytes, INT32_MIN, 0, PackRecordBytes - 1}) {
+        WriteRawPack(pack, {valid}, contents, directoryBytes);
+        mount();
+        Require(!filesystem->FileExists("valid.txt"), "a pack without a complete record is not mounted");
+    }
+
+    for (const std::int32_t directoryOffset : {-1, INT32_MIN, INT32_MAX, firstContent}) {
+        WriteRawPack(pack, {valid}, contents, WholeDirectory, directoryOffset);
+        mount();
+        Require(!filesystem->FileExists("valid.txt"), "a directory outside the file is not mounted");
+    }
+
+    // The last record has no terminator and its position has no zero byte.
+    constexpr std::int32_t secondContent = firstContent + PackRecordBytes;
+    const PackRecord moved = {"valid.txt", secondContent, contentBytes};
+    WriteRawPack(pack, {moved, {std::string(PackNameBytes, 'N'), 0x01010101, 0x01010101}}, contents);
+    mount();
+    Require(Read(filesystem, "valid.txt") == contents, "a bad record does not hide the good one");
+    WriteRawPack(pack, {moved, {std::string(PackNameBytes, 'N'), secondContent, contentBytes}}, contents);
+    mount();
+    Require(Read(filesystem, std::string(PackNameBytes - 1, 'n').c_str()) == contents, "a full name is terminated");
+
+    const std::vector<std::pair<std::int32_t, std::int32_t>> outside = {
+        {-1, 1}, {secondContent, -1}, {secondContent, contentBytes + 1}, {INT32_MAX, INT32_MAX}, {0, INT32_MAX}};
+    for (const auto& range : outside) {
+        WriteRawPack(pack, {moved, {"outside.txt", range.first, range.second}}, contents);
+        mount();
+        Require(Read(filesystem, "valid.txt") == contents, "the records beside a bad range still load");
+        Require(!filesystem->FileExists("outside.txt"), "a record outside the file is not mounted");
+    }
+
+    constexpr std::int64_t header64Bytes = 20;
+    constexpr std::int64_t record64Bytes = 128;
+    constexpr std::int64_t firstContent64 = header64Bytes + record64Bytes;
+    WriteRawPack64(pack, header64Bytes, record64Bytes, firstContent64, contentBytes, contents);
+    mount();
+    Require(Read(filesystem, "wide.txt") == contents, "a well-formed 64-bit directory still loads");
+    const std::vector<std::pair<std::int64_t, std::int64_t>> directories = {{header64Bytes, INT64_MIN},
+        {header64Bytes, INT64_MAX}, {header64Bytes, (std::int64_t(1) << 32) * record64Bytes + record64Bytes},
+        {INT64_MAX, record64Bytes}, {INT64_MIN, record64Bytes}};
+    for (const auto& directory : directories) {
+        WriteRawPack64(pack, directory.first, directory.second, firstContent64, contentBytes, contents);
+        mount();
+        Require(!filesystem->FileExists("wide.txt"), "an impossible 64-bit directory is not mounted");
+    }
+    WriteRawPack64(pack, header64Bytes, record64Bytes, INT64_MAX, INT64_MAX, contents);
+    mount();
+    Require(!filesystem->FileExists("wide.txt"), "an overflowing 64-bit range is not mounted");
+
+    for (const std::string& prefix : {std::string(), std::string("PA"), std::string("PK64\0\0\0\0\0\0\0\0", 12)}) {
+        WriteFile(pack, prefix);
+        mount();
+        Require(!filesystem->FileExists("valid.txt"), "a truncated header is not mounted");
+    }
+
+    filesystem->RemoveAllSearchPaths();
+    WriteFile(pack, "short");
+    Require(!filesystem->AddPackFile(packName.c_str(), "GAME"), "a file shorter than the footer has no pack");
+}
+
+void TestBounds(IFileSystem* filesystem, const std::filesystem::path& root) {
+    WriteFile(root / "maps/present.txt", "present");
+    filesystem->AddSearchPath(root.string().c_str(), "GAME");
+    Require(filesystem->Open("maps", "rb", nullptr) == nullptr, "a directory does not open as a file");
+    Require(filesystem->OpenFromCacheForRead("maps", "rb", nullptr) == nullptr, "nor does it open from the cache");
+
+    FileHandle_t file = filesystem->Open("maps/present.txt", "rb", nullptr);
+    Require(file != nullptr, "open the file beside it");
+    char bytes[16] = {};
+    Require(filesystem->Read(bytes, 0, file) == 0 && filesystem->IsOk(file), "an empty read succeeds");
+    Require(filesystem->Read(bytes, -1, file) == 0 && bytes[0] == '\0', "a negative read copies nothing");
+    Require(filesystem->Tell(file) == 0, "a negative read does not move the file");
+    filesystem->Close(file);
+
+    file = filesystem->Open("maps/written.txt", "wb", nullptr);
+    Require(file != nullptr, "open a file for writing");
+    Require(filesystem->Write("x", -1, file) == 0 && filesystem->Write("x", 0, file) == 0
+        && filesystem->Write("x", 1, file) == 1, "only positive writes copy bytes");
+    filesystem->Close(file);
+    Require(Read(filesystem, "maps/written.txt") == "x", "the file holds the positive write only");
+
+    const std::string longName(FS_FILE_LOOKUP_CAPACITY, 'n');
+    Require(!filesystem->FileExists(longName.c_str()), "a name longer than the lookup buffer does not exist");
+
+    std::filesystem::create_directories(root / "cs_downloads");
+    WriteFile(root / "cs_downloads/module.DLL", "module");
+    const std::string downloads = (root / "cs_downloads").string();
+    filesystem->AddSearchPath(downloads.c_str(), "DOWNLOADS");
+    char local[FS_FILE_LOOKUP_CAPACITY] = {};
+    for (const char* name : {"module.dll", "module.DLL", "module.Dll"}) {
+        Require(filesystem->GetLocalPath(name, local, sizeof(local)) == nullptr,
+            "a downloaded library is not found with any extension case");
+    }
+    WriteFile(root / "module.DLL", "module");
+    Require(filesystem->GetLocalPath("module.DLL", local, sizeof(local)) != nullptr, "a game library is still found");
+
+#if defined(_WIN32)
+    Require(filesystem->Open("maps/present.txt:stream", "rb", nullptr) == nullptr, "a stream name is not opened");
+#endif
+#if defined(__APPLE__)
+    g_pFileSystem = filesystem;
+    FS_Unlink("maps/missing.txt");
+    FS_Unlink("maps/present.txt");
+    g_pFileSystem = nullptr;
+    Require(!filesystem->FileExists("maps/present.txt"), "a present file is removed");
+#endif
 }
 
 void TestFind(IFileSystem* filesystem, const std::filesystem::path& root) {
@@ -517,6 +704,10 @@ int main(int argc, char** argv) {
             TestFiles(module.filesystem, root);
         } else if (scenario == "pack") {
             TestPack(module.filesystem, root);
+        } else if (scenario == "pack-malformed") {
+            TestMalformedPack(module.filesystem, root);
+        } else if (scenario == "bounds") {
+            TestBounds(module.filesystem, root);
         } else if (scenario == "find") {
             TestFind(module.filesystem, root);
         } else if (scenario == "case") {

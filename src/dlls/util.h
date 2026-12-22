@@ -13,6 +13,8 @@
 *
 ****/
 #include "archtypes.h"     // DAL
+#include <cstddef>
+#include <string.h>
 
 //
 // Misc utility code
@@ -244,6 +246,18 @@ extern void			UTIL_EmitAmbientSound	( edict_t *entity, const Vector &vecOrigin, 
 extern void			UTIL_ParticleEffect		( const Vector &vecOrigin, const Vector &vecDirection, ULONG ulColor, ULONG ulCount );
 extern void			UTIL_ScreenShake		( const Vector &center, float amplitude, float frequency, float duration, float radius );
 extern void			UTIL_ScreenShakeAll		( const Vector &center, float amplitude, float frequency, float duration );
+// A longer variable-length user message ends the game with an engine error.
+constexpr int MAX_USER_MESSAGE_BYTES = 192;
+
+// Copies as much of a string as fits and always terminates it.
+template <std::size_t Size>
+void UTIL_StringCopy(char (&destination)[Size], const char *source) {
+    if (source != destination) {
+        strncpy(destination, source, Size - 1);
+        destination[Size - 1] = '\0';
+    }
+}
+
 extern void			UTIL_ShowMessage		( const char *pString, CBaseEntity *pPlayer );
 extern void			UTIL_ShowMessageAll		( const char *pString );
 extern void			UTIL_ScreenFadeAll		( const Vector &color, float fadeTime, float holdTime, int alpha, int flags );

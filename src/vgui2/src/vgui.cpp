@@ -343,7 +343,7 @@ void CVGui::DPrintf( const char* format, ... )
 	va_list argptr;
 
 	va_start( argptr, format );
-	vsprintf( buf, format, argptr );
+    vsnprintf( buf, sizeof( buf ), format, argptr );
 	va_end( argptr );
 #ifdef _WIN32
 	OutputDebugStringA( buf );
@@ -360,7 +360,8 @@ void CVGui::DPrintf2( const char* format, ... )
 
 	sprintf( buf, "%d:", ctr++ );
 	va_start( argptr, format );
-	vsprintf( &buf[strlen( buf )], format, argptr );
+    const size_t prefixLength = strlen( buf );
+    vsnprintf( &buf[prefixLength], sizeof( buf ) - prefixLength, format, argptr );
 	va_end( argptr );
 #ifdef _WIN32
 	OutputDebugStringA( buf );

@@ -462,7 +462,7 @@ void CAmbientGeneric :: InitModulationParms(void)
 	if (m_dpv.volrun < 0) m_dpv.volrun = 0;
 
 	// get presets
-	if (m_dpv.preset != 0 && m_dpv.preset <= CDPVPRESETMAX)
+	if (m_dpv.preset > 0 && m_dpv.preset <= CDPVPRESETMAX)
 	{
 		// load preset values
 		m_dpv = rgdpvpreset[m_dpv.preset - 1];
@@ -1062,7 +1062,7 @@ int USENTENCEG_PickSequential(int isentenceg, char *szfound, int ipick, int fres
 	if (!fSentencesInit)
 		return -1;
 
-	if (isentenceg < 0)
+	if (isentenceg < 0 || isentenceg >= CSENTENCEG_MAX)
 		return -1;
 
 	szgroupname = rgsentenceg[isentenceg].szgroupname;
@@ -1114,7 +1114,7 @@ int USENTENCEG_Pick(int isentenceg, char *szfound)
 	if (!fSentencesInit)
 		return -1;
 
-	if (isentenceg < 0)
+	if (isentenceg < 0 || isentenceg >= CSENTENCEG_MAX)
 		return -1;
 
 	szgroupname = rgsentenceg[isentenceg].szgroupname;
@@ -1165,7 +1165,7 @@ int SENTENCEG_GetIndex(const char *szgroupname)
 	// search rgsentenceg for match on szgroupname
 
 	i = 0;
-	while (rgsentenceg[i].count)
+	while (i < CSENTENCEG_MAX && rgsentenceg[i].count)
 	{
 		if (!strcmp(szgroupname, rgsentenceg[i].szgroupname))
 			return i;
@@ -1261,7 +1261,7 @@ void SENTENCEG_Stop(edict_t *entity, int isentenceg, int ipick)
 	if (!fSentencesInit)
 		return;
 
-	if (isentenceg < 0 || ipick < 0)
+	if (isentenceg < 0 || isentenceg >= CSENTENCEG_MAX || ipick < 0)
 		return;
 	
 	strcpy(buffer, "!");

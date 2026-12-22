@@ -9,7 +9,7 @@ python3 tests/native/slowhacking_filter/run.py
 The runner extracts the production tokenizer, command buffers, dispatcher,
 stufftext validation, CVAR permission checks and engine default. ASan/UBSan
 cases cover all three levels, trusted local commands, mixed case, quoted names,
-alias expansion and split buffers. Command effects and CVAR writes are observed
+alias expansion, split buffers and commands from a remote client. Command effects and CVAR writes are observed
 at their external boundary without opening a game or network connection.
 
 A second executable uses the actual GameUI option declarations, initialization,

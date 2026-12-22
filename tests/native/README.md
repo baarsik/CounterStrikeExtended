@@ -59,17 +59,21 @@ window and network probes are separate authorized actions, not implied by a buil
 | ABI and module lifetime | [module loading](module_loading/), [game ABI](abi/), [launcher](launcher_bootstrap/README.md) |
 | Save/demo/navigation/archive data | [save callbacks](callbacks/), [canonical archive](save_archive/), [demo](demo/), [navigation](navigation/), [HPAK](hpak_records/README.md) |
 | HLTV decompression | [bzip2 selector rejection and round trips](hltv_bzip2/README.md) |
-| Audio and voice | [sound](sound/), [WAV loading](wav_loading/README.md), [A3D module/device ABI](a3d_module/README.md), [selected output/coexistence](a3d_live/README.md), [capture](voice_capture/README.md), [mixer](voice_mixer/README.md), [caller wiring](voice_capture_wiring/README.md) |
+| Audio and voice | [sound](sound/), [WAV loading](wav_loading/README.md), [sound mixing](sound_mixing/README.md), [spoken sentences](spoken_sentences/README.md), [sequence files](sequence_parsing/README.md), [WAD loading](wad_loading/README.md), [A3D module/device ABI](a3d_module/README.md), [selected output/coexistence](a3d_live/README.md), [capture](voice_capture/README.md), [mixer](voice_mixer/README.md), [caller wiring](voice_capture_wiring/README.md) |
 | Steam and browser | [Steam](steam/), [service lifetime](steam_service/), [server](steam_server/README.md), [CEF](cef_host/README.md) |
 | Bots | [bot brain interface and demo reading](botbrain/README.md) |
 | Networked movement | [smoothed player interpolation](entity_interpolation/README.md) |
-| Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
+| Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [CS client messages](cs_client_messages/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
 | Built Apple Silicon client | [actual-library UI, font and module-load checks](mac_client/README.md) |
 | Dedicated | [dedicated engine](dedicated_engine/README.md), [lifetime](software_lifetime/README.md), [dedicated host](dedicated_host/README.md), [admin](dedicated_admin/README.md), [standalone VGUI](vgui2_standalone/README.md) |
 | Browser | [model/provider](server_browser/README.md), [actual VGUI/lifetime/original-view cases](server_browser_ui/README.md) |
 | Input and bounded repairs | [gameplay shortcuts](gameplay_shortcuts/README.md), [system capture](system_capture/README.md), [timer](hud_timer/README.md), [notify](console_notify/README.md), [multisource](multisource/README.md), [network](network_platform/README.md), [fragment validation](netchan_fragments/README.md) |
 | Native A3D contract | [buffers](a3d_buffers/README.md), [events/notifications](a3d_notifications/README.md), [resources](a3d_resources/README.md), [device](a3d_device/README.md), [spatial](a3d_spatial/README.md) |
 | Renderer | [state/texture/ordered frames](render_state/README.md), [offline GPU shaders and adapters](render_gpu/README.md) |
+| Studio models | [CS client renderer bounds](cs_studio_models/README.md) |
+| Server input | [client messages, connections, rcon, names and limits](server_hardening/README.md) |
+| Client input | [server messages, descriptions, resource lists and demos](client_messages/README.md) |
+| Map surfaces and decals | [polygon, light, tracer and decal file limits](surface_limits/README.md) |
 | Resource admission | [precache and decal index bounds](resource_precache/README.md) |
 | KeyValues | [loaded values: duplicates, reloads, pool/heap values and parent values](keyvalues_values/README.md) |
 
@@ -89,6 +93,7 @@ Use the common configure/build/CTest pattern above with the project directory.
 | `numerics` | `CSE_NUMERIC_SOURCE_DIR` selects current or pinned engine source; compares legacy conversion, angle bytes and cvar strings under their owning FP policies |
 | `abi`, `callbacks` | ABI/table/callback and selected game-library fixtures; loading real game modules is separate from compile/layout checks |
 | `entity_tools` | Engine-free [entity tools](../../docs/entity-tools.md) policy: selectors, patterns, class names, the `ent_fire` action table, value parsing, engine state rules, access, edict headroom and output budget; no running server |
+| `hl_server_hardening`, `cs_server_hardening` | The complete Half-Life and Counter-Strike servers with a recording engine that enforces the real message limits: client commands, long texts, map, navigation, sentence, model and saved-game values; `CSE_ENABLE_SANITIZERS` adds ASan/UBSan. The CS project stages the ReGameDLL submodule with the production patch |
 | `demo`, `navigation` | Explicit legacy records, bounds and round trips; no full game replay or navigation gameplay acceptance |
 | `module_loading` | `CSE_MODULE_SOURCE_ROOT` selects current/pinned SDK loader sources; actual owning/borrowed loads, factories and repeated leaf reloads |
 

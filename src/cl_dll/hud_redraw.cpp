@@ -192,6 +192,10 @@ int CHud :: Redraw( float flTime, int intermission )
 
 		// Draw the logo at 20 fps
 		int iFrame = (int)(flTime * 20) % MAX_LOGO_FRAMES;
+        if (iFrame < 0)
+        {
+            iFrame = 0;	// the server sets the clock
+        }
 		i = grgLogoFrame[iFrame] - 1;
 
 		SPR_DrawAdditive(i, x, y, NULL);

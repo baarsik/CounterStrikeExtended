@@ -114,6 +114,16 @@ static int Q_ftol( double f )
 	return INT_MIN;
 }
 
+// Sequence numbers come from the network and the game. Readers of the model use sequence 0 for one it does not have.
+static mstudioseqdesc_t* R_StudioSequence( studiohdr_t* phdr, int sequence )
+{
+    if ( sequence < 0 || sequence >= phdr->numseq )
+    {
+        sequence = 0;
+    }
+    return (mstudioseqdesc_t*)( (byte*)phdr + phdr->seqindex ) + sequence;
+}
+
 void R_ResetStudio()
 {
 	pStudioAPI = &studio;
@@ -327,6 +337,11 @@ hull_t* R_StudioHull( model_t* pModel, float frame, int sequence, const float* a
 	}
 
 	*pNumHulls = pstudiohdr->numhitboxes - ( bSkipShield == 1 );
+    if ( *pNumHulls < 0 )
+    {
+        // A model without hitboxes has no shield to skip.
+        *pNumHulls = 0;
+    }
 
 	if ( r_cachestudio.value )
 		R_AddToStudioCache(
@@ -790,6 +805,14 @@ mstudioanim_t* R_GetAnim( model_t* model, mstudioseqdesc_t* pseqdesc )
 		COM_LoadCacheFile( pseqgroup->name, &paSequences[pseqdesc->seqgroup] );
 	}
 
+    if ( !paSequences[pseqdesc->seqgroup].data )
+    {
+        // The file was there when the model was loaded; keep the bones in their default pose without it.
+        constexpr int MAX_ANIMATION_BLOCKS = 9;
+        static mstudioanim_t emptyAnimation[MAXSTUDIOBONES * MAX_ANIMATION_BLOCKS];
+        return emptyAnimation;
+    }
+
 	return (mstudioanim_t*)( (byte*)paSequences[pseqdesc->seqgroup].data + pseqdesc->animindex );
 }
 
@@ -1074,6 +1097,12 @@ void SV_StudioSetupBones( model_t* pModel, float frame, int sequence, const floa
 	if ( pseqdesc->numframes > 1 )
 		f = (float)( pseqdesc->numframes - 1 ) * frame / 256.0f;
 
+    // The frame comes from the network or the game and can be anything, including NaN.
+    if ( !( f > -1.0f && f < pseqdesc->numframes ) )
+    {
+        f = 0.0f;
+    }
+
 	iFrame = (int)f;
 	s = f - (float)iFrame;
 
@@ -1188,7 +1217,7 @@ float CL_GetEstimatedFrame( cl_entity_t* ent )
 	if ( !phdr )
 		return 0.0f;
 
-	pseqdesc = (mstudioseqdesc_t*)( (byte*)phdr + phdr->seqindex ) + ent->curstate.sequence;
+    pseqdesc = R_StudioSequence( phdr, ent->curstate.sequence );
 
 	saveent = currententity;
 	currententity = ent;
@@ -1249,7 +1278,7 @@ void R_StudioCalcRotations( vec3_t* pos, vec4_t* q, mstudioseqdesc_t* pseqdesc, 
 	float adj[MAXSTUDIOCONTROLLERS];
 	mstudiobone_t* pbone;
 
-	if ( f > pseqdesc->numframes - 1 )
+	if ( !( f <= pseqdesc->numframes - 1 ) ) // also true for NaN
 		f = 0; // bah, fix this bug with changing sequences too fast
 	else if ( f < -0.01 )
 		f = -0.01f;
@@ -1331,7 +1360,7 @@ qboolean SV_CheckSphereIntersection( edict_t* ent, const float* start, const flo
 	VectorSubtract( end, traceOrg, traceDir );
 
     phdr = static_cast<studiohdr_t*>(Mod_Extradata(model));
-	pseqdesc = (mstudioseqdesc_t*)( (byte*)phdr + phdr->seqindex ) + ent->v.sequence;
+    pseqdesc = R_StudioSequence( phdr, ent->v.sequence );
 
 	for ( i = 0; i < 3; i++ )
 	{
@@ -1403,7 +1432,7 @@ hull_t* SV_HullForStudioModel(
 
 		VectorCopy( pEdict->v.angles, angles );
 
-		pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + pEdict->v.sequence;
+        pseqdesc = R_StudioSequence( pstudiohdr, pEdict->v.sequence );
 		R_StudioPlayerBlend( pseqdesc, &iBlend, angles );
 
 		blending[0] = (byte)iBlend;
@@ -1572,6 +1601,7 @@ sfx_t* CL_LookupSound( const char* name )
 #include "../pm_shared/pm_movevars.h"
 #include "../common/triangleapi.h"
 
+#include <algorithm>
 #include <cmath>
 #include <climits>
 #include <cstddef>
@@ -1579,6 +1609,7 @@ sfx_t* CL_LookupSound( const char* name )
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 #define MAXLOCALLIGHTS		3
 
@@ -1692,7 +1723,7 @@ vec3_t r_blightvec[MAXSTUDIOBONES]; // light vectors in bone reference frames
 skin_t* pDM_RemapSkin[MAX_REMAP_KEYS][MAX_REMAP_SKINS];
 skin_t DM_RemapSkin[MAX_REMAP_CACHE][MAX_REMAP_SKINS];
 int r_remapindex, r_topcolor, r_bottomcolor;
-static cache_user_t model_texture_cache[MAX_KNOWN_MODELS][MAX_SKINS];
+static cache_user_t model_texture_cache[MAX_KNOWN_MODELS][MAXSTUDIOSKINS];
 
 // Model to world transformation
 float rotationmatrix[3][4];
@@ -1810,6 +1841,16 @@ static int Q_ftol( double f )
 	if ( f >= -2147483648.0 && f < 2147483648.0 )
 		return (int)f;
 	return INT_MIN;
+}
+
+// Sequence numbers come from the network and the game. Readers of the model use sequence 0 for one it does not have.
+static mstudioseqdesc_t* R_StudioSequence( studiohdr_t* phdr, int sequence )
+{
+    if ( sequence < 0 || sequence >= phdr->numseq )
+    {
+        sequence = 0;
+    }
+    return (mstudioseqdesc_t*)( (byte*)phdr + phdr->seqindex ) + sequence;
 }
 
 void R_ResetStudio()
@@ -2025,6 +2066,11 @@ hull_t* R_StudioHull( model_t* pModel, float frame, int sequence, const float* a
 	}
 
 	*pNumHulls = pstudiohdr->numhitboxes - ( bSkipShield == 1 );
+    if ( *pNumHulls < 0 )
+    {
+        // A model without hitboxes has no shield to skip.
+        *pNumHulls = 0;
+    }
 
 	if ( r_cachestudio.value )
 		R_AddToStudioCache(
@@ -2496,6 +2542,14 @@ mstudioanim_t* R_GetAnim( model_t* model, mstudioseqdesc_t* pseqdesc )
 		COM_LoadCacheFile( pseqgroup->name, &paSequences[pseqdesc->seqgroup] );
 	}
 
+    if ( !paSequences[pseqdesc->seqgroup].data )
+    {
+        // The file was there when the model was loaded; keep the bones in their default pose without it.
+        constexpr int MAX_ANIMATION_BLOCKS = 9;
+        static mstudioanim_t emptyAnimation[MAXSTUDIOBONES * MAX_ANIMATION_BLOCKS];
+        return emptyAnimation;
+    }
+
 	return (mstudioanim_t*)( (byte*)paSequences[pseqdesc->seqgroup].data + pseqdesc->animindex );
 }
 
@@ -2785,6 +2839,12 @@ void SV_StudioSetupBones( model_t* pModel, float frame, int sequence, const floa
 	if ( pseqdesc->numframes > 1 )
 		f = (float)( pseqdesc->numframes - 1 ) * frame / 256.0f;
 
+    // The frame comes from the network or the game and can be anything, including NaN.
+    if ( !( f > -1.0f && f < pseqdesc->numframes ) )
+    {
+        f = 0.0f;
+    }
+
 	iFrame = (int)f;
 	s = f - (float)iFrame;
 
@@ -2899,7 +2959,7 @@ float CL_GetEstimatedFrame( cl_entity_t* ent )
 	if ( !phdr )
 		return 0.0f;
 
-	pseqdesc = (mstudioseqdesc_t*)( (byte*)phdr + phdr->seqindex ) + ent->curstate.sequence;
+    pseqdesc = R_StudioSequence( phdr, ent->curstate.sequence );
 
 	saveent = currententity;
 	currententity = ent;
@@ -2960,7 +3020,7 @@ void R_StudioCalcRotations( vec3_t* pos, vec4_t* q, mstudioseqdesc_t* pseqdesc, 
 	float adj[MAXSTUDIOCONTROLLERS];
 	mstudiobone_t* pbone;
 
-	if ( f > pseqdesc->numframes - 1 )
+	if ( !( f <= pseqdesc->numframes - 1 ) ) // also true for NaN
 		f = 0; // bah, fix this bug with changing sequences too fast
 	else if ( f < -0.01 )
 		f = -0.01f;
@@ -3031,7 +3091,7 @@ void R_StudioSetupModel( int bodypart )
 {
 	int index;
 
-	if ( bodypart > pstudiohdr->numbodyparts )
+	if ( bodypart < 0 || bodypart >= pstudiohdr->numbodyparts )
 	{
 		Con_DPrintf( "R_StudioSetupModel: no such bodypart %d\n", bodypart );
 		bodypart = 0;
@@ -3041,6 +3101,10 @@ void R_StudioSetupModel( int bodypart )
 
 	index = currententity->curstate.body / pbodypart->base;
 	index = index % pbodypart->nummodels;
+    if ( index < 0 )
+    {
+        index = 0;
+    }
 
 	psubmodel = (mstudiomodel_t*)( (byte*)pstudiohdr + pbodypart->modelindex ) + index;
 }
@@ -3081,7 +3145,7 @@ qboolean SV_CheckSphereIntersection( edict_t* ent, const float* start, const flo
 	VectorSubtract( end, traceOrg, traceDir );
 
     phdr = static_cast<studiohdr_t*>(Mod_Extradata(model));
-	pseqdesc = (mstudioseqdesc_t*)( (byte*)phdr + phdr->seqindex ) + ent->v.sequence;
+    pseqdesc = R_StudioSequence( phdr, ent->v.sequence );
 
 	for ( i = 0; i < 3; i++ )
 	{
@@ -3188,7 +3252,7 @@ qboolean R_StudioCheckBBox()
 	VectorAdd( pmins, currententity->origin, mins );
 	VectorAdd( pmaxs, currententity->origin, maxs );
 
-	if ( currententity->curstate.sequence >= pstudiohdr->numseq )
+	if ( currententity->curstate.sequence < 0 || currententity->curstate.sequence >= pstudiohdr->numseq )
 		currententity->curstate.sequence = 0;
 
 	pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + currententity->curstate.sequence;
@@ -3273,6 +3337,12 @@ static void BuildGlowShellVerts( vec3_t* pstudioverts, auxvert_t* av )
 
 	for ( i = 0; i < psubmodel->numverts; i++ )
 	{
+        // No triangle refers to a vertex without a normal, so its position does not matter.
+        if ( g_NormalIndex[i] < 0 )
+        {
+            continue;
+        }
+
 		VectorMA( pstudioverts[i], scale, pstudionorms[g_NormalIndex[i]], tmp );
 		R_StudioTransformAuxVert( &av[i], pvertbone[i], tmp );
 	}
@@ -3583,6 +3653,9 @@ void R_GLStudioDrawPoints() {
     pnormbone = (byte*)pstudiohdr + psubmodel->norminfoindex;
 
     ptexturehdr = R_LoadTextures( r_model );
+    if ( !ptexturehdr ) {
+        return;
+    }
     ptexture = (mstudiotexture_t*)( (byte*)ptexturehdr + ptexturehdr->textureindex );
 
     pstudioverts = (vec3_t*)( (byte*)pstudiohdr + psubmodel->vertindex );
@@ -3590,9 +3663,15 @@ void R_GLStudioDrawPoints() {
     pmesh = (mstudiomesh_t*)( (byte*)pstudiohdr + psubmodel->meshindex );
 
     pskinref = (short*)( (byte*)ptexturehdr + ptexturehdr->skinindex );
-    if ( currententity->curstate.skin != 0 && currententity->curstate.skin < ptexturehdr->numskinfamilies ) {
+    int skinEntries = ptexturehdr->numskinref * (std::max)( ptexturehdr->numskinfamilies, 1 );
+    if ( currententity->curstate.skin > 0 && currententity->curstate.skin < ptexturehdr->numskinfamilies ) {
         pskinref += currententity->curstate.skin * ptexturehdr->numskinref;
+        skinEntries -= currententity->curstate.skin * ptexturehdr->numskinref;
     }
+    // The skin table can come from a companion file that has fewer skins than this model uses.
+    const auto hasTexture = [skinEntries, ptexturehdr]( const mstudiomesh_t& mesh ) {
+        return mesh.skinref < skinEntries && ptexturehdr->numtextures > 0;
+    };
 
     if ( currententity->curstate.renderfx == kRenderFxGlowShell ) {
         BuildNormalIndexTable();
@@ -3610,7 +3689,10 @@ void R_GLStudioDrawPoints() {
 
     lv = pvlightvalues;
     for ( j = 0; j < psubmodel->nummesh; j++ ) {
-        flags = g_ForcedFaceFlags | ptexture[pskinref[pmesh[j].skinref]].flags;
+        flags = g_ForcedFaceFlags;
+        if ( hasTexture( pmesh[j] ) ) {
+            flags |= ptexture[pskinref[pmesh[j].skinref]].flags;
+        }
         if ( r_fullbright.value >= 2.0f ) {
             flags &= ~( STUDIO_NF_FLATSHADE | STUDIO_NF_CHROME );
         }
@@ -3659,6 +3741,10 @@ void R_GLStudioDrawPoints() {
     for ( j = 0; j < psubmodel->nummesh; j++ ) {
         pmesh = (mstudiomesh_t*)( (byte*)pstudiohdr + psubmodel->meshindex ) + j;
         ptricmds = (short*)( (byte*)pstudiohdr + pmesh->triindex );
+
+        if ( !hasTexture( *pmesh ) ) {
+            continue;
+        }
 
         c_alias_polys += pmesh->numtris;
 
@@ -3899,7 +3985,8 @@ void R_LightLambert( float light[3][4], float* normal, float* src, float* lamber
 	for ( i = 0; i < 3; i++ )
 	{
 		j = Q_ftol( lineargammatable[Q_ftol( src[i] * 1023.0f )] + adj[i] );
-		if ( j > 1023 )
+        // Extreme vertices and normals overflow the conversion, which then gives the lowest integer.
+		if ( j > 1023 || j < 0 )
 			lambert[i] = 1.0f;
 		else
 			lambert[i] = (float)( screengammatable[j] / 1023.0 );
@@ -4070,7 +4157,11 @@ int R_IsRemapSkin( char* pName, int* pLow, int* pMid, int* pHigh )
 		*pHigh = 0;
 	}
 
-	return 1;
+    // The numbers are palette entries.
+    const auto isPaletteIndex = []( int value ) {
+        return value >= 0 && value <= UCHAR_MAX;
+    };
+    return isPaletteIndex( *pLow ) && isPaletteIndex( *pMid ) && isPaletteIndex( *pHigh );
 }
 
 void R_StudioFlushSkins( int keynum )
@@ -4108,9 +4199,29 @@ skin_t* R_StudioGetSkin( int keynum, int index )
 	return pskin;
 }
 
+// The pixels of a texture are read from the file a second time. A model with a texture companion has none of its own.
+static bool R_StudioFileHasTexture( const studiohdr_t* phdr, int fileBytes, int index )
+{
+    constexpr int PALETTE_BYTES = 256 * 3;
+    constexpr int HEADER_BYTES = sizeof( *phdr );
+    if ( !phdr || fileBytes < HEADER_BYTES || phdr->textureindex < HEADER_BYTES || index >= phdr->numtextures
+         || !R_StudioBoundsRangeValid( phdr->textureindex, index + 1, sizeof( mstudiotexture_t ), fileBytes ) )
+    {
+        return false;
+    }
+    const mstudiotexture_t* ptexture = (const mstudiotexture_t*)( (const byte*)phdr + phdr->textureindex ) + index;
+    if ( ptexture->width <= 0 || ptexture->height <= 0 || ptexture->width > fileBytes / ptexture->height )
+    {
+        return false;
+    }
+    const std::int64_t textureBytes = static_cast<std::int64_t>( ptexture->width ) * ptexture->height + PALETTE_BYTES;
+    return R_StudioBoundsRangeValid( ptexture->index, textureBytes, 1, fileBytes ) != FALSE;
+}
+
 byte* R_StudioReloadSkin( model_t* pModel, int index, skin_t* pskin )
 {
 	int size;
+    int fileBytes;
 	unsigned int modelindex;
 	int* pdata;
 	cache_user_t* pCache;
@@ -4118,7 +4229,7 @@ byte* R_StudioReloadSkin( model_t* pModel, int index, skin_t* pskin )
 	mstudiotexture_t* ptexture;
 
 	modelindex = (unsigned int)( pModel - mod_known );
-	if ( modelindex >= MAX_KNOWN_MODELS )
+	if ( modelindex >= MAX_KNOWN_MODELS || index < 0 || index >= MAXSTUDIOSKINS )
 		return NULL;
 
 	pCache = &model_texture_cache[modelindex][index];
@@ -4126,7 +4237,12 @@ byte* R_StudioReloadSkin( model_t* pModel, int index, skin_t* pskin )
 	pdata = (int*)Cache_Check( pCache );
 	if ( !pdata )
 	{
-		phdr = (studiohdr_t*)COM_LoadFileForMe( pModel->name, NULL );
+		phdr = (studiohdr_t*)COM_LoadFileForMe( pModel->name, &fileBytes );
+        if ( !R_StudioFileHasTexture( phdr, fileBytes, index ) )
+        {
+            free( phdr );
+            return NULL;
+        }
 		ptexture = (mstudiotexture_t*)( (byte*)phdr + phdr->textureindex ) + index;
 
 		size = ptexture->width * ptexture->height + 256 * 3 + sizeof( int ) * 2;
@@ -4274,7 +4390,7 @@ void R_StudioDrawHulls()
 
 		tri.Begin( TRI_QUADS );
 
-		color = pbbox[i].group % 8;
+		color = static_cast<unsigned int>( pbbox[i].group ) % std::size( hullcolor );
 		tri.Color4f( hullcolor[color][0], hullcolor[color][1], hullcolor[color][2], 1.0f );
 		tri.TexCoord2f( 0.0f, 0.0f );
 
@@ -4348,7 +4464,7 @@ hull_t* SV_HullForStudioModel(
 
 		VectorCopy( pEdict->v.angles, angles );
 
-		pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + pEdict->v.sequence;
+        pseqdesc = R_StudioSequence( pstudiohdr, pEdict->v.sequence );
 		R_StudioPlayerBlend( pseqdesc, &iBlend, angles );
 
 		blending[0] = (byte)iBlend;
@@ -4507,7 +4623,7 @@ void R_StudioSetupBones()
 	static vec4_t q[MAXSTUDIOBONES], q2[MAXSTUDIOBONES];
 	static vec4_t q3[MAXSTUDIOBONES], q4[MAXSTUDIOBONES], q1b[MAXSTUDIOBONES];
 
-	if ( currententity->curstate.sequence >= pstudiohdr->numseq )
+	if ( currententity->curstate.sequence < 0 || currententity->curstate.sequence >= pstudiohdr->numseq )
 		currententity->curstate.sequence = 0;
 
 	pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + currententity->curstate.sequence;
@@ -4558,7 +4674,7 @@ void R_StudioSetupBones()
 
 	if ( r_dointerp && currententity->latched.sequencetime
 		 && currententity->latched.sequencetime + 0.2 > cl.time
-		 && currententity->latched.prevsequence < pstudiohdr->numseq )
+		 && currententity->latched.prevsequence >= 0 && currententity->latched.prevsequence < pstudiohdr->numseq )
 	{
 		// blend from last sequence
 		pseqdesc =
@@ -4603,7 +4719,7 @@ void R_StudioSetupBones()
 	// calc gait animation
 	if ( r_playerinfo && r_playerinfo->gaitsequence != 0 )
 	{
-		if ( r_playerinfo->gaitsequence >= pstudiohdr->numseq )
+		if ( r_playerinfo->gaitsequence < 0 || r_playerinfo->gaitsequence >= pstudiohdr->numseq )
 			r_playerinfo->gaitsequence = 0;
 
 		pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + r_playerinfo->gaitsequence;
@@ -4962,13 +5078,12 @@ void R_StudioCalcAttachments()
 {
 	int i;
 	mstudioattachment_t* pattachment;
-
-	if ( pstudiohdr->numattachments > 4 )
-		Sys_Error( "Too many attachments on %s\n", currententity->model->name );
+    constexpr int MAX_ATTACHMENTS = static_cast<int>( sizeof( cl_entity_t::attachment ) / sizeof( vec3_t ) );
+    const int count = (std::min)( pstudiohdr->numattachments, MAX_ATTACHMENTS );
 
 	// calculate attachment points
 	pattachment = (mstudioattachment_t*)( (byte*)pstudiohdr + pstudiohdr->attachmentindex );
-	for ( i = 0; i < pstudiohdr->numattachments; i++ )
+	for ( i = 0; i < count; i++ )
 		VectorTransform( pattachment[i].org, lighttransform[pattachment[i].bone], currententity->attachment[i] );
 }
 
@@ -5094,7 +5209,7 @@ void R_StudioMergeBones( model_t* pSubModel )
 	static vec3_t pos[MAXSTUDIOBONES];
 	static vec4_t q[MAXSTUDIOBONES];
 
-	if ( currententity->curstate.sequence >= pstudiohdr->numseq )
+	if ( currententity->curstate.sequence < 0 || currententity->curstate.sequence >= pstudiohdr->numseq )
 		currententity->curstate.sequence = 0;
 
 	pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + currententity->curstate.sequence;
@@ -5317,6 +5432,13 @@ void R_StudioChangePlayerModel()
 	R_StudioResetRemapColors();
 }
 
+// The server picks the index; it can be unused or belong to a sprite or a map.
+static model_t* R_StudioWeaponModel( const entity_state_t* pplayer )
+{
+    model_t* model = CL_GetModelByIndex( pplayer->weaponmodel );
+    return model && model->type == mod_studio ? model : NULL;
+}
+
 qboolean WeaponHasAttachments( entity_state_t* pplayer )
 {
 	studiohdr_t* phdr;
@@ -5324,7 +5446,13 @@ qboolean WeaponHasAttachments( entity_state_t* pplayer )
 	if ( !pplayer )
 		return FALSE;
 
-	phdr = (studiohdr_t*)Mod_Extradata( CL_GetModelByIndex( pplayer->weaponmodel ) );
+    model_t* weapon = R_StudioWeaponModel( pplayer );
+    if ( !weapon )
+    {
+        return FALSE;
+    }
+
+	phdr = (studiohdr_t*)Mod_Extradata( weapon );
 	return phdr->numattachments != 0;
 }
 
@@ -5376,7 +5504,7 @@ model_t* studioapi_SetupPlayerModel( int index )
 			cl.players[index].model );
 
 		state->model = Mod_ForName( state->modelname, false, true );
-		if ( !state->model )
+		if ( !state->model || state->model->type != mod_studio )
 			state->model = currententity->model;
 
 		R_StudioResetRemapColors();
@@ -5617,7 +5745,7 @@ void R_StudioEntityLight( alight_t* )
 		if ( BEAMENT_ENTITY( el->key ) == currententity->index )
 		{
 			att = BEAMENT_ATTACHMENT( el->key );
-			if ( att )
+			if ( att > 0 && att <= static_cast<int>( std::size( currententity->attachment ) ) )
 			{
 				VectorCopy( currententity->attachment[att - 1], el->origin );
 			}
@@ -5700,7 +5828,7 @@ void R_StudioClientEvents()
 	mstudioseqdesc_t* pseqdesc;
 	mstudioevent_t* pevent;
 
-	pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + currententity->curstate.sequence;
+    pseqdesc = R_StudioSequence( pstudiohdr, currententity->curstate.sequence );
 
 	if ( cl.time == cl.oldtime )
 		return;
@@ -5890,7 +6018,7 @@ void R_StudioAbsBB()
 	vec3_t p[8];
 	mstudioseqdesc_t* pseqdesc;
 
-	pseqdesc = (mstudioseqdesc_t*)( (byte*)pstudiohdr + pstudiohdr->seqindex ) + currententity->curstate.sequence;
+    pseqdesc = R_StudioSequence( pstudiohdr, currententity->curstate.sequence );
 
 	tri.RenderMode( kRenderTransAdd );
 	tri.SpriteTexture( cl_sprite_white, 0 );
@@ -6049,22 +6177,45 @@ studiohdr_t* R_LoadTextures_0( model_t* model )
 	model_t* ptexturemodel;
 	studiohdr_t* ptexturehdr;
 
+    // Remembers that a companion could not be found, so that it is looked up and reported once.
+    static model_t missingCompanion;
+    constexpr int EXTENSION_LENGTH = 4;
+
 	ptexturemodel = (model_t*)model->texinfo;
-	if ( !ptexturemodel || !Cache_Check( &ptexturemodel->cache ) )
+    if ( ptexturemodel == &missingCompanion )
+    {
+        return NULL;
+    }
+	if ( !ptexturemodel || ptexturemodel->type != mod_studio || !Cache_Check( &ptexturemodel->cache ) )
 	{
 		Q_strncpy( modelname, model->name, MAX_PATH - 2 );
 		modelname[MAX_PATH - 2] = 0;
-		Q_strcpy( &modelname[Q_strlen( modelname ) - 4], "T.mdl" );
+        if ( Q_strlen( modelname ) < EXTENSION_LENGTH )
+        {
+            return NULL;
+        }
+		Q_strcpy( &modelname[Q_strlen( modelname ) - EXTENSION_LENGTH], "T.mdl" );
 
-		ptexturemodel = Mod_ForName( modelname, true, false );
+		ptexturemodel = Mod_ForName( modelname, false, false );
+        if ( !ptexturemodel || ptexturemodel->type != mod_studio || !ptexturemodel->cache.data )
+        {
+            Con_Printf( "Model %s has no textures and will not be drawn: %s\n", model->name, modelname );
+            model->texinfo = (mtexinfo_t*)&missingCompanion;
+            return NULL;
+        }
 		model->texinfo = (mtexinfo_t*)ptexturemodel;
 
 		ptexturehdr = (studiohdr_t*)ptexturemodel->cache.data;
-		Q_strncpy( ptexturehdr->name, modelname, sizeof( ptexturehdr->name ) - 1 );
-		ptexturehdr->name[sizeof( ptexturehdr->name ) - 1] = 0;
+        // The header doubles as sequence 0 of a companion without a sequence table; do not change it then.
+        if ( ptexturehdr->seqindex >= static_cast<int>( sizeof( *ptexturehdr ) ) )
+        {
+            Q_strncpy( ptexturehdr->name, modelname, sizeof( ptexturehdr->name ) - 1 );
+            ptexturehdr->name[sizeof( ptexturehdr->name ) - 1] = 0;
+        }
 	}
 
-	return (studiohdr_t*)ptexturemodel->cache.data;
+	ptexturehdr = (studiohdr_t*)ptexturemodel->cache.data;
+	return ptexturehdr->textureindex ? ptexturehdr : NULL;
 }
 
 void R_StudioSetupSkin_0( studiohdr_t* ptexturehdr, int index )
@@ -6080,7 +6231,7 @@ void R_StudioSetupSkin_0( studiohdr_t* ptexturehdr, int index )
 
 	ptexture = (mstudiotexture_t*)( (byte*)ptexturehdr + ptexturehdr->textureindex ) + index;
 
-	if ( currententity->index <= 0 )
+	if ( currententity->index <= 0 || currententity->index >= MAX_REMAP_KEYS )
 	{
 		GL_Bind( ptexture->index );
 		return;
@@ -6104,11 +6255,14 @@ void R_StudioSetupSkin_0( studiohdr_t* ptexturehdr, int index )
 
 		pixels = R_StudioReloadSkin( r_model, index, pskin );
 		if ( !pixels )
+        {
+            GL_Bind( ptexture->index );
 			return;
+        }
 
 		snprintf( name, sizeof( name ), "%s%d", ptexture->name, currententity->index );
 
-		Q_memcpy( tmp_palette, pixels + ptexture->width * ptexture->height, sizeof( tmp_palette ) );
+		Q_memcpy( tmp_palette, pixels + pskin->width * pskin->height, sizeof( tmp_palette ) );
 
 		pskin->model = r_model;
 		pskin->topcolor = r_topcolor;
@@ -6247,12 +6401,12 @@ int R_StudioDrawPlayer_0( int flags, entity_state_t* pplayer )
 	R_StudioRenderModel();
 	r_playerinfo = NULL;
 
-	if ( pplayer->weaponmodel )
+    pweaponmodel = pplayer->weaponmodel ? R_StudioWeaponModel( pplayer ) : NULL;
+	if ( pweaponmodel )
 	{
 		saveheader = pstudiohdr;
 		Q_memcpy( &saveent, currententity, sizeof( saveent ) );
 
-		pweaponmodel = CL_GetModelByIndex( pplayer->weaponmodel );
 		pstudiohdr = (studiohdr_t*)Mod_Extradata( pweaponmodel );
 
 		R_StudioMergeBones( pweaponmodel );
@@ -6261,7 +6415,11 @@ int R_StudioDrawPlayer_0( int flags, entity_state_t* pplayer )
 		R_StudioCalcAttachments();
 
 		if ( currententity->index > 0 )
-			Q_memcpy( saveent.attachment, currententity->attachment, pstudiohdr->numattachments * sizeof( vec3_t ) );
+        {
+            constexpr int MAX_ATTACHMENTS = static_cast<int>( sizeof( saveent.attachment ) / sizeof( vec3_t ) );
+            const int count = (std::min)( pstudiohdr->numattachments, MAX_ATTACHMENTS );
+            Q_memcpy( saveent.attachment, currententity->attachment, count * static_cast<int>( sizeof( vec3_t ) ) );
+        }
 
 		pstudiohdr = saveheader;
 		Q_memcpy( currententity, &saveent, sizeof( saveent ) );

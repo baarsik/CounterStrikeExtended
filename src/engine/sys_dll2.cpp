@@ -295,6 +295,7 @@ void Legacy_Sys_Printf( char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( text, sizeof( text ), format, arguments );
 	va_end( arguments );
+    text[sizeof( text ) - 1] = '\0';
 	if ( dedicated )
 		dedicated->Sys_Printf( text );
 }
@@ -1483,6 +1484,7 @@ void Legacy_Sys_Printf( char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( text, sizeof( text ), format, arguments );
 	va_end( arguments );
+    text[sizeof( text ) - 1] = '\0';
 	if ( dedicated != nullptr )
 		dedicated->Sys_Printf( text );
 }

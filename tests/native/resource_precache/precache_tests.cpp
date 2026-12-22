@@ -16,6 +16,7 @@
 #include <vector>
 
 client_state_t cl;
+client_static_t cls;
 cvar_t fs_startup_timings{};
 cvar_t fs_lazy_precache{};
 int cl_playerindex = 0;
@@ -39,6 +40,7 @@ int lazyModelLoads = 0;
 int scriptLoads = 0;
 int nameAllocations = 0;
 int disconnects = 0;
+resource_t* freedByLoader = nullptr;
 
 void Require(bool condition, const char* message) {
     if (!condition) {
@@ -61,6 +63,7 @@ void Reset() {
     scriptLoads = 0;
     nameAllocations = 0;
     disconnects = 0;
+    cls.state = ca_connected;
 }
 
 void Link(resource_t& resource) {
@@ -166,6 +169,44 @@ void CheckMixedList() {
     Require(cl.model_precache[1] == &loadedModel && cl.sound_precache[1] == &loadedSound,
         "mixed list preserves valid precache results");
 }
+
+// A damaged model can end the connection while it loads, which frees the resource list.
+void LoadModel() {
+    if (freedByLoader) {
+        cls.state = ca_disconnected;
+        std::memset(freedByLoader, StateSentinel, sizeof(*freedByLoader));
+        delete freedByLoader;
+        freedByLoader = nullptr;
+    }
+}
+
+void CheckDisconnectDuringLoad(const std::string& mode) {
+    Reset();
+    constexpr int ModelIndex = 1;
+    auto* resource = new resource_t{};
+    resource->type = t_model;
+    resource->nIndex = ModelIndex;
+    resource->ucFlags = RES_FATALIFMISSING;
+    std::strcpy(resource->szFileName, mode == "disconnect-bsp" ? "*1" : "fixture");
+    Link(*resource);
+    resource_t next{};
+    next.type = t_model;
+    next.nIndex = ModelIndex + 1;
+    std::strcpy(next.szFileName, resource->szFileName);
+    Link(next);
+    freedByLoader = resource;
+    allowLoads = true;
+    if (mode == "disconnect-bsp") {
+        CL_PrecacheBSPModels("maps/fixture.bsp");
+    } else {
+        fs_lazy_precache.value = mode == "disconnect-lazy" ? 1.0f : 0.0f;
+        Require(CL_PrecacheResources() == FALSE, "an ended connection stops the precache");
+    }
+    Require(modelLoads + lazyModelLoads == 1, "nothing is loaded after the connection ended");
+    Require(!cl.model_precache[ModelIndex] && !cl.model_precache[ModelIndex + 1],
+        "nothing is stored after the connection ended");
+    Require(disconnects == 0, "the connection is not ended twice");
+}
 }
 
 void SetLoadingProgressBarStatusText(const char*) {}
@@ -192,12 +233,14 @@ sfx_t* S_PrecacheSound(char*) {
 model_t* Mod_ForName(const char*, qboolean, qboolean) {
     Require(allowLoads, "invalid resource reached the model loader");
     ++modelLoads;
+    LoadModel();
     return &loadedModel;
 }
 
 model_t* Mod_FindName(qboolean, const char*) {
     Require(allowLoads, "invalid resource reached the lazy model loader");
     ++lazyModelLoads;
+    LoadModel();
     return &loadedModel;
 }
 
@@ -241,6 +284,10 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
     if (mode == "mixed") {
         CheckMixedList();
+        return 0;
+    }
+    if (mode.rfind("disconnect", 0) == 0) {
+        CheckDisconnectDuringLoad(mode);
         return 0;
     }
     int capacity = MAX_CLIENT_MODELS;

@@ -47,7 +47,10 @@ void* NLoadBlobFile( const char* filename, BlobFootprint_t* pblobfootprint, void
 		abort();
 #endif
 	strcpy( path, filename );
-	g_pFileSystem->GetLocalPath( path, localPath, sizeof( localPath ) );
+    if (!g_pFileSystem->GetLocalPath(path, localPath, sizeof(localPath))) {
+        pblobfootprint->m_hDll = nullptr;
+        return nullptr;
+    }
 
 #if !defined( _WIN32 )
 	void* hmoduleT = FS_LoadLibrary( localPath );

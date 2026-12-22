@@ -158,7 +158,8 @@ bool WeaponHasAttachments( entity_state_t* player )
 	if ( !player )
 		return false;
 	model_t* model = IEngineStudio.GetModelByIndex( player->weaponmodel );
-	return ((studiohdr_t*)IEngineStudio.Mod_Extradata( model ))->numattachments != 0;
+    return IsStudioModel( model ) &&
+        ((studiohdr_t*)IEngineStudio.Mod_Extradata( model ))->numattachments != 0;
 }
 
 #ifdef _MSC_VER
@@ -180,7 +181,7 @@ mstudioanim_t* CGameStudioModelRenderer::LookupAnimation( mstudioseqdesc_t* sequ
 	mstudioanim_t* panim = StudioGetAnim( m_pRenderModel, sequence );
 	ASSERT_AT( panim, 119 );
 	if ( index >= 0 && index < sequence->numblends )
-		panim += m_pStudioHeader->numbones * index;
+		panim += StudioBoneCount() * index;
 	return panim;
 }
 
@@ -554,8 +555,10 @@ int CGameStudioModelRenderer::_StudioDrawPlayer( int flags, entity_state_t* play
 		else
 			m_pRenderModel = NULL;
 	}
-	if ( !m_pRenderModel )
-		return 0;
+    if ( !IsStudioModel( m_pRenderModel ) )
+    {
+        return 0;
+    }
 	m_pStudioHeader = (studiohdr_t*)IEngineStudio.Mod_Extradata( m_pRenderModel );
 	IEngineStudio.StudioSetHeader( m_pStudioHeader );
 	IEngineStudio.SetRenderModel( m_pRenderModel );
@@ -635,11 +638,11 @@ transformReady:
 		IEngineStudio.StudioSetRemapColors( m_nTopColor, m_nBottomColor );
 		StudioRenderModel();
 		m_pPlayerInfo = NULL;
-		if ( player->weaponmodel )
+        model_t* weapon = player->weaponmodel ? IEngineStudio.GetModelByIndex( player->weaponmodel ) : NULL;
+        if ( IsStudioModel( weapon ) )
 		{
 			studiohdr_t* header = m_pStudioHeader;
 			cl_entity_t saved = *m_pCurrentEntity;
-			model_t* weapon = IEngineStudio.GetModelByIndex( player->weaponmodel );
 			m_pStudioHeader = (studiohdr_t*)IEngineStudio.Mod_Extradata( weapon );
 			IEngineStudio.StudioSetHeader( m_pStudioHeader );
 			StudioMergeBones( weapon );
@@ -647,7 +650,11 @@ transformReady:
 			StudioRenderModel();
 			StudioCalcAttachments();
 			if ( m_pCurrentEntity->index > 0 )
-				memcpy( saved.attachment, m_pCurrentEntity->attachment, sizeof( vec3_t ) * m_pStudioHeader->numattachments );
+            {
+                const int attachments = StudioCount( m_pStudioHeader->numattachments,
+                    static_cast<int>( ARRAYSIZE( saved.attachment ) ) );
+                memcpy( saved.attachment, m_pCurrentEntity->attachment, sizeof( vec3_t ) * attachments );
+            }
 			*m_pCurrentEntity = saved;
 			m_pStudioHeader = header;
 			IEngineStudio.StudioSetHeader( m_pStudioHeader );
@@ -731,6 +738,7 @@ void CGameStudioModelRenderer::StudioSetupBones( void )
 		m_pCurrentEntity->curstate.blending[1], pos, q );
 	if ( m_fDoInterp && m_pCurrentEntity->latched.sequencetime != 0 &&
 		m_pCurrentEntity->latched.sequencetime + 0.2 > m_clTime &&
+        m_pCurrentEntity->latched.prevsequence >= 0 &&
 		m_pCurrentEntity->latched.prevsequence < m_pStudioHeader->numseq )
 	{
 		sequence = sequences + m_pCurrentEntity->latched.prevsequence;
@@ -753,11 +761,12 @@ void CGameStudioModelRenderer::StudioSetupBones( void )
 		animation = StudioGetAnim( m_pRenderModel, sequence );
 		StudioCalcRotations( pos2, q2, sequence, animation, m_pPlayerInfo->gaitframe );
 		bool copy = true;
-		for ( int i = 0; i < m_pStudioHeader->numbones; ++i )
+		for ( int i = 0; i < StudioBoneCount(); ++i )
 		{
 			if ( !strcmp( bones[i].name, "Bip01 Spine" ) )
 				copy = false;
-			else if ( !strcmp( bones[bones[i].parent].name, "Bip01 Pelvis" ) || copy )
+            else if ( copy || ( IsStudioIndex( bones[i].parent, StudioBoneCount() ) &&
+                !strcmp( bones[bones[i].parent].name, "Bip01 Pelvis" ) ) )
 			{
 				VectorCopy( pos2[i], pos[i] );
 				memcpy( q[i], q2[i], sizeof( q[i] ) );
@@ -765,14 +774,14 @@ void CGameStudioModelRenderer::StudioSetupBones( void )
 			}
 		}
 	}
-	for ( int i = 0; i < m_pStudioHeader->numbones; ++i )
+	for ( int i = 0; i < StudioBoneCount(); ++i )
 	{
 		float matrix[3][4];
 		QuaternionMatrix( q[i], matrix );
 		matrix[0][3] = pos[i][0];
 		matrix[1][3] = pos[i][1];
 		matrix[2][3] = pos[i][2];
-		if ( bones[i].parent == -1 )
+        if ( !IsStudioIndex( bones[i].parent, MAXSTUDIOBONES ) )
 		{
 			if ( IEngineStudio.IsHardware() )
 			{
@@ -802,7 +811,7 @@ void CGameStudioModelRenderer::CachePlayerBoneIndices( void )
 	for ( int i = 0; i < BONE_MAX; ++i )
 	{
 		m_boneIndexCache[i] = -1;
-		for ( int bone = 0; bone < m_pStudioHeader->numbones; ++bone )
+		for ( int bone = 0; bone < StudioBoneCount(); ++bone )
 		{
 			if ( !strcmp( bones[bone].name, s_boneNames[i] ) )
 			{
@@ -823,7 +832,7 @@ bool CGameStudioModelRenderer::GetPlayerBoneWorldPosition( BoneIndex bone, Vecto
 {
 	CachePlayerBoneIndices();
 	int index = m_boneIndexCache[bone];
-	if ( index < 0 || index >= m_pStudioHeader->numbones )
+	if ( index < 0 || index >= StudioBoneCount() )
 		return false;
 	position.x = m_rgCachedBoneTransform[index][0][3];
 	position.y = m_rgCachedBoneTransform[index][1][3];

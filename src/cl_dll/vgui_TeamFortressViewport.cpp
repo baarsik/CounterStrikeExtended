@@ -186,10 +186,10 @@ char* GetVGUITGAName(const char *pszName)
 		i = 320;
 	else
 		i = 640;
-	sprintf(sz, pszName, i);
+	snprintf(sz, sizeof(sz), pszName, i);
 
 	gamedir = gEngfuncs.pfnGetGameDirectory();
-	sprintf(gd, "%s/gfx/vgui/%s.tga",gamedir,sz);
+	snprintf(gd, sizeof(gd), "%s/gfx/vgui/%s.tga",gamedir,sz);
 
 	return gd;
 }
@@ -1721,7 +1721,7 @@ void TeamFortressViewport::UpdateSpectatorPanel()
 
 		szText[63] = 0;
 
-		m_pSpectatorPanel->m_ExtraInfo->setText ( szText );
+		m_pSpectatorPanel->m_ExtraInfo->setText ( "%s", szText );
 		
 		/*
 		int timer = (int)( gHUD.m_roundTimer.m_flTimeEnd - gHUD.m_flTime );
@@ -1836,7 +1836,10 @@ CMenuPanel* TeamFortressViewport::CreateTextWindow( int iTextToShow )
 
 			strcpy( sz, level );
 			char *ch = strchr( sz, '.' );
-			*ch = '\0';
+            if ( ch )
+            {
+				*ch = '\0';
+            }
 			strcat( sz, ".txt" );
 
 			// pull out the map name
@@ -2563,7 +2566,8 @@ int TeamFortressViewport::MsgFunc_TeamScore( const char *pszName, int iSize, voi
 	int i;
 	for ( i = 1; i <= m_pScoreBoard->m_iNumTeams; i++ )
 	{
-		if ( !stricmp( TeamName, g_TeamInfo[i].name ) )
+        // stored names are cut to this length
+		if ( !strnicmp( TeamName, g_TeamInfo[i].name, MAX_TEAM_NAME - 1 ) )
 			break;
 	}
 
@@ -2593,7 +2597,8 @@ int TeamFortressViewport::MsgFunc_TeamInfo( const char *pszName, int iSize, void
 	if ( cl > 0 && cl <= MAX_PLAYERS )
 	{  
 		// set the players team
-		strncpy( g_PlayerExtraInfo[cl].teamname, READ_STRING(), MAX_TEAM_NAME );
+		strncpy( g_PlayerExtraInfo[cl].teamname, READ_STRING(), MAX_TEAM_NAME - 1 );
+		g_PlayerExtraInfo[cl].teamname[MAX_TEAM_NAME - 1] = '\0';
 	}
 
 	// rebuild the list of teams

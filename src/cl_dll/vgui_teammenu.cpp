@@ -220,8 +220,8 @@ void CTeamMenuPanel::Update( void )
 
 					iTotal++;
 					if (iTotal > 1)
-						strncat( szPlayerList, ", ", sizeof(szPlayerList) - strlen(szPlayerList) );
-					strncat( szPlayerList, g_PlayerInfoList[j].name, sizeof(szPlayerList) - strlen(szPlayerList) );
+						strncat( szPlayerList, ", ", sizeof(szPlayerList) - strlen(szPlayerList) - 1 );
+					strncat( szPlayerList, g_PlayerInfoList[j].name, sizeof(szPlayerList) - strlen(szPlayerList) - 1 );
 					szPlayerList[ sizeof(szPlayerList) - 1 ] = '\0';
 				}
 
@@ -234,7 +234,7 @@ void CTeamMenuPanel::Update( void )
                     const std::string points = LocalizeUi("#CSE_UI_Points", "points");
                     snprintf(szText, sizeof(szText), "%s: %d %s (%d %s)", gViewPort->GetTeamName(i),
                         iTotal, players.c_str(), g_TeamInfo[i].frags, points.c_str());
-					strncat( szText, szPlayerList, sizeof(szText) - strlen(szText) );
+					strncat( szText, szPlayerList, sizeof(szText) - strlen(szText) - 1 );
 					szText[ sizeof(szText) - 1 ] = '\0';
 
 					m_pTeamInfoPanel[i]->setText( szText );
@@ -295,16 +295,22 @@ void CTeamMenuPanel::Update( void )
 			ch = strchr( sz, '/' );
 			if (!ch)
 				ch = strchr( sz, '\\' );
-			strcpy( szTitle, ch+1 );
+            // the server sends the level name, which may lack a folder or an extension
+			strcpy( szTitle, ch ? ch+1 : sz );
 			ch = strchr( szTitle, '.' );
-			*ch = '\0';
+            if ( ch )
+            {
+				*ch = '\0';
+            }
 			m_pMapTitle->setText( "%s", szTitle );
-			*ch = '.';
 
 			// Update the map briefing
 			strcpy( sz, level );
 			ch = strchr( sz, '.' );
-			*ch = '\0';
+            if ( ch )
+            {
+				*ch = '\0';
+            }
 			strcat( sz, ".txt" );
             m_pBriefing->BindFile(sz, "#Map_Description_not_available");
 

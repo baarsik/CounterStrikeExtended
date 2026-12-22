@@ -33,6 +33,7 @@ public:
 	bool IsPlaying();
 	bool LoadDemo( char* demoname );
 	void StopPlayBack();
+    void StopTruncatedPlayBack();
 	void ReadDemoPacket( BitBuffer* demoData, demo_info_t* demoInfo );
 	bool ReadDemoInfo(demo_info_t *demoInfo);
 	void ReadSequenceInfo();

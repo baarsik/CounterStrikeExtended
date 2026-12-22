@@ -901,6 +901,13 @@ static bool ReadXiphHeaders( const unsigned char* data, unsigned int size, ogg_p
 
 	const int first = sizes[0];
 	const int second = sizes[1];
+    // the declared sizes come from the file and must describe bytes that are really there
+    const unsigned int remaining = size - index;
+    if ( first < 0 || second < 0 || static_cast<unsigned int>( first ) > remaining
+         || static_cast<unsigned int>( second ) > remaining - static_cast<unsigned int>( first ) )
+    {
+        return false;
+    }
 	const unsigned int used = static_cast<unsigned int>( first + second ) + index;
 	const int third = static_cast<int>( size - used );
 	std::memset( packets, 0, sizeof( ogg_packet ) * 3 );
@@ -1360,14 +1367,16 @@ bool AudioVorbisDecoder::GetPCMS16( WebMFrame& frame, short* buffer, int& numOut
 		if ( toConvert > maxSamples )
 			toConvert = maxSamples;
 		const int channelCount = m_nChannels;
+        // one packet can decode to more frames than the caller's buffer holds: read them all, keep what fits
+        const int toStore = toConvert < maxSamples - written ? toConvert : maxSamples - written;
 		if ( channelCount > 0 )
 		{
 			for ( int channel = 0; channel < channelCount; ++channel )
 			{
 				float* samples = pcm[channel];
-				if ( toConvert <= 0 )
+				if ( toStore <= 0 )
 					continue;
-				float* end = samples + toConvert;
+				float* end = samples + toStore;
 				int offset = channel;
 				do
 				{
@@ -1376,13 +1385,13 @@ bool AudioVorbisDecoder::GetPCMS16( WebMFrame& frame, short* buffer, int& numOut
 						sample = -32768;
 					if ( sample > 32767 )
 						sample = 32767;
-					buffer[written + offset] = static_cast<short>( sample );
+					buffer[written * channelCount + offset] = static_cast<short>( sample );
 					++samples;
 					offset += channelCount;
 				} while ( samples != end );
 			}
 		}
-		written += toConvert;
+		written += toStore;
 		vorbis_synthesis_read( &m_pVorbis->dspState, toConvert );
 	}
 	numOutSamples = written;

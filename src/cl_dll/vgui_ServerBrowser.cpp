@@ -135,7 +135,15 @@ public:
 		address = gEngfuncs.pNetAPI->ValueForKey( info, "address" );
 		//gEngfuncs.Con_Printf( "Connecting to %s\n", address );
 
-		sprintf( sz, "connect %s\n", address );
+        // The value sits in a string that the listed server sent, so it must not add console commands
+        constexpr const char *addressCharacters =
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.:-";
+        if ( !address[0] || address[strspn( address, addressCharacters )] )
+        {
+            return;
+        }
+
+		snprintf( sz, sizeof( sz ), "connect %s\n", address );
 
 		EngineClientCmd( sz );
 

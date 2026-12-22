@@ -4,6 +4,7 @@
 #include "mem.h"
 #include "conprint.h"
 #include "cmd.h"
+#include "host.h"
 #include "server.h"
 #include "client.h"
 #include "../common/entity_state.h"
@@ -14,7 +15,9 @@
 #include "../common/event_args.h"
 #include "../common/legacy_network_layouts.h"
 
+#include <algorithm>
 #include <cassert>
+#include <climits>
 #include <cstdlib>
 #include <cctype>
 
@@ -34,6 +37,10 @@
 #define DT_SIGNED			( 1 << 31 )
 
 #define FDT_MARK			( 1 << 0 )
+
+// Three bits on the wire carry the number of field mask bytes.
+constexpr int MAX_FIELD_MASK_BYTES = 7;
+constexpr int MAX_DELTA_FIELDS = MAX_FIELD_MASK_BYTES * CHAR_BIT;
 
 static delta_definition_list_t* g_defs;
 static delta_encoder_t* g_encoders;
@@ -882,6 +889,55 @@ delta_t** DELTA_LookupRegistration( char* name )
 	return NULL;
 }
 
+// The client encodes its own commands with the description that the server sent, so every field has to stay inside
+// usercmd_t and use a width that the bit writer supports.
+bool DELTA_IsValidUsercmdDescription( const delta_t& description )
+{
+    constexpr int MAX_FIELD_BITS = 32;
+    constexpr int MAX_ANGLE_BITS = MAX_FIELD_BITS - 1; // The angle scale is 1 << bits.
+
+    if ( description.fieldCount < 0 || description.fieldCount > MAX_DELTA_FIELDS )
+    {
+        return false;
+    }
+
+    for ( int index = 0; index < description.fieldCount; ++index )
+    {
+        const delta_description_t& field = description.pdd[index];
+        int width = 0;
+        int maxBits = MAX_FIELD_BITS;
+        switch ( field.fieldType & ~DT_SIGNED )
+        {
+        case DT_BYTE:
+            width = sizeof( byte );
+            break;
+        case DT_SHORT:
+            width = sizeof( short );
+            break;
+        case DT_FLOAT:
+        case DT_INTEGER:
+        case DT_TIMEWINDOW_8:
+        case DT_TIMEWINDOW_BIG:
+            width = sizeof( int );
+            break;
+        case DT_ANGLE:
+            width = sizeof( float );
+            maxBits = MAX_ANGLE_BITS;
+            break;
+        default:
+            return false;
+        }
+
+        if ( field.significant_bits < 1 || field.significant_bits > maxBits || field.fieldOffset < 0
+             || field.fieldOffset > static_cast<int>( sizeof( usercmd_t ) ) - width )
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void DELTA_ClearFlags( delta_t* pFields )
 {
 	int i;
@@ -1100,7 +1156,8 @@ void DELTA_WriteMarkedFields( unsigned char*, unsigned char* to, delta_t* pField
 	char* st;
 	delta_description_t* pTest;
 
-	fieldCount = pFields->fieldCount;
+	// The mask that the reader gets has no bits for later fields.
+	fieldCount = (std::min)( pFields->fieldCount, MAX_DELTA_FIELDS );
 	for ( i = 0; i < fieldCount; i++ )
 	{
 		pTest = &pFields->pdd[i];
@@ -1182,6 +1239,12 @@ int DELTA_WriteDelta( unsigned char* from, unsigned char* to, qboolean force, de
 {
 	int sendfields;
 
+    // A client can have to send a command before the server has described usercmd_t.
+    if ( !pFields )
+    {
+        return 0;
+    }
+
 	DELTA_ClearFlags( pFields );
 	DELTA_MarkSendFields( from, to, pFields );
 	sendfields = DELTA_CountSendFields( pFields );
@@ -1203,6 +1266,10 @@ int _DELTA_WriteDelta(
 		return 1;
 
 	DELTA_SetSendFlagBits( pFields, bits, &bytecount );
+    if ( bytecount > MAX_FIELD_MASK_BYTES )
+    {
+        bytecount = MAX_FIELD_MASK_BYTES;
+    }
 
 	if ( callback )
 		callback();
@@ -1238,6 +1305,11 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 	qboolean ended;
 	unsigned char *src, *dst;
 	delta_description_t* pTest;
+
+    if ( !pFields )
+    {
+        Host_Error( "DELTA_ParseDelta: received data without a delta description\n" );
+    }
 
 	startbit = MSG_CurrentBit();
 	Q_memset( bits, 0, sizeof( bits ) );

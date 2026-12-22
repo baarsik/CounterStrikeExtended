@@ -30,6 +30,7 @@
 
 #define _alloca		alloca
 #define _strlwr		strlwr
+#define _stricmp	strcasecmp
 #define _strnicmp	strncasecmp
 #define _snprintf	snprintf
 #endif
@@ -46,6 +47,17 @@
 #endif
 
 float g_flDummyFloat = 1.0f;
+
+namespace {
+bool IsDirectoryStatus(const struct stat& info) {
+    return (info.st_mode & S_IFMT) == S_IFDIR;
+}
+
+bool IsRangeInPackFile(long long base, long long offset, long long length, long long fileSize) {
+    return base >= 0 && offset >= 0 && length >= 0 && base <= fileSize && offset <= fileSize - base
+        && length <= fileSize - base - offset;
+}
+}
 
 CBaseFileSystem* CBaseFileSystem::s_pFileSystem = NULL;
 
@@ -452,16 +464,22 @@ FileHandle_t CBaseFileSystem::FindFile( const CSearchPath* path, const char* pFi
 	if ( !fp )
 		return NULL;
 
-	CFileHandle* fh = new CFileHandle;
-	fh->m_pFile = fp;
-	fh->m_bPack = false;
-
 	struct stat buf = {};
 	int sr = FS_stat( pTmpFileName, &buf );
 	if ( sr == -1 )
 	{
 		Warning( FILESYSTEM_WARNING, "_stat on file %s which appeared to exist failed!!!\n", pTmpFileName );
 	}
+
+    if (sr != -1 && IsDirectoryStatus(buf)) {
+        // POSIX fopen accepts a directory for reading, but it has no file contents or meaningful length.
+        Trace_FClose(fp);
+        return NULL;
+    }
+
+	CFileHandle* fh = new CFileHandle;
+	fh->m_pFile = fp;
+	fh->m_bPack = false;
 
 #ifdef _WIN32
 	fh->m_nFileTime = (int)( buf.st_ctime > buf.st_mtime ? buf.st_ctime : buf.st_mtime );
@@ -488,7 +506,12 @@ bool CBaseFileSystem::FileExists( const char* pFileName )
 
 FileHandle_t CBaseFileSystem::Open( const char* pFileName, const char* pOptions, const char* pathID )
 {
-	ASSERT_AT( !strchr(pFileName, ':'), 471 );
+#ifdef _WIN32
+    // Absolute paths and alternate data streams are outside every search path.
+    if (strchr(pFileName, ':')) {
+        return NULL;
+    }
+#endif
 
 	// Try each of the search paths in succession
 	// FIXME: call createdirhierarchy upon opening for write.
@@ -745,7 +768,9 @@ int CBaseFileSystem::FastFindFileSize( const CSearchPath* path, const char* pFil
 	}
 
 	char pTmpFileName[FS_FILE_LOOKUP_CAPACITY];
-	ASSERT_AT( sizeof(pTmpFileName) > strlen(path->m_Path.String()) + strlen(pFileName) + 1, 720 );
+    if (strlen(path->m_Path.String()) + strlen(pFileName) >= sizeof(pTmpFileName)) {
+        return -1;
+    }
 	strcpy( pTmpFileName, path->m_Path.String() );
 	strcat( pTmpFileName, pFileName );
 	FixSlashes( pTmpFileName );
@@ -814,6 +839,13 @@ int CBaseFileSystem::Read( void* pOutput, int size, FileHandle_t file )
 		return 0;
 	}
 
+    if (size <= 0) {
+        if (size < 0) {
+            fh->m_bErrorFlagged = true;
+        }
+        return 0;
+    }
+
 	bytesRead = (int)FS_fread( pOutput, 1, size, fh->m_pFile );
 	if ( size != bytesRead )
 	{
@@ -841,6 +873,10 @@ int CBaseFileSystem::Write( const void* pInput, int size, FileHandle_t file )
 		Warning( FILESYSTEM_WARNING, "FS:  Tried to Write NULL file pointer inside valid file handle!\n" );
 		return 0;
 	}
+
+    if (size <= 0) {
+        return 0;
+    }
 
 	return (int)FS_fwrite( pInput, 1, size, fh->m_pFile );
 }
@@ -985,7 +1021,7 @@ const char* CBaseFileSystem::GetLocalPath( const char* pFileName, char* pLocalPa
 	}
 
 	const char* pExt = COM_LastFileExtension( pFileName );
-	bool bDisableUnsafePaths = !strcmp( pExt, "dll" ) || !strcmp( pExt, "dylib" ) || !strcmp( pExt, "so" );
+	bool bDisableUnsafePaths = !_stricmp( pExt, "dll" ) || !_stricmp( pExt, "dylib" ) || !_stricmp( pExt, "so" );
 
 	struct stat buf;
 	for ( int i = 0; i < m_SearchPaths.Count(); i++ )
@@ -1155,15 +1191,18 @@ bool CBaseFileSystem::AddPackFileFromPath( const char* pPath, const char* pakfil
 		return false;
 	}
 
+    sp->m_hPackFile->m_nLength = buf.st_size;
+
 	long long headeroffset = 0;
 
 	if ( bCheckForAppendedPack )
 	{
-		packappenededheader_t appended;
+		packappenededheader_t appended = {};
 		FS_fseek( sp->m_hPackFile->m_pFile, -(long long)sizeof( appended ), SEEK_END );
-		FS_fread( &appended, 1, sizeof( appended ), sp->m_hPackFile->m_pFile );
+		size_t appendedBytes = FS_fread( &appended, 1, sizeof( appended ), sp->m_hPackFile->m_pFile );
 
-		if ( memcmp( appended.id, FS_APPENDED_PACK_MARKER, sizeof( appended.id ) ) )
+		if ( appendedBytes != sizeof( appended )
+			|| memcmp( appended.id, FS_APPENDED_PACK_MARKER, sizeof( appended.id ) ) )
 		{
 			m_SearchPaths.Remove( size );
 			return false;
@@ -1188,7 +1227,7 @@ bool CBaseFileSystem::AddPackFileFromPath( const char* pPath, const char* pakfil
 
 bool CBaseFileSystem::PreparePackFile( CSearchPath& packfile, long long offsetofpackinmetafile )
 {
-	packheader_t header;
+	packheader_t header = {};
 	int i;
 	packfile_t* newfiles;
 	int numpackfiles;
@@ -1197,7 +1236,10 @@ bool CBaseFileSystem::PreparePackFile( CSearchPath& packfile, long long offsetof
 	ASSERT_AT( packfile.m_hPackFile, 1176 );
 
 	FS_fseek( packfile.m_hPackFile->m_pFile, packfile.m_hPackFile->m_nStartOffset + offsetofpackinmetafile, SEEK_SET );
-	FS_fread( &header, 1, sizeof( header ), packfile.m_hPackFile->m_pFile );
+    // The 64-bit header is longer than this one, so a file too short for either is not a pack.
+    if (FS_fread(&header, 1, sizeof(header), packfile.m_hPackFile->m_pFile) != sizeof(header)) {
+        return false;
+    }
 
 	if ( header.id[0] == 'P' && header.id[1] == 'K' && header.id[2] == '6' && header.id[3] == '4' )
 	{
@@ -1210,7 +1252,7 @@ bool CBaseFileSystem::PreparePackFile( CSearchPath& packfile, long long offsetof
 		return false;
 	}
 
-	numpackfiles = header.dirlen / sizeof( packfile_t );
+	numpackfiles = header.dirlen / (int)sizeof( packfile_t );
 
 	if ( numpackfiles > FS_MAX_PACK_FILES )
 	{
@@ -1218,9 +1260,17 @@ bool CBaseFileSystem::PreparePackFile( CSearchPath& packfile, long long offsetof
 		return false;
 	}
 
-	if ( !numpackfiles )
+	if ( numpackfiles <= 0 )
 		// No files, sigh...
 		return false;
+
+    const long long packBase = packfile.m_hPackFile->m_nStartOffset + offsetofpackinmetafile;
+    const long long packSize = packfile.m_hPackFile->m_nLength;
+    const int directoryBytes = numpackfiles * (int)sizeof(packfile_t);
+    if (!IsRangeInPackFile(packBase, header.dirofs, directoryBytes, packSize)) {
+        Warning(FILESYSTEM_WARNING, "%s has a directory outside the file\n", packfile.m_Path.String());
+        return false;
+    }
 
 	newfiles = new packfile_t[numpackfiles];
 	ASSERT_AT( newfiles, 1212 );
@@ -1233,12 +1283,20 @@ bool CBaseFileSystem::PreparePackFile( CSearchPath& packfile, long long offsetof
 
 	FS_fseek( packfile.m_hPackFile->m_pFile,
 			packfile.m_hPackFile->m_nStartOffset + header.dirofs + offsetofpackinmetafile, SEEK_SET );
-	Read( newfiles, header.dirlen, packfile.m_hPackFile );
+    if (Read(newfiles, directoryBytes, packfile.m_hPackFile) != directoryBytes) {
+        delete[] newfiles;
+        return false;
+    }
 
 	// Insert into rb tree
 	for ( i = 0; i < numpackfiles; i++ )
 	{
+        if (!IsRangeInPackFile(packBase, newfiles[i].filepos, newfiles[i].filelen, packSize)) {
+            continue;
+        }
+
 		CPackFileEntry lookup;
+        newfiles[i].name[sizeof(newfiles[i].name) - 1] = '\0';
 		_strlwr( newfiles[i].name );
 		FixSlashes( newfiles[i].name );
 		lookup.m_Name = newfiles[i].name;
@@ -1254,12 +1312,14 @@ bool CBaseFileSystem::PreparePackFile( CSearchPath& packfile, long long offsetof
 
 bool CBaseFileSystem::Prepare64BitPackFile( CSearchPath& packfile, long long offsetofpackinmetafile )
 {
-	packheader64_t header;
+	packheader64_t header = {};
 	packfile64_t* newfiles;
 	int numpackfiles;
 
 	FS_fseek( packfile.m_hPackFile->m_pFile, packfile.m_hPackFile->m_nStartOffset + offsetofpackinmetafile, SEEK_SET );
-	FS_fread( &header, 1, sizeof( header ), packfile.m_hPackFile->m_pFile );
+    if (FS_fread(&header, 1, sizeof(header), packfile.m_hPackFile->m_pFile) != sizeof(header)) {
+        return false;
+    }
 
 	if ( header.id[0] != 'P' || header.id[1] != 'K' || header.id[2] != '6' || header.id[3] != '4' )
 	{
@@ -1267,16 +1327,24 @@ bool CBaseFileSystem::Prepare64BitPackFile( CSearchPath& packfile, long long off
 		return false;
 	}
 
-	numpackfiles = (int)( header.dirlen / (long long)sizeof( packfile64_t ) );
+    const long long declaredFiles = header.dirlen / (long long)sizeof(packfile64_t);
+    if (declaredFiles > FS_MAX_PACK_FILES) {
+        Warning(FILESYSTEM_WARNING, "%s has %lld files", packfile.m_Path.String(), declaredFiles);
+        return false;
+    }
 
-	if ( numpackfiles > FS_MAX_PACK_FILES )
-	{
-		Warning( FILESYSTEM_WARNING, "%s has %i files", packfile.m_Path.String(), numpackfiles );
+	if ( declaredFiles <= 0 )
 		return false;
-	}
 
-	if ( numpackfiles <= 0 )
-		return false;
+	numpackfiles = (int)declaredFiles;
+
+    const long long packBase = packfile.m_hPackFile->m_nStartOffset + offsetofpackinmetafile;
+    const long long packSize = packfile.m_hPackFile->m_nLength;
+    const int directoryBytes = numpackfiles * (int)sizeof(packfile64_t);
+    if (!IsRangeInPackFile(packBase, header.dirofs, directoryBytes, packSize)) {
+        Warning(FILESYSTEM_WARNING, "%s has a directory outside the file\n", packfile.m_Path.String());
+        return false;
+    }
 
 	newfiles = new packfile64_t[numpackfiles];
 	ASSERT_AT( newfiles, 1278 );
@@ -1289,11 +1357,19 @@ bool CBaseFileSystem::Prepare64BitPackFile( CSearchPath& packfile, long long off
 
 	FS_fseek( packfile.m_hPackFile->m_pFile,
 			packfile.m_hPackFile->m_nStartOffset + header.dirofs + offsetofpackinmetafile, SEEK_SET );
-	Read( newfiles, (int)header.dirlen, packfile.m_hPackFile );
+    if (Read(newfiles, directoryBytes, packfile.m_hPackFile) != directoryBytes) {
+        delete[] newfiles;
+        return false;
+    }
 
 	for ( int i = 0; i < numpackfiles; i++ )
 	{
+        if (!IsRangeInPackFile(packBase, newfiles[i].filepos, newfiles[i].filelen, packSize)) {
+            continue;
+        }
+
 		CPackFileEntry lookup;
+        newfiles[i].name[sizeof(newfiles[i].name) - 1] = '\0';
 		_strlwr( newfiles[i].name );
 		FixSlashes( newfiles[i].name );
 		lookup.m_Name = newfiles[i].name;
@@ -1886,6 +1962,7 @@ void CBaseFileSystem::Warning( FileWarningLevel_t level, const char* fmt, ... )
 		va_start( args, fmt );
 #ifdef _WIN32
 		_vsnprintf( warningtext, FS_WARNING_TEXT_LENGTH, fmt, args );
+		warningtext[FS_WARNING_TEXT_LENGTH - 1] = 0;
 #else
 		vsnprintf( warningtext, FS_WARNING_TEXT_LENGTH, fmt, args );
 #endif
@@ -1893,14 +1970,14 @@ void CBaseFileSystem::Warning( FileWarningLevel_t level, const char* fmt, ... )
 
 		// Dump to stdio
 #ifdef _WIN32
-		printf( warningtext );
+		fputs( warningtext, stdout );
 #else
         fputs(warningtext, stdout);
 #endif
 		if ( m_pfnWarning != NULL )
 		{
 #ifdef _WIN32
-			m_pfnWarning( warningtext );
+			m_pfnWarning( "%s", warningtext );
 #else
             m_pfnWarning("%s", warningtext);
 #endif

@@ -751,6 +751,7 @@ void SV_DropClient( client_t* client, qboolean crash, const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( reason, sizeof( reason ), format, arguments );
 	va_end( arguments );
+    reason[sizeof( reason ) - 1] = '\0';
 	if ( !crash )
 	{
 		if ( !client->fakeclient )
@@ -796,7 +797,7 @@ void SV_DropClient( client_t* client, qboolean crash, const char* format, ... )
 	client->edict = nullptr;
 	Q_memset( client->userinfo, 0, sizeof( client->userinfo ) );
 	Q_memset( client->physinfo, 0, sizeof( client->physinfo ) );
-	SV_FullClientUpdate( client, &sv.reliable_datagram );
+    SV_BroadcastClientUpdate( client );
 	NotifyDedicatedServerUI( "UpdatePlayers" );
 }
 
@@ -1299,6 +1300,7 @@ void Host_WriteCustomConfig()
 
 	char filename[GAME_DIRECTORY_BYTES + 1];
 	_snprintf( filename, CONFIG_FILENAME_FORMAT_BYTES, "%s", Cmd_Args() );
+    filename[CONFIG_FILENAME_FORMAT_BYTES - 1] = '\0';
 	if ( !filename[0] || filename[0] == '/' || Q_strstr( filename, ".." ) || Q_strstr( filename, "\\" )
 		 || Q_strstr( filename, ":" ) || Q_strstr( filename, "./" ) )
 	{
@@ -1370,6 +1372,7 @@ void SV_ClientPrintf( const char* format, ... )
 	if ( !host_client->fakeclient )
 	{
 		_vsnprintf( text, sizeof( text ), format, arguments );
+        text[sizeof( text ) - 1] = '\0';
 		MSG_WriteByte( &host_client->netchan.message, svc_print );
 		MSG_WriteString( &host_client->netchan.message, text );
 	}
@@ -1389,6 +1392,7 @@ void Host_EndGame( const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( message, sizeof( message ), format, arguments );
 	va_end( arguments );
+    message[sizeof( message ) - 1] = '\0';
 	Con_DPrintf( "Host_EndGame: %s\n", message );
 
 	int demoNumber = cls.demonum;
@@ -1426,6 +1430,7 @@ void Host_EndGame( const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( message, sizeof( message ), format, arguments );
 	va_end( arguments );
+    message[sizeof( message ) - 1] = '\0';
 	if ( !sv.active && developer.value != 0.0f )
 		CL_WriteMessageHistory( 0, 0 );
 	Con_Printf( "Host_Error: %s\n", message );
@@ -1517,6 +1522,7 @@ void SV_BroadcastPrintf( const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( text, sizeof( text ), format, arguments );
 	va_end( arguments );
+    text[sizeof( text ) - 1] = '\0';
 
 	int clientLimit = svs.maxclients;
 	for ( int index = 0; index < clientLimit; ++index )

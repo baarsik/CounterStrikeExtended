@@ -136,6 +136,11 @@ void CL_RunUsercmd(
 	memcpy( to, from, sizeof( *to ) );
 
 	pmove->player_index = from->playerstate.number - 1;
+    // The number stays zero when the server has not sent the local player. The movement code indexes arrays with it.
+    if ( pmove->player_index < 0 || pmove->player_index >= MAX_CLIENTS )
+    {
+        pmove->player_index = cl.playernum;
+    }
 	pmove->flags = from->client.flags;
 	pmove->bInDuck = from->client.bInDuck;
 	pmove->flTimeStepSound = from->client.flTimeStepSound;
@@ -154,7 +159,7 @@ void CL_RunUsercmd(
 	VectorCopy( from->playerstate.angles, pmove->angles );
 	VectorCopy( from->playerstate.angles, pmove->oldangles );
 	pmove->friction = from->playerstate.friction;
-	pmove->usehull = from->playerstate.usehull;
+	pmove->usehull = CL_ValidPlayerHull( from->playerstate.usehull );
 	pmove->oldbuttons = from->playerstate.oldbuttons;
 	pmove->dead = cl.stats[STAT_HEALTH] <= 0;
 	pmove->spectator = cls.spectator != FALSE;

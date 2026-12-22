@@ -15,6 +15,9 @@
 #include <stdarg.h>
 #include <errno.h>
 #include <algorithm>
+#include <cstring>
+#include <iterator>
+#include <memory>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -81,6 +84,35 @@ int NativeTransferCount(ssize_t count) {
 #define SOCKET_IP_DROP_MEMBERSHIP		IP_DROP_MEMBERSHIP
 #endif
 
+namespace {
+
+// SPLITPACKET::packetID holds the piece's index above the number of pieces.
+constexpr int SplitCountMask = 0x0F;
+constexpr int SplitNumberShift = 4;
+constexpr int NoSplitSequence = -1;
+// Every datagram starts with a four-byte sequence or marker.
+constexpr int MinimumDatagramBytes = 4;
+// The proxy handles a few dozen out-of-band packets per frame; a longer queue only delays the rest.
+constexpr int MaximumQueuedPackets = 1024;
+// Leaves the rest of a flood in the system's socket buffer until the next frame.
+constexpr int MaximumDatagramsPerFrame = 4096;
+
+}
+
+NetSocket::SplitAssembly::SplitAssembly() {
+    sender.Clear();
+    std::memset(&packet, 0, sizeof(packet));
+    Restart(&sender);
+}
+
+void NetSocket::SplitAssembly::Restart(NetAddress* newSender) {
+    if (newSender != &sender) {
+        sender.FromNetAddress(newSender);
+    }
+    packet.currentSequence = NoSplitSequence;
+    std::fill(std::begin(receivedSequence), std::end(receivedSequence), NoSplitSequence);
+}
+
 NetSocket::NetSocket()
 {
 }
@@ -96,6 +128,13 @@ bool NetSocket::AddChannel( INetChannel* channel )
 
 bool NetSocket::RemoveChannel( INetChannel* channel )
 {
+    if (channel != NULL) {
+        const auto sentByChannel = [channel](const std::unique_ptr<SplitAssembly>& assembly) {
+            return assembly->sender.Equal(channel->GetTargetAddress());
+        };
+        m_ChannelSplits.erase(std::remove_if(m_ChannelSplits.begin(), m_ChannelSplits.end(), sentByChannel),
+            m_ChannelSplits.end());
+    }
 	return m_Channels.Remove( channel );
 }
 
@@ -147,7 +186,43 @@ void NetSocket::AddPacket( NetPacket* packet )
 	newpacket->data.Resize( packet->data.maxSize );
 	newpacket->data.WriteBuf( packet->data.data, packet->data.maxSize );
 	newpacket->data.Reset();
-	m_IncomingPackets.AddHead( newpacket );
+    QueuePacket(newpacket);
+}
+
+bool NetSocket::QueuePacket(NetPacket* packet) {
+    if (m_IncomingPackets.CountElements() >= MaximumQueuedPackets) {
+        FreePacket(packet);
+        return false;
+    }
+    return m_IncomingPackets.AddHead(packet);
+}
+
+INetChannel* NetSocket::FindChannel(NetAddress* address) {
+    for (auto* channel = static_cast<INetChannel*>(m_Channels.GetFirst()); channel != NULL;
+        channel = static_cast<INetChannel*>(m_Channels.GetNext())) {
+        if (address->Equal(channel->GetTargetAddress())) {
+            return channel;
+        }
+    }
+    return NULL;
+}
+
+// Keeps a stranger's pieces away from the message a connected peer is sending.
+NetSocket::SplitAssembly* NetSocket::FindSplitAssembly(NetAddress* from) {
+    if (FindChannel(from) == NULL) {
+        if (!m_SharedSplit.sender.Equal(from)) {
+            m_SharedSplit.Restart(from);
+        }
+        return &m_SharedSplit;
+    }
+    for (const std::unique_ptr<SplitAssembly>& assembly : m_ChannelSplits) {
+        if (assembly->sender.Equal(from)) {
+            return assembly.get();
+        }
+    }
+    m_ChannelSplits.push_back(std::make_unique<SplitAssembly>());
+    m_ChannelSplits.back()->Restart(from);
+    return m_ChannelSplits.back().get();
 }
 
 int NetSocket::DrainChannels()
@@ -195,22 +270,19 @@ int NetSocket::DispatchIncoming()
 
 	count = 0;
 
-	while ( ( length = ReceivePacketIntern( &from ) ) != 0 )
-	{
-		if ( length == -1 )
-		{
-			continue;
-		}
+    for (int datagram = 0; datagram < MaximumDatagramsPerFrame; ++datagram) {
+        length = ReceivePacketIntern(&from);
+        if (length == 0) {
+            if (m_DatagramDropped) {
+                continue;
+            }
+            break;
+        }
 
-		for ( channel = (INetChannel*)m_Channels.GetFirst(); channel != NULL;
-				channel = (INetChannel*)m_Channels.GetNext() )
-		{
-			if ( from.Equal( channel->GetTargetAddress() ) )
-			{
-				channel->ProcessIncoming( m_Buffer, length );
-				break;
-			}
-		}
+        channel = FindChannel(&from);
+        if (channel != NULL) {
+            channel->ProcessIncoming(m_Buffer, length);
+        }
 
 		if ( channel == NULL && *(int*)m_Buffer == -1 )
 		{
@@ -223,7 +295,7 @@ int NetSocket::DispatchIncoming()
 			packet->data.Resize( length );
 			packet->data.WriteBuf( &m_Buffer[4], length );
 			packet->data.Reset();
-			m_IncomingPackets.AddHead( packet );
+            QueuePacket(packet);
 		}
 
 		count++;
@@ -232,72 +304,60 @@ int NetSocket::DispatchIncoming()
 	return count;
 }
 
-int NetSocket::GetLong( unsigned char* pData, int size )
-{
-	static int packetSequenceFlags[5] = { -1, -1, -1, -1, -1 };
-	SPLITPACKET* pHeader;
-	int packetNumber;
-	int packetCount;
-	int sequenceNumber;
-	int offset;
-	int payload;
-	int splitSize;
+// Returns the length of a completed message in pData, or 0 while pieces are missing.
+int NetSocket::GetLong(unsigned char* pData, int size, NetAddress* from) {
+    constexpr int SplitSize = MAX_ROUTEABLE_PACKET - static_cast<int>(sizeof(SPLITPACKET));
+    const auto* header = reinterpret_cast<const SPLITPACKET*>(pData);
+    const int packetNumber = header->packetID >> SplitNumberShift;
+    const int packetCount = header->packetID & SplitCountMask;
+    const int sequenceNumber = header->sequenceNumber;
+    const int payload = size - static_cast<int>(sizeof(SPLITPACKET));
+    const int offset = SplitSize * packetNumber;
 
-	pHeader = (SPLITPACKET*)pData;
-	packetNumber = pHeader->packetID >> 4;
-	packetCount = pHeader->packetID & 0x0F;
-	sequenceNumber = pHeader->sequenceNumber;
+    if (packetCount > MaximumSplitPackets || packetNumber >= packetCount) {
+        m_System->DPrintf("Malformed packet number (%i)\n", packetNumber);
+        return 0;
+    }
 
-	if ( packetNumber > 4 || packetCount > 5 )
-	{
-		m_System->Printf( "Malformed packet number (%i)\n", packetNumber );
-		return 0;
-	}
+    SplitAssembly* assembly = FindSplitAssembly(from);
+    LONGPACKET& message = assembly->packet;
+    if (payload < 0 || offset + payload > static_cast<int>(sizeof(message.buffer))) {
+        m_System->DPrintf("WARNING! NetSocket::GetLong: Split packet too large! %d bytes\n", offset + payload);
+        return 0;
+    }
 
-	if ( netSplitPacket.currentSequence == -1 || sequenceNumber != netSplitPacket.currentSequence )
-	{
-		netSplitPacket.currentSequence = sequenceNumber;
-		netSplitPacket.splitCount = packetCount;
-	}
+    if (message.currentSequence == NoSplitSequence || sequenceNumber != message.currentSequence) {
+        message.currentSequence = sequenceNumber;
+        message.splitCount = packetCount;
+        message.totalSize = 0;
+    }
 
-	splitSize = MAX_ROUTEABLE_PACKET - (int)sizeof( SPLITPACKET );
-	payload = size - (int)sizeof( SPLITPACKET );
-	offset = splitSize * packetNumber;
+    if (sequenceNumber == assembly->receivedSequence[packetNumber]) {
+        m_System->DPrintf("NetSocket::GetLong: Ignoring duplicated split packet %i of %i ( %i bytes )\n",
+            packetNumber + 1, packetCount, payload);
+    } else {
+        if (packetNumber == packetCount - 1) {
+            message.totalSize = payload + offset;
+        }
 
-	if ( sequenceNumber == packetSequenceFlags[packetNumber] )
-	{
-		m_System->DPrintf( "NetSocket::GetLong: Ignoring duplicated split packet %i of %i ( %i bytes )\n",
-				packetNumber + 1, packetCount, payload );
-	}
-	else
-	{
-		if ( packetNumber == packetCount - 1 )
-		{
-			netSplitPacket.totalSize = payload + offset;
-		}
+        message.splitCount--;
+        assembly->receivedSequence[packetNumber] = sequenceNumber;
+    }
 
-		netSplitPacket.splitCount--;
-		packetSequenceFlags[packetNumber] = sequenceNumber;
-	}
+    std::memcpy(message.buffer + offset, pData + sizeof(SPLITPACKET), static_cast<std::size_t>(payload));
 
-	memcpy( netSplitPacket.buffer + offset, pData + sizeof( SPLITPACKET ), payload );
+    if (message.splitCount > 0) {
+        return 0;
+    }
 
-	if ( netSplitPacket.splitCount > 0 )
-	{
-		return 0;
-	}
+    message.currentSequence = NoSplitSequence;
+    if (message.totalSize < MinimumDatagramBytes) {
+        m_System->DPrintf("WARNING! NetSocket::GetLong: Split packet too small! %d bytes\n", message.totalSize);
+        return 0;
+    }
 
-	netSplitPacket.currentSequence = -1;
-
-	if ( (unsigned int)netSplitPacket.totalSize > sizeof( m_Buffer ) )
-	{
-		m_System->DPrintf( "WARNING! NetSocket::GetLong: Split packet too large! %d bytes\n",
-				netSplitPacket.totalSize );
-		return -1;
-	}
-
-	memcpy( pData, netSplitPacket.buffer, netSplitPacket.totalSize );
-	return netSplitPacket.totalSize;
+    std::memcpy(pData, message.buffer, static_cast<std::size_t>(message.totalSize));
+    return message.totalSize;
 }
 
 int NetSocket::ReceivePacketIntern( NetAddress* fromHost )
@@ -311,6 +371,7 @@ int NetSocket::ReceivePacketIntern( NetAddress* fromHost )
 	int ret;
 	int err;
 
+    m_DatagramDropped = false;
 #ifdef _WIN32
 	fromlen = (int)sizeof( from );
 	ret = recvfrom( m_Socket, (char*)m_Buffer, sizeof( m_Buffer ), 0, &from, &fromlen );
@@ -322,6 +383,9 @@ int NetSocket::ReceivePacketIntern( NetAddress* fromHost )
 	if ( ret == -1 )
 	{
 		err = m_Network->GetLastErrorCode();
+        // These report one datagram; anything else ends this frame's reads.
+        m_DatagramDropped = err == SOCKET_CONNECTION_RESET || err == SOCKET_CONNECTION_REFUSED
+            || err == SOCKET_MESSAGE_TOO_LARGE;
 
 		if ( err != SOCKET_CONNECTION_RESET && err != SOCKET_WOULD_BLOCK && err != SOCKET_CONNECTION_REFUSED )
 		{
@@ -339,6 +403,9 @@ int NetSocket::ReceivePacketIntern( NetAddress* fromHost )
 
 		return 0;
 	}
+
+    m_DatagramDropped = true;
+    fromHost->FromSockadr(&from);
 
 	if ( ret == 0 || m_Network->m_FakeLoss > RandomFloat( 0.0f, 1.0f ) )
 	{
@@ -361,14 +428,14 @@ int NetSocket::ReceivePacketIntern( NetAddress* fromHost )
 	{
 		if ( ret <= 8 )
 		{
-			m_System->Printf( "Invalid split packet length %i\n", ret );
+			m_System->DPrintf( "Invalid split packet length %i\n", ret );
 			return 0;
 		}
 
-		ret = GetLong( m_Buffer, ret );
+		ret = GetLong( m_Buffer, ret, fromHost );
 	}
 
-	fromHost->FromSockadr( &from );
+    m_DatagramDropped = ret == 0;
 	m_BytesIn += ret + 28;
 	return ret;
 }
@@ -604,6 +671,7 @@ void NetSocket::Close()
 	{
 		channel->Close();
 	}
+    m_ChannelSplits.clear();
 
 	Flush();
 #ifdef _WIN32
@@ -713,7 +781,8 @@ bool NetSocket::Create( Network* network, int port, bool reuse, bool loopback )
 
 	m_Channels.Init();
 	memset( m_Buffer, 0, sizeof( m_Buffer ) );
-	memset( &netSplitPacket, 0, sizeof( netSplitPacket ) );
+    m_SharedSplit = SplitAssembly();
+    m_ChannelSplits.clear();
 
 	m_Socket = socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
 
