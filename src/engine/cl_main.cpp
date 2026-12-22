@@ -299,6 +299,7 @@ void CL_Disconnect()
 
 	cls.connect_time = -99999;
 	cls.connect_retry = 0;
+    g_bRedirectedToProxy = FALSE;
 
 	g_careerState = CAREER_NONE;
 	SetCareerAudioState( FALSE );
@@ -968,12 +969,12 @@ static qboolean IsFromConnectedServer( netadr_t adr )
 
 /*
 =====================
-CL_Connect_f
+CL_ConnectToServer
 
-User command to connect to server
+Connects to the server that the running command names
 =====================
 */
-void CL_Connect_f()
+static void CL_ConnectToServer( bool startsRedirect )
 {
 	const char* server;
 	char name[MAX_PATH];
@@ -1012,7 +1013,11 @@ void CL_Connect_f()
 		CL_StopPlayback();
 
 	careerState = g_careerState;
+    // Disconnecting ends the last attempt's redirect. Only the redirect's own connect and a retry of it keep the check
+    // for a proxy; a server that the player chooses next does not need to be one.
+    const bool redirected = startsRedirect || ( g_bRedirectedToProxy && !Q_strcmp( name, cls.servername ) );
 	CL_Disconnect();
+    g_bRedirectedToProxy = redirected;
 	if ( careerState == CAREER_LOADING )
 		g_careerState = CAREER_LOADING;
 
@@ -1060,6 +1065,16 @@ void CL_Connect_f()
 
 	if ( Q_strnicmp( cls.servername, "local", 5 ) )
 		NET_Config( TRUE ); // allow remote
+}
+
+// User command to connect to server
+void CL_Connect_f() {
+    CL_ConnectToServer( false );
+}
+
+// The connect command that a server's redirect queues. The server it names must be a proxy.
+static void CL_Redirect_f() {
+    CL_ConnectToServer( true );
 }
 
 static void CL_ServiceChallenge()
@@ -1123,6 +1138,7 @@ void CL_CheckForResend()
 				cls.connect_time = -99999;
 				cls.connect_retry = 0;
 				cls.state = ca_disconnected;
+                g_bRedirectedToProxy = FALSE;
 				Q_memset( &g_GameServerAddress, 0, sizeof( g_GameServerAddress ) );
 				cls.passive = FALSE;
 				NET_LeaveGroup( cls.netchan.sock, cls.connect_stream );
@@ -1151,6 +1167,7 @@ void CL_CheckForResend()
 	{
 		Con_Printf( "Bad server address\n" );
 		cls.state = ca_disconnected;
+        g_bRedirectedToProxy = FALSE;
 		Q_memset( &g_GameServerAddress, 0, sizeof( g_GameServerAddress ) );
 		return;
 	}
@@ -1237,6 +1254,7 @@ void CL_SendConnectPacket()
 		cls.connect_time = -99999;
 		cls.connect_retry = 0;
 		cls.state = ca_disconnected;
+        g_bRedirectedToProxy = FALSE;
 		Q_memset( &g_GameServerAddress, 0, sizeof( g_GameServerAddress ) );
 		return;
 	}
@@ -1703,7 +1721,8 @@ static void CL_ConnectionlessPacket()
 			break;
 		}
 
-		if ( snprintf( redirect, sizeof( redirect ), "connect %s\n", server ) >= static_cast<int>( sizeof( redirect ) ) )
+        // The command itself marks the redirect, so each queued one keeps the check for a proxy.
+		if ( snprintf( redirect, sizeof( redirect ), "cl_redirect %s\n", server ) >= static_cast<int>( sizeof( redirect ) ) )
 		{
 			COM_ExplainDisconnection( TRUE, "Redirect server name is too long, disconnecting.\n" );
 			CL_Disconnect();
@@ -1711,7 +1730,6 @@ static void CL_ConnectionlessPacket()
 		}
 		Cbuf_AddText( redirect );
 		Con_Printf( "Redirecting connection to %s.\n", server );
-		g_bRedirectedToProxy = TRUE;
 		break;
 
 	case S2C_CONNREJECT:
@@ -2092,6 +2110,7 @@ void CL_Init()
 
 	Cmd_AddCommand( "gamedir", CL_GameDir_f );
 	Cmd_AddCommandWithFlags( "connect", CL_Connect_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "cl_redirect", CL_Redirect_f, CMD_FLAG_PRIVILEGED );
 	Cmd_AddCommand( "fullserverinfo", CL_FullServerinfo_f );
 	Cmd_AddCommandWithFlags( "retry", CL_Retry_f, CMD_FLAG_PRIVILEGED );
 	Cmd_AddCommand( "disconnect", CL_Disconnect_f );

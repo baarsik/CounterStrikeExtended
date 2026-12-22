@@ -27,7 +27,6 @@ constexpr int kInvalidRequest = -1001;
 constexpr int kInvalidMetrics = -1002;
 constexpr int kMissingCapabilities = -1003;
 constexpr int kMissingFace = -1004;
-constexpr int kInvalidBitmap = -1005;
 constexpr unsigned int kLegacyByteCount = 256;
 constexpr unsigned int kFloatFractionBits = 23;
 constexpr unsigned int kFloatExponentMask = 0xff;
@@ -641,20 +640,6 @@ void AdoptBitmapPlatform(vgui::BaseFontPlat* platform, const char* name) {
     record->bitmap = true;
     record->state = State::Ready;
     record->metrics.capabilities = CapabilityAbc | CapabilityLegacyRgba | CapabilityPenOffsets;
-    data.records.push_back(std::move(record));
-}
-
-void RecordBitmapFailure(const char* name) {
-    auto& data = g_State.data();
-    std::lock_guard<std::recursive_mutex> guard(data.mutex);
-    std::unique_ptr<Record> record(new Record);
-    record->request.requestedName = name ? name : "";
-    record->lookupGeneration = data.lookupGeneration;
-    record->bitmap = true;
-    record->validRequest = false;
-    record->state = State::Unavailable;
-    record->nativeError = kInvalidBitmap;
-    record->diagnostic = "invalid bitmap font: " + record->request.requestedName;
     data.records.push_back(std::move(record));
 }
 

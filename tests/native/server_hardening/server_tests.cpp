@@ -23,6 +23,10 @@ void Host_TogglePause_f();
 void Host_Say_f();
 void Host_Status_f();
 void PF_MessageEnd_I();
+void PF_ambientsound_I(
+    edict_t* entity, float* pos, const char* samp, float vol, float attenuation, int flags, int pitch );
+void PF_setview_I( const edict_t* clientEntity, const edict_t* viewEntity );
+void SV_WriteSpawn( sizebuf_t* message );
 void PF_lightstyle_I( int style, char* value );
 void QueryClientCvarValue( const edict_t* player, const char* name );
 void QueryClientCvarValue2( const edict_t* player, const char* name, int request );
@@ -73,6 +77,10 @@ void SetUp()
     sv.edicts = edicts;
     sv.max_edicts = MAX_CLIENTS + 1;
     sv.num_edicts = MAX_CLIENTS + 1;
+    static char style[] = "z";
+    for ( char*& text : sv.lightstyles ) {
+        text = style;
+    }
     sv.reliable_datagram.data = sv.reliable_datagram_buf;
     sv.reliable_datagram.maxsize = sizeof( sv.reliable_datagram_buf );
     sv.datagram.data = sv.datagram_buf;
@@ -83,6 +91,8 @@ void SetUp()
     gEntityInterface.pfnClientDisconnect = []( edict_t* ) { ++fixture::disconnects; };
     gEntityInterface.pfnClientUserInfoChanged = []( edict_t*, char* ) { ++fixture::infoChanges; };
     gEntityInterface.pfnPlayerCustomization = []( edict_t*, customization_t* ) {};
+    gEntityInterface.pfnClientPutInServer = []( edict_t* ) {};
+    gEntityInterface.pfnParmsChangeLevel = [] {};
     for ( int index = 0; index < SERVER_SLOTS; ++index ) {
         client_t& client = clients[index];
         client.resourcesneeded.pNext = &client.resourcesneeded;
@@ -318,11 +328,13 @@ void TestSpawn()
     Require( fixture::fragments.size() == 1, "a single-player client could not spawn" );
 
     svs.maxclients = SERVER_SLOTS;
+    client.spawned = 0;
     client.hasusrmsgs = 1;
     client.m_bSentNewResponse = 1;
     SV_Spawn_f();
     Require( fixture::fragments.size() == 2, "a client could not spawn" );
 
+    client.spawned = 0;
     client.hasusrmsgs = 0;
     client.m_bSentNewResponse = 0;
     fixture::SetArguments( { "spawn", std::to_string( SPAWN_COUNT - 1 ), "0" } );
@@ -489,6 +501,132 @@ void TestReliableDatagram()
     delivered += fragmentBytes / 2;
     Require( delivered == MESSAGE_COUNT * ( MESSAGE_BYTES + 1 ), "a message to all clients was lost" );
     Require( clients[2].netchan.message.cursize == 0, "a bot received messages" );
+}
+
+// Fills an unreliable server buffer to the last bytes. The buffer rejects an overflow with Sys_Error, as it would in the
+// engine without FSB_ALLOWOVERFLOW, so a message that is written without room for its header ends the test.
+void TestFullDatagram( int destination, sizebuf_t* buffer )
+{
+    constexpr int FIXED_BYTES = 10;
+    constexpr int VARIABLE_BYTES = 10;
+    constexpr int VARIABLE_SIZE = -1;
+    UserMsg messages[2] = {};
+    messages[0].iMsg = 100;
+    messages[0].iSize = FIXED_BYTES;
+    messages[0].next = &messages[1];
+    messages[1].iMsg = 101;
+    messages[1].iSize = VARIABLE_SIZE;
+    std::strcpy( messages[0].szName, "Fixed" );
+    std::strcpy( messages[1].szName, "Variable" );
+    sv_gpUserMsgs = messages;
+
+    const std::pair<int, int> sizes[] = { { 100, 1 + FIXED_BYTES }, { 101, 2 + VARIABLE_BYTES } };
+    for ( const auto& [type, bytes] : sizes ) {
+        for ( int room = 0; room < bytes; ++room ) {
+            buffer->cursize = buffer->maxsize - room;
+            BeginTestMessage( destination, type, FIXED_BYTES );
+            PF_MessageEnd_I();
+            Require( buffer->cursize == buffer->maxsize - room, "a message without room was written" );
+        }
+        buffer->cursize = buffer->maxsize - bytes;
+        BeginTestMessage( destination, type, FIXED_BYTES );
+        PF_MessageEnd_I();
+        Require( buffer->cursize == buffer->maxsize, "a message that fits was dropped" );
+    }
+}
+
+void TestFullBroadcast()
+{
+    sv.datagram.buffername = "Server Datagram";
+    TestFullDatagram( MSG_BROADCAST, &sv.datagram );
+}
+
+void TestFullSpectatorDatagram()
+{
+    sv.spectator.data = sv.spectator_buf;
+    sv.spectator.maxsize = sizeof( sv.spectator_buf );
+    sv.spectator.buffername = "Server Spectator Buffer";
+    TestFullDatagram( MSG_SPEC, &sv.spectator );
+}
+
+void TestAmbientSound()
+{
+    constexpr int SOUND_BYTES = 15;
+    static char sound[] = "ambience/wind.wav";
+    float position[3] = { 1.0f, 2.0f, 3.0f };
+    sv.sound_precache[0] = sound;
+    sv.datagram.buffername = "Server Datagram";
+    for ( int room = 0; room < SOUND_BYTES; ++room ) {
+        sv.datagram.cursize = sv.datagram.maxsize - room;
+        PF_ambientsound_I( &edicts[1], position, sound, 1.0f, 1.0f, 0, PITCH_NORM );
+        Require( sv.datagram.cursize == sv.datagram.maxsize - room, "a sound without room was written" );
+    }
+    sv.datagram.cursize = sv.datagram.maxsize - SOUND_BYTES;
+    PF_ambientsound_I( &edicts[1], position, sound, 1.0f, 1.0f, 0, PITCH_NORM );
+    Require( sv.datagram.cursize == sv.datagram.maxsize, "a sound that fits was dropped or has another size" );
+}
+
+void TestSetView()
+{
+    constexpr int SET_VIEW_BYTES = 3;
+    client_t& client = clients[0];
+    PF_setview_I( client.edict, &edicts[2] );
+    Require( client.pViewEntity == &edicts[2], "the view of a connected client did not change" );
+    Require( client.netchan.message.cursize == SET_VIEW_BYTES, "a connected client was not told about its view" );
+
+    // The slot of a local client whose channel is not set up, as after a restore.
+    client.active = 0;
+    client.spawned = 0;
+    client.connected = 0;
+    client.netchan.message = {};
+    PF_setview_I( client.edict, &edicts[3] );
+    Require( client.pViewEntity == &edicts[3], "the view set before the connection was lost" );
+    Require( client.netchan.message.cursize == 0, "a message was written before the connection" );
+}
+
+// The entity of the view change among the spawn messages, or 0 without one.
+int SpawnView()
+{
+    constexpr int SPAWN_BYTES = 4096;
+    static byte data[SPAWN_BYTES];
+    sizebuf_t message = {};
+    message.buffername = "Spawning";
+    message.data = data;
+    message.maxsize = sizeof( data );
+    SV_WriteSpawn( &message );
+
+    // The light styles end right before the view change, and the client's angles follow it.
+    const byte lastStyle[] = { svc_lightstyle, MAX_LIGHTSTYLES - 1, 'z', '\0' };
+    const byte* const begin = data;
+    const byte* const end = begin + message.cursize;
+    const byte* next = std::search( begin, end, std::begin( lastStyle ), std::end( lastStyle ) );
+    Require( next != end, "the spawn messages have no light styles" );
+    next += sizeof( lastStyle );
+    if ( *next == svc_setangle ) {
+        return 0;
+    }
+    Require( *next == svc_setview && next[3] == svc_setangle, "the view change is malformed" );
+    return next[1] | next[2] << 8;
+}
+
+void TestSpawnView()
+{
+    client_t& client = clients[0];
+    host_client = &client;
+
+    // A camera of the restored game takes over before the client connects.
+    client.active = 0;
+    client.spawned = 0;
+    client.connected = 0;
+    PF_setview_I( client.edict, &edicts[3] );
+    client.connected = 1;
+    sv.loadgame = 1;
+    Require( SpawnView() == 3, "the client was not told about the view of the restored game" );
+
+    // A new player starts with its own view, unless the game changes it while it puts the player in the server.
+    Require( SpawnView() == 0 && !client.pViewEntity, "a new player got an earlier view" );
+    gEntityInterface.pfnClientPutInServer = []( edict_t* player ) { PF_setview_I( player, &edicts[2] ); };
+    Require( SpawnView() == 2, "the view that the game chose for a new player was lost" );
 }
 
 void TestUserMessages()
@@ -707,7 +845,9 @@ int main( int argumentCount, char** arguments )
         { "pause", TestPause }, { "status", TestStatus }, { "server-say", TestServerSay }, { "empty-hull", TestEmptyHull },
         { "config-values", TestConfigValues }, { "key-bindings", TestKeyBindings },
         { "logo-download", TestLogoDownload },
-        { "command-flags", TestCommandFlags } };
+        { "command-flags", TestCommandFlags }, { "full-datagram", TestFullBroadcast },
+        { "full-spectator-datagram", TestFullSpectatorDatagram }, { "ambient-sound", TestAmbientSound },
+        { "set-view", TestSetView }, { "spawn-view", TestSpawnView } };
     if ( name.rfind( "connect", 0 ) == 0 ) {
         TestConnect( name );
         return EXIT_SUCCESS;

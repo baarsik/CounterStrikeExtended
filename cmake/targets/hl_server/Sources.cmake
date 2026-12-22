@@ -62,6 +62,7 @@ target_sources(hl_server PRIVATE
   "${CSE_SDK_DIR}/dlls/mp5.cpp"
   "${CSE_SDK_DIR}/dlls/multiplay_gamerules.cpp"
   "${CSE_SDK_DIR}/dlls/nihilanth.cpp"
+  "${CSE_SDK_DIR}/dlls/node_routes.cpp"
   "${CSE_SDK_DIR}/dlls/nodes.cpp"
   "${CSE_SDK_DIR}/dlls/observer.cpp"
   "${CSE_SDK_DIR}/dlls/osprey.cpp"

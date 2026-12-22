@@ -404,15 +404,46 @@ int CImageLabel::getImageTall( void )
 	}
 }
 
+namespace {
+// VGUI1 bitmaps have no destructor, so deleting one leaks its pixels and its texture. The VGUI1 classes keep their
+// exported layout; pointers to the protected members reach them from here.
+class BitmapPixels : public Bitmap {
+public:
+    static void Resize( Bitmap& bitmap, int wide, int tall ) {
+        ( bitmap.*( &BitmapPixels::setSize ) )( wide, tall );
+    }
+
+    // Bitmap::setSize frees the old pixels before it refuses a negative size.
+    static void Free( Bitmap& bitmap ) {
+        constexpr int REFUSED_SIZE = -1;
+        Resize( bitmap, REFUSED_SIZE, REFUSED_SIZE );
+    }
+
+    static void Copy( Bitmap& destination, Bitmap& source ) {
+        int wide = 0;
+        int tall = 0;
+        source.getSize( wide, tall );
+        const uchar* pixels = source.*( &BitmapPixels::_rgba );
+        if ( !pixels || wide <= 0 || tall <= 0 ) {
+            Free( destination );
+            return;
+        }
+        Resize( destination, wide, tall );
+        uchar* copy = destination.*( &BitmapPixels::_rgba );
+        if ( copy ) {
+            constexpr size_t RGBA_BYTES = 4;
+            memcpy( copy, pixels, RGBA_BYTES * wide * tall );
+        }
+    }
+};
+}
+
 void CImageLabel::LoadImage(const char * pImageName)
 {
-	if ( m_pTGA )
-		delete m_pTGA;
-
 	// Load the Image
-	m_pTGA = LoadTGAForRes(pImageName);
+    BitmapTGA* loaded = LoadTGAForRes( pImageName );
 
-	if ( m_pTGA == NULL )
+    if ( loaded == NULL )
 	{
 		// we didn't find a matching image file for this resolution
 		// try to load file resolution independent
@@ -421,12 +452,18 @@ void CImageLabel::LoadImage(const char * pImageName)
         snprintf(sz, sizeof(sz), "%s/%s",gEngfuncs.pfnGetGameDirectory(), pImageName );
 		// BitmapTGA reads the whole stream while it is constructed, so the stream need not outlive it.
 		FileInputStream fis( sz, false );
-		m_pTGA = new BitmapTGA( &fis, true );
+        loaded = new BitmapTGA( &fis, true );
 		fis.close();
 	}
 
-	if ( m_pTGA == NULL )
-		return;	// unable to load image
+    // Servers can send any number of banners, so keep one bitmap and its texture and replace only the pixels.
+    if ( m_pTGA ) {
+        BitmapPixels::Copy( *m_pTGA, *loaded );
+        BitmapPixels::Free( *loaded );
+        delete loaded;
+    } else {
+        m_pTGA = loaded;
+    }
 	 	
 	int w,t;
 

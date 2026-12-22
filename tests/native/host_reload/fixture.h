@@ -13,6 +13,7 @@ using qboolean = int;
 using byte = unsigned char;
 constexpr int src_command = 0;
 constexpr int CAREER_NONE = 0;
+constexpr int ca_dedicated = 0;
 constexpr int ca_active = 1;
 constexpr int ca_connected = 2;
 constexpr int ca_uninitialized = 3;
@@ -23,6 +24,9 @@ constexpr int clc_stringcmd = 4;
 constexpr int MAX_EFRAGS = 2;
 constexpr int CommandBytes = 4096;
 constexpr int EdictSlots = 8;
+constexpr int MAX_QPATH = 64;
+constexpr int DLL_ACTIVE = 1;
+constexpr int DLL_TRANS = 2;
 
 struct sizebuf_t {
     byte *data;
@@ -50,6 +54,9 @@ struct Server {
     int max_edicts;
     edict_t *edicts;
     double time;
+    char name[MAX_QPATH];
+    int paused;
+    int loadgame;
 } inline sv{};
 inline client_t client{};
 struct ServerStatic {
@@ -94,6 +101,9 @@ inline int cl_elights[1]{};
 inline int cl_lightstyle[1]{};
 inline int g_GameServerAddress = 0;
 inline int g_careerState = 0;
+inline int g_bRedirectedToProxy = 0;
+inline int giActive = DLL_ACTIVE;
+inline bool loadingPlaque = false;
 inline float g_LastScreenUpdateTime = 0;
 inline int host_hunklevel = 1;
 inline int giStateInfo = 0;
@@ -123,12 +133,18 @@ inline int activations = 0;
 inline int mapped = 0;
 inline int markers = 0;
 inline int headerReads = 0;
+inline bool adjacentRestores = true;
+inline std::vector<std::string> arguments;
 struct GAME_HEADER {
     int mapCount = 1;
     char mapName[32] = "saved";
 };
 
 void Host_Reload_f();
+void Host_Restart_f();
+void Host_Changelevel_f();
+void Host_Changelevel2_f();
+static void Host_EndFailedLevelChange();
 int __cdecl Host_Load(const char *);
 void Cbuf_AddText(const char *);
 void Cbuf_Execute();
@@ -188,7 +204,8 @@ inline void SV_ServerShutdown() {
     events.emplace_back("deactivate old server");
 }
 inline int SV_SpawnServer(qboolean demo, char *map, char *start) {
-    check(!demo && map == gHostMap.string && !start, "fallback map arguments changed");
+    // A reload starts the current map again, and the other commands copy the name of theirs.
+    check(!demo && std::strcmp(map, mapName) == 0 && !start, "started map arguments changed");
     events.emplace_back("spawn fallback");
     Host_ClearMemory(FALSE);
     if (!spawnSucceeds) {
@@ -213,7 +230,7 @@ inline void SV_LoadEntities() {
     check(ED_Alloc() != nullptr, "soundent allocation failed");
 }
 inline void SV_ActivateServer(int runPhysics) {
-    check(runPhysics == 1 && sv.max_edicts > 0 && sv.edicts == allocation.get(), "invalid activation");
+    check(runPhysics == (arguments.empty() || arguments[0] != "changelevel2") && sv.max_edicts > 0 && sv.edicts == allocation.get(), "invalid activation");
     ++activations;
     sv.active = true;
 }
@@ -233,6 +250,14 @@ inline void Cmd_ExecuteStringWithPrivilegeCheck(const char *line, int source, qb
     const std::string command(line);
     if (command == "reload") {
         Host_Reload_f();
+    } else if (command == "restart") {
+        Host_Restart_f();
+    } else if (command == "changelevel fallback") {
+        arguments = {"changelevel", "fallback"};
+        Host_Changelevel_f();
+    } else if (command == "changelevel2 fallback") {
+        arguments = {"changelevel2", "fallback"};
+        Host_Changelevel2_f();
     } else if (command == "disconnect") {
         events.emplace_back("execute disconnect");
         CL_Disconnect_f();
@@ -250,7 +275,39 @@ inline void Cmd_ExecuteStringWithPrivilegeCheck(const char *line, int source, qb
 inline void Host_InitializeGameDLL() {}
 inline void Host_ClearGameState() {}
 inline void SV_InactivateClients() {}
-inline void SCR_BeginLoadingPlaque(int) {}
+inline void SCR_BeginLoadingPlaque(int) {
+    loadingPlaque = true;
+}
+inline void SCR_EndLoadingPlaque() {
+    loadingPlaque = false;
+}
+inline int Cmd_Argc() {
+    return static_cast<int>(arguments.size());
+}
+inline const char *Cmd_Argv(int index) {
+    return index < Cmd_Argc() ? arguments[index].c_str() : "";
+}
+inline int PF_IsMapValid_I(char *) {
+    return 1;
+}
+struct SAVERESTOREDATA {};
+inline SAVERESTOREDATA *SaveGamestate() {
+    static SAVERESTOREDATA data;
+    return &data;
+}
+inline void SaveExit(SAVERESTOREDATA *) {}
+inline int LoadGamestate(char *, int) {
+    return 0;
+}
+inline struct {
+    float time;
+} gGlobalVariables{};
+inline Cvar sv_newunit{};
+inline void Host_ClearSaveDirectory() {}
+inline void Steam_UpdateRichPresence() {}
+inline bool RestoreAdjacentEntities(const char *, const char *) {
+    return adjacentRestores;
+}
 inline void SetCareerAudioState(qboolean) {}
 inline void SPR_Shutdown_NoModelFree() {}
 inline void S_StopAllSounds(qboolean) {}

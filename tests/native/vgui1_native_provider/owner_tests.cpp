@@ -202,10 +202,13 @@ int main(int argc, char** argv) {
     vgui::Font_Reset(); // Isolate the next lookup generation from the added styled borrowers.
     unsigned char invalid[18]{};
     const int beforeInvalidBitmap = model->lookups;
-    vgui::Font malformed("Present invalid TGA", invalid, sizeof(invalid),
+    vgui::Font malformed("CSE Owned Raster V1", invalid, sizeof(invalid),
         20, 0, 0.0f, 400, false, false, false, false);
-    Require(malformed.getPlat() == nullptr && malformed.getId() == -1
-        && CseVgui1FontsPreflightV1(nullptr, 0) == Result::Unavailable
-        && model->lookups == beforeInvalidBitmap, "malformed present TGA cannot trigger a font substitution");
+    Require(malformed.getPlat() != nullptr && malformed.getId() != -1, "malformed TGA falls back to the named font");
+    Require(Bind() == Result::FilesBound, "bind files for the fallback");
+    Prepare(malformed, Result::Ready);
+    Require(model->lookups == beforeInvalidBitmap + 1, "the fallback font is looked up once");
+    Require(CseVgui1FontsReleaseFilesV1(nullptr, 0) == Result::FilesReleased && model->owners.empty(),
+        "the fallback font's contexts are released");
     std::puts("PASS actual frozen owner with authored native face; Surface/GPU/UI not exercised");
 }

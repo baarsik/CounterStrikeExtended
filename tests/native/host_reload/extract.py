@@ -24,6 +24,10 @@ def extract(root, output):
         'host_cmd.cpp': [
             ('void Host_Reload_f()\n{', '\nvoid Host_Motd_f()'),
             ('int __cdecl Host_Load( const char* pName )\n{', '\nvoid FileCopy('),
+            ('static void Host_EndFailedLevelChange() {', '\nvoid Host_Restart_f()'),
+            ('void Host_Restart_f()\n{', '\nvoid Host_KillServer_f()'),
+            ('void Host_Changelevel2_f()\n{', '\nvoid Host_Changelevel_f()'),
+            ('void Host_Changelevel_f()\n{', '\nstruct TITLECOMMENT'),
         ],
         'cmd.cpp': [
             ('static void Cbuf_AddTextToBuffer(', '\nvoid Cbuf_AddTextToUntrustedBuffer('),

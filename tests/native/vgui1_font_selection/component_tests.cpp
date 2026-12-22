@@ -14,6 +14,18 @@
 #include <thread>
 
 namespace selection = cse_vgui1_selection;
+
+// Every constructed font has a platform, so a font without one is made by dropping it. An explicit instantiation may
+// name the private member.
+void DropPlatform(vgui::Font* font);
+template <vgui::BaseFontPlat* vgui::Font::*Platform>
+struct PlatformAccess {
+    friend void DropPlatform(vgui::Font* font) {
+        font->*Platform = nullptr;
+    }
+};
+template struct PlatformAccess<&vgui::Font::_plat>;
+
 namespace {
 void Require(bool condition, const char* message) {
     if (!condition) {
@@ -244,8 +256,12 @@ void GuardFailures() {
     DeleteFont(font);
     unsigned char malformed = 0;
     font = new vgui::Font("MalformedBitmap", &malformed, 1, 18, 0, 0.0f, 400, false, false, false, false);
+    Require(font->getPlat() != nullptr && selected.Capture(font, Owner(root)) == selection::Result::Captured,
+        "malformed bitmap data falls back to the named system font");
+    Require(selected.Retire() == selection::Result::Retired && root.pins == 0, "retire the fallback font");
+    DropPlatform(font);
     Require(selected.Capture(font, Owner(root)) == selection::Result::InvalidHandle && root.pins == 0,
-        "actual malformed bitmap null platform cannot be admitted");
+        "null platform cannot be admitted");
     DeleteFont(font);
 }
 void CacheIdentity() {

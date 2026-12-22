@@ -367,6 +367,7 @@ qboolean ValidStuffText( const char* cmd )
 
     bGoodCommand &= !StuffTextHasArgumentCommand(cmd, "alias", true);
     bGoodCommand &= !StuffTextHasArgumentCommand(cmd, "connect", true);
+    bGoodCommand &= !StuffTextHasCommand(cmd, "cl_redirect");
     bGoodCommand &= !StuffTextHasCommand(cmd, "motd_write");
     bGoodCommand &= !StuffTextHasCommand(cmd, "motdfile");
     bGoodCommand &= !StuffTextHasCommand(cmd, "retry");

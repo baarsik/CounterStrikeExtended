@@ -2352,6 +2352,7 @@ void SV_WriteSpawn( sizebuf_t* message )
 		if ( host_client->proxy )
 			sv_player->v.flags |= FL_PROXY;
 		gGlobalVariables.time = static_cast<float>( sv.time );
+        host_client->pViewEntity = nullptr;
 		gEntityInterface.pfnClientPutInServer( sv_player );
 		sv.state = ss_active;
 	}
@@ -2373,6 +2374,11 @@ void SV_WriteSpawn( sizebuf_t* message )
 		MSG_WriteByte( message, index );
 		MSG_WriteString( message, sv.lightstyles[index] );
 	}
+    // The server info names the client's own view, and the buffer cleared above can hold a newer one.
+    if ( host_client->pViewEntity ) {
+        MSG_WriteByte( message, svc_setview );
+        MSG_WriteShort( message, NUM_FOR_EDICT( host_client->pViewEntity ) );
+    }
 	if ( !host_client->proxy )
 	{
 		MSG_WriteByte( message, svc_setangle );
@@ -5265,6 +5271,7 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	sv.baselines =
 		static_cast<entity_state_t*>( Hunk_AllocName( sizeof( entity_state_t ) * sv.max_edicts, "baselines" ) );
 	sv.datagram.maxsize = sizeof( sv.datagram_buf );
+    sv.datagram.flags = FSB_ALLOWOVERFLOW; // SV_UpdateToReliableMessages drops an overflowed frame
 	sv.datagram.cursize = 0;
 	sv.datagram.data = sv.datagram_buf;
 	sv.datagram.buffername = "Server Datagram";
@@ -5276,6 +5283,7 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	sv.multicast.data = sv.multicast_buf;
 	sv.multicast.buffername = "Server Multicast Buffer";
 	sv.spectator.maxsize = sizeof( sv.spectator_buf );
+    sv.spectator.flags = FSB_ALLOWOVERFLOW;
 	sv.spectator.data = sv.spectator_buf;
 	sv.spectator.buffername = "Server Spectator Buffer";
 	sv.signon.data = sv.signon_data;
@@ -5283,8 +5291,10 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	sv.signon.cursize = 0;
 	sv.signon.buffername = "Server Signon Buffer";
 	sv.num_edicts = svs.maxclients + 1;
-	for ( int index = 0; index < svs.maxclients; ++index )
-		svs.clients[index].edict = &sv.edicts[index + 1];
+    for ( int index = 0; index < svs.maxclients; ++index ) {
+        svs.clients[index].edict = &sv.edicts[index + 1];
+        svs.clients[index].pViewEntity = nullptr; // the last level's entities are gone
+    }
 	gGlobalVariables.maxClients = svs.maxclients;
 	sv.state = ss_loading;
 	sv.paused = 0;
