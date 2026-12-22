@@ -4,7 +4,8 @@ This component extracts the production functions that a server runs on input fro
 remote clients, maps and game libraries, and calls them with malformed, repeated
 and valid input. It covers voice, move and resource-list messages, `connect`,
 `spawn`, `pause`, `status` and rcon, player names, challenges, address filters,
-message registration, broadcast buffers, resource tables, light styles and hulls
+message registration, reliable broadcasts, full broadcast and spectator datagrams, ambient sounds, camera
+changes before a client connects and the view it gets when it spawns, resource tables, light styles and hulls
 without clip nodes. It also checks the flags of the registered server commands
 and the values written to the configuration file.
 

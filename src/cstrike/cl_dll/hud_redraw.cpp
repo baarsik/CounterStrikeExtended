@@ -92,6 +92,15 @@ void CHud::Think()
 		gViewPortInterface->OnTick();
 }
 
+void CHud::LeaveIntermission() {
+    m_iIntermission = 0;
+    if ( !gViewPortInterface ) {
+        return;
+    }
+    gViewPortInterface->HideAllVGUIMenu();
+    gViewPortInterface->HideScoreBoard();
+}
+
 int CHud::Redraw( float time, int intermission )
 {
 	static float m_flShotTime;
@@ -120,9 +129,7 @@ int CHud::Redraw( float time, int intermission )
 		}
 		if ( m_iIntermission && !intermission )
 		{
-			m_iIntermission = 0;
-			gViewPortInterface->HideAllVGUIMenu();
-			gViewPortInterface->HideScoreBoard();
+            LeaveIntermission();
 		}
 		else if ( !m_iIntermission && intermission )
 		{

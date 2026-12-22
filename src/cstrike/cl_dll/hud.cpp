@@ -788,6 +788,11 @@ void CHud::VidInit()
 	m_iFontEngineHeight = vgui2::surface()->GetFontTall( HudTextFont( _font ) );
 	GetClientVoiceHud()->VidInit();
 	m_VGUI2Print.VidInit();
+
+    // Messages of the new map can open a menu before the first redraw, so end the old map's intermission now.
+    if ( m_iIntermission ) {
+        LeaveIntermission();
+    }
 }
 
 #if defined( _MSC_VER )

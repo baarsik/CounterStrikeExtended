@@ -335,34 +335,6 @@ private:
 };
 
 //=========================================================
-// CQueuePriority - Priority queue (smallest item out first).
-//
-//=========================================================
-class CQueuePriority
-{
-public:
-
-	CQueuePriority( void );// constructor
-	inline int Full ( void ) { return ( m_cSize == MAX_STACK_NODES ); }
-	inline int Empty ( void ) { return ( m_cSize == 0 ); }
-	//inline int Tail ( float & ) { return ( m_queue[ m_tail ].Id ); }
-	inline int Size ( void ) { return ( m_cSize ); }
-	void Insert( int, float );
-	int Remove( float &);
-
-private:
-	int	m_cSize;
-    struct tag_HEAP_NODE
-    {
-        int   Id;
-        float Priority;
-    } m_heap[ MAX_STACK_NODES ];
-	void Heap_SiftDown(int);
-	void Heap_SiftUp(void);
-
-};
-
-//=========================================================
 // hints - these MUST coincide with the HINTS listed under
 // info_node in the FGD file!
 //=========================================================

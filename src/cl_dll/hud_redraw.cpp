@@ -92,6 +92,16 @@ void CHud::Think(void)
 	Bench_CheckStart();
 }
 
+void CHud::LeaveIntermission() {
+    m_iIntermission = 0;
+    if ( !gViewPort ) {
+        return;
+    }
+    gViewPort->HideCommandMenu();
+    gViewPort->HideScoreBoard();
+    gViewPort->UpdateSpectatorPanel();
+}
+
 // Redraw
 // step through the local data,  placing the appropriate graphics & text as appropriate
 // returns 1 if they've changed, 0 otherwise
@@ -112,10 +122,7 @@ int CHud :: Redraw( float flTime, int intermission )
 		if ( m_iIntermission && !intermission )
 		{
 			// Have to do this here so the scoreboard goes away
-			m_iIntermission = intermission;
-			gViewPort->HideCommandMenu();
-			gViewPort->HideScoreBoard();
-			gViewPort->UpdateSpectatorPanel();
+            LeaveIntermission();
 		}
 		else if ( !m_iIntermission && intermission )
 		{

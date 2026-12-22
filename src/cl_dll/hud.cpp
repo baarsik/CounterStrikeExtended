@@ -537,6 +537,11 @@ void CHud :: VidInit( void )
 	m_TextMessage.VidInit();
 	m_StatusIcons.VidInit();
 	GetClientVoiceMgr()->VidInit();
+
+    // Messages of the new map can open a menu before the first redraw, so end the old map's intermission now.
+    if ( m_iIntermission ) {
+        LeaveIntermission();
+    }
 }
 
 int CHud::MsgFunc_Logo(const char *pszName,  int iSize, void *pbuf)

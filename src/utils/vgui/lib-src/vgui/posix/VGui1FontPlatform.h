@@ -107,7 +107,6 @@ vgui::BaseFontPlat* FindCachedPlatform(const char* name, int tall, int wide, flo
 vgui::BaseFontPlat* CreatePlatform(const char* name, int tall, int wide, float rotation, int weight,
     bool italic, bool underline, bool strikeout, bool symbol);
 void AdoptBitmapPlatform(vgui::BaseFontPlat* platform, const char* name);
-void RecordBitmapFailure(const char* name);
 void RequireReady(vgui::BaseFontPlat* platform);
 [[noreturn]] void InvalidLegacyUse(const char* message);
 int NextFontId();

@@ -6,6 +6,9 @@
 #include "pm_defs.h"
 #include "decals.h"
 #include "hashpak.h"
+#include "sound.h"
+#include "const.h"
+#include "legacy_float_to_int.h"
 
 constexpr int CLIENT_FRAME_COUNT = 64; // frames kept for each client
 
@@ -422,7 +425,10 @@ void Steam_UpdateRichPresence() {}
 bool ISteamGameServer_BUpdateUserData( uint64, const char*, uint32 ) { return true; }
 void NotifyDedicatedServerUI( const char* ) {}
 void RemoveStatusLog() {}
-void SV_WriteSpawn( sizebuf_t* ) {}
+void ReleaseEntityDLLFields( edict_t* ) {}
+void InitEntityDLLFields( edict_t* ) {}
+void SV_WriteClientdataToMessage( client_t*, sizebuf_t* ) {}
+char* Host_SaveGameDirectory() { return const_cast<char*>( "SAVE/" ); }
 void SV_CheckUpdateRate( double* ) {}
 void SV_CountPlayers( int* count ) { *count = 0; }
 void SV_PropagateCustomizations() {}
@@ -494,6 +500,7 @@ cvar_t sv_proxies = { "sv_proxies", "1", 0, 1.0f };
 vec3_t vec3_origin;
 static int EngineEndianness( int value ) { return value; }
 int ( *BigLong )( int ) = EngineEndianness;
+int ( *LittleLong )( int ) = EngineEndianness;
 
 edict_t* EDICT_NUM( int index )
 {
@@ -508,6 +515,7 @@ int NUM_FOR_EDICT( const edict_t* entity )
 #define MSG_FL_BROADCAST 1
 #define MSG_FL_ONE 0x80
 #define MAX_USER_MSG_DATA 192
+#define SND_SPAWNING ( 1 << 8 )
 #include "server.inc"
 
 void PF_MessageBegin_I( int destination, int type, const float*, edict_t* entity )

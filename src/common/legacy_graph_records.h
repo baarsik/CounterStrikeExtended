@@ -177,8 +177,8 @@ inline bool GraphStepCoprime(std::int32_t step, std::int32_t tableSize) {
 }
 
 // Only the table start is checked. CGraph::NextNodeInRoute bounds every phrase it decodes, and the
-// builder can emit a short table when a next hop is more than 128 nodes away ("Nodes need sorting"),
-// so rejecting malformed phrases would rebuild those graphs on every load.
+// original builder wrote a short table when a next hop was more than 128 nodes away ("Nodes need sorting"),
+// so graph files that shipped with a map can hold malformed phrases.
 inline bool GraphRouteOffsetValid(std::int32_t routeBytes, std::int32_t offset) {
     return offset >= 0 && offset < routeBytes;
 }

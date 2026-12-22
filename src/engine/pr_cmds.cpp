@@ -1148,11 +1148,17 @@ void PF_MessageEnd_I()
 	}
 
 	pBuffer = WriteDest_Parm( gMsgDest );
-	if ( gMsgDest == MSG_BROADCAST && gMsgBuffer.cursize + pBuffer->cursize > pBuffer->maxsize )
-		return;
+    constexpr int MESSAGE_HEADER_BYTES = 2; // the type and the size of a variable length message
+    if ( gMsgDest == MSG_BROADCAST || gMsgDest == MSG_SPEC ) {
+        // Unreliable messages are dropped when the frame's datagram has no room for them and their header.
+        const int headerBytes = MsgIsVarLength ? MESSAGE_HEADER_BYTES : MESSAGE_HEADER_BYTES - 1;
+        if ( !SZ_HasSpace( pBuffer, headerBytes + gMsgBuffer.cursize ) ) {
+            Con_DPrintf( "PF_MessageEnd_I:  Ignoring message %d, would overflow %s\n", gMsgType, pBuffer->buffername );
+            return;
+        }
+    }
 
     if ( gMsgDest == MSG_ALL ) {
-        constexpr int MESSAGE_HEADER_BYTES = 2; // the type and the size of a variable length message
         SV_ReserveReliableDatagram( gMsgBuffer.cursize + MESSAGE_HEADER_BYTES );
     }
 
@@ -1671,8 +1677,16 @@ void PF_ambientsound_I( edict_t* entity, float* pos, const char* samp, float vol
 	ent = (short)NUM_FOR_EDICT( entity );
 
 	pout = &sv.datagram;
-	if ( flags & SND_SPAWNING )
-		pout = &sv.signon;
+    if ( flags & SND_SPAWNING ) {
+        pout = &sv.signon;
+    } else {
+        // The type, three coordinates, sound, volume, attenuation, entity, pitch and flags written below.
+        constexpr int AMBIENT_SOUND_MESSAGE_BYTES = 15;
+        if ( !SZ_HasSpace( pout, AMBIENT_SOUND_MESSAGE_BYTES ) ) {
+            Con_DPrintf( "PF_ambientsound_I:  Ignoring %s, would overflow %s\n", samp, pout->buffername );
+            return;
+        }
+    }
 
 	MSG_WriteByte( pout, svc_spawnstaticsound );
 	for ( i = 0; i < 3; i++ )
@@ -1978,6 +1992,11 @@ void PF_setview_I( const edict_t* clientEntity, const edict_t* viewEntity )
 	if ( client->fakeclient )
 		return;
 	client->pViewEntity = viewEntity;
+    // A restored game can set the view before the local client connects, while its channel has no buffer yet.
+    // SV_WriteSpawn sends the stored view.
+    if ( !client->connected ) {
+        return;
+    }
 	MSG_WriteByte( &client->netchan.message, svc_setview );
 	MSG_WriteShort( &client->netchan.message, NUM_FOR_EDICT( viewEntity ) );
 }

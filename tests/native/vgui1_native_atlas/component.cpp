@@ -14,6 +14,17 @@ extern "C" void FixtureFailFontRelease(int);
 extern "C" void FixtureSetRasterCallback(void (*)());
 extern "C" std::uint64_t FixtureRasterCalls();
 extern "C" std::size_t FixtureAllocationCalls();
+// Every constructed font has a platform, so a font without one is made by dropping it. An explicit instantiation may
+// name the private member.
+void DropPlatform(vgui::Font* font);
+template <vgui::BaseFontPlat* vgui::Font::*Platform>
+struct PlatformAccess {
+    friend void DropPlatform(vgui::Font* font) {
+        font->*Platform = nullptr;
+    }
+};
+template struct PlatformAccess<&vgui::Font::_plat>;
+
 namespace {
 namespace native = cse_vgui1_native;
 native::Runtime runtime;
@@ -453,10 +464,9 @@ extern "C" int FixtureHoldAtlas() {
     return 0;
 }
 extern "C" int FixtureRejectAtlasCapture() {
-    unsigned char invalidBitmap = 0;
-    auto* invalid = new vgui::Font("InvalidBitmap", &invalidBitmap, 1, 20, 0, 0.0f, 400,
-        false, false, false, false);
-    Check(invalid->getPlat() == nullptr, "actual malformed bitmap owner yields no platform");
+    auto* invalid = Font("PlatformlessFont");
+    DropPlatform(invalid);
+    Check(invalid->getPlat() == nullptr, "font without a platform");
     Check(heldAtlas->Select(invalid) == native::Result::ReleaseFailed && runtime.Pins() == 3
         && heldAtlas->Inspect().retirementPending && heldAtlas->Draw("A", 1) == native::Result::ReleaseFailed,
         "failed capture rollback retains pending candidate plus both cached platform leases");

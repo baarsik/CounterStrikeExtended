@@ -17,6 +17,7 @@ inline bool Host_IsServerActive() {
 namespace {
 int connectPacketCalls = 0;
 int leaveGroupCalls = 0;
+int g_bRedirectedToProxy = 0;
 
 bool NoExcludedResendCalls() {
     return connectPacketCalls == 0 && leaveGroupCalls == 0;
@@ -335,6 +336,7 @@ void ResendUnexpectedPaths() {
     cls.connect_retry = kPendingRetryCount;
     cls.challenge = 0;
     g_GameServerAddress = Destination();
+    g_bRedirectedToProxy = TRUE;
     realtime = kPassiveTimeoutTime;
     fixtureClock = kPassiveTimeoutTime;
     CL_CheckForResend();
@@ -347,6 +349,7 @@ void ResendUnexpectedPaths() {
         && disconnectReasons[0] == "Joining multicast group failed after %.0f seconds."
         && std::memcmp(&g_GameServerAddress, &cleared, sizeof(cleared)) == 0,
         "no-challenge timeout explains disconnection and resets pending state without CL_Disconnect");
+    Require(!g_bRedirectedToProxy, "a failed redirect to a multicast stream must not outlive its attempt");
 }
 
 void ResendTiming() {

@@ -18,7 +18,9 @@ archive validation and extraction failures must restart the map without scheduli
 a disconnect that destroys the new edicts during nested command execution. Explicit
 Host_Load failures retain their existing UI/disconnect behavior. Missing/no recent
 saves, successful canonical archive loading, repeated cycles and failed fallback
-spawn are covered. Archive EOF policy is unchanged.
+spawn are covered. `restart`, `changelevel` and `changelevel2` run with a map that starts
+and with one that fails to load: the game must not get entities without a world, a
+client returns to the menu and a dedicated server stays up. Archive EOF policy is unchanged.
 
 Run serially from the repository root; use separate Debug, Release and sanitizer
 build directories. On macOS select the lexical compiler path `/usr/bin/clang++`.

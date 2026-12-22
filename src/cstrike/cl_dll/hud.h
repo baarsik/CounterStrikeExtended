@@ -706,6 +706,7 @@ private:
 	HSPRITE* m_rghSprites;	/*[HUD_SPRITE_COUNT]*/			// the sprites loaded from hud.txt
 	wrect_t* m_rgrcRects;	/*[HUD_SPRITE_COUNT]*/
 	char* m_rgszSpriteNames; /*[HUD_SPRITE_COUNT][MAX_SPRITE_NAME_LENGTH]*/
+    void LeaveIntermission();
 
 public:
 	CHudAmmo m_Ammo;
