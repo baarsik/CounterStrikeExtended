@@ -50,6 +50,27 @@ constexpr int StockFrameRateCap = 100;
 constexpr int ScalingKeepAspect = 0;
 constexpr int ScalingStretch = 1;
 
+// The renderers in this build, in list order: the name _setrenderer takes and GetCurrentRenderer returns, and the text
+// shown. API names are the same in every language. OpenGL comes first, as the row for a name that is not listed.
+struct RendererChoice {
+    const char* name;
+    const char* label;
+};
+constexpr char OpenGLRenderer[] = "gl";
+constexpr RendererChoice RendererChoices[] = {
+    {OpenGLRenderer, "#GameUI_OpenGL"},
+#if defined(CSE_GPU_METAL)
+    {"metal", "Metal"},
+#endif
+#if defined(CSE_GPU_D3D12)
+    {"d3d12", "Direct3D 12"},
+#endif
+#if defined(CSE_GPU_VULKAN)
+    {"vulkan", "Vulkan"},
+#endif
+};
+constexpr int RendererCount = static_cast<int>(std::size(RendererChoices));
+
 // Brightness and gamma show two decimals, as the cvars hold them; the sliders run in hundredths.
 constexpr float SliderUnitsPerValue = 100.0f;
 
@@ -124,18 +145,10 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     AddChoice(m_pScaling, "#CSEVideo_ScalingKeepAspect", ScalingKeepAspect);
     AddChoice(m_pScaling, "#CSEVideo_ScalingStretch", ScalingStretch);
 
-#if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-    constexpr int kRendererRows = 2;
-    constexpr bool kRendererSelectable = true;
-#else
-    constexpr int kRendererRows = 1;
-    constexpr bool kRendererSelectable = false;
-#endif
-    m_pRenderer = new vgui2::ComboBox(this, "Renderer", kRendererRows, false);
-    m_pRenderer->AddItem("#GameUI_OpenGL", nullptr);
-#if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-    m_pRenderer->AddItem("Metal", nullptr);
-#endif
+    m_pRenderer = new vgui2::ComboBox(this, "Renderer", RendererCount, false);
+    for (const RendererChoice& choice : RendererChoices) {
+        m_pRenderer->AddItem(choice.label, nullptr);
+    }
 
     m_pVsync = new CCvarToggleCheckButton(this, "Vsync", "#CSEVideo_VSync", "gl_vsync");
     m_pFrameRate = new vgui2::ComboBox(this, "FrameRateLimit", VisibleListRows, false);
@@ -183,7 +196,9 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     }
 
     SetRowShown(m_pDisplay, m_displays.size() > 1);
-    SetRowShown(m_pRenderer, kRendererSelectable);
+    SetRowShown(m_pRenderer, m_pRenderer->GetItemCount() > 1);
+    // gl_use_shaders switches OpenGL programs; the other renderers do not read it.
+    SetRowShown(m_pUseShaders, stricmp(m_OrigSettings.renderer, OpenGLRenderer) == 0);
     OnResetData();
 }
 
@@ -235,12 +250,12 @@ void COptionsSubVideo::OnResetData() {
 }
 
 void COptionsSubVideo::SetCurrentRendererComboItem() {
-    m_iStartRenderer = kOpenGLRendererRow;
-#if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-    if (!stricmp(m_CurrentSettings.renderer, "metal")) {
-        m_iStartRenderer = kMetalRendererRow;
+    m_iStartRenderer = 0;
+    for (int row = 0; row < RendererCount; ++row) {
+        if (stricmp(m_CurrentSettings.renderer, RendererChoices[row].name) == 0) {
+            m_iStartRenderer = row;
+        }
     }
-#endif
     m_pRenderer->ActivateItemByRow(m_iStartRenderer);
 }
 
@@ -521,14 +536,12 @@ void COptionsSubVideo::ApplyVidSettings( bool forceRefresh )
     }
     if (m_pRenderer) {
         const int rendererRow = m_pRenderer->GetActiveItem();
-        if (rendererRow == kOpenGLRendererRow) {
-            strcpy(m_CurrentSettings.renderer, "gl");
+        if (rendererRow >= 0 && rendererRow < RendererCount) {
+            // The settings are compared as bytes, so nothing of a longer name may stay behind a shorter one.
+            memset(m_CurrentSettings.renderer, 0, sizeof(m_CurrentSettings.renderer));
+            snprintf(m_CurrentSettings.renderer, sizeof(m_CurrentSettings.renderer), "%s",
+                RendererChoices[rendererRow].name);
         }
-#if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-        else if (rendererRow == kMetalRendererRow) {
-            strcpy(m_CurrentSettings.renderer, "metal");
-        }
-#endif
         if (stricmp(m_CurrentSettings.renderer, m_OrigSettings.renderer) == 0 && m_OrigSettings.bpp == 16) {
             m_CurrentSettings.bpp = 16;
         }

@@ -231,7 +231,7 @@ void RejectCall(Status reason) {
     constexpr std::uint64_t kLoggedRejections = 16;
     ++loggedRejections;
     if (loggedRejections <= kLoggedRejections) {
-        std::fprintf(stderr, "Metal renderer: ignored invalid %s call (status %u)%s\n", operationContext,
+        std::fprintf(stderr, "GPU renderer: ignored invalid %s call (status %u)%s\n", operationContext,
             static_cast<unsigned>(reason),
             loggedRejections == kLoggedRejections ? "; further calls are not logged" : "");
     }

@@ -63,7 +63,7 @@ static unsigned bindingQueries = 0;
 namespace cse {
 namespace render {
 bool nativeBinding = false;
-bool UsingMetal() {
+bool UsingGpu() {
     return nativeBinding;
 }
 }

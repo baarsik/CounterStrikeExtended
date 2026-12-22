@@ -38,11 +38,14 @@ add_executable(commandline_checks commandline_checks.cpp "${CSE_ROOT}/src/launch
 add_executable(menu_restart_checks menu_restart.cpp)
 add_executable(menu_restart_glonly_checks menu_restart.cpp)
 add_executable(menu_restart_win32_checks menu_restart.cpp)
-target_compile_definitions(bootstrap_engine PRIVATE CSE_ENABLE_METAL=1)
-target_compile_definitions(menu_restart_checks PRIVATE CSE_MENU_CHECKS=1 CSE_ENABLE_METAL=1)
+add_executable(video_recovery_checks video_recovery.cpp)
+target_compile_definitions(bootstrap_engine PRIVATE CSE_GPU_METAL=1)
+target_compile_definitions(menu_restart_checks PRIVATE CSE_MENU_CHECKS=1 CSE_GPU_METAL=1)
 target_compile_definitions(menu_restart_glonly_checks PRIVATE CSE_MENU_CHECKS=1)
-target_compile_definitions(menu_restart_win32_checks PRIVATE CSE_MENU_CHECKS=1 CSE_MENU_WIN32_BEHAVIOR=1)
-foreach(target bootstrap_engine menu_restart_checks menu_restart_glonly_checks menu_restart_win32_checks commandline_checks)
+target_compile_definitions(menu_restart_win32_checks PRIVATE CSE_MENU_CHECKS=1 CSE_MENU_WIN32_BEHAVIOR=1
+  CSE_GPU_D3D12=1 CSE_GPU_VULKAN=1)
+foreach(target bootstrap_engine menu_restart_checks menu_restart_glonly_checks menu_restart_win32_checks
+    video_recovery_checks commandline_checks)
   target_compile_options(${target} PRIVATE -UNDEBUG)
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endforeach()
@@ -81,7 +84,7 @@ add_library(bootstrap_mismatch SHARED mismatch_filesystem.cpp)
 add_library(bootstrap_nullfs SHARED mismatch_filesystem.cpp)
 target_compile_definitions(bootstrap_nullfs PRIVATE CSE_BOOTSTRAP_NULL_FACTORY=1)
 set(targets bootstrap_launcher bootstrap_probe bootstrap_engine bootstrap_mismatch bootstrap_nullfs
-  menu_restart_checks menu_restart_glonly_checks menu_restart_win32_checks commandline_checks)
+  menu_restart_checks menu_restart_glonly_checks menu_restart_win32_checks video_recovery_checks commandline_checks)
 foreach(target IN LISTS targets)
   set_target_properties(${target} PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
   target_include_directories(${target} PRIVATE "${CSE_ROOT}/src/launcher"
@@ -91,13 +94,17 @@ foreach(target IN LISTS targets)
   target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
 endforeach()
 set_target_properties(bootstrap_launcher bootstrap_probe PROPERTIES CXX_STANDARD "${CSE_LAUNCHER_CXX_STANDARD}")
+# These compile the menu's renderer table, which GameUI builds as C++17.
+set_target_properties(bootstrap_engine menu_restart_checks menu_restart_glonly_checks menu_restart_win32_checks
+  PROPERTIES CXX_STANDARD 17)
 if(CSE_BOOTSTRAP_HIDE_INLINES)
   foreach(target bootstrap_launcher bootstrap_probe)
     target_compile_options(${target} PRIVATE -fvisibility-inlines-hidden)
   endforeach()
 endif()
 if(CSE_BOOTSTRAP_SANITIZERS)
-  foreach(target bootstrap_launcher bootstrap_probe bootstrap_engine menu_restart_checks menu_restart_glonly_checks menu_restart_win32_checks commandline_checks)
+  foreach(target bootstrap_launcher bootstrap_probe bootstrap_engine menu_restart_checks menu_restart_glonly_checks
+      menu_restart_win32_checks video_recovery_checks commandline_checks)
     target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endforeach()
@@ -106,10 +113,12 @@ add_test(NAME launcher-canonical-exact-parameters COMMAND commandline_checks)
 add_test(NAME launcher-native-menu-intent COMMAND menu_restart_checks)
 add_test(NAME launcher-glonly-menu-intent COMMAND menu_restart_glonly_checks)
 add_test(NAME launcher-retained-win32-menu-intent COMMAND menu_restart_win32_checks)
+add_test(NAME launcher-win32-video-recovery COMMAND video_recovery_checks)
 add_test(NAME launcher-bootstrap-entry-limits COMMAND "${Python3_EXECUTABLE}"
   "${CSE_ROOT}/tests/native/launcher_entry/entry_tests.py" "$<TARGET_FILE:bootstrap_launcher>")
 foreach(case normal explicit-game alias relative-argv long-path retired-soft-flag restart borrowed retained mismatch
     null-interface restart-metal-to-gl restart-gl-to-metal restart-retired-soft restart-options
+    restart-plain restart-saved-renderer
     restart-exec-failure
     menu-metal-to-gl menu-gl-to-metal command-size-only command-renderer-only)
   add_test(NAME launcher-bootstrap-${case} COMMAND "${Python3_EXECUTABLE}"

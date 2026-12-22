@@ -194,7 +194,7 @@ void R_LoadShaders()
 	int i;
 	char prefix[128];
 
-    if (cse::render::UsingMetal() || R_UseLegacyRender()) {
+    if (cse::render::UsingGpu() || R_UseLegacyRender()) {
         return;
     }
 
@@ -227,7 +227,7 @@ void R_LoadShaders()
 
 qboolean R_UsingShaders()
 {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         return FALSE;
     }
 	if ( !g_bHasShaderFunctions || !gl_use_shaders.value || !sv_allow_shaders.value )
@@ -1186,7 +1186,7 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 
 		R_UseProgram( g_fsWorldProgram[textureMask] );
 
-        const bool nativeSurface = cse::render::UsingMetal() &&
+        const bool nativeSurface = cse::render::UsingGpu() &&
             cse::render::SubmitBackendSurface(p, p->verts[0], static_cast<std::size_t>(p->numverts),
                 VERTEXSIZE, sOffset, renderDetailTexture != 0);
         if (!nativeSurface) {

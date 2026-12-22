@@ -1,57 +1,49 @@
 #include "backend.h"
 #include "native/legacy_dispatch.h"
+#include "../gpu_renderer/test_support.h"
+#include "gl_slots.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
-#include <dlfcn.h>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
-#include <type_traits>
 #include <vector>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
-        std::cerr << __LINE__ << ": " #condition << "\n"; \
+        std::cerr << __LINE__ << ": " #condition << " " << SDL_GetError() << "\n"; \
         std::abort(); \
     } \
 } while (false)
 
-// The engine supplies these exact slots; this fixture starts without a GL loader.
-#define CORE_SLOTS(X) \
-    X(AlphaFunc) X(Begin) X(BlendFunc) X(Clear) X(ClearColor) X(Color3f) X(Color4f) \
-    X(Color4ub) X(Color4ubv) X(CullFace) X(DepthFunc) X(DepthMask) X(DepthRange) X(Disable) \
-    X(Enable) X(End) X(Finish) X(Fogf) X(Fogfv) X(Fogi) X(Frustum) X(GetFloatv) X(GetIntegerv) \
-    X(GetString) X(Hint) X(IsEnabled) X(LoadIdentity) X(MatrixMode) X(Ortho) X(PopMatrix) \
-    X(PushMatrix) X(Rotatef) X(Scalef) X(ShadeModel) X(TexCoord2f) X(TexEnvf) X(TexEnvi) \
-    X(TexParameterf) X(Translatef) X(Vertex2f) X(Vertex3f) X(Vertex3fv) X(Viewport)
-#define DEFINE_SLOT(name) decltype(&gl##name) qgl##name = nullptr;
-CORE_SLOTS(DEFINE_SLOT)
-#undef DEFINE_SLOT
-#define CHECK_SIGNATURE(name) \
-    static_assert(std::is_same<decltype(&CseRender##name), decltype(&gl##name)>::value, "GL ABI: " #name);
-CORE_SLOTS(CHECK_SIGNATURE)
-#undef CHECK_SIGNATURE
-void (APIENTRY* qglSelectTextureSGIS)(GLenum) = nullptr;
-void (APIENTRY* qglMTexCoord2fSGIS)(GLenum, GLfloat, GLfloat) = nullptr;
+namespace {
+std::string consoleText;
 
-#include "../render_dispatch/t2b_slots.inc"
-#define NATIVE_SLOTS(X) X(ReadPixels) X(ReadBuffer) X(DrawBuffer) X(PolygonMode) X(FrontFace) \
-    X(ClearDepth) X(ClearStencil) X(ColorMask) X(LoadMatrixf) X(MultMatrixf)
-#define NATIVE_DEFINE_SLOT(name) decltype(&gl##name) qgl##name = nullptr;
-NATIVE_SLOTS(NATIVE_DEFINE_SLOT)
-#undef NATIVE_DEFINE_SLOT
-#define NATIVE_CHECK_SIGNATURE(name) \
-    static_assert(std::is_same<decltype(&CseRender##name), decltype(&gl##name)>::value, "Native GL ABI: " #name);
-NATIVE_SLOTS(NATIVE_CHECK_SIGNATURE)
-#undef NATIVE_CHECK_SIGNATURE
-[[noreturn]] void Sys_Error(const char*, ...) {
-    throw std::runtime_error("backend failed");
+std::string FormatMessageText(const char* format, va_list arguments) {
+    std::array<char, 1024> text{};
+    std::vsnprintf(text.data(), text.size(), format, arguments);
+    return text.data();
+}
 }
 
-// Presentation reports go to the engine console; the fixture has none.
-void Con_Printf(const char*, ...) {
+[[noreturn]] void Sys_Error(const char* format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    const std::string text = FormatMessageText(format, arguments);
+    va_end(arguments);
+    throw std::runtime_error(text);
+}
+
+void Con_Printf(const char* format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    consoleText += FormatMessageText(format, arguments);
+    va_end(arguments);
 }
 
 void Con_DPrintf(const char*, ...) {
@@ -61,6 +53,21 @@ namespace {
 constexpr int kBaselineSystemRamMiB = 8 * 1024;
 int systemRamMiB = kBaselineSystemRamMiB;
 int createdDeviceDebugMode = -1;
+
+// Failures a driver can report after the renderer was chosen.
+enum class StartupFault { None, Device, Acquire, IgnoredWork };
+StartupFault startupFault = StartupFault::None;
+
+bool StartBackend(SDL_Window* window, std::string& error) {
+    // Virtual machines and SwiftShader have only software devices.
+    constexpr bool kAllowSoftware = true;
+    const bool started = cse::render::InitializeBackend(cse::render::fixture::TestBackend(), window, error,
+        cse::render::kDefaultSceneSamples, kAllowSoftware);
+    if (!started) {
+        std::cerr << "not started: " << error << "\n";
+    }
+    return started;
+}
 }
 
 // Supply installed RAM independently of the host so both runtime budgets are exercised.
@@ -68,11 +75,104 @@ extern "C" int SDLCALL SDL_GetSystemRAM(void) {
     return systemRamMiB;
 }
 
-extern "C" SDL_GPUDevice* SDLCALL SDL_CreateGPUDevice(SDL_GPUShaderFormat formats, bool debug, const char* driver) {
-    const auto original = reinterpret_cast<decltype(&SDL_CreateGPUDevice)>(dlsym(RTLD_NEXT, "SDL_CreateGPUDevice"));
-    CHECK(original);
-    createdDeviceDebugMode = debug ? 1 : 0;
-    return original(formats, debug, driver);
+extern "C" SDL_GPUDevice* SDLCALL SDL_CreateGPUDeviceWithProperties(SDL_PropertiesID properties) {
+    if (startupFault == StartupFault::Device) {
+        SDL_SetError("fixture device failure");
+        return nullptr;
+    }
+    createdDeviceDebugMode = SDL_GetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, true);
+    return cse::render::fixture::Original<decltype(&SDL_CreateGPUDeviceWithProperties)>(
+        "SDL_CreateGPUDeviceWithProperties")(properties);
+}
+
+extern "C" bool SDLCALL SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* command, SDL_Window* window,
+    SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
+    if (startupFault == StartupFault::Acquire) {
+        return SDL_SetError("fixture swapchain failure");
+    }
+    return cse::render::fixture::Original<decltype(&SDL_WaitAndAcquireGPUSwapchainTexture)>(
+        "SDL_WaitAndAcquireGPUSwapchainTexture")(command, window, texture, width, height);
+}
+
+extern "C" bool SDLCALL SDL_AcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* command, SDL_Window* window,
+    SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
+    if (startupFault == StartupFault::Acquire) {
+        return SDL_SetError("fixture swapchain failure");
+    }
+    return cse::render::fixture::Original<decltype(&SDL_AcquireGPUSwapchainTexture)>(
+        "SDL_AcquireGPUSwapchainTexture")(command, window, texture, width, height);
+}
+
+extern "C" void SDLCALL SDL_DownloadFromGPUTexture(SDL_GPUCopyPass* pass, const SDL_GPUTextureRegion* source,
+    const SDL_GPUTextureTransferInfo* destination) {
+    // Fresh transfer memory is zero, so the pixel comes back transparent instead of opaque black.
+    if (startupFault != StartupFault::IgnoredWork) {
+        cse::render::fixture::Original<decltype(&SDL_DownloadFromGPUTexture)>("SDL_DownloadFromGPUTexture")(
+            pass, source, destination);
+    }
+}
+
+void CheckNoBackend() {
+    using namespace cse::render;
+    CHECK(!UsingGpu());
+    CHECK(ActiveBackend() == Backend::OpenGL);
+    CHECK(std::strcmp(BackendLabel(), "OpenGL") == 0);
+    CHECK(!BackendGpuSession());
+    CHECK(!BackendRecorder());
+    CHECK(BackendDeviceName()[0] == '\0');
+}
+
+// What the game does at startup: every attempt has its own window, and a failed one leaves nothing behind.
+void StartupAttempts() {
+    using namespace cse::render;
+    constexpr int kWindowSize = 32;
+    constexpr unsigned kComponents = 4;
+    CheckNoBackend();
+    std::string error;
+    for (const auto fault : {StartupFault::Device, StartupFault::Acquire, StartupFault::IgnoredWork,
+            StartupFault::None}) {
+        auto* window = SDL_CreateWindow("startup attempt", kWindowSize, kWindowSize, 0);
+        CHECK(window);
+        startupFault = fault;
+        error.clear();
+        const bool initialized = StartBackend(window, error);
+        CHECK(initialized == (fault != StartupFault::Device));
+        if (initialized) {
+            CHECK(UsingGpu());
+            CHECK(ActiveBackend() == fixture::TestBackend());
+            CHECK(std::strcmp(BackendLabel(), BackendLabel(fixture::TestBackend())) == 0);
+            CHECK(BackendDeviceName()[0] != '\0');
+            CHECK(ProbeBackendFrame(error) == (fault == StartupFault::None));
+            CHECK(error.empty() == (fault == StartupFault::None));
+        }
+        startupFault = StartupFault::None;
+        if (fault == StartupFault::None) {
+            CHECK(!BackendSceneActive());
+            int width = 0;
+            int height = 0;
+            CHECK(BackendPresentedSize(width, height));
+            std::array<unsigned char, kComponents> pixel{};
+            CHECK(BackendReadPixels(true, 0, 0, 1, 1, kComponents, 1, pixel.data()));
+            CHECK((pixel == std::array<unsigned char, kComponents>{{0, 0, 0, 255}}));
+            ShutdownBackend();
+        } else {
+            CHECK(!error.empty());
+            CheckNoBackend();
+        }
+        SDL_DestroyWindow(window);
+    }
+    // OpenGL needs no session, and nothing to present before its context exists.
+    CHECK(InitializeBackend(Backend::OpenGL, nullptr, error));
+    CHECK(ProbeBackendFrame(error));
+    CheckNoBackend();
+
+    AddStartupNote("first");
+    AddStartupNote("second 100%");
+    CHECK(consoleText.empty());
+    PrintStartupNotes();
+    CHECK(consoleText == "first\nsecond 100%\n");
+    PrintStartupNotes();
+    CHECK(consoleText == "first\nsecond 100%\n");
 }
 
 void RuntimeTextureBudgets(SDL_Window* window) {
@@ -91,7 +191,7 @@ void RuntimeTextureBudgets(SDL_Window* window) {
     for (const auto& test : cases) {
         systemRamMiB = test.ramMiB;
         std::string error;
-        CHECK(InitializeBackend(window, error));
+        CHECK(StartBackend(window, error));
         CHECK(BackendRecorder());
         CHECK(BackendRecorder()->Limits().capture.textureStorageBytes == test.textureBytes);
         ShutdownBackend();
@@ -100,14 +200,14 @@ void RuntimeTextureBudgets(SDL_Window* window) {
 
 void LargeTexturePrecache() {
     using namespace cse::render;
-    constexpr GLsizei kTextureDimension = 1024;
+    constexpr GLsizei kPrecacheDimension = 1024;
     constexpr std::size_t kRgbaComponents = 4;
     // A 768 MiB precache covers custom model sets that already exceed 650 MiB before drawing.
     constexpr std::size_t kTextureCount = 192;
     constexpr unsigned char kFirstColor = 127;
     constexpr unsigned char kLastColor = 191;
     std::array<GLuint, kTextureCount> textures{};
-    std::vector<unsigned char> pixels(kTextureDimension * kTextureDimension * kRgbaComponents, kFirstColor);
+    std::vector<unsigned char> pixels(kPrecacheDimension * kPrecacheDimension * kRgbaComponents, kFirstColor);
     CseRenderGenTextures(static_cast<GLsizei>(textures.size()), textures.data());
     for (std::size_t index = 0; index < textures.size(); ++index) {
         CHECK(textures[index]);
@@ -117,7 +217,7 @@ void LargeTexturePrecache() {
         CseRenderBindTexture(GL_TEXTURE_2D, textures[index]);
         CseRenderTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         CseRenderTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        CseRenderTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kTextureDimension, kTextureDimension, 0,
+        CseRenderTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kPrecacheDimension, kPrecacheDimension, 0,
             GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         CHECK(BackendUploadSucceeded());
     }
@@ -152,10 +252,15 @@ int main(int argc, char** argv) {
     using namespace cse::render;
     std::string error;
     CHECK(SDL_Init(SDL_INIT_VIDEO));
+    fixture::FailOnSdlAssertions();
+    if (argc == 2 && std::string(argv[1]) == "startup") {
+        StartupAttempts();
+        SDL_Quit();
+        std::cout << "startup failures, first frame and renderer retry passed\n";
+        return 0;
+    }
     auto* window = SDL_CreateWindow("backend lifecycle", 32, 32, 0);
     CHECK(window);
-    CHECK(ConfigureBackend(false, false, error));
-    CHECK(UsingMetal());
     if (argc == 2 && std::string(argv[1]) == "ram-budget") {
         RuntimeTextureBudgets(window);
         SDL_DestroyWindow(window);
@@ -163,9 +268,10 @@ int main(int argc, char** argv) {
         std::cout << "runtime texture budgets at the installed-RAM threshold passed\n";
         return 0;
     }
-    CHECK(InitializeBackend(window, error));
+    CHECK(StartBackend(window, error));
+    CHECK(UsingGpu());
     if (argc == 2 && std::string(argv[1]) == "device-mode") {
-        CHECK(createdDeviceDebugMode == CSE_EXPECT_METAL_DEBUG_DEVICE);
+        CHECK(createdDeviceDebugMode == CSE_EXPECT_GPU_DEBUG_DEVICE);
         ShutdownBackend();
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -279,7 +385,11 @@ int main(int argc, char** argv) {
     bool failurePreserved = false;
     try {
         BeginBackendFrame(16, 16);
-    } catch (const std::runtime_error&) {
+    } catch (const std::runtime_error& failure) {
+        // A fatal error names the renderer and the way out.
+        const std::string text = failure.what();
+        CHECK(text.find(BackendLabel()) == 0);
+        CHECK(text.find("-gl") != std::string::npos);
         failurePreserved = true;
     }
     CHECK(failurePreserved);

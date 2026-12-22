@@ -112,8 +112,11 @@ namespace cse {
 namespace render {
 bool metal = false;
 bool presented = true;
-bool UsingMetal() {
+bool UsingGpu() {
     return metal;
+}
+const char* BackendLabel() {
+    return "Metal";
 }
 bool BackendPresentedSize(int& width, int& height) {
     width = presented ? 3 : 0;

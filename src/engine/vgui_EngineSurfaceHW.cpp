@@ -922,7 +922,7 @@ void EngineSurface::resetViewPort()
 #if defined(__APPLE__)
 namespace cse_vgui1_native {
 bool UploadEngineFontPage(IEngineSurface* surface, int id, const unsigned char* pixels, std::size_t bytes) noexcept {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         return surface && id > 0 && pixels && bytes == AtlasPageBytes &&
             UploadOwnedInterface(surface, id, pixels, AtlasSide) && cse::render::BackendUploadSucceeded();
     }

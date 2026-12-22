@@ -2,6 +2,13 @@
 #include "engine/utlvector.h"
 #include "public/native_restart_command_line.h"
 #include "engine/native_video_restart.h"
+#if defined(CSE_MENU_WIN32_BEHAVIOR)
+#undef __APPLE__
+#endif
+#include "common/renderer_choice.h"
+#if defined(CSE_MENU_WIN32_BEHAVIOR)
+#define __APPLE__ 1
+#endif
 // The registry resolves hl.conf through the user data root; unset, it stays in the working directory.
 #include "common/user_data_directory.h"
 #include <cassert>
@@ -17,8 +24,13 @@
 #include <unistd.h>
 
 namespace cse { namespace render {
-bool fixtureMetal = false;
-bool UsingMetal() { return fixtureMetal; }
+Backend fixtureBackend = Backend::OpenGL;
+Backend ActiveBackend() {
+    return fixtureBackend;
+}
+bool UsingGpu() {
+    return fixtureBackend != Backend::OpenGL;
+}
 }}
 
 // Only unrelated GUI/server operations are substituted. Menu command generation,
@@ -111,6 +123,18 @@ struct EngineFunctions {
     void (*pfnClientCmd)(char*) = ClientCommand;
 } engineFunctions;
 EngineFunctions* engine = &engineFunctions;
+#include "menu_renderers.inc"
+
+// The row that shows a label; OpenGL's label is a localization token.
+int RendererRow(const char* label) {
+    for (int row = 0; row < RendererCount; ++row) {
+        if (std::strcmp(RendererChoices[row].label, label) == 0) {
+            return row;
+        }
+    }
+    return 0;
+}
+
 struct Control {
     const char* text = "";
     bool selected = false;
@@ -122,7 +146,7 @@ struct Control {
         if (activeItem >= 0) {
             return activeItem;
         }
-        return std::strcmp(text, "Metal") == 0 ? 1 : 0;
+        return RendererRow(text);
     }
     void ActivateItemByRow(int row) { activeItem = row; }
     bool IsSelected() {
@@ -147,8 +171,6 @@ public:
     Control* m_pVsync = nullptr;
     static constexpr int kFullscreenRow = 0;
     static constexpr int kWindowedRow = 1;
-    static constexpr int kOpenGLRendererRow = 0;
-    static constexpr int kMetalRendererRow = 1;
     int m_iStartRenderer = -1;
     void ApplyVidSettings(bool forceRefresh);
     void SetCurrentRendererComboItem();
@@ -168,8 +190,9 @@ void FixtureApplyVideoSettings(char* restart, const char* renderer) {
     Control displayMode{"", false, COptionsSubVideo::kFullscreenRow};
     COptionsSubVideo menu;
     if (const char* activeMetal = std::getenv("CSE_BOOTSTRAP_ACTIVE_METAL")) {
-        cse::render::fixtureMetal = std::strcmp(activeMetal, "1") == 0;
-        std::strcpy(menu.m_OrigSettings.renderer, cse::render::fixtureMetal ? "metal" : "gl");
+        cse::render::fixtureBackend = std::strcmp(activeMetal, "1") == 0 ? cse::render::Backend::Metal :
+            cse::render::Backend::OpenGL;
+        std::strcpy(menu.m_OrigSettings.renderer, BackendName(cse::render::fixtureBackend));
         menu.m_CurrentSettings = menu.m_OrigSettings;
     }
     menu.m_pMode = &mode;
@@ -194,12 +217,129 @@ void FixtureApplyVideoSettings(char* restart, const char* renderer) {
 
 std::string FixtureSavedRenderer() {
     menu_fixture::registry->Init();
-    const std::string result = menu_fixture::registry->ReadString("MacVideoRenderer", "");
+    const std::string result = menu_fixture::registry->ReadString(cse::render::kSavedRendererKey, "");
     menu_fixture::registry->Shutdown();
     return result;
 }
 
 #if defined(CSE_MENU_CHECKS)
+namespace menu_fixture {
+void CheckSavedRenderer(const char* expected) {
+    assert(std::strcmp(registry->ReadString(cse::render::kSavedRendererKey, ""), expected) == 0);
+}
+
+// Restarts and compares what the launcher receives.
+void CheckRestart(const char* expected) {
+    Host_Quit_Restart_f();
+    assert(std::strcmp(g_pPostRestartCmdLineArgs, expected) == 0);
+    g_pPostRestartCmdLineArgs[0] = '\0';
+}
+
+void CheckRefused(const char* command) {
+    diagnostic.clear();
+    ClientCommand(const_cast<char*>(command));
+    assert(!diagnostic.empty());
+    CheckRestart("");
+}
+
+#if defined(CSE_MENU_WIN32_BEHAVIOR)
+// Applies the menu with a renderer row and a window size, starting from the running renderer.
+void ApplyMenu(int row, const char* resolution) {
+    Control mode{resolution, false};
+    Control renderer{"", false, row};
+    Control displayMode{"", false, COptionsSubVideo::kWindowedRow};
+    COptionsSubVideo menu;
+    std::memset(menu.m_OrigSettings.renderer, 0, sizeof(menu.m_OrigSettings.renderer));
+    VideoMode_GetCurrentRenderer(menu.m_OrigSettings.renderer, sizeof(menu.m_OrigSettings.renderer), nullptr, nullptr,
+        nullptr);
+    menu.m_OrigSettings.bpp = 32;
+    menu.m_CurrentSettings = menu.m_OrigSettings;
+    menu.m_pMode = &mode;
+    menu.m_pRenderer = &renderer;
+    menu.m_pDisplayMode = &displayMode;
+    if (row < 0) {
+        menu.SetCurrentRendererComboItem();
+    }
+    menu.ApplyVidSettings(false);
+}
+
+void WindowsRendererRules() {
+    using cse::render::Backend;
+    using cse::render::fixtureBackend;
+    constexpr int kUnchanged = -1;
+    assert(RendererCount == 3);
+    const int direct3D12Row = RendererRow("Direct3D 12");
+    const int vulkanRow = RendererRow("Vulkan");
+    assert(direct3D12Row == 1 && vulkanRow == 2);
+
+    // The menu starts on the running renderer, and an unchanged Apply does nothing.
+    for (const auto backend : {Backend::OpenGL, Backend::Direct3D12, Backend::Vulkan}) {
+        fixtureBackend = backend;
+        ApplyMenu(kUnchanged, "800 x 600");
+        assert(g_pPostRestartCmdLineArgs[0] == '\0');
+        CheckSavedRenderer("");
+        // A new size keeps the launch flags and saves no renderer.
+        ApplyMenu(kUnchanged, "1024 x 768");
+        assert(std::strcmp(g_pPostRestartCmdLineArgs, " -windowed -w 1024 -h 768") == 0);
+        g_pPostRestartCmdLineArgs[0] = '\0';
+        CheckSavedRenderer("");
+    }
+
+    // A changed renderer is saved, and the restart drops the flags instead of adding one, so it can fall back.
+    fixtureBackend = Backend::Direct3D12;
+    ApplyMenu(vulkanRow, "800 x 600");
+    assert(std::strcmp(g_pPostRestartCmdLineArgs, " -savedrenderer -windowed -w 800 -h 600") == 0);
+    g_pPostRestartCmdLineArgs[0] = '\0';
+    CheckSavedRenderer("vulkan");
+    ApplyMenu(0, "800 x 600");
+    assert(std::strcmp(g_pPostRestartCmdLineArgs, " -savedrenderer -windowed -w 800 -h 600") == 0);
+    g_pPostRestartCmdLineArgs[0] = '\0';
+    CheckSavedRenderer("gl");
+
+    // OpenGL running in place of the saved renderer is not pinned by a new size.
+    registry->WriteString(cse::render::kSavedRendererKey, "d3d12");
+    fixtureBackend = Backend::OpenGL;
+    ApplyMenu(kUnchanged, "1280 x 720");
+    g_pPostRestartCmdLineArgs[0] = '\0';
+    CheckSavedRenderer("d3d12");
+
+    // Changing the choice back before the restart must undo the first save.
+    fixtureBackend = Backend::Direct3D12;
+    ClientCommand(const_cast<char*>("_setrenderer vulkan windowed"));
+    CheckSavedRenderer("vulkan");
+    ClientCommand(const_cast<char*>("_setrenderer D3D12 fullscreen"));
+    CheckSavedRenderer("d3d12");
+    CheckRestart(" -savedrenderer -fullscreen");
+    CheckRestart("");
+
+    CheckRefused("_setrenderer d3d windowed");
+    CheckRefused("_setrenderer software windowed");
+    CheckRefused("_setrenderer metal windowed");
+    CheckRefused("_setrenderer vulkan2 windowed");
+    CheckSavedRenderer("d3d12");
+    fixtureBackend = Backend::OpenGL;
+}
+
+// Which launch parameters the launcher drops for each restart text.
+void RestartParameterRules() {
+    using cse::render::RestartReplacesParameter;
+    const std::vector<std::string> none;
+    for (const char* kept : {"-gl", "-d3d12", "-vulkan", "-metal", "-windowed", "-w", "-height"}) {
+        assert(!RestartReplacesParameter(kept, none));
+    }
+    assert(RestartReplacesParameter("+connect", none));
+    const auto changed = cse_restart::GeneratedArguments(" -savedrenderer -windowed -w 800 -h 600");
+    for (const char* dropped : {"-gl", "-d3d", "-d3d12", "-vulkan", "-metal", "-software", "-savedrenderer",
+            "-fullscreen", "-width", "-height"}) {
+        assert(RestartReplacesParameter(dropped, changed));
+    }
+    const auto resized = cse_restart::GeneratedArguments(" -windowed -w 800 -h 600");
+    assert(!RestartReplacesParameter("-gl", resized));
+    assert(!RestartReplacesParameter("-savedrenderer", resized));
+}
+#endif
+}
+
 int main() {
     using namespace menu_fixture;
     char output[cse_restart::GeneratedCommandCapacity]{};
@@ -209,10 +349,15 @@ int main() {
     assert(originalDirectory && mkdtemp(directory) && chdir(directory) == 0);
     menu_fixture::registry->Init();
     // Report the live backend, not the legacy hardware-class name or saved preference.
-    cse::render::fixtureMetal = true;
     char rendererName[16]{};
     VideoMode_GetCurrentRenderer(rendererName, sizeof(rendererName), nullptr, nullptr, nullptr);
-#if defined(CSE_ENABLE_METAL)
+    assert(std::strcmp(rendererName, "gl") == 0);
+#if defined(CSE_MENU_WIN32_BEHAVIOR)
+    WindowsRendererRules();
+    RestartParameterRules();
+#elif defined(CSE_GPU_METAL)
+    cse::render::fixtureBackend = cse::render::Backend::Metal;
+    VideoMode_GetCurrentRenderer(rendererName, sizeof(rendererName), nullptr, nullptr, nullptr);
     assert(std::strcmp(rendererName, "metal") == 0);
     char shortName[2] = {'x', 'x'};
     VideoMode_GetCurrentRenderer(shortName, sizeof(shortName), nullptr, nullptr, nullptr);
@@ -223,39 +368,36 @@ int main() {
     std::strcpy(currentMenu.m_CurrentSettings.renderer, "metal");
     std::strcpy(currentMenu.m_OrigSettings.renderer, "metal");
     currentMenu.SetCurrentRendererComboItem();
-    assert(rendererControl.GetActiveItem() == COptionsSubVideo::kMetalRendererRow);
+    assert(rendererControl.GetActiveItem() == RendererRow("Metal"));
     currentMenu.ApplyVidSettings(false);
     assert(output[0] == '\0');
     assert(std::strcmp(menu_fixture::registry->ReadString("MacVideoRenderer", "unset"), "unset") == 0);
     // Explicit menu choices must override either active backend and save the requested preference.
-    rendererControl.activeItem = COptionsSubVideo::kOpenGLRendererRow;
+    rendererControl.activeItem = 0;
     currentMenu.ApplyVidSettings(false);
     assert(std::strcmp(output, " -gl -windowed -w 800 -h 600") == 0);
     assert(std::strcmp(menu_fixture::registry->ReadString("MacVideoRenderer", ""), "gl") == 0);
     output[0] = '\0';
     currentMenu.m_OrigSettings = currentMenu.m_CurrentSettings;
-    rendererControl.activeItem = COptionsSubVideo::kMetalRendererRow;
-    cse::render::fixtureMetal = false;
+    rendererControl.activeItem = RendererRow("Metal");
+    cse::render::fixtureBackend = cse::render::Backend::OpenGL;
     currentMenu.ApplyVidSettings(false);
     assert(std::strcmp(output, " -metal -windowed -w 800 -h 600") == 0);
     assert(std::strcmp(menu_fixture::registry->ReadString("MacVideoRenderer", ""), "metal") == 0);
     output[0] = '\0';
 #else
-    assert(std::strcmp(rendererName, "gl") == 0);
-    ClientCommand(const_cast<char*>("_setrenderer metal windowed"));
-    Host_Quit_Restart_f();
-    assert(output[0] == '\0');
-    assert(!diagnostic.empty());
+    CheckRefused("_setrenderer metal windowed");
 #endif
-    cse::render::fixtureMetal = false;
+    cse::render::fixtureBackend = cse::render::Backend::OpenGL;
     // Repeated updates retain the final requested value, then drain exactly once.
-    nativeVideoRestart.SetRenderer(1, true, true);
-    nativeVideoRestart.SetRenderer(1, false);
+    nativeVideoRestart.SetRenderer("-metal", true);
+    nativeVideoRestart.SetRenderer("-gl", false);
     nativeVideoRestart.SetSize(640, 480);
     nativeVideoRestart.SetSize(1024, 768);
     Host_Quit_Restart_f();
 #if defined(CSE_MENU_WIN32_BEHAVIOR)
-    assert(output[0] == '\0');
+    assert(std::strcmp(output, " -gl -fullscreen -w 1024 -h 768") == 0);
+    output[0] = '\0';
     // The reconnect suffix is bounded by the launcher's buffer and dropped whole when it does not fit.
     cls.state = ca_active;
     std::strcpy(cls.trueaddress, "loopback");
@@ -284,33 +426,40 @@ int main() {
     diagnostic.clear();
     Host_Quit_Restart_f();
     assert(full == output && diagnostic.find("too long") != std::string::npos);
-    output[0] = '\0';
     cls.state = 0;
-    std::puts("retained non-Apple host command branch: no native restart flags, bounded resume suffix");
+    // Video settings are bounded the same way, and are not carried into a later restart.
+    nativeVideoRestart.SetSize(1024, 768);
+    diagnostic.clear();
+    std::fill(std::begin(output), std::end(output), 'x');
+    output[sizeof(output) - 1] = '\0';
+    const std::string crowded = output;
+    Host_Quit_Restart_f();
+    assert(crowded == output && diagnostic.find("too long") != std::string::npos);
+    output[0] = '\0';
+    CheckRestart("");
+    std::puts("Windows host commands: saved renderer, kept launch flags, bounded resume and video suffixes passed");
 #else
     assert(std::strcmp(output, " -gl -fullscreen -w 1024 -h 768") == 0);
     output[0] = '\0';
     Host_Quit_Restart_f();
     assert(output[0] == '\0');
-    cse::render::fixtureMetal = true;
     ClientCommand(const_cast<char*>("_setrenderer gl fullscreen"));
     Host_Quit_Restart_f();
     assert(std::strcmp(output, " -gl -fullscreen") == 0);
     output[0] = '\0';
-    cse::render::fixtureMetal = false;
     // Both actual Host_Init and Host_Shutdown invoke this exact reset body;
     // extraction also checks placement before their session-specific operations.
-    nativeVideoRestart.SetRenderer(1, false);
+    nativeVideoRestart.SetRenderer("-gl", false);
     nativeVideoRestart.SetSize(1920, 1080);
     Host_ResetNativeVideoRestart();
     Host_Quit_Restart_f();
     assert(output[0] == '\0');
-    // The removed software renderer is refused without recording a restart request.
-    ClientCommand(const_cast<char*>("_setrenderer software windowed"));
-    Host_Quit_Restart_f();
-    assert(output[0] == '\0');
+    // Removed and unavailable renderers are refused without recording a restart request.
+    CheckRefused("_setrenderer software windowed");
+    CheckRefused("_setrenderer d3d windowed");
+    CheckRefused("_setrenderer d3d12 windowed");
     // A renderer-only request must not synthesize dimensions, and vice versa.
-    nativeVideoRestart.SetRenderer(1, false);
+    nativeVideoRestart.SetRenderer("-gl", false);
     Host_Quit_Restart_f();
     assert(std::strcmp(output, " -gl -fullscreen") == 0);
     output[0] = '\0';
@@ -326,7 +475,7 @@ int main() {
     Host_Quit_Restart_f();
     assert(output[0] == '\0');
     std::strcpy(cls.servername, "localhost:27015");
-    nativeVideoRestart.SetRenderer(1, false);
+    nativeVideoRestart.SetRenderer("-gl", false);
     Host_Quit_Restart_f();
     assert(std::strcmp(output, " +connect localhost:27015 -gl -fullscreen") == 0);
     output[0] = '\0';
@@ -338,7 +487,7 @@ int main() {
     sv.active = false;
     // The shared caller capacity is exact, including NUL. Rejection must not
     // partially overwrite the command, and a retry keeps the pending settings.
-    nativeVideoRestart.SetRenderer(1, false);
+    nativeVideoRestart.SetRenderer("-gl", false);
     const std::string addition = " -gl -fullscreen";
     std::fill(std::begin(output), std::end(output), 'x');
     output[sizeof(output) - addition.size()] = '\0';

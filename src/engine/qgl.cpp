@@ -2821,7 +2821,7 @@ static void APIENTRY logViewport( GLint x, GLint y, GLsizei width, GLsizei heigh
 
 extern "C" void QGL_Shutdown()
 {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         return;
     }
     R_ResetStudioMeshBatch();
@@ -3188,7 +3188,7 @@ extern "C" void QGL_Shutdown()
 
 extern "C" CseGLModule QGL_Init( const char*, const char* )
 {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         return nullptr;
     }
     R_ResetStudioMeshBatch();
@@ -3611,8 +3611,8 @@ extern "C" CseGLModule QGL_Init( const char*, const char* )
 
 extern "C" void GLimp_EnableLogging()
 {
-    if (cse::render::UsingMetal()) {
-        Con_Printf("GL call logging is unavailable with the Metal renderer\n");
+    if (cse::render::UsingGpu()) {
+        Con_Printf("GL call logging is unavailable with the %s renderer\n", cse::render::BackendLabel());
         return;
     }
 	if ( !glw_state.log_fp )

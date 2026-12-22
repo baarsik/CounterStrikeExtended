@@ -55,7 +55,7 @@ CseRadarState NativeRadar_RendererState() {
 }
 
 const CseRadarRendererApi* NativeRadar_Renderer() {
-    return NativeRadar_RendererState().backend == CSE_RADAR_BACKEND_METAL ? rendererApi : nullptr;
+    return NativeRadar_RendererState().backend == CSE_RADAR_BACKEND_GPU ? rendererApi : nullptr;
 }
 
 void NativeRadar_ReportRenderResult(const char* operation, CseRadarResult result) {

@@ -509,14 +509,28 @@ target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/radar_engine_api.cpp"
   "${CSE_SDK_DIR}/engine/radar_renderer_api.cpp")
 
 target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/render/backend.cpp")
-if(CSE_ENABLE_METAL)
-  target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/render/native/metal_draw.cpp"
-    "${CSE_SDK_DIR}/engine/render/native/metal_drawable.mm"
-    "${CSE_SDK_DIR}/engine/render/native/metal_session.cpp"
+# The SDL_GPU renderer. CMakeLists.txt gives these C++ files their exception and floating-point policy.
+set(cse_gpu_renderer_sources)
+if(CSE_ENABLE_GPU_RENDERER)
+  set(cse_gpu_renderer_sources
+    "${CSE_SDK_DIR}/engine/render/native/scene_draw.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/gpu_device.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/gpu_shader_catalog.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/gpu_blit.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/gpu_session.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/presentation_surface_sdl.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_resources.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
-    "${CSE_SDK_DIR}/engine/night_vision_metal.cpp"
-    "${CSE_SDK_DIR}/engine/vgui_background_blur_metal.cpp")
+    "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
+    "${CSE_SDK_DIR}/engine/vgui_background_blur_gpu.cpp")
+  if(APPLE)
+    list(APPEND cse_gpu_renderer_sources "${CSE_SDK_DIR}/engine/render/native/memory_pressure_apple.cpp")
+    target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/render/native/metal_drawable.mm"
+      "${CSE_SDK_DIR}/engine/render/native/presentation_surface_metal.mm")
+  else()
+    list(APPEND cse_gpu_renderer_sources "${CSE_SDK_DIR}/engine/render/native/memory_pressure_win32.cpp")
+  endif()
+  target_sources(hw_engine PRIVATE ${cse_gpu_renderer_sources})
 endif()

@@ -8,12 +8,12 @@ namespace cse {
 namespace ui { struct BackdropRect; struct BackdropStyle; struct GlassMaterial; }
 namespace nightvision { struct Frame; }
 namespace render {
-class MetalSession;
+class GpuSession;
 
 // Engine-private effect owner. All calls run on the rendering thread after flushing the recorder.
 class RadarRendererGpu {
 public:
-    RadarRendererGpu(MetalSession& session, std::uint64_t epoch);
+    RadarRendererGpu(GpuSession& session, std::uint64_t epoch);
     ~RadarRendererGpu();
     RadarRendererGpu(const RadarRendererGpu&) = delete;
     RadarRendererGpu& operator=(const RadarRendererGpu&) = delete;

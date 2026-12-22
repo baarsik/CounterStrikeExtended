@@ -17,8 +17,18 @@ window supply its own drawables: when the window properties
 `cse.metal.drawable_source` and `cse.metal.drawable_source.userdata` are set,
 the backend takes a retained drawable, or null, from that function instead of
 calling `nextDrawable` itself. The engine uses it to take prefetched drawables
-without blocking when VSync is off. The archive and
-headers remain byte-for-byte upstream. Shared provider builds use the target
+without blocking when VSync is off.
+
+Windows provider builds apply the equally checked `D3D12DescriptorHeapPatch.cmake`
+change to SDL's extracted Direct3D 12 backend. Before a draw writes its descriptor
+tables, the backend reserves room for all of them, and after replacing the descriptor
+heaps it writes every table again. Upstream could write a sampler table past the end
+of its heap and leave tables pointing into heaps that were no longer bound. Compute
+passes keep the upstream behavior. In the same patch, a failed swapchain creation no
+longer leaves released objects behind, which releasing the window would free again.
+
+Each patch stops the configuration when the pinned code no longer matches it. The
+archive and headers remain byte-for-byte upstream. Shared provider builds use the target
 compiler, retaining upstream platform feature defaults. Static libraries, SDL tests/examples and installation
 rules are disabled; this does not disable runtime subsystems.
 
@@ -35,8 +45,8 @@ from another thread, with a mismatched contract or through foreign SDL dispatch.
 The extension uses private SDL interfaces and is deliberately restricted to this
 pinned version; an SDL update requires separate qualification. Upstream archive
 bytes, headers, dynapi and feature defaults remain unchanged. The resulting native
-shared library is SDL 3.4.20 plus this CSE extension. Win32 retains its pinned
-prebuilt provider.
+shared library is SDL 3.4.20 with the platform patch described above, if any, plus
+this CSE extension.
 
 Native 64-bit macOS builds also compile the owned
 `common/sdl3_native_cocoa_mouse.mm` service, with public declarations in

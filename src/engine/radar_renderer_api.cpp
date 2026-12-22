@@ -8,9 +8,9 @@
 #include <algorithm>
 #include <new>
 
-#if defined(CSE_ENABLE_METAL)
-#include "render/native/metal_session.h"
-#include "render/native/metal_effect_access.h"
+#if defined(CSE_ENABLE_GPU_RENDERER)
+#include "render/native/gpu_session.h"
+#include "render/native/gpu_effect_access.h"
 #include "render/native/radar_renderer_gpu.h"
 #include "render/native/frame_stream.h"
 #endif
@@ -35,15 +35,15 @@ CseRadarResult Epoch(std::uint64_t epoch) {
     if (!epoch || epoch != cse::radar::GraphicsGeneration()) {
         return CSE_RADAR_STALE_EPOCH;
     }
-#if defined(CSE_ENABLE_METAL)
-    if (cse::render::UsingMetal() && cse::render::BackendMetalSession()) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (cse::render::UsingGpu() && cse::render::BackendGpuSession()) {
         return CSE_RADAR_OK;
     }
 #endif
     return CSE_RADAR_UNAVAILABLE;
 }
 
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
 using cse::render::RadarRendererGpu;
 std::shared_ptr<const cse::render::SharedPalette> CapturePalette(std::uint32_t encoded) {
     auto palette = std::make_shared<cse::render::SharedPalette>();
@@ -51,7 +51,7 @@ std::shared_ptr<const cse::render::SharedPalette> CapturePalette(std::uint32_t e
 }
 
 RadarRendererGpu& Effects() {
-    auto& effects = cse::render::BackendMetalSession()->RadarEffects(cse::radar::GraphicsGeneration());
+    auto& effects = cse::render::BackendGpuSession()->RadarEffects(cse::radar::GraphicsGeneration());
     const auto* recorder = cse::render::BackendRecorder();
     effects.SetTextureSource(&recorder->Textures(), &recorder->State(), CapturePalette);
     return effects;
@@ -87,10 +87,10 @@ CseRadarResult CSE_ABI_CALL GetState(CseRadarState* output, std::uint32_t bytes)
     *output = {};
     output->size = sizeof(*output);
     output->version = CSE_RADAR_RENDERER_VERSION;
-    output->backend = cse::render::UsingMetal() ? CSE_RADAR_BACKEND_METAL : CSE_RADAR_BACKEND_OPENGL;
-#if defined(CSE_ENABLE_METAL)
-    auto* session = cse::render::BackendMetalSession();
-    if (cse::render::UsingMetal() && session && session->EffectAccess().device) {
+    output->backend = cse::render::UsingGpu() ? CSE_RADAR_BACKEND_GPU : CSE_RADAR_BACKEND_OPENGL;
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    auto* session = cse::render::BackendGpuSession();
+    if (cse::render::UsingGpu() && session && session->EffectAccess().device) {
         output->rendererEpoch = cse::radar::GraphicsGeneration();
         output->capabilities = CSE_RADAR_CAP_ALL;
         output->flags = CSE_RADAR_STATE_READY;
@@ -114,7 +114,7 @@ CseRadarResult CSE_ABI_CALL ResolveWorldMaterial(std::uint64_t epoch, std::int32
     if (status != CSE_RADAR_OK) {
         return status;
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     auto* world = cl.worldmodel;
     if (!world || !world->surfaces || world->numsurfaces <= 0) {
         return CSE_RADAR_WAITING;
@@ -156,7 +156,7 @@ CseRadarResult CSE_ABI_CALL ResolveSpriteTexture(std::uint64_t epoch, const void
     if (status != CSE_RADAR_OK) {
         return status;
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     const auto address = reinterpret_cast<std::uintptr_t>(model);
     const auto start = reinterpret_cast<std::uintptr_t>(mod_known);
     if (!model || address < start || (address - start) % sizeof(model_t) ||
@@ -201,7 +201,7 @@ CseRadarResult CSE_ABI_CALL ResolveGlyph(std::uint64_t epoch, std::uint32_t font
     if (status != CSE_RADAR_OK) {
         return status;
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     cse::radar::Glyph glyph{};
     if (!cse::radar::GetEngineGlyph(font, character, &glyph)) {
         return CSE_RADAR_WAITING;
@@ -233,7 +233,7 @@ CseRadarResult CSE_ABI_CALL BuildMapImage(const CseRadarMapImageBuild* build, Cs
     if (status != CSE_RADAR_OK) {
         return status;
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     cse::render::FlushBackend();
     return Effects().BuildMapImage(*build, *output);
 #else
@@ -255,7 +255,7 @@ CseRadarResult CSE_ABI_CALL ReleaseImage(const CseRadarTexture* image) {
     if (status != CSE_RADAR_OK) {
         return status;
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     return Effects().ReleaseImage(*image);
 #else
     return CSE_RADAR_UNAVAILABLE;
@@ -271,7 +271,7 @@ CseRadarResult Draw(const Descriptor* draw, Operation operation) {
     if (status != CSE_RADAR_OK) {
         return status;
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     if (!cse::render::BackendSceneActive()) {
         return CSE_RADAR_NO_DRAW_TARGET;
     }

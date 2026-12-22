@@ -1,6 +1,7 @@
 #include "public/tier1/interface.h"
 #include "../public/native_module.h"
 #include "../public/native_restart_command_line.h"
+#include "../common/renderer_choice.h"
 #include "public/engine_launcher_api.h"
 #include "public/filesystem.h"
 #include "../public/native_filesystem_module.h"
@@ -166,37 +167,9 @@ const char* SelectEngineDll()
 	return kHardwareEngine;
 }
 
-#if defined(__APPLE__)
-// Restart text replaces only the option groups it actually supplies. Preserve
-// both the canonical line and native argv for every other requested mode.
-bool ReplacesNativeMode(const char* parameter, const std::vector<std::string>& generated) {
-    static const std::vector<std::vector<std::string>> groups{
-        // -soft and -software are retired software-renderer flags; a renderer change drops them.
-        {"-soft", "-software", "-gl", "-d3d", "-metal"},
-        {"-sw", "-startwindowed", "-windowed", "-window", "-full", "-fullscreen"},
-        {"-w", "-width"},
-        {"-h", "-height"}
-    };
-    for (const auto& group : groups) {
-        if (std::find(group.begin(), group.end(), parameter) == group.end()) {
-            continue;
-        }
-        for (const auto& argument : generated) {
-            if (std::find(group.begin(), group.end(), argument) != group.end()) {
-                return true;
-            }
-        }
-        return false;
-    }
-    return true;
-}
-#endif
-
 void StripLaunchParameters( const char* newCommand )
 {
-#if defined(__APPLE__)
     const auto generated = cse_restart::GeneratedArguments(newCommand);
-#endif
 	static const char* const parameters[] =
 	{
 		"-sw",
@@ -209,9 +182,10 @@ void StripLaunchParameters( const char* newCommand )
 		"-software",
 		"-gl",
 		"-d3d",
-#if defined(__APPLE__)
-        "-metal",
-#endif
+		"-metal",
+		"-d3d12",
+		"-vulkan",
+		cse::render::kSavedRendererSwitch,
 		"-w",
 		"-width",
 		"-h",
@@ -221,11 +195,9 @@ void StripLaunchParameters( const char* newCommand )
 
 	for ( const char* parameter : parameters )
 	{
-#if defined(__APPLE__)
-        if (!ReplacesNativeMode(parameter, generated)) {
+        if (!cse::render::RestartReplacesParameter(parameter, generated)) {
             continue;
         }
-#endif
 		cmdline->RemoveParm( parameter );
 #if defined(__APPLE__)
         RemoveNativeParameter(parameter);
@@ -786,14 +758,43 @@ static void DesktopSize( int& width, int& height )
 	}
 }
 
+// Offers OpenGL when a start with another renderer never finished. The resolution and window mode were not the problem,
+// so they stay.
+static bool RecoverFailedRenderer( cse::render::Backend failed )
+{
+	const std::string text = std::string( "The game has detected that the previous attempt to start with the " )
+		+ cse::render::BackendLabel( failed ) + " renderer failed.\nThe game will now start with OpenGL.";
+	if ( !AskVideoChange( text.c_str() ) )
+	{
+		return false;
+	}
+
+	registry->WriteString( cse::render::kSavedRendererKey, cse::render::BackendName( cse::render::Backend::OpenGL ) );
+	// A launch flag would override the saved choice.
+	for ( const char* parameter : { "-metal", "-d3d12", "-vulkan" } )
+	{
+		cmdline->RemoveParm( parameter );
+	}
+	return true;
+}
+
 static bool RecoverFailedVideoStart()
 {
-	if ( registry->ReadInt( "CrashInitializingVideoMode", 0 ) == 0 )
+	if ( registry->ReadInt( cse::render::kVideoStartKey, 0 ) == 0 )
 	{
 		return true;
 	}
 
-	registry->WriteInt( "CrashInitializingVideoMode", 0 );
+	registry->WriteInt( cse::render::kVideoStartKey, 0 );
+
+	cse::render::Backend attempt = cse::render::Backend::OpenGL;
+	const bool attemptKnown = cse::render::ParseBackend(
+		registry->ReadString( cse::render::kRendererAttemptKey, "" ), attempt );
+	registry->WriteString( cse::render::kRendererAttemptKey, "" );
+	if ( attemptKnown && attempt != cse::render::Backend::OpenGL )
+	{
+		return RecoverFailedRenderer( attempt );
+	}
 
 	int width = DEFAULT_DISPLAY_WIDTH;
 	int height = DEFAULT_DISPLAY_HEIGHT;
@@ -805,23 +806,13 @@ static bool RecoverFailedVideoStart()
 
 	if ( CaseCompare( engine, kHardwareEngine ) == 0 )
 	{
-		if ( registry->ReadInt( "EngineD3D", 0 ) == 1 )
-		{
-			registry->WriteInt( "EngineD3D", 0 );
-			accepted = AskVideoChange(
-				"The game has detected that the previous attempt to start in D3D video mode failed.\n"
-				"The game will now run attempt to run in openGL mode." );
-		}
-		else
-		{
-			// No other renderer remains, so retry OpenGL in the safest mode: a small window.
-			width = DEFAULT_DISPLAY_WIDTH;
-			height = DEFAULT_DISPLAY_HEIGHT;
-			retryWindowed = true;
-			accepted = AskVideoChange(
-				"The game has detected that the previous attempt to start in OpenGL video mode failed.\n"
-				"The game will now try again in a window at 800x600." );
-		}
+		// OpenGL is the last renderer to fall back to, so retry it in the safest mode: a small window.
+		width = DEFAULT_DISPLAY_WIDTH;
+		height = DEFAULT_DISPLAY_HEIGHT;
+		retryWindowed = true;
+		accepted = AskVideoChange(
+			"The game has detected that the previous attempt to start in OpenGL video mode failed.\n"
+			"The game will now try again in a window at 800x600." );
 	}
 	else
 	{
@@ -979,8 +970,11 @@ int WINAPI WinMain( _In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ LPSTR comm
 				registry->WriteInt( "DisplayHeight", height );
 				registry->WriteInt( "DisplayWidth", width );
 				registry->WriteString( "EngineDLL", kHardwareEngine );
+				// A size given at launch would override the one just saved.
+				_snprintf( szNewCommandParams, sizeof( szNewCommandParams ), " -w %d -h %d", width, height );
+				szNewCommandParams[sizeof( szNewCommandParams ) - 1] = '\0';
 				restart = AskVideoChange(
-					"The specified video mode is not supported.\nThe game will now run in gl mode." );
+					"The specified video mode is not supported.\nThe game will now run at the desktop resolution." );
 				break;
 			}
 			}

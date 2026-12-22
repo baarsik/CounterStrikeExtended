@@ -1,8 +1,8 @@
 #include "../../night_vision_policy.h"
 #include "radar_renderer_gpu_internal.h"
 
-// Metal phosphor night vision: the pass chain of night_vision_gl.cpp on the effect owner's targets.
-// Uniform packing (radar.metal repeats this table above the night vision functions; depth stays zero because
+// Phosphor night vision: the pass chain of night_vision_gl.cpp on the effect owner's targets.
+// Uniform packing (the shaders repeat this table above the night vision functions; depth stays zero because
 // RadarVertex reads it):
 //   effects    = {kTargetBrightness * 2^EV, kMinimumGain, kMaximumGain, kToneShoulder} (bright, composite)
 //              = {fadeLuminance, fadeOpacity, reset, holdFade} (adapt)
@@ -13,7 +13,7 @@
 //   clip       = {high.rgb, kVignetteStrength}
 //   alpha      = {kHaloThreshold, grainSeed, kSoftness, kGrainFloor}
 // kRampMidpoint, kVignetteStart, kMinimumMeasure, kCenter, the grain gain share and hash constants and the Rec. 709
-// weights are Metal constants there; the oracle and gl-parity fixtures catch any drift.
+// weights are shader constants there; the oracle and gl-parity fixtures catch any drift.
 
 namespace cse {
 namespace render {
@@ -24,7 +24,7 @@ namespace nv = nightvision;
 constexpr unsigned kDownsample = 4;
 // The measurement chain halves the quarter copy until one texel remains.
 constexpr unsigned kMeasureReduction = 2;
-// The halo reuses RadarFilter's 33-tap Gaussian (effects.z = 0), whose radius and sigma are fixed in radar.metal.
+// The halo reuses RadarFilter's 33-tap Gaussian (effects.z = 0), whose radius and sigma are fixed in the shader.
 constexpr int kRadarFilterRadius = 16;
 constexpr float kRadarFilterSigma = 6.0f;
 static_assert(nv::kHaloRadius == kRadarFilterRadius && nv::kHaloSigmaTexels == kRadarFilterSigma,
@@ -65,8 +65,8 @@ Uniforms NightVisionUniforms(const nv::Frame& frame) {
     return uniforms;
 }
 
-void Blit(SDL_GPUCommandBuffer* command, SDL_GPUTexture* source, unsigned sourceWidth, unsigned sourceHeight,
-    SDL_GPUTexture* destination, unsigned destinationWidth, unsigned destinationHeight) {
+bool Reduce(GpuSession& session, SDL_GPUTexture* source, unsigned sourceWidth, unsigned sourceHeight,
+    SDL_GPUTexture* destination, unsigned destinationWidth, unsigned destinationHeight, std::string& error) {
     SDL_GPUBlitInfo blit{};
     blit.source.texture = source;
     blit.source.w = sourceWidth;
@@ -76,7 +76,7 @@ void Blit(SDL_GPUCommandBuffer* command, SDL_GPUTexture* source, unsigned source
     blit.destination.h = destinationHeight;
     blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
     blit.filter = SDL_GPU_FILTER_LINEAR;
-    SDL_BlitGPUTexture(command, &blit);
+    return session.Blit(blit, sourceWidth, sourceHeight, kEffectColorFormat, error);
 }
 } // namespace
 
@@ -113,7 +113,7 @@ bool RadarRendererGpu::Impl::AllocateNightVision(unsigned width, unsigned height
         texture.sampler = linear ? LinearSampler() : NearestSampler();
         return texture.gpu && texture.sampler;
     };
-    constexpr SDL_GPUTextureFormat kColor = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    constexpr SDL_GPUTextureFormat kColor = kEffectColorFormat;
     const unsigned quarterWidth = Reduced(width, kDownsample);
     const unsigned quarterHeight = Reduced(height, kDownsample);
     // The softness taps read exact neighbors; the reductions and the halo upsampling interpolate.
@@ -162,10 +162,6 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     if (!impl.session.ResolveScene(error)) {
         return false;
     }
-    auto* command = impl.session.Commands(error);
-    if (!command) {
-        return false;
-    }
     // Copy the rectangle exactly; the scene texture's rows run top-down, so flip y as CaptureBlur does.
     SDL_GPUBlitInfo capture{};
     // ResolveScene may select a different texture to preserve the previous presentation.
@@ -179,20 +175,25 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     capture.destination.h = rectangleHeight;
     capture.load_op = SDL_GPU_LOADOP_DONT_CARE;
     capture.filter = SDL_GPU_FILTER_NEAREST;
-    SDL_BlitGPUTexture(command, &capture);
-    impl.session.CountRenderPass();
+    if (!impl.session.Blit(capture, scene.width, scene.height, kEffectColorFormat, error)) {
+        return false;
+    }
     const unsigned quarterWidth = Reduced(rectangleWidth, kDownsample);
     const unsigned quarterHeight = Reduced(rectangleHeight, kDownsample);
-    Blit(command, state.scene.gpu, rectangleWidth, rectangleHeight, state.quarter.gpu, quarterWidth, quarterHeight);
-    impl.session.CountRenderPass();
+    if (!Reduce(impl.session, state.scene.gpu, rectangleWidth, rectangleHeight, state.quarter.gpu, quarterWidth,
+        quarterHeight, error)) {
+        return false;
+    }
     Texture* measure = &state.quarter;
     unsigned measureWidth = quarterWidth;
     unsigned measureHeight = quarterHeight;
     for (auto& level : state.measureChain) {
         const unsigned levelWidth = Reduced(measureWidth, kMeasureReduction);
         const unsigned levelHeight = Reduced(measureHeight, kMeasureReduction);
-        Blit(command, measure->gpu, measureWidth, measureHeight, level.gpu, levelWidth, levelHeight);
-        impl.session.CountRenderPass();
+        if (!Reduce(impl.session, measure->gpu, measureWidth, measureHeight, level.gpu, levelWidth, levelHeight,
+            error)) {
+            return false;
+        }
         measure = &level;
         measureWidth = levelWidth;
         measureHeight = levelHeight;
@@ -204,7 +205,7 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     }
     const auto drawPrivate = [&](Texture& target, unsigned targetWidth, unsigned targetHeight, unsigned effect,
         const Uniforms& uniforms, Texture* first, Texture* second) {
-        MetalEffectAccess access{impl.device, target.gpu, nullptr, targetWidth, targetHeight, SDL_GPU_SAMPLECOUNT_1};
+        GpuEffectAccess access{impl.device, target.gpu, nullptr, targetWidth, targetHeight, SDL_GPU_SAMPLECOUNT_1};
         RasterState raster;
         raster.viewport = {{0, 0, static_cast<int>(targetWidth), static_cast<int>(targetHeight)}};
         return impl.Draw(quad, {1, 1}, uniforms, 0, raster, first, effect, &access, second, nullptr, true, false,

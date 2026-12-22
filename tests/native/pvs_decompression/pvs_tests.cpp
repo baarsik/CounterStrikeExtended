@@ -101,7 +101,7 @@ void Cache_Free(cache_user_t* user) {
 void APIENTRY CseRenderDeleteLists(GLuint, GLsizei) {}
 #endif
 
-#if defined(CSE_ENABLE_METAL) && !defined(CSE_DEDICATED_ENGINE)
+#if defined(CSE_ENABLE_GPU_RENDERER) && !defined(CSE_DEDICATED_ENGINE)
 namespace cse::render {
 void ClearBackendSurfaceMeshes() {}
 }

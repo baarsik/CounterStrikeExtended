@@ -64,6 +64,10 @@ foreach(target IN LISTS render_gpu_executables)
 endforeach()
 enable_testing()
 add_test(NAME render-gpu-capture COMMAND render_gpu_capture_tests)
+add_test(NAME render-gpu-generated-shaders COMMAND "${Python3_EXECUTABLE}"
+  "${CSE_ROOT}/tools/compile_hlsl_shaders.py" --check)
+add_test(NAME render-gpu-generated-reflection COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/verify_generated.py")
 if(APPLE)
   add_test(NAME render-gpu-metal-aliases COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p test_metal_toolchain.py -v)

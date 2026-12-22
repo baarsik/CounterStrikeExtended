@@ -15,16 +15,16 @@ void ApplyToView(int x, int y, int width, int height);
 // Releases OpenGL resources and forgets the request, adaptation and unavailable mark.
 void Shutdown();
 
-#if defined(CSE_ENABLE_METAL)
-// Metal bridge (night_vision_metal.cpp). Metal resources retire with their session.
-enum class MetalPass {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+// SDL_GPU bridge (night_vision_gpu.cpp). GPU resources retire with their session.
+enum class GpuPass {
     Applied,
     Skipped, // No session or scene texture yet, or the rectangle lies outside the current scene: try next frame.
     Failed,  // Pipeline, device or allocation failure.
 };
 
-bool MetalNightVisionAvailable();
-MetalPass ApplyMetalNightVision(const Frame& frame, int x, int y, int width, int height);
+bool GpuNightVisionAvailable();
+GpuPass ApplyGpuNightVision(const Frame& frame, int x, int y, int width, int height);
 #endif
 
 } // namespace nightvision

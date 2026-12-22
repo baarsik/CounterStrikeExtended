@@ -11,7 +11,7 @@ the developer environment for the target architecture itself; when running CMake
 initialize a developer shell for the target architecture. The build checks the compiler
 target independently of the host CPU. macOS builds require macOS 14+ on Apple Silicon and
 Apple Clang from Xcode or Command Line Tools; Metal builds also need Xcode for the offline
-[Metal toolchain](#macos-graphics-backend). Linux x86-64 builds require Clang 18+,
+[Metal toolchain](#shaders). Linux x86-64 builds require Clang 18+,
 Ninja and glibc 2.38+ (Ubuntu 24.04 or later); on another host CPU, pass a toolchain file
 that targets `x86_64-linux-gnu` with `--toolchain`. The server also needs glibc 2.38+ at
 run time: the bundled FreeType and fontconfig archives reference glibc 2.38's C23 `strtol`
@@ -55,23 +55,53 @@ hardware engine; `-soft` is ignored, and an `EngineDLL` setting saved by an
 older install that names a software engine is replaced with the hardware engine.
 `swds.dll`, `swds.dylib` and `swds.so` only host dedicated servers.
 
-## macOS graphics backend
+## Graphics renderers
 
-The macOS ARM64 hardware engine uses Metal by default. **Options → Video → Renderer**
-shows the active backend and lets you choose **Metal** or **OpenGL**. Apply restarts the
-game using the selected renderer and saves that choice for later launches. Other video
-changes preserve the active backend. Metal is listed only in macOS builds that include it.
+The hardware engine has one SDL_GPU renderer that runs on three graphics APIs, and the
+original OpenGL renderer for compatibility:
 
-`-metal` selects Metal explicitly; `-gl` selects OpenGL. These launch flags override the
-saved menu choice. Supplying both flags is an error.
-Metal initialization requires SDL_GPU's `metal` driver; failure is reported rather than
-silently creating an OpenGL context. Windows x64 continues to use its existing renderer.
+| Renderer | Platform | Launch flag | Default |
+| --- | --- | --- | --- |
+| Metal | macOS ARM64 | `-metal` | macOS |
+| Direct3D 12 | Windows x64 | `-d3d12` | Windows |
+| Vulkan | Windows x64 | `-vulkan` | When Direct3D 12 cannot start |
+| OpenGL | All | `-gl` | Windows, when neither of the others can start |
 
-`CSE_ENABLE_METAL` defaults to `ON` on macOS and `OFF` elsewhere. Metal builds compile
-and embed shaders offline with Apple's Metal toolchain. `tools/build.py` installs it with
-`xcodebuild -downloadComponent MetalToolchain` when it is missing. Configure finds
-`metal` and `metallib` through `xcrun`, also trying each `/Applications/Xcode*.app` when
-`xcode-select` points at the Command Line Tools. To use other tools, pass them explicitly:
+**Options → Video → Renderer** shows the active renderer and lists the ones in the build.
+Apply restarts the game with the selected renderer and saves that choice for later launches.
+Other video changes keep the active renderer. A launch flag overrides the saved choice;
+supplying more than one is an error.
+
+On Windows, a renderer counts as started only after it has drawn a frame, read it back and
+presented it. When the default or the saved renderer cannot do that, the game tries the next
+one and names the failure in the console. A saved choice that could not start is reset to
+automatic. When the renderer came from a launch flag, the failure is reported instead. If a
+driver crashes the game during startup, the next launch offers OpenGL. macOS reports a Metal
+failure and never replaces Metal with OpenGL by itself.
+Default selection skips software adapters such as Microsoft Basic Render Driver; `-d3d12`
+and `-vulkan` accept them.
+
+`CSE_ENABLE_GPU_RENDERER` builds the SDL_GPU renderer. It defaults to `ON` for macOS and
+Windows x64, and other targets cannot enable it. `OFF`, or `tools/build.py
+--no-gpu-renderer`, produces an OpenGL-only client that needs no shader tools and rejects
+the other renderer flags. `CSE_ENABLE_METAL` is the deprecated former name. GPU sources and
+shader tools belong to the hardware engine, not dedicated-server or HLTV targets.
+
+The renderer covers fixed-function world/studio drawing, palettes, screenshots, startup
+video, advanced radar, night vision and Original/Smoked UI. Default scene sampling is 4x MSAA;
+`-nomsaa` selects one sample. A client library that calls OpenGL directly instead of through
+the engine draws nothing with the SDL_GPU renderer and needs `-gl`. See the
+[renderer qualification fixtures](../tests/native/gpu_renderer/README.md) for reproducible
+checks, pixel tolerances and measured limits. These checks do not establish an FPS
+improvement across games or machines.
+
+### Shaders
+
+Metal shaders are compiled at build time with Apple's offline Metal toolchain.
+`tools/build.py` installs it with `xcodebuild -downloadComponent MetalToolchain` when it is
+missing. Configure finds `metal` and `metallib` through `xcrun`, also trying each
+`/Applications/Xcode*.app` when `xcode-select` points at the Command Line Tools. To use other
+tools, pass them explicitly:
 
 ```sh
 cmake --preset runtime-macos-arm64-release \
@@ -79,16 +109,12 @@ cmake --preset runtime-macos-arm64-release \
   -DCSE_METAL_LINKER=/absolute/metallib
 ```
 
-Missing offline tools are a configuration error for an enabled build. `-DCSE_ENABLE_METAL=OFF` produces an OpenGL-only client without
-requiring Metal tools; an explicit `-metal` request is rejected by that build. GPU sources
-and shader tools belong to the hardware engine, not dedicated-server or HLTV targets.
-Metadata-only CMake inventory queries do not require the shader toolchain.
+Missing offline tools are a configuration error for an enabled build. Metadata-only CMake
+inventory queries do not require the shader toolchain.
 
-The native path includes fixed-function world/studio drawing, palettes, screenshots,
-startup video, advanced radar and Original/Smoked UI. Default scene sampling is 4x MSAA;
-`-nomsaa` selects one sample. See the [Metal renderer qualification fixtures](../tests/native/metal_renderer/README.md)
-for reproducible checks, pixel tolerances and measured limits. These checks do not establish
-an FPS improvement across games or machines.
+Direct3D 12 and Vulkan shaders are written in HLSL and committed in compiled form, so a
+Windows build needs no shader compiler. See
+[generated production inputs](build-system.md#generated-production-inputs) to change one.
 
 ## macOS code signing
 

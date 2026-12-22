@@ -348,7 +348,7 @@ SDL_FunctionPointer SDL_GL_GetProcAddress(const char*) {
 
 namespace cse {
 namespace render {
-bool UsingMetal() {
+bool UsingGpu() {
     return false;
 }
 

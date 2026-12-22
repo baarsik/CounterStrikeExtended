@@ -141,7 +141,7 @@ void qglDeleteTextures(int, const GLuint*) {}
 namespace cse {
 namespace render {
 static bool nativeSky = false;
-bool UsingMetal() {
+bool UsingGpu() {
     return nativeSky;
 }
 }
@@ -661,7 +661,7 @@ int main() {
               (std::string(test.label) + ": loads the other five BMP faces (got "
                + std::to_string(skyBmpLoadCount) + ")").c_str());
     }
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     resetHardwareSky();
     cse::render::nativeSky = true;
     g_currentpalette = -1;
@@ -706,7 +706,7 @@ int main() {
     const int disabledPaletteCapabilities[][2] = {{0, 1}, {1, 0}};
     for (const auto& capability : disabledPaletteCapabilities) {
         resetHardwareSky();
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
         cse::render::nativeSky = true;
 #endif
         qglColorTableEXT = capability[0];
@@ -722,7 +722,7 @@ int main() {
         R_LoadSkys();
         checkHardwareSky(rgbaFormats, expectedSky, "disabled palette capability retains WebP/TGA selection");
         Check(skyBmpLoadCount == 0, "disabled palette capability never loads a BMP sky face");
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
         selectedSkyColor = -1;
         drawnSkyColors.clear();
         R_DrawSkyBox();
@@ -738,14 +738,14 @@ int main() {
     }
     constexpr short InvalidPaletteIndex = -1;
     skyPaletteAddResult = InvalidPaletteIndex;
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     cse::render::nativeSky = true;
 #endif
     R_LoadSkys();
     checkHardwareSky(rgbaFormats, std::vector<std::vector<byte>>(SkyFaceCount, targaSkyPixels),
                      "failed BMP palette keeps TGA fallback for remaining sky faces");
     Check(skyBmpLoadCount == 1, "failed BMP palette disables later BMP sky loads");
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
     selectedSkyColor = -1;
     drawnSkyColors.clear();
     R_DrawSkyBox();

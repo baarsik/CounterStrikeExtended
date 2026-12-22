@@ -22,4 +22,6 @@ cmake --build build/gpu-device-release
 ctest --test-dir build/gpu-device-release --output-on-failure -V
 ```
 
+Add -DCSE_GPU_TEST_VULKAN_LIBRARY=/absolute/path to a Vulkan loader or driver, such as the SwiftShader library of the pinned CEF package, to register gpu-device-vulkan-capabilities. It requests SPIR-V, creates the vulkan device and checks the cleared readback; it draws no triangle, because the stock shaders here have no SPIR-V form.
+
 On Windows use an initialized x64 MSVC environment, -DCSE_TARGET_ARCH=x64, SDL3.lib as CSE_GPU_SDL_LIBRARY and matching SDL3.dll as CSE_GPU_SDL_RUNTIME. Run graphics through a uniquely owned logged-in Interactive Limited task. Repeat with Debug and matching provider paths. Explicit C++14, O2 or Od/O0, and warnings-as-errors are used. Test timeouts are 30 seconds. The complete Windows test run remains nonzero because the two requested unsupported profiles are retained; positive DXBC and triangle cases are separately named. The probe can return2 for unsupported/failure,3 for missing offline shader paths, or0 for its requested completed stage. The executable accepts explicit profiles only and never automatically substitutes a different shader format.

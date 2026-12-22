@@ -37,7 +37,9 @@ enum {
 enum {
     CSE_RADAR_BACKEND_NONE = 0,
     CSE_RADAR_BACKEND_OPENGL = 1,
-    CSE_RADAR_BACKEND_METAL = 2
+    /* Any SDL_GPU renderer. The value first shipped under the Metal name. */
+    CSE_RADAR_BACKEND_GPU = 2,
+    CSE_RADAR_BACKEND_METAL = CSE_RADAR_BACKEND_GPU
 };
 enum {
     CSE_RADAR_CAP_MAP_IMAGE = 1u << 0,

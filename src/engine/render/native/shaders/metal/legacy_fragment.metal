@@ -1,0 +1,108 @@
+// Fragment shaders of the legacy scene. Shaders without an alpha test cannot discard, which keeps early depth
+// testing. Only the variants with software borders pay for GL_CLAMP.
+#include "legacy_border.h"
+#include "legacy_types.h"
+#include "../shared/compare.h"
+#include "../shared/legacy_shading.h"
+
+template<bool SoftwareBorder>
+float4 Sample(texture2d<float> image, sampler state, float4 coordinate, float4 dimensions, float4 sampling) {
+    float2 uv = coordinate.xy / coordinate.w;
+    if (dimensions.z != 0) {
+        uv /= max(dimensions.xy, float2(1));
+    }
+    if (!SoftwareBorder || (sampling.x != 1 && sampling.y != 1)) {
+        return image.sample(state, uv);
+    }
+    return SampleBorder(image, state, uv, dimensions, sampling);
+}
+
+template<bool SoftwareBorder>
+float4 ApplyTexture(float4 previous, texture2d<float> image, sampler state, float4 coordinate,
+    constant LegacyFragmentConstants& constants, uint unit) {
+    // The same enable bit applies to every fragment of the draw, including derivative-based sampling.
+    if (constants.Unit[unit].x == 0.0f) {
+        return previous;
+    }
+    const float4 texel = Sample<SoftwareBorder>(image, state, coordinate, constants.TextureInfo[unit],
+        constants.Sampling[unit]);
+    return Environment(previous, texel, constants.Unit[unit], constants.Components[unit]);
+}
+
+float4 ApplyFog(float4 color, float eyeDepth, constant LegacyFragmentConstants& constants) {
+    return LegacyFog(color, eyeDepth, constants.FogColor, constants.Fog, constants.FogAlpha);
+}
+
+bool AlphaTest(float alpha, constant LegacyFragmentConstants& constants) {
+    return AlphaPass(alpha, uint(constants.FogAlpha.z), constants.FogAlpha.w);
+}
+
+template<bool SoftwareBorder>
+float4 LegacyColor(LegacyVarying input, constant LegacyFragmentConstants& constants,
+    texture2d<float> texture0, texture2d<float> texture1, texture2d<float> texture2,
+    sampler sampler0, sampler sampler1, sampler sampler2) {
+    float4 result = ApplyTexture<SoftwareBorder>(input.color, texture0, sampler0, input.uv0, constants, 0);
+    result = ApplyTexture<SoftwareBorder>(result, texture1, sampler1, input.uv1, constants, 1);
+    result = ApplyTexture<SoftwareBorder>(result, texture2, sampler2, input.uv2, constants, 2);
+    return ApplyFog(result, input.eyeDepth, constants);
+}
+
+fragment float4 LegacyFragment(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
+    texture2d<float> Texture2 [[texture(2)]], sampler Sampler0 [[sampler(0)]],
+    sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]]) {
+    return LegacyColor<true>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1, Sampler2);
+}
+
+fragment float4 LegacyFragmentAlphaTest(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
+    texture2d<float> Texture2 [[texture(2)]], sampler Sampler0 [[sampler(0)]],
+    sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]]) {
+    const float4 result = LegacyColor<true>(input, constants, Texture0, Texture1, Texture2,
+        Sampler0, Sampler1, Sampler2);
+    if (!AlphaTest(result.a, constants)) {
+        discard_fragment();
+    }
+    return result;
+}
+
+fragment float4 LegacyFragmentHardwareSampling(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
+    texture2d<float> Texture2 [[texture(2)]], sampler Sampler0 [[sampler(0)]],
+    sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]]) {
+    return LegacyColor<false>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1, Sampler2);
+}
+
+fragment float4 LegacyFragmentAlphaTestHardwareSampling(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
+    texture2d<float> Texture2 [[texture(2)]], sampler Sampler0 [[sampler(0)]],
+    sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]]) {
+    const float4 result = LegacyColor<false>(input, constants, Texture0, Texture1, Texture2,
+        Sampler0, Sampler1, Sampler2);
+    if (!AlphaTest(result.a, constants)) {
+        discard_fragment();
+    }
+    return result;
+}
+
+fragment float4 LegacySingleTextureFragment(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> image [[texture(0)]], sampler state [[sampler(0)]]) {
+    return ApplyFog(ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0), input.eyeDepth,
+        constants);
+}
+
+fragment float4 LegacySingleTextureFragmentAlphaTest(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> image [[texture(0)]], sampler state [[sampler(0)]]) {
+    const float4 result = ApplyFog(ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0),
+        input.eyeDepth, constants);
+    if (!AlphaTest(result.a, constants)) {
+        discard_fragment();
+    }
+    return result;
+}

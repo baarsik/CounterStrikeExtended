@@ -1,0 +1,60 @@
+#pragma once
+
+#include <SDL3/SDL.h>
+#include <cstddef>
+
+// Counters and failures that sdl_probe.cpp applies to the renderer's SDL calls. Every successful call reaches SDL.
+namespace cse {
+namespace render {
+namespace fixture {
+
+inline unsigned sceneDrawCalls = 0;
+inline unsigned sceneIndexedDrawCalls = 0;
+inline unsigned sceneIndexBindings = 0;
+inline unsigned geometryUploads = 0;
+inline bool countDepthAttachments = false;
+inline unsigned depthAttachments = 0;
+inline bool mixedGeometryBufferUsage = false;
+// Fails the given upcoming GPU buffer allocation while nonzero.
+inline unsigned buffersUntilFailure = 0;
+inline unsigned vertexSamplerBinds = 0;
+// Texels written by texture uploads.
+inline std::size_t uploadedTexels = 0;
+
+struct SceneBindings {
+    unsigned pipelines = 0;
+    unsigned samplers = 0;
+    unsigned singleSamplerBinds = 0;
+    unsigned vertexUniforms = 0;
+    unsigned fragmentUniforms = 0;
+};
+inline SceneBindings sceneBindings;
+
+// Narrow link seam around presentation allocation and command retirement. All successful calls use real SDL.
+struct PresentationProbe {
+    bool active = false;
+    bool mismatch = false;
+    bool zeroWindowPixels = false;
+    bool noSwapchainTexture = false;
+    // Report the window hidden and occluded, as SDL does after a missed window notification.
+    bool staleWindowFlags = false;
+    unsigned allocationsUntilFailure = 0;
+    unsigned swapchainCalls = 0;
+    // Acquisitions that skip rather than wait, and those that returned a prefetched drawable.
+    unsigned nonblockingCalls = 0;
+    unsigned nonblockingAcquisitions = 0;
+    // Submissions already made when the latest drawable wait began.
+    unsigned submissionsBeforeAcquire = 0;
+    unsigned acquisitions = 0;
+    unsigned cancellations = 0;
+    unsigned submissions = 0;
+    // Scaled or exact color copies, whichever way the backend makes them.
+    unsigned blits = 0;
+    unsigned clears = 0;
+    unsigned fullOverwrites = 0;
+};
+inline PresentationProbe presentationProbe;
+
+}
+}
+}

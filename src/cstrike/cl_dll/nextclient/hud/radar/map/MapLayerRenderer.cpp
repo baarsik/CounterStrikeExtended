@@ -385,7 +385,7 @@ RadarMapStatus MapLayerRenderer::Ensure(const RadarMapLayers& layers, std::span<
         const auto result = serviceImage.Build(textured, image.service_texture);
         if (result != CSE_RADAR_OK) {
             NativeRadar_ReportRenderResult("layer image", result);
-            return Fail(layers, textured, "Metal layer image failed: " + std::to_string(result));
+            return Fail(layers, textured, "GPU layer image failed: " + std::to_string(result));
         }
     } else {
         MapImageTone_PremultiplyAlpha();

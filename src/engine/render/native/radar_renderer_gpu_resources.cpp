@@ -1,8 +1,7 @@
 #include "radar_renderer_gpu_internal.h"
-#include "radar_embedded.h"
 namespace cse {
 namespace render {
-RadarRendererGpu::Impl::Impl(MetalSession& owner, std::uint64_t generation) : session(owner), epoch(generation),
+RadarRendererGpu::Impl::Impl(GpuSession& owner, std::uint64_t generation) : session(owner), epoch(generation),
     device(owner.EffectAccess().device) {}
 
 RadarRendererGpu::Impl::~Impl() {
@@ -74,20 +73,21 @@ bool RadarRendererGpu::Impl::Upload(Texture& texture) {
         fallback->sampler.magnification = Filter::Linear;
         object = std::move(fallback);
     }
-    MetalTextureData data;
+    SceneTextureData data;
     std::string error;
-    if (!PrepareMetalTexture(*object, texture.palette, data, error) || data.levels.empty()) {
+    if (!PrepareSceneTexture(*object, texture.palette, data, error) || data.levels.empty()) {
         return false;
     }
     const auto& base = *data.levels.front();
+    const auto levelCount = static_cast<Uint32>(data.levels.size());
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    info.width = base.width;
-    info.height = base.height;
+    info.width = static_cast<Uint32>(base.width);
+    info.height = static_cast<Uint32>(base.height);
     info.layer_count_or_depth = 1;
-    info.num_levels = static_cast<Uint32>(data.levels.size());
+    info.num_levels = levelCount;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
     texture.gpu = SDL_CreateGPUTexture(device, &info);
     SDL_GPUSamplerCreateInfo sampling{};
@@ -104,19 +104,33 @@ bool RadarRendererGpu::Impl::Upload(Texture& texture) {
     sampling.address_mode_v = settings.wrapT == Wrap::Repeat && texture.role == TextureRole::World ?
         SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampling.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    sampling.max_lod = std::max(1.0f, settings.minification > Filter::Linear ? float(data.levels.size() - 1) : 0.0f);
-    const float anisotropy = EffectiveMetalAnisotropy(settings.requestedAnisotropy);
+    const bool usesMipmaps = settings.minification > Filter::Linear;
+    sampling.max_lod = std::max(1.0f, usesMipmaps ? static_cast<float>(levelCount - 1) : 0.0f);
+    const float anisotropy = EffectiveAnisotropy(settings.requestedAnisotropy);
     sampling.enable_anisotropy = anisotropy > 1;
     sampling.max_anisotropy = anisotropy;
+    NormalizeSampler(session.Traits(), levelCount, sampling);
     texture.sampler = SDL_CreateGPUSampler(device, &sampling);
     if (!texture.gpu || !texture.sampler) {
         Release(texture);
         return false;
     }
     constexpr std::size_t kTextureTransferAlignment = 512;
+    struct LevelUpload {
+        UploadLayout layout;
+        Uint32 width;
+        Uint32 height;
+        std::size_t offset;
+    };
+    std::vector<LevelUpload> uploads;
+    uploads.reserve(data.levels.size());
     std::size_t bytes = 0;
     for (const auto& level : data.levels) {
-        bytes += (level->pixels.size() + kTextureTransferAlignment - 1) / kTextureTransferAlignment * kTextureTransferAlignment;
+        const auto width = static_cast<Uint32>(level->width);
+        const auto height = static_cast<Uint32>(level->height);
+        const auto layout = PlanUpload(session.Traits(), width, height);
+        uploads.push_back({layout, width, height, bytes});
+        bytes += (layout.bytes + kTextureTransferAlignment - 1) / kTextureTransferAlignment * kTextureTransferAlignment;
     }
     auto* command = session.UploadCommands(bytes, error);
     if (!command) {
@@ -135,10 +149,11 @@ bool RadarRendererGpu::Impl::Upload(Texture& texture) {
         Release(texture);
         return false;
     }
-    std::size_t offset = 0;
-    for (const auto& level : data.levels) {
-        std::memcpy(mapped + offset, level->pixels.data(), level->pixels.size());
-        offset += (level->pixels.size() + kTextureTransferAlignment - 1) / kTextureTransferAlignment * kTextureTransferAlignment;
+    for (std::size_t index = 0; index < uploads.size(); ++index) {
+        const auto& upload = uploads[index];
+        const auto& pixels = data.levels[index]->pixels;
+        CopyUploadRows(upload.layout, pixels.data(), pixels.size() / upload.height, upload.width, upload.height,
+            mapped + upload.offset);
     }
     SDL_UnmapGPUTransferBuffer(device, transfer);
     auto* copy = SDL_BeginGPUCopyPass(command);
@@ -147,22 +162,20 @@ bool RadarRendererGpu::Impl::Upload(Texture& texture) {
         Release(texture);
         return false;
     }
-    offset = 0;
-    for (std::size_t index = 0; index < data.levels.size(); ++index) {
-        const auto& level = data.levels[index];
+    for (std::size_t index = 0; index < uploads.size(); ++index) {
+        const auto& upload = uploads[index];
         SDL_GPUTextureTransferInfo source{};
         source.transfer_buffer = transfer;
-        source.offset = static_cast<Uint32>(offset);
-        source.pixels_per_row = level->width;
-        source.rows_per_layer = level->height;
+        source.offset = static_cast<Uint32>(upload.offset);
+        source.pixels_per_row = upload.layout.pixelsPerRow;
+        source.rows_per_layer = upload.height;
         SDL_GPUTextureRegion target{};
         target.texture = texture.gpu;
         target.mip_level = static_cast<Uint32>(index);
-        target.w = level->width;
-        target.h = level->height;
+        target.w = upload.width;
+        target.h = upload.height;
         target.d = 1;
         SDL_UploadToGPUTexture(copy, &source, &target, false);
-        offset += (level->pixels.size() + kTextureTransferAlignment - 1) / kTextureTransferAlignment * kTextureTransferAlignment;
     }
     SDL_EndGPUCopyPass(copy);
     session.CountCopyPass(bytes);
@@ -246,7 +259,20 @@ SDL_GPUTexture* RadarRendererGpu::Impl::Target(unsigned width, unsigned height, 
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    return SDL_CreateGPUTexture(device, &info);
+    if (!depth) {
+        return SDL_CreateGPUTexture(device, &info);
+    }
+    // Most map passes clear to one, and Direct3D 12 clears fast only to the value named here.
+    const SDL_PropertiesID properties = SDL_CreateProperties();
+    if (properties) {
+        SDL_SetFloatProperty(properties, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_DEPTH_FLOAT, 1);
+        info.props = properties;
+    }
+    auto* target = SDL_CreateGPUTexture(device, &info);
+    if (properties) {
+        SDL_DestroyProperties(properties);
+    }
+    return target;
 }
 
 namespace {
@@ -270,18 +296,6 @@ SDL_GPUSampler* RadarRendererGpu::Impl::NearestSampler() {
     return ClampedSampler(device, SDL_GPU_FILTER_NEAREST);
 }
 
-SDL_GPUShader* RadarRendererGpu::Impl::Shader(const char* entry, bool isVertex, unsigned samplers) {
-    SDL_GPUShaderCreateInfo info{};
-    info.code = kLegacyRuntimeMetal;
-    info.code_size = sizeof(kLegacyRuntimeMetal);
-    info.entrypoint = entry;
-    info.format = SDL_GPU_SHADERFORMAT_METALLIB;
-    info.stage = isVertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
-    info.num_samplers = samplers;
-    info.num_uniform_buffers = 1;
-    return SDL_CreateGPUShader(device, &info);
-}
-
 SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GPUSampleCount samples, unsigned effect, bool bottom) {
     const unsigned key = blend + static_cast<unsigned>(samples) * 4 + effect * 32 + unsigned(bottom) * 512;
     const auto found = pipelines.find(key);
@@ -289,16 +303,13 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
         return found->second;
     }
     const bool glass = effect == kGlassEffect;
+    const auto shaderFormat = session.Traits().shaderFormat;
     SDL_GPUShader*& stage = glass ? glassVertex : vertex;
     if (!stage) {
-        // GlassVertex reads the coarse blur level to measure the backdrop.
-        stage = glass ? Shader("GlassVertex", true, 1) : Shader("RadarVertex", true, 0);
+        stage = CreateGpuShader(device, shaderFormat, glass ? GpuShaderId::GlassVertex : GpuShaderId::RadarVertex);
     }
     if (!fragments[effect]) {
-        constexpr std::array<const char*, kEffectCount> kEntries{{"RadarPrimitive", "RadarMask", "RadarMesh",
-            "RadarTone", "RadarFilter", "RadarBackdrop", "NightVisionBright", "NightVisionAdapt",
-            "NightVisionComposite", "GlassFragment"}};
-        fragments[effect] = Shader(kEntries[effect], false, SamplerCount(effect));
+        fragments[effect] = CreateGpuShader(device, shaderFormat, kEffectShaders[effect]);
     }
     if (!stage || !fragments[effect]) {
         return nullptr;
@@ -316,7 +327,7 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
     }
     SDL_GPUColorTargetDescription target{};
     target.format = effect == kNightVisionAdaptEffect ? kNightVisionAdaptationFormat :
-        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        kEffectColorFormat;
     target.blend_state.enable_blend = effect < 2 || effect == 5 || glass;
     target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
     target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -334,6 +345,7 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
     info.vertex_input_state.vertex_attributes = attributes.data();
     info.vertex_input_state.num_vertex_attributes = static_cast<Uint32>(attributes.size());
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    // Depth clipping stays off, which clamps instead: a map pass draws triangles that reach outside its height range.
     info.multisample_state.sample_count = samples;
     info.target_info.color_target_descriptions = &target;
     info.target_info.num_color_targets = 1;
@@ -359,9 +371,9 @@ SDL_GPUGraphicsPipeline* RadarRendererGpu::Impl::Pipeline(unsigned blend, SDL_GP
 
 CseRadarResult RadarRendererGpu::Impl::Draw(const std::vector<CseRadarPrimitiveVertex>& vertices, CseRadarHudSpace hud,
     const Uniforms& parameters, unsigned blend, const RasterState& raster, Texture* texture,
-    unsigned effect, const MetalEffectAccess* privateTarget, Texture* lightmap,
+    unsigned effect, const GpuEffectAccess* privateTarget, Texture* lightmap,
     SDL_GPUTexture* depthTarget, bool clearColor, bool clearDepth, bool bottom, SDL_GPUBuffer* retainedVertices,
-    Texture* third) {
+    Texture* third, Uint32 firstVertex, Uint32 vertexCount) {
     const auto encodeStart = session.EffectClock();
     const auto access = privateTarget ? *privateTarget : session.EffectAccess();
     if (!access.color || !access.width || !access.height) {
@@ -464,7 +476,7 @@ CseRadarResult RadarRendererGpu::Impl::Draw(const std::vector<CseRadarPrimitiveV
     }
     SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
     SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
-    SDL_DrawGPUPrimitives(pass, static_cast<Uint32>(vertices.size()), 1, 0, 0);
+    SDL_DrawGPUPrimitives(pass, vertexCount ? vertexCount : static_cast<Uint32>(vertices.size()), 1, firstVertex, 0);
     if (!useScenePass) {
         SDL_EndGPURenderPass(pass);
         SDL_PopGPUDebugGroup(command);

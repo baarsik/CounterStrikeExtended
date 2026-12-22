@@ -425,9 +425,9 @@ void SCR_ScreenShot_f() {
         height = static_cast<int>(vid.height);
     }
 
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         if (!cse::render::BackendPresentedSize(width, height)) {
-            Con_Printf("SCR_ScreenShot_f: No Metal frame has been presented\n");
+            Con_Printf("SCR_ScreenShot_f: No %s frame has been presented\n", cse::render::BackendLabel());
             return;
         }
     }
@@ -453,9 +453,9 @@ void SCR_ScreenShot_f() {
         return;
     }
     qglPixelStorei(GL_PACK_ALIGNMENT, 1);
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         if (!cse::render::BackendReadPixels(true, 0, 0, width, height, 3, 1, pixels.data())) {
-            Con_Printf("SCR_ScreenShot_f: Metal readback failed\n");
+            Con_Printf("SCR_ScreenShot_f: %s readback failed\n", cse::render::BackendLabel());
             return;
         }
     } else {

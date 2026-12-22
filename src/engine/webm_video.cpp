@@ -1503,7 +1503,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
     }
     SDL_Texture *texture = nullptr;
 #else
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::render::BeginBackendFrame(nWindowW, nWindowH);
     }
     GLint previousMatrixMode = GL_MODELVIEW;
@@ -1518,7 +1518,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
     qglTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     qglTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     qglDisable(GL_BLEND);
-    if (!cse::render::UsingMetal()) {
+    if (!cse::render::UsingGpu()) {
         qglDisable(GL_LIGHTING);
     }
     qglDisable(GL_DEPTH_TEST);
@@ -1736,7 +1736,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
                         qglTexCoord2f(0, static_cast<float>(imageH));
                         qglVertex3f(left, bottom, 0.0f);
                         qglEnd();
-                        if (cse::render::UsingMetal()) {
+                        if (cse::render::UsingGpu()) {
                             cse::render::PresentBackendFrame(false, true);
                         } else {
                             SDL_GL_SwapWindow(pSDLWindow);

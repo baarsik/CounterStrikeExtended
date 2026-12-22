@@ -1,13 +1,3 @@
-# The hardware engine alone owns Metal. Dedicated/HLTV and OFF builds require no Metal tooling.
-if(APPLE)
-  option(CSE_ENABLE_METAL "Build the native macOS Metal renderer (default backend)" ON)
-else()
-  option(CSE_ENABLE_METAL "Build the native macOS Metal renderer (default backend)" OFF)
-  if(CSE_ENABLE_METAL)
-    message(FATAL_ERROR "CSE_ENABLE_METAL requires macOS")
-  endif()
-endif()
-
 # Authoritative CMake build definition; edit this file directly.
 cse_add_runtime(hw_engine SHARED "hw")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
@@ -431,34 +421,36 @@ else()
     APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 
-if(CSE_ENABLE_METAL)
-  target_compile_definitions(hw_engine PRIVATE CSE_ENABLE_METAL=1)
-  set_target_properties(hw_engine PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
-  target_link_libraries(hw_engine PRIVATE "-framework AppKit" "-framework QuartzCore")
-  # The drawable source keeps Metal drawables across threads under ARC ownership.
-  set_property(SOURCE "${CSE_SDK_DIR}/engine/render/native/metal_drawable.mm" APPEND PROPERTY COMPILE_OPTIONS
-    -fobjc-arc)
+cse_gpu_renderer_definitions(hw_engine)
+if(CSE_ENABLE_GPU_RENDERER)
   # Engine configuration flags are owned here; Release intentionally does not define NDEBUG.
   set_property(SOURCE "${CSE_SDK_DIR}/engine/render/backend.cpp" APPEND PROPERTY COMPILE_DEFINITIONS
-    "CSE_METAL_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
-  include("${CMAKE_CURRENT_LIST_DIR}/MetalShaders.cmake")
-  cse_add_metal_shaders(hw_engine)
+    "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
+  if(APPLE)
+    set_target_properties(hw_engine PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
+    target_link_libraries(hw_engine PRIVATE "-framework AppKit" "-framework QuartzCore")
+    # These files keep Metal and AppKit objects across threads under ARC ownership.
+    set_property(SOURCE "${CSE_SDK_DIR}/engine/render/native/metal_drawable.mm"
+      "${CSE_SDK_DIR}/engine/render/native/presentation_surface_metal.mm"
+      APPEND PROPERTY COMPILE_OPTIONS -fobjc-arc)
+    include("${CMAKE_CURRENT_LIST_DIR}/MetalShaders.cmake")
+    cse_add_metal_shaders(hw_engine)
+    include("${CMAKE_CURRENT_LIST_DIR}/HlslShaders.cmake")
+    cse_warn_stale_hlsl_shaders(hw_engine)
+  else()
+    # SDL loads Direct3D and Vulkan at run time, so neither adds an import library.
+    include("${CMAKE_CURRENT_LIST_DIR}/HlslShaders.cmake")
+    cse_add_hlsl_shaders(hw_engine)
+  endif()
 endif()
 if(MSVC)
   set_property(SOURCE "${CSE_SDK_DIR}/engine/radar_renderer_api.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc)
+  set_property(SOURCE "${CSE_SDK_DIR}/engine/render/backend.cpp" ${cse_gpu_renderer_sources}
+    APPEND PROPERTY COMPILE_OPTIONS /EHsc /fp:precise)
 else()
   set_property(SOURCE "${CSE_SDK_DIR}/engine/render/backend.cpp"
-    "${CSE_SDK_DIR}/engine/radar_renderer_api.cpp" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
-  if(CSE_ENABLE_METAL)
-    set_property(SOURCE "${CSE_SDK_DIR}/engine/render/native/metal_draw.cpp"
-      "${CSE_SDK_DIR}/engine/render/native/metal_session.cpp"
-      "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu.cpp"
-      "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_resources.cpp"
-      "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp"
-      "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
-      "${CSE_SDK_DIR}/engine/night_vision_metal.cpp"
-      APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
-  endif()
+    "${CSE_SDK_DIR}/engine/radar_renderer_api.cpp" ${cse_gpu_renderer_sources}
+    APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 
 # Server address SRV lookups use the platform DNS client.

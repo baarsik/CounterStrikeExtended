@@ -1,6 +1,6 @@
 #pragma once
 
-// Pure night vision policy shared by the renderers. The OpenGL and Metal shaders mirror this math.
+// Pure night vision policy shared by the renderers. The OpenGL and SDL_GPU shaders mirror this math.
 
 #include "night_vision_api.h"
 #include <algorithm>

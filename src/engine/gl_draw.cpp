@@ -86,7 +86,7 @@ int numgltextures;
 GL_PALETTE gGLPalette[MAX_GLPALETTES];
 int g_currentpalette = -1;
 
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
 // Typed radar resolution captures the encoded texture's palette without changing binding caches.
 bool ReadRadarTexturePalette(unsigned int encoded, unsigned char* output) {
     const unsigned int slot = encoded >> 16;
@@ -165,8 +165,8 @@ void GL_Bind(int texnum) {
     const int paletteIndex = (texnum >> kPaletteShift) - 1;
     texnum &= kTextureNameMask;
     if (currenttexture == texnum) {
-#if defined(CSE_ENABLE_METAL)
-        if (!cse::render::UsingMetal()) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+        if (!cse::render::UsingGpu()) {
             return;
         }
         // Deletion unbinds native objects; recycled names must not hit a stale engine software cache.

@@ -136,3 +136,12 @@ An initial Windows matrix attempt stopped in that full mode at the existing
 immediate-deletion check, before any GPU rendering. That failure remains a
 separate unresolved reference result; raster-only measurements do not qualify
 the upload/list path or change its expected behavior.
+
+## Production shaders
+
+`verify_generated.py` reflects the committed Direct3D 12 and Vulkan shaders of the production renderer. It parses
+the DXBC and SPIR-V in `src/engine/render/native/shaders/generated` itself, so it needs no compiler, and compares
+all 24 entries with `gpu_shader_catalog.cpp`: stage, registers and spaces, combined samplers, uniform block sizes,
+vertex attributes, and matching fields between the two stages. `tools/compile_hlsl_shaders.py --check` verifies that
+those files belong to the current HLSL. CTest runs both. The Direct3D 12 and Vulkan pixels are compared in
+[gpu_renderer](../gpu_renderer/README.md).

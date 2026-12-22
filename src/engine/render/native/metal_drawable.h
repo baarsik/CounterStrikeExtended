@@ -1,9 +1,8 @@
 #pragma once
 
+#include "presentation_surface.h"
 #include <cstdint>
 #include <memory>
-
-struct SDL_Window;
 
 namespace cse {
 namespace render {
@@ -43,5 +42,8 @@ public:
 private:
     std::unique_ptr<Impl> impl_;
 };
+
+// Create after SDL's Metal driver has claimed the window and added its layer.
+std::unique_ptr<PresentationSurface> CreateMetalPresentationSurface(SDL_Window* window);
 }
 }

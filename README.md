@@ -12,8 +12,8 @@ of maps, models, downloads and network data. It stays wire-compatible with stock
 servers and clients.
 
 - **Native 64-bit runtime** for Windows x64 and macOS ARM64, with SDL3 for
-  platform services and a Metal renderer on macOS, plus a Linux x86-64
-  dedicated server.
+  platform services and a Metal, Direct3D 12 and Vulkan renderer, plus a Linux
+  x86-64 dedicated server.
 - **Modern client features**, including an advanced radar, a chat window with
   history, custom crosshairs, a reworked killfeed, a new UI style and live
   language switching in ten languages.
@@ -105,7 +105,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
-| Native Metal renderer through SDL_GPU, with 4× MSAA | macOS | On | Options → Video → Renderer, `-metal`, `-gl`, `-nomsaa` |
+| Native renderer through SDL_GPU with 4× MSAA: Metal on macOS, Direct3D 12 or Vulkan on Windows. OpenGL stays available for compatibility | Client | Metal on macOS, Direct3D 12 on Windows | Options → Video → Renderer, `-metal`, `-d3d12`, `-vulkan`, `-gl`, `-nomsaa` ([details](docs/building.md#graphics-renderers)) |
 | Monitor choice for fullscreen and windowed play, remembered by the monitor's name; resolutions show their aspect ratio and the native size | Client | Primary monitor | Options → Video → Monitor |
 | Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
@@ -385,7 +385,7 @@ python3 tools/build.py
 ```
 
 On Windows, run `py tools\build.py` from any terminal; the script enters the MSVC
-environment itself. Use `--config Debug` or `--no-metal` (macOS OpenGL only),
+environment itself. Use `--config Debug` or `--no-gpu-renderer` (OpenGL only),
 and `--help` for the remaining options. The script
 initializes the ReGameDLL submodule, installs Apple's Metal toolchain when it is
 missing, and configures and builds the matching preset. On Linux, use the
@@ -409,7 +409,7 @@ On Windows, run CMake from the matching **Native Tools Command Prompt for VS**.
 
 Debug builds use `build/<debug-preset>/runtime/Debug/`. Outputs keep the `cstrike/` and `valve/`
 game layout and include interface translations; other game assets are supplied
-separately. To pass configure options such as `-DCSE_ENABLE_METAL=OFF` or
+separately. To pass configure options such as `-DCSE_ENABLE_GPU_RENDERER=OFF` or
 `-DCSE_ENABLE_EXPERIMENTAL=OFF` ([experimental features](#experimental)), run
 `cmake --preset <preset>` and `cmake --build --preset <preset>` separately.
 
