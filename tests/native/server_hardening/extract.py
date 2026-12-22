@@ -9,8 +9,8 @@ TOKENS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|
 
 # Definition order follows the calls. A name with "?" is a helper that older reference sources do not have.
 GROUPS = [
-    ('common.cpp', ['SZ_Clear', 'SZ_GetSpace', 'SZ_Write', 'MSG_WriteByte', 'MSG_WriteChar', 'MSG_WriteShort',
-                    'MSG_WriteLong', 'MSG_WriteString', 'MSG_WriteBuf', 'MSG_ReadByte', 'MSG_ReadChar',
+    ('common.cpp', ['SZ_Clear', 'SZ_HasSpace?', 'SZ_GetSpace', 'SZ_Write', 'MSG_WriteByte', 'MSG_WriteChar', 'MSG_WriteShort',
+                    'MSG_WriteLong', 'MSG_WriteCoord', 'MSG_WriteString', 'MSG_WriteBuf', 'MSG_ReadByte', 'MSG_ReadChar',
                     'MSG_ReadShort', 'MSG_ReadLong', 'MSG_ReadBuf', 'MSG_ReadString', 'COM_Parse']),
     ('tmessage.cpp', ['TrimSpace']),
     ('net_ws.cpp', ['NET_CompareAdr', 'NET_CompareBaseAdr']),
@@ -31,7 +31,7 @@ GROUPS = [
     ('sv_user.cpp', ['SV_ParseVoiceData', 'SV_ExecuteClientMessage', 'SV_EstablishTimeBase', 'SV_ParseMove']),
     ('host_cmd.cpp', ['Host_BroadcastPauseState?', 'Host_TogglePause_f', 'Host_Status_Printf', 'Host_Status_f',
                      'Host_BroadcastServerSay', 'Host_Say_f']),
-    ('pr_cmds.cpp', ['WriteDest_Parm', 'PF_MessageEnd_I', 'PF_lightstyle_I', 'QueryClientCvarValue',
+    ('pr_cmds.cpp', ['WriteDest_Parm', 'PF_MessageEnd_I', 'PF_ambientsound_I', 'PF_setview_I', 'PF_lightstyle_I', 'QueryClientCvarValue',
                      'QueryClientCvarValue2']),
     ('cvar.cpp', ['Cvar_WriteQuotedValue?', 'Cvar_WriteVariables']),
     ('keys.cpp', ['Key_SetBinding']),

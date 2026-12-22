@@ -41,6 +41,8 @@ if(MSVC)
   cse_game_module_exports(hl_server "${CSE_SDK_DIR}/dlls/hl.def" "${CSE_ROOT}/cmake/exports/hl_server.def")
   target_link_options(hl_server PRIVATE "$<$<CONFIG:Release>:/LTCG>" "$<$<CONFIG:Release>:/INCREMENTAL:NO>")
   set_property(SOURCE "${CSE_SDK_DIR}/dlls/saved_callbacks.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc /std:c++17)
+  set_property(SOURCE "${CSE_SDK_DIR}/dlls/node_routes.cpp" "${CSE_SDK_DIR}/dlls/nodes.cpp"
+    APPEND PROPERTY COMPILE_OPTIONS /EHsc)
 else()
   target_compile_features(hl_server PRIVATE cxx_std_17)
   target_compile_options(hl_server PRIVATE "SHELL:-include \"${CSE_SDK_DIR}/public/cse_posix_crt.h\"")

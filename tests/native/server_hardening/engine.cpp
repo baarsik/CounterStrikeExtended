@@ -6,6 +6,9 @@
 #include "pm_defs.h"
 #include "decals.h"
 #include "hashpak.h"
+#include "sound.h"
+#include "const.h"
+#include "legacy_float_to_int.h"
 
 constexpr int CLIENT_FRAME_COUNT = 64; // frames kept for each client
 
@@ -508,6 +511,7 @@ int NUM_FOR_EDICT( const edict_t* entity )
 #define MSG_FL_BROADCAST 1
 #define MSG_FL_ONE 0x80
 #define MAX_USER_MSG_DATA 192
+#define SND_SPAWNING ( 1 << 8 )
 #include "server.inc"
 
 void PF_MessageBegin_I( int destination, int type, const float*, edict_t* entity )

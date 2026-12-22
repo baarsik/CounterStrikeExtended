@@ -191,6 +191,8 @@ client_state_t cl;
 lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
 
 int g_bRedirectedToProxy;
+// The connect command that a redirect queued has not run yet.
+static bool cl_redirectQueued = false;
 qboolean cl_inmovie;
 
 cvar_t cl_shownet = { "cl_shownet", "0" };
@@ -299,6 +301,7 @@ void CL_Disconnect()
 
 	cls.connect_time = -99999;
 	cls.connect_retry = 0;
+    g_bRedirectedToProxy = FALSE;
 
 	g_careerState = CAREER_NONE;
 	SetCareerAudioState( FALSE );
@@ -979,6 +982,8 @@ void CL_Connect_f()
 	char name[MAX_PATH];
 	CareerStateType careerState;
 	int num;
+    const bool startsRedirect = cl_redirectQueued;
+    cl_redirectQueued = false;
 
 	if ( Cmd_Argc() < 2 )
 	{
@@ -1012,7 +1017,11 @@ void CL_Connect_f()
 		CL_StopPlayback();
 
 	careerState = g_careerState;
+    // Disconnecting ends the last attempt's redirect. Only the redirect's own connect and a retry of it keep the check
+    // for a proxy; a server that the player chooses next does not need to be one.
+    const bool redirected = g_bRedirectedToProxy && ( startsRedirect || !Q_strcmp( name, cls.servername ) );
 	CL_Disconnect();
+    g_bRedirectedToProxy = redirected;
 	if ( careerState == CAREER_LOADING )
 		g_careerState = CAREER_LOADING;
 
@@ -1123,6 +1132,7 @@ void CL_CheckForResend()
 				cls.connect_time = -99999;
 				cls.connect_retry = 0;
 				cls.state = ca_disconnected;
+                g_bRedirectedToProxy = FALSE;
 				Q_memset( &g_GameServerAddress, 0, sizeof( g_GameServerAddress ) );
 				cls.passive = FALSE;
 				NET_LeaveGroup( cls.netchan.sock, cls.connect_stream );
@@ -1151,6 +1161,7 @@ void CL_CheckForResend()
 	{
 		Con_Printf( "Bad server address\n" );
 		cls.state = ca_disconnected;
+        g_bRedirectedToProxy = FALSE;
 		Q_memset( &g_GameServerAddress, 0, sizeof( g_GameServerAddress ) );
 		return;
 	}
@@ -1237,6 +1248,7 @@ void CL_SendConnectPacket()
 		cls.connect_time = -99999;
 		cls.connect_retry = 0;
 		cls.state = ca_disconnected;
+        g_bRedirectedToProxy = FALSE;
 		Q_memset( &g_GameServerAddress, 0, sizeof( g_GameServerAddress ) );
 		return;
 	}
@@ -1712,6 +1724,7 @@ static void CL_ConnectionlessPacket()
 		Cbuf_AddText( redirect );
 		Con_Printf( "Redirecting connection to %s.\n", server );
 		g_bRedirectedToProxy = TRUE;
+        cl_redirectQueued = true;
 		break;
 
 	case S2C_CONNREJECT:

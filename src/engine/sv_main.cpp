@@ -5265,6 +5265,7 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	sv.baselines =
 		static_cast<entity_state_t*>( Hunk_AllocName( sizeof( entity_state_t ) * sv.max_edicts, "baselines" ) );
 	sv.datagram.maxsize = sizeof( sv.datagram_buf );
+    sv.datagram.flags = FSB_ALLOWOVERFLOW; // SV_UpdateToReliableMessages drops an overflowed frame
 	sv.datagram.cursize = 0;
 	sv.datagram.data = sv.datagram_buf;
 	sv.datagram.buffername = "Server Datagram";
@@ -5276,6 +5277,7 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	sv.multicast.data = sv.multicast_buf;
 	sv.multicast.buffername = "Server Multicast Buffer";
 	sv.spectator.maxsize = sizeof( sv.spectator_buf );
+    sv.spectator.flags = FSB_ALLOWOVERFLOW;
 	sv.spectator.data = sv.spectator_buf;
 	sv.spectator.buffername = "Server Spectator Buffer";
 	sv.signon.data = sv.signon_data;

@@ -892,6 +892,16 @@ void Host_ClearSaveDirectory()
 	Sys_FindClose();
 }
 
+// The old level is gone and the new one has no world, so entities must not be loaded. A listen server returns to the
+// menu; a dedicated server stays up without a map and accepts another map command.
+static void Host_EndFailedLevelChange() {
+    Host_ClearMemory( TRUE );
+    SCR_EndLoadingPlaque();
+    if ( cls.state != ca_dedicated ) {
+        Cbuf_AddText( "\ndisconnect\n" );
+    }
+}
+
 /*
 ==================
 Host_Restart_f
@@ -916,7 +926,10 @@ void Host_Restart_f()
 	name[sizeof( name ) - 1] = '\0';
 
 	SV_ServerShutdown();
-	SV_SpawnServer( FALSE, name, NULL );
+    if ( !SV_SpawnServer( FALSE, name, NULL ) ) {
+        Host_EndFailedLevelChange();
+        return;
+    }
 	SV_LoadEntities();
 	SV_ActivateServer( 1 );
 }
@@ -1429,6 +1442,8 @@ void Host_Reload_f()
         if (SV_SpawnServer(FALSE, gHostMap.string, NULL)) {
             SV_LoadEntities();
             SV_ActivateServer(1);
+        } else {
+            Host_EndFailedLevelChange();
         }
     }
 }
@@ -2943,8 +2958,12 @@ void Host_Changelevel2_f()
 	SV_ServerShutdown();
 	FS_LogLevelLoadStarted( level );
 
-	if ( !SV_SpawnServer( FALSE, level, startspot ) )
-		Sys_Error( "Host_Changelevel2: Couldn't load map %s\n", level );
+    if ( !SV_SpawnServer( FALSE, level, startspot ) ) {
+        Con_Printf( "Host_Changelevel2: Couldn't load map %s\n", level );
+        giActive = DLL_ACTIVE;
+        Host_EndFailedLevelChange();
+        return;
+    }
 
 	// try to restore the new level
 	restored = LoadGamestate( level, 0 );
@@ -2953,10 +2972,8 @@ void Host_Changelevel2_f()
 
     if (!RestoreAdjacentEntities(oldlevel, startspot)) {
         Host_ShutdownServer(FALSE);
-        Host_ClearMemory(TRUE);
         giActive = DLL_ACTIVE;
-        SCR_EndLoadingPlaque();
-        Cbuf_AddText("\ndisconnect\n");
+        Host_EndFailedLevelChange();
         return;
     }
 
@@ -3017,7 +3034,10 @@ void Host_Changelevel_f()
 	S_StopAllSounds( TRUE );
 	SV_InactivateClients();
 	SV_ServerShutdown();
-	SV_SpawnServer( FALSE, level, startspot );
+    if ( !SV_SpawnServer( FALSE, level, startspot ) ) {
+        Host_EndFailedLevelChange();
+        return;
+    }
 	SV_LoadEntities();
 	SV_ActivateServer( 1 );
 }

@@ -150,6 +150,7 @@ void (*fixturePacketSink)(int, const void*);
 static struct { float value; } fs_startup_timings;
 static double realtime;
 static netadr_t g_GameServerAddress;
+static int g_bRedirectedToProxy;
 static std::uint32_t fixtureServerIP = LoopbackHostIP;
 static unsigned short fixtureServerPort = FixtureServerPort;
 static void ContinueLoadingProgressBar(const char*, int, float) {}

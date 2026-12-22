@@ -157,13 +157,13 @@ void Font::init(const char* name, void* data, int length, int tall, int wide, fl
     _id = -1;
     if (data) {
         std::unique_ptr<BitmapFontPlat> bitmap(new BitmapFontPlat(name, weight, italic, underline, strikeout));
-        if (!bitmap->Load(data, length)) {
-            cse_vgui1::RecordBitmapFailure(name);
-            return;
+        if (bitmap->Load(data, length)) {
+            _plat = bitmap.release();
+            cse_vgui1::AdoptBitmapPlatform(_plat, name);
         }
-        _plat = bitmap.release();
-        cse_vgui1::AdoptBitmapPlatform(_plat, name);
-    } else {
+    }
+    // Invalid bitmap data falls back to the system font, as VGUI_Font.h documents.
+    if (!_plat) {
         _plat = cse_vgui1::FindCachedPlatform(name, tall, wide, rotation, weight,
             italic, underline, strikeout, symbol);
         if (_plat) {

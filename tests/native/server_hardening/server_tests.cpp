@@ -23,6 +23,9 @@ void Host_TogglePause_f();
 void Host_Say_f();
 void Host_Status_f();
 void PF_MessageEnd_I();
+void PF_ambientsound_I(
+    edict_t* entity, float* pos, const char* samp, float vol, float attenuation, int flags, int pitch );
+void PF_setview_I( const edict_t* clientEntity, const edict_t* viewEntity );
 void PF_lightstyle_I( int style, char* value );
 void QueryClientCvarValue( const edict_t* player, const char* name );
 void QueryClientCvarValue2( const edict_t* player, const char* name, int request );
@@ -491,6 +494,87 @@ void TestReliableDatagram()
     Require( clients[2].netchan.message.cursize == 0, "a bot received messages" );
 }
 
+// Fills an unreliable server buffer to the last bytes. The buffer rejects an overflow with Sys_Error, as it would in the
+// engine without FSB_ALLOWOVERFLOW, so a message that is written without room for its header ends the test.
+void TestFullDatagram( int destination, sizebuf_t* buffer )
+{
+    constexpr int FIXED_BYTES = 10;
+    constexpr int VARIABLE_BYTES = 10;
+    constexpr int VARIABLE_SIZE = -1;
+    UserMsg messages[2] = {};
+    messages[0].iMsg = 100;
+    messages[0].iSize = FIXED_BYTES;
+    messages[0].next = &messages[1];
+    messages[1].iMsg = 101;
+    messages[1].iSize = VARIABLE_SIZE;
+    std::strcpy( messages[0].szName, "Fixed" );
+    std::strcpy( messages[1].szName, "Variable" );
+    sv_gpUserMsgs = messages;
+
+    const std::pair<int, int> sizes[] = { { 100, 1 + FIXED_BYTES }, { 101, 2 + VARIABLE_BYTES } };
+    for ( const auto& [type, bytes] : sizes ) {
+        for ( int room = 0; room < bytes; ++room ) {
+            buffer->cursize = buffer->maxsize - room;
+            BeginTestMessage( destination, type, FIXED_BYTES );
+            PF_MessageEnd_I();
+            Require( buffer->cursize == buffer->maxsize - room, "a message without room was written" );
+        }
+        buffer->cursize = buffer->maxsize - bytes;
+        BeginTestMessage( destination, type, FIXED_BYTES );
+        PF_MessageEnd_I();
+        Require( buffer->cursize == buffer->maxsize, "a message that fits was dropped" );
+    }
+}
+
+void TestFullBroadcast()
+{
+    sv.datagram.buffername = "Server Datagram";
+    TestFullDatagram( MSG_BROADCAST, &sv.datagram );
+}
+
+void TestFullSpectatorDatagram()
+{
+    sv.spectator.data = sv.spectator_buf;
+    sv.spectator.maxsize = sizeof( sv.spectator_buf );
+    sv.spectator.buffername = "Server Spectator Buffer";
+    TestFullDatagram( MSG_SPEC, &sv.spectator );
+}
+
+void TestAmbientSound()
+{
+    constexpr int SOUND_BYTES = 15;
+    static char sound[] = "ambience/wind.wav";
+    float position[3] = { 1.0f, 2.0f, 3.0f };
+    sv.sound_precache[0] = sound;
+    sv.datagram.buffername = "Server Datagram";
+    for ( int room = 0; room < SOUND_BYTES; ++room ) {
+        sv.datagram.cursize = sv.datagram.maxsize - room;
+        PF_ambientsound_I( &edicts[1], position, sound, 1.0f, 1.0f, 0, PITCH_NORM );
+        Require( sv.datagram.cursize == sv.datagram.maxsize - room, "a sound without room was written" );
+    }
+    sv.datagram.cursize = sv.datagram.maxsize - SOUND_BYTES;
+    PF_ambientsound_I( &edicts[1], position, sound, 1.0f, 1.0f, 0, PITCH_NORM );
+    Require( sv.datagram.cursize == sv.datagram.maxsize, "a sound that fits was dropped or has another size" );
+}
+
+void TestSetView()
+{
+    constexpr int SET_VIEW_BYTES = 3;
+    client_t& client = clients[0];
+    PF_setview_I( client.edict, &edicts[2] );
+    Require( client.pViewEntity == &edicts[2], "the view of a connected client did not change" );
+    Require( client.netchan.message.cursize == SET_VIEW_BYTES, "a connected client was not told about its view" );
+
+    // The slot of a local client whose channel is not set up, as after a restore.
+    client.active = 0;
+    client.spawned = 0;
+    client.connected = 0;
+    client.netchan.message = {};
+    PF_setview_I( client.edict, &edicts[3] );
+    Require( client.pViewEntity == &edicts[3], "the view set before the connection was lost" );
+    Require( client.netchan.message.cursize == 0, "a message was written before the connection" );
+}
+
 void TestUserMessages()
 {
     const int first = RegUserMsg( "Twice", 1 );
@@ -707,7 +791,9 @@ int main( int argumentCount, char** arguments )
         { "pause", TestPause }, { "status", TestStatus }, { "server-say", TestServerSay }, { "empty-hull", TestEmptyHull },
         { "config-values", TestConfigValues }, { "key-bindings", TestKeyBindings },
         { "logo-download", TestLogoDownload },
-        { "command-flags", TestCommandFlags } };
+        { "command-flags", TestCommandFlags }, { "full-datagram", TestFullBroadcast },
+        { "full-spectator-datagram", TestFullSpectatorDatagram }, { "ambient-sound", TestAmbientSound },
+        { "set-view", TestSetView } };
     if ( name.rfind( "connect", 0 ) == 0 ) {
         TestConnect( name );
         return EXIT_SUCCESS;

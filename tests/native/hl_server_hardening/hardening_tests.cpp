@@ -21,6 +21,9 @@
 #include "monsterevent.h"
 #include "studio.h"
 #include "animation.h"
+#include "monsters.h"
+#include "nodes.h"
+#include "doors.h"
 #include "game.h"
 
 #undef min
@@ -49,6 +52,7 @@ extern "C" void monster_hevsuit_dead(entvars_t *pev);
 extern "C" void monster_barney_dead(entvars_t *pev);
 extern "C" void monster_hgrunt_dead(entvars_t *pev);
 extern "C" void monster_scientist_dead(entvars_t *pev);
+extern "C" void func_door(entvars_t *pev);
 extern "C" void func_tank(entvars_t *pev);
 extern "C" void multi_manager(entvars_t *pev);
 extern "C" void trigger_changelevel(entvars_t *pev);
@@ -951,6 +955,130 @@ void TestStudioBody() {
     CHECK(vars.body == 2);
 }
 
+struct NodeLink {
+    int source;
+    int destination;
+    float weight;
+    entvars_t *entity = nullptr;
+};
+
+// Puts a graph in memory as BuildNodeGraph does before it computes the routes. The links are sorted by source.
+void SetWorldGraph(int nodeCount, const std::vector<NodeLink> &links) {
+    WorldGraph.InitGraph();
+    WorldGraph.m_pNodes = static_cast<CNode *>(std::calloc(nodeCount, sizeof(CNode)));
+    WorldGraph.m_cNodes = nodeCount;
+    WorldGraph.m_pLinkPool = static_cast<CLink *>(std::calloc(links.size(), sizeof(CLink)));
+    WorldGraph.m_cLinks = static_cast<int>(links.size());
+    int next = 0;
+    for (int index = 0; index < nodeCount; ++index) {
+        CNode &node = WorldGraph.m_pNodes[index];
+        node.m_vecOrigin.x = static_cast<float>(index); // identifies the node after it is renumbered
+        node.m_iFirstLink = next;
+        while (next < WorldGraph.m_cLinks && links[next].source == index) {
+            CLink &link = WorldGraph.m_pLinkPool[next];
+            link.m_iSrcNode = index;
+            link.m_iDestNode = links[next].destination;
+            link.m_flWeight = links[next].weight;
+            link.m_pLinkEnt = links[next].entity;
+            link.m_afLinkInfo = bits_LINK_SMALL_HULL | bits_LINK_HUMAN_HULL;
+            ++next;
+        }
+        node.m_cNumLinks = next - node.m_iFirstLink;
+    }
+    CHECK(next == WorldGraph.m_cLinks);
+    WorldGraph.m_fGraphPresent = TRUE;
+    WorldGraph.m_fGraphPointersSet = TRUE;
+}
+
+std::vector<int> FindPath(int start, int destination, int hull = NODE_HUMAN_HULL, int capabilities = 0) {
+    int path[MAX_PATH_SIZE] = {};
+    const int count = WorldGraph.FindShortestPath(path, start, destination, hull, capabilities);
+    return std::vector<int>(path, path + count);
+}
+
+// More nodes wait in the search at once than the fixed queue had room for, and only the last leads on.
+void TestCrowdedNode() {
+    constexpr int Neighbors = 300;
+    constexpr int Destination = Neighbors + 1;
+    std::vector<NodeLink> links;
+    for (int index = 1; index <= Neighbors; ++index) {
+        links.push_back({0, index, static_cast<float>(index)});
+    }
+    links.push_back({Neighbors, Destination, 1.0f});
+    SetWorldGraph(Destination + 1, links);
+    const std::vector<int> expected = {0, Neighbors, Destination};
+    CHECK(FindPath(0, Destination) == expected);
+    CHECK(FindPath(0, Destination, NODE_LARGE_HULL).empty());
+    CHECK(FindPath(0, Destination, MAX_NODE_HULLS).empty());
+}
+
+// A ledge that monsters can only drop from: failing to climb it must not close the way down.
+void TestOneWayLink() {
+    SetWorldGraph(3, {{0, 1, 10.0f}, {1, 2, 10.0f}, {2, 1, 10.0f}});
+    WorldGraph.ComputeStaticRoutingTables();
+    CHECK(WorldGraph.m_fRoutingComplete);
+    CHECK(FindPath(0, 2) == std::vector<int>({0, 1, 2}));
+    CHECK(FindPath(0, 1) == std::vector<int>({0, 1}));
+    CHECK(FindPath(2, 0).empty() && FindPath(1, 0).empty());
+    CHECK(FindPath(0, 2, NODE_LARGE_HULL).empty());
+}
+
+void TestDoorLink() {
+    entvars_t *door = CreateEntity(MaxPlayers + 1, "func_door");
+    func_door(door);
+    door->spawnflags = SF_DOOR_USE_ONLY;
+    SetWorldGraph(3, {{0, 1, 10.0f, door}, {0, 2, 100.0f}, {2, 1, 100.0f}});
+    WorldGraph.ComputeStaticRoutingTables();
+    CHECK(WorldGraph.m_fRoutingComplete);
+    CHECK(FindPath(0, 1) == std::vector<int>({0, 2, 1}));
+    CHECK(FindPath(0, 1, NODE_HUMAN_HULL, bits_CAP_OPEN_DOORS) == std::vector<int>({0, 1}));
+}
+
+// The number of a next node may differ by more than the signed byte of the graph file holds.
+void TestDistantLink() {
+    constexpr int Nodes = 1000;
+    constexpr int Step = 501; // coprime to the node count, so that the steps visit every node
+    std::vector<int> corridor;
+    for (int index = 0; index < Nodes; ++index) {
+        corridor.push_back(index * Step % Nodes);
+    }
+    std::vector<int> places(Nodes);
+    for (int index = 0; index < Nodes; ++index) {
+        places[corridor[index]] = index;
+    }
+    std::vector<NodeLink> links;
+    for (int node = 0; node < Nodes; ++node) {
+        if (places[node] > 0) {
+            links.push_back({node, corridor[places[node] - 1], 10.0f});
+        }
+        if (places[node] + 1 < Nodes) {
+            links.push_back({node, corridor[places[node] + 1], 10.0f});
+        }
+    }
+    SetWorldGraph(Nodes, links);
+    WorldGraph.ComputeStaticRoutingTables();
+    CHECK(WorldGraph.m_fRoutingComplete && WorldGraph.m_nRouteInfo == 0);
+    const std::vector<int> start(corridor.begin(), corridor.begin() + 5);
+    CHECK(FindPath(corridor[0], corridor[4]) == start);
+    char mapName[] = "testmap";
+    CHECK(WorldGraph.FSaveGraph(mapName) == FALSE);
+
+    // Sorting brings linked nodes together, and then the same routes fit.
+    WorldGraph.SortNodes();
+    WorldGraph.ComputeStaticRoutingTables();
+    CHECK(WorldGraph.m_fRoutingComplete && WorldGraph.m_nRouteInfo > 0);
+    std::vector<int> numbers(Nodes);
+    for (int index = 0; index < Nodes; ++index) {
+        numbers[static_cast<int>(WorldGraph.m_pNodes[index].m_vecOrigin.x)] = index;
+    }
+    const std::vector<int> path = FindPath(numbers[corridor[0]], numbers[corridor[4]]);
+    CHECK(path.size() == start.size());
+    for (std::size_t index = 0; index < path.size(); ++index) {
+        CHECK(path[index] == numbers[start[index]]);
+    }
+    WorldGraph.InitGraph();
+}
+
 struct TestCase {
     const char *name;
     void (*run)();
@@ -979,6 +1107,10 @@ constexpr TestCase Tests[] = {
     {"studio-sequences", TestStudioSequences},
     {"studio-transitions", TestStudioTransitions},
     {"studio-body", TestStudioBody},
+    {"crowded-node", TestCrowdedNode},
+    {"one-way-link", TestOneWayLink},
+    {"door-link", TestDoorLink},
+    {"distant-link", TestDistantLink},
 };
 
 } // namespace

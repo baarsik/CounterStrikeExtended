@@ -19,10 +19,15 @@ void Reset(const std::string &mode) {
     cmd_wait = false;
     cmd_text.cursize = 0;
     cmd_text_untrusted.cursize = 0;
+    adjacentRestores = true;
+    arguments.clear();
+    loadingPlaque = false;
+    giActive = DLL_ACTIVE;
     cls = {};
     cls.state = ca_active;
     sv = {};
     sv.active = true;
+    std::strcpy(sv.name, mapName);
     allocation = std::make_unique<edict_t[]>(EdictSlots);
     sv.edicts = allocation.get();
     sv.max_edicts = EdictSlots;
@@ -57,8 +62,9 @@ void Reload(const std::string &mode) {
     }
     check(markers == 1, "unrelated queued command lost or duplicated");
     check(giStateInfo == 0, "reload inherited explicit-load failure UI state");
-    check(std::find(events.begin(), events.end(), "execute disconnect") == events.end(),
-        "reload scheduled a teardown for its replacement server");
+    // Only a reload that has no map left ends the session.
+    check(std::count(events.begin(), events.end(), "execute disconnect") == (mode == "spawn" ? 1 : 0),
+        "reload scheduled a teardown for its replacement server, or left the client without a server");
     if (mode == "success" || mode == "repeat-success") {
         check(mapped == 1 && entityCallbacks == 0 && activations == 0, "successful load fell back");
         check(files.at("SAVE/saved.HL1").data == Bytes({0x12, 0x34}), "archive extraction changed");
@@ -69,6 +75,7 @@ void Reload(const std::string &mode) {
     } else if (mode == "spawn") {
         check(entityCallbacks == 0 && activations == 0, "failed spawn still invokes game callbacks");
         check(sv.max_edicts == 0 && !allocation, "failed spawn leaked entity storage");
+        check(!loadingPlaque, "failed spawn left the loading screen up");
     } else {
         check(mapped == 0 && entityCallbacks == 1 && activations == 1, "failed load did not restart map");
         check(sv.active && sv.edicts == allocation.get() && sv.num_edicts == 3,
@@ -103,6 +110,39 @@ void ExplicitFailures() {
         "failed saved map did not leave the session");
 }
 
+void FailedLevelChanges() {
+    for (const std::string command : {"restart", "changelevel fallback", "changelevel2 fallback"}) {
+        for (const bool dedicated : {false, true}) {
+            Reset("spawn");
+            cls.state = dedicated ? ca_dedicated : ca_active;
+            Cbuf_AddText((command + "\nmarker\n").c_str());
+            Cbuf_Execute();
+            check(entityCallbacks == 0 && activations == 0, "a map without a world was given to the game");
+            check(!sv.active && sv.max_edicts == 0 && !allocation, "a failed level change left a server");
+            check(!loadingPlaque && giActive == DLL_ACTIVE, "a failed level change did not finish");
+            check(markers == 1, "a failed level change lost an unrelated command");
+            check(std::count(events.begin(), events.end(), "execute disconnect") == (dedicated ? 0 : 1),
+                "a failed level change must return a client to the menu and keep a dedicated server");
+
+            Reset("success");
+            cls.state = dedicated ? ca_dedicated : ca_active;
+            Cbuf_AddText((command + "\n").c_str());
+            Cbuf_Execute();
+            check(entityCallbacks == 1 && activations == 1 && sv.active, "a level change did not start its map");
+            check(std::find(events.begin(), events.end(), "execute disconnect") == events.end(),
+                "a level change ended the session");
+        }
+    }
+
+    Reset("success");
+    adjacentRestores = false;
+    Cbuf_AddText("changelevel2 fallback\n");
+    Cbuf_Execute();
+    check(activations == 0 && !sv.active && !allocation && !loadingPlaque && giActive == DLL_ACTIVE,
+        "a level whose neighbors cannot be restored stayed up");
+    check(std::count(events.begin(), events.end(), "execute disconnect") == 1, "a failed restore kept the session");
+}
+
 void Cycles() {
     Reset("archive");
     constexpr int ReloadCycles = 4;
@@ -133,6 +173,8 @@ int main(int argc, char **argv) {
         if (mode == "explicit") {
             ExplicitFailures();
             StatusLogRemoval();
+        } else if (mode == "level-change") {
+            FailedLevelChanges();
         } else if (mode == "cycles") {
             Cycles();
         } else {

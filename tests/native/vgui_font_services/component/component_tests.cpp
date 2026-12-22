@@ -221,10 +221,12 @@ void BitmapOwnership() {
     vgui::Font_Reset();
     Require(font.getTall() == 2, "bitmap borrowers also survive lookup reset");
     unsigned char invalid[18]{};
-    vgui::Font failed("Invalid bitmap", invalid, sizeof(invalid), 20, 0, 0.0f, 400,
+    vgui::Font substitute("Invalid bitmap", invalid, sizeof(invalid), 20, 0, 0.0f, 400,
         false, false, false, false);
-    Require(failed.getPlat() == nullptr && failed.getId() == -1 && Preflight() == Result::Unavailable,
-        "malformed bitmap preserves explicit failure, without successful fallback");
+    Require(substitute.getPlat() != nullptr && substitute.getId() != -1,
+        "malformed bitmap falls back to the system font, as on Windows");
+    vgui::Font named("Invalid bitmap", 20, 0, 0.0f, 400, false, false, false, false);
+    Require(named.getPlat() == substitute.getPlat(), "the fallback is the font of the same name and size");
     ReleaseScene();
 }
 
@@ -277,7 +279,8 @@ void TruncatedBitmap() {
     bytes.resize(18);
     vgui::Font font("Truncated bitmap", bytes.data(), static_cast<int>(bytes.size()), 20, 0, 0.0f, 400,
         false, false, false, false);
-    Require(font.getPlat() == nullptr && font.getId() == -1 && Preflight() == Result::Unavailable,
+    // The font falls back to a system font, which waits for its files here. A decoded bitmap would be ready.
+    Require(font.getPlat() != nullptr && font.getId() != -1 && Preflight() == Result::PendingResources,
         "truncated bitmap cannot publish a successful all-zero decoded font");
     ReleaseScene();
     constexpr unsigned char kMaximumByte = 255;
@@ -287,7 +290,7 @@ void TruncatedBitmap() {
     bytes[15] = kMaximumByte;
     vgui::Font overflow("Unrepresentable bitmap", bytes.data(), static_cast<int>(bytes.size()),
         20, 0, 0.0f, 400, false, false, false, false);
-    Require(overflow.getPlat() == nullptr && Preflight() == Result::Unavailable,
+    Require(overflow.getPlat() != nullptr && Preflight() == Result::PendingResources,
         "large header is rejected before the retained signed-int decoder allocation");
     ReleaseScene();
 }

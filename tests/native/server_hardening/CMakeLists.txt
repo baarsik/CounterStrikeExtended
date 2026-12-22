@@ -45,6 +45,6 @@ enable_testing()
 foreach(case voice reply-overflow empty-move rcon rcon-failures challenge connect-bad-ticket connect-many-unfinished
         connect-steam-refuses connect-accepted spawn names resource-lists generic-resources broadcast-command filter
         reliable-datagram user-messages light-styles bot-queries multicast pause status server-say empty-hull config-values
-        key-bindings logo-download command-flags)
+        key-bindings logo-download command-flags full-datagram full-spectator-datagram ambient-sound set-view)
     add_test(NAME ${case} COMMAND server_hardening_tests ${case})
 endforeach()
