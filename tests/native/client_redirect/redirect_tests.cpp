@@ -128,6 +128,7 @@ void SetLoadingProgressBarStatusText( const char* ) {}
 namespace {
 constexpr char PLAIN_SERVER[] = "10.0.0.1:27015";
 constexpr char PROXY[] = "10.0.0.2:27020";
+constexpr char OTHER_PROXY[] = "10.0.0.3:27020";
 
 void Require( bool condition, const char* message )
 {
@@ -144,14 +145,28 @@ void Connect( const std::string& server )
     Require( cls.state == ca_connecting && server == cls.servername, "the client does not connect" );
 }
 
-// Receives a redirect to the proxy and runs the connect command that it queues.
-void FollowRedirect()
+void ReceiveRedirectTo( const char* server )
 {
-    char message[] = "L10.0.0.2:27020";
-    queued.clear();
-    ReceiveRedirect( message );
-    Require( queued == std::string( "connect " ) + PROXY + "\n", "the redirect did not queue its connect command" );
-    Connect( PROXY );
+    std::string message = std::string( 1, S2C_REDIRECT ) + server;
+    ReceiveRedirect( message.data() );
+}
+
+// Runs the first queued connect command, as the command buffer does.
+void RunQueued( const char* server )
+{
+    const std::size_t end = queued.find( '\n' );
+    const std::size_t space = queued.find( ' ' );
+    Require( end != std::string::npos && space < end, "no command is queued" );
+    const std::string command = queued.substr( 0, space );
+    arguments = queued.substr( space + 1, end - space - 1 );
+    queued.erase( 0, end + 1 );
+    Require( command == "connect" || command == "cl_redirect", "the redirect queued another command" );
+    if ( command == "cl_redirect" ) {
+        CL_Redirect_f();
+    } else {
+        CL_Connect_f();
+    }
+    Require( cls.state == ca_connecting && !std::strcmp( cls.servername, server ), "the redirect does not connect" );
 }
 }
 
@@ -160,7 +175,8 @@ int main()
     Connect( PLAIN_SERVER );
     Require( !g_bRedirectedToProxy, "a chosen server must be a proxy" );
 
-    FollowRedirect();
+    ReceiveRedirectTo( PROXY );
+    RunQueued( PROXY );
     Require( g_bRedirectedToProxy, "the redirect's own connect lost the check for a proxy" );
     Connect( PROXY );
     Require( g_bRedirectedToProxy, "a retry of the redirect lost the check for a proxy" );
@@ -169,19 +185,35 @@ int main()
     Connect( PLAIN_SERVER );
     Require( !g_bRedirectedToProxy, "a server chosen after a failed redirect must be a proxy" );
 
-    FollowRedirect();
+    ReceiveRedirectTo( PROXY );
+    RunQueued( PROXY );
     CL_Disconnect();
     Require( !g_bRedirectedToProxy, "disconnecting kept the redirect" );
     Connect( PROXY );
     Require( !g_bRedirectedToProxy, "a server chosen after disconnecting must be a proxy" );
 
-    // An attempt that ends before the queued command runs leaves nothing to follow.
-    char message[] = "L10.0.0.2:27020";
-    ReceiveRedirect( message );
-    CL_Disconnect();
-    Connect( PROXY );
-    Require( !g_bRedirectedToProxy, "a redirect outlived its attempt" );
+    // Every redirect that arrives before the command buffer runs keeps the check.
     Connect( PLAIN_SERVER );
-    Require( !g_bRedirectedToProxy, "a redirect came back" );
+    ReceiveRedirectTo( PROXY );
+    ReceiveRedirectTo( OTHER_PROXY );
+    RunQueued( PROXY );
+    Require( g_bRedirectedToProxy, "the first of two redirects lost the check for a proxy" );
+    RunQueued( OTHER_PROXY );
+    Require( g_bRedirectedToProxy, "the second of two redirects lost the check for a proxy" );
+
+    // So does one whose attempt ends first, for example because the server also rejects the client.
+    Connect( PLAIN_SERVER );
+    ReceiveRedirectTo( PROXY );
+    CL_Disconnect();
+    RunQueued( PROXY );
+    Require( g_bRedirectedToProxy, "a rejection removed the redirect's check for a proxy" );
+
+    // A connect that the player queued before the redirect does not take its check.
+    Connect( PLAIN_SERVER );
+    ReceiveRedirectTo( PROXY );
+    Connect( PLAIN_SERVER );
+    Require( !g_bRedirectedToProxy, "a chosen server took the redirect's check for a proxy" );
+    RunQueued( PROXY );
+    Require( g_bRedirectedToProxy, "a chosen server removed the redirect's check for a proxy" );
     return EXIT_SUCCESS;
 }
