@@ -425,7 +425,10 @@ void Steam_UpdateRichPresence() {}
 bool ISteamGameServer_BUpdateUserData( uint64, const char*, uint32 ) { return true; }
 void NotifyDedicatedServerUI( const char* ) {}
 void RemoveStatusLog() {}
-void SV_WriteSpawn( sizebuf_t* ) {}
+void ReleaseEntityDLLFields( edict_t* ) {}
+void InitEntityDLLFields( edict_t* ) {}
+void SV_WriteClientdataToMessage( client_t*, sizebuf_t* ) {}
+char* Host_SaveGameDirectory() { return const_cast<char*>( "SAVE/" ); }
 void SV_CheckUpdateRate( double* ) {}
 void SV_CountPlayers( int* count ) { *count = 0; }
 void SV_PropagateCustomizations() {}
@@ -497,6 +500,7 @@ cvar_t sv_proxies = { "sv_proxies", "1", 0, 1.0f };
 vec3_t vec3_origin;
 static int EngineEndianness( int value ) { return value; }
 int ( *BigLong )( int ) = EngineEndianness;
+int ( *LittleLong )( int ) = EngineEndianness;
 
 edict_t* EDICT_NUM( int index )
 {

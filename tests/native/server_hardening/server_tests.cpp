@@ -26,6 +26,7 @@ void PF_MessageEnd_I();
 void PF_ambientsound_I(
     edict_t* entity, float* pos, const char* samp, float vol, float attenuation, int flags, int pitch );
 void PF_setview_I( const edict_t* clientEntity, const edict_t* viewEntity );
+void SV_WriteSpawn( sizebuf_t* message );
 void PF_lightstyle_I( int style, char* value );
 void QueryClientCvarValue( const edict_t* player, const char* name );
 void QueryClientCvarValue2( const edict_t* player, const char* name, int request );
@@ -76,6 +77,10 @@ void SetUp()
     sv.edicts = edicts;
     sv.max_edicts = MAX_CLIENTS + 1;
     sv.num_edicts = MAX_CLIENTS + 1;
+    static char style[] = "z";
+    for ( char*& text : sv.lightstyles ) {
+        text = style;
+    }
     sv.reliable_datagram.data = sv.reliable_datagram_buf;
     sv.reliable_datagram.maxsize = sizeof( sv.reliable_datagram_buf );
     sv.datagram.data = sv.datagram_buf;
@@ -86,6 +91,8 @@ void SetUp()
     gEntityInterface.pfnClientDisconnect = []( edict_t* ) { ++fixture::disconnects; };
     gEntityInterface.pfnClientUserInfoChanged = []( edict_t*, char* ) { ++fixture::infoChanges; };
     gEntityInterface.pfnPlayerCustomization = []( edict_t*, customization_t* ) {};
+    gEntityInterface.pfnClientPutInServer = []( edict_t* ) {};
+    gEntityInterface.pfnParmsChangeLevel = [] {};
     for ( int index = 0; index < SERVER_SLOTS; ++index ) {
         client_t& client = clients[index];
         client.resourcesneeded.pNext = &client.resourcesneeded;
@@ -321,11 +328,13 @@ void TestSpawn()
     Require( fixture::fragments.size() == 1, "a single-player client could not spawn" );
 
     svs.maxclients = SERVER_SLOTS;
+    client.spawned = 0;
     client.hasusrmsgs = 1;
     client.m_bSentNewResponse = 1;
     SV_Spawn_f();
     Require( fixture::fragments.size() == 2, "a client could not spawn" );
 
+    client.spawned = 0;
     client.hasusrmsgs = 0;
     client.m_bSentNewResponse = 0;
     fixture::SetArguments( { "spawn", std::to_string( SPAWN_COUNT - 1 ), "0" } );
@@ -575,6 +584,51 @@ void TestSetView()
     Require( client.netchan.message.cursize == 0, "a message was written before the connection" );
 }
 
+// The entity of the view change among the spawn messages, or 0 without one.
+int SpawnView()
+{
+    constexpr int SPAWN_BYTES = 4096;
+    static byte data[SPAWN_BYTES];
+    sizebuf_t message = {};
+    message.buffername = "Spawning";
+    message.data = data;
+    message.maxsize = sizeof( data );
+    SV_WriteSpawn( &message );
+
+    // The light styles end right before the view change, and the client's angles follow it.
+    const byte lastStyle[] = { svc_lightstyle, MAX_LIGHTSTYLES - 1, 'z', '\0' };
+    const byte* const begin = data;
+    const byte* const end = begin + message.cursize;
+    const byte* next = std::search( begin, end, std::begin( lastStyle ), std::end( lastStyle ) );
+    Require( next != end, "the spawn messages have no light styles" );
+    next += sizeof( lastStyle );
+    if ( *next == svc_setangle ) {
+        return 0;
+    }
+    Require( *next == svc_setview && next[3] == svc_setangle, "the view change is malformed" );
+    return next[1] | next[2] << 8;
+}
+
+void TestSpawnView()
+{
+    client_t& client = clients[0];
+    host_client = &client;
+
+    // A camera of the restored game takes over before the client connects.
+    client.active = 0;
+    client.spawned = 0;
+    client.connected = 0;
+    PF_setview_I( client.edict, &edicts[3] );
+    client.connected = 1;
+    sv.loadgame = 1;
+    Require( SpawnView() == 3, "the client was not told about the view of the restored game" );
+
+    // A new player starts with its own view, unless the game changes it while it puts the player in the server.
+    Require( SpawnView() == 0 && !client.pViewEntity, "a new player got an earlier view" );
+    gEntityInterface.pfnClientPutInServer = []( edict_t* player ) { PF_setview_I( player, &edicts[2] ); };
+    Require( SpawnView() == 2, "the view that the game chose for a new player was lost" );
+}
+
 void TestUserMessages()
 {
     const int first = RegUserMsg( "Twice", 1 );
@@ -793,7 +847,7 @@ int main( int argumentCount, char** arguments )
         { "logo-download", TestLogoDownload },
         { "command-flags", TestCommandFlags }, { "full-datagram", TestFullBroadcast },
         { "full-spectator-datagram", TestFullSpectatorDatagram }, { "ambient-sound", TestAmbientSound },
-        { "set-view", TestSetView } };
+        { "set-view", TestSetView }, { "spawn-view", TestSpawnView } };
     if ( name.rfind( "connect", 0 ) == 0 ) {
         TestConnect( name );
         return EXIT_SUCCESS;

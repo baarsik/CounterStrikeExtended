@@ -1993,6 +1993,7 @@ void PF_setview_I( const edict_t* clientEntity, const edict_t* viewEntity )
 		return;
 	client->pViewEntity = viewEntity;
     // A restored game can set the view before the local client connects, while its channel has no buffer yet.
+    // SV_WriteSpawn sends the stored view.
     if ( !client->connected ) {
         return;
     }
