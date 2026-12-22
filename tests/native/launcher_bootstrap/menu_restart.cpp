@@ -36,7 +36,7 @@ constexpr int FALSE = 0;
 struct ClientState {
     int state = 0;
     char trueaddress[sizeof("loopback")]{};
-    char servername[sizeof("localhost:27015")]{};
+    char servername[64]{};
 } cls;
 struct ServerState {
     bool active = false;
@@ -262,6 +262,21 @@ int main() {
     std::strcpy(cls.servername, "localhost:27015");
     Host_Quit_Restart_f();
     assert(std::strcmp(output, " +connect localhost:27015") == 0);
+    // The name can come from a remote redirect, so it must not add launcher arguments.
+    output[0] = '\0';
+    for (const char* unsafeName : {"localhost +exec evil.cfg", "a -game b", "\"quoted\"", "a;quit", "a\tb", " ", ""}) {
+        std::strcpy(cls.servername, unsafeName);
+        Host_Quit_Restart_f();
+        assert(output[0] == '\0');
+    }
+    std::strcpy(cls.servername, " [::1]");
+    Host_Quit_Restart_f();
+    assert(output[0] == '\0');
+    std::strcpy(cls.servername, " my-host_1.example:27015\n");
+    Host_Quit_Restart_f();
+    assert(std::strcmp(output, " +connect my-host_1.example:27015") == 0);
+    output[0] = '\0';
+    std::strcpy(cls.servername, "localhost:27015");
     const std::string suffix = " +connect localhost:27015";
     std::fill(std::begin(output), std::end(output), 'x');
     output[sizeof(output) - suffix.size()] = '\0';
@@ -307,6 +322,9 @@ int main() {
     output[0] = '\0';
     cls.state = ca_active;
     std::strcpy(cls.trueaddress, "loopback");
+    std::strcpy(cls.servername, "localhost +exec evil.cfg");
+    Host_Quit_Restart_f();
+    assert(output[0] == '\0');
     std::strcpy(cls.servername, "localhost:27015");
     nativeVideoRestart.SetRenderer(1, false);
     Host_Quit_Restart_f();

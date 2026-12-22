@@ -1151,6 +1151,11 @@ void PF_MessageEnd_I()
 	if ( gMsgDest == MSG_BROADCAST && gMsgBuffer.cursize + pBuffer->cursize > pBuffer->maxsize )
 		return;
 
+    if ( gMsgDest == MSG_ALL ) {
+        constexpr int MESSAGE_HEADER_BYTES = 2; // the type and the size of a variable length message
+        SV_ReserveReliableDatagram( gMsgBuffer.cursize + MESSAGE_HEADER_BYTES );
+    }
+
 	if ( !pBuffer->data )
 		return;
 
@@ -1692,6 +1697,12 @@ void PF_lightstyle_I( int style, char* val )
 {
 	client_t* client;
 	int j;
+
+    // The style comes from map entities.
+    if ( style < 0 || style >= MAX_LIGHTSTYLES ) {
+        Con_Printf( "PF_lightstyle_I: ignoring light style %d, the range is 0 to %d\n", style, MAX_LIGHTSTYLES - 1 );
+        return;
+    }
 
 	// change the string in sv
 	sv.lightstyles[style] = val;
@@ -2238,6 +2249,10 @@ void QueryClientCvarValue( const edict_t* player, const char* cvarName )
 		Con_Printf( "tried to QueryClientCvarValue a non-client\n" );
 		return;
 	}
+    // Bots have no channel to send a query on.
+    if ( svs.clients[index - 1].fakeclient ) {
+        return;
+    }
 	sizebuf_t* message = &svs.clients[index - 1].netchan.message;
 	MSG_WriteChar( message, svc_sendcvarvalue );
 	MSG_WriteString( message, cvarName );
@@ -2253,6 +2268,10 @@ void QueryClientCvarValue2( const edict_t* player, const char* cvarName, int req
 		Con_Printf( "tried to QueryClientCvarValue a non-client\n" );
 		return;
 	}
+    // Bots have no channel to send a query on.
+    if ( svs.clients[index - 1].fakeclient ) {
+        return;
+    }
 	sizebuf_t* message = &svs.clients[index - 1].netchan.message;
 	MSG_WriteChar( message, svc_sendcvarvalue2 );
 	MSG_WriteLong( message, requestID );

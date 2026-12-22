@@ -69,6 +69,7 @@ void Director::ShutDown()
 
 	if ( history )
 		free( history );
+    history = NULL;
 	if ( m_World )
 		m_World->RemoveListener( this );
 
@@ -98,17 +99,20 @@ void Director::RunFrame( double time )
 
 void Director::ReceiveSignal( ISystemModule* module, unsigned int signal, void* )
 {
-	if ( module->GetSerial() != m_World->GetSerial() || signal != 3 )
-		return;
-
 	if ( !m_World )
 	{
 		m_System->Printf( "Director::ReceiveSignal: world == NULL\n" );
 		return;
 	}
 
+	if ( module->GetSerial() != m_World->GetSerial() || signal != 3 )
+		return;
+
 	frame_t frame;
-	m_World->GetUncompressedFrame( m_World->GetLastFrame()->seqnr, &frame );
+    frame_t* last = m_World->GetLastFrame();
+    if (last == NULL || !m_World->GetUncompressedFrame(last->seqnr, &frame)) {
+        return;
+    }
 	AnalyseFrame( &frame );
 }
 
@@ -171,7 +175,7 @@ void Director::AnalyseFrame( frame_t* frame )
 	{
 		entity_state_t* entity = &entities[i];
 		unsigned int playerNum = entity->number - 1;
-		if ( playerNum >= maxclients )
+		if ( playerNum >= maxclients || playerNum >= MAX_DIRECTOR_PLAYERS )
 			continue;
 
 		playerData_t* player = &now->players[playerNum];
@@ -629,7 +633,7 @@ Director::worldHistory_t* Director::FindBestEvent()
 
 int Director::AddCommand( DirectorCmd* command )
 {
-	if ( command->GetType() > DRC_CMD_LAST )
+	if ( command->GetType() < DRC_CMD_START || command->GetType() > DRC_CMD_LAST )
 		return 0;
 	if ( command->GetType() == DRC_CMD_EVENT )
 	{
@@ -640,8 +644,11 @@ int Director::AddCommand( DirectorCmd* command )
 	}
 
 	DirectorCmd* copy = new DirectorCmd;
-	*copy = *command;
-	m_Commands.Add( copy, command->m_Time );
+    copy->Copy(command);
+    if (!m_Commands.Add(copy, command->m_Time)) {
+        delete copy;
+        return 0;
+    }
 	return 1;
 }
 

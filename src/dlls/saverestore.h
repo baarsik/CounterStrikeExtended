@@ -128,6 +128,28 @@ private:
 		return restore.ReadFields( #derivedClass, this, m_SaveData, ARRAYSIZE(m_SaveData) );\
 	}
 
+// Same, for classes with saved indices: the statements given last limit them once the fields are read.
+#define IMPLEMENT_SAVERESTORE_CHECKED(derivedClass, baseClass, ...) \
+    int derivedClass::Save(CSave &save) { \
+        if (!baseClass::Save(save)) { \
+            return 0; \
+        } \
+        return save.WriteFields(#derivedClass, this, m_SaveData, ARRAYSIZE(m_SaveData)); \
+    } \
+    int derivedClass::Restore(CRestore &restore) { \
+        if (!baseClass::Restore(restore)) { \
+            return 0; \
+        } \
+        const int status = restore.ReadFields(#derivedClass, this, m_SaveData, ARRAYSIZE(m_SaveData)); \
+        __VA_ARGS__; \
+        return status; \
+    }
+
+// Returns a saved index if it lies in [0, count), otherwise the fallback.
+constexpr int CheckedSavedIndex(int index, int count, int fallback) {
+    return index >= 0 && index < count ? index : fallback;
+}
+
 
 typedef enum { GLOBAL_OFF = 0, GLOBAL_ON = 1, GLOBAL_DEAD = 2 } GLOBALESTATE;
 

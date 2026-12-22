@@ -9,10 +9,16 @@
 #include <string.h>
 #include <time.h>
 
-#if !defined( _WIN32 )
-#define _snprintf snprintf
-#define _vsnprintf vsnprintf
-#endif
+namespace {
+
+// Longer tokens keep their first characters.
+void AppendToken(char* token, int& length, int capacity, int character) {
+    if (length < capacity - 1) {
+        token[length++] = static_cast<char>(character);
+    }
+}
+
+}
 
 extern "C"
 {
@@ -137,6 +143,10 @@ void COM_FileBase( char* in, char* out )
 	int count;
 
 	length = (int)strlen( in );
+    if (length == 0) {
+        *out = '\0';
+        return;
+    }
 	end = length - 1;
 	while ( end && in[end] != '.' && in[end] != '/' && in[end] != '\\' )
 		end--;
@@ -213,8 +223,7 @@ char* COM_Parse( char* data )
 				com_token[len] = '\0';
 				return data;
 			}
-			com_token[len] = (char)c;
-			len++;
+            AppendToken(com_token, len, sizeof(com_token), c);
 		}
 	}
 
@@ -228,9 +237,8 @@ char* COM_Parse( char* data )
 	len = 0;
 	for ( ;; )
 	{
-		com_token[len] = (char)c;
+        AppendToken(com_token, len, sizeof(com_token), c);
 		data++;
-		len++;
 		c = *data;
 		if ( c == '{' || c == '}' || c == '(' || c == ')' || c == '\'' || c == ',' || c == ':' )
 			break;
@@ -247,7 +255,7 @@ char* COM_VarArgs( char* format, ... )
 	va_list argptr;
 
 	va_start( argptr, format );
-	_vsnprintf( string, sizeof( string ), format, argptr );
+	vsnprintf( string, sizeof( string ), format, argptr );
 	va_end( argptr );
 	return string;
 }
@@ -308,7 +316,7 @@ char* COM_BinPrintf( unsigned char* buf, int nLen )
 	for ( i = 0; i < nLen; i++ )
 	{
 		c = buf[i];
-		_snprintf( szChunk, sizeof( szChunk ), "%02x", c );
+		snprintf( szChunk, sizeof( szChunk ), "%02x", c );
 		strncat( szReturn, szChunk, sizeof( szReturn ) - strlen( szReturn ) - 1 );
 	}
 
@@ -329,7 +337,7 @@ char* COM_FormatTime( float seconds )
 		whole = (int)seconds;
 		minutes = (int)( seconds / 60.0f );
 		secs = whole % 60;
-		_snprintf( time, sizeof( time ), "%02i:%02i", minutes, secs );
+		snprintf( time, sizeof( time ), "%02i:%02i", minutes, secs );
 	}
 	else
 	{
@@ -338,7 +346,7 @@ char* COM_FormatTime( float seconds )
 		whole = (int)remain;
 		minutes = (int)( remain / 60.0f );
 		secs = whole % 60;
-		_snprintf( time, sizeof( time ), "%02i:%2i:%02i", hours, minutes, secs );
+		snprintf( time, sizeof( time ), "%02i:%2i:%02i", hours, minutes, secs );
 	}
 	return time;
 }
@@ -499,6 +507,10 @@ void COM_DefaultExtension( char* path, char* extension )
 	char* src;
 
 	length = strlen( path );
+    if (length == 0) {
+        strcpy(path, extension);
+        return;
+    }
 	src = &path[length - 1];
 	if ( path != src )
 	{

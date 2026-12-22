@@ -12,6 +12,7 @@
 #include "protocol.h"
 #include "engine_apiproxy.h"
 #include "cmd.h"
+#include "download_name_folding.h"
 #include "net_chan_fragments.h"
 
 #include <climits>
@@ -28,6 +29,7 @@
 #define MAX_RELIABLE_FRAG_PAYLOAD 1200
 
 static_assert(netchan_fragments::StreamCount == MAX_STREAMS, "fragment validation must cover every stream");
+static_assert(netchan_fragments::MaxWaitingFiles >= 2 * MAX_RESOURCES, "a client can request the whole resource list");
 static_assert(MAX_PATH <= netchan_fragments::FilenameBytes, "file header limits must cover the filename buffer");
 
 extern cvar_t sv_lan;
@@ -45,9 +47,21 @@ cvar_t sv_filetransfercompression = { "sv_filetransfercompression", "1" };
 cvar_t sv_filetransfermaxsize = { "sv_filetransfermaxsize", "10485760" };
 
 fragbuf_t* Netchan_FindBufferById( fragbuf_t** pplist, int id, qboolean allocate );
+void Netchan_ClearFragbufs( fragbuf_t** ppbuf );
 qboolean Netchan_Validate( netchan_t* chan, qboolean* frag_message, unsigned int* fragid, int* frag_offset,
 	int* frag_length );
 void Netchan_AddBufferToList( fragbuf_t** pplist, fragbuf_t* pbuf );
+static bool Netchan_BuildFileFragments( netchan_t* chan, const char* filename, int chunksize, fragbufwaiting_t* wait );
+
+// A requested file whose fragments are not built yet. It is linked in the waiting list by its first member, whose
+// fragment count holds the marker below, and is followed by the terminated file name.
+struct waitingfile_t
+{
+    fragbufwaiting_t wait;
+    int chunksize; // Fragment size at the time of the request
+};
+
+constexpr int WAITING_FILE_FRAGMENT_COUNT = -1;
 
 /*
 ===============
@@ -177,6 +191,61 @@ void Netchan_UpdateFlow( netchan_t* chan )
 	}
 }
 
+// Tells the client that a requested file will not arrive, so that it does not wait for it. Returns false if the
+// reliable buffer has no room.
+static bool Netchan_ReportFailedTransfer( netchan_t* chan, const char* filename )
+{
+    if ( chan == &cls.netchan )
+    {
+        return true;
+    }
+
+    const int replyBytes = static_cast<int>( sizeof( byte ) + strlen( filename ) + 1 );
+    if ( !SZ_HasSpace( &chan->message, replyBytes ) )
+    {
+        return false;
+    }
+
+    MSG_WriteByte( &chan->message, svc_filetxferfailed );
+    MSG_WriteString( &chan->message, filename );
+    return true;
+}
+
+// Appends the file data of a fragment to its message. Returns false if the data cannot be read completely.
+static bool Netchan_ReadFileFragment( fragbuf_t* pbuf )
+{
+    if ( pbuf->size == 0 )
+    {
+        return true;
+    }
+
+    char compressedfilename[MAX_PATH];
+    const char* filename = pbuf->filename;
+    if ( pbuf->iscompressed )
+    {
+        snprintf( compressedfilename, sizeof( compressedfilename ), "%s.ztmp", pbuf->filename );
+        filename = compressedfilename;
+    }
+
+    FileHandle_t hfile = FS_Open( filename, "rb" );
+    if ( !hfile )
+    {
+        return false;
+    }
+
+    FS_Seek( hfile, pbuf->foffset, FILESYSTEM_SEEK_HEAD );
+    const int bytesRead =
+        FS_Read( pbuf->frag_message.data + pbuf->frag_message.cursize, pbuf->size, 1, hfile );
+    FS_Close( hfile );
+    if ( bytesRead != pbuf->size )
+    {
+        return false;
+    }
+
+    pbuf->frag_message.cursize += pbuf->size;
+    return true;
+}
+
 /*
 ===============
 Netchan_Transmit
@@ -204,8 +273,6 @@ void Netchan_Transmit( netchan_t* chan, int length, byte* data )
 	float fRate;
 	float time;
 	fragbuf_t* pbuf;
-	FileHandle_t hfile;
-	char compressedfilename[MAX_PATH];
 	flow_t* pflow;
 	flowstats_t* pstats;
 
@@ -281,6 +348,7 @@ void Netchan_Transmit( netchan_t* chan, int length, byte* data )
 				chan->frag_startpos[i] = (short)chan->reliable_length;
 		}
 
+        bool transferFailed = false;
 		for ( i = 0; i < MAX_STREAMS; i++ )
 		{
 			pbuf = chan->fragbufs[i];
@@ -294,23 +362,17 @@ void Netchan_Transmit( netchan_t* chan, int length, byte* data )
 			if ( size + chan->reliable_length >= MAX_RELIABLE_FRAG_PAYLOAD )
 				continue;
 
+            if ( pbuf->isfile && !pbuf->isbuffer && !Netchan_ReadFileFragment( pbuf ) )
+            {
+                // The file changed or vanished during the transfer.
+                Con_Printf( "Warning:  Unable to read %s, transfer stopped\n", pbuf->filename );
+                Netchan_ReportFailedTransfer( chan, pbuf->filename );
+                Netchan_ClearFragbufs( &chan->fragbufs[i] );
+                transferFailed = true;
+                continue;
+            }
+
 			chan->reliable_fragid[i] = ( (unsigned int)pbuf->bufferid << 16 ) | (unsigned short)chan->fragbufcount[i];
-
-			if ( pbuf->isfile && !pbuf->isbuffer )
-			{
-				if ( pbuf->iscompressed )
-				{
-					snprintf( compressedfilename, sizeof( compressedfilename ), "%s.ztmp", pbuf->filename );
-					hfile = FS_Open( compressedfilename, "rb" );
-				}
-				else
-					hfile = FS_Open( pbuf->filename, "rb" );
-
-				FS_Seek( hfile, pbuf->foffset, FILESYSTEM_SEEK_HEAD );
-				FS_Read( pbuf->frag_message.data + pbuf->frag_message.cursize, pbuf->size, 1, hfile );
-				pbuf->frag_message.cursize += pbuf->size;
-				FS_Close( hfile );
-			}
 
 			Q_memcpy( chan->reliable_buf + chan->reliable_length, pbuf->frag_message.data,
 				pbuf->frag_message.cursize );
@@ -324,6 +386,14 @@ void Netchan_Transmit( netchan_t* chan, int length, byte* data )
 			for ( j = i + 1; j < MAX_STREAMS; j++ )
 				chan->frag_startpos[j] += chan->frag_length[i];
 		}
+
+        if ( transferFailed && !chan->reliable_length )
+        {
+            // The stopped transfer was the only reliable payload. An empty reliable packet would not be kept until it
+            // is acknowledged, so send none and take back the sequence bit.
+            chan->reliable_sequence ^= 1;
+            send_reliable = send_resending;
+        }
 	}
 
 	// Prepare the packet header
@@ -752,17 +822,30 @@ Netchan_AddFragbufToTail
 
 ==============================
 */
-void Netchan_AddFragbufToTail( fragbufwaiting_t* wait, fragbuf_t* buf )
+// tail is the link that ends the chain. Returns the new one.
+fragbuf_t** Netchan_AddFragbufToTail( fragbufwaiting_t* wait, fragbuf_t** tail, fragbuf_t* buf )
 {
-	fragbuf_t** p;
-
 	buf->next = NULL;
 	wait->fragbufcount++;
+	*tail = buf;
+	return &buf->next;
+}
 
-	p = &wait->fragbufs;
-	while ( *p )
-		p = &( *p )->next;
-	*p = buf;
+// Adds an item to the end of a stream's waiting list
+static void Netchan_AddToWaitlist( netchan_t* chan, int stream, fragbufwaiting_t* wait )
+{
+    fragbufwaiting_t** p = &chan->waitlist[stream];
+    while ( *p )
+    {
+        p = &( *p )->next;
+    }
+    *p = wait;
+}
+
+// The file header can fill the first fragment of a small transfer. The data then starts in the next one.
+static int Netchan_FirstFragmentBytes( int bytes, int headerBytes )
+{
+    return bytes > headerBytes ? bytes - headerBytes : 0;
 }
 
 #ifdef _MSC_VER
@@ -771,29 +854,41 @@ void Netchan_AddFragbufToTail( fragbufwaiting_t* wait, fragbuf_t* buf )
 void Netchan_CreateFragments_( qboolean, netchan_t* chan, sizebuf_t* msg )
 {
 	static const char hdr[] = "BZ2";
-	char compressed[65536];
+	constexpr unsigned int MAX_COMPRESSED_BYTES = 65536;
+	char compressed[sizeof( hdr ) + MAX_COMPRESSED_BYTES];
 	unsigned int compressedSize;
+	const void* data;
 	int chunksize;
 	int remaining;
 	int bytes;
 	int bufferid;
 	unsigned int pos;
 	fragbuf_t* buf;
-	fragbufwaiting_t *wait, **p;
+	fragbuf_t** tail;
+	fragbufwaiting_t* wait;
 
 	if ( !msg->cursize )
 		return;
 
+    // The message can be shared with other clients, so the compressed copy must not replace it.
+	data = msg->data;
+	remaining = msg->cursize;
+
 	if ( memcmp( msg->data, hdr, sizeof( hdr ) ) )
 	{
 		compressedSize = msg->cursize - (int)sizeof( hdr );
-		if ( BZ2_bzBuffToBuffCompress( compressed, &compressedSize, (char*)msg->data, msg->cursize, 9, 0, 30 )
+        if ( compressedSize > MAX_COMPRESSED_BYTES )
+        {
+            compressedSize = MAX_COMPRESSED_BYTES;
+        }
+		if ( BZ2_bzBuffToBuffCompress( compressed + sizeof( hdr ), &compressedSize, (char*)msg->data, msg->cursize, 9,
+				 0, 30 )
 			 == BZ_OK )
 		{
 			Con_DPrintf( "Compressing split packet (%d -> %d bytes)\n", msg->cursize, (int)compressedSize );
-			memcpy( msg->data, hdr, sizeof( hdr ) );
-			memcpy( msg->data + sizeof( hdr ), compressed, compressedSize );
-			msg->cursize = compressedSize + sizeof( hdr );
+			memcpy( compressed, hdr, sizeof( hdr ) );
+			data = compressed;
+			remaining = compressedSize + sizeof( hdr );
 		}
 	}
 
@@ -802,8 +897,8 @@ void Netchan_CreateFragments_( qboolean, netchan_t* chan, sizebuf_t* msg )
 	wait = (fragbufwaiting_t*)Mem_ZeroMalloc( sizeof( fragbufwaiting_t ) );
 
 	pos = 0;
-	remaining = msg->cursize;
 	bufferid = 1;
+	tail = &wait->fragbufs;
 	while ( remaining > 0 )
 	{
 		bytes = remaining < chunksize ? remaining : chunksize;
@@ -814,17 +909,13 @@ void Netchan_CreateFragments_( qboolean, netchan_t* chan, sizebuf_t* msg )
 
 		// Copy in data
 		SZ_Clear( &buf->frag_message );
-		SZ_Write( &buf->frag_message, msg->data + pos, bytes );
+		SZ_Write( &buf->frag_message, static_cast<const byte*>( data ) + pos, bytes );
 		pos += bytes;
 
-		Netchan_AddFragbufToTail( wait, buf );
+		tail = Netchan_AddFragbufToTail( wait, tail, buf );
 	}
 
-	// Now add waiting list item to end of buffer queue
-	p = &chan->waitlist[FRAG_NORMAL_STREAM];
-	while ( *p )
-		p = &( *p )->next;
-	*p = wait;
+	Netchan_AddToWaitlist( chan, FRAG_NORMAL_STREAM, wait );
 }
 
 /*
@@ -870,6 +961,20 @@ void Netchan_FragSend( netchan_t* chan )
 		wait = chan->waitlist[i];
 		if ( !wait )
 			continue;
+
+        if ( wait->fragbufcount == WAITING_FILE_FRAGMENT_COUNT )
+        {
+            const waitingfile_t* file = reinterpret_cast<const waitingfile_t*>( wait );
+            const char* filename = reinterpret_cast<const char*>( file + 1 );
+            wait->fragbufcount = 0;
+            if ( !Netchan_BuildFileFragments( chan, filename, file->chunksize, wait )
+                 && !Netchan_ReportFailedTransfer( chan, filename ) )
+            {
+                // No room for the reply yet: try again when the reliable buffer has been sent.
+                wait->fragbufcount = WAITING_FILE_FRAGMENT_COUNT;
+                continue;
+            }
+        }
 
 		chan->waitlist[i] = wait->next;
 		wait->next = NULL;
@@ -951,7 +1056,8 @@ qboolean Netchan_CopyFileFragments(netchan_t* chan) {
         return FALSE;
     }
 
-    if (!customResource && (!IsSafeFileToDownload(filename) || serverActive)) {
+    if (!customResource &&
+        (!IsSafeFileToDownload(filename) || download_names::IsStartupSequenceFile(filename) || serverActive)) {
         Con_Printf("File fragment received with bad path, ignoring\n");
         Netchan_FlushIncoming(chan, FRAG_FILE_STREAM);
         return FALSE;
@@ -1106,140 +1212,154 @@ qboolean Netchan_CopyNormalFragments(netchan_t* chan) {
     return net_message.cursize > 0;
 }
 
-int Netchan_CreateFileFragments( qboolean, netchan_t* chan, char* filename )
-{
-	int chunksize;
-	int send;
-	int remaining;
-	int filesize;
-	int pos;
-	int bufferid;
-	qboolean firstfragment;
-	qboolean bCompressed;
-	char compressedfilename[MAX_PATH];
-	int32 compressedFileTime, fileTime;
-	unsigned int compressedSize;
-	char *uncompressed, *compressed;
-	FileHandle_t hfile, handle;
-	fragbuf_t* buf;
-	fragbufwaiting_t *wait, **p;
+// Opens a file that a transfer may send, or returns null. Reading a byte refuses directories, which open like files.
+static FileHandle_t Netchan_OpenTransferFile(netchan_t* chan, const char* filename) {
+    FileHandle_t handle = FS_Open(filename, "rb");
+    if (!handle) {
+        Con_Printf("Warning:  Unable to open %s for transfer\n", filename);
+        return nullptr;
+    }
 
-	chunksize = chan->pfnNetchan_Blocksize( chan->connection_status );
+    const unsigned int filesize = FS_Size(handle);
+    if (filesize > static_cast<unsigned int>(INT_MAX)
+        || static_cast<float>(filesize) > sv_filetransfermaxsize.value) {
+        FS_Close(handle);
+        Con_Printf("Warning:  File %s is too big to transfer from host %s\n", filename,
+            NET_AdrToString(chan->remote_address));
+        return nullptr;
+    }
 
-	snprintf( compressedfilename, sizeof( compressedfilename ), "%s.ztmp", filename );
+    char firstByte;
+    if (filesize > 0 && FS_Read(&firstByte, sizeof(firstByte), 1, handle) != static_cast<int>(sizeof(firstByte))) {
+        FS_Close(handle);
+        Con_Printf("Warning:  Unable to read %s for transfer\n", filename);
+        return nullptr;
+    }
+    FS_Seek(handle, 0, FILESYSTEM_SEEK_HEAD);
+    return handle;
+}
 
-	bCompressed = FALSE;
-	remaining = 0;
+// Compresses an open file into compressedFilename. Returns the compressed size, or 0 when the file does not shrink
+// or the copy cannot be stored. A file that cannot be read completely clears readable.
+static int Netchan_CompressTransferFile(FileHandle_t handle, int filesize, const char* filename,
+    const char* compressedFilename, bool& readable) {
+    char* uncompressed = static_cast<char*>(Mem_Malloc(filesize));
+    char* compressed = static_cast<char*>(Mem_Malloc(filesize));
+    unsigned int compressedSize = filesize;
+    int storedSize = 0;
 
-	compressedFileTime = FS_GetFileTime( compressedfilename );
-	fileTime = FS_GetFileTime( filename );
-	if ( compressedFileTime >= fileTime )
-	{
-		hfile = FS_Open( compressedfilename, "rb" );
-		if ( hfile )
-		{
-			remaining = FS_Size( hfile );
-			FS_Close( hfile );
-			bCompressed = TRUE;
-		}
-	}
+    readable = uncompressed && compressed && FS_Read(uncompressed, filesize, 1, handle) == filesize;
+    if (readable
+        && BZ2_bzBuffToBuffCompress(compressed, &compressedSize, uncompressed, filesize, 9, 0, 30) == BZ_OK) {
+        FileHandle_t output = FS_Open(compressedFilename, "wb");
+        if (output) {
+            Con_DPrintf("Creating compressed version of file %s (%d -> %d)\n", filename, filesize,
+                static_cast<int>(compressedSize));
+            const int written = FS_Write(compressed, compressedSize, 1, output);
+            FS_Close(output);
+            if (written == static_cast<int>(compressedSize)) {
+                storedSize = written;
+            } else {
+                // A partial copy would be used for every later transfer.
+                FS_RemoveFile(compressedFilename, nullptr);
+            }
+        }
+    }
 
-	handle = FS_Open( filename, "rb" );
-	if ( !handle )
-	{
-		Con_Printf( "Warning:  Unable to open %s for transfer\n", filename );
-		return 0;
-	}
+    Mem_Free(uncompressed);
+    Mem_Free(compressed);
+    return storedSize;
+}
 
-	filesize = FS_Size( handle );
-	if ( (float)filesize > sv_filetransfermaxsize.value )
-	{
-		FS_Close( handle );
-		Con_Printf( "Warning:  File %s is too big to transfer from host %s\n", filename,
-			NET_AdrToString( chan->remote_address ) );
-		return 0;
-	}
+// Creates the fragments of a waiting file. Returns false if the file can no longer be sent.
+static bool Netchan_BuildFileFragments(netchan_t* chan, const char* filename, int chunksize, fragbufwaiting_t* wait) {
+    char compressedFilename[MAX_PATH];
+    snprintf(compressedFilename, sizeof(compressedFilename), "%s.ztmp", filename);
 
-	if ( !bCompressed )
-	{
-		remaining = filesize;
+    FileHandle_t handle = Netchan_OpenTransferFile(chan, filename);
+    if (!handle) {
+        return false;
+    }
 
-		if ( sv_filetransfercompression.value )
-		{
-			uncompressed = (char*)Mem_Malloc( remaining );
-			compressed = (char*)Mem_Malloc( remaining );
-			compressedSize = remaining;
+    const int filesize = static_cast<int>(FS_Size(handle));
+    int compressedSize = 0;
+    if (FS_GetFileTime(compressedFilename) >= FS_GetFileTime(filename)) {
+        FileHandle_t compressedFile = FS_Open(compressedFilename, "rb");
+        if (compressedFile) {
+            compressedSize = static_cast<int>(FS_Size(compressedFile));
+            FS_Close(compressedFile);
+        }
+    }
 
-			FS_Read( uncompressed, remaining, 1, handle );
-			if ( BZ2_bzBuffToBuffCompress( compressed, &compressedSize, uncompressed, remaining, 9, 0, 30 )
-				 == BZ_OK )
-			{
-				hfile = FS_Open( compressedfilename, "wb" );
-				if ( hfile )
-				{
-					Con_DPrintf( "Creating compressed version of file %s (%d -> %d)\n", filename, remaining,
-						(int)compressedSize );
-					FS_Write( compressed, compressedSize, 1, hfile );
-					FS_Close( hfile );
+    bool readable = true;
+    if (compressedSize <= 0 && filesize > 0 && sv_filetransfercompression.value) {
+        compressedSize = Netchan_CompressTransferFile(handle, filesize, filename, compressedFilename, readable);
+    }
+    FS_Close(handle);
+    if (!readable) {
+        Con_Printf("Warning:  Unable to read %s for transfer\n", filename);
+        return false;
+    }
 
-					remaining = compressedSize;
-					bCompressed = TRUE;
-				}
-			}
+    const bool compressed = compressedSize > 0;
+    int remaining = compressed ? compressedSize : filesize;
+    int pos = 0;
+    int bufferid = 1;
+    fragbuf_t** tail = &wait->fragbufs;
+    while (remaining > 0) {
+        int send = remaining < chunksize ? remaining : chunksize;
 
-			Mem_Free( uncompressed );
-			Mem_Free( compressed );
-		}
-	}
+        fragbuf_t* buf = Netchan_AllocFragbuf();
+        buf->bufferid = bufferid++;
+        SZ_Clear(&buf->frag_message);
 
-	FS_Close( handle );
+        if (!wait->fragbufs) {
+            MSG_WriteString(&buf->frag_message, filename);
+            MSG_WriteString(&buf->frag_message, compressed ? "bz2" : "uncompressed");
+            MSG_WriteLong(&buf->frag_message, filesize);
+            send = Netchan_FirstFragmentBytes(send, buf->frag_message.cursize);
+        }
 
-	wait = (fragbufwaiting_t*)Mem_ZeroMalloc( sizeof( fragbufwaiting_t ) );
+        buf->iscompressed = compressed;
+        buf->foffset = pos;
+        buf->isfile = TRUE;
+        buf->size = send;
+        Q_strncpy_s(buf->filename, filename, sizeof(buf->filename));
 
-	pos = 0;
-	bufferid = 1;
-	firstfragment = TRUE;
-	while ( remaining > 0 )
-	{
-		send = remaining < chunksize ? remaining : chunksize;
+        pos += send;
+        remaining -= send;
+        tail = Netchan_AddFragbufToTail(wait, tail, buf);
+    }
+    return true;
+}
 
-		buf = Netchan_AllocFragbuf();
-		buf->bufferid = bufferid++;
+// Queues a file for transfer. Returns 0 if it cannot be sent. Clients request every missing file at once, so a request
+// waits as a small record, and the fragments are built when the files before it are done.
+int Netchan_CreateFileFragments(qboolean, netchan_t* chan, char* filename) {
+    int waitingFiles = 0;
+    for (const fragbufwaiting_t* wait = chan->waitlist[FRAG_FILE_STREAM]; wait; wait = wait->next) {
+        if (wait->fragbufcount == WAITING_FILE_FRAGMENT_COUNT) {
+            ++waitingFiles;
+        }
+    }
+    if (waitingFiles >= netchan_fragments::MaxWaitingFiles) {
+        Con_DPrintf("Too many files are waiting for transfer to %s\n", NET_AdrToString(chan->remote_address));
+        return 0;
+    }
 
-		SZ_Clear( &buf->frag_message );
+    FileHandle_t handle = Netchan_OpenTransferFile(chan, filename);
+    if (!handle) {
+        return 0;
+    }
+    FS_Close(handle);
 
-		// 
-		if ( firstfragment )
-		{
-			firstfragment = FALSE;
-
-			MSG_WriteString( &buf->frag_message, filename );
-			MSG_WriteString( &buf->frag_message, bCompressed ? "bz2" : "uncompressed" );
-			MSG_WriteLong( &buf->frag_message, filesize );
-
-			send -= buf->frag_message.cursize;
-		}
-
-		buf->iscompressed = bCompressed;
-		buf->foffset = pos;
-		buf->isfile = TRUE;
-		buf->size = send;
-		Q_strncpy( buf->filename, filename, sizeof( buf->filename ) - 1 );
-		buf->filename[sizeof( buf->filename ) - 1] = 0;
-
-		pos += send;
-		remaining -= send;
-
-		Netchan_AddFragbufToTail( wait, buf );
-	}
-
-	// Now add waiting list item to end of buffer queue
-	p = &chan->waitlist[FRAG_FILE_STREAM];
-	while ( *p )
-		p = &( *p )->next;
-	*p = wait;
-
-	return 1;
+    const size_t nameBytes = std::strlen(filename) + 1;
+    auto* file = static_cast<waitingfile_t*>(Mem_ZeroMalloc(static_cast<int>(sizeof(waitingfile_t) + nameBytes)));
+    file->wait.fragbufcount = WAITING_FILE_FRAGMENT_COUNT;
+    file->chunksize = chan->pfnNetchan_Blocksize(chan->connection_status);
+    std::memcpy(file + 1, filename, nameBytes);
+    Netchan_AddToWaitlist(chan, FRAG_FILE_STREAM, &file->wait);
+    return 1;
 }
 
 /*
@@ -1248,7 +1368,8 @@ Netchan_CreateFileFragmentsFromBuffer
 
 ==============================
 */
-void Netchan_CreateFileFragmentsFromBuffer(
+// Returns 0 if the buffer was not queued.
+int Netchan_CreateFileFragmentsFromBuffer(
 	qboolean, netchan_t* chan, char* filename, byte* uncompressed_pbuf, int uncompressed_size )
 {
 	int chunksize;
@@ -1261,10 +1382,27 @@ void Netchan_CreateFileFragmentsFromBuffer(
 	unsigned int size;
 	char* pbuf;
 	fragbuf_t* buf;
-	fragbufwaiting_t *wait, **p;
+	fragbuf_t** tail;
+	fragbufwaiting_t* wait;
 
-	if ( !uncompressed_size )
-		return;
+    if ( uncompressed_size <= 0 )
+    {
+        return 0;
+    }
+
+    int waitingBuffers = 0;
+    for ( const fragbufwaiting_t* queued = chan->waitlist[FRAG_FILE_STREAM]; queued; queued = queued->next )
+    {
+        if ( queued->fragbufs && queued->fragbufs->isbuffer )
+        {
+            ++waitingBuffers;
+        }
+    }
+    if ( waitingBuffers >= netchan_fragments::MaxWaitingBuffers )
+    {
+        Con_DPrintf( "Too many buffers are waiting for transfer to %s\n", NET_AdrToString( chan->remote_address ) );
+        return 0;
+    }
 
 	size = uncompressed_size;
 	pbuf = (char*)Mem_Malloc( uncompressed_size );
@@ -1287,6 +1425,7 @@ void Netchan_CreateFileFragmentsFromBuffer(
 	remaining = size;
 	pos = 0;
 	bufferid = 1;
+	tail = &wait->fragbufs;
 	firstfragment = TRUE;
 	while ( remaining > 0 )
 	{
@@ -1306,7 +1445,7 @@ void Netchan_CreateFileFragmentsFromBuffer(
 			MSG_WriteString( &buf->frag_message, bCompressed ? "bz2" : "uncompressed" );
 			MSG_WriteLong( &buf->frag_message, uncompressed_size );
 
-			send -= buf->frag_message.cursize;
+			send = Netchan_FirstFragmentBytes( send, buf->frag_message.cursize );
 		}
 
 		buf->foffset = pos;
@@ -1319,14 +1458,16 @@ void Netchan_CreateFileFragmentsFromBuffer(
 		pos += send;
 		remaining -= send;
 
-		Netchan_AddFragbufToTail( wait, buf );
+		tail = Netchan_AddFragbufToTail( wait, tail, buf );
 	}
 
-	// Now add waiting list item to end of buffer queue
-	p = &chan->waitlist[FRAG_FILE_STREAM];
-	while ( *p )
-		p = &( *p )->next;
-	*p = wait;
+    if ( bCompressed )
+    {
+        Mem_Free( pbuf );
+    }
+
+	Netchan_AddToWaitlist( chan, FRAG_FILE_STREAM, wait );
+	return 1;
 }
 
 /*

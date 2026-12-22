@@ -12,6 +12,7 @@ CIPRateLimit::CIPRateLimit() : m_IPTree( 0, TREE_START_SIZE, LessIP )
 {
 	m_iGlobalCount = 0;
 	m_lLastTime = -1;
+	m_lLastSweep = -1;
 }
 
 CIPRateLimit::~CIPRateLimit()
@@ -32,26 +33,22 @@ bool CIPRateLimit::CheckIP( netadr_t adr )
 
 	memcpy( &ip, adr.ip, sizeof( ip ) );
 
-	if ( m_IPTree.Count() > TREE_MAX_SIZE )
-	{
-		int checked = 0;
-
-		i = m_IPTree.LastInorder();
-		while ( m_IPTree.Count() > TREE_MAX_SIZE * 2 / 3 && checked < m_IPTree.MaxElement() )
-		{
-			if ( !m_IPTree.IsValidIndex( i ) || curTime - m_IPTree.Element( i ).lastTime <= TREE_EXPIRE_SECONDS
-				 || m_IPTree.Element( i ).ip == ip )
-			{
-				checked++;
-				i = m_IPTree.PrevInorder( i );
-				continue;
-			}
-
-			int prev = m_IPTree.PrevInorder( i );
-			m_IPTree.RemoveAt( i );
-			i = prev;
-		}
-	}
+    // One pass per second is enough to expire entries and keeps the cost per packet small.
+    if ( m_IPTree.Count() > TREE_MAX_SIZE && curTime != m_lLastSweep )
+    {
+        m_lLastSweep = curTime;
+        i = m_IPTree.LastInorder();
+        while ( i != m_IPTree.InvalidIndex() )
+        {
+            const int previous = m_IPTree.PrevInorder( i );
+            const iprate_s& entry = m_IPTree.Element( i );
+            if ( curTime - entry.lastTime > TREE_EXPIRE_SECONDS && entry.ip != ip )
+            {
+                m_IPTree.RemoveAt( i );
+            }
+            i = previous;
+        }
+    }
 
 	iprate_s find = {};
 	find.ip = ip;
@@ -60,11 +57,15 @@ bool CIPRateLimit::CheckIP( netadr_t adr )
 
 	if ( !m_IPTree.IsValidIndex( i ) )
 	{
-		iprate_s entry;
-		entry.ip = ip;
-		entry.lastTime = curTime;
-		entry.count = 1;
-		m_IPTree.Insert( entry );
+        // A source that finds the tree full is still counted by the global limit below.
+        if ( m_IPTree.Count() < TREE_HARD_LIMIT )
+        {
+            iprate_s entry;
+            entry.ip = ip;
+            entry.lastTime = curTime;
+            entry.count = 1;
+            m_IPTree.Insert( entry );
+        }
 	}
 	else
 	{

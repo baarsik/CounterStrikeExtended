@@ -35,6 +35,7 @@ unsigned hooks = 0;
 unsigned frees = 0;
 unsigned heapAllocations = 0;
 int allocationMode = -1;
+int allocationSize = 0;
 
 void Check(bool value, const char* message) {
     if (!value) {
@@ -87,6 +88,7 @@ void Hook(char** path, int* mode, int** length) {
 void* OtherAllocation(int mode, int size) {
     Check(size > 0 && size <= static_cast<int>(otherStorage.size()), "bounded nonheap fixture allocation");
     allocationMode = mode;
+    allocationSize = size;
     trace += 'A';
     return otherStorage.data();
 }
@@ -258,6 +260,26 @@ int main() {
         Check(output == otherStorage.data() && length == 8 && frees == 0 && heapAllocations == 0 && hooks == 1,
               "ordinary hook-selected nonheap mode behavior retained");
         Check(mode == 4 ? allocationMode == -1 : allocationMode == mode, "correct original allocator selected");
+
+        // Stock sequence groups are read up to 3 bytes past their end, so a cached file has 4 zero bytes behind it.
+        constexpr int CacheMode = 3;
+        const std::size_t padding = mode == CacheMode ? 4 : 1;
+        if (mode != 4) {
+            Check(allocationSize == static_cast<int>(sourceBytes.size() + padding), "allocation covers the padding");
+        }
+        for (std::size_t index = 0; index < padding; ++index) {
+            Check(output[sourceBytes.size() + index] == 0, "bytes behind the file are zero");
+        }
+        Check(output[sourceBytes.size() + padding] == 0xa5, "bytes behind the padding are untouched");
+
+        for (const unsigned size : {static_cast<unsigned>(INT_MAX), UINT_MAX}) {
+            Reset();
+            rewrittenMode = mode;
+            logicalBytes = size;
+            length = -93;
+            Check(!COM_LoadFile(path, HeapMode, &length) && length == 0 && trace == "HOSC" && allocationMode == -1,
+                  "a size that does not fit an int is rejected in every mode");
+        }
     }
     Reset();
     openFails = true;

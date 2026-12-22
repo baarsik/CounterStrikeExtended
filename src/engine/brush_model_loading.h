@@ -95,14 +95,20 @@ inline bool Miptex(const byte* bytes, std::size_t size) {
                                           sizeof(PackedColorVec));
 }
 
-template <class Children> bool Graph(int count, Children children) {
+// The engine walks both trees recursively. The deepest stock tree has 199 levels.
+constexpr int MaximumTreeDepth = 4096;
+
+// Returns the number of levels of the deepest tree, or 0 when there is a cycle.
+template <class Children> int GraphDepth(int count, Children children) {
     enum class Visit : byte { New, Active, Complete };
     struct Frame {
         int index;
         int child;
     };
     std::vector<Visit> visited(static_cast<std::size_t>(count), Visit::New);
+    std::vector<int> depths(static_cast<std::size_t>(count), 0);
     std::vector<Frame> stack;
+    int maximumDepth = 1;
     for (int root = 0; root < count; ++root) {
         if (visited[root] != Visit::New) {
             continue;
@@ -112,8 +118,15 @@ template <class Children> bool Graph(int count, Children children) {
         while (!stack.empty()) {
             Frame& current = stack.back();
             if (current.child == NodeChildren) {
+                const int depth = depths[current.index] + 1;
+                depths[current.index] = depth;
+                maximumDepth = (std::max)(maximumDepth, depth);
                 visited[current.index] = Visit::Complete;
                 stack.pop_back();
+                if (!stack.empty()) {
+                    int& parentDepth = depths[stack.back().index];
+                    parentDepth = (std::max)(parentDepth, depth);
+                }
                 continue;
             }
             const int child = children(current.index, current.child++);
@@ -121,7 +134,10 @@ template <class Children> bool Graph(int count, Children children) {
                 continue;
             }
             if (visited[child] == Visit::Active) {
-                return false;
+                return 0;
+            }
+            if (visited[child] == Visit::Complete) {
+                depths[current.index] = (std::max)(depths[current.index], depths[child]);
             }
             if (visited[child] == Visit::New) {
                 visited[child] = Visit::Active;
@@ -129,7 +145,7 @@ template <class Children> bool Graph(int count, Children children) {
             }
         }
     }
-    return true;
+    return maximumDepth;
 }
 
 inline const char* Check(const void* data, int fileBytes, bool blueShift) {
@@ -377,14 +393,17 @@ inline const char* Check(const void* data, int fileBytes, bool blueShift) {
             }
         }
     }
-    if (!Graph(nodes,
-               [&](int node, int side) {
-                   return Record<dnode_t>(base, lumps[LUMP_NODES], node).children[side];
-               }) ||
-        !Graph(counts[LUMP_CLIPNODES], [&](int node, int side) {
-            return Record<dclipnode_t>(base, lumps[LUMP_CLIPNODES], node).children[side];
-        })) {
+    const int nodeDepth = GraphDepth(nodes, [&](int node, int side) {
+        return Record<dnode_t>(base, lumps[LUMP_NODES], node).children[side];
+    });
+    const int clipDepth = GraphDepth(counts[LUMP_CLIPNODES], [&](int node, int side) {
+        return Record<dclipnode_t>(base, lumps[LUMP_CLIPNODES], node).children[side];
+    });
+    if (nodeDepth == 0 || clipDepth == 0) {
         return "cyclic BSP graph";
+    }
+    if (nodeDepth > MaximumTreeDepth || clipDepth > MaximumTreeDepth) {
+        return "BSP tree is too deep";
     }
     // Inline models can add leaves after the world's PVS domain (stock datacore).
     // Only non-solid leaves reachable from the world root index that world's row.

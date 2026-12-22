@@ -912,6 +912,7 @@ void CSpectatorGUI::GetPlayerLabelText( int player, wchar_t* text, int textLengt
 	{
 		wchar_t health[10];
 		_snwprintf( health, 10, L"%d", info.health );
+        health[sizeof( health ) / sizeof( health[0] ) - 1] = 0;
 		localize()->ConstructString( text, textLength, localize()->Find( "#Spec_PlayerItem_Team" ),
 			2, playerName, health );
 	}
@@ -1049,6 +1050,7 @@ void CSpectatorGUI::Update( const char*, int player, int mode, bool spectateOnly
 	{
 		char count[6];
 		_snprintf( count, sizeof( count ), "%i", spectatorCount );
+        count[sizeof( count ) - 1] = 0;
 		localize()->ConvertANSIToUnicode( count, wideName, 6 * sizeof( wchar_t ) );
 		localize()->ConstructString( text, sizeof( text ), localize()->Find( "#Spectators" ), 1, wideName );
 		wcscat( text, L" " );

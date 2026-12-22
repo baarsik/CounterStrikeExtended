@@ -18,5 +18,12 @@ it, that a following print replaces the terminator, and that bit strings longer
 than the 8192-byte buffer are truncated while the whole string and terminator are
 still consumed, so the next string stays in sync.
 
+A third executable extracts the engine's bit writer, `MSG_ReadFloat`,
+`MSG_ReadBuf` and `COM_AddExtension` bodies. Random bit sequences run against an
+independent bit list in buffers of 1 to 64 bytes: the bytes and sizes must match
+when the message fits, the overflow flag must be set when it does not, and no
+byte outside the buffer may change. The readers must report a bad read instead of
+reading past the end of the message.
+
 Configure with CMake/Ninja in Release/Debug. Set
 `CSE_MESSAGE_WRITER_SANITIZERS=ON` for the native sanitizer fixture.

@@ -96,6 +96,11 @@ float READ_FLOAT()
 		unsigned char bytes[4];
 		float value;
 	} number;
+    if ( giRead + static_cast<int>( sizeof( number.bytes ) ) > giSize )
+    {
+        giBadRead = 1;
+        return -1;
+    }
 	for ( int i = 0; i < 4; ++i )
 		number.bytes[i] = gpBuf[giRead + i];
 	giRead += 4;

@@ -103,8 +103,8 @@ qboolean CL_AddEntityToPhysList( int entIndex )
 		return FALSE;
 	}
 
-	pEnt = &cl_entities[entIndex];
-	if ( !pEnt->curstate.modelindex )
+	pEnt = CL_GetEntityIfValid( entIndex );
+	if ( !pEnt || !pEnt->curstate.modelindex || !CL_GetModelByIndex( pEnt->curstate.modelindex ) )
 		return FALSE;
 
 	CL_AddStateToEntlist( &pmove->physents[pmove->numphysent++], &pEnt->curstate );

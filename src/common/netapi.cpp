@@ -116,7 +116,7 @@ static bool StringToSockaddr( const char* string, struct sockaddr* socketAddress
 	address = (struct sockaddr_in*)socketAddress;
 	address->sin_family = AF_INET;
 	address->sin_port = 0;
-	strcpy( copy, string );
+    snprintf( copy, sizeof( copy ), "%s", string );
 
 	// strip off a trailing :port if present
 	for ( colon = copy; *colon; colon++ )

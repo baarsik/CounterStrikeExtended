@@ -137,6 +137,12 @@ int R_TriangleSpriteTexture( model_t* pSpriteModel, int frame )
 
 	VGUI2_ResetCurrentTexture();
 
+    // The model often comes from an index in a server message.
+    if ( !pSpriteModel || pSpriteModel->type != mod_sprite || !pSpriteModel->cache.data )
+    {
+        return FALSE;
+    }
+
 	pSpriteFrame = R_GetSpriteFrame( (msprite_t*)pSpriteModel->cache.data, frame );
 	if ( !pSpriteFrame )
 		return FALSE;

@@ -13,7 +13,9 @@ pointer placeholders. Nonzero legacy pointer bits are discarded on import.
 
 The current fixture covers exact fields/payloads, create, insertion at the start,
 middle and end, first/middle/last removal, duplicate add, queued duplicates and
-multiple archives, source copying, list, validate, extract and item lookup. It
+multiple archives, source copying, list, validate, extract and item lookup. A
+lump of the largest accepted size must pass the checks that delete a damaged
+archive. The fixture
 also checks all seven resource types, every truncation of the authored file,
 malformed signed offsets/counts/lengths, short reads/writes, duplicate directory
 hashes, compaction overflow and pointer-bearing native inputs. Sparse logical

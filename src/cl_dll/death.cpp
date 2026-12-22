@@ -177,9 +177,9 @@ int CHudDeathNotice :: MsgFunc_DeathMsg( const char *pszName, int iSize, void *p
 	int killer = READ_BYTE();
 	int victim = READ_BYTE();
 
-    // Both index the player arrays; a victim byte of 255 (-1) is a non-player object
+    // Both index the player arrays; a victim byte of 255 (-1) is a non-player object. A short message reads as -1.
     constexpr int NON_PLAYER_VICTIM = 255;
-    if ( killer > MAX_PLAYERS || ( victim > MAX_PLAYERS && victim != NON_PLAYER_VICTIM ) )
+    if ( killer < 0 || victim < 0 || killer > MAX_PLAYERS || ( victim > MAX_PLAYERS && victim != NON_PLAYER_VICTIM ) )
     {
         return 0;
     }

@@ -150,7 +150,8 @@ void KeyValues::AllocateValueBlock( int size )
 		m_pValue = new char[allocationSize];
 	else
 		m_pValue = keyvalues()->AllocKeyValuesMemory( size );
-	m_iAllocationSize = static_cast<short>( size );
+    // the size only tells pool blocks from heap ones when freed, so a longer value keeps the largest size
+    m_iAllocationSize = static_cast<short>( size < SHRT_MAX ? size : SHRT_MAX );
 }
 
 void KeyValues::FreeAllocatedValue()
@@ -830,7 +831,53 @@ void KeyValues::LoadFromBuffer( const char* buffer )
 		RecursiveLoadFromBuffer( &cursor );
 }
 
-void KeyValues::RecursiveLoadFromBuffer( char** buffer )
+// Nested blocks are loaded, copied and freed recursively, so a file may only nest this many keys
+constexpr int MAX_KEY_DEPTH = 256;
+
+//-----------------------------------------------------------------------------
+// Purpose: Returns the depth of the key a name creates below its parent; each
+//			'/' in the name adds a level
+//-----------------------------------------------------------------------------
+static int ChildKeyDepth( const char* name, int parentDepth )
+{
+    int depth = parentDepth + 1;
+    for ( const char* character = name; *character; ++character )
+    {
+        if ( *character == '/' )
+        {
+            ++depth;
+        }
+    }
+    return depth;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Skips the rest of a block whose opening brace has been read, with
+//			the blocks inside it
+//-----------------------------------------------------------------------------
+static void SkipBlock( char** buffer )
+{
+    int openBlocks = 1;
+    while ( openBlocks > 0 )
+    {
+        bool wasQuoted = false;
+        const char* token = ReadToken( buffer, wasQuoted );
+        if ( !token || ( !wasQuoted && !token[0] ) )
+        {
+            return;
+        }
+        if ( !wasQuoted && std::strcmp( token, "{" ) == 0 )
+        {
+            ++openBlocks;
+        }
+        else if ( !wasQuoted && std::strcmp( token, "}" ) == 0 )
+        {
+            --openBlocks;
+        }
+    }
+}
+
+void KeyValues::RecursiveLoadFromBuffer( char** buffer, int depth )
 {
 	bool wasQuoted = false;
 	for ( char* token = ReadToken( buffer, wasQuoted ); token; token = ReadToken( buffer, wasQuoted ) )
@@ -838,15 +885,23 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 		// Only unquoted braces delimit blocks, so a saved "{" or "}" string reads back as a value.
 		if ( !token[0] || ( !wasQuoted && std::strcmp( token, "}" ) == 0 ) )
 			return;
-		KeyValues* child = FindKey( token, true );
+        const int childDepth = ChildKeyDepth( token, depth );
+        KeyValues* child = childDepth <= MAX_KEY_DEPTH ? FindKey( token, true ) : nullptr;
 		const char* value = ReadToken( buffer, wasQuoted );
 		if ( !value || ( !wasQuoted && std::strcmp( value, "}" ) == 0 ) )
 			return;
 		if ( !wasQuoted && std::strcmp( value, "{" ) == 0 )
 		{
-			child->RecursiveLoadFromBuffer( buffer );
+            if ( child )
+            {
+                child->RecursiveLoadFromBuffer( buffer, childDepth );
+            }
+            else
+            {
+                SkipBlock( buffer );
+            }
 		}
-		else
+		else if ( child )
 		{
 			std::size_t size = std::strlen( value ) + 1;
 			child->FreeAllocatedValue();
@@ -998,6 +1053,10 @@ bool KeyValues::SaveToFile( IFileSystem* filesystem, const char* resourceName, c
 		for ( const char* separator = std::strchr( resourceName, '\\' ); separator;
 			separator = std::strchr( separator + 1, '\\' ) )
 		{
+            if ( std::strlen( directory ) + 1 + ( separator - component ) >= sizeof( directory ) )
+            {
+                break;
+            }
 			if ( directory[0] )
 				std::strcat( directory, "\\" );
 			std::strncat( directory, component, separator - component );

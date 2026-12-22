@@ -243,6 +243,7 @@ void Sys_Printf( char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( text, sizeof( text ), format, arguments );
 	va_end( arguments );
+    text[sizeof( text ) - 1] = '\0';
 	if ( g_bVGUI )
 	{
 		if ( g_pMainPanel )
@@ -349,6 +350,7 @@ int RunServer()
 					{
 						char command[256];
 						_snprintf( command, sizeof( command ), "%s\n", line );
+                        command[sizeof( command ) - 1] = '\0';
 						engineAPI->AddConsoleText( command );
 					}
 				}
@@ -368,6 +370,7 @@ int RunServer()
 					g_flLastStatusUpdate = now;
 					char status[256];
 					_snprintf( status, sizeof( status ), "%.1f fps %2i/%2i on %16s", fps, activePlayers, maxPlayers, map );
+                    status[sizeof( status ) - 1] = '\0';
 					console.SetStatusLine( status );
 					console.UpdateStatus();
 				}

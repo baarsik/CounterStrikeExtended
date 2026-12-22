@@ -534,6 +534,7 @@ static packetlag_t g_pLagData[NET_SOCKET_SOURCES]; // List of lag structures, if
 static int losscount[NET_SOCKET_SOURCES];
 static LONGPACKET gNetSplit;
 static int gNetSplitFlags[MAX_SPLIT_PACKETS] = { -1, -1, -1, -1, -1 };
+static netadr_t gNetSplitFrom; // Sender of the packet being assembled.
 static net_messages_t* messages[NET_SOCKET_SOURCES];
 static net_messages_t* normalqueue;
 static float gFakeLag;
@@ -687,12 +688,23 @@ qboolean NET_GetLong( char* data, int length, int* outputLength )
 	int sequence = header->sequenceNumber;
 	unsigned int packetNumber = header->packetID >> SPLIT_PACKET_NUMBER_SHIFT;
 	int packetCount = header->packetID & SPLIT_PACKET_COUNT_MASK;
-	if ( packetNumber >= MAX_SPLIT_PACKETS || packetCount > MAX_SPLIT_PACKETS )
+    if ( packetCount <= 0 || packetCount > MAX_SPLIT_PACKETS
+         || packetNumber >= static_cast<unsigned int>( packetCount ) )
 	{
 		Con_Printf( "Malformed packet number (%i)\n", packetNumber );
 		return false;
 	}
-	if ( gNetSplit.currentSequence == -1 || sequence != gNetSplit.currentSequence )
+    const bool sameSender = NET_CompareAdr( in_from, gNetSplitFrom );
+    if ( !sameSender )
+    {
+        // Parts from another address must not complete this packet.
+        for ( int& flag : gNetSplitFlags )
+        {
+            flag = -1;
+        }
+        gNetSplitFrom = in_from;
+    }
+	if ( !sameSender || gNetSplit.currentSequence == -1 || sequence != gNetSplit.currentSequence )
 	{
 		gNetSplit.currentSequence = sequence;
 		gNetSplit.splitCount = packetCount;

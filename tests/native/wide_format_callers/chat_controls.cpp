@@ -1,4 +1,5 @@
 #include "legacy_wide_format.h"
+#include "message_format.h"
 #include <array>
 #include <cstdarg>
 #include <cstdio>
@@ -142,9 +143,21 @@ int main() {
     const std::wstring longFormat(HudFormattingFixture::kCells + kArgumentCount, L'X');
     std::string narrowFormat(longFormat.size(), 'X');
     hud.Format(narrowFormat.c_str(), first, second, empty, empty);
-    for (wchar_t unit : hud.m_wCharBuf) {
-        Require(unit == L'X', "actual HUD raw exact-capacity legacy truncation retains all 512 cells");
-    }
+    Require(std::wcslen(hud.m_wCharBuf) == HudFormattingFixture::kCells - 1
+        && longFormat.compare(0, HudFormattingFixture::kCells - 1, hud.m_wCharBuf) == 0,
+        "actual HUD truncation fills the buffer up to its terminator");
+    wchar_t longChat[kChatCells + kArgumentCount]{};
+    std::wmemset(longChat, L'X', kChatCells + kArgumentCount - 1);
+    ChatFormattingFixture(result, longChat, arguments);
+    Require(std::wcslen(result) == kChatCells - 1 && std::wcsspn(result, L"X") == kChatCells - 1,
+        "actual chat truncation fills the buffer up to its terminator");
+    // A message has four arguments; more specifiers, or other types, must not read further ones.
+    wchar_t excess[]{L'%', L's', L'%', L's', L'%', L's', L'%', L's', L'%', L's', L'%', L'd', L'%', L'n', 0};
+    ChatFormattingFixture(result, excess, arguments);
+    Require(std::wcscmp(result, L"A\xd83d\xde42Z\x00e9" L"B%d%n") == 0,
+        "actual chat branch reads only its four strings");
+    hud.Format("%s%s%s%s%s%d%n", first, second, empty, empty);
+    Require(std::wcscmp(hud.m_wCharBuf, result) == 0, "actual HUD branch reads only its four strings");
     int remaining = 4;
     wchar_t append[8]{};
     Require(actual_wrappers::BufWPrintf(append, remaining, L"ABCD") == append + 3

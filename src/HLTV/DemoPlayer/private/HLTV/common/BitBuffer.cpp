@@ -3,6 +3,9 @@
 #include "HLTV/common/mem.h"
 #include "common/legacy_float_to_int.h"
 
+#include <climits>
+#include <cstddef>
+#include <cstdint>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,8 +15,6 @@
 #define kBitsPerWord		16
 #define kBitsPerLong		32
 #define kLongBytes			( kBitsPerLong / kBitsPerByte )
-
-#define kWriteSizeCheckShift	8
 
 #define kFullCircle			360.0f
 #define kCircleDegrees		360
@@ -68,17 +69,74 @@ static const unsigned int ROWBITTABLE[kBitsPerLong + 1] =
 	0xFFFFFFFFu
 };
 
-static unsigned int ReadUnalignedLong( const unsigned char* source )
-{
-	unsigned int value;
-	memcpy( &value, source, sizeof( value ) );
-	return value;
-}
+namespace {
+    constexpr std::size_t BitBufferWordBytes = sizeof(std::uint32_t);
+    static_assert(UINT_MAX == UINT32_MAX && sizeof(unsigned int) == BitBufferWordBytes,
+        "BitBuffer requires exact 32-bit unsigned int words");
 
-static void OrUnalignedLong( unsigned char* destination, unsigned int bits )
-{
-	const unsigned int value = ReadUnalignedLong( destination ) | bits;
-	memcpy( destination, &value, sizeof( value ) );
+    std::size_t StreamWordBytes(const BitBuffer& buffer, const unsigned char* position) {
+        if (buffer.data == nullptr || position == nullptr || buffer.maxSize <= 0) {
+            return 0;
+        }
+        const auto base = reinterpret_cast<std::uintptr_t>(buffer.data);
+        const auto address = reinterpret_cast<std::uintptr_t>(position);
+        if (address < base) {
+            return 0;
+        }
+        const auto offset = address - base;
+        if (offset >= static_cast<std::uintptr_t>(buffer.maxSize)) {
+            return 0;
+        }
+        const auto remaining = static_cast<std::uintptr_t>(buffer.maxSize) - offset;
+        return remaining < BitBufferWordBytes ? static_cast<std::size_t>(remaining) : BitBufferWordBytes;
+    }
+
+    std::uint32_t LoadWord(const unsigned char* source, std::size_t bytes = BitBufferWordBytes) {
+        std::uint32_t value = 0;
+        if (bytes != 0) {
+            memcpy(&value, source, bytes);
+        }
+        return value;
+    }
+
+    void StoreWord(unsigned char* destination, std::uint32_t value, std::size_t bytes = BitBufferWordBytes) {
+        if (bytes != 0) {
+            memcpy(destination, &value, bytes);
+        }
+    }
+
+    void OrStreamWord(const BitBuffer& buffer, unsigned char* position, std::uint32_t bits) {
+        const std::size_t bytes = StreamWordBytes(buffer, position);
+        StoreWord(position, LoadWord(position, bytes) | bits, bytes);
+    }
+
+    constexpr int MaxFieldBits = 32;
+
+    // A width outside this range can only come from corrupt data; zero-width fields are legal.
+    bool ValidFieldBits(int count) {
+        return count >= 0 && count <= MaxFieldBits;
+    }
+
+    bool BytesFit(const BitBuffer& buffer, int size) {
+        const std::ptrdiff_t offset = buffer.currentByte - buffer.data;
+        return size >= 0 && offset >= 0 && offset <= buffer.maxSize && size <= buffer.maxSize - offset;
+    }
+
+    bool BitsFit(const BitBuffer& buffer, int count) {
+        constexpr std::int64_t BitsPerByte = 8;
+        const std::int64_t offset = buffer.currentByte - buffer.data;
+        const std::int64_t end = offset * BitsPerByte + buffer.currentBit + count;
+        return offset >= 0 && end <= buffer.maxSize * BitsPerByte;
+    }
+
+    // A size that runs past the end leaves nothing readable; the cursor never moves backwards.
+    void ExhaustStream(BitBuffer& buffer) {
+        buffer.sizeError = true;
+        if (buffer.currentByte - buffer.data < buffer.maxSize) {
+            buffer.currentByte = buffer.data + buffer.maxSize;
+            buffer.currentBit = 0;
+        }
+    }
 }
 
 BitBuffer::BitBuffer()
@@ -264,10 +322,10 @@ void BitBuffer::EndBitMode()
 
 void BitBuffer::SkipBytes( int n )
 {
-	if ( (int)( currentByte - data ) + n > maxSize )
-	{
-		sizeError = true;
-	}
+    if (!BytesFit(*this, n)) {
+        ExhaustStream(*this);
+        return;
+    }
 
 	currentByte += n;
 }
@@ -276,6 +334,11 @@ void BitBuffer::SkipBits( int n )
 {
 	int bit;
 	int next;
+
+    if (!ValidFieldBits(n)) {
+        sizeError = true;
+        return;
+    }
 
 	if ( littleEndian )
 	{
@@ -437,6 +500,11 @@ unsigned int BitBuffer::ReadBits( int n )
 	int next;
 	unsigned int result;
 
+    if (!ValidFieldBits(n)) {
+        sizeError = true;
+        return (unsigned int)-1;
+    }
+
 	if ( littleEndian )
 	{
 		if ( currentByte - data >= maxSize )
@@ -449,15 +517,15 @@ unsigned int BitBuffer::ReadBits( int n )
 
 		if ( n + bit > kBitsPerLong )
 		{
-			first = ReadUnalignedLong( currentByte );
-			second = ReadUnalignedLong( currentByte + kLongBytes );
+            first = LoadWord(currentByte, StreamWordBytes(*this, currentByte));
+            second = LoadWord(currentByte + kLongBytes, StreamWordBytes(*this, currentByte + kLongBytes));
 			next = ( n + bit ) & kByteBitMask;
 			currentByte += kLongBytes;
 			currentBit = next;
 			return ( first >> bit ) | ( ( ROWBITTABLE[next] & second ) << ( kBitsPerLong - bit ) );
 		}
 
-		value = ROWBITTABLE[n] & ( ReadUnalignedLong( currentByte ) >> bit );
+        value = ROWBITTABLE[n] & (LoadWord(currentByte, StreamWordBytes(*this, currentByte)) >> bit);
 		next = bit + ( n & kByteBitMask );
 		currentByte += n >> kByteShift;
 
@@ -512,9 +580,14 @@ void BitBuffer::WriteBits( unsigned int bits, int n )
 		return;
 	}
 
+    if (!ValidFieldBits(n)) {
+        sizeError = true;
+        return;
+    }
+
 	if ( littleEndian )
 	{
-		if ( (int)( currentByte - data ) + ( n >> kWriteSizeCheckShift ) > maxSize )
+		if ( !BitsFit( *this, n ) )
 		{
 			sizeError = true;
 			return;
@@ -525,14 +598,14 @@ void BitBuffer::WriteBits( unsigned int bits, int n )
 
 		if ( n + bit > kBitsPerLong )
 		{
-			OrUnalignedLong( currentByte, value << bit );
-			OrUnalignedLong( currentByte + kLongBytes, value >> ( kBitsPerLong - bit ) );
+            OrStreamWord(*this, currentByte, value << bit);
+            OrStreamWord(*this, currentByte + kLongBytes, value >> (kBitsPerLong - bit));
 			currentBit = ( n + bit ) & kByteBitMask;
 			currentByte += kLongBytes;
 			return;
 		}
 
-		OrUnalignedLong( currentByte, value << bit );
+        OrStreamWord(*this, currentByte, value << bit);
 		next = currentBit + ( n & kByteBitMask );
 		currentByte += n >> kByteShift;
 
@@ -565,6 +638,10 @@ void BitBuffer::WriteSBits( int bits, int numbits )
 	int limit;
 	unsigned int magnitude;
 
+    if (numbits < 1) {
+        return;
+    }
+
 	if ( numbits < kBitsPerLong )
 	{
 		limit = ( 1 << ( numbits - 1 ) ) - 1;
@@ -588,6 +665,11 @@ int BitBuffer::ReadSBits( int numbits )
 {
 	int sign;
 	int value;
+
+    // A signed field has at least its sign bit.
+    if (numbits < 1) {
+        return 0;
+    }
 
 	sign = ReadBit();
 	value = (int)ReadBits( numbits - 1 );
@@ -674,7 +756,7 @@ bool BitBuffer::ReadBuf( int iSize, void* pbuf )
 	int offset;
 	unsigned int value;
 
-	if ( iSize + (int)( currentByte - data ) > maxSize )
+	if ( !BytesFit( *this, iSize ) )
 	{
 		sizeError = true;
 		return false;
@@ -718,7 +800,7 @@ void BitBuffer::WriteBuf( const void* buf, int iSize )
 		return;
 	}
 
-	if ( iSize + (int)( currentByte - data ) > maxSize )
+	if ( !BytesFit( *this, iSize ) )
 	{
 		sizeError = true;
 		return;
@@ -754,17 +836,17 @@ void BitBuffer::WriteBuf( BitBuffer* buf, int length )
 {
 	unsigned char* src;
 
+    if (!BytesFit(*buf, length)) {
+        ExhaustStream(*buf);
+        return;
+    }
+
 	src = buf->currentByte;
 
 	if ( src != NULL && !sizeError && length != 0 )
 	{
 		WriteBuf( (const void*)src, length );
 		src = buf->currentByte;
-	}
-
-	if ( length + (int)( src - buf->data ) > buf->maxSize )
-	{
-		buf->sizeError = true;
 	}
 
 	buf->currentByte = src + length;
@@ -792,10 +874,15 @@ void BitBuffer::WriteString( const char* s )
 	{
 		length = strlen( s );
 
-		if ( length == (size_t)-1 || sizeError )
+		if ( sizeError )
 		{
 			return;
 		}
+
+        if (length >= INT_MAX) {
+            sizeError = true;
+            return;
+        }
 
 		WriteBuf( s, (int)( length + 1 ) );
 		return;
@@ -861,15 +948,18 @@ char* BitBuffer::ReadBitString()
 	int c;
 
 	length = 0;
-	buf[0] = 0;
+	c = ReadChar();
 
-	do
-	{
-		c = ReadChar();
-		buf[length] = (char)c;
-		length++;
-	} while ( c != 0 );
+    // Consume the whole string even when it does not fit; -1 marks the end of the data.
+    while (c != 0 && c != -1) {
+        if (length < kStringBufferSize - 1) {
+            buf[length] = static_cast<char>(c);
+            ++length;
+        }
+        c = ReadChar();
+    }
 
+    buf[length] = 0;
 	return buf;
 }
 
@@ -1040,7 +1130,8 @@ float BitBuffer::ReadBitAngle( int numbits )
 	float span;
 	unsigned int bits;
 
-	span = (float)( 1 << numbits );
+    // Hosts take the shift count modulo the word size; spell that out for full-width angles.
+    span = static_cast<float>(static_cast<int>(1u << (numbits & (MaxFieldBits - 1))));
 	bits = ReadBits( numbits );
 	return (float)bits * ( kFullCircle / span );
 }

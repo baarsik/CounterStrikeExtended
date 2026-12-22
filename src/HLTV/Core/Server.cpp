@@ -16,9 +16,11 @@
 #include "HLTV/Core/DownloadURL.h"
 #include "filesystem.h"
 
+#include <cmath>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 #define ENTITY_STATE_SIZE		340
 #define DATAGRAM_SIZE			0xFAAu
@@ -47,6 +49,52 @@ static const int TE_LENGTH[128] =
 	2, 10, 14, 12, 14, 9, 5, 17, 13, 24, 9, 17, 7, 10, 19, 19,
 	12, 7, 7, 9, 16, 18, 6, 10, 13, 7, 1, 18, 15
 };
+
+// A field that crosses the end of the data reads as zero bits without an error, so check the cursor as well.
+static bool StreamOverrun(BitBuffer* stream) {
+    constexpr int BitsPerByte = 8;
+    if (stream->CurrentBit() > stream->maxSize * BitsPerByte) {
+        stream->sizeError = true;
+    }
+    return stream->sizeError;
+}
+
+// Servers send the bare name of their game directory; a path from a stream must not leave the base directory.
+static void SetSafeGameDir(char* gamedir) {
+    constexpr const char* DefaultGameDir = "valve";
+    constexpr std::size_t MaxGameDirLength = 63;
+
+    const char* name = gamedir;
+    for (const char* cursor = gamedir; *cursor != 0; ++cursor) {
+        if (*cursor == '/' || *cursor == '\\' || *cursor == ':') {
+            name = cursor + 1;
+        }
+    }
+
+    const std::size_t length = strlen(name);
+    if (length == 0 || length > MaxGameDirLength || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        strcpy(gamedir, DefaultGameDir);
+        return;
+    }
+    memmove(gamedir, name, length + 1);
+}
+
+// Text from a server ends up in logs and terminals. Colour codes and line breaks are part of normal messages.
+static std::string PrintableText(const char* text, std::size_t maxLength = std::string::npos) {
+    constexpr unsigned char FirstColourCode = 1;
+    constexpr unsigned char LastColourCode = 4;
+    constexpr unsigned char FirstPrintable = 32;
+    constexpr unsigned char Delete = 127;
+
+    std::string result;
+    for (std::size_t i = 0; i < maxLength && text[i] != 0; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(text[i]);
+        const bool allowed = (ch >= FirstPrintable && ch != Delete) || ch == '\n' || ch == '\t' ||
+            (ch >= FirstColourCode && ch <= LastColourCode);
+        result += allowed ? text[i] : ' ';
+    }
+    return result;
+}
 
 Server::Server()
 {
@@ -199,7 +247,7 @@ void Server::ParsePrint()
 	char* text;
 
 	text = instream->ReadString();
-	m_System->Printf( ">%s\n", &text[*text <= 31] );
+	m_System->Printf( ">%s\n", PrintableText( &text[*text <= 31] ).c_str() );
 }
 
 void Server::ParseSendCvarValue()
@@ -255,7 +303,10 @@ void Server::ParseVoiceInit()
 	start = instream->currentByte;
 	codec = instream->ReadString();
 	quality = instream->ReadByte();
-	length = (int)strlen( codec ) + 2;
+	length = (int)( instream->currentByte - start );
+    if (StreamOverrun(instream)) {
+        return;
+    }
 
 	if ( state == SERVER_CONNECTED )
 	{
@@ -325,7 +376,7 @@ void Server::ParseCenterPrint()
 	}
 
 	if ( *text != 0 )
-		m_System->DPrintf( ">>%s\n", text );
+		m_System->DPrintf( ">>%s\n", PrintableText( text ).c_str() );
 }
 
 void Server::ParseDeltaPacketEntities()
@@ -334,11 +385,16 @@ void Server::ParseDeltaPacketEntities()
 	int from;
 
 	count = instream->ReadShort();
-    // Errorf stops the proxy but returns, so leave before the entity buffer is cleared past its end
-	if ( count > MAX_PACKET_ENTITIES )
+    // A count outside the frame must not reach the entity buffer; it is -1 at the end of the data.
+	if ( count < 0 || count > MAX_PACKET_ENTITIES )
     {
-		m_System->Errorf( "Server::ParsePacketEntities: entnum>MAX_PACKET_ENTITIES.\n" );
+		m_System->Printf( "WARNING! Server::ParseDeltaPacketEntities: bad entity count %i.\n", count );
         instream->sizeError = true;
+        return;
+    }
+
+	from = instream->ReadByte();
+    if (instream->sizeError) {
         return;
     }
 
@@ -348,7 +404,6 @@ void Server::ParseDeltaPacketEntities()
 	frame.entities = entityBuffer;
 	memset( entityBuffer, 0, (size_t)frame.entitiesSize );
 
-	from = instream->ReadByte();
 	if ( !m_World->UncompressEntitiesFromStream( &frame, instream, SeqNrMap[from] ) )
 		instream->sizeError = true;
 }
@@ -378,15 +433,19 @@ void Server::ParseVoiceData()
 
 	sender = instream->ReadByte();
 	size = instream->ReadShort();
+    const unsigned char* samples = instream->currentByte;
+	instream->SkipBytes( size );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	if ( !isVoiceBlocking && state > SERVER_CONNECTED )
 	{
 		voiceData.WriteByte( svc_voicedata );
 		voiceData.WriteByte( sender );
 		voiceData.WriteShort( size );
-		voiceData.WriteBuf( instream->currentByte, size );
+		voiceData.WriteBuf( samples, size );
 	}
-
-	instream->SkipBytes( size );
 }
 
 void Server::ParseWeaponAnim()
@@ -399,6 +458,11 @@ void Server::ParseSetAngle()
 	unsigned char* start;
 
 	start = instream->currentByte;
+	instream->SkipBytes( 6 );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	if ( state == SERVER_CONNECTED )
 	{
 		m_World->AddSignonData( svc_setangle, start, 6 );
@@ -412,8 +476,6 @@ void Server::ParseSetAngle()
 		unreliableData.WriteByte( svc_setangle );
 		unreliableData.WriteBuf( start, 6 );
 	}
-
-	instream->SkipBytes( 6 );
 }
 
 void Server::ParseAddAngle()
@@ -421,6 +483,11 @@ void Server::ParseAddAngle()
 	unsigned char* start;
 
 	start = instream->currentByte;
+	instream->SkipBytes( 2 );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	if ( state == SERVER_CONNECTED )
 	{
 		m_World->AddSignonData( svc_addangle, start, 2 );
@@ -434,8 +501,6 @@ void Server::ParseAddAngle()
 		unreliableData.WriteByte( svc_addangle );
 		unreliableData.WriteBuf( start, 2 );
 	}
-
-	instream->SkipBytes( 2 );
 }
 
 void Server::ParseSpawnStaticSound()
@@ -443,6 +508,11 @@ void Server::ParseSpawnStaticSound()
 	unsigned char* start;
 
 	start = instream->currentByte;
+	instream->SkipBytes( 14 );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	if ( state == SERVER_CONNECTED )
 	{
 		m_World->AddSignonData( svc_spawnstaticsound, start, 14 );
@@ -456,8 +526,6 @@ void Server::ParseSpawnStaticSound()
 		unreliableData.WriteByte( svc_spawnstaticsound );
 		unreliableData.WriteBuf( start, 14 );
 	}
-
-	instream->SkipBytes( 14 );
 }
 
 void Server::ParseParticle()
@@ -465,9 +533,13 @@ void Server::ParseParticle()
 	unsigned char* start;
 
 	start = instream->currentByte;
+	instream->SkipBytes( 11 );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	unreliableData.WriteByte( svc_particle );
 	unreliableData.WriteBuf( start, 11 );
-	instream->SkipBytes( 11 );
 }
 
 void Server::ParseVersion()
@@ -496,7 +568,9 @@ void Server::ParseNewUserMsg()
 	if ( size == 255 )
 		size = -1;
 
-	instream->ReadBuf( 16, name );
+    if (!instream->ReadBuf(16, name)) {
+        return;
+    }
 	name[16] = 0;
 	m_System->DPrintf( "Adding user message:%s(%i).\n", name, number );
 	m_World->AddUserMessage( number, size, name );
@@ -515,7 +589,9 @@ void Server::ParseUpdateUserInfo()
 	slot = instream->ReadByte();
 	userId = instream->ReadLong();
 	info = instream->ReadString();
-	instream->ReadBuf( 16, hashedcdkey );
+    if (!instream->ReadBuf(sizeof(hashedcdkey), hashedcdkey) || StreamOverrun(instream)) {
+        return;
+    }
 	m_World->UpdatePlayer( slot, (int)userId, info, hashedcdkey );
 
 	if ( state == SERVER_CONNECTED )
@@ -539,7 +615,7 @@ void Server::ParseRestore()
 
 	instream->SkipString();
 	count = instream->ReadByte();
-	for ( i = 0; i < count; i++ )
+	for ( i = 0; i < count && !instream->sizeError; i++ )
 		instream->SkipString();
 }
 
@@ -548,6 +624,13 @@ void Server::ParseTime()
 	float time;
 
 	time = instream->ReadFloat();
+    if (StreamOverrun(instream)) {
+        return;
+    }
+    // Frames are ordered by time, so keep the last usable one.
+    if (!std::isfinite(time)) {
+        time = m_Time;
+    }
 	m_Time = time;
 	frame.time = time;
 }
@@ -576,10 +659,14 @@ void Server::ParsePings()
 
 	instream->StartBitMode();
 	start = instream->currentByte;
-	while ( instream->ReadBit() != 0 )
+	while ( instream->ReadBit() > 0 )
 		instream->ReadBits( 24 );
 
 	instream->EndBitMode();
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	consumed = (int)( instream->currentByte - start );
 	unreliableData.WriteByte( svc_pings );
 	unreliableData.WriteBuf( start, consumed );
@@ -593,18 +680,15 @@ void Server::ParseTempEntity()
 
 	start = instream->currentByte;
 	type = instream->ReadByte();
-	if ( type > 127 )
-	{
-		m_System->Errorf( "Server::ParseTempEntity:type >= TE_MAX.\n" );
-		return;
-	}
+    constexpr int TempEntityTypes = sizeof(TE_LENGTH) / sizeof(TE_LENGTH[0]);
+    constexpr int InvalidTempEntity = -2;
+    if (type < 0 || type >= TempEntityTypes || TE_LENGTH[type] == InvalidTempEntity) {
+        m_System->Printf("WARNING! Server::ParseTempEntity: invalid type %i.\n", type);
+        instream->sizeError = true;
+        return;
+    }
 
 	length = TE_LENGTH[type];
-	if ( length == -2 )
-	{
-		m_System->Errorf( "Server::ParseTempEntity:invalid type %i.\n", type );
-		return;
-	}
 
 	if ( length == -1 )
 	{
@@ -642,6 +726,10 @@ void Server::ParseTempEntity()
 	{
 		instream->SkipBytes( TE_LENGTH[type] );
 	}
+
+    if (StreamOverrun(instream)) {
+        return;
+    }
 
 	if ( state == SERVER_CONNECTED )
 	{
@@ -715,6 +803,10 @@ void Server::ParseSound()
 		instream->ReadBits( 8 );
 
 	instream->EndBitMode();
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	consumed = (int)( instream->currentByte - start );
 	unreliableData.WriteByte( svc_sound );
 	unreliableData.WriteBuf( start, consumed );
@@ -729,7 +821,7 @@ void Server::ParseEvent()
 	frame.events = instream->currentByte;
 	count = instream->ReadBits( 5 );
 	frame.eventnum = count;
-	for ( i = 0; i < count; i++ )
+	for ( i = 0; i < count && !instream->sizeError; i++ )
 	{
 		instream->SkipBits( 10 );
 		if ( instream->ReadBit() != 0 )
@@ -741,6 +833,13 @@ void Server::ParseEvent()
 	}
 
 	instream->EndBitMode();
+    if (StreamOverrun(instream)) {
+        frame.events = NULL;
+        frame.eventnum = 0;
+        frame.eventsSize = 0;
+        return;
+    }
+
 	frame.eventsSize = (unsigned int)( instream->currentByte - frame.events );
 }
 
@@ -757,6 +856,10 @@ void Server::ParseEventReliable()
 		instream->SkipBits( 16 );
 
 	instream->EndBitMode();
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	consumed = (int)( instream->currentByte - start );
 	reliableData.WriteByte( svc_event_reliable );
 	reliableData.WriteBuf( start, consumed );
@@ -810,6 +913,9 @@ void Server::ParseMoveVars()
 	movevars.skyvec_z = instream->ReadFloat();
 	strncpy( movevars.skyName, instream->ReadString(), 31 );
 	movevars.skyName[31] = 0;
+    if (StreamOverrun(instream)) {
+        return;
+    }
 	m_World->SetMoveVars( &movevars );
 }
 
@@ -846,8 +952,16 @@ void Server::ParseClientData()
 
 	instream->StartBitMode();
 	delta = 0;
-	if ( instream->ReadBit() != 0 )
-		delta = SeqNrMap[instream->ReadByte()];
+	if ( instream->ReadBit() > 0 )
+    {
+        const int sequence = instream->ReadByte();
+        if (!instream->sizeError) {
+            delta = SeqNrMap[sequence];
+        }
+    }
+    if (instream->sizeError) {
+        return;
+    }
 
 	m_World->ParseClientData( instream, delta, &clientData, &m_ClientDataStruct );
 	instream->EndBitMode();
@@ -943,9 +1057,13 @@ void Server::ParseSetView()
 	}
 
 	start = instream->currentByte;
+	instream->SkipBytes( 2 );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	reliableData.WriteByte( svc_setview );
 	reliableData.WriteBuf( start, 2 );
-	instream->SkipBytes( 2 );
 }
 
 void Server::ParsePacketEntities()
@@ -953,9 +1071,9 @@ void Server::ParsePacketEntities()
 	int count;
 
 	count = instream->ReadShort();
-	if ( count > MAX_PACKET_ENTITIES )
+	if ( count < 0 || count > MAX_PACKET_ENTITIES )
 	{
-		m_System->Printf( "ERROR! Server::ParsePacketEntities: entnum>MAX_PACKET_ENTITIES.\n" );
+		m_System->Printf( "ERROR! Server::ParsePacketEntities: bad entity count %i.\n", count );
 		instream->sizeError = true;
 		return;
 	}
@@ -998,7 +1116,7 @@ void Server::ParseFileTransferFailed()
 
 	name = instream->ReadString();
 	if ( name != NULL && *name != 0 )
-		m_System->Printf( "WARNING! Downloading \"%s\" failed.\n", name );
+		m_System->Printf( "WARNING! Downloading \"%s\" failed.\n", PrintableText( name ).c_str() );
 	else
 		m_System->Printf( "WARNING! Server::ParseFileTransferFailed: empty filename.\n" );
 }
@@ -1030,7 +1148,10 @@ void Server::ParseIntermission()
 		if ( state == SERVER_RUNNING )
 			state = SERVER_INTERMISSION;
 		else
-			m_System->Errorf( "Server::SetState: not valid state (%i -> %i).\n", state, SERVER_INTERMISSION );
+        {
+            m_System->Printf("WARNING! Server::ParseIntermission: invalid during signon.\n");
+            return;
+        }
 	}
 
 	if ( !IsDemoFile() )
@@ -1190,7 +1311,7 @@ char* Server::GetStatusLine()
 
 void Server::ParseInfo( BitBuffer* stream, bool detailed )
 {
-	serverinfo_t info;
+    serverinfo_t info{};
 
 	strncpy( info.address, serverChannel.GetTargetAddress()->ToBaseString(), sizeof( info.address ) - 1 );
 	info.address[sizeof( info.address ) - 1] = 0;
@@ -1291,7 +1412,7 @@ void Server::AcceptRejection( char* reason )
 		return;
 	}
 
-	m_System->Printf( "Connection rejected: %s\n", reason );
+	m_System->Printf( "Connection rejected: %s\n", PrintableText( reason ).c_str() );
 	SetState( SERVER_DISCONNECTED );
 	ScheduleAutoRetry();
 }
@@ -1668,15 +1789,24 @@ void Server::ParseDirector()
 
 	start = instream->currentByte;
 	length = instream->ReadByte();
+	instream->SkipBytes( length );
+    if (StreamOverrun(instream)) {
+        return;
+    }
+
 	if ( m_Director != NULL )
 	{
-		cmd.ReadFromStream( instream );
+        // Clients step over a command by its length, so it must not read past that either.
+        BitBuffer payload(start + 1, static_cast<unsigned int>(length));
+        if (!cmd.ReadFromStream(&payload) || payload.sizeError) {
+            m_System->DPrintf("WARNING! Server::ParseDirector: ignoring an invalid command.\n");
+            return;
+        }
 		cmd.SetTime( m_Time );
 		m_Director->AddCommand( &cmd );
 		return;
 	}
 
-	instream->SkipBytes( length );
 	if ( state == SERVER_CONNECTED )
 	{
 		m_World->AddSignonData( svc_director, start, length + 1 );
@@ -1841,7 +1971,8 @@ void Server::ParseDisconnect()
 
 	reason = instream->ReadString();
 	if ( reason != NULL && *reason != 0 )
-		m_System->Printf( "Dropped from %s (%s).\n", serverChannel.GetTargetAddress()->ToString(), reason );
+		m_System->Printf( "Dropped from %s (%s).\n", serverChannel.GetTargetAddress()->ToString(),
+			PrintableText( reason ).c_str() );
 	else
 		m_System->Printf( "Dropped from %s.\n", serverChannel.GetTargetAddress()->ToString() );
 
@@ -1928,7 +2059,7 @@ bool Server::ProcessConnectionlessMessage( NetAddress* from, BitBuffer* stream )
 		return true;
 	case 'l':
 		text = params.GetLine();
-		m_System->Printf( ">%s\n", text + 1 );
+		m_System->Printf( ">%s\n", PrintableText( text + 1 ).c_str() );
 		return true;
 	case 'm':
 		ParseInfo( stream, true );
@@ -2106,20 +2237,23 @@ void Server::ParseResourceList()
 		resource.ucFlags = (unsigned char)instream->ReadBits( 3 );
 		if ( ( resource.ucFlags & RES_CUSTOM ) != 0 )
 			instream->ReadBitData( resource.rgucMD5_hash, 16 );
-		if ( instream->ReadBit() != 0 )
+		if ( instream->ReadBit() > 0 )
 			instream->ReadBitData( resource.rguc_reserved, 32 );
+        if (StreamOverrun(instream)) {
+            break;
+        }
 		if ( strncmp( "gfx/temp/", resource.szFileName, 9 ) != 0 )
 			m_World->AddResource( &resource );
 	}
 
 	m_System->Printf( "Added %i resources.\n", total );
-	if ( instream->ReadBit() != 0 )
+	if ( instream->ReadBit() > 0 )
 	{
 		if ( !IsDemoFile() )
 			m_System->Printf( "WARNING: HLTV proxy doesn't support file consistency check.\n"
 				"WARNING: Disable mp_consistency on server." );
 
-		while ( instream->ReadBit() != 0 )
+		while ( instream->ReadBit() > 0 )
 		{
 			if ( instream->ReadBit() != 0 )
 				instream->ReadBits( 5 );
@@ -2169,6 +2303,10 @@ bool Server::ParseUserMessage( int cmd )
 	}
 
 	instream->SkipBytes( size );
+    if (StreamOverrun(instream)) {
+        return false;
+    }
+
 	if ( state == SERVER_CONNECTED )
 	{
 		m_World->AddSignonData( (unsigned char)cmd, start, stored );
@@ -2183,15 +2321,20 @@ bool Server::ParseUserMessage( int cmd )
 		userMessages.WriteBuf( start, stored );
 	}
 
+    // The text follows two header bytes; its terminator can be missing.
+    constexpr int TextOffset = 2;
+    const std::size_t textLength = stored > TextOffset ? static_cast<std::size_t>(stored - TextOffset) : 0;
+    const char* text = reinterpret_cast<const char*>(start) + TextOffset;
+
 	if ( strcmp( msg->szName, "SayText" ) == 0 )
 	{
-		m_System->Printf( "%s\n", start + 2 );
+		m_System->Printf( "%s\n", PrintableText( text, textLength ).c_str() );
 		return true;
 	}
 
 	if ( strcmp( msg->szName, "TextMsg" ) == 0 )
 	{
-		m_System->DPrintf( "%s\n", start + 2 );
+		m_System->DPrintf( "%s\n", PrintableText( text, textLength ).c_str() );
 		return true;
 	}
 
@@ -2218,7 +2361,8 @@ void Server::ProcessMessage( unsigned int seqNr )
 		return;
 
 	frame.seqnr = seqNr;
-	while ( state != SERVER_DISCONNECTED )
+    // A redirect leaves the connected states; the rest of its message belongs to the old connection.
+	while ( IsConnected() )
 	{
 		if ( instream->sizeError )
 		{
@@ -2246,8 +2390,6 @@ void Server::ProcessMessage( unsigned int seqNr )
 		}
 
 		( this->*handler )();
-		if ( state == SERVER_DISCONNECTED )
-			break;
 	}
 
 	if ( frame.entitynum == 0 )
@@ -2351,6 +2493,11 @@ void Server::ParseServerinfo()
 		instream->SkipBytes( skip );
 		instream->SkipBytes( 16 );
 	}
+
+    if (StreamOverrun(instream)) {
+        return;
+    }
+    SetSafeGameDir(gamedir);
 
 	m_World->SetServerInfo( (int)protocol, m_ServerCRC, clientdllmd5, maxclients, playernum,
 		gametype, gamedir, m_HostName, levelname );
@@ -2458,12 +2605,12 @@ void Server::SetGameDirectory( const char* defaultDir, const char* gameDir )
 	if ( gameDir != NULL && strcasecmp( gameDir, defaultDir ) != 0 )
 	{
 		base = m_System->COM_GetBaseDir();
-		sprintf( temp, "%s/%s", base, gameDir );
+		snprintf( temp, sizeof( temp ), "%s/%s", base, gameDir );
 		m_FileSystem->AddSearchPath( temp, "GAME" );
 	}
 
 	base = m_System->COM_GetBaseDir();
-	sprintf( temp, "%s/%s", base, defaultDir );
+	snprintf( temp, sizeof( temp ), "%s/%s", base, defaultDir );
 	m_FileSystem->AddSearchPath( temp, "DEFAULTGAME" );
 	base = m_System->COM_GetBaseDir();
 	m_FileSystem->AddSearchPath( base, "ROOT" );

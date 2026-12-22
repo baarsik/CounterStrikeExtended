@@ -4,9 +4,12 @@
 #include "HLTV/common/mem.h"
 #include "HLTV/common/munge.h"
 #include "common/IBaseSystem.h"
+#include "engine/net_chan_fragments.h"
 
 #include <bzlib.h>
 
+#include <algorithm>
+#include <memory>
 #include <new>
 #include <cstring>
 #include <cstdint>
@@ -20,6 +23,57 @@
 #define NETCHAN_SEQUENCE_MASK				( NETCHAN_FRAGMENT_FLAG - 1u )
 #define NETCHAN_ACKNOWLEDGEMENT_MASK		( NETCHAN_RELIABLE_FLAG - 1u )
 #define NETCHAN_CONNECTIONLESS_SEQUENCE		( ~0u )
+
+namespace {
+
+constexpr int NormalStream = 0;
+constexpr int FileStream = 1;
+
+// Bytes of one outgoing fragment, including the file name in front of the first one.
+constexpr int OutgoingFragmentBytes = 256;
+// A fragment's number and the stream's count are 16-bit wire fields.
+constexpr int MaximumOutgoingFragments = 0xffff;
+
+constexpr unsigned char CompressionMarker[] = {'B', 'Z', '2', 0};
+
+// Returns the marker, for files the original size, and the compressed data; or nothing when that is not smaller.
+std::unique_ptr<unsigned char[]> CompressStream(char* source, int size, int stream, int& compressedBytes) {
+    const int header = static_cast<int>(sizeof(CompressionMarker))
+        + (stream == FileStream ? static_cast<int>(sizeof(int)) : 0);
+    if (size <= header) {
+        return nullptr;
+    }
+
+    std::unique_ptr<unsigned char[]> result(new (std::nothrow) unsigned char[static_cast<std::size_t>(size)]);
+    unsigned int dataBytes = static_cast<unsigned int>(size - header);
+    if (!result || BZ2_bzBuffToBuffCompress(reinterpret_cast<char*>(result.get()) + header, &dataBytes, source,
+        static_cast<unsigned int>(size), 9, 0, 30) != BZ_OK) {
+        return nullptr;
+    }
+
+    std::memcpy(result.get(), CompressionMarker, sizeof(CompressionMarker));
+    if (stream == FileStream) {
+        std::memcpy(result.get() + sizeof(CompressionMarker), &size, sizeof(size));
+    }
+    compressedBytes = static_cast<int>(dataBytes) + header;
+    return result;
+}
+
+// Every fragment must lie inside the packet and fit its buffer before any channel state changes.
+bool ValidFragments(const bool (&present)[2], const unsigned int (&ids)[2], const int (&offsets)[2],
+    const int (&lengths)[2], int payloadStart, int packetSize) {
+    constexpr int BufferBytes = static_cast<int>(sizeof(NetChannel::fragbuf_t::data));
+    static_assert(NormalStream == 0 && FileStream == 1 && netchan_fragments::StreamCount == 2,
+        "streams match the shared header checks");
+    const int streams[] = {present[NormalStream], present[FileStream]};
+    // Neither end of a broadcast receives real files here, so both use the tighter upload limit.
+    constexpr bool ServerReceiving = true;
+    return lengths[NormalStream] <= BufferBytes && lengths[FileStream] <= BufferBytes
+        && netchan_fragments::ValidateHeaders(streams, ids, offsets, lengths, payloadStart, packetSize,
+            ServerReceiving);
+}
+
+}
 
 static void ZeroFragmentState( NetChannel* channel )
 {
@@ -448,7 +502,7 @@ void NetChannel::AddBufferToList( fragbuf_t** pplist, fragbuf_t* pbuf )
 
 		if ( ( (unsigned int)pbuf->bufferId >> 16 ) < ( (unsigned int)next->bufferId >> 16 ) )
 		{
-			pbuf->next = next->next;
+			pbuf->next = next;
 			prev->next = pbuf;
 			return;
 		}
@@ -485,6 +539,9 @@ NetChannel::fragbuf_t* NetChannel::FindBufferById( fragbuf_t** pplist, int id, b
 		return NULL;
 
 	created = (fragbuf_t*)Mem_ZeroMalloc( sizeof( fragbuf_t ) );
+    if (created == NULL) {
+        return NULL;
+    }
 	created->bufferId = id;
 	created->next = NULL;
 	if ( pplist == NULL )
@@ -511,7 +568,7 @@ NetChannel::fragbuf_t* NetChannel::FindBufferById( fragbuf_t** pplist, int id, b
 
 		if ( ( (unsigned int)next->bufferId >> 16 ) > want )
 		{
-			created->next = next->next;
+			created->next = next;
 			prev->next = created;
 			return created;
 		}
@@ -609,7 +666,6 @@ bool NetChannel::CreateFragmentsFromFile( char* fileName )
 
 bool NetChannel::CreateFragmentsFromBuffer( void* buffer, int size, int streamtype, char* filename )
 {
-	int header;
 	fragbufwaiting_t* wait;
 	fragbufwaiting_t** tail;
 	int bufferId;
@@ -623,41 +679,35 @@ bool NetChannel::CreateFragmentsFromBuffer( void* buffer, int size, int streamty
 		return true;
 	}
 
-	if ( size == 0 )
+	if ( size <= 0 )
 		return true;
 
-	{
-		char compressed[65536];
-		unsigned int compressedSize;
+    const std::size_t nameBytes = filename != NULL ? strlen(filename) + 1 : 0;
+    if (nameBytes > OutgoingFragmentBytes) {
+        m_System->DPrintf("WARNING! NetChannel::CreateFragmentsFromBuffer: file name too long.\n");
+        return false;
+    }
 
-		header = 4;
-		compressedSize = (unsigned int)( size - 4 );
-		if ( streamtype == 1 )
-			compressedSize = (unsigned int)( size - 8 );
+    // The caller may share its buffer with other clients, so the compressed form gets its own.
+    const unsigned char* source = static_cast<const unsigned char*>(buffer);
+    int compressedBytes = 0;
+    const std::unique_ptr<unsigned char[]> compressed =
+        CompressStream(static_cast<char*>(buffer), size, streamtype, compressedBytes);
+    if (compressed) {
+        m_System->DPrintf("Compressing split packet (%d -> %d bytes)\n", size, compressedBytes);
+        source = compressed.get();
+        size = compressedBytes;
+    }
 
-		if ( BZ2_bzBuffToBuffCompress( compressed, &compressedSize, (char*)buffer,
-				(unsigned int)size, 9, 0, 30 ) == BZ_OK )
-		{
-			unsigned char* out;
-
-			m_System->DPrintf( "Compressing split packet (%d -> %d bytes)\n", size, compressedSize );
-			out = (unsigned char*)buffer;
-			out[0] = 'B';
-			out[1] = 'Z';
-			out[2] = '2';
-			out[3] = 0;
-			if ( streamtype == 1 )
-			{
-				*(int*)( out + 4 ) = size;
-				header = 8;
-			}
-
-			memcpy( out + header, compressed, compressedSize );
-			size = (int)compressedSize + header;
-		}
-	}
+    if (size / OutgoingFragmentBytes >= MaximumOutgoingFragments) {
+        m_System->DPrintf("WARNING! NetChannel::CreateFragmentsFromBuffer: %d bytes are too large.\n", size);
+        return false;
+    }
 
 	wait = (fragbufwaiting_t*)Mem_ZeroMalloc( sizeof( fragbufwaiting_t ) );
+    if (wait == NULL) {
+        return false;
+    }
 	bufferId = 1;
 	pos = 0;
 	left = size;
@@ -665,41 +715,40 @@ bool NetChannel::CreateFragmentsFromBuffer( void* buffer, int size, int streamty
 
 	while ( left > 0 )
 	{
-		int chunk;
 		fragbuf_t* frag;
-		unsigned int advance;
 
-		chunk = 256;
-		if ( left <= 256 )
-			chunk = left;
+        int chunk = std::min(left, OutgoingFragmentBytes);
+        int advance = chunk;
 
 		frag = (fragbuf_t*)Mem_ZeroMalloc( sizeof( fragbuf_t ) );
 		if ( frag == NULL )
 		{
 			m_System->Printf( "NetChannel::CreateFragmentsFromBuffer:Couldn't allocate fragbuf_t\n" );
+            ClearFragbufs(&wait->fragbufs);
 			free( wait );
 			return false;
 		}
 
-		advance = (unsigned int)chunk;
 		if ( firstFragment && filename != NULL )
 		{
-			unsigned int nameBytes;
-
-			nameBytes = (unsigned int)strlen( filename ) + 1;
-			memcpy( frag->data, filename, nameBytes );
-			advance = (unsigned int)chunk - nameBytes;
-			memcpy( frag->data + nameBytes, (unsigned char*)buffer + pos, advance );
+            const int prefix = static_cast<int>(nameBytes);
+            // Little data behind a long name: the name still goes out whole.
+            if (chunk < prefix) {
+                chunk = prefix + std::min(left, OutgoingFragmentBytes - prefix);
+            }
+            advance = chunk - prefix;
+            memcpy(frag->data, filename, nameBytes);
+            memcpy(frag->data + prefix, source + pos, static_cast<std::size_t>(advance));
 			firstFragment = false;
 		}
 		else
 		{
-			memcpy( frag->data, (unsigned char*)buffer + pos, (size_t)chunk );
+            memcpy(frag->data, source + pos, static_cast<std::size_t>(chunk));
 		}
 
 		frag->size = chunk;
-		left -= (int)advance;
-		pos += (int)advance;
+        left -= advance;
+        pos += advance;
 		frag->bufferId = bufferId;
 		frag->isfile = filename != NULL;
 		frag->isbuffer = true;
@@ -754,11 +803,9 @@ void NetChannel::CopyNormalFragments()
 		buf = next;
 	}
 
-    // Split packets that were compressed start with this four-byte marker.
-    constexpr unsigned char CompressionHeader[] = { 'B', 'Z', '2', 0 };
-    constexpr unsigned int CompressionHeaderSize = sizeof(CompressionHeader);
+    constexpr unsigned int CompressionHeaderSize = sizeof(CompressionMarker);
     payload = packet->data.data;
-    if (total >= CompressionHeaderSize && std::memcmp(payload, CompressionHeader, CompressionHeaderSize) == 0) {
+    if (total >= CompressionHeaderSize && std::memcmp(payload, CompressionMarker, CompressionHeaderSize) == 0) {
         // Matches the engine's limit for one reassembled message.
         constexpr unsigned int MaxUncompressedBytes = 65536;
         char uncompressed[MaxUncompressedBytes];
@@ -813,6 +860,7 @@ bool NetChannel::CopyFileFragments()
 		free( buf );
 		buf = next;
 	}
+    incomingbufs[1] = NULL;
 
 	filecontent.Reset();
 	strncpy( filename, filecontent.ReadString(), 4095 );
@@ -821,15 +869,12 @@ bool NetChannel::CopyFileFragments()
 	if ( filename[0] == 0 )
 	{
 		m_System->Printf( "File fragment received with no filename\n" );
-		FlushIncoming( 1 );
 	}
 	else if ( strstr( filename, ".." ) != NULL )
 	{
 		m_System->Printf( "File fragment received with relative path, ignoring\n" );
-		FlushIncoming( 1 );
 	}
 
-	incomingbufs[1] = NULL;
 	return false;
 }
 
@@ -866,10 +911,13 @@ bool NetChannel::CheckForCompletion( int stream, int intotalbuffers )
 	if ( count != intotalbuffers )
 		return false;
 
-	if ( stream == 0 )
+    if (stream == NormalStream) {
 		CopyNormalFragments();
-	else if ( stream == 1 )
-		m_System->Printf( "TODO! NetChannel::CheckForCompletion: create file from fragments.\n" );
+    } else if (stream == FileStream) {
+        // Received files are not supported; release the fragments so the next file starts clean.
+        m_System->DPrintf("TODO! NetChannel::CheckForCompletion: create file from fragments.\n");
+        ClearFragbufs(&incomingbufs[stream]);
+    }
 
 	return true;
 }
@@ -885,11 +933,7 @@ void NetChannel::OutOfBandPrintf( const char* format, ... )
 
 	*(int*)string = -1;
 	va_start( argptr, format );
-#ifdef _WIN32
-	_vsnprintf( string + 4, 4033, format, argptr );
-#else
 	vsnprintf( string + 4, 4033, format, argptr );
-#endif
 	va_end( argptr );
 	data.SkipBytes( (int)strlen( string ) );
 	sock->SendPacket( &remote_address, data.data, data.CurrentSize() );
@@ -1126,6 +1170,10 @@ void NetChannel::ProcessIncoming( unsigned char* data, int size )
 	fragLength[0] = 0;
 	fragLength[1] = 0;
 
+    if (size < static_cast<int>(sizeof(raw))) {
+        return;
+    }
+
 	raw = message.ReadLong();
 	if ( raw == NETCHAN_CONNECTIONLESS_SEQUENCE )
 	{
@@ -1143,6 +1191,11 @@ void NetChannel::ProcessIncoming( unsigned char* data, int size )
 
 	if ( !isConnected )
 		return;
+
+    // The owner closes a crashed channel on its next frame; nothing behind the failure is usable.
+    if (crashed || size < static_cast<int>(sizeof(raw) + sizeof(ack))) {
+        return;
+    }
 
 	ack = message.ReadLong();
 	COM_UnMunge2( message.data + 8, size - 8, (unsigned char)raw );
@@ -1164,6 +1217,13 @@ void NetChannel::ProcessIncoming( unsigned char* data, int size )
 				fragLength[stream] = message.ReadShort();
 			}
 		}
+
+        if (message.sizeError || !ValidFragments(fragMessage, fragId, fragOffset, fragLength,
+            message.CurrentSize(), message.maxSize)) {
+            m_System->DPrintf("NetChannel::ProcessIncoming: invalid fragment header from %s\n",
+                remote_address.ToString());
+            return;
+        }
 	}
 
 	seq = raw & NETCHAN_SEQUENCE_MASK;

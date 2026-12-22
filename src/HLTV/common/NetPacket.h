@@ -10,10 +10,10 @@ public:
 	NetAddress		address;
 	BitBuffer		data;
 
-	double			time;
-	bool			connectionless;
-	unsigned int	seqnr;
-	bool			hasReliableData;
+	double			time = 0.0;
+	bool			connectionless = false;
+	unsigned int	seqnr = 0;
+	bool			hasReliableData = false;
 };
 
 #endif

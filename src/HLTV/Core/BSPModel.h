@@ -52,7 +52,7 @@ private:
 	bool LoadEdges( lump_t* l );
 	bool LoadFromBuffer( unsigned int* buffer, int length, const char* name );
 	bool FailLoad( unsigned int* buffer );
-	bool LoadLeafs( lump_t* l );
+	bool LoadLeafs( lump_t* l, int visibilityBytes );
 	bool LoadNodes( lump_t* l );
 	bool LoadVisibility( lump_t* l );
 	bool LoadPlanes( lump_t* l );
@@ -60,7 +60,7 @@ private:
 	bool LoadTexinfo( lump_t* l );
 	bool LoadClipnodes( lump_t* l );
 	bool LoadMarksurfaces( lump_t* l );
-	bool LoadFaces( lump_t* l );
+	bool LoadFaces( lump_t* l, int lightingBytes );
 	bool LoadLighting( lump_t* l );
 	bool LoadEntities( lump_t* l );
 	bool LoadSurfedges( lump_t* l );
@@ -78,6 +78,7 @@ private:
 	void DecompressPVS( unsigned char* in, unsigned char* decompressed, int byteCount );
 	unsigned char* DecompressVis( unsigned char* in );
 	void SetParent( mnode_t* node, mnode_t* parent );
+	void DropTruncatedVisibility( int length, int leafRecords );
 
 	// Matches the engine's visible-leaf limit, MAX_MAP_LEAFS in src/engine/bspfile.h (ValveSoftware/halflife#12).
 	static constexpr int MaximumVisibleLeaves = 16384;

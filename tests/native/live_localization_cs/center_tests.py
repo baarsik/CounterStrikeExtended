@@ -12,6 +12,7 @@ s=(root/'src/cstrike/cl_dll/hud_vgui2print.cpp').read_text(encoding='latin1')
 body=''.join(function(s,x) for x in ('void CHudVGUI2Print::RefreshLanguage(', 'void CHudVGUI2Print::FormatCenterMessage(', 'void CHudVGUI2Print::CaptureTextMessageSources(', 'void CHudVGUI2Print::VGUI2LocalizeArg('))
 h=r'''
 #include "localization_message_snapshot.h"
+#include "message_format.h"
 #include <cassert>
 #include <cstring>
 #include <cwchar>
@@ -115,5 +116,5 @@ int main() {
 }
 '''
 (out/'center.cpp').write_text(h)
-subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(root/'src/public'),str(out/'center.cpp'),'-o',str(out/'center')],check=True)
+subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(root/'src/public'),'-I',str(root/'src/cstrike/cl_dll'),str(out/'center.cpp'),'-o',str(out/'center')],check=True)
 subprocess.run([str(out/'center')],check=True)

@@ -9,6 +9,9 @@ class DirectorCmd
 public:
 	DirectorCmd();
 	virtual ~DirectorCmd();
+    // m_Data owns its bytes; duplicate a command with Copy.
+    DirectorCmd(const DirectorCmd&) = delete;
+    DirectorCmd& operator=(const DirectorCmd&) = delete;
 
 	bool GetEventData( int& entity1, int& entity2, int& flags );
 	bool GetModeData( int& mode );

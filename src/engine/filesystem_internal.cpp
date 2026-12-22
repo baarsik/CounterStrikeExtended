@@ -332,11 +332,11 @@ void FS_Unlink( const char* fileName )
 {
 	char localPath[512];
 
-	FS_GetLocalPath( fileName, localPath, sizeof( localPath ) );
+    if (!FS_GetLocalPath(fileName, localPath, sizeof(localPath))) {
+        return;
+    }
 #if defined( _WIN32 )
-	int res = _unlink( localPath );
-	ASSERT_AT( res == 0, 289 );
-	( void )res;
+	(void)_unlink( localPath );
 #else
 	unlink( localPath );
 #endif
@@ -351,10 +351,13 @@ void FS_Rename(const char* originalName, const char* newName) {
 #if defined(_WIN32)
     char newPath[512];
     strcpy(newPath, localPath);
-    char* cut = strstr(newPath, originalName);
-    ASSERT_AT(cut != nullptr, 303);
-    *cut = '\0';
-    strcat(newPath, newName);
+    // The relative name is the tail of the local path; only its separators can differ.
+    const size_t pathLength = strlen(newPath);
+    const size_t nameLength = strlen(originalName);
+    if (nameLength > pathLength || pathLength - nameLength + strlen(newName) >= sizeof(newPath)) {
+        return;
+    }
+    strcpy(newPath + pathLength - nameLength, newName);
 #ifdef _MSC_VER
 #pragma warning(suppress: 6031)
 #endif

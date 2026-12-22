@@ -2,8 +2,11 @@
 
 #include "common/ObjectList.h"
 #include "HLTV/common/INetSocket.h"
+#include "HLTV/common/NetAddress.h"
 
 #include <stddef.h>
+#include <memory>
+#include <vector>
 #ifdef _WIN32
 #include <winsock2.h>
 #endif
@@ -12,7 +15,6 @@ class INetChannel;
 class INetwork;
 class Network;
 class IBaseSystem;
-class NetAddress;
 class NetPacket;
 struct sockaddr;
 
@@ -36,6 +38,18 @@ public:
 		char	buffer[4010];
 	};
 
+    static constexpr int MaximumSplitPackets = 5;
+
+    // Reassembly state of one sender. Senders with a channel each have their own.
+    struct SplitAssembly {
+        SplitAssembly();
+        void Restart(NetAddress* newSender);
+
+        NetAddress sender;
+        LONGPACKET packet;
+        int receivedSequence[MaximumSplitPackets];
+    };
+
 	NetSocket();
 	virtual ~NetSocket() override;
 
@@ -58,7 +72,10 @@ public:
 
 	int DrainChannels();
 	int DispatchIncoming();
-	int GetLong( unsigned char* pData, int size );
+    int GetLong(unsigned char* pData, int size, NetAddress* from);
+    INetChannel* FindChannel(NetAddress* address);
+    SplitAssembly* FindSplitAssembly(NetAddress* from);
+    bool QueuePacket(NetPacket* packet);
 	int ReceivePacketIntern( NetAddress* fromHost );
 	void UpdateStats( double time );
 	int SendLong( const char* pData, int len, int flags, const sockaddr* to, int tolen );
@@ -77,9 +94,11 @@ public:
 	Network*		m_Network = NULL;
 	IBaseSystem*	m_System = NULL;
 
-	LONGPACKET		netSplitPacket{};
+    SplitAssembly m_SharedSplit;
+    std::vector<std::unique_ptr<SplitAssembly>> m_ChannelSplits;
 	int				netSplitSequenceNumber = 0;
-	int				netSplitFlags[5]{};
+    // The last datagram was consumed without a result, so more may be waiting behind it.
+    bool m_DatagramDropped = false;
 
 	int				m_BytesIn = 0;
 	int				m_BytesOut = 0;

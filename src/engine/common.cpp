@@ -1216,6 +1216,13 @@ int MSG_ReadLong()
 float MSG_ReadFloat()
 {
 	int previousCount = msg_readcount;
+	std::uint32_t count = static_cast<std::uint32_t>( previousCount ) + sizeof( std::int32_t );
+    if ( static_cast<int>( count ) > net_message.cursize )
+    {
+        msg_badread = 1;
+        return 0.0f;
+    }
+
 	const byte* data = net_message.data + previousCount;
 	std::uint32_t lowByte = data[0];
 	std::uint32_t lowerByte = data[1];
@@ -1223,7 +1230,6 @@ float MSG_ReadFloat()
 	std::uint32_t highByte = data[3];
 	std::uint32_t bits =
 		lowByte | ( lowerByte << CHAR_BIT ) | ( upperByte << ( CHAR_BIT * 2 ) ) | ( highByte << ( CHAR_BIT * 3 ) );
-	std::uint32_t count = static_cast<std::uint32_t>( previousCount ) + sizeof( std::int32_t );
 	msg_readcount = static_cast<int>( count );
 	int decodedBits = LittleLong( static_cast<int>( bits ) );
 	float value;
@@ -1256,7 +1262,7 @@ int MSG_ReadBuf( int size, void* buffer )
 {
 	int previousCount = msg_readcount;
 	std::uint32_t count = static_cast<std::uint32_t>( previousCount ) + static_cast<std::uint32_t>( size );
-	if ( static_cast<int>( count ) > net_message.cursize )
+	if ( size < 0 || static_cast<int>( count ) < previousCount || static_cast<int>( count ) > net_message.cursize )
 	{
 		msg_badread = 1;
 		return MESSAGE_READ_ERROR;
@@ -1454,6 +1460,12 @@ std::uint32_t MSG_ReadBits( int numbits )
 
 int MSG_ReadSBits( int numBits )
 {
+    // A delta description from the network can ask for a signed field without any bits.
+    if ( numBits < 1 )
+    {
+        return 0;
+    }
+
 	int negative = MSG_ReadOneBit();
 	std::uint32_t magnitude = MSG_ReadBits( numBits - 1 );
 	return static_cast<int>( negative ? 0u - magnitude : magnitude );
@@ -1604,6 +1616,13 @@ qboolean MSG_IsBitWriting()
 	return bfwrite.pbuf != NULL;
 }
 
+// The space for the last bytes of a message is reserved only after they are written, so every store is checked here.
+// SZ_GetSpace still does the accounting and reports the overflow.
+static bool IsBitOutputInBounds( const byte* output )
+{
+    return output < bfwrite.pbuf->data + bfwrite.pbuf->maxsize;
+}
+
 void MSG_WriteOneBit( int value )
 {
 	int bit = bfwrite.nCurOutputBit;
@@ -1617,27 +1636,37 @@ void MSG_WriteOneBit( int value )
 	byte* output = bfwrite.pOutByte;
 	if ( !( bfwrite.pbuf->flags & FSB_OVERFLOWED ) )
 	{
-		if ( value )
-			*output |= static_cast<byte>( BITTABLE[bit] );
-		else
-			*output &= static_cast<byte>( INVBITTABLE[bit] );
+        if ( IsBitOutputInBounds( output ) )
+        {
+            if ( value )
+            {
+                *output |= static_cast<byte>( BITTABLE[bit] );
+            }
+            else
+            {
+                *output &= static_cast<byte>( INVBITTABLE[bit] );
+            }
+        }
 		++bfwrite.nCurOutputBit;
 	}
 }
 
-static void MergeBitOutputWord( std::uint32_t data )
+// Stores the bits after those already in the current byte. Only the bytes these bits reach are touched.
+static void StoreOutputBits( std::uint32_t data, int numBits )
 {
-	std::uint32_t mask = ROWBITTABLE[bfwrite.nCurOutputBit];
-	byte* output = bfwrite.pOutByte;
-	std::uint32_t word;
-	std::memcpy( &word, output, sizeof( word ) );
-	word &= mask;
-	std::memcpy( output, &word, sizeof( word ) );
-	output = bfwrite.pOutByte;
-	std::uint32_t shifted = data << bfwrite.nCurOutputBit;
-	std::memcpy( &word, output, sizeof( word ) );
-	word |= shifted;
-	std::memcpy( output, &word, sizeof( word ) );
+    const std::uint32_t endBit =
+        static_cast<std::uint32_t>( bfwrite.nCurOutputBit ) + static_cast<std::uint32_t>( numBits );
+    const std::uint32_t touchedBytes = ( endBit + CHAR_BIT - 1 ) / CHAR_BIT;
+    std::uint64_t bits = static_cast<std::uint64_t>( data ) << bfwrite.nCurOutputBit;
+    std::uint32_t keptBits = ROWBITTABLE[bfwrite.nCurOutputBit];
+    byte* output = bfwrite.pOutByte;
+    for ( std::uint32_t index = 0; index < touchedBytes && IsBitOutputInBounds( output ); ++index )
+    {
+        *output = static_cast<byte>( ( *output & keptBits ) | static_cast<std::uint32_t>( bits & UCHAR_MAX ) );
+        keptBits = 0;
+        bits >>= CHAR_BIT;
+        ++output;
+    }
 }
 
 void MSG_WriteBits( std::uint32_t data, int numBits )
@@ -1659,17 +1688,9 @@ void MSG_WriteBits( std::uint32_t data, int numBits )
 		SZ_GetSpace( bfwrite.pbuf, advancedBytes + static_cast<int>( sizeof( std::uint32_t ) ) );
 		if ( bfwrite.pbuf->flags & FSB_OVERFLOWED )
 			return;
-		MergeBitOutputWord( data );
-		unsigned int spillShift = BITS_PER_WORD - bfwrite.nCurOutputBit;
+        StoreOutputBits( data, numBits );
 		bfwrite.nCurOutputBit = remainingBits;
 		bfwrite.pOutByte += sizeof( std::uint32_t );
-		std::uint32_t spill = data >> spillShift;
-		std::uint32_t word = 0;
-		std::memcpy( bfwrite.pOutByte, &word, sizeof( word ) );
-		byte* output = bfwrite.pOutByte;
-		std::memcpy( &word, output, sizeof( word ) );
-		word |= spill;
-		std::memcpy( output, &word, sizeof( word ) );
 	}
 	else
 	{
@@ -1679,7 +1700,7 @@ void MSG_WriteBits( std::uint32_t data, int numBits )
 		SZ_GetSpace( bfwrite.pbuf, static_cast<int>( wholeBytes ) + advancedBytes );
 		if ( bfwrite.pbuf->flags & FSB_OVERFLOWED )
 			return;
-		MergeBitOutputWord( data );
+        StoreOutputBits( data, numBits );
 		if ( remainingBits == 0 )
 			remainingBits = CHAR_BIT;
 		bfwrite.pOutByte += static_cast<int>( wholeBytes );
@@ -1689,10 +1710,15 @@ void MSG_WriteBits( std::uint32_t data, int numBits )
 
 void MSG_EndBitWriting( sizebuf_t* )
 {
-	if ( bfwrite.pbuf->flags & FSB_OVERFLOWED )
-		return;
-	*bfwrite.pOutByte &= static_cast<byte>( UCHAR_MAX >> ( CHAR_BIT - bfwrite.nCurOutputBit ) );
-	SZ_GetSpace( bfwrite.pbuf, 1 );
+    if ( !( bfwrite.pbuf->flags & FSB_OVERFLOWED ) )
+    {
+        if ( IsBitOutputInBounds( bfwrite.pOutByte ) )
+        {
+            *bfwrite.pOutByte &= static_cast<byte>( UCHAR_MAX >> ( CHAR_BIT - bfwrite.nCurOutputBit ) );
+        }
+        SZ_GetSpace( bfwrite.pbuf, 1 );
+    }
+    // Reset after an overflow too: MSG_WriteVec3Coord takes a set buffer as a bit write in progress.
 	bfwrite.nCurOutputBit = 0;
 	bfwrite.pOutByte = nullptr;
 	bfwrite.pbuf = nullptr;
@@ -1700,6 +1726,11 @@ void MSG_EndBitWriting( sizebuf_t* )
 
 void MSG_WriteSBits( int data, int numbits )
 {
+    if ( numbits < 1 )
+    {
+        return;
+    }
+
 	if ( numbits < static_cast<int>( BITS_PER_WORD ) )
 	{
 		int limit = static_cast<int>( ( 1u << ( numbits - 1 ) ) - 1u );
@@ -1900,9 +1931,11 @@ byte* COM_LoadFile( char* path, int usehunk, int* pLength )
 	if ( !file )
 		return nullptr;
 
+    // Animation spans in stock sequence groups look up to 3 bytes past the end of the cached file.
+    constexpr int CachedFilePaddingBytes = 4;
+    const int terminatorBytes = usehunk == LOADFILE_CACHE ? CachedFilePaddingBytes : 1;
     const unsigned int fileBytes = FS_Size(file);
-    constexpr unsigned int MaximumHeapFileBytes = static_cast<unsigned int>(INT_MAX - 1);
-    if (usehunk == LOADFILE_HEAP && fileBytes > MaximumHeapFileBytes) {
+    if (fileBytes > static_cast<unsigned int>(INT_MAX - terminatorBytes)) {
         FS_Close(file);
         return nullptr;
     }
@@ -1925,7 +1958,7 @@ byte* COM_LoadFile( char* path, int usehunk, int* pLength )
 		buffer = static_cast<byte*>( Hunk_TempAlloc( length + 1 ) );
 		break;
 	case LOADFILE_CACHE:
-		buffer = static_cast<byte*>( Cache_Alloc( loadcache, length + 1, base ) );
+		buffer = static_cast<byte*>( Cache_Alloc( loadcache, length + terminatorBytes, base ) );
 		break;
 	case LOADFILE_STACK:
 		if ( length + 1 <= loadsize )
@@ -1943,7 +1976,7 @@ byte* COM_LoadFile( char* path, int usehunk, int* pLength )
 	if ( !buffer )
 		Sys_Error( "COM_LoadFile: not enough space for %s", path );
 
-	buffer[length] = '\0';
+    std::memset(buffer + length, 0, static_cast<std::size_t>(terminatorBytes));
     if (usehunk == LOADFILE_HEAP) {
         if (FS_Read(buffer, length, 1, file) != length) {
             FS_Close(file);
@@ -2321,20 +2354,27 @@ void COM_AddExtension( char* path, const char* extension, int size )
 {
 	if ( !path || !extension || size <= 0 )
 		return;
+    const std::size_t pathLength = std::strlen( path );
+    if ( pathLength >= static_cast<std::size_t>( size ) )
+    {
+        return;
+    }
 	const char* suffix = extension;
 	if ( *suffix == '.' )
 		++suffix;
 	if ( Q_strcmp( COM_FileExtension( path ), suffix ) == 0 )
 		return;
-	if ( *extension != '.' )
-		std::strncat( path, ".", size - 1 );
-	std::strncat( path, extension, size - 1 );
+    std::snprintf( path + pathLength, static_cast<std::size_t>( size ) - pathLength, ".%s", suffix );
 }
 
 void COM_CopyFileChunk( FileHandle_t destination, FileHandle_t source, int size )
 {
 	constexpr int FILE_COPY_BUFFER_BYTES = 1024;
 	byte buffer[FILE_COPY_BUFFER_BYTES];
+    if ( size <= 0 )
+    {
+        return;
+    }
 	while ( size > FILE_COPY_BUFFER_BYTES )
 	{
 		FS_Read( buffer, sizeof( buffer ), 1, source );
@@ -2464,9 +2504,6 @@ void COM_ExtendedExplainDisconnection( qboolean print, const char* format, ... )
 void MSG_WriteUsercmd( sizebuf_t* buffer, usercmd_t* to, usercmd_t* from )
 {
 	delta_t** ppdesc = DELTA_LookupRegistration( const_cast<char*>( "usercmd_t" ) );
-#if ( defined( HL25_HW_ENGINE ) || defined( CSE_DEDICATED_ENGINE ) ) && defined( _WIN32 )
-	ASSERT_AT( ppdesc && *ppdesc, 871 );
-#endif
 	MSG_StartBitWriting( buffer );
 	DELTA_WriteDelta( reinterpret_cast<byte*>( from ), reinterpret_cast<byte*>( to ), 1, *ppdesc, nullptr );
 	MSG_EndBitWriting( buffer );

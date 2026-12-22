@@ -654,7 +654,10 @@ qboolean PM_AddToTouched(pmtrace_t tr, vec3_t impactvelocity)
 	VectorCopy( impactvelocity, tr.deltavelocity );
 
 	if (pmove->numtouch >= MAX_PHYSENTS)
+    {
 		pmove->Con_DPrintf("Too many entities were touched!\n");
+        return false;	// touchindex is full
+    }
 
 	pmove->touchindex[pmove->numtouch++] = tr;
 	return true;
@@ -3349,7 +3352,7 @@ void PM_Move ( struct playermove_s *ppmove, int server )
 
 int PM_GetVisEntInfo( int ent )
 {
-	if ( ent >= 0 && ent <= pmove->numvisent )
+	if ( ent >= 0 && ent <= pmove->numvisent && ent < MAX_PHYSENTS )
 	{
 		return pmove->visents[ ent ].info;
 	}
@@ -3358,7 +3361,7 @@ int PM_GetVisEntInfo( int ent )
 
 int PM_GetPhysEntInfo( int ent )
 {
-	if ( ent >= 0 && ent <= pmove->numphysent)
+	if ( ent >= 0 && ent <= pmove->numphysent && ent < MAX_PHYSENTS )
 	{
 		return pmove->physents[ ent ].info;
 	}

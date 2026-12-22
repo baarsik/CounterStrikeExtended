@@ -1244,7 +1244,7 @@ void HPAK_Validate_f()
 			entry->resource.nDownloadSize / 1024.0f, szFileName );
 
 		nDataSize = entry->nFileLength;
-		if ( nDataSize < 1 || nDataSize >= MAX_HASHPAK_LUMP_SIZE )
+		if ( nDataSize < 1 || nDataSize > MAX_HASHPAK_LUMP_SIZE )
 		{
 			Con_Printf( "Unable to MD5 hash data, size invalid:  %i\n", nDataSize );
 			continue;
@@ -1351,9 +1351,9 @@ void HPAK_Extract_f()
 			entry->resource.nDownloadSize / 1024.0f, szFileName );
 
 		nDataSize = entry->nFileLength;
-		if ( nDataSize < 1 || nDataSize >= MAX_HASHPAK_LUMP_SIZE )
+		if ( nDataSize < 1 || nDataSize > MAX_HASHPAK_LUMP_SIZE )
 		{
-			Con_Printf( "Unable to extract data, size invalid:  %s\n", nDataSize );
+			Con_Printf( "Unable to extract data, size invalid:  %i\n", nDataSize );
 			continue;
 		}
 
@@ -1489,7 +1489,7 @@ void HPAK_ValidatePak( const char* fullpakname )
 		entry = &directory.p_rgEntries[i];
 
 		nDataSize = entry->nFileLength;
-		if ( nDataSize < 1 || nDataSize >= MAX_HASHPAK_LUMP_SIZE )
+		if ( nDataSize < 1 || nDataSize > MAX_HASHPAK_LUMP_SIZE )
 		{
 			Mem_Free( directory.p_rgEntries );
 			Con_Printf( "Mismatched data in HPAK file %s, deleting\n", fullpakname );

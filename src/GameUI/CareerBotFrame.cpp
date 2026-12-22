@@ -245,7 +245,8 @@ void CBotButton::SetImgTexture( int num, const char* filename )
 	if ( (unsigned int)num >= IMAGE_MAX )
 		return;
 
-	strcpy( m_szImgTexture[num], filename );
+    strncpy( m_szImgTexture[num], filename, sizeof( m_szImgTexture[num] ) - 1 );
+    m_szImgTexture[num][sizeof( m_szImgTexture[num] ) - 1] = 0;
 	if ( m_bImgUploaded[num] )
 		ForceImgReload( num );
 	else
@@ -380,7 +381,8 @@ void CBotButton::SetCharacter( const CCareerCharacter* character )
 		m_pText[TEXT_POINTS]->SetFont( scheme->GetFontEx( scheme->GetResourceString( "BotPointsFont" ),
 				IsProportional(), IsHDProportional() ) );
 
-		strcpy( buf, m_char->GetName() );
+        strncpy( buf, m_char->GetName(), sizeof( buf ) - 1 );
+        buf[sizeof( buf ) - 1] = 0;
 		for ( size_t i = 0; i < strlen( buf ); i++ )
 			buf[i] = (char)toupper( buf[i] );
 		m_pText[TEXT_NAME]->SetText(cse::localization::WideLiteral(buf).c_str());
@@ -703,7 +705,8 @@ void CCareerBotFrame::Activate()
 	for ( int i = 0; i < sorted.Count(); i++ )
 	{
 		char name[64];
-		sprintf( name, "PoolButton%s", sorted[i]->GetName() );
+        snprintf( name, sizeof( name ), "PoolButton%s", sorted[i]->GetName() );
+        name[sizeof( name ) - 1] = 0;
 		CBotButton* button = new CBotButton( this, name, name );
 		button->SetCommand( name );
 		button->SetSize( wide, tall );

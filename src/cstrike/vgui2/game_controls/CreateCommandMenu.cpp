@@ -133,7 +133,7 @@ Menu* CCreateCommandComboMenu::CreateCommandMenu( char* menuFile, int playerTeam
 			}
 
 			strncpy( boundKey, token, sizeof( boundKey ) );
-			text[sizeof( text ) - 1] = 0;
+            boundKey[sizeof( boundKey ) - 1] = 0;
 			data = gViewPortInterface->GetClientDllInterface()->COM_ParseFile( data, token );
 			strncpy( text, token, sizeof( text ) );
 			text[sizeof( text ) - 1] = 0;
@@ -156,6 +156,12 @@ Menu* CCreateCommandComboMenu::CreateCommandMenu( char* menuFile, int playerTeam
 					while ( m_iIgnoreDepth )
 					{
 						data = gViewPortInterface->GetClientDllInterface()->COM_ParseFile( data, token );
+                        if ( !data )
+                        {
+                            // The file ends inside the block.
+                            m_iIgnoreDepth = 0;
+                            break;
+                        }
 						if ( token[0] == '{' )
 							m_iIgnoreDepth++;
 						else if ( token[0] == '}' )
@@ -185,6 +191,12 @@ Menu* CCreateCommandComboMenu::CreateCommandMenu( char* menuFile, int playerTeam
 							while ( m_iIgnoreDepth )
 							{
 								data = gViewPortInterface->GetClientDllInterface()->COM_ParseFile( data, token );
+                                if ( !data )
+                                {
+                                    // The file ends inside the block.
+                                    m_iIgnoreDepth = 0;
+                                    break;
+                                }
 								if ( token[0] == '{' )
 									m_iIgnoreDepth++;
 								else if ( token[0] == '}' )

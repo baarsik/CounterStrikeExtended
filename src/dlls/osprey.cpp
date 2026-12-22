@@ -143,7 +143,8 @@ TYPEDESCRIPTION	COsprey::m_SaveData[] =
 	DEFINE_FIELD( COsprey, m_iDoLeftSmokePuff, FIELD_INTEGER ),
 	DEFINE_FIELD( COsprey, m_iDoRightSmokePuff, FIELD_INTEGER ),
 };
-IMPLEMENT_SAVERESTORE( COsprey, CBaseMonster );
+IMPLEMENT_SAVERESTORE_CHECKED(COsprey, CBaseMonster,
+    m_iUnits = CheckedSavedIndex(m_iUnits, MAX_CARRY + 1, 0))
 
 
 void COsprey :: Spawn( void )

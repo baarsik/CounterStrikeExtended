@@ -46,6 +46,11 @@ function(cse_add_runtime target kind output)
       set_target_properties(${target} PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
     endif()
   endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Lazy binding stays enabled: plugins may ship modules with symbols that never resolve.
+    target_compile_options(${target} PRIVATE -fstack-protector-strong)
+    target_link_options(${target} PRIVATE "LINKER:-z,relro" "LINKER:-z,noexecstack")
+  endif()
   if(MSVC)
     target_link_options(${target} PRIVATE
       "$<$<CONFIG:Debug>:/ILK:${CMAKE_CURRENT_BINARY_DIR}/${target}-$<CONFIG>.ilk>")

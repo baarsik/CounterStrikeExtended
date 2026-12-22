@@ -143,6 +143,7 @@ void Con_DPrintf( const char* fmt, ... )
 
 	va_start( argptr, fmt );
 	_vsnprintf( msg, sizeof( msg ), fmt, argptr );
+    msg[sizeof( msg ) - 1] = 0;
 	va_end( argptr );
 
 #if defined( _WIN32 ) && !defined( SWDS_DLL )
@@ -163,6 +164,7 @@ void Con_Printf( const char* fmt, ... )
 
 	va_start( argptr, fmt );
 	_vsnprintf( msg, sizeof( msg ), fmt, argptr );
+    msg[sizeof( msg ) - 1] = 0;
 	va_end( argptr );
 
 	Sys_Printf( "%s", msg ); // also echo to debugging console
@@ -459,6 +461,7 @@ void Con_NPrintf( int idx, char* fmt, ... )
 	if ( (unsigned int)idx < MAX_DA_NOTIFY )
 	{
 		_vsnprintf( da_notify[idx].szNotify, sizeof( da_notify[idx].szNotify ), fmt, argptr );
+        da_notify[idx].szNotify[sizeof( da_notify[idx].szNotify ) - 1] = 0;
 		da_notify[idx].expire = (float)( realtime + 4.0 );
 		VectorCopy( da_default_color, da_notify[idx].color );
 	}
@@ -538,6 +541,7 @@ void Con_SafePrintf( const char* fmt, ... )
 
 	va_start( argptr, fmt );
 	_vsnprintf( msg, sizeof( msg ), fmt, argptr );
+    msg[sizeof( msg ) - 1] = 0;
 	va_end( argptr );
 
 	flIsDebugPrint = TRUE;

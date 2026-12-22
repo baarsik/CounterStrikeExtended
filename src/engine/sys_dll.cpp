@@ -268,6 +268,7 @@ void Sys_Printf( char* format, ... )
 #else
 	std::vsnprintf( text, sizeof( text ), format, arguments );
 #endif
+    text[sizeof( text ) - 1] = '\0';
 	va_end( arguments );
 
 	if ( g_bIsDedicatedServer )
@@ -314,6 +315,9 @@ void Sys_GetRegKeyValue( const char* keyPath, const char* valueName, char* outpu
 	DWORD size = outputLength;
 
 	_snprintf( output, static_cast<std::size_t>( outputLength ), "%s", defaultValue );
+    if ( outputLength > 0 ) {
+        output[outputLength - 1] = '\0';
+    }
 	if ( outputLength > (int)sizeof( data ) )
 		return;
 
@@ -807,6 +811,7 @@ void AlertMessage( ALERT_TYPE type, char* format, ... )
 	if ( type == at_logged && svs.maxclients > 1 )
 	{
 		_vsnprintf( message, sizeof( message ), format, args );
+        message[sizeof( message ) - 1] = '\0';
 		Log_Printf( "%s", message );
 	}
 	else if ( developer.value != 0.0f )
@@ -839,6 +844,7 @@ void AlertMessage( ALERT_TYPE type, char* format, ... )
 		const std::size_t remaining = sizeof( message ) - Q_strlen( message );
 		char* output = message + Q_strlen( message );
 		_vsnprintf( output, remaining, format, args );
+        message[sizeof( message ) - 1] = '\0';
 		Con_Printf( "%s", message );
 	}
 	va_end( args );
@@ -868,6 +874,7 @@ extern SDL_Window** pmainwindow;
 #else
 	std::vsnprintf( text, sizeof( text ), format, arguments );
 #endif
+    text[sizeof( text ) - 1] = '\0';
 	va_end( arguments );
 	if ( bReentry )
 	{
@@ -891,7 +898,7 @@ extern SDL_Window** pmainwindow;
 #endif
 	}
 	SDL_Window* window = pmainwindow ? *pmainwindow : nullptr;
-	Sys_Printf( text );
+    Sys_Printf( const_cast<char*>( "%s" ), text );
 	SDL_ShowSimpleMessageBox( SDL_MESSAGEBOX_ERROR, "Fatal Error", text, window );
 	VideoMode_IsWindowed();
 #if defined( _WIN32 ) && ( defined( SWDS_DLL ) || defined( HL25_HW_ENGINE ) )
@@ -1218,7 +1225,8 @@ void Sys_Warning( const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( text, sizeof( text ), format, arguments );
 	va_end( arguments );
-	Sys_Printf( text );
+    text[sizeof( text ) - 1] = '\0';
+    Sys_Printf( const_cast<char*>( "%s" ), text );
 }
 
 void Sys_Quit()

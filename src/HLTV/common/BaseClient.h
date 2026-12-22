@@ -86,6 +86,9 @@ public:
 	virtual bool ProcessStringCmd( char* string );
 
 protected:
+    bool AllowStateRequest(bool queued);
+    bool IsVoiceSlotValid();
+
 	IWorld*			m_World;
 	INetSocket*		m_Socket;
 	NetChannel		clientChannel;
@@ -103,6 +106,9 @@ protected:
 	CPlayerBitVec	sentGameRulesMask;
 	CPlayerBitVec	sentBanMask;
 	CPlayerBitVec	BanMask;
+    // Remaining requests for the full game state, refilled over time.
+    double stateRequests;
+    double stateRequestTime;
 
 	static const clc_func_t PARSEFUNCS[];
 };

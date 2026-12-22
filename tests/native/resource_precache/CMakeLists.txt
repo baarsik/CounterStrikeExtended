@@ -36,7 +36,8 @@ endforeach()
 
 enable_testing()
 foreach(renderer hw dedicated)
-    foreach(case sound missing-sound model lazy-model inline-model event bsp decal mixed)
+    foreach(case sound missing-sound model lazy-model inline-model event bsp decal mixed
+            disconnect disconnect-lazy disconnect-bsp)
         add_test(NAME ${renderer}-${case} COMMAND resource_precache_${renderer} ${case})
     endforeach()
 endforeach()

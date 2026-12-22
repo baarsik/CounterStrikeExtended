@@ -493,8 +493,11 @@ int CounterStrikeViewport::MsgFunc_TeamScore( const char*, int size, void* buffe
 	int team;
 	for ( team = 1; team <= m_iNumTeams; team++ )
 	{
-		if ( !strnicmp( teamName, m_pClientScoreBoard->GetTeamName( team ), strlen( teamName ) ) )
-			break;
+        const char* knownName = m_pClientScoreBoard->GetTeamName( team );
+        if ( knownName && !strnicmp( teamName, knownName, strlen( teamName ) ) )
+        {
+            break;
+        }
 	}
 
 	if ( team > m_iNumTeams && team < MAX_TEAMS && team < (int)ARRAYSIZE( m_sTeamNames ) )
@@ -508,6 +511,10 @@ int CounterStrikeViewport::MsgFunc_TeamScore( const char*, int size, void* buffe
 		}
 		if ( !m_sTeamNames[team] )
 			m_sTeamNames[team] = (char*)malloc( strlen( teamName ) + 1 );
+        if ( !m_sTeamNames[team] )
+        {
+            return 1;
+        }
 		strcpy( m_sTeamNames[team], teamName );
 
 		m_pClientScoreBoard->SetTeamName( team, teamName );

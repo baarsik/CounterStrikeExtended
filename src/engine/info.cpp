@@ -120,6 +120,11 @@ const char* Info_ValueForKey( const char* s, const char* key )
 		}
 		pkey[count] = 0;
 
+        // A key of the maximum length can end the string without a value.
+        if ( !*s )
+        {
+            return com_empty_string;
+        }
 		s++;
 
 		value = info_values[info_value_index];
@@ -173,6 +178,10 @@ void Info_RemoveKey( char* s, const char* key )
 			pkey[count++] = *s++;
 		}
 		pkey[count] = 0;
+        if ( !*s )
+        {
+            return;
+        }
 		s++;
 
 		count = 0;
@@ -218,6 +227,10 @@ void Info_RemovePrefixedKeys( char* start, char prefix )
 			pkey[count++] = *s++;
 		}
 		pkey[count] = 0;
+        if ( !*s )
+        {
+            return;
+        }
 		s++;
 
 		count = 0;
@@ -350,16 +363,17 @@ void Info_SetValueForStarKey( char* s, const char* key, const char* value, int m
 		{
 			largekey = Info_FindLargestKey( s );
 
-			Info_RemoveKey( s, largekey );
-
-			if ( Info_HasRoom( s, newpair, maxsize ) )
-				break;
-
+            // Info_RemoveKey takes an empty key as a match for every key, so it would remove an important one.
 			if ( !largekey[0] )
 			{
 				Con_Printf( "Info string length exceeded\n" );
 				return;
 			}
+
+			Info_RemoveKey( s, largekey );
+
+			if ( Info_HasRoom( s, newpair, maxsize ) )
+				break;
 		}
 
 		if ( !info_largest_key[0] )

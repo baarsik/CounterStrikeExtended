@@ -58,10 +58,11 @@ void CDemoEventsDialog::OnUpdate()
 		char time[32];
 		float hundredths = command->m_Time * 100.0f;
 		int seconds = (int)command->m_Time;
-		sprintf( time, "%03u:%02u:%02u", (unsigned int)( seconds / 60 ), (unsigned int)( seconds % 60 ),
+		snprintf( time, sizeof( time ), "%03u:%02u:%02u", (unsigned int)( seconds / 60 ), (unsigned int)( seconds % 60 ),
 				(unsigned int)( (int)hundredths % 100 ) );
-		sprintf( index, "%i", command->m_Index );
-		KeyValues* data = new KeyValues( index, "time", time, "type", command->ToString() );
+		snprintf( index, sizeof( index ), "%i", command->m_Index );
+        const char* description = command->ToString();
+		KeyValues* data = new KeyValues( index, "time", time, "type", description ? description : "" );
 		// The list keeps its own copy
 		m_EventList->AddItem( data, 0, false, false );
 		data->deleteThis();

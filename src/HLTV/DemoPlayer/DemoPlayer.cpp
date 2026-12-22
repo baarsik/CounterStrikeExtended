@@ -771,7 +771,10 @@ void DemoPlayer::ExecuteDemoFileCommands( BitBuffer* stream )
 		{
 			char command[DEMO_CONSOLE_COMMAND_BYTES];
 
-			stream->ReadBuf( sizeof( command ), command );
+            if (!stream->ReadBuf(sizeof(command), command)) {
+                return;
+            }
+            command[sizeof(command) - 1] = 0;
 
 			if ( m_Engine->ValidStuffText( command ) )
 			{
@@ -789,7 +792,9 @@ void DemoPlayer::ExecuteDemoFileCommands( BitBuffer* stream )
 		{
 			client_data_t clientData;
 
-			stream->ReadBuf( sizeof( clientData ), &clientData );
+            if (!stream->ReadBuf(sizeof(clientData), &clientData)) {
+                return;
+            }
 			m_Engine->DemoUpdateClientData( &clientData );
 			break;
 		}
@@ -801,7 +806,9 @@ void DemoPlayer::ExecuteDemoFileCommands( BitBuffer* stream )
 			int index = LittleLong( stream->ReadLong() );
 			float delay = LittleFloat( stream->ReadFloat() );
 
-			stream->ReadBuf( sizeof( event ), &event );
+            if (!stream->ReadBuf(sizeof(event), &event)) {
+                return;
+            }
 			m_Engine->CL_QueueEvent( flags, index, delay, &event );
 			break;
 		}
@@ -811,6 +818,9 @@ void DemoPlayer::ExecuteDemoFileCommands( BitBuffer* stream )
 			int sequence = LittleLong( stream->ReadLong() );
 			int body = LittleLong( stream->ReadLong() );
 
+            if (stream->sizeError) {
+                return;
+            }
 			m_Engine->HudWeaponAnim( sequence, body );
 			break;
 		}
@@ -825,15 +835,22 @@ void DemoPlayer::ExecuteDemoFileCommands( BitBuffer* stream )
 			int entity;
 			int pitch;
 
+            const unsigned int storedLength = length;
 			if ( length >= MAXIMUM_SOUND_NAME_BYTES )
-				length = MAXIMUM_SOUND_NAME_BYTES;
+				length = MAXIMUM_SOUND_NAME_BYTES - 1;
 
-			stream->ReadBuf( length, soundName );
+            if (!stream->ReadBuf(static_cast<int>(length), soundName)) {
+                return;
+            }
+            stream->SkipBytes(static_cast<int>(storedLength - length));
 			soundName[length] = 0;
 			attenuation = LittleFloat( stream->ReadFloat() );
 			volume = LittleFloat( stream->ReadFloat() );
 			entity = LittleLong( stream->ReadLong() );
 			pitch = LittleLong( stream->ReadLong() );
+            if (stream->sizeError) {
+                return;
+            }
 			m_Engine->CL_DemoPlaySound( channel, soundName, attenuation, volume, entity, pitch );
 			break;
 		}
@@ -853,7 +870,13 @@ void DemoPlayer::ExecuteDemoFileCommands( BitBuffer* stream )
 			if ( stored < MAXIMUM_CLIENT_DEMO_BYTES )
 				length = stored;
 
-			stream->ReadBuf( length, clientBuffer );
+            if (!stream->ReadBuf(static_cast<int>(length), clientBuffer)) {
+                return;
+            }
+            stream->SkipBytes(static_cast<int>(stored - length));
+            if (stream->sizeError) {
+                return;
+            }
 			m_Engine->ClientDLL_ReadDemoBuffer( length, clientBuffer );
 			break;
 		}
@@ -1000,9 +1023,18 @@ void DemoPlayer::ReindexCommands()
 	FireSignal( DEMOPLAYER_SIGNAL_COMMANDS_CHANGED, NULL );
 }
 
+void DemoPlayer::ClearCommands() {
+    for (void* object = m_Commands.GetFirst(); object != NULL; object = m_Commands.GetNext()) {
+        delete static_cast<DirectorCmd*>(object);
+    }
+    m_Commands.Clear(false);
+    m_LastCmd = NULL;
+}
+
 int DemoPlayer::AddCommand( DirectorCmd* cmd )
 {
-	if ( cmd->GetType() == DRC_CMD_WAYPOINTS )
+    // Waypoints are written from the camera path commands.
+	if ( cmd->GetType() < DRC_CMD_START || cmd->GetType() >= DRC_CMD_WAYPOINTS )
 		return 0;
 
 	DirectorCmd* copy = new DirectorCmd();
@@ -1089,6 +1121,7 @@ void DemoPlayer::WriteCameraPath( DirectorCmd* cmd, BitBuffer* stream )
 	if ( bytes > MAXIMUM_CAMERA_PATH_BYTES )
 	{
 		m_System->Printf( "Warning! Too many waypoints in a camera path!\n" );
+        waypoints.Clear(false);
 		return;
 	}
 
@@ -1172,8 +1205,7 @@ void DemoPlayer::NewGame( IWorld* world, IProxy* )
 	m_World = world;
 	m_PlayerTime = 1.0;
 	m_PlayerState = DEMO_NEWGAME;
-	m_Commands.Clear( true );
-	m_LastCmd = NULL;
+	ClearCommands();
 	FireSignal( DEMOPLAYER_SIGNAL_COMMANDS_CHANGED, NULL );
 
 	if ( m_World->IsHLTV() || m_ForceHLTV )
@@ -1208,8 +1240,7 @@ void DemoPlayer::ShutDown()
         m_System->RemoveModule(world);
     }
     m_DemoStream.Free();
-    m_Commands.Clear(true);
-    m_LastCmd = nullptr;
+    ClearCommands();
     BaseSystemModule::ShutDown();
     m_NativeShuttingDown = false;
 #else
@@ -1224,7 +1255,7 @@ void DemoPlayer::ShutDown()
 		m_Server->ShutDown();
 
 	m_DemoStream.Free();
-	m_Commands.Clear( true );
+	ClearCommands();
 	BaseSystemModule::ShutDown();
 	m_System->DPrintf( "DemoPlayer module Shutdown.\n" );
 #endif

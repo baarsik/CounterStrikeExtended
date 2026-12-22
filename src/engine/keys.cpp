@@ -282,7 +282,7 @@ void Key_SetBinding(int keynum, char *binding) {
     char *newbinding;
     int l;
 
-    if (keynum == -1 || !binding || keynum >= KEY_BINDING_COUNT) {
+    if (keynum < 0 || !binding || keynum >= KEY_BINDING_COUNT) {
         return;
     }
 
@@ -323,7 +323,7 @@ void Key_Unbind_f() {
     }
 
     b = Key_StringToKeynum((char *)Cmd_Argv(1));
-    if (b == -1) {
+    if ((unsigned int)b >= KEY_BINDING_COUNT) {
         Con_Printf("\"%s\" isn't a valid key\n", Cmd_Argv(1));
         return;
     }
@@ -829,6 +829,7 @@ void Key_Event(int key, qboolean down) {
         kb = keybindings[key];
         if (kb && kb[0] == '+') {
             _snprintf(cmd, sizeof(cmd), "-%s %i\n", kb + 1, key);
+            cmd[sizeof(cmd) - 1] = 0;
             Cbuf_AddText(cmd);
         }
 
@@ -836,6 +837,7 @@ void Key_Event(int key, qboolean down) {
             kb = keybindings[keyshift[key]];
             if (kb && kb[0] == '+') {
                 _snprintf(cmd, sizeof(cmd), "-%s %i\n", kb + 1, key);
+                cmd[sizeof(cmd) - 1] = 0;
                 Cbuf_AddText(cmd);
             }
         }
@@ -870,6 +872,7 @@ void Key_Event(int key, qboolean down) {
         if (kb[0] == '+') {
             // button commands add keynum as a parm
             _snprintf(cmd, sizeof(cmd), "%s %i\n", kb, key);
+            cmd[sizeof(cmd) - 1] = 0;
             Cbuf_AddText(cmd);
         } else if (!Key_BindingIsToggleConsole(kb) || !keydown[K_SHIFT] || con_shifttoggleconsole.value) {
             Cbuf_AddText(kb);

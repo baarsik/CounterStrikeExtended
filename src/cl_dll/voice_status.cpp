@@ -604,6 +604,12 @@ void CVoiceStatus::UpdateServerState(bool bForce)
 
 void CVoiceStatus::UpdateSpeakerImage(Label *pLabel, int iPlayer)
 {
+    // The scoreboard has more slots than voice chat has players
+    if (iPlayer < 1 || iPlayer > VOICE_MAX_PLAYERS)
+    {
+        return;
+    }
+
 	m_pBanButtons[iPlayer-1] = pLabel;
 	UpdateBanButton(iPlayer-1);
 }
@@ -895,7 +901,7 @@ bool CVoiceStatus::IsPlayerBlocked(int iPlayer)
 //-----------------------------------------------------------------------------
 bool CVoiceStatus::IsPlayerAudible(int iPlayer)
 {
-	return !!m_AudiblePlayers[iPlayer-1];
+	return iPlayer >= 1 && iPlayer <= VOICE_MAX_PLAYERS && !!m_AudiblePlayers[iPlayer-1];
 }
 
 //-----------------------------------------------------------------------------

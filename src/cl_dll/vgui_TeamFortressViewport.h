@@ -63,7 +63,8 @@ BitmapTGA *LoadTGAForRes(const char* pImageName);
 void ScaleColors( int &r, int &g, int &b, int a );
 extern char *sTFClassSelection[];
 extern int sTFValidClassInts[];
-extern char *sLocalisedClasses[];
+constexpr int LOCALISED_CLASS_COUNT = 12;
+extern char *sLocalisedClasses[LOCALISED_CLASS_COUNT];
 extern int iTeamColors[5][3];
 extern int iNumberOfTeamColors;
 extern TeamFortressViewport *gViewPort;
@@ -617,13 +618,25 @@ public:
 	CCommandMenu *CreateSubMenu( CommandButton *pButton, CCommandMenu *pParentMenu, int iYOffset, int iXOffset = 0 );
 
 	// Data Handlers
-	int GetValidClasses(int iTeam) { return m_iValidClasses[iTeam]; };
+    // The server picks team numbers, and only the first teams have names and classes
+    bool HasTeamName( int iTeam )
+    {
+        return iTeam >= 0 && iTeam < static_cast<int>( sizeof( m_sTeamNames ) / sizeof( m_sTeamNames[0] ) );
+    }
+    int GetValidClasses( int iTeam )
+    {
+        constexpr int validClassTeams = sizeof( m_iValidClasses ) / sizeof( m_iValidClasses[0] );
+        return iTeam >= 0 && iTeam < validClassTeams ? m_iValidClasses[iTeam] : 0;
+    }
 	int GetNumberOfTeams() { return m_iNumberOfTeams; };
 	int GetIsFeigning() { return m_iIsFeigning; };
 	int GetIsSettingDetpack() { return m_iIsSettingDetpack; };
 	int GetBuildState() { return m_iBuildState; };
 	int IsRandomPC() { return m_iRandomPC; };
-	char *GetTeamName( int iTeam ) { return m_sTeamNames[iTeam]; };
+    const char *GetTeamName( int iTeam )
+    {
+        return HasTeamName( iTeam ) ? m_sTeamNames[iTeam] : "";
+    }
 	int GetAllowSpectators() { return m_iAllowSpectators; };
 
 	// Message Handlers
@@ -1177,7 +1190,7 @@ private:
 public:
 	MapButton( const char *pMapName, const char* text,int x,int y,int wide,int tall ) : CommandButton( text,x,y,wide,tall)
 	{
-		sprintf( m_szMapName, "maps/%s.bsp", pMapName );
+		snprintf( m_szMapName, sizeof( m_szMapName ), "maps/%s.bsp", pMapName );
 	}
 
 	virtual int IsNotValid()

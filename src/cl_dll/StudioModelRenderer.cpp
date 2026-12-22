@@ -105,6 +105,35 @@ CStudioModelRenderer::~CStudioModelRenderer( void )
 {
 }
 
+// Model files and entity states come from the server. The helpers below keep a malformed one inside the fixed arrays and
+// leave the result for a well-formed one unchanged.
+
+// Bones that the transform and pose arrays have room for
+static int StudioBoneCount( const studiohdr_t *pheader )
+{
+    return min( pheader->numbones, MAXSTUDIOBONES );
+}
+
+// Animation data that leaves every bone in its default position, with room for all blends of a sequence
+static mstudioanim_t *StudioMissingAnim( void )
+{
+    constexpr int maxBlends = 4;
+    static mstudioanim_t anims[MAXSTUDIOBONES * maxBlends];
+    return anims;
+}
+
+static mstudioseqdesc_t *StudioSequence( studiohdr_t *pheader, int sequence )
+{
+    if ( pheader->numseq <= 0 )
+    {
+        static mstudioseqdesc_t missingSequence;
+        missingSequence.numframes = 1;
+        missingSequence.seqgroup = -1; // not a group, so that StudioGetAnim uses StudioMissingAnim
+        return &missingSequence;
+    }
+    return (mstudioseqdesc_t *)((byte *)pheader + pheader->seqindex) + sequence;
+}
+
 /*
 ====================
 StudioCalcBoneAdj
@@ -119,10 +148,10 @@ void CStudioModelRenderer::StudioCalcBoneAdj( float dadt, float *adj, const byte
 	
 	pbonecontroller = (mstudiobonecontroller_t *)((byte *)m_pStudioHeader + m_pStudioHeader->bonecontrollerindex);
 
-	for (j = 0; j < m_pStudioHeader->numbonecontrollers; j++)
+	for (j = 0; j < m_pStudioHeader->numbonecontrollers && j < MAXSTUDIOCONTROLLERS; j++)
 	{
 		i = pbonecontroller[j].index;
-		if (i <= 3)
+		if (i >= 0 && i <= 3)
 		{
 			// check for 360% wrapping
 			if (pbonecontroller[j].type & STUDIO_RLOOP)
@@ -239,7 +268,7 @@ void CStudioModelRenderer::StudioCalcBoneQuaterion( int frame, float s, mstudiob
 			angle2[j] = pbone->value[j+3] + angle2[j] * pbone->scale[j+3];
 		}
 
-		if (pbone->bonecontroller[j+3] != -1)
+        if (pbone->bonecontroller[j+3] >= 0 && pbone->bonecontroller[j+3] < MAXSTUDIOCONTROLLERS)
 		{
 			angle1[j] += adj[pbone->bonecontroller[j+3]];
 			angle2[j] += adj[pbone->bonecontroller[j+3]];
@@ -319,7 +348,7 @@ void CStudioModelRenderer::StudioCalcBonePosition( int frame, float s, mstudiobo
 				}
 			}
 		}
-		if ( pbone->bonecontroller[j] != -1 && adj )
+		if ( pbone->bonecontroller[j] >= 0 && pbone->bonecontroller[j] < MAXSTUDIOCONTROLLERS && adj )
 		{
 			pos[j] += adj[pbone->bonecontroller[j]];
 		}
@@ -343,7 +372,7 @@ void CStudioModelRenderer::StudioSlerpBones( vec4_t q1[], float pos1[][3], vec4_
 
 	s1 = 1.0 - s;
 
-	for (i = 0; i < m_pStudioHeader->numbones; i++)
+	for (i = 0; i < StudioBoneCount( m_pStudioHeader ); i++)
 	{
 		QuaternionSlerp( q1[i], q2[i], s, q3 );
 		q1[i][0] = q3[0];
@@ -374,11 +403,17 @@ mstudioanim_t *CStudioModelRenderer::StudioGetAnim( model_t *m_pSubModel, mstudi
 		return (mstudioanim_t *)((byte *)m_pStudioHeader + pseqdesc->animindex);
 	}
 
+    if (pseqdesc->seqgroup < 0 || pseqdesc->seqgroup >= m_pStudioHeader->numseqgroups
+        || pseqdesc->seqgroup >= MAXSTUDIOGROUPS)
+    {
+        return StudioMissingAnim( );
+    }
+
 	paSequences = (cache_user_t *)m_pSubModel->submodels;
 
 	if (paSequences == NULL)
 	{
-		paSequences = (cache_user_t *)IEngineStudio.Mem_Calloc( 16, sizeof( cache_user_t ) ); // UNDONE: leak!
+		paSequences = (cache_user_t *)IEngineStudio.Mem_Calloc( MAXSTUDIOGROUPS, sizeof( cache_user_t ) ); // UNDONE: leak!
 		m_pSubModel->submodels = (dmodel_t *)paSequences;
 	}
 
@@ -386,6 +421,10 @@ mstudioanim_t *CStudioModelRenderer::StudioGetAnim( model_t *m_pSubModel, mstudi
 	{
 		gEngfuncs.Con_DPrintf("loading %s\n", pseqgroup->name );
 		IEngineStudio.LoadCacheFile( pseqgroup->name, (struct cache_user_s *)&paSequences[pseqdesc->seqgroup] );
+    }
+    if (paSequences[pseqdesc->seqgroup].data == NULL)
+    {
+        return StudioMissingAnim( );	// the group file is missing
 	}
 	return (mstudioanim_t *)((byte *)paSequences[pseqdesc->seqgroup].data + pseqdesc->animindex);
 }
@@ -590,10 +629,10 @@ void CStudioModelRenderer::StudioCalcRotations ( float pos[][3], vec4_t *q, mstu
 	mstudiobone_t		*pbone;
 
 	float				s;
-	float				adj[MAXSTUDIOCONTROLLERS];
+	float				adj[MAXSTUDIOCONTROLLERS] = {};
 	float				dadt;
 
-	if (f > pseqdesc->numframes - 1)
+	if (!(f <= pseqdesc->numframes - 1))	// also true for NaN
 	{
 		f = 0;	// bah, fix this bug with changing sequences too fast
 	}
@@ -622,13 +661,18 @@ void CStudioModelRenderer::StudioCalcRotations ( float pos[][3], vec4_t *q, mstu
 
 	StudioCalcBoneAdj( dadt, adj, m_pCurrentEntity->curstate.controller, m_pCurrentEntity->latched.prevcontroller, m_pCurrentEntity->mouth.mouthopen );
 
-	for (i = 0; i < m_pStudioHeader->numbones; i++, pbone++, panim++) 
+	for (i = 0; i < StudioBoneCount( m_pStudioHeader ); i++, pbone++, panim++) 
 	{
 		StudioCalcBoneQuaterion( frame, s, pbone, panim, adj, q[i] );
 
 		StudioCalcBonePosition( frame, s, pbone, panim, adj, pos[i] );
 		// if (0 && i == 0)
 		//	Con_DPrintf("%d %d %d %d\n", m_pCurrentEntity->curstate.sequence, frame, j, k );
+    }
+
+    if (pseqdesc->motionbone < 0 || pseqdesc->motionbone >= StudioBoneCount( m_pStudioHeader ))
+    {
+        return;
 	}
 
 	if (pseqdesc->motiontype & STUDIO_X)
@@ -794,12 +838,12 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 	static float		pos4[MAXSTUDIOBONES][3];
 	static vec4_t		q4[MAXSTUDIOBONES];
 
-	if (m_pCurrentEntity->curstate.sequence >=  m_pStudioHeader->numseq) 
+	if (m_pCurrentEntity->curstate.sequence < 0 || m_pCurrentEntity->curstate.sequence >=  m_pStudioHeader->numseq) 
 	{
 		m_pCurrentEntity->curstate.sequence = 0;
 	}
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + m_pCurrentEntity->curstate.sequence;
+	pseqdesc = StudioSequence( m_pStudioHeader, m_pCurrentEntity->curstate.sequence );
 
 	// always want new gait sequences to start on frame zero
 /*	if ( m_pPlayerInfo )
@@ -832,7 +876,7 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 		float				s;
 		float				dadt;
 
-		panim += m_pStudioHeader->numbones;
+		panim += StudioBoneCount( m_pStudioHeader );
 		StudioCalcRotations( pos2, q2, pseqdesc, panim, f );
 
 		dadt = StudioEstimateInterpolant();
@@ -842,10 +886,10 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 
 		if (pseqdesc->numblends == 4)
 		{
-			panim += m_pStudioHeader->numbones;
+			panim += StudioBoneCount( m_pStudioHeader );
 			StudioCalcRotations( pos3, q3, pseqdesc, panim, f );
 
-			panim += m_pStudioHeader->numbones;
+			panim += StudioBoneCount( m_pStudioHeader );
 			StudioCalcRotations( pos4, q4, pseqdesc, panim, f );
 
 			s = (m_pCurrentEntity->curstate.blending[0] * dadt + m_pCurrentEntity->latched.prevblending[0] * (1.0 - dadt)) / 255.0;
@@ -859,6 +903,7 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 	if (m_fDoInterp &&
 		m_pCurrentEntity->latched.sequencetime &&
 		( m_pCurrentEntity->latched.sequencetime + 0.2 > m_clTime ) && 
+        ( m_pCurrentEntity->latched.prevsequence >= 0 ) &&
 		( m_pCurrentEntity->latched.prevsequence < m_pStudioHeader->numseq ))
 	{
 		// blend from last sequence
@@ -878,7 +923,7 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 
 		if (pseqdesc->numblends > 1)
 		{
-			panim += m_pStudioHeader->numbones;
+			panim += StudioBoneCount( m_pStudioHeader );
 			StudioCalcRotations( pos2, q2, pseqdesc, panim, m_pCurrentEntity->latched.prevframe );
 
 			s = (m_pCurrentEntity->latched.prevseqblending[0]) / 255.0;
@@ -886,10 +931,10 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 
 			if (pseqdesc->numblends == 4)
 			{
-				panim += m_pStudioHeader->numbones;
+				panim += StudioBoneCount( m_pStudioHeader );
 				StudioCalcRotations( pos3, q3, pseqdesc, panim, m_pCurrentEntity->latched.prevframe );
 
-				panim += m_pStudioHeader->numbones;
+				panim += StudioBoneCount( m_pStudioHeader );
 				StudioCalcRotations( pos4, q4, pseqdesc, panim, m_pCurrentEntity->latched.prevframe );
 
 				s = (m_pCurrentEntity->latched.prevseqblending[0]) / 255.0;
@@ -914,7 +959,7 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 	// bounds checking
 	if ( m_pPlayerInfo )
 	{
-		if ( m_pPlayerInfo->gaitsequence >= m_pStudioHeader->numseq )
+		if ( m_pPlayerInfo->gaitsequence < 0 || m_pPlayerInfo->gaitsequence >= m_pStudioHeader->numseq )
 		{
 			m_pPlayerInfo->gaitsequence = 0;
 		}
@@ -935,13 +980,14 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 		panim = StudioGetAnim( m_pRenderModel, pseqdesc );
 		StudioCalcRotations( pos2, q2, pseqdesc, panim, m_pPlayerInfo->gaitframe );
 
-		for ( i = 0; i < m_pStudioHeader->numbones; i++ )
+		for ( i = 0; i < StudioBoneCount( m_pStudioHeader ); i++ )
 		{
 			if ( !strcmp( pbones[i].name, "Bip01 Spine" ) )
 			{
 				copy = 0;
 			}
-			else if ( !strcmp( pbones[ pbones[i].parent ].name, "Bip01 Pelvis" ) )
+            else if ( pbones[i].parent >= 0 && pbones[i].parent < StudioBoneCount( m_pStudioHeader )
+				&& !strcmp( pbones[ pbones[i].parent ].name, "Bip01 Pelvis" ) )
 			{
 				copy = 1;
 			}
@@ -954,7 +1000,7 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 		}
 	}
 
-	for (i = 0; i < m_pStudioHeader->numbones; i++) 
+	for (i = 0; i < StudioBoneCount( m_pStudioHeader ); i++) 
 	{
 		QuaternionMatrix( q[i], bonematrix );
 
@@ -962,7 +1008,7 @@ void CStudioModelRenderer::StudioSetupBones ( void )
 		bonematrix[1][3] = pos[i][1];
 		bonematrix[2][3] = pos[i][2];
 
-		if (pbones[i].parent == -1) 
+        if (pbones[i].parent < 0 || pbones[i].parent >= StudioBoneCount( m_pStudioHeader )) 
 		{
 			if ( IEngineStudio.IsHardware() )
 			{
@@ -1003,11 +1049,12 @@ void CStudioModelRenderer::StudioSaveBones( void )
 	mstudiobone_t		*pbones;
 	pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 
-	m_nCachedBones = m_pStudioHeader->numbones;
+	m_nCachedBones = StudioBoneCount( m_pStudioHeader );
 
-	for (i = 0; i < m_pStudioHeader->numbones; i++) 
+	for (i = 0; i < StudioBoneCount( m_pStudioHeader ); i++) 
 	{
-		strcpy( m_nCachedBoneNames[i], pbones[i].name );
+		strncpy( m_nCachedBoneNames[i], pbones[i].name, sizeof( m_nCachedBoneNames[i] ) - 1 );
+        m_nCachedBoneNames[i][ sizeof( m_nCachedBoneNames[i] ) - 1 ] = '\0';
 		MatrixCopy( (*m_pbonetransform)[i], m_rgCachedBoneTransform[i] );
 		MatrixCopy( (*m_plighttransform)[i], m_rgCachedLightTransform[i] );
 	}
@@ -1034,12 +1081,12 @@ void CStudioModelRenderer::StudioMergeBones ( model_t *m_pSubModel )
 	float				bonematrix[3][4];
 	static vec4_t		q[MAXSTUDIOBONES];
 
-	if (m_pCurrentEntity->curstate.sequence >=  m_pStudioHeader->numseq) 
+	if (m_pCurrentEntity->curstate.sequence < 0 || m_pCurrentEntity->curstate.sequence >=  m_pStudioHeader->numseq) 
 	{
 		m_pCurrentEntity->curstate.sequence = 0;
 	}
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + m_pCurrentEntity->curstate.sequence;
+	pseqdesc = StudioSequence( m_pStudioHeader, m_pCurrentEntity->curstate.sequence );
 
 	f = StudioEstimateFrame( pseqdesc );
 
@@ -1054,7 +1101,7 @@ void CStudioModelRenderer::StudioMergeBones ( model_t *m_pSubModel )
 	pbones = (mstudiobone_t *)((byte *)m_pStudioHeader + m_pStudioHeader->boneindex);
 
 
-	for (i = 0; i < m_pStudioHeader->numbones; i++) 
+	for (i = 0; i < StudioBoneCount( m_pStudioHeader ); i++) 
 	{
 		for (j = 0; j < m_nCachedBones; j++)
 		{
@@ -1073,7 +1120,7 @@ void CStudioModelRenderer::StudioMergeBones ( model_t *m_pSubModel )
 			bonematrix[1][3] = pos[i][1];
 			bonematrix[2][3] = pos[i][2];
 
-			if (pbones[i].parent == -1) 
+            if (pbones[i].parent < 0 || pbones[i].parent >= StudioBoneCount( m_pStudioHeader )) 
 			{
 				if ( IEngineStudio.IsHardware() )
 				{
@@ -1234,7 +1281,10 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 		{
 			cl_entity_t *ent = gEngfuncs.GetEntityByIndex( m_pCurrentEntity->index );
 
-			memcpy( ent->attachment, m_pCurrentEntity->attachment, sizeof( vec3_t ) * 4 );
+            if ( ent )
+            {
+				memcpy( ent->attachment, m_pCurrentEntity->attachment, sizeof( vec3_t ) * 4 );
+            }
 		}
 	}
 
@@ -1422,12 +1472,12 @@ void CStudioModelRenderer::StudioProcessGait( entity_state_t *pplayer )
 	int iBlend;
 	float flYaw;	 // view direction relative to movement
 
-	if (m_pCurrentEntity->curstate.sequence >=  m_pStudioHeader->numseq) 
+	if (m_pCurrentEntity->curstate.sequence < 0 || m_pCurrentEntity->curstate.sequence >=  m_pStudioHeader->numseq) 
 	{
 		m_pCurrentEntity->curstate.sequence = 0;
 	}
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + m_pCurrentEntity->curstate.sequence;
+	pseqdesc = StudioSequence( m_pStudioHeader, m_pCurrentEntity->curstate.sequence );
 
 	StudioPlayerBlend( pseqdesc, &iBlend, &m_pCurrentEntity->angles[PITCH] );
 
@@ -1484,12 +1534,12 @@ void CStudioModelRenderer::StudioProcessGait( entity_state_t *pplayer )
 		m_pCurrentEntity->angles[YAW] += 360;
 	m_pCurrentEntity->latched.prevangles[YAW] = m_pCurrentEntity->angles[YAW];
 
-	if (pplayer->gaitsequence >=  m_pStudioHeader->numseq) 
+	if (pplayer->gaitsequence < 0 || pplayer->gaitsequence >=  m_pStudioHeader->numseq) 
 	{
 		pplayer->gaitsequence = 0;
 	}
 
-	pseqdesc = (mstudioseqdesc_t *)((byte *)m_pStudioHeader + m_pStudioHeader->seqindex) + pplayer->gaitsequence;
+	pseqdesc = StudioSequence( m_pStudioHeader, pplayer->gaitsequence );
 
 	// calc gait frame
 	if (pseqdesc->linearmovement[0] > 0)
@@ -1696,7 +1746,7 @@ int CStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t *pplayer )
 
 #endif
 
-	if (m_pRenderModel == NULL)
+    if (m_pRenderModel == NULL || m_pRenderModel->type != mod_studio)
 		return 0;
 
 	m_pStudioHeader = (studiohdr_t *)IEngineStudio.Mod_Extradata (m_pRenderModel);
@@ -1764,7 +1814,10 @@ int CStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t *pplayer )
 		{
 			cl_entity_t *ent = gEngfuncs.GetEntityByIndex( m_pCurrentEntity->index );
 
-			memcpy( ent->attachment, m_pCurrentEntity->attachment, sizeof( vec3_t ) * 4 );
+            if ( ent )
+            {
+				memcpy( ent->attachment, m_pCurrentEntity->attachment, sizeof( vec3_t ) * 4 );
+            }
 		}
 	}
 
@@ -1847,11 +1900,12 @@ int CStudioModelRenderer::StudioDrawPlayer( int flags, entity_state_t *pplayer )
 		StudioRenderModel( );
 		m_pPlayerInfo = NULL;
 
-		if (pplayer->weaponmodel)
+        // The server picks the index, which may name a missing model or one of another type
+        model_t *pweaponmodel = pplayer->weaponmodel ? IEngineStudio.GetModelByIndex( pplayer->weaponmodel ) : NULL;
+
+        if ( pweaponmodel && pweaponmodel->type == mod_studio )
 		{
 			cl_entity_t saveent = *m_pCurrentEntity;
-
-			model_t *pweaponmodel = IEngineStudio.GetModelByIndex( pplayer->weaponmodel );
 
 #if defined _TFC
 			if ( pweaponmodel )
@@ -1948,17 +2002,23 @@ void CStudioModelRenderer::StudioCalcAttachments( void )
 {
 	int i;
 	mstudioattachment_t *pattachment;
+    // An entity stores four attachments; a model with more keeps its first four
+    constexpr int maxAttachments = sizeof( cl_entity_t::attachment ) / sizeof( vec3_t );
+    const int attachments = min( m_pStudioHeader->numattachments, maxAttachments );
 
-	if ( m_pStudioHeader->numattachments > 4 )
+	if ( m_pStudioHeader->numattachments > maxAttachments )
 	{
 		gEngfuncs.Con_DPrintf( "Too many attachments on %s\n", m_pCurrentEntity->model->name );
-		exit( -1 );
 	}
 
 	// calculate attachment points
 	pattachment = (mstudioattachment_t *)((byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex);
-	for (i = 0; i < m_pStudioHeader->numattachments; i++)
+	for (i = 0; i < attachments; i++)
 	{
+        if (pattachment[i].bone < 0 || pattachment[i].bone >= MAXSTUDIOBONES)
+        {
+            continue;
+        }
 		VectorTransform( pattachment[i].org, (*m_plighttransform)[pattachment[i].bone],  m_pCurrentEntity->attachment[i] );
 	}
 }

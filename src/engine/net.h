@@ -234,7 +234,7 @@ void			Netchan_FragSend( netchan_t* channel );
 // Take buffer/file/filebuffer and create fragments for it
 void			Netchan_CreateFragments( qboolean server, netchan_t* channel, sizebuf_t* message );
 void			Netchan_CreateFragments_( qboolean server, netchan_t* channel, sizebuf_t* message );
-void			Netchan_CreateFileFragmentsFromBuffer( qboolean server, netchan_t* channel, char* filename,
+int				Netchan_CreateFileFragmentsFromBuffer( qboolean server, netchan_t* channel, char* filename,
 					byte* uncompressed, int uncompressedSize );
 void			Netchan_FlushIncoming( netchan_t* channel, int stream );
 // Recreate buffer from incoming data fragments

@@ -27,16 +27,33 @@
 #else
 #include <arpa/inet.h>
 #endif
+#include <limits.h>
 #include <stdarg.h>
 #include <new>
+#include <random>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _WIN32
-#define snprintf	_snprintf
-#define vsnprintf	_vsnprintf
-#endif
+namespace {
+
+// A game directory is one folder name; the server chooses it, and it becomes part of a library path.
+bool IsPlainGameDirectory(const char* directory) {
+    constexpr std::size_t MaximumNameBytes = 64;
+    if (directory == NULL || directory[0] == 0 || strlen(directory) >= MaximumNameBytes) {
+        return false;
+    }
+    return strpbrk(directory, "/\\:") == NULL && strcmp(directory, ".") != 0 && strcmp(directory, "..") != 0;
+}
+
+// Peers read the challenge as a signed decimal number, so it stays within one.
+unsigned int NewChallenge() {
+    static std::random_device source;
+    static std::uniform_int_distribution<int> distribution(1, INT_MAX);
+    return static_cast<unsigned int>(distribution(source));
+}
+
+}
 
 #ifdef _MSC_VER
 #pragma warning( suppress : 26495 )
@@ -433,15 +450,18 @@ bool Proxy::CheckDirectorModule()
 #else
 	char filename[4096];
 #endif
-	sprintf( filename, "%s/dlls/director", m_World->GetGameDir() );
 	if ( m_Director )
 		m_System->RemoveModule( m_Director );
+    m_Director = NULL;
 
+    if (IsPlainGameDirectory(m_World->GetGameDir())) {
+        snprintf(filename, sizeof(filename), "%s/dlls/director", m_World->GetGameDir());
 #if CSE_NATIVE_SYSTEM_MODULE
-    m_Director = cse::modules::Acquire<IDirector>(m_System, "director001", filename, "director");
+        m_Director = cse::modules::Acquire<IDirector>(m_System, "director001", filename, "director");
 #else
-	m_Director = dynamic_cast<IDirector*>( m_System->GetModule( "director001", filename, "director" ) );
+        m_Director = dynamic_cast<IDirector*>(m_System->GetModule("director001", filename, "director"));
 #endif
+    }
 	if ( m_Director )
 	{
 		m_System->DPrintf( "Using extern director module (%s).\n", filename );
@@ -693,6 +713,9 @@ void Proxy::BroadcastRetryMessage()
 
 void Proxy::ChatCommentator( char*, char* text )
 {
+    if (text == NULL) {
+        return;
+    }
 	BitBuffer buffer( 144 );
 	strncpy( commentatorMessage.text, text, sizeof( commentatorMessage.text ) - 1 );
 	commentatorMessage.text[sizeof( commentatorMessage.text ) - 1] = 0;
@@ -863,8 +886,7 @@ unsigned int Proxy::GetChallengeNumber( NetAddress* address )
 	if ( index == 1024 )
 	{
 		index = oldest;
-		unsigned int high = RandomLong( 0, 0xFFFF );
-		challenges[index].challenge = ( high << 16 ) | RandomLong( 0, 0xFFFF );
+		challenges[index].challenge = NewChallenge();
 		challenges[index].adr.FromNetAddress( address );
 		challenges[index].time = (float)m_SystemTime;
 	}
@@ -875,8 +897,7 @@ unsigned int Proxy::GetChallengeNumber( NetAddress* address )
 #endif
 	if ( m_SystemTime > expiry )
 	{
-		unsigned int high = RandomLong( 0, 0xFFFF );
-		challenges[index].challenge = ( high << 16 ) | RandomLong( 0, 0xFFFF );
+		challenges[index].challenge = NewChallenge();
 		challenges[index].time = (float)m_SystemTime;
 	}
 	return challenges[index].challenge;
@@ -913,7 +934,7 @@ void Proxy::SendRcon( NetAddress* to, unsigned int challenge )
 	if ( to->Equal( &rconAddress ) )
 		m_Socket->OutOfBandPrintf( to, "rcon %u \"%s\" %s", challenge, rconPassword, lastrconcommand );
 	else
-		m_System->Printf( "Unwanted rcon challenge reply from %s\n", to->ToString() );
+		m_System->DPrintf( "Unwanted rcon challenge reply from %s\n", to->ToString() );
 }
 
 void Proxy::ExecuteRcon( NetAddress* from, char* command )
@@ -1528,8 +1549,14 @@ void Proxy::CMD_Status( char* )
 		char activeTime[32];
 		strncpy( activeTime, COM_FormatTime( (float)m_World->GetTime() ), sizeof( activeTime ) - 1 );
 		activeTime[sizeof( activeTime ) - 1] = 0;
+        constexpr char MapFolder[] = "maps/";
+        constexpr std::size_t MapFolderLength = sizeof(MapFolder) - 1;
+        const char* levelName = m_World->GetLevelName();
+        if (strlen(levelName) >= MapFolderLength) {
+            levelName += MapFolderLength;
+        }
 		m_System->Printf( "Game Time %s, Mod \"%s\", Map \"%s\", Players %i\n", activeTime,
-			m_World->GetGameDir(), m_World->GetLevelName() + 5, m_World->GetNumPlayers() );
+			m_World->GetGameDir(), levelName, m_World->GetNumPlayers() );
 	}
 	if ( m_DemoClient.IsActive() )
 	{
@@ -1672,14 +1699,18 @@ resource_s* Proxy::AddResource( char* filename, int, char* name )
 	resource_t* resource = GetResource( filename );
 	if ( resource )
 	{
-		FreeResource( resource );
+        if (resource == m_BannerTGA) {
+            m_BannerTGA = NULL;
+        }
 		m_Resources.Remove( resource );
+		FreeResource( resource );
 	}
 	resource = LoadResourceFromFile( filename, t_generic );
 	if ( !resource )
 		return NULL;
-	if ( name )
-		strcpy( resource->szFileName, name );
+    if (name) {
+        snprintf(resource->szFileName, sizeof(resource->szFileName), "%s", name);
+    }
 	m_Resources.Add( resource );
 	return resource;
 }
@@ -1690,9 +1721,6 @@ void Proxy::ReplyConnect( NetAddress* to, int protocol, int challenge, char*, ch
 	{
 		"Spectator", "Relay Proxy", "Director", "Commentator", "Fake Client"
 	};
-	InfoString info( userinfo );
-	int type = atoi( info.ValueForKey( "*hltv" ) );
-	char* name = info.ValueForKey( "name" );
 	NetAddress relayProxy;
 	if ( protocol != PROTOCOL_VERSION )
 	{
@@ -1705,6 +1733,10 @@ void Proxy::ReplyConnect( NetAddress* to, int protocol, int challenge, char*, ch
 		RejectConnection( to, false, "Challenge number invalid.\n" );
 		return;
 	}
+
+	InfoString info( userinfo );
+	int type = atoi( info.ValueForKey( "*hltv" ) );
+	char* name = info.ValueForKey( "name" );
 	if ( !m_World->IsActive() )
 	{
 		RejectConnection( to, false, "HLTV not started. %s\n", offLineText );
@@ -1735,8 +1767,17 @@ void Proxy::ReplyConnect( NetAddress* to, int protocol, int challenge, char*, ch
 			return;
 		}
 	}
+    // A commentator uses the same password as remote administration.
+    const bool usesAdminPassword = type == TYPE_COMMENTATOR;
+    if (usesAdminPassword && m_AdminPasswordGuard.IsBlocked(*to, m_SystemTime)) {
+        RejectConnection(to, true, "Too many bad passwords");
+        return;
+    }
 	if ( !IsValidPassword( type, info.ValueForKey( "password" ) ) )
 	{
+        if (usesAdminPassword) {
+            m_AdminPasswordGuard.AddFailure(*to, m_SystemTime);
+        }
 		RejectConnection( to, true, "Bad password" );
 		return;
 	}
@@ -1842,13 +1883,13 @@ bool Proxy::ProcessConnectionlessMessage( NetAddress* from, BitBuffer* stream )
 #endif
 			else
 			{
-				m_System->Printf( "Invalid challenge type (%s) from: %s\n", type ? type : "NULL", from->ToString() );
+				m_System->DPrintf( "Invalid challenge type (%s) from: %s\n", type ? type : "NULL", from->ToString() );
 				return false;
 			}
 		}
 		else
 		{
-			m_System->Printf( "Invalid challenge request from: %s\n", from->ToString() );
+			m_System->DPrintf( "Invalid challenge request from: %s\n", from->ToString() );
 			return false;
 		}
 		return true;
@@ -1866,14 +1907,21 @@ bool Proxy::ProcessConnectionlessMessage( NetAddress* from, BitBuffer* stream )
 		char* text = command.GetRestOfLine( 3 );
 		if ( !CheckChallenge( from, challenge ) )
 		{
-			m_System->Printf( "Invalid rcon challenge from: %s\n", from->ToString() );
+			m_System->DPrintf( "Invalid rcon challenge from: %s\n", from->ToString() );
 			return false;
 		}
+        // Only a sender that received its challenge gets here, so a forged source cannot lock anyone out.
+        if (m_AdminPasswordGuard.IsBlocked(*from, m_SystemTime)) {
+            m_System->DPrintf("Ignoring rcon from %s after repeated bad passwords.\n", from->ToString());
+            return false;
+        }
 		if ( !adminPassword[0] || strcmp( adminPassword, password ) )
 		{
+            m_AdminPasswordGuard.AddFailure(*from, m_SystemTime);
 			m_System->Printf( "Invalid rcon password from: %s\n", from->ToString() );
 			return false;
 		}
+        m_AdminPasswordGuard.Clear(*from, m_SystemTime);
 		ExecuteRcon( from, text );
 		return true;
 	}
@@ -1893,9 +1941,10 @@ bool Proxy::ProcessConnectionlessMessage( NetAddress* from, BitBuffer* stream )
 	}
 	switch ( token[0] )
 	{
-	case 'T': ReplyInfo( from, true ); return true;
-	case 'U': ReplyPlayers( from ); return true;
-	case 'V': ReplyRules( from ); return true;
+	case 'T':
+	case 'U':
+	case 'V':
+        return ReplyQuery(from, token);
 	case 'j':
 		if ( !token[1] || token[1] == '\n' )
 		{
@@ -1906,30 +1955,31 @@ bool Proxy::ProcessConnectionlessMessage( NetAddress* from, BitBuffer* stream )
 	}
 	if ( !strcmp( token, "listen" ) )
 	{
-		ReplyListen( from );
-		return true;
+        return ReplyQuery(from, token);
 	}
 	if ( m_MaxFrameQueries <= 0 )
 		return false;
 	if ( !strcmp( token, "ping" ) || ( token[0] == 'i' && ( !token[1] || token[1] == '\n' ) ) )
 		ReplyPing( from );
-	else if ( !strcasecmp( token, "infostring" ) )
-		ReplyInfoString( from );
-	else if ( !strcasecmp( token, "info" ) )
-		ReplyInfo( from, false );
-	else if ( !strcasecmp( token, "details" ) )
-		ReplyInfo( from, true );
-	else if ( !strcasecmp( token, "players" ) )
-		ReplyPlayers( from );
-	else if ( !strcasecmp( token, "rules" ) )
-		ReplyRules( from );
+    else if (!strcasecmp(token, "infostring") || !strcasecmp(token, "info") || !strcasecmp(token, "details")
+        || !strcasecmp(token, "players") || !strcasecmp(token, "rules")) {
+        if (!ReplyQuery(from, token)) {
+            return false;
+        }
+    }
 	else if ( !strcasecmp( token, "log" ) )
 	{
-		m_System->Printf( "Ignoring log from %s.\n", from->ToString() );
+		m_System->DPrintf( "Ignoring log from %s.\n", from->ToString() );
 		return false;
 	}
 	else if ( token[0] == 'l' )
 	{
+        // Remote console output comes from the address the command went to.
+        NetAddress* server = m_Server->GetAddress();
+        if (!from->Equal(&rconAddress) && (server == NULL || !from->Equal(server))) {
+            m_System->DPrintf("Ignoring remote console text from %s.\n", from->ToString());
+            return false;
+        }
 		stream->Reset();
 		stream->SkipBytes( 1 );
 		m_System->Printf( ">%s\n", stream->ReadString() );
@@ -1941,6 +1991,28 @@ bool Proxy::ProcessConnectionlessMessage( NetAddress* from, BitBuffer* stream )
 	}
 	m_MaxFrameQueries--;
 	return true;
+}
+
+// Answers a request whose reply is larger than itself, unless its sender asked too often.
+bool Proxy::ReplyQuery(NetAddress* from, char* token) {
+    if (!m_ReplyLimiter.Allow(*from, m_SystemTime)) {
+        return false;
+    }
+
+    if (!strcmp(token, "listen")) {
+        ReplyListen(from);
+    } else if (!strcasecmp(token, "infostring")) {
+        ReplyInfoString(from);
+    } else if (!strcasecmp(token, "info")) {
+        ReplyInfo(from, false);
+    } else if (token[0] == 'T' || !strcasecmp(token, "details")) {
+        ReplyInfo(from, true);
+    } else if (token[0] == 'U' || !strcasecmp(token, "players")) {
+        ReplyPlayers(from);
+    } else {
+        ReplyRules(from);
+    }
+    return true;
 }
 
 void Proxy::CreateServerInfoString( InfoString* info )

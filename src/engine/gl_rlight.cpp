@@ -156,7 +156,7 @@ DYNAMIC LIGHTS
 R_MarkLights
 =============
 */
-void R_MarkLights( dlight_t* light, int bit, mnode_t* node )
+void R_MarkLights( dlight_t* light, int bit, mnode_t* node, msurface_t* surfaces )
 {
 	mplane_t* splitplane;
 	float dist;
@@ -171,17 +171,17 @@ void R_MarkLights( dlight_t* light, int bit, mnode_t* node )
 
 	if ( dist > light->radius )
 	{
-		R_MarkLights( light, bit, node->children[0] );
+		R_MarkLights( light, bit, node->children[0], surfaces );
 		return;
 	}
 	if ( dist < -light->radius )
 	{
-		R_MarkLights( light, bit, node->children[1] );
+		R_MarkLights( light, bit, node->children[1], surfaces );
 		return;
 	}
 
 	// mark the polygons
-	surf = cl.worldmodel->surfaces + node->firstsurface;
+	surf = surfaces + node->firstsurface;
 	for ( i = 0; i < node->numsurfaces; i++, surf++ )
 	{
 		float rad;
@@ -208,8 +208,8 @@ void R_MarkLights( dlight_t* light, int bit, mnode_t* node )
 		surf->dlightbits |= bit;
 	}
 
-	R_MarkLights( light, bit, node->children[0] );
-	R_MarkLights( light, bit, node->children[1] );
+	R_MarkLights( light, bit, node->children[0], surfaces );
+	R_MarkLights( light, bit, node->children[1], surfaces );
 }
 
 /*
@@ -233,7 +233,7 @@ void R_PushDlights()
 	{
 		if ( !( cl.time <= l->die ) || !l->radius )
 			continue;
-		R_MarkLights( l, (int)( 1u << i ), cl.worldmodel->nodes );
+		R_MarkLights( l, (int)( 1u << i ), cl.worldmodel->nodes, cl.worldmodel->surfaces );
 	}
 }
 

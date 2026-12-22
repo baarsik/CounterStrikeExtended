@@ -24,6 +24,290 @@ index cc9b12a..789f613 100644
  public:
  	void Spawn();
  	void KeyValue(KeyValueData *pkvd);
+diff --git a/regamedll/dlls/animation.cpp b/regamedll/dlls/animation.cpp
+index fbf6a1b..25513f7 100644
+--- a/regamedll/dlls/animation.cpp
++++ b/regamedll/dlls/animation.cpp
+@@ -18,7 +18,7 @@ int ExtractBbox(void *pmodel, int sequence, float *mins, float *maxs)
+ {
+ 	studiohdr_t *pstudiohdr = (studiohdr_t *)pmodel;
+ 
+-	if (!pstudiohdr)
++	if (!pstudiohdr || sequence < 0 || sequence >= pstudiohdr->numseq)
+ 	{
+ 		return 0;
+ 	}
+@@ -226,7 +226,7 @@ void GetSequenceInfo(void *pmodel, entvars_t *pev, float *pflFrameRate, float *p
+ 		return;
+ 	}
+ 
+-	if (pev->sequence >= pstudiohdr->numseq)
++	if (pev->sequence < 0 || pev->sequence >= pstudiohdr->numseq)
+ 	{
+ 		*pflFrameRate = 0;
+ 		*pflGroundSpeed = 0;
+@@ -265,7 +265,7 @@ int GetSequenceFlags(void *pmodel, entvars_t *pev)
+ {
+ 	studiohdr_t *pstudiohdr = (studiohdr_t *)pmodel;
+ 
+-	if (!pstudiohdr || pev->sequence >= pstudiohdr->numseq)
++	if (!pstudiohdr || pev->sequence < 0 || pev->sequence >= pstudiohdr->numseq)
+ 	{
+ 		return 0;
+ 	}
+@@ -278,7 +278,7 @@ int GetAnimationEvent(void *pmodel, entvars_t *pev, MonsterEvent_t *pMonsterEven
+ {
+ 	studiohdr_t *pstudiohdr = (studiohdr_t *)pmodel;
+ 
+-	if (!pstudiohdr || pev->sequence >= pstudiohdr->numseq || !pMonsterEvent)
++	if (!pstudiohdr || pev->sequence < 0 || pev->sequence >= pstudiohdr->numseq || !pMonsterEvent)
+ 	{
+ 		return 0;
+ 	}
+@@ -377,7 +377,7 @@ float SetController(void *pmodel, entvars_t *pev, int iController, float flValue
+ float SetBlending(void *pmodel, entvars_t *pev, int iBlender, float flValue)
+ {
+ 	studiohdr_t *pstudiohdr = (studiohdr_t *)pmodel;
+-	if (!pstudiohdr)
++	if (!pstudiohdr || pev->sequence < 0 || pev->sequence >= pstudiohdr->numseq)
+ 	{
+ 		return flValue;
+ 	}
+@@ -421,7 +421,7 @@ float SetBlending(void *pmodel, entvars_t *pev, int iBlender, float flValue)
+ int FindTransition(void *pmodel, int iEndingAnim, int iGoalAnim, int *piDir)
+ {
+ 	studiohdr_t *pstudiohdr = (studiohdr_t *)pmodel;
+-	if (!pstudiohdr)
++	if (!pstudiohdr || iEndingAnim < 0 || iEndingAnim >= pstudiohdr->numseq || iGoalAnim < 0 || iGoalAnim >= pstudiohdr->numseq)
+ 	{
+ 		return iGoalAnim;
+ 	}
+@@ -451,6 +451,13 @@ int FindTransition(void *pmodel, int iEndingAnim, int iGoalAnim, int *piDir)
+ 		return iGoalAnim;
+ 	}
+ 
++	// nodes count from 1, the model decides which ones its sequences use
++	int iGoalNode = pseqdesc[iGoalAnim].entrynode;
++	if (iEndNode < 1 || iEndNode > pstudiohdr->numtransitions || iGoalNode < 1 || iGoalNode > pstudiohdr->numtransitions)
++	{
++		return iGoalAnim;
++	}
++
+ 	byte *pTransition = ((byte *)pstudiohdr + pstudiohdr->transitionindex);
+ 
+ 	int iInternNode = pTransition[(iEndNode - 1)*pstudiohdr->numtransitions + (pseqdesc[iGoalAnim].entrynode - 1)];
+@@ -490,14 +497,14 @@ void SetBodygroup(void *pmodel, entvars_t *pev, int iGroup, int iValue)
+ 		return;
+ 	}
+ 
+-	if (iGroup > pstudiohdr->numbodyparts)
++	if (iGroup < 0 || iGroup >= pstudiohdr->numbodyparts)
+ 	{
+ 		return;
+ 	}
+ 
+ 	mstudiobodyparts_t *pbodypart = (mstudiobodyparts_t *)((byte *)pstudiohdr + pstudiohdr->bodypartindex) + iGroup;
+ 
+-	if (iValue >= pbodypart->nummodels)
++	if (iValue >= pbodypart->nummodels || pbodypart->nummodels <= 0 || pbodypart->base <= 0)
+ 	{
+ 		return;
+ 	}
+@@ -510,14 +517,14 @@ int GetBodygroup(void *pmodel, entvars_t *pev, int iGroup)
+ {
+ 	studiohdr_t *pstudiohdr = (studiohdr_t *)pmodel;
+ 
+-	if (!pstudiohdr || iGroup > pstudiohdr->numbodyparts)
++	if (!pstudiohdr || iGroup < 0 || iGroup >= pstudiohdr->numbodyparts)
+ 	{
+ 		return 0;
+ 	}
+ 
+ 	mstudiobodyparts_t *pbodypart = (mstudiobodyparts_t *)((byte *)pstudiohdr + pstudiohdr->bodypartindex) + iGroup;
+ 
+-	if (pbodypart->nummodels <= 1)
++	if (pbodypart->nummodels <= 1 || pbodypart->base <= 0)
+ 		return 0;
+ 
+ 	int iCurrent = (pev->body / pbodypart->base) % pbodypart->nummodels;
+@@ -683,11 +690,17 @@ void QuaternionMatrix(vec_t *quaternion, float (*matrix)[4])
+ 	matrix[2][2] = 1.0 - 2.0 * quaternion[0] * quaternion[0] - 2.0 * quaternion[1] * quaternion[1];
+ }
+ 
++// The default pose, for sequences whose data is not available
++static mstudioanim_t emptyAnimation[MAXSTUDIOBONES] = {};
++
+ mstudioanim_t *StudioGetAnim(model_t *m_pSubModel, mstudioseqdesc_t *pseqdesc)
+ {
+ 	mstudioseqgroup_t *pseqgroup;
+ 	cache_user_t *paSequences;
+ 
++	if (pseqdesc->seqgroup < 0 || pseqdesc->seqgroup >= MAXSTUDIOGROUPS || (pseqdesc->seqgroup > 0 && pseqdesc->seqgroup >= g_pstudiohdr->numseqgroups))
++		return emptyAnimation;
++
+ 	pseqgroup = (mstudioseqgroup_t *)((byte *)g_pstudiohdr + g_pstudiohdr->seqgroupindex) + pseqdesc->seqgroup;
+ 
+ 	if (pseqdesc->seqgroup == 0)
+@@ -699,7 +712,7 @@ mstudioanim_t *StudioGetAnim(model_t *m_pSubModel, mstudioseqdesc_t *pseqdesc)
+ 
+ 	if (!paSequences)
+ 	{
+-		paSequences = (cache_user_t *)IEngineStudio.Mem_Calloc(16, sizeof(cache_user_t)); // UNDONE: leak!
++		paSequences = (cache_user_t *)IEngineStudio.Mem_Calloc(MAXSTUDIOGROUPS, sizeof(cache_user_t)); // UNDONE: leak!
+ 		m_pSubModel->submodels = (dmodel_t *)paSequences;
+ 	}
+ 
+@@ -708,13 +721,16 @@ mstudioanim_t *StudioGetAnim(model_t *m_pSubModel, mstudioseqdesc_t *pseqdesc)
+ 		IEngineStudio.LoadCacheFile(pseqgroup->name, (struct cache_user_s *)&paSequences[pseqdesc->seqgroup]);
+ 	}
+ 
++	if (!paSequences[pseqdesc->seqgroup].data)
++		return emptyAnimation;
++
+ 	return (mstudioanim_t *)((byte *)paSequences[pseqdesc->seqgroup].data + pseqdesc->animindex);
+ }
+ 
+ mstudioanim_t *LookupAnimation(model_t *model, mstudioseqdesc_t *pseqdesc, int index)
+ {
+ 	mstudioanim_t *panim = StudioGetAnim(model, pseqdesc);
+-	if (index >= 0 && index <= (pseqdesc->numblends - 1))
++	if (panim != emptyAnimation && index >= 0 && index <= (pseqdesc->numblends - 1))
+ 		panim += index * g_pstudiohdr->numbones;
+ 
+ 	return panim;
+@@ -728,10 +744,10 @@ void StudioCalcBoneAdj(float dadt, float *adj, const byte *pcontroller1, const b
+ 
+ 	pbonecontroller = (mstudiobonecontroller_t *)((byte *)g_pstudiohdr + g_pstudiohdr->bonecontrollerindex);
+ 
+-	for (j = 0; j < g_pstudiohdr->numbonecontrollers; j++)
++	for (j = 0; j < Q_min(g_pstudiohdr->numbonecontrollers, MAXSTUDIOCONTROLLERS); j++)
+ 	{
+ 		i = pbonecontroller[j].index;
+-		if (i <= 3)
++		if (i >= 0 && i <= 3)
+ 		{
+ 			// check for 360% wrapping
+ 			if (pbonecontroller[j].type & STUDIO_RLOOP)
+@@ -844,7 +860,7 @@ void StudioCalcBoneQuaterion(int frame, float s, mstudiobone_t *pbone, mstudioan
+ 			angle2[j] = pbone->value[j + 3] + angle2[j] * pbone->scale[j + 3];
+ 		}
+ 
+-		if (pbone->bonecontroller[j + 3] != -1)
++		if (pbone->bonecontroller[j + 3] >= 0 && pbone->bonecontroller[j + 3] < MAXSTUDIOCONTROLLERS)
+ 		{
+ 			angle1[j] += adj[pbone->bonecontroller[j + 3]];
+ 			angle2[j] += adj[pbone->bonecontroller[j + 3]];
+@@ -909,7 +925,7 @@ void StudioCalcBonePosition(int frame, float s, mstudiobone_t *pbone, mstudioani
+ 			}
+ 		}
+ 
+-		if (pbone->bonecontroller[j] != -1 && adj)
++		if (pbone->bonecontroller[j] >= 0 && pbone->bonecontroller[j] < MAXSTUDIOCONTROLLERS && adj)
+ 		{
+ 			pos[j] += adj[pbone->bonecontroller[j]];
+ 		}
+@@ -925,7 +941,7 @@ void StudioSlerpBones(vec4_t *q1, float pos1[][3], vec4_t *q2, float pos2[][3],
+ 	s = Q_clamp(s, 0.0f, 1.0f);
+ 	s1 = 1.0f - s;
+ 
+-	for (i = 0; i < g_pstudiohdr->numbones; i++)
++	for (i = 0; i < Q_min(g_pstudiohdr->numbones, MAXSTUDIOBONES); i++)
+ 	{
+ 		QuaternionSlerp(q1[i], q2[i], s, q3);
+ 
+@@ -987,7 +1003,7 @@ void SV_StudioSetupBones(model_t *pModel, float frame, int sequence, const vec_t
+ 	double f;
+ 
+ 	float subframe;
+-	float adj[MAXSTUDIOCONTROLLERS];
++	float adj[MAXSTUDIOCONTROLLERS] = {};
+ 	mstudiobone_t *pbones;
+ 	mstudioseqdesc_t *pseqdesc;
+ 	mstudioanim_t *panim;
+@@ -999,6 +1015,12 @@ void SV_StudioSetupBones(model_t *pModel, float frame, int sequence, const vec_t
+ 
+ 	g_pstudiohdr = (studiohdr_t *)IEngineStudio.Mod_Extradata(pModel);
+ 
++	// Nothing to set up
++	if (!g_pstudiohdr || g_pstudiohdr->numseq <= 0 || g_pstudiohdr->numbones <= 0)
++		return;
++
++	const int numbones = Q_min(g_pstudiohdr->numbones, MAXSTUDIOBONES);
++
+ 	// Bound sequence number
+ 	if (sequence < 0 || sequence >= g_pstudiohdr->numseq)
+ 		sequence = 0;
+@@ -1007,24 +1029,29 @@ void SV_StudioSetupBones(model_t *pModel, float frame, int sequence, const vec_t
+ 	pseqdesc = (mstudioseqdesc_t *)((byte *)g_pstudiohdr + g_pstudiohdr->seqindex) + sequence;
+ 	panim = StudioGetAnim(pModel, pseqdesc);
+ 
+-	if (iBone < -1 || iBone >= g_pstudiohdr->numbones)
++	if (iBone < -1 || iBone >= numbones)
+ 		iBone = 0;
+ 
+ 	if (iBone == -1)
+ 	{
+-		chainlength = g_pstudiohdr->numbones;
++		chainlength = numbones;
+ 
+ 		for (i = 0; i < chainlength; i++)
+ 			chain[(chainlength - i) - 1] = i;
+ 	}
+ 	else
+ 	{
+-		// only the parent bones
+-		for (i = iBone; i != -1; i = pbones[i].parent)
++		// only the parent bones, the length also ends a chain that forms a loop
++		for (i = iBone; i >= 0 && i < numbones && chainlength < MAXSTUDIOBONES; i = pbones[i].parent)
+ 			chain[chainlength++] = i;
+ 	}
+ 
+ 	f = StudioEstimateFrame(frame, pseqdesc);
++
++	// a frame outside of the sequence reads outside of its data, the comparisons also catch NaN
++	if (!(f > -1.0 && f < pseqdesc->numframes))
++		f = 0;
++
+ 	subframe = int(f);
+ 	f -= subframe;
+ 
+@@ -1037,8 +1064,7 @@ void SV_StudioSetupBones(model_t *pModel, float frame, int sequence, const vec_t
+ 		{
+ 			float b = real_t(pblending[0]) / 255.0f;
+ 
+-			panim = StudioGetAnim(pModel, pseqdesc);
+-			panim += g_pstudiohdr->numbones;
++			panim = LookupAnimation(pModel, pseqdesc, 1);
+ 
+ 			StudioCalcRotations(pbones, chain, chainlength, adj, pos2, q2, pseqdesc, panim, subframe, f);
+ 			StudioSlerpBones(q, pos, q2, pos2, b);
+@@ -1153,13 +1179,15 @@ void SV_StudioSetupBones(model_t *pModel, float frame, int sequence, const vec_t
+ 		panim = StudioGetAnim(pModel, pseqdesc);
+ 		StudioCalcRotations(pbones, chain, chainlength, adj, pos2, q2, pseqdesc, panim, 0, 0);
+ 
+-		for (i = 0; i < g_pstudiohdr->numbones; i++)
++		for (i = 0; i < numbones; i++)
+ 		{
++			const int parent = pbones[i].parent;
++
+ 			if (!Q_strcmp(pbones[i].name, "Bip01 Spine"))
+ 			{
+ 				bCopy = false;
+ 			}
+-			else if (!Q_strcmp(pbones[pbones[i].parent].name, "Bip01 Pelvis"))
++			else if (parent >= 0 && parent < numbones && !Q_strcmp(pbones[parent].name, "Bip01 Pelvis"))
+ 			{
+ 				bCopy = true;
+ 			}
+@@ -1201,7 +1229,7 @@ void SV_StudioSetupBones(model_t *pModel, float frame, int sequence, const vec_t
+ 		bonematrix[1][3] = pos[j][1];
+ 		bonematrix[2][3] = pos[j][2];
+ 
+-		if (pbones[j].parent == -1)
++		if (pbones[j].parent < 0 || pbones[j].parent >= numbones)
+ 			ConcatTransforms((*g_pRotationMatrix), bonematrix, (*g_pBoneTransform)[j]);
+ 		else
+ 			ConcatTransforms((*g_pBoneTransform)[pbones[j].parent], bonematrix, (*g_pBoneTransform)[j]);
 diff --git a/regamedll/dlls/bot/cs_bot.h b/regamedll/dlls/bot/cs_bot.h
 index 0ba2998..5b64537 100644
 --- a/regamedll/dlls/bot/cs_bot.h
@@ -468,6 +752,19 @@ index 6b3756c..c370efa 100644
  	float m_flHealth;
  };
  
+diff --git a/regamedll/dlls/func_tank.cpp b/regamedll/dlls/func_tank.cpp
+index 14c2ef6..a2e634b 100644
+--- a/regamedll/dlls/func_tank.cpp
++++ b/regamedll/dlls/func_tank.cpp
+@@ -66,7 +66,7 @@ void CFuncTank::Spawn()
+ 	if (m_fireRate <= 0.0f)
+ 		m_fireRate = 1.0f;
+ 
+-	if (m_spread > MAX_FIRING_SPREADS)
++	if (m_spread < 0 || m_spread >= MAX_FIRING_SPREADS)
+ 		m_spread = 0;
+ 
+ 	pev->oldorigin = pev->origin;
 diff --git a/regamedll/dlls/func_tank.h b/regamedll/dlls/func_tank.h
 index d30acdb..836e026 100644
 --- a/regamedll/dlls/func_tank.h
@@ -655,7 +952,7 @@ index 5aae984..1685763 100644
  	float m_flDelay;
  	int m_iCount;
 diff --git a/regamedll/dlls/multiplay_gamerules.cpp b/regamedll/dlls/multiplay_gamerules.cpp
-index 3c7176e..a05271a 100644
+index 3c7176e..d32a80c 100644
 --- a/regamedll/dlls/multiplay_gamerules.cpp
 +++ b/regamedll/dlls/multiplay_gamerules.cpp
 @@ -1,5 +1,14 @@
@@ -719,6 +1016,55 @@ index 3c7176e..a05271a 100644
  	}
  #endif
  
+@@ -4692,7 +4702,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+ 				break;
+ 			}
+ 
+-			if (nCount >= sizeof(pkey))
++			if (nCount >= sizeof(pkey) - 1)
+ 			{
+ 				s++;
+ 				// skip oversized key chars till the slash or EOL
+@@ -4704,7 +4714,10 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+ 		}
+ 
+ 		*c = '\0';
+-		s++;	// skip the slash
++
++		// skip the slash, but not the end of the string
++		if (*s)
++			s++;
+ 
+ 		// Copy a value
+ 		c = value;
+@@ -4718,7 +4731,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+ 				break;
+ 			}
+ 
+-			if (nCount >= sizeof(value))
++			if (nCount >= sizeof(value) - 1)
+ 			{
+ 				s++;
+ 				// skip oversized value chars till the slash or EOL
+@@ -4815,13 +4828,16 @@ void CHalfLifeMultiplay::DisplayMaps(CBasePlayer *pPlayer, int iVote)
+ 
+ 		if (pPlayer)
+ 		{
+-			if (m_iMapVotes[iCount - 1] == 1)
++			// only the first MAX_VOTE_MAPS maps can be voted for
++			int iVotes = (iCount <= MAX_VOTE_MAPS) ? m_iMapVotes[iCount - 1] : 0;
++
++			if (iVotes == 1)
+ 			{
+ 				ClientPrint(pPlayer->pev, HUD_PRINTCONSOLE, "#Vote", UTIL_dtos1(iCount), item->mapname, UTIL_dtos2(1));
+ 			}
+ 			else
+ 			{
+-				ClientPrint(pPlayer->pev, HUD_PRINTCONSOLE, "#Votes", UTIL_dtos1(iCount), item->mapname, UTIL_dtos2(m_iMapVotes[iCount - 1]));
++				ClientPrint(pPlayer->pev, HUD_PRINTCONSOLE, "#Votes", UTIL_dtos1(iCount), item->mapname, UTIL_dtos2(iVotes));
+ 			}
+ 		}
+ 
 diff --git a/regamedll/dlls/plats.h b/regamedll/dlls/plats.h
 index 6879b64..a1e7ddf 100644
 --- a/regamedll/dlls/plats.h
@@ -736,6 +1082,100 @@ index 6879b64..a1e7ddf 100644
  
  	TRAIN_CODE m_code;
  	int m_targetState;
+diff --git a/regamedll/dlls/player.cpp b/regamedll/dlls/player.cpp
+index d34b74b..975e892 100644
+--- a/regamedll/dlls/player.cpp
++++ b/regamedll/dlls/player.cpp
+@@ -6828,23 +6828,22 @@ void EXT_FUNC CBasePlayer::__API_HOOK(ImpulseCommands)()
+ 	{
+ 		case 99:
+ 		{
+-			int iOn;
++			// keep the message ID: registering it again for every toggle can use up the ID range
++			static bool bLogoShown = false;
+ 
+ 			if (!gmsgLogo)
+ 			{
+-				iOn = 1;
+ 				gmsgLogo = REG_USER_MSG("Logo", 1);
++				if (!gmsgLogo)
++					break;
+ 			}
+-			else
+-				iOn = 0;
++
++			bLogoShown = !bLogoShown;
+ 
+ 			MESSAGE_BEGIN(MSG_ONE, gmsgLogo, nullptr, pev);
+-				WRITE_BYTE(iOn);
++				WRITE_BYTE(bLogoShown);
+ 			MESSAGE_END();
+ 
+-			if (!iOn)
+-				gmsgLogo = 0;
+-
+ 			break;
+ 		}
+ 		case 100:
+@@ -8865,6 +8864,10 @@ void CDeadHEV::Spawn()
+ 	pev->body = 1;
+ 
+ 	m_bloodColor = BLOOD_COLOR_RED;
++
++	if (m_iPose < 0 || m_iPose >= ARRAYSIZE(m_szPoses))
++		m_iPose = 0;
++
+ 	pev->sequence = LookupSequence(m_szPoses[m_iPose]);
+ 
+ 	if (pev->sequence == -1)
+@@ -9939,6 +9942,9 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
+ 	if (!priorityString)
+ 		return;
+ 
++	// every token adds its own separator, so the result can be longer than the input
++	const int maxStringPos = sizeof(newString) - 1;
++
+ 	const char *priorityChar = priorityString;
+ 	while (*priorityChar != '\0')
+ 	{
+@@ -9974,14 +9980,15 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
+ 		{
+ 			while (*autoBuyPosition != '\0' && *autoBuyPosition != ' ')
+ 			{
+-				newString[newStringPos] = *autoBuyPosition;
+-				*autoBuyPosition = ' ';
++				if (newStringPos < maxStringPos)
++					newString[newStringPos++] = *autoBuyPosition;
+ 
+-				newStringPos++;
++				*autoBuyPosition = ' ';
+ 				autoBuyPosition++;
+ 			}
+ 
+-			newString[newStringPos++] = ' ';
++			if (newStringPos < maxStringPos)
++				newString[newStringPos++] = ' ';
+ 		}
+ 	}
+ 
+@@ -9996,12 +10003,15 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
+ 		// copy the token over to the new string.
+ 		while (*autobuyPosition != '\0' && *autobuyPosition != ' ')
+ 		{
+-			newString[newStringPos++] = *autobuyPosition;
++			if (newStringPos < maxStringPos)
++				newString[newStringPos++] = *autobuyPosition;
++
+ 			autobuyPosition++;
+ 		}
+ 
+ 		// add a space at the end.
+-		newString[newStringPos++] = ' ';
++		if (newStringPos < maxStringPos)
++			newString[newStringPos++] = ' ';
+ 	}
+ 
+ 	// terminate the string.  Trailing spaces shouldn't matter.
 diff --git a/regamedll/dlls/player.h b/regamedll/dlls/player.h
 index 3e916a4..0aef798 100644
 --- a/regamedll/dlls/player.h
@@ -832,14 +1272,15 @@ index 377c4eb..b42a969 100644
  
  inline QString::operator const char *() const
 diff --git a/regamedll/dlls/saverestore.cpp b/regamedll/dlls/saverestore.cpp
-index 5988abf..f012aaf 100644
+index 5988abf..3dd702c 100644
 --- a/regamedll/dlls/saverestore.cpp
 +++ b/regamedll/dlls/saverestore.cpp
-@@ -27,6 +27,14 @@
+@@ -27,6 +27,15 @@
  */
  
  #include "precompiled.h"
 +#include "game_save_field_layout.h"
++#include "legacy_save_strings.h"
 +#include "regamedll_saved_callbacks.h"
 +
 +namespace {
@@ -850,7 +1291,7 @@ index 5988abf..f012aaf 100644
  
  TYPEDESCRIPTION g_EntvarsDescription[] =
  {
-@@ -137,9 +145,13 @@ void EntvarsKeyvalue(entvars_t *pev, KeyValueData *pkvd)
+@@ -137,9 +146,13 @@ void EntvarsKeyvalue(entvars_t *pev, KeyValueData *pkvd)
  			case FIELD_TIME:
  				*(float *)((char *)pev + pField->fieldOffset) = Q_atof(pkvd->szValue);
  				break;
@@ -867,7 +1308,7 @@ index 5988abf..f012aaf 100644
  			case FIELD_VECTOR:
  			case FIELD_POSITION_VECTOR:
  				UTIL_StringToVector((float *)((char *)pev + pField->fieldOffset), pkvd->szValue);
-@@ -173,7 +185,7 @@ const int CSaveRestoreBuffer::m_Sizes[] =
+@@ -173,7 +186,7 @@ const int CSaveRestoreBuffer::m_Sizes[] =
  	sizeof(float) * 3, // FIELD_POSITION_VECTOR
  	sizeof(int *),     // FIELD_POINTER
  	sizeof(int),       // FIELD_INTEGER
@@ -876,7 +1317,16 @@ index 5988abf..f012aaf 100644
  	sizeof(int),       // FIELD_BOOLEAN
  	sizeof(short),     // FIELD_SHORT
  	sizeof(char),      // FIELD_CHARACTER
-@@ -371,21 +383,24 @@ NOXREF void CSave::WriteString(const char *pname, const char *pdata)
+@@ -253,7 +266,7 @@ int CSaveRestoreBuffer::EntityFlagsSet(int entityIndex, int flags)
+ 	if (!m_pData)
+ 		return 0;
+ 
+-	if (entityIndex < 0 || entityIndex > m_pData->tableCount)
++	if (entityIndex < 0 || entityIndex >= m_pData->tableCount)
+ 		return 0;
+ 
+ 	m_pData->pTable[entityIndex].flags |= flags;
+@@ -371,21 +384,24 @@ NOXREF void CSave::WriteString(const char *pname, const char *pdata)
  	BufferField(pname, Q_strlen(pdata) + 1, pdata);
  }
  
@@ -916,7 +1366,7 @@ index 5988abf..f012aaf 100644
  }
  
  void CSave::WriteVector(const char *pname, const Vector &value)
-@@ -424,16 +439,6 @@ void CSave::WritePositionVector(const char *pname, const float *value, int count
+@@ -424,16 +440,6 @@ void CSave::WritePositionVector(const char *pname, const float *value, int count
  	}
  }
  
@@ -933,7 +1383,7 @@ index 5988abf..f012aaf 100644
  int CSave::WriteEntVars(const char *pname, entvars_t *pev)
  {
  	return WriteFields(pname, pev, g_EntvarsDescription, ARRAYSIZE(g_EntvarsDescription));
-@@ -446,9 +451,28 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
+@@ -446,9 +452,28 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
  
  	for (i = 0; i < fieldCount; i++)
  	{
@@ -965,7 +1415,7 @@ index 5988abf..f012aaf 100644
  	}
  
  	int entityArray[MAX_ENTITY_ARRAY];
-@@ -460,8 +484,16 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
+@@ -460,8 +485,16 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
  		TYPEDESCRIPTION *pTest = &pFields[i];
  		void *pOutputData = ((char *)pBaseData + pTest->fieldOffset);
  
@@ -984,7 +1434,7 @@ index 5988abf..f012aaf 100644
  
  		switch (pTest->fieldType)
  		{
-@@ -476,7 +508,7 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
+@@ -476,7 +509,7 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
  		case FIELD_MODELNAME:
  		case FIELD_SOUNDNAME:
  		case FIELD_STRING:
@@ -993,7 +1443,7 @@ index 5988abf..f012aaf 100644
  			break;
  
  		case FIELD_CLASSPTR:
-@@ -522,8 +554,27 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
+@@ -522,8 +555,27 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
  			break;
  		case FIELD_BOOLEAN:
  		case FIELD_INTEGER:
@@ -1023,7 +1473,7 @@ index 5988abf..f012aaf 100644
  		case FIELD_SHORT:
  			WriteData(pTest->fieldName, 2 * pTest->fieldSize, ((char *)pOutputData));
  			break;
-@@ -533,9 +584,6 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
+@@ -533,9 +585,6 @@ int CSave::WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFie
  		case FIELD_POINTER:
  			WriteInt(pTest->fieldName, (int *)(char *)pOutputData, pTest->fieldSize);
  			break;
@@ -1033,7 +1483,7 @@ index 5988abf..f012aaf 100644
  		default:
  			ALERT(at_error, "Bad field type\n");
  			break;
-@@ -617,9 +665,17 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
+@@ -617,9 +666,26 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
  		{
  			if (!m_global || !(pTest->flags & FTYPEDESC_GLOBAL))
  			{
@@ -1045,14 +1495,23 @@ index 5988abf..f012aaf 100644
 +                    }
 +                    return fieldNumber;
 +                }
++                const bool isString = pTest->fieldType == FIELD_STRING || pTest->fieldType == FIELD_MODELNAME
++                    || pTest->fieldType == FIELD_SOUNDNAME;
++                if (isString && !cse::save::ValidLegacyStringPayload(pData, size, pTest->fieldSize)) {
++                    return fieldNumber;
++                }
  				for (int j = 0; j < pTest->fieldSize; j++)
  				{
 -					void *pOutputData = ((char *)pBaseData + pTest->fieldOffset + (j * m_Sizes[pTest->fieldType]));
++                    // skip elements that the record does not hold
++                    if (!isString && (j + 1) * m_Sizes[pTest->fieldType] > size) {
++                        break;
++                    }
 +					void *pOutputData = ((char *)pBaseData + pTest->fieldOffset + (j * pTest->nativeStride));
  					void *pInputData = (char *)pData + j * m_Sizes[pTest->fieldType];
  
  					switch (pTest->fieldType)
-@@ -647,11 +703,11 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
+@@ -647,11 +713,11 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
  
  						pInputData = pString;
  						if (!Q_strlen((char *)pInputData))
@@ -1067,7 +1526,7 @@ index 5988abf..f012aaf 100644
  
  							if (!FStringNull(string) && m_precache)
  							{
-@@ -696,7 +752,6 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
+@@ -696,7 +762,6 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
  					}
  					case FIELD_EHANDLE:
  					{
@@ -1075,7 +1534,7 @@ index 5988abf..f012aaf 100644
  						int entityIndex = *(int *)pInputData;
  						edict_t *pent = EntityFromIndex(entityIndex);
  
-@@ -735,9 +790,12 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
+@@ -735,9 +800,12 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
  					}
  					case FIELD_BOOLEAN:
  					case FIELD_INTEGER:
@@ -1091,7 +1550,7 @@ index 5988abf..f012aaf 100644
  						*((short *)pOutputData) = *(short *)pInputData;
  						break;
  					case FIELD_CHARACTER:
-@@ -746,15 +804,6 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
+@@ -746,15 +814,6 @@ int CRestore::ReadField(void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCoun
  					case FIELD_POINTER:
  						*((int *)pOutputData) = *(int *)pInputData;
  						break;
@@ -1107,7 +1566,7 @@ index 5988abf..f012aaf 100644
  					default:
  						ALERT(at_error, "Bad field type\n");
  						break;
-@@ -786,20 +835,45 @@ int CRestore::ReadFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pF
+@@ -786,20 +845,45 @@ int CRestore::ReadFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pF
  	int fileCount = ReadInt();
  	int lastField = 0;
  
@@ -1167,6 +1626,36 @@ index 5988abf..f012aaf 100644
  
  	return 1;
  }
+@@ -948,7 +1032,10 @@ void CGlobalState::DumpGlobals()
+ 
+ 	while (pTest)
+ 	{
+-		ALERT(at_console, "%s: %s (%s)\n", pTest->name, pTest->levelName, estates[pTest->state]);
++		// a map or a saved game can set any state
++		const char *state = (pTest->state >= GLOBAL_OFF && pTest->state <= GLOBAL_DEAD) ? estates[pTest->state] : "Unknown";
++
++		ALERT(at_console, "%s: %s (%s)\n", pTest->name, pTest->levelName, state);
+ 		pTest = pTest->pNext;
+ 	}
+ }
+@@ -1057,7 +1144,16 @@ int CGlobalState::Restore(CRestore &restore)
+ 			return 0;
+ 		}
+ 
+-		EntityAdd(MAKE_STRING(tmpEntity.name), MAKE_STRING(tmpEntity.levelName), tmpEntity.state);
++		// the file decides these bytes
++		tmpEntity.name[ARRAYSIZE(tmpEntity.name) - 1] = '\0';
++		tmpEntity.levelName[ARRAYSIZE(tmpEntity.levelName) - 1] = '\0';
++
++		int state = GLOBAL_OFF;
++		Q_memcpy(&state, &tmpEntity.state, sizeof(tmpEntity.state));
++		if (state < GLOBAL_OFF || state > GLOBAL_DEAD)
++			state = GLOBAL_OFF;
++
++		EntityAdd(MAKE_STRING(tmpEntity.name), MAKE_STRING(tmpEntity.levelName), static_cast<GLOBALESTATE>(state));
+ 	}
+ 
+ 	return 1;
 diff --git a/regamedll/dlls/saverestore.h b/regamedll/dlls/saverestore.h
 index 3254036..f4ba33b 100644
 --- a/regamedll/dlls/saverestore.h
@@ -1186,10 +1675,70 @@ index 3254036..f4ba33b 100644
  	int WriteFields(const char *pname, void *pBaseData, TYPEDESCRIPTION *pFields, int fieldCount);
  
 diff --git a/regamedll/dlls/sound.cpp b/regamedll/dlls/sound.cpp
-index 25e930e..6145f6b 100644
+index 25e930e..74c8d49 100644
 --- a/regamedll/dlls/sound.cpp
 +++ b/regamedll/dlls/sound.cpp
-@@ -1632,7 +1632,7 @@ float TEXTURETYPE_PlaySound(TraceResult *ptr, Vector vecSrc, Vector vecEnd, int
+@@ -456,7 +456,7 @@ void CAmbientGeneric::InitModulationParms()
+ 		m_dpv.volrun = 0;
+ 
+ 	// get presets
+-	if (m_dpv.preset != 0 && m_dpv.preset <= MAX_SENTENCE_DPV_RESET)
++	if (m_dpv.preset > 0 && m_dpv.preset <= MAX_SENTENCE_DPV_RESET)
+ 	{
+ 		// load preset values
+ 		m_dpv = rgdpvpreset[m_dpv.preset - 1];
+@@ -1048,11 +1048,11 @@ int USENTENCEG_PickSequential(int isentenceg, char (&szfound)[64], int ipick, in
+ 	if (!fSentencesInit)
+ 		return -1;
+ 
+-	if (isentenceg < 0)
++	if (isentenceg < 0 || isentenceg >= MAX_SENTENCE_GROUPS)
+ 		return -1;
+ 
+ 	szgroupname = rgsentenceg[isentenceg].szgroupname;
+-	count = rgsentenceg[isentenceg].count;
++	count = Q_min(rgsentenceg[isentenceg].count, UCHAR_MAX);
+ 
+ 	if (count == 0)
+ 		return -1;
+@@ -1092,13 +1092,16 @@ int USENTENCEG_Pick(int isentenceg, char (&szfound)[64])
+ 	if (!fSentencesInit)
+ 		return -1;
+ 
+-	if (isentenceg < 0)
++	if (isentenceg < 0 || isentenceg >= MAX_SENTENCE_GROUPS)
+ 		return -1;
+ 
+ 	szgroupname = rgsentenceg[isentenceg].szgroupname;
+-	count = rgsentenceg[isentenceg].count;
++	count = Q_min(rgsentenceg[isentenceg].count, MAX_SENTENCE_LRU);
+ 	plru = rgsentenceg[isentenceg].rgblru;
+ 
++	if (count == 0)
++		return -1;
++
+ 	while (!ffound)
+ 	{
+ 		for (i = 0; i < count; i++)
+@@ -1136,7 +1139,7 @@ int SENTENCEG_GetIndex(const char *szgroupname)
+ 	// search rgsentenceg for match on szgroupname
+ 
+ 	i = 0;
+-	while (rgsentenceg[i].count != 0)
++	while (i < MAX_SENTENCE_GROUPS && rgsentenceg[i].count != 0)
+ 	{
+ 		if (!Q_strcmp(szgroupname, rgsentenceg[i].szgroupname))
+ 			return i;
+@@ -1293,7 +1296,7 @@ void SENTENCEG_Init()
+ 		if (!buffer[j])
+ 			continue;
+ 
+-		if (gcallsentences > MAX_SENTENCE_VOXFILE)
++		if (gcallsentences >= MAX_SENTENCE_VOXFILE)
+ 		{
+ 			ALERT(at_error, "Too many sentences in sentences.txt!\n");
+ 			break;
+@@ -1632,7 +1635,7 @@ float TEXTURETYPE_PlaySound(TraceResult *ptr, Vector vecSrc, Vector vecEnd, int
  		if (pEntity)
  			pTextureName = TRACE_TEXTURE(ENT(pEntity->pev), rgfl1, rgfl2);
  		else
@@ -1198,7 +1747,7 @@ index 25e930e..6145f6b 100644
  
  		if (pTextureName)
  		{
-@@ -1778,17 +1778,17 @@ float TEXTURETYPE_PlaySound(TraceResult *ptr, Vector vecSrc, Vector vecEnd, int
+@@ -1778,17 +1781,17 @@ float TEXTURETYPE_PlaySound(TraceResult *ptr, Vector vecSrc, Vector vecEnd, int
  			switch (RANDOM_LONG(0, 1))
  			{
  			case 0:
@@ -1220,7 +1769,7 @@ index 25e930e..6145f6b 100644
  }
  
 diff --git a/regamedll/dlls/triggers.cpp b/regamedll/dlls/triggers.cpp
-index 63282c0..985264d 100644
+index 63282c0..7f7e102 100644
 --- a/regamedll/dlls/triggers.cpp
 +++ b/regamedll/dlls/triggers.cpp
 @@ -221,7 +221,7 @@ void CMultiManager::Spawn()
@@ -1232,6 +1781,38 @@ index 63282c0..985264d 100644
  				float delay = m_flTargetDelay[i];
  
  				m_iTargetName[i] = m_iTargetName[i - 1];
+@@ -1387,6 +1387,10 @@ void CChangeLevel::TouchChangeLevel(CBaseEntity *pOther)
+ 		int playersOutCount = 0;
+ 		int playersCount = UTIL_CountPlayersInBrushVolume(true, this, playersInCount, playersOutCount);
+ 
++		// dead players touch the trigger too, but are not counted
++		if (playersCount <= 0)
++			return;
++
+ 		if (m_flPercentOfPlayers > float(playersInCount / playersCount))
+ 			return;
+ 	}
+@@ -1543,14 +1547,15 @@ int CChangeLevel::ChangeList(LEVELLIST *pLevelList, int maxList)
+ 
+ 						if (flags)
+ 						{
+-							pEntList[entityCount] = pEntity;
+-							entityFlags[entityCount] = flags;
+-							entityCount++;
+-
+-							if (entityCount > MAX_ENTITY)
++							if (entityCount >= MAX_ENTITY)
+ 							{
+ 								ALERT(at_error, "Too many entities across a transition!");
++								break;
+ 							}
++
++							pEntList[entityCount] = pEntity;
++							entityFlags[entityCount] = flags;
++							entityCount++;
+ 						}
+ 					}
+ 				}
 diff --git a/regamedll/dlls/triggers.h b/regamedll/dlls/triggers.h
 index 90a7dae..f42c9ca 100644
 --- a/regamedll/dlls/triggers.h
@@ -1282,10 +1863,61 @@ index 90a7dae..f42c9ca 100644
  	float m_flReturnTime;
  	float m_flStopTime;
 diff --git a/regamedll/dlls/util.cpp b/regamedll/dlls/util.cpp
-index e0ffed5..abf6856 100644
+index e0ffed5..9509802 100644
 --- a/regamedll/dlls/util.cpp
 +++ b/regamedll/dlls/util.cpp
-@@ -1584,7 +1584,7 @@ char UTIL_TextureHit(TraceResult *ptr, Vector vecSrc, Vector vecEnd)
+@@ -592,6 +592,19 @@ void UTIL_ScreenFade(CBaseEntity *pEntity, const Vector &color, float fadeTime,
+ 	UTIL_ScreenFadeWrite(fade, pEntity);
+ }
+ 
++// Copies as much of the text as fits, without half a UTF-8 character at the end.
++template <size_t N>
++static void UTIL_CopyFittingText(char (&buffer)[N], const char *pText)
++{
++	Q_strlcpy(buffer, pText);
++
++	size_t length = Q_strlen(buffer);
++	while (length > 0 && (pText[length] & 0xC0) == 0x80)
++		length--;
++
++	buffer[length] = '\0';
++}
++
+ void UTIL_HudMessage(CBaseEntity *pEntity, const hudtextparms_t &textparms, const char *pMessage)
+ {
+ 	if (!pEntity || !pEntity->IsNetClient())
+@@ -622,10 +635,13 @@ void UTIL_HudMessage(CBaseEntity *pEntity, const hudtextparms_t &textparms, cons
+ 			WRITE_STRING(" ");
+ 		else
+ 		{
+-			if (Q_strlen(pMessage) >= 512)
++			// the engine message buffer holds 512 bytes, 23 of them are the parameters above
++			const int maxTextSize = 512 - 23;
++
++			if (Q_strlen(pMessage) >= maxTextSize)
+ 			{
+-				char tmp[512];
+-				Q_strlcpy(tmp, pMessage);
++				char tmp[maxTextSize];
++				UTIL_CopyFittingText(tmp, pMessage);
+ 				WRITE_STRING(tmp);
+ 			}
+ 			else
+@@ -828,8 +844,12 @@ void UTIL_ShowMessage(const char *pString, CBaseEntity *pEntity, bool isHint)
+ 	if (!pEntity || !pEntity->IsNetClient())
+ 		return;
+ 
++	// a user message holds 192 bytes, the hint flag is one of them
++	char szText[191];
++	UTIL_CopyFittingText(szText, pString);
++
+ 	MESSAGE_BEGIN(MSG_ONE, gmsgHudTextPro, nullptr, pEntity->edict());
+-		WRITE_STRING(pString);
++		WRITE_STRING(szText);
+ 		WRITE_BYTE(int(isHint));
+ 	MESSAGE_END();
+ }
+@@ -1584,7 +1604,7 @@ char UTIL_TextureHit(TraceResult *ptr, Vector vecSrc, Vector vecEnd)
  	if (pEntity)
  		pTextureName = TRACE_TEXTURE(ENT(pEntity->pev), rgfl1, rgfl2);
  	else
@@ -1294,7 +1926,7 @@ index e0ffed5..abf6856 100644
  
  	if (pTextureName)
  	{
-@@ -1660,23 +1660,12 @@ int UTIL_ReadFlags(const char *c)
+@@ -1660,23 +1680,12 @@ int UTIL_ReadFlags(const char *c)
  // Determine whether bots can be used or not
  bool UTIL_AreBotsAllowed()
  {
@@ -1324,7 +1956,7 @@ index e0ffed5..abf6856 100644
  
  #ifdef REGAMEDLL_ADD
  	// let enables zBot by default from listen server?
-@@ -1694,7 +1683,7 @@ bool UTIL_AreBotsAllowed()
+@@ -1694,7 +1703,7 @@ bool UTIL_AreBotsAllowed()
  bool UTIL_IsBeta()
  {
  #ifdef BUILD_LATEST
@@ -1333,7 +1965,7 @@ index e0ffed5..abf6856 100644
  		return false;
  
  	// always beta from listen server
-@@ -1795,7 +1784,15 @@ void NORETURN Sys_Error(const char *error, ...)
+@@ -1795,7 +1804,15 @@ void NORETURN Sys_Error(const char *error, ...)
  	vsnprintf(text, sizeof(text), error, argptr);
  	va_end(argptr);
  
@@ -1541,8 +2173,42 @@ index 52d1f4d..371098d 100644
  	}
  
  	// player model is "munged"
+diff --git a/regamedll/game_shared/bot/bot_util.cpp b/regamedll/game_shared/bot/bot_util.cpp
+index 8857d4e..cf4637f 100644
+--- a/regamedll/game_shared/bot/bot_util.cpp
++++ b/regamedll/game_shared/bot/bot_util.cpp
+@@ -579,7 +579,7 @@ void CONSOLE_ECHO_LOGGED(const char *pszMsg, ...)
+ 	va_end(argptr);
+ 
+ 	SERVER_PRINT(szStr);
+-	UTIL_LogPrintf(szStr);
++	UTIL_LogPrintf("%s", szStr);
+ }
+ 
+ void BotPrecache()
+diff --git a/regamedll/game_shared/bot/nav_area.cpp b/regamedll/game_shared/bot/nav_area.cpp
+index 368e2c9..2fa1d1d 100644
+--- a/regamedll/game_shared/bot/nav_area.cpp
++++ b/regamedll/game_shared/bot/nav_area.cpp
+@@ -4675,8 +4675,14 @@ void CNavAreaGrid::Initialize(float minX, float maxX, float minY, float maxY)
+ 	m_minX = minX;
+ 	m_minY = minY;
+ 
+-	m_gridSizeX = int((maxX - minX) / m_cellSize + 1);
+-	m_gridSizeY = int((maxY - minY) / m_cellSize + 1);
++	// world coordinates span +-32768 units, which is less than 220 cells
++	const float maxGridSize = 256.0f;
++	const float sizeX = (maxX - minX) / m_cellSize + 1;
++	const float sizeY = (maxY - minY) / m_cellSize + 1;
++
++	// the comparisons also turn NaN into one cell
++	m_gridSizeX = sizeX >= 1.0f ? int(Q_min(sizeX, maxGridSize)) : 1;
++	m_gridSizeY = sizeY >= 1.0f ? int(Q_min(sizeY, maxGridSize)) : 1;
+ 
+ 	m_grid = new NavAreaList[m_gridSizeX * m_gridSizeY];
+ }
 diff --git a/regamedll/game_shared/bot/nav_file.cpp b/regamedll/game_shared/bot/nav_file.cpp
-index 94533d7..814c4c0 100644
+index 94533d7..274af35 100644
 --- a/regamedll/game_shared/bot/nav_file.cpp
 +++ b/regamedll/game_shared/bot/nav_file.cpp
 @@ -18,6 +18,8 @@
@@ -1554,7 +2220,26 @@ index 94533d7..814c4c0 100644
  #endif // _WIN32
  
  PlaceDirectory placeDirectory;
-@@ -605,6 +607,28 @@ bool SaveNavigationMap(const char *filename)
+@@ -514,6 +516,9 @@ NavErrorType CNavArea::PostLoad()
+ 				error = NAV_CORRUPT_DATA;
+ 			}
+ 		}
++
++		// the bots follow every link without a test
++		m_connect[d].remove_if([](const NavConnect &connect) { return !connect.area; });
+ 	}
+ 
+ 	// resolve approach area IDs
+@@ -580,6 +585,8 @@ NavErrorType CNavArea::PostLoad()
+ 				error = NAV_CORRUPT_DATA;
+ 			}
+ 		}
++
++		spote.spotList.remove_if([](const SpotOrder &order) { return !order.spot; });
+ 	}
+ 
+ 	// build overlap list
+@@ -605,6 +612,28 @@ bool SaveNavigationMap(const char *filename)
  	// Store the NAV file
  	Q_FixSlashes(const_cast<char *>(filename));
  
@@ -1583,6 +2268,30 @@ index 94533d7..814c4c0 100644
  #ifdef WIN32
  	int fd = _open(filename, _O_BINARY | _O_CREAT | _O_WRONLY, _S_IREAD | _S_IWRITE);
  #else
+@@ -694,12 +723,11 @@ void LoadLocationFile(const char *filename)
+ 			locData = SharedParse(locData);
+ 			int dirSize = Q_atoi(SharedGetToken());
+ 
+-			if (dirSize)
++			if (dirSize > 0)
+ 			{
+ 				std::vector<unsigned int> directory;
+-				directory.reserve(dirSize);
+ 
+-				for (int i = 0; i < dirSize; i++)
++				for (int i = 0; i < dirSize && locData; i++)
+ 				{
+ 					locData = SharedParse(locData);
+ 
+@@ -724,7 +752,7 @@ void LoadLocationFile(const char *filename)
+ 					locDirIndex = Q_atoi(SharedGetToken());
+ 
+ 					CNavArea *area = TheNavAreaGrid.GetNavAreaByID(areaID);
+-					unsigned int place = (locDirIndex > 0) ? directory[locDirIndex - 1] : UNDEFINED_PLACE;
++					unsigned int place = (locDirIndex > 0 && locDirIndex <= directory.size()) ? directory[locDirIndex - 1] : UNDEFINED_PLACE;
+ 
+ 					if (area)
+ 						area->SetPlace(place);
 diff --git a/regamedll/game_shared/counter.h b/regamedll/game_shared/counter.h
 index 83fa1d4..84f03ce 100644
 --- a/regamedll/game_shared/counter.h
@@ -1596,6 +2305,43 @@ index 83fa1d4..84f03ce 100644
  		#include <limits.h>
  	#else
  		#include <linux/limits.h>
+diff --git a/regamedll/game_shared/shared_util.cpp b/regamedll/game_shared/shared_util.cpp
+index 380c4d2..b714542 100644
+--- a/regamedll/game_shared/shared_util.cpp
++++ b/regamedll/game_shared/shared_util.cpp
+@@ -159,7 +159,9 @@ char *SharedParse(char *data)
+ 			if (c == s_shared_quote || !c)
+ 			{
+ 				s_shared_token[len] = '\0';
+-				return data;
++
++				// stay on the end of the string when the closing quote is missing
++				return c ? data : data - 1;
+ 			}
+ 
+ 			// prevent overflow of the fixed-size token buffer
+diff --git a/regamedll/pm_shared/pm_shared.cpp b/regamedll/pm_shared/pm_shared.cpp
+index b524513..e6a5899 100644
+--- a/regamedll/pm_shared/pm_shared.cpp
++++ b/regamedll/pm_shared/pm_shared.cpp
+@@ -3570,7 +3570,7 @@ void EXT_FUNC __API_HOOK(PM_Move)(struct playermove_s *ppmove, int server)
+ 
+ NOXREF int PM_GetVisEntInfo(int ent)
+ {
+-	if (ent >= 0 && ent <= pmove->numvisent)
++	if (ent >= 0 && ent <= pmove->numvisent && ent < MAX_PHYSENTS)
+ 	{
+ 		return pmove->visents[ent].info;
+ 	}
+@@ -3580,7 +3580,7 @@ NOXREF int PM_GetVisEntInfo(int ent)
+ 
+ NOXREF int PM_GetPhysEntInfo(int ent)
+ {
+-	if (ent >= 0 && ent <= pmove->numphysent)
++	if (ent >= 0 && ent <= pmove->numphysent && ent < MAX_PHYSENTS)
+ 	{
+ 		return pmove->physents[ent].info;
+ 	}
 diff --git a/regamedll/public/tier0/platform.h b/regamedll/public/tier0/platform.h
 index 230bcab..2e6780e 100644
 --- a/regamedll/public/tier0/platform.h

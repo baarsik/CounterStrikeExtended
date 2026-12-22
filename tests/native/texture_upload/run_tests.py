@@ -42,7 +42,10 @@ if 'float GL_TextureAnisotropy(' in source:
 unpack = re.search(r'class TextureUnpackState \{[\s\S]*?\n\};', source)
 prefix = unpack.group() + '\n\n' if unpack else ''
 (output / 'texture_functions.inc').write_text(prefix + '\n\n'.join(function(name) for name in names))
-(output / 'texture_cache.inc').write_text(function('GL_LoadTexture2'))
+cache_names = ['GL_LoadTexture2']
+if 'static bool GL_RenameTexture(' in source:
+    cache_names.insert(0, 'GL_RenameTexture')
+(output / 'texture_cache.inc').write_text('\n\n'.join(function(name) for name in cache_names))
 palette_names = ['GL_PaletteTag', 'GL_PaletteEqual', 'GL_PaletteAdd', 'GL_PaletteSelect', 'GL_PaletteClear',
                  'GL_PaletteInit', 'GL_FreeGLTex', 'GL_UnloadTexture']
 palette_type = re.search(r'typedef struct\s*\{[^{}]*\} GL_PALETTE;', source).group()

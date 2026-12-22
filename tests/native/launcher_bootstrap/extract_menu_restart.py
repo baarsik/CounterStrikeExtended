@@ -36,6 +36,8 @@ if 'void Host_ResetNativeVideoRestart()' in host:
     parts += ['cse_restart::VideoSettings nativeVideoRestart;', body(host, 'void Host_ResetNativeVideoRestart()')]
 if 'static bool Host_AppendPostRestartArgs(' in host:
     parts.append(body(host, 'static bool Host_AppendPostRestartArgs('))
+if 'static std::string Host_RestartServerName(' in host:
+    parts.append(body(host, 'static std::string Host_RestartServerName('))
 for name in ['Host_SetRenderer_f', 'Host_SetVideoMode_f', 'Host_Quit_Restart_f']:
     parts.append(body(host, 'void ' + name + '()'))
 (out / 'menu_host.inc').write_text('\n\n'.join(parts) + '\n')

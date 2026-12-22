@@ -390,6 +390,14 @@ void Host_Say( edict_t *pEntity, int teamonly )
 		p[strlen(p)-1] = 0;
 	}
 
+    // A line break would start a forged line in the chat of the others and in the server log.
+    constexpr unsigned char FirstPrintable = ' ';
+    for (char *character = p; *character; ++character) {
+        if (static_cast<unsigned char>(*character) < FirstPrintable) {
+            *character = ' ';
+        }
+    }
+
 // make sure the text has content
 
 	if ( !p || !p[0] || !Q_UnicodeValidate ( p ) )
@@ -562,6 +570,11 @@ void ClientCommand( edict_t *pEntity )
 		if ( (pev->flags & FL_PROXY) || allow_spectators.value  )
 		{
 			CBasePlayer * pPlayer = GetClassPtr((CBasePlayer *)pev);
+
+            // Each switch is announced to everybody.
+            if (pPlayer->IsObserver()) {
+                return;
+            }
 
 			edict_t *pentSpawnSpot = g_pGameRules->GetPlayerSpawnSpot( pPlayer );
 			pPlayer->StartObserver( pev->origin, VARS(pentSpawnSpot)->angles);

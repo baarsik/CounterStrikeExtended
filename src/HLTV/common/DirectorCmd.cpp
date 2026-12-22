@@ -28,6 +28,15 @@ void RejectDirectorPayload(DirectorCmd* command) {
     command->m_Data.sizeError = true;
 }
 
+// Refuses a command whose message ended before its payload did.
+bool AcceptDirectorPayload(DirectorCmd* command, const BitBuffer* stream) {
+    if (stream->sizeError || command->m_Data.sizeError) {
+        RejectDirectorPayload(command);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 extern "C" const char* DRC_CMD_NAME[16] =
@@ -49,6 +58,17 @@ extern "C" const char* DRC_CMD_NAME[16] =
 	"CAMPATH",
 	"WAYPOINTS"
 };
+
+namespace {
+
+// Commands on the wire carry at most 254 bytes; longer internal text is shortened to the callers' buffers.
+constexpr std::size_t DirectorTextBytes = 1024;
+
+void CopyDirectorText(char* out, const char* text) {
+    snprintf(out, DirectorTextBytes, "%s", text);
+}
+
+} // namespace
 
 bool DirectorCmd::GetEventData( int& entity1, int& entity2, int& flags )
 {
@@ -163,7 +183,7 @@ bool DirectorCmd::GetSoundData( char* name, float& volume )
 	}
 
 	m_Data.Reset();
-	strcpy( name, m_Data.ReadString() );
+	CopyDirectorText( name, m_Data.ReadString() );
 	volume = m_Data.ReadFloat();
 	return true;
 }
@@ -180,6 +200,10 @@ int DirectorCmd::GetType()
 
 char* DirectorCmd::GetName()
 {
+    constexpr int CommandNames = sizeof(DRC_CMD_NAME) / sizeof(DRC_CMD_NAME[0]);
+    if (m_Type < 0 || m_Type >= CommandNames) {
+        return const_cast<char*>("UNKNOWN");
+    }
 	return (char*)DRC_CMD_NAME[m_Type];
 }
 
@@ -224,7 +248,7 @@ bool DirectorCmd::GetMessageData( int& effect, int& color, float* position, floa
 	fadeout = m_Data.ReadFloat();
 	holdtime = m_Data.ReadFloat();
 	fxtime = m_Data.ReadFloat();
-	strcpy( text, m_Data.ReadString() );
+	CopyDirectorText( text, m_Data.ReadString() );
 	return true;
 }
 
@@ -250,7 +274,7 @@ bool DirectorCmd::GetBannerData( char* filename )
 	}
 
 	m_Data.Reset();
-	strcpy( filename, m_Data.ReadString() );
+	CopyDirectorText( filename, m_Data.ReadString() );
 	return true;
 }
 
@@ -262,7 +286,7 @@ bool DirectorCmd::GetStuffTextData( char* commands )
 	}
 
 	m_Data.Reset();
-	strcpy( commands, m_Data.ReadString() );
+	CopyDirectorText( commands, m_Data.ReadString() );
 	return true;
 }
 
@@ -410,6 +434,9 @@ void DirectorCmd::Copy( DirectorCmd* cmd )
 	m_Type = cmd->m_Type;
 	m_Size = cmd->m_Size;
 	m_Index = cmd->m_Index;
+    if (m_Size < 0 || m_Size > cmd->m_Data.maxSize) {
+        m_Size = 0;
+    }
 	m_Data.Resize( m_Size );
 	m_Data.WriteBuf( cmd->m_Data.data, m_Size );
 }
@@ -467,9 +494,7 @@ bool DirectorCmd::ReadFromStream( BitBuffer* stream )
 		return false;
 	}
 
-	m_Type = DRC_CMD_NONE;
-	m_Time = 0.0f;
-	m_Data.Free();
+	Clear();
 
 	int type = stream->ReadByte();
 	m_Type = type;
@@ -479,37 +504,41 @@ bool DirectorCmd::ReadFromStream( BitBuffer* stream )
 	case DRC_CMD_START:
 		m_Data.Resize( 0 );
 		m_Size = 0;
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_EVENT:
 		m_Data.Resize( 8 );
 		m_Size = 8;
 		m_Data.WriteBuf( stream, 8 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_MODE:
 	case DRC_CMD_INEYE:
 		m_Data.Resize( 1 );
 		m_Size = 1;
 		m_Data.WriteBuf( stream, 1 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_CAMERA:
 		m_Data.Resize( 15 );
 		m_Size = 15;
 		m_Data.WriteBuf( stream, 15 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_TIMESCALE:
 		m_Data.Resize( 4 );
 		m_Size = 4;
 		m_Data.WriteBuf( stream, 4 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_MESSAGE:
 		{
 			unsigned char* start = stream->currentByte;
 			stream->SkipBytes( 29 );
+            if (stream->sizeError) {
+                RejectDirectorPayload(this);
+                return false;
+            }
 			char* text = stream->ReadString();
             const int size = DirectorPayloadSize(strlen(text),
                 DirectorMessageHeaderBytes + DirectorStringTerminatorBytes);
@@ -523,7 +552,7 @@ bool DirectorCmd::ReadFromStream( BitBuffer* stream )
 			m_Size = size;
 			m_Data.WriteBuf( start, 29 );
 			m_Data.WriteBuf( text, textLength );
-			return true;
+			return AcceptDirectorPayload( this, stream );
 		}
 
 	case DRC_CMD_SOUND:
@@ -541,14 +570,14 @@ bool DirectorCmd::ReadFromStream( BitBuffer* stream )
 			m_Size = size;
 			m_Data.WriteBuf( name, nameLength );
 			m_Data.WriteFloat( stream->ReadFloat() );
-			return true;
+			return AcceptDirectorPayload( this, stream );
 		}
 
 	case DRC_CMD_STATUS:
 		m_Data.Resize( 10 );
 		m_Size = 10;
 		m_Data.WriteBuf( stream, 10 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_BANNER:
 	case DRC_CMD_STUFFTEXT:
@@ -563,26 +592,26 @@ bool DirectorCmd::ReadFromStream( BitBuffer* stream )
 			m_Data.Resize( size );
 			m_Size = size;
 			m_Data.WriteBuf( text, size );
-			return true;
+			return AcceptDirectorPayload( this, stream );
 		}
 
 	case DRC_CMD_CHASE:
 		m_Data.Resize( 7 );
 		m_Size = 7;
 		m_Data.WriteBuf( stream, 7 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_MAP:
 		m_Data.Resize( 10 );
 		m_Size = 10;
-		m_Data.WriteBuf( stream, 15 );
-		return true;
+		m_Data.WriteBuf( stream, 10 );
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_CAMPATH:
 		m_Data.Resize( 14 );
 		m_Size = 14;
 		m_Data.WriteBuf( stream, 14 );
-		return true;
+		return AcceptDirectorPayload( this, stream );
 
 	case DRC_CMD_WAYPOINTS:
 		{
@@ -590,12 +619,17 @@ bool DirectorCmd::ReadFromStream( BitBuffer* stream )
 			m_Size = 1;
 
 			int number = stream->ReadByte();
+            if (number < 0) {
+                RejectDirectorPayload(this);
+                return false;
+            }
 			m_Data.WriteByte( number );
 			stream->SkipBytes( number * 14 );
-			return true;
+			return AcceptDirectorPayload( this, stream );
 		}
 
 	default:
+        RejectDirectorPayload(this);
 		return false;
 	}
 }
@@ -612,7 +646,7 @@ void DirectorCmd::WriteToStream( BitBuffer* stream )
 		return;
 	}
 
-	if ( m_Size > 254 )
+	if ( m_Size < 0 || m_Size > 254 )
 	{
 		return;
 	}
@@ -626,7 +660,7 @@ void DirectorCmd::WriteToStream( BitBuffer* stream )
 char* DirectorCmd::ToString()
 {
 	static char s[1024];
-	char text[1024];
+	char text[DirectorTextBytes];
 
 	if ( (unsigned int)( m_Type - DRC_CMD_START ) > (unsigned int)( DRC_CMD_WAYPOINTS - DRC_CMD_START ) )
 	{
@@ -639,7 +673,7 @@ char* DirectorCmd::ToString()
 	switch ( m_Type )
 	{
 	case DRC_CMD_START:
-		sprintf( s, "%s", name );
+		snprintf( s, sizeof( s ), "%s", name );
 		return s;
 
 	case DRC_CMD_EVENT:
@@ -648,7 +682,7 @@ char* DirectorCmd::ToString()
 			int entity1 = m_Data.ReadWord();
 			int entity2 = m_Data.ReadWord();
 			int flags = m_Data.ReadLong();
-			sprintf( s, "%s %i %i %i", name, entity1, entity2, flags );
+			snprintf( s, sizeof( s ), "%s %i %i %i", name, entity1, entity2, flags );
 			return s;
 		}
 
@@ -658,7 +692,7 @@ char* DirectorCmd::ToString()
 		{
 			m_Data.Reset();
 			int value = m_Data.ReadByte();
-			sprintf( s, "%s %i", name, value );
+			snprintf( s, sizeof( s ), "%s %i", name, value );
 			return s;
 		}
 
@@ -673,7 +707,7 @@ char* DirectorCmd::ToString()
 			float az = m_Data.ReadCoord();
 			int fov = m_Data.ReadByte();
 			int entity = m_Data.ReadWord();
-			sprintf( s, "%s (%.1f %.1f %.1f) (%.1f %.1f %.1f) %.1f %i", name, px, py, pz, ax, ay, az,
+			snprintf( s, sizeof( s ), "%s (%.1f %.1f %.1f) (%.1f %.1f %.1f) %.1f %i", name, px, py, pz, ax, ay, az,
 					(float)fov, entity );
 			return s;
 		}
@@ -682,7 +716,7 @@ char* DirectorCmd::ToString()
 		{
 			m_Data.Reset();
 			float factor = m_Data.ReadFloat();
-			sprintf( s, "%s %.2f", name, factor );
+			snprintf( s, sizeof( s ), "%s %.2f", name, factor );
 			return s;
 		}
 
@@ -697,8 +731,8 @@ char* DirectorCmd::ToString()
 			float fadeout = m_Data.ReadFloat();
 			float holdtime = m_Data.ReadFloat();
 			float fxtime = m_Data.ReadFloat();
-			strcpy( text, m_Data.ReadString() );
-			sprintf( s, "%s \"%s\" %i %x (%.2f %.2f) %.1f, %.1f %.1f %.1f", name, text, effect, color, x, y,
+			CopyDirectorText( text, m_Data.ReadString() );
+			snprintf( s, sizeof( s ), "%s \"%s\" %i %x (%.2f %.2f) %.1f, %.1f %.1f %.1f", name, text, effect, color, x, y,
 					fadein, fadeout, holdtime, fxtime );
 			return s;
 		}
@@ -706,9 +740,9 @@ char* DirectorCmd::ToString()
 	case DRC_CMD_SOUND:
 		{
 			m_Data.Reset();
-			strcpy( text, m_Data.ReadString() );
+			CopyDirectorText( text, m_Data.ReadString() );
 			float volume = m_Data.ReadFloat();
-			sprintf( s, "%s \"%s\" %.2f", name, text, volume );
+			snprintf( s, sizeof( s ), "%s \"%s\" %.2f", name, text, volume );
 			return s;
 		}
 
@@ -718,7 +752,7 @@ char* DirectorCmd::ToString()
 			int slots = m_Data.ReadLong();
 			int spectators = m_Data.ReadLong();
 			int proxies = m_Data.ReadWord();
-			sprintf( s, "%s %i %i %i", name, slots, spectators, proxies );
+			snprintf( s, sizeof( s ), "%s %i %i %i", name, slots, spectators, proxies );
 			return s;
 		}
 
@@ -726,8 +760,8 @@ char* DirectorCmd::ToString()
 	case DRC_CMD_STUFFTEXT:
 		{
 			m_Data.Reset();
-			strcpy( text, m_Data.ReadString() );
-			sprintf( s, "%s \"%s\"", name, text );
+			CopyDirectorText( text, m_Data.ReadString() );
+			snprintf( s, sizeof( s ), "%s \"%s\"", name, text );
 			return s;
 		}
 
@@ -738,7 +772,7 @@ char* DirectorCmd::ToString()
 			int entity2 = m_Data.ReadByte();
 			float distance = m_Data.ReadFloat();
 			int flags = m_Data.ReadByte();
-			sprintf( s, "%s %i %i %.1f %i", name, entity1, entity2, distance, flags );
+			snprintf( s, sizeof( s ), "%s %i %i %.1f %i", name, entity1, entity2, distance, flags );
 			return s;
 		}
 
@@ -748,7 +782,7 @@ char* DirectorCmd::ToString()
 			int entity = m_Data.ReadByte();
 			float angle = m_Data.ReadFloat();
 			float distance = m_Data.ReadFloat();
-			sprintf( s, "%s %i %.1f %.1f", name, entity, angle, distance );
+			snprintf( s, sizeof( s ), "%s %i %.1f %.1f", name, entity, angle, distance );
 			return s;
 		}
 
@@ -763,7 +797,7 @@ char* DirectorCmd::ToString()
 			float az = m_Data.ReadCoord();
 			int fov = m_Data.ReadByte();
 			int flags = m_Data.ReadByte();
-			sprintf( s, "%s (%.1f %.1f %.1f) (%.1f %.1f %.1f) %.1f %i", name, px, py, pz, ax, ay, az,
+			snprintf( s, sizeof( s ), "%s (%.1f %.1f %.1f) (%.1f %.1f %.1f) %.1f %i", name, px, py, pz, ax, ay, az,
 					(float)fov, flags );
 			return s;
 		}
@@ -782,6 +816,8 @@ void DirectorCmd::Clear()
 {
 	m_Type = DRC_CMD_NONE;
 	m_Time = 0.0f;
+    m_Size = 0;
+    m_Index = 0;
 	m_Data.Free();
 }
 
@@ -795,6 +831,8 @@ DirectorCmd::DirectorCmd()
 {
 	m_Type = DRC_CMD_NONE;
 	m_Time = 0.0f;
+    m_Size = 0;
+    m_Index = 0;
 	m_Data.Free();
 }
 

@@ -774,9 +774,19 @@ public:
 	void VGUI2HudPrint( char* text, int x, int y, int r, int g, int b );
 	int IsGame( const char* game );
 	HSPRITE GetSprite( int index ) { return index < 0 ? 0 : m_rghSprites[index]; }
-	wrect_t& GetSpriteRect( int index ) { return m_rgrcRects[index]; }
-	int GetSpriteWidth( int index ) { return m_rgrcRects[index].right - m_rgrcRects[index].left; }
-	int GetSpriteHeight( int index ) { return m_rgrcRects[index].bottom - m_rgrcRects[index].top; }
+    wrect_t& GetSpriteRect( int index )
+    {
+        // GetSpriteIndex returns -1 for a name that is not in the list.
+        static wrect_t emptyRect;
+        if ( index < 0 )
+        {
+            emptyRect = {};
+            return emptyRect;
+        }
+        return m_rgrcRects[index];
+    }
+    int GetSpriteWidth( int index ) { return GetSpriteRect( index ).right - GetSpriteRect( index ).left; }
+    int GetSpriteHeight( int index ) { return GetSpriteRect( index ).bottom - GetSpriteRect( index ).top; }
 	int GetSpriteIndex( const char* name );
 	void Init();
 	void VidInit();

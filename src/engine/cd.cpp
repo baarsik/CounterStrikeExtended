@@ -1193,6 +1193,9 @@ void CCDAudio::_Play( int track, int looping )
 	if ( track > m_nMaxCDTrack )
 		MP3_PlayTrack( track, looping != 0 );
 
+    if (track < 0 || track >= CD_REMAP_TRACKS) {
+        return;
+    }
 	const int remappedTrack = m_rgRemapCD[track];
 	if ( remappedTrack < 1 )
 		return;

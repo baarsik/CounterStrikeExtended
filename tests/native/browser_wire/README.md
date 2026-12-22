@@ -30,6 +30,13 @@ replies, closes input, drains EOF and reaps the child; no worker is forcibly
 terminated. Controllers must detach UI callbacks before discarding shutdown
 replies.
 
+`browser_policy_tests` checks the rules the browser helper applies to pages: how many
+native popup windows one browser may keep open, that a page cannot load `file:` URLs
+with a remote host (a Windows network share, which would receive the user's
+credentials) unless the game itself was opened from that host, and that a popup's
+caption starts with the host of its page. The helper's use of these rules needs CEF and
+is not exercised here.
+
 Native builds additionally compile the owned HTML controller and
 `browser_controller_tests`. Its controlled child checks readiness, typed callback
 dispatch, reentrant removal, cookie requests, provider failures and deferred UI

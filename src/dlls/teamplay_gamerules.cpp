@@ -43,7 +43,7 @@ CHalfLifeTeamplay :: CHalfLifeTeamplay()
 	m_szTeamList[0] = 0;
 
 	// Cache this because the team code doesn't want to deal with changing this in the middle of a game
-	strncpy( m_szTeamList, teamlist.string, TEAMPLAY_TEAMLISTLENGTH );
+	UTIL_StringCopy( m_szTeamList, teamlist.string );
 
 	edict_t *pWorld = INDEXENT(0);
     CWorld *world = pWorld ? static_cast<CWorld *>(CBaseEntity::Instance(pWorld)) : nullptr;
@@ -54,7 +54,7 @@ CHalfLifeTeamplay :: CHalfLifeTeamplay()
 			const char *pTeamList = STRING(world->MapTeamList());
 			if ( pTeamList && strlen(pTeamList) )
 			{
-				strncpy( m_szTeamList, pTeamList, TEAMPLAY_TEAMLISTLENGTH );
+				UTIL_StringCopy( m_szTeamList, pTeamList );
 			}
 		}
 	}
@@ -182,7 +182,7 @@ const char *CHalfLifeTeamplay::SetDefaultPlayerTeam( CBasePlayer *pPlayer )
 {
 	// copy out the team name from the model
 	char *mdls = g_engfuncs.pfnInfoKeyValue( g_engfuncs.pfnGetInfoKeyBuffer( pPlayer->edict() ), "model" );
-	strncpy( pPlayer->m_szTeamName, mdls, TEAM_NAME_LENGTH );
+	UTIL_StringCopy( pPlayer->m_szTeamName, mdls );
 
 	RecountTeams();
 
@@ -199,7 +199,9 @@ const char *CHalfLifeTeamplay::SetDefaultPlayerTeam( CBasePlayer *pPlayer )
 		{
 			pTeamName = TeamWithFewestPlayers();
 		}
-		strncpy( pPlayer->m_szTeamName, pTeamName, TEAM_NAME_LENGTH );
+        if (pTeamName) {
+            UTIL_StringCopy(pPlayer->m_szTeamName, pTeamName);
+        }
 	}
 
 	return pPlayer->m_szTeamName;
@@ -216,10 +218,21 @@ void CHalfLifeTeamplay::InitHUD( CBasePlayer *pPlayer )
 	SetDefaultPlayerTeam( pPlayer );
 	CHalfLifeMultiplay::InitHUD( pPlayer );
 
+    // Without a team list every model is a team, so clients decide how many names there are.
+    int sentTeams = 0;
+    std::size_t messageBytes = 1;
+    while (sentTeams < num_teams) {
+        messageBytes += strlen(team_names[sentTeams]) + 1;
+        if (messageBytes > MAX_USER_MESSAGE_BYTES) {
+            break;
+        }
+        ++sentTeams;
+    }
+
 	// Send down the team names
 	MESSAGE_BEGIN( MSG_ONE, gmsgTeamNames, NULL, pPlayer->edict() );  
-		WRITE_BYTE( num_teams );
-		for ( i = 0; i < num_teams; i++ )
+		WRITE_BYTE( sentTeams );
+		for ( i = 0; i < sentTeams; i++ )
 		{
 			WRITE_STRING( team_names[ i ] );
 		}
@@ -287,7 +300,7 @@ void CHalfLifeTeamplay::ChangePlayerTeam( CBasePlayer *pPlayer, const char *pTea
 	}
 
 	// copy out the team name from the model
-	strncpy( pPlayer->m_szTeamName, pTeamName, TEAM_NAME_LENGTH );
+	UTIL_StringCopy( pPlayer->m_szTeamName, pTeamName );
 
 	g_engfuncs.pfnSetClientKeyValue( clientIndex, g_engfuncs.pfnGetInfoKeyBuffer( pPlayer->edict() ), "model", pPlayer->m_szTeamName );
 	g_engfuncs.pfnSetClientKeyValue( clientIndex, g_engfuncs.pfnGetInfoKeyBuffer( pPlayer->edict() ), "team", pPlayer->m_szTeamName );
@@ -574,9 +587,11 @@ void CHalfLifeTeamplay::RecountTeams( bool bResendInfo )
 	pName = strtok( pName, ";" );
 	while ( pName != NULL && *pName )
 	{
-		if ( GetTeamIndex( pName ) < 0 )
+        char name[MAX_TEAMNAME_LENGTH];
+        UTIL_StringCopy(name, pName);
+		if ( num_teams < MAX_TEAMS && GetTeamIndex( name ) < 0 )
 		{
-			strcpy( team_names[num_teams], pName );
+			UTIL_StringCopy( team_names[num_teams], name );
 			num_teams++;
 		}
 		pName = strtok( NULL, ";" );
@@ -604,13 +619,13 @@ void CHalfLifeTeamplay::RecountTeams( bool bResendInfo )
 			
 			if ( tm < 0 ) // no team match found
 			{ 
-				if ( !m_teamLimit )
+				if ( !m_teamLimit && num_teams < MAX_TEAMS )
 				{
 					// add to new team
 					tm = num_teams;
 					num_teams++;
 					team_scores[tm] = 0;
-					strncpy( team_names[tm], pTeamName, MAX_TEAMNAME_LENGTH );
+					UTIL_StringCopy( team_names[tm], pTeamName );
 				}
 			}
 

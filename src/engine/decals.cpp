@@ -13,12 +13,14 @@
 #include "mem.h"
 #include "model.h"
 #include "bspfile.h"
+#include "decal_lumps.h"
 #include "conprint.h"
 #include "sys.h"
 #include "zone.h"
 #include "client.h"
 #include "server.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -62,8 +64,12 @@ int Draw_CacheIndex( cachewad_t* wad, char* path )
 
 	if ( i == wad->cacheCount )
 	{
-		if ( wad->cacheCount == wad->cacheMax )
-			Sys_Error( "Cache wad (%s) out of %d entries", wad->name, wad->cacheMax );
+		if ( wad->cacheCount >= wad->cacheMax )
+        {
+            // A server can name more decals than there are entries; show the first one instead.
+            Con_DPrintf( "Cache wad (%s) out of %d entries\n", wad->name, wad->cacheMax );
+            return 0;
+        }
 
 		wad->cacheCount++;
 		Q_strncpy( pic->name, path, sizeof( pic->name ) - 1 );
@@ -93,19 +99,36 @@ void Draw_CacheWadInitFromFile( FileHandle_t hFile, int len, char* name, int cac
 	wadinfo_t header;
 	lumpinfo_t* lump_p;
 
+    header = {};
 	FS_Read( &header, sizeof( header ), 1, hFile );
 	if ( header.identification[0] != 'W' || header.identification[1] != 'A' || header.identification[2] != 'D'
 		|| header.identification[3] != '3' )
 		Sys_Error( "Wad file %s doesn't have WAD3 id\n", name );
 
-	wad->lumps = (lumpinfo_t*)Mem_Malloc( len - header.infotableofs );
-	FS_Seek( hFile, header.infotableofs, FILESYSTEM_SEEK_HEAD );
-	FS_Read( wad->lumps, len - header.infotableofs, 1, hFile );
+    const int directoryLumps = cse::decal_lumps::DirectoryLumps( len, header.infotableofs, header.numlumps );
+    const int directoryBytes = directoryLumps * static_cast<int>( sizeof( lumpinfo_t ) );
+    // One more entry, because an empty directory still needs memory.
+	wad->lumps = (lumpinfo_t*)Mem_ZeroMalloc( directoryBytes + sizeof( lumpinfo_t ) );
+    if ( directoryLumps > 0 )
+    {
+        FS_Seek( hFile, header.infotableofs, FILESYSTEM_SEEK_HEAD );
+        FS_Read( wad->lumps, directoryBytes, 1, hFile );
+    }
 
-	for ( i = 0, lump_p = wad->lumps; i < header.numlumps; i++, lump_p++ )
+    wad->lumpCount = 0;
+	for ( i = 0, lump_p = wad->lumps; i < directoryLumps; i++, lump_p++ )
+    {
+        if ( !cse::decal_lumps::LumpInFile( *lump_p, len ) )
+        {
+            Con_Printf( "WARNING: %s has a damaged lump %.*s\n", name, WAD_LUMP_NAME_BYTES, lump_p->name );
+            continue;
+        }
+
 		W_CleanupName( lump_p->name, lump_p->name );
+        lump_p->name[WAD_LUMP_NAME_BYTES - 1] = 0;
+        wad->lumps[wad->lumpCount++] = *lump_p;
+    }
 
-	wad->lumpCount = header.numlumps;
 	wad->cacheCount = 0;
 	wad->cacheMax = cacheMax;
 	wad->name = Mem_Strdup( name );
@@ -529,7 +552,7 @@ void* Draw_CustomCacheGet( cachewad_t* wad, void* raw, int rawsize, int index )
 	if ( !dat )
 	{
 		if ( !COM_FileBase_s( pic->name, name, sizeof( name ) ) )
-			Sys_Error( "Draw_CacheGet: Invalid path length: %s\n", pic->name );
+			return NULL; // no lump has such a long name
 
 		W_CleanupName( name, clean );
 
@@ -560,17 +583,26 @@ qboolean Draw_CacheReload( cachewad_t* wad, int index, lumpinfo_t* pLump, cachee
 
 	FS_Size( hFile );
 
-	size = pLump->size + wad->cacheExtra + 1;
+    const bool isTexture = wad->pfnCacheBuild == Draw_MiptexTexture;
+    const int tailBytes = isTexture ? cse::decal_lumps::kPaddingBytes : 1;
+	size = pLump->size + wad->cacheExtra + tailBytes;
 	buf = (byte*)Cache_Alloc( &pic->cache, size, clean );
 
 	if ( !buf )
 		Sys_Error( "Draw_CacheGet: not enough space for %s in %s", path, wad->name );
 
-	buf[pLump->size + wad->cacheExtra] = 0;
+	Q_memset( buf + pLump->size + wad->cacheExtra, 0, tailBytes );
 
 	FS_Seek( hFile, pLump->filepos, FILESYSTEM_SEEK_HEAD );
 	FS_Read( buf + wad->cacheExtra, pLump->size, 1, hFile );
 	FS_Close( hFile );
+
+    if ( isTexture && !cse::decal_lumps::TextureInLump( buf + wad->cacheExtra, pLump->size ) )
+    {
+        Con_DPrintf( "%s in %s is damaged\n", clean, wad->name );
+        Cache_Free( &pic->cache );
+        return FALSE;
+    }
 
 	if ( wad->pfnCacheBuild )
 		wad->pfnCacheBuild( wad, buf );
@@ -595,7 +627,7 @@ void* Draw_CacheGet( cachewad_t* wad, int index )
 	if ( !dat )
 	{
 		if ( !COM_FileBase_s( pic->name, name, sizeof( name ) ) )
-			Sys_Error( "Draw_CacheGet: Invalid path length: %s\n", pic->name );
+			return NULL; // no lump has such a long name
 
 		W_CleanupName( name, clean );
 
@@ -799,8 +831,9 @@ void Decal_MergeInDecals( cachewad_t* pwad, const char* pathID )
 		pwad->numpaths = 1;
 		decal_wad->basedirs = (char**)Mem_Malloc( sizeof( *decal_wad->basedirs ) );
 		decal_wad->basedirs[0] = Mem_Strdup( pathID );
-		decal_wad->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * decal_wad->cacheMax );
-		Q_memset( decal_wad->lumppathindices, 0, sizeof( int ) * decal_wad->cacheMax );
+        const int pathIndices = (std::max)( decal_wad->cacheMax, decal_wad->lumpCount );
+		decal_wad->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * pathIndices );
+		Q_memset( decal_wad->lumppathindices, 0, sizeof( int ) * pathIndices );
 		return;
 	}
 
@@ -820,8 +853,8 @@ void Decal_MergeInDecals( cachewad_t* pwad, const char* pathID )
 	Draw_AllocateCacheSpace( merged, merged->cacheMax, 0 );
 	merged->pfnCacheBuild = decal_wad->pfnCacheBuild;
 	merged->cacheExtra = decal_wad->cacheExtra;
-	merged->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * merged->cacheMax );
-	Q_memset( merged->lumppathindices, 0, sizeof( int ) * merged->cacheMax );
+	merged->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * (std::max)( merged->cacheMax, merged->lumpCount ) );
+	Q_memset( merged->lumppathindices, 0, sizeof( int ) * (std::max)( merged->cacheMax, merged->lumpCount ) );
 
 	merged->numpaths = 2;
 	merged->basedirs = (char**)Mem_Malloc( sizeof( char* ) * 2 );
@@ -901,6 +934,7 @@ void Decal_Init()
 #include "model.h"
 #include "gl_model.h"
 #include "bspfile.h"
+#include "decal_lumps.h"
 #include "conprint.h"
 #include "sys.h"
 #include "zone.h"
@@ -909,6 +943,7 @@ void Decal_Init()
 #include "server.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -953,8 +988,12 @@ int Draw_CacheIndex( cachewad_t* wad, char* path )
 
 	if ( i == wad->cacheCount )
 	{
-		if ( wad->cacheCount == wad->cacheMax )
-			Sys_Error( "Cache wad (%s) out of %d entries", wad->name, wad->cacheMax );
+		if ( wad->cacheCount >= wad->cacheMax )
+        {
+            // A server can name more decals than there are entries; show the first one instead.
+            Con_DPrintf( "Cache wad (%s) out of %d entries\n", wad->name, wad->cacheMax );
+            return 0;
+        }
 
 		wad->cacheCount++;
 		Q_strncpy( pic->name, path, sizeof( pic->name ) - 1 );
@@ -984,19 +1023,36 @@ void Draw_CacheWadInitFromFile( FileHandle_t hFile, int len, char* name, int cac
 	wadinfo_t header;
 	lumpinfo_t* lump_p;
 
+    header = {};
 	FS_Read( &header, sizeof( header ), 1, hFile );
 	if ( header.identification[0] != 'W' || header.identification[1] != 'A' || header.identification[2] != 'D'
 		|| header.identification[3] != '3' )
 		Sys_Error( "Wad file %s doesn't have WAD3 id\n", name );
 
-	wad->lumps = (lumpinfo_t*)Mem_Malloc( len - header.infotableofs );
-	FS_Seek( hFile, header.infotableofs, FILESYSTEM_SEEK_HEAD );
-	FS_Read( wad->lumps, len - header.infotableofs, 1, hFile );
+    const int directoryLumps = cse::decal_lumps::DirectoryLumps( len, header.infotableofs, header.numlumps );
+    const int directoryBytes = directoryLumps * static_cast<int>( sizeof( lumpinfo_t ) );
+    // One more entry, because an empty directory still needs memory.
+	wad->lumps = (lumpinfo_t*)Mem_ZeroMalloc( directoryBytes + sizeof( lumpinfo_t ) );
+    if ( directoryLumps > 0 )
+    {
+        FS_Seek( hFile, header.infotableofs, FILESYSTEM_SEEK_HEAD );
+        FS_Read( wad->lumps, directoryBytes, 1, hFile );
+    }
 
-	for ( i = 0, lump_p = wad->lumps; i < header.numlumps; i++, lump_p++ )
+    wad->lumpCount = 0;
+	for ( i = 0, lump_p = wad->lumps; i < directoryLumps; i++, lump_p++ )
+    {
+        if ( !cse::decal_lumps::LumpInFile( *lump_p, len ) )
+        {
+            Con_Printf( "WARNING: %s has a damaged lump %.*s\n", name, WAD_LUMP_NAME_BYTES, lump_p->name );
+            continue;
+        }
+
 		W_CleanupName( lump_p->name, lump_p->name );
+        lump_p->name[WAD_LUMP_NAME_BYTES - 1] = 0;
+        wad->lumps[wad->lumpCount++] = *lump_p;
+    }
 
-	wad->lumpCount = header.numlumps;
 	wad->cacheCount = 0;
 	wad->cacheMax = cacheMax;
 	wad->name = Mem_Strdup( name );
@@ -1423,7 +1479,7 @@ void* Draw_CustomCacheGet( cachewad_t* wad, void* raw, int rawsize, int index )
 	if ( !dat )
 	{
 		if ( !COM_FileBase_s( pic->name, name, sizeof( name ) ) )
-			Sys_Error( "Draw_CacheGet: Invalid path length: %s\n", pic->name );
+			return NULL; // no lump has such a long name
 
 		W_CleanupName( name, clean );
 
@@ -1454,7 +1510,9 @@ qboolean Draw_CacheReload( cachewad_t* wad, int index, lumpinfo_t* pLump, cachee
 
 	FS_Size( hFile );
 
-	size = pLump->size + wad->cacheExtra + 1;
+    const bool isTexture = wad->pfnCacheBuild == Draw_MiptexTexture;
+    const int tailBytes = isTexture ? cse::decal_lumps::kPaddingBytes : 1;
+	size = pLump->size + wad->cacheExtra + tailBytes;
 	if ( wad->tempWad )
 	{
 		buf = (byte*)Hunk_TempAlloc( size );
@@ -1468,11 +1526,25 @@ qboolean Draw_CacheReload( cachewad_t* wad, int index, lumpinfo_t* pLump, cachee
 	if ( !buf )
 		Sys_Error( "Draw_CacheGet: not enough space for %s in %s", path, wad->name );
 
-	buf[pLump->size + wad->cacheExtra] = 0;
+	Q_memset( buf + pLump->size + wad->cacheExtra, 0, tailBytes );
 
 	FS_Seek( hFile, pLump->filepos, FILESYSTEM_SEEK_HEAD );
 	FS_Read( buf + wad->cacheExtra, pLump->size, 1, hFile );
 	FS_Close( hFile );
+
+    if ( isTexture && !cse::decal_lumps::TextureInLump( buf + wad->cacheExtra, pLump->size ) )
+    {
+        Con_DPrintf( "%s in %s is damaged\n", clean, wad->name );
+        if ( wad->tempWad )
+        {
+            pic->cache.data = NULL;
+        }
+        else
+        {
+            Cache_Free( &pic->cache );
+        }
+        return FALSE;
+    }
 
 	if ( wad->pfnCacheBuild )
 		wad->pfnCacheBuild( wad, buf );
@@ -1497,7 +1569,7 @@ void* Draw_CacheGet( cachewad_t* wad, int index )
 	if ( wad->tempWad || !( dat = Cache_Check( &pic->cache ) ) )
 	{
 		if ( !COM_FileBase_s( pic->name, name, sizeof( name ) ) )
-			Sys_Error( "Draw_CacheGet: Invalid path length: %s\n", pic->name );
+			return NULL; // no lump has such a long name
 
 		W_CleanupName( name, clean );
 
@@ -1701,8 +1773,9 @@ void Decal_MergeInDecals( cachewad_t* pwad, const char* pathID )
 		pwad->numpaths = 1;
 		decal_wad->basedirs = (char**)Mem_Malloc( sizeof( char* ) );
 		decal_wad->basedirs[0] = Mem_Strdup( pathID );
-		decal_wad->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * decal_wad->cacheMax );
-		Q_memset( decal_wad->lumppathindices, 0, sizeof( int ) * decal_wad->cacheMax );
+        const int pathIndices = (std::max)( decal_wad->cacheMax, decal_wad->lumpCount );
+		decal_wad->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * pathIndices );
+		Q_memset( decal_wad->lumppathindices, 0, sizeof( int ) * pathIndices );
 		return;
 	}
 
@@ -1722,8 +1795,8 @@ void Decal_MergeInDecals( cachewad_t* pwad, const char* pathID )
 	Draw_AllocateCacheSpace( merged, merged->cacheMax, 0 );
 	merged->pfnCacheBuild = decal_wad->pfnCacheBuild;
 	merged->cacheExtra = decal_wad->cacheExtra;
-	merged->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * merged->cacheMax );
-	Q_memset( merged->lumppathindices, 0, sizeof( int ) * merged->cacheMax );
+	merged->lumppathindices = (int*)Mem_Malloc( sizeof( int ) * (std::max)( merged->cacheMax, merged->lumpCount ) );
+	Q_memset( merged->lumppathindices, 0, sizeof( int ) * (std::max)( merged->cacheMax, merged->lumpCount ) );
 
 	merged->numpaths = 2;
 	merged->basedirs = (char**)Mem_Malloc( sizeof( char* ) * 2 );
@@ -1813,6 +1886,10 @@ int R_DecalUnProject( decal_t* decal, vec_t* position )
 	scale = (float)( Length( tex->vecs[0] ) * 0.5 );
 
 	ptexture = Draw_DecalTexture( decal->texture );
+    if ( !ptexture )
+    {
+        return -1;
+    }
 	s = ptexture->width * scale + s + decal->psurface->texturemins[0] - tex->vecs[0][3];
 	t = ptexture->height * scale + t + decal->psurface->texturemins[1] - tex->vecs[1][3];
 

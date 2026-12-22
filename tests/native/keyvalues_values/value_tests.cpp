@@ -218,6 +218,107 @@ void LongPathSegmentFits() {
     Check(root->FindKey(path.c_str(), false) == child, "A long path segment was not found again");
     root->deleteThis();
 }
+
+void LongValueIsReleased(std::size_t length) {
+    // The stored block size is a short; every length must still be freed by the allocator that made it.
+    const std::string text(length, 'v');
+    KeyValues* root = new KeyValues("root");
+    root->SetString("value", text.c_str());
+    Check(text == root->GetString("value", ""), "A long value was not kept");
+    root->SetString("value", "short");
+    Check(std::strcmp(root->GetString("value", ""), "short") == 0, "A long value was not replaced");
+    root->SetString("value", text.c_str());
+    root->deleteThis();
+}
+
+constexpr int MaximumKeyDepth = 256;
+
+// A file with levels nested blocks named "n" under the root, the deepest one holding a value, and a key after them.
+std::string NestedFile(int levels) {
+    std::string text = "root { ";
+    for (int level = 0; level < levels; ++level) {
+        text += "n { ";
+    }
+    text += "leaf \"1\" ";
+    for (int level = 0; level < levels; ++level) {
+        text += "} ";
+    }
+    return text + "after \"2\" }";
+}
+
+int NestedLevels(KeyValues* root) {
+    int levels = 0;
+    for (KeyValues* key = root->FindKey("n", false); key != nullptr; key = key->FindKey("n", false)) {
+        ++levels;
+    }
+    return levels;
+}
+
+void NestingIsLimited() {
+    // The leaf is one level below the blocks, so this is the deepest file that still loads whole.
+    KeyValues* root = LoadExact(NestedFile(MaximumKeyDepth - 1).c_str());
+    Check(NestedLevels(root) == MaximumKeyDepth - 1, "A file within the nesting limit was cut");
+    KeyValues* deepest = root;
+    while (KeyValues* next = deepest->FindKey("n", false)) {
+        deepest = next;
+    }
+    Check(deepest->GetInt("leaf", 0) == 1, "The deepest value within the limit was lost");
+    Check(root->GetInt("after", 0) == 2, "The key after nested blocks was lost");
+    root->deleteThis();
+
+    constexpr int StackExhaustingLevels = 200000;
+    root = LoadExact(NestedFile(StackExhaustingLevels).c_str());
+    Check(NestedLevels(root) == MaximumKeyDepth, "The nesting limit was not applied");
+    Check(root->GetInt("after", 0) == 2, "The key after a skipped block was lost");
+    root->deleteThis();
+
+    // Quoted braces inside a skipped block are values and must not end it early.
+    std::string text = "root { ";
+    for (int level = 0; level < MaximumKeyDepth; ++level) {
+        text += "n { ";
+    }
+    text += "skipped { close \"}\" open \"{\" empty \"\" inner { a b } } ";
+    for (int level = 0; level < MaximumKeyDepth; ++level) {
+        text += "} ";
+    }
+    text += "after \"2\" }";
+    root = LoadExact(text.c_str());
+    Check(NestedLevels(root) == MaximumKeyDepth, "The blocks around a skipped one were lost");
+    Check(root->GetInt("after", 0) == 2, "A quoted brace ended a skipped block");
+    root->deleteThis();
+
+    // A file that ends inside a skipped block stops the reader.
+    text.clear();
+    for (int level = 0; level < StackExhaustingLevels; ++level) {
+        text += "n { ";
+    }
+    root = LoadExact(text.c_str());
+    root->deleteThis();
+}
+
+void SlashesCountAsNesting() {
+    // Each '/' in a key name creates a level, so blocks with such names reach the limit sooner.
+    constexpr int SlashesPerKey = 200;
+    constexpr int Blocks = 3000;
+    std::string name;
+    for (int slash = 0; slash < SlashesPerKey; ++slash) {
+        name += "n/";
+    }
+    name += "n";
+    std::string text = "root { ";
+    for (int block = 0; block < Blocks; ++block) {
+        text += "\"" + name + "\" { ";
+    }
+    for (int block = 0; block < Blocks; ++block) {
+        text += "} ";
+    }
+    text += "\"a/b\" \"3\" after \"2\" }";
+    KeyValues* root = LoadExact(text.c_str());
+    Check(NestedLevels(root) == SlashesPerKey + 1, "Slashes in key names were not counted");
+    Check(root->GetInt("a/b", 0) == 3, "A short path was not created");
+    Check(root->GetInt("after", 0) == 2, "The key after a skipped path was lost");
+    root->deleteThis();
+}
 }
 
 int main(int argc, char** argv) {
@@ -256,6 +357,19 @@ int main(int argc, char** argv) {
     if (test == "findkey" || test == "all") {
         LongPathSegmentFits();
         CheckReleased("Long path segments leaked");
+    }
+    if (test == "sizes" || test == "all") {
+        // Around the largest short and around one unsigned short, where a truncated size would name a pool block.
+        for (const std::size_t length : {32766, 32767, 32768, 65534, 65535, 65536, 65545, 131072}) {
+            LongValueIsReleased(length);
+            CheckReleased("A long value leaked");
+        }
+    }
+    if (test == "depth" || test == "all") {
+        NestingIsLimited();
+        CheckReleased("Nested blocks leaked");
+        SlashesCountAsNesting();
+        CheckReleased("Nested paths leaked");
     }
     std::printf("PASS %s KeyValues %s values\n", KV_COPY, test.c_str());
     return 0;

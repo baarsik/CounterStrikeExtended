@@ -1,0 +1,56 @@
+cmake_minimum_required(VERSION 3.25)
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+include("${CSE_ROOT}/cmake/PlatformDefaults.cmake")
+set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CSE_ROOT}/cmake/MSVCDefaults.cmake")
+project(CseCsServerHardening LANGUAGES C CXX)
+set(CSE_SDK_DIR "${CSE_ROOT}/src")
+option(CSE_ENABLE_SANITIZERS "Instrument the server and the tests with ASan/UBSan" OFF)
+enable_testing()
+
+# The production definition stages the submodule and applies the patch. Only the packaging is left out,
+# and the module is an object library, so that the tests reach functions that it does not export.
+function(cse_add_runtime name)
+  add_library(${name} OBJECT)
+endfunction()
+function(cse_zbot_assets)
+endfunction()
+function(cse_runtime_directory)
+endfunction()
+function(cse_native_module_alias)
+endfunction()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(CSE_TARGET_OS linux)
+endif()
+if(NOT CSE_TARGET_ARCH)
+  string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" processor)
+  if(processor MATCHES "^(amd64|x86_64)$")
+    set(CSE_TARGET_ARCH x64)
+  else()
+    set(CSE_TARGET_ARCH arm64)
+  endif()
+endif()
+set(CSE_ENABLE_ZBOT ON)
+if(CSE_ENABLE_SANITIZERS)
+  # Entities are called through C callbacks with other parameter types than their own.
+  set(sanitizers -fsanitize=address,undefined -fno-sanitize=vptr,function,alignment -fno-sanitize-recover=all)
+  add_compile_options(${sanitizers} -g -fno-omit-frame-pointer)
+  add_link_options(${sanitizers})
+endif()
+add_subdirectory("${CSE_ROOT}/cmake/targets/cs_server" cs_server)
+
+add_executable(cs_server_hardening_tests hardening_tests.cpp)
+target_link_libraries(cs_server_hardening_tests PRIVATE cs_server botbrain)
+foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS CXX_STANDARD MSVC_RUNTIME_LIBRARY)
+  get_target_property(value cs_server ${property})
+  if(value)
+    set_target_properties(cs_server_hardening_tests PROPERTIES ${property} "${value}")
+  endif()
+endforeach()
+
+foreach(case
+    hud-text show-message logged-echo logo auto-buy-priority map-cycle map-votes sentence-groups
+    unfinished-quote nav-links nav-grid nav-places dead-pose tank-spread transition-entities
+    dead-players-leave saved-globals saved-strings saved-entity-flags studio-bones studio-sequences
+    studio-tables)
+  add_test(NAME cs-server-${case} COMMAND cs_server_hardening_tests ${case})
+endforeach()

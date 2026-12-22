@@ -126,8 +126,10 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
 
 #if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
     constexpr int kRendererRows = 2;
+    constexpr bool kRendererSelectable = true;
 #else
     constexpr int kRendererRows = 1;
+    constexpr bool kRendererSelectable = false;
 #endif
     m_pRenderer = new vgui2::ComboBox(this, "Renderer", kRendererRows, false);
     m_pRenderer->AddItem("#GameUI_OpenGL", nullptr);
@@ -181,7 +183,7 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     }
 
     SetRowShown(m_pDisplay, m_displays.size() > 1);
-    SetRowShown(m_pRenderer, kRendererRows > 1);
+    SetRowShown(m_pRenderer, kRendererSelectable);
     OnResetData();
 }
 

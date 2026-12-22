@@ -195,8 +195,12 @@ char* COM_ParseFile( char* data, char* token )
 {
 	g_engdstAddrs.COM_ParseFile( &data, &token );
 
+    // Client libraries pass buffers of this size. The engine's own token can be longer.
+    constexpr int CLIENT_TOKEN_BYTES = 1024;
+
 	data = (char*)COM_Parse( data );
-	Q_strncpy( token, com_token, 1024 );
+	Q_strncpy( token, com_token, CLIENT_TOKEN_BYTES );
+	token[CLIENT_TOKEN_BYTES - 1] = '\0';
 	return data;
 }
 

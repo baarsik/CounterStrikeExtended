@@ -64,6 +64,34 @@ namespace
         const std::size_t bytes = StreamWordBytes(buffer, position);
         StoreWord(position, LoadWord(position, bytes) | bits, bytes);
     }
+
+    constexpr int MaxFieldBits = 32;
+
+    // A width outside this range can only come from corrupt data; zero-width fields are legal.
+    bool ValidFieldBits(int count) {
+        return count >= 0 && count <= MaxFieldBits;
+    }
+
+    bool BytesFit(const BitBuffer& buffer, int size) {
+        const std::ptrdiff_t offset = buffer.currentByte - buffer.data;
+        return size >= 0 && offset >= 0 && offset <= buffer.maxSize && size <= buffer.maxSize - offset;
+    }
+
+    bool BitsFit(const BitBuffer& buffer, int count) {
+        constexpr std::int64_t BitsPerByte = 8;
+        const std::int64_t offset = buffer.currentByte - buffer.data;
+        const std::int64_t end = offset * BitsPerByte + buffer.currentBit + count;
+        return offset >= 0 && end <= buffer.maxSize * BitsPerByte;
+    }
+
+    // A size that runs past the end leaves nothing readable; the cursor never moves backwards.
+    void ExhaustStream(BitBuffer& buffer) {
+        buffer.sizeError = true;
+        if (buffer.currentByte - buffer.data < buffer.maxSize) {
+            buffer.currentByte = buffer.data + buffer.maxSize;
+            buffer.currentBit = 0;
+        }
+    }
 }
 
 BitBuffer::BitBuffer()
@@ -206,6 +234,11 @@ unsigned int BitBuffer::ReadBits( int n )
 	unsigned int first;
 	unsigned int second;
 
+    if (!ValidFieldBits(n)) {
+        sizeError = true;
+        return (unsigned int)-1;
+    }
+
 	if ( littleEndian )
 	{
 		if ( (int)( currentByte - data ) >= maxSize )
@@ -259,6 +292,11 @@ unsigned int BitBuffer::PeekBits( int numbits )
 	unsigned int first;
 	unsigned int second;
 	int newBit;
+
+    if (!ValidFieldBits(numbits)) {
+        sizeError = true;
+        return (unsigned int)-1;
+    }
 
 	oldcurrentBit = currentBit;
 	oldcurrentByte = currentByte;
@@ -344,7 +382,7 @@ bool BitBuffer::ReadBuf( int iSize, void* pbuf )
 	unsigned char* out;
 	int done;
 
-	if ( iSize + (int)( currentByte - data ) > maxSize )
+	if ( !BytesFit( *this, iSize ) )
 	{
 		sizeError = true;
 		return false;
@@ -387,10 +425,15 @@ void BitBuffer::WriteBuf( BitBuffer* buf, int length )
 {
 	unsigned char* src;
 
+    if (!BytesFit(*buf, length)) {
+        ExhaustStream(*buf);
+        return;
+    }
+
 	src = buf->currentByte;
 	if ( src != NULL && !sizeError && length != 0 )
 	{
-		if ( length + (int)( currentByte - data ) > maxSize )
+		if ( !BytesFit( *this, length ) )
 			sizeError = true;
 		else if ( currentBit != 0 )
 			WriteBuf( (const void*)src, length );
@@ -402,9 +445,6 @@ void BitBuffer::WriteBuf( BitBuffer* buf, int length )
 
 		src = buf->currentByte;
 	}
-
-	if ( length + (int)( src - buf->data ) > buf->maxSize )
-		buf->sizeError = true;
 
 	buf->currentByte = src + length;
 }
@@ -532,9 +572,14 @@ void BitBuffer::WriteBits( unsigned int bits, int n )
 	if ( sizeError )
 		return;
 
+    if (!ValidFieldBits(n)) {
+        sizeError = true;
+        return;
+    }
+
 	if ( littleEndian )
 	{
-		if ( (int)( currentByte - data ) + ( n >> 8 ) > maxSize )
+		if ( !BitsFit( *this, n ) )
 		{
 			sizeError = true;
 			return;
@@ -577,6 +622,10 @@ void BitBuffer::WriteSBits( int bits, int numbits )
 {
 	int value;
 	int limit;
+
+    if (numbits < 1) {
+        return;
+    }
 
 	value = bits;
 	if ( numbits <= 31 )
@@ -635,16 +684,16 @@ void BitBuffer::WriteFloat( float f )
 void BitBuffer::WriteString( const char* s )
 {
 	size_t n;
-	unsigned int total;
+	size_t total;
 
 	if ( s != NULL )
 	{
 		n = strlen( s );
-		total = (unsigned int)n + 1;
-		if ( n == (size_t)-1 || sizeError )
+		total = n + 1;
+		if ( sizeError )
 			return;
 
-		if ( (int)( total + currentByte - data ) <= maxSize )
+		if ( total <= INT_MAX && BytesFit( *this, (int)total ) )
 		{
 			if ( currentBit != 0 )
 				WriteBuf( s, (int)total );
@@ -672,7 +721,7 @@ void BitBuffer::WriteBuf( const void* buf, int iSize )
 	if ( buf == NULL || sizeError || iSize == 0 )
 		return;
 
-	if ( iSize + (int)( currentByte - data ) > maxSize )
+	if ( !BytesFit( *this, iSize ) )
 	{
 		sizeError = true;
 		return;
@@ -773,6 +822,11 @@ int BitBuffer::ReadSBits( int numbits )
 	int sign;
 	int value;
 
+    // A signed field has at least its sign bit.
+    if (numbits < 1) {
+        return 0;
+    }
+
 	sign = ReadBit();
 	value = (int)ReadBits( numbits - 1 );
 	if ( sign != 0 )
@@ -787,7 +841,8 @@ float BitBuffer::ReadBitAngle( int numbits )
 	float shift;
 
 	ui = ReadBits( numbits );
-	shift = (float)( 1 << numbits );
+    // Hosts take the shift count modulo the word size; spell that out for full-width angles.
+    shift = static_cast<float>(static_cast<int>(1u << (numbits & (MaxFieldBits - 1))));
 	return (float)ui * (float)( 360.0 / shift );
 }
 
@@ -815,18 +870,19 @@ void BitBuffer::WriteBitAngle( float fAngle, int numbits )
 char* BitBuffer::ReadBitString()
 {
 	static char buf[8192];
-	char* p;
-	int c;
+    std::size_t length = 0;
+    int c = ReadByte();
 
-	buf[0] = 0;
-	p = buf;
-	do
-	{
-		c = ReadByte();
-		*p++ = (char)c;
-	}
-	while ( c != 0 );
+    // Consume the whole string even when it does not fit; -1 marks the end of the data.
+    while (c != 0 && c != -1) {
+        if (length < sizeof(buf) - 1) {
+            buf[length] = static_cast<char>(c);
+            ++length;
+        }
+        c = ReadByte();
+    }
 
+    buf[length] = 0;
 	return buf;
 }
 
@@ -941,13 +997,12 @@ float BitBuffer::ReadCoord()
 
 void BitBuffer::SkipBytes( int n )
 {
-	unsigned char* cursor;
+    if (!BytesFit(*this, n)) {
+        ExhaustStream(*this);
+        return;
+    }
 
-	cursor = currentByte;
-	if ( n + (int)( cursor - data ) > maxSize )
-		sizeError = true;
-
-	currentByte = cursor + n;
+	currentByte += n;
 }
 
 void BitBuffer::SkipBits( int n )
@@ -955,6 +1010,11 @@ void BitBuffer::SkipBits( int n )
 	int left;
 	int bit;
 	int newBit;
+
+    if (!ValidFieldBits(n)) {
+        sizeError = true;
+        return;
+    }
 
 	if ( littleEndian )
 	{
@@ -1048,7 +1108,7 @@ void BitBuffer::ConcatBuffer( BitBuffer* buffer )
 	length = (unsigned int)( ( buffer->currentBit != 0 ) + (int)( buffer->currentByte - buffer->data ) );
 	if ( buffer->data != NULL && !sizeError && length != 0 )
 	{
-		if ( (int)( length + currentByte - data ) > maxSize )
+		if ( length > INT_MAX || !BytesFit( *this, (int)length ) )
 			sizeError = true;
 		else if ( currentBit != 0 )
 			WriteBuf( buffer->data, (int)length );

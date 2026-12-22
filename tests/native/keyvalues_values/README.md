@@ -20,7 +20,7 @@ The KeyValues memory system is a counting stub: pool blocks come from
 the global array allocator. Symbols use a simple string table. Save-path helpers
 (`CUtlBuffer`, wide formatting) are left unresolved and are never called.
 
-Cases (`--case duplicate|reload|parent|tokens|findkey`, default `all`):
+Cases (`--case duplicate|reload|parent|tokens|findkey|sizes|depth`, default `all`):
 
 - **duplicate:** one buffer sets the same key twice, with short (pool) values,
   long (heap) values and a short value replaced by a long one. The last value is
@@ -35,6 +35,12 @@ Cases (`--case duplicate|reload|parent|tokens|findkey`, default `all`):
   on the terminator (ASan reports any read past it) and keeps the earlier values.
 - **findkey:** a `/` path whose first segment is longer than the 256-byte name
   buffer is created and found again; the segment is cut to fit the buffer.
+- **sizes:** values around 32,768 and 65,536 bytes are set, replaced and freed. The
+  stored block size is a `short`, and a wrapped size leaked the block or returned a
+  heap block to the pool.
+- **depth:** blocks nested 200,000 levels deep, and blocks whose names add levels with
+  `/`, load without exhausting the stack. Keys deeper than 256 levels are skipped, and
+  the keys after them are kept.
 
 To reproduce the bug fixed for ValveSoftware/halflife#3239, read the production
 copies from an earlier revision:

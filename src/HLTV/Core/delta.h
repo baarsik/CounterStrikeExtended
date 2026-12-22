@@ -17,6 +17,9 @@ typedef struct delta_link_s delta_link_t;
 #define DT_STRING			128
 #define DT_SIGNED			( 1u << 31 )
 
+// Send flags are stored in two 32-bit words.
+constexpr int MaxDeltaFields = 64;
+
 typedef struct
 {
 	int		sendcount;
@@ -136,6 +139,11 @@ bool					DELTA_Load( char* name, delta_s** ppdesc, char* pszFile );
 void					DELTA_RegisterDescription( char* name );
 void					DELTA_ClearRegistrations();
 delta_s**				DELTA_LookupRegistration( char* name );
+
+// Byte size of the object that a registered description encodes, or 0 for an unknown name.
+int						DELTA_ObjectSize( const char* name );
+// Descriptions can come from a server or a demo; every field must stay inside its object.
+bool					DELTA_ValidDescription( const delta_s* pFields, int objectSize );
 
 void					DELTA_ClearStats( delta_s* p );
 void					DELTA_Init();

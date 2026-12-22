@@ -103,7 +103,7 @@ public:
 	void operator delete( void* pMem, int nBlockUse, const char* pFileName, int nLine );
 
 private:
-	void RecursiveLoadFromBuffer( char** buffer );
+	void RecursiveLoadFromBuffer( char** buffer, int depth = 0 );
 	void WriteConvertedString( CUtlBuffer& buffer, const char* pszString );
 	void RecursiveSaveToFile( IFileSystem* filesystem, CUtlBuffer& buffer, int indentLevel );
 	void FreeAllocatedValue();

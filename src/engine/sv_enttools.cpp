@@ -221,7 +221,8 @@ bool BeginCommand( CommandContext* context ) {
         return false;
     }
     if ( context->client ) {
-        const char* arguments = Cmd_Args() ? Cmd_Args() : "";
+        char arguments[OUTPUT_LINE_BYTES];
+        Log_CopySingleLine( arguments, sizeof( arguments ), Cmd_Args() ? Cmd_Args() : "" );
         Con_DPrintf( "Entity tools: \"%s\" (#%d) ran: %s %s\n", host_client->name, host_client->userid,
             Cmd_Argv( 0 ), arguments );
         Log_Printf( "\"%s<%d><%s><>\" ran entity tool \"%s %s\"\n", host_client->name, host_client->userid,

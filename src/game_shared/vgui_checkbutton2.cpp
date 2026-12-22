@@ -109,8 +109,9 @@ void CCheckButton2::SetText(char const *pText, ...)
 	va_start(marker, pText);
 	_vsnprintf(str, sizeof(str), pText, marker);
 	va_end(marker);
+    str[sizeof(str) - 1] = '\0';
 
-	m_Label.setText(str);
+	m_Label.setText("%s", str);
 	SetupControls();
 }
 

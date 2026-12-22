@@ -8,8 +8,9 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path, help='configured macOS runtime build with compile_commands.json')
-parser.add_argument('--source-revision', help='read the production KeyValues.cpp copies from this Git revision')
-parser.add_argument('--case', default='all', choices=['all', 'duplicate', 'reload', 'parent', 'tokens', 'findkey'])
+parser.add_argument('--source-revision', help='read the production KeyValues copies and their headers from this Git revision')
+parser.add_argument('--case', default='all',
+                    choices=['all', 'duplicate', 'reload', 'parent', 'tokens', 'findkey', 'sizes', 'depth'])
 args = parser.parse_args()
 output = args.build.resolve() / 'keyvalues-value-tests'
 output.mkdir(exist_ok=True)
@@ -46,7 +47,7 @@ def production(source):
         return root / source
     copy = output / args.source_revision / source
     copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_text(subprocess.check_output(['git', 'show', f'{args.source_revision}:{source}'], cwd=root, text=True))
+    copy.write_bytes(subprocess.check_output(['git', 'show', f'{args.source_revision}:{source}'], cwd=root))
     return copy
 
 
@@ -54,12 +55,13 @@ sanitizers = ['-O1', '-g', '-fexceptions', '-fsanitize=address,undefined', '-fno
 failed = []
 for name, source, target, header, interface, pure in COPIES:
     command = owning_command(source, target)
-    # A copy read from Git keeps resolving its relative includes from the original directory.
-    includes = ['-I' + str((root / source).parent)]
+    # Copies read from Git keep resolving their relative includes from the original directories.
+    includes = ['-I' + str((root / source).parent), '-I' + str((root / header).parent)]
+    header = production(header)
     objects = []
     for unit, extra in [(production(source), []),
                         (root / 'tests/native/keyvalues_values/value_tests.cpp',
-                         [f'-DKV_HEADER="{root / header}"', f'-DKV_INTERFACE_HEADER="{root / interface}"',
+                         [f'-DKV_HEADER="{header}"', f'-DKV_INTERFACE_HEADER="{root / interface}"',
                           f'-DKV_COPY="{name}"'] + (['-DKV_PURE_INTERFACE'] if pure else []))]:
         obj = output / f'{name}-{unit.stem}.o'
         subprocess.run(command + sanitizers + includes + extra + ['-c', str(unit), '-o', str(obj)], cwd=root, check=True)

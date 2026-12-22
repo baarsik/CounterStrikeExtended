@@ -21,7 +21,8 @@ constexpr int FALSE = 0;
 constexpr int CMD_FLAG_PRIVILEGED = 8;
 constexpr int CMD_FLAG_FILTERED = 16;
 constexpr int CMD_FLAG_HUD = 1;
-constexpr int src_command = 0;
+constexpr int src_client = 0;
+constexpr int src_command = 1;
 constexpr int ca_dedicated = 1;
 constexpr int ca_disconnected = 2;
 constexpr int ca_active = 3;
@@ -135,8 +136,9 @@ static float Cvar_VariableValue(const char* name) {
 static void Cvar_Set(const char* name, const char* value) {
     values[name] = value;
 }
+static bool serverActive;
 static bool Host_IsServerActive() {
-    return false;
+    return serverActive;
 }
 static void Con_Printf(const char*, ...) {}
 static void CL_RecordHUDCommand(const char*) {}

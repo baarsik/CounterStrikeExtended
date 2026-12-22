@@ -10,6 +10,7 @@
 #include "LabeledCommandComboBox.h"
 #include "GameUI_Interface.h"
 #include "ModInfo.h"
+#include "../common/command_safe_text.h"
 
 #include "ComboBox.h"
 #include "Label.h"
@@ -128,7 +129,7 @@ void COptionsSubAudio::OnApplyChanges() {
     m_pMixQualityCombo->ApplyChanges();
     const std::string device = m_devices.Selected();
     if (device != m_startDevice) {
-        const std::string command = std::string(DeviceCvar) + " \"" + device + "\"\n";
+        const std::string command = std::string(DeviceCvar) + " \"" + cse::CommandSafeText(device) + "\"\n";
         engine->pfnClientCmd(const_cast<char*>(command.c_str()));
         m_startDevice = device;
     }

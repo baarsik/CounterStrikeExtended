@@ -58,6 +58,13 @@ Invalid-container cases repeat actual libwebm parse failure and empty packet
 delivery. Optional Apple leak checks require fixture completion and zero leaked
 bytes after the repeated codec lifetimes.
 
+`generate_malformed.py` writes small files into the build directory before the
+`large-blocks` and `oversized-headers` cases. The first set uses Vorbis blocks of up to
+8192 samples with 1, 2 and 6 channels, which decode to more frames per packet than the
+scratch buffer holds; the wrapper must keep the frames that fit and write no others. The
+second set declares Vorbis header sizes past the end of the codec data; the stream must
+not open. Configure with `CSE_WEBM_SANITIZERS=ON` to have out-of-bounds accesses reported.
+
 ## Commands
 
 From the repository root on Apple Silicon:

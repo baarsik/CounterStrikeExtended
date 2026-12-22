@@ -29,6 +29,8 @@ client_textmessage_t gMessageParms;
 client_textmessage_t* gMessageTable = nullptr;
 int gMessageTableCount = 0;
 
+constexpr int DEMO_MESSAGE_BYTES = 512;
+extern char gDemoMessageBuffer[DEMO_MESSAGE_BYTES];
 extern client_textmessage_t tm_demomessage;
 
 byte* COM_LoadTempFile( char* path, int* length );
@@ -39,7 +41,8 @@ void SetDemoMessage( const char* pszMessage, float fFadeInTime, float fFadeOutTi
 	if ( !pszMessage || !pszMessage[0] )
 		return;
 
-	Q_strcpy( const_cast<char*>( tm_demomessage.pMessage ), pszMessage );
+	Q_strncpy( gDemoMessageBuffer, pszMessage, DEMO_MESSAGE_BYTES - 1 );
+	gDemoMessageBuffer[DEMO_MESSAGE_BYTES - 1] = 0;
 	tm_demomessage.fadein = fFadeInTime;
 	tm_demomessage.fadeout = fFadeOutTime;
 	tm_demomessage.holdtime = fHoldTime;
@@ -307,7 +310,7 @@ void TextMessageParse( byte* pMemFile, int fileSize )
 {
 	char buf[TEXT_MESSAGE_LINE_BYTES];
 	char trim[TEXT_MESSAGE_LINE_BYTES];
-	char currentName[TEXT_MESSAGE_LINE_BYTES];
+	char currentName[TEXT_MESSAGE_LINE_BYTES] = {};
 	char nameHeap[NAME_HEAP_SIZE];
 	char* pCurrentText = nullptr;
 	int mode = MSGFILE_NAME; // Searching for a message name	
@@ -350,7 +353,7 @@ void TextMessageParse( byte* pMemFile, int fileSize )
 			else if ( IsEndOfText( trim ) )
 			{
 				int length = Q_strlen( currentName );
-				if ( nameHeapSize + length > NAME_HEAP_SIZE )
+				if ( nameHeapSize + length + 1 > NAME_HEAP_SIZE )
 				{
 					Con_DPrintf( "Error parsing file!  length > %i bytes\n", NAME_HEAP_SIZE );
 					return;

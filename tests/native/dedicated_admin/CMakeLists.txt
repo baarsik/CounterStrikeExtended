@@ -64,6 +64,19 @@ target_include_directories(gui_stop_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" 
 target_compile_options(gui_stop_tests PRIVATE -include "${SDK}/public/cse_posix_crt.h" -fexceptions -frtti
   "$<$<CONFIG:Debug>:-O0>" "$<$<CONFIG:Release>:-O2>" -ffp-model=precise -ffp-contract=off)
 add_test(NAME retired_gui_preserves_new_session COMMAND gui_stop_tests)
+set(CSE_ADMIN_SOURCE "${SDK}/dedicated/AdminServer.cpp" CACHE FILEPATH "Current or preserved admin window source")
+set(CSE_VGUI_SOURCE "${SDK}/vgui2/src/vgui.cpp" CACHE FILEPATH "Current or preserved VGUI source")
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gui_text_actual.inc"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/extract_gui_text.py" "${CSE_VGUI_SOURCE}"
+    "${CSE_ADMIN_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/gui_text_actual.inc"
+  DEPENDS "${CSE_VGUI_SOURCE}" "${CSE_ADMIN_SOURCE}" extract_gui_text.py)
+add_executable(gui_text_tests gui_text_tests.cpp "${CMAKE_CURRENT_BINARY_DIR}/gui_text_actual.inc")
+target_include_directories(gui_text_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+# The debug printers write past a stack buffer when their text is unbounded, so this target always runs under ASan.
+target_compile_options(gui_text_tests PRIVATE -include "${SDK}/public/cse_posix_crt.h" -fsanitize=address
+  -fno-omit-frame-pointer)
+target_link_options(gui_text_tests PRIVATE -fsanitize=address)
+add_test(NAME gui_text_bounds_and_ban_commands COMMAND gui_text_tests)
 set(CSE_ADMIN_OWNER_BUILD "" CACHE PATH "Optional completed actual hlds owning graph for retained GUI fixture")
 set(CSE_ADMIN_RESOURCE_ROOT "" CACHE PATH "Copied isolated retained platform resources")
 if(CSE_ADMIN_OWNER_BUILD)

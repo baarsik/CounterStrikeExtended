@@ -241,8 +241,10 @@ bool CDemoPlayerDialog::AreModulesLoaded() const
 
 void CDemoPlayerDialog::OnLoadDemo( const char* demoname )
 {
-	char filteredname[270];
-	char fullstring[270];
+    constexpr size_t MaximumDemoName = 270;
+    constexpr size_t CommandPadding = 16; // "viewdemo ", the line break and the terminator
+    char filteredname[MaximumDemoName];
+    char fullstring[MaximumDemoName + CommandPadding];
 	strncpy( filteredname, demoname, sizeof( filteredname ) );
 	filteredname[sizeof( filteredname ) - 1] = 0;
 	filteredname[strcspn( filteredname, ";\n" )] = 0;

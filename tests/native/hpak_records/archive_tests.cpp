@@ -658,6 +658,31 @@ int main(int argc, char** argv) {
         HPAK_RemoveLump("fixture", &resource);
         CHECK(files["fixture.hpk"] == sharedRanges && !files.count("fixture.hp2"));
         CHECK(writeCalls == 1 && handles.empty() && allocations.empty());
+        // The largest size HPAK_AddLump takes must also pass the checks that delete a damaged archive.
+        Reset(authored);
+        std::vector<byte> largestPayload(SharedLumpBytes, 0x5a);
+        resource_t largest = resource;
+        largest.nDownloadSize = SharedLumpBytes;
+        MD5Context_t largestDigest{};
+        MD5Init(&largestDigest);
+        MD5Update(&largestDigest, largestPayload.data(), SharedLumpBytes);
+        MD5Final(largest.rgucMD5_hash, &largestDigest);
+        HPAK_AddLump(FALSE, "fixture", &largest, largestPayload.data(), nullptr);
+        CheckPayload(largest, largestPayload);
+        const std::vector<byte> largestArchive = files["fixture.hpk"];
+        HPAK_ValidatePak("fixture.hpk");
+        CHECK(files.count("fixture.hpk") && files["fixture.hpk"] == largestArchive);
+        console.clear();
+        command = {"hpkval", "fixture"};
+        HPAK_Validate_f();
+        CHECK(console.find("size invalid") == std::string::npos);
+        command = {"hpkextract", "fixture", "all"};
+        HPAK_Extract_f();
+        CHECK(std::any_of(files.begin(), files.end(), [&](const auto& file) {
+            return file.first.find("hpklmps/") == 0 && file.second == largestPayload;
+        }));
+        CHECK(handles.empty() && allocations.empty());
+
         for (std::size_t length = 0; length < authored.size(); ++length) {
             Reset(authored);
             CheckRejected(std::vector<byte>(authored.begin(), authored.begin() + length), resource);

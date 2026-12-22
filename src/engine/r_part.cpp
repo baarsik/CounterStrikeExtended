@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 // Max simultaneous beams; client-only, raised from 128 (ValveSoftware/halflife#12)
 #define MAX_BEAMS 256
@@ -401,7 +402,9 @@ void R_DrawParticles()
 			else
 				scale = 1;
 
-			pb = &host_basepal[p->color * 4];
+			// The client DLL can put any number here; the palette has 256 entries.
+            constexpr int PALETTE_INDEX_MASK = 255;
+			pb = &host_basepal[( p->color & PALETTE_INDEX_MASK ) * 4];
 			if ( filterMode )
 			{
 				rgba[0] = (byte)(int)( pb[2] * filterColorRed * filterBrightness );
@@ -625,7 +628,8 @@ static void R_TracerDraw()
 
 	for ( p = gpActiveTracers; p; p = p->next )
 	{
-		pColor = &gTracerColors[p->color];
+        const bool validColor = p->color >= 0 && p->color < static_cast<int>( std::size( gTracerColors ) );
+		pColor = &gTracerColors[validColor ? p->color : 0];
 
 		if ( p->die - 0.1 <= cl.time )
 			attenuation = (float)( ( p->die - cl.time ) * p->ramp );
@@ -2399,9 +2403,10 @@ void R_UserTracerParticle( vec_t* org, vec_t* vel, float life, int colorIndex, f
 		return;
 	}
 
-	if ( colorIndex > 12 )
+    constexpr int MAX_COLOR_INDEX = static_cast<int>( std::size( gTracerColors ) ) - 1;
+	if ( colorIndex > MAX_COLOR_INDEX )
 	{
-		Con_Printf( "UserTracer with color > %d\n", 12 );
+		Con_Printf( "UserTracer with color > %d\n", MAX_COLOR_INDEX );
 		return;
 	}
 

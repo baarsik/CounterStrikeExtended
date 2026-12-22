@@ -239,6 +239,12 @@ void CRegistry::WriteString( const char* key, const char* value )
 }
 
 #if !defined(_WIN32)
+static void CopyField( char ( &field )[REGISTRY_FIELD_LENGTH], const char* text )
+{
+    strncpy( field, text, sizeof( field ) - 1 );
+    field[sizeof( field ) - 1] = '\0';
+}
+
 void CRegistry::LoadKeyValuesFromDisk()
 {
 	char line[REGISTRY_LINE_LENGTH];
@@ -284,8 +290,8 @@ void CRegistry::LoadKeyValuesFromDisk()
 			*valueEnd = '\0';
 		}
 
-		strncpy( entry.key, line, REGISTRY_FIELD_LENGTH );
-		strncpy( entry.value, value, REGISTRY_FIELD_LENGTH );
+        CopyField( entry.key, line );
+        CopyField( entry.value, value );
 		m_vecValues.Add( entry );
 	}
 
@@ -306,7 +312,7 @@ void CRegistry::UpdateOrAppend( const char* key, const char* value )
 
 			if ( strncasecmp( key, entry.key, strlen( key ) ) == 0 )
 			{
-				strncpy( entry.value, value, REGISTRY_FIELD_LENGTH );
+                CopyField( entry.value, value );
 				matched = true;
 				count = m_vecValues.Count();
 			}
@@ -319,7 +325,7 @@ void CRegistry::UpdateOrAppend( const char* key, const char* value )
 	}
 
 	const int index = m_vecValues.AddToTail();
-	strncpy( m_vecValues[index].key, key, REGISTRY_FIELD_LENGTH );
-	strncpy( m_vecValues[index].value, value, REGISTRY_FIELD_LENGTH );
+    CopyField( m_vecValues[index].key, key );
+    CopyField( m_vecValues[index].value, value );
 }
 #endif // POSIX

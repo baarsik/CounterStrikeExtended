@@ -407,10 +407,8 @@ void ScorePanel::SortTeams()
 			break;
 
 		// Put this team in the sorted list
-		m_iSortedRows[ m_iRows ] = best_team;
-		m_iIsATeam[ m_iRows ] = TEAM_YES;
 		g_TeamInfo[best_team].already_drawn = TRUE;  // set the already_drawn to be TRUE, so this team won't get sorted again
-		m_iRows++;
+        AddRow( TEAM_YES, best_team );
 
 		// Now sort all the players on this team
 		SortPlayers( 0, g_TeamInfo[best_team].name );
@@ -418,6 +416,21 @@ void ScorePanel::SortTeams()
 
 	// Add all the players who aren't in a team yet into spectators
 	SortPlayers( TEAM_SPECTATORS, NULL );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Append a row. With more teams than the scoreboard has room for, the last rows are left out.
+//-----------------------------------------------------------------------------
+void ScorePanel::AddRow( int iTeam, int iSorted )
+{
+    if ( m_iRows >= NUM_ROWS )
+    {
+        return;
+    }
+
+    m_iIsATeam[m_iRows] = iTeam;
+    m_iSortedRows[m_iRows] = iSorted;
+    m_iRows++;
 }
 
 //-----------------------------------------------------------------------------
@@ -460,21 +473,19 @@ void ScorePanel::SortPlayers( int iTeam, char *team )
 		// If we haven't created the Team yet, do it first
 		if (!bCreatedTeam && iTeam)
 		{
-			m_iIsATeam[ m_iRows ] = iTeam;
-			m_iRows++;
+            AddRow( iTeam, 0 );
 
 			bCreatedTeam = true;
 		}
 
 		// Put this player in the sorted list
-		m_iSortedRows[ m_iRows ] = best_player;
 		m_bHasBeenSorted[ best_player ] = true;
-		m_iRows++;
+        AddRow( TEAM_NO, best_player );
 	}
 
 	if (team)
 	{
-		m_iIsATeam[m_iRows++] = TEAM_BLANK;
+        AddRow( TEAM_BLANK, 0 );
 	}
 }
 
@@ -522,7 +533,8 @@ void ScorePanel::RebuildTeams()
 			}
 			m_iNumTeams = max( j, m_iNumTeams );
 
-			strncpy( g_TeamInfo[j].name, g_PlayerExtraInfo[i].teamname, MAX_TEAM_NAME );
+			strncpy( g_TeamInfo[j].name, g_PlayerExtraInfo[i].teamname, MAX_TEAM_NAME - 1 );
+            g_TeamInfo[j].name[MAX_TEAM_NAME - 1] = '\0';
 			g_TeamInfo[j].players = 0;
 		}
 
@@ -722,7 +734,10 @@ void ScorePanel::FillGrid()
 					}
 					else
 					{
-						snprintf(sz2, sizeof(sz2), "%s", gViewPort->GetTeamName(team_info->teamnumber));
+                        // Only the first teams have a display name
+                        const char *teamName = gViewPort->HasTeamName(team_info->teamnumber)
+                            ? gViewPort->GetTeamName(team_info->teamnumber) : team_info->name;
+						snprintf(sz2, sizeof(sz2), "%s", teamName);
 					}
 
 					strcpy(sz, sz2);
@@ -811,6 +826,12 @@ void ScorePanel::FillGrid()
 							if ( gViewPort->GetValidClasses( g_PlayerExtraInfo[ m_iSortedRows[row] ].teamnumber ) != -1 )
 								bNoClass = true;
 						}
+
+                        const int playerClass = g_PlayerExtraInfo[ m_iSortedRows[row] ].playerclass;
+                        if (playerClass < 0 || playerClass >= LOCALISED_CLASS_COUNT)
+                        {
+                            bNoClass = true;
+                        }
 
 						if (bNoClass)
 							sprintf(sz, "");

@@ -151,6 +151,7 @@ protected:
 
 	void WriteSpawn( BitBuffer* stream );
 	void WriteCameraPath( DirectorCmd* cmd, BitBuffer* stream );
+	void ClearCommands();
 	void ReindexCommands();
 	void RunClocks();
 	char* FormatTime( float time );

@@ -92,6 +92,7 @@ struct KeyValues {
     std::string player;
     KeyValues(const char*, const char*, const char* text) : player(text) {}
     const char* GetString(const char*, const char*) { return player.c_str(); }
+    void deleteThis() { delete this; }
 };
 struct Panel {
     bool visible = false;
@@ -183,11 +184,11 @@ struct ComboBox : TextEntry {
     KeyValues* GetItemUserData(int id) { return rows.at(id).data; }
     Menu* GetMenu() { return &menu; }
     int AddItem(const wchar_t* value, KeyValues* data) {
-        int id = static_cast<int>(rows.size()); rows[id] = {value, data}; return id;
+        int id = static_cast<int>(rows.size()); rows[id] = {value, new KeyValues(*data)}; return id;
     }
     void UpdateItem(int id, const wchar_t* value, KeyValues* data) {
         rows.at(id).text = value;
-        if (data) { delete rows.at(id).data; rows.at(id).data = data; }
+        if (data) { delete rows.at(id).data; rows.at(id).data = new KeyValues(*data); }
     }
     void RefreshLanguageText() { ++revisions; text = L"stale selected menu item"; }
 };
@@ -225,6 +226,9 @@ struct CBottomBar : Frame {
     int m_teamNumber = 0;
     Label* m_pHealthLabel = &health;
     void SetTarget(const SpectatorPlayerText&, const wchar_t*);
+    void SetHealthVisible(bool);
+    // The panel system runs the pending layout before the next paint.
+    void InvalidateLayout(bool, bool) { PerformLayout(); }
     ComboBox* m_pPlayerList = &players;
     ComboBox* m_pViewOptions = &views;
     ComboBox* m_pConfigSettings = &configs;
@@ -331,7 +335,7 @@ struct CSpectatorGUI : Frame {
 harness += helpers
 if "void CBottomBar::SetTarget(" in source:
     harness += "\n" + function("void CBottomBar::SetTarget(") + "\n"
-for signature in ['void CBottomBar::PerformLayout()', 'void CBottomBar::ApplySchemeSettings(']:
+for signature in ['void CBottomBar::SetHealthVisible(', 'void CBottomBar::PerformLayout()', 'void CBottomBar::ApplySchemeSettings(']:
     harness += '\n' + function(signature) + '\n'
 
 for signature in ['CSpectatorGUI::~CSpectatorGUI()',
@@ -392,9 +396,9 @@ void CheckFirstOrdinaryRailLayout() {
     target.name = L"Late player";
     target.detail = L"73";
     bottom.SetTarget(target, L"Late player (73)");
-    // Health first appears after parent layout, without invalidating the parent's geometry.
+    // Health first appears after parent layout and takes its slot back from the player field.
     bottom.health.MakeReadyForUse();
-    assert(bottom.players.GetWide() == initialPlayerWidth);
+    assert(bottom.players.GetWide() < initialPlayerWidth);
     assert(bottom.health.GetWide() >= MinimumCaptionWidth && bottom.health.text == L"Health 73");
 
     // Scheme/style replay must also initialize the health label while hidden.

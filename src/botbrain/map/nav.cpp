@@ -296,12 +296,13 @@ void NavMesh::BuildGrid() {
         maxY = std::max(maxY, area.hi.y);
     }
 
-    // Bound the grid for absurd extents; lookups clamp into it either way.
+    // Bound the grid for absurd extents and for areas whose corners are
+    // swapped; lookups clamp into it either way.
     constexpr float MaxGridCells = 1024.0f;
     m_gridX = minX;
     m_gridY = minY;
-    m_gridWidth = static_cast<int>(std::min((maxX - minX) / GridCellSize + 1.0f, MaxGridCells));
-    m_gridHeight = static_cast<int>(std::min((maxY - minY) / GridCellSize + 1.0f, MaxGridCells));
+    m_gridWidth = static_cast<int>(std::clamp((maxX - minX) / GridCellSize + 1.0f, 1.0f, MaxGridCells));
+    m_gridHeight = static_cast<int>(std::clamp((maxY - minY) / GridCellSize + 1.0f, 1.0f, MaxGridCells));
     m_cells.assign(static_cast<std::size_t>(m_gridWidth) * static_cast<std::size_t>(m_gridHeight), {});
     for (std::size_t index = 0; index < m_areas.size(); index++) {
         const NavArea &area = m_areas[index];

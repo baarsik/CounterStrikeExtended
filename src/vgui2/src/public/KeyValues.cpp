@@ -24,6 +24,7 @@
 #include <alloca.h>
 #endif
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h> // for _mkdir
@@ -1065,7 +1066,53 @@ void KeyValues::deleteThis()
 #endif
 }
 
-void KeyValues::RecursiveLoadFromBuffer( char** buffer )
+// Nested blocks are loaded, copied and freed recursively, so a file may only nest this many keys
+constexpr int MAX_KEY_DEPTH = 256;
+
+//-----------------------------------------------------------------------------
+// Purpose: Returns the depth of the key a name creates below its parent; each
+//			'/' in the name adds a level
+//-----------------------------------------------------------------------------
+static int ChildKeyDepth( const char* name, int parentDepth )
+{
+    int depth = parentDepth + 1;
+    for ( const char* character = name; *character; ++character )
+    {
+        if ( *character == '/' )
+        {
+            ++depth;
+        }
+    }
+    return depth;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Skips the rest of a block whose opening brace has been read, with
+//			the blocks inside it
+//-----------------------------------------------------------------------------
+static void SkipBlock( char** buffer )
+{
+    int openBlocks = 1;
+    while ( openBlocks > 0 )
+    {
+        bool wasQuoted = false;
+        const char* token = ReadToken( buffer, &wasQuoted );
+        if ( !token || ( !wasQuoted && !token[0] ) )
+        {
+            return;
+        }
+        if ( !wasQuoted && strcmp( token, "{" ) == 0 )
+        {
+            ++openBlocks;
+        }
+        else if ( !wasQuoted && strcmp( token, "}" ) == 0 )
+        {
+            --openBlocks;
+        }
+    }
+}
+
+void KeyValues::RecursiveLoadFromBuffer( char** buffer, int depth )
 {
 	// only unquoted braces delimit blocks, so a saved "{" or "}" key or value reads back as one
 	bool wasQuoted = false;
@@ -1089,7 +1136,8 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 				return;
 			}
 
-			dat = FindKey( token, true );
+            const int childDepth = ChildKeyDepth( token, depth );
+            dat = childDepth <= MAX_KEY_DEPTH ? FindKey( token, true ) : NULL;
 			value = ReadToken( buffer, &wasQuoted );
 
 			if ( value == NULL || ( !wasQuoted && strcmp( value, "}" ) == 0 ) )
@@ -1099,7 +1147,14 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 
 			if ( !wasQuoted && strcmp( value, "{" ) == 0 )
 			{
-				dat->RecursiveLoadFromBuffer( buffer );
+                if ( dat != NULL )
+                {
+                    dat->RecursiveLoadFromBuffer( buffer, childDepth );
+                }
+                else
+                {
+                    SkipBlock( buffer );
+                }
 				token = ReadToken( buffer, &wasQuoted );
 
 				if ( token == NULL )
@@ -1109,6 +1164,11 @@ void KeyValues::RecursiveLoadFromBuffer( char** buffer )
 
 				continue;
 			}
+
+            if ( dat == NULL )
+            {
+                break;
+            }
 
 			dat->FreeAllocatedValue();
 			length = (unsigned int)strlen( value ) + 1;
@@ -1522,7 +1582,8 @@ void KeyValues::AllocateValueBlock( int iAllocSize )
 		block = new char[iAllocSize];
 	}
 
-	m_iAllocationSize = (short)iAllocSize;
+    // the size only tells pool blocks from heap ones when freed, so a longer value keeps the largest size
+    m_iAllocationSize = static_cast<short>( iAllocSize < SHRT_MAX ? iAllocSize : SHRT_MAX );
 	m_pValue = block;
 }
 

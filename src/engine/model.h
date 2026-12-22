@@ -440,6 +440,8 @@ void		Mod_ChangeGame();
 
 int		ModelFrameCount( model_t* model );
 void	Mod_LoadStudioModel( model_t* model, void* buffer, int fileBytes );
+void	Mod_FreeIncompleteStudioModels();
+void	Mod_LoadEmptyStudioModel( model_t* model );
 
 mspriteframe_t*	R_GetSpriteFrame( msprite_t* sprite, int frame );
 

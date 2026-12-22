@@ -23,6 +23,7 @@
 #include "model_visibility.h"
 #include "cmd.h"
 #include "delta.h"
+#include "download_name_folding.h"
 #include "sys.h"
 #include "pm_defs.h"
 #include "filesystem.h"
@@ -55,6 +56,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <random>
 
 namespace {
 #if defined(_WIN32)
@@ -196,6 +198,10 @@ qboolean SV_ValidClientMulticast( client_t* client, int soundLeaf, int to )
 		return TRUE;
 
 	bitNumber = SV_PointLeafnum( client->edict->v.origin ) - 1;
+    // Leaf 0 is outside the world and has no bit.
+    if ( bitNumber < 0 ) {
+        return FALSE;
+    }
 
 	if ( mask[bitNumber >> 3] & ( 1 << ( bitNumber & 7 ) ) )
 		return TRUE;
@@ -525,6 +531,7 @@ qboolean IsSafeFileToDownload( const char* filename )
 	static const char* const unsafeFiles[] = { ".cfg", ".rc", ".lst", ".exe", ".vbs", ".com", ".bat", ".dll", ".ini",
 		".log", "halflife.wad", "pak0.pak", "xeno.wad", ".so", ".dylib", ".sys", ".asi", ".mix", ".flt" };
 	char lwrfilename[260];
+	char foldedName[sizeof( lwrfilename )];
 	char* first;
 	char* last;
 	int i;
@@ -565,9 +572,11 @@ qboolean IsSafeFileToDownload( const char* filename )
 	if ( first != last )
 		return FALSE;
 
+    Q_strncpy( foldedName, filename, sizeof( foldedName ) );
+    download_names::FoldName( foldedName );
 	for ( i = 0; i < ARRAYSIZE( unsafeFiles ); i++ )
 	{
-		if ( Q_stristr( lwrfilename, unsafeFiles[i] ) )
+		if ( Q_stristr( foldedName, unsafeFiles[i] ) )
 			return FALSE;
 	}
 
@@ -578,12 +587,6 @@ int RegUserMsg( const char* pszName, int iSize )
 {
 	UserMsg* pUserMsgs;
 	UserMsg* pNewMsg;
-
-	if ( giNextUserMsg > 255 )
-	{
-		Con_Printf( "Not enough room to register message %s\n", pszName );
-		return 0;
-	}
 
 	if ( !pszName )
 		return 0;
@@ -601,6 +604,19 @@ int RegUserMsg( const char* pszName, int iSize )
 	{
 		if ( !Q_strcmp( pszName, pUserMsgs->szName ) )
 			return pUserMsgs->iMsg;
+	}
+
+    // New messages join the main list once per frame, so one may be registered again before that.
+    for ( pUserMsgs = sv_gpNewUserMsgs; pUserMsgs; pUserMsgs = pUserMsgs->next ) {
+        if ( !Q_strcmp( pszName, pUserMsgs->szName ) ) {
+            return pUserMsgs->iMsg;
+        }
+    }
+
+	if ( giNextUserMsg > 255 )
+	{
+		Con_Printf( "Not enough room to register message %s\n", pszName );
+		return 0;
 	}
 
 	pNewMsg = (UserMsg*)Mem_ZeroMalloc( sizeof( UserMsg ) );
@@ -767,7 +783,7 @@ cvar_t sv_send_resources = { "sv_send_resources", "1" };
 cvar_t sv_logbans = { "sv_logbans", "0" };
 cvar_t hpk_maxsize = { "hpk_maxsize", "4", FCVAR_ARCHIVE };
 cvar_t mapcyclefile = { "mapcyclefile", "mapcycle.txt", FCVAR_NOBADPATHS };
-cvar_t motdfile = { "motdfile", "motd.txt" };
+cvar_t motdfile = { "motdfile", "motd.txt", FCVAR_FILTERSTUFFTEXT };
 cvar_t servercfgfile = { "servercfgfile", "server.cfg", FCVAR_FILTERCHARS };
 cvar_t mapchangecfgfile = { "mapchangecfgfile", "", FCVAR_FILTERCHARS };
 cvar_t disconcfgfile = { "disconcfgfile", "", FCVAR_FILTERCHARS };
@@ -788,7 +804,7 @@ cvar_t sv_downloadurl = { "sv_downloadurl", "", FCVAR_PROTECTED };
 cvar_t sv_version = { "sv_version", "" };
 cvar_t sv_allow_dlfile = { "sv_allow_dlfile", "1" };
 cvar_t sv_use_steam_networking = { "sv_use_steam_networking", "1" };
-cvar_t ui_cmd_on_connect = { "ui_cmd_on_connect", "" };
+cvar_t ui_cmd_on_connect = { "ui_cmd_on_connect", "", FCVAR_PRIVILEGED };
 cvar_t _sv_override_scientist_mdl = { "_sv_override_scientist_mdl", "", FCVAR_SPONLY };
 
 static void sv_cheats_hook_callback( cvar_t* )
@@ -821,6 +837,7 @@ static void mapcyclefile_hook_callback( cvar_t* cvar )
 		return;
 
 	_snprintf( buf, sizeof( buf ), "%s.txt", cvar->string );
+    buf[sizeof( buf ) - 1] = '\0';
 	if ( Q_strcmp( COM_FileExtension( buf ), "txt" ) )
 		Cvar_DirectSet( cvar, "mapcycle.txt" );
 	else
@@ -1021,7 +1038,9 @@ void SV_WriteId_f()
 		return;
 	}
 
-	Q_strncpy( name, bannedcfgfile.string, 255 );
+    constexpr int BASE_NAME_BYTES = 256; // leaves room for the default extension
+    Q_strncpy( name, bannedcfgfile.string, BASE_NAME_BYTES - 1 );
+    name[BASE_NAME_BYTES - 1] = '\0';
 	COM_DefaultExtension( name, ".cfg" );
 
 	if ( Q_strcmp( COM_FileExtension( name ), "cfg" ) )
@@ -1453,6 +1472,7 @@ void SV_BeginFileDownload_f()
 		{
 			pbuf = NULL;
 			size = 0;
+            bool refused = false;
 
 			Q_memset( &custResource, 0, sizeof( custResource ) );
 			COM_HexConvert( filename + 4, 32, md5 );
@@ -1462,12 +1482,18 @@ void SV_BeginFileDownload_f()
 				HPAK_GetDataPointer( "custom.hpk", &custResource, &pbuf, &size );
 				if ( pbuf && size )
 				{
-					Netchan_CreateFileFragmentsFromBuffer( TRUE, &host_client->netchan, (char*)filename, pbuf, size );
-					Netchan_FragSend( &host_client->netchan );
+                    refused = !Netchan_CreateFileFragmentsFromBuffer(
+                        TRUE, &host_client->netchan, const_cast<char*>( filename ), pbuf, size );
+                    if ( !refused ) {
+                        Netchan_FragSend( &host_client->netchan );
+                    }
 					Mem_Free( pbuf );
 				}
 			}
-			return;
+            // Tell the client when the logo was not queued, so that it does not wait for it.
+            if ( !refused ) {
+                return;
+            }
 		}
 	}
 
@@ -1507,25 +1533,26 @@ void SV_Init()
 	client_t* client;
 	int i;
 
-	Cmd_AddCommand( "banid", SV_BanId_f );
-	Cmd_AddCommand( "removeid", SV_RemoveId_f );
-	Cmd_AddCommand( "listid", SV_ListId_f );
-	Cmd_AddCommand( "writeid", SV_WriteId_f );
-	Cmd_AddCommand( "resetrcon", SV_ResetRcon_f );
-	Cmd_AddCommand( "logaddress", SV_SetLogAddress_f );
-	Cmd_AddCommand( "logaddress_add", SV_AddLogAddress_f );
-	Cmd_AddCommand( "logaddress_del", SV_DelLogAddress_f );
-	Cmd_AddCommand( "log", SV_ServerLog_f );
-	Cmd_AddCommand( "serverinfo", SV_Serverinfo_f );
-	Cmd_AddCommand( "localinfo", SV_Localinfo_f );
-	Cmd_AddCommand( "showinfo", SV_ShowServerinfo_f );
-	Cmd_AddCommand( "user", SV_User_f );
-	Cmd_AddCommand( "users", SV_Users_f );
+    // Server administration belongs to the local console, configs and rcon, not to text from a remote server.
+    Cmd_AddCommandWithFlags( "banid", SV_BanId_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "removeid", SV_RemoveId_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "listid", SV_ListId_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "writeid", SV_WriteId_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "resetrcon", SV_ResetRcon_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "logaddress", SV_SetLogAddress_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "logaddress_add", SV_AddLogAddress_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "logaddress_del", SV_DelLogAddress_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "log", SV_ServerLog_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "serverinfo", SV_Serverinfo_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "localinfo", SV_Localinfo_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "showinfo", SV_ShowServerinfo_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "user", SV_User_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "users", SV_Users_f, CMD_FLAG_PRIVILEGED );
 	Cmd_AddCommand( "dlfile", SV_BeginFileDownload_f );
-	Cmd_AddCommand( "addip", SV_AddIP_f );
-	Cmd_AddCommand( "removeip", SV_RemoveIP_f );
-	Cmd_AddCommand( "listip", SV_ListIP_f );
-	Cmd_AddCommand( "writeip", SV_WriteIP_f );
+    Cmd_AddCommandWithFlags( "addip", SV_AddIP_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "removeip", SV_RemoveIP_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "listip", SV_ListIP_f, CMD_FLAG_PRIVILEGED );
+    Cmd_AddCommandWithFlags( "writeip", SV_WriteIP_f, CMD_FLAG_PRIVILEGED );
 	Cmd_AddCommand( "dropclient", SV_Drop_f );
 	Cmd_AddCommand( "spawn", SV_Spawn_f );
 	Cmd_AddCommand( "new", SV_New_f );
@@ -1712,14 +1739,14 @@ void SV_CreateResourceList()
 
 	sv.num_resources = 0;
 
-	for ( i = 1; sv.generic_precache[i]; i++ )
+	for ( i = 1; i < MAX_GENERIC && sv.generic_precache[i]; i++ )
 	{
 		nSize = ( svs.maxclients > 1 ) ? FS_FileSize( sv.generic_precache[i] ) : 0;
 		SV_AddResource( t_generic, sv.generic_precache[i], nSize, RES_FATALIFMISSING, i );
 	}
 
 	ffirstsent = FALSE;
-	for ( i = 1; sv.sound_precache[i]; i++ )
+	for ( i = 1; i < MAX_SOUNDS && sv.sound_precache[i]; i++ )
 	{
 		if ( sv.sound_precache[i][0] == '!' )
 		{
@@ -1735,7 +1762,7 @@ void SV_CreateResourceList()
 		SV_AddResource( t_sound, sv.sound_precache[i], nSize, 0, i );
 	}
 
-	for ( i = 1; sv.model_precache[i]; i++ )
+	for ( i = 1; i < MAX_MODELS && sv.model_precache[i]; i++ )
 	{
 		nSize = 0;
 		if ( svs.maxclients > 1 && sv.model_precache[i][0] != '*' )
@@ -1873,6 +1900,40 @@ void SV_FullClientUpdate( client_t* client, sizebuf_t* sb )
 	MD5Final( digest, &ctx );
 
 	MSG_WriteBuf( sb, sizeof( digest ), digest );
+}
+
+// Sends the pending broadcast to every client. The unreliable parts are sent separately.
+static void SV_SendReliableDatagram()
+{
+    client_t* client = svs.clients;
+    for ( int index = 0; index < svs.maxclients; ++index, ++client ) {
+        if ( client->fakeclient || !client->active ) {
+            continue;
+        }
+        if ( sv.reliable_datagram.cursize + client->netchan.message.cursize < client->netchan.message.maxsize ) {
+            SZ_Write( &client->netchan.message, sv.reliable_datagram.data, sv.reliable_datagram.cursize );
+        } else {
+            Netchan_CreateFragments( 1, &client->netchan, &sv.reliable_datagram );
+        }
+    }
+    SZ_Clear( &sv.reliable_datagram );
+}
+
+// The buffer normally goes out once per frame, and overflowing it is fatal. When a busy frame fills it, send what it
+// holds first, which keeps the order of the messages.
+void SV_ReserveReliableDatagram( int bytes )
+{
+    if ( sv.reliable_datagram.cursize > 0 && sv.reliable_datagram.cursize + bytes > sv.reliable_datagram.maxsize ) {
+        SV_SendReliableDatagram();
+    }
+}
+
+void SV_BroadcastClientUpdate( client_t* client )
+{
+    constexpr int CLIENT_UPDATE_HEADER_BYTES = 6; // message type, client index and user id
+    constexpr int MAX_CLIENT_UPDATE_BYTES = CLIENT_UPDATE_HEADER_BYTES + MAX_INFO_STRING + MD5_DIGEST_BYTES;
+    SV_ReserveReliableDatagram( MAX_CLIENT_UPDATE_BYTES );
+    SV_FullClientUpdate( client, &sv.reliable_datagram );
 }
 
 void SV_SetMoveVars()
@@ -2169,6 +2230,7 @@ void SV_New_f()
 	host_client->connected = 1;
 	host_client->connection_started = realtime;
 	host_client->m_sendrescount = 0;
+    host_client->uploaddoneregistering = 0;
 	SZ_Clear( &host_client->netchan.message );
 	SZ_Clear( &host_client->datagram );
 	Netchan_Clear( &host_client->netchan );
@@ -2253,6 +2315,11 @@ void SV_Spawn_f()
 		SV_New_f();
 		return;
 	}
+    // Only "new" runs the game's connect check. In single player the server sends that data without being asked.
+    if ( svs.maxclients > 1 && !( host_client->hasusrmsgs && host_client->m_bSentNewResponse ) ) {
+        Con_Printf( "spawn is not valid before new\n" );
+        return;
+    }
 	SZ_Write( &message, sv.signon.data, sv.signon.cursize );
 	SV_WriteSpawn( &message );
 	MSG_WriteByte( &message, svc_voiceinit );
@@ -2321,6 +2388,7 @@ void SV_WriteSpawn( sizebuf_t* message )
 			MSG_WriteByte( message, svc_restore );
 			char filename[SAVED_GAME_PATH_BYTES];
 			_snprintf( filename, sizeof( filename ), "%s%s.HL2", Host_SaveGameDirectory(), sv.name );
+            filename[sizeof( filename ) - 1] = '\0';
 			COM_FixSlashes( filename );
 			MSG_WriteString( message, filename );
 			MSG_WriteByte( message, saveData.connectionCount );
@@ -2465,7 +2533,7 @@ void SV_AddFailedRcon( netadr_t* address )
 		failure = &g_rgRconFailures[i];
 		if ( !failure->active )
 			break;
-		if ( NET_CompareAdr( failure->adr, *address ) )
+		if ( NET_CompareBaseAdr( failure->adr, *address ) )
 		{
 			found = true;
 			break;
@@ -2534,7 +2602,7 @@ int SV_Rcon_Validate()
 	for ( int i = 0; i < MAX_RCON_ADDRESSES; ++i )
 	{
 		rcon_failure_t& failure = g_rgRconFailures[i];
-		if ( failure.active && NET_CompareAdr( net_from, failure.adr ) && failure.shouldreject )
+		if ( failure.active && NET_CompareBaseAdr( net_from, failure.adr ) && failure.shouldreject )
 		{
 			Con_Printf( "Banning %s for rcon hacking attempts\n", NET_AdrToString( net_from ) );
 			Cbuf_AddText(
@@ -2565,18 +2633,20 @@ void SV_Rcon( netadr_t* address )
 	char rcon_buff[RCON_BUFFER_BYTES];
 	Q_memcpy( rcon_buff, net_message.data + Q_strlen( "rcon" ), length );
 	rcon_buff[length] = 0;
+    char printable[RCON_BUFFER_BYTES];
+    Log_CopySingleLine( printable, sizeof( printable ), rcon_buff );
 	const char* logFormat;
 	if ( invalid )
 	{
-		Con_Printf( "Bad Rcon from %s:\n%s\n", NET_AdrToString( *address ), rcon_buff );
+		Con_Printf( "Bad Rcon from %s:\n%s\n", NET_AdrToString( *address ), printable );
 		logFormat = "Bad Rcon: \"%s\" from \"%s\"\n";
 	}
 	else
 	{
-		Con_Printf( "Rcon from %s:\n%s\n", NET_AdrToString( *address ), rcon_buff );
+		Con_Printf( "Rcon from %s:\n%s\n", NET_AdrToString( *address ), printable );
 		logFormat = "Rcon: \"%s\" from \"%s\"\n";
 	}
-	Log_Printf( logFormat, rcon_buff, NET_AdrToString( *address ) );
+	Log_Printf( logFormat, printable, NET_AdrToString( *address ) );
 	sv_redirected = RD_PACKET;
 	sv_redirectto = *address;
 	outputbuf[0] = 0;
@@ -2595,6 +2665,7 @@ void SV_Rcon( netadr_t* address )
 		if ( !command )
 		{
 			Con_Printf( "Empty rcon\n" );
+            sv_redirected = RD_NONE;
 			return;
 		}
 		char remaining[RCON_COMMAND_BYTES];
@@ -2852,12 +2923,19 @@ void SV_CreateGenericResources()
 			Con_Printf( "Can't precache invalid files:  %s\n", com_token );
 			continue;
 		}
+        if ( sv.num_generic_names >= MAX_GENERIC || sv.generic_precache[MAX_GENERIC - 1] ) {
+            Con_Printf( "Too many generic resources (limit %d), ignoring the rest of %s\n", MAX_GENERIC, filename );
+            break;
+        }
 		char* name = sv.generic_precache_names[sv.num_generic_names];
 		Q_strncpy( name, com_token, MAX_QPATH - 1 );
 		name[MAX_QPATH - 1] = 0;
-		PF_precache_generic_I( name );
-		Con_DPrintf( "  %s\n", sv.generic_precache_names[sv.num_generic_names] );
-		++sv.num_generic_names;
+		const int genericIndex = PF_precache_generic_I( name );
+		Con_DPrintf( "  %s\n", name );
+        // A repeated name keeps its first copy, so the next one can use this slot.
+        if ( sv.generic_precache[genericIndex] == name ) {
+            ++sv.num_generic_names;
+        }
 	}
 	Con_DPrintf( "----------------------------------\n" );
 	COM_FreeFile( file );
@@ -3273,7 +3351,7 @@ void SV_UpdateToReliableMessages()
 			host_client->sendinfo = 0;
 			host_client->sendinfo_time = static_cast<float>( realtime + 1.0 );
 			SV_ExtractFromUserinfo( host_client );
-			SV_FullClientUpdate( host_client, &sv.reliable_datagram );
+            SV_BroadcastClientUpdate( host_client );
 		}
 		if ( !host_client->fakeclient && ( host_client->active || host_client->connected ) && sv_gpNewUserMsgs )
 			SV_SendUserReg( &host_client->netchan.message );
@@ -3306,15 +3384,12 @@ void SV_UpdateToReliableMessages()
 		SZ_Clear( &sv.spectator );
 	}
 
+    SV_SendReliableDatagram();
 	client_t* client = svs.clients;
 	for ( int index = 0; index < svs.maxclients; ++index, ++client )
 	{
 		if ( client->fakeclient || !client->active )
 			continue;
-		if ( sv.reliable_datagram.cursize + client->netchan.message.cursize < client->netchan.message.maxsize )
-			SZ_Write( &client->netchan.message, sv.reliable_datagram.data, sv.reliable_datagram.cursize );
-		else
-			Netchan_CreateFragments( 1, &client->netchan, &sv.reliable_datagram );
 		if ( sv.datagram.cursize + client->datagram.cursize >= client->datagram.maxsize )
 			Con_DPrintf( "Warning:  Ignoring unreliable datagram for %s, would overflow\n", client->name );
 		else
@@ -3322,7 +3397,6 @@ void SV_UpdateToReliableMessages()
 		if ( client->proxy && sv.spectator.cursize + client->datagram.cursize < client->datagram.maxsize )
 			SZ_Write( &client->datagram, sv.spectator.data, sv.spectator.cursize );
 	}
-	SZ_Clear( &sv.reliable_datagram );
 	SZ_Clear( &sv.datagram );
 	SZ_Clear( &sv.spectator );
 }
@@ -3520,6 +3594,7 @@ void SV_RejectConnection( netadr_t* address, const char* format, ... )
 	va_start( arguments, format );
 	_vsnprintf( text, sizeof( text ), format, arguments );
 	va_end( arguments );
+    text[sizeof( text ) - 1] = '\0';
 	SZ_Clear( &net_message );
 	MSG_WriteLong( &net_message, -1 ); // -1 -1 -1 -1 signal
 	MSG_WriteByte( &net_message, CONNECTION_REJECT_MESSAGE );
@@ -3532,6 +3607,25 @@ void SV_RejectConnection( netadr_t* address, const char* format, ... )
 constexpr int CONNECTION_PASSWORD_REJECT = 56;
 constexpr int CONNECTION_MINIMUM_USERINFO_LENGTH = 5;
 constexpr int CONNECTION_DUPLICATE_NAME_LENGTH = MAX_PLAYERNAME - 4;
+
+// Names reach log lines and format strings in game code and plugins.
+static void SV_ReplaceUnsafeNameCharacters( char* name )
+{
+    for ( char* character = name; *character; ++character ) {
+        if ( *character == '%' || *character == '&' || *character == '\n' || *character == '\r' ) {
+            *character = ' ';
+        }
+    }
+}
+
+// A name that fills its buffer has no terminator on Windows, and the cut can fall inside a UTF-8 character.
+static void SV_FinishTruncatedName( char ( &name )[MAX_PLAYERNAME] )
+{
+    name[MAX_PLAYERNAME - 1] = '\0';
+    if ( !Q_UnicodeValidate( name ) ) {
+        Q_UnicodeRepair( name );
+    }
+}
 
 int SV_CheckUserInfo( netadr_t* address, char* userinfo, qboolean reconnecting, int reconnectSlot, char* name )
 {
@@ -3566,11 +3660,7 @@ int SV_CheckUserInfo( netadr_t* address, char* userinfo, qboolean reconnecting, 
 	}
 	else
 		Q_strcpy( newName, "unnamed" );
-	for ( char* character = newName; *character; ++character )
-	{
-		if ( *character == '%' || *character == '&' )
-			*character = ' ';
-	}
+    SV_ReplaceUnsafeNameCharacters( newName );
 	for ( char* character = newName; *character == '#'; ++character )
 		*character = ' ';
 	TrimSpace( newName, name );
@@ -3605,6 +3695,7 @@ int SV_CheckUserInfo( netadr_t* address, char* userinfo, qboolean reconnecting, 
 			char duplicateName[MAX_PLAYERNAME];
 			_snprintf( duplicateName, sizeof( duplicateName ), kDuplicatePlayerNameFormat, duplicateNumber++,
 				CONNECTION_DUPLICATE_NAME_LENGTH, candidate );
+            SV_FinishTruncatedName( duplicateName );
 			Info_SetValueForKey( userinfo, "name", duplicateName, MAX_INFO_STRING );
 			changed = 1;
 			candidate = Info_ValueForKey( userinfo, "name" );
@@ -3820,7 +3911,7 @@ void Host_Kick_f()
 			SV_ClientPrintf( "Kicked by %s: %s\n", operatorName, reason );
 			Log_Printf( "Kick: \"%s<%i><%s><>\" was kicked by \"%s\" (message \"%s\")\n", host_client->name,
 				host_client->userid, SV_GetClientIDString( host_client ), operatorName, reason );
-			SV_DropClient( host_client, 0, va( "Kicked :%s", reason ) );
+			SV_DropClient( host_client, 0, "Kicked :%s", reason );
 		}
 		else
 		{
@@ -3895,6 +3986,7 @@ void SV_ExtractFromUserinfo( client_t* client )
 	Q_strncpy( newName, name, sizeof( newName ) - 1 );
 	newName[sizeof( newName ) - 1] = '\0';
 	Q_strcpy( rawName, newName );
+    SV_ReplaceUnsafeNameCharacters( rawName );
 	for ( char* character = rawName; *character == '#'; ++character )
 		*character = ' ';
 	TrimSpace( rawName, newName );
@@ -3928,6 +4020,7 @@ void SV_ExtractFromUserinfo( client_t* client )
 					name += 4;
 			}
 			_snprintf( newName, sizeof( newName ), kDuplicatePlayerNameFormat, duplicateCount++, DUPLICATE_NAME_BYTES, name );
+            SV_FinishTruncatedName( newName );
 			Info_SetValueForKey( userinfo, "name", newName, USERINFO_BYTES );
 			name = Info_ValueForKey( userinfo, "name" );
 			index = 0;
@@ -3988,12 +4081,17 @@ uint64 Steam_GSGetSteamID();
 qboolean Steam_GSBSecure();
 qboolean Steam_GSSteamIDIsValidOrLAN( uint64 steamID );
 
-constexpr int MAX_CHALLENGE_HIGH_WORD = 36863;
-constexpr int MAX_CHALLENGE_LOW_WORD = 65535;
-constexpr int CHALLENGE_WORD_SHIFT = 16;
 constexpr int CHALLENGE_REPLY_MARKER = 'A';
 constexpr int CHALLENGE_AUTH_NON_STEAM = 2;
 constexpr int CHALLENGE_AUTH_STEAM = 3;
+
+// The value proves that a client receives packets at its address, so it must not be predictable from other values.
+static int SV_RandomChallenge()
+{
+    static std::random_device random;
+    std::uniform_int_distribution<int> distribution( 1, INT_MAX );
+    return distribution( random );
+}
 
 void SVC_GetChallenge()
 {
@@ -4021,9 +4119,7 @@ void SVC_GetChallenge()
 	}
 	if ( index == MAX_CHALLENGES )
 	{
-		unsigned int highWord = static_cast<unsigned int>( RandomLong( 0, MAX_CHALLENGE_HIGH_WORD ) );
-		unsigned int lowWord = static_cast<unsigned int>( RandomLong( 0, MAX_CHALLENGE_LOW_WORD ) );
-		g_rg_sv_challenges[oldest].challenge = static_cast<int>( ( highWord << CHALLENGE_WORD_SHIFT ) | lowWord );
+        g_rg_sv_challenges[oldest].challenge = SV_RandomChallenge();
 		g_rg_sv_challenges[oldest].adr = net_from;
 		g_rg_sv_challenges[oldest].time = static_cast<int>( realtime );
 		index = oldest;
@@ -4252,9 +4348,7 @@ void SVC_ServiceChallenge()
 	if ( index == MAX_CHALLENGES )
 	{
 		index = oldest;
-		unsigned int highWord = static_cast<unsigned int>( RandomLong( 0, MAX_CHALLENGE_HIGH_WORD ) );
-		unsigned int lowWord = static_cast<unsigned int>( RandomLong( 0, MAX_CHALLENGE_LOW_WORD ) );
-		g_rg_sv_challenges[oldest].challenge = static_cast<int>( ( highWord << CHALLENGE_WORD_SHIFT ) | lowWord );
+        g_rg_sv_challenges[oldest].challenge = SV_RandomChallenge();
 		g_rg_sv_challenges[oldest].adr = net_from;
 		g_rg_sv_challenges[oldest].time = static_cast<int>( realtime );
 	}
@@ -4267,7 +4361,7 @@ void SVC_ServiceChallenge()
 void SV_BroadcastCommand( const char* format, ... )
 {
 	constexpr int BROADCAST_FORMAT_BYTES = 1024;
-	constexpr int BROADCAST_MESSAGE_BYTES = 128;
+    constexpr int BROADCAST_MESSAGE_BYTES = sizeof( byte ) + BROADCAST_FORMAT_BYTES; // the message type and the text
 	char text[BROADCAST_FORMAT_BYTES];
 	byte data[BROADCAST_MESSAGE_BYTES];
 	sizebuf_t message;
@@ -4281,6 +4375,7 @@ void SV_BroadcastCommand( const char* format, ... )
 	if ( sv.active )
 	{
 		_vsnprintf( text, sizeof( text ), format, arguments );
+        text[sizeof( text ) - 1] = '\0';
 		MSG_WriteByte( &message, svc_stufftext );
 		MSG_WriteString( &message, text );
 		if ( message.flags & FSB_OVERFLOWED )
@@ -4689,6 +4784,26 @@ constexpr int CONNECT_REPLY_MARKER = 'B';
 constexpr double CONNECT_MESSAGE_INTERVAL = 0.05;
 constexpr unsigned int CONNECT_LOOPBACK_IP = 0x7F000001;
 
+// Frees the slot of a reconnecting client after the game and Steam were told that it left. SV_DropClient would tell
+// them a second time.
+static void SV_ReleaseRefusedClient( client_t* client )
+{
+    Netchan_Clear( &client->netchan );
+    client->active = 0;
+    client->connected = 0;
+    client->spawned = 0;
+    client->fully_connected = 0;
+    client->hasusrmsgs = 0;
+    client->proxy = 0;
+    client->name[0] = '\0';
+    client->edict = nullptr;
+    COM_ClearCustomizationList( &client->customdata, FALSE );
+    Q_memset( client->userinfo, 0, sizeof( client->userinfo ) );
+    Q_memset( client->physinfo, 0, sizeof( client->physinfo ) );
+    SV_BroadcastClientUpdate( client );
+    NotifyDedicatedServerUI( "UpdatePlayers" );
+}
+
 void SV_ConnectClient()
 {
 	client_t* client = nullptr;
@@ -4816,14 +4931,8 @@ void SV_ConnectClient()
 		return;
 	}
 
-	if ( reconnecting )
-	{
-		Steam_NotifyClientDisconnect( client );
-		if ( ( client->active || client->spawned ) && client->edict )
-			gEntityInterface.pfnClientDisconnect( client->edict );
-		Con_Printf( "%s:reconnect\n", NET_AdrToString( address ) );
-	}
-	else
+    // A reconnecting client keeps playing when it is refused, so make every check before taking its old session down.
+	if ( !reconnecting )
 	{
 		for ( slot = 0; slot < svs.maxclients; ++slot )
 		{
@@ -4850,13 +4959,10 @@ void SV_ConnectClient()
 		Log_Printf( "Too many connect packets from %s\n", NET_AdrToString( address ) );
 		return;
 	}
-
-	host_client = client;
-	client->userid = g_userid;
-	g_userid = static_cast<int>( static_cast<unsigned int>( g_userid ) + 1 );
+    int certificateBytes = 0;
 	if ( authentication == CONNECT_AUTH_STEAM )
 	{
-		int certificateBytes = static_cast<int>(
+		certificateBytes = static_cast<int>(
 			static_cast<unsigned int>( net_message.cursize ) - static_cast<unsigned int>( msg_readcount ) );
 		if ( certificateBytes <= 0 || static_cast<unsigned int>( certificateBytes ) >= CONNECT_INFO_BYTES )
 		{
@@ -4864,6 +4970,34 @@ void SV_ConnectClient()
 				&address, "STEAM certificate length error! %i/%i\n", certificateBytes, CONNECT_INFO_BYTES );
 			return;
 		}
+	}
+	else
+	{
+		if ( authentication != CONNECT_AUTH_CERTIFICATE )
+		{
+			SV_RejectConnection( &address, "Invalid authentication type\n" );
+			return;
+		}
+		const char* hltv = Info_ValueForKey( userInfo, "*hltv" );
+		if ( !Q_strlen( hltv ) || Q_atoi( hltv ) != 1 )
+		{
+			SV_RejectConnection( &address, "Invalid validation type\n" );
+			return;
+		}
+	}
+
+	if ( reconnecting )
+	{
+		Steam_NotifyClientDisconnect( client );
+		if ( ( client->active || client->spawned ) && client->edict )
+			gEntityInterface.pfnClientDisconnect( client->edict );
+		Con_Printf( "%s:reconnect\n", NET_AdrToString( address ) );
+	}
+	host_client = client;
+	client->userid = g_userid;
+	g_userid = static_cast<int>( static_cast<unsigned int>( g_userid ) + 1 );
+	if ( authentication == CONNECT_AUTH_STEAM )
+	{
 		char steamCertificate[CONNECT_INFO_BYTES];
 		std::memcpy( steamCertificate, net_message.data + msg_readcount, certificateBytes );
 		host_client->network_userid.clientip = NET_NetAdr_GetIPNetworkByteOrder( &address );
@@ -4880,6 +5014,9 @@ void SV_ConnectClient()
 			if ( sv_lan.value == 0.0 )
 			{
 				SV_RejectConnection( &address, "STEAM validation rejected\n" );
+                if ( reconnecting ) {
+                    SV_ReleaseRefusedClient( client );
+                }
 				return;
 			}
 			host_client->network_userid.idtype = 1;
@@ -4888,17 +5025,6 @@ void SV_ConnectClient()
 	}
 	else
 	{
-		if ( authentication != CONNECT_AUTH_CERTIFICATE )
-		{
-			SV_RejectConnection( &address, "Invalid authentication type\n" );
-			return;
-		}
-		const char* hltv = Info_ValueForKey( userInfo, "*hltv" );
-		if ( !Q_strlen( hltv ) || Q_atoi( hltv ) != 1 )
-		{
-			SV_RejectConnection( &address, "Invalid validation type\n" );
-			return;
-		}
 		host_client->network_userid.idtype = 3;
 		host_client->network_userid.m_SteamID = 0;
 		host_client->network_userid.clientip = NET_NetAdr_GetIPNetworkByteOrder( &address );
@@ -4933,6 +5059,9 @@ void SV_ConnectClient()
 	host_client->connected = 1;
 	host_client->uploading = 0;
 	host_client->fully_connected = 0;
+    host_client->hasusrmsgs = 0;
+    host_client->m_bSentNewResponse = 0;
+    host_client->uploaddoneregistering = 0;
 	qboolean secure = Steam_GSBSecure();
 	int build = build_number();
 	char* remoteAddress = NET_AdrToString( host_client->netchan.remote_address );
@@ -5046,11 +5175,13 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	{
 		AlertMessage( at_console, "Executing map change config file\n" );
 		_snprintf( command, sizeof( command ), "exec %s\n", mapchangecfgfile.string );
+        command[sizeof( command ) - 1] = '\0';
 		Cbuf_AddText( command );
 	}
 	if ( mapName && std::strlen( mapName ) > 2 )
 	{
 		_snprintf( command, sizeof( command ), "exec maps/%s_load.cfg\n", mapName );
+        command[sizeof( command ) - 1] = '\0';
 		Cbuf_AddText( command );
 	}
 	Log_PrintServerVars();
@@ -5162,6 +5293,7 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	R_ForceCVars( svs.maxclients > 1 );
 	ContinueLoadingProgressBar( "Server", 3, 0.0f );
 	_snprintf( sv.modelname, sizeof( sv.modelname ), "maps/%s.bsp", mapName );
+    sv.modelname[sizeof( sv.modelname ) - 1] = '\0';
 	sv.worldmodel = Mod_ForName( sv.modelname, 0, 0 );
 	if ( !sv.worldmodel )
 	{
@@ -5560,7 +5692,7 @@ qboolean SV_CheckRconFailure( netadr_t* address )
 	for ( int index = 0; index < MAX_RCON_ADDRESSES; ++index )
 	{
 		rcon_failure_t* failure = &g_rgRconFailures[index];
-		if ( failure->active && failure->shouldreject && NET_CompareAdr( *address, failure->adr ) )
+		if ( failure->active && failure->shouldreject && NET_CompareBaseAdr( *address, failure->adr ) )
 			return true;
 	}
 	return false;
@@ -5686,9 +5818,7 @@ int GetChallengeNr( netadr_t* address )
 		}
 	}
 
-	unsigned int highWord = static_cast<unsigned int>( RandomLong( 0, MAX_CHALLENGE_HIGH_WORD ) );
-	unsigned int lowWord = static_cast<unsigned int>( RandomLong( 0, MAX_CHALLENGE_LOW_WORD ) );
-	g_rg_sv_challenges[oldest].challenge = static_cast<int>( ( highWord << CHALLENGE_WORD_SHIFT ) | lowWord );
+    g_rg_sv_challenges[oldest].challenge = SV_RandomChallenge();
 	g_rg_sv_challenges[oldest].adr = net_from;
 	g_rg_sv_challenges[oldest].time = static_cast<int>( realtime );
 	return g_rg_sv_challenges[oldest].challenge;
@@ -5910,6 +6040,10 @@ int StringToFilter( char* address, ipfilter_t* filter )
 		int length = 0;
 		do
 		{
+            if ( length == static_cast<int>( sizeof( number ) ) - 1 ) {
+                Con_Printf( "Bad filter address: %s\n", address );
+                return false;
+            }
 			++length;
 			++address;
 			number[length - 1] = character;
@@ -6104,6 +6238,7 @@ void SV_InactivateClients()
 		client->spawned = 0;
 		client->fully_connected = 0;
 		client->hasusrmsgs = 0;
+        client->uploaddoneregistering = 0;
 		SZ_Clear( &client->netchan.message );
 		SZ_Clear( &client->datagram );
 		COM_ClearCustomizationList( &client->customdata, false );
@@ -6122,11 +6257,13 @@ void SV_RunMapChangeConfig( char* level )
 	{
 		AlertMessage( at_console, "Executing map change config file\n" );
 		_snprintf( command, sizeof( command ), "exec %s\n", mapchangecfgfile.string );
+        command[sizeof( command ) - 1] = '\0';
 		Cbuf_AddText( command );
 	}
 	if ( level && std::strlen( level ) > 2 )
 	{
 		_snprintf( command, sizeof( command ), "exec maps/%s_load.cfg\n", level );
+        command[sizeof( command ) - 1] = '\0';
 		Cbuf_AddText( command );
 	}
 }
@@ -6209,11 +6346,13 @@ void SV_ServerShutdown()
 	{
 		AlertMessage( at_console, "Executing disconnect config file\n" );
 		_snprintf( command, sizeof( command ), "exec %s\n", disconcfgfile.string );
+        command[sizeof( command ) - 1] = '\0';
 		Cbuf_AddText( command );
 	}
 	if ( std::strlen( sv.name ) > 2 )
 	{
 		_snprintf( command, sizeof( command ), "exec maps/%s_unload.cfg\n", sv.name );
+        command[sizeof( command ) - 1] = '\0';
 		Cbuf_AddText( command );
 	}
 	Steam_NotifyOfLevelChange();
@@ -6477,6 +6616,7 @@ int SV_CheckForDuplicateNames( char* userinfo, qboolean reconnecting, int exclud
 			char duplicateName[MAX_PLAYERNAME];
 			_snprintf( duplicateName, sizeof( duplicateName ), kDuplicatePlayerNameFormat, duplicateNumber,
 				DUPLICATE_NAME_PRECISION, candidate );
+            SV_FinishTruncatedName( duplicateName );
 			++duplicateNumber;
 			Info_SetValueForKey( userinfo, "name", duplicateName, MAX_INFO_STRING );
 			candidate = Info_ValueForKey( userinfo, "name" );
@@ -6727,6 +6867,12 @@ void SV_CheckForRcon()
 		}
 		if ( *reinterpret_cast<int*>( net_message.data ) != -1 )
 			continue;
+        if ( !CheckIP( net_from ) ) {
+            if ( sv_logblocks.value != 0.0f ) {
+                Log_Printf( "Traffic from %s was blocked for exceeding rate limits\n", NET_AdrToString( net_from ) );
+            }
+            continue;
+        }
 
 		MSG_BeginReading();
 		MSG_ReadLong();

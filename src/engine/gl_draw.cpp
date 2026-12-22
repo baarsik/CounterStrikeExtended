@@ -23,6 +23,7 @@
 #include "texture_upload.h"
 #include "render/backend.h"
 
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -327,6 +328,23 @@ short GL_PaletteAdd( byte* pal, qboolean isSky )
 	return -1;
 }
 
+// Changes one character of a name that a texture of another size has. Returns false when every variant is taken.
+static bool GL_RenameTexture(char* identifier, int& renames) {
+    constexpr std::size_t kRenamedCharacter = 3;
+    if (renames >= UCHAR_MAX) {
+        return false;
+    }
+    ++renames;
+    const std::size_t length = std::strlen(identifier);
+    // Shorter names keep their terminator.
+    char& character = identifier[length > kRenamedCharacter ? kRenamedCharacter : length - 1];
+    ++character;
+    if (character == '\0') {
+        ++character;
+    }
+    return true;
+}
+
 #ifdef _MSC_VER
 #pragma warning( suppress: 6262 )
 #endif
@@ -341,6 +359,7 @@ int GL_LoadTexture2(char* identifier, GL_TEXTURETYPE textureType, int width, int
     }
 
     gltexture_t* glt = nullptr;
+    int renames = 0;
     V_CheckGamma();
 
 tryagain:
@@ -366,7 +385,9 @@ tryagain:
                 }
                 return slot->texnum;
             }
-            identifier[3]++;
+            if (!GL_RenameTexture(identifier, renames)) {
+                break;
+            }
             goto tryagain;
         }
     } else {
@@ -1121,6 +1142,7 @@ void Draw_MiptexTexture( cachewad_t* wad, byte* data )
 qpic_t* LoadTransPic( char* name, qpic_t* pic )
 {
 	int i, p, width, height;
+    int renames = 0;
 	gltexture_t* glt;
 	unsigned int* pbuf;
 	byte* pal;
@@ -1148,12 +1170,19 @@ tryagain:
 				if ( gltextures[i].width == width && gltextures[i].height == height )
 					return pic;
 
-				name[3]++;
+                if ( !GL_RenameTexture( name, renames ) )
+                {
+                    break;
+                }
 				goto tryagain;
 			}
 		}
 	}
 
+    if ( numgltextures >= MAX_GLTEXTURES )
+    {
+        Sys_Error( "Texture Overflow: MAX_GLTEXTURES" );
+    }
 	glt = &gltextures[numgltextures];
 	numgltextures++;
 

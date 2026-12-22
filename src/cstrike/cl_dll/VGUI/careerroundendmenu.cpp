@@ -353,7 +353,9 @@ void CCSCareerRoundEndMenu::Update()
 	wchar_t string1[1024];
 	wchar_t wInt[2][6];
 	_snwprintf( wInt[0], 6, L"%d", TheCareerMatchStatus.neededWins );
+    wInt[0][ARRAYSIZE( wInt[0] ) - 1] = 0;
 	_snwprintf( wInt[1], 6, L"%d", TheCareerMatchStatus.winBy );
+    wInt[1][ARRAYSIZE( wInt[1] ) - 1] = 0;
 	vgui2::localize()->ConstructString( string1, 2048, vgui2::localize()->Find( "#Career_MatchTasks" ), 2, wInt[0], wInt[1] );
 	m_pNeededLabel->SetText( string1 );
 	switch ( TheCareerMatchStatus.roundResult )

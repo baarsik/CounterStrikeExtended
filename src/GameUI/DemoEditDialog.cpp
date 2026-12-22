@@ -382,7 +382,7 @@ void CDemoEditDialog::OnUpdate()
 	m_TypeBox->SetInitialItem( type - DRC_CMD_CAMERA );
 	float hundredths = time * 100.0f;
 	char text[1024];
-	sprintf( text, "%03u:%02u:%02u", (unsigned int)( seconds / 60 ),
+	snprintf( text, sizeof( text ), "%03u:%02u:%02u", (unsigned int)( seconds / 60 ),
 		(unsigned int)( seconds % 60 ), (unsigned int)( (int)hundredths % 100 ) );
 	m_TimeStamp->SetText( text );
 	vec3_t position, angles;

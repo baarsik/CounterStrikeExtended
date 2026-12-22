@@ -177,9 +177,9 @@ int VoiceSE_GetSoundDataCallback(
 		int sample = pSamples[0];
 		pSamples[1] = (short)sample;
 		pSamples[0] = (short)( ( sample + pVoice->m_PrevUpsampleValue ) >> 1 );
+		pVoice->m_PrevUpsampleValue = pSamples[nOutSamples - 1];
 	}
 
-	pVoice->m_PrevUpsampleValue = pSamples[nOutSamples - 1];
 	return nOutSamples;
 }
 

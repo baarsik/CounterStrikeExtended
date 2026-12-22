@@ -316,33 +316,107 @@ static int DELTA_ScaleNearOne( float scale )
 	return !( scale < DELTA_MIN_UNIT_SCALE || scale > DELTA_MAX_UNIT_SCALE );
 }
 
-static int DELTA_TextChanged( const unsigned char* from, const unsigned char* to )
+int DELTA_ObjectSize( const char* name )
 {
-	int left;
-	int right;
+    struct ObjectSize {
+        const char* name;
+        int bytes;
+    };
+    static const ObjectSize sizes[] = {
+        {"clientdata_t", sizeof(clientdata_t)},
+        {"entity_state_t", sizeof(entity_state_t)},
+        {"entity_state_player_t", sizeof(entity_state_t)},
+        {"custom_entity_state_t", sizeof(entity_state_t)},
+        {"usercmd_t", sizeof(usercmd_t)},
+        {"weapon_data_t", sizeof(weapon_data_t)},
+        {"event_t", sizeof(event_args_t)},
+    };
 
-	left = (signed char)*from;
-	if ( left == 0 )
-		return *to != 0;
+    for (const ObjectSize& entry : sizes) {
+        if (strcasecmp(entry.name, name) == 0) {
+            return entry.bytes;
+        }
+    }
+    return 0;
+}
 
-	right = (signed char)*to;
-	if ( right == 0 )
-		return 1;
+bool DELTA_ValidDescription( const delta_s* pFields, int objectSize )
+{
+    constexpr int MaxSignificantBits = 32;
 
-	for ( ;; )
-	{
-		if ( tolower( left ) != tolower( right ) )
-			return 1;
+    if (pFields->fieldCount < 0 || pFields->fieldCount > MaxDeltaFields) {
+        return false;
+    }
 
-		left = (signed char)*++from;
-		to++;
-		if ( left == 0 )
-			return *to != 0;
+    for (int i = 0; i < pFields->fieldCount; ++i) {
+        const delta_description_t& field = pFields->pdd[i];
+        int bytes = 0;
+        bool fixedWidth = false;
 
-		right = (signed char)*to;
-		if ( right == 0 )
-			return 1;
-	}
+        switch (static_cast<unsigned int>(field.fieldType) & ~DT_SIGNED) {
+        case DT_BYTE:
+            bytes = sizeof(unsigned char);
+            break;
+        case DT_SHORT:
+            bytes = sizeof(short);
+            break;
+        case DT_FLOAT:
+        case DT_INTEGER:
+        case DT_ANGLE:
+        case DT_TIMEWINDOW_BIG:
+            bytes = sizeof(int);
+            break;
+        case DT_TIMEWINDOW_8:
+            bytes = sizeof(float);
+            fixedWidth = true;
+            break;
+        case DT_STRING:
+            bytes = sizeof(char);
+            fixedWidth = true;
+            break;
+        default:
+            // The encoder and the decoder both skip other types.
+            continue;
+        }
+
+        if (field.fieldOffset < 0 || field.fieldOffset > objectSize - bytes) {
+            return false;
+        }
+        if (!fixedWidth && (field.significant_bits < 0 || field.significant_bits > MaxSignificantBits)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Another field can overwrite the terminator of a string field, so scans also stop at the end of the object.
+static int DELTA_TextLimit( const delta_s* pFields, int offset )
+{
+    if (pFields == &g_MetaDelta) {
+        return static_cast<int>(sizeof(delta_description_t)) - offset;
+    }
+    for (const delta_registry_t* entry = g_deltaregistry; entry != NULL; entry = entry->next) {
+        if (entry->pdesc == pFields) {
+            return DELTA_ObjectSize(entry->name) - offset;
+        }
+    }
+    return 0;
+}
+
+static int DELTA_TextChanged( const unsigned char* from, const unsigned char* to, int limit )
+{
+    for (int i = 0; i < limit; ++i) {
+        const int left = static_cast<signed char>(from[i]);
+        const int right = static_cast<signed char>(to[i]);
+
+        if (left == 0 || right == 0) {
+            return left != right;
+        }
+        if (tolower(left) != tolower(right)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int DELTA_ScaledTimeDiffers( const unsigned char* from, const unsigned char* to, int offset, float scale )
@@ -481,7 +555,7 @@ void DELTA_MarkSendFields( unsigned char* from, unsigned char* to, delta_s* pFie
 		else if ( type == DT_TIMEWINDOW_BIG )
 			changed = DELTA_ScaledTimeDiffers( from, to, offset, 1000.0f );
 		else if ( type == DT_STRING )
-			changed = DELTA_TextChanged( from + offset, to + offset );
+			changed = DELTA_TextChanged( from + offset, to + offset, DELTA_TextLimit( pFields, offset ) );
 
 		if ( changed )
 			pdd->flags |= 1;
@@ -642,17 +716,12 @@ void DELTA_WriteMarkedFields( BitBuffer* stream, unsigned char* from, unsigned c
 		}
 		else if ( type == DT_STRING )
 		{
-			unsigned char* text;
+            const unsigned char* text = to + offset;
+            const int limit = DELTA_TextLimit(pFields, offset);
 
-			text = to + offset;
-			if ( text != NULL )
-			{
-				while ( *text != 0 )
-				{
-					stream->WriteBits( (signed char)*text, 8 );
-					text++;
-				}
-			}
+            for (int length = 0; length < limit && text[length] != 0; ++length) {
+                stream->WriteBits(static_cast<signed char>(text[length]), 8);
+            }
 			stream->WriteBits( 0, 8 );
 		}
 	}
@@ -1109,6 +1178,11 @@ int DELTA_TestDelta( unsigned char* from, unsigned char* to, delta_s* pFields )
 			int different;
 			int length;
 			unsigned char ch;
+            const int limit = DELTA_TextLimit(pFields, offset);
+
+            if (limit <= 0) {
+                continue;
+            }
 
 			toText = to + offset;
 			if ( toText[0] == 0 )
@@ -1130,14 +1204,14 @@ int DELTA_TestDelta( unsigned char* from, unsigned char* to, delta_s* pFields )
 						different = 1;
 					}
 					index++;
-					ch = toText[index];
+					ch = index < limit ? toText[index] : 0;
 					if ( ch == 0 )
 						break;
 				}
 				else
 				{
 					index++;
-					ch = toText[index];
+					ch = index < limit ? toText[index] : 0;
 					if ( ch == 0 )
 						break;
 				}
@@ -1820,6 +1894,13 @@ void DELTA_Shutdown()
 	DELTA_ClearEncoders();
 	DELTA_ClearDefinitions();
 	DELTA_ClearRegistrations();
+    // The next world must not decode with the descriptions freed here.
+    g_pplayerdelta = NULL;
+    g_pentitydelta = NULL;
+    g_pcustomentitydelta = NULL;
+    g_pclientdelta = NULL;
+    g_pweapondelta = NULL;
+    g_peventdelta = NULL;
 }
 
 void DELTA_SetTime( double time )

@@ -458,6 +458,13 @@ inline cl_entity_t* CL_GetEntityIfValid(int index)
     return cl_entities && index >= 0 && index < cl.max_edicts ? &cl_entities[index] : nullptr;
 }
 
+// The hull number of a player state comes from the server and indexes player_mins and player_maxs.
+constexpr int CL_ValidPlayerHull(int hull)
+{
+    constexpr int PLAYER_HULL_COUNT = 4; // MAX_PLAYER_HULLS of pm_defs.h
+    return hull >= 0 && hull < PLAYER_HULL_COUNT ? hull : 0;
+}
+
 extern int cl_numvisedicts;
 extern cl_entity_t* cl_visedicts[MAX_VISEDICTS];
 extern int cl_numbeamentities;
@@ -517,6 +524,7 @@ void		CL_ParseServerMessage( qboolean normalMessage );
 void		CL_ParseServerInfo();
 char*		CL_MsgInfo( int message );
 model_s*	CL_GetModelByIndex( int index );
+const char* CL_GetSentenceName(int index);
 
 void		CL_ParseResourceList();
 void		CL_ParseResourceLocation();

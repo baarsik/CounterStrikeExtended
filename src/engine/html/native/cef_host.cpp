@@ -12,6 +12,7 @@
 #include "browser_commands.h"
 #include "browser_paint.h"
 #include "browser_paint_wire.h"
+#include "browser_policy.h"
 #include "browser_wire.h"
 #include "../../../public/html_key_modifiers.h"
 
@@ -146,6 +147,11 @@ std::string CanonicalRequestUrl(const std::string& url) {
     CefURLParts parts;
     // The parser and CefRequest::GetURL both expose Chromium's canonical GURL specification.
     return CefParseURL(url, parts) ? CefString(&parts.spec).ToString() : url;
+}
+
+std::string UrlHost(const std::string& url) {
+    CefURLParts parts;
+    return CefParseURL(url, parts) ? CefString(&parts.host).ToString() : std::string();
 }
 
 std::string EscapeHTML(const std::string& input) {
@@ -329,8 +335,9 @@ public:
     void SignalStop(bool failure);
     void CloseAll();
     void Closed(std::uint32_t identifier);
+    std::size_t LivePopups(std::uint32_t parent) const;
     CefRefPtr<Client> OwnPopup(std::uint32_t parent, int opener, int popup, const std::string& agent,
-        const std::string& url, const CefPopupFeatures& features);
+        const std::string& url, const CefPopupFeatures& features, const std::string& gameFileHost);
     void PopupCreated(std::uint64_t identifier);
     void PopupClosed(std::uint64_t identifier);
     void PopupAborted(int opener, int popup);
@@ -398,9 +405,10 @@ class Client final : public CefClient, public CefRenderHandler, public CefDispla
                      public CefDevToolsMessageObserver {
 public:
     Client(Host& host, std::uint32_t identifier, bool popup, std::string agent, std::uint64_t nativePopup = 0,
-        std::string popupUrl = {}, CefPopupFeatures popupFeatures = {}) :
+        std::string popupUrl = {}, CefPopupFeatures popupFeatures = {}, std::string gameFileHost = {}) :
         host_(host), identifier_(identifier), popupBrowser_(popup), agent_(std::move(agent)),
-        nativePopup_(nativePopup), popupUrl_(std::move(popupUrl)), popupFeatures_(popupFeatures) {}
+        nativePopup_(nativePopup), popupUrl_(std::move(popupUrl)), popupFeatures_(popupFeatures),
+        gameFileHost_(std::move(gameFileHost)) {}
 
     bool Closing() const {
         return closing_;
@@ -558,7 +566,17 @@ public:
         if (closing_) {
             return true;
         }
-        client = host_.OwnPopup(identifier_, browser->GetIdentifier(), popup, agent_, url.ToString(), features);
+        if (!MayOpenPopup(host_.LivePopups(identifier_))) {
+            std::fprintf(stderr, "cef_host_refused_popup=limit\n");
+            return true;
+        }
+        std::string gameFileHost;
+        {
+            std::lock_guard<std::mutex> lock(headersMutex_);
+            gameFileHost = gameFileHost_;
+        }
+        client = host_.OwnPopup(identifier_, browser->GetIdentifier(), popup, agent_, url.ToString(), features,
+            gameFileHost);
 #if defined(_WIN32)
         window.SetAsPopup(nullptr, "CounterStrikeExtended");
 #endif
@@ -585,6 +603,10 @@ public:
         CefRefPtr<CefRequest> request, CefRefPtr<CefCallback> callback) override {
         {
             std::lock_guard<std::mutex> lock(headersMutex_);
+            if (!MayLoadUrl(request->GetURL().ToString(), gameFileHost_)) {
+                std::fprintf(stderr, "cef_host_refused_resource=remote_file_host\n");
+                return RV_CANCEL;
+            }
             if (request->GetResourceType() == RT_MAIN_FRAME &&
                 CanonicalRequestUrl(request->GetURL().ToString()) == pendingPostUrl_ && !pendingPost_.empty()) {
                 auto element = CefPostDataElement::Create();
@@ -729,7 +751,8 @@ public:
     void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
         title_ = title.ToString();
         if (nativePopup_ != 0 && browser_) {
-            SetCefHostNativeTitle(browser_->GetHost()->GetWindowHandle(), title);
+            const std::string url = browser_->GetMainFrame()->GetURL().ToString();
+            SetCefHostNativeTitle(browser_->GetHost()->GetWindowHandle(), PopupWindowTitle(UrlHost(url), title_));
         }
         TextEvent(eHTMLCommands_SetHTMLTitle, title_);
     }
@@ -853,7 +876,7 @@ public:
             return false;
         }
         if (dialog_) {
-            host_.Fail("Overlapping JavaScript dialogs");
+            // The page controls this, so only the new dialog is refused; the host keeps serving every browser.
             callback->Continue(false, "");
             return true;
         }
@@ -1062,6 +1085,7 @@ private:
     std::map<std::string, std::string> headers_;
     std::string pendingPostUrl_;
     std::string pendingPost_;
+    std::string gameFileHost_;
     std::mutex navigationMutex_;
     std::array<std::string, 7> errors_;
     std::string title_;
@@ -1168,6 +1192,10 @@ void Client::Command(const Message& message) {
                 std::lock_guard<std::mutex> lock(headersMutex_);
                 pendingPostUrl_ = CanonicalRequestUrl(text);
                 pendingPost_ = second;
+                const std::string_view fileHost = FileUrlHost(pendingPostUrl_);
+                if (!fileHost.empty()) {
+                    gameFileHost_ = fileHost;
+                }
             }
             // LoadRequest cannot cross an unvisited origin (CEF INVALID_INITIATOR_ORIGIN 213).
             // Apply POST bytes to the browser-initiated request in OnBeforeResourceLoad instead.
@@ -1573,10 +1601,16 @@ void Host::Closed(std::uint32_t identifier) {
     MaybeQuit();
 }
 
+std::size_t Host::LivePopups(std::uint32_t parent) const {
+    return static_cast<std::size_t>(std::count_if(popups_.begin(), popups_.end(), [parent](const auto& entry) {
+        return entry.second.parent == parent;
+    }));
+}
+
 CefRefPtr<Client> Host::OwnPopup(std::uint32_t parent, int opener, int popup, const std::string& agent,
-    const std::string& url, const CefPopupFeatures& features) {
+    const std::string& url, const CefPopupFeatures& features, const std::string& gameFileHost) {
     const std::uint64_t identifier = nextPopup_++;
-    CefRefPtr<Client> client = new Client(*this, parent, false, agent, identifier, url, features);
+    CefRefPtr<Client> client = new Client(*this, parent, false, agent, identifier, url, features, gameFileHost);
     popups_.emplace(identifier, PopupEntry{client, parent, opener, popup});
     return client;
 }

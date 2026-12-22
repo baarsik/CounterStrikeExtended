@@ -108,7 +108,7 @@ void PM_CL_PlaySound( int channel, const char* sample, float volume, float atten
 
 	if ( flags & SND_SENTENCE )
 	{
-		snprintf( sentence.name, sizeof( sentence.name ), "!%s", rgpszrawsentence[Q_atoi( sample + 1 )] );
+		snprintf( sentence.name, sizeof( sentence.name ), "!%s", CL_GetSentenceName( Q_atoi( sample + 1 ) ) );
 		sfx = &sentence;
 	}
 	else

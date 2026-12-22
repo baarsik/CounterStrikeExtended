@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <vector>
 
 #define MAX_POSSIBLE_MSG		( 1 << 16 )
 
@@ -28,6 +29,15 @@ static void LowerCaseDemoName( char* str )
 	}
 }
 #endif
+
+// The fixed header fields are shorter than a native path.
+static void CopyFileBase(char* path, char* out, std::size_t outSize) {
+    std::vector<char> base(strlen(path) + 1, '\0');
+    if (path[0] != '\0') {
+        COM_FileBase(path, base.data());
+    }
+    snprintf(out, outSize, "%s", base.data());
+}
 
 DemoFile::DemoFile()
 {
@@ -270,8 +280,8 @@ bool DemoFile::StartRecording( char* newName )
 #else
 			memcpy( demoheader.szFileStamp, "HLDEMO", sizeof( "HLDEMO" ) );
 #endif
-			COM_FileBase( m_World->GetLevelName(), demoheader.szMapName );
-			COM_FileBase( m_World->GetGameDir(), demoheader.szDllDir );
+            CopyFileBase(m_World->GetLevelName(), demoheader.szMapName, sizeof(demoheader.szMapName));
+            CopyFileBase(m_World->GetGameDir(), demoheader.szDllDir, sizeof(demoheader.szDllDir));
 			demoheader.mapCRC = 0;
 			demoheader.nDemoProtocol = 5;
 			demoheader.nNetProtocolVersion = PROTOCOL_VERSION;
@@ -388,12 +398,18 @@ bool DemoFile::LoadDemo( char* demoname )
 
 	filePos = m_FileSystem->Tell( m_FileHandle );
 	m_FileSystem->Seek( m_FileHandle, demoheader.nDirectoryOffset, FILESYSTEM_SEEK_HEAD );
+    entryNumber = 0;
 	m_FileSystem->Read( &entryNumber, 4, m_FileHandle );
 	currentEntry = 0;
 
-	if ( (unsigned int)( entryNumber - 1 ) <= 0x3FFu )
+    constexpr unsigned int MaxDirectoryEntries = 1024;
+    if (static_cast<unsigned int>(entryNumber) - 1u < MaxDirectoryEntries) {
+        entries = static_cast<demoentry_t*>(
+            Mem_ZeroMalloc(static_cast<unsigned int>(sizeof(demoentry_t) * entryNumber)));
+    }
+
+	if ( entries != NULL )
 	{
-		entries = (demoentry_t*)Mem_ZeroMalloc( sizeof( demoentry_t ) * entryNumber );
 		m_FileSystem->Read( entries, sizeof( demoentry_t ) * entryNumber, m_FileHandle );
 		m_FileSystem->Seek( m_FileHandle, entries[currentEntry].nOffset, FILESYSTEM_SEEK_HEAD );
 	}
@@ -449,6 +465,11 @@ void DemoFile::StopPlayBack()
 	}
 }
 
+void DemoFile::StopTruncatedPlayBack() {
+    m_System->DPrintf("WARNING! DemoFile::ReadDemoPacket: Demo ends inside a command.\n");
+    StopPlayBack();
+}
+
 void DemoFile::ReadDemoPacket( BitBuffer* demoData, demo_info_t* demoInfo )
 {
 	int msglen;
@@ -485,8 +506,11 @@ void DemoFile::ReadDemoPacket( BitBuffer* demoData, demo_info_t* demoInfo )
 			return;
 		}
 
-		m_FileSystem->Read( &time, 4, m_FileHandle );
-		m_FileSystem->Read( &frame, 4, m_FileHandle );
+        if (m_FileSystem->Read(&time, sizeof(time), m_FileHandle) != static_cast<int>(sizeof(time)) ||
+            m_FileSystem->Read(&frame, sizeof(frame), m_FileHandle) != static_cast<int>(sizeof(frame))) {
+            StopTruncatedPlayBack();
+            return;
+        }
 
 		if ( cmd != 0 && cmd != 5 )
 		{
@@ -539,13 +563,22 @@ void DemoFile::ReadDemoPacket( BitBuffer* demoData, demo_info_t* demoInfo )
 			break;
 
 		case 8:
-			m_FileSystem->Read( &channel, 4, m_FileHandle );
-			m_FileSystem->Read( &sampleSize, 4, m_FileHandle );
-			msglen = sampleSize + 16;
+            if (m_FileSystem->Read(&channel, sizeof(channel), m_FileHandle) != static_cast<int>(sizeof(channel)) ||
+                m_FileSystem->Read(&sampleSize, sizeof(sampleSize), m_FileHandle) !=
+                    static_cast<int>(sizeof(sampleSize))) {
+                StopTruncatedPlayBack();
+                return;
+            }
+            // The sample name is followed by attenuation, volume, flags and pitch. A bad name length is
+            // passed on as it is, so that the shared size check below rejects it.
+            msglen = sampleSize >= 0 && sampleSize <= MAX_POSSIBLE_MSG ? sampleSize + 16 : sampleSize;
 			break;
 
 		case 9:
-			m_FileSystem->Read( &msglen, 4, m_FileHandle );
+            if (m_FileSystem->Read(&msglen, sizeof(msglen), m_FileHandle) != static_cast<int>(sizeof(msglen))) {
+                StopTruncatedPlayBack();
+                return;
+            }
 			break;
 
 		default:
@@ -608,7 +641,17 @@ void DemoFile::ReadDemoPacket( BitBuffer* demoData, demo_info_t* demoInfo )
 			continue;
 		}
 
-		m_FileSystem->Read( msgbuf, msglen, m_FileHandle );
+        if (msglen < 0 || msglen > MAX_POSSIBLE_MSG) {
+            m_System->Printf("WARNING! DemoFile::ReadDemoPacket: Bad demo command length.\n");
+            StopPlayBack();
+            return;
+        }
+
+        if (m_FileSystem->Read(msgbuf, msglen, m_FileHandle) != msglen) {
+            StopTruncatedPlayBack();
+            return;
+        }
+
 		demoData->WriteByte( cmd );
 
 		if ( cmd == 8 )

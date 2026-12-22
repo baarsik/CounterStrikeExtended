@@ -122,6 +122,10 @@ void COM_FileBase( char* in, char* out )
 	int end;
 
 	len = (int)strlen( in );
+    if (len == 0) {
+        out[0] = 0;
+        return;
+    }
 	end = len - 1;
 
 	while ( end && in[end] != '.' && in[end] != '/' && in[end] != '\\' )
@@ -161,6 +165,7 @@ void COM_UngetToken()
 
 char* COM_Parse( char* data )
 {
+    constexpr int MaxTokenLength = sizeof(com_token) - 1;
 	int c;
 	int len;
 
@@ -204,11 +209,14 @@ skipwhite:
 			if ( c == '\"' || !c )
 			{
 				com_token[len] = 0;
-				return data;
+                // Stay on the terminator of an unclosed string.
+				return c ? data : data - 1;
 			}
 
-			com_token[len] = (char)c;
-			len++;
+            if (len < MaxTokenLength) {
+                com_token[len] = (char)c;
+                len++;
+            }
 		}
 	}
 
@@ -222,9 +230,11 @@ skipwhite:
 
 	do
 	{
-		com_token[len] = (char)c;
+        if (len < MaxTokenLength) {
+            com_token[len] = (char)c;
+            len++;
+        }
 		data++;
-		len++;
 		c = *data;
 
 		if ( c == '{' || c == '}' || c == ')' || c == '(' || c == '\'' || c == ',' || c == ':' )
@@ -475,6 +485,11 @@ COM_DefaultExtension
 void COM_DefaultExtension( char* path, char* extension )
 {
 	char* src;
+
+    if (*path == 0) {
+        memcpy(path, extension, strlen(extension) + 1);
+        return;
+    }
 
 	src = path + strlen( path ) - 1;
 

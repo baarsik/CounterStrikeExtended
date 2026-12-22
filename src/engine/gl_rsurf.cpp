@@ -378,6 +378,15 @@ static int gDecalSurfCount;
 static qboolean wasUsingShaders;
 static msurface_t* gDecalSurfs[MAX_DECALSURFS];
 
+static void R_AddDecalSurface( msurface_t* surface )
+{
+    // Surfaces beyond the limit are drawn without their decals.
+    if ( gDecalSurfCount < MAX_DECALSURFS )
+    {
+        gDecalSurfs[gDecalSurfCount++] = surface;
+    }
+}
+
 extern int r_framecount, c_brush_polys;
 extern int d_lightstylevalue[256];
 extern qboolean filterMode;
@@ -411,7 +420,7 @@ void R_BlendLightmaps();
 void GL_Bind( int texture );
 void GL_SelectTexture( GLenum texture );
 qboolean R_CullBox( vec_t* mins, vec_t* maxs );
-void R_MarkLights( dlight_t* light, int bit, mnode_t* node );
+void R_MarkLights( dlight_t* light, int bit, mnode_t* node, msurface_t* surfaces );
 void R_RotateForEntity( vec_t* origin, cl_entity_t* entity );
 
 /*
@@ -663,7 +672,8 @@ void R_DrawBrushModel( cl_entity_t* e )
 			VectorCopy( cl_dlights[k].origin, saveOrigin );
 			VectorSubtract( cl_dlights[k].origin, e->origin, cl_dlights[k].origin );
 
-			R_MarkLights( &cl_dlights[k], 1 << k, clmodel->nodes + clmodel->hulls[0].firstclipnode );
+            // A standalone .bsp model has its own surfaces; those of an inline model are shared with the world.
+			R_MarkLights( &cl_dlights[k], 1 << k, clmodel->nodes + clmodel->hulls[0].firstclipnode, clmodel->surfaces );
 
 			VectorCopy( saveOrigin, cl_dlights[k].origin );
 		}
@@ -985,9 +995,7 @@ void R_RenderBrushPoly( msurface_t* fa )
 
 	if ( fa->pdecals )
 	{
-		gDecalSurfs[gDecalSurfCount++] = fa;
-		if ( gDecalSurfCount > MAX_DECALSURFS )
-			Sys_Error( "Too many decal surfaces!\n" );
+		R_AddDecalSurface( fa );
 	}
 
 	// check for lightmap modification
@@ -1226,9 +1234,7 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 
 		if ( !gl_texsort && s->pdecals )
 		{
-			gDecalSurfs[gDecalSurfCount++] = s;
-			if ( gDecalSurfCount > MAX_DECALSURFS )
-				Sys_Error( "Too many decal surfaces!\n" );
+			R_AddDecalSurface( s );
 
 			if ( currententity->curstate.rendermode == kRenderNormal )
 				R_DrawDecals( TRUE );
@@ -1253,9 +1259,7 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 
 	if ( !gl_texsort && s->pdecals )
 	{
-		gDecalSurfs[gDecalSurfCount++] = s;
-		if ( gDecalSurfCount > MAX_DECALSURFS )
-			Sys_Error( "Too many decal surfaces!\n" );
+		R_AddDecalSurface( s );
 
 		R_DrawDecals( FALSE );
 	}
@@ -2112,7 +2116,10 @@ void BuildSurfaceDisplayList( msurface_t* fa )
 //-----------------------------------------------------------------------------
 #define MAX_DECALS 4096
 #define DECAL_CACHEENTRY 256
-#define MAX_DECALCLIPVERT 32
+// The largest face decals are drawn on; the loader of warped faces has the same limit.
+#define MAX_DECALFACEVERT 64
+// Each of the four edges of a decal can add one vertex to a convex face.
+#define MAX_DECALCLIPVERT ( MAX_DECALFACEVERT + 4 )
 
 #define DECAL_DEFAULT_SCALE ( -1.0f )
 
@@ -2127,10 +2134,12 @@ void BuildSurfaceDisplayList( msurface_t* fa )
 #define TOP_EDGE 2
 #define BOTTOM_EDGE 3
 
+#define DECAL_CACHEVERTS 4
+
 typedef struct
 {
 	int decalIndex;
-	float decalVert[4][VERTEXSIZE];
+	float decalVert[DECAL_CACHEVERTS][VERTEXSIZE];
 } decalcache_t;
 
 decalcache_t gDecalCache[DECAL_CACHEENTRY];
@@ -2145,7 +2154,7 @@ float* R_DecalVertsClip( float* output, decal_t* decal, msurface_t* surface, tex
 void R_DecalVertsLight( float* vertices, msurface_t* surface, int count );
 float* R_DecalVertsNoclip( decal_t* decal, msurface_t* surface, texture_t* texture, qboolean multitexture );
 void R_DecalPoly( float* vertices, texture_t* texture, msurface_t* surface, int count );
-int SHClip( float* vertices, int count, float* output, int edge );
+int SHClip( float* vertices, int count, float* output, int maxOutput, int edge );
 
 // Quick and dirty sutherland Hodgman clipper
 // Clip polygon to decal in texture space
@@ -2215,7 +2224,7 @@ void Intersect( float* one, float* two, int edge, float* out )
 	out[2] = ( two[2] - one[2] ) * t + one[2];
 }
 
-int SHClip( float* v, int vertCount, float* out, int edge )
+int SHClip( float* v, int vertCount, float* out, int maxOutput, int edge )
 {
 	int j, outCount;
 	float* s;
@@ -2227,6 +2236,15 @@ int SHClip( float* v, int vertCount, float* out, int edge )
 	s = v + ( vertCount - 1 ) * VERTEXSIZE;
 	for ( j = 0; j < vertCount; j++, v += VERTEXSIZE )
 	{
+        const bool startInside = Inside( s, edge ) != 0;
+        const bool endInside = Inside( v, edge ) != 0;
+        const int added = ( endInside ? 1 : 0 ) + ( startInside != endInside ? 1 : 0 );
+        if ( added > maxOutput - outCount )
+        {
+            // Only a face that is not convex needs more room.
+            break;
+        }
+
 		if ( Inside( v, edge ) )
 		{
 			if ( !Inside( s, edge ) )
@@ -2265,8 +2283,16 @@ float* R_DecalVertsClip( float* pOutVerts, decal_t* pDecal, msurface_t* psurf, t
 	scaleS = ( (float)surfTexture->width * pDecal->scale ) / (float)ptexture->width;
 	scaleT = ( (float)surfTexture->height * pDecal->scale ) / (float)ptexture->height;
 
+    // The caller's buffer is the cache of a decal that is not clipped.
+    const int maxOutput = pOutVerts ? DECAL_CACHEVERTS : MAX_DECALCLIPVERT;
 	if ( !pOutVerts )
 		pOutVerts = vert[0];
+
+    if ( psurf->polys->numverts > MAX_DECALFACEVERT )
+    {
+        *pVertCount = 0;
+        return pOutVerts;
+    }
 
 	v = psurf->polys->verts[0];
 	for ( i = 0; i < psurf->polys->numverts; i++, v += VERTEXSIZE )
@@ -2281,10 +2307,10 @@ float* R_DecalVertsClip( float* pOutVerts, decal_t* pDecal, msurface_t* psurf, t
 			vert[i][4] = (float)( 1.0 - vert[i][4] );
 	}
 
-	outCount = SHClip( vert[0], psurf->polys->numverts, outvert[0], LEFT_EDGE );
-	outCount = SHClip( outvert[0], outCount, vert[0], RIGHT_EDGE );
-	outCount = SHClip( vert[0], outCount, outvert[0], TOP_EDGE );
-	outCount = SHClip( outvert[0], outCount, pOutVerts, BOTTOM_EDGE );
+	outCount = SHClip( vert[0], psurf->polys->numverts, outvert[0], MAX_DECALCLIPVERT, LEFT_EDGE );
+	outCount = SHClip( outvert[0], outCount, vert[0], MAX_DECALCLIPVERT, RIGHT_EDGE );
+	outCount = SHClip( vert[0], outCount, outvert[0], MAX_DECALCLIPVERT, TOP_EDGE );
+	outCount = SHClip( outvert[0], outCount, pOutVerts, maxOutput, BOTTOM_EDGE );
 
 	if ( outCount && ( pDecal->flags & FDECAL_CLIPTEST ) )
 	{
@@ -2405,6 +2431,10 @@ void R_DrawDecals( qboolean multitexture )
 		for ( plist = psurf->pdecals; plist; plist = plist->pnext )
 		{
 			ptexture = Draw_DecalTexture( plist->texture );
+            if ( !ptexture )
+            {
+                continue;
+            }
 
 			v = NULL;
 			outCount = 0;
@@ -2587,7 +2617,8 @@ decal_t* R_DecalIntersect( msurface_t* psurf, int* pcount, float x, float y )
 
 		// Don't steal bigger decals and replace them with smaller decals
 		// Don't steal permanent decals
-		if ( ( plist->flags & ( FDECAL_PERMANENT | FDECAL_TEXTURESCALE ) ) || maxWidth < (float)ptexture->width )
+		if ( !ptexture || ( plist->flags & ( FDECAL_PERMANENT | FDECAL_TEXTURESCALE ) )
+			 || maxWidth < (float)ptexture->width )
 			continue;
 
 		decalX = w * plist->dx + (float)( ptexture->width >> 1 );
@@ -2625,9 +2656,9 @@ decal_t* R_DecalAlloc( decal_t* pdecal )
 
 	limit = MAX_DECALS;
 	if ( !( r_decals.value >= MAX_DECALS ) && !( gDecalFlags & FDECAL_TEXTURESCALE ) )
-		limit = (int)r_decals.value;
+		limit = r_decals.value >= 1 ? (int)r_decals.value : 0;
 
-	if ( !limit )
+	if ( limit < 1 )
 		return NULL;
 
 	if ( !pdecal )
@@ -2687,6 +2718,12 @@ void R_DecalCreate( msurface_t* psurface, int textureIndex, float scale, float x
 		pold = NULL;
 
 	pdecal = R_DecalAlloc( pold );
+    if ( !pdecal )
+    {
+        // Decals are turned off.
+        return;
+    }
+
 	pdecal->texture = (short)textureIndex;
 	pdecal->flags = (short)gDecalFlags;
 	pdecal->dx = x;
@@ -2976,11 +3013,16 @@ int DecalListCreate( DECALLIST* pList )
 			for ( pdecals = decal->psurface->pdecals; pdecals && pdecals != decal; pdecals = pdecals->pnext )
 				depth++;
 
+            ptexture = Draw_DecalTexture( decal->texture );
+            if ( !ptexture )
+            {
+                continue;
+            }
+
 			pList[total].depth = depth;
 			pList[total].flags = (byte)decal->flags;
 			pList[total].entityIndex = (short)R_DecalUnProject( decal, pList[total].position );
 
-			ptexture = Draw_DecalTexture( decal->texture );
 			pList[total].name = ptexture->name;
 
 			// Check to see if the decal should be added

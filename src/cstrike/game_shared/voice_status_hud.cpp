@@ -108,8 +108,10 @@ void CVoiceLabel::SetLocation( const char* location )
 	}
 	else
 	{
-		wchar_t* temporary = new wchar_t[strlen( location ) + 1];
-		vgui2::localize()->ConvertANSIToUnicode( location, temporary, sizeof( temporary ) );
+        const int temporaryLength = static_cast<int>( strlen( location ) ) + 1;
+        wchar_t* temporary = new wchar_t[temporaryLength];
+        vgui2::localize()->ConvertANSIToUnicode( location, temporary,
+            temporaryLength * static_cast<int>( sizeof( wchar_t ) ) );
 		if ( m_locationString && wcscmp( temporary, m_locationString ) )
 		{
 			delete[] m_locationString;
@@ -155,6 +157,7 @@ void CVoiceLabel::RebuildLabelText()
 #else
         _snwprintf(text, 512, format, playerName, m_locationString);
 #endif
+        text[ARRAYSIZE( text ) - 1] = 0;
 	}
 	m_pLabel->SetText( text );
 }

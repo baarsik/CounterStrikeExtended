@@ -1,0 +1,722 @@
+// Each case sends one kind of malformed or repeated remote input through the production functions.
+#include "fixture.h"
+
+#include "filter.h"
+
+#include <set>
+
+void SV_ExecuteClientMessage( client_t* client );
+void SV_ConnectClient();
+void SV_Spawn_f();
+void SV_BeginFileDownload_f();
+void SVC_GetChallenge();
+void SV_CreateResourceList();
+void SV_CreateGenericResources();
+void SV_RequestMissingResourcesFromClients();
+void SV_BroadcastCommand( const char* format, ... );
+int SV_CheckForDuplicateNames( char* userinfo, qboolean reconnecting, int excluded );
+qboolean SV_CheckRconFailure( netadr_t* address );
+qboolean SV_ValidClientMulticast( client_t* client, int soundLeaf, int destination );
+int RegUserMsg( const char* name, int size );
+int StringToFilter( char* address, ipfilter_t* filter );
+void Host_TogglePause_f();
+void Host_Say_f();
+void Host_Status_f();
+void PF_MessageEnd_I();
+void PF_lightstyle_I( int style, char* value );
+void QueryClientCvarValue( const edict_t* player, const char* name );
+void QueryClientCvarValue2( const edict_t* player, const char* name, int request );
+void BeginTestMessage( int destination, int type, int bytes );
+
+extern char* keybindings[256];
+extern int net_drop;
+extern double realtime;
+
+namespace {
+constexpr int PLAYER_COUNT = 3;
+constexpr int SERVER_SLOTS = 4;
+constexpr int SPAWN_COUNT = 7;
+client_t clients[MAX_CLIENTS];
+edict_t edicts[MAX_CLIENTS + 1];
+byte packet[16384];
+
+void Require( bool condition, const char* message )
+{
+    if ( !condition ) {
+        std::fprintf( stderr, "%s\n", message );
+        std::exit( EXIT_FAILURE );
+    }
+}
+
+netadr_t Address( int host, int port )
+{
+    netadr_t address = {};
+    address.type = NA_IP;
+    address.ip[0] = 10;
+    address.ip[3] = static_cast<byte>( host );
+    address.port = static_cast<unsigned short>( port );
+    return address;
+}
+
+int AcceptGameConnection( edict_t*, const char*, const char*, char[128] )
+{
+    return 1;
+}
+
+void SetUp()
+{
+    svs.clients = clients;
+    svs.maxclients = SERVER_SLOTS;
+    svs.spawncount = SPAWN_COUNT;
+    sv.active = 1;
+    sv.time = 10.0;
+    sv.edicts = edicts;
+    sv.max_edicts = MAX_CLIENTS + 1;
+    sv.num_edicts = MAX_CLIENTS + 1;
+    sv.reliable_datagram.data = sv.reliable_datagram_buf;
+    sv.reliable_datagram.maxsize = sizeof( sv.reliable_datagram_buf );
+    sv.datagram.data = sv.datagram_buf;
+    sv.datagram.maxsize = sizeof( sv.datagram_buf );
+    net_message.data = packet;
+    net_message.maxsize = sizeof( packet );
+    gEntityInterface.pfnClientConnect = AcceptGameConnection;
+    gEntityInterface.pfnClientDisconnect = []( edict_t* ) { ++fixture::disconnects; };
+    gEntityInterface.pfnClientUserInfoChanged = []( edict_t*, char* ) { ++fixture::infoChanges; };
+    gEntityInterface.pfnPlayerCustomization = []( edict_t*, customization_t* ) {};
+    for ( int index = 0; index < SERVER_SLOTS; ++index ) {
+        client_t& client = clients[index];
+        client.resourcesneeded.pNext = &client.resourcesneeded;
+        client.resourcesneeded.pPrev = &client.resourcesneeded;
+        client.resourcesonhand.pNext = &client.resourcesonhand;
+        client.resourcesonhand.pPrev = &client.resourcesonhand;
+        if ( index >= PLAYER_COUNT ) {
+            continue;
+        }
+        client.edict = &edicts[index + 1];
+        client.frames = static_cast<client_frame_t*>( std::calloc( SV_UPDATE_BACKUP, sizeof( client_frame_t ) ) );
+        client.active = 1;
+        client.spawned = 1;
+        client.connected = 1;
+        client.fully_connected = 1;
+        client.hasusrmsgs = 1;
+        client.m_bSentNewResponse = 1;
+        client.netchan.remote_address = Address( index + 1, 27005 );
+        client.netchan.message.data = client.netchan.message_buf;
+        client.netchan.message.maxsize = sizeof( client.netchan.message_buf );
+        client.netchan.message.flags = FSB_ALLOWOVERFLOW;
+        client.datagram.data = client.datagram_buf;
+        client.datagram.maxsize = sizeof( client.datagram_buf );
+        client.datagram.flags = FSB_ALLOWOVERFLOW;
+        std::snprintf( client.name, sizeof( client.name ), "player%d", index );
+        Info_SetValueForKey( client.userinfo, "name", client.name, MAX_INFO_STRING );
+    }
+    host_client = &clients[0];
+    sv_player = clients[0].edict;
+}
+
+void Receive( const std::string& message )
+{
+    std::memcpy( packet, message.data(), message.size() );
+    net_message.cursize = static_cast<int>( message.size() );
+    msg_readcount = 0;
+    msg_badread = 0;
+}
+
+void AppendNumber( std::string* message, int value, int bytes )
+{
+    for ( int index = 0; index < bytes; ++index ) {
+        message->push_back( static_cast<char>( value >> ( 8 * index ) ) );
+    }
+}
+
+void TestVoice()
+{
+    constexpr int SPOKEN_BYTES = 100;
+    constexpr int VOICE_HEADER_BYTES = 4;
+    client_t& speaker = clients[0];
+    client_t& listener = clients[1];
+    speaker.m_VoiceStreams[0] = 1u << 1;
+
+    std::string message( 1, static_cast<char>( clc_voicedata ) );
+    AppendNumber( &message, SPOKEN_BYTES, 2 );
+    Receive( message + "abc" );
+    SV_ExecuteClientMessage( &speaker );
+    Require( listener.datagram.cursize == 0, "a truncated voice packet was sent to a listener" );
+    Require( speaker.m_lastvoicetime == 0, "a truncated voice packet counted as speech" );
+
+    Receive( message + std::string( SPOKEN_BYTES, 'v' ) );
+    SV_ExecuteClientMessage( &speaker );
+    Require( listener.datagram.cursize == VOICE_HEADER_BYTES + SPOKEN_BYTES, "a complete voice packet was not sent" );
+    Require( listener.datagram_buf[VOICE_HEADER_BYTES] == 'v', "a voice packet changed" );
+}
+
+void TestReplyOverflow()
+{
+    std::string message;
+    constexpr int COMMAND_COUNT = 10;
+    for ( int index = 0; index < COMMAND_COUNT; ++index ) {
+        message.push_back( static_cast<char>( clc_stringcmd ) );
+        message += "status";
+        message.push_back( '\0' );
+    }
+    // Each command queues a reply of about 2000 bytes, so the second one overflows the channel.
+    constexpr int COMMANDS_THAT_FIT = 2;
+    clients[0].netchan.message.maxsize = 3990;
+    Receive( message );
+    SV_ExecuteClientMessage( &clients[0] );
+    Require( ( clients[0].netchan.message.flags & FSB_OVERFLOWED ) != 0, "the replies did not overflow the channel" );
+    Require( fixture::newCommands == COMMANDS_THAT_FIT, "commands ran after the client's channel overflowed" );
+}
+
+void TestEmptyMove()
+{
+    std::string message( 1, static_cast<char>( clc_move ) );
+    AppendNumber( &message, 3, 1 ); // payload length
+    AppendNumber( &message, 0, 1 ); // checksum
+    AppendNumber( &message, 0, 3 ); // packet loss, no backup commands and no new commands
+    net_drop = 0;
+    clients[0].edict->v.button = 1;
+    Receive( message );
+    SV_ExecuteClientMessage( &clients[0] );
+    const entvars_t& view = clients[0].edict->v;
+    Require( view.v_angle[0] == 0.0f && view.v_angle[1] == 0.0f && view.v_angle[2] == 0.0f && view.button == 0,
+        "a move without commands used uninitialized memory" );
+    Require( clients[0].lastcmd.msec == 0 && clients[0].lastcmd.forwardmove == 0.0f,
+        "a move without commands stored uninitialized memory" );
+}
+
+void Rcon( const std::string& text, const std::vector<std::string>& arguments, const netadr_t& address )
+{
+    net_from = address;
+    Receive( "\xff\xff\xff\xff" + text ); // connectionless packet marker
+    fixture::SetArguments( arguments );
+    fixture::logged.clear();
+    fixture::commands.clear();
+    netadr_t from = address;
+    SV_Rcon( &from );
+}
+
+int Challenge( const netadr_t& address )
+{
+    net_from = address;
+    fixture::sent.clear();
+    SVC_GetChallenge();
+    // Four 0xFF bytes and the reply marker come first.
+    return static_cast<int>( std::strtoul( fixture::sent.c_str() + fixture::sent.find( ' ' ), nullptr, 10 ) );
+}
+
+void TestRcon()
+{
+    const netadr_t admin = Address( 20, 27005 );
+    const std::string challenge = std::to_string( Challenge( admin ) );
+    Rcon( "rcon " + challenge + " \"secret\" say hi\nL 12/22/2026 - 10:00:00: forged\x7f",
+        { "rcon", challenge, "secret", "say", "hi" }, admin );
+    Require( fixture::logged.find( '\n' ) == fixture::logged.size() - 1, "rcon text started a second log line" );
+    Require( fixture::logged.find( '\x7f' ) == std::string::npos, "rcon text put a control character in the log" );
+    Require( fixture::commands.find( "say hi\n" ) != std::string::npos, "an rcon command changed" );
+    Require( sv_redirected == RD_NONE, "console output stayed redirected" );
+
+    Rcon( "rcon " + challenge + " \"secret\" caf\xc3\xa9", { "rcon", challenge, "secret", "caf\xc3\xa9" }, admin );
+    Require( fixture::logged.find( "caf\xc3\xa9" ) != std::string::npos, "rcon text lost its UTF-8 characters" );
+
+    Rcon( "rcon " + challenge + " \"secret\"", { "rcon", challenge, "secret" }, admin );
+    Require( sv_redirected == RD_NONE, "console output stayed redirected after an empty rcon command" );
+}
+
+void TestRconFailures()
+{
+    constexpr int ATTEMPTS = 5; // sv_rcon_minfailures
+    for ( int attempt = 0; attempt < ATTEMPTS; ++attempt ) {
+        netadr_t address = Address( 30, 1000 + attempt );
+        SV_AddFailedRcon( &address );
+    }
+    netadr_t samePerson = Address( 30, 5000 );
+    netadr_t other = Address( 31, 1000 );
+    Require( SV_CheckRconFailure( &samePerson ), "changing the port avoided the ban for bad rcon passwords" );
+    Require( !SV_CheckRconFailure( &other ), "another address was banned" );
+}
+
+void TestChallenge()
+{
+    constexpr int SAMPLES = 200;
+    std::set<int> values;
+    for ( int index = 0; index < SAMPLES; ++index ) {
+        const int value = Challenge( Address( index + 1, 27005 ) );
+        Require( value > 0, "a challenge is outside the range that every client can return" );
+        values.insert( value );
+    }
+    Require( values.size() >= SAMPLES - 1, "challenges repeat" );
+    const netadr_t known = Address( 50, 27005 );
+    Require( Challenge( known ) == Challenge( known ), "an address lost its challenge" );
+}
+
+void Connect( const netadr_t& address, bool withTicket )
+{
+    const std::string challenge = std::to_string( Challenge( address ) );
+    fixture::SetArguments( { "connect", "48", challenge,
+        "\\prot\\3\\unique\\-1\\raw\\steam\\cdkey\\0123456789abcdef0123456789abcdef", "\\name\\joining" } );
+    fixture::sent.clear();
+    Receive( withTicket ? "ticket" : "" );
+    SV_ConnectClient();
+}
+
+void TestConnect( const std::string& mode )
+{
+    client_t& client = clients[1];
+    const netadr_t address = client.netchan.remote_address;
+    client.uploaddoneregistering = 1;
+    if ( mode == "connect-bad-ticket" || mode == "connect-many-unfinished" ) {
+        constexpr int UNFINISHED_CLIENTS = 6;
+        const bool tooMany = mode == "connect-many-unfinished";
+        if ( tooMany ) {
+            svs.maxclients = PLAYER_COUNT + UNFINISHED_CLIENTS;
+            for ( int index = PLAYER_COUNT; index < svs.maxclients; ++index ) {
+                clients[index].connected = 1;
+                clients[index].netchan.remote_address = address;
+                clients[index].netchan.remote_address.port = static_cast<unsigned short>( index );
+            }
+        }
+        Connect( address, tooMany );
+        Require( client.active && client.spawned && client.connected && client.fully_connected,
+            "a refused connect packet ended the session of the client" );
+        Require( fixture::disconnects == 0, "the game was told that a playing client left" );
+        Require( fixture::connects == 0, "Steam was asked about a refused client" );
+        return;
+    }
+    if ( mode == "connect-steam-refuses" ) {
+        fixture::steamAccepts = false;
+        Connect( address, true );
+        Require( fixture::disconnects == 1, "the game was not told once that the client left" );
+        Require( !client.active && !client.spawned && !client.connected && !client.fully_connected,
+            "a refused client kept its slot" );
+        Require( client.name[0] == '\0' && client.userinfo[0] == '\0', "a refused client is still listed" );
+        Require( sv.reliable_datagram.cursize > 0, "the other clients were not told that the client left" );
+        return;
+    }
+    Connect( address, true );
+    Require( client.connected && !client.active && !client.spawned, "a valid connect packet was refused" );
+    Require( fixture::disconnects == 1, "the game was not told once that the old session ended" );
+    Require( !client.hasusrmsgs && !client.m_bSentNewResponse && !client.uploaddoneregistering,
+        "a new session started with the progress of the old one" );
+    Require( !std::strcmp( client.name, "joining" ), "a valid name changed" );
+}
+
+void TestSpawn()
+{
+    client_t& client = clients[0];
+    client.active = 0;
+    client.spawned = 0;
+    client.hasusrmsgs = 0;
+    client.m_bSentNewResponse = 0;
+    cmd_source = src_client;
+    fixture::SetArguments( { "spawn", std::to_string( SPAWN_COUNT ), "0" } );
+    SV_Spawn_f();
+    Require( fixture::fragments.empty(), "a client entered the game without the connect check" );
+
+    svs.maxclients = 1;
+    SV_Spawn_f();
+    Require( fixture::fragments.size() == 1, "a single-player client could not spawn" );
+
+    svs.maxclients = SERVER_SLOTS;
+    client.hasusrmsgs = 1;
+    client.m_bSentNewResponse = 1;
+    SV_Spawn_f();
+    Require( fixture::fragments.size() == 2, "a client could not spawn" );
+
+    client.hasusrmsgs = 0;
+    client.m_bSentNewResponse = 0;
+    fixture::SetArguments( { "spawn", std::to_string( SPAWN_COUNT - 1 ), "0" } );
+    SV_Spawn_f();
+    Require( fixture::newCommands == 1, "a spawn for the previous level did not restart the connection" );
+}
+
+std::string Rename( client_t* client, const std::string& name )
+{
+    client->userinfo[0] = '\0';
+    // As from the network, without the checks of the client that sent it.
+    std::snprintf( client->userinfo, sizeof( client->userinfo ), "\\name\\%s", name.c_str() );
+    SV_ExtractFromUserinfo( client );
+    return client->name;
+}
+
+void TestNames()
+{
+    client_t* client = &clients[0];
+    Require( Rename( client, "bob\nL 12/22/2026" ) == "bob L 12/22/2026", "a line break reached a player name" );
+    Require( Rename( client, "bob\rx" ) == "bob x", "a carriage return reached a player name" );
+    Require( Rename( client, "100%n&x" ) == "100 n x", "a format character reached a player name" );
+    Require( Rename( client, "J\xc3\xb6rg [clan]" ) == "J\xc3\xb6rg [clan]", "a valid name changed" );
+
+    char userinfo[MAX_INFO_STRING] = "\\name\\joe\nx";
+    char name[MAX_PLAYERNAME];
+    netadr_t address = Address( 40, 1 );
+    Require( SV_CheckUserInfo( &address, userinfo, 0, SERVER_SLOTS, name ), "a connecting client was refused" );
+    Require( !std::strcmp( name, "joe x" ), "a line break reached the name of a connecting client" );
+
+    // The number in front moves the end of the longest name into its last character.
+    const std::string longest = std::string( MAX_PLAYERNAME - 5, 'a' ) + "\xe2\x82\xac";
+    std::strcpy( clients[1].name, longest.c_str() );
+    Require( Q_UnicodeValidate( Rename( client, longest ).c_str() ), "a duplicate name was cut inside a character" );
+    std::snprintf( userinfo, sizeof( userinfo ), "\\name\\%s", longest.c_str() );
+    SV_CheckForDuplicateNames( userinfo, 0, SERVER_SLOTS );
+    Require( Q_UnicodeValidate( Info_ValueForKey( userinfo, "name" ) ), "a duplicate name was cut inside a character" );
+
+    std::strcpy( clients[1].name, "twin" );
+    Require( Rename( client, "twin" ) == "(1)twin", "a short duplicate name changed" );
+}
+
+std::string ResourceList( int count, char salt )
+{
+    constexpr int HASH_BYTES = 16;
+    std::string message( 1, static_cast<char>( clc_resourcelist ) );
+    AppendNumber( &message, count, 2 );
+    for ( int index = 0; index < count; ++index ) {
+        message += "tempdecal.wad";
+        message.push_back( '\0' );
+        AppendNumber( &message, t_decal, 1 );
+        AppendNumber( &message, index, 2 );
+        AppendNumber( &message, 0, 4 );
+        AppendNumber( &message, RES_CUSTOM, 1 );
+        message += std::string( HASH_BYTES - 1, salt );
+        message.push_back( static_cast<char>( index ) );
+    }
+    return message;
+}
+
+void TestResourceLists()
+{
+    constexpr int LIST_COUNT = 5;
+    constexpr int RESOURCE_COUNT = 2;
+    int firstSize = 0;
+    for ( int list = 0; list < LIST_COUNT; ++list ) {
+        const std::string message = ResourceList( RESOURCE_COUNT, static_cast<char>( 'a' + list ) );
+        Receive( message );
+        SV_ExecuteClientMessage( &clients[0] );
+        Require( msg_readcount == static_cast<int>( message.size() ) && fixture::drops == 0,
+            "a resource list was not read to its end" );
+        SV_RequestMissingResourcesFromClients();
+        if ( list == 0 ) {
+            firstSize = clients[1].netchan.message.cursize;
+            Require( firstSize > 0, "a resource list was not sent to the other clients" );
+        }
+    }
+    Require( clients[1].netchan.message.cursize == firstSize, "repeated resource lists filled the other channels" );
+    Require( fixture::customizations == RESOURCE_COUNT, "customizations were created more than once" );
+}
+
+void TestGenericResources()
+{
+    std::strcpy( sv.name, "map" );
+    std::strcpy( sv.modelname, "maps/map.bsp" );
+    constexpr int DUPLICATES = 2000;
+    for ( int index = 0; index < DUPLICATES; ++index ) {
+        fixture::resourceFile += "sprites/same.spr\n";
+    }
+    fixture::resourceFile += "sprites/last.spr\n";
+    SV_CreateGenericResources();
+    Require( sv.num_generic_names == 2, "a repeated resource used another name slot" );
+    Require( !std::strcmp( sv.generic_precache[1], "sprites/same.spr" )
+                 && !std::strcmp( sv.generic_precache[2], "sprites/last.spr" ),
+        "a resource name was overwritten" );
+
+    std::memset( sv.generic_precache, 0, sizeof( sv.generic_precache ) );
+    fixture::resourceFile.clear();
+    constexpr int TOO_MANY = MAX_GENERIC + 100;
+    for ( int index = 0; index < TOO_MANY; ++index ) {
+        fixture::resourceFile += "sprites/" + std::to_string( index ) + ".spr\n";
+    }
+    SV_CreateGenericResources();
+    Require( sv.num_generic_names == MAX_GENERIC - 1, "the resource file did not fill the table" );
+
+    // The table has no empty entry at its end now.
+    SV_CreateResourceList();
+    Require( sv.num_resources == MAX_GENERIC - 1, "the resource list read past the generic resources" );
+    static char text[] = "a";
+    char* const name = text;
+    std::memset( sv.generic_precache, 0, sizeof( sv.generic_precache ) );
+    std::fill( std::begin( sv.sound_precache ), std::end( sv.sound_precache ), name );
+    SV_CreateResourceList();
+    Require( sv.num_resources == MAX_SOUNDS - 1, "the resource list read past the sounds" );
+    std::memset( sv.sound_precache, 0, sizeof( sv.sound_precache ) );
+    std::fill( std::begin( sv.model_precache ), std::end( sv.model_precache ), name );
+    SV_CreateResourceList();
+    Require( sv.num_resources == MAX_MODELS - 1, "the resource list read past the models" );
+}
+
+void TestBroadcastCommand()
+{
+    constexpr int LONG_COMMAND_BYTES = 500;
+    const std::string command( LONG_COMMAND_BYTES, 'c' );
+    SV_BroadcastCommand( "%s", command.c_str() );
+    const client_t& client = clients[1];
+    Require( client.netchan.message.cursize == LONG_COMMAND_BYTES + 2, "a long broadcast command was cut" );
+    Require( command == reinterpret_cast<const char*>( client.netchan.message_buf ) + 1,
+        "a broadcast command changed" );
+    SV_BroadcastCommand( "%s", std::string( 5000, 'c' ).c_str() );
+}
+
+void TestFilter()
+{
+    ipfilter_t filter = {};
+    std::string address( 1000, '1' );
+    Require( !StringToFilter( address.data(), &filter ), "a filter with an endless number was accepted" );
+    address = "10.0.0.255";
+    Require( StringToFilter( address.data(), &filter ), "a valid filter was refused" );
+    const byte expected[4] = { 10, 0, 0, 255 };
+    Require( !std::memcmp( &filter.compare, expected, sizeof( expected ) ), "a valid filter changed" );
+}
+
+void TestReliableDatagram()
+{
+    constexpr int MESSAGE_COUNT = 200;
+    constexpr int MESSAGE_BYTES = 100;
+    clients[2].fakeclient = 1;
+    UserMsg message = {};
+    message.iMsg = 100;
+    message.iSize = MESSAGE_BYTES;
+    std::strcpy( message.szName, "Test" );
+    sv_gpUserMsgs = &message;
+    for ( int index = 0; index < MESSAGE_COUNT; ++index ) {
+        BeginTestMessage( MSG_ALL, message.iMsg, MESSAGE_BYTES );
+        PF_MessageEnd_I();
+    }
+    int delivered = sv.reliable_datagram.cursize + clients[0].netchan.message.cursize;
+    // The stand-in records the fragments of both real clients.
+    int fragmentBytes = 0;
+    for ( const int bytes : fixture::fragments ) {
+        fragmentBytes += bytes;
+    }
+    delivered += fragmentBytes / 2;
+    Require( delivered == MESSAGE_COUNT * ( MESSAGE_BYTES + 1 ), "a message to all clients was lost" );
+    Require( clients[2].netchan.message.cursize == 0, "a bot received messages" );
+}
+
+void TestUserMessages()
+{
+    const int first = RegUserMsg( "Twice", 1 );
+    Require( RegUserMsg( "Twice", 1 ) == first, "one message was registered under two numbers" );
+    const int second = RegUserMsg( "Other", 1 );
+    Require( second == first + 1, "a message number was skipped" );
+    std::string name = "a";
+    while ( RegUserMsg( name.c_str(), 1 ) ) {
+        name = "m" + std::to_string( std::atoi( name.c_str() + 1 ) + 1 );
+    }
+    Require( RegUserMsg( "Other", 1 ) == second, "a known message was refused because the list is full" );
+}
+
+void TestLightStyles()
+{
+    static char value[] = "abc";
+    PF_lightstyle_I( MAX_LIGHTSTYLES - 1, value );
+    Require( sv.lightstyles[MAX_LIGHTSTYLES - 1] == value, "the last light style was refused" );
+    static const server_t before = sv;
+    for ( const int style : { -1, MAX_LIGHTSTYLES, 100000, INT_MIN } ) {
+        PF_lightstyle_I( style, value );
+    }
+    Require( !std::memcmp( &before, &sv, sizeof( sv ) ), "a light style out of range changed the server" );
+}
+
+void TestBotQueries()
+{
+    client_t& bot = clients[2];
+    bot.fakeclient = 1;
+    bot.netchan.message = {};
+    QueryClientCvarValue( bot.edict, "rate" );
+    QueryClientCvarValue2( bot.edict, "rate", 1 );
+    QueryClientCvarValue2( clients[0].edict, "rate", 1 );
+    Require( clients[0].netchan.message.cursize > 0, "a client was not asked for a cvar" );
+}
+
+void TestMulticast()
+{
+    constexpr int SOUND_LEAF = 1;
+    fixture::leaf = 0;
+    Require( !SV_ValidClientMulticast( &clients[0], SOUND_LEAF, MSG_FL_PVS ), "a client outside the world can hear" );
+    fixture::leaf = 1;
+    Require( SV_ValidClientMulticast( &clients[0], SOUND_LEAF, MSG_FL_PVS ), "a client in the world cannot hear" );
+}
+
+int TogglePauses( int count )
+{
+    const int before = sv.reliable_datagram.cursize;
+    for ( int index = 0; index < count; ++index ) {
+        Host_TogglePause_f();
+    }
+    return ( sv.reliable_datagram.cursize - before ) / 2;
+}
+
+void TestPause()
+{
+    constexpr int REQUESTS = 100;
+    constexpr int BURST = 4;
+    cmd_source = src_client;
+    Require( TogglePauses( 2 ) == 2 && !sv.paused, "a player could not pause and continue at once" );
+    Require( TogglePauses( REQUESTS ) == BURST - 2, "a flood of pause commands was accepted" );
+    host_client = &clients[1];
+    Require( TogglePauses( REQUESTS ) == BURST, "one client blocked the pause command of another" );
+    realtime += 1.0;
+    Require( TogglePauses( REQUESTS ) == 1, "a later pause command was refused" );
+    realtime = 1.0;
+    Require( TogglePauses( 1 ) == 1, "a pause command was refused after the clock restarted" );
+    svs.maxclients = 1;
+    host_client = &clients[0];
+    Require( TogglePauses( REQUESTS ) == REQUESTS, "a pause command was refused in single player" );
+}
+
+void TestServerSay()
+{
+    constexpr int MESSAGE_BYTES = 128;
+    cls.state = ca_dedicated;
+    fixture::SetArguments( { "say", "hello" } );
+    Host_Say_f();
+    Require( fixture::said == "\1<server> hello\n", "the server's chat text changed" );
+    fixture::SetArguments( { "say", std::string( 200, 'm' ) } );
+    for ( int length = 0; length <= 300; ++length ) {
+        fixture::hostname.assign( length, 'h' );
+        Host_Say_f();
+        Require( fixture::said.size() < MESSAGE_BYTES && fixture::said.back() == '\n', "a chat line was damaged" );
+        Require( fixture::said.find( std::string( 63, 'm' ) ) != std::string::npos, "a hostname displaced the text" );
+    }
+}
+
+void TestStatus()
+{
+    fixture::SetArguments( { "status", "log" } );
+    cmd_source = src_client;
+    Host_Status_f();
+    Require( fixture::statusLog.empty(), "a client wrote to the status log" );
+    Require( clients[0].netchan.message.cursize > 0, "a client received no status" );
+    cmd_source = src_command;
+    Host_Status_f();
+    Require( !fixture::statusLog.empty(), "the server console could not write the status log" );
+}
+
+void TestEmptyHull()
+{
+    dclipnode_t node = {};
+    node.children[0] = CONTENTS_EMPTY;
+    node.children[1] = CONTENTS_SOLID;
+    mplane_t plane = {};
+    plane.normal[0] = 1.0f;
+    hull_t hull = {};
+    hull.clipnodes = &node;
+    hull.planes = &plane;
+    float start[3] = { -8.0f, 0.0f, 0.0f };
+    float end[3] = { -16.0f, 0.0f, 0.0f };
+    Require( SV_HullPointContents( &hull, 0, start ) == CONTENTS_SOLID, "the solid side of a hull is empty" );
+
+    const int pastEnd = hull.lastclipnode + 1;
+    Require( SV_HullPointContents( &hull, pastEnd, start ) == CONTENTS_EMPTY, "a hull without nodes is solid" );
+    trace_t trace = {};
+    trace.allsolid = TRUE;
+    Require( SV_RecursiveHullCheck( &hull, pastEnd, 0.0f, 1.0f, start, end, &trace ), "a hull without nodes blocks" );
+    Require( !trace.allsolid && !trace.startsolid && trace.inopen, "a hull without nodes is solid for a trace" );
+}
+
+void TestConfigValues()
+{
+    cvar_t injected = { "name", "a\"\nexec evil.cfg\r", FCVAR_ARCHIVE };
+    cvar_t plain = { "_cl_autowepswitch", "50%s; J\xc3\xb6rg", FCVAR_ARCHIVE };
+    cvar_t empty = { "cl_logofile", "", FCVAR_ARCHIVE };
+    cvar_t temporary = { "sv_cheats", "1" };
+    injected.next = &plain;
+    plain.next = &empty;
+    empty.next = &temporary;
+    cvar_vars = &injected;
+    Cvar_WriteVariables( nullptr );
+    Require( fixture::configFile
+                 == "name \"aexec evil.cfg\"\n_cl_autowepswitch \"50%s; J\xc3\xb6rg\"\ncl_logofile \"\"\n",
+        "a saved cvar value ended its line or changed" );
+}
+
+void TestKeyBindings()
+{
+    constexpr int LAST_KEY = 255;
+    char binding[] = "+attack";
+    for ( const int key : { -1, -2, -128, INT_MIN, LAST_KEY + 1 } ) {
+        Key_SetBinding( key, binding );
+    }
+    Key_SetBinding( LAST_KEY, binding );
+    Require( keybindings[LAST_KEY] && !std::strcmp( keybindings[LAST_KEY], binding ), "a valid key was not bound" );
+}
+
+void TestLogoDownload()
+{
+    const std::string logo = "!MD50123456789abcdef0123456789abcdef";
+    const sizebuf_t& replies = clients[0].netchan.message;
+    cmd_source = src_client;
+    fixture::SetArguments( { "dlfile", logo } );
+    SV_BeginFileDownload_f();
+    SV_BeginFileDownload_f();
+    Require( fixture::fragments.size() == 2 && replies.cursize == 0, "a requested logo was not sent" );
+
+    fixture::logoQueued = false;
+    SV_BeginFileDownload_f();
+    Require( replies.cursize == static_cast<int>( logo.size() ) + 2 && replies.data[0] == svc_filetxferfailed
+                 && logo == reinterpret_cast<const char*>( replies.data ) + 1,
+        "the client was not told that a logo is not coming" );
+}
+
+void TestCommandFlags()
+{
+    struct Registration {
+        const char* name;
+        int flags;
+    };
+    const Registration registrations[] = {
+#include "commands.inc"
+    };
+    const std::set<std::string> privileged = { "serverinfo", "localinfo", "log", "logaddress", "logaddress_add",
+        "logaddress_del", "banid", "removeid", "listid", "writeid", "resetrcon", "addip", "removeip", "listip",
+        "writeip", "showinfo", "user", "users" };
+    // Clients, or servers through the client, need these.
+    const std::set<std::string> open = { "dlfile", "dropclient", "spawn", "new", "sendres", "sendents", "fullupdate",
+        "reconnect" };
+    std::size_t privilegedFound = 0;
+    std::size_t openFound = 0;
+    for ( const Registration& command : registrations ) {
+        if ( privileged.count( command.name ) ) {
+            Require( ( command.flags & CMD_FLAG_PRIVILEGED ) != 0, command.name );
+            ++privilegedFound;
+        }
+        if ( open.count( command.name ) ) {
+            Require( command.flags == 0, command.name );
+            ++openFound;
+        }
+        if ( !std::strcmp( command.name, "fullinfo" ) || !std::strcmp( command.name, "setinfo" ) ) {
+            Require( command.flags == CMD_FLAG_FILTERED, command.name );
+        }
+    }
+    Require( privilegedFound == privileged.size() && openFound == open.size(), "a server command is missing" );
+}
+}
+
+int main( int argumentCount, char** arguments )
+{
+    Require( argumentCount == 2, "expected a case name" );
+    const std::string name = arguments[1];
+    SetUp();
+    const std::pair<const char*, void ( * )()> cases[] = { { "voice", TestVoice },
+        { "reply-overflow", TestReplyOverflow }, { "empty-move", TestEmptyMove }, { "rcon", TestRcon },
+        { "rcon-failures", TestRconFailures },
+        { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "names", TestNames },
+        { "resource-lists", TestResourceLists }, { "generic-resources", TestGenericResources },
+        { "broadcast-command", TestBroadcastCommand }, { "filter", TestFilter },
+        { "reliable-datagram", TestReliableDatagram }, { "user-messages", TestUserMessages },
+        { "light-styles", TestLightStyles }, { "bot-queries", TestBotQueries }, { "multicast", TestMulticast },
+        { "pause", TestPause }, { "status", TestStatus }, { "server-say", TestServerSay }, { "empty-hull", TestEmptyHull },
+        { "config-values", TestConfigValues }, { "key-bindings", TestKeyBindings },
+        { "logo-download", TestLogoDownload },
+        { "command-flags", TestCommandFlags } };
+    if ( name.rfind( "connect", 0 ) == 0 ) {
+        TestConnect( name );
+        return EXIT_SUCCESS;
+    }
+    for ( const auto& test : cases ) {
+        if ( name == test.first ) {
+            test.second();
+            return EXIT_SUCCESS;
+        }
+    }
+    Require( false, "unknown case" );
+}

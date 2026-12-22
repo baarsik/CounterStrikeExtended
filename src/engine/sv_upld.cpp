@@ -145,6 +145,21 @@ void SV_ParseResourceList( client_t* )
 			total = 0;
 	}
 
+    // Every registered list goes to all other clients, so a connection registers one per level.
+    if ( svs.maxclients > 1 && host_client->uploaddoneregistering ) {
+        for ( i = 0; i < total && !msg_badread; i++ ) {
+            byte hash[sizeof( resource->rgucMD5_hash )];
+            MSG_ReadString();
+            MSG_ReadByte();
+            MSG_ReadShort();
+            MSG_ReadLong();
+            if ( MSG_ReadByte() & RES_CUSTOM ) {
+                MSG_ReadBuf( sizeof( hash ), hash );
+            }
+        }
+        return;
+    }
+
 	SV_ClearResourceList( &host_client->resourcesneeded );
 	SV_ClearResourceList( &host_client->resourcesonhand );
 
@@ -238,7 +253,7 @@ static void SV_CreateCustomizationList( client_t* pHost )
 	customization_t* pCust;
 	int nLumps;
 
-	pHost->customdata.pNext = NULL;
+    COM_ClearCustomizationList( &pHost->customdata, FALSE );
 
 	for ( pResource = pHost->resourcesonhand.pNext; pResource != &pHost->resourcesonhand; pResource = pResource->pNext )
 	{
@@ -316,9 +331,9 @@ void SV_RegisterResources()
 	pHost = host_client;
 	pHost->uploading = FALSE;
 
+    SV_CreateCustomizationList( pHost );
 	for ( pResource = pHost->resourcesonhand.pNext; pResource != &pHost->resourcesonhand; pResource = pResource->pNext )
 	{
-		SV_CreateCustomizationList( pHost );
 		SV_Customization( pHost, pResource, TRUE );
 	}
 

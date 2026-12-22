@@ -7,6 +7,7 @@
 #include "../common/Sequence.h"
 
 #include <cctype>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +20,8 @@
 constexpr int SEQUENCE_FILE_PATH_BYTES = 256;
 constexpr int SEQUENCE_COMMAND_MAPPING_COUNT = 23;
 constexpr int SEQUENCE_NUMBER_TOKEN_BYTES = 256;
+// Nested gosubs multiply; a file that expands past this many copied commands is dropped.
+constexpr int SEQUENCE_MAX_EXPANDED_COMMANDS = 65536;
 
 // Parsed sequence lists own native pointers; .SEQ files contain symbolic text, not these records.
 static_assert(sizeof(void*) != 4 || sizeof(sequenceCommandLine_s) == 92);
@@ -86,6 +89,9 @@ static sequenceCommandLine_s g_blockScopeDefaults;
 
 static unsigned int g_nonGlobalSentences;
 
+static bool g_sequenceParseFailed;
+static int g_sequenceExpandedCommands;
+
 void Sequence_PurgeEntries( qboolean purgeGlobals )
 {
 	sequenceEntry_s* previous = nullptr;
@@ -133,6 +139,32 @@ void Sequence_PurgeEntries( qboolean purgeGlobals )
 static char g_sequenceParseFileName[SEQUENCE_FILE_PATH_BYTES];
 static qboolean g_sequenceParseFileIsGlobal;
 
+// Reports the first error in a file. The scanner moves to the end of the text, so every parser unwinds as it does at
+// the end of a file, and Sequence_ParseBuffer then removes what the file had added.
+static void Sequence_Fail(const char* format, ...) {
+    if (g_sequenceParseFailed) {
+        return;
+    }
+
+    constexpr int ERROR_TEXT_BYTES = 1024;
+    char text[ERROR_TEXT_BYTES];
+    va_list arguments;
+    va_start(arguments, format);
+    _vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+    text[sizeof(text) - 1] = '\0';
+    Con_Printf("%s\n", text);
+    Con_Printf("WARNING: ignoring sequence file %s\n", g_sequenceParseFileName);
+
+    g_sequenceParseFailed = true;
+    g_scan += std::strlen(g_scan);
+}
+
+// Bytes outside ASCII never belong to names or whitespace, whatever the locale.
+static bool Sequence_IsAscii(char character) {
+    return static_cast<signed char>(character) >= 0;
+}
+
 void Sequence_ParseFile( const char* filename, qboolean isGlobal )
 {
 	Q_strncpy( g_sequenceParseFileName, filename, sizeof( g_sequenceParseFileName ) - 1 );
@@ -140,6 +172,7 @@ void Sequence_ParseFile( const char* filename, qboolean isGlobal )
 	g_sequenceParseFileName[sizeof( g_sequenceParseFileName ) - 1] = 0;
 	char path[SEQUENCE_FILE_PATH_BYTES];
 	_snprintf( path, sizeof( path ), "sequences/%s.seq", filename );
+    path[sizeof(path) - 1] = '\0';
 	int length;
 	byte* buffer = COM_LoadTempFile( path, &length );
 	if ( buffer )
@@ -177,6 +210,8 @@ static void Sequence_BakeDefaults( sequenceCommandLine_s* destination, sequenceC
 void Sequence_ParseBuffer( byte* buffer, int bufferSize )
 {
 	char* input = reinterpret_cast<char*>( buffer );
+    g_sequenceParseFailed = false;
+    g_sequenceExpandedCommands = 0;
 	g_lineNum = 1;
 	g_scan = input;
 	g_lineScan = input;
@@ -197,15 +232,25 @@ void Sequence_ParseBuffer( byte* buffer, int bufferSize )
 			token = Sequence_ParseEntry();
 			break;
 		default:
-			Sys_Error(
-				"Parsing error on line %d of %s.seq: At file scope, lines must begin with '$' (modifier) or '%' (entry block)"
-				" or '!' (sentence / global data block); found '%c'\n",
+			Sequence_Fail(
+				"Parsing error on line %d of %s.seq: At file scope, lines must begin with '$' (modifier) or '%%' (entry block)"
+				" or '!' (sentence / global data block); found '%c'",
 				g_lineNum, g_sequenceParseFileName, token );
+            token = '\0';
+            break;
 		}
 	}
 
-	Sequence_ExpandAllGosubs();
-	Sequence_FlattenAllEntries();
+    if (!g_sequenceParseFailed) {
+        Sequence_ExpandAllGosubs();
+    }
+    if (!g_sequenceParseFailed) {
+        Sequence_FlattenAllEntries();
+    }
+    if (g_sequenceParseFailed) {
+        // The entries of the previous level were purged before this file, so only the global ones can be older.
+        Sequence_PurgeEntries(g_sequenceParseFileIsGlobal);
+    }
 }
 
 void Sequence_ResetDefaults( sequenceCommandLine_s* destination, sequenceCommandLine_s* source )
@@ -274,10 +319,14 @@ void Sequence_ResetDefaults( sequenceCommandLine_s* destination, sequenceCommand
 
 void Sequence_WriteDefaults( sequenceCommandLine_s* source, sequenceCommandLine_s* destination )
 {
-	if ( !destination )
-		Sys_Error( "Attempt to bake defaults into a non-existant command." );
-	if ( !source )
-		Sys_Error( "Attempt to bake defaults from a non-existant command." );
+    if (!destination) {
+        Sequence_Fail("Attempt to bake defaults into a non-existant command.");
+        return;
+    }
+    if (!source) {
+        Sequence_Fail("Attempt to bake defaults from a non-existant command.");
+        return;
+    }
 
 	if ( source->modifierBitField & SEQUENCE_MODIFIER_EFFECT_BIT )
 		destination->clientMessage.effect = source->clientMessage.effect;
@@ -366,14 +415,15 @@ qboolean Sequence_IsCommandAModifier( sequenceCommandEnum_e command )
 		if ( mapping.commandEnum == command )
 			return mapping.commandType == SEQUENCE_TYPE_MODIFIER;
 	}
-	Sys_Error( "Internal error caused by line %d of %s.seq: unknown command enum = %d\n", g_lineNum,
+	Sequence_Fail( "Internal error caused by line %d of %s.seq: unknown command enum = %d", g_lineNum,
 		g_sequenceParseFileName, command );
+    return false;
 }
 
 qboolean Sequence_SkipWhitespace()
 {
 	qboolean newline = false;
-	for ( ; std::isspace( *g_scan ) != 0; ++g_scan )
+	for ( ; Sequence_IsAscii( *g_scan ) && std::isspace( *g_scan ) != 0; ++g_scan )
 	{
 		if ( *g_scan == '\n' )
 		{
@@ -392,15 +442,18 @@ void Sequence_GetNameValueString( char* token, int tokenLen )
 	Sequence_SkipWhitespace();
 	if ( !Sequence_IsNameValueChar( *g_scan ) )
 	{
+        token[0] = '\0';
 		int character = *g_scan;
 		if ( character != '#' && character != '$' )
 		{
-			Sys_Error( "Parsing error on line %d of %s.seq: expected name/value, found illegal character '%c'\n",
+			Sequence_Fail( "Parsing error on line %d of %s.seq: expected name/value, found illegal character '%c'",
 				g_lineNum, g_sequenceParseFileName, character );
+            return;
 		}
-		Sys_Error(
-			"Parsing error on line %d of %s.seq: cannot have more than one '%c' per line; '%c' must be at the beginning of the line ONLY\n",
+		Sequence_Fail(
+			"Parsing error on line %d of %s.seq: cannot have more than one '%c' per line; '%c' must be at the beginning of the line ONLY",
 			g_lineNum, g_sequenceParseFileName, character, character );
+        return;
 	}
 	int length = 0;
 	for ( ; Sequence_IsNameValueChar( *g_scan ) && length < tokenLen - 1; ++length )
@@ -435,8 +488,12 @@ void Sequence_ReadQuotedString( char* string, int length )
 	if ( opening )
 		++g_scan;
 	if ( opening != '"' )
-		Sys_Error( "Parsing error on or before line %d of %s.seq: expected quote (\"), found '%c' instead\n", g_lineNum,
+	{
+		Sequence_Fail( "Parsing error on or before line %d of %s.seq: expected quote (\"), found '%c' instead", g_lineNum,
 			g_sequenceParseFileName, opening );
+        *string = '\0';
+        return;
+	}
 
 	int written = 0;
 	while ( *g_scan && *g_scan != '"' && written < length - 1 )
@@ -448,7 +505,9 @@ void Sequence_ReadQuotedString( char* string, int length )
 		++g_scan;
 	}
 	*string = '\0';
-	++g_scan;
+    if (*g_scan) {
+        ++g_scan;
+    }
 }
 
 void Sequence_ReadCommandData( sequenceCommandEnum_e command, sequenceCommandLine_s* line )
@@ -574,7 +633,7 @@ void Sequence_ReadCommandData( sequenceCommandEnum_e command, sequenceCommandLin
 		break;
 	}
 	default:
-		Sys_Error( "Internal error caused by line %d of %s.seq: unknown command enum = %d\n", g_lineNum,
+		Sequence_Fail( "Internal error caused by line %d of %s.seq: unknown command enum = %d", g_lineNum,
 			g_sequenceParseFileName, command );
 	}
 }
@@ -587,13 +646,15 @@ char Sequence_ParseModifier( sequenceCommandLine_s* defaults )
 	sequenceCommandEnum_e command = Sequence_GetCommandEnumForName( name );
 	if ( command == SEQUENCE_COMMAND_ERROR )
 	{
-		Sys_Error(
-			"Parsing error on line %d of %s.seq: unknown modifier \"%s\"\n", g_lineNum, g_sequenceParseFileName, name );
+		Sequence_Fail(
+			"Parsing error on line %d of %s.seq: unknown modifier \"%s\"", g_lineNum, g_sequenceParseFileName, name );
+        return '\0';
 	}
 	if ( !Sequence_IsCommandAModifier( command ) )
 	{
-		Sys_Error( "Parsing error on line %d of %s.seq: \"%s\" is a #command, not a $modifier\n", g_lineNum,
+		Sequence_Fail( "Parsing error on line %d of %s.seq: \"%s\" is a #command, not a $modifier", g_lineNum,
 			g_sequenceParseFileName, name );
+        return '\0';
 	}
 	Sequence_SkipWhitespace();
 	char separator = *g_scan;
@@ -601,15 +662,17 @@ char Sequence_ParseModifier( sequenceCommandLine_s* defaults )
 		++g_scan;
 	if ( separator != '=' )
 	{
-		Sys_Error( "Parsing error on or after line %d of %s.seq: after modifier \"%s\", expected '=', found '%c'\n",
+		Sequence_Fail( "Parsing error on or after line %d of %s.seq: after modifier \"%s\", expected '=', found '%c'",
 			g_lineNum, g_sequenceParseFileName, name, separator );
+        return '\0';
 	}
 	Sequence_ReadCommandData( command, defaults );
 	if ( !Sequence_SkipWhitespace() && *g_scan != ',' )
 	{
-		Sys_Error(
-			"Parsing error on line %d of %s.seq: after value(s) for modifier \"%s\", expected ',' or End-Of-Line; found '%c'\n",
+		Sequence_Fail(
+			"Parsing error on line %d of %s.seq: after value(s) for modifier \"%s\", expected ',' or End-Of-Line; found '%c'",
 			g_lineNum, g_sequenceParseFileName, name, *g_scan );
+        return '\0';
 	}
 	Sequence_SkipWhitespace();
 	char delimiter = *g_scan;
@@ -624,8 +687,11 @@ char Sequence_ParseCommand( sequenceCommandLine_s* command )
 	Sequence_GetNameValueString( name, sizeof( name ) );
 	sequenceCommandEnum_e commandType = Sequence_GetCommandEnumForName( name );
 	if ( commandType == SEQUENCE_COMMAND_ERROR )
-		Sys_Error(
-			"Parsing error on line %d of %s.seq: unknown command \"%s\"\n", g_lineNum, g_sequenceParseFileName, name );
+	{
+		Sequence_Fail(
+			"Parsing error on line %d of %s.seq: unknown command \"%s\"", g_lineNum, g_sequenceParseFileName, name );
+        return '\0';
+	}
 	sequenceCommandLine_s* destination = command;
 	if ( Sequence_IsCommandAModifier( commandType ) )
 	{
@@ -642,8 +708,11 @@ char Sequence_ParseCommand( sequenceCommandLine_s* command )
 	if ( delimiter )
 		++g_scan;
 	if ( delimiter != '=' )
-		Sys_Error( "Parsing error on or before line %d of %s.seq: after command \"%s\", expected '=', found '%c'\n",
+	{
+		Sequence_Fail( "Parsing error on or before line %d of %s.seq: after command \"%s\", expected '=', found '%c'",
 			g_lineNum, g_sequenceParseFileName, name, delimiter );
+        return '\0';
+	}
 	Sequence_ReadCommandData( commandType, destination );
 	Sequence_SkipWhitespace();
 	char nextToken = *g_scan;
@@ -659,8 +728,11 @@ char Sequence_ParseEntry()
 	Sequence_GetNameValueString( name, sizeof( name ) );
 	char delimiter = Sequence_GetSymbol();
 	if ( delimiter != '{' )
-		Sys_Error( "Parsing error on line %d of %s.seq: expected '{' to start a\n new entry block; found '%c' instead!",
+	{
+		Sequence_Fail( "Parsing error on line %d of %s.seq: expected '{' to start a\n new entry block; found '%c' instead!",
 			g_lineNum, g_sequenceParseFileName, delimiter );
+        return '\0';
+	}
 
 	sequenceEntry_s* entry = static_cast<sequenceEntry_s*>( Mem_Malloc( sizeof( sequenceEntry_s ) ) );
 	Sequence_ResetDefaults( &g_blockScopeDefaults, &g_fileScopeDefaults );
@@ -670,13 +742,14 @@ char Sequence_ParseEntry()
 	entry->firstCommand = nullptr;
 	Sequence_CreateDefaultsCommand( entry );
 	delimiter = Sequence_GetSymbol();
-	while ( delimiter != '}' )
+	while ( delimiter != '}' && !g_sequenceParseFailed )
 		delimiter = Sequence_ParseLine( delimiter, entry );
 
-	if ( !Sequence_IsEntrySafe( entry ) )
-		Sys_Error(
+	if ( !g_sequenceParseFailed && !Sequence_IsEntrySafe( entry ) )
+		Sequence_Fail(
 			"Logic error in file %s.seq before line %d: execution of entry \"%%%s\" would cause an infinite loop!",
 			g_sequenceParseFileName, g_lineNum, entry->entryName );
+	// A failed entry is linked too, so that the purge of its file frees it.
 	entry->nextEntry = g_sequenceList;
 	g_sequenceList = entry;
 	return Sequence_GetSymbol();
@@ -690,15 +763,18 @@ qboolean Sequence_ParseSentenceLine()
 	char groupName[SENTENCE_GROUP_NAME_BYTES];
 	char data[SENTENCE_LINE_BYTES];
 	Sequence_GetToken( sentenceName, sizeof( sentenceName ) );
-	if ( sentenceName[0] == '}' )
+	if ( sentenceName[0] == '}' || g_sequenceParseFailed )
 		return true;
 	char* suffix = sentenceName + std::strlen( sentenceName ) - 1;
-	while ( std::isalpha( *suffix ) == 0 && *suffix != '_' )
+	while ( suffix > sentenceName && std::isalpha( *suffix ) == 0 && *suffix != '_' )
 		--suffix;
 	if ( suffix[1] )
 		suffix[1] = '\0';
 	std::strcpy( groupName, sentenceName );
 	Sequence_GetLine( data, sizeof( data ) );
+    if (g_sequenceParseFailed) {
+        return true;
+    }
 	std::size_t last = std::strlen( data ) - 1;
 	if ( data[last] == '\n' || data[last] == '\r' )
 		data[last] = '\0';
@@ -736,11 +812,25 @@ qboolean Sequence_ExpandGosubsForEntry( sequenceEntry_s* entry )
 		if ( command->clientMessage.pName )
 		{
 			if ( _stricmp( command->clientMessage.pName, entry->entryName ) == 0 )
-				Sys_Error( "Error in %s.seq: entry \"%s\" gosubs itself!\n", entry->fileName, entry->entryName );
+			{
+				Sequence_Fail( "Error in %s.seq: entry \"%s\" gosubs itself!", entry->fileName, entry->entryName );
+                return true;
+			}
 			sequenceEntry_s* target = Sequence_GetEntryForName( command->clientMessage.pName );
 			if ( !target )
-				Sys_Error( "Error in %s.seq: Gosub in entry \"%s\" specified unknown entry \"%s\"\n", entry->fileName,
+			{
+				Sequence_Fail( "Error in %s.seq: Gosub in entry \"%s\" specified unknown entry \"%s\"", entry->fileName,
 					entry->entryName, command->clientMessage.pName );
+                return true;
+			}
+            for (sequenceCommandLine_s* source = target->firstCommand; source; source = source->nextCommandLine) {
+                ++g_sequenceExpandedCommands;
+            }
+            if (g_sequenceExpandedCommands > SEQUENCE_MAX_EXPANDED_COMMANDS) {
+                Sequence_Fail("Error in %s.seq: the gosubs in entry \"%s\" expand to too many commands",
+                    entry->fileName, entry->entryName);
+                return true;
+            }
 			sequenceCommandLine_s* firstCopy = nullptr;
 			sequenceCommandLine_s* lastCopy = nullptr;
 			for ( sequenceCommandLine_s* source = target->firstCommand; source; source = source->nextCommandLine )
@@ -780,7 +870,7 @@ void Sequence_ExpandAllGosubs()
 			if ( !Sequence_ExpandGosubsForEntry( entry ) )
 				complete = false;
 		}
-	} while ( !complete );
+	} while ( !complete && !g_sequenceParseFailed );
 }
 
 void Sequence_OnLevelLoad( const char* mapName )
@@ -796,7 +886,7 @@ void Sequence_Init()
 
 qboolean Sequence_IsNameValueChar( char character )
 {
-	if ( std::isalnum( character ) != 0 )
+	if ( Sequence_IsAscii( character ) && std::isalnum( character ) != 0 )
 		return true;
 	return character == '.' || character == '-' || character == '_' || character == '/' || character == '\\';
 }
@@ -835,8 +925,9 @@ void Sequence_ValidateNameValueString( char* token )
 	{
 		if ( !Sequence_IsNameValueChar( *scan ) )
 		{
-			Sys_Error( "Parsing error on line %d of %s.seq: name/value string \"%s\" had illegal character '%c'\n",
+			Sequence_Fail( "Parsing error on line %d of %s.seq: name/value string \"%s\" had illegal character '%c'",
 				g_lineNum, g_sequenceParseFileName, token, *scan );
+            return;
 		}
 	}
 }
@@ -853,8 +944,12 @@ void Sequence_GetToken( char* token, int tokenLen )
 	}
 	if ( !Sequence_IsSymbol( character ) )
 	{
-		Sys_Error( "Parsing error on line %d of %s.seq: expected token, found '%c' instead\n", g_lineNum,
+		Sequence_Fail( "Parsing error on line %d of %s.seq: expected token, found '%c' instead", g_lineNum,
 			g_sequenceParseFileName, character );
+        if (tokenLen > 0) {
+            token[0] = '\0';
+        }
+        return;
 	}
 	_snprintf( token, tokenLen, "%c", character );
 	++g_scan;
@@ -867,14 +962,18 @@ void Sequence_GetLine( char* line, int lineMaxLen )
 	char* end = std::strchr( g_scan, '\n' );
 	if ( !end )
 	{
-		Sys_Error( "Syntax Error on line %d of %s.seq: expected sentence definition or '}', found End-Of-File!\n",
+		Sequence_Fail( "Syntax Error on line %d of %s.seq: expected sentence definition or '}', found End-Of-File!",
 			g_lineNum, g_sequenceParseFileName );
+        line[0] = '\0';
+        return;
 	}
 	const int length = static_cast<int>( end - start );
 	if ( length >= lineMaxLen )
 	{
-		Sys_Error( "Syntax Error on line %d of %s.seq: line was too long (was %d chars; max is %d chars)\n", g_lineNum,
+		Sequence_Fail( "Syntax Error on line %d of %s.seq: line was too long (was %d chars; max is %d chars)", g_lineNum,
 			g_sequenceParseFileName, length, lineMaxLen - 1 );
+        line[0] = '\0';
+        return;
 	}
 	std::strncpy( line, start, length );
 	line[length] = '\0';
@@ -1032,9 +1131,10 @@ char Sequence_ParseLine( char startToken, sequenceEntry_s* entry )
 	case '@':
 		return Sequence_ParseMacro( entry );
 	default:
-		Sys_Error(
-			"Parsing error on line %d of %s.seq: line must begin with either '#' (command) or '$' (modifier); found '%c'\n",
+		Sequence_Fail(
+			"Parsing error on line %d of %s.seq: line must begin with either '#' (command) or '$' (modifier); found '%c'",
 			g_lineNum, g_sequenceParseFileName, startToken );
+        return '\0';
 	}
 }
 
@@ -1146,8 +1246,9 @@ void Sequence_AddSentenceToGroup( char* groupName, char* data )
 		group = Sequence_AddSentenceGroup( groupName );
 		if ( !group )
 		{
-			Sys_Error( "Unable to allocate sentence group %s at line %d in file %s.seq", groupName, g_lineNum,
+			Sequence_Fail( "Unable to allocate sentence group %s at line %d in file %s.seq", groupName, g_lineNum,
 				g_sequenceParseFileName );
+            return;
 		}
 	}
 
@@ -1174,9 +1275,10 @@ char Sequence_ParseSentenceBlock()
 	const char opening = Sequence_GetSymbol();
 	if ( opening != '{' )
 	{
-		Sys_Error(
+		Sequence_Fail(
 			"Parsing error on line %d of %s.seq: expected '{' to start a\n new sentence block; found '%c' instead!",
 			g_lineNum, g_sequenceParseFileName, opening );
+        return '\0';
 	}
 	while ( Sequence_ParseSentenceLine() == false )
 	{
@@ -1191,9 +1293,10 @@ char Sequence_ParseGlobalDataBlock()
 	Sequence_GetNameValueString( dataType, sizeof( dataType ) );
 	if ( Q_strcasecmp( dataType, "Sentences" ) != 0 )
 	{
-		Sys_Error(
+		Sequence_Fail(
 			"Syntax error in file %s.seq on line %d: found global data block symbol '!' with unknown data type \"%s\"",
 			g_sequenceParseFileName, g_lineNum, dataType );
+        return '\0';
 	}
 	return Sequence_ParseSentenceBlock();
 }
@@ -1324,6 +1427,10 @@ void Sequence_FreeCommand( sequenceCommandLine_s* kill )
 		Mem_Free( const_cast<char*>( kill->clientMessage.pName ) );
 	if ( kill->clientMessage.pMessage )
 		Mem_Free( const_cast<char*>( kill->clientMessage.pMessage ) );
+    if (kill->killTargetNames) {
+        Mem_Free(kill->killTargetNames);
+    }
+    Mem_Free(kill);
 }
 
 void Sequence_FreeEntry( sequenceEntry_s* kill )

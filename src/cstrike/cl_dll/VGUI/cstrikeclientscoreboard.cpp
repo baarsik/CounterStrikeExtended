@@ -491,6 +491,7 @@ void CCSClientScoreBoardDialog::UpdateTeamInfo()
 		}
 		wchar_t count[6], name[64], text[1024], value[6];
 		_snwprintf( count, 6, L"%i", team.players );
+        count[ARRAYSIZE( count ) - 1] = 0;
 		if ( !teamName && team.name )
 		{
 			vgui2::localize()->ConvertANSIToUnicode( team.name, name, sizeof( name ) );

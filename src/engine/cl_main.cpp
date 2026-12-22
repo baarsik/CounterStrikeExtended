@@ -462,6 +462,12 @@ void CL_ClearState( qboolean clearMemory )
 
 void AddStartupTiming( const char* name )
 {
+    // The table fills up when the client connects more than once.
+    if ( g_iCurrentTiming + 1 >= MAX_STARTUP_TIMINGS )
+    {
+        return;
+    }
+
 	g_iCurrentTiming++;
 	g_StartupTimings[g_iCurrentTiming].name = name;
 	g_StartupTimings[g_iCurrentTiming].time = (float)Sys_FloatTime();
@@ -469,7 +475,9 @@ void AddStartupTiming( const char* name )
 
 void CL_ReallocateDynamicData( int maxClients )
 {
-	cl.max_edicts = COM_EntsForPlayerSlots( maxClients );
+    // The wire format carries 11-bit entity numbers, and a server started with a larger -num_edicts uses all of them.
+    constexpr int NETWORK_ENTITY_LIMIT = 1 << 11;
+	cl.max_edicts = std::max( COM_EntsForPlayerSlots( maxClients ), NETWORK_ENTITY_LIMIT );
 	if ( cl.max_edicts <= 0 )
 		Sys_Error( "CL_ReallocateDynamicData allocating 0 entities" );
 
@@ -564,6 +572,11 @@ qboolean CL_PrecacheResources( void )
 				model = Mod_ForName( p->szFileName, FALSE, TRUE );
 			else
 				model = Mod_FindName( TRUE, p->szFileName );
+            // Loading a model can end the connection, which frees the resource list.
+            if ( cls.state == ca_disconnected )
+            {
+                return FALSE;
+            }
 			cl.model_precache[modelIndex] = model;
 
 			if ( !model )
@@ -644,7 +657,13 @@ void CL_PrecacheBSPModels( const char* mapName )
             continue;
         }
 
-		cl.model_precache[p->nIndex] = Mod_ForName( p->szFileName, FALSE, FALSE );
+		model_t* model = Mod_ForName( p->szFileName, FALSE, FALSE );
+        // Loading a model can end the connection, which frees the resource list.
+        if ( cls.state == ca_disconnected )
+        {
+            return;
+        }
+		cl.model_precache[p->nIndex] = model;
 		if ( cl.model_precache[p->nIndex] )
 			continue;
 
@@ -1582,12 +1601,12 @@ static void CL_ConnectionlessPacket()
 	switch ( c )
 	{
 	case S2C_CONNECTION:
-		if ( IsFromConnectedServer( net_from ) )
+		if ( IsFromConnectedServer( net_from ) && cls.state == ca_connecting )
 			CL_ConnectClient();
 		break;
 
 	case S2C_LISTEN:
-		if ( cls.state != ca_connecting || Cmd_Argc() != 4 )
+		if ( !IsFromConnectedServer( net_from ) || cls.state != ca_connecting || Cmd_Argc() != 4 )
 			break;
 
 		cls.challenge = Q_atoi( Cmd_Argv( 1 ) );
@@ -1684,7 +1703,12 @@ static void CL_ConnectionlessPacket()
 			break;
 		}
 
-		snprintf( redirect, sizeof( redirect ), "connect %s\n", server );
+		if ( snprintf( redirect, sizeof( redirect ), "connect %s\n", server ) >= static_cast<int>( sizeof( redirect ) ) )
+		{
+			COM_ExplainDisconnection( TRUE, "Redirect server name is too long, disconnecting.\n" );
+			CL_Disconnect();
+			break;
+		}
 		Cbuf_AddText( redirect );
 		Con_Printf( "Redirecting connection to %s.\n", server );
 		g_bRedirectedToProxy = TRUE;
@@ -1693,7 +1717,7 @@ static void CL_ConnectionlessPacket()
 	case S2C_CONNREJECT:
 		if ( IsFromConnectedServer( net_from ) && ( COM_CheckParm( "-steam" ) || cls.state == ca_connecting ) )
 		{
-			COM_ExplainDisconnection( TRUE, s + 1 );
+			COM_ExplainDisconnection( TRUE, "%s", s + 1 );
 			CL_Disconnect();
 		}
 		break;
@@ -2073,16 +2097,16 @@ void CL_Init()
 	Cmd_AddCommand( "disconnect", CL_Disconnect_f );
 	Cmd_AddCommand( "record", CL_Record_f );
 	Cmd_AddCommand( "stop", CL_Stop_f );
-	Cmd_AddCommand( "playdemo", CL_PlayDemo_f );
-	Cmd_AddCommand( "viewdemo", CL_ViewDemo_f );
-	Cmd_AddCommand( "timedemo", CL_TimeDemo_f );
-	Cmd_AddCommand( "gg", CL_GameGauge_f );
+	Cmd_AddCommandWithFlags( "playdemo", CL_PlayDemo_f, CMD_FLAG_PRIVILEGED );
+	Cmd_AddCommandWithFlags( "viewdemo", CL_ViewDemo_f, CMD_FLAG_PRIVILEGED );
+	Cmd_AddCommandWithFlags( "timedemo", CL_TimeDemo_f, CMD_FLAG_PRIVILEGED );
+	Cmd_AddCommandWithFlags( "gg", CL_GameGauge_f, CMD_FLAG_PRIVILEGED );
 	Cmd_AddCommand( "listdemo", CL_ListDemo_f );
 	Cmd_AddCommand( "appenddemo", CL_AppendDemo_f );
 	Cmd_AddCommandWithFlags( "removedemo", CL_RemoveDemo_f, CMD_FLAG_FILTERED );
-	Cmd_AddCommand( "swapdemo", CL_SwapDemo_f );
-	Cmd_AddCommand( "setdemoinfo", CL_SetDemoInfo_f );
-	Cmd_AddCommand( "listen", CL_Listen_f );
+	Cmd_AddCommandWithFlags( "swapdemo", CL_SwapDemo_f, CMD_FLAG_PRIVILEGED );
+	Cmd_AddCommandWithFlags( "setdemoinfo", CL_SetDemoInfo_f, CMD_FLAG_PRIVILEGED );
+	Cmd_AddCommandWithFlags( "listen", CL_Listen_f, CMD_FLAG_PRIVILEGED );
 	Cmd_AddCommand( "commentator", CL_Commentator_f );
 	Cmd_AddCommand( "waveplaylen", CL_WavePlayLen_f );
 	Cmd_AddCommand( "snapshot", CL_TakeSnapshot_f );
@@ -2350,6 +2374,7 @@ void CL_BeginUpload_f()
 				Con_Printf( "Actual   :  %s\n", MD5_Print( digest ) );
 				Con_Printf( "Removing conflicting lump\n" );
 				HPAK_RemoveLump( "custom.hpk", &custResource );
+				free( buf );
 				return;
 			}
 		}

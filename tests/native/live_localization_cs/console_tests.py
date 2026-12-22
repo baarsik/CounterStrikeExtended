@@ -33,7 +33,7 @@ executable = out / 'console'
 subprocess.run([
     'c++', '-std=c++17', '-g', '-O1', '-Wno-writable-strings', '-fsanitize=address,undefined',
     '-fno-omit-frame-pointer',
-    '-I', str(root / 'src/engine'), '-I', str(root / 'src/common'), '-I', str(out),
+    '-I', str(root / 'src/engine'), '-I', str(root / 'src/cstrike/cl_dll'), '-I', str(root / 'src/common'), '-I', str(out),
     str(root / 'tests/native/live_localization_cs/console_tests.cpp'), '-o', str(executable),
 ], check=True)
 subprocess.run([str(executable), str(root / 'src/deploy/localization')], check=True)

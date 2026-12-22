@@ -169,20 +169,34 @@ qboolean SXDLY_Init( int idelay, float delay )
 	return 1;
 }
 
+// The console accepts any delay. Negative values and NaN turn the effect off, like zero.
+static float SXDLY_RequestedDelay(const cvar_t& delay) {
+    return delay.value > 0.0f ? delay.value : 0.0f;
+}
+
+// A line allocated at a lower rate is too short for the same delay at a higher one, so it is allocated again.
+static void SXDLY_FreeIfTooShort(int idelay, int samples) {
+    if (rgsxdly[idelay].lpdelayline && samples >= rgsxdly[idelay].cdelaysamplesmax) {
+        SXDLY_Free(idelay);
+    }
+}
+
 void SXDLY_CheckNewDelayVal()
 {
 	dlyline_t* delayLine = &rgsxdly[ISXMONODLY];
-	if ( sxdly_delay.value != sxdly_delayprev )
+    const float requested = SXDLY_RequestedDelay(sxdly_delay);
+	if ( requested != sxdly_delayprev )
 	{
-		if ( sxdly_delay.value == 0.0f )
+		if ( requested == 0.0f )
 		{
 			SXDLY_Free( ISXMONODLY );
-			sxdly_delayprev = sxdly_delay.value;
+			sxdly_delayprev = requested;
 		}
 		else
 		{
-			double delay = sxdly_delay.value < SXDLY_MAX ? sxdly_delay.value : SXDLY_MAX;
+			double delay = requested < SXDLY_MAX ? requested : SXDLY_MAX;
 			delayLine->delaysamples = static_cast<int>( static_cast<double>( shm->speed ) * delay ) << sxhires;
+            SXDLY_FreeIfTooShort(ISXMONODLY, delayLine->delaysamples);
 			if ( !delayLine->lpdelayline )
 				SXDLY_Init( ISXMONODLY, static_cast<float>( SXDLY_MAX ) );
 			if ( delayLine->lpdelayline )
@@ -194,7 +208,7 @@ void SXDLY_CheckNewDelayVal()
 			}
 			delayLine->idelayinput = 0;
 			delayLine->idelayoutput = delayLine->cdelaysamplesmax - delayLine->delaysamples;
-			sxdly_delayprev = sxdly_delay.value;
+			sxdly_delayprev = requested;
 			if ( delayLine->delaysamples == 0 )
 				SXDLY_Free( ISXMONODLY );
 		}
@@ -665,8 +679,7 @@ extern "C" void VOX_TrimStartEndTimes( channel_t* channel, sfxcache_t* cache )
 		}
 		if ( word->pitch != NORMAL_WORD_PITCH )
 		{
-			std::uint32_t sampleOffset = static_cast<std::uint32_t>( channel->pos ) << SAMPLE_FRACTION_BITS;
-			word->samplefrac = static_cast<int>( static_cast<std::uint32_t>( word->samplefrac ) + sampleOffset );
+			word->samplefrac += static_cast<long long>( channel->pos ) << SAMPLE_FRACTION_BITS;
 		}
 	}
 	if ( end > 0.0f && end < SAMPLE_PERCENT_SCALE )
@@ -676,6 +689,10 @@ extern "C" void VOX_TrimStartEndTimes( channel_t* channel, sfxcache_t* cache )
 		int position = cache->length - static_cast<int>( offset );
 		for ( int i = 0; i < MAX_TRIM_SEARCH_SAMPLES && position > channel->pos; ++i, --position )
 		{
+            // An offset below one sample starts the search just past the last one.
+            if (position >= cache->length) {
+                continue;
+            }
 			int sample = static_cast<signed char>( cache->data[position] );
 			if ( sample >= -QUIET_SAMPLE_LIMIT && sample <= QUIET_SAMPLE_LIMIT )
 			{
@@ -763,17 +780,19 @@ int RandomLong( int low, int high );
 void SXDLY_CheckNewStereoDelayVal()
 {
 	dlyline_t* delayLine = &rgsxdly[ISXSTEREODLY];
-	if ( sxste_delay.value != sxste_delayprev )
+    const float requested = SXDLY_RequestedDelay(sxste_delay);
+	if ( requested != sxste_delayprev )
 	{
-		if ( sxste_delay.value == 0.0f )
+		if ( requested == 0.0f )
 		{
 			SXDLY_Free( ISXSTEREODLY );
 			sxste_delayprev = 0.0f;
 		}
 		else
 		{
-			double delay = sxste_delay.value < SXSTE_MAX ? sxste_delay.value : SXSTE_MAX;
+			double delay = requested < SXSTE_MAX ? requested : SXSTE_MAX;
 			int samples = static_cast<int>( static_cast<double>( shm->speed ) * delay ) << sxhires;
+            SXDLY_FreeIfTooShort(ISXSTEREODLY, samples);
 			if ( !delayLine->lpdelayline )
 			{
 				delayLine->delaysamples = samples;
@@ -786,7 +805,7 @@ void SXDLY_CheckNewStereoDelayVal()
 					delayLine->idelayoutputxf += delayLine->cdelaysamplesmax;
 				delayLine->xfade = STEREO_DELAY_XFADE;
 			}
-			sxste_delayprev = sxste_delay.value;
+			sxste_delayprev = requested;
 			delayLine->mod = 0;
 			delayLine->modcur = 0;
 			if ( delayLine->delaysamples == 0 )
@@ -797,10 +816,11 @@ void SXDLY_CheckNewStereoDelayVal()
 
 void SXRVB_CheckNewReverbVal()
 {
-	if ( sxrvb_size.value != sxrvb_sizeprev )
+    const float size = SXDLY_RequestedDelay(sxrvb_size);
+	if ( size != sxrvb_sizeprev )
 	{
-		sxrvb_sizeprev = sxrvb_size.value;
-		if ( sxrvb_size.value == 0.0f )
+		sxrvb_sizeprev = size;
+		if ( size == 0.0f )
 		{
 			SXDLY_Free( ISXRVB );
 			SXDLY_Free( ISXRVB + 1 );
@@ -810,7 +830,7 @@ void SXRVB_CheckNewReverbVal()
 			for ( int i = ISXRVB; i < ISXRVB + CSXRVBMAX; ++i )
 			{
 				dlyline_t* delayLine = &rgsxdly[i];
-				double requested = sxrvb_size.value;
+				double requested = size;
 				int modulationRate = RVB_MODRATE1;
 				if ( i == ISXRVB + 1 )
 				{
@@ -820,6 +840,7 @@ void SXRVB_CheckNewReverbVal()
 				delayLine->mod = ( modulationRate * ( shm->speed / SOUND_11K ) ) << sxhires;
 				double delay = requested < SXRVB_MAX ? requested : SXRVB_MAX;
 				int samples = static_cast<int>( static_cast<double>( shm->speed ) * delay ) << sxhires;
+                SXDLY_FreeIfTooShort(i, samples);
 				int modulation = delayLine->mod;
 				if ( !delayLine->lpdelayline )
 				{
@@ -1267,7 +1288,7 @@ void VOX_FollowRebuiltCache(channel_t *channel, int oldRate, int newRate, int ne
     voxword_t &word = rgrgvoxword[channel->isentence][channel->iword];
     word.cbtrim = static_cast<int>(cse::sound::ScaleSampleCount(word.cbtrim, oldRate, newRate, newLength));
     const long long fractionLimit = static_cast<long long>(word.cbtrim) << SampleFractionBits;
-    word.samplefrac = static_cast<int>(cse::sound::ScaleSampleCount(word.samplefrac, oldRate, newRate, fractionLimit));
+    word.samplefrac = cse::sound::ScaleSampleCount(word.samplefrac, oldRate, newRate, fractionLimit);
 }
 
 qboolean S_CheckWavEnd(channel_t *channel, sfxcache_t **soundCache, int time, int channelIndex) {
@@ -1348,15 +1369,22 @@ int VOX_FPaintPitchChannelFrom8Offs( portable_samplepair_t* output, channel_t* c
 	portable_samplepair_t* buffer = &output[offset];
 	voxword_t& word = rgrgvoxword[channel->isentence][channel->iword];
 	float stepScale = static_cast<float>( static_cast<double>( pitch ) / PITCH_PERCENT_SCALE );
-	int fractionStep = static_cast<int>( stepScale * SAMPLE_FRACTION_SCALE );
-	int sampleFraction = word.samplefrac;
-	int sourceSample = sampleFraction >> SAMPLE_FRACTION_BITS;
+    // A pitch of zero or less would stand still or run backwards.
+    constexpr float MaximumFractionStep = 1 << 30;
+    const int fractionStep =
+        static_cast<int>((std::clamp)(stepScale * SAMPLE_FRACTION_SCALE, 1.0f, MaximumFractionStep));
+    // Sentence words choose the pitch and compression freely, so positions are counted in 64 bits.
+	long long sampleFraction = word.samplefrac;
+	long long sourceSample = sampleFraction >> SAMPLE_FRACTION_BITS;
+    const int wordEnd = (std::min)(word.cbtrim, cache->length);
+    const int chunkSize = word.cbtrim / TIME_COMPRESS_SEGMENTS;
 	sampleFraction += fractionStep;
 	int painted = 0;
 
-	if ( timecompress == 0 )
+    // A word shorter than its segments has nothing to skip.
+	if ( timecompress == 0 || chunkSize == 0 )
 	{
-		while ( painted < count && sourceSample < word.cbtrim )
+		while ( painted < count && sourceSample < wordEnd )
 		{
 			byte sample = cache->data[sourceSample];
 			buffer[painted].left += leftScale[sample];
@@ -1368,15 +1396,14 @@ int VOX_FPaintPitchChannelFrom8Offs( portable_samplepair_t* output, channel_t* c
 	}
 	else
 	{
-		int chunkSize = word.cbtrim / TIME_COMPRESS_SEGMENTS;
-		int skipSamples = chunkSize * timecompress / TIME_COMPRESS_PERCENT_SCALE;
-		while ( painted < count && sourceSample < word.cbtrim )
+		long long skipSamples = static_cast<long long>( chunkSize ) * timecompress / TIME_COMPRESS_PERCENT_SCALE;
+		while ( painted < count && sourceSample < wordEnd )
 		{
-			int chunkPosition = sourceSample % chunkSize;
+			long long chunkPosition = sourceSample % chunkSize;
 			if ( sourceSample >= skipSamples && chunkPosition < skipSamples )
 			{
 				int scanned = 0;
-				while ( painted < count && sourceSample < word.cbtrim && scanned < MAX_COMPRESSION_SCAN
+				while ( painted < count && sourceSample < wordEnd && scanned < MAX_COMPRESSION_SCAN
 						&& cache->data[sourceSample] > QUIET_SAMPLE_LIMIT )
 				{
 					byte sample = cache->data[sourceSample];
@@ -1389,41 +1416,41 @@ int VOX_FPaintPitchChannelFrom8Offs( portable_samplepair_t* output, channel_t* c
 				}
 				if ( painted > PAINTBUFFER_SAMPLES )
 					Con_DPrintf( "timecompress scan forward: overwrote paintbuffer!" );
-				if ( sourceSample >= word.cbtrim || painted >= count )
+				if ( sourceSample >= wordEnd || painted >= count )
 					break;
 				while ( true )
 				{
 					chunkPosition = sourceSample % chunkSize;
 					if ( chunkPosition < skipSamples )
 					{
-						int skipped = skipSamples - chunkPosition;
+						long long skipped = skipSamples - chunkPosition;
 						sourceSample += skipped;
 						sampleFraction += skipped << SAMPLE_FRACTION_BITS;
 					}
 					int scannedSilentBoundary = 0;
-					while ( sourceSample < word.cbtrim && scannedSilentBoundary < MAX_COMPRESSION_SCAN
+					while ( sourceSample < wordEnd && scannedSilentBoundary < MAX_COMPRESSION_SCAN
 							&& cache->data[sourceSample] > QUIET_SAMPLE_LIMIT )
 					{
 						sourceSample = sampleFraction >> SAMPLE_FRACTION_BITS;
 						sampleFraction += fractionStep;
 						++scannedSilentBoundary;
 					}
-					if ( sourceSample >= word.cbtrim )
+					if ( sourceSample >= wordEnd )
 						break;
 					chunkPosition = sourceSample % chunkSize;
 					if ( chunkPosition >= skipSamples )
 						break;
 				}
-				if ( sourceSample >= word.cbtrim )
+				if ( sourceSample >= wordEnd )
 					break;
 			}
-			int remainingChunkSamples = chunkSize - sourceSample % chunkSize;
-			int playCount = ( remainingChunkSamples << SAMPLE_FRACTION_BITS ) / fractionStep;
+			long long remainingChunkSamples = chunkSize - sourceSample % chunkSize;
+			long long playCount = ( remainingChunkSamples << SAMPLE_FRACTION_BITS ) / fractionStep;
 			if ( playCount + painted > count )
 				playCount = count - painted;
 			if ( playCount == 0 )
 				playCount = 1;
-			for ( int i = 0; i < playCount && painted < count && sourceSample < word.cbtrim; ++i )
+			for ( long long i = 0; i < playCount && painted < count && sourceSample < wordEnd; ++i )
 			{
 				byte sample = cache->data[sourceSample];
 				buffer[painted].left += leftScale[sample];
@@ -1435,11 +1462,11 @@ int VOX_FPaintPitchChannelFrom8Offs( portable_samplepair_t* output, channel_t* c
 		}
 	}
 	word.samplefrac = sampleFraction - fractionStep;
-	int position = sampleFraction >> SAMPLE_FRACTION_BITS;
+	int position = static_cast<int>( sampleFraction >> SAMPLE_FRACTION_BITS );
 	int oldPosition = channel->pos;
 	channel->pos = position;
 	channel->end += oldPosition - position + painted;
-	return sourceSample >= word.cbtrim;
+	return sourceSample >= wordEnd;
 }
 
 float g_SND_VoiceOverdrive = 1.0f;
@@ -1582,9 +1609,12 @@ void S_MixChannelsToPaintbuffer( int end, int fPaintHiresSounds, int voiceOnly )
 			int pitchEnded = 0;
 			if ( count > 0 )
 			{
+                // A trimmed or rebuilt sound can end before its channel does; the rest of that time is silent.
+                const int readable =
+                    callbackSound ? count : (std::max)((std::min)(count, cache->length - channel->pos), 0);
 				if ( cache->width == PCM_8BIT_BYTES && channel->entnum > 0
 					 && ( channel->entchannel == CHAN_VOICE || channel->entchannel == CHAN_STREAM ) )
-					SND_MoveMouth( channel, cache, count );
+					SND_MoveMouth( channel, cache, readable );
 				int leftVolume = channel->leftvol;
 				int rightVolume = channel->rightvol;
 				if ( !callbackSound )
@@ -1595,6 +1625,7 @@ void S_MixChannelsToPaintbuffer( int end, int fPaintHiresSounds, int voiceOnly )
 				if ( cache->width != PCM_8BIT_BYTES )
 				{
 					short* data;
+					int paintCount = readable;
 					if ( callbackSound )
 					{
                         const auto callback = cse::sound::ResolveDataCallback(cache->loopstart);
@@ -1602,12 +1633,13 @@ void S_MixChannelsToPaintbuffer( int end, int fPaintHiresSounds, int voiceOnly )
                             break;
                         }
 						count = callback( cache, voiceBuffer, sizeof( voiceBuffer ), channel->pos, count );
+						paintCount = count;
 						data = reinterpret_cast<short*>( voiceBuffer );
 					}
 					else
 						data = reinterpret_cast<short*>( cache->data ) + channel->pos;
-					if ( count > 0 )
-						SND_PaintChannelFrom16Offs( paintbuffer, channel, data, count, offset );
+					if ( paintCount > 0 )
+						SND_PaintChannelFrom16Offs( paintbuffer, channel, data, paintCount, offset );
 					channel->pos += count;
 				}
 				else if ( ( pitch != NORMAL_SOUND_PITCH || timecompress != 0 ) && channel->isentence >= 0 )
@@ -1615,11 +1647,14 @@ void S_MixChannelsToPaintbuffer( int end, int fPaintHiresSounds, int voiceOnly )
 						paintbuffer, channel, cache, count, pitch, timecompress, offset );
 				else if ( time != paintedtime )
 				{
-					SND_PaintChannelFrom8Offs( paintbuffer, channel, cache, count, offset );
+					SND_PaintChannelFrom8Offs( paintbuffer, channel, cache, readable, offset );
 					channel->pos += count;
 				}
 				else
-					SND_PaintChannelFrom8( channel, cache, count );
+				{
+					SND_PaintChannelFrom8( channel, cache, readable );
+					channel->pos += count - readable;
+				}
 				channel->leftvol = leftVolume;
 				channel->rightvol = rightVolume;
 				time += count >> hiresShift;

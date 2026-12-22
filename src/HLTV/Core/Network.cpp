@@ -127,11 +127,7 @@ char* Network::GetStatusLine()
 	GetFlowStats( &in, &out );
 	address = m_LocalAddress.ToBaseString();
 	sockets = m_Sockets.CountElements();
-#ifdef _WIN32
-	_snprintf( string, sizeof( string ), "Local IP %s, Sockets %i, In %.2f, Out %.2f.\n", address, sockets, in, out );
-#else
 	snprintf( string, sizeof( string ), "Local IP %s, Sockets %i, In %.2f, Out %.2f.\n", address, sockets, in, out );
-#endif
 	return string;
 }
 

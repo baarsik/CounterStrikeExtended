@@ -29,6 +29,8 @@ revision presentation and cache mutation code is production code.
   The actual local spectator hint/mode packet builders retain their title keys.
   Scoreboard mute/unmute notifications retain translated titles, literal player
   names and decoration through language changes.
+  Server text replaces only `%s` parameters, in order and with their width and
+  precision; every other conversion stays literal in all four destinations.
 - HUD talk refresh reflows only typed TextMsg notifications and preserves literal
   chat, color/name metadata, scroll time and flags without sound/console replay.
   Discarded logical messages do not reappear.

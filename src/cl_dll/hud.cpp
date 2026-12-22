@@ -503,7 +503,8 @@ void CHud :: VidInit( void )
 		int index = 0;
 		for ( int j = 0; j < m_iSpriteCountAllRes; j++ )
 		{
-			if ( p->iRes == m_iRes )
+            // another resolution may list more sprites than the arrays were allocated for
+			if ( p->iRes == m_iRes && index < m_iSpriteCount )
 			{
 				char sz[256];
 				sprintf( sz, "sprites/%s.spr", p->szSprite );
@@ -518,7 +519,7 @@ void CHud :: VidInit( void )
 	// assumption: number_1, number_2, etc, are all listed and loaded sequentially
 	m_HUD_number_0 = GetSpriteIndex( "number_0" );
 
-	m_iFontHeight = m_rgrcRects[m_HUD_number_0].bottom - m_rgrcRects[m_HUD_number_0].top;
+	m_iFontHeight = GetSpriteRect( m_HUD_number_0 ).bottom - GetSpriteRect( m_HUD_number_0 ).top;
 
 	m_Ammo.VidInit();
 	m_Health.VidInit();

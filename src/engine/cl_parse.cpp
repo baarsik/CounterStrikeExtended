@@ -10,6 +10,7 @@
 #include "crc.h"
 #include "decals.h"
 #include "delta.h"
+#include "download_name_folding.h"
 #include "draw.h"
 #include "enginecallbacks.h"
 #include "filesystem.h"
@@ -34,16 +35,10 @@
 #include "eiface.h"
 #include "../pm_shared/pm_movevars.h"
 
-#if defined( _WIN32 )
-#include <cassert>
-#endif
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#include "buildslave_assert.h"
-#define ASSERT_FILE BUILDSLAVE_PATH( L"engine\\cl_parse.c" )
 
 #if !defined( _WIN32 )
 #define _snprintf snprintf
@@ -106,6 +101,7 @@ extern cvar_t gl_wateramp;
 extern cvar_t cl_showmessages;
 extern cvar_t cl_weaponlistfix;
 extern cvar_t cl_shownet;
+extern int cszrawsentences;
 
 double parsecounttime;
 int CL_UPDATE_BACKUP = 64;
@@ -183,9 +179,9 @@ void CL_Exec();
 
 cl_entity_t* CL_EntityNum( int index )
 {
-	if ( index >= cl.num_entities )
+	if ( index < 0 || index >= cl.num_entities )
 	{
-		if ( index >= cl.max_edicts )
+		if ( index < 0 || index >= cl.max_edicts )
 			Host_Error( "CL_EntityNum: %i is an invalid number, cl.max_edicts is %i", index, cl.max_edicts );
 		do
 		{
@@ -256,14 +252,36 @@ void CL_RemoveCustomization( int player, customization_t* remove )
 	}
 }
 
+// Returns an empty name when the client has no such sentence. The sound still has to be started with it, because
+// stopping a sentence works by channel and ignores the name.
+const char* CL_GetSentenceName(int index)
+{
+    const char* name = index >= 0 && index < cszrawsentences ? rgpszrawsentence[index] : nullptr;
+    return name ? name : "";
+}
+
+// Indexes from MAX_SENTENCES up refer to sentences of the .seq files.
+static sfx_t* CL_SoundMessageSentence(sfx_t& sentence, int index)
+{
+    if (index >= MAX_SENTENCES) {
+        _snprintf(sentence.name, sizeof(sentence.name), "!#%d", index - MAX_SENTENCES);
+    } else {
+        _snprintf(sentence.name, sizeof(sentence.name), "!%s", CL_GetSentenceName(index));
+    }
+    sentence.name[sizeof(sentence.name) - 1] = '\0';
+    return &sentence;
+}
+
+static sfx_t* CL_SoundMessagePrecache(int index)
+{
+    return index >= 0 && index < static_cast<int>(ARRAYSIZE(cl.sound_precache)) ? cl.sound_precache[index] : nullptr;
+}
+
 void CL_ParseBaseline()
 {
 	delta_t** ppentity = DELTA_LookupRegistration( const_cast<char*>( "entity_state_t" ) );
 	delta_t** ppplayer = DELTA_LookupRegistration( const_cast<char*>( "entity_state_player_t" ) );
 	delta_t** ppcustom = DELTA_LookupRegistration( const_cast<char*>( "custom_entity_state_t" ) );
-#if defined( _WIN32 )
-	ASSERT_AT( ppentity && *ppentity && ppcustom && *ppcustom && ppplayer && *ppplayer, 2401 );
-#endif
 	entity_state_t nullstate;
 	Q_memset( &nullstate, 0, sizeof( nullstate ) );
 	MSG_StartBitReading( &net_message );
@@ -271,7 +289,7 @@ void CL_ParseBaseline()
 	SetLoadingProgressBarStatusText( "#GameUI_ParseBaseline" );
 	cl.highentity = 0;
 	cl_entity_t* entity = nullptr;
-	while ( MSG_PeekBits( BASELINE_TERMINATOR_BITS ) != BASELINE_TERMINATOR )
+	while ( MSG_PeekBits( BASELINE_TERMINATOR_BITS ) != BASELINE_TERMINATOR && !msg_badread )
 	{
 		int index = static_cast<int>( MSG_ReadBits( BASELINE_ENTITY_INDEX_BITS ) );
 		if ( index > cl.highentity )
@@ -423,6 +441,10 @@ bool DispatchUserMsg( int messageId )
 			message->iMsg, size, USER_MESSAGE_DATA_BYTES );
 	}
 	MSG_ReadBuf( size, buffer );
+    if ( msg_badread )
+    {
+        return serverForm;
+    }
 	if ( message->pfn )
 	{
 		if ( Q_strcasecmp( message->szName, "WeaponList" ) != 0 || size <= WEAPON_LIST_MESSAGE_MAX_BYTES
@@ -663,6 +685,10 @@ void CL_UpdateUserinfo()
 	int index = MSG_ReadByte();
 	if ( index >= MAX_CLIENTS )
 		Host_EndGame( "CL_ParseServerMessage: svc_updateuserinfo > MAX_CLIENTS" );
+    if ( index < 0 )
+    {
+        return;
+    }
 	player_info_t* player = &cl.players[index];
 	player->userid = MSG_ReadLong();
 	Q_strncpy( player->userinfo, MSG_ReadString(), sizeof( player->userinfo ) - 1 );
@@ -737,12 +763,11 @@ void CL_ParseStaticSound()
 	sfx_t* sound;
 	if ( flags & SND_SENTENCE )
 	{
-		_snprintf( sentence.name, sizeof( sentence.name ), "!%s", rgpszrawsentence[soundIndex] );
-		sound = &sentence;
+		sound = CL_SoundMessageSentence( sentence, soundIndex );
 	}
 	else
 	{
-		sound = cl.sound_precache[soundIndex];
+		sound = CL_SoundMessagePrecache( soundIndex );
 	}
 	S_StartStaticSound( entity, CHAN_STATIC, sound, origin, volume, attenuation, flags, pitch );
 }
@@ -870,6 +895,11 @@ void CL_Parse_DeltaDescription()
 	}
 	( *description )->pdd = fields;
 	MSG_EndBitReading( &net_message );
+    if ( !Q_strcasecmp( name, "usercmd_t" ) && !DELTA_IsValidUsercmdDescription( **description ) )
+    {
+        DELTA_FreeDescription( description );
+        Host_Error( "CL_Parse_DeltaDescription:  Invalid usercmd_t description\n" );
+    }
 }
 
 void CL_ShutDownUsrMessages()
@@ -974,6 +1004,10 @@ qboolean CL_CheckFile( sizebuf_t* message, char* source, int advertisedSize )
 void CL_BatchResourceRequest()
 {
 	constexpr int RESOURCE_BATCH_BYTES = 65536;
+    // The opcode, "dlfile ", a "sound/" prefix, the longest resource name and the terminator, rounded up.
+    constexpr int RESOURCE_REQUEST_BYTES = 128;
+    static_assert(sizeof(resource_t::szFileName) + sizeof("dlfile sound/") + 1 <= RESOURCE_REQUEST_BYTES);
+    static_assert(MD5_DIGEST_BYTES * 2 + sizeof("dlfile !MD5") + 1 <= RESOURCE_REQUEST_BYTES);
 	constexpr int DOWNLOAD_COMMAND_FILENAME_BYTES = 256;
 	byte data[RESOURCE_BATCH_BYTES];
 	sizebuf_t message;
@@ -983,6 +1017,7 @@ void CL_BatchResourceRequest()
 	message.maxsize = sizeof( data );
 	message.cursize = 0;
 	CL_HTTPStop_f();
+    bool requestsQueued = false;
 	resource_t* resource = cl.resourcesneeded.pNext;
 	while ( resource && resource != &cl.resourcesneeded )
 	{
@@ -994,7 +1029,7 @@ void CL_BatchResourceRequest()
 			Con_Printf( "Skipping in game download of %s\n", resource->szFileName );
 			CL_MoveToOnHandList( resource );
 		}
-		else if ( !IsSafeFileToDownload( resource->szFileName ) )
+		else if ( !IsSafeFileToDownload( resource->szFileName ) || download_names::IsStartupSequenceFile( resource->szFileName ) )
 		{
 			CL_RemoveFromResourceList( resource );
 			Con_Printf( "Invalid file type...skipping download of %s\n", resource->szFileName );
@@ -1002,6 +1037,15 @@ void CL_BatchResourceRequest()
 		}
 		else
 		{
+            if ( message.cursize > message.maxsize - RESOURCE_REQUEST_BYTES )
+            {
+                if ( !cls.passive )
+                {
+                    Netchan_CreateFragments( false, &cls.netchan, &message );
+                }
+                message.cursize = 0;
+                requestsQueued = true;
+            }
 			qboolean onHand = false;
 			switch ( resource->type )
 			{
@@ -1049,7 +1093,7 @@ void CL_BatchResourceRequest()
 	}
 	if ( cls.state == ca_disconnected )
 		return;
-	if ( !message.cursize && CL_PrecacheResources() )
+	if ( !message.cursize && !requestsQueued && CL_PrecacheResources() )
 		CL_RegisterResources( &message );
 	if ( !cls.passive )
 	{
@@ -1152,12 +1196,14 @@ void CL_ParseServerInfo()
 	//  the client is probably cheating.
 	cl.serverCRC = MSG_ReadLong();
 	MSG_ReadBuf( sizeof( cl.clientdllmd5 ), cl.clientdllmd5 );
-	cl.maxclients = MSG_ReadByte();
-	if ( cl.maxclients < 1 || cl.maxclients > MAX_CLIENTS )
+	const int maxClients = MSG_ReadByte();
+	if ( maxClients < 1 || maxClients > MAX_CLIENTS )
 	{
-		Con_Printf( "Bad maxclients (%u) from server\n", cl.maxclients );
+		Con_Printf( "Bad maxclients (%i) from server\n", maxClients );
+		Host_EndGame( "Bad maxclients (%i) from server\n", maxClients );
 		return;
 	}
+	cl.maxclients = maxClients;
 	Cvar_SetValue( const_cast<char*>( "r_decals" ), cl.maxclients > 1 ? mp_decals.value : sp_decals.value );
 	R_ForceCVars( cl.maxclients > 1 );
 	if ( cl_entities )
@@ -1167,7 +1213,14 @@ void CL_ParseServerInfo()
 	}
 	R_DestroyObjects();
 	CL_ReallocateDynamicData( cl.maxclients );
-	cl.playernum = MSG_ReadByte();
+	const int playerNumber = MSG_ReadByte();
+	if ( playerNumber < 0 || playerNumber >= MAX_CLIENTS )
+	{
+		Con_Printf( "Bad player number (%i) from server\n", playerNumber );
+		Host_EndGame( "Bad player number (%i) from server\n", playerNumber );
+		return;
+	}
+	cl.playernum = playerNumber;
 	COM_UnMunge3(
 		reinterpret_cast<byte*>( &cl.serverCRC ), sizeof( cl.serverCRC ), static_cast<byte>( ~cl.playernum ) );
 	for ( int i = 0; i < MAX_CLIENTS; ++i )
@@ -1186,7 +1239,7 @@ void CL_ParseServerInfo()
 	Q_strncpy( cl.levelname, MSG_ReadString(), sizeof( cl.levelname ) - 1 );
 	cl.levelname[sizeof( cl.levelname ) - 1] = 0;
 	MSG_SkipString();
-	char mapName[MAX_PATH];
+	char mapName[MAX_PATH] = {};
 	COM_FileBase( cl.levelname, mapName );
 	if ( cl.maxclients > 1 )
 	{
@@ -1234,10 +1287,13 @@ void CL_ParseConsistencyInfo()
 	constexpr int CONSISTENCY_INDEX_BITS = 10;
 	if ( fs_startup_timings.value != 0.0f )
 		AddStartupTiming( "begin CL_ParseConsistencyInfo()" );
+    // The list outlives the resources it names: an unsafe resource is freed before the reply is built.
+    static char consistencyNames[MAX_CONSISTENCY_FILES][sizeof(resource_t::szFileName)];
 	byte nullBuffer[sizeof( resource_t::rguc_reserved )] = {};
 	resource_t* resource = cl.resourcesneeded.pNext;
 	resource_t* previousResource = nullptr;
 	std::uint32_t previousIndex = 0;
+    cl.num_consistency = 0;
 	cl.need_force_consistency_response = MSG_ReadBits( 1 ) != 0;
 	if ( !cl.need_force_consistency_response )
 		return;
@@ -1262,9 +1318,11 @@ void CL_ParseConsistencyInfo()
 			Mod_NeedCRC( resource->szFileName, true );
 		if ( cl.num_consistency >= MAX_CONSISTENCY_FILES )
 			Host_Error( "Consistency:  server sent too many filenames\n" );
+        char* name = consistencyNames[cl.num_consistency];
+        Q_memcpy( name, resource->szFileName, sizeof( consistencyNames[0] ) );
 		consistency_t& consistency = cl.consistency_list[cl.num_consistency++];
 		Q_memset( &consistency, 0, sizeof( consistency ) );
-		consistency.filename = resource->szFileName;
+		consistency.filename = name;
 		consistency.orig_index = static_cast<int>( index );
 		consistency.issound = resource->type == t_sound;
 		consistency.value = 0;
@@ -1450,6 +1508,9 @@ void CL_SendConsistencyInfo( sizebuf_t* message )
 	MSG_WriteByte( message, clc_fileconsistency );
 	int lengthPosition = message->cursize;
 	MSG_WriteShort( message, 0 );
+    // A missing file leaves the digest alone and repeats the hash of the previous file. Server-side file checkers
+    // recognise missing files by that repetition, so the digest must not be reset for every file.
+    byte digest[MD5_DIGEST_BYTES] = {};
 	MSG_StartBitWriting( message );
 	for ( int i = 0; i < cl.num_consistency; ++i )
 	{
@@ -1485,7 +1546,6 @@ void CL_SendConsistencyInfo( sizebuf_t* message )
 		{
 		case force_exactfile:
 		{
-			byte digest[MD5_DIGEST_BYTES];
 			MD5_Hash_File( digest, filename, false, false, nullptr );
 			std::uint32_t hash;
 			Q_memcpy( &hash, digest, sizeof( hash ) );
@@ -1613,14 +1673,12 @@ void CL_Parse_Sound()
 	sfx_t* sound;
 	if ( flags & SND_SENTENCE )
 	{
-		if ( soundIndex >= MAX_SENTENCES )
-			_snprintf( sentence.name, sizeof( sentence.name ), "!#%d", soundIndex - MAX_SENTENCES );
-		else
-			_snprintf( sentence.name, sizeof( sentence.name ), "!%s", rgpszrawsentence[soundIndex] );
-		sound = &sentence;
+		sound = CL_SoundMessageSentence( sentence, soundIndex );
 	}
 	else
-		sound = cl.sound_precache[soundIndex];
+	{
+		sound = CL_SoundMessagePrecache( soundIndex );
+	}
 	if ( channel == CHAN_STATIC )
 		S_StartStaticSound( entity, channel, sound, origin, volume, attenuation, flags, pitch );
 	else

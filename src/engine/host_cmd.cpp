@@ -103,7 +103,7 @@ qboolean noclip_anglehack;
 
 cvar_t gHostMap = { "HostMap", "C1A0" };
 cvar_t voice_recordtofile = { "voice_recordtofile", "0" };
-cvar_t voice_inputfromfile = { "voice_inputfromfile", "0" };
+cvar_t voice_inputfromfile = { "voice_inputfromfile", "0", FCVAR_FILTERSTUFFTEXT };
 
 void Host_SavegameComment( char* buffer, int bufferSize );
 SV_SAVEGAMECOMMENT_FUNC g_pSaveGameCommentFunc = Host_SavegameComment;
@@ -261,6 +261,7 @@ void Host_Status_Printf( qboolean conprint, qboolean log, const char* fmt, ... )
 	va_start( argptr, fmt );
 	_vsnprintf( string, sizeof( string ), fmt, argptr );
 	va_end( argptr );
+    string[sizeof( string ) - 1] = '\0';
 
 	if ( conprint )
 		Con_Printf( "%s", string );
@@ -300,7 +301,7 @@ void Host_Status_f()
 		conprint = FALSE;
 	}
 
-	if ( Cmd_Argc() == 2 && !Q_strcasecmp( Cmd_Argv( 1 ), "log" ) )
+	if ( cmd_source == src_command && Cmd_Argc() == 2 && !Q_strcasecmp( Cmd_Argv( 1 ), "log" ) )
 	{
 		RemoveStatusLog();
 		log = TRUE;
@@ -502,6 +503,22 @@ static bool Host_AppendPostRestartArgs( const char* args, const char* value )
 	return true;
 }
 
+// The name comes from a remote redirect or a link as well as from the player, and the launcher parses it as part of a
+// command line. Returns an empty string for a name that is not a plain host name or address.
+static std::string Host_RestartServerName( const char* serverName )
+{
+    constexpr char SERVER_NAME_CHARACTERS[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-";
+    constexpr char WHITESPACE[] = " \t\r\n";
+    std::string name = serverName;
+    name.erase( 0, name.find_first_not_of( WHITESPACE ) );
+    name.erase( name.find_last_not_of( WHITESPACE ) + 1 );
+    if ( name.find_first_not_of( SERVER_NAME_CHARACTERS ) != std::string::npos ) {
+        name.clear();
+    }
+    return name;
+}
+
 void Host_Quit_Restart_f()
 {
 #if defined(__APPLE__)
@@ -512,12 +529,14 @@ void Host_Quit_Restart_f()
 
 	if ( !sv.active && cls.state == ca_active && cls.trueaddress[0] && g_pPostRestartCmdLineArgs )
 	{
+        const std::string serverName = Host_RestartServerName( cls.servername );
+        if ( !serverName.empty() ) {
 #if defined(__APPLE__)
-        resumeCommands = " +connect ";
-        resumeCommands += cls.servername;
+            resumeCommands = " +connect " + serverName;
 #else
-		Host_AppendPostRestartArgs( " +connect ", cls.servername );
+            Host_AppendPostRestartArgs( " +connect ", serverName.c_str() );
 #endif
+        }
 	}
 
 	if ( sv.active && svs.maxclients == 1 && cls.state == ca_active && g_pPostRestartCmdLineArgs )
@@ -753,7 +772,7 @@ void Host_InitCommands()
 	Cmd_AddCommand( "demos", Host_Demos_f );
 	Cmd_AddCommand( "stopdemo", Host_Stopdemo_f );
 	Cmd_AddCommandWithFlags( "setinfo", Host_SetInfo_f, CMD_FLAG_FILTERED );
-	Cmd_AddCommand( "fullinfo", Host_FullInfo_f );
+    Cmd_AddCommandWithFlags( "fullinfo", Host_FullInfo_f, CMD_FLAG_FILTERED );
 	Cmd_AddCommand( "god", Host_God_f );
 	Cmd_AddCommand( "notarget", Host_Notarget_f );
 	Cmd_AddCommand( "fly", Host_Fly_f );
@@ -865,6 +884,7 @@ void Host_ClearSaveDirectory()
 		for ( pfn = Sys_FindFirstPathID( szName, "GAMECONFIG" ); pfn; pfn = Sys_FindNext( NULL ) )
 		{
 			_snprintf( szName, sizeof( szName ), "%s%s", Host_SaveGameDirectory(), pfn );
+            szName[sizeof( szName ) - 1] = '\0';
 			FS_RemoveFile( szName, "GAMECONFIG" );
 		}
 	}
@@ -983,7 +1003,7 @@ void Host_Status_Formatted_f()
 		conprint = FALSE;
 	}
 
-	if ( Cmd_Argc() == 2 && !Q_strcasecmp( Cmd_Argv( 1 ), "log" ) )
+	if ( cmd_source == src_command && Cmd_Argc() == 2 && !Q_strcasecmp( Cmd_Argv( 1 ), "log" ) )
 	{
 		RemoveStatusLog();
 		log = TRUE;
@@ -1116,6 +1136,14 @@ void Host_Kill_f()
 	}
 }
 
+static void Host_BroadcastPauseState()
+{
+    constexpr int PAUSE_MESSAGE_BYTES = 2;
+    SV_ReserveReliableDatagram( PAUSE_MESSAGE_BYTES );
+    MSG_WriteByte( &sv.reliable_datagram, svc_setpause );
+    MSG_WriteByte( &sv.reliable_datagram, sv.paused );
+}
+
 void Host_TogglePause_f()
 {
 	if ( cmd_source == src_command )
@@ -1130,6 +1158,23 @@ void Host_TogglePause_f()
 	}
 	else
 	{
+        // Each toggle goes to every client, so a flood of them would overflow the reliable channels.
+        // Quick presses of the key still work: a player has a few toggles in hand and earns one back every second.
+        if ( svs.maxclients > 1 ) {
+            constexpr double PAUSE_INTERVAL_SECONDS = 1.0;
+            constexpr double PAUSE_BURST_SECONDS = 4 * PAUSE_INTERVAL_SECONDS;
+            static double usedUntilTime[MAX_CLIENTS];
+            double& usedUntil = usedUntilTime[host_client - svs.clients];
+            if ( usedUntil < realtime || usedUntil > realtime + PAUSE_BURST_SECONDS ) {
+                usedUntil = realtime;
+            }
+            if ( usedUntil + PAUSE_INTERVAL_SECONDS > realtime + PAUSE_BURST_SECONDS ) {
+                SV_ClientPrintf( "Wait a moment before pausing again.\n" );
+                return;
+            }
+            usedUntil += PAUSE_INTERVAL_SECONDS;
+        }
+
 		sv.paused ^= 1;
 
 		if ( sv.paused )
@@ -1138,8 +1183,7 @@ void Host_TogglePause_f()
 			SV_BroadcastPrintf( "%s unpaused the game\n", CseStringAddress(pr_strings, sv_player->v.netname) );
 
 		// send notification to all clients
-		MSG_WriteByte( &sv.reliable_datagram, svc_setpause );
-		MSG_WriteByte( &sv.reliable_datagram, sv.paused );
+        Host_BroadcastPauseState();
 	}
 
 	Steam_UpdateRichPresence();
@@ -1167,8 +1211,7 @@ void Host_Pause_f()
 	Steam_UpdateRichPresence();
 	sv.paused = TRUE;
 	// send notification to all clients
-	MSG_WriteByte( &sv.reliable_datagram, svc_setpause );
-	MSG_WriteByte( &sv.reliable_datagram, sv.paused );
+    Host_BroadcastPauseState();
 	Steam_UpdateRichPresence();
 }
 
@@ -1188,8 +1231,7 @@ void Host_Unpause_f()
 
 	Steam_UpdateRichPresence();
 	sv.paused = FALSE;
-	MSG_WriteByte( &sv.reliable_datagram, svc_setpause );
-	MSG_WriteByte( &sv.reliable_datagram, sv.paused );
+    Host_BroadcastPauseState();
 	Steam_UpdateRichPresence();
 }
 
@@ -1350,6 +1392,7 @@ const char* Host_FindRecentSave( char* pNameBuf, int nameBufSize )
 		if ( Q_strlen( findfn ) && Q_strcasecmp( findfn, "HLSave.sav" ) )
 		{
 			_snprintf( szPath, sizeof( szPath ), "%s%s", Host_SaveGameDirectory(), findfn );
+            szPath[sizeof( szPath ) - 1] = '\0';
 
 			int ft = FS_GetFileTime( szPath );
 			if ( ft > 0 && ( !found || newest < ft ) )
@@ -1516,22 +1559,11 @@ int Host_LoadWithFailurePolicy(const char *pName, HostLoadFailurePolicy failureP
 
 		while ( *p && isdigit( (signed char)*p ) )
 		{
-            if (digits == static_cast<int>(sizeof(number))) {
-#if defined(_WIN32)
-                __fastfail(FAST_FAIL_RANGE_CHECK_FAILURE);
-#else
-                std::abort();
-#endif
+            if (digits == static_cast<int>(sizeof(number)) - 1) {
+                return 0;
             }
 			number[digits++] = *p++;
 		}
-        if (digits == static_cast<int>(sizeof(number))) {
-#if defined(_WIN32)
-            __fastfail(FAST_FAIL_RANGE_CHECK_FAILURE);
-#else
-            std::abort();
-#endif
-        }
 		number[digits] = '\0';
 
 		int slot = Q_atoi( number );
@@ -1602,6 +1634,7 @@ int Host_LoadWithFailurePolicy(const char *pName, HostLoadFailurePolicy failureP
 	}
 
 	_snprintf( name, sizeof( name ), "map %s\n", gameHeader.mapName );
+    name[sizeof( name ) - 1] = '\0';
 	CL_Disconnect();
     if (!Host_Map(FALSE, name, gameHeader.mapName, TRUE)) {
         if (failurePolicy == HostLoadFailurePolicy::Disconnect) {
@@ -1926,6 +1959,7 @@ void EntityPatchRead( SAVERESTOREDATA* pSaveData, const char* level )
 	FileHandle_t pFile;
 
 	_snprintf( name, sizeof( name ), "%s%s.HL3", Host_SaveGameDirectory(), level );
+    name[sizeof( name ) - 1] = '\0';
 	COM_FixSlashes( name );
 
 	pFile = FS_OpenPathID( name, "rb", "GAMECONFIG" );
@@ -2689,6 +2723,7 @@ SAVERESTOREDATA* SaveGamestate()
 	pSaveData = SaveInit( 0 );
 
 	_snprintf( name, sizeof( name ), "%s%s.HL1", Host_SaveGameDirectory(), sv.name );
+    name[sizeof( name ) - 1] = '\0';
 	COM_FixSlashes( name );
 
 	// Build the adjacent map list (after entity table build by game in presave)
@@ -2844,6 +2879,7 @@ SAVERESTOREDATA* SaveGamestate()
     }
 
 	_snprintf( name, sizeof( name ), "%s%s.HL2", Host_SaveGameDirectory(), sv.name );
+    name[sizeof( name ) - 1] = '\0';
 	COM_FixSlashes( name );
 	CL_Save( name );
 
@@ -3276,6 +3312,7 @@ void Host_NextDemo()
 	}
 
 	_snprintf( str, sizeof( str ), "playdemo %s\n", cls.demos[cls.demonum] );
+    str[sizeof( str ) - 1] = '\0';
 	Cbuf_InsertText( str );
 	cls.demonum++;
 }
@@ -3393,10 +3430,14 @@ static void Host_BroadcastServerSay()
 		p[Q_strlen( p ) - 1] = '\0';
 	}
 
-	_snprintf( text, sizeof( text ), "%c<%s> ", 1, Cvar_VariableString( "hostname" ) );
+    // A long hostname leaves room for the longest message and its line end.
+    constexpr int MAX_SAY_CHARACTERS = 63;
+    constexpr int SAY_DECORATION_BYTES = sizeof( "\1<> \n" );
+    constexpr int MAX_HOSTNAME_CHARACTERS = (int)sizeof( text ) - MAX_SAY_CHARACTERS - SAY_DECORATION_BYTES;
+    snprintf( text, sizeof( text ), "%c<%.*s> ", 1, MAX_HOSTNAME_CHARACTERS, Cvar_VariableString( "hostname" ) );
 
-	if ( Q_strlen( p ) > 63 )
-		p[63] = '\0';
+	if ( Q_strlen( p ) > MAX_SAY_CHARACTERS )
+		p[MAX_SAY_CHARACTERS] = '\0';
 
 	j = (int)sizeof( text ) - 2 - Q_strlen( text ); // -2 for /n and null terminator
 	if ( Q_strlen( p ) > j )
@@ -3462,6 +3503,7 @@ void Host_Tell_f()
 		return;
 
 	_snprintf( text, sizeof( text ), "%s TELL: ", host_client->name );
+    text[sizeof( text ) - 1] = '\0';
 
 	// remove quotes if present
 	if ( *p == '"' )
@@ -3755,6 +3797,7 @@ void Host_SaveAgeList( const char* pName, int count )
 	char oldName[MAX_PATH];
 
 	_snprintf( newName, sizeof( newName ), "%s%s%02d.sav", Host_SaveGameDirectory(), pName, count );
+    newName[sizeof( newName ) - 1] = '\0';
 	COM_FixSlashes( newName );
 	FS_RemoveFile( newName, "GAMECONFIG" );
 
@@ -3764,9 +3807,11 @@ void Host_SaveAgeList( const char* pName, int count )
 			_snprintf( oldName, sizeof( oldName ), "%s%s.sav", Host_SaveGameDirectory(), pName );
 		else
 			_snprintf( oldName, sizeof( oldName ), "%s%s%02d.sav", Host_SaveGameDirectory(), pName, count - 1 );
+        oldName[sizeof( oldName ) - 1] = '\0';
 		COM_FixSlashes( oldName );
 
 		_snprintf( newName, sizeof( newName ), "%s%s%02d.sav", Host_SaveGameDirectory(), pName, count );
+        newName[sizeof( newName ) - 1] = '\0';
 		COM_FixSlashes( newName );
 
 		FS_Rename( oldName, newName );
@@ -3845,6 +3890,7 @@ int SaveGameSlot( const char* pSaveName, const char* pSaveComment )
 		pSaveData->size -= pSaveData->tokenSize;
 
 	_snprintf( name, sizeof( name ) - 4, "%s%s", Host_SaveGameDirectory(), pSaveName );
+    name[sizeof( name ) - 5] = '\0';
 	COM_DefaultExtension( name, ".sav" );
 	COM_FixSlashes( name );
 	Con_DPrintf( "Saving game to %s...\n", name );

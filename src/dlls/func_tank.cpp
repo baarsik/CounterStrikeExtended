@@ -165,7 +165,6 @@ TYPEDESCRIPTION	CFuncTank::m_SaveData[] =
 	DEFINE_FIELD( CFuncTank, m_iszMaster, FIELD_STRING ),
 };
 
-IMPLEMENT_SAVERESTORE( CFuncTank, CBaseEntity );
 
 static Vector gTankSpread[] =
 {
@@ -176,6 +175,9 @@ static Vector gTankSpread[] =
 	Vector( 0.25, 0.25, 0.25 ),	// extra-large cone
 };
 #define MAX_FIRING_SPREADS ARRAYSIZE(gTankSpread)
+
+IMPLEMENT_SAVERESTORE_CHECKED(CFuncTank, CBaseEntity,
+    m_spread = CheckedSavedIndex(m_spread, MAX_FIRING_SPREADS, 0))
 
 
 void CFuncTank :: Spawn( void )
@@ -196,7 +198,7 @@ void CFuncTank :: Spawn( void )
 
 	if ( m_fireRate <= 0 )
 		m_fireRate = 1;
-	if ( m_spread > MAX_FIRING_SPREADS )
+	if ( m_spread < 0 || m_spread >= MAX_FIRING_SPREADS )
 		m_spread = 0;
 
 	pev->oldorigin = pev->origin;

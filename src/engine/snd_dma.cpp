@@ -755,6 +755,24 @@ static std::uint32_t SoundProfileMilliseconds() {
 #endif
 }
 
+// Adds the text to speak as the last entry of the sentence table. The entry points into the caller's buffer, so the
+// caller must remove it before returning.
+static bool S_PushSpokenSentence(char (&name)[SOUND_SAY_BUFFER_BYTES]) {
+    if (cszrawsentences >= MAX_SENTENCES) {
+        return false;
+    }
+
+    _snprintf(name, sizeof(name), "%s %s", SOUND_CUSTOM_SENTENCE_NAME, Cmd_Argv(1));
+    name[sizeof(name) - 1] = '\0';
+    name[sizeof(SOUND_CUSTOM_SENTENCE_NAME) - 1] = '\0';
+    rgpszrawsentence[cszrawsentences++] = name;
+    return true;
+}
+
+static void S_PopSpokenSentence() {
+    rgpszrawsentence[--cszrawsentences] = nullptr;
+}
+
 void S_Say()
 {
 	static int hash = SOUND_SAY_PROFILE_ENTITY_SEED;
@@ -794,27 +812,29 @@ void S_Say()
 	// DEBUG
 
 	bool temporary = name[0] != CHAR_SENTENCE;
-	sfx_t* sound;
-	if ( temporary )
+    const bool pushed = temporary && S_PushSpokenSentence(name);
+	sfx_t* sound = nullptr;
+	if ( pushed )
 	{
-		_snprintf( name, sizeof( name ), "xxtestxx %s", Cmd_Argv( 1 ) );
-		name[sizeof( SOUND_CUSTOM_SENTENCE_NAME ) - 1] = 0;
-		rgpszrawsentence[cszrawsentences] = name;
-		++cszrawsentences;
 		sound = S_PrecacheSound( const_cast<char*>( "!xxtestxx" ) );
 	}
-	else
+	else if ( !temporary && Q_strlen( name ) < SOUND_NAME_BYTES )
 	{
 		sound = S_FindName( name, nullptr );
 	}
 	if ( !sound )
 	{
+        if (pushed) {
+            S_PopSpokenSentence();
+        }
 		Con_Printf( temporary ? "S_Say: can't cache %s\n" : "S_Say: can't find sentence name %s\n", name );
 		return;
 	}
 	S_StartDynamicSound( cl.viewentity, SOUND_SAY_OVERRIDE_CHANNEL, sound, vec3_origin, VOL_NORM, 1.0f, 0, PITCH_NORM );
-	if ( temporary )
-		rgpszrawsentence[--cszrawsentences] = nullptr;
+	if ( pushed )
+	{
+		S_PopSpokenSentence();
+	}
 }
 
 void S_Say_Reliable()
@@ -826,28 +846,30 @@ void S_Say_Reliable()
 	Q_strncpy( name, Cmd_Argv( 1 ), sizeof( name ) - 1 );
 	name[sizeof( name ) - 1] = 0;
 	bool temporary = name[0] != CHAR_SENTENCE;
-	sfx_t* sound;
-	if ( temporary )
+    const bool pushed = temporary && S_PushSpokenSentence(name);
+	sfx_t* sound = nullptr;
+	if ( pushed )
 	{
-		_snprintf( name, sizeof( name ), "xxtestxx %s", Cmd_Argv( 1 ) );
-		name[sizeof( SOUND_CUSTOM_SENTENCE_NAME ) - 1] = 0;
-		rgpszrawsentence[cszrawsentences] = name;
-		++cszrawsentences;
 		sound = S_PrecacheSound( const_cast<char*>( "!xxtestxx" ) );
 	}
-	else
+	else if ( !temporary && Q_strlen( name ) < SOUND_NAME_BYTES )
 	{
 		sound = S_FindName( name, nullptr );
 	}
 	if ( !sound )
 	{
+        if (pushed) {
+            S_PopSpokenSentence();
+        }
 		Con_Printf(
 			temporary ? "S_Say_Reliable: can't cache %s\n" : "S_Say_Reliable: can't find sentence name %s\n", name );
 		return;
 	}
 	S_StartStaticSound( cl.viewentity, CHAN_STATIC, sound, vec3_origin, VOL_NORM, 1.0f, 0, PITCH_NORM );
-	if ( temporary )
-		rgpszrawsentence[--cszrawsentences] = nullptr;
+	if ( pushed )
+	{
+		S_PopSpokenSentence();
+	}
 }
 
 void S_PrintStats()
@@ -1149,8 +1171,16 @@ void S_Update_()
     }
 #endif
 	{
-		endtime = static_cast<int>(
-			static_cast<float>( soundtime ) + static_cast<float>( shm->dmaspeed ) * _snd_mixahead.value );
+        // The mix-ahead value may be negative, not a number or too large to convert.
+        constexpr float IntegerRange = 2147483648.0f;
+        const float mixEnd =
+            static_cast<float>(soundtime) + static_cast<float>(shm->dmaspeed) * _snd_mixahead.value;
+        endtime = soundtime;
+        if (mixEnd >= IntegerRange) {
+            endtime = std::numeric_limits<int>::max();
+        } else if (mixEnd > static_cast<float>(soundtime)) {
+            endtime = static_cast<int>(mixEnd);
+        }
 		bufferSamples = shm->samples >> ( shm->channels - 1 );
 	}
 	if ( endtime - soundtime > bufferSamples )

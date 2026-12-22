@@ -113,7 +113,7 @@ private:
 	~KeyValues();
 	void RecursiveSaveToFile( IFileSystem* fileSystem, CUtlBuffer& buffer, int indent );
 	void WriteConvertedString( CUtlBuffer& buffer, const char* text );
-	void RecursiveLoadFromBuffer( char** buffer );
+	void RecursiveLoadFromBuffer( char** buffer, int depth = 0 );
 	void Init( const char* name );
 	void FreeAllocatedValue();
 	void AllocateValueBlock( int size );

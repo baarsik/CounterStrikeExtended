@@ -20,6 +20,7 @@
 
 #include "hud.h"
 #include "cl_util.h"
+#include "message_format.h"
 #include "parsemsg.h"
 #include "../public/game_controls/iviewport.h"
 #include "../public/utlvector.h"
@@ -111,25 +112,8 @@ std::wstring RenderChatSource(const ChatSource& source) {
     }
     wchar_t text[MAX_CHARS_PER_LINE]{};
     if (format == literalFormat) {
-        std::wstring expanded;
-        int sequential = 0;
-        for (std::size_t index = 0; format[index] && expanded.size() < MAX_CHARS_PER_LINE - 1; ++index) {
-            if (format[index] == L'%' && format[index + 1] == L'%') {
-                expanded += L'%';
-                ++index;
-            } else if (format[index] == L'%' && format[index + 1] == L's') {
-                index += 1;
-                int argument = sequential++;
-                if (format[index + 1] >= L'1' && format[index + 1] <= L'4') {
-                    argument = format[++index] - L'1';
-                }
-                if (argument < 4) {
-                    expanded += arguments[argument];
-                }
-            } else {
-                expanded += format[index];
-            }
-        }
+        const std::wstring expanded = cse::messageformat::Expand<wchar_t>(format, arguments,
+            cse::messageformat::Style::Localized);
         wcsncpy(text, expanded.c_str(), MAX_CHARS_PER_LINE - 1);
     } else {
         vgui2::localize()->ConstructString(text, sizeof(text), const_cast<wchar_t*>(format), 4,
@@ -502,7 +486,7 @@ void CHudSayText::FindAudMessage( const char* text, int, int pitch )
 	while ( length < 31 && (unsigned char)( *source - 32 ) <= 'z' - 32 )
 		sentence[length++] = *source++;
 	sentence[length] = 0;
-	strcpy( found, source );
+	memmove( found, source, strlen( source ) + 1 );
 	gEngfuncs.pfnPlaySoundByNameAtPitch( sentence, 1, pitch );
 }
 
@@ -706,10 +690,12 @@ void CHudSayText::SayTextPrint( const char* text, int, int client, char* arg1, c
 			unicodeArgs[0], unicodeArgs[1], unicodeArgs[2], unicodeArgs[3] );
 	else
 	{
-		_snwprintf( finalBuffer, ARRAYSIZE( finalBuffer ), localized,
-			unicodeArgs[0], unicodeArgs[1], unicodeArgs[2], unicodeArgs[3] );
-        // A truncated result is not terminated
-        finalBuffer[ARRAYSIZE( finalBuffer ) - 1] = 0;
+		// A chat word that names a localized string brings its own specifiers into the filtered format
+		const wchar_t* const formatArguments[cse::messageformat::kMaxArguments] = { unicodeArgs[0], unicodeArgs[1],
+			unicodeArgs[2], unicodeArgs[3] };
+		const std::wstring expanded = cse::messageformat::Expand<wchar_t>( localized, formatArguments,
+			cse::messageformat::Style::Printf );
+		wcsncpy( finalBuffer, expanded.c_str(), ARRAYSIZE( finalBuffer ) - 1 );
 	}
 	g_sayTextLine[line].SetText(finalBuffer, client);
     {

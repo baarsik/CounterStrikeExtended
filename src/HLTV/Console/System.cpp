@@ -1,4 +1,5 @@
 #include "System.h"
+#include "PrintableText.h"
 #include "public/native_filesystem_module.h"
 
 #include "HLTV/common/common.h"
@@ -79,7 +80,7 @@ bool System::Init( IBaseSystem* system, int serial, char* name )
 	m_Serial = serial;
 	m_NextSerial = serial + 1;
 #if defined(_WIN32)
-	_snprintf( m_Name, sizeof( m_Name ), name ? name : "system" );
+	snprintf( m_Name, sizeof( m_Name ), "%s", name ? name : "system" );
 #else
     const char* moduleName = name != nullptr ? name : "system";
     const std::size_t moduleNameLength = strnlen(moduleName, sizeof(m_Name));
@@ -90,7 +91,7 @@ bool System::Init( IBaseSystem* system, int serial, char* name )
     std::memcpy(m_Name, moduleName, moduleNameLength + 1);
 #endif
 #if defined(_WIN32)
-	strncpy( m_BaseDir, COM_GetBaseDir(), sizeof( m_BaseDir ) );
+	snprintf( m_BaseDir, sizeof( m_BaseDir ), "%s", COM_GetBaseDir() );
 #else
     const char* baseDirectory = COM_GetBaseDir();
     if (!*baseDirectory) {
@@ -584,6 +585,7 @@ void System::Printf( char* format, ... )
 	_vsnprintf( text, sizeof( text ), format, args );
 	text[sizeof( text ) - 1] = 0;
 	va_end( args );
+    ReplaceControlCharacters(text);
 
 	if ( m_LogFile )
 		m_FileSystem->Write( text, (int)strlen( text ), m_LogFile );
@@ -603,6 +605,7 @@ void System::DPrintf( char* format, ... )
 	_vsnprintf( text, sizeof( text ), format, args );
 	text[sizeof( text ) - 1] = 0;
 	va_end( args );
+    ReplaceControlCharacters(text);
 
 	if ( m_LogFile )
 		m_FileSystem->Write( text, (int)strlen( text ), m_LogFile );
@@ -645,6 +648,10 @@ unsigned char* System::LoadFile( const char* name, int* length )
 
 	m_FileSystem->Seek( file, 0, FILESYSTEM_SEEK_TAIL );
 	int size = m_FileSystem->Tell( file );
+    if (size < 0) {
+        m_FileSystem->Close(file);
+        return NULL;
+    }
 	unsigned char* buffer = (unsigned char*)malloc( size + 1 );
 	if ( !buffer )
 	{
@@ -875,7 +882,7 @@ ISystemModule* System::GetModule( char* interfaceName, char* libraryName, char* 
 			return NULL;
 		}
 
-		_snprintf( library->name, sizeof( library->name ), "%s.dll", filename );
+		snprintf( library->name, sizeof( library->name ), "%s.dll", filename );
 #if defined(_WIN32)
 		library->module = Sys_LoadModule( library->name );
 #else

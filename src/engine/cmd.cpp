@@ -383,6 +383,11 @@ void Cmd_ExecuteStringWithPrivilegeCheck( const char* text, cmd_source_t src, qb
 		return;
 	}
 
+    // Aliases, cvars and forwarding belong to the local console, never to a remote client.
+    if ( src == src_client ) {
+        return;
+    }
+
 	// check alias
 	for ( a = cmd_alias; a; a = a->next )
 	{

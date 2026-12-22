@@ -210,6 +210,7 @@ int CHudTextMessage::MsgFunc_TextMsg( const char *pszName, int iSize, void *pbuf
     }
 	char *psz = szBuf[5];
     const char* formatSources[]{szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4]};
+    const char* const arguments[HudTextArguments]{szBuf[1], szBuf[2], szBuf[3], szBuf[4]};
 
 	if ( gViewPort && gViewPort->AllowedToPrintText() == FALSE )
 		return 1;
@@ -217,7 +218,7 @@ int CHudTextMessage::MsgFunc_TextMsg( const char *pszName, int iSize, void *pbuf
 	switch ( msg_dest )
 	{
 	case HUD_PRINTCENTER:
-        safe_sprintf(psz, MSG_BUF_SIZE, szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4]);
+        FormatHudText(psz, MSG_BUF_SIZE, szBuf[0], arguments);
         FinishHudText(psz, formatSources);
         m_hasCenterSource = false;
         for (int index = 0; index < 5; ++index) {
@@ -233,13 +234,13 @@ int CHudTextMessage::MsgFunc_TextMsg( const char *pszName, int iSize, void *pbuf
 
 	case HUD_PRINTNOTIFY:
 		psz[0] = 1;  // mark this message to go into the notify buffer
-        safe_sprintf(psz + 1, MSG_BUF_SIZE - 1, szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4]);
+        FormatHudText(psz + 1, MSG_BUF_SIZE - 1, szBuf[0], arguments);
         FinishHudText(psz + 1, formatSources);
 		ConsolePrint( ConvertCRtoNL( psz ) );
 		break;
 
 	case HUD_PRINTTALK:
-        safe_sprintf(psz, MSG_BUF_SIZE, szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4]);
+        FormatHudText(psz, MSG_BUF_SIZE, szBuf[0], arguments);
         FinishHudText(psz, formatSources);
 		        {
             auto source = std::make_shared<HudTextSource>();
@@ -252,7 +253,7 @@ int CHudTextMessage::MsgFunc_TextMsg( const char *pszName, int iSize, void *pbuf
 		break;
 
 	case HUD_PRINTCONSOLE:
-        safe_sprintf(psz, MSG_BUF_SIZE, szBuf[0], szBuf[1], szBuf[2], szBuf[3], szBuf[4]);
+        FormatHudText(psz, MSG_BUF_SIZE, szBuf[0], arguments);
         FinishHudText(psz, formatSources);
 		ConsolePrint( ConvertCRtoNL( psz ) );
 		break;
@@ -300,8 +301,8 @@ void CHudTextMessage::RefreshLanguage() {
     }
     constexpr int CenterMessageBytes = 128; // Existing TextMsg display capacity.
     char replacement[CenterMessageBytes];
-    safe_sprintf(replacement, sizeof(replacement), values[0].c_str(), values[1].c_str(),
-        values[2].c_str(), values[3].c_str(), values[4].c_str());
+    FormatHudText(replacement, sizeof(replacement), values[0].c_str(), {values[1].c_str(), values[2].c_str(),
+        values[3].c_str(), values[4].c_str()});
     const char* sources[]{values[0].c_str(), values[1].c_str(), values[2].c_str(), values[3].c_str(),
         values[4].c_str()};
     FinishHudText(replacement, sources);

@@ -431,6 +431,7 @@ void ApplyGameDirectory( char* executablePath )
 	if ( game != NULL )
 	{
 		strncpy( com_gamedir, game, GAME_DIRECTORY_LENGTH );
+        com_gamedir[GAME_DIRECTORY_LENGTH - 1] = '\0';
 	}
 	else
 	{
@@ -484,6 +485,7 @@ CSysModule* Sys_LoadModule( const char* moduleName )
 	{
 		char retryName[MODULE_RETRY_LENGTH];
 		_snprintf( retryName, sizeof( retryName ), "%s.dll", moduleName );
+        retryName[sizeof( retryName ) - 1] = '\0';
 		loaded = LoadModuleHandle( retryName );
 	}
 

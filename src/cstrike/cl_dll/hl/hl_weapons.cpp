@@ -96,10 +96,10 @@ void AlertMessage( ALERT_TYPE type, char* format, ... )
 	static char buffer[1024];
 	va_list args;
 	va_start( args, format );
-	vsprintf( buffer, format, args );
+    vsnprintf( buffer, sizeof( buffer ), format, args );
 	va_end( args );
 	gEngfuncs.Con_Printf( "cl:  " );
-	gEngfuncs.Con_Printf( buffer );
+    gEngfuncs.Con_Printf( "%s", buffer );
 }
 
 void HUD_PrepEntity( CBaseEntity* entity, CBasePlayer* owner )
@@ -806,7 +806,7 @@ void HUD_WeaponsPostThink( local_state_s* from, local_state_s* to, usercmd_t* cm
 
 	// Assume that we are not going to switch weapons
 	to->client.m_iId = from->client.m_iId;
-	if ( cmd->weaponselect && player.pev->deadflag != DEAD_DISCARDBODY &&
+    if ( cmd->weaponselect && cmd->weaponselect < ARRAYSIZE( g_pWpns ) && player.pev->deadflag != DEAD_DISCARDBODY &&
 		cmd->weaponselect == from->weapondata[cmd->weaponselect].m_iId )
 	{
 		CBasePlayerWeapon* next = g_pWpns[cmd->weaponselect];

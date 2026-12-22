@@ -16,7 +16,11 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/ext
 add_library(wide_core STATIC "${CSE_ROOT}/src/common/legacy_wide_format.cpp")
 target_include_directories(wide_core PUBLIC "${CSE_ROOT}/src/common")
 add_executable(chat_controls chat_controls.cpp)
-target_include_directories(chat_controls PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/extracted")
+# The client builds these callers as C++17.
+target_compile_features(chat_controls PRIVATE cxx_std_17)
+set_target_properties(chat_controls PROPERTIES CXX_STANDARD 17)
+target_include_directories(chat_controls PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/extracted"
+    "${CSE_CALLER_INPUT_ROOT}/src/cstrike/cl_dll")
 target_link_libraries(chat_controls PRIVATE wide_core)
 add_executable(alias_controls alias_controls.cpp)
 target_include_directories(alias_controls PRIVATE "${CSE_CALLER_INPUT_ROOT}/src/public")

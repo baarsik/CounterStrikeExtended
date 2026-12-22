@@ -268,8 +268,10 @@ void CEnvironment::UpdateGrass( void )
 			char textureName[64], materialName[64];
 			strcpy( textureName, texture );
 			char* name = textureName;
-			if ( *name == '+' || *name == '-' )
+            if ( ( *name == '+' || *name == '-' ) && name[1] )
+            {
 				name += 2;
+            }
 			if ( *name == '~' || *name == '{' || *name == ' ' || *name == '!' )
 				++name;
 			strcpy( materialName, name );
