@@ -38,6 +38,10 @@ void ClearBackendSurfaceMeshes();
 bool SubmitBackendQuad(const std::array<float, 4>& bounds, const std::array<float, 4>& uv);
 bool SubmitBackendSurface(const void* identity, const float* vertices, std::size_t count, std::size_t stride,
     float scroll, bool detail);
+// Ripples the texture per pixel in the following draws, whose coordinates count water tiles. The phase is in radians.
+// Returns false on OpenGL, where the caller moves the coordinates itself.
+bool BeginBackendWater(float phase);
+void EndBackendWater();
 constexpr unsigned kDefaultSceneSamples = 4;
 constexpr unsigned kSingleSceneSample = 1;
 // Makes a renderer active on a window. OpenGL only becomes the active renderer, since its context belongs to the

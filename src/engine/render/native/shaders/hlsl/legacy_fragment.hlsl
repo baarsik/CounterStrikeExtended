@@ -1,5 +1,6 @@
 // Fragment shaders of the legacy scene. Shaders without an alpha test cannot discard, which keeps early depth
-// testing. Only the variants with software borders pay for GL_CLAMP.
+// testing. Only the variants with software borders pay for GL_CLAMP. The coverage variants replace the alpha test of
+// opaque surfaces in multisampled scenes.
 #include "legacy_types.hlsli"
 #include "legacy_border.hlsli"
 #include "../shared/compare.h"
@@ -64,6 +65,14 @@ void DiscardFailedAlpha(float alpha) {
     }
 }
 
+float4 CoverageResult(float4 color) {
+    const float coverage = AlphaCoverage(color.a, fwidth(color.a), constants.FogAlpha.w);
+    if (coverage <= 0.0f) {
+        discard;
+    }
+    return float4(color.rgb, coverage);
+}
+
 float4 LegacyFragment(LegacyVarying input) : SV_Target0 {
     return LegacyColor(input, true);
 }
@@ -84,6 +93,10 @@ float4 LegacyFragmentAlphaTestHardwareSampling(LegacyVarying input) : SV_Target0
     return result;
 }
 
+float4 LegacyFragmentCoverage(LegacyVarying input) : SV_Target0 {
+    return CoverageResult(LegacyColor(input, false));
+}
+
 float4 LegacySingleTextureFragment(LegacyVarying input) : SV_Target0 {
     return SingleTextureColor(input);
 }
@@ -91,5 +104,18 @@ float4 LegacySingleTextureFragment(LegacyVarying input) : SV_Target0 {
 float4 LegacySingleTextureFragmentAlphaTest(LegacyVarying input) : SV_Target0 {
     const float4 result = SingleTextureColor(input);
     DiscardFailedAlpha(result.a);
+    return result;
+}
+
+float4 LegacySingleTextureFragmentCoverage(LegacyVarying input) : SV_Target0 {
+    return CoverageResult(SingleTextureColor(input));
+}
+
+float4 LegacyWaterFragment(LegacyVarying input) : SV_Target0 {
+    input.uv0 = float4(WaterCoordinate(input.uv0.xy / input.uv0.w, constants.Unit[0].w), 0.0f, 1.0f);
+    const float4 result = SingleTextureColor(input);
+    if (constants.FogAlpha.y != 0.0f) {
+        DiscardFailedAlpha(result.a);
+    }
     return result;
 }

@@ -218,8 +218,8 @@ cse_add_driver_test(session-device COMMAND gpu_session_tests)
 cse_add_fixture(gpu_presentation_tests SOURCES presentation_tests.cpp sdl_probe.cpp LIBRARIES gpu_session)
 cse_add_driver_test(session-presentation COMMAND gpu_presentation_tests)
 cse_add_fixture(gpu_driver_tests SOURCES driver_tests.cpp sdl_probe.cpp LIBRARIES gpu_session)
-foreach(case nearest-anisotropy narrow-uploads polygon-offset radar-unclipped scene-descriptor-heaps
-    glass-descriptor-heaps scaled-blit unpresented-submissions)
+foreach(case nearest-anisotropy narrow-uploads polygon-offset masked-coverage water-ripple radar-unclipped
+    scene-descriptor-heaps glass-descriptor-heaps scaled-blit unpresented-submissions)
   cse_add_driver_test(driver-${case} COMMAND gpu_driver_tests ${case})
 endforeach()
 if(CSE_GPU_SANITIZERS)

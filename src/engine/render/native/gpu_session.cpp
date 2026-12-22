@@ -383,7 +383,11 @@ struct GpuSession::Impl {
     SDL_GPUShader* worldVertex = nullptr;
     SDL_GPUShader* singleTextureVertex = nullptr;
     SDL_GPUShader* compactSingleTextureVertex = nullptr;
-    std::array<SDL_GPUShader*, 6> fragments{};
+    // Pipeline() derives the first indices from the alpha test, software border and sampler count.
+    static constexpr std::uint32_t kCoverageFragment = 6;
+    static constexpr std::uint32_t kSingleTextureCoverageFragment = 7;
+    static constexpr std::uint32_t kWaterFragment = 8;
+    std::array<SDL_GPUShader*, 9> fragments{};
     SDL_GPUTexture* color = nullptr;
     SDL_GPUTexture* spareResolve = nullptr;
     SDL_GPUTexture* multisample = nullptr;
@@ -729,8 +733,20 @@ struct GpuSession::Impl {
             state.alphaFunction != Compare::Always;
         // The low bit selects discard support; the next bit selects software GL_CLAMP.
         const bool singleSampler = prepared.FragmentSamplerCount() == 1;
-        const auto fragmentIndex = static_cast<std::uint32_t>(alphaTest) |
+        const bool water = singleSampler && state.waterWarp;
+        // Masked world and model surfaces. The depth test leaves out 2D drawing, which keeps its exact edges, and a
+        // reference of zero is not an edge but only skips empty pixels.
+        const bool coverage = alphaTest && !blend && !softwareBorder && !water && depthTest &&
+            samples != SDL_GPU_SAMPLECOUNT_1 && draw.topology == Primitive::Triangles &&
+            (state.alphaFunction == Compare::Greater || state.alphaFunction == Compare::GreaterEqual) &&
+            state.alphaReference > 0.0f && state.alphaReference < 1.0f;
+        auto fragmentIndex = static_cast<std::uint32_t>(alphaTest) |
             (static_cast<std::uint32_t>(softwareBorder) << 1) | (static_cast<std::uint32_t>(singleSampler) << 2);
+        if (water) {
+            fragmentIndex = kWaterFragment;
+        } else if (coverage) {
+            fragmentIndex = singleSampler ? kSingleTextureCoverageFragment : kCoverageFragment;
+        }
         const bool bias = state.enabled.back() && draw.topology == Primitive::Triangles &&
             state.polygonMode[0] == PolygonMode::Fill;
         const float biasConstant = AdjustDepthBias(*traits, state.polygonOffset[1]);
@@ -816,6 +832,7 @@ struct GpuSession::Impl {
         info.rasterizer_state.depth_bias_slope_factor = state.polygonOffset[0];
         info.rasterizer_state.depth_bias_constant_factor = biasConstant;
         info.multisample_state.sample_count = samples;
+        info.multisample_state.enable_alpha_to_coverage = coverage;
         info.depth_stencil_state.enable_depth_test = depthTest;
         info.depth_stencil_state.enable_depth_write = depthTest && state.depthWrite;
         info.depth_stencil_state.compare_op = static_cast<SDL_GPUCompareOp>(
@@ -1586,11 +1603,12 @@ bool GpuSession::Initialize(Backend backend, SDL_Window* window, const GpuDevice
     state.worldVertex = state.Shader(GpuShaderId::LegacyWorldVertex);
     state.singleTextureVertex = state.Shader(GpuShaderId::LegacySingleTextureVertex);
     state.compactSingleTextureVertex = state.Shader(GpuShaderId::LegacyCompactSingleTextureVertex);
-    // Pipeline() derives this index from the alpha test, software border and sampler count.
-    constexpr std::array<GpuShaderId, 6> kFragments{{GpuShaderId::LegacyFragmentHardwareSampling,
+    // In the order of the fragment indices that Pipeline() selects.
+    constexpr std::array<GpuShaderId, 9> kFragments{{GpuShaderId::LegacyFragmentHardwareSampling,
         GpuShaderId::LegacyFragmentAlphaTestHardwareSampling, GpuShaderId::LegacyFragment,
         GpuShaderId::LegacyFragmentAlphaTest, GpuShaderId::LegacySingleTextureFragment,
-        GpuShaderId::LegacySingleTextureFragmentAlphaTest}};
+        GpuShaderId::LegacySingleTextureFragmentAlphaTest, GpuShaderId::LegacyFragmentCoverage,
+        GpuShaderId::LegacySingleTextureFragmentCoverage, GpuShaderId::LegacyWaterFragment}};
     static_assert(kFragments.size() == std::tuple_size<decltype(state.fragments)>::value, "One shader per variant");
     for (std::size_t index = 0; index < kFragments.size(); ++index) {
         state.fragments[index] = state.Shader(kFragments[index]);

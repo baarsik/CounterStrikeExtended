@@ -1128,6 +1128,10 @@ void EmitWaterPolys( msurface_t* fa, int direction )
 	else
 		scale = currententity->curstate.scale;
 
+    // The ripple turns by one radian per second. Wrapping the angle here keeps its precision late in a long map.
+    const float ripplePhase = static_cast<float>(std::fmod(cl.time, 2.0 * M_PI));
+    const bool perPixelRipple = cse::render::BeginBackendWater(ripplePhase);
+
 	for ( p = fa->polys; p; p = p->next )
 	{
 		qglBegin( GL_POLYGON );
@@ -1143,8 +1147,12 @@ void EmitWaterPolys( msurface_t* fa, int direction )
 			os = v[3];
 			ot = v[4];
 
-			s = os + turbsin[WaterSinIndex( ( ot * 0.125 + cl.time ) * TURBSCALE )];
-			t = ot + turbsin[WaterSinIndex( ( os * 0.125 + cl.time ) * TURBSCALE )];
+            s = os;
+            t = ot;
+            if (!perPixelRipple) {
+                s += turbsin[WaterSinIndex((ot * 0.125 + cl.time) * TURBSCALE)];
+                t += turbsin[WaterSinIndex((os * 0.125 + cl.time) * TURBSCALE)];
+            }
 
 			qglTexCoord2f( (float)( s * ( 1.0 / 64 ) ), (float)( t * ( 1.0 / 64 ) ) );
 			qglVertex3fv( tempVert );
@@ -1156,6 +1164,10 @@ void EmitWaterPolys( msurface_t* fa, int direction )
 		}
 		qglEnd();
 	}
+
+    if (perPixelRipple) {
+        cse::render::EndBackendWater();
+    }
 
 	EmitWireFrameWaterPolys( fa, direction );
 }

@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "平滑材質"
         "CSEVideo_WidescreenFOV" "寬螢幕視野"
         "CSEVideo_UseShaders" "使用著色器"
+        "CSEVideo_ServerShadersNote" "此伺服器已停用這些著色器。"
         "CSEAudio_SectionOutput" "輸出"
         "CSEAudio_SectionVolume" "音量"
         "CSEAudio_SectionQuality" "品質"

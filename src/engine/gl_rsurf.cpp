@@ -11,12 +11,14 @@
 #include "render.h"
 #include "server.h"
 #include "sys.h"
+#include "world_shader.h"
 #include "zone.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
@@ -33,8 +35,6 @@
 #define GL_LINK_STATUS 0x8B82
 #define GL_INFO_LOG_LENGTH 0x8B84
 
-#define LOADFILE_HEAP 5
-
 #define MAX_WORLD_SHADERS 8
 #define TEXTURE_MASK_DIFFUSE 1
 #define TEXTURE_MASK_LIGHTMAP 2
@@ -45,6 +45,7 @@
 #define MAX_DECALSURFS 500
 
 extern cvar_t gl_use_shaders;
+extern cvar_t gl_shaders_supported;
 
 static qboolean g_bTriedToCreateWorldShader;
 static GLuint g_fsWorldProgram[MAX_WORLD_SHADERS];
@@ -107,31 +108,18 @@ static bool R_CheckShader( GLuint shader, const char* filename )
 	return status == GL_TRUE;
 }
 
-static GLuint R_CreateShader( const char* filename, GLenum type, const char* pExtra )
-{
-	const char* buffer[2];
-	GLint bufferLen[2];
-	char* filebuffer;
-	GLuint shader;
+static GLuint R_CreateShader(const char* name, const char* source, GLenum type, const char* prefix) {
+    const char* sources[] = {prefix, source};
+    const GLuint shader = qglCreateShader(type);
+    qglShaderSource(shader, static_cast<GLsizei>(std::size(sources)), sources, nullptr);
+    qglCompileShader(shader);
 
-	buffer[0] = pExtra;
-	bufferLen[0] = (GLint)strlen( pExtra );
+    if (R_CheckShader(shader, name)) {
+        return shader;
+    }
 
-	filebuffer = (char*)COM_LoadFile( (char*)filename, LOADFILE_HEAP, &bufferLen[1] );
-	if ( !filebuffer )
-		return 0;
-
-	buffer[1] = filebuffer;
-	shader = qglCreateShader( type );
-	qglShaderSource( shader, 2, buffer, bufferLen );
-	free( filebuffer );
-	qglCompileShader( shader );
-
-	if ( R_CheckShader( shader, filename ) )
-		return shader;
-
-	qglDeleteShader( shader );
-	return 0;
+    qglDeleteShader(shader);
+    return 0;
 }
 
 static GLuint R_CreateProgram( GLuint* pShaders, int count )
@@ -151,26 +139,22 @@ static GLuint R_CreateProgram( GLuint* pShaders, int count )
 	return 0;
 }
 
-GLuint R_LoadVertexAndFragmentProgram( const char* vertexFilename, const char* fragmentFilename, const char* pExtra )
-{
-	GLuint shaders[2];
-	GLuint program;
+static GLuint R_CreateWorldProgram(const char* prefix) {
+    GLuint shaders[2];
+    shaders[0] = R_CreateShader("world vertex shader", kWorldVertexShader, GL_VERTEX_SHADER, prefix);
+    shaders[1] = R_CreateShader("world fragment shader", kWorldFragmentShader, GL_FRAGMENT_SHADER, prefix);
 
-	shaders[0] = R_CreateShader( vertexFilename, GL_VERTEX_SHADER, pExtra );
-	shaders[1] = R_CreateShader( fragmentFilename, GL_FRAGMENT_SHADER, pExtra );
-	if ( !shaders[0] || !shaders[1] )
-	{
-		if ( shaders[0] )
-			qglDeleteShader( shaders[0] );
-		if ( shaders[1] )
-			qglDeleteShader( shaders[1] );
-		return 0;
-	}
+    GLuint program = 0;
+    if (shaders[0] && shaders[1]) {
+        program = R_CreateProgram(shaders, static_cast<int>(std::size(shaders)));
+    }
 
-	program = R_CreateProgram( shaders, 2 );
-	qglDeleteShader( shaders[0] );
-	qglDeleteShader( shaders[1] );
-	return program;
+    for (const GLuint shader : shaders) {
+        if (shader) {
+            qglDeleteShader(shader);
+        }
+    }
+    return program;
 }
 
 void R_CleanupShaders()
@@ -189,6 +173,11 @@ void R_CleanupShaders()
 	}
 }
 
+// The variants are created together: after a failure R_LoadShaders keeps none of them.
+static bool R_HasWorldPrograms() {
+    return g_fsWorldProgram[0] != 0;
+}
+
 void R_LoadShaders()
 {
 	int i;
@@ -198,10 +187,11 @@ void R_LoadShaders()
         return;
     }
 
-	if ( !qglCreateShader || !qglDeleteShader || !qglShaderSource || !qglGetProgramiv || !qglGetProgramInfoLog
-		 || !qglAttachShader || !qglLinkProgram || !qglCreateProgram || !qglDeleteProgram || !qglUseProgram
-		 || !qglCompileShader )
-		return;
+    if (!qglCreateShader || !qglDeleteShader || !qglShaderSource || !qglGetProgramiv || !qglGetProgramInfoLog ||
+        !qglAttachShader || !qglLinkProgram || !qglCreateProgram || !qglDeleteProgram || !qglUseProgram ||
+        !qglCompileShader) {
+        return;
+    }
 
 	g_bHasShaderFunctions = TRUE;
 	if ( g_bTriedToCreateWorldShader )
@@ -210,8 +200,7 @@ void R_LoadShaders()
 	for ( i = 0; i < MAX_WORLD_SHADERS; i++ )
 	{
 		snprintf( prefix, sizeof( prefix ), "#version 420 compatibility\n#define TEXTURE_MASK %d\n", i );
-		g_fsWorldProgram[i] =
-			R_LoadVertexAndFragmentProgram( "gl_shaders/vs_world.vert", "gl_shaders/fs_world.frag", prefix );
+        g_fsWorldProgram[i] = R_CreateWorldProgram(prefix);
 		if ( !g_fsWorldProgram[i] )
 		{
 			R_CleanupShaders();
@@ -225,14 +214,19 @@ void R_LoadShaders()
 	g_bTriedToCreateWorldShader = TRUE;
 }
 
+// R_LoadShaders can run before R_Init registers the console variables, so the result is reported here.
+void R_InitShaders() {
+    R_LoadShaders();
+    Cvar_DirectSet(&gl_shaders_supported, R_HasWorldPrograms() ? "1" : "0");
+}
+
 qboolean R_UsingShaders()
 {
     if (cse::render::UsingGpu()) {
         return FALSE;
     }
-	if ( !g_bHasShaderFunctions || !gl_use_shaders.value || !sv_allow_shaders.value )
-		return FALSE;
-	return TRUE;
+    // Lightmaps are built for the shaders' brighter range, so this must be false when fixed function draws them.
+    return R_HasWorldPrograms() && gl_use_shaders.value && sv_allow_shaders.value ? TRUE : FALSE;
 }
 
 void R_UseProgram( GLuint program )
@@ -276,33 +270,11 @@ void R_SetFogEnabled( qboolean bEnable )
 	R_UseProgram( 0 );
 }
 
-GLuint R_LoadFragmentOnlyProgram( const char* filename, const char* extra )
-{
-	GLuint shader;
-	GLuint program;
-
-	shader = R_CreateShader( filename, GL_FRAGMENT_SHADER, extra );
-	if ( !shader )
-		return 0;
-
-	program = qglCreateProgram();
-	qglAttachShader( program, shader );
-	qglLinkProgram( program );
-	if ( !R_CheckProgram( program ) )
-	{
-		qglDeleteProgram( program );
-		program = 0;
-	}
-
-	qglDeleteShader( shader );
-	return program;
-}
-
 void R_ReloadShaders()
 {
 	R_CleanupShaders();
 	g_bTriedToCreateWorldShader = FALSE;
-	R_LoadShaders();
+    R_InitShaders();
 }
 
 void R_SetFogMode( int mode )

@@ -66,6 +66,9 @@ struct RasterState {
     bool frontCounterClockwise = true;
     std::array<PolygonMode, 2> polygonMode{{PolygonMode::Fill, PolygonMode::Fill}};
     std::array<float, 2> polygonOffset{};
+    // Not an OpenGL state: ripple texture unit 0 per pixel, for water. The phase is in radians.
+    bool waterWarp = false;
+    float waterPhase = 0;
     HintQuality fogHint = HintQuality::DontCare;
     HintQuality perspectiveHint = HintQuality::DontCare;
 };

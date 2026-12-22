@@ -47,4 +47,21 @@ float4 LegacyFog(float4 color, float eyeDepth, float4 fogColor, float4 fog, floa
     return result;
 }
 
+// Alpha to coverage writes this instead of the alpha that the test compares. The edge stays where alpha equals the
+// reference and becomes one pixel wide. width is the change of alpha across the pixel. Its limit keeps clear texels
+// fully clear and solid texels fully solid, so distant fences neither fill in nor thin out.
+float AlphaCoverage(float alpha, float width, float reference) {
+    const float kSmallestWidth = 1.0f / 1024.0f;
+    const float widest = 2.0f * min(reference, 1.0f - reference);
+    return saturate((alpha - reference) / max(min(width, widest), kSmallestWidth) + 0.5f);
+}
+
+// The water ripple of the original software renderer: each texture axis swings by 8 texels along a 128-texel wave of
+// the other axis. Water coordinates count tiles of 64 texels.
+float2 WaterCoordinate(float2 uv, float phase) {
+    const float kAmplitude = 8.0f / 64.0f;
+    const float kRadiansPerTile = 3.14159265f; // Two tiles per wave.
+    return uv + kAmplitude * sin(uv.yx * kRadiansPerTile + float2(phase, phase));
+}
+
 #endif

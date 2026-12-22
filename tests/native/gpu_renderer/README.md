@@ -137,6 +137,8 @@ OpenGL is checked separately in the game.
 | `<driver>-driver-nearest-anisotropy` | Nearest filters stay nearest with anisotropy 16 |
 | `<driver>-driver-narrow-uploads` | Uploads and patches of textures narrower than 64 texels, whose rows Direct3D 12 pads |
 | `<driver>-driver-polygon-offset` | Fractional polygon offsets move a coplanar decal in front |
+| `<driver>-driver-masked-coverage` | Alpha-tested surfaces in a multisampled scene: the edge stays where it was, clear and solid texels are unchanged up close and far away, uncovered samples keep their depth, and 2D, blended and single-sample drawing keep the exact test |
+| `<driver>-driver-water-ripple` | Every water pixel against the wave in double precision, at one and four samples, with blending and a still surface after it |
 | `<driver>-driver-radar-unclipped` | Radar batches without a clip rectangle |
 | `<driver>-driver-scene-descriptor-heaps`, `-glass-descriptor-heaps` | More three-sampler binds in one command buffer than a Direct3D 12 sampler heap holds, with checked pixels; the second keeps the glass vertex sampler bound across a heap change |
 | `<driver>-driver-scaled-blit` | Scaling and letterboxing by the renderer's own blit and by SDL's |

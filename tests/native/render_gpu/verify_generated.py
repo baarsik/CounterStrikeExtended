@@ -281,7 +281,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 24, 'could not read the catalog'
+    assert len(rows) == 27, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

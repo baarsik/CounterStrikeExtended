@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "부드러운 텍스처"
         "CSEVideo_WidescreenFOV" "와이드스크린 시야"
         "CSEVideo_UseShaders" "셰이더 사용"
+        "CSEVideo_ServerShadersNote" "이 서버에서는 이 셰이더를 사용할 수 없습니다."
         "CSEAudio_SectionOutput" "출력"
         "CSEAudio_SectionVolume" "볼륨"
         "CSEAudio_SectionQuality" "품질"

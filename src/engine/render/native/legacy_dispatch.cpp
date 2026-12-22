@@ -1093,6 +1093,17 @@ Status SubmitNativeSurface(const std::shared_ptr<const SurfaceMesh>& mesh, float
     return failure;
 }
 
+Status SetNativeWaterWarp(bool enabled, float phase) {
+    operationContext = "SetNativeWaterWarp";
+    if (!Native()) {
+        return Status::InvalidOperation;
+    }
+    CaptureOwned([&] {
+        CaptureValues(Op::WaterWarp, {{phase}}, enabled ? 1 : 0);
+    });
+    return failure;
+}
+
 Status LegacyDispatchStatus() {
     return failure;
 }

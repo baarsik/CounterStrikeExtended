@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "Texture levigate"
         "CSEVideo_WidescreenFOV" "Campo visivo panoramico"
         "CSEVideo_UseShaders" "Usa gli shader"
+        "CSEVideo_ServerShadersNote" "Questo server disattiva questi shader."
         "CSEAudio_SectionOutput" "Uscita"
         "CSEAudio_SectionVolume" "Volume"
         "CSEAudio_SectionQuality" "Qualità"

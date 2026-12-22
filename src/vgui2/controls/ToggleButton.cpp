@@ -95,12 +95,15 @@ void ToggleButton::ApplySchemeSettings( IScheme* pScheme )
 	_selectedColor = GetSchemeColor( "BrightControlText", pScheme );
 }
 
-void ToggleButton::OnKeyCodePressed( KeyCode code )
-{
-	if ( code == KEY_SPACE )
-		DoClick();
-	else
-		Button::OnKeyCodePressed( code );
+void ToggleButton::OnKeyCodePressed(KeyCode code) {
+    if (code != KEY_SPACE) {
+        Button::OnKeyCodePressed(code);
+        return;
+    }
+    // A button that is disabled while it has the focus still gets keys.
+    if (IsEnabled()) {
+        DoClick();
+    }
 }
 
 void ToggleButton::OnKeyCodeTyped( KeyCode code )

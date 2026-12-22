@@ -115,6 +115,7 @@ Status ValidateScalarArguments(const ScalarCommand& command) {
     case Op::FogDensity:
     case Op::FogStart:
     case Op::FogEnd:
+    case Op::WaterWarp:
         floats = 1;
         break;
     case Op::FrontFace:
@@ -162,7 +163,7 @@ Status ValidateScalarArguments(const ScalarCommand& command) {
     // Fog and depth-bias scalars have no primitive-local filtering; server- or cvar-supplied
     // infinities and NaNs must leave the previous state in place, as an ignored GL call would.
     const bool requiresFinite = command.op == Op::FogDensity || command.op == Op::FogStart ||
-        command.op == Op::FogEnd || command.op == Op::PolygonOffset;
+        command.op == Op::FogEnd || command.op == Op::PolygonOffset || command.op == Op::WaterWarp;
     for (std::size_t index = 0; index < floats; ++index) {
         const double value = command.values[index];
         if (requiresFinite && !std::isfinite(value)) {
@@ -250,14 +251,15 @@ bool Recorder::MatchesQuadState(const DrawPacket& draw) const {
         return std::tie(raster.enabled, raster.depthWrite, raster.colorWrite, raster.depthFunction,
             raster.alphaFunction, raster.blendSource, raster.blendDestination, raster.cull, raster.shade,
             raster.viewport, raster.scissor, raster.fogMode, raster.frontCounterClockwise, raster.polygonMode,
-            raster.fogHint, raster.perspectiveHint);
+            raster.fogHint, raster.perspectiveHint, raster.waterWarp);
     };
     const auto& raster = draw.raster;
     const auto& current = state_.raster;
     const bool sameFloatingRaster = sameScalarBits(raster.alphaReference, current.alphaReference) &&
         sameArrayBits(raster.depthRange, current.depthRange) && sameArrayBits(raster.fogColor, current.fogColor) &&
         sameScalarBits(raster.fogDensity, current.fogDensity) && sameScalarBits(raster.fogStart, current.fogStart) &&
-        sameScalarBits(raster.fogEnd, current.fogEnd) && sameArrayBits(raster.polygonOffset, current.polygonOffset);
+        sameScalarBits(raster.fogEnd, current.fogEnd) && sameArrayBits(raster.polygonOffset, current.polygonOffset) &&
+        sameScalarBits(raster.waterPhase, current.waterPhase);
     if (!sameFloatingRaster || rasterKey(draw.raster) != rasterKey(state_.raster) ||
         !sameArrayBits(draw.modelView.values, state_.Matrix(MatrixMode::ModelView).values) ||
         !sameArrayBits(draw.projection.values, state_.Matrix(MatrixMode::Projection).values) ||
@@ -876,6 +878,10 @@ Status Recorder::ExecuteScalar(const ScalarCommand& command, std::size_t depth, 
         if (command.argument != static_cast<std::uint32_t>(Cull::Front)) {
             state_.raster.polygonMode[1] = static_cast<PolygonMode>(command.second);
         }
+        break;
+    case Op::WaterWarp:
+        state_.raster.waterWarp = command.argument != 0;
+        state_.raster.waterPhase = f(0);
         break;
     case Op::PolygonOffset:
         state_.raster.polygonOffset = {{f(0), f(1)}};

@@ -170,6 +170,7 @@
         "CSEVideo_TextureFiltering" "Сглаженные текстуры"
         "CSEVideo_WidescreenFOV" "Широкоэкранный угол обзора"
         "CSEVideo_UseShaders" "Использовать шейдеры"
+        "CSEVideo_ServerShadersNote" "Этот сервер отключает эти шейдеры."
         "CSEAudio_SectionOutput" "Вывод"
         "CSEAudio_SectionVolume" "Громкость"
         "CSEAudio_SectionQuality" "Качество"

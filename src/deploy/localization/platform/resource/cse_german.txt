@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "Geglättete Texturen"
         "CSEVideo_WidescreenFOV" "Breitbild-Sichtfeld"
         "CSEVideo_UseShaders" "Shader verwenden"
+        "CSEVideo_ServerShadersNote" "Dieser Server schaltet diese Shader aus."
         "CSEAudio_SectionOutput" "Ausgabe"
         "CSEAudio_SectionVolume" "Lautstärke"
         "CSEAudio_SectionQuality" "Qualität"

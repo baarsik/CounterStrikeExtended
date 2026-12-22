@@ -251,6 +251,7 @@ bool PrepareSceneDrawInto(const DrawPacket& draw, SceneDrawData& prepared, std::
         raster.fogMode > FogMode::Linear || raster.viewport[2] < 0 || raster.viewport[3] < 0 ||
         raster.scissor[2] < 0 || raster.scissor[3] < 0 || !Finite(raster.depthRange) ||
         !Finite(raster.fogColor) || !Finite(raster.polygonOffset) || !std::isfinite(raster.alphaReference) ||
+        !std::isfinite(raster.waterPhase) ||
         !std::isfinite(raster.fogDensity) || !std::isfinite(raster.fogStart) || !std::isfinite(raster.fogEnd) ||
         raster.depthRange[0] < 0 || raster.depthRange[0] > 1 || raster.depthRange[1] < 0 || raster.depthRange[1] > 1) {
         return Fail(error, "Invalid owned GPU draw state");
@@ -621,6 +622,7 @@ bool PrepareSceneDrawInto(const DrawPacket& draw, SceneDrawData& prepared, std::
         }
     }
     auto& legacy = prepared.fragment.legacy;
+    legacy.unit[0][3] = raster.waterWarp ? raster.waterPhase : 0.0f;
     legacy.fogColor = raster.fogColor;
     legacy.fog = {{raster.enabled[static_cast<std::size_t>(Capability::Fog)] ? 1.0f : 0.0f,
         static_cast<float>(raster.fogMode), raster.fogDensity, raster.fogStart}};

@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "Wygładzone tekstury"
         "CSEVideo_WidescreenFOV" "Panoramiczne pole widzenia"
         "CSEVideo_UseShaders" "Używaj shaderów"
+        "CSEVideo_ServerShadersNote" "Ten serwer wyłącza te shadery."
         "CSEAudio_SectionOutput" "Wyjście"
         "CSEAudio_SectionVolume" "Głośność"
         "CSEAudio_SectionQuality" "Jakość"

@@ -188,6 +188,7 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     AddRow(nullptr, m_pTextureFiltering);
     AddRow(nullptr, m_pWidescreenFOV);
     AddRow(nullptr, m_pUseShaders);
+    m_pServerShadersNote = AddNote("ServerShadersNote", "#CSEVideo_ServerShadersNote");
 
     for (vgui2::Panel* control : std::initializer_list<vgui2::Panel*>{m_pDisplay, m_pDisplayMode, m_pMode,
              m_pScaling, m_pRenderer, m_pVsync, m_pFrameRate, m_pLowLatency, m_pShowFrameRate, m_pBrightnessSlider,
@@ -197,8 +198,6 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
 
     SetRowShown(m_pDisplay, m_displays.size() > 1);
     SetRowShown(m_pRenderer, m_pRenderer->GetItemCount() > 1);
-    // gl_use_shaders switches OpenGL programs; the other renderers do not read it.
-    SetRowShown(m_pUseShaders, stricmp(m_OrigSettings.renderer, OpenGLRenderer) == 0);
     OnResetData();
 }
 
@@ -456,6 +455,24 @@ void COptionsSubVideo::UpdateRows() {
     SetRowShown(m_pScaling, fullscreen && reshaped);
     SetRowShown(m_pScalingNote, fullscreen && reshaped);
     SetRowShown(m_pRestartNote, RestartPending());
+    UpdateShaderRow();
+}
+
+void COptionsSubVideo::OnThink() {
+    BaseClass::OnThink();
+    // The page stays open while the player joins or leaves a server.
+    UpdateShaderRow();
+}
+
+void COptionsSubVideo::UpdateShaderRow() {
+    // gl_use_shaders switches the OpenGL world shaders. Other renderers and older OpenGL contexts have none, and a
+    // server can turn them off for everyone on it.
+    const bool supported = CvarInt("gl_shaders_supported") != 0;
+    const char* level = engine->pfnGetLevelName();
+    const bool serverDisallows = level && level[0] && CvarInt("sv_allow_shaders") == 0;
+    SetRowShown(m_pUseShaders, supported);
+    m_pUseShaders->SetEnabled(!serverDisallows);
+    SetRowShown(m_pServerShadersNote, supported && serverDisallows);
 }
 
 void COptionsSubVideo::UpdatePictureValues() {

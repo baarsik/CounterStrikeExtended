@@ -33,6 +33,7 @@ public:
     COptionsSubVideo(vgui2::Panel* parent);
     ~COptionsSubVideo() override;
     void OnResetData() override;
+    void OnThink() override;
     void OnApplyChanges() override;
 
 private:
@@ -78,6 +79,7 @@ private:
     bool RestartPending() const;
     bool GammaChanged() const;
     void UpdateRows();
+    void UpdateShaderRow();
     void UpdatePictureValues();
 
     MESSAGE_FUNC(OnDataChanged, "ControlModified");
@@ -109,4 +111,5 @@ private:
     CCvarToggleCheckButton* m_pWidescreenFOV;
     CCvarToggleCheckButton* m_pTextureFiltering;
     CCvarToggleCheckButton* m_pUseShaders;
+    vgui2::Label* m_pServerShadersNote;
 };
