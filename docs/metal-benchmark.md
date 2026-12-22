@@ -50,7 +50,7 @@ game focused and avoid building or running other GPU workloads during the series
 Record the process exit code. A completed `gg` replay issues the engine's `quit`
 command; verify that the game, browser host and its helpers have exited. The
 frame log is written during normal shutdown. Use separate result directories
-for every run. `CSE_METAL_FRAME_STATS` enables extra per-frame Metal counters
+for every run. `CSE_GPU_FRAME_STATS` enables extra per-frame Metal counters
 for diagnosis, but leave it unset for comparative FPS runs.
 
 Compare a matched pair with:

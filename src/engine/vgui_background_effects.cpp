@@ -11,8 +11,8 @@
 #include "vgui/IPanel.h"
 #include "render/native/legacy_dispatch.h"
 #include "render/backend.h"
-#if defined(CSE_ENABLE_METAL)
-#include "vgui_background_blur_metal.h"
+#if defined(CSE_ENABLE_GPU_RENDERER)
+#include "vgui_background_blur_gpu.h"
 #endif
 
 extern BaseUISurface g_BaseUISurface;
@@ -23,7 +23,7 @@ namespace {
 BackgroundBlur backgroundBlur;
 
 bool CSE_ABI_CALL DrawBackground(std::uintptr_t handle, const BackdropStyle* style) {
-    if (!handle || !style || !vgui2::ipanel() || (!render::UsingMetal() && !render::LegacyIndexedDrawingAllowed())) {
+    if (!handle || !style || !vgui2::ipanel() || (!render::UsingGpu() && !render::LegacyIndexedDrawingAllowed())) {
         return false;
     }
     const auto panel = static_cast<vgui2::VPANEL>(handle);
@@ -40,9 +40,9 @@ bool CSE_ABI_CALL DrawBackground(std::uintptr_t handle, const BackdropStyle* sty
     int screenHeight = 0;
     g_BaseUISurface.GetScreenSize(screenWidth, screenHeight);
     g_BaseUISurface.DrawFlushText();
-#if defined(CSE_ENABLE_METAL)
-    if (render::UsingMetal()) {
-        return DrawMetalBackground(bounds, clip, screenWidth, screenHeight, *style);
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (render::UsingGpu()) {
+        return DrawGpuBackground(bounds, clip, screenWidth, screenHeight, *style);
     }
 #endif
     return backgroundBlur.Draw(bounds, clip, screenWidth, screenHeight, *style);
@@ -69,7 +69,7 @@ int CSE_ABI_CALL GlassOptics() {
 
 bool CSE_ABI_CALL DrawSurface(const BackdropRect* bounds, const BackdropRect* clip,
     const BackdropStyle* style, float radius) {
-    if (!bounds || !clip || !style || (!render::UsingMetal() && !render::LegacyIndexedDrawingAllowed())) {
+    if (!bounds || !clip || !style || (!render::UsingGpu() && !render::LegacyIndexedDrawingAllowed())) {
         return false;
     }
     int width = 0;
@@ -81,9 +81,9 @@ bool CSE_ABI_CALL DrawSurface(const BackdropRect* bounds, const BackdropRect* cl
         static_cast<float>(bounds->height), height);
     const BackdropStyle backdrop = GlassBackdropFor(*style, liquid);
     const float ceiling = GlassCeilingFor(liquid);
-#if defined(CSE_ENABLE_METAL)
-    if (render::UsingMetal()) {
-        return DrawMetalBackground(*bounds, *clip, width, height, backdrop, radius, ceiling, &material);
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (render::UsingGpu()) {
+        return DrawGpuBackground(*bounds, *clip, width, height, backdrop, radius, ceiling, &material);
     }
 #endif
     return backgroundBlur.Draw(*bounds, *clip, width, height, backdrop, radius, ceiling, &material);
@@ -98,9 +98,9 @@ EXPOSE_INTERFACE_FN(CreateStyle, StyleApi, StyleInterface);
 } // namespace
 
 void BeginBackgroundEffectsFrame() {
-#if defined(CSE_ENABLE_METAL)
-    if (render::UsingMetal()) {
-        BeginMetalBackgroundFrame();
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (render::UsingGpu()) {
+        BeginGpuBackgroundFrame();
         return;
     }
 #endif
@@ -108,9 +108,9 @@ void BeginBackgroundEffectsFrame() {
 }
 
 void CaptureBackgroundEffects(int x, int y, int width, int height) {
-#if defined(CSE_ENABLE_METAL)
-    if (render::UsingMetal()) {
-        CaptureMetalBackground(x, y, width, height);
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (render::UsingGpu()) {
+        CaptureGpuBackground(x, y, width, height);
         return;
     }
 #endif
@@ -120,9 +120,9 @@ void CaptureBackgroundEffects(int x, int y, int width, int height) {
 }
 
 void ShutdownBackgroundEffects() {
-    if (!render::UsingMetal()) {
+    if (!render::UsingGpu()) {
         backgroundBlur.Shutdown();
-    } // Metal effects retire with their owning session, before its device.
+    } // GPU effects retire with their owning session, before its device.
 }
 
 } // namespace ui

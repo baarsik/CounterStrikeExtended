@@ -6,9 +6,9 @@
 //
 // The shape, bend, dispersion, rim light, two-level blur and backdrop measurement follow rust-glass
 // (https://github.com/MasterKPG/rust-glass at 92ca11a5, MIT, Copyright (c) 2026 Mohammad Amara; the licence is in
-// LICENSES/MIT.txt), rewritten for the Metal and OpenGL composites. Those shaders (GlassVertex and
-// GlassFragment in render/native/shaders/radar.metal, and the program in vgui_background_blur_gl.cpp) mirror the
-// functions and constants below; keep them in step.
+// LICENSES/MIT.txt), rewritten for the SDL_GPU and OpenGL composites. Those shaders
+// (render/native/shaders/shared/glass_optics.h, which Metal and HLSL include, and the program in
+// vgui_background_blur_gl.cpp) mirror the functions and constants below; keep them in step.
 
 #include "vgui_smoked_glass.h"
 #include "vgui_style_service.h"

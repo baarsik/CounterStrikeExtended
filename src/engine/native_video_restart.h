@@ -2,16 +2,24 @@
 
 #include "../public/native_restart_command_line.h"
 
+#include <cstring>
+#include <string>
+
 namespace cse_restart {
 // Only explicit video commands set this intent. A plain _restart retains the
 // current launch arguments, while a menu change replaces the requested groups.
 class VideoSettings {
 public:
-    void SetRenderer(int hardware, bool windowed, bool metal = false) {
-        rendererChanged = true;
-        selectedHardware = hardware;
+    // An empty argument keeps the renderer flags the game was launched with.
+    void SetRenderer(const std::string& argument, bool windowed) {
+        modeChanged = true;
+        rendererArgument = argument;
         selectedWindowed = windowed;
-        selectedMetal = metal;
+    }
+
+    // Whether a restart that has not happened yet already replaces the renderer flags.
+    bool ReplacesRenderer() const {
+        return !rendererArgument.empty();
     }
 
     void SetSize(int width, int height) {
@@ -25,7 +33,7 @@ public:
     }
 
     bool Append(char* output, std::size_t capacity, const std::string& resumeCommands = {}) {
-        if (!rendererChanged && !sizeChanged && resumeCommands.empty()) {
+        if (!modeChanged && !sizeChanged && resumeCommands.empty()) {
             return true;
         }
         if (!output) {
@@ -36,9 +44,10 @@ public:
             ++used;
         }
         std::string generated = resumeCommands;
-        if (rendererChanged) {
-            constexpr int Direct3DRenderer = 2;
-            generated += selectedHardware == Direct3DRenderer ? " -d3d" : selectedMetal ? " -metal" : " -gl";
+        if (ReplacesRenderer()) {
+            generated += " " + rendererArgument;
+        }
+        if (modeChanged) {
             generated += selectedWindowed ? " -windowed" : " -fullscreen";
         }
         if (sizeChanged) {
@@ -55,11 +64,10 @@ public:
     }
 
 private:
-    bool rendererChanged = false;
+    bool modeChanged = false;
     bool sizeChanged = false;
-    int selectedHardware = 0;
+    std::string rendererArgument;
     bool selectedWindowed = false;
-    bool selectedMetal = false;
     int selectedWidth = 0;
     int selectedHeight = 0;
 };

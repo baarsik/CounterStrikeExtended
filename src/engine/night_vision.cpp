@@ -16,8 +16,6 @@ namespace cse {
 namespace nightvision {
 namespace {
 
-constexpr char kMetalFailure[] = "Metal night vision pass failed";
-
 render::NightVisionGl renderer;
 RequestSlot slot;
 AdaptationClock adaptationClock;
@@ -30,13 +28,18 @@ std::uint64_t FrameNumber() {
     return static_cast<std::uint64_t>(host_framecount);
 }
 
-// Shutdown clears the mark only on OpenGL; on Metal it lasts for the process, since Shutdown is not reached there.
+// Shutdown clears the mark only on OpenGL; on a GPU renderer it lasts for the process, since Shutdown is not reached
+// there.
 void MarkUnavailable(const std::string& reason) {
     if (!unavailable) {
         unavailable = true;
         Con_Printf("Night vision effect unavailable: %s\n", reason.c_str());
     }
     adaptationClock.Reset();
+}
+
+void MarkGpuPassFailed() {
+    MarkUnavailable(std::string(render::BackendLabel()) + " night vision pass failed");
 }
 
 // OpenGL only: false while capturing, and false (marking the effect unavailable) when the renderer cannot run.
@@ -55,9 +58,9 @@ bool CSE_ABI_CALL Available() {
     if (unavailable) {
         return false;
     }
-    if (render::UsingMetal()) {
-#if defined(CSE_ENABLE_METAL)
-        return MetalNightVisionAvailable();
+    if (render::UsingGpu()) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+        return GpuNightVisionAvailable();
 #else
         return false;
 #endif
@@ -105,16 +108,16 @@ void ApplyToView(int x, int y, int width, int height) {
     const FadePhase phase{(cl.sf.fadeFlags & FFADE_STAYOUT) != 0, (cl.sf.fadeFlags & FFADE_OUT) != 0, cl.sf.fadeEnd};
     const bool holdFade = fadeHoldClock.Advance(phase, cl.time);
     const Frame frame = MakeFrame(*request, step, fade, holdFade, frameNumber);
-    if (render::UsingMetal()) {
-#if defined(CSE_ENABLE_METAL)
-        const MetalPass pass = ApplyMetalNightVision(frame, x, y, width, height);
-        if (pass == MetalPass::Skipped) {
+    if (render::UsingGpu()) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+        const GpuPass pass = ApplyGpuNightVision(frame, x, y, width, height);
+        if (pass == GpuPass::Skipped) {
             adaptationClock.Reset();
-        } else if (pass == MetalPass::Failed) {
-            MarkUnavailable(kMetalFailure);
+        } else if (pass == GpuPass::Failed) {
+            MarkGpuPassFailed();
         }
 #else
-        MarkUnavailable(kMetalFailure);
+        MarkGpuPassFailed();
 #endif
         return;
     }
@@ -128,9 +131,9 @@ void ApplyToView(int x, int y, int width, int height) {
 }
 
 void Shutdown() {
-    if (!render::UsingMetal()) {
+    if (!render::UsingGpu()) {
         renderer.Shutdown();
-    } // Metal night vision resources retire with their owning session, before its device.
+    } // GPU night vision resources retire with their owning session, before its device.
     slot.Clear();
     adaptationClock.Reset();
     fadeHoldClock.Reset();

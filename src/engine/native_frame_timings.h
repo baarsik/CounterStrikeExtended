@@ -5,7 +5,11 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace cse_diagnostics {
 // Opt-in measurements allocate once and write only during explicit shutdown.
@@ -27,7 +31,7 @@ public:
 
     FrameTimings() {
         const char* path = std::getenv("CSE_FRAME_TIME_LOG");
-        if (path && path[0] == '/') {
+        if (path && IsAbsolutePath(path)) {
             path_ = path;
         }
     }
@@ -88,7 +92,7 @@ public:
         currentSample_ = false;
     }
 
-    void RecordMetalDrawableWait(double milliseconds) {
+    void RecordDrawableWait(double milliseconds) {
         if (currentSample_ && !samples_.empty()) {
             samples_.back().metalDrawableWait += milliseconds;
         }
@@ -104,7 +108,7 @@ public:
         }
         std::fprintf(file, "# pid=%d\ninterval_ms,connected,menu,focused,host_ms,server_ms,client_ms,"
             "graphics_ms,audio_ms,completed,move_ms,client_dll_ms,packets_ms,prediction_ms,voice_ms,"
-            "entities_ms,resources_ms,steam_ms,camera_ms,metal_drawable_wait_ms\n", getpid());
+            "entities_ms,resources_ms,steam_ms,camera_ms,metal_drawable_wait_ms\n", ProcessId());
         for (const auto& sample : samples_) {
             std::fprintf(file, "%.6f,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%d", sample.milliseconds,
                 sample.connected, sample.menu, sample.focused, sample.host, sample.server, sample.client,
@@ -135,6 +139,24 @@ public:
     }
 
 private:
+    static bool IsAbsolutePath(const char* path) {
+#ifdef _WIN32
+        const bool drive = path[0] && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+        const bool share = path[0] == '\\' && path[1] == '\\';
+        return drive || share;
+#else
+        return path[0] == '/';
+#endif
+    }
+
+    static int ProcessId() {
+#ifdef _WIN32
+        return _getpid();
+#else
+        return getpid();
+#endif
+    }
+
     struct PacketEvent {
         int frame;
         int command;

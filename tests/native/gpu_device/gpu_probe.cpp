@@ -295,10 +295,19 @@ bool ClearAndReadback(Resources& resources, bool triangle = false) {
     return differences == 0 && file.good();
 }
 
+SDL_GPUShaderFormat OfflineFormat(const char* driver, bool dxbc) {
+    if (std::strcmp(driver, "metal") == 0) {
+        return SDL_GPU_SHADERFORMAT_METALLIB;
+    }
+    if (std::strcmp(driver, "vulkan") == 0) {
+        return SDL_GPU_SHADERFORMAT_SPIRV;
+    }
+    return dxbc ? SDL_GPU_SHADERFORMAT_DXBC : SDL_GPU_SHADERFORMAT_DXIL;
+}
+
 int Probe(const char* driver, bool fewerResources, bool dxbc, bool triangle,
     const char* vertexPath, const char* fragmentPath) {
-    const SDL_GPUShaderFormat requested = std::strcmp(driver, "metal") == 0
-        ? SDL_GPU_SHADERFORMAT_METALLIB : (dxbc ? SDL_GPU_SHADERFORMAT_DXBC : SDL_GPU_SHADERFORMAT_DXIL);
+    const SDL_GPUShaderFormat requested = OfflineFormat(driver, dxbc);
     for (int index = 0; index < SDL_GetNumGPUDrivers(); ++index) {
         std::printf("compiled_GPU_driver[%d]=%s\n", index, SDL_GetGPUDriver(index));
     }
@@ -315,6 +324,8 @@ int Probe(const char* driver, bool fewerResources, bool dxbc, bool triangle,
         requested == SDL_GPU_SHADERFORMAT_DXIL);
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXBC_BOOLEAN,
         requested == SDL_GPU_SHADERFORMAT_DXBC);
+    SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
+        requested == SDL_GPU_SHADERFORMAT_SPIRV);
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_D3D12_ALLOW_FEWER_RESOURCE_SLOTS_BOOLEAN,
         fewerResources);
     const bool propertySupport = SDL_GPUSupportsProperties(properties);
@@ -417,7 +428,8 @@ int main(int argc, char** argv) {
     const bool validProfile = argc == 2 || ((argc == 3 || argc == 5)
         && (dxbc || fewerResources || std::strcmp(argv[2], "offline-triangle") == 0));
     if (!validProfile
-        || (std::strcmp(argv[1], "metal") != 0 && std::strcmp(argv[1], "direct3d12") != 0)
+        || (std::strcmp(argv[1], "metal") != 0 && std::strcmp(argv[1], "direct3d12") != 0
+            && std::strcmp(argv[1], "vulkan") != 0)
         || SDL_GetVersion() != SDL_VERSION || !SDL_Init(SDL_INIT_VIDEO)) {
         std::printf("probe_init=failed SDL_error=%s\n", SDL_GetError());
         return EXIT_FAILURE;

@@ -1,0 +1,612 @@
+{
+  "dxbc": {
+    "compiler": {
+      "sha256": "3c1d8f3aa0d1c970732f14d61d3a4b5dfa8ca4b7c81d567643f39f6cef412010",
+      "version": "Microsoft (R) Direct3D Shader Compiler 10.1"
+    },
+    "families": {
+      "blit": {
+        "entries": {
+          "BlitFragment": {
+            "bytes": 992,
+            "profile": "ps_5_1",
+            "sha256": "18990ec52cb341258c33d1eb9f612142b2553b50aad2c24d6d8a21995a590bb1"
+          },
+          "BlitVertex": {
+            "bytes": 776,
+            "profile": "vs_5_1",
+            "sha256": "2014608266d0c97514d6151d62fe96373952b026efc3d45a9cc89e452452fc80"
+          }
+        },
+        "header": {
+          "file": "dxbc_blit.h",
+          "sha256": "c6dc4adbbf13ffd9323a21979515849adf123128444423f934c225990e9a64bb"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/blit.hlsl": "3002133b7e0ca8321b8793a559e8bd89255b82795023b72d549e5ec7fc41a0e4"
+        }
+      },
+      "blur": {
+        "entries": {
+          "RadarBackdrop": {
+            "bytes": 2820,
+            "profile": "ps_5_1",
+            "sha256": "4c31ba6f5af4d58b5b78fd4d6ae0e3d296a1f3001a0e51f0cde982731809c46d"
+          },
+          "RadarFilter": {
+            "bytes": 8528,
+            "profile": "ps_5_1",
+            "sha256": "63eda8321d55070a8991e67bd72e4a6615feec160f5a7164d2524c538eba0971"
+          }
+        },
+        "header": {
+          "file": "dxbc_blur.h",
+          "sha256": "900ecced62568039f9a1d938fbc79a9f4771c5e0a69447fd715aca530251bb1e"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/blur.hlsl": "541b546922becc13233c1f83f7ba6d6eff05c3b4a3b54cdbda7af87be43be09b",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "shared/blur_kernel.h": "9659e1c297c3549d29ea9f3554662bd5672e95e44c7765daa4d4162e7cfd110f",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      },
+      "effect_vertex": {
+        "entries": {
+          "RadarVertex": {
+            "bytes": 1848,
+            "profile": "vs_5_1",
+            "sha256": "60ac19506a2ecb06a8333fd1942ae0872e40e4008af629ae406956fe54f76872"
+          }
+        },
+        "header": {
+          "file": "dxbc_effect_vertex.h",
+          "sha256": "9c40ea29b6300af70c4758b29a6273df58c9037511f24b7c57062a0ce4cb5db2"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/effect_vertex.hlsl": "14dae8b261bbe47e66efe503695455cde6c9871f27b931df93f59eb2fcb64ce6",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "glass": {
+        "entries": {
+          "GlassFragment": {
+            "bytes": 6536,
+            "profile": "ps_5_1",
+            "sha256": "f79213c0ebe180bb09a3a2c9ad9d38ec9c1abf6fe647cc771ad0e575307f1fd6"
+          },
+          "GlassVertex": {
+            "bytes": 2376,
+            "profile": "vs_5_1",
+            "sha256": "6dd38ffad68f7e2f5bb4aa37899a226b510b46a049efab9e334076286f3dccf3"
+          }
+        },
+        "header": {
+          "file": "dxbc_glass.h",
+          "sha256": "5aa359594c60d36de44fb345faf97646754980aa7c34adf424f3c3b4277ed8b3"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/glass.hlsl": "a88f51516e9f8d327664c0595548ebfa4a648109fc213643d8f705ced46e5fa3",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/glass_optics.h": "7b9e77ed42e1b24d3869ea59a6dade733a24cd0f8fc675f9892379278a13b6a4",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "legacy_fragment": {
+        "entries": {
+          "LegacyFragment": {
+            "bytes": 42328,
+            "profile": "ps_5_1",
+            "sha256": "a14fce6081c8266653e978e96f820621c46207feb107a9855000a398a17988fe"
+          },
+          "LegacyFragmentAlphaTest": {
+            "bytes": 42776,
+            "profile": "ps_5_1",
+            "sha256": "e792fd5a36811491aba0a067e7955c1c30b84644a5ca00c3dc98924b51cb7433"
+          },
+          "LegacyFragmentAlphaTestHardwareSampling": {
+            "bytes": 4844,
+            "profile": "ps_5_1",
+            "sha256": "564563ddd77491d0998c984ef351dc95c3dc20663294e51c2ea2a61f218df46c"
+          },
+          "LegacyFragmentHardwareSampling": {
+            "bytes": 4396,
+            "profile": "ps_5_1",
+            "sha256": "8efce6dc8e514270f45e0699ef217847d107b04c5160c9f6f661a0aaf9c1c026"
+          },
+          "LegacySingleTextureFragment": {
+            "bytes": 2688,
+            "profile": "ps_5_1",
+            "sha256": "6183a59a96f7bf16779c7537e2c632e447e2bb4a8b9a8581d96a75a553286650"
+          },
+          "LegacySingleTextureFragmentAlphaTest": {
+            "bytes": 3136,
+            "profile": "ps_5_1",
+            "sha256": "68423cc3cddffe48baa89857d594d3987038f5d74095c3baf3eb6d664b108e1d"
+          }
+        },
+        "header": {
+          "file": "dxbc_legacy_fragment.h",
+          "sha256": "9313e12cb3247ea0fffe63afb3e1507883f6971d9f761504a351cdbd18269fc3"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
+          "hlsl/legacy_fragment.hlsl": "4b10f2394999fe9bedb1c2c6ea7f8623bef6e225cb8dbe20060c4c22ee0ef5c6",
+          "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/legacy_sampling.h": "0400caee7032087187e10a3572dae4a3b63662dcabb5890fb9bb10d6ec65d540",
+          "shared/legacy_shading.h": "b3fa3aa4c079a2ba26997f4e06bc5ad400afeb3334edbdb6e6e0ba20cd760a3c",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "legacy_vertex": {
+        "entries": {
+          "LegacyCompactSingleTextureVertex": {
+            "bytes": 2212,
+            "profile": "vs_5_1",
+            "sha256": "3f82cfd1fcc6cf4faa9c8113eab2e06c80ddde2610ca3e0518a269ca3794f5bf"
+          },
+          "LegacySingleTextureVertex": {
+            "bytes": 2188,
+            "profile": "vs_5_1",
+            "sha256": "e3f27f7c5f11120b853dd5eed4053b039e13b4b4bcd8d73219560eb398d6682e"
+          },
+          "LegacyVertex": {
+            "bytes": 2724,
+            "profile": "vs_5_1",
+            "sha256": "56dc8fe05ab402533843c240e5e5763ecfdd87714676563a9d0f1c4fd4eed893"
+          },
+          "LegacyWorldVertex": {
+            "bytes": 2720,
+            "profile": "vs_5_1",
+            "sha256": "27811b671a126639746a0b66cdd24179933cc8c00f51ee1820c6c34b029b9bf1"
+          }
+        },
+        "header": {
+          "file": "dxbc_legacy_vertex.h",
+          "sha256": "72ec53441cd4f0d8c7772ccdc807a2a2a4a6c0698793b33d0eebb3181565c9f1"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
+          "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
+          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "night_vision": {
+        "entries": {
+          "NightVisionAdapt": {
+            "bytes": 2068,
+            "profile": "ps_5_1",
+            "sha256": "5ee6a6dbffb39b2a3576aab0b44330da99f10b045d14485b80987bbbd0d4088a"
+          },
+          "NightVisionBright": {
+            "bytes": 2068,
+            "profile": "ps_5_1",
+            "sha256": "59b5a08c892b22b0d7f40efc5563ba75f1bf8d7ebbfa17523de60f0f072e3755"
+          },
+          "NightVisionComposite": {
+            "bytes": 4564,
+            "profile": "ps_5_1",
+            "sha256": "e2698de418050d7398a68e9150db0830cc222068b0ad4feb99fbc174cbcef03d"
+          }
+        },
+        "header": {
+          "file": "dxbc_night_vision.h",
+          "sha256": "9e3a9661314cc7e8215e52d0fcaffa5f990a7cce1896c0795496637a6d7b00bf"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/night_vision.hlsl": "932c3d9deba1d77a23ec5064c1b825eb0f70d9a313a51c2c0da2ace968a8307c",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/night_vision_curves.h": "e3f1bc680cbb0d55b77b72493c762dfb509dd163736548da5c284188539d618c",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "radar_map": {
+        "entries": {
+          "RadarMesh": {
+            "bytes": 1744,
+            "profile": "ps_5_1",
+            "sha256": "7687909c3af61311b31c4edcec91e708e87dd940905e13a58ee9b31af52c2e4f"
+          },
+          "RadarTone": {
+            "bytes": 1752,
+            "profile": "ps_5_1",
+            "sha256": "74d0ef399d018f9cbd1bfe6a75b8b8e685f3274e0cb1366d5f3a745653a98c82"
+          }
+        },
+        "header": {
+          "file": "dxbc_radar_map.h",
+          "sha256": "85263e2d18bee5382685ed5c9a5ddb9f2e921f542753795b5cf889e12c5c73f7"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/radar_map.hlsl": "44a19bff3983287549b07cedccd43b032caf38fc6ee846baa569ab443f406948",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "radar_mask": {
+        "entries": {
+          "RadarMask": {
+            "bytes": 5000,
+            "profile": "ps_5_1",
+            "sha256": "b124edbffca154241dc8399b85536d95f64b128efe47504ff48ce15f307d5246"
+          }
+        },
+        "header": {
+          "file": "dxbc_radar_mask.h",
+          "sha256": "7af44b365929c45c8b6bcf053ad3569d9c5c78a9158c1d3928bf878000238836"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/radar_mask.hlsl": "cd85c4385225cb88ad8d8af5b81d7a43073b4a6a443af4855a9ea0c76a18d7ba",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/radar_mask_shading.h": "5550a40722756e6830f5fc1a52a18886bdfef765cf80b0d9bfabe830da43b381",
+          "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      },
+      "radar_primitive": {
+        "entries": {
+          "RadarPrimitive": {
+            "bytes": 23828,
+            "profile": "ps_5_1",
+            "sha256": "3ad4d95d75137a0189c21f9decd1c4e09c9103db4b5b6da574384741fd81a38a"
+          }
+        },
+        "header": {
+          "file": "dxbc_radar_primitive.h",
+          "sha256": "1898a1e2f4e159fbeeda4c5c87c82ed5b0e3c849c05d37c304877b9abae86afd"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/radar_primitive.hlsl": "41a62b465e820f596876dfec7b5ff3b2d2bf4024fbead7fd734705c430880ba7",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      }
+    },
+    "flags": [
+      "/nologo",
+      "/WX",
+      "/Ges",
+      "/Gis",
+      "/Zpc",
+      "/O3"
+    ]
+  },
+  "spirv": {
+    "compiler": {
+      "sha256": "b72f208e5df4d40c7eb52a241942f49f88dccc377af6701b4b575f80a8b1cc0c",
+      "version": "dxcompiler.dll: 1.10(5607-b6a4228f)(1.10.2611.19) - 1.10.2611.19 (b6a4228f9)"
+    },
+    "families": {
+      "blit": {
+        "entries": {
+          "BlitFragment": {
+            "bytes": 1008,
+            "profile": "ps_6_0",
+            "sha256": "14a79bc0e59a2f8bf3c213391085fc01cd0f42b51bec7613526a17c129bac97c"
+          },
+          "BlitVertex": {
+            "bytes": 736,
+            "profile": "vs_6_0",
+            "sha256": "2f2ea59421be74b1acc6df341b703e1182c14a0faf60ba0ab563854e3e3a2772"
+          }
+        },
+        "header": {
+          "file": "spirv_blit.h",
+          "sha256": "135fe69449313a2506624171cc3db6783b9520c1e945a996841e22e52ba78685"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/blit.hlsl": "3002133b7e0ca8321b8793a559e8bd89255b82795023b72d549e5ec7fc41a0e4"
+        }
+      },
+      "blur": {
+        "entries": {
+          "RadarBackdrop": {
+            "bytes": 4216,
+            "profile": "ps_6_0",
+            "sha256": "cc516c36746717c97c81aa749db0e759362915d6eed5a4a6288917a6be4c9669"
+          },
+          "RadarFilter": {
+            "bytes": 9528,
+            "profile": "ps_6_0",
+            "sha256": "ba62f883361c4c9fab560aeabc30f5f0c340aa40ac92f949d388d485110c770f"
+          }
+        },
+        "header": {
+          "file": "spirv_blur.h",
+          "sha256": "4147a2b6e704ca8674f5ce99aebd2fb962f929983e0397af4b0299d0711f42f4"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/blur.hlsl": "541b546922becc13233c1f83f7ba6d6eff05c3b4a3b54cdbda7af87be43be09b",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "shared/blur_kernel.h": "9659e1c297c3549d29ea9f3554662bd5672e95e44c7765daa4d4162e7cfd110f",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      },
+      "effect_vertex": {
+        "entries": {
+          "RadarVertex": {
+            "bytes": 2772,
+            "profile": "vs_6_0",
+            "sha256": "4adf03dc3826e7d6c0befd283dee6a1936713e50896054b84fa41f73851bbc03"
+          }
+        },
+        "header": {
+          "file": "spirv_effect_vertex.h",
+          "sha256": "d24e9f74f2620bdccb08df6469ca2d202f6e08d118e635bfa913413d2dd6c126"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/effect_vertex.hlsl": "14dae8b261bbe47e66efe503695455cde6c9871f27b931df93f59eb2fcb64ce6",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "glass": {
+        "entries": {
+          "GlassFragment": {
+            "bytes": 8360,
+            "profile": "ps_6_0",
+            "sha256": "02d3e9e79d42a5480a9d7d5fcfac70b76e767da77d167e68732c90154104735f"
+          },
+          "GlassVertex": {
+            "bytes": 3212,
+            "profile": "vs_6_0",
+            "sha256": "be10ec41b989dd233295d3b82c7be2e631a11dc4f548994162e85c3b79beb7d7"
+          }
+        },
+        "header": {
+          "file": "spirv_glass.h",
+          "sha256": "990031da279f37658554f32c2ff9a503a09ecacab6ae7fd41c77d03f71e7a5a5"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/glass.hlsl": "a88f51516e9f8d327664c0595548ebfa4a648109fc213643d8f705ced46e5fa3",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/glass_optics.h": "7b9e77ed42e1b24d3869ea59a6dade733a24cd0f8fc675f9892379278a13b6a4",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "legacy_fragment": {
+        "entries": {
+          "LegacyFragment": {
+            "bytes": 63920,
+            "profile": "ps_6_0",
+            "sha256": "e4c7a7dba90bfbbe2cb34c98116c23b91c6ddb24048d5c34c0d2c7967de72ac9"
+          },
+          "LegacyFragmentAlphaTest": {
+            "bytes": 64560,
+            "profile": "ps_6_0",
+            "sha256": "44dbe8215b2fa0f406261f573caa73e93a55f386eaa6ae3f317ef091c9e25f45"
+          },
+          "LegacyFragmentAlphaTestHardwareSampling": {
+            "bytes": 8816,
+            "profile": "ps_6_0",
+            "sha256": "d025ce3c03f6a00c68d9c60f92cdae079e347ff79f9c4f053a62859a55f26458"
+          },
+          "LegacyFragmentHardwareSampling": {
+            "bytes": 8176,
+            "profile": "ps_6_0",
+            "sha256": "47fd5e287ad45e09fe376e6f59245f4186d21bce65389fb94a42728782b3101e"
+          },
+          "LegacySingleTextureFragment": {
+            "bytes": 4440,
+            "profile": "ps_6_0",
+            "sha256": "0c41d3c54eb3d466b3ccd41aa6135248921f5fd91c314edf51ea5ca8301b4c6b"
+          },
+          "LegacySingleTextureFragmentAlphaTest": {
+            "bytes": 5088,
+            "profile": "ps_6_0",
+            "sha256": "5eca3c414f110100edd606c38ffa214176d719037ef6d0ca2b05b879c43ab9b9"
+          }
+        },
+        "header": {
+          "file": "spirv_legacy_fragment.h",
+          "sha256": "3f29ecdefabe89b5e9b401db6ed87a022ea977dbd3c89f43ca9a4038390fb844"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
+          "hlsl/legacy_fragment.hlsl": "4b10f2394999fe9bedb1c2c6ea7f8623bef6e225cb8dbe20060c4c22ee0ef5c6",
+          "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/legacy_sampling.h": "0400caee7032087187e10a3572dae4a3b63662dcabb5890fb9bb10d6ec65d540",
+          "shared/legacy_shading.h": "b3fa3aa4c079a2ba26997f4e06bc5ad400afeb3334edbdb6e6e0ba20cd760a3c",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "legacy_vertex": {
+        "entries": {
+          "LegacyCompactSingleTextureVertex": {
+            "bytes": 2624,
+            "profile": "vs_6_0",
+            "sha256": "d5a904e51fe1fed3d719c680f3f2fcf519730eef873b233281e562c87f1e112c"
+          },
+          "LegacySingleTextureVertex": {
+            "bytes": 2388,
+            "profile": "vs_6_0",
+            "sha256": "8b4158a172bb4a448996b6f51bc634451fbfcda510b4cf8638320746e69df4ed"
+          },
+          "LegacyVertex": {
+            "bytes": 2720,
+            "profile": "vs_6_0",
+            "sha256": "2d7305673a36886e6a6a971f7514c17f544ed9d02c40896d11f0ccb5f1e4b7ad"
+          },
+          "LegacyWorldVertex": {
+            "bytes": 2852,
+            "profile": "vs_6_0",
+            "sha256": "d7a0206e5d5dbc5eec4d751aeaa2b48a330c221cf04621dbb8e061e0d47f2b48"
+          }
+        },
+        "header": {
+          "file": "spirv_legacy_vertex.h",
+          "sha256": "0f695b95a5e500e1c5e7f7d135318276d97c8b455b2ca6bb9ea89c56dc8927a2"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
+          "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
+          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "night_vision": {
+        "entries": {
+          "NightVisionAdapt": {
+            "bytes": 2452,
+            "profile": "ps_6_0",
+            "sha256": "14541ea9083d4d7e85720bd9c1d5f4398a06a002915b5f02e738640791b5b9f8"
+          },
+          "NightVisionBright": {
+            "bytes": 2416,
+            "profile": "ps_6_0",
+            "sha256": "11aa73ca9c6fb451029eb8d90bf780c38cb7f5988947865c95f776f1c1a0fc4f"
+          },
+          "NightVisionComposite": {
+            "bytes": 5716,
+            "profile": "ps_6_0",
+            "sha256": "c4647d6e7ec083ee608ce2ca5f701685419a5462da636442ead908ca4d0227bb"
+          }
+        },
+        "header": {
+          "file": "spirv_night_vision.h",
+          "sha256": "18c5ff1d33b9b657b538d840cedff6238329723328d036b2ed1ebfda4ee3c160"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/night_vision.hlsl": "932c3d9deba1d77a23ec5064c1b825eb0f70d9a313a51c2c0da2ace968a8307c",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/night_vision_curves.h": "e3f1bc680cbb0d55b77b72493c762dfb509dd163736548da5c284188539d618c",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "radar_map": {
+        "entries": {
+          "RadarMesh": {
+            "bytes": 2120,
+            "profile": "ps_6_0",
+            "sha256": "1a24499ec5d7775910b976993b4b467b350784aaf073a85ebdf3628f98042ba2"
+          },
+          "RadarTone": {
+            "bytes": 2284,
+            "profile": "ps_6_0",
+            "sha256": "647c8dbc04a4f3014f3cbfda7119cfab71e4f1842424bae783de9df2524ed3e7"
+          }
+        },
+        "header": {
+          "file": "spirv_radar_map.h",
+          "sha256": "968d676b8704476af97dd8aa58bc5411b5db4adea01645f18930383bbd982177"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/radar_map.hlsl": "44a19bff3983287549b07cedccd43b032caf38fc6ee846baa569ab443f406948",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
+        }
+      },
+      "radar_mask": {
+        "entries": {
+          "RadarMask": {
+            "bytes": 6968,
+            "profile": "ps_6_0",
+            "sha256": "04e3e812362a5cea82eb5efa7321846cbca6d622ea50aa9245d1c563cbee9ff9"
+          }
+        },
+        "header": {
+          "file": "spirv_radar_mask.h",
+          "sha256": "0ad801a5e139e63ac0236e12e5e395850d49f507c425b916681f6dd2db2b4217"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/radar_mask.hlsl": "cd85c4385225cb88ad8d8af5b81d7a43073b4a6a443af4855a9ea0c76a18d7ba",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/radar_mask_shading.h": "5550a40722756e6830f5fc1a52a18886bdfef765cf80b0d9bfabe830da43b381",
+          "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      },
+      "radar_primitive": {
+        "entries": {
+          "RadarPrimitive": {
+            "bytes": 26728,
+            "profile": "ps_6_0",
+            "sha256": "41291f2871356155a9f0e57ff48b14f0767adbb6476d8bbaebba7b1eef6e6db8"
+          }
+        },
+        "header": {
+          "file": "spirv_radar_primitive.h",
+          "sha256": "746ee56b017ee28b4914d7e47c07f1f2644ee2c4439564d4824f53146b5f7761"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
+          "hlsl/radar_primitive.hlsl": "41a62b465e820f596876dfec7b5ff3b2d2bf4024fbead7fd734705c430880ba7",
+          "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
+          "shared/effect_constants.h": "237ea64a289cf43b52f7882f46347209bd0fd052a3d36f347dd53cdb97431b0f",
+          "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      }
+    },
+    "flags": [
+      "-spirv",
+      "-fspv-target-env=vulkan1.0",
+      "-HV",
+      "2018",
+      "-Zpc",
+      "-Ges",
+      "-WX",
+      "-O3"
+    ]
+  }
+}

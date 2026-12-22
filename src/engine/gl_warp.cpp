@@ -475,7 +475,7 @@ R_LoadSkys
 static const char* suf[6] = { "rt", "bk", "lf", "ft", "up", "dn" };
 
 int gSkyTexNumber[6];
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
 constexpr int kNoSkyPalette = -1;
 static int skyPaletteIndices[sizeof(gSkyTexNumber) / sizeof(gSkyTexNumber[0])] = {
     kNoSkyPalette, kNoSkyPalette, kNoSkyPalette, kNoSkyPalette, kNoSkyPalette, kNoSkyPalette
@@ -504,7 +504,7 @@ void R_LoadSkys() {
 				qglDeleteTextures( 1, (const GLuint*)&gSkyTexNumber[i] );
 				gSkyTexNumber[i] = 0;
 			}
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
             skyPaletteIndices[i] = kNoSkyPalette;
 #endif
 		}
@@ -522,7 +522,7 @@ void R_LoadSkys() {
 	for ( i = 0; i < 6; i++ )
 	{
         paletted = FALSE;
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
         skyPaletteIndices[i] = kNoSkyPalette;
 #endif
         snprintf(name, sizeof(name), "gfx/env/%s%s.webp", movevars.skyName, suf[i]);
@@ -544,7 +544,7 @@ void R_LoadSkys() {
                         qglTexImage2D(GL_TEXTURE_2D, 0, GL_COLOR_INDEX8_EXT, SkyFaceDimension, SkyFaceDimension,
                             0, GL_COLOR_INDEX, GL_UNSIGNED_BYTE, image);
                         paletted = TRUE;
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
                         skyPaletteIndices[i] = paletteIndex;
 #endif
                     }
@@ -872,9 +872,9 @@ void R_DrawSkyBox()
 
         const int face = skytexorder[i];
         GL_Bind(gSkyTexNumber[face]);
-#if defined(CSE_ENABLE_METAL)
+#if defined(CSE_ENABLE_GPU_RENDERER)
         // Raw sky names remain valid for upload/deletion; the palette belongs to this BMP face.
-        if (cse::render::UsingMetal() && skyPaletteIndices[face] != kNoSkyPalette) {
+        if (cse::render::UsingGpu() && skyPaletteIndices[face] != kNoSkyPalette) {
             GL_PaletteSelect(skyPaletteIndices[face]);
         }
 #endif

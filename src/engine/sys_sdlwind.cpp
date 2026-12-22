@@ -1,8 +1,7 @@
 #include "render/backend.h"
-#if defined(__APPLE__)
-#include "registry.h"
-#endif
 #if !defined(CSE_DEDICATED_ENGINE)
+#include "../common/renderer_choice.h"
+#include "registry.h"
 #include "glquake.h"
 #endif
 #include "../public/radar_engine_api.h"
@@ -1315,7 +1314,7 @@ bool CGame::Shutdown() {
     if (m_hSDLRenderer && m_bCreatedRenderer) {
         SDL_DestroyRenderer(m_hSDLRenderer);
     }
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::radar::AdvanceGraphicsGeneration();
         cse::render::ShutdownBackend();
     }
@@ -1481,64 +1480,60 @@ void SDL_SetAttributes( bool tryNewCtx )
 	}
 }
 
-bool CGame::CreateGameWindow() {
-    if (!cse::ConfigureKeyboardMapping()) {
-        Sys_Error("SDL keyboard configuration failed: %s", SDL_GetError());
+namespace {
+constexpr int kStartupWindowWidth = 640;
+constexpr int kStartupWindowHeight = 480;
+
+// A window with a started renderer. The GPU backend owns its own state, so only OpenGL has something to hold here.
+struct GameWindow {
+    SDL_Window* window = nullptr;
+    SDL_GLContext context = nullptr;
+    bool legacyRender = false;
+};
+
+cse::render::BackendCandidates SelectRenderers() {
+    using namespace cse::render;
+    if (COM_CheckParm("-d3d")) {
+        AddStartupNote("-d3d is ignored: the renderer it selected has been removed.");
     }
-    s_wheelMotion.Reset();
-    m_bLegacyRender = false;
-    if (COM_CheckParm("-noontop")) {
-        SDL_SetHint("SDL_ALLOW_TOPMOST", "0");
+    BackendRequest request;
+    request.compiled = CompiledBackends();
+    for (std::size_t index = 0; index < kBackendCount; ++index) {
+        const auto backend = static_cast<Backend>(index);
+        if (COM_CheckParm(BackendFlag(backend).c_str())) {
+            request.flags |= BackendBit(backend);
+        }
     }
-#if !defined(_WIN32)
-    SDL_SetHint("SDL_VIDEO_X11_XRANDR", "1");
-    SDL_SetHint("SDL_VIDEO_X11_XVIDMODE", "1");
-#endif
-    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-        Sys_Error("SDL initialization failed: %s", SDL_GetError());
-    }
-    std::string backendError;
-    bool preferOpenGL = false;
-#if defined(__APPLE__)
-    preferOpenGL = !Q_strcasecmp(registry->ReadString("MacVideoRenderer", ""), "gl");
-#endif
-    if (!cse::render::ConfigureBackend(COM_CheckParm("-gl") != 0, COM_CheckParm("-metal") != 0,
-            backendError, preferOpenGL)) {
-        Sys_Error("Renderer selection: %s", backendError.c_str());
-    }
-    if (!cse::render::UsingMetal()) {
+    const std::string saved = registry->ReadString(kSavedRendererKey, "");
+    request.saved = saved.c_str();
+    return SelectBackend(request);
+}
+
+SDL_Window* CreateHiddenWindow(cse::render::Backend backend, const char* title, std::string& error) {
+    const bool openGL = backend == cse::render::Backend::OpenGL;
+    SDL_WindowFlags flags = SDL_WINDOW_HIDDEN;
+    if (openGL) {
         SDL_SetAttributes(true);
-    }
-
-    char gameWindowName[512];
-    Q_strcpy(gameWindowName, "Half-Life");
-    GetWindowNameFromGameDir(gameWindowName, sizeof(gameWindowName));
-
-    SDL_WindowFlags windowFlags = SDL_WINDOW_HIDDEN;
-    if (!cse::render::UsingMetal()) {
-        windowFlags |= SDL_WINDOW_OPENGL;
+        flags |= SDL_WINDOW_OPENGL;
     }
     if (COM_CheckParm("-noborder")) {
-        windowFlags |= SDL_WINDOW_BORDERLESS;
+        flags |= SDL_WINDOW_BORDERLESS;
     }
-    m_hSDLWindow = SDL_CreateWindow(gameWindowName, 640, 480, windowFlags);
-    if (!m_hSDLWindow && !cse::render::UsingMetal()) {
+    SDL_Window* window = SDL_CreateWindow(title, kStartupWindowWidth, kStartupWindowHeight, flags);
+    if (!window && openGL) {
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
         SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 3);
         SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 3);
         SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 3);
-        m_hSDLWindow = SDL_CreateWindow(gameWindowName, 640, 480, windowFlags);
+        window = SDL_CreateWindow(title, kStartupWindowWidth, kStartupWindowHeight, flags);
     }
-    if (!m_hSDLWindow) {
-        Sys_Error("Failed to create SDL window: %s", SDL_GetError());
+    if (!window) {
+        error = std::string("Failed to create SDL window: ") + SDL_GetError();
     }
+    return window;
+}
 
-#if INTPTR_MAX > INT32_MAX
-    if (!cse::NativeMouseWindowState().Bind(m_hSDLWindow)) {
-        Sys_Error("Native SDL mouse window initialization failed");
-    }
-#endif
-
+void SetGameWindowIcon(SDL_Window* window) {
     byte *buffer = static_cast<byte *>(std::malloc(kGameIconBufferBytes));
     int width = 0;
     int height = 0;
@@ -1555,39 +1550,230 @@ bool CGame::CreateGameWindow() {
 
         SDL_Surface *iconSurface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, buffer, 4 * width);
         if (iconSurface) {
-            SDL_SetWindowIcon(m_hSDLWindow, iconSurface);
+            SDL_SetWindowIcon(window, iconSurface);
             SDL_DestroySurface(iconSurface);
         }
     }
     std::free(buffer);
+}
 
-    SDL_ShowWindow(m_hSDLWindow);
-    SDL_StartTextInput(m_hSDLWindow);
+void ShowGameWindow(SDL_Window* window) {
+    SDL_ShowWindow(window);
+    SDL_StartTextInput(window);
+}
 
+int OpenGLSize(SDL_GLAttr attribute, const char* name) {
+    int size = 0;
+    if (!SDL_GL_GetAttribute(attribute, &size)) {
+        Con_Printf("Failed to get GL %s size (%s)\n", name, SDL_GetError());
+        return 0;
+    }
+    return size;
+}
+
+bool StartOpenGL(GameWindow& target, std::string& error) {
+    constexpr int kUnusableColorBits = 2;
+    constexpr int kUnusableDepthBits = 15;
+    ShowGameWindow(target.window);
+    cse::radar::AdvanceGraphicsGeneration();
+    if (!cse::render::InitializeBackend(cse::render::Backend::OpenGL, target.window, error)) {
+        return false;
+    }
+    target.context = SDL_GL_CreateContext(target.window);
+    if (!target.context) {
+        SDL_SetAttributes(false);
+        target.legacyRender = true;
+        cse::radar::AdvanceGraphicsGeneration();
+        target.context = SDL_GL_CreateContext(target.window);
+    }
+    if (!target.context) {
+        error = std::string("Failed to create SDL Window: ") + SDL_GetError();
+        return false;
+    }
+
+    const int red = OpenGLSize(SDL_GL_RED_SIZE, "RED");
+    const int green = OpenGLSize(SDL_GL_GREEN_SIZE, "GREEN");
+    const int blue = OpenGLSize(SDL_GL_BLUE_SIZE, "BLUE");
+    const int alpha = OpenGLSize(SDL_GL_ALPHA_SIZE, "ALPHA");
+    const int depth = OpenGLSize(SDL_GL_DEPTH_SIZE, "DEPTH");
+    Con_Printf("GL_SIZES:  r:%d g:%d b:%d a:%d depth:%d\n", red, green, blue, alpha, depth);
+    if (red <= kUnusableColorBits || green <= kUnusableColorBits || blue <= kUnusableColorBits ||
+        depth <= kUnusableDepthBits || (gl_renderer && Q_strstr(gl_renderer, "GDI Generic"))) {
+        error = "Failed to create SDL Window, unsupported video mode. A 16-bit color depth desktop is required and a"
+            " supported GL driver.\n";
+        return false;
+    }
+    return true;
+}
+
+#if defined(_WIN32)
+// The embedded browser stages its own Vulkan loader beside the game, where the default search finds it first. That
+// loader does not know the installed graphics drivers.
+void PreferSystemVulkanLoader() {
+    if (SDL_GetHint(SDL_HINT_VULKAN_LIBRARY)) {
+        return;
+    }
+    char directory[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryA(directory, static_cast<UINT>(sizeof(directory)));
+    if (length == 0 || length >= sizeof(directory)) {
+        return;
+    }
+    const std::string loader = std::string(directory) + "\\vulkan-1.dll";
+    if (GetFileAttributesA(loader.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, loader.c_str());
+    }
+}
+#endif
+
+bool StartGpuRenderer(GameWindow& target, cse::render::Backend backend, bool allowSoftware, std::string& error) {
+#if defined(_WIN32)
+    if (backend == cse::render::Backend::Vulkan) {
+        PreferSystemVulkanLoader();
+    }
+#endif
+#if defined(__APPLE__)
+    // Cocoa supplies images only to a window that is on screen.
+    ShowGameWindow(target.window);
+#endif
+    target.legacyRender = true;
+    cse::radar::AdvanceGraphicsGeneration();
+    const unsigned samples = COM_CheckParm("-nomsaa") ? cse::render::kSingleSceneSample :
+        cse::render::kDefaultSceneSamples;
+    if (!cse::render::InitializeBackend(backend, target.window, error, samples, allowSoftware)) {
+        return false;
+    }
+#if !defined(__APPLE__)
+    // Shown only now, so a renderer without a usable device does not flash a window.
+    ShowGameWindow(target.window);
+#endif
+    return cse::render::ProbeBackendFrame(error);
+}
+
+void DiscardGameWindow(GameWindow& target) {
+    if (target.window) {
+#if INTPTR_MAX > INT32_MAX
+        if (!cse::NativeMouseWindowState().Invalidate(target.window)) {
+            Sys_Error("Native SDL mouse window could not be released");
+        }
+#endif
+        if (target.context) {
+            SDL_GL_DestroyContext(target.context);
+        }
+        SDL_DestroyWindow(target.window);
+        // Focus and visibility changes of the discarded window must not reach the game through the next one.
+        SDL_FlushEvents(SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_LAST);
+    }
+    target = GameWindow{};
+}
+
+// Every attempt gets its own window: one that has presented through Direct3D 12 or Vulkan cannot present with OpenGL.
+bool TryRenderer(cse::render::Backend backend, bool requestedByFlag, const char* title, GameWindow& target,
+    std::string& error) {
+#if defined(_WIN32)
+    // Survives a driver crash, so the launcher can name the renderer and offer OpenGL.
+    registry->WriteString(cse::render::kRendererAttemptKey, cse::render::BackendName(backend));
+#endif
+    target.window = CreateHiddenWindow(backend, title, error);
+    if (!target.window) {
+        return false;
+    }
+#if INTPTR_MAX > INT32_MAX
+    if (!cse::NativeMouseWindowState().Bind(target.window)) {
+        Sys_Error("Native SDL mouse window initialization failed");
+    }
+#endif
+    SetGameWindowIcon(target.window);
+    const bool started = backend == cse::render::Backend::OpenGL ? StartOpenGL(target, error) :
+        StartGpuRenderer(target, backend, requestedByFlag, error);
+    if (!started) {
+        DiscardGameWindow(target);
+    }
+    return started;
+}
+
+// The message below tells the player what to change, so the launcher does not have to ask about a crash as well.
+void ForgetFailedStart(cse::render::Backend backend) {
+    using namespace cse::render;
+    registry->WriteInt(kVideoStartKey, 0);
+#if defined(_WIN32)
+    registry->WriteString(kRendererAttemptKey, "");
+#endif
+    Backend saved = Backend::OpenGL;
+    if (ParseBackend(registry->ReadString(kSavedRendererKey, ""), saved) && saved == backend) {
+        registry->WriteString(kSavedRendererKey, "");
+    }
+}
+
+[[noreturn]] void ReportNoRenderer(const cse::render::BackendCandidates& candidates, const std::string& lastError,
+    const std::string& allErrors) {
+    using namespace cse::render;
+    if (candidates.count > 1) {
+        Sys_Error("No renderer could be started.\n%s", allErrors.c_str());
+    }
+    const Backend backend = candidates.order[0];
+    if (backend == Backend::OpenGL) {
+        Sys_Error("%s", lastError.c_str());
+    }
+    ForgetFailedStart(backend);
+    Sys_Error("%s initialization: %s. Restart with -gl and remove any %s flag.", BackendLabel(backend),
+        lastError.c_str(), BackendFlag(backend).c_str());
+}
+
+GameWindow OpenGameWindow(const char* title) {
+    const auto candidates = SelectRenderers();
+    if (candidates.error) {
+        registry->WriteInt(cse::render::kVideoStartKey, 0);
+        Sys_Error("Renderer selection: %s", candidates.error);
+    }
+    const bool requestedByFlag = candidates.source == cse::render::SelectionSource::Flag;
+    GameWindow result;
+    std::string error;
+    std::string allErrors;
+    for (std::size_t index = 0; index < candidates.count; ++index) {
+        const auto backend = candidates.order[index];
+        error.clear();
+        if (TryRenderer(backend, requestedByFlag, title, result, error)) {
+            if (index > 0 && candidates.source == cse::render::SelectionSource::Saved) {
+                // Otherwise every launch would try the broken choice first, and Options would show the running
+                // renderer as already selected.
+                registry->WriteString(cse::render::kSavedRendererKey, "");
+                cse::render::AddStartupNote("The saved renderer choice was reset to automatic.");
+            }
+            return result;
+        }
+        cse::render::AddStartupNote(std::string(cse::render::BackendLabel(backend)) + " could not start: " + error);
+        allErrors += std::string(cse::render::BackendLabel(backend)) + ": " + error + "\n";
+    }
+    ReportNoRenderer(candidates, error, allErrors);
+}
+}
+
+bool CGame::CreateGameWindow() {
+    if (!cse::ConfigureKeyboardMapping()) {
+        Sys_Error("SDL keyboard configuration failed: %s", SDL_GetError());
+    }
+    s_wheelMotion.Reset();
+    if (COM_CheckParm("-noontop")) {
+        SDL_SetHint("SDL_ALLOW_TOPMOST", "0");
+    }
+#if !defined(_WIN32)
+    SDL_SetHint("SDL_VIDEO_X11_XRANDR", "1");
+    SDL_SetHint("SDL_VIDEO_X11_XVIDMODE", "1");
+#endif
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        Sys_Error("SDL initialization failed: %s", SDL_GetError());
+    }
+
+    char gameWindowName[512];
+    Q_strcpy(gameWindowName, "Half-Life");
+    GetWindowNameFromGameDir(gameWindowName, sizeof(gameWindowName));
+
+    const GameWindow opened = OpenGameWindow(gameWindowName);
+    m_hSDLWindow = opened.window;
+    m_hSDLGLContext = opened.context;
+    m_bLegacyRender = opened.legacyRender;
     m_hSDLRenderer = nullptr;
     m_bCreatedRenderer = false;
-
-    cse::radar::AdvanceGraphicsGeneration();
-    if (cse::render::UsingMetal()) {
-        m_bLegacyRender = true;
-        const unsigned samples = COM_CheckParm("-nomsaa") ? cse::render::kSingleSceneSample :
-            cse::render::kDefaultSceneSamples;
-        if (!cse::render::InitializeBackend(m_hSDLWindow, backendError, samples)) {
-            Sys_Error("Metal initialization: %s. Restart with -gl and remove any -metal flag.", backendError.c_str());
-        }
-    } else {
-        m_hSDLGLContext = SDL_GL_CreateContext(m_hSDLWindow);
-        if (!m_hSDLGLContext) {
-            SDL_SetAttributes(false);
-            m_bLegacyRender = true;
-            cse::radar::AdvanceGraphicsGeneration();
-            m_hSDLGLContext = SDL_GL_CreateContext(m_hSDLWindow);
-        }
-
-        if (!m_hSDLWindow || !m_hSDLGLContext) {
-            Sys_Error("Failed to create SDL Window");
-        }
-    }
 
 #if defined(__APPLE__)
     if (cse_vgui1_native::RendererCreated() != cse_vgui1_native::Result::Ready) {
@@ -1595,49 +1781,10 @@ bool CGame::CreateGameWindow() {
         return false;
     }
 #endif
-    if (!cse::render::UsingMetal()) {
-        int r = 0;
-        int g = 0;
-        int b = 0;
-        int a = 0;
-        int depth = 0;
-
-        if (!SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &r)) {
-            const char *error = SDL_GetError();
-            r = 0;
-            Con_Printf("Failed to get GL RED size (%s)\n", error);
-        }
-        if (!SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &g)) {
-            const char *error = SDL_GetError();
-            g = 0;
-            Con_Printf("Failed to get GL GREEN size (%s)\n", error);
-        }
-        if (!SDL_GL_GetAttribute(SDL_GL_BLUE_SIZE, &b)) {
-            const char *error = SDL_GetError();
-            b = 0;
-            Con_Printf("Failed to get GL BLUE size (%s)\n", error);
-        }
-        if (!SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &a)) {
-            const char *error = SDL_GetError();
-            a = 0;
-            Con_Printf("Failed to get GL ALPHA size (%s)\n", error);
-        }
-        if (!SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depth)) {
-            const char *error = SDL_GetError();
-            depth = 0;
-            Con_Printf("Failed to get GL DEPTH size (%s)\n", error);
-        }
-
-        Con_Printf("GL_SIZES:  r:%d g:%d b:%d a:%d depth:%d\n", r, g, b, a, depth);
-
-        if (r <= 2 || g <= 2 || b <= 2 || depth <= 15 || (gl_renderer && Q_strstr(gl_renderer, "GDI Generic"))) {
-            Sys_Error("Failed to create SDL Window, unsupported video mode. A 16-bit color depth desktop is required and a"
-                      " supported GL driver.\n");
-        }
-
+    // A GPU renderer has already presented its first frame.
+    if (!cse::render::UsingGpu()) {
+        ClearScreen();
     }
-
-    ClearScreen();
 
     m_nMouseTargetX = 320;
     m_nMouseTargetY = 240;
@@ -1651,7 +1798,7 @@ void CGame::SetActiveApp( bool active )
 }
 
 void CGame::ClearScreen() {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         int width = 0;
         int height = 0;
         cse::render::BackendDrawableSize(width, height);

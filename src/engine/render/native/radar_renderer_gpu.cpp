@@ -1,7 +1,7 @@
 #include "radar_renderer_gpu_internal.h"
 namespace cse {
 namespace render {
-RadarRendererGpu::RadarRendererGpu(MetalSession& session, std::uint64_t epoch) : impl_(new Impl(session, epoch)) {}
+RadarRendererGpu::RadarRendererGpu(GpuSession& session, std::uint64_t epoch) : impl_(new Impl(session, epoch)) {}
 RadarRendererGpu::~RadarRendererGpu() = default;
 void RadarRendererGpu::SetTextureSource(const TextureStore* textures, const LegacyState* state, PaletteProvider palettes) {
     impl_->textureSource = textures;
@@ -76,7 +76,7 @@ CseRadarResult RadarRendererGpu::DrawMapTexture(const CseRadarMapTextureDraw& dr
                 if (orientation && (orientation > 0) != (cross > 0)) {
                     return CSE_RADAR_INVALID_ARGUMENT;
                 }
-                orientation = cross > 0 ? 1 : -1;
+                orientation = cross > 0 ? 1.0f : -1.0f;
             }
         }
     }
@@ -135,14 +135,21 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         }
     }
     std::vector<std::array<Impl::Texture*, 2>> materials;
+    // Where each draw starts in the expanded vertices, followed by their total.
+    std::vector<Uint32> firstVertices{0};
+    firstVertices.reserve(std::size_t(build.drawCount) + 1);
     for (unsigned index = 0; index < build.drawCount; ++index) {
         const auto& draw = build.draws[index];
-        // Expansion is scoped to this draw, not to the aggregate uint32 index input for all map passes.
         if (draw.indexCount > kMaximumVertexBytes / sizeof(CseRadarPrimitiveVertex) ||
             draw.reserved || draw.textureFlags > 3 || draw.textureFlags == CSE_RADAR_MAP_USE_LIGHTMAP ||
             draw.indexCount % 3 || draw.firstIndex > build.indexCount || draw.indexCount > build.indexCount - draw.firstIndex) {
             return CSE_RADAR_INVALID_ARGUMENT;
         }
+        // Draws may share indices, so the index count of the build does not bound the expanded vertices.
+        if (draw.indexCount > kMaximumStreamingBytes / sizeof(CseRadarPrimitiveVertex) - firstVertices.back()) {
+            return CSE_RADAR_INVALID_ARGUMENT;
+        }
+        firstVertices.push_back(firstVertices.back() + draw.indexCount);
         std::array<Impl::Texture*, 2> textures{};
         const CseRadarTexture handles[] = {draw.base, draw.lightmap};
         for (unsigned unit = 0; unit < 2; ++unit) {
@@ -175,14 +182,18 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         Impl::Texture intermediate;
         Impl::Texture final;
         SDL_GPUTexture* depth = nullptr;
+        SDL_GPUBuffer* geometry = nullptr;
         ~BuildTargets() {
             owner->Release(intermediate);
             owner->Release(final);
             if (depth) {
                 SDL_ReleaseGPUTexture(owner->device, depth);
             }
+            if (geometry) {
+                SDL_ReleaseGPUBuffer(owner->device, geometry);
+            }
         }
-    } targets{impl_.get(), {}, {}, nullptr};
+    } targets{impl_.get(), {}, {}, nullptr, nullptr};
     auto& intermediate = targets.intermediate;
     auto& final = targets.final;
     auto*& depth = targets.depth;
@@ -196,7 +207,32 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
     if (!intermediate.gpu || !intermediate.sampler || !depth || !final.gpu || !final.sampler) {
         status = CSE_RADAR_OUT_OF_MEMORY;
     }
-    MetalEffectAccess target{impl_->device, intermediate.gpu, nullptr,
+    // A map has thousands of polygons, and Direct3D 12 allocates at least 64 KiB for every buffer, so all of them
+    // share one.
+    std::vector<CseRadarPrimitiveVertex> vertices;
+    if (status == CSE_RADAR_OK && firstVertices.back()) {
+        vertices.reserve(firstVertices.back());
+        for (unsigned index = 0; index < build.drawCount; ++index) {
+            const auto& draw = build.draws[index];
+            for (unsigned element = 0; element < draw.indexCount; ++element) {
+                const auto& input = build.vertices[build.indices[draw.firstIndex + element]];
+                CseRadarPrimitiveVertex vertex{};
+                std::copy(input.position, input.position + 2, vertex.position);
+                std::copy(input.color, input.color + 4, vertex.color);
+                std::copy(input.baseUv, input.baseUv + 2, vertex.triangle);
+                std::copy(input.lightmapUv, input.lightmapUv + 2, vertex.triangle + 2);
+                vertex.triangle2[3] = input.position[2];
+                vertices.push_back(vertex);
+            }
+        }
+        std::string error;
+        targets.geometry = impl_->session.CreateEffectMesh(vertices.data(), vertices.size() * sizeof(vertices[0]),
+            error);
+        if (!targets.geometry) {
+            status = CSE_RADAR_OUT_OF_MEMORY;
+        }
+    }
+    GpuEffectAccess target{impl_->device, intermediate.gpu, nullptr,
         CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE, SDL_GPU_SAMPLECOUNT_1};
     RasterState raster;
     raster.viewport = {{0, 0, CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE}};
@@ -215,7 +251,7 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         color.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPUDepthStencilTargetInfo depthInfo{};
         depthInfo.texture = depth;
-        depthInfo.clear_depth = bottom ? 0 : 1;
+        depthInfo.clear_depth = bottom ? 0.0f : 1.0f;
         depthInfo.load_op = SDL_GPU_LOADOP_CLEAR;
         depthInfo.store_op = SDL_GPU_STOREOP_STORE;
         depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -232,35 +268,31 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         uniforms.transform = {{2 / (pass.maxX - pass.minX), -2 / (pass.maxY - pass.minY),
             -1 - 2 * pass.minX / (pass.maxX - pass.minX), 1 + 2 * pass.minY / (pass.maxY - pass.minY)}};
         uniforms.depth = {{pass.minZ, pass.maxZ, 1, 0}};
-        for (unsigned ordinal = 0; ordinal < pass.drawCount && status == CSE_RADAR_OK; ++ordinal) {
-            const auto drawIndex = pass.firstDraw + ordinal;
-            const auto& draw = build.draws[drawIndex];
-            if (!draw.indexCount) {
+        const auto endDraw = pass.firstDraw + pass.drawCount;
+        for (auto drawIndex = pass.firstDraw; drawIndex < endDraw && status == CSE_RADAR_OK;) {
+            const auto firstDraw = drawIndex;
+            const auto& textures = materials[firstDraw];
+            // Neighboring draws with the same textures differ only in their vertices, which follow each other in the
+            // buffer. One draw covers them and keeps the order of their triangles.
+            do {
+                ++drawIndex;
+            } while (drawIndex < endDraw && materials[drawIndex] == textures);
+            const auto firstVertex = firstVertices[firstDraw];
+            const auto vertexCount = firstVertices[drawIndex] - firstVertex;
+            if (!vertexCount) {
                 continue;
             }
-            uniforms.effects[0] = (draw.textureFlags & CSE_RADAR_MAP_USE_BASE) ? 1 : 0;
-            uniforms.effects[1] = (draw.textureFlags & CSE_RADAR_MAP_USE_LIGHTMAP) ? 1 : 0;
-            std::vector<CseRadarPrimitiveVertex> vertices;
-            vertices.reserve(draw.indexCount);
-            for (unsigned element = 0; element < draw.indexCount; ++element) {
-                const auto& input = build.vertices[build.indices[draw.firstIndex + element]];
-                CseRadarPrimitiveVertex vertex{};
-                std::copy(input.position, input.position + 2, vertex.position);
-                std::copy(input.color, input.color + 4, vertex.color);
-                std::copy(input.baseUv, input.baseUv + 2, vertex.triangle);
-                std::copy(input.lightmapUv, input.lightmapUv + 2, vertex.triangle + 2);
-                vertex.triangle2[3] = input.position[2];
-                vertices.push_back(vertex);
-            }
-            status = impl_->Draw(vertices, {1, 1}, uniforms, 0, raster, materials[drawIndex][0], 2, &target,
-                materials[drawIndex][1], depth, false, false, bottom);
+            uniforms.effects[0] = textures[0] ? 1.0f : 0.0f;
+            uniforms.effects[1] = textures[1] ? 1.0f : 0.0f;
+            status = impl_->Draw(vertices, {1, 1}, uniforms, 0, raster, textures[0], kMeshEffect, &target, textures[1],
+                depth, false, false, bottom, targets.geometry, nullptr, firstVertex, vertexCount);
         }
     }
     if (status == CSE_RADAR_OK) {
         target.color = final.gpu;
         Uniforms tone;
         tone.transform = {{2, -2, -1, 1}};
-        tone.effects[0] = build.tone == CSE_RADAR_TONE_TEXTURED ? 1 : 0;
+        tone.effects[0] = build.tone == CSE_RADAR_TONE_TEXTURED ? 1.0f : 0.0f;
         status = impl_->Draw(Quad(0, 0, 1, 1), {1, 1}, tone, 0, raster, &intermediate, 3, &target, nullptr,
             nullptr, true);
     }

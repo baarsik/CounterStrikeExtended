@@ -59,7 +59,8 @@ def parse_arguments():
     parser.add_argument("--build-dir", type=Path, help="build directory (default: the preset's directory)")
     parser.add_argument("--target", help="build only this target, such as cse_client (default: everything)")
     parser.add_argument("--jobs", type=int, help="parallel build jobs (default: all cores)")
-    parser.add_argument("--no-metal", action="store_true", help="macOS: build the OpenGL renderer only")
+    parser.add_argument("--no-gpu-renderer", "--no-metal", action="store_true",
+                        help="build the OpenGL renderer only, without Metal, Direct3D 12 or Vulkan")
     parser.add_argument("cmake_arguments", nargs=argparse.REMAINDER,
                         help="extra CMake configure arguments, after --")
     arguments = parser.parse_args()
@@ -176,7 +177,7 @@ def ensure_metal_toolchain():
         if installed.returncode == 0 and metal_found(environment):
             return
     raise BuildError("The Metal toolchain is missing. Install Xcode, run "
-                     "'xcodebuild -downloadComponent MetalToolchain', or rerun with --no-metal")
+                     "'xcodebuild -downloadComponent MetalToolchain', or rerun with --no-gpu-renderer")
 
 
 def find_tool(name, environment):
@@ -213,11 +214,11 @@ def main():
     initialize_submodule()
     environment = dict(os.environ)
     configure_extra = list(arguments.cmake_arguments)
+    if arguments.no_gpu_renderer:
+        configure_extra.append("-DCSE_ENABLE_GPU_RENDERER=OFF")
     if system == "Windows":
         environment = msvc_environment(architecture)
-    elif arguments.no_metal:
-        configure_extra.append("-DCSE_ENABLE_METAL=OFF")
-    else:
+    elif not arguments.no_gpu_renderer:
         ensure_metal_toolchain()
     cmake = find_tool("cmake", environment)
     find_tool("ninja", environment)

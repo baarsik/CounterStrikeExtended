@@ -22,7 +22,7 @@ using vec3_t = float[3];
 #undef CSE_STUDIO_EXTRACT_AUXVERT
 
 namespace cse::render {
-bool UsingMetal();
+bool UsingGpu();
 Status SubmitNativeIndexed(const std::vector<Vertex>& vertices,
     const std::vector<std::uint32_t>& indices, std::size_t lastVertex, bool perVertexColor);
 }
@@ -216,7 +216,7 @@ void RunAttributes(const GLFunctions& gl, const mstudiomesh_t& mesh, const vec3_
 }
 
 namespace cse::render {
-bool UsingMetal() {
+bool UsingGpu() {
     return fixtureUsesMetal;
 }
 

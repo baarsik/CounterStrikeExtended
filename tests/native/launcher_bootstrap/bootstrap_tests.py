@@ -34,7 +34,7 @@ def run(args):
         env['CSE_USER_DATA_DIR'] = str(app)
         env.update(CSE_BOOTSTRAP_LOG=str(log), CSE_BOOTSTRAP_COUNTER=str(root / 'counter'),
                    CSE_BOOTSTRAP_PLAN='restart' if args.case in
-                   ['restart', 'retained', 'restart-options', 'restart-metal-to-gl', 'restart-gl-to-metal', 'restart-retired-soft', 'restart-exec-failure', 'menu-metal-to-gl', 'menu-gl-to-metal', 'command-size-only', 'command-renderer-only'] else 'normal')
+                   ['restart', 'retained', 'restart-options', 'restart-plain', 'restart-saved-renderer', 'restart-metal-to-gl', 'restart-gl-to-metal', 'restart-retired-soft', 'restart-exec-failure', 'menu-metal-to-gl', 'menu-gl-to-metal', 'command-size-only', 'command-renderer-only'] else 'normal')
         command = [str(executable)]
         if args.case.startswith('command-'):
             command += ['-metal', '-windowed', '-w', '800', '-h', '600']
@@ -52,6 +52,10 @@ def run(args):
             # A renderer change also drops the retired software-renderer flags.
             command += ['-soft', '-software']
             env['CSE_BOOTSTRAP_RESTART_OPTIONS'] = '-gl'
+        if args.case in ['restart-plain', 'restart-saved-renderer']:
+            command += ['-vulkan', '-fullscreen', '-w', '640', '-h', '480', '+connect', 'localhost']
+            # The second text is what Windows sends after a new renderer is chosen in the menu.
+            env['CSE_BOOTSTRAP_RESTART_OPTIONS'] = '' if args.case == 'restart-plain' else '-savedrenderer -windowed'
         if args.case in ['restart-metal-to-gl', 'restart-gl-to-metal']:
             command += ['-metal' if args.case == 'restart-metal-to-gl' else '-gl']
             env['CSE_BOOTSTRAP_RESTART_OPTIONS'] = '-gl' if args.case == 'restart-metal-to-gl' else '-metal'
@@ -97,7 +101,7 @@ def run(args):
             # leaks returns its analysis status; the direct CTest case verifies the process exit status.
             expected_exit = 0
             assert result.returncode == expected_exit, report
-            expected_runs = 2 if args.case in ['restart', 'retained', 'restart-options', 'restart-metal-to-gl', 'restart-gl-to-metal', 'restart-retired-soft', 'menu-metal-to-gl', 'menu-gl-to-metal', 'command-size-only', 'command-renderer-only'] else 1
+            expected_runs = 2 if args.case in ['restart', 'retained', 'restart-options', 'restart-plain', 'restart-saved-renderer', 'restart-metal-to-gl', 'restart-gl-to-metal', 'restart-retired-soft', 'menu-metal-to-gl', 'menu-gl-to-metal', 'command-size-only', 'command-renderer-only'] else 1
             if args.case == 'retained':
                 assert 'Engine image remains loaded' not in report['stderr'], report
             assert events.count('run\t') == expected_runs, events
@@ -118,6 +122,14 @@ def run(args):
                 assert all(image == 'hw.dylib' for image in engines), engines
                 assert '-gl' in commands[1], commands
                 assert '-soft' not in commands[1] and '-software' not in commands[1], commands
+            if args.case == 'restart-plain':
+                for value in ['-vulkan', '-fullscreen', '-w 640', '-h 480']:
+                    assert value in commands[1], commands
+                assert '+connect' not in commands[1], commands
+            if args.case == 'restart-saved-renderer':
+                for value in ['-savedrenderer', '-windowed', '-w 640', '-h 480']:
+                    assert value in commands[1], commands
+                assert '-vulkan' not in commands[1] and '-fullscreen' not in commands[1], commands
             if args.case == 'command-size-only':
                 for value in ['-metal', '-windowed', '-w 1024', '-h 768']:
                     assert value in commands[1], commands

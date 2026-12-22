@@ -2,10 +2,9 @@
 #include "../common/dll_state.h"
 #include "gl_model.h"
 #include "host_cmd.h"
-#if defined(__APPLE__)
 #include "native_video_restart.h"
 #include "render/backend.h"
-#endif
+#include "../common/renderer_choice.h"
 #include "../public/native_restart_command_line.h"
 #include "world.h"
 #include "registry.h"
@@ -89,9 +88,10 @@ int startTime;
 int g_iQuitCommandIssued;
 char* g_pPostRestartCmdLineArgs;
 
-#if defined(__APPLE__)
+// What the video commands changed since the last start. Only a restart carries it to the next one.
 static cse_restart::VideoSettings nativeVideoRestart;
 
+#if defined(__APPLE__)
 void Host_ResetNativeVideoRestart() {
     nativeVideoRestart.Reset();
 }
@@ -555,6 +555,13 @@ void Host_Quit_Restart_f()
         resumeCommands)) {
         Sys_Error("Native restart command exceeds launcher capacity");
         return;
+    }
+#else
+    // The dedicated server restarts through here too, without video commands, so this appends nothing for it.
+    if (g_pPostRestartCmdLineArgs &&
+        !nativeVideoRestart.Append(g_pPostRestartCmdLineArgs, cse_restart::GeneratedCommandCapacity)) {
+        Con_Printf("Couldn't add the video settings to the restart command line (too long)\n");
+        nativeVideoRestart.Reset();
     }
 #endif
 
@@ -3678,30 +3685,39 @@ void Host_SetRenderer_f() {
         return;
     }
 
-    const bool metal = !Q_strcasecmp(Cmd_Argv(1), "metal");
-#if !defined(__APPLE__) || !defined(CSE_ENABLE_METAL)
-    if (metal) {
-        Con_Printf("Metal rendering is unavailable in this build.\n");
-        return;
-    }
-#endif
-    if (!Q_strcasecmp(Cmd_Argv(1), "software")) {
+    using namespace cse::render;
+    const char* name = Cmd_Argv(1);
+    if (!Q_strcasecmp(name, "software")) {
         Con_Printf("The software renderer has been removed.\n");
         return;
     }
+    if (!Q_strcasecmp(name, "d3d")) {
+        Con_Printf("The Direct3D renderer this selected has been removed; use d3d12 where it is available.\n");
+        return;
+    }
+    Backend backend = Backend::OpenGL;
+    if (!ParseBackend(name, backend)) {
+        Con_Printf("Unknown renderer \"%s\".\n", name);
+        return;
+    }
+    if (!BackendCompiled(backend)) {
+        Con_Printf("%s rendering is unavailable in this build.\n", BackendLabel(backend));
+        return;
+    }
     constexpr int kHardwareRenderer = 1;
-    constexpr int kDirect3DRenderer = 2;
-    int hardware = kHardwareRenderer;
-    if (!Q_strcasecmp(Cmd_Argv(1), "d3d")) {
-        hardware = kDirect3DRenderer;
-    }
     const bool windowed = Cmd_Argc() == 3 && !Q_strcasecmp(Cmd_Argv(2), "windowed");
-    VideoMode_SwitchMode(hardware, windowed);
+    VideoMode_SwitchMode(kHardwareRenderer, windowed);
 #if defined(__APPLE__)
-    if (hardware == kHardwareRenderer) {
-        registry->WriteString("MacVideoRenderer", metal ? "metal" : "gl");
+    registry->WriteString(kSavedRendererKey, BackendName(backend));
+    nativeVideoRestart.SetRenderer(BackendFlag(backend), windowed);
+#else
+    // Options sends the running renderer along with every resolution or window change. Saving it then would pin a
+    // renderer that only runs because a better one failed to start.
+    const bool changed = backend != ActiveBackend() || nativeVideoRestart.ReplacesRenderer();
+    if (changed) {
+        registry->WriteString(kSavedRendererKey, BackendName(backend));
     }
-    nativeVideoRestart.SetRenderer(hardware, windowed, metal);
+    nativeVideoRestart.SetRenderer(changed ? kSavedRendererSwitch : "", windowed);
 #endif
 }
 
@@ -3719,9 +3735,7 @@ void Host_SetVideoMode_f()
 		bpp = Q_atoi( Cmd_Argv( 3 ) );
 
 	VideoMode_SetVideoMode( width, height, bpp );
-#if defined(__APPLE__)
     nativeVideoRestart.SetSize(width, height);
-#endif
 }
 
 // _setdisplay <position> ["name"]: the display to open on after the next restart, as its position in SDL's display

@@ -18,4 +18,5 @@ ctest --test-dir build/fullscreen-refresh --output-on-failure
 
 Use `-DSANITIZERS=ON` for AddressSanitizer and UndefinedBehaviorSanitizer. The project
 uses the host's real platform preprocessor branch; the restored native policy is
-qualified on macOS, while Windows retains its existing refresh handling.
+qualified on macOS. Windows uses it with the SDL_GPU renderers, which the fixture selects;
+with OpenGL, Windows keeps the desktop mode change in `GL_SetMode`.

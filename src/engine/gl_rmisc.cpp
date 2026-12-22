@@ -404,10 +404,10 @@ void R_Envmap_f()
 	else
 		Q_strcpy( base, "Env" );
 
-    if (!cse::render::UsingMetal()) {
+    if (!cse::render::UsingGpu()) {
         qglDrawBuffer(GL_FRONT);
     }
-    qglReadBuffer(cse::render::UsingMetal() ? GL_BACK : GL_FRONT);
+    qglReadBuffer(cse::render::UsingGpu() ? GL_BACK : GL_FRONT);
 	envmap = TRUE;
 
 	saveVrect = r_refdef.vrect;
@@ -472,7 +472,7 @@ void R_TimeRefresh_f()
 		return;
 	}
 
-    if (!cse::render::UsingMetal()) {
+    if (!cse::render::UsingGpu()) {
         qglDrawBuffer(GL_FRONT);
     }
 	qglFinish();
@@ -482,7 +482,7 @@ void R_TimeRefresh_f()
 	{
 		r_refdef.viewangles[YAW] = (float)( i / 128.0 * 360.0 );
         R_RenderView();
-        if (cse::render::UsingMetal()) {
+        if (cse::render::UsingGpu()) {
             cse::render::FlushBackend();
         }
     }

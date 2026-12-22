@@ -7,6 +7,7 @@ include("${CSE_ROOT}/cmake/TargetPlatform.cmake")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(CSE_GPU_SDL_LIBRARY "" CACHE FILEPATH "Pinned matching-config source-built SDL3 shared/import library")
 set(CSE_GPU_SDL_RUNTIME "" CACHE FILEPATH "Pinned matching-config source-built SDL3 runtime")
+set(CSE_GPU_TEST_VULKAN_LIBRARY "" CACHE FILEPATH "Vulkan loader or driver for the optional Vulkan case")
 if(NOT EXISTS "${CSE_GPU_SDL_LIBRARY}" OR NOT EXISTS "${CSE_GPU_SDL_RUNTIME}")
   message(FATAL_ERROR "GPU probe requires matching pinned source-built SDL library/runtime")
 endif()
@@ -48,6 +49,12 @@ else()
 endif()
 add_test(NAME gpu-device-offline-shader-inputs COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/verify_shaders.py")
+if(CSE_GPU_TEST_VULKAN_LIBRARY)
+  # The stock shaders have no SPIR-V form here, so this covers device creation and the cleared readback.
+  add_test(NAME gpu-device-vulkan-capabilities COMMAND gpu_device_probe vulkan)
+  set_tests_properties(gpu-device-vulkan-capabilities PROPERTIES
+    ENVIRONMENT "SDL_VULKAN_LIBRARY=${CSE_GPU_TEST_VULKAN_LIBRARY}")
+endif()
 get_property(probe_tests DIRECTORY PROPERTY TESTS)
 set_tests_properties(${probe_tests} PROPERTIES TIMEOUT 30)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/selected-$<CONFIG>.txt" CONTENT

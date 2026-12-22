@@ -4,6 +4,7 @@
 #endif
 #include "check.h"
 #include "native_gameui_retirement.h"
+#include "../common/renderer_choice.h"
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -60,6 +61,7 @@ struct Registry {
         Event("registry.init");
     }
     void WriteInt(const char *, int) {}
+    void WriteString(const char *, const char *) {}
     void Shutdown() {
         Event("registry.shutdown");
     }

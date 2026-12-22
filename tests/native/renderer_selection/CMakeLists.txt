@@ -6,4 +6,4 @@ target_include_directories(renderer_selection_tests PRIVATE "${CSE_ROOT}/src/eng
 set_target_properties(renderer_selection_tests PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES)
 enable_testing()
 add_test(NAME renderer-selection COMMAND renderer_selection_tests)
-# The real device/backend lifecycle case lives in ../metal_renderer, keeping this policy suite GPU-independent.
+# The real device/backend lifecycle case lives in ../gpu_renderer, keeping this policy suite GPU-independent.

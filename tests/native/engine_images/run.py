@@ -61,13 +61,13 @@ else:
     flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libwebp'], text=True))
 codec = root / 'src/common/image_codec.cpp'
 failures = 0
-for renderer in ('hardware', 'metal'):
+for renderer in ('hardware', 'gpu'):
     command = ['c++', '-std=c++14', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
                '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                '-I', str(out), '-I', str(root / 'src/common'),
                '-I', str(root / 'src/engine'), str(root / 'tests/native/engine_images/loader_tests.cpp')]
-    if renderer == 'metal':
-        command.append('-DCSE_ENABLE_METAL=1')
+    if renderer == 'gpu':
+        command.append('-DCSE_ENABLE_GPU_RENDERER=1')
     if codec.exists():
         command.append(str(codec))
     command += flags + ['-o', str(out / (renderer + '_tests'))]

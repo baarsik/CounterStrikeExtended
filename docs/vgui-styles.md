@@ -63,8 +63,8 @@ Smoked keeps the Original's layouts and resources, and redraws them as a modern 
 
 ### Glass optics
 
-The blurred backdrop behind Smoked panels is composited by a shader on both renderers: Metal, and OpenGL on
-Windows and with `-gl`. `vgui_glass_optics` (archived, default `1`) picks its material:
+The blurred backdrop behind Smoked panels is composited by a shader in both the SDL_GPU renderer (Metal,
+Direct3D 12 or Vulkan) and the OpenGL renderer. `vgui_glass_optics` (archived, default `1`) picks its material:
 
 | `vgui_glass_optics` | Material |
 | --- | --- |

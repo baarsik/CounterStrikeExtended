@@ -3551,9 +3551,9 @@ namespace {
         if (!topology) {
             return false;
         }
-        const bool useMetal = cse::render::UsingMetal();
+        const bool useGpu = cse::render::UsingGpu();
         try {
-            if (useMetal) {
+            if (useGpu) {
                 studioNativeVertices.resize(topology->vertices.size());
             } else {
                 studioDrawVertices.resize(topology->vertices.size());
@@ -3586,7 +3586,7 @@ namespace {
                 color[3] = r_blend;
             }
         };
-        if (useMetal) {
+        if (useGpu) {
             for (std::size_t index = 0; index < topology->vertices.size(); ++index) {
                 const auto& source = topology->vertices[index];
                 auto& vertex = studioNativeVertices[index];
@@ -3646,8 +3646,9 @@ void R_GLStudioDrawPoints() {
     }
 
     const bool indexedAllowed = r_studio_batch.value != 0.0f &&
-        (cse::render::UsingMetal() || cse::render::LegacyIndexedDrawingAllowed());
-    const auto batchGL = indexedAllowed && !cse::render::UsingMetal() ? StudioBatchFunctions() : cse::studio::GLFunctions{};
+        (cse::render::UsingGpu() || cse::render::LegacyIndexedDrawingAllowed());
+    const auto batchGL = indexedAllowed && !cse::render::UsingGpu() ?
+        StudioBatchFunctions() : cse::studio::GLFunctions{};
 
     pvertbone = (byte*)pstudiohdr + psubmodel->vertinfoindex;
     pnormbone = (byte*)pstudiohdr + psubmodel->norminfoindex;
@@ -5009,6 +5010,8 @@ void studioapi_SetBackFaceCull( int iCull )
 	g_iBackFaceCull = iCull;
 }
 
+// Mods test this value to choose their own drawing path, and 2 meant the removed Direct3D wrapper. Every renderer that
+// exists now draws like OpenGL, Direct3D 12 included, so gD3DMode stays 0.
 int IsHardware()
 {
 	return gD3DMode ? 2 : 1;

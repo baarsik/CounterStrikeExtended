@@ -23,7 +23,7 @@ bool RadarRendererGpu::Impl::FilterLevel(Texture& level, Texture& scratch, unsig
         // if allocating the small retained buffer fails.
         filterVertices = session.CreateEffectMesh(quad.data(), quad.size() * sizeof(quad[0]), error);
     }
-    MetalEffectAccess target{device, scratch.gpu, nullptr, width, height, SDL_GPU_SAMPLECOUNT_1};
+    GpuEffectAccess target{device, scratch.gpu, nullptr, width, height, SDL_GPU_SAMPLECOUNT_1};
     RasterState raster;
     raster.viewport = {{0, 0, static_cast<int>(width), static_cast<int>(height)}};
     Uniforms uniforms;
@@ -88,10 +88,6 @@ bool RadarRendererGpu::Impl::CaptureBlur(Blur& blur, int x, int y, unsigned widt
     if (!session.ResolveScene(error)) {
         return false;
     }
-    auto* command = session.Commands(error);
-    if (!command) {
-        return false;
-    }
     SDL_GPUBlitInfo capture{};
     // ResolveScene may select a different texture to preserve the previous presentation.
     capture.source.texture = session.EffectAccess().color;
@@ -106,9 +102,8 @@ bool RadarRendererGpu::Impl::CaptureBlur(Blur& blur, int x, int y, unsigned widt
     // The destination is no larger than the source rectangle. Each linear sample
     // remains within its texel centers, including the two edges.
     capture.filter = SDL_GPU_FILTER_LINEAR;
-    SDL_BlitGPUTexture(command, &capture);
-    session.CountRenderPass();
-    if (!FilterLevel(blur.filtered, blur.scratch, smallWidth, smallHeight, smoked)) {
+    if (!session.Blit(capture, scene.width, scene.height, kEffectColorFormat, error) ||
+        !FilterLevel(blur.filtered, blur.scratch, smallWidth, smallHeight, smoked)) {
         return false;
     }
     return !smoked || CaptureCoarse(blur);
@@ -117,8 +112,7 @@ bool RadarRendererGpu::Impl::CaptureBlur(Blur& blur, int x, int y, unsigned widt
 // The coarse level continues from the filtered sharp level, so it is blurred twice over a larger footprint.
 bool RadarRendererGpu::Impl::CaptureCoarse(Blur& blur) {
     std::string error;
-    auto* command = session.Commands(error);
-    if (!command || !blur.coarse.gpu) {
+    if (!blur.coarse.gpu) {
         return false;
     }
     SDL_GPUBlitInfo reduce{};
@@ -130,9 +124,8 @@ bool RadarRendererGpu::Impl::CaptureCoarse(Blur& blur) {
     reduce.destination.h = blur.coarseHeight;
     reduce.load_op = SDL_GPU_LOADOP_DONT_CARE;
     reduce.filter = SDL_GPU_FILTER_LINEAR;
-    SDL_BlitGPUTexture(command, &reduce);
-    session.CountRenderPass();
-    return FilterLevel(blur.coarse, blur.coarseScratch, blur.coarseWidth, blur.coarseHeight, true);
+    return session.Blit(reduce, reduce.source.w, reduce.source.h, kEffectColorFormat, error) &&
+        FilterLevel(blur.coarse, blur.coarseScratch, blur.coarseWidth, blur.coarseHeight, true);
 }
 
 CseRadarResult RadarRendererGpu::DrawRadarBackdrop(const CseRadarBackdropDraw& draw, const RasterState& raster) {

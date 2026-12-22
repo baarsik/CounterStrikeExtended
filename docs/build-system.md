@@ -77,6 +77,23 @@ field values, and descriptor layout before updating the fingerprints in
 git -C src/external/regamedll diff <old-pin> <new-pin> -- regamedll/engine/eiface.h
 ```
 
+The Direct3D 12 and Vulkan shaders under
+`src/engine/render/native/shaders/generated/` come from `shaders/hlsl/` and from
+`shaders/shared/`, which holds the arithmetic shared with Metal. Any edit in either
+directory, even to a comment, makes them stale. Regenerate both formats on Windows,
+with `fxc` from the Windows SDK and a DirectX Shader Compiler release that supports
+SPIR-V, then review the headers and `manifest.json` together with the sources.
+
+A build never regenerates them. The Windows build stops when they are stale. The macOS
+build uses only the Metal shaders, so it prints a warning and continues; run the
+`--check` command below before committing a shader change made on a Mac.
+
+```sh
+python3 tools/compile_hlsl_shaders.py --format dxbc --compiler <Windows SDK>/bin/<version>/x64/fxc.exe
+python3 tools/compile_hlsl_shaders.py --format spirv --compiler <DirectX Shader Compiler>/bin/x64/dxc.exe
+python3 tools/compile_hlsl_shaders.py --check
+```
+
 The original Windows x86 module-definition files retain their bytes and basenames
 under `cmake/exports/win32/` as inputs for native export generation; other
 source-owned `.def` files remain with their implementations. Keep exports and architecture conditions in the owning target

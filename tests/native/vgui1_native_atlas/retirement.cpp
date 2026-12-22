@@ -23,7 +23,7 @@ void Check(bool condition, const char* message) {
 }
 #include "upload_fence.inc"
 namespace cse::render {
-bool UsingMetal() {
+bool UsingGpu() {
     return false;
 }
 bool BackendUploadSucceeded() {

@@ -1,9 +1,10 @@
 #pragma once
 // Private shared implementation for descriptor, streaming-resource and blur effect owners.
 #include "radar_renderer_gpu.h"
-#include "metal_session.h"
-#include "metal_effect_access.h"
-#include "metal_draw.h"
+#include "gpu_session.h"
+#include "gpu_effect_access.h"
+#include "gpu_shader_catalog.h"
+#include "scene_draw.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -18,7 +19,7 @@ constexpr std::size_t kVerticesPerQuad = 4;
 constexpr std::array<unsigned, 6> kQuadTriangles{{0, 1, 2, 0, 2, 3}};
 constexpr float kUnboundedClipRadius = 1.0e9f;
 
-// Fragment effects (indices into Impl::fragments) that the night vision chain uses or that sample two textures.
+// Fragment effects (indices into Impl::fragments and kEffectShaders) that other code refers to.
 constexpr unsigned kMeshEffect = 2;
 constexpr unsigned kFilterEffect = 4;
 constexpr unsigned kNightVisionBrightEffect = 6;
@@ -27,16 +28,20 @@ constexpr unsigned kNightVisionCompositeEffect = 8;
 // The Smoked glass composite: GlassVertex measures the coarse blur level, GlassFragment reads both levels.
 constexpr unsigned kGlassEffect = 9;
 constexpr unsigned kEffectCount = 10;
+// The scene, blur levels, map images and night vision copies.
+constexpr SDL_GPUTextureFormat kEffectColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 // The adapted brightness keeps full float precision: half floats stall at high frame rates, where one frame's step
 // falls below half a half-float ULP.
 constexpr SDL_GPUTextureFormat kNightVisionAdaptationFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 
-// Fragment samplers an effect reads: the lightmapped mesh, the bright and adapt passes and the glass composite read
-// two, the night vision composite three.
-constexpr unsigned SamplerCount(unsigned effect) {
-    return effect == kNightVisionCompositeEffect ? 3 :
-        effect == kMeshEffect || effect == kNightVisionBrightEffect || effect == kNightVisionAdaptEffect ||
-        effect == kGlassEffect ? 2 : 1;
+constexpr std::array<GpuShaderId, kEffectCount> kEffectShaders{{GpuShaderId::RadarPrimitive, GpuShaderId::RadarMask,
+    GpuShaderId::RadarMesh, GpuShaderId::RadarTone, GpuShaderId::RadarFilter, GpuShaderId::RadarBackdrop,
+    GpuShaderId::NightVisionBright, GpuShaderId::NightVisionAdapt, GpuShaderId::NightVisionComposite,
+    GpuShaderId::GlassFragment}};
+
+// Fragment samplers an effect reads.
+inline unsigned SamplerCount(unsigned effect) {
+    return ShaderInfo(kEffectShaders[effect]).samplers;
 }
 
 struct Uniforms {
@@ -48,13 +53,14 @@ struct Uniforms {
     std::array<float, 4> color{};
     std::array<float, 4> alpha{};
     std::array<float, 4> depth{};
-    // Smoked glass composite only; the layout matches RadarUniforms in radar.metal.
+    // Smoked glass composite only; the layout matches EffectConstants in shaders/shared/effect_constants.h.
     std::array<float, 4> glassRect{};
     std::array<float, 4> glassShape{};
     std::array<float, 4> glassOptics{};
     std::array<float, 4> glassTone{};
     std::array<float, 4> glassFade{};
 };
+static_assert(sizeof(Uniforms) == 208, "Radar and effect shader uniform layout");
 
 inline bool Finite(const float* values, std::size_t count) {
     for (std::size_t index = 0; index < count; ++index) {
@@ -73,7 +79,7 @@ inline bool ValidFade(const CseRadarFade& fade) {
     return Finite(fade.rgb, 3) && std::isfinite(fade.amount) && fade.amount >= 0 && fade.amount <= 1;
 }
 
-inline SDL_Rect SceneScissor(const RasterState& raster, const MetalEffectAccess& access) {
+inline SDL_Rect SceneScissor(const RasterState& raster, const GpuEffectAccess& access) {
     // HUD positions are transformed into full-target coordinates, so preserve GL's viewport clipping explicitly.
     std::int64_t left = std::max(0, raster.viewport[0]);
     std::int64_t bottom = std::max(0, raster.viewport[1]);
@@ -194,7 +200,7 @@ struct RadarRendererGpu::Impl {
         unsigned sceneWidth = 0;
         unsigned sceneHeight = 0;
     } nightVision;
-    MetalSession& session;
+    GpuSession& session;
     const std::uint64_t epoch;
     SDL_GPUDevice* device;
     SDL_GPUShader* vertex = nullptr;
@@ -202,7 +208,7 @@ struct RadarRendererGpu::Impl {
     std::array<SDL_GPUShader*, kEffectCount> fragments{};
     std::map<unsigned, SDL_GPUGraphicsPipeline*> pipelines;
 
-    Impl(MetalSession& owner, std::uint64_t generation);
+    Impl(GpuSession& owner, std::uint64_t generation);
 
     ~Impl();
 
@@ -229,21 +235,22 @@ struct RadarRendererGpu::Impl {
     CseRadarResult Resolve(CseRadarTexture handle, Texture*& texture, bool allowNull = false);
 
     SDL_GPUTexture* Target(unsigned width, unsigned height, bool depth = false,
-        SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
+        SDL_GPUTextureFormat format = kEffectColorFormat);
 
     SDL_GPUSampler* LinearSampler();
 
     SDL_GPUSampler* NearestSampler();
 
-    SDL_GPUShader* Shader(const char* entry, bool isVertex, unsigned samplers);
-
     SDL_GPUGraphicsPipeline* Pipeline(unsigned blend, SDL_GPUSampleCount samples, unsigned effect, bool bottom);
 
+    // Draws vertexCount vertices from firstVertex, or all of them when vertexCount is zero. retainedVertices, when set,
+    // is a buffer that already holds the same vertices.
     CseRadarResult Draw(const std::vector<CseRadarPrimitiveVertex>& vertices, CseRadarHudSpace hud,
         const Uniforms& parameters, unsigned blend, const RasterState& raster, Texture* texture,
-        unsigned effect = 0, const MetalEffectAccess* privateTarget = nullptr, Texture* lightmap = nullptr,
+        unsigned effect = 0, const GpuEffectAccess* privateTarget = nullptr, Texture* lightmap = nullptr,
         SDL_GPUTexture* depthTarget = nullptr, bool clearColor = false, bool clearDepth = false, bool bottom = false,
-        SDL_GPUBuffer* retainedVertices = nullptr, Texture* third = nullptr);
+        SDL_GPUBuffer* retainedVertices = nullptr, Texture* third = nullptr, Uint32 firstVertex = 0,
+        Uint32 vertexCount = 0);
 };
 }
 }

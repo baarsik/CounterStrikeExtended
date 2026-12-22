@@ -75,7 +75,10 @@ writable-data separation; those remain controller acceptance work.
 The video-menu fixtures execute the owning GameUI selection/apply bodies, hardware
 renderer report, host commands, video setters, and disk registry. They verify actual
 Metal reporting, unchanged Apply, both Metal/OpenGL menu switches, persisted macOS
-choices, and rejection of Metal by unavailable/Windows command paths. The launcher
+choices, and rejection of Metal by unavailable/Windows command paths. The Windows
+variant also checks that a changed renderer is saved and replaces the launch flags,
+while a new size keeps them and saves nothing. `video_recovery_checks` runs the
+launcher's recovery from a start that died in a renderer against a stub registry. The launcher
 then exercises both menu switches through real process re-exec, removing the previous
 renderer flag and preserving window/size settings. A fresh process checks the saved
 choice. The pure backend-selection fixture separately covers saved-choice versus

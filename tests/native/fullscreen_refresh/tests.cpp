@@ -38,6 +38,18 @@ void Sys_Error(const char *, ...) {
     throw std::runtime_error("Sys_Error");
 }
 
+SDL_DisplayID VideoMode_SelectedDisplay() {
+    return FixtureDisplay;
+}
+
+namespace cse {
+namespace render {
+bool UsingGpu() {
+    return true;
+}
+}
+}
+
 struct Game {
     void *GetMainWindow() {
         return reinterpret_cast<void *>(1);

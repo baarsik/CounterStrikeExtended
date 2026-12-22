@@ -35,19 +35,31 @@ function(cse_add_metal_shaders target)
         (NOT EXISTS "${CSE_METAL_COMPILER}" OR NOT EXISTS "${CSE_METAL_LINKER}"))
         message(FATAL_ERROR "The offline Metal toolchain was not found. Install it with "
             "'xcodebuild -downloadComponent MetalToolchain', pass CSE_METAL_COMPILER and CSE_METAL_LINKER, "
-            "or configure with -DCSE_ENABLE_METAL=OFF")
+            "or configure with -DCSE_ENABLE_GPU_RENDERER=OFF")
     endif()
-    foreach(shader legacy_runtime radar)
-        set(output "${CMAKE_CURRENT_BINARY_DIR}/metal-shaders/$<CONFIG>/${shader}_embedded.h")
-        set(source "${_CSE_METAL_ROOT}/src/engine/render/native/shaders/${shader}.metal")
+    set(tool "${_CSE_METAL_ROOT}/tools/compile_metal_shaders.py")
+    set(shaders "${_CSE_METAL_ROOT}/src/engine/render/native/shaders")
+    # Any header can reach any library, so editing one rebuilds them all.
+    file(GLOB headers CONFIGURE_DEPENDS "${shaders}/metal/*.h" "${shaders}/shared/*.h")
+    # gpu_shader_catalog.cpp includes these headers and uses these symbols.
+    foreach(shader legacy_vertex:LegacyVertex legacy_fragment:LegacyFragment effect_vertex:EffectVertex
+            radar_primitive:RadarPrimitive radar_mask:RadarMask radar_map:RadarMap blur:Blur
+            night_vision:NightVision glass:Glass)
+        string(REPLACE ":" ";" shader "${shader}")
+        list(GET shader 0 name)
+        list(GET shader 1 symbol)
+        set(output "${CMAKE_CURRENT_BINARY_DIR}/metal-shaders/$<CONFIG>/metal_${name}.h")
+        set(source "${shaders}/metal/${name}.metal")
         add_custom_command(OUTPUT "${output}"
-            COMMAND "${Python3_EXECUTABLE}" "${_CSE_METAL_ROOT}/tools/compile_metal_shaders.py"
-                --source "${source}" --output "${output}"
+            COMMAND "${Python3_EXECUTABLE}" "${tool}"
+                --source "${source}" --output "${output}" --symbol "kMetal${symbol}"
                 --compiler "${CSE_METAL_COMPILER}" --linker "${CSE_METAL_LINKER}"
                 --configuration "$<CONFIG>" --deployment-target 14.0
-            DEPENDS "${source}" "${_CSE_METAL_ROOT}/tools/compile_metal_shaders.py"
+            DEPENDS "${source}" ${headers} "${tool}"
             VERBATIM)
         target_sources(${target} PRIVATE "${output}")
-        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/metal-shaders/$<CONFIG>")
     endforeach()
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/metal-shaders/$<CONFIG>")
+    # gpu_shader_catalog.cpp serves only the formats whose shaders the target embeds.
+    target_compile_definitions(${target} PRIVATE CSE_GPU_SHADERS_METAL=1)
 endfunction()

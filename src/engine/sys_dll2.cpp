@@ -1,4 +1,5 @@
 #include "render/backend.h"
+#include "../common/renderer_choice.h"
 #if defined(__APPLE__)
 #include "native_socket_lifetime.h"
 #endif
@@ -1456,7 +1457,7 @@ CDedicatedServerAPI::~CDedicatedServerAPI()
 void Sys_VID_FlipScreen()
 {
 #if !defined(CSE_DEDICATED_ENGINE)
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::render::PresentBackendFrame(Cvar_VariableValue("gl_vsync") > 0, COM_CheckParm("-stretchaspect") == 0);
         return;
     }
@@ -2079,14 +2080,17 @@ int RunListenServer( void* instance, char* basedir, char* cmdline, char* postRes
 
 	VideoMode_Create();
 	int result = 2;
-	registry->WriteInt( "CrashInitializingVideoMode", 1 );
+	registry->WriteInt( cse::render::kVideoStartKey, 1 );
 	if ( videomode->Init( instance ) )
 	{
 #if defined(__APPLE__)
         nativeShutdownVideo = true;
 #endif
 		result = 0;
-		registry->WriteInt( "CrashInitializingVideoMode", 0 );
+		registry->WriteInt( cse::render::kVideoStartKey, 0 );
+#if defined(_WIN32)
+        registry->WriteString(cse::render::kRendererAttemptKey, "");
+#endif
 		if ( game->Init( instance ) )
 		{
 #if defined(__APPLE__)

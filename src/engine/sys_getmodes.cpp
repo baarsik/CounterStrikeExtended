@@ -52,11 +52,10 @@ extern "C" void VideoMode_SetVideoMode(int width, int height, int bitsPerPixel) 
     registry->WriteInt("DisplayBPP", bitsPerPixel);
 }
 
-extern "C" void VideoMode_SwitchMode(int hardware, int windowed) {
-    constexpr int Direct3DMode = 2;
+extern "C" void VideoMode_SwitchMode(int, int windowed) {
     // Only the hardware engine can present a client.
     registry->WriteString("EngineDLL", "hw.dll");
-    registry->WriteInt("EngineD3D", hardware == Direct3DMode);
+    registry->WriteInt("EngineD3D", 0);
     registry->WriteInt("ScreenWindowed", windowed);
 }
 
@@ -191,9 +190,6 @@ void VideoMode_Create()
 	registry->WriteInt( "ScreenWindowed", windowed );
 
 	gD3DMode = 0;
-	registry->ReadInt( "EngineD3D", 0 );
-	if ( !COM_CheckParm( "-d3d" ) )
-		COM_CheckParm( "-gl" );
 
 	videomode = new CVideoMode_OpenGL( windowed );
 	if ( !videomode )
@@ -525,12 +521,8 @@ void CVideoMode_Common::LoadStartupGraphic()
 
 void VideoMode_GetCurrentRenderer(char* name, int nameLength, int* windowed, int* hdModels, int* addons) {
     if (name && nameLength > 0) {
-        const char* renderer = videomode->GetName();
-#if defined(__APPLE__) && defined(CSE_ENABLE_METAL)
-        if (cse::render::UsingMetal()) {
-            renderer = "metal";
-        }
-#endif
+        const char* renderer = cse::render::UsingGpu() ?
+            cse::render::BackendName(cse::render::ActiveBackend()) : videomode->GetName();
         snprintf(name, static_cast<std::size_t>(nameLength), "%s", renderer);
     }
     if (windowed) {
@@ -587,12 +579,11 @@ extern "C" void VideoMode_SetVideoMode( int width, int height, int bitsPerPixel 
 	registry->WriteInt( "DisplayBPP", bitsPerPixel );
 }
 
-extern "C" void VideoMode_SwitchMode( int hardware, int windowed )
+extern "C" void VideoMode_SwitchMode( int, int windowed )
 {
-    constexpr int Direct3DMode = 2;
-    // The software renderer has been removed; only the hardware engine presents a client.
+    // The software and Direct3D wrapper modes have been removed; only the hardware engine presents a client.
     registry->WriteString("EngineDLL", "hw.dll");
-    registry->WriteInt("EngineD3D", hardware == Direct3DMode);
+    registry->WriteInt("EngineD3D", 0);
     registry->WriteInt("ScreenWindowed", windowed);
 }
 
@@ -736,8 +727,12 @@ void CVideoMode_OpenGL::ChangeDisplaySettingsToFullscreen() {
     // GL fallback has already selected its render-resolution mode.
     if (!bNeedsFullScreenModeSwitch) {
         bool selectedRefresh = false;
-#if !defined(_WIN32)
+#if defined(_WIN32)
+        // With OpenGL on Windows, GL_SetMode changes the desktop's refresh rate instead.
+        const int frequencyParm = cse::render::UsingGpu() ? COM_CheckParm("-freq") : 0;
+#else
         const int frequencyParm = COM_CheckParm("-freq");
+#endif
         if (frequencyParm > 0 && frequencyParm + 1 < com_argc) {
             const int refresh = atoi(com_argv[frequencyParm + 1]);
             const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
@@ -759,7 +754,6 @@ void CVideoMode_OpenGL::ChangeDisplaySettingsToFullscreen() {
                 Con_DPrintf("Frequency %d is not supported at the desktop resolution\n", refresh);
             }
         }
-#endif
         if (!selectedRefresh && !SDL_SetWindowFullscreenMode(window, nullptr)) {
             Sys_Error("Failed to select desktop fullscreen: %s", SDL_GetError());
         }
@@ -783,7 +777,7 @@ void CVideoMode_Common::DrawStartupGraphic(CseGameWindowHandle window) {
 
     SDL_GetWindowSizeInPixels((SDL_Window *)window, &width, &height);
 
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::render::BeginBackendFrame(width, height);
     }
     qglViewport(0, 0, width, height);
@@ -898,7 +892,7 @@ void CVideoMode_Common::DrawStartupGraphic(CseGameWindowHandle window) {
         qglEnd();
     }
 
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::render::PresentBackendFrame(false, true);
     } else {
         SDL_GL_SwapWindow((SDL_Window*)window);

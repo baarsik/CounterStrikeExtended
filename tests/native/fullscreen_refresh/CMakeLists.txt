@@ -21,11 +21,9 @@ if(SANITIZERS)
     target_link_options(fullscreen_refresh PRIVATE -fsanitize=address,undefined)
 endif()
 enable_testing()
-set(fullscreen_cases render-mode wrong-density absent unsupported resolution unavailable rejected windowed fallback)
-if(NOT WIN32)
-    # gl_vidnt.cpp selects the -freq desktop refresh mode only on non-Windows targets.
-    list(APPEND fullscreen_cases supported retina retina-only)
-endif()
+# On Windows only the SDL_GPU renderers select the -freq mode here; tests.cpp reports one as running.
+set(fullscreen_cases render-mode wrong-density absent unsupported resolution unavailable rejected windowed fallback
+    supported retina retina-only)
 foreach(case IN LISTS fullscreen_cases)
     add_test(NAME fullscreen_${case} COMMAND fullscreen_refresh ${case})
 endforeach()

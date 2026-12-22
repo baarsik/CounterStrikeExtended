@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #define GL_HW_UNKNOWN 0
 #define GL_HW_3Dfx 1
@@ -160,7 +161,7 @@ extern "C" int VID_Init( unsigned short* )
 
 void GL_Config()
 {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         return;
     }
 	char renderer[256];
@@ -340,9 +341,15 @@ GL_Init
 void GL_Init() {
     int red, green, blue, alpha, depth;
 
-    if (cse::render::UsingMetal()) {
-        gl_vendor = "Apple";
-        gl_renderer = "Metal (SDL_GPU)";
+    cse::render::PrintStartupNotes();
+    if (cse::render::UsingGpu()) {
+        // The strings outlive this call, as the ones OpenGL returns do.
+        static std::string vendor;
+        static std::string renderer;
+        vendor = cse::render::BackendDeviceName();
+        renderer = std::string(cse::render::BackendLabel()) + " (SDL_GPU)";
+        gl_vendor = vendor.empty() ? "unknown" : vendor.c_str();
+        gl_renderer = renderer.c_str();
         gl_version = "native fixed-function renderer";
         gl_extensions = "";
         g_bSupportsNPOTTextures = TRUE;
@@ -360,7 +367,7 @@ void GL_Init() {
         gl_mtexable = static_cast<int>(cse::render::kTextureUnits);
         GL_SelectTexture(TEXTURE0_SGIS);
         DT_Initialize();
-        Con_Printf("Renderer: %s\n", gl_renderer);
+        Con_Printf("Renderer: %s on %s\n", gl_renderer, gl_vendor);
     } else {
         gl_vendor = (const char *)qglGetString(GL_VENDOR);
         if (!gl_vendor) {
@@ -520,10 +527,10 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 	vid.width = vid.conwidth = *width;
 	vid.height = vid.conheight = *height;
 
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::render::BeginBackendFrame(*width, *height);
     }
-    if (!cse::render::UsingMetal() && gl_vsync.value != (float)vsync)
+    if (!cse::render::UsingGpu() && gl_vsync.value != (float)vsync)
 	{
 		SDL_GL_SetSwapInterval( gl_vsync.value > 0.0 ? 1 : 0 );
 		vsync = (int)gl_vsync.value;
@@ -544,6 +551,7 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 #endif
 	}
 
+	// Windows keeps the previous frame, with every renderer: without a map, menu panels blur it as their backdrop.
 #if !defined( _WIN32 )
 	qglDisable( GL_SCISSOR_TEST );
 	qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );
@@ -553,7 +561,7 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 	qglClear( clearMask );
 #endif
 
-	if (!cse::render::UsingMetal() && VideoMode_IsWindowed() && bDoMSAAFBO)
+	if (!cse::render::UsingGpu() && VideoMode_IsWindowed() && bDoMSAAFBO)
 		glEnable( GL_MULTISAMPLE );
 
 	GLimp_LogNewFrame();
@@ -710,7 +718,7 @@ void GL_EndRendering()
 	else
 		frameTime = preFlipMs - gGLLowLatencyPrevPostFlipTimeMs;
 
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         int drawableWidth = 0;
         int drawableHeight = 0;
         cse::render::BackendDrawableSize(drawableWidth, drawableHeight);
@@ -832,6 +840,20 @@ int GL_SetMode(CseGameWindowHandle mainwindow, CseVideoDC *pmaindc, CseVideoCont
     *pbaseRC = NULL;
     *pmaindc = NULL;
 
+    s_bStretchAspectParm = COM_CheckParm("-stretchaspect") != 0;
+    if (COM_CheckParm("-nomsaa")) {
+        bDoMSAAFBO = 0;
+    }
+    if (COM_CheckParm("-nofbo")) {
+        bDoScaledFBO = 0;
+    }
+
+    if (cse::render::UsingGpu()) {
+        // -freq needs nothing here: ChangeDisplaySettingsToFullscreen selects the refresh rate through SDL.
+        bDoMSAAFBO = 0;
+        return 1;
+    }
+
 #if defined(_WIN32)
     if (gD3DMode) {
         CseGameWindowHandle wminfo = nullptr;
@@ -882,14 +904,6 @@ int GL_SetMode(CseGameWindowHandle mainwindow, CseVideoDC *pmaindc, CseVideoCont
     }
 #endif
 
-    s_bStretchAspectParm = COM_CheckParm("-stretchaspect") != 0;
-    if (COM_CheckParm("-nomsaa")) {
-        bDoMSAAFBO = 0;
-    }
-    if (COM_CheckParm("-nofbo")) {
-        bDoScaledFBO = 0;
-    }
-
 #if defined(_WIN32)
     int frequencyParm = COM_CheckParm("-freq");
     if (frequencyParm && bDoScaledFBO) {
@@ -911,10 +925,6 @@ int GL_SetMode(CseGameWindowHandle mainwindow, CseVideoDC *pmaindc, CseVideoCont
 
 #endif
 
-    if (cse::render::UsingMetal()) {
-        bDoMSAAFBO = 0;
-        return 1;
-    }
     QGL_Init(pszDriver, pszCmdLine);
 
     extensions = (const char *)qglGetString(GL_EXTENSIONS);
@@ -1067,7 +1077,7 @@ int GL_SetMode(CseGameWindowHandle mainwindow, CseVideoDC *pmaindc, CseVideoCont
 
 void GL_Shutdown( CseGameWindowHandle, CseVideoDC, CseVideoContext )
 {
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         cse::render::FlushBackend();
         return;
     }
@@ -1081,7 +1091,7 @@ static bool CaptureSnapshot(const char* filename, int x, int y, int width, int h
         return false;
     }
     qglPixelStorei(GL_PACK_ALIGNMENT, 1);
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         if (!cse::render::BackendReadPixels(presented, x, y, width, height, 3, 1, pixels.data())) {
             return false;
         }
@@ -1102,9 +1112,9 @@ void VID_TakeSnapshot(const char* filename) {
         width = static_cast<int>(vid.width);
         height = static_cast<int>(vid.height);
     }
-    if (cse::render::UsingMetal()) {
+    if (cse::render::UsingGpu()) {
         if (!cse::render::BackendPresentedSize(width, height)) {
-            Con_Printf("Couldn't take snapshot: No Metal frame has been presented\n");
+            Con_Printf("Couldn't take snapshot: No %s frame has been presented\n", cse::render::BackendLabel());
             return;
         }
     }

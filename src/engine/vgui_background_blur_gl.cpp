@@ -30,10 +30,10 @@ int Reduced(int size, int factor) {
     return (size + factor - 1) / factor;
 }
 
-// The glass composite program. It mirrors GlassVertex and GlassFragment in render/native/shaders/radar.metal and
-// the functions in vgui_glass_optics.h (ported from rust-glass, MIT; see LICENSES/MIT.txt). The
-// constants are defined from the header when the program is built. Texture rows run bottom-up, as in the
-// fixed-function composite.
+// The glass composite program. It mirrors glass.metal, glass.hlsl and shared/glass_optics.h under
+// render/native/shaders, and the functions in vgui_glass_optics.h (ported from rust-glass, MIT; see
+// LICENSES/MIT.txt). The constants are defined from the header when the program is built. Texture rows run
+// bottom-up, as in the fixed-function composite.
 constexpr char GlassCommonSource[] = R"(
 uniform vec4 glassRect;
 uniform vec4 glassShape;

@@ -36,8 +36,6 @@ public:
     void OnApplyChanges() override;
 
 private:
-    static constexpr int kOpenGLRendererRow = 0;
-    static constexpr int kMetalRendererRow = 1;
     static constexpr int kFullscreenRow = 0;
     static constexpr int kWindowedRow = 1;
 
@@ -91,7 +89,7 @@ private:
     int m_startDisplay = 0;
     int m_startScaling = 0;
     int m_startFrameRate = 0;
-    int m_iStartRenderer = kOpenGLRendererRow;
+    int m_iStartRenderer = 0;
 
     vgui2::ComboBox* m_pDisplay;
     vgui2::ComboBox* m_pDisplayMode;

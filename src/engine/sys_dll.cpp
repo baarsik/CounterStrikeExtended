@@ -1260,7 +1260,7 @@ void ForceReloadProfile()
 	Key_SetBinding( '`', const_cast<char*>( "toggleconsole" ) );
 	Key_SetBinding( K_ESCAPE, const_cast<char*>( "cancelselect" ) );
 
-    if (!cse::render::UsingMetal()) {
+    if (!cse::render::UsingGpu()) {
         SDL_GL_SetSwapInterval((gl_vsync.value <= 0.0f) - 1);
     }
 

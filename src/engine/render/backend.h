@@ -1,4 +1,5 @@
 #pragma once
+#include "backend_selection.h"
 #include <array>
 #include <cstddef>
 #include <string>
@@ -8,25 +9,48 @@ struct SDL_Window;
 namespace cse {
 namespace render {
 class FrameRecorder;
-class MetalSession;
+class GpuSession;
 
 #if defined(CSE_DEDICATED_ENGINE)
 inline void ClearBackendSurfaceMeshes() {
 }
-inline bool UsingMetal() {
+inline bool UsingGpu() {
     return false;
 }
+inline Backend ActiveBackend() {
+    return Backend::OpenGL;
+}
+inline const char* BackendLabel() {
+    return BackendLabel(Backend::OpenGL);
+}
+inline GpuSession* BackendGpuSession() {
+    return nullptr;
+}
 #else
-bool UsingMetal();
+// True when the engine draws through SDL_GPU and no OpenGL context exists.
+bool UsingGpu();
+Backend ActiveBackend();
+// The active renderer's name for messages.
+const char* BackendLabel();
+// The graphics adapter the active SDL_GPU renderer runs on, or an empty string.
+const char* BackendDeviceName();
 void ClearBackendSurfaceMeshes();
 bool SubmitBackendQuad(const std::array<float, 4>& bounds, const std::array<float, 4>& uv);
 bool SubmitBackendSurface(const void* identity, const float* vertices, std::size_t count, std::size_t stride,
     float scroll, bool detail);
-// Resolve platform/build/command-line policy before creating any graphics window.
-bool ConfigureBackend(bool glFlag, bool metalFlag, std::string& error, bool preferOpenGL = false);
 constexpr unsigned kDefaultSceneSamples = 4;
 constexpr unsigned kSingleSceneSample = 1;
-bool InitializeBackend(SDL_Window* window, std::string& error, unsigned samples = kDefaultSceneSamples);
+// Makes a renderer active on a window. OpenGL only becomes the active renderer, since its context belongs to the
+// window's owner. On failure nothing stays initialized and another renderer can be tried on a new window.
+bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error,
+    unsigned samples = kDefaultSceneSamples, bool allowSoftware = false);
+// Clears, reads back and presents one frame, returning errors that would be fatal in a later frame. A driver can create
+// a device and still fail here. Leaves the same clean state as a failed InitializeBackend.
+bool ProbeBackendFrame(std::string& error);
+// Reports something about renderer startup. The window opens before the console exists, so the text goes to stderr and
+// is repeated in the console by PrintStartupNotes.
+void AddStartupNote(const std::string& note);
+void PrintStartupNotes();
 void ShutdownBackend();
 void BeginBackendFrame(int width, int height);
 void PresentBackendFrame(bool vsync, bool preserveAspect);
@@ -39,7 +63,7 @@ void BackendDrawableSize(int& width, int& height);
 bool BackendPresentedSize(int& width, int& height);
 // Private engine services; callers must flush captured work before executing session operations.
 FrameRecorder* BackendRecorder();
-MetalSession* BackendMetalSession();
+GpuSession* BackendGpuSession();
 bool BackendSceneActive();
 #endif
 }
