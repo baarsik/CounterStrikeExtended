@@ -121,6 +121,11 @@
             "profile": "ps_5_1",
             "sha256": "564563ddd77491d0998c984ef351dc95c3dc20663294e51c2ea2a61f218df46c"
           },
+          "LegacyFragmentCoverage": {
+            "bytes": 4784,
+            "profile": "ps_5_1",
+            "sha256": "4494c0527436bf1bef9862f93a4ca77e5b6cbaf866174ca87dbe32478d068b0a"
+          },
           "LegacyFragmentHardwareSampling": {
             "bytes": 4396,
             "profile": "ps_5_1",
@@ -135,21 +140,31 @@
             "bytes": 3136,
             "profile": "ps_5_1",
             "sha256": "68423cc3cddffe48baa89857d594d3987038f5d74095c3baf3eb6d664b108e1d"
+          },
+          "LegacySingleTextureFragmentCoverage": {
+            "bytes": 3076,
+            "profile": "ps_5_1",
+            "sha256": "795728841f621c598c2d21c560be7b321df34791325dcdbb4afc7031a7e98f67"
+          },
+          "LegacyWaterFragment": {
+            "bytes": 3396,
+            "profile": "ps_5_1",
+            "sha256": "af48fdc239d03630d59c6e0e3c76f7c7fc27d29fb836cebce83a5bf60932c565"
           }
         },
         "header": {
           "file": "dxbc_legacy_fragment.h",
-          "sha256": "9313e12cb3247ea0fffe63afb3e1507883f6971d9f761504a351cdbd18269fc3"
+          "sha256": "b7a026efd781f44c4b374b11b498ba41f8879cc8bfe94016904eedc823bce1f0"
         },
         "sources": {
           "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
           "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
-          "hlsl/legacy_fragment.hlsl": "4b10f2394999fe9bedb1c2c6ea7f8623bef6e225cb8dbe20060c4c22ee0ef5c6",
+          "hlsl/legacy_fragment.hlsl": "749cc8ff03888bdb13044d6ca28e4533a446890e0a5a67662e0fc3a481fc896a",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
-          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
           "shared/legacy_sampling.h": "0400caee7032087187e10a3572dae4a3b63662dcabb5890fb9bb10d6ec65d540",
-          "shared/legacy_shading.h": "b3fa3aa4c079a2ba26997f4e06bc5ad400afeb3334edbdb6e6e0ba20cd760a3c",
+          "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
         }
       },
@@ -184,7 +199,7 @@
           "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
-          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
         }
       },
@@ -425,6 +440,11 @@
             "profile": "ps_6_0",
             "sha256": "d025ce3c03f6a00c68d9c60f92cdae079e347ff79f9c4f053a62859a55f26458"
           },
+          "LegacyFragmentCoverage": {
+            "bytes": 8644,
+            "profile": "ps_6_0",
+            "sha256": "afab68d6f6153f3705417d2fc5e2cc8dafc068002301147aba48e674a5166d73"
+          },
           "LegacyFragmentHardwareSampling": {
             "bytes": 8176,
             "profile": "ps_6_0",
@@ -439,21 +459,31 @@
             "bytes": 5088,
             "profile": "ps_6_0",
             "sha256": "5eca3c414f110100edd606c38ffa214176d719037ef6d0ca2b05b879c43ab9b9"
+          },
+          "LegacySingleTextureFragmentCoverage": {
+            "bytes": 4940,
+            "profile": "ps_6_0",
+            "sha256": "4741a41ba47b805c918cb1d5e4184d829c145b03eef6cca55a015e2fd1cb7fdd"
+          },
+          "LegacyWaterFragment": {
+            "bytes": 5476,
+            "profile": "ps_6_0",
+            "sha256": "5f1d8a97747a91a16cb3c4ffb294e5fec5adc9d63b8287bbfc947e7086e7721a"
           }
         },
         "header": {
           "file": "spirv_legacy_fragment.h",
-          "sha256": "3f29ecdefabe89b5e9b401db6ed87a022ea977dbd3c89f43ca9a4038390fb844"
+          "sha256": "cd48821b89dc200ce44a2b2d1134bbfded538de4c50439455ad5c87a8d07f03d"
         },
         "sources": {
           "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
           "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
-          "hlsl/legacy_fragment.hlsl": "4b10f2394999fe9bedb1c2c6ea7f8623bef6e225cb8dbe20060c4c22ee0ef5c6",
+          "hlsl/legacy_fragment.hlsl": "749cc8ff03888bdb13044d6ca28e4533a446890e0a5a67662e0fc3a481fc896a",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
-          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
           "shared/legacy_sampling.h": "0400caee7032087187e10a3572dae4a3b63662dcabb5890fb9bb10d6ec65d540",
-          "shared/legacy_shading.h": "b3fa3aa4c079a2ba26997f4e06bc5ad400afeb3334edbdb6e6e0ba20cd760a3c",
+          "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
         }
       },
@@ -488,7 +518,7 @@
           "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
-          "shared/legacy_constants.h": "900d08496d5bb3a3c077d4d59ba129d8ea7e34011c0a0aed688352d3a257d1a2",
+          "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
         }
       },

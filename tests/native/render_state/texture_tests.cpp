@@ -419,6 +419,18 @@ void RasterAndSampler() {
         "fog captured with draw");
     Check(raster.polygonMode[0] == PolygonMode::Line && raster.polygonMode[1] == PolygonMode::Fill &&
         raster.enabled.back() && raster.polygonOffset == std::array<float, 2>{{-1, -2}}, "polygon state capture");
+    command.op = Op::WaterWarp;
+    command.argument = 1;
+    command.values[0] = 0.5;
+    Send(recorder, command);
+    Triangle(recorder);
+    Check(recorder.Draws().back().raster.waterWarp && recorder.Draws().back().raster.waterPhase == 0.5f,
+        "water ripple captured with draw");
+    command.argument = 0;
+    command.values[0] = 0;
+    Send(recorder, command);
+    Triangle(recorder);
+    Check(!recorder.Draws().back().raster.waterWarp, "water ripple ends with its surface");
 }
 
 void Lifetime() {

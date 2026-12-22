@@ -304,6 +304,35 @@ bool SubmitBackendSurface(const void* identity, const float* vertices, std::size
     return false;
 }
 
+#if defined(CSE_ENABLE_GPU_RENDERER)
+static void SetBackendWaterWarp(bool enabled, float phase) {
+    const auto status = SetNativeWaterWarp(enabled, phase);
+    if (status != Status::Ok) {
+        Sys_Error("%s water state failed (status %u)", BackendLabel(), static_cast<unsigned>(status));
+    }
+}
+#endif
+
+bool BeginBackendWater(float phase) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        SetBackendWaterWarp(true, phase);
+        return true;
+    }
+#else
+    (void)phase;
+#endif
+    return false;
+}
+
+void EndBackendWater() {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        SetBackendWaterWarp(false, 0.0f);
+    }
+#endif
+}
+
 bool UsingGpu() {
     return selected != Backend::OpenGL;
 }

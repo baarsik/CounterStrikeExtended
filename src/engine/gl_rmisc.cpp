@@ -60,6 +60,8 @@ cvar_t gl_flipmatrix = { "gl_flipmatrix", "0", FCVAR_ARCHIVE };
 cvar_t gl_monolights = { "gl_monolights", "0", FCVAR_ARCHIVE };
 cvar_t gl_fog = { "gl_fog", "1", FCVAR_ARCHIVE };
 cvar_t gl_use_shaders = { "gl_use_shaders", "1", FCVAR_ARCHIVE };
+// Whether gl_use_shaders has world shaders to switch. The engine sets this for the video options page.
+cvar_t gl_shaders_supported = { "gl_shaders_supported", "0" };
 cvar_t gl_reduce_shader_changes = { "gl_reduce_shader_changes", "1" };
 cvar_t gl_display_lists = { "gl_display_lists", "0" };
 cvar_t gl_envmapsize = { "gl_envmapsize", "256" };
@@ -96,6 +98,7 @@ void R_Envmap_f();
 void GL_Bind( int texture );
 void R_TimeRefresh_f();
 void R_ReadPointFile_f();
+void R_InitShaders();
 void R_ReloadShaders();
 void R_InitParticles();
 void R_ClearParticles();
@@ -297,6 +300,8 @@ void R_Init()
 	Cvar_RegisterVariable( &gl_monolights );
 	Cvar_RegisterVariable( &gl_fog );
 	Cvar_RegisterVariable( &gl_use_shaders );
+    Cvar_RegisterVariable(&gl_shaders_supported);
+    R_InitShaders();
 	Cvar_RegisterVariable( &gl_reduce_shader_changes );
 	Cvar_RegisterVariable( &gl_display_lists );
 	Cmd_AddCommand( "gl_reloadshaders", R_ReloadShaders );

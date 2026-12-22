@@ -335,7 +335,8 @@ void TestPipelines() {
         for (const auto fragment : {GpuShaderId::LegacyFragmentHardwareSampling,
             GpuShaderId::LegacyFragmentAlphaTestHardwareSampling, GpuShaderId::LegacyFragment,
             GpuShaderId::LegacyFragmentAlphaTest, GpuShaderId::LegacySingleTextureFragment,
-            GpuShaderId::LegacySingleTextureFragmentAlphaTest}) {
+            GpuShaderId::LegacySingleTextureFragmentAlphaTest, GpuShaderId::LegacyFragmentCoverage,
+            GpuShaderId::LegacySingleTextureFragmentCoverage, GpuShaderId::LegacyWaterFragment}) {
             pipelines.Create(layout, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
         }
     }

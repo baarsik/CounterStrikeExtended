@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "Smooth textures"
         "CSEVideo_WidescreenFOV" "Widescreen field of view"
         "CSEVideo_UseShaders" "Use shaders"
+        "CSEVideo_ServerShadersNote" "This server turns these shaders off."
         "CSEAudio_SectionOutput" "Output"
         "CSEAudio_SectionVolume" "Volume"
         "CSEAudio_SectionQuality" "Quality"

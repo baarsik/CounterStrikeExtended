@@ -37,7 +37,8 @@ enum class Op { MatrixMode, ActiveTexture, Identity, Push, Pop, Translate, Scale
     Color, TexCoord, ShadeModel, Enable, DepthWrite, DepthFunction, AlphaFunction, BlendFunction, CullFace,
     Viewport, Scissor, DepthRange, Begin, Vertex, End, DrawArrays, CallList, BindTexture, DeleteTextures,
     TextureImage, TextureSubImage, TextureParameter, TextureEnvironment, PixelStore, SharedPalette,
-    FogMode, FogColor, FogDensity, FogStart, FogEnd, FrontFace, PolygonMode, PolygonOffset, FogHint, PerspectiveHint, LoadMatrix, MultiplyMatrix, ColorWrite, DrawNative };
+    FogMode, FogColor, FogDensity, FogStart, FogEnd, FrontFace, PolygonMode, PolygonOffset, FogHint, PerspectiveHint, LoadMatrix, MultiplyMatrix, ColorWrite, DrawNative,
+    WaterWarp };
 
 // Scalar capture does not initialize owning geometry, image or matrix payloads.
 struct ScalarCommand {

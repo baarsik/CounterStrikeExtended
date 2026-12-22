@@ -322,6 +322,220 @@ void PolygonOffset() {
     session.Shutdown();
 }
 
+constexpr std::uint32_t kSceneSamples = 4;
+
+Pixels RenderScene(GpuSession& session, int side, std::uint32_t samples, std::vector<DrawPacket> draws) {
+    CHECK(session.Resize(static_cast<std::uint32_t>(side), static_cast<std::uint32_t>(side), samples, error));
+    auto frame = BlackFrame(side);
+    for (auto& draw : draws) {
+        AddDraw(frame, std::move(draw));
+    }
+    CHECK(session.Render(frame, error));
+    return ReadScene(session, side, side);
+}
+
+// A white quad whose texture has the given alpha in each texel. Masked brushes add a lightmap and masked models do not,
+// and the two use different shaders.
+DrawPacket Masked(int side, int texels, const std::vector<unsigned char>& alpha, float tiles, float reference,
+    bool lightmap) {
+    auto image = std::make_shared<TextureImage>();
+    image->width = texels;
+    image->height = texels;
+    image->defined = true;
+    for (const auto value : alpha) {
+        image->pixels.insert(image->pixels.end(), {255, 255, 255, value});
+    }
+    auto texture = NearestTexture(image);
+    texture->sampler.minification = Filter::Linear;
+    texture->sampler.magnification = Filter::Linear;
+    auto draw = Textured(texture, 0, 0, side, side);
+    for (auto& vertex : draw.vertices) {
+        vertex.texcoords[0][0] *= tiles;
+        vertex.texcoords[0][1] *= tiles;
+    }
+    if (lightmap) {
+        auto white = std::make_shared<TextureImage>();
+        white->width = 1;
+        white->height = 1;
+        white->defined = true;
+        white->pixels = {255, 255, 255, 255};
+        draw.textures[1].enabled2D = true;
+        draw.textures[1].environment = EnvironmentMode::Modulate;
+        draw.resources[1].texture2D = NearestTexture(white);
+    }
+    draw.raster.enabled[static_cast<std::size_t>(Capability::AlphaTest)] = true;
+    draw.raster.enabled[static_cast<std::size_t>(Capability::DepthTest)] = true;
+    draw.raster.alphaFunction = Compare::Greater;
+    draw.raster.alphaReference = reference;
+    return draw;
+}
+
+// Masked surfaces get smooth edges in a multisampled scene without moving the edge or changing clear and solid texels.
+void MaskedCoverageOf(bool lightmap) {
+    constexpr int kSide = 128;
+    constexpr int kTexels = 4;
+    constexpr int kRow = kSide / 2;
+    constexpr int kFull = 255;
+    constexpr float kSceneReference = 0.25f;
+    constexpr float kModelReference = 0.5f;
+    GpuSession session;
+    Open(session, kSide);
+    const auto intermediate = [](const Pixels& image) {
+        int count = 0;
+        for (std::size_t index = 0; index < image.bytes.size(); index += kChannels) {
+            count += image.bytes[index] != 0 && image.bytes[index] != kFull ? 1 : 0;
+        }
+        return count;
+    };
+    // Columns of alpha 0, 0, 1, 1: magnified, alpha rises across one texel between the centers of columns 1 and 2.
+    std::vector<unsigned char> step;
+    for (int texel = 0; texel < kTexels * kTexels; ++texel) {
+        step.push_back(texel % kTexels < kTexels / 2 ? 0 : kFull);
+    }
+    for (const float reference : {kSceneReference, kModelReference}) {
+        const auto surface = Masked(kSide, kTexels, step, 1, reference, lightmap);
+        const auto smooth = RenderScene(session, kSide, kSceneSamples, {surface});
+        // The first and last texels wrap into each other, so only the middle of the row is measured.
+        float solid = 0;
+        int edges = 0;
+        for (int x = kSide / 4; x < kSide * 3 / 4; ++x) {
+            const int value = smooth.At(x, kRow)[0];
+            solid += static_cast<float>(value) / kFull;
+            edges += value != 0 && value != kFull ? 1 : 0;
+        }
+        const float edge = kSide * (1.5f + reference) / kTexels;
+        const float measured = kSide * 0.75f - solid;
+        std::printf("Lightmap %d, reference %.2f: edge at %.2f, expected %.2f, %d mixed columns\n", lightmap, reference,
+            measured, edge, edges);
+        CHECK(std::fabs(measured - edge) <= 0.5f);
+        CHECK(edges <= 2);
+        const auto hard = RenderScene(session, kSide, 1, {surface});
+        CHECK(intermediate(hard) == 0);
+    }
+    // A diagonal edge must mix, or coverage is not in use at all.
+    std::vector<unsigned char> diagonal;
+    for (int texel = 0; texel < kTexels * kTexels; ++texel) {
+        diagonal.push_back(texel % kTexels < texel / kTexels ? 0 : kFull);
+    }
+    const auto fence = Masked(kSide, kTexels, diagonal, 1, kSceneReference, lightmap);
+    const int mixed = intermediate(RenderScene(session, kSide, kSceneSamples, {fence}));
+    std::printf("Diagonal edge: %d mixed pixels\n", mixed);
+    CHECK(mixed > kSide / 4);
+    // 2D drawing has no depth test and keeps the exact test, and so do blended surfaces and a reference of zero.
+    auto flat = fence;
+    flat.raster.enabled[static_cast<std::size_t>(Capability::DepthTest)] = false;
+    CHECK(intermediate(RenderScene(session, kSide, kSceneSamples, {flat})) == 0);
+    auto blended = fence;
+    blended.raster.enabled[static_cast<std::size_t>(Capability::Blend)] = true;
+    CHECK(intermediate(RenderScene(session, kSide, kSceneSamples, {blended})) == 0);
+    auto skipsEmpty = fence;
+    skipsEmpty.raster.alphaReference = 0;
+    CHECK(intermediate(RenderScene(session, kSide, kSceneSamples, {skipsEmpty})) == 0);
+    // Uncovered samples keep their depth: a red wall drawn later behind the fence fills exactly the rest.
+    auto front = fence;
+    auto wall = Solid(1, 0, 0);
+    wall.raster.viewport = {{0, 0, kSide, kSide}};
+    wall.raster.enabled[static_cast<std::size_t>(Capability::DepthTest)] = true;
+    for (auto& vertex : wall.vertices) {
+        vertex.position[2] = 0.5f;
+    }
+    const auto alone = RenderScene(session, kSide, kSceneSamples, {front});
+    const auto filled = RenderScene(session, kSide, kSceneSamples, {front, wall});
+    for (std::size_t index = 0; index < filled.bytes.size(); index += kChannels) {
+        CHECK(filled.bytes[index] >= kFull - 1);
+        // Only the white fence has green, so the wall must leave it as it was.
+        CHECK(std::abs(filled.bytes[index + 1] - alone.bytes[index + 1]) <= 1);
+    }
+    // Far away without mipmaps, texels alternate between pixels. Clear ones must not gain coverage, nor solid ones
+    // lose any.
+    std::vector<unsigned char> checker;
+    for (int texel = 0; texel < kTexels * kTexels; ++texel) {
+        checker.push_back((texel % kTexels + texel / kTexels) % 2 == 0 ? kFull : 0);
+    }
+    constexpr float kOneTexelPerPixel = static_cast<float>(kSide) / kTexels;
+    for (const float reference : {kSceneReference, kModelReference}) {
+        const auto distant = Masked(kSide, kTexels, checker, kOneTexelPerPixel, reference, lightmap);
+        CHECK(RenderScene(session, kSide, kSceneSamples, {distant}).bytes ==
+            RenderScene(session, kSide, 1, {distant}).bytes);
+    }
+    session.Shutdown();
+}
+
+void MaskedCoverage() {
+    MaskedCoverageOf(false);
+    MaskedCoverageOf(true);
+}
+
+// Water moves each pixel's coordinate by the software renderer's wave, whatever the polygon's size.
+void WaterRipple() {
+    constexpr int kSide = 256;
+    constexpr int kTexels = 64;
+    constexpr float kTiles = 3;
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kAmplitudeTexels = 8;
+    constexpr double kWaveTexels = 128;
+    // Pixels this close to a texel's edge may take either texel.
+    constexpr double kEdgeTexels = 0.02;
+    auto image = std::make_shared<TextureImage>();
+    image->width = kTexels;
+    image->height = kTexels;
+    image->defined = true;
+    image->pixels = TexelBytes(kTexels, kTexels, 0);
+    const auto texture = NearestTexture(image);
+    GpuSession session;
+    Open(session, kSide);
+    const auto surface = [&](bool ripple, float phase) {
+        auto draw = Textured(texture, 0, 0, kSide, kSide);
+        for (auto& vertex : draw.vertices) {
+            vertex.texcoords[0][0] *= kTiles;
+            vertex.texcoords[0][1] *= kTiles;
+        }
+        draw.raster.waterWarp = ripple;
+        draw.raster.waterPhase = phase;
+        return draw;
+    };
+    for (const std::uint32_t samples : {1u, kSceneSamples}) {
+        for (const float phase : {0.0f, 1.25f, 6.0f}) {
+            const auto water = RenderScene(session, kSide, samples, {surface(true, phase)});
+            int compared = 0;
+            for (int y = 0; y < kSide; ++y) {
+                for (int x = 0; x < kSide; ++x) {
+                    const double s = (x + 0.5) * kTiles * kTexels / kSide;
+                    const double t = (y + 0.5) * kTiles * kTexels / kSide;
+                    const double warpedS = s + kAmplitudeTexels * std::sin(t * 2 * kPi / kWaveTexels + phase);
+                    const double warpedT = t + kAmplitudeTexels * std::sin(s * 2 * kPi / kWaveTexels + phase);
+                    if (std::fabs(warpedS - std::round(warpedS)) < kEdgeTexels ||
+                        std::fabs(warpedT - std::round(warpedT)) < kEdgeTexels) {
+                        continue;
+                    }
+                    const int texelS = (static_cast<int>(std::floor(warpedS)) + kTexels) % kTexels;
+                    const int texelT = (static_cast<int>(std::floor(warpedT)) + kTexels) % kTexels;
+                    CheckPixel("Water phase " + std::to_string(phase), water, x, y, TexelColor(texelS, texelT, 0));
+                    ++compared;
+                }
+            }
+            CHECK(compared > kSide * kSide * 9 / 10);
+        }
+    }
+    // The next surface is still again, and translucent water still blends.
+    const auto still = RenderScene(session, kSide, 1, {surface(false, 0)});
+    CHECK(RenderScene(session, kSide, 1, {surface(true, 1), surface(false, 0)}).bytes == still.bytes);
+    auto translucent = surface(true, 0);
+    translucent.textures[0].environment = EnvironmentMode::Modulate;
+    translucent.raster.enabled[static_cast<std::size_t>(Capability::Blend)] = true;
+    translucent.raster.blendSource = BlendFactor::SourceAlpha;
+    translucent.raster.blendDestination = BlendFactor::InverseSourceAlpha;
+    for (auto& vertex : translucent.vertices) {
+        vertex.color[3] = 0.5f;
+    }
+    const auto opaque = RenderScene(session, kSide, 1, {surface(true, 0)});
+    const auto half = RenderScene(session, kSide, 1, {translucent});
+    for (std::size_t index = 0; index < half.bytes.size(); index += kChannels) {
+        CHECK(std::abs(half.bytes[index] * 2 - opaque.bytes[index]) <= 2);
+    }
+    session.Shutdown();
+}
+
 // Batches without a clip shape use an enormous radius whose inner and outer edges are the same float.
 void UnclippedRadar() {
     constexpr int kSide = 64;
@@ -768,10 +982,12 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 8> kModes{{
+constexpr std::array<Mode, 10> kModes{{
     {"nearest-anisotropy", Anisotropy},
     {"narrow-uploads", NarrowUploads},
     {"polygon-offset", PolygonOffset},
+    {"masked-coverage", MaskedCoverage},
+    {"water-ripple", WaterRipple},
     {"radar-unclipped", UnclippedRadar},
     {"scene-descriptor-heaps", SceneDescriptorHeaps},
     {"glass-descriptor-heaps", GlassDescriptorHeaps},

@@ -1,5 +1,6 @@
 // Fragment shaders of the legacy scene. Shaders without an alpha test cannot discard, which keeps early depth
-// testing. Only the variants with software borders pay for GL_CLAMP.
+// testing. Only the variants with software borders pay for GL_CLAMP. The coverage variants replace the alpha test of
+// opaque surfaces in multisampled scenes.
 #include "legacy_border.h"
 #include "legacy_types.h"
 #include "../shared/compare.h"
@@ -89,6 +90,23 @@ fragment float4 LegacyFragmentAlphaTestHardwareSampling(LegacyVarying input [[st
     return result;
 }
 
+float4 CoverageResult(float4 color, constant LegacyFragmentConstants& constants) {
+    const float coverage = AlphaCoverage(color.a, fwidth(color.a), constants.FogAlpha.w);
+    if (coverage <= 0.0f) {
+        discard_fragment();
+    }
+    return float4(color.rgb, coverage);
+}
+
+fragment float4 LegacyFragmentCoverage(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
+    texture2d<float> Texture2 [[texture(2)]], sampler Sampler0 [[sampler(0)]],
+    sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]]) {
+    return CoverageResult(LegacyColor<false>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1,
+        Sampler2), constants);
+}
+
 fragment float4 LegacySingleTextureFragment(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]],
     texture2d<float> image [[texture(0)]], sampler state [[sampler(0)]]) {
@@ -102,6 +120,25 @@ fragment float4 LegacySingleTextureFragmentAlphaTest(LegacyVarying input [[stage
     const float4 result = ApplyFog(ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0),
         input.eyeDepth, constants);
     if (!AlphaTest(result.a, constants)) {
+        discard_fragment();
+    }
+    return result;
+}
+
+fragment float4 LegacySingleTextureFragmentCoverage(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> image [[texture(0)]], sampler state [[sampler(0)]]) {
+    return CoverageResult(ApplyFog(ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0),
+        input.eyeDepth, constants), constants);
+}
+
+fragment float4 LegacyWaterFragment(LegacyVarying input [[stage_in]],
+    constant LegacyFragmentConstants& constants [[buffer(0)]],
+    texture2d<float> image [[texture(0)]], sampler state [[sampler(0)]]) {
+    const float2 uv = WaterCoordinate(input.uv0.xy / input.uv0.w, constants.Unit[0].w);
+    const float4 result = ApplyFog(ApplyTexture<false>(input.color, image, state, float4(uv, 0, 1), constants, 0),
+        input.eyeDepth, constants);
+    if (constants.FogAlpha.y != 0.0f && !AlphaTest(result.a, constants)) {
         discard_fragment();
     }
     return result;

@@ -1242,6 +1242,28 @@ int main(int argc, char** argv) {
         gui->RunFrame();
         Require(gui->HandleToPanel(old) == 0 && first->keyCount == 0 && second->keyCount == 1,
                 "stale queued input cannot reach replacement or other panel");
+    } else if (scenario == "disabled_toggle_keys") {
+        auto* form = new ControlFrame(nullptr, "ToggleForm", "Toggle form", 40);
+        gui->RunFrame();
+        SDL_Window* formWindow = FindWindow("Toggle form");
+        Require(formWindow != nullptr, "actual checkbox window");
+        form->check->RequestFocus(0);
+        gui->RunFrame();
+        const auto press = [&](SDL_Keycode key) {
+            Key(formWindow, SDL_EVENT_KEY_DOWN, key, SDL_KMOD_NONE);
+            Key(formWindow, SDL_EVENT_KEY_UP, key, SDL_KMOD_NONE);
+            gui->RunFrame();
+        };
+        press(SDLK_SPACE);
+        Require(form->check->IsSelected(), "space toggles a focused checkbox");
+        // The checkbox keeps the focus when it is disabled while the form is open.
+        form->check->SetEnabled(false);
+        press(SDLK_SPACE);
+        press(SDLK_RETURN);
+        Require(form->check->IsSelected(), "keys leave a disabled checkbox alone");
+        form->check->SetEnabled(true);
+        press(SDLK_SPACE);
+        Require(!form->check->IsSelected(), "space works again once the checkbox is enabled");
     } else if (scenario == "focus_capture_and_text") {
         Text(firstWindow, "ą€😀");
         gui->RunFrame();

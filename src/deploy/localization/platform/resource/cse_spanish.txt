@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "Texturas suavizadas"
         "CSEVideo_WidescreenFOV" "Campo de visión panorámico"
         "CSEVideo_UseShaders" "Usar shaders"
+        "CSEVideo_ServerShadersNote" "Este servidor desactiva estos shaders."
         "CSEAudio_SectionOutput" "Salida"
         "CSEAudio_SectionVolume" "Volumen"
         "CSEAudio_SectionQuality" "Calidad"

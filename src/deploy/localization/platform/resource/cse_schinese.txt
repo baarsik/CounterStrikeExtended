@@ -171,6 +171,7 @@
         "CSEVideo_TextureFiltering" "平滑纹理"
         "CSEVideo_WidescreenFOV" "宽屏视野"
         "CSEVideo_UseShaders" "使用着色器"
+        "CSEVideo_ServerShadersNote" "此服务器已禁用这些着色器。"
         "CSEAudio_SectionOutput" "输出"
         "CSEAudio_SectionVolume" "音量"
         "CSEAudio_SectionQuality" "质量"

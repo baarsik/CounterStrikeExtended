@@ -912,6 +912,10 @@ void RejectionPolicies() {
     offset.values[0] = std::numeric_limits<double>::quiet_NaN();
     Check(ignoring.Submit(offset) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok,
         "nonfinite polygon offset ignored");
+    Command water = Make(Op::WaterWarp, 1);
+    water.values[0] = std::numeric_limits<double>::infinity();
+    Check(ignoring.Submit(water) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
+        !ignoring.State().raster.waterWarp, "nonfinite water phase ignored");
     Check(ignoring.Submit(Make(Op::End)) == Status::InvalidOperation && ignoring.CaptureStatus() == Status::Ok,
         "end without begin ignored");
     Check(!ignoring.NearCapacity(kTriangleVertices), "empty frame has capacity");
