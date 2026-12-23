@@ -586,19 +586,15 @@ qboolean IsSafeFileToDownload( const char* filename )
 
     // Windows drops trailing spaces from a file name, so "x.ps1 " creates x.ps1
     size_t foldedLength = strlen( foldedName );
-    while ( foldedLength > 0 && foldedName[foldedLength - 1] == ' ' )
-    {
+    while ( foldedLength > 0 && foldedName[foldedLength - 1] == ' ' ) {
         foldedName[--foldedLength] = '\0';
     }
     Q_strlwr( foldedName );
 
     const char* extension = strrchr( foldedName, '.' );
-    if ( extension )
-    {
-        for ( const char* scriptExtension : scriptExtensions )
-        {
-            if ( !strcmp( extension, scriptExtension ) )
-            {
+    if ( extension ) {
+        for ( const char* scriptExtension : scriptExtensions ) {
+            if ( !strcmp( extension, scriptExtension ) ) {
                 return FALSE;
             }
         }
