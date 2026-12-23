@@ -34,12 +34,13 @@ exactly one `retry` per batch, the console summary, and the status, primary and 
 progress values.
 
 `safe_path_tests` compiles the exact `IsSafeFileToDownload` body, extracted from
-`src/engine/sv_main.cpp` when the fixture is configured, against small copies of the engine
-string helpers. It covers ordinary names (spaces, dashes, subdirectories, UTF-8, `!MD5`
-logos), names with `;`, `"`, line breaks or other control characters, the existing path and
-extension rules, and names too long for the filter's buffer. Names that a file system
-treats as a denied one (other letter forms, ignored characters) are refused; other UTF-8
-names are not.
+`src/engine/sv_main.cpp` when the fixture is configured, against small copies of the
+engine string helpers. It covers ordinary names (spaces, dashes, subdirectories, UTF-8,
+`!MD5` logos), names with `;`, `"`, line breaks or other control characters, the
+existing path and extension rules, script extensions (matched whole, so `.json` stays
+allowed), and names too long for the filter's buffer. Names that a file system treats as
+a denied one (other letter forms, ignored characters) are refused; other UTF-8 names are
+not.
 
 Limits: these tests use a synthetic clock and scripted responses. They do not cover
 Steam's HTTP stack, real network stalls, the loading dialog, the server/map marks or the
