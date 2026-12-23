@@ -9,6 +9,7 @@ int main(int count, char** values) {
         printf(" %s", values[index]);
     }
     const char* data = getenv("CSE_GAME_DATA_DIR");
-    printf("|%s\n", data ? data : "");
+    const char* player = getenv("CSE_USER_DATA_DIR");
+    printf("|%s|%s\n", data ? data : "", player ? player : "");
     return 0;
 }

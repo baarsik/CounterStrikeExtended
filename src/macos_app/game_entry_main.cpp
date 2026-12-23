@@ -56,6 +56,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return EXIT_FAILURE;
     }
+    // The game and the app that the setup window reopens run in other working
+    // directories, so give both the absolute path.
+    setenv(cse::user_data::EnvironmentVariable, paths.userData.c_str(), 1);
     // Steam identifies the game by these when it did not start the app itself.
     setenv("SteamAppId", CounterStrikeAppText, 1);
     setenv("SteamGameId", CounterStrikeAppText, 1);
@@ -83,8 +86,6 @@ int main(int argc, char** argv) {
     if (!gameDataPreset) {
         setenv(cse::game_data::EnvironmentVariable, paths.gameData.c_str(), 1);
     }
-    // The game changes the working directory, so give it the absolute path.
-    setenv(cse::user_data::EnvironmentVariable, paths.userData.c_str(), 1);
     if (chdir(paths.runtime.c_str()) != 0) {
         std::perror("Unable to open the game directory");
         return EXIT_FAILURE;

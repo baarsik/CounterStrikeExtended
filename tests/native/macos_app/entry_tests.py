@@ -45,13 +45,13 @@ def main():
 
     def launch(steam, *arguments, bundle=app, data='/game data'):
         environment = {name: value for name, value in os.environ.items() if not name.startswith('CSE_')}
-        environment.update(CSE_STUB_STEAM=steam, CSE_USER_DATA_DIR=str(options.root / 'player'), CSE_SETUP_DONE='1')
+        environment.update(CSE_STUB_STEAM=steam, CSE_USER_DATA_DIR='player', CSE_SETUP_DONE='1')
         if data:
             environment['CSE_GAME_DATA_DIR'] = data
         started = time.monotonic()
         try:
             result = subprocess.run([bundle / 'Contents/MacOS/CSEGameEntry', *arguments], env=environment,
-                                    capture_output=True, text=True, timeout=LIMIT)
+                                    cwd=options.root, capture_output=True, text=True, timeout=LIMIT)
             output = result.stdout.strip() or f'nothing, exit code {result.returncode}'
         except subprocess.TimeoutExpired:
             output = 'nothing, still waiting'
@@ -75,10 +75,12 @@ def main():
         settings = dict(case[0])
         return launch(settings.pop('steam'), *settings.pop('arguments', []), **settings)
 
+    # The game and the reopened app run in other directories, so both need the absolute path.
+    player = f"|{options.root.resolve() / 'player'}"
     failures = 0
     with ThreadPoolExecutor(len(cases)) as pool:
         for (name, case), (output, seconds) in zip(cases.items(), pool.map(run, cases.values())):
-            passed = output == case[1]
+            passed = output == case[1] + player
             failures += not passed
             print(f"{'PASS' if passed else 'FAIL'}: {name}: {output} ({seconds:.1f} s)")
     remaining = subprocess.run(['pgrep', '-f', str(app)], capture_output=True, text=True).stdout.split()
