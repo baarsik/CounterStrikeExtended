@@ -1,6 +1,8 @@
 # Authoritative CMake build definition; edit this file directly.
 cse_add_runtime(hw_engine SHARED "hw")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
+include("${CSE_ROOT}/cmake/BuildInfo.cmake")
+cse_build_info(hw_engine)
 if(MSVC)
   target_compile_options(hw_engine PRIVATE
     "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"
