@@ -109,6 +109,7 @@ bool World::LoadMap(const std::uint8_t *bsp, std::size_t bspSize, const std::uin
     m_mapCrc = 0;
     m_goals = {};
     m_threats.Clear();
+    m_ways.clear();
     if (!m_bsp.Load(bsp, bspSize, error)) {
         error = "map: " + error;
         return false;
@@ -142,11 +143,24 @@ bool World::LoadMap(const std::uint8_t *bsp, std::size_t bspSize, const std::uin
 
 void World::BuildGraph() {
     m_hasGraph = false;
+    m_live = NavLive();
     if (!m_hasMap) {
         return;
     }
 
-    m_graph.Build(m_bsp, NavBuildParams());
+    NavBuildParams params;
+    params.ways = m_ways;
+    m_graph.Build(m_bsp, params);
+    std::vector<int> brushes;
+    for (const Breakable &breakable : m_bsp.Breakables()) {
+        brushes.push_back(breakable.model);
+    }
+
+    for (const NavMover &mover : m_graph.Movers()) {
+        brushes.push_back(mover.model);
+    }
+
+    m_live.brushes.Track(brushes);
     m_hasGraph = true;
 }
 
@@ -158,6 +172,16 @@ bool World::LoadThreats(const std::uint8_t *data, std::size_t size, std::string 
     }
 
     return m_threats.Load(data, size, m_mapCrc, m_nav.Areas().size(), error);
+}
+
+bool World::LoadWays(const std::uint8_t *data, std::size_t size, std::string &error) {
+    if (!m_hasMap) {
+        m_ways.clear();
+        error = "ways need map data";
+        return false;
+    }
+
+    return cse::botbrain::LoadWays(data, size, m_mapCrc, m_ways, error);
 }
 
 int World::AreaFor(const Vec3 &position) const {
@@ -339,7 +363,12 @@ bool World::HoldSpot(int region, bool sniper, std::uint32_t seed, Vec3 &spot) co
     std::vector<Vec3> sniperSpots;
     for (const int area : m_regions[static_cast<std::size_t>(region)].areas) {
         for (const NavSpot &candidate : m_nav.Areas()[static_cast<std::size_t>(area)].spots) {
-            if (m_hasGraph && m_graph.AreaAt(candidate.position) < 0) {
+            // A spot in the void, behind what has to be broken first or under a
+            // lift is none.
+            const int ground = m_hasGraph ? m_graph.AreaAt(candidate.position) : -1;
+            if (m_hasGraph
+                && (ground < 0 || m_graph.Areas()[static_cast<std::size_t>(ground)].under >= 0
+                    || (m_graph.Areas()[static_cast<std::size_t>(ground)].flags & NavConditional) != 0)) {
                 continue;
             }
 

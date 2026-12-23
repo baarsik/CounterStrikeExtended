@@ -602,7 +602,14 @@ bool PlanSmoke(CCSBot *bot, GrenadeSlot &slot, const bb_world *world) {
     return false;
 }
 
-void CarryOut(CCSBot *bot, GrenadeSlot &slot) {
+// Whether the bot has the grenade of plan in hand with its pin out, or coming
+// out: letting go of fire throws it.
+bool PinPulled(const CCSBot *bot, const Plan &plan) {
+    const CBasePlayerWeapon *weapon = static_cast<CBasePlayerWeapon *>(bot->m_pActiveItem);
+    return weapon != nullptr && weapon->m_iId == plan.kind->weaponId && weapon->m_flStartThrow != 0.0f;
+}
+
+void CarryOut(CCSBot *bot, GrenadeSlot &slot, bool climbs) {
     Plan &plan = slot.plan;
     const float now = gpGlobals->time;
     CBasePlayerWeapon *weapon = static_cast<CBasePlayerWeapon *>(bot->m_pActiveItem);
@@ -618,9 +625,11 @@ void CarryOut(CCSBot *bot, GrenadeSlot &slot) {
         return;
     }
 
-    // An enemy in sight comes first, and a plan does not wait for ever.
+    // An enemy in sight, getting away from the bomb and a ladder come first, and
+    // a plan does not wait for ever.
     const bool blocked = plan.blockedSince != 0.0f && now - plan.blockedSince >= BlockedSeconds;
-    if (now - plan.since > PlanSeconds || blocked || bot->IsEnemyVisible()) {
+    if (now - plan.since > PlanSeconds || blocked || bot->IsEnemyVisible() || bot->IsEscapingFromBomb()
+        || (climbs && !PinPulled(bot, plan))) {
         plan = Plan();
         if (bot->IsUsingGrenade()) {
             bot->EquipBestWeapon(MUST_EQUIP);
@@ -658,7 +667,7 @@ void BotBrainGrenades_Reset() {
     }
 }
 
-void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world) {
+void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, bool climbs) {
     const int index = bot->entindex();
     if (index <= 0 || index >= static_cast<int>(g_grenadeSlots.size())) {
         return;
@@ -672,7 +681,7 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world) {
     }
 
     if (slot.plan.kind != nullptr) {
-        CarryOut(bot, slot);
+        CarryOut(bot, slot, climbs);
         return;
     }
 
@@ -686,7 +695,7 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world) {
     // ZBot stays in its attack state a while after the enemy takes cover,
     // when a grenade is most use.
     const float now = gpGlobals->time;
-    if (now < slot.nextPlanTime || bot->IsThrowingGrenade() || bot->IsEnemyVisible() || bot->IsDefusingBomb()
+    if (climbs || now < slot.nextPlanTime || bot->IsThrowingGrenade() || bot->IsEnemyVisible() || bot->IsDefusingBomb()
         || bot->IsEscapingFromBomb() || bot->IsCarryingBomb()) {
         return;
     }
@@ -703,12 +712,21 @@ bool BotBrainGrenades_Throwing(CCSBot *bot) {
         && g_grenadeSlots[index].plan.kind != nullptr;
 }
 
-bool BotBrainGrenades_Command(CCSBot *bot, const Vector &view, float seconds, usercmd_t &cmd) {
+bool BotBrainGrenades_Command(CCSBot *bot, const Vector &view, float seconds, bool climbs, usercmd_t &cmd) {
     if (!BotBrainGrenades_Throwing(bot)) {
         return false;
     }
 
     Plan &plan = g_grenadeSlots[bot->entindex()].plan;
+    if (climbs) {
+        cmd.buttons = static_cast<unsigned short>(cmd.buttons & ~(IN_ATTACK | IN_ATTACK2));
+        if (plan.releasedAt == 0.0f && PinPulled(bot, plan)) {
+            cmd.buttons = static_cast<unsigned short>(cmd.buttons | IN_ATTACK);
+        }
+
+        return true;
+    }
+
     // A jump or a duck would throw from elsewhere than the bot aimed from.
     cmd.upmove = 0.0f;
     cmd.buttons = static_cast<unsigned short>(cmd.buttons & ~(IN_ATTACK | IN_ATTACK2 | IN_JUMP | IN_DUCK));

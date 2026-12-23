@@ -146,6 +146,8 @@ typedef struct bb_world_desc {
     uint32_t nav_size;
     const uint8_t *threat_data;
     uint32_t threat_size;
+    const uint8_t *ways_data;    // a .bbways file learned on the same map; optional
+    uint32_t ways_size;
 } bb_world_desc;
 
 typedef struct bb_bot_desc {
@@ -184,6 +186,51 @@ typedef enum bb_part {
 bb_result bb_world_create(const bb_world_desc *desc, bb_world **out_world);
 void bb_world_destroy(bb_world *world);
 const char *bb_world_map_name(const bb_world *world);
+// The map's CRC as demos record it; 0 without map data or for a null world.
+uint32_t bb_world_map_crc(const bb_world *world);
+// Tells the world that a new round begins: what stood in a way in the last
+// one is back in place, what was blocked is tried again, and routes start
+// afresh. Call it once a round, when players are put at their spawns. Ignored
+// for a null world.
+void bb_world_new_round(bb_world *world);
+
+typedef enum bb_brush_flags {
+    BB_BRUSH_GONE = 1u << 0,         // not solid now
+    BB_BRUSH_BREAKABLE = 1u << 1,    // a player's weapon can break it now
+} bb_brush_flags;
+
+typedef struct bb_brush_state {
+    uint32_t model;      // brush model number, N of the entity's "*N"
+    uint32_t flags;      // bb_brush_flags
+    float health;        // with BB_BRUSH_BREAKABLE
+    bb_vec3 origin;      // the entity's origin now
+    bb_vec3 velocity;
+} bb_brush_state;
+
+// The brush models whose live state the world's navigation depends on, what
+// players can break and the lifts, in ascending order: writes up to capacity of them and returns how many there
+// are. 0 without map data or for a null world.
+uint32_t bb_world_brushes(const bb_world *world, uint32_t *models, uint32_t capacity);
+// Tells the world how those brushes are now. States stay until told again,
+// also over a new round; models bb_world_brushes does not list are ignored,
+// and of two states for one model the last counts. A brush never told of
+// counts as intact and unbreakable, and a lift never told of is not taken. Tell
+// where lifts are every server frame. BB_INVALID_ARGUMENT, with nothing
+// changed, for a null world, null brushes with a count, or a value that is
+// not finite.
+bb_result bb_world_set_brushes(bb_world *world, const bb_brush_state *brushes, uint32_t count);
+// Tells the world where all players are, for ways that depend on others. Call
+// it once per server frame, before the frame's first bb_route_update. Without
+// it, or half a second after the last call, nobody takes turns on ladders or
+// looks for room on a lift.
+// Players that are dead, on neither team or not at a finite place and velocity
+// are left out. BB_INVALID_ARGUMENT, with nothing changed, for a null world,
+// null players with a count, or a time that is not finite.
+bb_result bb_world_set_players(bb_world *world, const bb_player_state *players, uint32_t count, float time);
+// How many of the learned ways it was given the world's navigation uses: those a
+// simulated player crosses on this map. 0 when they were learned on another
+// version of the map, without any, or for a null world.
+int bb_world_ways(const bb_world *world);
 // Whether the world took the threat data it was given; 0 for a null world.
 int bb_world_has_threats(const bb_world *world);
 // How often a player of team (BB_TEAM_TERRORIST or BB_TEAM_CT) standing at
@@ -307,6 +354,35 @@ int bb_world_region(const bb_world *world, bb_vec3 position);
 // has none.
 int bb_world_hold_spot(const bb_world *world, int region, int sniper, uint32_t seed, bb_vec3 *out_spot);
 
+typedef enum bb_movement_flags {
+    // The player fights, is under fire or has its hands full: its route
+    // breaks nothing meanwhile, and the time for that does not run. Nor does it
+    // have the player wait for a ladder, though that time runs, and it begins no
+    // climb out of turn.
+    BB_MOVEMENT_BUSY = 1u << 0,
+    // The player breaks what stands in its way where that is quicker. Without
+    // it routes still use the ways that others broke open.
+    BB_MOVEMENT_BREAKS = 1u << 1,
+    // The player plans around what others found blocked, and tells them what
+    // it finds (bb_route_push).
+    BB_MOVEMENT_SHARES_BLOCKS = 1u << 2,
+    // The player takes turns with its team on ladders (bb_world_set_players):
+    // it waits before one that is in use, and does not climb into teammates.
+    BB_MOVEMENT_LADDER_TURNS = 1u << 3,
+    // The player takes learned ways: moves people were seen to make. Without it
+    // one on its run-up gives the way up, which is no failure.
+    BB_MOVEMENT_WAYS = 1u << 4,
+    // The player takes lifts (bb_world_set_brushes). Without it one that waits
+    // for a lift gives the ride up, which is no failure.
+    BB_MOVEMENT_RIDES = 1u << 5,
+    // The game holds the player still, as in the freeze period: its route
+    // shows the way but begins no move, and no move's time runs.
+    BB_MOVEMENT_FROZEN = 1u << 6,
+    // A teammate stood in the player's line of fire at its last command, so
+    // it did not shoot at what it breaks.
+    BB_MOVEMENT_NO_SHOT = 1u << 7,
+} bb_movement_flags;
+
 // How a player moves on the server, for ways it can take: a jump's height
 // follows from gravity and jump speed, a gap's length from them and the
 // running speed, a safe fall from gravity.
@@ -316,20 +392,79 @@ typedef struct bb_movement {
     // Upward speed of a jump, sqrt(2 * 800 * jump_height); 0 for the
     // default 268.33 (jump_height 45).
     float jump_speed;
+    uint32_t flags;      // bb_movement_flags
 } bb_movement;
 
 typedef enum bb_route_flags {
     // goal lies on a way to the destination.
     BB_ROUTE_PATH = 1u << 0,
-    // A jump, gap, drop or ladder is under way and the route moves the bot:
-    // toward move_yaw at move_speed, with buttons.
+    // The route moves the bot: a jump, gap, drop, ladder, learned way, ride or
+    // teleport is under way, or the bot breaks something, waits, or has its turn on
+    // a ladder and goes there. Toward move_yaw at move_speed, 0 to stand, with
+    // buttons. After a climb it also moves the bot on, out of the way of the next
+    // climber. It comes without BB_ROUTE_PATH while a climb or a ride goes on
+    // although the destination was taken away, and while the bot only gets off a ladder it was caught on:
+    // update the route also then, and do as it asks.
     BB_ROUTE_STEER = 1u << 1,
     // Climbing a ladder, the route also aims the view: view_angles.
     BB_ROUTE_AIM = 1u << 2,
+    // Turn the view, at a player's pace, toward look: to where the bot breaks
+    // something, to a lift or its button, or level again after a climb, then also
+    // without any other flag.
+    BB_ROUTE_LOOK = 1u << 3,
+    // The bot breaks what stands in its way: draw a weapon that does it, and
+    // attack while buttons says so, which is when view_angles of the player
+    // are on it.
+    BB_ROUTE_BREAK = 1u << 4,
+    // With BB_ROUTE_BREAK: a knife reaches it.
+    BB_ROUTE_KNIFE = 1u << 5,
+    // The bot waits for its turn: goal is the place to wait at, where
+    // BB_ROUTE_STEER leads it and has it stand. remaining is still the whole way.
+    BB_ROUTE_WAIT = 1u << 6,
+    // With BB_ROUTE_STEER: the bot waits for a lift, calls it, is on it or gets
+    // off it. It must move as it is asked to: beside it is the shaft.
+    BB_ROUTE_RIDE = 1u << 7,
+    // With BB_ROUTE_STEER: the bot only walks, so the host may bend its way
+    // around teammates. Without this flag it must move as it is asked to.
+    BB_ROUTE_WALK = 1u << 8,
 } bb_route_flags;
 
+#define BB_BUTTON_ATTACK (1u << 0)  // IN_ATTACK
 #define BB_BUTTON_JUMP (1u << 1)    // IN_JUMP
 #define BB_BUTTON_DUCK (1u << 2)    // IN_DUCK
+#define BB_BUTTON_USE (1u << 5)     // IN_USE
+
+// The moves an event can name.
+#define BB_ROUTE_MOVES 11
+// The name of a move by its number in bb_route_event: "walk", "crouch",
+// "drop", "jump", "crouchjump", "gap", "ladder", "way", "ride", "teleport" and
+// "break"; "unknown" for any other number.
+const char *bb_route_move_name(int32_t move);
+
+typedef enum bb_route_event_kind {
+    BB_ROUTE_EVENT_NONE = 0,
+    BB_ROUTE_EVENT_LANDED = 1,    // a move ended where it should, or a breakable broke
+    BB_ROUTE_EVENT_FAILED = 2,    // the route gave it up
+} bb_route_event_kind;
+
+typedef enum bb_route_cause {
+    BB_ROUTE_CAUSE_TIME = 0,      // it did not land or break in time, or fell short
+    // A teammate stood in the line of fire too long, or the turn on a ladder did
+    // not come.
+    BB_ROUTE_CAUSE_WAITED = 1,
+    BB_ROUTE_CAUSE_TURNED_BACK = 2,    // a teammate was in the way on the ladder
+    BB_ROUTE_CAUSE_JUMPED_OFF = 3,     // held on the ladder from both sides
+} bb_route_cause;
+
+// How a move the route steers, or breaking something, ended.
+typedef struct bb_route_event {
+    int32_t kind;            // bb_route_event_kind
+    int32_t move;            // below BB_ROUTE_MOVES, see bb_route_move_name
+    int32_t cause;           // bb_route_cause, with BB_ROUTE_EVENT_FAILED
+    bb_vec3 from;            // the move's ends, feet positions
+    bb_vec3 to;
+    float seconds;           // since it began
+} bb_route_event;
 
 typedef struct bb_route_result {
     uint32_t flags;          // bb_route_flags
@@ -338,28 +473,84 @@ typedef struct bb_route_result {
     float move_yaw;          // degrees; with BB_ROUTE_STEER
     float move_speed;
     // Degrees toward the next point of the way, to walk the way where the
-    // player does not walk it itself; with BB_ROUTE_PATH.
+    // player does not walk it itself; with BB_ROUTE_PATH. Where that is a lift
+    // and the player is BB_MOVEMENT_BUSY: toward the place to wait for it.
     float path_yaw;
-    // BB_BUTTON_JUMP and BB_BUTTON_DUCK to hold. Duck is also asked where
-    // standing does not fit, with or without BB_ROUTE_STEER.
+    // BB_BUTTON_JUMP, BB_BUTTON_DUCK and, with BB_ROUTE_BREAK,
+    // BB_BUTTON_ATTACK to hold. With BB_ROUTE_RIDE BB_BUTTON_USE, for the one
+    // update in which the bot presses the button at look. Duck is also asked where standing does not
+    // fit, with or without BB_ROUTE_STEER.
     uint16_t buttons;
     bb_vec3 view_angles;     // with BB_ROUTE_AIM
+    bb_vec3 look;            // with BB_ROUTE_LOOK
+    // Set for the one update in which a move ended, with or without a path:
+    // read it before looking at flags.
+    bb_route_event event;
 } bb_route_result;
 
 // Routes lead one player over navigation the world generates from its map's
 // geometry: the quickest way for how the player moves, pulled tight, planned
 // again when the destination moves or the player strays. The player walks
-// toward the route's goal itself; jumps, crouch jumps, gaps, drops and
-// ladders the route steers through. Needs a world with map data. Destroy
-// every route of a world before the world.
+// toward the route's goal itself; jumps, crouch jumps, gaps, drops, ladders,
+// teleports and, with BB_MOVEMENT_WAYS and BB_MOVEMENT_RIDES, learned ways and
+// lifts the route steers through. It leads nobody under a lift. With
+// BB_MOVEMENT_BREAKS it also leads through what a player can break, and has the
+// player break it. A move that
+// failed, or a thing that did not break, is left out of the route's plans for
+// a while; with BB_MOVEMENT_SHARES_BLOCKS so are, for every route of the world,
+// ways that two players found blocked, unless there is no better one. With
+// BB_MOVEMENT_LADDER_TURNS the players of a team take turns on ladders; one waits
+// at most 10 s and then plans without that ladder for 20 s. When the
+// player is put somewhere else, a new round begins or the route was not updated
+// for a second, it plans afresh from where the player is. Needs a world with map
+// data. Destroy every route of a world before the world.
 bb_result bb_route_create(bb_world *world, bb_route **out_route);
 void bb_route_destroy(bb_route *route);
-// Where the route leads, as a feet position; null for nowhere.
+// Where the route leads, as a feet position; null for nowhere. A player on a
+// ladder is still led to the end of its climb.
 void bb_route_set_destination(bb_route *route, const bb_vec3 *feet);
 // Advances the route for the player self at time (seconds), with its goal
 // reach units along the way.
 bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb_movement *movement, float time,
     float reach, bb_route_result *out_result);
+
+// What stands in the way of a player that does not get on.
+typedef enum bb_obstacle {
+    BB_OBSTACLE_NONE = 0,      // nothing found; counts as a person
+    BB_OBSTACLE_MAP = 1,       // the world, or a brush at rest
+    BB_OBSTACLE_PERSON = 2,    // a player or a hostage
+    BB_OBSTACLE_MOVING = 3,    // a door or lift under way
+} bb_obstacle;
+
+// The share of its speed below which a player that pushes is not getting on.
+#define BB_PUSH_STUCK_SHARE 0.25f
+
+// Where a player's movement keys took it, as the host sent them.
+typedef struct bb_push {
+    float yaw;                 // degrees, on the ground plane
+    float speed;               // 0: pressed nothing
+    int32_t obstacle;          // bb_obstacle
+} bb_push;
+
+// A way that bots could not take.
+typedef struct bb_block {
+    bb_vec3 from;              // the link's ends, as feet positions
+    bb_vec3 to;
+    uint32_t strikes;          // how often it was found blocked
+    float seconds;             // until it opens
+} bb_block;
+
+// Tells the route what its player pushed toward with the command after the
+// last bb_route_update, at most once per command. Returns 1 when the player
+// is stuck on its way: the route plans again in its next update. out_block
+// (may be null) then says what was blocked; strikes is above 0 when this
+// push began or prolonged a block that all routes plan around, and 0 when only
+// this route avoids it or when it now heard of a block it did not know. Returns
+// 0 and does nothing when that update came without BB_MOVEMENT_SHARES_BLOCKS,
+// for a null route, self or push, a value that is not finite or a speed below 0.
+int bb_route_push(bb_route *route, const bb_player_state *self, const bb_push *push, float time,
+    bb_block *out_block);
+
 // Where players[self], following this route, checks for enemies while none
 // is in sight, as an eye-level point in out_point: what its team (team's
 // coordinator, may be null) knows of enemies, and where the world's threats

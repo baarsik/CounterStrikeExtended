@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -71,9 +72,50 @@ struct bb_route {
     bb_world &world;
     cse::botbrain::Route route;
     cse::botbrain::Lookout lookout;
+    // How the player moved at the last update; no flags before the first.
+    bb_movement movement {};
+    // Who that was, for its turn on a ladder; nobody before the first.
+    int32_t entity = -1;
 };
 
 namespace {
+
+bool Finite(const bb_vec3 &vector) {
+    return std::isfinite(vector.x) && std::isfinite(vector.y) && std::isfinite(vector.z);
+}
+
+// What a route has to know of its player, but how far ahead its goal lies.
+cse::botbrain::RouteInput RouteInputOf(const bb_player_state &self, const bb_movement &movement, float time) {
+    // The ducking hull's origin is half its height above the feet, the
+    // standing hull's half of a standing player's.
+    constexpr float StandingHalfHeight = 36.0f;
+    constexpr float DuckingHalfHeight = 18.0f;
+    constexpr int KnifeId = 29;
+    cse::botbrain::RouteInput input;
+    const bool ducking = (self.flags & BB_PLAYER_DUCKING) != 0;
+    input.feet = cse::botbrain::ToVec3(self.origin)
+        - cse::botbrain::Vec3(0.0f, 0.0f, ducking ? DuckingHalfHeight : StandingHalfHeight);
+    input.velocity = cse::botbrain::ToVec3(self.velocity);
+    input.onGround = (self.flags & BB_PLAYER_ON_GROUND) != 0;
+    input.onLadder = (self.flags & BB_PLAYER_ON_LADDER) != 0;
+    input.time = time;
+    input.movement.gravity = movement.gravity;
+    input.movement.maxSpeed = movement.max_speed;
+    if (movement.jump_speed > 0.0f) {
+        input.movement.jumpSpeed = movement.jump_speed;
+    }
+
+    input.flags = movement.flags;
+    input.eye = cse::botbrain::EyePosition(self);
+    input.pitch = self.view_angles.x;
+    input.yaw = self.view_angles.y;
+    // A gun with an empty clip breaks nothing until it is loaded; a knife
+    // is quicker.
+    input.knife = self.weapon_id == KnifeId || self.weapon_clip == 0;
+    input.entity = self.entity_index;
+    input.team = self.team;
+    return input;
+}
 
 // Runs a C entry point's body: no exception may leave the C interface, and an
 // allocation failure inside the library reports as one. Builds without
@@ -113,9 +155,13 @@ bb_result bb_world_create(const bb_world_desc *desc, bb_world **out_world) {
                 return BB_INVALID_MAP_DATA;
             }
 
-            world->world.BuildGraph();
+            // Ways and threats only add to what bots know: a world runs without
+            // them.
+            if (desc->ways_data != nullptr) {
+                world->world.LoadWays(desc->ways_data, desc->ways_size, error);
+            }
 
-            // Threats only add to what bots know: a world runs without them.
+            world->world.BuildGraph();
             if (desc->threat_data != nullptr) {
                 world->world.LoadThreats(desc->threat_data, desc->threat_size, error);
             }
@@ -133,6 +179,10 @@ void bb_world_destroy(bb_world *world) {
 
     assert(world->liveBots == 0 && "destroy every bot before its world");
     delete world;
+}
+
+int bb_world_ways(const bb_world *world) {
+    return world != nullptr && world->world.HasGraph() ? static_cast<int>(world->world.Graph().Ways().size()) : 0;
 }
 
 int bb_world_has_threats(const bb_world *world) {
@@ -196,6 +246,75 @@ const char *bb_world_map_name(const bb_world *world) {
     }
 
     return world->world.MapName().c_str();
+}
+
+uint32_t bb_world_map_crc(const bb_world *world) {
+    return world != nullptr ? world->world.MapCrc() : 0;
+}
+
+void bb_world_new_round(bb_world *world) {
+    if (world == nullptr) {
+        return;
+    }
+
+    world->world.Live().NewRound();
+}
+
+uint32_t bb_world_brushes(const bb_world *world, uint32_t *models, uint32_t capacity) {
+    if (world == nullptr) {
+        return 0;
+    }
+
+    const std::vector<int> &tracked = world->world.Live().brushes.Tracked();
+    const uint32_t count = static_cast<uint32_t>(tracked.size());
+    for (uint32_t index = 0; models != nullptr && index < std::min(count, capacity); index++) {
+        models[index] = static_cast<uint32_t>(tracked[index]);
+    }
+
+    return count;
+}
+
+bb_result bb_world_set_brushes(bb_world *world, const bb_brush_state *brushes, uint32_t count) {
+    if (world == nullptr || (brushes == nullptr && count > 0)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    for (uint32_t index = 0; index < count; index++) {
+        const bb_brush_state &brush = brushes[index];
+        if (!std::isfinite(brush.health) || !Finite(brush.origin) || !Finite(brush.velocity)) {
+            return BB_INVALID_ARGUMENT;
+        }
+    }
+
+    // Setting the state of a brush allocates nothing.
+    for (uint32_t index = 0; index < count; index++) {
+        const bb_brush_state &brush = brushes[index];
+        if (brush.model > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+            continue;
+        }
+
+        cse::botbrain::NavBrushState state;
+        state.gone = (brush.flags & BB_BRUSH_GONE) != 0;
+        state.breakable = (brush.flags & BB_BRUSH_BREAKABLE) != 0;
+        state.health = brush.health;
+        state.origin = cse::botbrain::ToVec3(brush.origin);
+        state.velocity = cse::botbrain::ToVec3(brush.velocity);
+        world->world.Live().brushes.Set(static_cast<int>(brush.model), state);
+    }
+
+    return BB_OK;
+}
+
+bb_result bb_world_set_players(bb_world *world, const bb_player_state *players, uint32_t count, float time) {
+    if (world == nullptr || (players == nullptr && count > 0) || !std::isfinite(time)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, players, count, time]() {
+        world->world.Live().ladders.SetPlayers(world->world.Graph(), players, count, time);
+        world->world.Live().lifts.SetPlayers(world->world.Graph().Movers(), players, count, time);
+        return BB_OK;
+    });
 }
 
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model) {
@@ -539,6 +658,8 @@ void bb_route_destroy(bb_route *route) {
         return;
     }
 
+    route->world.world.Live().ladders.Release(route->entity);
+    route->world.world.Live().ways.Release(route->entity);
     --route->world.liveBots;
     delete route;
 }
@@ -558,6 +679,17 @@ void bb_route_set_destination(bb_route *route, const bb_vec3 *feet) {
     route->route.SetGoal(point);
 }
 
+const char *bb_route_move_name(int32_t move) {
+    // The graph's moves come before it.
+    constexpr int32_t BreakMove = cse::botbrain::BreakMove;
+    if (move == BreakMove) {
+        return "break";
+    }
+
+    return move >= 0 && move < BreakMove ? cse::botbrain::MoveName(static_cast<cse::botbrain::NavMove>(move))
+                                         : "unknown";
+}
+
 bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb_movement *movement, float time,
     float reach, bb_route_result *out_result) {
     if (route == nullptr || self == nullptr || movement == nullptr || out_result == nullptr || !std::isfinite(time)
@@ -567,30 +699,19 @@ bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb
     }
 
     return Guarded([route, self, movement, time, reach, out_result]() {
-        // The ducking hull's origin is half its height above the feet, the
-        // standing hull's half of a standing player's.
-        constexpr float StandingHalfHeight = 36.0f;
-        constexpr float DuckingHalfHeight = 18.0f;
-        cse::botbrain::RouteInput input;
-        const bool ducking = (self->flags & BB_PLAYER_DUCKING) != 0;
-        input.feet = cse::botbrain::ToVec3(self->origin)
-            - cse::botbrain::Vec3(0.0f, 0.0f, ducking ? DuckingHalfHeight : StandingHalfHeight);
-        input.velocity = cse::botbrain::ToVec3(self->velocity);
-        input.onGround = (self->flags & BB_PLAYER_ON_GROUND) != 0;
-        input.onLadder = (self->flags & BB_PLAYER_ON_LADDER) != 0;
-        input.time = time;
+        cse::botbrain::RouteInput input = RouteInputOf(*self, *movement, time);
         input.reach = std::max(reach, 0.0f);
-        input.movement.gravity = movement->gravity;
-        input.movement.maxSpeed = movement->max_speed;
-        if (movement->jump_speed > 0.0f) {
-            input.movement.jumpSpeed = movement->jump_speed;
-        }
-
+        route->movement = *movement;
+        route->entity = self->entity_index;
         cse::botbrain::RouteOutput output;
-        route->route.Update(route->world.world.Graph(), input, output);
+        cse::botbrain::World &world = route->world.world;
+        route->route.Update(world.Graph(), input, output, &world.Map(), &world.Live());
         bb_route_result result {};
         result.flags = (output.hasPath ? BB_ROUTE_PATH : 0u) | (output.steering ? BB_ROUTE_STEER : 0u)
-            | (output.aims ? BB_ROUTE_AIM : 0u);
+            | (output.aims ? BB_ROUTE_AIM : 0u) | (output.looks ? BB_ROUTE_LOOK : 0u)
+            | (output.breaking ? BB_ROUTE_BREAK : 0u)
+            | (output.breaking && output.knifeReaches ? BB_ROUTE_KNIFE : 0u) | (output.waits ? BB_ROUTE_WAIT : 0u)
+            | (output.rides ? BB_ROUTE_RIDE : 0u) | (output.steering && output.walks ? BB_ROUTE_WALK : 0u);
         result.goal = cse::botbrain::ToBbVec3(output.goal);
         result.remaining = output.remaining;
         result.move_yaw = output.moveYaw;
@@ -598,11 +719,53 @@ bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb
         result.path_yaw = output.pathYaw;
         const uint32_t jump = output.jump ? BB_BUTTON_JUMP : 0u;
         const uint32_t duck = output.duck ? BB_BUTTON_DUCK : 0u;
-        result.buttons = static_cast<uint16_t>(jump | duck);
+        const uint32_t attack = output.attack ? BB_BUTTON_ATTACK : 0u;
+        const uint32_t use = output.use ? BB_BUTTON_USE : 0u;
+        result.buttons = static_cast<uint16_t>(jump | duck | attack | use);
         result.view_angles = { output.pitch, output.yaw, 0.0f };
+        result.look = cse::botbrain::ToBbVec3(output.look);
+        result.event = output.event;
         *out_result = result;
         return BB_OK;
     });
+}
+
+int bb_route_push(bb_route *route, const bb_player_state *self, const bb_push *push, float time,
+    bb_block *out_block) {
+    if (route == nullptr || self == nullptr || push == nullptr || !std::isfinite(time) || !std::isfinite(push->yaw)
+        || !std::isfinite(push->speed) || push->speed < 0.0f || !Finite(self->origin) || !Finite(self->velocity)) {
+        return 0;
+    }
+
+    int stuck = 0;
+    const bb_result result = Guarded([&]() {
+        cse::botbrain::RoutePush pushed;
+        pushed.yaw = push->yaw;
+        pushed.speed = push->speed;
+        pushed.moving = push->obstacle == BB_OBSTACLE_MOVING;
+        // Where nothing was found somebody just moved out of the way.
+        pushed.person = push->obstacle != BB_OBSTACLE_MAP && !pushed.moving;
+        cse::botbrain::World &world = route->world.world;
+        const cse::botbrain::RouteInput input = RouteInputOf(*self, route->movement, time);
+        cse::botbrain::NavBlock block;
+        if (!route->route.Push(world.Graph(), input, pushed, world.Live(), block)) {
+            return BB_OK;
+        }
+
+        stuck = 1;
+        if (out_block != nullptr) {
+            const cse::botbrain::NavNode &area =
+                world.Graph().Areas()[static_cast<std::size_t>(block.key.area)];
+            const cse::botbrain::NavLink &link = area.links[static_cast<std::size_t>(block.key.link)];
+            out_block->from = cse::botbrain::ToBbVec3(link.from);
+            out_block->to = cse::botbrain::ToBbVec3(link.to);
+            out_block->strikes = static_cast<uint32_t>(block.strikes);
+            out_block->seconds = block.opensAt - time;
+        }
+
+        return BB_OK;
+    });
+    return result == BB_OK ? stuck : 0;
 }
 
 int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t player_count, uint32_t self,

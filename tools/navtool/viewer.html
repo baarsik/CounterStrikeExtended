@@ -1,0 +1,2915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot navigation</title>
+<style>
+:root {
+    color-scheme: dark;
+    --back: #14171c;
+    --panel: #1c2027;
+    --raised: #272d37;
+    --line: #343b47;
+    --text: #dfe4ec;
+    --quiet: #98a2b3;
+    --accent: #ffc857;
+    --bad: #ff6b5e;
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100vh; margin: 0; }
+
+body {
+    display: grid;
+    grid-template: minmax(0, 1fr) / 250px minmax(0, 1fr) 330px;
+    background: var(--back);
+    color: var(--text);
+    font: 13px/1.45 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+
+aside { min-height: 0; overflow-y: auto; padding: 12px; background: var(--panel); }
+#left { border-right: 1px solid var(--line); }
+#right { display: flex; flex-direction: column; gap: 14px; border-left: 1px solid var(--line); }
+#view { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+canvas.choosing { cursor: crosshair; }
+
+h1 { margin: 0; font-size: 17px; font-weight: 650; }
+h2 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+#left h2, #route h2 { margin-top: 16px; }
+p { margin: 0 0 6px; }
+.quiet { color: var(--quiet); }
+.bad { color: var(--bad); }
+
+button, input[type="text"] {
+    font: inherit;
+    color: inherit;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 3px 9px;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--quiet); }
+button[aria-pressed="true"], button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
+button.link { padding: 0; border: 0; background: none; color: #8fc4ff; text-align: left; }
+button.link:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type="text"] { width: 100%; }
+input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.row + div, table + button { margin-top: 6px; }
+.slider { display: grid; grid-template-columns: 62px 1fr 44px; align-items: center; gap: 6px; }
+.slider output { text-align: right; }
+.layer { display: grid; grid-template-columns: 16px 18px 1fr auto; align-items: center; gap: 6px; padding: 2px 0; }
+.layer .count { color: var(--quiet); }
+.legend { display: grid; grid-template-columns: 18px 1fr; align-items: center; gap: 1px 6px; padding-left: 22px;
+    color: var(--quiet); }
+.swatch { height: 10px; border-radius: 2px; }
+.swatch.thin { height: 3px; border-radius: 0; }
+.swatch.round { width: 10px; border-radius: 50%; }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 1px 0; vertical-align: top; text-align: left; font-weight: 400; }
+th { width: 88px; color: var(--quiet); }
+.place { display: inline-flex; gap: 8px; }
+.place .copy { color: var(--quiet); }
+
+#lists { display: flex; flex-direction: column; flex: 1 1 220px; min-height: 220px; }
+#list { flex: 1; min-height: 0; margin-top: 8px; overflow-y: auto; }
+#list button { display: block; width: 100%; padding: 4px 6px; border: 0; border-radius: 3px; background: none;
+    text-align: left; }
+#list button:hover { background: var(--raised); }
+#list button[aria-current="true"] { background: var(--raised); box-shadow: inset 3px 0 var(--accent); }
+.links { max-height: 190px; overflow-y: auto; }
+.links button { display: block; }
+
+#hint { position: absolute; display: none; max-width: 280px; padding: 3px 7px; border-radius: 4px;
+    background: rgba(12, 14, 18, 0.9); pointer-events: none; }
+#open { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; padding: 24px; background: var(--back); text-align: center; }
+#notice { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between;
+    gap: 12px; padding: 8px 10px; border: 1px solid var(--bad); border-radius: 4px; background: var(--panel); }
+[hidden] { display: none !important; }
+kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; background: var(--raised); font: inherit; }
+</style>
+</head>
+<body>
+<aside id="left">
+    <h1 id="map">Bot navigation</h1>
+    <p id="facts" class="quiet"></p>
+    <div id="controls" hidden>
+        <div class="row">
+            <button id="top" title="T">Top</button>
+            <button id="orbit" title="T">3D</button>
+            <button id="whole" title="F">Whole map</button>
+        </div>
+        <h2>Heights</h2>
+        <label class="slider">Highest <input id="high" type="range" step="1"><output id="high-text"></output></label>
+        <label class="slider">Lowest <input id="low" type="range" step="1"><output id="low-text"></output></label>
+        <h2>Layers</h2>
+        <label class="slider">Map solid <input id="solid" type="range" min="0" max="100" step="1"><output
+            id="solid-text"></output></label>
+        <div id="layers"></div>
+        <h2>Keys</h2>
+        <p class="quiet"><kbd>1</kbd> <kbd>2</kbd> route start and end, <kbd>X</kbd> swap them, <kbd>N</kbd> next in
+            the list, <kbd>T</kbd> top or 3D, <kbd>F</kbd> whole map, <kbd>PgUp</kbd> <kbd>PgDn</kbd> heights.</p>
+        <p class="quiet">Drag moves the top view and turns the 3D view; with Shift or the right button it moves that
+            too. A double click on an area shows its floor alone.</p>
+    </div>
+</aside>
+<main id="view">
+    <canvas id="canvas" tabindex="0" aria-label="The map"></canvas>
+    <div id="hint"></div>
+    <div id="open">
+        <p id="open-text">Drop a file written by <code>navtool export</code> here, or choose one.</p>
+        <input id="file" type="file" accept=".json" aria-label="Navigation file">
+    </div>
+    <div id="notice" role="alert" hidden><span id="notice-text"></span><button id="notice-close">Close</button></div>
+</main>
+<aside id="right">
+    <p id="check" class="bad" role="alert" hidden></p>
+    <form id="go">
+        <h2><label for="go-text">Go to</label></h2>
+        <input id="go-text" type="text" list="goals" placeholder="x y z, #area or a goal" autocomplete="off">
+        <datalist id="goals"></datalist>
+        <p id="go-error" class="bad" hidden></p>
+    </form>
+    <section>
+        <h2>Route</h2>
+        <div class="row">
+            <button id="start" title="1">Start</button>
+            <button id="end" title="2">End</button>
+            <button id="swap" title="X">Swap</button>
+            <button id="clear">Clear</button>
+        </div>
+        <div id="route"></div>
+    </section>
+    <section id="picked"></section>
+    <section id="lists">
+        <div class="row" role="tablist" id="tabs"></div>
+        <div id="list"></div>
+    </section>
+</aside>
+<script type="application/json" id="nav-data"></script>
+<script>
+'use strict';
+
+// Shows an export of navtool: the map's faces, the areas and links the bots'
+// navigation is made of, routes, and where bots had trouble. It draws what the
+// file says and plans routes over the file's links with the file's times; it
+// has no rules of its own about what a player can do.
+
+const FormatVersion = 1;
+
+// ---------------------------------------------------------------- looks
+
+const Colors = {
+    map: '#8d939c',
+    door: '#c98b4b',
+    breakable: '#a9dcf2',
+    entity: '#6f7f58',
+    passable: '#5b8fa3',
+    trigger: '#d970d6',
+    ladder: '#42d67e',
+    ground: '#3f78c8',
+    behind: '#c9d4a0',
+    breaks: '#e8fbff',
+    crouch: '#a678ff',
+    water: '#35d0d8',
+    hazard: '#ff4b3e',
+    pit: '#b3503f',
+    exported: '#8ff0dc',
+    route: '#ffffff',
+    start: '#5cf08a',
+    end: '#ff7ac0',
+    unknown: '#f2f2f2',
+};
+
+// By name, as the file names its moves; a move not named here gets the colour
+// unknown.
+const MoveColors = {
+    walk: '#75839a',
+    crouch: '#8a70c4',
+    drop: '#4aa3ff',
+    jump: '#ffe14a',
+    crouchjump: '#ff9c33',
+    gap: '#ff5c93',
+    ladder: '#42d67e',
+    way: '#f0a6ff',
+    ride: '#ff8f6b',
+    teleport: '#5fe0ff',
+};
+const MoveTitles = { walk: 'Walk', crouch: 'Crouch', drop: 'Drop', jump: 'Jump', crouchjump: 'Crouch jump',
+    gap: 'Gap', ladder: 'Ladder', way: 'Learned way', ride: 'Ride on a lift', teleport: 'Teleport' };
+const ArcMoves = new Set(['jump', 'crouchjump', 'gap', 'way']);
+const PlainMoves = new Set(['walk', 'crouch']);
+// Links that something breakable stands in are a layer of their own, whatever
+// their moves.
+const BreaksLayer = 'breaks';
+
+// Area flags by bit, the most telling first: an area gets the colour of the
+// first it has.
+const AreaFlags = [
+    { bit: 4, name: 'Hazard', color: Colors.hazard },
+    { bit: 16, name: 'Pit under a lift', color: Colors.pit },
+    { bit: 2, name: 'Water', color: Colors.water },
+    { bit: 8, name: 'Behind a breakable, a learned way or a lift', color: Colors.behind },
+    { bit: 1, name: 'Crouch only', color: Colors.crouch },
+];
+const CrouchOnly = 1;
+
+const FindingColors = { move: '#ffe14a', ladder: '#42d67e', ground: '#a678ff', fall: '#4aa3ff', through: '#ff5c93',
+    assisted: '#ff9c33' };
+const TroubleColors = { stuck: '#ff4b3e', failed: '#ffb02e', blocked: '#cf8dff' };
+
+// How lines are broken: the length of a dash with its gap, and of the dash
+// alone, in units.
+const Solid = [0, 0];
+const Dashed = [12, 7];
+const VerdictStyles = { learned: Solid, covered: [26, 19], refused: [7, 3], full: [34, 10], reported: [16, 9] };
+
+// Everything on the ground is drawn a little above it.
+const AreaLift = 1;
+const OutlineLift = 1.5;
+const LineLift = 4;
+const DiscLift = 8;
+
+// ---------------------------------------------------------------- small helpers
+
+const $ = id => document.getElementById(id);
+
+// Makes an element. Text goes in as text, never as markup.
+function el(tag, properties, ...children) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(properties || {})) {
+        if (name === 'style') {
+            Object.assign(element.style, value);
+        } else if (name.startsWith('aria-') || name === 'role') {
+            element.setAttribute(name, value);
+        } else {
+            element[name] = value;
+        }
+    }
+
+    element.append(...children.filter(child => child !== null));
+    return element;
+}
+
+const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const subtract = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const times = (a, factor) => [a[0] * factor, a[1] * factor, a[2] * factor];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const length = a => Math.hypot(a[0], a[1], a[2]);
+const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const placeText = place => place.map(value => Math.round(value)).join(' ');
+const count = (number, one, many) => `${number.toLocaleString('en')} ${number === 1 ? one : many}`;
+const seconds = value => `${value.toFixed(2)} s`;
+const units = value => `${Math.round(value).toLocaleString('en')} units`;
+const title = text => text.charAt(0).toUpperCase() + text.slice(1);
+
+function rgb(color) {
+    const value = parseInt(color.slice(1), 16);
+    return [(value >> 16) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
+}
+
+// As the four bytes of a vertex's colour on a little-endian machine, which
+// every machine with these browsers is.
+function packed(color, alpha = 1) {
+    const value = parseInt(color.slice(1), 16);
+    return ((Math.round(alpha * 255) << 24) | ((value & 255) << 16) | (value & 0xff00) | (value >> 16)) >>> 0;
+}
+
+// ---------------------------------------------------------------- reading a file
+
+// Turns a file's text into the page's data, or throws an error that says in a
+// sentence why it cannot.
+function readNavigation(text) {
+    let file = null;
+    try {
+        file = JSON.parse(text);
+    } catch (error) {
+        throw new Error('This file is not JSON, so navtool did not write it.');
+    }
+
+    if (file === null || typeof file !== 'object' || file.format !== 'botbrain-nav') {
+        throw new Error('This file is not a navigation export of navtool.');
+    }
+
+    if (file.version > FormatVersion) {
+        throw new Error(`This file has version ${file.version} of the format and this page knows only version `
+            + `${FormatVersion}. Open it with the page that belongs to the navtool that wrote it.`);
+    }
+
+    const need = (condition, what) => {
+        if (!condition) {
+            throw new Error(`This file is damaged: ${what}.`);
+        }
+    };
+    const isNumber = value => typeof value === 'number' && Number.isFinite(value);
+    const isPlace = (value, size = 3) => Array.isArray(value) && value.length >= size
+        && value.slice(0, size).every(isNumber);
+    const isIndex = (value, size) => Number.isInteger(value) && value >= 0 && value < size;
+    const list = name => {
+        need(Array.isArray(file[name]), `it has no list "${name}"`);
+        need(!file[name].includes(null), `its list "${name}" has an empty entry`);
+        return file[name];
+    };
+
+    need(file.version === FormatVersion, 'it has no version');
+    const ability = file.ability || {};
+    for (const name of ['speed', 'walk', 'duck', 'gravity', 'jump', 'heuristic']) {
+        need(isNumber(ability[name]) && ability[name] >= 0, `its ability has no "${name}"`);
+    }
+
+    need(ability.walk > 0 && ability.duck > 0, 'its player cannot walk');
+    const vertices = list('vertices');
+    need(vertices.length % 3 === 0 && vertices.every(isNumber), 'a vertex is not a place');
+    for (const group of list('groups')) {
+        need(isPlace(group.origin) && Array.isArray(group.triangles) && group.triangles.length % 3 === 0
+            && group.triangles.every(vertex => isIndex(vertex, vertices.length / 3)), 'a triangle is not valid');
+    }
+
+    const areas = list('areas');
+    for (const area of areas) {
+        need(isPlace(area.lo, 2) && isPlace(area.hi, 2) && isNumber(area.base) && isPlace(area.slope, 2)
+            && Number.isInteger(area.flags), 'an area is not valid');
+    }
+
+    // Files of maps exported before there were any have no such lists.
+    file.breakables = file.breakables === undefined ? [] : list('breakables');
+    for (const breakable of file.breakables) {
+        need(Number.isInteger(breakable.model) && isNumber(breakable.health) && (breakable.seconds === null
+            || (isNumber(breakable.seconds) && breakable.seconds >= 0)), 'a breakable is not valid');
+    }
+
+    file.ladders = file.ladders === undefined ? [] : list('ladders');
+    for (const ladder of file.ladders) {
+        need(isPlace(ladder.mins) && isPlace(ladder.maxs) && [-1, 0, 1].includes(ladder.front),
+            'a ladder is not valid');
+    }
+
+    file.ways = file.ways === undefined ? [] : list('ways');
+    for (const way of file.ways) {
+        need(isPlace(way.takeoff) && isPlace(way.landing) && typeof way.style === 'string' && isNumber(way.speed)
+            && isNumber(way.people), 'a learned way is not valid');
+    }
+
+    file.movers = file.movers === undefined ? [] : list('movers');
+    for (const mover of file.movers) {
+        need(Number.isInteger(mover.model) && isPlace(mover.mins) && isPlace(mover.maxs) && isNumber(mover.seconds)
+            && Array.isArray(mover.stops) && mover.stops.length === 2 && mover.stops.every(stop => stop !== null
+                && isNumber(stop.floor) && Number.isInteger(stop.button) && Array.isArray(stop.boardings)
+                && stop.boardings.every(place => isPlace(place))), 'a lift is not valid');
+    }
+
+    const models = new Set(file.breakables.map(breakable => breakable.model));
+    const moves = list('moves').map(String);
+    // What the record of a link with such a move names.
+    const recordLists = { way: file.ways, ride: file.movers };
+    const records = link => recordLists[moves[link.m]] || file.ladders;
+    for (const link of list('links')) {
+        need(isIndex(link.a, areas.length) && isIndex(link.b, areas.length) && isIndex(link.m, moves.length)
+            && isPlace(link.from) && isPlace(link.to) && (link.s === null || (isNumber(link.s) && link.s >= 0))
+            && (link.breaks === undefined
+                || (Array.isArray(link.breaks) && link.breaks.every(model => models.has(model))))
+            && (link.wait === undefined || (isNumber(link.wait) && link.wait >= 0))
+            && (link.record === undefined || isIndex(link.record, records(link).length)),
+        'a link is not valid');
+    }
+
+    for (const goal of list('goals')) {
+        need(isPlace(goal.at), 'a goal is not valid');
+    }
+
+    for (const route of list('routes')) {
+        need(isPlace(route.from) && isPlace(route.to) && Array.isArray(route.points)
+            && route.points.every(point => isPlace(point, 4) && isIndex(point[3], moves.length))
+            && (!route.found || (isNumber(route.cost) && isIndex(route.fromArea, areas.length)
+                && isIndex(route.toArea, areas.length))), 'a route is not valid');
+    }
+
+    for (const finding of list('findings')) {
+        need(isPlace(finding.from) && isPlace(finding.to) && isNumber(finding.people), 'a finding is not valid');
+    }
+
+    for (const place of list('stuck')) {
+        need(isPlace(place.from) && isPlace(place.to) && isNumber(place.count), 'a stuck place is not valid');
+    }
+
+    return prepare(file);
+}
+
+const EntityKinds = ['map', 'door', 'breakable', 'entity', 'passable', 'trigger', 'ladder'];
+// Brushes players go through, so that ground can lie in or under them.
+const PassableClasses = new Set(['func_water', 'func_illusionary', 'env_rain', 'env_snow']);
+// Areas of the game's rules, which it does not draw.
+const ZoneClasses = new Set(['func_bomb_target', 'func_buyzone', 'func_hostage_rescue', 'func_escapezone',
+    'func_vip_safetyzone']);
+
+function entityKind(group) {
+    const name = String(group.class);
+    if (group.model === 0) {
+        return 'map';
+    }
+
+    if (name.startsWith('trigger_') || ZoneClasses.has(name)) {
+        return 'trigger';
+    }
+
+    if (PassableClasses.has(name)) {
+        return 'passable';
+    }
+
+    if (name === 'func_ladder') {
+        return 'ladder';
+    }
+
+    if (name.startsWith('func_door') || name === 'momentary_door') {
+        return 'door';
+    }
+
+    return name === 'func_breakable' ? 'breakable' : 'entity';
+}
+
+// Adds what the page looks up often to a checked file.
+function prepare(file) {
+    const nav = file;
+    let low = Infinity;
+    let high = -Infinity;
+    const lo = [Infinity, Infinity];
+    const hi = [-Infinity, -Infinity];
+    const include = (x, y, z) => {
+        low = Math.min(low, z);
+        high = Math.max(high, z);
+        lo[0] = Math.min(lo[0], x);
+        lo[1] = Math.min(lo[1], y);
+        hi[0] = Math.max(hi[0], x);
+        hi[1] = Math.max(hi[1], y);
+    };
+
+    // The corners of all triangles in the world, by kind.
+    nav.surfaces = {};
+    for (const kind of EntityKinds) {
+        const groups = nav.groups.filter(group => entityKind(group) === kind && group.triangles.length > 0);
+        const total = groups.reduce((sum, group) => sum + group.triangles.length, 0);
+        const corners = new Float32Array(total * 3);
+        const owners = new Array(total / 3);
+        let next = 0;
+        for (const group of groups) {
+            for (const vertex of group.triangles) {
+                const x = nav.vertices[vertex * 3] + group.origin[0];
+                const y = nav.vertices[vertex * 3 + 1] + group.origin[1];
+                const z = nav.vertices[vertex * 3 + 2] + group.origin[2];
+                if (next % 9 === 0) {
+                    owners[next / 9] = group;
+                }
+
+                corners.set([x, y, z], next);
+                next += 3;
+                if (kind === 'map') {
+                    include(x, y, z);
+                }
+            }
+        }
+
+        nav.surfaces[kind] = { corners, owners, groups: groups.length };
+    }
+
+    nav.areas.forEach((area, index) => {
+        area.index = index;
+        area.out = [];
+        area.in = [];
+        for (const corner of areaCorners(area)) {
+            include(...corner);
+        }
+    });
+    nav.breakables = new Map(nav.breakables.map(breakable => [breakable.model, breakable]));
+    nav.links.forEach((link, index) => {
+        link.index = index;
+        link.breaks = link.breaks || [];
+        link.open = link.s !== null && link.shut !== true
+            && link.breaks.every(model => nav.breakables.get(model).seconds !== null);
+        nav.areas[link.a].out.push(link);
+        nav.areas[link.b].in.push(link);
+    });
+    nav.findings.sort((a, b) => b.people - a.people || (b.moves || 0) - (a.moves || 0));
+    nav.stuck.sort((a, b) => b.count - a.count);
+    nav.low = Number.isFinite(low) ? Math.floor(low) - 1 : 0;
+    nav.high = Number.isFinite(high) ? Math.ceil(high) + 1 : 1;
+    nav.lo = Number.isFinite(low) ? lo : [0, 0];
+    nav.hi = Number.isFinite(low) ? hi : [1, 1];
+    return nav;
+}
+
+const groundAt = (area, x, y) => area.base + area.slope[0] * (x - area.lo[0]) + area.slope[1] * (y - area.lo[1]);
+
+function areaCorners(area) {
+    return [[area.lo[0], area.lo[1]], [area.hi[0], area.lo[1]], [area.hi[0], area.hi[1]], [area.lo[0], area.hi[1]]]
+        .map(([x, y]) => [x, y, groundAt(area, x, y)]);
+}
+
+function areaCenter(area) {
+    const x = (area.lo[0] + area.hi[0]) / 2;
+    const y = (area.lo[1] + area.hi[1]) / 2;
+    return [x, y, groundAt(area, x, y)];
+}
+
+// The area whose ground is nearest to a place: the one it lies on, or for a
+// place above the ground or beside it one as far away as the library looks,
+// null when there is none. An end of an exported route has the area the
+// library found for it.
+function areaNear(nav, place) {
+    const EndReach = 64;
+    // What rounding a place in the address may do to it.
+    const Rounding = 0.001;
+    for (const route of nav.routes) {
+        for (const [end, area] of [[route.from, route.fromArea], [route.to, route.toArea]]) {
+            if (nav.areas[area] !== undefined && distance(end, place) < Rounding) {
+                return nav.areas[area];
+            }
+        }
+    }
+
+    let nearest = EndReach;
+    let found = null;
+    for (const area of nav.areas) {
+        const x = clamp(place[0], area.lo[0], area.hi[0]);
+        const y = clamp(place[1], area.lo[1], area.hi[1]);
+        const away = distance(place, [x, y, groundAt(area, x, y)]);
+        if (away < nearest) {
+            nearest = away;
+            found = area;
+        }
+    }
+
+    return found;
+}
+
+function areaColor(area) {
+    const flag = AreaFlags.find(candidate => (area.flags & candidate.bit) !== 0);
+    return flag ? flag.color : Colors.ground;
+}
+
+const moveName = move => state.nav.moves[move];
+const moveTitle = move => MoveTitles[moveName(move)] || title(moveName(move));
+const moveColor = move => MoveColors[moveName(move)] || Colors.unknown;
+const isPlain = move => PlainMoves.has(moveName(move));
+
+// ---------------------------------------------------------------- planning
+
+// The library's search counts in single precision, and of two ways to an area
+// that take as long it keeps the first. To find the ways it finds, the page has
+// to round as it does, after every step.
+const single = Math.fround;
+
+function singleDistance(a, b) {
+    const x = single(single(a[0]) - single(b[0]));
+    const y = single(single(a[1]) - single(b[1]));
+    const z = single(single(a[2]) - single(b[2]));
+    return single(Math.sqrt(single(single(single(x * x) + single(y * y)) + single(z * z))));
+}
+
+// The seconds a way takes that entered a link's area over the link into, null
+// for one that starts there, at entry after cost seconds, and goes on over the
+// link; infinite for a link that is closed. What stood in the way of into is
+// broken already, and a lift may have to come first.
+function costOver(nav, link, into, entry, cost, leftOut) {
+    if (!link.open || leftOut.has(link.index)) {
+        return Infinity;
+    }
+
+    let waiting = single(link.wait || 0);
+    for (const model of link.breaks) {
+        if (into === null || !into.breaks.includes(model)) {
+            waiting = single(waiting + single(nav.breakables.get(model).seconds));
+        }
+    }
+
+    const walk = single(nav.ability.walk);
+    const crouching = (nav.areas[link.a].flags & CrouchOnly) !== 0;
+    const speed = crouching ? single(walk * single(nav.ability.duck)) : walk;
+    const leaves = single(cost + single(singleDistance(link.from, entry) / speed));
+    return single(single(leaves + waiting) + single(link.s));
+}
+
+// The quickest way from a place in one area to a place in another: its cost
+// in seconds, to where it enters the last area, and its links; null when there
+// is none. A* in the order of the library's search.
+function plan(nav, from, fromArea, to, toArea, leftOut) {
+    const estimate = place => (nav.ability.heuristic > 0
+        ? single(singleDistance(to, place) / single(nav.ability.heuristic)) : 0);
+    const cost = new Float64Array(nav.areas.length).fill(Infinity);
+    const closed = new Uint8Array(nav.areas.length);
+    const reached = new Array(nav.areas.length).fill(null);
+    const heap = [];
+    const before = (a, b) => a.total < b.total || (a.total === b.total && a.area < b.area);
+    const push = entry => {
+        let place = heap.length;
+        while (place > 0) {
+            const parent = (place - 1) >> 1;
+            if (!before(entry, heap[parent])) {
+                break;
+            }
+
+            heap[place] = heap[parent];
+            place = parent;
+        }
+
+        heap[place] = entry;
+    };
+    const pop = () => {
+        const first = heap[0];
+        const last = heap.pop();
+        if (heap.length === 0) {
+            return first;
+        }
+
+        let place = 0;
+        for (;;) {
+            let child = place * 2 + 1;
+            if (child >= heap.length) {
+                break;
+            }
+
+            if (child + 1 < heap.length && before(heap[child + 1], heap[child])) {
+                child++;
+            }
+
+            if (!before(heap[child], last)) {
+                break;
+            }
+
+            heap[place] = heap[child];
+            place = child;
+        }
+
+        heap[place] = last;
+        return first;
+    };
+
+    cost[fromArea] = 0;
+    push({ total: estimate(from), area: fromArea });
+    while (heap.length > 0) {
+        const { area } = pop();
+        if (closed[area] !== 0) {
+            continue;
+        }
+
+        closed[area] = 1;
+        if (area === toArea) {
+            break;
+        }
+
+        const entry = reached[area] === null ? from : reached[area].to;
+        for (const link of nav.areas[area].out) {
+            const total = costOver(nav, link, reached[area], entry, cost[area], leftOut);
+            if (closed[link.b] === 0 && total < cost[link.b]) {
+                cost[link.b] = total;
+                reached[link.b] = link;
+                push({ total: single(total + estimate(link.to)), area: link.b });
+            }
+        }
+    }
+
+    if (closed[toArea] === 0) {
+        return null;
+    }
+
+    const links = [];
+    for (let area = toArea; area !== fromArea; area = reached[area].a) {
+        links.push(reached[area]);
+    }
+
+    links.reverse();
+    return { cost: cost[toArea], links };
+}
+
+// Plans the file's own routes again. Returns those the page does not agree
+// with, each as a sentence: it then has another rule than the library, and its
+// routes are wrong.
+function checkRoutes(nav) {
+    const Tolerance = 0.01;
+    // What rounding the cost in the file may do to a short way.
+    const Rounding = 0.001;
+    const wrong = [];
+    for (const route of nav.routes) {
+        const known = route.fromArea >= 0 && route.toArea >= 0;
+        const own = known ? plan(nav, route.from, route.fromArea, route.to, route.toArea, new Set()) : null;
+        if ((own !== null) !== route.found) {
+            wrong.push(`${route.name}: ${route.found ? 'the file has a way, the page none'
+                : 'the page has a way, the file none'}`);
+        } else if (own !== null && Math.abs(own.cost - route.cost) > Tolerance * route.cost + Rounding) {
+            wrong.push(`${route.name}: ${seconds(own.cost)} here, ${seconds(route.cost)} in the file`);
+        }
+    }
+
+    return wrong;
+}
+
+// ---------------------------------------------------------------- state
+
+const state = {
+    nav: null,
+    camera: { mode: 'top', target: [0, 0, 0], scale: 4, yaw: Math.PI / 2, pitch: -0.9 },
+    low: 0,
+    high: 1,
+    solid: 100,
+    people: 0,
+    // Layers switched by hand, by id; the others are as the file suggests.
+    choices: {},
+    start: null,   // { area, at }
+    end: null,
+    choosing: null,   // 'start' or 'end' while the next click sets it
+    missed: '',   // why the last click set neither
+    leftOut: new Set(),
+    route: null,
+    picked: null,   // { type, ... } as pick() returns it
+    hovered: null,
+    tab: 'findings',
+};
+
+// ---------------------------------------------------------------- drawing: WebGL
+
+const canvas = $('canvas');
+let gl = null;
+let programs = null;
+// What is uploaded: surfaces, areas and lines by layer, and what the
+// pointer and the routes add.
+let scene = null;
+
+const SurfaceVertex = `
+attribute vec4 aPlace;
+uniform mat4 uMatrix;
+varying float vZ;
+varying float vShade;
+void main() {
+    gl_Position = uMatrix * vec4(aPlace.xyz, 1.0);
+    vZ = aPlace.z;
+    vShade = aPlace.w;
+}`;
+const SurfaceFragment = `
+precision highp float;
+uniform vec4 uColor;
+uniform vec2 uHeights;
+varying float vZ;
+varying float vShade;
+void main() {
+    if (vZ < uHeights.x || vZ > uHeights.y) {
+        discard;
+    }
+    gl_FragColor = vec4(uColor.rgb * vShade, uColor.a);
+}`;
+
+// A ribbon that faces the camera, between two places. aShape is the end the
+// vertex belongs to (0 or 1, 2 or 3 for an arrowhead), the side, how far
+// along the line the first end is, and the width there in units. uWidth holds
+// how many pixels a unit of width takes at least and at most.
+const RibbonVertex = `
+attribute vec3 aFrom;
+attribute vec3 aTo;
+attribute vec4 aShape;
+attribute vec4 aColor;
+uniform mat4 uMatrix;
+uniform vec2 uSize;
+uniform vec2 uWidth;
+uniform float uScale;
+uniform float uNear;
+varying vec4 vColor;
+varying float vZ;
+varying float vAlong;
+void main() {
+    bool head = aShape.x > 1.5;
+    float end = head ? aShape.x - 2.0 : aShape.x;
+    vec4 a = uMatrix * vec4(aFrom, 1.0);
+    vec4 b = uMatrix * vec4(aTo, 1.0);
+    vColor = aColor;
+    vZ = mix(aFrom.z, aTo.z, end);
+    vAlong = aShape.z + end * distance(aFrom, aTo);
+    if (a.w < uNear && b.w < uNear) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        return;
+    }
+    if (a.w < uNear) {
+        a = mix(a, b, (uNear - a.w) / (b.w - a.w));
+    } else if (b.w < uNear) {
+        b = mix(b, a, (uNear - b.w) / (a.w - b.w));
+    }
+    vec2 across = (b.xy / b.w - a.xy / a.w) * uSize * 0.5;
+    float far = length(across);
+    vec2 along = far > 0.001 ? across / far : vec2(1.0, 0.0);
+    float pixels = clamp(uScale / mix(a.w, b.w, end), uWidth.x, uWidth.y);
+    float width = abs(aShape.w) * pixels;
+    float place = end;
+    if (head && end < 0.5) {
+        place = 1.0 - min(1.0, 1.3 * width / max(far, 0.001));
+    }
+    vec4 position = mix(a, b, place);
+    vec2 offset = vec2(-along.y, along.x) * aShape.y * width * 0.5;
+    if (!head) {
+        offset += along * (end * 2.0 - 1.0) * width * 0.35;
+    }
+    position.xy += offset / (uSize * 0.5) * position.w;
+    gl_Position = position;
+}`;
+const RibbonFragment = `
+precision highp float;
+uniform vec2 uHeights;
+uniform vec2 uDash;
+varying vec4 vColor;
+varying float vZ;
+varying float vAlong;
+void main() {
+    if (vZ < uHeights.x || vZ > uHeights.y || (uDash.x > 0.0 && mod(vAlong, uDash.x) > uDash.y)) {
+        discard;
+    }
+    gl_FragColor = vColor;
+}`;
+
+// A disc that faces the camera. aPlace.w is its radius in units.
+const DiscVertex = `
+attribute vec4 aPlace;
+attribute vec4 aColor;
+uniform mat4 uMatrix;
+uniform float uScale;
+uniform vec2 uWidth;
+varying vec4 vColor;
+varying float vZ;
+void main() {
+    gl_Position = uMatrix * vec4(aPlace.xyz, 1.0);
+    gl_PointSize = clamp(2.0 * aPlace.w * uScale / max(gl_Position.w, 0.001), uWidth.x, uWidth.y);
+    vColor = aColor;
+    vZ = aPlace.z;
+}`;
+const DiscFragment = `
+precision highp float;
+uniform vec2 uHeights;
+varying vec4 vColor;
+varying float vZ;
+void main() {
+    float out_ = length(gl_PointCoord - 0.5) * 2.0;
+    if (out_ > 1.0 || vZ < uHeights.x || vZ > uHeights.y) {
+        discard;
+    }
+    gl_FragColor = vec4(vColor.rgb, out_ > 0.75 ? 1.0 : vColor.a);
+}`;
+
+// An attribute that is a colour in the place of one float.
+const PackedColor = 'packed colour';
+
+// The programs there are: their shaders, the attributes in the order they have
+// in a vertex, each with its number of floats, and the uniforms.
+const Programs = {
+    surface: {
+        vertex: SurfaceVertex,
+        fragment: SurfaceFragment,
+        attributes: { aPlace: 4 },
+        uniforms: ['uMatrix', 'uHeights', 'uColor'],
+    },
+    ribbon: {
+        vertex: RibbonVertex,
+        fragment: RibbonFragment,
+        attributes: { aFrom: 3, aTo: 3, aShape: 4, aColor: PackedColor },
+        uniforms: ['uMatrix', 'uHeights', 'uSize', 'uWidth', 'uScale', 'uNear', 'uDash'],
+    },
+    disc: {
+        vertex: DiscVertex,
+        fragment: DiscFragment,
+        attributes: { aPlace: 4, aColor: PackedColor },
+        uniforms: ['uMatrix', 'uHeights', 'uScale', 'uWidth'],
+    },
+};
+const MostAttributes = Math.max(...Object.values(Programs).map(({ attributes }) => Object.keys(attributes).length));
+
+// How the vertices of a program are read: for each attribute, by its location,
+// what vertexAttribPointer asks for. An attribute's location is its place in the list.
+function vertexLayout(attributes) {
+    let offset = 0;
+    return Object.values(attributes).map(floats => {
+        const packed = floats === PackedColor;
+        const start = offset;
+        offset += (packed ? 1 : floats) * Float32Array.BYTES_PER_ELEMENT;
+        return packed ? { size: 4, type: gl.UNSIGNED_BYTE, normalized: true, offset: start }
+            : { size: floats, type: gl.FLOAT, normalized: false, offset: start };
+    });
+}
+
+// Links the program of that name in Programs: what to use, how its vertices are
+// read and where its uniforms are. An error says which program is wrong and why.
+// Null when the context is lost: every call fails then, whatever the shaders.
+function buildProgram(name) {
+    const { vertex, fragment, attributes, uniforms } = Programs[name];
+    const program = gl.createProgram();
+    const stages = [
+        { called: 'vertex shader', text: vertex, shader: gl.createShader(gl.VERTEX_SHADER) },
+        { called: 'fragment shader', text: fragment, shader: gl.createShader(gl.FRAGMENT_SHADER) },
+    ];
+    if (gl.isContextLost()) {
+        return null;
+    }
+
+    for (const { text, shader } of stages) {
+        gl.shaderSource(shader, text);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
+    }
+
+    const names = Object.keys(attributes);
+    names.forEach((attribute, location) => gl.bindAttribLocation(program, location, attribute));
+    gl.linkProgram(program);
+
+    const problems = [];
+    const locations = {};
+    if (gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        for (const uniform of uniforms) {
+            locations[uniform] = gl.getUniformLocation(program, uniform);
+        }
+
+        problems.push(...names.filter(attribute => gl.getAttribLocation(program, attribute) < 0)
+            .map(attribute => `it has no attribute ${attribute}`));
+        problems.push(...uniforms.filter(uniform => locations[uniform] === null)
+            .map(uniform => `it has no uniform ${uniform}`));
+    } else {
+        // A shader that does not compile is why the program does not link.
+        const broken = stages.filter(({ shader }) => !gl.getShaderParameter(shader, gl.COMPILE_STATUS));
+        problems.push(...broken.map(({ called, shader }) =>
+            `its ${called} does not compile: ${gl.getShaderInfoLog(shader) || 'no log'}`));
+        if (broken.length === 0) {
+            problems.push(`it does not link: ${gl.getProgramInfoLog(program) || 'no log'}`);
+        }
+    }
+
+    for (const { shader } of stages) {
+        gl.detachShader(program, shader);
+        gl.deleteShader(shader);
+    }
+
+    // Asked last: a context lost on the way is what the answers above are about.
+    if (gl.isContextLost()) {
+        return null;
+    }
+
+    if (problems.length > 0) {
+        gl.deleteProgram(program);
+        throw new Error(`The WebGL program "${name}" cannot be used: ${problems.join('; ')}`);
+    }
+
+    return { program, layout: vertexLayout(attributes), uniforms: locations };
+}
+
+// Without programs, as after a lost context, nothing is drawn until the browser
+// gives the context back and this runs again.
+function startWebGl() {
+    programs = null;
+    gl = canvas.getContext('webgl', { alpha: false, antialias: true });
+    if (gl === null) {
+        return;
+    }
+
+    const linked = Object.keys(Programs).map(name => [name, buildProgram(name)]);
+    if (linked.every(([, made]) => made !== null)) {
+        programs = Object.fromEntries(linked);
+    }
+}
+
+// Vertices of a number of floats each, of which the last may be a colour.
+class Vertices {
+    constructor(floats) {
+        this.floats = floats;
+        this.count = 0;
+        this.grow(256);
+    }
+
+    grow(capacity) {
+        const old = this.values;
+        this.values = new Float32Array(capacity * this.floats);
+        this.colors = new Uint32Array(this.values.buffer);
+        if (old) {
+            // As whole numbers: a colour read as a float may change.
+            this.colors.set(new Uint32Array(old.buffer));
+        }
+    }
+
+    // Appends a vertex. A colour takes the place of its last float.
+    put(numbers, color) {
+        if ((this.count + 1) * this.floats > this.values.length) {
+            this.grow(this.count * 2);
+        }
+
+        const place = this.count++ * this.floats;
+        this.values.set(numbers, place);
+        if (color !== undefined) {
+            this.colors[place + this.floats - 1] = color;
+        }
+    }
+
+    upload() {
+        this.buffer = this.buffer && gl.isBuffer(this.buffer) ? this.buffer : gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, this.values.subarray(0, this.count * this.floats), gl.STATIC_DRAW);
+    }
+
+    release() {
+        if (this.buffer) {
+            gl.deleteBuffer(this.buffer);
+            this.buffer = null;
+        }
+    }
+}
+
+const RibbonFloats = 11;
+const DiscFloats = 5;
+
+// Lines of one look. segments keeps what each belongs to, for the pointer.
+class Ribbons extends Vertices {
+    constructor(dash = Solid) {
+        super(RibbonFloats);
+        this.dash = dash;
+        this.segments = [];
+    }
+
+    quad(a, b, startWidth, endWidth, along, color, head) {
+        for (const [end, side] of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]]) {
+            this.put([a[0], a[1], a[2], b[0], b[1], b[2], end + (head ? 2 : 0), side, along,
+                end === 0 ? startWidth : endWidth], color);
+        }
+    }
+
+    // A line through points, with an arrowhead at its end if head is set.
+    path(points, width, color, item, head) {
+        let along = 0;
+        for (let index = 1; index < points.length; index++) {
+            const a = points[index - 1];
+            const b = points[index];
+            this.quad(a, b, width, width, along, color, false);
+            this.segments.push({ a, b, item });
+            along += distance(a, b);
+        }
+
+        if (head && points.length > 1) {
+            const HeadWidth = 4.5;
+            this.quad(points[points.length - 2], points[points.length - 1], width * HeadWidth, 0, 0, color, true);
+        }
+    }
+}
+
+class Discs extends Vertices {
+    constructor() {
+        super(DiscFloats);
+        this.places = [];
+    }
+
+    disc(at, radius, color, item) {
+        this.put([at[0], at[1], at[2], radius], color);
+        this.places.push({ at, radius, item });
+    }
+}
+
+const lifted = (place, by = LineLift) => [place[0], place[1], place[2] + by];
+
+// The points of a jump's arc from a to b.
+function arc(a, b) {
+    const Steps = 10;
+    const height = clamp(distance(a, b) / 4, 16, 72);
+    const points = [];
+    for (let step = 0; step <= Steps; step++) {
+        const share = step / Steps;
+        const point = add(a, times(subtract(b, a), share));
+        point[2] += height * 4 * share * (1 - share);
+        points.push(point);
+    }
+
+    return points;
+}
+
+// Links lead both ways between most areas: each is drawn a little to the
+// right of where it goes.
+function linkPoints(link) {
+    const Aside = 2.5;
+    const across = [link.to[0] - link.from[0], link.to[1] - link.from[1]];
+    const far = Math.hypot(...across);
+    const shift = far > 1 ? [across[1] / far * Aside, -across[0] / far * Aside, LineLift] : [0, 0, LineLift];
+    const from = add(link.from, shift);
+    const to = add(link.to, shift);
+    return ArcMoves.has(moveName(link.m)) ? arc(from, to) : [from, to];
+}
+
+const LinkWidth = 1.3;
+const RouteWidth = 3;
+
+// A way through points given as { at, move }, special moves in their colour.
+function drawWay(ribbons, points, color, item) {
+    for (let index = 1; index < points.length; index++) {
+        const from = lifted(points[index - 1].at);
+        const to = lifted(points[index].at);
+        const plain = isPlain(points[index].move);
+        const stretch = ArcMoves.has(moveName(points[index].move)) ? arc(from, to) : [from, to];
+        ribbons.path(stretch, RouteWidth, packed(plain ? color : moveColor(points[index].move)), item,
+            index === points.length - 1);
+    }
+}
+
+const exportedPoints = route => route.points.map(point => ({ at: point.slice(0, 3), move: point[3] }));
+
+// The layers a file has, in the order they are listed.
+function describeLayers(nav) {
+    const surfaces = nav.surfaces;
+    const layers = [
+        { id: 'map', name: 'Map', count: surfaces.map.owners.length, on: true, color: Colors.map },
+        { id: 'entities', name: 'Brush entities', on: true,
+            count: surfaces.door.groups + surfaces.breakable.groups + surfaces.entity.groups
+                + surfaces.passable.groups,
+            legend: [['Doors', Colors.door], ['Breakables', Colors.breakable],
+                ['Not solid, as water', Colors.passable], ['Others', Colors.entity]] },
+        { id: 'triggers', name: 'Triggers and ladders', on: false,
+            count: surfaces.trigger.groups + surfaces.ladder.groups,
+            legend: [['Triggers', Colors.trigger], ['Ladders', Colors.ladder]] },
+        { id: 'areas', name: 'Areas', count: nav.areas.length, on: true,
+            legend: [['Ground', Colors.ground], ...AreaFlags.map(flag => [flag.name, flag.color])] },
+    ];
+    nav.moves.forEach((name, move) => {
+        layers.push({ id: `link.${name}`, name: `Links: ${moveTitle(move)}`, move, on: !PlainMoves.has(name),
+            count: nav.links.filter(link => link.m === move && link.breaks.length === 0).length,
+            color: moveColor(move), thin: true });
+    });
+    layers.push({ id: BreaksLayer, name: 'Links: through a breakable', move: BreaksLayer, on: true, thin: true,
+        count: nav.links.filter(link => link.breaks.length > 0).length, color: Colors.breaks });
+    layers.push({ id: 'routes', name: 'Exported routes', count: nav.routes.length, on: false, color: Colors.exported,
+        thin: true });
+    for (const kind of new Set(nav.findings.map(finding => finding.kind))) {
+        layers.push({ id: `finding.${kind}`, name: `Findings: ${kind}`, kind, on: true, thin: true,
+            count: nav.findings.filter(finding => finding.kind === kind).length,
+            color: FindingColors[kind] || Colors.unknown });
+    }
+
+    layers.push({ id: 'stuck', name: 'Stuck places', count: nav.stuck.length, on: nav.stuck.length > 0, round: true,
+        legend: Object.entries(TroubleColors).map(([kind, color]) => [title(kind), color]) });
+    return layers;
+}
+
+function isOn(id) {
+    const layer = state.layers.find(candidate => candidate.id === id);
+    return layer !== undefined && layer.count > 0 && (id in state.choices ? state.choices[id] : layer.on);
+}
+
+function buildSurface(surface) {
+    const vertices = new Vertices(4);
+    const corners = surface.corners;
+    for (let index = 0; index < corners.length; index += 9) {
+        const a = corners.subarray(index, index + 3);
+        const b = corners.subarray(index + 3, index + 6);
+        const c = corners.subarray(index + 6, index + 9);
+        // Corners go around clockwise as seen from the front.
+        const normal = cross(subtract(c, a), subtract(b, a));
+        const size = length(normal) || 1;
+        const shade = 0.66 + 0.26 * normal[2] / size + 0.14 * normal[0] / size + 0.08 * normal[1] / size;
+        for (const corner of [a, b, c]) {
+            vertices.put([corner[0], corner[1], corner[2], shade]);
+        }
+    }
+
+    return vertices;
+}
+
+// Uploads a file's things. Lines and discs that depend on choices are built
+// by buildFindings and the like.
+function buildScene() {
+    const nav = state.nav;
+    releaseScene();
+    scene = { surfaces: {}, areas: new Map(), links: new Map(), findings: new Map() };
+    for (const kind of EntityKinds) {
+        scene.surfaces[kind] = buildSurface(nav.surfaces[kind]);
+    }
+
+    for (const area of nav.areas) {
+        const color = areaColor(area);
+        if (!scene.areas.has(color)) {
+            scene.areas.set(color, { fill: new Vertices(4), outline: new Vertices(4) });
+        }
+
+        const { fill, outline } = scene.areas.get(color);
+        const corners = areaCorners(area);
+        for (const corner of [0, 1, 2, 0, 2, 3]) {
+            fill.put([...lifted(corners[corner], AreaLift), 1]);
+        }
+
+        for (const corner of [0, 1, 1, 2, 2, 3, 3, 0]) {
+            outline.put([...lifted(corners[corner], OutlineLift), 1]);
+        }
+    }
+
+    for (const layer of [...nav.moves.keys(), BreaksLayer]) {
+        scene.links.set(layer, { open: new Ribbons(Solid), closed: new Ribbons(Dashed) });
+    }
+
+    for (const link of nav.links) {
+        const breaks = link.breaks.length > 0;
+        const { open, closed } = scene.links.get(breaks ? BreaksLayer : link.m);
+        (link.open ? open : closed).path(linkPoints(link), LinkWidth, packed(breaks ? Colors.breaks
+            : moveColor(link.m)), { type: 'link', link }, true);
+    }
+
+    scene.routes = new Ribbons();
+    for (const route of nav.routes) {
+        drawWay(scene.routes, exportedPoints(route), Colors.exported, { type: 'route', route });
+    }
+
+    scene.stuck = new Discs();
+    scene.stuckLines = new Ribbons();
+    for (const place of nav.stuck) {
+        const color = TroubleColors[place.kind] || Colors.unknown;
+        const item = { type: 'stuck', place };
+        scene.stuck.disc(lifted(place.from, DiscLift), 7 + 4 * Math.min(Math.sqrt(place.count), 10),
+            packed(color, 0.55), item);
+        // The way a stuck bot had to its goal is long and no straight line.
+        if (place.kind !== 'stuck') {
+            scene.stuckLines.path([lifted(place.from, DiscLift), lifted(place.to, DiscLift)], LinkWidth,
+                packed(color), item, true);
+        }
+    }
+
+    scene.marks = new Ribbons();
+    scene.ends = new Discs();
+    buildFindings();
+    eachBuffer(buffer => buffer.upload());
+}
+
+function* buffers() {
+    yield* Object.values(scene.surfaces);
+    for (const { fill, outline } of scene.areas.values()) {
+        yield fill;
+        yield outline;
+    }
+
+    for (const { open, closed } of scene.links.values()) {
+        yield open;
+        yield closed;
+    }
+
+    for (const styles of scene.findings.values()) {
+        yield* styles.values();
+    }
+
+    yield* [scene.routes, scene.stuck, scene.stuckLines, scene.marks, scene.ends];
+}
+
+function eachBuffer(action) {
+    for (const buffer of buffers()) {
+        action(buffer);
+    }
+}
+
+function releaseScene() {
+    if (scene !== null) {
+        eachBuffer(buffer => buffer.release());
+        scene = null;
+    }
+}
+
+const shownFindings = () => state.nav.findings.filter(finding => finding.people >= state.people
+    && isOn(`finding.${finding.kind}`));
+
+// The findings of at least the people chosen, by kind and by verdict.
+function buildFindings() {
+    for (const styles of scene.findings.values()) {
+        styles.forEach(ribbons => ribbons.release());
+    }
+
+    scene.findings.clear();
+    for (const finding of state.nav.findings) {
+        if (finding.people < state.people) {
+            continue;
+        }
+
+        if (!scene.findings.has(finding.kind)) {
+            scene.findings.set(finding.kind, new Map());
+        }
+
+        const styles = scene.findings.get(finding.kind);
+        if (!styles.has(finding.verdict)) {
+            styles.set(finding.verdict, new Ribbons(VerdictStyles[finding.verdict] || Dashed));
+        }
+
+        styles.get(finding.verdict).path(arc(lifted(finding.from), lifted(finding.to)), LinkWidth * 1.4,
+            packed(FindingColors[finding.kind] || Colors.unknown), { type: 'finding', finding }, true);
+    }
+
+    for (const styles of scene.findings.values()) {
+        styles.forEach(ribbons => ribbons.upload());
+    }
+}
+
+// The route planned here, its ends, and what is picked or under the pointer.
+function buildMarks() {
+    const marks = new Ribbons();
+    const ends = new Discs();
+    if (state.route !== null && state.route.way !== null) {
+        drawWay(marks, state.route.points, Colors.route, null);
+    }
+
+    const outline = (item, color) => {
+        if (item === null) {
+            return;
+        }
+
+        const width = 2;
+        if (item.type === 'area') {
+            const corners = areaCorners(item.area).map(corner => lifted(corner, 2));
+            marks.path([...corners, corners[0]], width, packed(color), null, false);
+        } else if (item.type === 'link') {
+            marks.path(linkPoints(item.link), width, packed(color), null, true);
+        } else if (item.type === 'finding') {
+            marks.path(arc(lifted(item.finding.from), lifted(item.finding.to)), width, packed(color), null, true);
+        } else if (item.type === 'route') {
+            drawWay(marks, exportedPoints(item.route), color, null);
+        } else if (item.type === 'stuck') {
+            const radius = 10;
+            const at = lifted(item.place.from, DiscLift);
+            ends.disc(at, radius, packed(color, 0.5), null);
+        }
+    };
+    outline(state.hovered, '#c9d3e2');
+    outline(state.picked, '#ffc857');
+    for (const [end, color] of [[state.start, Colors.start], [state.end, Colors.end]]) {
+        if (end !== null) {
+            ends.disc(lifted(end.at, DiscLift), 8, packed(color, 0.8), null);
+        }
+    }
+
+    scene.marks.release();
+    scene.ends.release();
+    scene.marks = marks;
+    scene.ends = ends;
+    marks.upload();
+    ends.upload();
+}
+
+let drawAsked = false;
+
+function redraw() {
+    if (!drawAsked) {
+        drawAsked = true;
+        requestAnimationFrame(() => {
+            drawAsked = false;
+            draw();
+        });
+    }
+}
+
+function draw() {
+    if (state.nav === null || gl === null || programs === null || gl.isContextLost()) {
+        return;
+    }
+
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
+
+    const view = cameraView();
+    const heights = [state.low, state.high];
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(...rgb('#14171c'), 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.frontFace(gl.CW);
+
+    const use = (name, vertices) => {
+        const { program, layout, uniforms } = programs[name];
+        gl.useProgram(program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, vertices.buffer);
+        const stride = vertices.floats * Float32Array.BYTES_PER_ELEMENT;
+        layout.forEach(({ size, type, normalized, offset }, location) => {
+            gl.enableVertexAttribArray(location);
+            gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+        });
+        for (let location = layout.length; location < MostAttributes; location++) {
+            gl.disableVertexAttribArray(location);
+        }
+
+        gl.uniformMatrix4fv(uniforms.uMatrix, false, view.matrix);
+        gl.uniform2fv(uniforms.uHeights, heights);
+        return uniforms;
+    };
+    const surface = (vertices, color, alpha, mode = gl.TRIANGLES) => {
+        if (vertices.count === 0) {
+            return;
+        }
+
+        const uniforms = use('surface', vertices);
+        gl.uniform4f(uniforms.uColor, ...rgb(color), alpha);
+        gl.drawArrays(mode, 0, vertices.count);
+    };
+    // Zoomed out, dashes grow so that they can be told apart.
+    const dashScale = period => Math.max(1, 9 / (period * view.pixels));
+    const ribbons = (lines, least = 1, most = 3) => {
+        if (lines.count === 0) {
+            return;
+        }
+
+        const uniforms = use('ribbon', lines);
+        const [period, dash] = lines.dash;
+        const scale = period > 0 ? dashScale(period) : 1;
+        gl.uniform2f(uniforms.uSize, width, height);
+        gl.uniform2f(uniforms.uWidth, least * ratio, most * ratio);
+        gl.uniform1f(uniforms.uScale, view.scale * ratio);
+        gl.uniform1f(uniforms.uNear, view.near);
+        gl.uniform2f(uniforms.uDash, period * scale, dash * scale);
+        gl.drawArrays(gl.TRIANGLES, 0, lines.count);
+    };
+    const discs = places => {
+        if (places.count === 0) {
+            return;
+        }
+
+        const uniforms = use('disc', places);
+        gl.uniform1f(uniforms.uScale, view.scale * ratio);
+        gl.uniform2f(uniforms.uWidth, LeastDisc * ratio, MostDisc * ratio);
+        gl.drawArrays(gl.POINTS, 0, places.count);
+    };
+
+    // The map hides what is behind it only while it is solid.
+    gl.enable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    if (isOn('map') && state.solid > 0) {
+        if (state.solid < 100) {
+            gl.colorMask(false, false, false, false);
+            surface(scene.surfaces.map, Colors.map, 1);
+            gl.colorMask(true, true, true, true);
+            gl.enable(gl.BLEND);
+        }
+
+        surface(scene.surfaces.map, Colors.map, state.solid / 100);
+        if (state.solid < 100) {
+            gl.disable(gl.BLEND);
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+        }
+    }
+
+    if (isOn('entities')) {
+        surface(scene.surfaces.door, Colors.door, 1);
+        surface(scene.surfaces.breakable, Colors.breakable, 1);
+        surface(scene.surfaces.entity, Colors.entity, 1);
+    }
+
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.depthMask(false);
+    if (isOn('areas')) {
+        for (const [color, { fill, outline }] of scene.areas) {
+            surface(fill, color, 0.42);
+            surface(outline, color, 0.95, gl.LINES);
+        }
+    }
+
+    // Water and the like hide no ground.
+    if (isOn('entities')) {
+        gl.enable(gl.CULL_FACE);
+        surface(scene.surfaces.passable, Colors.passable, 0.25);
+        gl.disable(gl.CULL_FACE);
+    }
+
+    if (isOn('triggers')) {
+        surface(scene.surfaces.trigger, Colors.trigger, 0.3);
+        surface(scene.surfaces.ladder, Colors.ladder, 0.45);
+    }
+
+    for (const lines of shownRibbons()) {
+        ribbons(lines);
+    }
+
+    // From above, a wall or a higher floor does not hide where bots had trouble.
+    if (state.camera.mode === 'top') {
+        gl.disable(gl.DEPTH_TEST);
+    }
+
+    if (isOn('stuck')) {
+        discs(scene.stuck);
+    }
+
+    gl.disable(gl.DEPTH_TEST);
+    ribbons(scene.marks, 1, 2.5);
+    discs(scene.ends);
+    gl.depthMask(true);
+}
+
+// The lines of the layers that are on.
+function shownRibbons() {
+    const shown = [];
+    for (const layer of state.layers) {
+        if (!isOn(layer.id)) {
+            continue;
+        }
+
+        if (layer.move !== undefined) {
+            const { open, closed } = scene.links.get(layer.move);
+            shown.push(open, closed);
+        } else if (layer.kind !== undefined) {
+            shown.push(...(scene.findings.get(layer.kind) || new Map()).values());
+        } else if (layer.id === 'routes') {
+            shown.push(scene.routes);
+        } else if (layer.id === 'stuck') {
+            shown.push(scene.stuckLines);
+        }
+    }
+
+    return shown;
+}
+
+const LeastDisc = 10;
+const MostDisc = 60;
+
+// ---------------------------------------------------------------- camera
+
+const FieldOfView = 0.9;
+const NearestScale = 0.02;
+const FarthestScale = 60;
+
+// How the camera looks: state.camera.scale is how many units a pixel covers
+// at the target, in both modes.
+function cameraView() {
+    const { mode, target, scale, yaw, pitch } = state.camera;
+    const width = Math.max(1, canvas.clientWidth);
+    const height = Math.max(1, canvas.clientHeight);
+    const nav = state.nav;
+    const span = Math.hypot(nav.hi[0] - nav.lo[0], nav.hi[1] - nav.lo[1], nav.high - nav.low);
+    if (mode === 'top') {
+        const forward = [0, 0, -1];
+        const right = [1, 0, 0];
+        const up = [0, 1, 0];
+        const Room = 200;
+        const eye = [target[0], target[1], nav.high + Room];
+        const depth = nav.high - nav.low + 2 * Room;
+        const matrix = viewMatrix(right, up, forward, eye);
+        const projection = [2 / (width * scale), 0, 0, 0, 0, 2 / (height * scale), 0, 0, 0, 0, -2 / depth, 0,
+            0, 0, -1, 1];
+        return { matrix: multiply(projection, matrix), eye, forward, right, up, near: 0, scale: 1 / scale,
+            pixels: 1 / scale, width, height };
+    }
+
+    const forward = [Math.cos(yaw) * Math.cos(pitch), Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch)];
+    const right = [Math.sin(yaw), -Math.cos(yaw), 0];
+    const up = cross(right, forward);
+    const focal = height / 2 / Math.tan(FieldOfView / 2);
+    const away = scale * focal;
+    const eye = subtract(target, times(forward, away));
+    const near = Math.max(2, away / 50);
+    const far = away + 2 * span + 1000;
+    const projection = [focal / (width / 2), 0, 0, 0, 0, focal / (height / 2), 0, 0,
+        0, 0, -(far + near) / (far - near), -1, 0, 0, -2 * far * near / (far - near), 0];
+    return { matrix: multiply(projection, viewMatrix(right, up, forward, eye)), eye, forward, right, up, near,
+        scale: focal, pixels: 1 / scale, width, height };
+}
+
+// By columns, as WebGL takes them.
+function viewMatrix(right, up, forward, eye) {
+    return [right[0], up[0], -forward[0], 0, right[1], up[1], -forward[1], 0, right[2], up[2], -forward[2], 0,
+        -dot(right, eye), -dot(up, eye), dot(forward, eye), 1];
+}
+
+function multiply(a, b) {
+    const result = new Array(16).fill(0);
+    for (let column = 0; column < 4; column++) {
+        for (let row = 0; row < 4; row++) {
+            for (let index = 0; index < 4; index++) {
+                result[column * 4 + row] += a[index * 4 + row] * b[column * 4 + index];
+            }
+        }
+    }
+
+    return result;
+}
+
+// The ray through a pixel of the canvas.
+function rayAt(view, x, y) {
+    const right = (x - view.width / 2);
+    const up = (view.height / 2 - y);
+    if (state.camera.mode === 'top') {
+        const scale = state.camera.scale;
+        return { origin: add(view.eye, [right * scale, up * scale, 0]), direction: view.forward };
+    }
+
+    const direction = add(times(view.forward, view.scale), add(times(view.right, right), times(view.up, up)));
+    return { origin: view.eye, direction: times(direction, 1 / length(direction)) };
+}
+
+function setMode(mode) {
+    const camera = state.camera;
+    if (camera.mode === mode) {
+        return;
+    }
+
+    if (mode === '3d') {
+        // Orbit about what is in the middle of the view.
+        const view = cameraView();
+        const hit = hitSurface(rayAt(view, view.width / 2, view.height / 2));
+        camera.target[2] = hit !== null ? hit.at[2] : (state.low + state.high) / 2;
+    }
+
+    camera.mode = mode;
+    changed();
+}
+
+function showWholeMap() {
+    const nav = state.nav;
+    const camera = state.camera;
+    const Margin = 1.06;
+    camera.target = [(nav.lo[0] + nav.hi[0]) / 2, (nav.lo[1] + nav.hi[1]) / 2, (nav.low + nav.high) / 2];
+    camera.scale = clamp(Margin * Math.max((nav.hi[0] - nav.lo[0]) / Math.max(1, canvas.clientWidth),
+        (nav.hi[1] - nav.lo[1]) / Math.max(1, canvas.clientHeight)), NearestScale, FarthestScale);
+    state.low = nav.low;
+    state.high = nav.high;
+    changed();
+}
+
+function showFloor(low, high) {
+    const Below = 16;
+    const Above = 96;
+    state.low = clamp(Math.floor(low - Below), state.nav.low, state.nav.high);
+    state.high = clamp(Math.ceil(high + Above), state.nav.low, state.nav.high);
+}
+
+// Brings places into view, near and on their floor.
+function goTo(places) {
+    const CloseScale = 0.9;
+    const camera = state.camera;
+    const lows = [0, 1, 2].map(axis => Math.min(...places.map(place => place[axis])));
+    const highs = [0, 1, 2].map(axis => Math.max(...places.map(place => place[axis])));
+    const span = Math.hypot(highs[0] - lows[0], highs[1] - lows[1]);
+    const room = 0.6 * Math.min(canvas.clientWidth, canvas.clientHeight) || 1;
+    camera.target = times(add(lows, highs), 0.5);
+    camera.scale = clamp(camera.scale, NearestScale, Math.max(CloseScale, span / room));
+    camera.scale = Math.max(camera.scale, span / room);
+    showFloor(lows[2], highs[2]);
+    changed();
+}
+
+function moveHeights(by) {
+    const { nav, low, high } = state;
+    const step = clamp(by, nav.low - low, nav.high - high);
+    state.low += step;
+    state.high += step;
+    changed();
+}
+
+// ---------------------------------------------------------------- the pointer
+
+// Whether a place in a triangle's plane is on the inner side of one of its edges,
+// or on the edge. from and to are where the edge's ends start in corners, and the
+// normal is the cross product of the triangle's sides. A click asks this
+// thousands of times, so it takes numbers and makes no arrays.
+function isInsideEdge(x, y, z, corners, from, to, normalX, normalY, normalZ) {
+    // In units. Triangles with a common edge each round the place their own way,
+    // and without this a ray at the edge could pass between them.
+    const EdgeSlack = 1e-6;
+    const edgeX = corners[to] - corners[from];
+    const edgeY = corners[to + 1] - corners[from + 1];
+    const edgeZ = corners[to + 2] - corners[from + 2];
+    const awayX = x - corners[from];
+    const awayY = y - corners[from + 1];
+    const awayZ = z - corners[from + 2];
+    // How far inside the place is, times the lengths of the edge and the normal.
+    const inside = (edgeY * awayZ - edgeZ * awayY) * normalX + (edgeZ * awayX - edgeX * awayZ) * normalY
+        + (edgeX * awayY - edgeY * awayX) * normalZ;
+    if (inside >= 0) {
+        return true;
+    }
+
+    const lengthsSquared = (edgeX * edgeX + edgeY * edgeY + edgeZ * edgeZ)
+        * (normalX * normalX + normalY * normalY + normalZ * normalZ);
+    return inside * inside <= EdgeSlack * EdgeSlack * lengthsSquared;
+}
+
+// The nearest surface a ray meets that is shown: { along, at, item }. With
+// areasOnly it passes through what is see-through, for choosing an area.
+function hitSurface(ray, areasOnly = false) {
+    // Of a ray's direction and a triangle's normal, whose length is twice the
+    // area: with less, the ray runs along the plane or the triangle is a line.
+    const LeastFacing = 1e-6;
+    const nav = state.nav;
+    const [ox, oy, oz] = ray.origin;
+    const [dx, dy, dz] = ray.direction;
+    let nearest = Infinity;
+    let item = null;
+    const kinds = [];
+    if (isOn('map') && state.solid > 0) {
+        kinds.push('map');
+    }
+
+    if (isOn('entities')) {
+        kinds.push('door', 'breakable', 'entity');
+        if (!areasOnly) {
+            kinds.push('passable');
+        }
+    }
+
+    if (isOn('triggers') && !areasOnly) {
+        kinds.push('trigger', 'ladder');
+    }
+
+    for (const kind of kinds) {
+        const { corners, owners } = nav.surfaces[kind];
+        const oneSided = kind !== 'trigger' && kind !== 'ladder';
+        // A map that is seen through is no obstacle to choosing an area.
+        if (areasOnly && kind === 'map' && state.solid < 100) {
+            continue;
+        }
+
+        for (let index = 0; index < corners.length; index += 9) {
+            // The triangle's first corner, and its sides from there to the others.
+            const cornerX = corners[index];
+            const cornerY = corners[index + 1];
+            const cornerZ = corners[index + 2];
+            const sideX = corners[index + 3] - cornerX;
+            const sideY = corners[index + 4] - cornerY;
+            const sideZ = corners[index + 5] - cornerZ;
+            const otherX = corners[index + 6] - cornerX;
+            const otherY = corners[index + 7] - cornerY;
+            const otherZ = corners[index + 8] - cornerZ;
+            // At right angles to the plane, away from who sees the front.
+            const normalX = sideY * otherZ - sideZ * otherY;
+            const normalY = sideZ * otherX - sideX * otherZ;
+            const normalZ = sideX * otherY - sideY * otherX;
+            const facing = dx * normalX + dy * normalY + dz * normalZ;
+            // Seen from behind, a one-sided surface is not drawn either.
+            if (facing < LeastFacing && (oneSided || facing > -LeastFacing)) {
+                continue;
+            }
+
+            const along = ((cornerX - ox) * normalX + (cornerY - oy) * normalY + (cornerZ - oz) * normalZ) / facing;
+            const z = oz + dz * along;
+            if (!(along > 0 && along < nearest && z >= state.low && z <= state.high)) {
+                continue;
+            }
+
+            const x = ox + dx * along;
+            const y = oy + dy * along;
+            if (isInsideEdge(x, y, z, corners, index, index + 3, normalX, normalY, normalZ)
+                && isInsideEdge(x, y, z, corners, index + 3, index + 6, normalX, normalY, normalZ)
+                && isInsideEdge(x, y, z, corners, index + 6, index, normalX, normalY, normalZ)) {
+                nearest = along;
+                item = kind === 'map' ? { type: 'map' } : { type: 'entity', group: owners[index / 9] };
+            }
+        }
+    }
+
+    if (isOn('areas') || areasOnly) {
+        for (const area of nav.areas) {
+            // Where the ray meets the area's plane.
+            const falls = dz - area.slope[0] * dx - area.slope[1] * dy;
+            const above = oz - AreaLift - groundAt(area, ox, oy);
+            const along = -above / falls;
+            if (!(along > 0 && along < nearest)) {
+                continue;
+            }
+
+            const x = ox + dx * along;
+            const y = oy + dy * along;
+            const z = oz + dz * along;
+            if (x >= area.lo[0] && x <= area.hi[0] && y >= area.lo[1] && y <= area.hi[1] && z >= state.low
+                && z <= state.high) {
+                nearest = along;
+                item = { type: 'area', area };
+            }
+        }
+    }
+
+    if (item === null) {
+        return null;
+    }
+
+    const at = add(ray.origin, times(ray.direction, nearest));
+    if (item.type === 'area') {
+        at[2] = groundAt(item.area, at[0], at[1]);
+    }
+
+    return { along: nearest, at, item };
+}
+
+// What is shown at a pixel: lines and discs a few pixels from it first, then
+// the nearest surface.
+function pick(x, y) {
+    const Reach = 6;
+    // A line this far behind a surface still counts as on it.
+    const Behind = 24;
+    const view = cameraView();
+    const ray = rayAt(view, x, y);
+    const surface = hitSurface(ray);
+    const farthest = surface !== null && state.solid === 100 ? surface.along + Behind : Infinity;
+    const matrix = view.matrix;
+    const project = place => {
+        const w = matrix[3] * place[0] + matrix[7] * place[1] + matrix[11] * place[2] + matrix[15];
+        return [((matrix[0] * place[0] + matrix[4] * place[1] + matrix[8] * place[2] + matrix[12]) / w + 1)
+            * view.width / 2, (1 - (matrix[1] * place[0] + matrix[5] * place[1] + matrix[9] * place[2] + matrix[13])
+            / w) * view.height / 2, w];
+    };
+    const inHeights = place => place[2] >= state.low && place[2] <= state.high;
+    const shown = place => inHeights(place) && dot(subtract(place, ray.origin), ray.direction) <= farthest;
+    let best = null;
+    let nearest = Reach;
+    if (isOn('stuck')) {
+        for (const { at, radius, item } of scene.stuck.places) {
+            const [px, py, w] = project(at);
+            const size = clamp(radius * view.scale / w, LeastDisc / 2, MostDisc / 2);
+            // Of discs over each other, the one whose middle is nearest.
+            const off = Math.hypot(px - x, py - y) / size;
+            if (w > view.near && off <= 1 && off < nearest && (state.camera.mode === 'top' ? inHeights : shown)(at)) {
+                nearest = off;
+                best = item;
+            }
+        }
+    }
+
+    if (best === null) {
+        for (const lines of shownRibbons()) {
+            for (const { a, b, item } of lines.segments) {
+                const [ax, ay, aw] = project(a);
+                const [bx, by, bw] = project(b);
+                if (aw <= view.near || bw <= view.near) {
+                    continue;
+                }
+
+                const ux = bx - ax;
+                const uy = by - ay;
+                const share = clamp(((x - ax) * ux + (y - ay) * uy) / (ux * ux + uy * uy || 1), 0, 1);
+                const off = Math.hypot(ax + ux * share - x, ay + uy * share - y);
+                if (off < nearest && shown(add(a, times(subtract(b, a), share)))) {
+                    nearest = off;
+                    best = item;
+                }
+            }
+        }
+    }
+
+    if (best !== null) {
+        return { item: best, at: surface !== null ? surface.at : null };
+    }
+
+    return surface;
+}
+
+// The place on an area at a pixel, or null.
+function pickArea(x, y) {
+    const hit = hitSurface(rayAt(cameraView(), x, y), true);
+    return hit !== null && hit.item.type === 'area' ? { area: hit.item.area, at: hit.at } : null;
+}
+
+function describe(item) {
+    if (item.type === 'area') {
+        return `Area #${item.area.index}`;
+    }
+
+    if (item.type === 'link') {
+        const { link } = item;
+        return `${moveTitle(link.m)} #${link.a} to #${link.b}, ${link.s === null ? 'not for this player'
+            : seconds(link.s)}${link.breaks.length > 0 ? `, through ${modelsText(link.breaks)}` : ''}`;
+    }
+
+    if (item.type === 'finding') {
+        return `${title(String(item.finding.kind))}, ${item.finding.verdict}: ${count(item.finding.people, 'person',
+            'people')}`;
+    }
+
+    if (item.type === 'stuck') {
+        return `${title(String(item.place.kind))} ${count(item.place.count, 'time', 'times')}: ${item.place.detail}`;
+    }
+
+    if (item.type === 'route') {
+        return `Route: ${item.route.name}`;
+    }
+
+    return item.type === 'entity' ? `${item.group.class} *${item.group.model}` : '';
+}
+
+const sameItem = (a, b) => a === b || (a !== null && b !== null && a.type === b.type && a.area === b.area
+    && a.link === b.link && a.finding === b.finding && a.place === b.place && a.route === b.route
+    && a.group === b.group);
+
+let pointer = null;   // where it is over the canvas, null when it is not
+let hoverAsked = false;
+
+function hover() {
+    if (hoverAsked) {
+        return;
+    }
+
+    hoverAsked = true;
+    requestAnimationFrame(() => {
+        hoverAsked = false;
+        const hint = $('hint');
+        const found = pointer !== null && drag === null && state.nav !== null ? pick(...pointer) : null;
+        const item = found !== null && found.item.type !== 'map' ? found.item : null;
+        if (!sameItem(item, state.hovered)) {
+            state.hovered = item;
+            buildMarks();
+            redraw();
+        }
+
+        if (found === null) {
+            hint.style.display = 'none';
+            return;
+        }
+
+        hint.replaceChildren(...[item !== null ? el('div', {}, describe(item)) : null,
+            found.at ? el('div', { className: 'quiet' }, placeText(found.at)) : null].filter(line => line !== null));
+        hint.style.display = 'block';
+        const Away = 14;
+        hint.style.left = `${Math.min(pointer[0] + Away, canvas.clientWidth - hint.offsetWidth - 4)}px`;
+        hint.style.top = `${Math.min(pointer[1] + Away, canvas.clientHeight - hint.offsetHeight - 4)}px`;
+    });
+}
+
+let drag = null;   // { x, y, moves, far } while a button is down
+
+function panBy(x, y) {
+    const camera = state.camera;
+    const view = cameraView();
+    camera.target = add(camera.target, add(times(view.right, -x * camera.scale), times(view.up, y * camera.scale)));
+}
+
+canvas.addEventListener('pointerdown', event => {
+    if (state.nav === null) {
+        return;
+    }
+
+    canvas.focus({ preventScroll: true });
+    canvas.setPointerCapture(event.pointerId);
+    drag = { x: event.offsetX, y: event.offsetY, moves: event.button !== 0 || event.shiftKey, far: false,
+        click: event.button === 0 };
+    event.preventDefault();
+});
+
+canvas.addEventListener('pointermove', event => {
+    pointer = [event.offsetX, event.offsetY];
+    if (drag !== null) {
+        const ClickReach = 4;
+        const x = event.offsetX - drag.x;
+        const y = event.offsetY - drag.y;
+        if (!drag.far && Math.hypot(x, y) < ClickReach) {
+            return;
+        }
+
+        drag.far = true;
+        drag.x = event.offsetX;
+        drag.y = event.offsetY;
+        if (state.camera.mode === 'top' || drag.moves) {
+            panBy(x, y);
+        } else {
+            const TurnSpeed = 0.006;
+            const Steepest = 1.55;
+            state.camera.yaw -= x * TurnSpeed;
+            state.camera.pitch = clamp(state.camera.pitch - y * TurnSpeed, -Steepest, Steepest);
+        }
+
+        changed();
+    }
+
+    hover();
+});
+
+canvas.addEventListener('pointerup', event => {
+    const clicked = drag !== null && !drag.far && drag.click;
+    drag = null;
+    if (clicked) {
+        click(event.offsetX, event.offsetY);
+    }
+
+    hover();
+});
+
+canvas.addEventListener('pointercancel', () => {
+    drag = null;
+});
+
+canvas.addEventListener('pointerleave', () => {
+    pointer = null;
+    hover();
+});
+
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+
+canvas.addEventListener('wheel', event => {
+    event.preventDefault();
+    if (state.nav === null) {
+        return;
+    }
+
+    // Lines and pages, as some mice report, in pixels.
+    const PixelsPerStep = [1, 16, 400];
+    const Speed = 0.0016;
+    const camera = state.camera;
+    const old = camera.scale;
+    const turned = clamp(event.deltaY * PixelsPerStep[event.deltaMode], -400, 400);
+    camera.scale = clamp(old * Math.exp(turned * Speed), NearestScale, FarthestScale);
+    if (camera.mode === 'top') {
+        // What is under the pointer stays there.
+        const x = event.offsetX - canvas.clientWidth / 2;
+        const y = canvas.clientHeight / 2 - event.offsetY;
+        camera.target = add(camera.target, [x * (old - camera.scale), y * (old - camera.scale), 0]);
+    }
+
+    changed();
+}, { passive: false });
+
+canvas.addEventListener('dblclick', event => {
+    const hit = state.nav !== null ? pickArea(event.offsetX, event.offsetY) : null;
+    if (hit !== null) {
+        const heights = areaCorners(hit.area).map(corner => corner[2]);
+        showFloor(Math.min(...heights), Math.max(...heights));
+        changed();
+    }
+});
+
+function click(x, y) {
+    if (state.choosing !== null) {
+        const hit = hitSurface(rayAt(cameraView(), x, y), true);
+        if (hit !== null && hit.item.type === 'area') {
+            state[state.choosing] = { area: hit.item.area.index, at: hit.at };
+            choose(null);
+            planRoute();
+        } else {
+            state.missed = hit === null ? 'There is no area there.' : `No area can be chosen there: `
+                + `${describe(hit.item) || 'the map'} covers the place. Lower the highest height or switch off the `
+                + 'layer to reach what is below.';
+            showRoute();
+        }
+
+        return;
+    }
+
+    const found = pick(x, y);
+    select(found !== null && found.item.type !== 'map' ? found.item : null);
+}
+
+// ---------------------------------------------------------------- the panel
+
+function placeButton(place) {
+    const text = placeText(place);
+    const copy = el('button', { className: 'link copy', title: `Copy ${text}` }, 'copy');
+    copy.addEventListener('click', () => {
+        copyText(text);
+        copy.textContent = 'copied';
+    });
+    return el('span', { className: 'place' }, action(text, () => goTo([place])), copy);
+}
+
+function action(text, run) {
+    const button = el('button', { className: 'link', type: 'button' }, text);
+    button.addEventListener('click', run);
+    return button;
+}
+
+function copyText(text) {
+    const byHand = () => {
+        const field = el('textarea', { value: text });
+        document.body.append(field);
+        field.select();
+        document.execCommand('copy');
+        field.remove();
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).catch(byHand);
+    } else {
+        byHand();
+    }
+}
+
+const table = rows => el('table', {}, el('tbody', {}, ...rows.filter(row => row !== null)
+    .map(([name, ...values]) => el('tr', {}, el('th', {}, name), el('td', {}, ...values)))));
+
+const areaButton = index => action(`#${index}`, () => {
+    const area = state.nav.areas[index];
+    select({ type: 'area', area });
+    goTo([areaCenter(area)]);
+});
+
+const linkButton = (link, text) => action(text, () => {
+    select({ type: 'link', link });
+    goTo([link.from, link.to]);
+});
+
+const modelsText = models => models.map(model => `*${model}`).join(' and ');
+
+// What a breakable takes to break.
+function breakText(model) {
+    const { health, seconds: takes } = state.nav.breakables.get(model);
+    return `*${model}, ${Math.round(health)} health, `
+        + `${takes === null ? 'which bots do not break' : `counted as ${seconds(takes)}`}`;
+}
+
+// A ladder's number, its box, and the side of it that is climbed.
+function ladderText(number) {
+    const { mins, maxs, front } = state.nav.ladders[number];
+    const facesX = maxs[0] - mins[0] < maxs[1] - mins[1];
+    const sides = facesX ? ['west', 'east'] : ['south', 'north'];
+    return `${number}, from ${mins.map(Math.round).join(' ')} to ${maxs.map(Math.round).join(' ')}, climbed on `
+        + `${front === 0 ? 'either side' : `its ${sides[front < 0 ? 0 : 1]} side`}`;
+}
+
+const WayStyles = { walkoff: 'off the edge', jump: 'with a jump', jumpduck: 'with a jump, ducking as it comes down' };
+
+// A learned way's number and how people go it.
+function wayText(number) {
+    const { takeoff, landing, style, speed, people } = state.nav.ways[number];
+    return `${number}, from ${takeoff.map(Math.round).join(' ')} to ${landing.map(Math.round).join(' ')} `
+        + `${WayStyles[style] || style}, at ${Math.round(speed)} units a second or more, seen of `
+        + `${count(people, 'person', 'people')}`;
+}
+
+// A lift's model, its stops, the first one first, and how long it takes.
+function liftText({ model, seconds: takes, stops }) {
+    const stopText = ({ floor, button, boardings }) => `${Math.round(floor)} (${button === 0 ? 'no button'
+        : `button *${button}`}, ${count(boardings.length, 'place', 'places')} to get on)`;
+    return `*${model}, between ${stops.map(stopText).join(' and ')}, ${seconds(takes)} on its way`;
+}
+
+// What a link's move is made on, as a row of its table.
+function recordRow(link) {
+    if (link.record === undefined) {
+        return null;
+    }
+
+    switch (moveName(link.m)) {
+    case 'way':
+        return ['Way', wayText(link.record)];
+    case 'ride':
+        return ['Lift', liftText(state.nav.movers[link.record])];
+    default:
+        return ['Ladder', ladderText(link.record)];
+    }
+}
+
+function describeDemand(link) {
+    const name = moveName(link.m);
+    const rise = link.rise || 0;
+    const fall = link.fall || 0;
+    const parts = [];
+    if (link.span) {
+        parts.push(`${Math.round(link.span)} units through the air`);
+    }
+
+    if (rise > 0) {
+        parts.push(`${Math.round(rise)} units up`);
+    }
+
+    if (fall > 0) {
+        parts.push(`${Math.round(fall)} units down`);
+    }
+
+    if (parts.length === 0) {
+        parts.push(name === 'crouch' ? 'ducking' : 'nothing');
+    }
+
+    return parts.join(', ');
+}
+
+function areaPanel(area) {
+    const flags = AreaFlags.filter(flag => (area.flags & flag.bit) !== 0).map(flag => flag.name.toLowerCase());
+    const known = AreaFlags.reduce((bits, flag) => bits | flag.bit, 0);
+    if ((area.flags & ~known) !== 0) {
+        flags.push(`others (${area.flags & ~known})`);
+    }
+
+    const slope = Math.atan(Math.hypot(...area.slope)) * 180 / Math.PI;
+    const row = (link, other) => linkButton(link, `${moveTitle(link.m)} ${link.b === area.index ? 'from' : 'to'} `
+        + `#${other}, ${link.s === null ? 'not for this player' : seconds(link.s)}`);
+    return [
+        el('h2', {}, `Area #${area.index}`),
+        table([
+            ['Middle', placeButton(areaCenter(area))],
+            ['Size', `${Math.round(area.hi[0] - area.lo[0])} by ${Math.round(area.hi[1] - area.lo[1])} units`],
+            slope > 0.5 ? ['Slope', `${slope.toFixed(0)} degrees`] : null,
+            ['Kind', flags.length > 0 ? flags.join(', ') : 'open ground'],
+        ]),
+        el('p', { className: 'quiet' }, `${count(area.out.length, 'link', 'links')} out, ${area.in.length} in`),
+        el('div', { className: 'links' }, ...area.out.map(link => row(link, link.b)),
+            ...area.in.map(link => row(link, link.a))),
+    ];
+}
+
+function linkPanel(link) {
+    const leftOut = state.leftOut.has(link.index);
+    const toggle = el('button', {}, leftOut ? 'Take it back in' : 'Leave out');
+    toggle.title = 'Whether routes planned here may take this link';
+    toggle.addEventListener('click', () => leaveOut(link, !leftOut));
+    return [
+        el('h2', {}, moveTitle(link.m)),
+        table([
+            ['Areas', areaButton(link.a), ' to ', areaButton(link.b)],
+            ['From', placeButton(link.from)],
+            ['To', placeButton(link.to)],
+            ['Asks for', describeDemand(link)],
+            ['Takes', link.s === null ? 'this player cannot take it' : seconds(link.s)],
+            link.breaks.length > 0 ? ['Breaks', link.breaks.map(breakText).join('; ')] : null,
+            link.wait > 0 ? ['Waits', `${seconds(link.wait)} for the lift when a round begins`] : null,
+            link.shut === true ? ['Closed', 'the lift comes down there'] : null,
+            recordRow(link),
+        ]),
+        toggle,
+    ];
+}
+
+function findingPanel(finding) {
+    return [
+        el('h2', {}, `Finding: ${finding.kind}`),
+        table([
+            ['Verdict', String(finding.verdict)],
+            ['Used by', `${count(finding.people, 'person', 'people')}, ${count(finding.moves || 0, 'time', 'times')} `
+                + `in ${count(finding.recordings || 0, 'recording', 'recordings')}`],
+            ['From', placeButton(finding.from)],
+            ['To', placeButton(finding.to)],
+            ['People take', typeof finding.seconds === 'number' ? seconds(finding.seconds) : 'unknown'],
+            ['The graph', typeof finding.graph === 'number' ? seconds(finding.graph) : 'has no way'],
+        ]),
+    ];
+}
+
+function stuckPanel(place) {
+    return [
+        el('h2', {}, `${title(String(place.kind))}: ${place.detail}`),
+        table([
+            ['Seen', count(place.count, 'time', 'times')],
+            [place.kind === 'stuck' ? 'At' : 'From', placeButton(place.from)],
+            [place.kind === 'stuck' ? 'Going to' : 'To', placeButton(place.to)],
+        ]),
+    ];
+}
+
+function routePanel(route) {
+    const planHere = el('button', {}, 'Plan it here');
+    planHere.disabled = route.fromArea < 0 || route.toArea < 0;
+    planHere.addEventListener('click', () => {
+        state.start = { area: route.fromArea, at: route.from.slice() };
+        state.end = { area: route.toArea, at: route.to.slice() };
+        planRoute();
+    });
+    return [
+        el('h2', {}, route.name),
+        table([
+            ['From', placeButton(route.from)],
+            ['To', placeButton(route.to)],
+            route.found ? ['Takes', seconds(route.cost)] : null,
+            route.found && typeof route.length === 'number' ? ['Length', units(route.length)] : null,
+        ]),
+        route.found ? null : el('p', {}, route.fromArea < 0 || route.toArea < 0
+            ? `There is no ground near its ${route.fromArea < 0 ? 'start' : 'end'}.` : 'There is no way.'),
+        planHere,
+    ];
+}
+
+function showPicked() {
+    const item = state.picked;
+    let content = [el('p', { className: 'quiet' }, 'Click an area, a link or a place to see its numbers.')];
+    if (item !== null && item.type === 'area') {
+        content = areaPanel(item.area);
+    } else if (item !== null && item.type === 'link') {
+        content = linkPanel(item.link);
+    } else if (item !== null && item.type === 'finding') {
+        content = findingPanel(item.finding);
+    } else if (item !== null && item.type === 'stuck') {
+        content = stuckPanel(item.place);
+    } else if (item !== null && item.type === 'route') {
+        content = routePanel(item.route);
+    } else if (item !== null && item.type === 'entity') {
+        const lift = state.nav.movers.find(mover => mover.model === item.group.model);
+        content = [el('h2', {}, String(item.group.class)), table([['Model', `*${item.group.model}`],
+            ['Origin', placeButton(item.group.origin)],
+            state.nav.breakables.has(item.group.model) ? ['Breaks', breakText(item.group.model)] : null,
+            lift !== undefined ? ['Lift', liftText(lift)] : null])];
+    }
+
+    $('picked').replaceChildren(...content.filter(part => part !== null));
+}
+
+function select(item) {
+    state.picked = item;
+    showPicked();
+    markList();
+    buildMarks();
+    redraw();
+}
+
+// ---------------------------------------------------------------- routes
+
+function choose(end) {
+    state.choosing = end;
+    state.missed = '';
+    canvas.classList.toggle('choosing', end !== null);
+    $('start').setAttribute('aria-pressed', end === 'start');
+    $('end').setAttribute('aria-pressed', end === 'end');
+    showRoute();
+}
+
+function planRoute() {
+    const { nav, start, end } = state;
+    state.route = null;
+    if (start !== null && end !== null) {
+        const way = plan(nav, start.at, start.area, end.at, end.area, state.leftOut);
+        const points = [{ at: start.at, move: 0 }];
+        let far = 0;
+        if (way !== null) {
+            const walk = Math.max(0, nav.moves.indexOf('walk'));
+            for (const link of way.links) {
+                points.push({ at: link.from, move: walk }, { at: link.to, move: link.m });
+            }
+
+            points.push({ at: end.at, move: walk });
+            for (let index = 1; index < points.length; index++) {
+                far += distance(points[index - 1].at, points[index].at);
+            }
+        }
+
+        state.route = { way, points, length: far };
+    }
+
+    showRoute();
+    buildMarks();
+    changed();
+}
+
+function leaveOut(link, out) {
+    if (out) {
+        state.leftOut.add(link.index);
+    } else {
+        state.leftOut.delete(link.index);
+    }
+
+    planRoute();
+    showPicked();
+}
+
+function showRoute() {
+    const { start, end, route, choosing, nav } = state;
+    const parts = [];
+    if (choosing !== null) {
+        parts.push(el('p', {}, `Click an area for the ${choosing}. Escape ends this.`));
+        if (state.missed !== '') {
+            parts.push(el('p', { className: 'bad', role: 'alert' }, state.missed));
+        }
+    } else if (start === null || end === null) {
+        parts.push(el('p', { className: 'quiet' }, 'Set a start and an end to see the way between them.'));
+    }
+
+    const rows = [];
+    for (const [name, place, color] of [['Start', start, Colors.start], ['End', end, Colors.end]]) {
+        if (place !== null) {
+            const mark = el('span', { className: 'swatch round', style: { background: color,
+                display: 'inline-block', marginRight: '6px' } });
+            rows.push([name, mark, placeButton(place.at)]);
+        }
+    }
+
+    if (route !== null && route.way !== null) {
+        const counts = new Map();
+        const special = route.way.links.filter(link => !isPlain(link.m));
+        special.forEach(link => counts.set(link.m, (counts.get(link.m) || 0) + 1));
+        rows.push(['Takes', seconds(route.way.cost)], ['Length', units(route.length)], ['Moves', special.length === 0
+            ? 'walking only' : [...counts].map(([move, number]) => `${number} ${moveTitle(move).toLowerCase()}`)
+                .join(', ')]);
+        const broken = [...new Set(route.way.links.flatMap(link => link.breaks))];
+        if (broken.length > 0) {
+            rows.push(['Breaks', modelsText(broken)]);
+        }
+
+        parts.push(table(rows), el('div', { className: 'links' }, ...special.map(link => linkButton(link,
+            `${moveTitle(link.m)} at ${placeText(link.from)}`))), el('p', { className: 'quiet' },
+            'Drawn through the ends of its links and not pulled tight, so it looks longer than a bot walks. '
+            + 'The exported routes show that.'));
+    } else {
+        parts.push(table(rows));
+        if (route !== null) {
+            parts.push(el('p', { className: 'bad' }, 'There is no way for this player.'));
+        }
+    }
+
+    if (nav !== null && state.leftOut.size > 0) {
+        parts.push(el('h2', {}, 'Links left out'), el('div', { className: 'links' },
+            ...[...state.leftOut].map(index => {
+                const link = nav.links[index];
+                return linkButton(link, `${moveTitle(link.m)} #${link.a} to #${link.b}`);
+            })), action('Take all back in', () => {
+            state.leftOut.clear();
+            planRoute();
+            showPicked();
+        }));
+    }
+
+    $('route').replaceChildren(...parts);
+}
+
+// ---------------------------------------------------------------- lists
+
+const LongestList = 1000;
+
+const Tabs = {
+    findings: {
+        name: 'Findings',
+        items: () => shownFindings().map(finding => ({ type: 'finding', finding })),
+        text: ({ finding }) => [`${count(finding.people, 'person', 'people')}: ${finding.kind}, ${finding.verdict}`,
+            finding.from],
+        places: ({ finding }) => [finding.from, finding.to],
+        none: 'No findings are shown. navtool export --audit adds those of an audit.',
+    },
+    stuck: {
+        name: 'Stuck places',
+        items: () => state.nav.stuck.map(place => ({ type: 'stuck', place })),
+        text: ({ place }) => [`${count(place.count, 'time', 'times')} ${place.kind}: ${place.detail}`, place.from],
+        places: ({ place }) => (place.kind === 'stuck' ? [place.from] : [place.from, place.to]),
+        none: 'None. navtool export --log adds those of a server log.',
+    },
+    routes: {
+        name: 'Routes',
+        items: () => state.nav.routes.map(route => ({ type: 'route', route })),
+        text: ({ route }) => [route.name, null, route.found ? `${seconds(route.cost)}, ${units(route.length || 0)}`
+            : 'no way'],
+        places: ({ route }) => (route.found ? route.points : [route.from, route.to]),
+        none: 'The file has no routes.',
+    },
+};
+
+let listed = [];
+
+function showList() {
+    const tab = Tabs[state.tab];
+    $('tabs').replaceChildren(...Object.entries(Tabs).map(([id, { name }]) => {
+        const button = el('button', { role: 'tab', 'aria-selected': id === state.tab }, name);
+        button.addEventListener('click', () => {
+            state.tab = id;
+            showList();
+            changed();
+        });
+        return button;
+    }));
+    listed = tab.items();
+    const rows = listed.slice(0, LongestList).map(item => {
+        const [text, place, more] = tab.text(item);
+        const button = el('button', {}, el('div', {}, text),
+            el('div', { className: 'quiet' }, more || placeText(place)));
+        button.addEventListener('click', () => visit(item));
+        return button;
+    });
+    if (rows.length === 0) {
+        rows.push(el('p', { className: 'quiet' }, tab.none));
+    } else if (listed.length > LongestList) {
+        rows.push(el('p', { className: 'quiet' }, `and ${listed.length - LongestList} more, which N reaches`));
+    }
+
+    $('list').replaceChildren(...rows);
+    markList();
+}
+
+function markList() {
+    const rows = $('list').querySelectorAll('button');
+    rows.forEach((row, index) => {
+        const current = sameItem(listed[index], state.picked);
+        row.setAttribute('aria-current', current);
+        if (current) {
+            row.scrollIntoView({ block: 'nearest' });
+        }
+    });
+}
+
+function visit(item) {
+    select(item);
+    goTo(Tabs[state.tab].places(item));
+}
+
+function visitNext() {
+    if (listed.length > 0) {
+        visit(listed[(listed.findIndex(item => sameItem(item, state.picked)) + 1) % listed.length]);
+    }
+}
+
+// ---------------------------------------------------------------- controls
+
+function showLayers() {
+    const rows = [];
+    const hasFindings = state.nav.findings.length > 0;
+    for (const layer of state.layers) {
+        const box = el('input', { type: 'checkbox', checked: isOn(layer.id), disabled: layer.count === 0 });
+        box.addEventListener('change', () => {
+            state.choices[layer.id] = box.checked;
+            keepChoice(layer.id, box.checked);
+            if (layer.kind !== undefined) {
+                showList();
+            }
+
+            changed();
+        });
+        rows.push(el('label', { className: 'layer' }, box, layer.color ? el('span', {
+            className: layer.thin ? 'swatch thin' : 'swatch', style: { background: layer.color } }) : el('span'),
+        layer.name, el('span', { className: 'count' }, layer.count.toLocaleString('en'))));
+        if (layer.legend && layer.count > 0) {
+            rows.push(el('div', { className: 'legend' }, ...layer.legend.flatMap(([name, color]) => [
+                el('span', { className: layer.round ? 'swatch round' : 'swatch', style: { background: color } }),
+                el('span', {}, name)])));
+        }
+    }
+
+    if (hasFindings) {
+        const most = state.nav.findings[0].people;
+        const output = el('output', {}, state.people);
+        const slider = el('input', { type: 'range', min: 0, max: most, step: 1 });
+        slider.value = state.people;
+        slider.addEventListener('input', () => {
+            state.people = Number(slider.value);
+            output.textContent = state.people;
+            buildFindings();
+            showList();
+            changed();
+        });
+        rows.push(el('label', { className: 'slider' }, 'People, at least', slider, output));
+        rows.push(el('div', { className: 'legend' }, ...Object.entries(VerdictStyles).flatMap(([name, style]) => {
+            const [period, dash] = style;
+            const share = period > 0 ? 100 * dash / period : 100;
+            return [el('span', { className: 'swatch thin', style: { background: `repeating-linear-gradient(90deg, `
+                + `#dfe4ec 0 ${share}%, transparent ${share}% 100%) 0 0 / ${period > 0 ? period / 3 : 18}px 3px` } }),
+            el('span', {}, title(name))];
+        })));
+    }
+
+    if (state.nav.links.some(link => !link.open)) {
+        rows.push(el('p', { className: 'quiet' }, 'Dashed links are not for this player, or lead under a '
+            + 'lift or through a breakable that bots do not break.'));
+    }
+
+    $('layers').replaceChildren(...rows);
+}
+
+function showControls() {
+    const { nav, camera } = state;
+    $('top').setAttribute('aria-pressed', camera.mode === 'top');
+    $('orbit').setAttribute('aria-pressed', camera.mode === '3d');
+    for (const [id, value] of [['low', state.low], ['high', state.high]]) {
+        $(id).min = nav.low;
+        $(id).max = nav.high;
+        $(id).value = value;
+        $(`${id}-text`).textContent = value;
+    }
+
+    $('solid').value = state.solid;
+    $('solid-text').textContent = `${state.solid}%`;
+}
+
+// Something of the view changed: shows it and keeps it in the address.
+function changed() {
+    showControls();
+    redraw();
+    hover();
+    keepAddress();
+}
+
+for (const id of ['low', 'high']) {
+    $(id).addEventListener('input', () => {
+        state[id] = Number($(id).value);
+        // One pushes the other along.
+        if (id === 'low') {
+            state.high = Math.max(state.high, state.low);
+        } else {
+            state.low = Math.min(state.low, state.high);
+        }
+
+        changed();
+    });
+}
+
+$('solid').addEventListener('input', () => {
+    state.solid = Number($('solid').value);
+    changed();
+});
+$('top').addEventListener('click', () => setMode('top'));
+$('orbit').addEventListener('click', () => setMode('3d'));
+$('whole').addEventListener('click', showWholeMap);
+$('start').addEventListener('click', () => state.nav && choose(state.choosing === 'start' ? null : 'start'));
+$('end').addEventListener('click', () => state.nav && choose(state.choosing === 'end' ? null : 'end'));
+$('swap').addEventListener('click', swapEnds);
+$('clear').addEventListener('click', () => {
+    if (state.nav !== null) {
+        state.start = null;
+        state.end = null;
+        choose(null);
+        planRoute();
+    }
+});
+
+function swapEnds() {
+    if (state.nav !== null) {
+        [state.start, state.end] = [state.end, state.start];
+        planRoute();
+    }
+}
+
+$('go').addEventListener('submit', event => {
+    event.preventDefault();
+    if (state.nav === null) {
+        return;
+    }
+
+    const error = goToText($('go-text').value.trim());
+    $('go-error').textContent = error;
+    $('go-error').hidden = error === '';
+});
+
+// Goes to "x y z", "#area" or a goal's name; returns what is wrong with it.
+function goToText(text) {
+    const { nav } = state;
+    if (text.startsWith('#')) {
+        const area = /^#\d+$/.test(text) ? nav.areas[Number(text.slice(1))] : undefined;
+        if (area === undefined) {
+            return `The areas are #0 to #${nav.areas.length - 1}.`;
+        }
+
+        select({ type: 'area', area });
+        goTo([areaCenter(area)]);
+        return '';
+    }
+
+    const numbers = text.replace(/[(),]/g, ' ').trim().split(/\s+/);
+    const place = numbers.map(Number);
+    if (numbers.length === 3 && place.every(Number.isFinite)) {
+        goTo([place]);
+        return '';
+    }
+
+    const wanted = text.toLowerCase();
+    const goal = nav.goals.find(candidate => String(candidate.name).toLowerCase() === wanted);
+    if (goal === undefined) {
+        return 'This is no place as x y z, no area as #123 and no goal of this map.';
+    }
+
+    goTo([goal.at]);
+    return '';
+}
+
+window.addEventListener('keydown', event => {
+    const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
+    if (state.nav === null || typing || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+    }
+
+    const FloorStep = 32;
+    const keys = {
+        1: () => choose('start'),
+        2: () => choose('end'),
+        x: swapEnds,
+        n: visitNext,
+        t: () => setMode(state.camera.mode === 'top' ? '3d' : 'top'),
+        f: showWholeMap,
+        pageup: () => moveHeights(FloorStep),
+        pagedown: () => moveHeights(-FloorStep),
+        escape: () => (state.choosing !== null ? choose(null) : select(null)),
+    };
+    const run = keys[event.key.toLowerCase()];
+    if (run) {
+        event.preventDefault();
+        run();
+    }
+});
+
+// ---------------------------------------------------------------- the address
+
+const ChoicesKey = 'botbrain-nav-layers';
+let keptAddress = '';
+let keepTimer = 0;
+
+// Writes the view into the address, a moment after the last change: browsers
+// limit how often a page may.
+function keepAddress() {
+    const Delay = 400;
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => {
+        keptAddress = `#${addressText()}`;
+        try {
+            history.replaceState(null, '', keptAddress);
+        } catch (error) {
+            // The page works without.
+        }
+    }, Delay);
+}
+
+function addressText() {
+    const { camera } = state;
+    const round = (value, digits) => Number(value.toFixed(digits));
+    // Without the area: its number may be another's in the next export.
+    const end = place => place.at.map(value => round(value, 5)).join(',');
+    // All that can be seen, not only those switched by hand: who opens the
+    // address may have made other choices.
+    const layers = state.layers.filter(layer => layer.count > 0)
+        .map(layer => `${encodeURIComponent(layer.id)}:${isOn(layer.id) ? 1 : 0}`);
+    const parts = {
+        map: encodeURIComponent(state.nav.map),
+        view: camera.mode,
+        at: camera.target.map(value => round(value, 1)).join(','),
+        scale: round(camera.scale, 4),
+        turn: `${round(camera.yaw, 3)},${round(camera.pitch, 3)}`,
+        heights: `${state.low},${state.high}`,
+        solid: state.solid,
+        people: state.people,
+        list: state.tab,
+        layers: layers.join(','),
+    };
+    if (state.start !== null) {
+        parts.start = end(state.start);
+    }
+
+    if (state.end !== null) {
+        parts.end = end(state.end);
+    }
+
+    return Object.entries(parts).map(([name, value]) => `${name}=${value}`).join('&');
+}
+
+// Takes up what the address says; what is missing or wrong stays as it is.
+function readAddress() {
+    const { nav, camera } = state;
+    const parts = {};
+    for (const part of location.hash.slice(1).split('&')) {
+        const place = part.indexOf('=');
+        if (place > 0) {
+            parts[part.slice(0, place)] = part.slice(place + 1);
+        }
+    }
+
+    const decode = text => {
+        try {
+            return decodeURIComponent(text);
+        } catch (error) {
+            return '';
+        }
+    };
+    const numbers = (text, size) => {
+        const values = (text || '').split(',').map(value => (value === '' ? NaN : Number(value)));
+        return values.length === size && values.every(Number.isFinite) ? values : null;
+    };
+    const [solid] = numbers(parts.solid, 1) || [state.solid];
+    state.solid = clamp(Math.round(solid), 0, 100);
+    // The rest means nothing on another map.
+    if (decode(parts.map || '') !== nav.map) {
+        return;
+    }
+
+    for (const part of (parts.layers || '').split(',')) {
+        const [id, on] = part.split(':');
+        if (id !== '' && (on === '0' || on === '1')) {
+            state.choices[decode(id)] = on === '1';
+        }
+    }
+
+    camera.mode = parts.view === '3d' ? '3d' : 'top';
+    camera.target = numbers(parts.at, 3) || camera.target;
+    [camera.scale] = numbers(parts.scale, 1) || [camera.scale];
+    camera.scale = clamp(camera.scale, NearestScale, FarthestScale);
+    [camera.yaw, camera.pitch] = numbers(parts.turn, 2) || [camera.yaw, camera.pitch];
+    [state.low, state.high] = numbers(parts.heights, 2) || [state.low, state.high];
+    state.low = clamp(state.low, nav.low, nav.high);
+    state.high = clamp(state.high, state.low, nav.high);
+    [state.people] = numbers(parts.people, 1) || [state.people];
+    state.tab = Object.keys(Tabs).includes(parts.list) ? parts.list : state.tab;
+    for (const name of ['start', 'end']) {
+        const at = numbers(parts[name], 3);
+        const area = at !== null ? areaNear(nav, at) : null;
+        state[name] = area !== null ? { area: area.index, at } : null;
+    }
+}
+
+// The layers switched by hand in this browser, by id.
+function keptChoices() {
+    try {
+        return JSON.parse(localStorage.getItem(ChoicesKey)) || {};
+    } catch (error) {
+        // Some browsers keep nothing for local files.
+        return {};
+    }
+}
+
+// Adds a choice to those kept, but not what an address has switched.
+function keepChoice(id, on) {
+    try {
+        localStorage.setItem(ChoicesKey, JSON.stringify({ ...keptChoices(), [id]: on }));
+    } catch (error) {
+        // As above.
+    }
+}
+
+function readChoices() {
+    for (const [id, on] of Object.entries(keptChoices())) {
+        state.choices[id] = on === true;
+    }
+}
+
+window.addEventListener('hashchange', () => {
+    if (state.nav !== null && location.hash !== keptAddress) {
+        readAddress();
+        buildFindings();
+        showAll();
+    }
+});
+
+// ---------------------------------------------------------------- opening a file
+
+function showAll() {
+    showLayers();
+    showList();
+    showPicked();
+    planRoute();
+}
+
+function openText(text) {
+    let nav = null;
+    try {
+        nav = readNavigation(text);
+    } catch (error) {
+        notify(error.message);
+        return;
+    }
+
+    if (gl === null) {
+        notify('This page draws with WebGL, which this browser does not offer.');
+        return;
+    }
+
+    Object.assign(state, { nav, start: null, end: null, choosing: null, route: null, picked: null, hovered: null,
+        people: 0, tab: nav.findings.length > 0 || nav.stuck.length === 0 ? 'findings' : 'stuck' });
+    state.leftOut.clear();
+    state.layers = describeLayers(nav);
+    $('open').hidden = true;
+    $('notice').hidden = true;
+    $('controls').hidden = false;
+    $('map').textContent = nav.map;
+    document.title = `${nav.map} navigation`;
+    const { ability } = nav;
+    $('facts').textContent = `CRC ${nav.crc}. For a player with speed ${ability.speed}, gravity ${ability.gravity} `
+        + `and jump speed ${Math.round(ability.jump)}.`;
+    $('goals').replaceChildren(...nav.goals.map(goal => el('option', { value: goal.name })));
+    const wrong = checkRoutes(nav);
+    $('check').hidden = wrong.length === 0;
+    $('check').textContent = `Do not trust the routes planned here: the page and the library disagree. `
+        + `${wrong.slice(0, 3).join('; ')}${wrong.length > 3 ? ` and ${wrong.length - 3} more` : ''}.`;
+    showWholeMap();
+    readAddress();
+    buildScene();
+    choose(null);
+    showAll();
+}
+
+function notify(text) {
+    if (state.nav === null) {
+        $('open-text').textContent = text;
+        $('open-text').className = 'bad';
+        return;
+    }
+
+    $('notice-text').textContent = text;
+    $('notice').hidden = false;
+}
+
+function openFile(file) {
+    if (file) {
+        file.text().then(openText, () => notify('This file cannot be read.'));
+    }
+}
+
+$('file').addEventListener('change', event => openFile(event.target.files[0]));
+$('notice-close').addEventListener('click', () => {
+    $('notice').hidden = true;
+});
+window.addEventListener('dragover', event => event.preventDefault());
+window.addEventListener('drop', event => {
+    event.preventDefault();
+    openFile(event.dataTransfer.files[0]);
+});
+new ResizeObserver(redraw).observe(canvas);
+canvas.addEventListener('webglcontextlost', event => event.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => {
+    scene = null;
+    startWebGl();
+    if (state.nav !== null) {
+        buildScene();
+        buildMarks();
+        redraw();
+    }
+});
+
+readChoices();
+startWebGl();
+const embedded = $('nav-data').textContent.trim();
+if (embedded !== '') {
+    openText(embedded);
+}
+</script>
+</body>
+</html>

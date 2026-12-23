@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "botbrain/botbrain.h"
+#include "little_endian.h"
 
 namespace cse::botbrain {
 
@@ -20,34 +21,6 @@ constexpr std::size_t RecordingsOffset = 24;
 // A cell: its rate, then each place's share and point.
 constexpr std::size_t PlaceValues = 4;
 constexpr std::size_t CellBytes = (1 + ThreatSlots * PlaceValues) * sizeof(float);
-
-std::uint32_t ReadU32(const std::uint8_t *data) {
-    std::uint32_t value = 0;
-    for (int shift = 0; shift < 32; shift += 8) {
-        value |= static_cast<std::uint32_t>(*data++) << shift;
-    }
-
-    return value;
-}
-
-float ReadF32(const std::uint8_t *data) {
-    const std::uint32_t bits = ReadU32(data);
-    float value = 0.0f;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-void PutU32(std::vector<std::uint8_t> &bytes, std::size_t offset, std::uint32_t value) {
-    for (int shift = 0; shift < 32; shift += 8) {
-        bytes[offset++] = static_cast<std::uint8_t>(value >> shift);
-    }
-}
-
-void PutF32(std::vector<std::uint8_t> &bytes, std::size_t offset, float value) {
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    PutU32(bytes, offset, bits);
-}
 
 } // namespace
 

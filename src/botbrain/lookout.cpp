@@ -89,8 +89,11 @@ bool AppearancePoint(const World &world, const Vec3 &eye, const Vec3 &feet, cons
         return true;
     }
 
+    // The enemy comes through what is broken, but breaks nothing for it.
+    NavQuery query;
+    query.brushes = &world.Live().brushes;
     std::vector<NavStep> path;
-    if (!world.Graph().FindPath(feet, enemyFeet, NavAbility(), path)) {
+    if (!world.Graph().FindPath(feet, enemyFeet, NavAbility(), path, query)) {
         return false;
     }
 

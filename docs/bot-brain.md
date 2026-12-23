@@ -45,8 +45,8 @@ does:
   `16 16 18`) hulls. Movement traces include solid brush entities as they spawn
   (`func_wall`, `func_breakable`, doors, `func_pushable`, `func_conveyor`);
   sight lines include only those drawn opaque, so glass and grates are seen
-  through. Doors are treated as closed and breakables as intact. Smoke is not
-  modelled.
+  through. Doors are treated as closed and breakables as intact; only the
+  generated navigation knows what broke. Smoke is not modelled.
 - **Potential visibility** mirrors the server's entity culling: a box is
   potentially visible when one of its leaves is in the merged visibility of
   the leaves within 8 units of the view origin (`SV_FatPVS`). Players outside
@@ -76,7 +76,7 @@ jump height, as `World::BuildGraph` does for every world the server creates
   clear, brush entities included. A span's bottom is a floor; the ducking
   hull's span says how high a player can stand there (36 units of room
   stand, less only crouch). Doors count as open and breakables as intact
-  (`TraceMask::Navigation`).
+  (`TraceMask::Navigation`), and once more as broken (`TraceMask::Broken`).
 - **Movement.** [`map/movement.h`](../src/botbrain/map/movement.h) ports
   `pm_shared` for dry ground and air: friction, acceleration, stepping, air
   strafing, ducking in the air (which lifts the feet 18 units), gravity in
@@ -90,20 +90,73 @@ jump height, as `World::BuildGraph` does for every world the server creates
 - **Links** between samples record what they ask of a player rather than
   whether one can: walks (stepping up to 18 units, or under a low ceiling
   without the step's lift, as the engine tries both) and crouch walks;
-  drops with their fall; jumps and crouch jumps with their rise, where the
+  drops with their fall, off ground where only crouching fits ducked all the
+  way down, as out of a vent; jumps and crouch jumps with their rise, where the
   hull fits through the arc; gaps, found by simulating a running jump with
   `PlayerMover` frame by frame, with the slowest run-up that still lands;
-  and ladders, joining every floor along a `func_ladder` that sees it.
+  and ladders, joining every floor along a `func_ladder` that sees it. Each
+  ladder link names its ladder (`NavLink::record` in `NavGraph::Ladders()`):
+  the box, and the side of it that has room for a climber.
 - **Areas.** Samples that walk to each other both ways on one plane merge
   into rectangles of up to 16 by 16 cells; ground no player reaches from a
   spawn (roofs, sealed spaces) is dropped. An area link keeps the boundary
   it crosses.
+- **Breakables.** One graph holds a map's `func_breakable` brushes both whole
+  and broken, so nothing is generated anew when one breaks. A link that leads
+  through one or two of them names their models (`NavLink::breaks`), and so
+  does ground that is only there without one (`NavNode::needs`), as the floor
+  below a crate; ground on top of one names it as its `support`. Ground no
+  player reaches while all are whole, as in a sealed room, is kept and flagged
+  `NavConditional`. A world is told how these brushes are
+  (`bb_world_brushes` lists them, `bb_world_set_brushes` tells): whole, broken,
+  or with less health. Those that only a trigger breaks, of material 7 or
+  without a finite health count as walls.
+- **Learned ways.** Between places that no jump of the generator's joins, in none
+  of its directions or with a run-up it does not try, a map may have
+  [ways learned from people](#learned-ways). They are links of a kind of their
+  own (`NavMove::Way`), tried anew by a simulated player whenever a graph is
+  built, and left out where that one does not land. Ground that only they reach
+  is kept and flagged `NavConditional`, if a player gets back from it.
+- **Lifts.** A `func_door` that goes straight up or down by 72 units or more, with
+  room for a player to stand on it and ground to get on from at both ends of its
+  way, its stops, is a lift (`NavGraph::Movers()`,
+  [`map/movers.h`](../src/botbrain/map/movers.h)). The ground it comes down to names it (`NavNode::under`), and a pit under
+  it is flagged `NavUnderMover`. Bots take a lift (`NavMove::Ride`) only when it
+  stays where it was sent and a button that players use is a straight walk from
+  the place beside the stop where they get on, one that leads neither over the
+  lift nor under it. Of the maps at hand only cs_siege has such a lift; as_oilrig's,
+  which comes back by itself, is only kept from under. A ride counts as the press,
+  the button's delay, the way and a second to get on and off, and what the lift
+  still has to come: on cs_siege 8.8 s with the lift there and 16.7 s with it at
+  the other stop, against more than 8,500 units on foot. Nobody is led into a pit
+  under a lift, nor onto ground that a lift may come down to while it is not at
+  rest there; who is there already is led out. A lift the world was not told of is
+  not taken.
+- **Teleports.** Ground that touches a `trigger_teleport` leads only to where that
+  puts a player (`NavMove::Teleport`), in no time. Where that is not known, as
+  with a master or without a target, it leads nowhere. No stock map at hand has
+  one.
 - **Ability.** `NavAbility` (gravity, jump speed, running speed, safe fall
   height) decides at query time which links a player can take: a jump needs
   its rise within the jump's height, a gap its span within the run-up speed
-  times the time in the air, a drop its fall within the safe fall height. One
-  graph serves low gravity, heavy weapons and tired jumps alike.
-- **Paths.** `FindPath` is A* over areas by time; `Smooth` pulls a path
+  times the time in the air, a drop its fall within the safe fall height. A
+  gap may lead up to where the jump alone does not lift the feet: landing
+  ducked lifts them 18 units more. One graph serves low gravity, heavy
+  weapons and tired jumps alike.
+- **Paths.** `FindPath` is A* over areas by time. A drop off crouch-only
+  ground more than 52 units high costs 2 s more than the way across and the
+  fall, in proportion more for slower players: that is about how long a ducked
+  player creeps over the edge, so a ladder or a detour that is quicker wins.
+  A `NavQuery` may delay
+  links, each named by its area and its place among the area's links
+  (`NavKey`): one that opens in some seconds costs nothing when the player
+  gets there later, else the wait, so a way around wins where it is quicker;
+  one that never opens is left out. A player that breaks things
+  (`NavAbility::breaks`) pays 2.5 s and what a knife takes for each breakable on
+  its way (`BreakCost`: 3 s for a vent grate of 20 health), 2 s of it for being
+  heard, so a pane that saves a second stays whole. One with over 200 health, one
+  that explodes and one the world was not told of are walls until they are
+  gone. `Smooth` pulls a path
   tight through the area boundaries (the simple stupid funnel algorithm),
   keeping each special move's takeoff and landing.
 
@@ -111,12 +164,153 @@ jump height, as `World::BuildGraph` does for every world the server creates
 (`bb_route_*` in the interface): it plans for the bot's movement, replans when
 the destination moves, the bot strays or falls, and every three seconds, and
 gives the goal a distance ahead along the way. Walking stays the policy's;
-through a jump, crouch jump, gap, drop or ladder the route moves the bot
+through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot
 itself, from the takeoff to the landing, jumping at the edge and ducking in
-the air where the move needs it, and aims the view on ladders. A move that
-has not landed after 2.5 s (8 s on a ladder) failed, and the route plans
+the air where the move needs it, and aims the view on ladders. A drop off
+crouch-only ground keeps the bot ducked until it lands. A move that
+has not landed after 2.5 s failed, and the route plans
 around it for 20 s: planned again at once, a bot blocked at a takeoff on
-de_dust2 tried the same jump for 8 s and more.
+de_dust2 tried the same jump for 8 s and more. A ladder may take 8 s and a
+ducked drop 7 s, longer for a player slower than 250 units a second and at
+most 12 s, as friction near a ledge all but stops a ducked player. A ducked
+drop also fails as soon as the bot stands more than 20 units below its landing.
+
+- **Breaking.** With `BB_MOVEMENT_BREAKS` a route leads through breakables where
+  that is quicker, and has the bot break them (`BB_ROUTE_BREAK`): turn the view
+  toward `look`, from 128 units before the way narrows with a gun, walk up to it,
+  and attack while the view is on it. It begins once a line from the eye reaches
+  the breakable itself, not only the box around it: broken fences and slanted
+  boards leave much of that box empty, so where the middle of the way shows
+  nothing it looks for a point that does. The attack
+  button goes down and up every 0.1 s, so a pistol fires each time.
+  `BB_ROUTE_KNIFE` says that a knife reaches. In front of a grate that a jump
+  leads through the bot stays upright, as ducked it would look at the wall below.
+  One that has come to a breakable and gets no view of it for 3 s gives it up.
+  The route also gives up after twice
+  what a knife takes and 3 s more, however often the bot was called away
+  meanwhile, and plans around the breakable as around a failed move. While the
+  bot fights or has its hands full (`BB_MOVEMENT_BUSY`) it breaks nothing and no
+  time runs. A teammate in the line of fire (`BB_MOVEMENT_NO_SHOT`) is waited for
+  5 s; after that the breakable counts as opening 10 s later, for this route
+  alone. When somebody else breaks it first, the bot walks on. When a
+  breakable changes, routes plan again, also for a bot that breaks nothing:
+  it uses the ways that others opened.
+- **What a route avoids.** A failed move closes every special link between the
+  same two places, so a crouch jump is not tried where the jump just failed. It
+  stays closed when the bot is sent elsewhere and back, until its time is over
+  or a new round begins (`bb_world_new_round`).
+- **Blocked ways.** The graph knows nothing of a locked door, a crate that was
+  pushed into a passage or a wall that a map puts up. With
+  `BB_MOVEMENT_SHARES_BLOCKS` the host tells the route after every command where
+  the player's keys pushed and what stands there (`bb_route_push`). A player on
+  the ground that pushes along its way for 1 s at less than a quarter of its
+  speed is stuck: the link before it, and those that lead back, are left out of
+  its plans for 20 s where another way is quicker than the wait. It also reports
+  them to its world ([`map/blocks.h`](../src/botbrain/map/blocks.h)). One report
+  closes nothing for others, as a player may be stuck through its own fault. When a
+  second player reports the same link within 160 s, all routes of the world plan
+  around it for 20 s, then for 40, 80 and at most 160 s when somebody finds it
+  still blocked after it opened. Failed special moves and breakables that did not
+  break are reported as well, and a special move that lands opens its way again.
+  A block delays a way rather than closing it, so where there is no other the
+  players keep trying. People and moving doors make way: they are no reason for a
+  report, and only after 3 s does the player itself look for another way, for
+  10 s. A new round forgets all of it.
+- **Learned ways.** With `BB_MOVEMENT_WAYS` a route also takes the
+  [ways learned from people](#learned-ways) that the world was given. The route
+  moves the bot to the start of the run-up, 48 or 24 units before the takeoff,
+  lets it get slower than 100 units a second there, and runs, jumps and ducks as
+  the simulated player did that tried the way (`SteerWay` in
+  [`map/ways.h`](../src/botbrain/map/ways.h) moves both). A bot that comes running
+  along the line does not slow down where that was found to land as well. A way
+  that has not landed after 3 s failed, and so did one whose bot jumped and then
+  gets nowhere for 0.4 s. Two bots that head for the same start would push
+  each other away from it, so a team's bots go one at a time: while another is
+  within 96 units of a start and heads for it, the way counts as opening 2 s
+  later, and a bot with nothing quicker follows behind. One that is held up all
+  the same goes on from where it stands after 0.4 s. Without the flag a bot gives
+  its run-up up, which is no failure. The server's adapter takes the flag from
+  bots that ZBot moves, that wait for their team or that throw a grenade: they
+  would run past the takeoff without the jump.
+- **Climbing.** On a ladder the game reads the movement keys as bits, turned by
+  the view and its pitch: what pushes into the ladder's face becomes speed up,
+  what pushes away from it speed down, and nothing but a jump moves a player away
+  from the face. The route therefore holds only the forward key and turns the
+  view: 60 degrees up at the ladder or down away from it, which climbs at 273
+  units a second. On the way it drifts sideways to where the landing lies, or to
+  where a hatch lets it through, and ducks only below a ceiling, as a ducked
+  player climbs at a third of the speed and does not get off the ground at the
+  foot; into a crouch-only place it stays ducked until it stands there. At the
+  height of its landing it moves along the face, goes over the top,
+  lowers itself onto the floor or jumps off, whichever leads there; a jump leaves
+  the face at 270 units a second, so in the air the bot brakes for a narrow
+  ledge. On the way down it slows before the edge and looks down at the ladder as
+  it steps off: with a level view the first touch throws a player up. A bot that
+  comes to a ladder round a corner goes by the takeoff. At the foot of a ladder a
+  climb has not failed, the bot goes up again, unless it is cut off from the
+  ladder there: then it fails at once. After a climb the route moves the bot on
+  for 48 units and has it look level again, for a second at most, so that it does
+  not stand where the next one gets off: first out of the ladder's reach, along
+  the face where the ladder's hole or an entity is under the bot, as nothing else
+  moves a player there. A bot that hangs still on a ladder for
+  half a second without a climb on its route, having fallen there, or goes up and
+  down on it for 3 s, climbs to the nearer end first; that is no move of its way
+  and is not reported. On a ladder a bot plans no throw, puts a grenade away
+  whose pin is in, and holds on to one whose pin is out.
+- **Turns on ladders.** With `BB_MOVEMENT_LADDER_TURNS`, and as long as the host
+  tells the world where its players are (`bb_world_set_players`), a team's bots
+  take turns ([`map/ladders.h`](../src/botbrain/map/ladders.h)). From 240 units
+  before a ladder on a bot asks for its turn. Who came first goes first; one
+  goes after another that climbs the same way once that is on the ladder and 100
+  units up or down it, and the other way only when the ladder is empty. A turn
+  that is not used within 2 s, or by one that has been off the ladder again for
+  that long, goes to the next in line, and one not asked for within 0.5 s is
+  over; one that has got off keeps it until it has made room, for a second at
+  most. A drop down a ladder's shaft that a climb leads down as well is no way
+  for them: who falls there catches the ladder. Whoever has to wait
+  (`BB_ROUTE_WAIT`) stands 80 units before the ladder, behind one other 128 and
+  behind more 176, where the fourth and later ones stand around the third, and
+  goes another way as soon as that is quicker: a player that stands on a ladder
+  is expected to stay as long again as it has. After waiting 10 s in all the bot
+  plans without the ladder for 20 s, so somebody who camps there costs it no
+  more, and nobody waits for ever. On the ladder a bot keeps 84 units from a
+  teammate ahead. It holds on for 2 s when that one stands, and climbs back when
+  it stays or comes toward it. A climb may take 8 s and the way back 8 s more,
+  then the bot jumps off. Each team has its own line, and enemies change nothing
+  in it. A player whom no route leads takes no turns, but counts as somebody on
+  the ladder. A bot in a fight does not stand and wait, but does not climb out
+  of turn either.
+- **Rides.** With `BB_MOVEMENT_RIDES` a route takes lifts, and while it does it says
+  `BB_ROUTE_RIDE`. The bot walks to the button, looks at it and asks for
+  `BB_BUTTON_USE` once, stands still on the lift until it stops, and walks off. While
+  the lift is elsewhere it waits beside it, never under it and out of the way of who
+  gets off. A press that starts nothing is made again, three in all.
+- **Rides together.** Bots of a team at one stop agree who presses: the one nearest
+  the button, or the next when it gets no nearer. The others step on one after the
+  other while the lift is there, each to a place of its own, once those from the
+  other stop are off. Nobody presses while a teammate is half on the lift or gets
+  off, up to 3 s while others still step on, and up to 6 s for a lift that teammates
+  at the other stop can bring. Who finds no room waits for the next trip.
+- **Rides that fail.** After three presses for nothing, or when the ride takes longer
+  than two trips and some patience, it failed. On cs_siege that is 25 s, with 8 s more
+  for a bot that has got onto the lift and 15 s more for one that a full lift left
+  behind. The lift is then closed to that bot for 60 s, and to its teammates only with
+  shared blocked ways, once a second bot has failed there. A bot in a fight
+  does as it likes while the lift rests, but is not led off a moving one, and its goal
+  is no further than the place beside the lift, so that it does not walk onto one
+  that is away. One that finds itself on a lift without a ride plans from the stop it
+  comes to, or goes back to the ground beside it when it stands across the edge.
+- **Climbs go on.** When the destination is taken away on a ladder, the route
+  still sees the bot to the end of the climb, so the host updates the route
+  then too. Any other move ends with its destination.
+- **Starting afresh.** A new round, feet that moved faster than a player can or
+  a second without updates mean that the bot is somewhere else: the route
+  drops what it was doing, plans from there, and nothing counts as failed.
+- **The freeze period.** With `BB_MOVEMENT_FROZEN` the route shows the way but
+  begins no move, and no move's time runs.
+
+The update in which a move ends says so in `bb_route_result::event`: what it
+was, from where to where, how long it took and whether it landed.
 
 `nav_bench <maps dir> <map>...` (built with the native fixture) reports build
 time, samples, areas and links, coverage against ZBot's mesh, and paths
@@ -125,16 +319,139 @@ the generated ground covers 92 to 99.5% of the ZBot area centres a player
 fits on (most of the rest are ZBot areas drawn below boxes they lie on or in
 sky brushes), plans take about 0.1 ms, and most smoothed paths between the
 goals run within 15% of ZBot's walking distances, which go from area centre
-to area centre. Short trips differ more, and on de_nuke ZBot's mesh joins
-the bomb sites through the vent, whose grate is a `func_breakable`: the
-generated navigation counts breakables as intact, since a route cannot break
-one yet, and its way between the sites is 2,000 units longer.
+to area centre. Short trips differ more. The line `breakables:` counts what a
+map's breakables add, and `breaking:` below each way gives the same way for a
+player that breaks things, with the models it breaks. On de_nuke the vents
+join the bomb sites behind grates: the way between them is 4,023 units long
+around them and 1,741 through two of them. The line `ladders:` counts the ladder
+links a simulated player that never drops instead gets up and down from their
+takeoffs, and from places around those, moved by the game's rules for ladders. The
+lines `plans:` give how long
+planning those paths takes, alone, with up to 128 delays on links along them,
+and `breaking`. `one walk blocked:` closes each walk of the paths between the
+goals, both ways, for 20 s for a player that comes to the area before it: how
+many of them it had better wait for, and how much later it arrives around the
+others. On de_dust2 that is 14 of 385, and a median of 0.3 s and a tenth over
+7.1 s for the rest. `pushes:` is what a route takes to look at a push. With
+`--ways <directory>` before the maps' directory, `ways:` says how many of a
+`<map>.bbways` file's ways the graph takes, how much longer it takes to build
+with them, and how many ways between the goals are quicker, by how much at most,
+or longer. The 77 ways of de_dust2 take 0.3 s and make 5 of 12 ways between the
+goals quicker, by up to 1.1 s; the 39 of de_nuke take 0.3 to 0.4 s and make 3
+quicker, by 0.2 s. The search enters each area at one place, the one reached first,
+so a learned way can also cost it a little: 0.05 s on one way of de_dust2 and 0.2 s
+on two of de_inferno.
 
 Map files are untrusted input. Loading checks every lump, index and
 visibility row, and rejects node graphs with cycles or paths deeper than 1024
 nodes; compilers that share identical clip subtrees are supported. Every stock
 Counter-Strike and Half-Life map loads, and no live player position in the
 local demo corpus lies in solid for its hull.
+
+### Looking at it
+
+With `bot_brain_nav_log 1` the server prints how learned bots fare on their
+routes to its console, and with `2` the moves that landed as well; the default
+`0` prints nothing. The adapter's
+[`bot_brain_nav.cpp`](../src/cstrike/regamedll/bot_brain_nav.cpp) writes them:
+
+```
+bot_brain: map de_nuke crc 97408a07 ways 0
+bot_brain: failed de_nuke (632 -1144 -415) -> (700 -1144 -415) gap time after 2.5 s enemy no
+bot_brain: landed de_nuke (820 -1390 -416) -> (820 -1434 -416) drop after 0.9 s enemy no
+bot_brain: blocked de_nuke (632 -1144 -415) -> (648 -1144 -415) strikes 2 for 40 s by func_door
+bot_brain: stuck de_nuke (632 -1144 -415) pushing 5.0 s to (700 -1144 -415)
+bot_brain: crushed as_oilrig (-14 320 -649) by func_door
+bot_brain: moves de_nuke jump 40/42 0.7 s, ladder 11/12 2.1 s
+```
+
+- `map` comes before a map's first line and has the CRC demos record for the
+  map, and how many [learned ways](#learned-ways) its navigation has.
+- `failed` and `landed` give a move's takeoff and landing as feet positions, its
+  name (`bb_route_move_name`), for a failure the cause (`time`: it did not land
+  in time, or fell short; `waited`: a teammate stood in the line of fire, or the
+  bot's turn on a ladder did not come within 10 s; `turned-back`: it climbed back
+  from a teammate on the ladder; `jumped-off`: it could not get back either), and
+  whether the bot saw an enemy in the last second. The move `break` is breaking
+  something, from the place before it to the one behind it.
+- `blocked` is a walk that a bot found blocked and that all bots now plan
+  around: its ends, how many times it was found so, for how long it is closed, and
+  the class of what stood there, `world` for the map itself.
+- `stuck` is a bot that stayed within 32 units for 5 s although its route led
+  at least 100 units further, `pushing` when it pressed movement keys for half
+  that time or more, else `standing`; the last place is the goal its route
+  gave it. Bots that fight, saw an enemy in the last 5 s, wait for a retake or
+  for a ladder, take a lift, plant, defuse or throw a grenade as ZBot does, and all
+  in the freeze period, are not stuck. A planned throw, for which a bot stands up to
+  4 s, still counts. A bot is reported once until it leaves the place.
+- `crushed` is a bot killed by what moves, as a lift or a door: its feet and the
+  class of what killed it.
+- `moves`, at the start of a round, counts how the moves of the last one ended:
+  landed of all, and the mean seconds of those that landed. Those that failed
+  with `waited` never began and do not count.
+
+A map prints at most 2,000 lines, 20,000 with `2`, then `bot_brain: log full`.
+No line names a player.
+
+[`tools/navtool`](../tools/navtool) shows the generated navigation itself. It
+reads `<map>.bsp`, and `<map>.nav` for the bomb sites and spawns, and writes one
+page that opens in any browser with WebGL and needs no server or network:
+
+```sh
+cmake -S tools/navtool -B build/navtool -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/navtool
+build/navtool/navtool export cstrike/maps de_nuke de_nuke.nav.html --page tools/navtool/viewer.html
+build/navtool/navtool export cstrike/maps de_nuke de_nuke.nav.html --page tools/navtool/viewer.html \
+    --log qconsole.log --route "680 -776 -368" "648 -904 -720"
+build/navtool/navtool export cstrike/maps de_nuke de_nuke.nav.json
+```
+
+- `--log` adds the places of the server log lines above, where bots were stuck,
+  failed a move or found a way blocked. It may be given more than once. Lines of
+  another map or another version of the map are left out, and places within 48
+  units of each other are counted as one.
+- `--ways` adds a map's [learned ways](#learned-ways), which bots then may take
+  in the routes, in a layer of their own.
+- `--audit` adds the findings of a [movement audit](#learned-ways): a
+  tab-separated report whose first line is
+  `bbaudit 1 <map> <crc> <recordings>`.
+- `--route` adds a route between two feet positions to those between the goals.
+- `--speed`, `--gravity` and `--jump` export the graph for another player. Links
+  that this player cannot take are drawn dashed.
+- An output name ending in `.html` gives the page and needs `--page`, the path of
+  the viewer. Any other name gives the data alone, as JSON: open
+  `tools/navtool/viewer.html` and drop such a file on it to see it.
+
+The page shows the map's faces, brush entities, areas and links from above or in
+3D, each in a layer of its own, between two heights. Links through a breakable
+are a layer of their own, and ground that is only reached through one, by a learned
+way or by lift has its own colour, as has a pit under a lift. Rides count the wait
+for the lift as a round begins, and ground it then comes down to is closed. A click on an area, a link or a place shows its numbers, for a ladder
+link also its ladder's box and the side it is climbed on, for a ride the lift's
+stops and buttons. `1` and `2`
+set the start and end of a route, which the page plans itself, and a link can be
+left out to see the way around it. Water and other brushes that players go
+through are see-through and do not cover the ground for that click; walls and
+doors do. The address keeps the view, the layers and the ends of the route, so a
+reload or a copied link returns to them. It holds the ends as places, not as
+areas, whose numbers change with the generator: opened with a newer export of
+the map, it shows the same route over the new areas. When it opens, the page
+plans the exported routes again and warns if one costs over 1% more or less than
+the library found.
+
+The page's search has to match `NavGraph::FindPath`: a change to what a way
+costs there needs the same change in `plan` in `viewer.html`. The export already
+writes each link's seconds (`NavGraph::LinkSecondsFrom`), so new costs of a link
+need none. It writes the models a link `breaks` and, in the list `breakables`,
+the `seconds` each counts, `null` where bots do not break it; the page counts
+them once for links that follow each other through the same one. The exported
+routes are those of a bot that breaks things on a map where nothing is broken.
+The library counts in single precision and keeps the first of two equally quick
+ways, so the export writes the numbers of the search exactly and the page rounds
+as the library does.
+
+An export holds the map's geometry, which belongs to the map's author. Keep
+exports to yourself; `.gitignore` leaves out `*.nav.html` and `*.nav.json`.
 
 ## In the Counter-Strike server
 
@@ -150,7 +467,7 @@ adds these calls to ReGameDLL:
 | `CCSBotManager::ServerDeactivate` | `BotBrain_ServerDeactivate` destroys every brain, the world and the model |
 | `CBot::ExecuteCommand` | `BotBrain_ExecuteCommand` may replace ZBot's command |
 | `CBot::BotThink` | `BotBrain_SetsCommandRate` and `BotBrain_CommandDue` send learned bots' commands every 10 ms |
-| `CCSBotManager::OnEvent` | `BotBrain_OnEvent` credits rewards to recorded bots |
+| `CCSBotManager::OnEvent` | `BotBrain_OnEvent` credits rewards to recorded bots, begins a round for the navigation when there is no freeze period, and logs learned bots that were crushed |
 
 ZBot still handles joining and buying, and team play when there is no
 [coordinator](#coordinator): which site to take, when to rotate, where to
@@ -167,7 +484,9 @@ through the game's file system for the world; a missing or stale navigation
 mesh leaves the world without map data. It also reads the map's
 [threats](#threats) from `maps/<map>.bbthreat` when there is one; a file built
 for another version of the map or its mesh is refused, and bots run without
-threats. It also loads the model named by the
+threats. The same goes for the [learned ways](#learned-ways) of
+`maps/<map>.bbways`, which bots take with `bot_brain_nav_ways 1`. It also
+loads the model named by the
 `bot_brain_model` cvar (default `botbrain/policy.bbmodel`, relative to the game
 directory, which builds stage from `src/deploy/zbot/cstrike/botbrain`), and loads it again whenever the cvar changes, restarting every
 bot's brain: a server config runs after the map has started. Run
@@ -372,7 +691,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   the planned one, and lets go once its view would burst within 50 units of
   the best of those. It gives up after 4 s, after 0.5 s with no such throw,
   as when it walks into sight of where its flash would go off, or once it
-  sees an enemy: waiting to come within 0.5° of an aim that moved with it,
+  sees an enemy or runs from the bomb: waiting to come within 0.5° of an aim that moved with it,
   bots gave up two throws in five, and three flashes in five. ZBot's own
   aim, which the policy's turned the view from, let it go off its spot by up
   to 170°, and ZBot put a grenade it had not chosen away at once while it
@@ -403,7 +722,20 @@ The adapter keeps some of ZBot's judgement over the policy:
   learned to step aside. A bot moving toward a teammate within 80 units
   whose body overlaps its line of movement bends its movement away from
   them, the more the closer they are, at the same speed, as players step
-  around a teammate before they reach them.
+  around a teammate before they reach them. With `bot_brain_nav_blocks 1` the
+  adapter also tells the bot's route what each command pushes toward: where the
+  bot hardly moves it traces its hull 16 units along its keys, and takes players
+  and hostages for people, a brush under way for moving and all else for the map.
+  When the route says that the bot is stuck, the bot moves along the route's new
+  way for at least 1 s, also while the policy still looks at what is in the old
+  one, and what a second bot found blocked all learned bots plan around. With
+  `0`, the default, each bot only frees itself as above: with ten bots on
+  de_nuke and de_prodigy, bots got stuck pushing 0.82 times a round with it (38
+  rounds) and 0.94 times without (36 rounds), no more apart than two equal runs,
+  and no two bots found the same walk blocked. Those bots seldom push along their
+  way: the 13 that got stuck in another run on de_prodigy pressed keys more than
+  45 degrees off it for most of that time, so what stopped them was not on their
+  route.
 - **Stalled bots.** A bot that stands still, pressing nothing, for 1 s while
   its goal is more than 400 units away moves as a blocked bot does, for at
   least 1 s. A player
@@ -447,7 +779,47 @@ The adapter keeps some of ZBot's judgement over the policy:
   follows ZBot's path: ZBot gives up a path when its bot enters no new
   navigation area for five seconds and plans afresh, and a bot within 192
   units of its path keeps it, since players pause on their way to check
-  corners. A led bot's way runs to the coordinator's destination itself.
+  corners. A led bot's way runs to the coordinator's destination itself. When
+  there is none at two commands in a row, the bot goes to the end of ZBot's path
+  and looks for one again after a second, or once it is sent elsewhere, but not
+  while its route moves it.
+- **Breakables.** With `bot_brain_nav_break 1` (the default) learned bots break
+  vent grates, windows and crates where that is quicker; with `0` they only use
+  the ways that others opened. Each frame that a learned bot runs in, the adapter
+  tells the world how the map's breakables are. While a route breaks something it
+  has the bot, before the policy, the lookout, planned throws and ZBot's own
+  shots at breakables: the bot turns to it as it turns to a lookout's point,
+  fires its gun, and takes the knife where that reaches and the gun is a sniper
+  rifle or its magazine is empty. It does not fire with a teammate in the line of fire, also not at one
+  behind the breakable. A bot that attacks, saw an enemy in the last second, was
+  hit in the last 3 s, plants, defuses or throws breaks nothing meanwhile, and
+  neither does one that waits for its team before a retake, which is decided
+  before the route is updated, so that it does not open the site alone. One that
+  runs from the bomb breaks its way out whoever shoots at it, and drops a throw it
+  had planned.
+- **Ladders.** With `bot_brain_nav_ladders 1` (the default) learned bots take
+  turns on ladders; with `0` they climb into each other. Each frame that a learned
+  bot runs in, the adapter tells the world where all players are. While a bot waits
+  for its turn its route has it, before the policy, the bomb's fetcher and planned
+  throws: it stands at its place, steps around teammates on the way there, looks
+  around with the lookout and does not hurry. A bot that plants, defuses or runs
+  from the bomb waits for nobody. One that ZBot runs outright does not ask for a
+  turn.
+- **Lifts.** With `bot_brain_nav_ride 1` learned bots take the lifts of cs_siege's
+  kind; with `0` they only keep from under them. The adapter tells the world where
+  the lifts are together with the breakables. While a route takes a lift it has the
+  bot, before the policy, ZBot's tasks, planned throws and a wait before a retake.
+  Its `BB_BUTTON_USE` becomes the use key, but not while a hostage is in view in
+  front of the bot, which would hear it instead, and a bot that hostages follow
+  takes no lift, as they would stay behind. ZBot, whose mesh has no lifts, still
+  picks where bots go; on cs_siege its goals and the ways between the objectives
+  and spawns are quicker on foot. The cvar is `0` by default, as rides were to be
+  proven by 20 of them within 60 rounds of cs_siege, and in 47 rounds there with
+  `1` no bot took the lift. What is known comes from two altered copies of the
+  map, with the terrorists' spawns at one end of the lift and a bomb site at the other.
+  There all 23 rides in 22 rounds landed, after 13.4 s on average and 20.1 s at most,
+  and nobody was crushed. When somebody else sends the lift off just as a bot steps on or off, the bot can still be caught
+  across its edge for a moment.
 - **Angles.** Players moving through places nobody has cleared keep their
   crosshair where enemies would show up; the policy, left to itself, looked
   at walls. With `bot_brain_lookout 1` (the default) a bot that has seen no
@@ -805,6 +1177,91 @@ turns an action back into a command with the move values a bot sends.
 Any change to what the observer computes or to the action encoding must raise
 `FeatureVersion`.
 
+### Learned ways
+
+The generator tries jumps in a few directions from places 16 units apart. People
+know better ones: over a corner, off a ledge at an angle, into the pit of
+de_train. `navtool audit` finds them in recordings and writes a `.bbways` file:
+
+```sh
+build/navtool/navtool audit maps/ de_dust2 recordings/*.bbsnap \
+    --ways maps/de_dust2.bbways --report de_dust2.tsv
+```
+
+It follows every player a recording shows from where the player leaves the graph's
+ground to where it is back on it, and compares the time that took with the time
+over the graph. Moves that are over a second quicker are grouped by their two
+ends, 48 units around, and sorted: `move` is a walk, fall or jump, and the others
+are only reported: `ladder`; `ground`, where people stand and the graph has
+nothing; `fall`, one that hurts, which on a server begins at a landing speed of 500
+units a second, 156 units down; `through` a brush, as a broken window; and
+`assisted`, higher or longer than one player jumps. A `move` that three people in
+two recordings made is tried by the simulated player (`CheckWay`): it begins
+standing and running from eight directions, 40 units from the start of the run-up
+and at the edge of the place where a bot may set off, at 250 units a second and at
+the slowest speed the way is given, and has to land unhurt every time. It has to do
+so with 10 ms a frame and, from nearby, with 12, 16 and 20 ms, as servers have
+them: with longer frames a bot jumps later. So support
+only says where to look; what goes into the file is what a bot repeats. The world
+does the same check again when it loads the ways, with a limit on the frames it
+simulates (`WayFrameBudget`), so a hostile file costs little more than a second and
+loses the ways after the limit. A way
+also has to save half a second over the graph and the ways before it. The most
+used come first, 128 at most.
+
+- `--list` names a file with one recording per line.
+- `--with` audits the navigation with the ways of a file, keeps those, and says how
+  many recorded moves went each way and how many of them had been slower than 100
+  units a second in the half second before.
+- `--report` writes all findings, which `navtool export --audit` shows on the map.
+
+Recordings of another map or map version, without a CRC, or damaged are skipped,
+and nothing of them counts. The 625 to 851 recordings of each of four maps take 1
+to 2 minutes and up to 1 GB of memory:
+
+| Map | Recordings | Ways learned | Places covered by those | Places refused | Moves of the kind `move` left in other recordings |
+| --- | --- | --- | --- | --- | --- |
+| de_dust2 | 851 | 77 | 110 | 47 | 29% fewer |
+| de_train | 625 | 60 | 87 | 59 | 57% fewer |
+| de_inferno | 769 | 29 | 27 | 65 | 39% fewer |
+| de_nuke | 706 | 39 | 38 | 130 | 40% fewer |
+
+The last column is for the ways of 200 recordings, tried on 60 others.
+
+A ways file ("BBWAYS", version 1) is little-endian: a 64-byte header with the
+magic, the version, the map CRC and the numbers of ways and of recordings, then 40
+bytes for each way: the takeoff and the landing (three f32 each, feet positions),
+the run-up and the slowest top speed (f32), the style (0 walk off, 1 jump, 2 jump
+and duck) and how many people used it (u32). It names no recording and no player.
+Files for another map CRC, of the wrong size, or with values out of range are
+refused. The world takes one as `ways_data`, and tries every way again on the map
+it has.
+
+The server ships files only for maps where ten learned bots were seen to land at
+least 85% of 50 ways or more, and at most 5 points fewer than of the jumps and gaps
+in the same runs:
+
+| Map | Rounds | Ways landed | Jumps and gaps landed | Slower than 100 units a second just before: bots | People on the same ways | Shipped |
+| --- | --- | --- | --- | --- | --- | --- |
+| de_dust2 | 16 | 95 of 98 | 79 of 82 | 49% | 66% | yes |
+| de_nuke | 24 | 71 of 71 | 110 of 127 | 18% | 74% | yes |
+| de_inferno | 14 | 8 of 8 | 8 of 10 | 7 of 8 | 80% | no, too few |
+| de_train | | | | | | no, not tried with this file |
+
+They are off by default (`bot_brain_nav_ways 0`) all the same. Landing says nothing
+of how bots look or play with them: neither the detector that tells bots from people
+by what a spectator sees nor a match against bots without them has been run with
+ways. The detector was last run before there were ways, on bots that break things and
+take turns on ladders. Over seven games on each map its AUC was 0.869 on de_dust2 and
+0.778 on de_nuke. Two such sets with bots that do neither gave 0.816 and 0.853 on
+de_dust2, and 0.781 and 0.801 on de_nuke. A match of at least 120 rounds has not been
+played for breaking, turns on ladders or lifts either.
+
+On de_nuke most of them were one way. In a run of de_dust2 with
+`bot_brain_nav_ways 0`, 13 rounds, 69 of 73 jumps and gaps landed. On de_train bots
+come by a way about once a round, too seldom for a test of this length. The
+last column but one is from recordings, not from a demo of these runs.
+
 ### Coordinator
 
 Players do not move alone: they call out what they see, take sites together
@@ -979,7 +1436,8 @@ Known gaps between demos and the server:
   see.
 - The bomb counts as planted until the next round in demos, also after a
   defuse; a demo started after a plant does not know of it.
-- Doors are always closed and breakables intact; smoke, flashes and sounds are
+- For what a bot sees, doors are always closed and breakables intact, also
+  after one broke; smoke, flashes and sounds are
   not observed.
 - Walk is a move slower than 140 units. The Steam client clips moves to the
   weapon's speed before scaling them by `cl_movespeedkey` (0.52), so its demos
@@ -1133,7 +1591,8 @@ every command turns the view by the rates over the server time since the bot's
 last command (the fallback command's `msec` for the first one, which is
 rounded down to whole milliseconds), from the view angles in the snapshot, and
 holds the keys and buttons. Movement keys are sent as move values and as key
-bits, since ladders, trains and pushables read only the bits. Dead bots and bots off the teams run the fallback command and
+bits, since ladders, trains and pushables read only the bits; the bits follow the
+values when a route, ZBot or a step around a teammate changes the movement. Dead bots and bots off the teams run the fallback command and
 start afresh when they live again. Each bot draws from its own generator,
 seeded by `bb_bot_desc::seed`.
 
@@ -1316,14 +1775,15 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   standard library, and neither `cs_server` nor the library proper needs
   it.
 - Take `tests/native/botbrain` (the fixture, its C-header check and
-  `nav_bench`), `tools/demo2snap` and `tools/botbrain_*.py` with their
-  tests (`tools/tests/test_botbrain_*.py`). The fixture and `demo2snap`
-  find the library through `CSE_ROOT` and `Sources.cmake`, and include
+  `nav_bench`), `tools/demo2snap`, `tools/navtool` and `tools/botbrain_*.py`
+  with their tests (`tools/tests/test_botbrain_*.py`). The fixture, which also
+  compiles `navtool`'s sources, and both tools find the library through
+  `CSE_ROOT` and `Sources.cmake`, and include
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
-  `bot_brain_grenades.*`, their hooks in `cse.patch` (`BotBrain_RegisterCVars`,
+  `bot_brain_grenades.*`, `bot_brain_nav.*`, their hooks in `cse.patch` (`BotBrain_RegisterCVars`,
   `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`, `BotBrain_OnEvent`,
   `BotBrain_CommandDue`, `BotBrain_SetsCommandRate`,
   `BotBrain_ExecuteCommand`, `BotBrainGrenades_Throwing`) and the deployed
