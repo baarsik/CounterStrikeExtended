@@ -4,6 +4,7 @@
 #include "test_check.h"
 
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -99,8 +100,40 @@ void TestExistingRules() {
     CHECK(!Safe("maps/x.bsp.cfg"));
     CHECK(!Safe("autoexec.cfg"));
     CHECK(!Safe("client.DLL"));
+    CHECK(!Safe("addons/x.dll"));
+    CHECK(!Safe("addons/x.asi"));
+    CHECK(!Safe("addons/x.msi"));
+    CHECK(!Safe("addons/x.MSI "));
     CHECK(!Safe("halflife.wad"));
     CHECK(IsSafeFileToDownload(nullptr) == FALSE);
+}
+
+// Scripts that a shell or script host runs when the player opens them.
+void TestScripts() {
+    for (const char* extension : { ".ps1", ".psm1", ".cmd", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".wsh", ".hta",
+             ".sh", ".bash", ".zsh", ".command", ".tool", ".terminal", ".scpt", ".applescript", ".py", ".pyw" }) {
+        const std::string name = std::string("maps/readme") + extension;
+        if (Safe(name)) {
+            std::fprintf(stderr, "accepted script %s\n", name.c_str());
+        }
+        CHECK(!Safe(name));
+    }
+    CHECK(!Safe("maps/README.PS1"));
+    CHECK(!Safe(".sh"));
+
+    // Windows drops trailing spaces, so this name creates x.ps1.
+    CHECK(!Safe("maps/x.ps1 "));
+    CHECK(!Safe("maps/x.ps1   "));
+
+    // APFS and HFS+ open these as x.sh.
+    CHECK(!Safe("maps/x.\xC5\xBFh"));
+    CHECK(!Safe("maps/x.s\xE2\x80\x8Ch"));
+
+    // Only the whole extension counts.
+    CHECK(Safe("maps/x.json"));
+    CHECK(Safe("maps/x.shader"));
+    CHECK(Safe("maps/sh.bsp"));
+    CHECK(Safe("maps/sh"));
 }
 
 // Spellings that a case-insensitive APFS or HFS+ volume opens as a refused ASCII name.
@@ -157,6 +190,7 @@ int main() {
     TestOrdinaryNames();
     TestCommandCharacters();
     TestExistingRules();
+    TestScripts();
     TestFoldedNames();
     TestLength();
     return FinishTests("safe_path");

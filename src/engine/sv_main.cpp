@@ -529,7 +529,11 @@ qboolean IsGameSubscribed( const char* game )
 qboolean IsSafeFileToDownload( const char* filename )
 {
 	static const char* const unsafeFiles[] = { ".cfg", ".rc", ".lst", ".exe", ".vbs", ".com", ".bat", ".dll", ".ini",
-		".log", "halflife.wad", "pak0.pak", "xeno.wad", ".so", ".dylib", ".sys", ".asi", ".mix", ".flt" };
+		".log", "halflife.wad", "pak0.pak", "xeno.wad", ".so", ".dylib", ".sys", ".asi", ".mix", ".flt", ".msi" };
+    // Scripts that run when opened. These match the whole extension, so that .js does not refuse .json. The list
+    // above already refuses .vbs, and .command through .com.
+    static const char* const scriptExtensions[] = { ".ps1", ".psm1", ".cmd", ".js", ".jse", ".vbe", ".wsf", ".wsh",
+        ".hta", ".sh", ".bash", ".zsh", ".tool", ".terminal", ".scpt", ".applescript", ".py", ".pyw" };
 	char lwrfilename[260];
 	char foldedName[sizeof( lwrfilename )];
 	char* first;
@@ -579,6 +583,26 @@ qboolean IsSafeFileToDownload( const char* filename )
 		if ( Q_stristr( foldedName, unsafeFiles[i] ) )
 			return FALSE;
 	}
+
+    // Windows drops trailing spaces from a file name, so "x.ps1 " creates x.ps1
+    size_t foldedLength = strlen( foldedName );
+    while ( foldedLength > 0 && foldedName[foldedLength - 1] == ' ' )
+    {
+        foldedName[--foldedLength] = '\0';
+    }
+    Q_strlwr( foldedName );
+
+    const char* extension = strrchr( foldedName, '.' );
+    if ( extension )
+    {
+        for ( const char* scriptExtension : scriptExtensions )
+        {
+            if ( !strcmp( extension, scriptExtension ) )
+            {
+                return FALSE;
+            }
+        }
+    }
 
 	return TRUE;
 }
