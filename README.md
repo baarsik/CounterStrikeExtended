@@ -391,6 +391,11 @@ initializes the ReGameDLL submodule, installs Apple's Metal toolchain when it is
 missing, and configures and builds the matching preset. On Linux, use the
 `runtime-linux-x64-release` preset below; it builds the dedicated server only.
 
+On macOS, `python3 tools/package_macos.py --output build/app` then creates
+`Counter-Strike Extended.app`. The app contains no Valve game files: on first launch it
+imports them from your Steam copy of Counter-Strike. It needs Steam to be running with an
+account that owns the game ([details](docs/building.md#macos-app)).
+
 ### CMake presets
 
 Each preset is also a workflow preset, so one command configures and builds it:
@@ -418,10 +423,10 @@ separately. To pass configure options such as `-DCSE_ENABLE_GPU_RENDERER=OFF` or
 Pinned [native dependencies](cmake/dependencies/vcpkg/README.md) for Windows x64,
 macOS and Linux x86-64 are bundled under `src/external/installed/`. On first configure, CMake
 downloads and verifies the pinned [Steam API](tools/qualification/fixtures/steam/lock.json)
-(Windows x64 and Linux x86-64) and [CEF](tools/qualification/fixtures/cef/lock.json) (over 300 MB)
+and [CEF](tools/qualification/fixtures/cef/lock.json) (over 300 MB)
 into `build/providers/`. Set `CSE_PROVIDER_CACHE_DIR` to share that cache between
-checkouts. On macOS the Steam API comes from the Half-Life installation; Linux
-skips CEF. See
+checkouts. On macOS the Steam API comes from the Half-Life installation when there is
+one; Linux skips CEF. See
 [building](docs/building.md#platforms-and-dependencies) to supply dependencies
 yourself.
 

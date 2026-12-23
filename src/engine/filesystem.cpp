@@ -2,6 +2,7 @@
 #include "localization.h"
 #include "../public/localized_filesystem.h"
 #include <vector>
+#include "../common/game_data_directory.h"
 #include "../common/interface_language.h"
 #include "../common/interface_language_preference.h"
 #include "../common/user_data_directory.h"
@@ -88,11 +89,34 @@ void MountUserData(const char* relative, const char* pathId) {
     g_pFileSystem->AddSearchPath(path.c_str(), pathId);
 }
 
+// Imported game data is searched right after the runtime directory it completes.
+void MountGameData(const char* runtimePath, const char* pathId) {
+    const std::string path = cse::game_data::Counterpart(runtimePath, s_pBaseDir);
+    if (!path.empty()) {
+        g_pFileSystem->AddSearchPathNoWrite(path.c_str(), pathId);
+    }
+}
+
+void AddReadOnlyRuntimePath(const char* path, const char* pathId) {
+    g_pFileSystem->AddSearchPathNoWrite(path, pathId);
+    MountGameData(path, pathId);
+}
+
 void AddRuntimeSearchPath(const char* path, const char* pathId) {
     if (RuntimeWritable()) {
         g_pFileSystem->AddSearchPath(path, pathId);
+        MountGameData(path, pathId);
     } else {
-        g_pFileSystem->AddSearchPathNoWrite(path, pathId);
+        AddReadOnlyRuntimePath(path, pathId);
+    }
+}
+
+// Downloads belong to the player, so game data has no counterpart for them.
+void AddDownloadSearchPath(const char* path) {
+    if (RuntimeWritable()) {
+        g_pFileSystem->AddSearchPath(path, "GAMEDOWNLOAD");
+    } else {
+        g_pFileSystem->AddSearchPathNoWrite(path, "GAMEDOWNLOAD");
     }
 }
 } // namespace
@@ -108,7 +132,12 @@ IFileSystem* FileSystem_PrepareInterfaceLanguage(const char* language) {
     for (std::size_t index = 0; index < languageMounts.size(); ++index) {
         const LanguageMount& mount = languageMounts[index];
         if (localized) {
-            roots[index].push_back(MountPath(std::string(s_pBaseDir) + "/" + mount.directory + "_" + language));
+            const std::string runtime = std::string(s_pBaseDir) + "/" + mount.directory + "_" + language;
+            roots[index].push_back(MountPath(runtime));
+            const std::string gameData = cse::game_data::Counterpart(runtime.c_str(), s_pBaseDir);
+            if (!gameData.empty()) {
+                roots[index].push_back(MountPath(gameData));
+            }
             if (!COM_CheckParm("-steam")) {
                 std::string external(s_pBaseDir);
                 const auto game = external.find("\\game");
@@ -295,7 +324,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 			snprintf( path, sizeof( path ) - 1, "%s/%s_lv", s_pBaseDir, directory );
 			path[sizeof( path ) - 1] = '\0';
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME" );
+			AddReadOnlyRuntimePath( path, "GAME" );
 		}
 
 		if ( BEnableAddonsFolder() )
@@ -303,7 +332,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 			snprintf( path, sizeof( path ) - 1, "%s/%s_addon", s_pBaseDir, directory );
 			path[sizeof( path ) - 1] = '\0';
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME" );
+			AddReadOnlyRuntimePath( path, "GAME" );
 		}
 
         BeginLanguageMount(directory, "GAME", false, highDefinition);
@@ -312,7 +341,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 			snprintf( path, sizeof( path ) - 1, "%s/%s_%s", s_pBaseDir, directory, language );
 			path[sizeof( path ) - 1] = '\0';
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME" );
+			AddReadOnlyRuntimePath( path, "GAME" );
 
 			if ( !COM_CheckParm( "-steam" ) )
 			{
@@ -325,7 +354,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 					snprintf( path, sizeof( path ) - 1, "%s\\localization\\%s_%s", baseDirectory, directory, language );
 					path[sizeof( path ) - 1] = '\0';
 					COM_FixSlashes( path );
-					g_pFileSystem->AddSearchPathNoWrite( path, "GAME" );
+					AddReadOnlyRuntimePath( path, "GAME" );
 				}
 			}
 		}
@@ -336,7 +365,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 			snprintf( path, sizeof( path ) - 1, "%s/%s_hd", s_pBaseDir, directory );
 			path[sizeof( path ) - 1] = '\0';
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME" );
+			AddReadOnlyRuntimePath( path, "GAME" );
 		}
 
 		snprintf( path, sizeof( path ) - 1, "%s/%s", s_pBaseDir, directory );
@@ -352,7 +381,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 		path[sizeof( path ) - 1] = '\0';
 		COM_FixSlashes( path );
 		MountUserData( downloads.c_str(), "GAMEDOWNLOAD" );
-		AddRuntimeSearchPath( path, "GAMEDOWNLOAD" );
+		AddDownloadSearchPath( path );
 
 		CheckLiblistForFallbackDir( directory, localized, language, bLowViolenceBuild );
 	}
@@ -364,7 +393,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 			snprintf( path, sizeof( path ) - 1, "%s/%s_lv", s_pBaseDir, defaultDirectory );
 			path[sizeof( path ) - 1] = '\0';
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "DEFAULTGAME" );
+			AddReadOnlyRuntimePath( path, "DEFAULTGAME" );
 		}
 
 		if ( BEnableAddonsFolder() )
@@ -372,14 +401,14 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 			snprintf( path, sizeof( path ) - 1, "%s/%s_addon", s_pBaseDir, defaultDirectory );
 			path[sizeof( path ) - 1] = '\0';
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "DEFAULTGAME" );
+			AddReadOnlyRuntimePath( path, "DEFAULTGAME" );
 		}
 
         BeginLanguageMount(defaultDirectory, "DEFAULTGAME", false, highDefinition);
 		snprintf( path, sizeof( path ) - 1, "%s/%s_%s", s_pBaseDir, defaultDirectory, language );
 		path[sizeof( path ) - 1] = '\0';
 		COM_FixSlashes( path );
-		g_pFileSystem->AddSearchPathNoWrite( path, "DEFAULTGAME" );
+		AddReadOnlyRuntimePath( path, "DEFAULTGAME" );
 
 		if ( !COM_CheckParm( "-steam" ) )
 		{
@@ -392,7 +421,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 				snprintf( path, sizeof( path ) - 1, "%s\\localization\\%s_%s", baseDirectory, defaultDirectory, language );
 				path[sizeof( path ) - 1] = '\0';
 				COM_FixSlashes( path );
-				g_pFileSystem->AddSearchPathNoWrite( path, "DEFAULTGAME" );
+				AddReadOnlyRuntimePath( path, "DEFAULTGAME" );
 			}
 		}
 	}
@@ -409,7 +438,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 		snprintf( path, sizeof( path ) - 1, "%s/%s_hd", s_pBaseDir, defaultDirectory );
 		path[sizeof( path ) - 1] = '\0';
 		COM_FixSlashes( path );
-		g_pFileSystem->AddSearchPathNoWrite( path, "DEFAULTGAME" );
+		AddReadOnlyRuntimePath( path, "DEFAULTGAME" );
 	}
 
 	snprintf( path, sizeof( path ) - 1, "%s", s_pBaseDir );
@@ -421,7 +450,7 @@ int FileSystem_SetGameDirectory( const char* defaultDirectory, const char* gameD
 	snprintf( path, sizeof( path ) - 1, "%s/%s", s_pBaseDir, defaultDirectory );
 	path[sizeof( path ) - 1] = '\0';
 	COM_FixSlashes( path );
-	g_pFileSystem->AddSearchPathNoWrite( path, "DEFAULTGAME" );
+	AddReadOnlyRuntimePath( path, "DEFAULTGAME" );
 
 	snprintf( path, sizeof( path ) - 1, "%s/platform", s_pBaseDir );
 	path[sizeof( path ) - 1] = '\0';
@@ -494,7 +523,7 @@ void CheckLiblistForFallbackDir( const char* pGameDir, bool bLanguage, const cha
 			snprintf( path, sizeof( path ) - 1, "%s/%s_lv", s_pBaseDir, fallback );
 			path[sizeof( path ) - 1] = 0;
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME_FALLBACK" );
+			AddReadOnlyRuntimePath( path, "GAME_FALLBACK" );
 		}
 
 		if ( BEnableAddonsFolder() )
@@ -502,7 +531,7 @@ void CheckLiblistForFallbackDir( const char* pGameDir, bool bLanguage, const cha
 			snprintf( path, sizeof( path ) - 1, "%s/%s_addon", s_pBaseDir, fallback );
 			path[sizeof( path ) - 1] = 0;
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME_FALLBACK" );
+			AddReadOnlyRuntimePath( path, "GAME_FALLBACK" );
 		}
 
         BeginLanguageMount(fallback, "GAME_FALLBACK", RuntimeWritable(), BEnabledHDAddon());
@@ -536,7 +565,7 @@ void CheckLiblistForFallbackDir( const char* pGameDir, bool bLanguage, const cha
 			snprintf( path, sizeof( path ) - 1, "%s/%s_hd", s_pBaseDir, fallback );
 			path[sizeof( path ) - 1] = 0;
 			COM_FixSlashes( path );
-			g_pFileSystem->AddSearchPathNoWrite( path, "GAME_FALLBACK" );
+			AddReadOnlyRuntimePath( path, "GAME_FALLBACK" );
 		}
 
 		snprintf( path, sizeof( path ) - 1, "%s/%s", s_pBaseDir, fallback );

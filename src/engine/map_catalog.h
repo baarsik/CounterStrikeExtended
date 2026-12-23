@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../common/game_data_directory.h"
 #include "../common/user_data_directory.h"
 #include "../public/cse_posix_crt.h"
 
@@ -63,6 +64,20 @@ inline bool IsGameMapPath(
             auto expected = userGameDirectory;
             expected += overlay;
             if (_stricmp(suffix, overlay) == 0 && IsSameMapDirectory(directory, expected)) {
+                return true;
+            }
+        }
+    }
+
+    // Imported game data has the same layout as the runtime, without downloads.
+    if (const char* gameData = cse::game_data::Directory()) {
+        const std::string languageOverlay = language.empty() ? std::string() : "_" + language;
+        const std::string GameDataSuffixes[] = {"", "_addon", "_hd", "_lv", languageOverlay};
+        const auto importedGameDirectory = NormalizedPath(std::string(gameData) + "/" + gameDirectoryName);
+        for (const auto& overlay : GameDataSuffixes) {
+            auto expected = importedGameDirectory;
+            expected += overlay;
+            if (_stricmp(suffix, overlay.c_str()) == 0 && IsSameMapDirectory(directory, expected)) {
                 return true;
             }
         }

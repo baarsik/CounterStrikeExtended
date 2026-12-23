@@ -25,7 +25,7 @@ Steam and CEF providers. A plain preset configure fills in each input it is not 
 | CMake variable | Default | Required input when set explicitly |
 | --- | --- | --- |
 | `CSE_NATIVE_THIRD_PARTY_PREFIX` | The bundled `src/external/installed/x64-windows-static-md`, `cse-arm64-macos` or `cse-x64-linux` prefix | Absolute path to the architecture-specific install prefix, containing both Release and Debug libraries |
-| `CSE_STEAM_PROVIDER_FILE` | Windows x64 and Linux x86-64: `steam_api64.dll` or `libsteam_api.so` downloaded from the pinned `ValveSoftware/source-sdk-2013` revision. macOS: `libsteam_api.dylib` from Half-Life in `~/Library/Application Support/Steam` | Absolute path to `steam_api64.dll` on Windows x64, `libsteam_api.so` on Linux x86-64 or `libsteam_api.dylib` on macOS, matching the [Steam pin](../tools/qualification/fixtures/steam/lock.json) |
+| `CSE_STEAM_PROVIDER_FILE` | Windows x64 and Linux x86-64: `steam_api64.dll` or `libsteam_api.so` downloaded from the pinned `ValveSoftware/source-sdk-2013` revision. macOS: `libsteam_api.dylib` from Half-Life in `~/Library/Application Support/Steam`, or the identical file downloaded from the pinned `rlabrecque/Steamworks.NET` revision | Absolute path to `steam_api64.dll` on Windows x64, `libsteam_api.so` on Linux x86-64 or `libsteam_api.dylib` on macOS, matching the [Steam pin](../tools/qualification/fixtures/steam/lock.json) |
 | `CEF_ROOT` | The pinned archive downloaded from the CEF build server and extracted | Absolute path to the extracted Windows x64 or macOS ARM64 distribution matching the [CEF pin](../tools/qualification/fixtures/cef/lock.json) |
 
 Downloads are checked against the pinned SHA-256 before use and kept in
@@ -143,6 +143,66 @@ Packaging steps must leave these five images unchanged, and should sign every ot
 with the same identity, since a hardened-runtime launcher only loads images from its own
 team. An empty identity, the default, keeps the linker's ad-hoc signatures and the ad-hoc
 browser host seals.
+
+## macOS app
+
+`tools/package_macos.py` turns a macOS runtime build into `Counter-Strike Extended.app`:
+
+```sh
+python3 tools/package_macos.py --output build/app
+```
+
+This app has ad-hoc signatures and is meant for the Mac that built it. For a release, use
+the build configured with an identity [above](#macos-code-signing), and pass the same
+identity. `--dmg` adds a disk image, and `--notary-profile` names a keychain profile made
+with `xcrun notarytool store-credentials`:
+
+```sh
+python3 tools/package_macos.py --build-dir build/signed-release --output build/app \
+  --identity "Developer ID Application: Example Name (TEAMID1234)" \
+  --notary-profile example-profile --dmg
+```
+
+The script packages only what the build produced: modules with known names, and other files
+whose contents match a file tracked by the repository or a generated translation. It stops at
+anything else, such as Steam's game files or files left by running the game from the build
+output, so add new assets to git first. It never replaces an existing app.
+
+### Build Installer action
+
+The manual **Build Installer** action builds the disk image on GitHub and attaches it to the
+run. With these repository secrets it signs and notarizes the app and the image:
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Base64 of a `.p12` file holding the Developer ID Application certificate and its private key |
+| `APPLE_CERTIFICATE_PASSWORD` | Password of the `.p12` file |
+| `APPLE_API_KEY` | Contents of an App Store Connect team API key (`.p8`) with the Developer role |
+| `APPLE_API_KEY_ID` | ID of that key |
+| `APPLE_API_ISSUER_ID` | Issuer ID shown above the list of team keys |
+
+Without any of them the artifact is named `Counter-Strike-Extended-unsigned`, and macOS warns
+about the app when it is opened. The action fails when only some are set.
+
+### Launch checks
+
+The app starts `CSEGameEntry`, which checks in this order that:
+
+1. the app's signature and files are intact;
+2. Steam is running and signed in;
+3. the account owns Counter-Strike, and Half-Life when started with `-game valve`;
+4. the imported game data matches its receipt (file list, sizes and dates).
+
+When all pass, it replaces itself with `runtime/hl`. Otherwise it shows `CSEGameSetup`, a
+window that explains the problem, imports or repairs the game data, and starts the game
+when everything is ready. The Steam check runs in a separate process that ends after
+10 seconds, because Steam's library can hang while Steam starts. Holding Option while the app opens offers another import.
+Arguments after `open -a "Counter-Strike Extended" --args` are passed to the game. A
+`CSE_GAME_DATA_DIR` set by the caller skips the game data check.
+
+Any change inside a packaged app breaks its seal, and the app then reports that it is
+damaged. This includes files that `hlds` or `hltv` write when run from inside the app, so run
+servers from a separate copy. While developing, run `Contents/Resources/runtime/hl` directly or package again.
 
 ## Presets and outputs
 
@@ -333,6 +393,23 @@ Steam app ID is passed through the `SteamAppId` environment variable instead of
 `steam_appid.txt`. A `CSE_USER_DATA_DIR` set by the caller takes precedence.
 Windows, the dedicated server and HLTV do not set the variable and keep writing
 beside the runtime.
+
+### macOS game data
+
+The app bundle holds no Valve maps, models or sounds. They are imported from the
+player's own Steam copy into `GameData/` in the user data directory, and
+`CSE_GAME_DATA_DIR` names that directory. The engine mounts its game folders
+read-only behind the matching runtime folders, so a file is looked up in user data,
+then the app, then the imported data. Native modules are never loaded from it. Without
+the variable nothing changes. To run a build output directly with the files of a Steam copy:
+
+```sh
+cd build/runtime-macos-arm64-release/runtime/Release
+CSE_GAME_DATA_DIR="$HOME/Library/Application Support/Steam/steamapps/common/Half-Life" \
+  SteamAppId=10 ./hl -game cstrike
+```
+
+`hlds` accepts the same variable.
 
 Required import/static libraries and `.exp` files stay under
 `build/<build-name>/lib/<Configuration>/<target>/`. Objects and incremental-link
