@@ -6,4 +6,12 @@
 #define ENGINE_BUILD_TIME "19:06:31"
 #endif
 
+constexpr char PROJECT_URL[] = "https://github.com/baarsik/CounterStrikeExtended";
+
 int		build_number();
+
+// The commit this engine was built from, with "-dirty" when it had local changes.
+const char* build_commit();
+
+// The day of the build in UTC, as YYYY-MM-DD.
+const char* build_date();

@@ -1,6 +1,8 @@
 # Authoritative CMake build definition; edit this file directly.
 cse_add_runtime(swds SHARED "swds")
 include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
+include("${CSE_ROOT}/cmake/BuildInfo.cmake")
+cse_build_info(swds)
 if(MSVC)
   target_compile_options(swds PRIVATE
     "$<$<COMPILE_LANGUAGE:C,CXX>:/W4>"

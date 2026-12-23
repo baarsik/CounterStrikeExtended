@@ -1,5 +1,6 @@
 #include "buildnum.h"
 #include "common.h"
+#include "cse_build_info.h"
 
 #include <cstdlib>
 
@@ -42,4 +43,14 @@ int build_number()
 	b -= 34995; // Oct 24 1996
 
 	return b;
+}
+
+const char* build_commit()
+{
+	return CSE_BUILD_COMMIT;
+}
+
+const char* build_date()
+{
+	return CSE_BUILD_DATE;
 }
