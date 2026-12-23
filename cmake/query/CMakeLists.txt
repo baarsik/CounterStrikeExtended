@@ -96,8 +96,9 @@ foreach(directory IN LISTS children)
     continue()
   endif()
   get_filename_component(target "${directory}" NAME)
-  if(target STREQUAL "csextended")
-    # The isolated AMXX package is not a game-relative runtime target.
+  if(target MATCHES "^(csextended|macos_app)$")
+    # The isolated AMXX package and the programs of the macOS app bundle are not
+    # game-relative runtime targets.
     continue()
   endif()
   if(target STREQUAL "cs_server" AND NOT (WIN32 OR (APPLE AND CSE_TARGET_ARCH STREQUAL arm64) OR

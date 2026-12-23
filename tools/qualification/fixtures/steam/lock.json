@@ -31,6 +31,11 @@
       "bytes": 609584,
       "sha256": "162b0c71e1e724582a884c95f2748cb20944a003e858c017dc6bdd10c18e1536"
     },
+    "mirror": {
+      "repository": "https://github.com/rlabrecque/Steamworks.NET",
+      "revision": "53d17180582752d7d8c9a757742da3a52dfc33d4",
+      "path": "com.rlabrecque.steamworks.net/Plugins/steam_api.bundle/Contents/MacOS/libsteam_api.dylib"
+    },
     "slice": "arm64",
     "signing_team": "MXGJJ98X76"
   },

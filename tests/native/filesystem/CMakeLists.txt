@@ -101,7 +101,7 @@ if(CSE_FILESYSTEM_SANITIZERS)
 endif()
 add_test(NAME filesystem-symbol-owners COMMAND filesystem_symbol_owner_tests)
 set(CSE_FILESYSTEM_CASE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/fixtures" CACHE PATH "Owned case-sensitive fixture root")
-foreach(scenario module search files bounds pack pack-malformed find case long handles unload-find user-data
+foreach(scenario module search files bounds pack pack-malformed find case long handles unload-find user-data game-data
     mount-lifecycle lifecycle)
   if(APPLE AND CSE_FILESYSTEM_SANITIZERS AND CSE_FILESYSTEM_SANITIZE_MODULE AND scenario STREQUAL lifecycle)
     # Apple ASan retains image-global registrations after dlclose. Keep the

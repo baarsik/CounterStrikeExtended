@@ -447,7 +447,12 @@ void CImageLabel::LoadImage(const char * pImageName)
 	{
 		// we didn't find a matching image file for this resolution
 		// try to load file resolution independent
+        loaded = vgui_LoadTGA(pImageName);
+	}
 
+    if ( loaded == NULL )
+	{
+		// The image is not in the game's search paths, so read it next to the runtime.
 		char sz[256];
         snprintf(sz, sizeof(sz), "%s/%s",gEngfuncs.pfnGetGameDirectory(), pImageName );
 		// BitmapTGA reads the whole stream while it is constructed, so the stream need not outlive it.

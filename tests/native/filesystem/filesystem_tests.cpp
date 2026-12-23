@@ -1,5 +1,6 @@
 #include "basefilesystem.h"
 #include "../public/native_module.h"
+#include "../../../src/common/game_data_directory.h"
 #include "../../../src/engine/map_catalog.h"
 
 #include <algorithm>
@@ -565,22 +566,28 @@ void TestUnloadFind(IFileSystem* filesystem, const std::filesystem::path& root) 
 }
 
 
-void SetUserDataDirectory(const std::filesystem::path& directory) {
+void SetEnvironment(const char* name, const std::string& value) {
 #if defined(_WIN32)
-    Require(_putenv_s(cse::user_data::EnvironmentVariable, directory.string().c_str()) == 0,
-        "set user data directory");
+    Require(_putenv_s(name, value.c_str()) == 0, "set environment variable");
 #else
-    Require(setenv(cse::user_data::EnvironmentVariable, directory.string().c_str(), 1) == 0,
-        "set user data directory");
+    Require(setenv(name, value.c_str(), 1) == 0, "set environment variable");
 #endif
 }
 
-void ClearUserDataDirectory() {
+void ClearEnvironment(const char* name) {
 #if defined(_WIN32)
-    Require(_putenv_s(cse::user_data::EnvironmentVariable, "") == 0, "clear user data directory");
+    Require(_putenv_s(name, "") == 0, "clear environment variable");
 #else
-    Require(unsetenv(cse::user_data::EnvironmentVariable) == 0, "clear user data directory");
+    Require(unsetenv(name) == 0, "clear environment variable");
 #endif
+}
+
+void SetUserDataDirectory(const std::filesystem::path& directory) {
+    SetEnvironment(cse::user_data::EnvironmentVariable, directory.string());
+}
+
+void ClearUserDataDirectory() {
+    ClearEnvironment(cse::user_data::EnvironmentVariable);
 }
 
 std::string ReadNative(const std::filesystem::path& path) {
@@ -669,6 +676,79 @@ void TestUserData(IFileSystem* filesystem, const std::filesystem::path& root) {
     Require(ReadNative(runtimeGame / "legacy.txt") == "legacy",
         "without user data a named read-only path keeps its legacy write target");
 }
+
+// Mirrors FileSystem_SetGameDirectory with user data and imported game data:
+// player files, then the runtime, then the read-only game data.
+void TestGameData(IFileSystem* filesystem, const std::filesystem::path& root) {
+    const auto runtime = root / "runtime";
+    const auto user = root / "user";
+    const auto data = root / "data";
+    const std::string base = runtime.string();
+    const auto counterpart = [&base](const std::filesystem::path& path) {
+        return std::filesystem::path(cse::game_data::Counterpart(path.string().c_str(), base.c_str()));
+    };
+    WriteFile(user / "cstrike/all.txt", "player");
+    WriteFile(runtime / "cstrike/all.txt", "app");
+    WriteFile(data / "cstrike/all.txt", "imported");
+    WriteFile(runtime / "cstrike/both.txt", "app");
+    WriteFile(data / "cstrike/both.txt", "imported");
+    WriteFile(data / "cstrike/only.txt", "imported");
+    WriteFile(data / "cstrike/plugin.dylib", "untrusted");
+    WriteFile(data / "valve/gfx/vgui/mouse.tga", "cursor");
+    WriteFile(root / "runtime-other/cstrike/x.txt", "x");
+
+    Require(cse::game_data::Directory() == nullptr, "game data is optional");
+    Require(counterpart(runtime / "cstrike").empty(), "no counterpart without game data");
+    SetEnvironment(cse::game_data::EnvironmentVariable, "relative/data");
+    Require(cse::game_data::Directory() == nullptr, "game data must be an absolute path");
+    SetEnvironment(cse::game_data::EnvironmentVariable, data.string());
+    SetUserDataDirectory(user);
+    Require(counterpart(runtime / "cstrike") == data / "cstrike", "game directory has a counterpart");
+    Require(std::filesystem::equivalent(counterpart(runtime), data), "base directory has a counterpart");
+    Require(counterpart("cstrike") == data / "cstrike", "runtime-relative path has a counterpart");
+    Require(counterpart(runtime / "cstrike_hd").empty(), "missing directory has no counterpart");
+    Require(counterpart(runtime / "cstrike/both.txt").empty(), "a file is not a mount");
+    Require(counterpart(root / "runtime-other/cstrike").empty(), "sibling of the runtime has no counterpart");
+    Require(counterpart(runtime / "../data/cstrike").empty(), "parent references have no counterpart");
+    Require(cse::game_data::Contains((data / "cstrike").string().c_str())
+        && !cse::game_data::Contains((root / "data-other").string().c_str()), "containment is per directory");
+
+    filesystem->AddSearchPath((user / "cstrike").string().c_str(), "GAME");
+    filesystem->AddSearchPathNoWrite((runtime / "cstrike").string().c_str(), "GAME");
+    filesystem->AddSearchPathNoWrite(counterpart(runtime / "cstrike").string().c_str(), "GAME");
+    filesystem->AddSearchPath(user.string().c_str(), "BASE");
+    filesystem->AddSearchPathNoWrite(base.c_str(), "BASE");
+    filesystem->AddSearchPathNoWrite(counterpart(runtime).string().c_str(), "BASE");
+    Require(Read(filesystem, "all.txt") == "player", "player files come first");
+    Require(Read(filesystem, "both.txt") == "app", "app files override imported data");
+    Require(Read(filesystem, "only.txt") == "imported", "imported data is readable");
+    Require(Read(filesystem, "valve/gfx/vgui/mouse.tga") == "cursor", "base-relative imported file is readable");
+    WriteVirtual(filesystem, "only.txt", "GAME", "edited");
+    Require(ReadNative(user / "cstrike/only.txt") == "edited", "editing imported data saves a player copy");
+    Require(ReadNative(data / "cstrike/only.txt") == "imported", "imported data stays unchanged");
+
+    constexpr std::size_t LocalPathBytes = 1024;
+    char localPath[LocalPathBytes] = {};
+    Require(filesystem->GetLocalPath("plugin.dylib", localPath, sizeof(localPath)) == nullptr,
+        "modules are never resolved from game data");
+    Require(filesystem->GetLocalPath("both.txt", localPath, sizeof(localPath)) != nullptr,
+        "ordinary files still resolve");
+
+    const auto listed = [&base](const std::filesystem::path& map) {
+        std::filesystem::create_directories(map.parent_path());
+        return cse::maps::IsGameMapPath(map.string().c_str(), base.c_str(), "cstrike", "russian");
+    };
+    Require(listed(data / "cstrike/maps/de_dust2.bsp"), "imported maps are listed");
+    Require(listed(data / "cstrike_hd/maps/hd.bsp"), "imported HD maps are listed");
+    Require(listed(data / "cstrike_russian/maps/ru.bsp"), "imported language maps are listed");
+    Require(!listed(data / "cstrike_downloads/maps/x.bsp"), "game data has no download directory");
+    Require(!listed(data / "valve/maps/x.bsp"), "maps of another game are not listed");
+    Require(listed(runtime / "cstrike/maps/app.bsp") && listed(user / "cstrike/maps/own.bsp"),
+        "runtime and player maps stay listed");
+    ClearEnvironment(cse::game_data::EnvironmentVariable);
+    Require(!listed(data / "cstrike/maps/de_dust2.bsp"), "imported maps need an active game data directory");
+    ClearUserDataDirectory();
+}
 }
 
 int main(int argc, char** argv) {
@@ -720,6 +800,8 @@ int main(int argc, char** argv) {
             TestUnloadFind(module.filesystem, root);
         } else if (scenario == "user-data") {
             TestUserData(module.filesystem, root);
+        } else if (scenario == "game-data") {
+            TestGameData(module.filesystem, root);
         } else {
             Require(false, "unknown filesystem scenario");
         }

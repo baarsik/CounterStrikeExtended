@@ -7,6 +7,7 @@
 
 #include "basefilesystem.h"
 #include "localized_filesystem.h"
+#include "../common/game_data_directory.h"
 #include "../common/user_data_directory.h"
 
 #include <ctype.h>
@@ -1027,7 +1028,8 @@ const char* CBaseFileSystem::GetLocalPath( const char* pFileName, char* pLocalPa
 	for ( int i = 0; i < m_SearchPaths.Count(); i++ )
 	{
 		if ( bDisableUnsafePaths && ( strstr( m_SearchPaths[i].m_Path.String(), "_downloads" )
-			|| cse::user_data::Contains( m_SearchPaths[i].m_Path.String() ) ) )
+			|| cse::user_data::Contains( m_SearchPaths[i].m_Path.String() )
+			|| cse::game_data::Contains( m_SearchPaths[i].m_Path.String() ) ) )
 			continue;
 
 		if ( m_SearchPaths[i].m_bIsPackFile )

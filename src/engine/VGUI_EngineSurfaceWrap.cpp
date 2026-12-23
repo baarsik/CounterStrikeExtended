@@ -21,6 +21,7 @@
 
 #include "IEngineSurface.h"
 #include "cvar.h"
+#include "filesystem.h"
 #include "igame.h"
 #include "ivideomode.h"
 #include "vid.h"
@@ -172,7 +173,12 @@ EngineSurfaceWrap::EngineSurfaceWrap(vgui::Panel *embeddedPanel, IEngineSurface 
     ++staticContextCount;
 #endif
 
-    vgui::FileInputStream *stream = new vgui::FileInputStream("valve/gfx/vgui/mouse.tga", false);
+    // The cursor may be in the runtime or in separate game data.
+    constexpr char CursorImage[] = "valve/gfx/vgui/mouse.tga";
+    constexpr int LocalPathBytes = 4096;
+    char localPath[LocalPathBytes];
+    const char *cursorPath = FS_GetLocalPath(CursorImage, localPath, sizeof(localPath)) ? localPath : CursorImage;
+    vgui::FileInputStream *stream = new vgui::FileInputStream(cursorPath, false);
     _mouseBitmap = new vgui::BitmapTGA(stream, true);
     stream->close();
     ::operator delete(stream);

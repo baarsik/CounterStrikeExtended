@@ -66,7 +66,6 @@ inline std::string Path(const char* relative) {
     return path;
 }
 
-// Reports whether an absolute path lies inside the user data directory.
 inline char ComparablePathCharacter(char character) {
     if (IsSeparator(character)) {
         return '/';
@@ -79,8 +78,8 @@ inline char ComparablePathCharacter(char character) {
 #endif
 }
 
-inline bool Contains(const char* path) {
-    const char* directory = Directory();
+// Reports whether an absolute path is a directory or lies inside it.
+inline bool IsInside(const char* directory, const char* path) {
     if (!directory || !path) {
         return false;
     }
@@ -95,6 +94,11 @@ inline bool Contains(const char* path) {
         }
     }
     return path[length] == '\0' || IsSeparator(path[length]);
+}
+
+// Reports whether an absolute path lies inside the user data directory.
+inline bool Contains(const char* path) {
+    return IsInside(Directory(), path);
 }
 
 inline bool MakeDirectory(const std::string& path) {

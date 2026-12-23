@@ -4,7 +4,8 @@ include_guard(GLOBAL)
 #   CSE_NATIVE_THIRD_PARTY_PREFIX  the bundled pinned dependency prefix under src/external/installed
 #   CSE_STEAM_PROVIDER_FILE        Windows/Linux x64: the pinned steam_api64.dll or libsteam_api.so,
 #                                  downloaded and hash-checked;
-#                                  macOS: libsteam_api.dylib from the local Steam Half-Life install
+#                                  macOS: libsteam_api.dylib from the local Steam Half-Life install,
+#                                  or the same file downloaded and hash-checked
 #   CEF_ROOT                       the pinned CEF distribution, downloaded, hash-checked and extracted
 # A value passed on the command line is used unchanged, and every provider is still verified by the
 # existing pins wherever it came from. A value chosen here is chosen again on every configure, so a pin
@@ -109,6 +110,16 @@ function(_cse_default_dependency_prefix)
   endif()
 endfunction()
 
+# Downloads a pinned Steam API library from a GitHub repository and returns its cached path.
+function(_cse_download_steam_provider profile repository revision path sha256 result)
+  string(REPLACE "https://github.com/" "https://raw.githubusercontent.com/" raw "${repository}")
+  get_filename_component(name "${path}" NAME)
+  set(directory "${CSE_PROVIDER_CACHE_DIR}/steam/${profile}")
+  file(MAKE_DIRECTORY "${directory}")
+  _cse_download_pinned("${raw}/${revision}/${path}" "${directory}/${name}" "${sha256}" "pinned Steam API ${name}")
+  set(${result} "${directory}/${name}" PARENT_SCOPE)
+endfunction()
+
 function(_cse_default_steam_provider)
   _cse_provider_is_explicit(CSE_STEAM_PROVIDER_FILE explicit)
   if(explicit)
@@ -122,14 +133,10 @@ function(_cse_default_steam_provider)
     string(JSON revision GET "${lock}" ${profile} revision)
     string(JSON path GET "${lock}" ${profile} runtime path)
     string(JSON sha256 GET "${lock}" ${profile} runtime sha256)
-    string(REPLACE "https://github.com/" "https://raw.githubusercontent.com/" raw "${repository}")
-    get_filename_component(name "${path}" NAME)
-    set(destination "${CSE_PROVIDER_CACHE_DIR}/steam/${profile}/${name}")
-    file(MAKE_DIRECTORY "${CSE_PROVIDER_CACHE_DIR}/steam/${profile}")
-    _cse_download_pinned("${raw}/${revision}/${path}" "${destination}" "${sha256}" "pinned Steam API ${name}")
+    _cse_download_steam_provider(${profile} "${repository}" "${revision}" "${path}" "${sha256}" destination)
   elseif(CSE_TARGET_OS STREQUAL macos AND CSE_TARGET_ARCH STREQUAL arm64)
     string(JSON sha256 GET "${lock}" macos_arm64 runtime sha256)
-    # Valve does not publish this build; it ships with Half-Life in Steam.
+    # Valve ships this build with Half-Life in Steam and does not publish it in a repository.
     set(candidates
       "$ENV{HOME}/Library/Application Support/Steam/steamapps/common/Half-Life/libsteam_api.dylib")
     set(destination "")
@@ -144,9 +151,11 @@ function(_cse_default_steam_provider)
       endif()
     endforeach()
     if(NOT destination)
-      message(FATAL_ERROR "Install Half-Life with Steam, "
-        "or pass -DCSE_STEAM_PROVIDER_FILE=/absolute/libsteam_api.dylib "
-        "(the pinned build ships with Half-Life; see tools/qualification/fixtures/steam/lock.json)")
+      # Steamworks.NET redistributes the identical file, so a machine without Half-Life can build too.
+      string(JSON repository GET "${lock}" macos_arm64 mirror repository)
+      string(JSON revision GET "${lock}" macos_arm64 mirror revision)
+      string(JSON path GET "${lock}" macos_arm64 mirror path)
+      _cse_download_steam_provider(macos_arm64 "${repository}" "${revision}" "${path}" "${sha256}" destination)
     endif()
   else()
     return()
