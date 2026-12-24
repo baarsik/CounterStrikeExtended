@@ -64,6 +64,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/gl_vidnt.cpp"
   "${CSE_SDK_DIR}/engine/gl_warp.cpp"
   "${CSE_SDK_DIR}/engine/hashpak.cpp"
+  "${CSE_SDK_DIR}/engine/headless.cpp"
   "${CSE_SDK_DIR}/engine/host.cpp"
   "${CSE_SDK_DIR}/engine/host_cmd.cpp"
   "${CSE_SDK_DIR}/engine/hud.cpp"
@@ -243,6 +244,8 @@ if(APPLE)
   cse_link_native_voice_mixer(hw_engine)
 endif()
 if(APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/headless_mac.mm")
+  set_property(SOURCE "${CSE_SDK_DIR}/engine/headless_mac.mm" APPEND PROPERTY COMPILE_OPTIONS -fobjc-arc)
   target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/VGui1NativeRuntime.cpp")
   target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/VGui1NativeAtlas.cpp")
   target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/VGui1NativeFontSelection.cpp")

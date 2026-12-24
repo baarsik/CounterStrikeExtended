@@ -22,6 +22,7 @@
 #include "IEngineSurface.h"
 #include "cvar.h"
 #include "filesystem.h"
+#include "headless.h"
 #include "igame.h"
 #include "ivideomode.h"
 #include "vid.h"
@@ -571,7 +572,7 @@ void EngineSurfaceWrap::setCursor(vgui::Cursor *cursor) {
         cse::NativeCursorTransaction transaction;
         if (mouseWindow.Begin(window, cse::NativeCursorOwner::VGui1, s_bCursorVisible, useRawInput, transaction)) {
 #if defined(_WIN32)
-            if (wasVisible && !s_bCursorVisible && BUsesSDLInput() == 0) {
+            if (wasVisible && !s_bCursorVisible && BUsesSDLInput() == 0 && !cse::headless::Enabled()) {
                 int windowWidth = 0;
                 int windowHeight = 0;
                 SDL_GetWindowSize(window, &windowWidth, &windowHeight);
@@ -603,7 +604,7 @@ void EngineSurfaceWrap::setCursor(vgui::Cursor *cursor) {
         cse::ApplyCursorVisibility(window, s_bCursorVisible, useRawInput);
 
 #if defined(_WIN32)
-        if (wasVisible && !s_bCursorVisible && BUsesSDLInput() == 0) {
+        if (wasVisible && !s_bCursorVisible && BUsesSDLInput() == 0 && !cse::headless::Enabled()) {
             int windowWidth = 0;
             int windowHeight = 0;
             SDL_GetWindowSize(window, &windowWidth, &windowHeight);

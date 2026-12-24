@@ -138,6 +138,7 @@ if(MSVC)
     "${CSE_SDK_DIR}/engine/gl_vidnt.cpp"
     "${CSE_SDK_DIR}/engine/gl_warp.cpp"
     "${CSE_SDK_DIR}/engine/hashpak.cpp"
+    "${CSE_SDK_DIR}/engine/headless.cpp"
     "${CSE_SDK_DIR}/engine/host.cpp"
     "${CSE_SDK_DIR}/engine/host_cmd.cpp"
     "${CSE_SDK_DIR}/engine/hud.cpp"

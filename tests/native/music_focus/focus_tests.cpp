@@ -1,6 +1,7 @@
 #include "cd.h"
 #include "thread.h"
 #include "../../../src/common/sdl3_policy.h"
+#include "../headless/disabled.cpp"
 #include <atomic>
 #include <chrono>
 #include <cstdarg>

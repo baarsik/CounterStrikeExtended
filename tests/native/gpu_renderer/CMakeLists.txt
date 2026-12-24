@@ -127,7 +127,8 @@ add_library(gpu_session STATIC
   "${native}/radar_renderer_gpu.cpp"
   "${native}/radar_renderer_gpu_resources.cpp"
   "${native}/radar_renderer_gpu_blur.cpp"
-  "${native}/radar_renderer_gpu_nightvision.cpp")
+  "${native}/radar_renderer_gpu_nightvision.cpp"
+  "${CSE_ROOT}/tests/native/headless/disabled.cpp")
 target_include_directories(gpu_session PUBLIC "${native}")
 # The night vision passes read the shared policy, which includes the public night vision interface.
 target_include_directories(gpu_session PRIVATE "${CSE_ROOT}/src/public")

@@ -1,3 +1,4 @@
+#include "../headless/disabled.cpp"
 #include "native_mouse_window.h"
 #include "sdl3_native_mouse_bridge.h"
 #include <cmath>

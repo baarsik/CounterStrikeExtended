@@ -9,6 +9,7 @@
 #include "VGui1NativeRuntime.h"
 #endif
 #include "../common/sdl3_input.h"
+#include "headless.h"
 #if defined(__APPLE__) && INTPTR_MAX > INT32_MAX
 #include "../common/sdl3_native_mouse_bridge.h"
 #endif
@@ -1480,6 +1481,17 @@ void SDL_SetAttributes( bool tryNewCtx )
 	}
 }
 
+// Stops a -headless start that nobody could control, or whose image could not be read.
+static void RequireHeadlessStart(bool openGL) {
+    const int parameter = COM_CheckParm("-automation");
+    const bool automation = parameter > 0 && parameter + 1 < com_argc && com_argv[parameter + 1] &&
+        com_argv[parameter + 1][0] != '-';
+    const std::string problem = cse::headless::StartupProblem({cse::headless::Enabled(), automation, openGL});
+    if (!problem.empty()) {
+        Sys_Error("%s", problem.c_str());
+    }
+}
+
 namespace {
 constexpr int kStartupWindowWidth = 640;
 constexpr int kStartupWindowHeight = 480;
@@ -1558,6 +1570,9 @@ void SetGameWindowIcon(SDL_Window* window) {
 }
 
 void ShowGameWindow(SDL_Window* window) {
+    if (cse::headless::Enabled() && !cse::headless::Shown()) {
+        return;
+    }
     SDL_ShowWindow(window);
     SDL_StartTextInput(window);
 }
@@ -1753,6 +1768,11 @@ bool CGame::CreateGameWindow() {
         Sys_Error("SDL keyboard configuration failed: %s", SDL_GetError());
     }
     s_wheelMotion.Reset();
+    const bool headless = cse::headless::Enabled();
+    if (headless) {
+        const auto candidates = SelectRenderers();
+        RequireHeadlessStart(candidates.count > 0 && candidates.order[0] == cse::render::Backend::OpenGL);
+    }
     if (COM_CheckParm("-noontop")) {
         SDL_SetHint("SDL_ALLOW_TOPMOST", "0");
     }
@@ -1760,7 +1780,8 @@ bool CGame::CreateGameWindow() {
     SDL_SetHint("SDL_VIDEO_X11_XRANDR", "1");
     SDL_SetHint("SDL_VIDEO_X11_XVIDMODE", "1");
 #endif
-    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+    // The client polls gamepads, so filtering their events would not be enough for a headless game.
+    if (!SDL_InitSubSystem(headless ? SDL_INIT_VIDEO : SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         Sys_Error("SDL initialization failed: %s", SDL_GetError());
     }
 
@@ -1769,6 +1790,8 @@ bool CGame::CreateGameWindow() {
     GetWindowNameFromGameDir(gameWindowName, sizeof(gameWindowName));
 
     const GameWindow opened = OpenGameWindow(gameWindowName);
+    // Automatic selection can fall back to OpenGL.
+    RequireHeadlessStart(!cse::render::UsingGpu());
     m_hSDLWindow = opened.window;
     m_hSDLGLContext = opened.context;
     m_bLegacyRender = opened.legacyRender;
@@ -1815,6 +1838,10 @@ void CGame::ClearScreen() {
 
 void CGame::AppActivate( bool fActive )
 {
+    // A headless game always counts as active, whatever has the focus.
+    if (cse::headless::Enabled()) {
+        return;
+    }
 	if ( fActive )
 	{
 		std::fprintf( stderr, "AppActive: active\n" );
@@ -1895,6 +1922,9 @@ void CGame::SleepUntilInput(int time) {
 #endif
 
     do {
+        if (cse::headless::Enabled() && cse::headless::IsInputEvent(ev.type)) {
+            continue;
+        }
 #if defined(__APPLE__) && INTPTR_MAX > INT32_MAX
         cse::RefreshNativeMouseCapture();
         if (!cse::NativeMouseWindowState().CaptureAllowed()) {
@@ -2067,6 +2097,9 @@ void CGame::UpdateWindowMetrics() {
 
 #if defined(__APPLE__) && INTPTR_MAX > INT32_MAX
 bool cse::RefreshNativeMouseCapture() {
+    if (cse::headless::Enabled()) {
+        return false;
+    }
     const bool activeApp = game && game->IsActiveApp();
     const bool gameplayContext = activeApp && key_dest == key_game && !con_forcedup &&
                                  !VGuiWrap2_IsGameUIVisible() && !VGuiWrap2_IsConsoleVisible();
@@ -2086,8 +2119,9 @@ bool cse::RefreshNativeMouseCapture() {
 }
 
 bool cse::RefreshNativeGameplayShortcuts() {
-    const bool gameplayKeyboard = game && game->IsActiveApp() && key_dest == key_game && !con_forcedup &&
-                                  !VGuiWrap2_IsGameUIVisible() && !VGuiWrap2_IsConsoleVisible();
+    const bool gameplayKeyboard = !cse::headless::Enabled() && game && game->IsActiveApp() &&
+                                  key_dest == key_game && !con_forcedup && !VGuiWrap2_IsGameUIVisible() &&
+                                  !VGuiWrap2_IsConsoleVisible();
     return NativeMouseWindowState().RefreshGameplayShortcuts(gameplayKeyboard);
 }
 #endif

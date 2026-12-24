@@ -85,6 +85,7 @@ extern "C" void VideoMode_SwitchMode(int, int windowed) {
 #endif
 #include "video_platform.h"
 #include "../common/display_preference.h"
+#include "headless.h"
 #include "buildslave_assert.h"
 #define ASSERT_FILE BUILDSLAVE_PATH(L"engine\\sys_getmodes.cpp")
 #if !defined(_WIN32)
@@ -187,7 +188,13 @@ void VideoMode_Create()
 	else if ( COM_CheckParm( "-full" ) || COM_CheckParm( "-fullscreen" ) )
 		windowed = false;
 
-	registry->WriteInt( "ScreenWindowed", windowed );
+    if (cse::headless::Enabled()) {
+        // The video mode's constructor starts SDL's video subsystem, which decides whether the app enters the Dock.
+        cse::headless::PrepareProcess();
+        windowed = true;
+    } else {
+        registry->WriteInt("ScreenWindowed", windowed);
+    }
 
 	gD3DMode = 0;
 
@@ -661,7 +668,9 @@ void CVideoMode_OpenGL::RestoreVideo()
 		return;
 
 	AdjustWindowForMode();
-	SDL_ShowWindow( (SDL_Window*)game->GetMainWindow() );
+    if (!cse::headless::Enabled() || cse::headless::Shown()) {
+        SDL_ShowWindow(reinterpret_cast<SDL_Window*>(game->GetMainWindow()));
+    }
 }
 
 void CVideoMode_OpenGL::ReleaseVideo()

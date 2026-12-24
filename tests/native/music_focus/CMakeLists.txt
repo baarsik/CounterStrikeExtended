@@ -18,6 +18,7 @@ option(CSE_MUSIC_SANITIZERS "Instrument actual controller bodies and real CD wor
 foreach(owner software hardware)
     add_executable(music_focus_${owner} focus_tests.cpp "${CSE_MUSIC_SOURCE_ROOT}/src/engine/thread.cpp")
     target_include_directories(music_focus_${owner} PRIVATE "${CSE_MUSIC_SOURCE_ROOT}/src/engine"
+        "${CSE_ROOT}/src/external/SDL3/include"
         "${CMAKE_CURRENT_BINARY_DIR}/actual")
     set_target_properties(music_focus_${owner} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
     target_compile_options(music_focus_${owner} PRIVATE -Wall -Wextra -Werror)

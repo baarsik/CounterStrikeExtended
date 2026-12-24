@@ -1,6 +1,7 @@
 #include "render/backend.h"
 #include "common.h"
 #include "filesystem.h"
+#include "headless.h"
 #include "server.h"
 #include "sys.h"
 #include "modinfo.h"
@@ -899,7 +900,11 @@ extern SDL_Window** pmainwindow;
 	}
 	SDL_Window* window = pmainwindow ? *pmainwindow : nullptr;
     Sys_Printf( const_cast<char*>( "%s" ), text );
-	SDL_ShowSimpleMessageBox( SDL_MESSAGEBOX_ERROR, "Fatal Error", text, window );
+    if (cse::headless::Enabled()) {
+        std::fprintf(stderr, "Fatal Error: %s\n", text);
+    } else {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Fatal Error", text, window);
+    }
 	VideoMode_IsWindowed();
 #if defined( _WIN32 ) && ( defined( SWDS_DLL ) || defined( HL25_HW_ENGINE ) )
 	_exit( SYSTEM_ERROR_EXIT );

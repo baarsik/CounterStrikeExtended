@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../common/sdl3_input.h"
+#include "headless.h"
 #include "ivideomode.h"
 #include "vid.h"
 #include <cmath>
@@ -42,11 +43,17 @@ inline void WindowToEngineMousePosition(SDL_Window *window, float windowX, float
 inline void GetEngineMousePosition(SDL_Window *window, int *x, int *y) {
     float windowX = 0.0f;
     float windowY = 0.0f;
-    SDL_GetMouseState(&windowX, &windowY);
+    // SDL tracks the real mouse over a shown window even when nobody reads its events.
+    if (!headless::Enabled()) {
+        SDL_GetMouseState(&windowX, &windowY);
+    }
     WindowToEngineMousePosition(window, windowX, windowY, *x, *y);
 }
 
 inline void WarpEngineMousePosition(SDL_Window *window, int x, int y) {
+    if (headless::Enabled()) {
+        return;
+    }
     const MouseCoordinateSpace space = GetMouseCoordinateSpace(window);
     SDL_WarpMouseInWindow(window, RenderToWindowCoordinate(x, space.windowWidth, space.renderWidth, space.aspectX),
                           RenderToWindowCoordinate(y, space.windowHeight, space.renderHeight, space.aspectY));

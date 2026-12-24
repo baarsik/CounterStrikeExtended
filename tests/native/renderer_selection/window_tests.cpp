@@ -2,6 +2,7 @@
 // one of them has no driver, its attempt fails for real and the fallback is exercised for real.
 #include "backend.h"
 #include "../../../src/common/renderer_choice.h"
+#include "../../../src/engine/headless.h"
 #include "../gpu_renderer/test_support.h"
 #include "gl_slots.h"
 #include <SDL3/SDL.h>
