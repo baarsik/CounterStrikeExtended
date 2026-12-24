@@ -67,7 +67,7 @@ $ python3 tools/playtest.py menu vgui_clik
 error: vgui_clik: the game gave no result; is the command name right?
 ```
 
-`run` refuses `vgui_*` and `auto_*` commands, because it could not tell whether they worked: use `menu`, `screenshot`, `show` or `hide`. A config file cannot check them either, whether `--config` names it or `run` executes it with `exec`: it succeeds when such a command in it fails.
+`run` refuses `vgui_*` and `auto_*` commands, because it could not tell whether they worked: use `menu`, `screenshot`, `show` or `hide`. A config file cannot check them either, whether `--config` names it or `run` executes it with `exec`: it succeeds when such a command in it fails. An alias cannot be checked: `run` of an alias that holds such a command succeeds in the same way. `menu` likewise refuses `vgui_then` before a `vgui_*` or `auto_*` command: send that command itself.
 
 A command that restarts the game, such as `_restart` or a video change that needs a restart, fails with `the game restarted and lost the command`. The session goes on. Wait until the menu is back, for example with `menu "vgui_waitfor GameMenu"`; a command sent while the game is still restarting can fail the same way.
 

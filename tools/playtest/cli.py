@@ -19,7 +19,7 @@ import threading
 import time
 import uuid
 
-from .protocol import REPORT_WAIT_SECONDS, send
+from .protocol import QUEUED_PREFIXES, REPORT_WAIT_SECONDS, send
 from .runtime import DATA_VARIABLE, PROGRAM_NAME, find_game_data, find_runtime
 from .selftest import ROOT_FOLDER, ROOT_VARIABLE, SESSIONS as SELFTEST_SESSIONS, run_selftest
 from .session import (CONSOLE_NAME, EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, LAUNCH_LOCK_SECONDS, POLL_SECONDS,
@@ -59,6 +59,7 @@ SIPS = '/usr/bin/sips'
 IMAGE_SUFFIXES = ('.webp', '.png')
 # The characters that the console skips before a command name.
 CONSOLE_SPACES = ''.join(map(chr, range(ord(' ') + 1)))
+CONSOLE_SPACE_RUN = re.compile(f'[{re.escape(CONSOLE_SPACES)}]+')
 BATCH_LINE = re.compile(r'(\S+)[ \t]*(.*)', re.DOTALL)
 
 
@@ -372,15 +373,37 @@ def _send_one(session, command):
     return send(session, [command], COMMAND_SECONDS, report_wait=REPORT_SECONDS)[0]
 
 
-def _refuse_queued(text):
-    """Refuses run for a vgui_ or auto_ command: its result would come after that of run, which would succeed."""
+def _queued_prefix(command):
+    """'vgui_' or 'auto_' when the command waits in the game's queue, and None for any other.
+
+    Its result comes after that of a command which runs it, so that one would succeed whatever came of it.
+    """
     # The name as the console reads it, as WaitsInQueue in the game does.
-    name = text.lstrip(CONSOLE_SPACES).removeprefix('"').lower()
-    if name.startswith('vgui_'):
+    name = command.lstrip(CONSOLE_SPACES).removeprefix('"').lower()
+    return next((prefix for prefix in QUEUED_PREFIXES if name.startswith(prefix)), None)
+
+
+def _refuse_queued(text):
+    """Refuses run for a vgui_ or auto_ command."""
+    prefix = _queued_prefix(text)
+    if prefix == 'vgui_':
         raise PlaytestError(f'run cannot tell whether a vgui_ command worked; use menu for {text!r}')
-    if name.startswith('auto_'):
+    if prefix == 'auto_':
         raise PlaytestError(f'run cannot tell whether an auto_ command worked; use screenshot, show or hide instead '
                             f'of {text!r}')
+
+
+def _refuse_queued_then(text):
+    """Refuses vgui_then for a vgui_ or auto_ command."""
+    name, *rest = CONSOLE_SPACE_RUN.split(text.lstrip(CONSOLE_SPACES), maxsplit=1)
+    if name.lower() != 'vgui_then' or not rest:
+        return
+    # The game takes one pair of quotes around the whole argument away.
+    prefix = _queued_prefix(rest[0].lstrip(CONSOLE_SPACES).removeprefix('"'))
+    if prefix:
+        advice = 'use menu' if prefix == 'vgui_' else 'use screenshot, show or hide'
+        raise PlaytestError(f'vgui_then cannot tell whether the {prefix} command in {text!r} worked; send the inner '
+                            f'command itself: {advice}')
 
 
 def _run(session, text):
@@ -398,6 +421,7 @@ def _run(session, text):
 def _menu(session, text):
     if not text.lstrip().lower().startswith('vgui_'):
         raise PlaytestError(f'menu takes a vgui_ command, such as "vgui_dump", not {text!r}')
+    _refuse_queued_then(text)
     lines = _send_one(session, text).lines
     return {'lines': lines}, ''.join(f'{line}\n' for line in lines)
 

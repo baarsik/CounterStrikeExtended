@@ -63,7 +63,7 @@ def picture(options):
 class Game:
     queued = frozenset(('auto_ping', 'auto_run', 'auto_split', 'auto_bytes', 'auto_fail', 'auto_stuck', 'auto_idle',
                         'auto_refused', 'auto_undeveloped', 'auto_screenshot', 'auto_window', 'vgui_cancel',
-                        'vgui_click', 'vgui_dump', 'vgui_fail', 'vgui_stuck', 'vgui_waitfor'))
+                        'vgui_click', 'vgui_dump', 'vgui_fail', 'vgui_stuck', 'vgui_then', 'vgui_waitfor'))
 
     def __init__(self, mode, directory):
         self.mode = mode
@@ -225,6 +225,9 @@ class Game:
             else:
                 self.options = self.options or argument == OPTIONS_COMMAND
                 self.line('[vgui] ok click ' + argument)
+        elif name == 'vgui_then':
+            # The game reports that the console command ran, whatever came of it.
+            self.line('[vgui] ok then ' + json.dumps(argument.strip().strip('"')))
         elif name == 'vgui_stuck':
             self.wait(LIFETIME_SECONDS)
         elif name == 'vgui_waitfor':

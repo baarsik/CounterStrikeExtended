@@ -435,6 +435,25 @@ class CommandTests(CliTestCase):
         # The restart is behind the next call.
         self.assertEqual(self.json(0, 'run', 'version')['output'], 'version')
 
+    def test_menu_refuses_queued_commands_after_vgui_then(self):
+        """Their results would come after the mark of menu, so a failure would pass for success."""
+        count = len(self.received())
+        for command in ('vgui_then vgui_click X', '  VGUI_Then  VGUI_Click X', 'vgui_then "vgui_click X"',
+                        'vgui_then\t"  vgui_click X"', 'vgui_then "vgui_click" X', 'vgui_then auto_window show',
+                        'vgui_then "auto_run vgui_click X"', 'vgui_then vgui_then vgui_click X'):
+            with self.subTest(command):
+                self.assertIn('send the inner command itself', self.json(1, 'menu', command)['error'])
+        self.assertIn('send the inner command itself', self.json(1, 'menu', 'vgui_then', 'vgui_click X')['error'])
+        report = self.json(1, 'batch', '-', stdin='run a\nmenu vgui_then vgui_click X\n')
+        self.assertEqual(report['line'], 2)
+        self.assertIn('send the inner command itself', report['error'])
+        self.assertEqual(self.received()[count:], ['auto_run a'])
+        # Plain console commands, also ones that only mention such a name, still go to the game.
+        for command in ('vgui_then echo vgui_click', 'vgui_then "map de_dust2"'):
+            with self.subTest(command):
+                self.assertTrue(self.json(0, 'menu', command)['lines'][0].startswith('ok then '))
+                self.assertEqual(self.received()[-1], command)
+
     def test_menu(self):
         output, _ = self.expect(0, 'menu', 'vgui_dump')
         self.assertEqual(output, '#1 Panel "root"\nok dump count=1\n')

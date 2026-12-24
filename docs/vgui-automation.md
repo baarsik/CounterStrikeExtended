@@ -44,7 +44,7 @@ Also with `-automation`:
 - The game writes `<dir>/heartbeat` once a second. Its modification time shows that frames still run.
 - `-automation-idle <seconds>` quits the game after that long with an empty queue and no new inbox file. `0`, the default, means never.
 
-`-headless` runs the client without showing its window. It keeps real input and the Dock icon away, needs the Metal renderer and refuses to connect to a public server. It works without `-automation`, but `auto_window` needs both.
+`-headless` runs the client without showing its window. It keeps real input and the Dock icon away, needs the Metal renderer and refuses to connect to a public server. It needs `-automation <dir>`: without it the game stops at start with `-headless needs -automation <dir>.`
 
 ## Start a game and join a team
 
@@ -163,12 +163,12 @@ Commands run in order, one input event per frame, so each click is handled befor
 - `vgui_waitfor <selector> [timeout=<seconds>] [gone]` waits until a visible element matches, or with `gone` until none does. The timeout is 10 seconds by default.
 - `vgui_then <command>` runs a console command when its turn comes, and the next step starts after it has run. It fails if the console command buffer is full.
 - `vgui_gameui show|hide` opens or closes the game menu, which the engine toggles with Escape outside VGUI.
-- `vgui_mark <token>` prints `ok mark <token>` when its turn comes.
+- `vgui_mark <token>` prints `mark <token>`, without `ok`, when its turn comes.
 - `vgui_cancel` empties the queue and releases any mouse buttons and keys that automation holds. It acts as soon as it is read, so send it in a batch of its own.
 
 When a command fails, the commands queued after it are skipped, because they were written expecting it to succeed. Marks still run, so a script that waits for its mark always gets an answer. Wait for the batch to finish before sending the next one, as the helper script does.
 
-Every command ends with one line that starts with `ok <verb>` or `fail <verb>: <reason>`, after any detail lines.
+Every command except `vgui_mark` ends with one line that starts with `ok <verb>` or `fail <verb>: <reason>`, after any detail lines.
 
 ## Limits
 
