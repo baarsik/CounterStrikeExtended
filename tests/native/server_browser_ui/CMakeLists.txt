@@ -79,6 +79,7 @@ target_include_directories(browser_loader_owner_tests PRIVATE
     "${sdk}/GameUI" "${sdk}/engine" "${sdk}/vgui2/src/public" "${sdk}/public")
 add_executable(browser_startup_hw_tests startup_owner_tests.cpp)
 target_compile_definitions(browser_startup_hw_tests PRIVATE CSE_TEST_HARDWARE=1)
+target_include_directories(browser_startup_hw_tests PRIVATE "${sdk}/external/SDL3/include")
 
 foreach(target browser_action_error_tests browser_retirement_owner_tests browser_loader_owner_tests
         browser_startup_hw_tests)

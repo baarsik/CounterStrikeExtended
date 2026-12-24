@@ -10,6 +10,8 @@
 #include "../sys.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -28,10 +30,14 @@
 namespace cse::automation {
 namespace {
 
-// Every line of the VGUI toolkit starts with this, so logs can be filtered for it.
+// Starts the lines of the VGUI toolkit, and those of the inbox and the queue, also when they concern auto_* commands.
 constexpr char VguiPrefix[] = "[vgui] ";
 // The results of auto_* commands.
 constexpr char AutoPrefix[] = "[auto] ";
+// The longest line, without its end, that reaches the console whole: Con_Printf formats into 4096 bytes.
+constexpr std::size_t MaxConsoleLineBytes = 4094;
+// Results are shortened to what qconsole.log takes as well, which formats into 1024 bytes.
+constexpr std::size_t MaxConsoleResultBytes = 1022;
 constexpr float RequiredDeveloperLevel = 1.0f;
 // Launch parameter naming the folder of the command inbox and the results log.
 constexpr char AutomationParameter[] = "-automation";
@@ -48,6 +54,8 @@ constexpr char ScreenshotExtension[] = ".webp";
 constexpr char ConsoleCommandDoneCommand[] = "_vgui_then_done";
 constexpr double InboxPollSeconds = 0.05;
 constexpr double HeartbeatSeconds = 1.0;
+// Room for any double printed with "%g".
+constexpr std::size_t SecondsTextBytes = 32;
 // Frames to wait before a screenshot, so that the image shows everything the commands before it did.
 constexpr int ScreenshotFrames = 2;
 // Console text kept for the result of one auto_run.
@@ -73,6 +81,8 @@ int g_commandsCompleted = 0;
 ClientHooks g_hooks{};
 double g_nextHeartbeat = 0.0;
 double g_idleLimitSeconds = 0.0;
+// Why the idle limit could not be read; reported once the results log is open.
+std::string g_idleProblem;
 std::optional<double> g_lastBatchTime;
 
 // A console command of auto_run and what it has printed.
@@ -87,12 +97,13 @@ std::weak_ptr<CommandRun> g_commandRun;
 // An automation line is being printed. It is not output of the running command.
 bool g_emitting = false;
 
-void EmitLine(const char* prefix, const std::string& line) {
+// Writes the whole line to the results log, and as much of it to the console as fits there with its end.
+void EmitLine(const std::string& line, std::size_t maxConsoleBytes) {
     g_emitting = true;
-    Con_Printf("%s%s\n", prefix, line.c_str());
+    Con_Printf("%s\n", Shortened(line, maxConsoleBytes).c_str());
     g_emitting = false;
     if (g_results) {
-        std::fprintf(g_results, "%s%s\n", prefix, line.c_str());
+        std::fprintf(g_results, "%s\n", line.c_str());
         std::fflush(g_results);
     }
 }
@@ -154,24 +165,39 @@ bool OpenResults() {
     }
     g_inboxPath = g_directory + "/" + InboxFileName;
     EmitVgui("automation inbox " + JsonQuote(g_inboxPath) + " results " + JsonQuote(resultsPath));
+    if (!g_idleProblem.empty()) {
+        EmitVgui("fail automation: " + g_idleProblem);
+    }
     return true;
 }
 
-// The value after a launch parameter. Empty when either is missing.
-std::string LaunchValue(const char* name) {
-    const int parameter = COM_CheckParm(name);
+// The value of -automation. Empty when it is missing.
+std::string AutomationDirectory() {
+    const int parameter = COM_CheckParm(AutomationParameter);
     if (parameter <= 0 || parameter + 1 >= com_argc || !com_argv[parameter + 1] || com_argv[parameter + 1][0] == '-') {
         return std::string();
     }
-    return com_argv[parameter + 1];
-}
-
-std::string AutomationDirectory() {
-    std::string directory = LaunchValue(AutomationParameter);
+    std::string directory = com_argv[parameter + 1];
     while (!directory.empty() && (directory.back() == '/' || directory.back() == '\\')) {
         directory.pop_back();
     }
     return directory;
+}
+
+void ReadIdleLimit() {
+    const int parameter = COM_CheckParm(IdleParameter);
+    if (parameter <= 0) {
+        return;
+    }
+    const std::string value = parameter + 1 < com_argc && com_argv[parameter + 1] ? com_argv[parameter + 1] : "";
+    char* end = nullptr;
+    const double seconds = std::strtod(value.c_str(), &end);
+    if (value.empty() || *end != '\0' || !std::isfinite(seconds) || seconds < 0.0) {
+        g_idleProblem = std::string(IdleParameter) + " needs a number of seconds, not " + JsonQuote(value) +
+                        "; the game will not quit when idle";
+        return;
+    }
+    g_idleLimitSeconds = seconds;
 }
 
 void PollInbox(double now) {
@@ -241,7 +267,9 @@ void CheckIdle(double now) {
         return;
     }
     if (AddConsoleText("quit\n")) {
-        Con_Printf("No automation commands for %g seconds; quitting.\n", g_idleLimitSeconds);
+        char seconds[SecondsTextBytes];
+        std::snprintf(seconds, sizeof(seconds), "%g", g_idleLimitSeconds);
+        EmitVgui(std::string("automation idle for ") + seconds + " seconds; quitting");
         g_idleLimitSeconds = 0.0;
     }
 }
@@ -310,24 +338,32 @@ bool IsScreenshotName(const std::string& name) {
     });
 }
 
+// The cause of a failed file operation. Never empty, also when the C library gives none.
+std::error_code LastFileError() {
+    return std::error_code(errno != 0 ? errno : EIO, std::generic_category());
+}
+
 // Writes under a temporary name first, so that a script never reads half a file.
-bool WriteWholeFile(const std::string& path, const std::vector<unsigned char>& content) {
+std::error_code WriteWholeFile(const std::string& path, const std::vector<unsigned char>& content) {
     const std::string staging = path + StagingSuffix;
     std::FILE* file = std::fopen(staging.c_str(), "wb");
     if (!file) {
-        return false;
+        return LastFileError();
     }
-    bool written = std::fwrite(content.data(), 1, content.size(), file) == content.size();
-    written = std::fclose(file) == 0 && written;
     std::error_code error;
-    if (written) {
+    if (std::fwrite(content.data(), 1, content.size(), file) != content.size()) {
+        error = LastFileError();
+    }
+    if (std::fclose(file) != 0 && !error) {
+        error = LastFileError();
+    }
+    if (!error) {
         std::filesystem::rename(staging, path, error);
     }
-    if (!written || error) {
+    if (error) {
         std::remove(staging.c_str());
-        return false;
     }
-    return true;
+    return error;
 }
 
 void ScreenshotCommand() {
@@ -357,8 +393,8 @@ void ScreenshotCommand() {
             return StepResult::Done;
         }
         const std::string path = g_directory + "/" + name;
-        if (!WriteWholeFile(path, webp)) {
-            EmitFail(verb, "cannot write " + path);
+        if (const std::error_code writeError = WriteWholeFile(path, webp)) {
+            EmitFail(verb, "cannot write " + path + ": " + writeError.message());
             return StepResult::Done;
         }
         EmitOk(verb, "{\"file\":" + JsonQuote(name) + ",\"width\":" + std::to_string(width) + ",\"height\":" +
@@ -432,7 +468,7 @@ void Init() {
     for (const CommandEntry& command : commands) {
         Cmd_AddCommandWithFlags(const_cast<char*>(command.name), command.function, CMD_FLAG_PRIVILEGED);
     }
-    g_idleLimitSeconds = std::atof(LaunchValue(IdleParameter).c_str());
+    ReadIdleLimit();
     OpenResults();
 }
 
@@ -469,15 +505,17 @@ bool DeveloperEnabled() {
 }
 
 void EmitVgui(const std::string& line) {
-    EmitLine(VguiPrefix, line);
+    EmitLine(VguiPrefix + line, MaxConsoleLineBytes);
 }
 
 void EmitOk(const std::string& verb, const std::string& json) {
-    EmitLine(AutoPrefix, "ok " + verb + " " + json);
+    EmitLine(AutoPrefix + ("ok " + verb + " " + json), MaxConsoleResultBytes);
 }
 
 void EmitFail(const std::string& verb, const std::string& reason) {
-    Queue().Fail([line = "fail " + verb + ": " + reason] { EmitLine(AutoPrefix, line); });
+    Queue().Fail([line = AutoPrefix + ("fail " + verb + ": " + reason)] {
+        EmitLine(line, MaxConsoleResultBytes);
+    });
 }
 
 void OnConsoleText(const char* text) {
@@ -490,7 +528,7 @@ void OnConsoleText(const char* text) {
     }
     run->output += text;
     if (run->output.size() > MaxCapturedBytes) {
-        run->output.resize(Utf8PrefixBytes(run->output, MaxCapturedBytes));
+        run->output.resize(WholeCharacterBytes(run->output, MaxCapturedBytes));
         run->truncated = true;
     }
 }

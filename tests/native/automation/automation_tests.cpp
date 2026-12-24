@@ -11,11 +11,12 @@
 
 namespace {
 using cse::automation::JsonQuote;
+using cse::automation::Shortened;
 using cse::automation::Runner;
 using cse::automation::Step;
 using cse::automation::StepQueue;
 using cse::automation::StepResult;
-using cse::automation::Utf8PrefixBytes;
+using cse::automation::WholeCharacterBytes;
 
 using Lines = std::vector<std::string>;
 
@@ -167,7 +168,13 @@ void TestJson() {
     Require(JsonQuote("\r\t") == "\"\\r\\t\"", "short escapes");
     Require(JsonQuote("abcdef", 3) == "\"abc...\"", "a limit cuts the text");
     Require(JsonQuote("aż", 2) == "\"a...\"", "a limit does not split a character");
-    Require(Utf8PrefixBytes("aż", 3) == 3 && Utf8PrefixBytes("aż", 2) == 1, "a prefix ends between characters");
+    Require(WholeCharacterBytes("aż", 3) == 3 && WholeCharacterBytes("aż", 2) == 1, "a cut is between characters");
+}
+
+void TestShortened() {
+    Require(Shortened("abcdef", 6) == "abcdef", "text that fits stays as it is");
+    Require(Shortened("abcdefg", 6) == "abc...", "longer text ends in dots and keeps to the limit");
+    Require(Shortened("abżdefg", 6) == "ab...", "the cut does not split a character");
 }
 
 }
@@ -180,5 +187,6 @@ int main() {
     TestQueuedParseFailure();
     TestCancel();
     TestJson();
+    TestShortened();
     return EXIT_SUCCESS;
 }

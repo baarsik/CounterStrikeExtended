@@ -7,8 +7,12 @@
 
 namespace cse::automation {
 
-// The size of the longest start of the text that has at most maxBytes bytes and does not cut a UTF-8 sequence in half.
-inline std::size_t Utf8PrefixBytes(const std::string& text, std::size_t maxBytes) {
+// Marks text that was cut.
+constexpr char CutMark[] = "...";
+
+// Where to cut text to at most maxBytes without splitting a UTF-8 sequence. Unlike cse::Utf8PrefixBytes, it does not
+// stop at invalid bytes, which console text can contain.
+inline std::size_t WholeCharacterBytes(const std::string& text, std::size_t maxBytes) {
     constexpr unsigned char ContinuationMask = 0xC0;
     constexpr unsigned char ContinuationTag = 0x80;
     std::size_t length = std::min(text.size(), maxBytes);
@@ -21,12 +25,21 @@ inline std::size_t Utf8PrefixBytes(const std::string& text, std::size_t maxBytes
     return length;
 }
 
-// Quotes text the way JSON does, so a line stays one line and can be parsed back. Text cut at maxBytes ends in "...".
+// The text, or its start with the cut mark when it is longer than maxBytes. The mark counts towards the limit.
+inline std::string Shortened(const std::string& text, std::size_t maxBytes) {
+    if (text.size() <= maxBytes) {
+        return text;
+    }
+    return text.substr(0, WholeCharacterBytes(text, maxBytes - (sizeof(CutMark) - 1))) + CutMark;
+}
+
+// Quotes text the way JSON does, so a line stays one line and can be parsed back. Text cut at maxBytes gets the cut
+// mark on top.
 inline std::string JsonQuote(const std::string& text, std::size_t maxBytes = std::string::npos) {
     constexpr unsigned char FirstPrintable = 0x20;
     // Room for the six-character JSON escape of a control character and its terminator.
     constexpr std::size_t EscapedCharacterBytes = 8;
-    const std::size_t length = Utf8PrefixBytes(text, maxBytes);
+    const std::size_t length = WholeCharacterBytes(text, maxBytes);
     std::string out = "\"";
     for (std::size_t index = 0; index < length; ++index) {
         const char character = text[index];
@@ -58,7 +71,7 @@ inline std::string JsonQuote(const std::string& text, std::size_t maxBytes = std
         }
     }
     if (length < text.size()) {
-        out += "...";
+        out += CutMark;
     }
     out += "\"";
     return out;
