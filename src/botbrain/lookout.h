@@ -12,8 +12,9 @@ namespace cse::botbrain {
 
 class World;
 
-// What a lookout knows of one moment: where the bot is and goes, where its
-// live teammates' eyes are and what its team knows of enemies.
+// What a lookout knows of one moment: where the bot, which no flash has
+// blinded, is and goes, where the eyes of its live teammates that can see are
+// and what its team knows of enemies.
 struct LookoutInput {
     int team = 0;
     float time = 0.0f;
@@ -51,6 +52,7 @@ struct ThreatWatchInput {
     // When the round's fighting started, negative when unknown.
     float roundStart = -1.0f;
     const bb_player_state *self = nullptr;
+    // Of live teammates that no flash has blinded.
     std::vector<Vec3> teammateEyes;
     // Places farther than this off the crosshair are not watched.
     float maxDegrees = 180.0f;
@@ -70,6 +72,10 @@ bool ThreatToWatch(const World &world, const ThreatWatchInput &input, float minS
 class Lookout {
 public:
     void Reset();
+
+    // Ends the watch of the current place, which does not count as checked for
+    // it: the bot can no longer see it. What was checked before stays so.
+    void Stop();
 
     // The point to look at now, false for none worth checking: the bot looks
     // where it would.

@@ -23,8 +23,9 @@ and 1,145,428 bytes) they record. Other maps retain the existing bot
 navigation-learning behavior. No BSPs or player models are bundled.
 
 `cstrike/botbrain/BotProfile.db` is CSE-authored and not an imported resource:
-profiles for bots run by the learned bot brain policy, which buy the weapons of
-the tournament demos it learned from. `docs/bot-brain.md` describes its use.
+optional profiles for bots run by the learned bot brain policy, which give them
+names and favourite weapons. Without it they buy only weapons the policy learned
+from as well. `docs/bot-brain.md` describes its use.
 
 `cstrike/botbrain/policy.bbmodel` is the CSE-trained default policy that the
 `bot_brain_model` cvar loads (SHA-256
@@ -47,6 +48,12 @@ counted from 638 to 860 player-view demos per map. The policy reads it to
 hold its crosshair where enemies show up. Each file fits only the Steam map
 version and the navigation file shipped beside it; on other maps the policy
 plays without one.
+
+`cstrike/maps/<map>.bbways` holds, for de_dust2 and de_nuke, 77 and 39 jumps and
+drops that players were seen to make in 851 and 706 of those demos and that the
+generated navigation does not find. It holds positions only, no recording and no
+player, and fits only that version of the map. The learned bots' routes use it
+unless `bot_brain_nav_ways` is `0`.
 
 `cmake/ZBot.cmake` owns the default-on `CSE_ENABLE_ZBOT` option and attaches a
 single resource-staging target to the Counter-Strike server and GameUI. Staging

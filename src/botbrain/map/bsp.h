@@ -27,6 +27,26 @@ enum class TraceMask {
     Vision,
     // As Movement, with doors open: where players can go in a round.
     Navigation,
+    // As Navigation, with everything a player's weapon could break gone.
+    Broken,
+};
+
+// One brush model to trace as well as the mask's, moved by offset from where
+// the map drew it.
+struct ExtraBrush {
+    int model = 0;
+    Vec3 offset;
+};
+
+// A brush entity a player's weapon can break.
+struct Breakable {
+    int model = 0;
+    // Its bounds in the world.
+    Vec3 mins;
+    Vec3 maxs;
+    float health = 0.0f;
+    // It hurts who is near when it breaks.
+    bool explodes = false;
 };
 
 // BSP leaf contents values.
@@ -68,8 +88,11 @@ public:
     bool Load(const std::uint8_t *data, std::size_t size, std::string &error);
 
     // Moves the hull's origin from start towards end through the world and the
-    // brush entities the mask selects, like the engine's player traces.
-    TraceResult Trace(const Vec3 &start, const Vec3 &end, Hull hull, TraceMask mask) const;
+    // brush entities the mask selects, like the engine's player traces. extra
+    // collides whether or not the mask selects it; a model the map does not
+    // have is ignored.
+    TraceResult Trace(const Vec3 &start, const Vec3 &end, Hull hull, TraceMask mask,
+        const ExtraBrush *extra = nullptr) const;
 
     // True when nothing the mask selects blocks the line between the points.
     bool LineOfSight(const Vec3 &from, const Vec3 &to) const;
@@ -79,10 +102,10 @@ public:
 
     // Where on the vertical line through x, y between zLow and zHigh the
     // hull's origin is clear of the world and of the brush entities the mask
-    // selects: the clear intervals of z, from low to high. A hull resting on
-    // ground has its origin at the bottom of an interval.
+    // selects, and of extra as in Trace: the clear intervals of z, from low to
+    // high. A hull resting on ground has its origin at the bottom of an interval.
     std::vector<std::pair<float, float>> ClearSpans(float x, float y, float zLow, float zHigh, Hull hull,
-        TraceMask mask) const;
+        TraceMask mask, const ExtraBrush *extra = nullptr) const;
 
     // Whether the server would send an entity with this bounding box to a
     // client viewing from viewOrigin: any leaf of the box is in the potentially
@@ -91,6 +114,13 @@ public:
 
     const std::vector<BspEntity> &Entities() const {
         return m_entities;
+    }
+
+    // What players can break, in ascending model order. Breakables only a
+    // trigger breaks, those of unbreakable glass and those past the limits of
+    // what navigation looks at are not among them.
+    const std::vector<Breakable> &Breakables() const {
+        return m_breakables;
     }
 
     // Bounds of an inline brush model; false for an unknown model number.
@@ -139,15 +169,22 @@ private:
     struct SolidBrush {
         int model = 0;
         Vec3 origin;
+        // In the world.
+        Vec3 mins;
+        Vec3 maxs;
         bool blocksVision = false;
         // A door: it opens for players, so navigation passes it.
         bool opens = false;
+        // One of Breakables().
+        bool breaks = false;
     };
 
     struct HullTrace;
 
     bool LoadEntities(const std::uint8_t *data, std::size_t size, std::string &error);
     void ClassifyBrushes();
+    // Orders the breakables found and leaves out those past the limits.
+    void LimitBreakables();
 
     const std::vector<ClipNode> &HullNodes(Hull hull) const;
     int HullContents(const std::vector<ClipNode> &nodes, int node, const Vec3 &point) const;
@@ -156,6 +193,9 @@ private:
     bool Selected(const SolidBrush &brush, TraceMask mask) const;
     bool RecursiveHullCheck(HullTrace &trace, int node, float p1f, float p2f, const Vec3 &p1, const Vec3 &p2) const;
     TraceResult TraceModel(int model, const Vec3 &origin, const Vec3 &start, const Vec3 &end, Hull hull) const;
+    void Place(int model, const Vec3 &origin, SolidBrush &brush) const;
+    // Where extra is, or false when the map does not have its model.
+    bool PlaceExtra(const ExtraBrush *extra, SolidBrush &brush) const;
 
     int LeafAt(const Vec3 &point) const;
     void AddLeafVisibility(int leaf, std::vector<std::uint8_t> &visible) const;
@@ -171,6 +211,9 @@ private:
     std::vector<std::uint8_t> m_visibility;
     std::vector<BspEntity> m_entities;
     std::vector<SolidBrush> m_brushes;
+    std::vector<Breakable> m_breakables;
+    // By model: the origin of the first entity that uses it.
+    std::vector<Vec3> m_modelOrigins;
     std::size_t m_visRowBytes = 0;
 };
 

@@ -89,8 +89,11 @@ bool AppearancePoint(const World &world, const Vec3 &eye, const Vec3 &feet, cons
         return true;
     }
 
+    // The enemy comes through what is broken, but breaks nothing for it.
+    NavQuery query;
+    query.brushes = &world.Live().brushes;
     std::vector<NavStep> path;
-    if (!world.Graph().FindPath(feet, enemyFeet, NavAbility(), path)) {
+    if (!world.Graph().FindPath(feet, enemyFeet, NavAbility(), path, query)) {
         return false;
     }
 
@@ -173,7 +176,7 @@ bool ThreatToWatch(const World &world, const ThreatWatchInput &input, float minS
         }
 
         const bool covered = std::any_of(input.teammateEyes.begin(), input.teammateEyes.end(), [&](const Vec3 &mate) {
-            return Length(mate - head) < CoverDistance && world.Map().LineOfSight(mate, head);
+            return Length(mate - head) < CoverDistance && SightLine(world, mate, head);
         });
         if (covered) {
             continue;
@@ -187,7 +190,7 @@ bool ThreatToWatch(const World &world, const ThreatWatchInput &input, float minS
             continue;
         }
 
-        const bool inSight = world.Map().LineOfSight(eye, head);
+        const bool inSight = !Blinded(*input.self) && SightLine(world, eye, head);
         const float error = off - (inSight ? InSightLeadDegrees : 0.0f);
         if (!found || error < nearest) {
             found = true;
@@ -203,6 +206,10 @@ void Lookout::Reset() {
     m_checked.clear();
     m_watching = false;
     m_score = 0.0f;
+}
+
+void Lookout::Stop() {
+    m_watching = false;
 }
 
 bool Lookout::WasChecked(const Vec3 &point, float time) const {
@@ -280,13 +287,13 @@ void Lookout::Collect(const World &world, const LookoutInput &input, std::vector
             continue;
         }
 
-        if (!world.Map().LineOfSight(input.eye, candidate.point)) {
+        if (!SightLine(world, input.eye, candidate.point)) {
             candidate.score = 0.0f;
             continue;
         }
 
         for (const Vec3 &mate : input.teammateEyes) {
-            if (Length(mate - candidate.point) < CoverDistance && world.Map().LineOfSight(mate, candidate.point)) {
+            if (Length(mate - candidate.point) < CoverDistance && SightLine(world, mate, candidate.point)) {
                 candidate.score *= CoveredFactor;
                 break;
             }

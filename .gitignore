@@ -5,6 +5,10 @@
 __pycache__/
 *.pyc
 
+# Exported bot navigation, which holds map geometry
+*.nav.html
+*.nav.json
+
 # macOS
 .DS_Store
 

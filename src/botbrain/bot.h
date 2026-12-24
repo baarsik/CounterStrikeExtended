@@ -36,6 +36,11 @@ public:
         return m_world;
     }
 
+    // How many decisions the learned policy has made.
+    std::uint32_t Decisions() const {
+        return m_decisions;
+    }
+
     // Writes the next command and returns BB_OK, or leaves command unchanged
     // and returns an error when the snapshot or the result is unusable.
     // callouts, when given, are what the bot's team knows of enemies, and
@@ -75,6 +80,7 @@ private:
     Action m_action;
     bool m_hasDecision = false;
     float m_decisionTime = 0.0f;
+    std::uint32_t m_decisions = 0;
     // The yaw, in degrees, each of the decisions of the last second turned,
     // as a ring.
     static constexpr int TurnHistory = static_cast<int>(1.0f / DecisionSeconds);

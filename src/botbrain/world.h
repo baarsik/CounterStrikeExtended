@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "map/bsp.h"
+#include "map/live.h"
 #include "map/nav.h"
 #include "map/navgraph.h"
+#include "smoke.h"
 #include "threats.h"
 #include "vec3.h"
 
@@ -83,8 +85,14 @@ public:
         return m_nav;
     }
 
+    // Loads the moves people were seen to make on this map, which BuildGraph
+    // then adds to the navigation; without map data or on failure there are
+    // none and error says why.
+    bool LoadWays(const std::uint8_t *data, std::size_t size, std::string &error);
+
     // Generates the world's own navigation from the map's geometry, which
-    // bots plan their ways over; takes up to a second on large maps.
+    // bots plan their ways over, and starts its live state afresh; takes up
+    // to a second on large maps.
     void BuildGraph();
 
     bool HasGraph() const {
@@ -93,6 +101,24 @@ public:
 
     const NavGraph &Graph() const {
         return m_graph;
+    }
+
+    // What is true of the graph's ways now.
+    NavLive &Live() {
+        return m_live;
+    }
+
+    const NavLive &Live() const {
+        return m_live;
+    }
+
+    // The smoke that hides players now.
+    SmokeClouds &Smoke() {
+        return m_smoke;
+    }
+
+    const SmokeClouds &Smoke() const {
+        return m_smoke;
     }
 
     const Goal &GoalAt(int slot) const {
@@ -135,8 +161,11 @@ private:
     std::uint32_t m_mapCrc = 0;
     Bsp m_bsp;
     NavMesh m_nav;
+    std::vector<NavWay> m_ways;
     bool m_hasGraph = false;
     NavGraph m_graph;
+    NavLive m_live;
+    SmokeClouds m_smoke;
     std::array<Goal, GoalCount> m_goals;
     std::vector<Region> m_regions;
     std::vector<int> m_areaRegions;

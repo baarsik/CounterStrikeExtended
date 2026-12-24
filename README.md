@@ -325,7 +325,15 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_model_t` | *(empty)* | Separate model for terrorist bots, for policy-versus-policy matches. |
 | `bot_brain_team` | `1` | Let the team coordinator model lead learned bots; `0` leaves team play to ZBot. |
 | `bot_brain_nav` | `1` | Route learned bots with the generated navigation. |
+| `bot_brain_nav_break` | `1` | Learned bots break grates, windows and crates in their way where that is quicker. `0` leaves them the ways that others opened. |
+| `bot_brain_nav_blocks` | `0` | With `1` learned bots tell each other which ways are blocked, and plan around them for a while. With `0` each frees itself. |
+| `bot_brain_nav_ladders` | `1` | Learned bots take turns on ladders: they wait before one that their team uses, and make way on it. With `0` they climb into each other. |
+| `bot_brain_nav_ride` | `0` | With `1` learned bots take lifts that a button beside them works, as on cs_siege. Off, as this has not been proven on a map as it is: in 47 rounds on cs_siege no bot had a use for the lift, and only on altered copies of it did bots ride (23 of 23 rides landed). With `0` they only keep from under lifts. |
+| `bot_brain_nav_ways` | `1` | Learned bots take the jumps and drops that people were seen to make on the map (`maps/<map>.bbways`, shipped for de_dust2 and de_nuke) where that is quicker. `0` turns this off. See [Learned ways](docs/bot-brain.md#learned-ways). |
+| `bot_brain_nav_log` | `0` | Print how learned bots fare on their routes: `1` failed moves, blocked and missing ways, stuck bots and why they stay, crushed ones and each round's counts, also of what smoke and flashes hid, `2` also every move that landed. See [Looking at it](docs/bot-brain.md#looking-at-it). |
 | `bot_brain_lookout` | `1` | Have bots that have seen no enemy watch likely threat positions. |
+| `bot_brain_any_weapon` | `0` | Learned bots buy only the weapons the policy learned to fight with: AK-47, M4A1, AWP, Galil, FAMAS and the Desert Eagle. `1` lets them buy whatever ZBot does. See [Weapons](docs/bot-brain.md#weapons). |
+| `bot_brain_senses` | `1` | Smoke and flashes hide enemies from learned bots, as from people and ZBot. With `0` they see through both. See [What a bot sees](docs/bot-brain.md#what-a-bot-sees). |
 | `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
 | `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |

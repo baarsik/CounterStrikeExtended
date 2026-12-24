@@ -16,6 +16,9 @@ class World;
 // to what Observer computes, or to the action encoding, must raise
 // FeatureVersion so models trained on older data are refused, and update the
 // layout constants tools/botbrain_train.py mirrors.
+// Smoke and flashes hide players since version 8 without raising it: no
+// recording holds either, so training data is what it was, and a live bot that
+// loses an enemy to them sees what it saw when one stepped behind a wall.
 constexpr std::uint32_t FeatureVersion = 8;
 
 // A bot decides this often and holds its decision in between. Training data
@@ -198,9 +201,16 @@ Vec3 FeetPosition(const bb_player_state &player);
 // Where a player's eyes are, standing or crouched.
 Vec3 EyePosition(const bb_player_state &player);
 
+// Whether a flash has blinded player, who then sees nobody.
+bool Blinded(const bb_player_state &player);
+// Whether neither the map nor smoke is between two points; without map data
+// only smoke counts. Every sight of a player follows this and Blinded.
+bool SightLine(const World &world, const Vec3 &from, const Vec3 &to);
+
 // Whether snapshot.self has a sight line to the live player with this entity index.
 bool SeesPlayer(const World &world, const bb_snapshot &snapshot, int entity);
-// Whether eyes at eye have a sight line to some part of player.
+// Whether eyes at eye that no flash has blinded have a sight line to some part
+// of player.
 bool SeesPlayerFrom(const World &world, const Vec3 &eye, const bb_player_state &player);
 // The weapon category of a Counter-Strike weapon id, 0 for none or unknown;
 // below WeaponCategoryCount.

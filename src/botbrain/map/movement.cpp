@@ -90,7 +90,7 @@ void PlayerMover::Categorize(PlayerMoveState &state) const {
     }
 
     const Vec3 below = state.origin - Vec3(0.0f, 0.0f, GroundProbe);
-    const TraceResult trace = m_map.Trace(state.origin, below, HullFor(state), m_mask);
+    const TraceResult trace = m_map.Trace(state.origin, below, HullFor(state), m_mask, m_extra);
     state.onGround = trace.normal.z >= MinGroundNormal;
     if (state.onGround && !trace.startSolid && !trace.allSolid) {
         state.origin = trace.end;
@@ -139,7 +139,7 @@ void PlayerMover::Duck(PlayerMoveState &state, const MoveInput &input, float &fo
 
     const Vec3 standing =
         state.origin + Vec3(0.0f, 0.0f, state.onGround ? StandingHalfHeight - DuckingHalfHeight : 0.0f);
-    const TraceResult trace = m_map.Trace(standing, standing, Hull::Standing, m_mask);
+    const TraceResult trace = m_map.Trace(standing, standing, Hull::Standing, m_mask, m_extra);
     if (!trace.startSolid) {
         state.ducked = false;
         state.origin = standing;
@@ -194,7 +194,7 @@ void PlayerMover::Friction(PlayerMoveState &state) const {
     const Vec3 ahead = state.velocity * (EdgeLookAhead / speed);
     const Vec3 start(state.origin.x + ahead.x, state.origin.y + ahead.y, state.origin.z - HalfHeightFor(state));
     const Vec3 stop = start - Vec3(0.0f, 0.0f, EdgeDepth);
-    const TraceResult trace = m_map.Trace(start, stop, HullFor(state), m_mask);
+    const TraceResult trace = m_map.Trace(start, stop, HullFor(state), m_mask, m_extra);
     const float friction = trace.fraction >= 1.0f ? m_params.friction * m_params.edgeFriction : m_params.friction;
     const float control = std::max(speed, m_params.stopSpeed);
     const float newSpeed = std::max(speed - friction * control * m_params.frameSeconds, 0.0f);
@@ -215,7 +215,7 @@ PlayerMover::FlyResult PlayerMover::FlyMove(PlayerMoveState &state) const {
         }
 
         const Vec3 end = state.origin + state.velocity * timeLeft;
-        const TraceResult trace = m_map.Trace(state.origin, end, HullFor(state), m_mask);
+        const TraceResult trace = m_map.Trace(state.origin, end, HullFor(state), m_mask, m_extra);
         allFraction += trace.fraction;
         if (trace.allSolid) {
             state.velocity = Vec3();
@@ -310,7 +310,7 @@ void PlayerMover::WalkMove(PlayerMoveState &state, const Vec3 &wishDir, float wi
 
     const Vec3 dest(state.origin.x + state.velocity.x * m_params.frameSeconds,
         state.origin.y + state.velocity.y * m_params.frameSeconds, state.origin.z);
-    const TraceResult direct = m_map.Trace(state.origin, dest, HullFor(state), m_mask);
+    const TraceResult direct = m_map.Trace(state.origin, dest, HullFor(state), m_mask, m_extra);
     if (direct.fraction >= 1.0f) {
         state.origin = direct.end;
         return;
@@ -327,14 +327,14 @@ void PlayerMover::WalkMove(PlayerMoveState &state, const Vec3 &wishDir, float wi
     state.origin = original;
     state.velocity = originalVelocity;
     const Vec3 up = original + Vec3(0.0f, 0.0f, m_params.stepSize);
-    const TraceResult raise = m_map.Trace(original, up, HullFor(state), m_mask);
+    const TraceResult raise = m_map.Trace(original, up, HullFor(state), m_mask, m_extra);
     if (!raise.startSolid && !raise.allSolid) {
         state.origin = raise.end;
     }
 
     FlyMove(state);
     const Vec3 lowered = state.origin - Vec3(0.0f, 0.0f, m_params.stepSize);
-    const TraceResult settle = m_map.Trace(state.origin, lowered, HullFor(state), m_mask);
+    const TraceResult settle = m_map.Trace(state.origin, lowered, HullFor(state), m_mask, m_extra);
     if (settle.normal.z < MinGroundNormal) {
         state.origin = down;
         state.velocity = downVelocity;
@@ -408,8 +408,9 @@ void PlayerMover::Step(PlayerMoveState &state, const MoveInput &input) const {
 
     ClampVelocity(state);
     const float yaw = input.yaw * DegreesToRadians;
-    const Vec3 forwardDir(std::cos(yaw), std::sin(yaw), 0.0f);
-    const Vec3 rightDir(std::sin(yaw), -std::cos(yaw), 0.0f);
+    const bool hasHeading = Length2D(input.heading) > 0.0f;
+    const Vec3 forwardDir = hasHeading ? input.heading : Vec3(std::cos(yaw), std::sin(yaw), 0.0f);
+    const Vec3 rightDir(forwardDir.y, -forwardDir.x, 0.0f);
     const Vec3 wish = forwardDir * forward + rightDir * side;
     float wishSpeed = Length(wish);
     const Vec3 wishDir = wishSpeed > 0.0f ? wish * (1.0f / wishSpeed) : Vec3();

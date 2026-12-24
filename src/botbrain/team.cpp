@@ -61,6 +61,8 @@ constexpr float KeepChance = 0.05f;
 constexpr float CommitSeconds = 8.0f;
 constexpr float CommitChance = 0.01f;
 constexpr float ReturnSeconds = 15.0f;
+// A person of the team this near a dropped bomb or a hostage is taken to fetch it.
+constexpr float PersonFetchDistance = 500.0f;
 
 // Round feature indices.
 enum TeamRoundFeature : int {
@@ -94,6 +96,19 @@ bool ValidEntity(int entity) {
     return entity > 0 && entity < TeamEntityCount;
 }
 
+bool IsBot(const bb_player_state &player) {
+    return (player.flags & BB_PLAYER_BOT) != 0;
+}
+
+// The walk over paths from feet to a goal straight units away: at least that, since
+// off the mesh a position takes its nearest area's walk, which can be shorter, and
+// just that where the mesh has no way.
+float WalkDistance(const World &world, const PathField &paths, const Vec3 &feet, float straight) {
+    const int area = world.AreaFor(feet);
+    const float walk = area >= 0 && !paths.Empty() ? paths.Distance(area) : PathField::Unreachable;
+    return std::isfinite(walk) ? std::max(walk, straight) : straight;
+}
+
 Vec3 ViewForward(const bb_player_state &player) {
     const float pitch = player.view_angles.x * DegreesToRadians;
     const float yaw = player.view_angles.y * DegreesToRadians;
@@ -102,6 +117,10 @@ Vec3 ViewForward(const bb_player_state &player) {
 
 // Whether spotter, looking where it looks, sees target.
 bool Spots(const World &world, const bb_player_state &spotter, const bb_player_state &target) {
+    if (Blinded(spotter)) {
+        return false;
+    }
+
     const Vec3 eye = EyePosition(spotter);
     const Vec3 toTarget = ToVec3(target.origin) - eye;
     const float distance = Length(toTarget);
@@ -671,6 +690,9 @@ void Coordinator::Reset() {
     m_supporting.fill(false);
     m_executeSite = -1;
     m_executing = false;
+    m_hostages.clear();
+    m_rescuePoints.clear();
+    ClearErrands();
 }
 
 void Coordinator::Update(const World &world, const TeamModel &model, const bb_player_state *players,
@@ -698,6 +720,7 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
         m_bombRoles.fill(BB_BOMB_ROLE_NONE);
         m_bombLoose = false;
         m_bombSeen = false;
+        ClearErrands();
         for (std::uint32_t index = 0; index < count; index++) {
             if (ValidEntity(players[index].entity_index)) {
                 m_wasAlive[static_cast<std::size_t>(players[index].entity_index)] = Alive(players[index]);
@@ -707,6 +730,8 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
         return;
     }
 
+    AssignHostageRoles(world, players, count, round, time);
+    UpdateHostageWaits(players, count, time);
     AssignSupport(players, count, time);
     PlanExecute(world, players, count, round);
     PlanRotation(world, players, count, round, time);
@@ -766,15 +791,23 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 
     // People come first: the coordinator sends them nowhere, but takes each
     // to be on the way to its likeliest next stop, and plans the bots
-    // around them.
+    // around them. So it does around bots that are after the hostages.
     std::stable_partition(order.begin(), order.end(),
-        [&](std::uint32_t index) { return (players[index].flags & BB_PLAYER_BOT) == 0; });
+        [&](std::uint32_t index) { return !IsBot(players[index]) || OnErrand(players[index].entity_index); });
 
     std::vector<int> assigned(count, -1);
     std::vector<float> global(TeamGlobalFeatures);
     std::vector<float> regionFeatures(static_cast<std::size_t>(regions) * TeamRegionFeatures);
     std::vector<float> logits(static_cast<std::size_t>(regions));
     for (const std::uint32_t index : order) {
+        const std::size_t slot = static_cast<std::size_t>(players[index].entity_index);
+        if (OnErrand(players[index].entity_index)) {
+            m_destinations[slot] = ErrandRegion(world, m_errands[slot], FeetPosition(players[index]));
+            m_commitments[slot] = Commitment();
+            assigned[index] = m_destinations[slot];
+            continue;
+        }
+
         m_memory.Describe(world, players, count, index, assigned.data(), time, global.data(), regionFeatures.data());
         model.Evaluate(global.data(), regionFeatures.data(), regions, logits.data());
         const float largest = *std::max_element(logits.begin(), logits.end());
@@ -906,7 +939,7 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
             const bb_player_state &player = players[index];
             if (player.team != m_memory.Team() || !Alive(player) || (player.flags & BB_PLAYER_BOT) == 0
                 || (player.flags & BB_PLAYER_FIRING) != 0 || player.entity_index == trouble.entity
-                || !ValidEntity(player.entity_index)) {
+                || !ValidEntity(player.entity_index) || OnErrand(player.entity_index)) {
                 continue;
             }
 
@@ -1018,8 +1051,6 @@ bool Coordinator::Retake(int entity, const Vec3 &bomb, float bombSecondsLeft, fl
 
 void Coordinator::AssignBombRoles(const World &world, const bb_player_state *players, std::uint32_t count,
     const bb_round_state &round) {
-    // A person this near the dropped bomb is taken to pick it up.
-    constexpr float PersonFetchDistance = 500.0f;
     // A bomb that moves this far was picked up and dropped again.
     constexpr float MovedDistance = 32.0f;
     // A player sees the bomb within this half angle of where it looks, and
@@ -1051,7 +1082,7 @@ void Coordinator::AssignBombRoles(const World &world, const bb_player_state *pla
         const float distance = Length(toward);
         const bool ahead = distance <= 0.0f
             || Dot(ViewForward(player), toward) / distance >= std::cos(SeeHalfAngleDegrees * DegreesToRadians);
-        if (team == BB_TEAM_TERRORIST || (ahead && world.Map().LineOfSight(eye, top))) {
+        if (team == BB_TEAM_TERRORIST || (ahead && !Blinded(player) && SightLine(world, eye, top))) {
             m_bombSeen = true;
         }
     }
@@ -1103,13 +1134,320 @@ int Coordinator::BombRole(int entity) const {
 }
 
 float Coordinator::SiteDistance(const World &world, int slot, const Vec3 &feet) {
-    // Off the mesh a position takes its nearest area's walk, which can be
-    // shorter than the straight line.
     const Goal &goal = world.GoalAt(slot);
-    const int area = world.AreaFor(feet);
-    const float walk = area >= 0 && !goal.paths.Empty() ? goal.paths.Distance(area) : PathField::Unreachable;
-    const float straight = Length(goal.point - feet);
-    return std::isfinite(walk) ? std::max(walk, straight) : straight;
+    return WalkDistance(world, goal.paths, feet, Length(goal.point - feet));
+}
+
+void Coordinator::SetHostages(const std::vector<bb_hostage> &hostages, const std::vector<Vec3> &rescuePoints) {
+    m_hostages = hostages;
+    const bool same = std::equal(rescuePoints.begin(), rescuePoints.end(), m_rescuePoints.begin(),
+        m_rescuePoints.end(), [](const Vec3 &left, const Vec3 &right) {
+            return left.x == right.x && left.y == right.y && left.z == right.z;
+        });
+    if (!same) {
+        m_rescuePoints = rescuePoints;
+        m_rescuePaths = PathField();
+    }
+}
+
+void Coordinator::ClearErrands() {
+    m_errands.fill(Errand());
+    for (HostageWalk &walk : m_hostageWalks) {
+        walk.personSince = -1.0f;
+    }
+}
+
+bool Coordinator::OnErrand(int entity) const {
+    return ValidEntity(entity) && m_errands[static_cast<std::size_t>(entity)].role != BB_HOSTAGE_ROLE_NONE;
+}
+
+std::size_t Coordinator::FindHostage(int entity) const {
+    const auto place = std::find_if(m_hostages.begin(), m_hostages.end(),
+        [entity](const bb_hostage &hostage) { return hostage.entity_index == entity; });
+    return static_cast<std::size_t>(place - m_hostages.begin());
+}
+
+bool Coordinator::IsAvailable(std::size_t hostage, float time) const {
+    // As long as a bot waits for its team before a retake.
+    constexpr float PersonPatience = 10.0f;
+    const float personSince = m_hostageWalks[hostage].personSince;
+    return m_hostages[hostage].leader == 0 && (personSince < 0.0f || time - personSince >= PersonPatience);
+}
+
+float Coordinator::WalkToHostage(const World &world, std::size_t hostage, const Vec3 &feet) const {
+    return WalkDistance(world, m_hostageWalks[hostage].paths, feet, Length(ToVec3(m_hostages[hostage].feet) - feet));
+}
+
+float Coordinator::WalkToRescue(const World &world, const Vec3 &feet) const {
+    float straight = std::numeric_limits<float>::infinity();
+    for (const Vec3 &point : m_rescuePoints) {
+        straight = std::min(straight, Length(point - feet));
+    }
+
+    return WalkDistance(world, m_rescuePaths, feet, straight);
+}
+
+int Coordinator::ErrandRegion(const World &world, const Errand &errand, const Vec3 &feet) const {
+    if (errand.role == BB_HOSTAGE_ROLE_FETCH) {
+        const std::size_t hostage = FindHostage(errand.hostage);
+        return hostage < m_hostages.size() ? world.RegionFor(ToVec3(m_hostages[hostage].feet)) : -1;
+    }
+
+    const auto nearest = std::min_element(m_rescuePoints.begin(), m_rescuePoints.end(),
+        [&feet](const Vec3 &left, const Vec3 &right) { return Length(left - feet) < Length(right - feet); });
+    return nearest != m_rescuePoints.end() ? world.RegionFor(*nearest) : -1;
+}
+
+void Coordinator::UpdateHostageWalks(const World &world, const bb_player_state *players, std::uint32_t count,
+    float time) {
+    std::vector<HostageWalk> walks(m_hostages.size());
+    for (std::size_t index = 0; index < m_hostages.size(); index++) {
+        const bb_hostage &hostage = m_hostages[index];
+        HostageWalk &walk = walks[index];
+        const auto known = std::find_if(m_hostageWalks.begin(), m_hostageWalks.end(),
+            [&hostage](const HostageWalk &other) { return other.entity == hostage.entity_index; });
+        if (known != m_hostageWalks.end()) {
+            walk = std::move(*known);
+            m_hostageWalks.erase(known);
+        }
+
+        walk.entity = hostage.entity_index;
+        if (hostage.leader != 0) {
+            walk.personSince = -1.0f;
+            continue;
+        }
+
+        const Vec3 feet = ToVec3(hostage.feet);
+        const int area = world.AreaFor(feet);
+        if (area != walk.area) {
+            walk.area = area;
+            walk.paths = PathField();
+            if (area >= 0) {
+                walk.paths.Build(world.Navigation(), { area });
+            }
+        }
+
+        // One that leads hostages already leaves the others to the bots.
+        const bool person = std::any_of(players, players + count, [&](const bb_player_state &player) {
+            return player.team == m_memory.Team() && Alive(player) && !IsBot(player)
+                && ValidEntity(player.entity_index)
+                && m_errands[static_cast<std::size_t>(player.entity_index)].followers == 0
+                && Length(FeetPosition(player) - feet) < PersonFetchDistance;
+        });
+        if (!person) {
+            walk.personSince = -1.0f;
+        } else if (walk.personSince < 0.0f || walk.personSince > time) {
+            walk.personSince = time;
+        }
+    }
+
+    m_hostageWalks = std::move(walks);
+    if (m_rescuePaths.Empty() && !m_rescuePoints.empty()) {
+        std::vector<int> areas;
+        for (const Vec3 &point : m_rescuePoints) {
+            const int area = world.AreaFor(point);
+            if (area >= 0) {
+                areas.push_back(area);
+            }
+        }
+
+        m_rescuePaths.Build(world.Navigation(), areas);
+    }
+}
+
+void Coordinator::AssignHostageRoles(const World &world, const bb_player_state *players, std::uint32_t count,
+    const bb_round_state &round, float time) {
+    // The learned policy's pace on its way to a goal, and time for one full wait for
+    // hostages that fell behind.
+    constexpr float ErrandPace = 140.0f;
+    constexpr float ErrandSlack = 10.0f;
+    if (m_memory.Team() != BB_TEAM_CT || m_hostages.empty()) {
+        m_errands.fill(Errand());
+        m_hostageWalks.clear();
+        return;
+    }
+
+    // The team's live bots by entity index, with who follows whom now.
+    std::array<const bb_player_state *, TeamEntityCount> bots {};
+    std::array<int, TeamEntityCount> followers {};
+    for (const bb_hostage &hostage : m_hostages) {
+        if (ValidEntity(hostage.leader)) {
+            followers[static_cast<std::size_t>(hostage.leader)]++;
+        }
+    }
+
+    for (std::uint32_t index = 0; index < count; index++) {
+        const bb_player_state &player = players[index];
+        if (player.team == m_memory.Team() && Alive(player) && IsBot(player) && ValidEntity(player.entity_index)) {
+            bots[static_cast<std::size_t>(player.entity_index)] = &player;
+        }
+    }
+
+    // A bot whose hostages are as they were keeps to what it does; the others that
+    // lead some choose anew. Who did fetch, alone, may go on with it.
+    std::array<bool, TeamEntityCount> chooses {};
+    std::vector<int> fetched;
+    int fetcher = 0;
+    int fetcherHostage = 0;
+    for (int entity = 1; entity < TeamEntityCount; entity++) {
+        const std::size_t slot = static_cast<std::size_t>(entity);
+        Errand &errand = m_errands[slot];
+        const int before = errand.followers;
+        errand.followers = followers[slot];
+        const bool fetches = errand.role == BB_HOSTAGE_ROLE_FETCH;
+        if (bots[slot] == nullptr) {
+            errand.role = BB_HOSTAGE_ROLE_NONE;
+            errand.hostage = 0;
+            continue;
+        }
+
+        const std::size_t hostage = fetches ? FindHostage(errand.hostage) : m_hostages.size();
+        const bool free = hostage < m_hostages.size() && m_hostages[hostage].leader == 0;
+        if (errand.followers > 0) {
+            chooses[slot] = errand.followers != before || errand.role == BB_HOSTAGE_ROLE_NONE || (fetches && !free);
+            if (!chooses[slot] && fetches) {
+                fetched.push_back(errand.hostage);
+            }
+
+            continue;
+        }
+
+        if (fetches && fetcher == 0) {
+            fetcher = entity;
+            fetcherHostage = free ? errand.hostage : 0;
+        }
+
+        errand.role = BB_HOSTAGE_ROLE_NONE;
+        errand.hostage = 0;
+    }
+
+    UpdateHostageWalks(world, players, count, time);
+    for (int entity = 1; entity < TeamEntityCount; entity++) {
+        const std::size_t slot = static_cast<std::size_t>(entity);
+        if (!chooses[slot]) {
+            continue;
+        }
+
+        // The nearest free one that nobody fetches, when it is nearer than the rescue
+        // zone and there is time for both walks.
+        const Vec3 feet = FeetPosition(*bots[slot]);
+        float nearest = WalkToRescue(world, feet);
+        int chosen = 0;
+        for (std::size_t index = 0; index < m_hostages.size(); index++) {
+            const int hostage = m_hostages[index].entity_index;
+            const bool taken =
+                hostage == fetcherHostage || std::find(fetched.begin(), fetched.end(), hostage) != fetched.end();
+            if (taken || !IsAvailable(index, time)) {
+                continue;
+            }
+
+            const float walk = WalkToHostage(world, index, feet);
+            const float back = WalkToRescue(world, ToVec3(m_hostages[index].feet));
+            if (walk < nearest && (walk + back) / ErrandPace + ErrandSlack <= round.time_remaining) {
+                nearest = walk;
+                chosen = hostage;
+            }
+        }
+
+        m_errands[slot].role = chosen != 0 ? BB_HOSTAGE_ROLE_FETCH : BB_HOSTAGE_ROLE_RESCUE;
+        m_errands[slot].hostage = chosen;
+        if (chosen != 0) {
+            fetched.push_back(chosen);
+        }
+    }
+
+    if (!fetched.empty()) {
+        return;
+    }
+
+    // One bot without hostages fetches: the one that did, or else the one with the
+    // shortest walk to one.
+    int chosenBot = 0;
+    int chosenHostage = 0;
+    float shortest = std::numeric_limits<float>::infinity();
+    for (int entity = 1; entity < TeamEntityCount; entity++) {
+        const std::size_t slot = static_cast<std::size_t>(entity);
+        const bool fires = bots[slot] != nullptr && (bots[slot]->flags & BB_PLAYER_FIRING) != 0;
+        if (bots[slot] == nullptr || followers[slot] > 0 || (fetcher != 0 ? entity != fetcher : fires)) {
+            continue;
+        }
+
+        const Vec3 feet = FeetPosition(*bots[slot]);
+        for (std::size_t index = 0; index < m_hostages.size(); index++) {
+            // A person who comes by does not take over from a bot on its way there.
+            const int hostage = m_hostages[index].entity_index;
+            const bool keeps = hostage == fetcherHostage;
+            if (!keeps && !IsAvailable(index, time)) {
+                continue;
+            }
+
+            const float walk = keeps ? 0.0f : WalkToHostage(world, index, feet);
+            if (walk < shortest) {
+                shortest = walk;
+                chosenBot = entity;
+                chosenHostage = hostage;
+            }
+        }
+    }
+
+    if (chosenBot != 0) {
+        m_errands[static_cast<std::size_t>(chosenBot)].role = BB_HOSTAGE_ROLE_FETCH;
+        m_errands[static_cast<std::size_t>(chosenBot)].hostage = chosenHostage;
+    }
+}
+
+void Coordinator::UpdateHostageWaits(const bb_player_state *players, std::uint32_t count, float time) {
+    // The game's own wait. At a run, 200 to 500 units take 1.2 s, so it begins before
+    // a hostage that lost its leader gives up, after 5 s.
+    constexpr float HostageWaitRange = 500.0f;
+    constexpr float HostageWaitSeconds = 10.0f;
+    constexpr float HostageWalkOnSeconds = 3.0f;
+    // The game takes a hostage nearer than this for close enough.
+    constexpr float HostageNearRange = 200.0f;
+    if (m_hostages.empty()) {
+        return;
+    }
+
+    for (std::uint32_t index = 0; index < count; index++) {
+        const bb_player_state &player = players[index];
+        if (!ValidEntity(player.entity_index)) {
+            continue;
+        }
+
+        Errand &errand = m_errands[static_cast<std::size_t>(player.entity_index)];
+        if (errand.followers == 0 || !Alive(player)) {
+            errand.waits = false;
+            continue;
+        }
+
+        float farthest = 0.0f;
+        for (const bb_hostage &hostage : m_hostages) {
+            if (hostage.leader == player.entity_index) {
+                farthest = std::max(farthest, Length(ToVec3(hostage.feet) - FeetPosition(player)));
+            }
+        }
+
+        if (!errand.waits) {
+            if (farthest > HostageWaitRange && time >= errand.walkOnUntil) {
+                errand.waits = true;
+                errand.waitSince = time;
+            }
+        } else if (farthest < HostageNearRange) {
+            errand.waits = false;
+        } else if (time - errand.waitSince >= HostageWaitSeconds) {
+            errand.waits = false;
+            errand.walkOnUntil = time + HostageWalkOnSeconds;
+        }
+    }
+}
+
+int Coordinator::HostageRole(int entity, int &hostage) const {
+    hostage = ValidEntity(entity) ? m_errands[static_cast<std::size_t>(entity)].hostage : 0;
+    return ValidEntity(entity) ? m_errands[static_cast<std::size_t>(entity)].role : BB_HOSTAGE_ROLE_NONE;
+}
+
+bool Coordinator::WaitsForHostages(int entity) const {
+    return ValidEntity(entity) && m_errands[static_cast<std::size_t>(entity)].waits;
 }
 
 void Coordinator::PlanRotation(const World &world, const bb_player_state *players, std::uint32_t count,
@@ -1170,7 +1508,7 @@ void Coordinator::PlanRotation(const World &world, const bb_player_state *player
     for (std::uint32_t index = 0; index < count; index++) {
         const bb_player_state &player = players[index];
         if (player.team == BB_TEAM_CT && Alive(player) && (player.flags & BB_PLAYER_BOT) != 0
-            && ValidEntity(player.entity_index) && player.entity_index != anchor
+            && ValidEntity(player.entity_index) && player.entity_index != anchor && !OnErrand(player.entity_index)
             && SiteDistance(world, m_rotateSite, FeetPosition(player)) >= SiteWalk) {
             m_rotating[static_cast<std::size_t>(player.entity_index)] = true;
         }

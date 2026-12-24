@@ -194,16 +194,12 @@ void AnglesTowards(const Vec3 &from, const Vec3 &to, float &yaw, float &pitch) {
 }
 
 // Whether a sight line from eye reaches the head, chest or knees of a player
-// at origin. Without map data every player counts as visible.
+// at origin. Without map data every player that no smoke hides counts as visible.
 bool CanSee(const World &world, const Vec3 &eye, const Vec3 &origin, bool ducking) {
-    if (!world.HasMapData()) {
-        return true;
-    }
-
     const Vec3 points[] = { origin + Vec3(0.0f, 0.0f, ViewHeight(ducking)), origin,
         origin - Vec3(0.0f, 0.0f, HalfHeight(ducking) * 0.5f) };
     for (const Vec3 &point : points) {
-        if (world.Map().LineOfSight(eye, point)) {
+        if (SightLine(world, eye, point)) {
             return true;
         }
     }
@@ -605,6 +601,14 @@ Vec3 EyePosition(const bb_player_state &player) {
     return ToVec3(player.origin) + Vec3(0.0f, 0.0f, ViewHeight((player.flags & BB_PLAYER_DUCKING) != 0));
 }
 
+bool Blinded(const bb_player_state &player) {
+    return (player.flags & BB_PLAYER_BLIND) != 0;
+}
+
+bool SightLine(const World &world, const Vec3 &from, const Vec3 &to) {
+    return !world.Smoke().Blocks(from, to) && (!world.HasMapData() || world.Map().LineOfSight(from, to));
+}
+
 bool BulletReaches(const World &world, const Vec3 &from, const Vec3 &to, int weaponId) {
     // Bullets jump on by their power times this on concrete, a quarter, on
     // wood the whole of it; the map's materials are not known, and players
@@ -667,6 +671,10 @@ bool SeesPlayer(const World &world, const bb_snapshot &snapshot, int entity) {
     }
 
     const bb_player_state &self = snapshot.players[snapshot.self];
+    if (Blinded(self)) {
+        return false;
+    }
+
     const Vec3 eye = ToVec3(self.origin) + Vec3(0.0f, 0.0f, ViewHeight((self.flags & BB_PLAYER_DUCKING) != 0));
     for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
         const bb_player_state &player = snapshot.players[index];
@@ -684,6 +692,10 @@ int AimedEnemy(const World &world, const bb_snapshot &snapshot, float maxDegrees
     }
 
     const bb_player_state &self = snapshot.players[snapshot.self];
+    if (Blinded(self)) {
+        return 0;
+    }
+
     const bool ducking = (self.flags & BB_PLAYER_DUCKING) != 0;
     const Vec3 eye = ToVec3(self.origin) + Vec3(0.0f, 0.0f, ViewHeight(ducking));
     int aimed = 0;
@@ -706,7 +718,7 @@ int AimedEnemy(const World &world, const bb_snapshot &snapshot, float maxDegrees
             const float yawError = WrapAngle(yaw - self.view_angles.y);
             const float pitchError = pitch - self.view_angles.x;
             const float error = std::sqrt(yawError * yawError + pitchError * pitchError);
-            if (error <= closest && (!world.HasMapData() || world.Map().LineOfSight(eye, point))) {
+            if (error <= closest && SightLine(world, eye, point)) {
                 closest = error;
                 aimed = player.entity_index;
             }
@@ -839,6 +851,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
     const float viewPitch = self.view_angles.x;
     const Frame frame(viewYaw);
     const bool hasMap = world.HasMapData();
+    const bool blind = Blinded(self);
 
     // Self.
     Writer out(features, SelfOffset);
@@ -1071,7 +1084,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         sighting.entity = player.entity_index;
 
         const Vec3 head = playerOrigin + Vec3(0.0f, 0.0f, ViewHeight(playerDucking));
-        sighting.visible = CanSee(world, eye, playerOrigin, playerDucking);
+        sighting.visible = !blind && CanSee(world, eye, playerOrigin, playerDucking);
 
         float aimYaw = 0.0f;
         float aimPitch = 0.0f;
@@ -1285,7 +1298,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             out.Put(Clamp(pitchError / FineAimDegrees, 1.0f));
             out.Put(std::min(Length(place.point - eye) / DistanceScale, MaxDistanceFeature));
             out.Put(Clamp((place.point.z - eye.z) / VerticalProbe, MaxVerticalFeature));
-            out.PutFlag(world.Map().LineOfSight(eye, place.point));
+            out.PutFlag(!blind && SightLine(world, eye, place.point));
         }
     } else {
         out.Skip(ThreatFeatures);

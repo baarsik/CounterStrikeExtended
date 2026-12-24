@@ -12,12 +12,12 @@
 #include <vector>
 
 #include "demo/demo_file.h"
+#include "demo/map_files.h"
 #include "demo/snapshot_builder.h"
 #include "demo/snapshot_file.h"
 #include "demo/team_set.h"
 #include "demo/threat_builder.h"
 #include "demo/training_set.h"
-#include "map/bsp.h"
 #include "model.h"
 #include "world.h"
 
@@ -42,92 +42,6 @@ void PrintUsage() {
         "       demo2snap --threats <maps directory> <output.bbthreat> <file.bbsnap>...\n"
         "         (where recordings of one map first saw enemies; --train reads <map>.bbthreat\n"
         "         from the maps directory when it is there)\n");
-}
-
-bool ReadWholeFile(const std::string &path, std::vector<std::uint8_t> &bytes, std::string &error) {
-    std::FILE *file = std::fopen(path.c_str(), "rb");
-    if (file == nullptr) {
-        error = "cannot open " + path;
-        return false;
-    }
-
-    bytes.clear();
-    std::uint8_t chunk[1 << 16];
-    std::size_t count = 0;
-    while ((count = std::fread(chunk, 1, sizeof(chunk), file)) > 0) {
-        bytes.insert(bytes.end(), chunk, chunk + count);
-    }
-
-    const bool failed = std::ferror(file) != 0;
-    std::fclose(file);
-    if (failed) {
-        error = "cannot read " + path;
-        return false;
-    }
-
-    return true;
-}
-
-// Loads the map a recording was made on from a maps directory holding
-// <map>.bsp, <map>.nav and optionally <map>.bbthreat, which is read only
-// withThreats.
-bool LoadWorld(const char *mapsDirectory, std::uint32_t recordedCrc, cse::botbrain::World &world,
-    std::string &error, bool withThreats = true) {
-    const std::string &mapName = world.MapName();
-    std::vector<std::uint8_t> bsp;
-    std::vector<std::uint8_t> nav;
-    std::vector<std::uint8_t> threats;
-    // Demos keep the map name as the server spelled it ("de_infernO"); map
-    // files are usually lower case, which matters on case-sensitive systems.
-    std::string lowerName = mapName;
-    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
-        [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    std::string base;
-    for (const std::string &name : { mapName, lowerName }) {
-        base = std::string(mapsDirectory) + "/" + name;
-        if (ReadWholeFile(base + ".bsp", bsp, error) && ReadWholeFile(base + ".nav", nav, error)) {
-            error.clear();
-            break;
-        }
-    }
-
-    if (!error.empty()) {
-        return false;
-    }
-
-    // Maps changed between releases under the same name; features traced
-    // through another version's geometry would teach the wrong thing.
-    std::uint32_t mapCrc = 0;
-    if (!cse::botbrain::MapCrc(bsp.data(), bsp.size(), mapCrc, error)) {
-        error = mapName + ": " + error;
-        return false;
-    }
-
-    if (recordedCrc != 0 && recordedCrc != mapCrc) {
-        char text[128];
-        std::snprintf(text, sizeof(text), ": the demo was recorded on map CRC %08x, the map file has %08x",
-            recordedCrc, mapCrc);
-        error = mapName + text;
-        return false;
-    }
-
-    if (!world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error)) {
-        error = mapName + ": " + error;
-        return false;
-    }
-
-    if (!withThreats) {
-        return true;
-    }
-
-    std::string threatError;
-    if (ReadWholeFile(base + ".bbthreat", threats, threatError)
-        && !world.LoadThreats(threats.data(), threats.size(), threatError)) {
-        error = base + ".bbthreat: " + threatError;
-        return false;
-    }
-
-    return true;
 }
 
 int Train(const char *snapshotPath, const char *mapsDirectory, const char *outputPath, float interpSeconds) {

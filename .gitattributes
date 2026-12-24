@@ -22,3 +22,4 @@ src/deploy/zbot/cstrike/resource/*.res whitespace=cr-at-eol
 src/deploy/zbot/cstrike/botbrain/*.bbmodel binary
 src/deploy/zbot/cstrike/botbrain/*.bbteam binary
 src/deploy/zbot/cstrike/maps/*.bbthreat binary
+src/deploy/zbot/cstrike/maps/*.bbways binary

@@ -73,6 +73,9 @@ struct PlayerMoveState {
 // side in units per second) along yaw in degrees.
 struct MoveInput {
     float yaw = 0.0f;
+    // The unit vector along yaw where the caller knows it: unlike sines and
+    // cosines, it is the same on every platform.
+    Vec3 heading;
     float forward = 0.0f;
     float side = 0.0f;
     bool jump = false;
@@ -83,11 +86,13 @@ struct MoveInput {
 // against a map's collision: walking with friction and steps, jumping with
 // Counter-Strike's stamina, air strafing, ducking on the ground and in the
 // air, and gravity. Ladders, water and moving platforms are left out. The
-// mask says which brush entities collide (Navigation: doors open).
+// mask says which brush entities collide (Navigation: doors open), and extra, if
+// given, one more: it has to outlive the mover.
 class PlayerMover {
 public:
-    PlayerMover(const Bsp &map, const MovementParams &params, TraceMask mask = TraceMask::Movement)
-        : m_map(map), m_params(params), m_mask(mask) {
+    PlayerMover(const Bsp &map, const MovementParams &params, TraceMask mask = TraceMask::Movement,
+        const ExtraBrush *extra = nullptr)
+        : m_map(map), m_params(params), m_mask(mask), m_extra(extra) {
     }
 
     // Places a standing player with its feet at feet and settles it.
@@ -121,6 +126,7 @@ private:
     const Bsp &m_map;
     MovementParams m_params;
     TraceMask m_mask;
+    const ExtraBrush *m_extra;
 };
 
 } // namespace cse::botbrain

@@ -469,11 +469,51 @@ index de75bf6..30bd589 100644
  	{
  		EquipBestWeapon(MUST_EQUIP);
  	}
+diff --git a/regamedll/dlls/bot/cs_bot_weapon.cpp b/regamedll/dlls/bot/cs_bot_weapon.cpp
+index ac9b723..88ee88d 100644
+--- a/regamedll/dlls/bot/cs_bot_weapon.cpp
++++ b/regamedll/dlls/bot/cs_bot_weapon.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Fire our active weapon towards our current enemy
+ // NOTE: Aiming our weapon is handled in RunBotUpkeep()
+@@ -813,8 +814,18 @@ void CCSBot::OnTouchingWeapon(CWeaponBox *box)
+ 		// if the gun on the ground is the same one we have, dont bother
+ 		if (pWeapon && pWeapon->IsWeapon() && pDroppedWeapon->m_iId != pWeapon->m_iId)
+ 		{
++			// CSE: a learned bot swaps only for what it would buy, whatever its profile says
++			if (BotBrain_LimitsWeapons(this))
++			{
++				// as below, not while enemies are about
++				const float safeTime = 2.5f;
++				if (GetTimeSinceLastSawEnemy() >= safeTime && BotBrain_TakesDropped(this, pWeapon->m_iId, pDroppedWeapon->m_iId))
++				{
++					DropPrimary();
++				}
++			}
+ 			// if we don't have a weapon preference, give up
+-			if (GetProfile()->HasPrimaryPreference())
++			else if (GetProfile()->HasPrimaryPreference())
+ 			{
+ 				// don't change weapons if we've seen enemies recently
+ 				const float safeTime = 2.5f;
 diff --git a/regamedll/dlls/bot/states/cs_bot_buy.cpp b/regamedll/dlls/bot/states/cs_bot_buy.cpp
-index c34351f..266024f 100644
+index c34351f..dcb7094 100644
 --- a/regamedll/dlls/bot/states/cs_bot_buy.cpp
 +++ b/regamedll/dlls/bot/states/cs_bot_buy.cpp
-@@ -244,7 +244,7 @@ void BuyState::OnUpdate(CCSBot *me)
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ bool HasDefaultPistol(CCSBot *me)
+ {
+@@ -244,7 +245,7 @@ void BuyState::OnUpdate(CCSBot *me)
  	// apparently we cant buy things in the first few seconds, so wait a bit
  	if (m_isInitialDelay)
  	{
@@ -482,7 +522,7 @@ index c34351f..266024f 100644
  		if (gpGlobals->time - me->GetStateTimestamp() < waitToBuyTime)
  			return;
  
-@@ -281,7 +281,7 @@ void BuyState::OnUpdate(CCSBot *me)
+@@ -281,15 +282,17 @@ void BuyState::OnUpdate(CCSBot *me)
  	}
  
  	// try to buy some weapons
@@ -491,6 +531,57 @@ index c34351f..266024f 100644
  	if (gpGlobals->time - me->GetStateTimestamp() > buyInterval)
  	{
  		me->m_stateTimestamp = gpGlobals->time;
+ 
++		// CSE: a learned bot buys what the policy learned to fight with
++		const bool limited = BotBrain_LimitsWeapons(me);
+ 		bool isPreferredAllDisallowed = true;
+ 
+ 		// try to buy our preferred weapons first
+-		if (m_prefIndex < me->GetProfile()->GetWeaponPreferenceCount())
++		if (!limited && m_prefIndex < me->GetProfile()->GetWeaponPreferenceCount())
+ 		{
+ 			// need to retry because sometimes first buy fails??
+ 			const int maxPrefRetries = 2;
+@@ -376,7 +379,16 @@ void BuyState::OnUpdate(CCSBot *me)
+ 		}
+ 
+ 		// if we have no preferred primary weapon (or everything we want is disallowed), buy at random
+-		if (!me->m_bHasPrimary && (isPreferredAllDisallowed || !me->GetProfile()->HasPrimaryPreference()))
++		if (limited)
++		{
++			const char *primary = BotBrain_PrimaryToBuy(me, m_retries);
++			if (primary)
++			{
++				me->ClientCommand(primary);
++				me->PrintIfWatched("Tried to buy %s.\n", primary);
++			}
++		}
++		else if (!me->m_bHasPrimary && (isPreferredAllDisallowed || !me->GetProfile()->HasPrimaryPreference()))
+ 		{
+ 			if (m_buyShield)
+ 			{
+@@ -450,7 +462,8 @@ void BuyState::OnUpdate(CCSBot *me)
+ 		}
+ 
+ 		// If we now have a weapon, or have tried for too long, we're done
+-		if (me->m_bHasPrimary || m_retries++ > 5)
++		const bool armed = limited ? !BotBrain_WantsPrimary(me) : me->m_bHasPrimary;	// CSE: also when it can pay none
++		if (armed || m_retries++ > 5)
+ 		{
+ 			// primary ammo
+ 			if (me->m_bHasPrimary)
+@@ -470,6 +483,11 @@ void BuyState::OnUpdate(CCSBot *me)
+ 			{
+ 				if (m_buyPistol)
+ 				{
++					if (limited)
++					{
++						me->ClientCommand(BotBrain_PistolToBuy());
++					}
++					else
+ #ifdef REGAMEDLL_FIXES
+ 					// pistols - if we have no preferred pistol, buy at random
+ 					if (!me->GetProfile()->HasPistolPreference())
 diff --git a/regamedll/dlls/cbase.cpp b/regamedll/dlls/cbase.cpp
 index e6edc87..8eb3991 100644
 --- a/regamedll/dlls/cbase.cpp
@@ -2173,6 +2264,53 @@ index 52d1f4d..371098d 100644
  	}
  
  	// player model is "munged"
+diff --git a/regamedll/game_shared/bot/bot_manager.cpp b/regamedll/game_shared/bot/bot_manager.cpp
+index 3fa121b..8865b62 100644
+--- a/regamedll/game_shared/bot/bot_manager.cpp
++++ b/regamedll/game_shared/bot/bot_manager.cpp
+@@ -343,6 +343,27 @@ bool CBotManager::IsInsideSmokeCloud(const Vector *pos)
+ 	return false;
+ }
+ 
++// CSE: for the learned bots, which keep the clouds of a frame themselves.
++int CBotManager::GetSmokeClouds(Vector *centers, int capacity, float &radius)
++{
++	radius = smokeRadius;
++
++	int count = 0;
++	for (auto iter = m_activeGrenadeList.rbegin(); iter != m_activeGrenadeList.rend() && count < capacity; iter++)
++	{
++		ActiveGrenade *ag = (*iter);
++		ag->CheckOnEntityGone();
++
++		if (ag->IsValid() && ag->GetID() == WEAPON_SMOKEGRENADE)
++		{
++			centers[count] = *ag->GetDetonationPosition();
++			count++;
++		}
++	}
++
++	return count;
++}
++
+ // Return true if line intersects smoke volume
+ // Determine the length of the line of sight covered by each smoke cloud,
+ // and sum them (overlap is additive for obstruction).
+diff --git a/regamedll/game_shared/bot/bot_manager.h b/regamedll/game_shared/bot/bot_manager.h
+index a985fc1..4245e5d 100644
+--- a/regamedll/game_shared/bot/bot_manager.h
++++ b/regamedll/game_shared/bot/bot_manager.h
+@@ -97,6 +97,10 @@ public:
+ 	bool IsLineBlockedBySmoke(const Vector *from, const Vector *to);			// return true if line intersects smoke volume
+ 	bool IsInsideSmokeCloud(const Vector *pos);									// return true if position is inside a smoke cloud
+ 
++	// CSE: the smoke clouds that block sight now, newest first: writes up to
++	// capacity centers and returns how many. radius is that of each.
++	int GetSmokeClouds(Vector *centers, int capacity, float &radius);
++
+ private:
+ 	// the list of active grenades the bots are aware of
+ 	ActiveGrenadeList m_activeGrenadeList;
 diff --git a/regamedll/game_shared/bot/bot_util.cpp b/regamedll/game_shared/bot/bot_util.cpp
 index 8857d4e..cf4637f 100644
 --- a/regamedll/game_shared/bot/bot_util.cpp

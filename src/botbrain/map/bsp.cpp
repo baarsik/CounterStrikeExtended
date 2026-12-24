@@ -71,6 +71,17 @@ constexpr const char *SolidBrushClasses[] = {
 // kRenderNormal: the brush is drawn opaque.
 constexpr int RenderModeNormal = 0;
 
+// A func_breakable with this spawn flag breaks only when triggered, and one of
+// this material (unbreakable glass) never does.
+constexpr int BreakOnTriggerOnly = 1;
+constexpr int UnbreakableGlass = 7;
+// The most breakables navigation looks at, and the most floor they may cover
+// together, counted this far around each: far more than any map has. The rest
+// count as solid for good.
+constexpr std::size_t MaxBreakables = 1024;
+constexpr double MaxBreakableFloor = 8192.0 * 8192.0;
+constexpr double BreakableFloorMargin = 48.0;
+
 std::uint32_t ReadU32(const std::uint8_t *bytes) {
     return static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8)
         | (static_cast<std::uint32_t>(bytes[2]) << 16) | (static_cast<std::uint32_t>(bytes[3]) << 24);
@@ -233,6 +244,34 @@ bool SkipSpace(const char *text, std::size_t size, std::size_t &position) {
     }
 
     return position < size;
+}
+
+// The whole number a key begins with, as the game reads it; 0 without one.
+long WholeNumber(const BspEntity &entity, const char *key) {
+    constexpr int DecimalBase = 10;
+    const std::string *value = entity.Find(key);
+    return value != nullptr ? std::strtol(value->c_str(), nullptr, DecimalBase) : 0;
+}
+
+// Whether a player's weapon can break a func_breakable, and what it takes.
+bool ReadBreakable(const BspEntity &entity, Breakable &breakable) {
+    const std::string *health = entity.Find("health");
+    breakable.health = health != nullptr ? std::strtof(health->c_str(), nullptr) : 0.0f;
+    breakable.explodes = WholeNumber(entity, "explodemagnitude") > 0;
+    return (WholeNumber(entity, "spawnflags") & BreakOnTriggerOnly) == 0
+        && WholeNumber(entity, "material") != UnbreakableGlass && std::isfinite(breakable.health)
+        && breakable.health >= 0.0f;
+}
+
+// Whether the bounds of a model are a box in the world.
+bool IsBox(const Vec3 &mins, const Vec3 &maxs) {
+    for (int axis = 0; axis < 3; axis++) {
+        if (!(mins[axis] >= -MaxWorldCoordinate && mins[axis] <= maxs[axis] && maxs[axis] <= MaxWorldCoordinate)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool ReadQuoted(const char *text, std::size_t size, std::size_t &position, std::string &value) {
@@ -577,10 +616,20 @@ bool Bsp::LoadEntities(const std::uint8_t *data, std::size_t size, std::string &
 }
 
 void Bsp::ClassifyBrushes() {
+    m_modelOrigins.assign(m_models.size(), Vec3());
+    std::vector<std::uint8_t> used(m_models.size(), 0);
     for (const BspEntity &entity : m_entities) {
         const int model = entity.BrushModel();
         if (model <= 0 || model >= static_cast<int>(m_models.size())) {
             continue;
+        }
+
+        // Brushes are told apart by their model: of entities that share one,
+        // only the first can break.
+        const bool first = used[static_cast<std::size_t>(model)] == 0;
+        if (first) {
+            used[static_cast<std::size_t>(model)] = 1;
+            m_modelOrigins[static_cast<std::size_t>(model)] = entity.Origin();
         }
 
         const std::string className = entity.ClassName();
@@ -592,11 +641,53 @@ void Bsp::ClassifyBrushes() {
 
         const std::string *renderMode = entity.Find("rendermode");
         SolidBrush brush;
-        brush.model = model;
-        brush.origin = entity.Origin();
+        Place(model, entity.Origin(), brush);
         brush.blocksVision = renderMode == nullptr || std::atoi(renderMode->c_str()) == RenderModeNormal;
         brush.opens = className == "func_door" || className == "func_door_rotating";
         m_brushes.push_back(brush);
+        Breakable breakable;
+        if (first && className == "func_breakable" && ReadBreakable(entity, breakable)) {
+            breakable.model = model;
+            breakable.mins = brush.mins;
+            breakable.maxs = brush.maxs;
+            m_breakables.push_back(breakable);
+        }
+    }
+
+    LimitBreakables();
+}
+
+void Bsp::LimitBreakables() {
+    std::sort(m_breakables.begin(), m_breakables.end(),
+        [](const Breakable &left, const Breakable &right) { return left.model < right.model; });
+    std::vector<Breakable> kept;
+    double floor = 0.0;
+    for (const Breakable &breakable : m_breakables) {
+        if (kept.size() >= MaxBreakables || !IsBox(breakable.mins, breakable.maxs)) {
+            continue;
+        }
+
+        const double width = static_cast<double>(breakable.maxs.x) - breakable.mins.x + 2.0 * BreakableFloorMargin;
+        const double depth = static_cast<double>(breakable.maxs.y) - breakable.mins.y + 2.0 * BreakableFloorMargin;
+        if (floor + width * depth > MaxBreakableFloor) {
+            continue;
+        }
+
+        floor += width * depth;
+        kept.push_back(breakable);
+    }
+
+    m_breakables.swap(kept);
+    std::vector<std::uint8_t> breaks(m_models.size(), 0);
+    for (const Breakable &breakable : m_breakables) {
+        breaks[static_cast<std::size_t>(breakable.model)] = 1;
+    }
+
+    // The first brush of each such model is the one that breaks.
+    for (SolidBrush &brush : m_brushes) {
+        std::uint8_t &left = breaks[static_cast<std::size_t>(brush.model)];
+        brush.breaks = left != 0;
+        left = 0;
     }
 }
 
@@ -620,6 +711,8 @@ bool Bsp::Selected(const SolidBrush &brush, TraceMask mask) const {
         return brush.blocksVision;
     case TraceMask::Navigation:
         return !brush.opens;
+    case TraceMask::Broken:
+        return !brush.opens && !brush.breaks;
     case TraceMask::Movement:
     default:
         return true;
@@ -660,8 +753,24 @@ void Bsp::ColumnSpans(const std::vector<ClipNode> &nodes, int node, float x, flo
     spans.emplace_back(z0, z1);
 }
 
+void Bsp::Place(int model, const Vec3 &origin, SolidBrush &brush) const {
+    brush.model = model;
+    brush.origin = origin;
+    brush.mins = m_models[static_cast<std::size_t>(model)].mins + origin;
+    brush.maxs = m_models[static_cast<std::size_t>(model)].maxs + origin;
+}
+
+bool Bsp::PlaceExtra(const ExtraBrush *extra, SolidBrush &brush) const {
+    if (extra == nullptr || extra->model <= 0 || extra->model >= static_cast<int>(m_models.size())) {
+        return false;
+    }
+
+    Place(extra->model, m_modelOrigins[static_cast<std::size_t>(extra->model)] + extra->offset, brush);
+    return true;
+}
+
 std::vector<std::pair<float, float>> Bsp::ClearSpans(float x, float y, float zLow, float zHigh, Hull hull,
-    TraceMask mask) const {
+    TraceMask mask, const ExtraBrush *extra) const {
     std::vector<std::pair<float, float>> clear;
     if (m_models.empty() || zHigh <= zLow) {
         return clear;
@@ -678,14 +787,13 @@ std::vector<std::pair<float, float>> Bsp::ClearSpans(float x, float y, float zLo
     }
 
     const HullBox &box = HullBoxes[hullIndex];
-    for (const SolidBrush &brush : m_brushes) {
-        const Model &model = m_models[static_cast<std::size_t>(brush.model)];
-        const Vec3 mins = model.mins + brush.origin + box.mins;
-        const Vec3 maxs = model.maxs + brush.origin + box.maxs;
-        const int head = model.headNodes[hullIndex];
-        if (!Selected(brush, mask) || head >= last || x < mins.x || x > maxs.x || y < mins.y || y > maxs.y
-            || zHigh < mins.z || zLow > maxs.z) {
-            continue;
+    const auto cut = [&](const SolidBrush &brush) {
+        const Vec3 mins = brush.mins + box.mins;
+        const Vec3 maxs = brush.maxs + box.maxs;
+        const int head = m_models[static_cast<std::size_t>(brush.model)].headNodes[hullIndex];
+        if (head >= last || x < mins.x || x > maxs.x || y < mins.y || y > maxs.y || zHigh < mins.z
+            || zLow > maxs.z) {
+            return;
         }
 
         std::vector<std::pair<float, float>> solid;
@@ -712,6 +820,16 @@ std::vector<std::pair<float, float>> Bsp::ClearSpans(float x, float y, float zLo
 
             clear.swap(remaining);
         }
+    };
+    for (const SolidBrush &brush : m_brushes) {
+        if (Selected(brush, mask)) {
+            cut(brush);
+        }
+    }
+
+    SolidBrush placed;
+    if (PlaceExtra(extra, placed)) {
+        cut(placed);
     }
 
     return clear;
@@ -823,7 +941,8 @@ TraceResult Bsp::TraceModel(int model, const Vec3 &origin, const Vec3 &start, co
     return result;
 }
 
-TraceResult Bsp::Trace(const Vec3 &start, const Vec3 &end, Hull hull, TraceMask mask) const {
+TraceResult Bsp::Trace(const Vec3 &start, const Vec3 &end, Hull hull, TraceMask mask,
+    const ExtraBrush *extra) const {
     TraceResult best;
     best.end = end;
     if (m_models.empty()) {
@@ -837,17 +956,10 @@ TraceResult Bsp::Trace(const Vec3 &start, const Vec3 &end, Hull hull, TraceMask 
     const Vec3 sweepMaxs(std::max(start.x, end.x) + box.maxs.x, std::max(start.y, end.y) + box.maxs.y,
         std::max(start.z, end.z) + box.maxs.z);
 
-    for (const SolidBrush &brush : m_brushes) {
-        if (!Selected(brush, mask)) {
-            continue;
-        }
-
-        const Model &model = m_models[static_cast<std::size_t>(brush.model)];
-        const Vec3 mins = model.mins + brush.origin;
-        const Vec3 maxs = model.maxs + brush.origin;
-        if (sweepMins.x > maxs.x || sweepMins.y > maxs.y || sweepMins.z > maxs.z || sweepMaxs.x < mins.x
-            || sweepMaxs.y < mins.y || sweepMaxs.z < mins.z) {
-            continue;
+    const auto collide = [&](const SolidBrush &brush) {
+        if (sweepMins.x > brush.maxs.x || sweepMins.y > brush.maxs.y || sweepMins.z > brush.maxs.z
+            || sweepMaxs.x < brush.mins.x || sweepMaxs.y < brush.mins.y || sweepMaxs.z < brush.mins.z) {
+            return;
         }
 
         const TraceResult trace = TraceModel(brush.model, brush.origin, start, end, hull);
@@ -859,6 +971,16 @@ TraceResult Bsp::Trace(const Vec3 &start, const Vec3 &end, Hull hull, TraceMask 
 
         best.startSolid = startSolid;
         best.allSolid = allSolid;
+    };
+    for (const SolidBrush &brush : m_brushes) {
+        if (Selected(brush, mask)) {
+            collide(brush);
+        }
+    }
+
+    SolidBrush placed;
+    if (PlaceExtra(extra, placed)) {
+        collide(placed);
     }
 
     return best;
