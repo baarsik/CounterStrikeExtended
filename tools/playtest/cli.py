@@ -1,0 +1,618 @@
+"""The arguments and output of tools/playtest.py.
+
+Each command returns the fields of its --json object and the text it prints without --json. Failures are raised as
+PlaytestError, whose exit status becomes that of the tool.
+"""
+import argparse
+from contextlib import contextmanager
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+from .protocol import REPORT_WAIT_SECONDS, send
+from .runtime import DATA_VARIABLE, PROGRAM_NAME, find_game_data, find_runtime
+from .session import (EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, LAUNCH_LOCK_SECONDS, POLL_SECONDS, RECORD_NAME,
+                      STOP_GRACE_SECONDS, PlaytestError, Session, fcntl)
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+DEFAULT_SESSION = 'default'
+MAX_SESSIONS = 4
+DEFAULT_SIZE = '1280x720'
+SIZE_PATTERN = re.compile(r'([1-9][0-9]{0,4})x([1-9][0-9]{0,4})')
+# A game that no command reaches for this long quits by itself.
+IDLE_SECONDS = 1800.0
+FRAME_LIMIT = 100
+# The id of Counter-Strike, by which Steam knows a game it did not start itself.
+STEAM_APP = '10'
+# The whole start, up to a drawn menu.
+START_SECONDS = 120.0
+# The menu is found while it is still filling, so start waits for two equal images, but not longer than this.
+SETTLE_SECONDS = 10.0
+SETTLE_INTERVAL = 0.3
+COMMAND_SECONDS = 120.0
+REPORT_SECONDS = REPORT_WAIT_SECONDS
+STOP_GRACE = STOP_GRACE_SECONDS
+# Held while a start chooses and launches its game, and while sessions are listed or removed. No session name starts
+# with a dot.
+ROOT_LOCK_NAME = '.lock'
+ROOT_LOCK_SECONDS = 30.0
+LOCK_NAME = 'lock'
+# What a session folder holds at its top, besides temporary files.
+SESSION_ENTRIES = frozenset((LOCK_NAME, 'client', 'user', 'console.log', RECORD_NAME))
+CONFIG_NAME = 'playtest.cfg'
+CONSOLE_LINES = 20
+SIPS = '/usr/bin/sips'
+IMAGE_SUFFIXES = ('.webp', '.png')
+BATCH_LINE = re.compile(r'(\S+)[ \t]*(.*)', re.DOTALL)
+
+
+class CommandError(PlaytestError):
+    """A failure with further fields for the --json object."""
+
+    def __init__(self, message, exit_status=EXIT_FAILED, **fields):
+        super().__init__(message, exit_status)
+        self.fields = fields
+
+
+class _Parser(argparse.ArgumentParser):
+    def __init__(self, *arguments, **options):
+        super().__init__(*arguments, allow_abbrev=False, **options)
+
+    def error(self, message):
+        # argparse exits with 2, which here means a timeout.
+        raise PlaytestError(f'{self.format_usage().strip()}\n{self.prog}: {message}', EXIT_FAILED)
+
+
+def _root():
+    return Path(REPOSITORY) / 'build' / 'playtest'
+
+
+def _session(name):
+    return Session(_root(), name or DEFAULT_SESSION)
+
+
+@contextmanager
+def _root_lock():
+    root = _root()
+    root.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:
+        raise PlaytestError('playtest sessions are not supported on this system')
+    deadline = time.monotonic() + ROOT_LOCK_SECONDS
+    with open(root / ROOT_LOCK_NAME, 'ab') as stream:
+        while True:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise PlaytestError(f'timed out waiting for another playtest command in {root}',
+                                        EXIT_TIMEOUT) from None
+                time.sleep(POLL_SECONDS)
+        yield
+
+
+def _is_session(directory):
+    """Whether the folder was made by this tool: it has a record, or is what a failed or listed session left."""
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+    if (directory / RECORD_NAME).is_file():
+        return True
+    return (directory / LOCK_NAME).is_file() and all(
+        entry.name in SESSION_ENTRIES or entry.name.endswith('.tmp') for entry in directory.iterdir())
+
+
+def _sessions():
+    return [session for session in Session.all(_root()) if _is_session(session.directory)]
+
+
+def _recorded_pid(session):
+    try:
+        return json.loads(session.record.read_bytes())['pid']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+class _Interrupts:
+    """Turns Ctrl-C and the signals that end a program into KeyboardInterrupt, so that a start can clean up."""
+
+    NAMES = ('SIGINT', 'SIGTERM', 'SIGHUP')
+
+    def __init__(self):
+        self.armed = True
+        self.received = False
+        self.previous = {}
+
+    def __enter__(self):
+        if threading.current_thread() is threading.main_thread():
+            for name in self.NAMES:
+                number = getattr(signal, name, None)
+                # One that is ignored, as under nohup, stays so.
+                if number is not None and signal.getsignal(number) not in (signal.SIG_IGN, None):
+                    self.previous[number] = signal.signal(number, self._receive)
+        return self
+
+    def __exit__(self, *error):
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+
+    def _receive(self, number, frame):
+        self.received = True
+        if self.armed:
+            # Only the first one, so that another cannot cut the cleanup short.
+            self.armed = False
+            raise KeyboardInterrupt
+
+    @contextmanager
+    def deferred(self):
+        """Holds an interrupt back until the end of the block."""
+        self.armed = False
+        yield
+        if self.received:
+            raise KeyboardInterrupt
+        self.armed = True
+
+
+def _check_free(session, force):
+    """Refuses a start that would take over a running session or a foreign folder, or that is one too many."""
+    directory = session.directory
+    if directory.is_symlink() or (directory.exists() and not _is_session(directory)
+                                  and (not directory.is_dir() or any(directory.iterdir()))):
+        raise PlaytestError(f'{directory} exists and is not a session folder; use another name')
+    if session.alive():
+        raise PlaytestError(f'session {session.name} is already running')
+    if not force:
+        running = [other.name for other in _sessions() if other.alive()]
+        if len(running) >= MAX_SESSIONS:
+            raise PlaytestError(f'{len(running)} sessions are already running ({", ".join(running)}); stop one or '
+                                'use --force')
+
+
+def _parse_size(text):
+    match = SIZE_PATTERN.fullmatch(text)
+    if not match:
+        raise PlaytestError(f'--size takes <width>x<height>, such as {DEFAULT_SIZE}, not {text!r}')
+    return match.groups()
+
+
+def _launch_command(session, runtime, data, arguments, size, config, record_audio):
+    width, height = size
+    command = [str(runtime / PROGRAM_NAME), '-game', 'cstrike', '-headless', '-automation', str(session.client),
+               # -forceres keeps a size that no display mode has.
+               '-w', width, '-h', height, '-forceres', '-windowed', '-novid',
+               '-automation-idle', f'{arguments.idle_timeout:g}', '+developer', '1', '+fps_max', str(FRAME_LIMIT)]
+    if config is not None:
+        command += ['+exec', CONFIG_NAME]
+    environment = {'CSE_USER_DATA_DIR': str(session.user), DATA_VARIABLE: str(data), 'SteamAppId': STEAM_APP,
+                   'SteamGameId': STEAM_APP, 'SDL_AUDIO_DRIVER': 'dummy'}
+    if record_audio:
+        environment.update(SDL_AUDIO_DRIVER='disk', SDL_AUDIO_DISK_OUTPUT_FILE=record_audio)
+    return command, environment
+
+
+def _wait_until_drawn(session, deadline):
+    """Takes images until two in a row are the same, or the deadline passes."""
+    name = 'start-menu.webp'
+    image = session.client / name
+    previous = None
+    try:
+        while time.monotonic() < deadline:
+            try:
+                send(session, [f'auto_screenshot {name}'], deadline - time.monotonic(), report_wait=REPORT_SECONDS)
+                current = image.read_bytes()
+            except PlaytestError as error:
+                if error.exit_status == EXIT_NOT_RUNNING:
+                    raise
+                current = None
+            except OSError:
+                current = None
+            if current is not None and current == previous:
+                return
+            previous = current
+            time.sleep(max(0.0, min(SETTLE_INTERVAL, deadline - time.monotonic())))
+    finally:
+        image.unlink(missing_ok=True)
+
+
+def _wait_for_menu(session, deadline):
+    remaining = max(0.0, deadline - time.monotonic())
+    # The game's own timeout is the longer one, so that running out of time is always reported as a timeout.
+    wait = f'vgui_waitfor GameMenu timeout={math.ceil(remaining) + 1}'
+    try:
+        send(session, [wait], remaining, report_wait=REPORT_SECONDS)
+    except PlaytestError as error:
+        if error.exit_status != EXIT_TIMEOUT:
+            raise
+        raise PlaytestError(f'the game menu did not appear within {START_SECONDS:g}s', EXIT_TIMEOUT) from None
+    _wait_until_drawn(session, min(deadline, time.monotonic() + SETTLE_SECONDS))
+
+
+def _stop_failed_start(session, pid):
+    """Stops the game of a failed start. Returns why it could not, or None."""
+    try:
+        # Not a game that another command has started on this name since.
+        if _recorded_pid(session) == pid:
+            session.stop(STOP_GRACE)
+    except PlaytestError as error:
+        return str(error)
+    return None
+
+
+def _start_failure(session, pid, error):
+    """Stops the game of a failed start. Returns the failure to report, with the end of the game's console."""
+    if isinstance(error, KeyboardInterrupt):
+        problem = _stop_failed_start(session, pid)
+        return CommandError(f'interrupted; {problem or "the game was stopped"}', session=session.name)
+    message = str(error)
+    # A game that ended by itself is reported with these already. Taken before the game is stopped.
+    if 'last console lines:' not in message:
+        tail = session.console_tail(CONSOLE_LINES)
+        if tail:
+            message += f'\nlast console lines:\n{tail}'
+    message += f'\nconsole log: {session.console}'
+    problem = _stop_failed_start(session, pid)
+    if problem:
+        message += f'\n{problem}'
+    return CommandError(message, getattr(error, 'exit_status', EXIT_FAILED), session=session.name)
+
+
+def _start(arguments):
+    deadline = time.monotonic() + START_SECONDS
+    size = _parse_size(arguments.size)
+    if not (math.isfinite(arguments.idle_timeout) and arguments.idle_timeout >= 0):
+        raise PlaytestError(f'--idle-timeout takes a number of seconds, not {arguments.idle_timeout:g}')
+    config = None
+    if arguments.config:
+        try:
+            config = Path(arguments.config).read_bytes()
+        except OSError as error:
+            raise PlaytestError(f'cannot read the config {arguments.config}: {error.strerror}') from None
+    record_audio = None
+    if arguments.record_audio:
+        # The game runs in another folder.
+        record_audio = os.path.abspath(arguments.record_audio)
+        if not os.path.isdir(os.path.dirname(record_audio)) or os.path.isdir(record_audio):
+            raise PlaytestError(f'cannot record audio to {record_audio}: not a file in an existing folder')
+    session = _session(arguments.session)
+    runtime = find_runtime(REPOSITORY, arguments.runtime)
+    data = find_game_data(os.environ, Path.home())
+    command, environment = _launch_command(session, runtime, data, arguments, size, config, record_audio)
+    pid = None
+    with _Interrupts() as interrupts:
+        try:
+            with _root_lock():
+                _check_free(session, arguments.force)
+                with session.lock(LAUNCH_LOCK_SECONDS):
+                    if config is not None:
+                        folder = session.user / 'cstrike'
+                        folder.mkdir(parents=True, exist_ok=True)
+                        (folder / CONFIG_NAME).write_bytes(config)
+                    # An interrupt between the launch and here would leave the game running.
+                    with interrupts.deferred():
+                        session.launch(command, environment)
+                        pid = _recorded_pid(session)
+            _wait_for_menu(session, deadline)
+        except BaseException as error:
+            interrupts.armed = False
+            if pid is None:
+                raise
+            if not isinstance(error, (PlaytestError, OSError, KeyboardInterrupt)):
+                _stop_failed_start(session, pid)
+                raise
+            raise _start_failure(session, pid, error) from None
+    fields = {'session': session.name, 'pid': pid, 'directory': str(session.directory), 'runtime': str(runtime),
+              'game_data': str(data), 'size': 'x'.join(size)}
+    return fields, f'session {session.name} is running (process {pid}) in {session.directory}\n'
+
+
+def _send_one(session, command):
+    return send(session, [command], COMMAND_SECONDS, report_wait=REPORT_SECONDS)[0]
+
+
+def _run(session, text):
+    if not text.strip():
+        raise PlaytestError('run needs a console command')
+    data = _send_one(session, f'auto_run {text}').data
+    output = data.get('output', '')
+    truncated = data.get('truncated', False)
+    if truncated:
+        print('the output was cut at 64 KiB', file=sys.stderr)
+    if output and not output.endswith('\n'):
+        output += '\n'
+    return {'output': data.get('output', ''), 'truncated': truncated}, output
+
+
+def _menu(session, text):
+    if not text.lstrip().lower().startswith('vgui_'):
+        raise PlaytestError(f'menu takes a vgui_ command, such as "vgui_dump", not {text!r}')
+    lines = _send_one(session, text).lines
+    return {'lines': lines}, ''.join(f'{line}\n' for line in lines)
+
+
+def _convert(image, target):
+    try:
+        sips = subprocess.run([SIPS, '-s', 'format', 'png', str(image), '--out', str(target)], capture_output=True,
+                              text=True, errors='replace')
+    except OSError as error:
+        raise PlaytestError(f'cannot convert the image to PNG: {SIPS}: {error.strerror}') from None
+    # sips has exited with 0 after writing nothing.
+    if sips.returncode != 0 or not target.is_file() or not target.stat().st_size:
+        raise PlaytestError(f'cannot convert the image to PNG: {SIPS} exited with {sips.returncode}: '
+                            f'{sips.stderr.strip()}')
+
+
+def _screenshot(session, path):
+    target = Path(os.path.abspath(path))
+    suffix = target.suffix.lower()
+    if suffix not in IMAGE_SUFFIXES:
+        raise PlaytestError(f'the screenshot name must end in .webp or .png: {path!r}')
+    if not target.parent.is_dir():
+        raise PlaytestError(f'no such folder: {target.parent}')
+    if target.is_dir():
+        raise PlaytestError(f'{target} is a folder')
+    unique = uuid.uuid4().hex[:12]
+    image = session.client / f'shot-{unique}.webp'
+    # Beside the target, so that the rename replaces it in one step.
+    staging = target.parent / f'.playtest-{unique}{suffix}'
+    try:
+        _send_one(session, f'auto_screenshot {image.name}')
+        if suffix == '.png':
+            _convert(image, staging)
+        else:
+            shutil.copyfile(image, staging)
+        os.replace(staging, target)
+    except OSError as error:
+        raise PlaytestError(f'cannot write {target}: {error.strerror or error}') from None
+    finally:
+        for leftover in (image, staging):
+            try:
+                leftover.unlink()
+            except OSError:
+                pass
+    return {'file': str(target)}, f'{target}\n'
+
+
+def _window(session, action):
+    shown = _send_one(session, f'auto_window {action}').data.get('shown')
+    return {'shown': shown}, f'session {session.name} is {"shown" if shown else "hidden"}\n'
+
+
+# The commands that act on a running session, each given the rest of its line.
+SESSION_COMMANDS = {
+    'run': _run,
+    'menu': _menu,
+    'screenshot': _screenshot,
+    'show': lambda session, text: _window(session, 'show'),
+    'hide': lambda session, text: _window(session, 'hide'),
+}
+
+
+def _session_command(arguments):
+    words = getattr(arguments, 'words', [])
+    # One argument is the command as typed; several are what the shell split.
+    text = ' '.join(words)
+    session = _session(arguments.session)
+    fields, output = SESSION_COMMANDS[arguments.action](session, text)
+    return {'session': session.name, **fields}, output
+
+
+def _batch_argument(word, rest):
+    """The argument of a batch line, as SESSION_COMMANDS takes it."""
+    if word not in SESSION_COMMANDS:
+        raise PlaytestError(f'unknown batch command {word!r}; use {", ".join(SESSION_COMMANDS)}')
+    if word in ('run', 'menu'):
+        return rest
+    try:
+        words = shlex.split(rest)
+    except ValueError as error:
+        raise PlaytestError(f'{word}: {error}') from None
+    expected = 1 if word == 'screenshot' else 0
+    if len(words) != expected:
+        raise PlaytestError(f'{word} takes {"one file name" if expected else "no arguments"}')
+    return ''.join(words)
+
+
+def _read_batch(path):
+    try:
+        if path == '-':
+            stream = getattr(sys.stdin, 'buffer', sys.stdin)
+            content = stream.read()
+            return content.decode('utf-8-sig') if isinstance(content, bytes) else content
+        return Path(path).read_bytes().decode('utf-8-sig')
+    except OSError as error:
+        raise PlaytestError(f'cannot read {path}: {error.strerror}') from None
+    except UnicodeDecodeError:
+        raise PlaytestError(f'{path} is not UTF-8 text') from None
+
+
+def _batch(arguments):
+    session = _session(arguments.session)
+    results = []
+    # Not splitlines, which would also split a command at characters such as U+2028.
+    for number, line in enumerate(_read_batch(arguments.file).split('\n'), 1):
+        line = line.rstrip('\r').lstrip()
+        if not line or line.startswith('#'):
+            continue
+        word, rest = BATCH_LINE.fullmatch(line).groups()
+        try:
+            argument = _batch_argument(word, rest)
+            fields, output = SESSION_COMMANDS[word](session, argument)
+        except PlaytestError as error:
+            failure = {'line': number, 'session': session.name, 'results': results}
+            if error.failure and error.failure.lines:
+                failure['lines'] = error.failure.lines
+            raise CommandError(f'line {number}: {error}', error.exit_status, **failure) from None
+        results.append({'line': number, 'command': word, **fields})
+        if not arguments.json:
+            sys.stdout.write(output)
+            sys.stdout.flush()
+    return {'session': session.name, 'results': results}, ''
+
+
+def _list(arguments):
+    entries = []
+    if _root().is_dir():
+        with _root_lock():
+            for session in _sessions():
+                if not session.record.exists():
+                    continue
+                entry = {'name': session.name, 'pid': _recorded_pid(session), 'directory': str(session.directory)}
+                if session.alive():
+                    entry['state'] = 'running' if session.responding() else 'not responding'
+                else:
+                    entry['state'] = 'stopped' if session.stopped() else 'exited'
+                    # A command that still waits for this game needs the record to report how it ended.
+                    try:
+                        with session.lock(0):
+                            if not session.alive():
+                                session.record.unlink(missing_ok=True)
+                    except PlaytestError as error:
+                        if error.exit_status != EXIT_TIMEOUT:
+                            raise
+                entries.append(entry)
+    text = ''.join('{name}  {state}  process {pid}  {directory}\n'.format(**entry) for entry in entries)
+    return {'sessions': entries}, text or 'no sessions\n'
+
+
+def _stop(arguments):
+    if arguments.all and arguments.session:
+        raise PlaytestError('use either --session or --all')
+    # Waits for a start that is launching its game.
+    with _root_lock():
+        if arguments.all:
+            sessions = [session for session in _sessions() if session.alive()]
+        else:
+            sessions = [_session(arguments.session)]
+            if not sessions[0].alive():
+                raise PlaytestError(f'session {sessions[0].name} is not running', EXIT_NOT_RUNNING)
+    stopped, failures = [], []
+    for session in sessions:
+        try:
+            session.stop(STOP_GRACE)
+            stopped.append(session.name)
+        except PlaytestError as error:
+            failures.append(error)
+    if failures:
+        raise CommandError('\n'.join(map(str, failures)), failures[0].exit_status, stopped=stopped)
+    text = ''.join(f'stopped session {name}\n' for name in stopped)
+    return {'stopped': stopped}, text or 'no running sessions\n'
+
+
+def _remove(session):
+    """Deletes the folder of a session whose game has ended. Returns why not, or None."""
+    running = 'is running; stop it first'
+    try:
+        with session.lock(0):
+            if session.alive():
+                return running
+            shutil.rmtree(session.directory)
+    except PlaytestError as error:
+        if error.exit_status != EXIT_TIMEOUT:
+            raise
+        return running if session.alive() else 'is in use by another command'
+    return None
+
+
+def _clean(arguments):
+    deleted, running = [], []
+    chosen = _session(arguments.session) if arguments.session else None
+    if chosen and not _is_session(chosen.directory):
+        raise PlaytestError(f'there is no session folder {chosen.directory}; nothing was deleted')
+    if _root().is_dir():
+        with _root_lock():
+            for session in [chosen] if chosen else _sessions():
+                reason = _remove(session)
+                if reason is None:
+                    deleted.append(session.name)
+                elif chosen:
+                    raise PlaytestError(f'session {session.name} {reason}')
+                else:
+                    running.append(session.name)
+    text = ''.join(f'deleted session {name}\n' for name in deleted)
+    text += ''.join(f'kept session {name}, which is running or in use\n' for name in running)
+    return {'deleted': deleted, 'running': running}, text or 'nothing to clean\n'
+
+
+def _parser():
+    # Accepted before and after the command; SUPPRESS keeps one place from overwriting the other.
+    common = _Parser(add_help=False)
+    common.add_argument('--session', default=argparse.SUPPRESS, help=f'session name (default: {DEFAULT_SESSION})')
+    common.add_argument('--json', action='store_true', default=argparse.SUPPRESS, help='print one JSON object')
+    parser = _Parser(prog='playtest.py', parents=[common],
+                     description='Runs the game without a visible window and drives it.',
+                     epilog='Exit status: 0 success, 1 the command failed, 2 timeout, 3 the game is not running or '
+                            'not responding.')
+    commands = parser.add_subparsers(dest='action', metavar='command', required=True)
+
+    def add(name, handler, description):
+        command = commands.add_parser(name, parents=[common], help=description, description=description)
+        command.set_defaults(handler=handler)
+        return command
+
+    start = add('start', _start, 'Start a game and wait for its menu.')
+    start.add_argument('--runtime', help='folder of the build to run (default: the newest one)')
+    start.add_argument('--config', help='config file to run at start')
+    start.add_argument('--size', default=DEFAULT_SIZE, help=f'image size (default: {DEFAULT_SIZE})')
+    start.add_argument('--record-audio', help='write the sound to this file (default: no sound)')
+    start.add_argument('--idle-timeout', type=float, default=IDLE_SECONDS,
+                       help=f'seconds without a command after which the game quits, 0 for never '
+                            f'(default: {IDLE_SECONDS:g})')
+    start.add_argument('--force', action='store_true', help=f'run more than {MAX_SESSIONS} sessions')
+    for name, description in (('run', 'Run a console command and print its output.'),
+                              ('menu', 'Run a vgui_ command.')):
+        add(name, _session_command, description).add_argument('words', nargs=argparse.REMAINDER, metavar='command')
+    add('screenshot', _session_command, 'Save the image as .webp or .png.').add_argument('words', nargs=1,
+                                                                                        metavar='file')
+    add('show', _session_command, 'Show the window.')
+    add('hide', _session_command, 'Hide the window again.')
+    add('batch', _batch, 'Run commands from a file, one a line, up to the first failure.').add_argument(
+        'file', help='file of commands, or - for standard input')
+    add('list', _list, 'List the sessions and forget those whose game has ended.')
+    add('stop', _stop, 'Quit the game.').add_argument('--all', action='store_true', help='stop every session')
+    add('clean', _clean, 'Delete the folders of sessions that are not running.')
+    return parser
+
+
+def _fail(as_json, message, exit_status, fields):
+    if as_json:
+        print(json.dumps({'ok': False, 'error': message, 'exit_status': exit_status, **fields}))
+    else:
+        for line in fields.get('lines', []):
+            print(line, file=sys.stderr)
+        print(f'error: {message}', file=sys.stderr)
+    return exit_status
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    # For usage errors, which leave no parsed arguments.
+    as_json = '--json' in argv
+    try:
+        arguments = _parser().parse_args(argv, argparse.Namespace(session=None, json=False))
+        as_json = arguments.json
+        fields, text = arguments.handler(arguments)
+    except SystemExit as error:  # --help
+        return error.code or 0
+    except PlaytestError as error:
+        fields = dict(getattr(error, 'fields', {}))
+        if error.failure and error.failure.lines:
+            fields['lines'] = error.failure.lines
+        return _fail(as_json, str(error), error.exit_status, fields)
+    except OSError as error:
+        return _fail(as_json, f'{error.filename or "system error"}: {error.strerror or error}', EXIT_FAILED, {})
+    except KeyboardInterrupt:
+        return _fail(as_json, 'interrupted', EXIT_FAILED, {})
+    if as_json:
+        print(json.dumps({'ok': True, **fields}))
+    else:
+        sys.stdout.write(text)
+    return 0

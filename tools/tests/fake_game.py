@@ -1,14 +1,19 @@
 """A stand-in for a game started with -automation: it speaks the file protocol of docs/vgui-automation.md.
 
 Usage: fake_game.py <mode> <inbox directory>
+   or: main() in a program named hl, given the game's own command line. It then takes the folder from -automation,
+       writes its command line and environment to launch.json there, and takes its mode from FAKE_GAME_MODE.
+       FAKE_GAME_FILL is the number of screenshots that differ from each other before the menu is complete.
 
 Modes: answer; slow (each batch takes a while); crash (dies when it reads a batch); hang (stops its heartbeat and
-does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM).
+does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM); no-menu (vgui_waitfor waits out
+its timeout and fails).
 
 Besides vgui_mark, it knows the commands in Game.queued. As in the game, a failure skips the commands queued after it,
 while other console commands still run, and an unknown command is only reported on the console. Every batch it reads is
 appended to received.log.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -22,11 +27,16 @@ SLOW_SECONDS = 0.3
 # Ends a stand-in that a broken test has left behind.
 LIFETIME_SECONDS = 60.0
 CRASH_STATUS = 70
+# A WebP image of one pixel.
+IMAGE = base64.b64decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==')
+RECORDED_ENVIRONMENT = ('CSE_USER_DATA_DIR', 'CSE_GAME_DATA_DIR', 'SteamAppId', 'SteamGameId', 'SDL_AUDIO_DRIVER',
+                        'SDL_AUDIO_DISK_OUTPUT_FILE')
 
 
 class Game:
     queued = frozenset(('auto_ping', 'auto_run', 'auto_split', 'auto_bytes', 'auto_fail', 'auto_stuck', 'auto_idle',
-                        'auto_refused', 'auto_undeveloped', 'vgui_cancel', 'vgui_dump', 'vgui_fail'))
+                        'auto_refused', 'auto_undeveloped', 'auto_screenshot', 'auto_window', 'vgui_cancel',
+                        'vgui_click', 'vgui_dump', 'vgui_fail', 'vgui_stuck', 'vgui_waitfor'))
 
     def __init__(self, mode, directory):
         self.mode = mode
@@ -35,6 +45,7 @@ class Game:
         self.next_heartbeat = 0.0
         self.end = time.monotonic() + LIFETIME_SECONDS
         self.failed = False
+        self.screenshots = 0
 
     def write(self, data):
         self.results.write(data)
@@ -57,6 +68,15 @@ class Game:
                 return
             time.sleep(min(POLL_SECONDS, end - now))
 
+    def wait(self, seconds):
+        """Waits as for a queued step of the game, which still reads its inbox: a quit does not wait for the queue."""
+        inbox = self.directory / 'commands.cfg'
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.idle()
+            if inbox.exists() and inbox.read_bytes() == b'quit\n' and self.mode != 'ignore-quit':
+                sys.exit(0)
+
     def split_result(self):
         """Writes a result in two parts, cut inside a two-byte character."""
         data = '[auto] ok split {"text":"za\u017c\u00f3\u0142\u0107"}\n'.encode('utf-8')
@@ -64,6 +84,19 @@ class Game:
         self.write(data[:cut])
         self.idle(SLOW_SECONDS)
         self.write(data[cut:])
+
+    def screenshot(self, name):
+        if not name.endswith('.webp') or name.startswith('.') or any(character in '/\\:*?"<>|' for character in name):
+            self.line('[auto] fail screenshot: the name must be a plain .webp file name')
+            self.failed = True
+            return
+        self.screenshots += 1
+        filling = self.screenshots <= int(os.environ.get('FAKE_GAME_FILL', '0'))
+        # A decoder ignores what follows the image, so the count only makes the files differ.
+        content = IMAGE + (str(self.screenshots).encode('ascii') if filling else b'')
+        (self.directory / (name + '.tmp')).write_bytes(content)
+        os.replace(self.directory / (name + '.tmp'), self.directory / name)
+        self.line('[auto] ok screenshot ' + json.dumps({'file': name, 'width': 1280, 'height': 720}))
 
     def command(self, command):
         """Runs one console command. Returns False when the rest of the batch and its marks are lost."""
@@ -104,6 +137,21 @@ class Game:
         elif name == 'vgui_dump':
             self.line('[vgui] #1 Panel "root"')
             self.line('[vgui] ok dump count=1')
+        elif name == 'auto_screenshot':
+            self.screenshot(argument)
+        elif name == 'auto_window':
+            self.line('[auto] ok window ' + json.dumps({'shown': argument == 'show'}))
+        elif name == 'vgui_click':
+            self.line('[vgui] ok click ' + argument)
+        elif name == 'vgui_stuck':
+            self.wait(LIFETIME_SECONDS)
+        elif name == 'vgui_waitfor':
+            if self.mode == 'no-menu':
+                self.wait(float(argument.rpartition('timeout=')[2]))
+                self.line('[vgui] fail waitfor: timed out')
+                self.failed = True
+            else:
+                self.line('[vgui] ok waitfor ' + argument.partition(' ')[0])
         elif name == 'vgui_fail':
             self.line('[vgui] candidate #2')
             self.line('[vgui] fail click: ' + argument)
@@ -148,7 +196,13 @@ class Game:
 
 
 def main():
-    mode, directory = sys.argv[1:]
+    if '-automation' in sys.argv:
+        directory = sys.argv[sys.argv.index('-automation') + 1]
+        mode = os.environ.get('FAKE_GAME_MODE', 'answer')
+        launch = {'arguments': sys.argv, 'environment': {name: os.environ.get(name) for name in RECORDED_ENVIRONMENT}}
+        (Path(directory) / 'launch.json').write_text(json.dumps(launch), encoding='utf-8')
+    else:
+        mode, directory = sys.argv[1:]
     if mode == 'ignore-quit':
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     Game(mode, directory).run()
