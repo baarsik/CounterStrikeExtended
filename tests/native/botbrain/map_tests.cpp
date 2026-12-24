@@ -15,6 +15,7 @@
 
 #include "ladder_climber.h"
 #include "map/bsp.h"
+#include "map/hops.h"
 #include "map/ladders.h"
 #include "map/movement.h"
 #include "map/movers.h"
@@ -442,6 +443,17 @@ void TestMovement() {
 
     constexpr float WallTolerance = 0.1f;
     CHECK(std::fabs(state.origin.x + RoomHalfWidth - HullHalfWidth) < WallTolerance);
+
+    // A direction given as one is taken as it is, without the sines of the yaw, whose last
+    // bits are not the same on every platform.
+    state = mover.Stand(Vec3(-400.0f, -300.0f, 0.0f));
+    run.yaw = 90.0f;
+    run.heading = Vec3(1.0f, 0.0f, 0.0f);
+    for (int frame = 0; frame < SecondFrames; frame++) {
+        mover.Step(state, run);
+    }
+
+    CHECK(state.velocity.y == 0.0f && state.velocity.x > params.maxSpeed - 1.0f);
 }
 
 void TestNavAbility() {
@@ -623,6 +635,8 @@ public:
         input.knife = knife;
         input.entity = entity;
         input.team = team;
+        input.staminaMs = state.staminaMs;
+        input.ducked = state.ducked;
         route.Update(graph, input, output, &map, live);
         if (output.event.kind != BB_ROUTE_EVENT_NONE) {
             events.push_back(output.event);
@@ -750,7 +764,7 @@ bool FollowRoute(const std::vector<std::uint8_t> &file, const Vec3 &start, const
     for (int frame = 0; frame < Frames && !arrived; frame++) {
         walker.Update();
         RouteOutput output;
-        plain.Update(walker.graph, walker.input, output);
+        plain.Update(walker.graph, walker.input, output, &walker.map);
         same = same && SameOutput(output, walker.output);
         planned = planned || walker.output.hasPath;
         for (const NavWaypoint &point : walker.route.Points()) {
@@ -812,11 +826,15 @@ void TestRoute() {
     }
 
     // A stair of crouch jumps to a platform, an 80-unit pit 100 deep, and
-    // the far platform, higher than any jump from the pit's floor.
+    // the far platform, higher than any jump from the pit's floor. The stair is
+    // a beam that leads straight along the edge that the gap jump starts from:
+    // that jump does not steer against the way its player comes.
     constexpr float StairTop = 50.0f;
+    constexpr float StairNear = -112.0f;
+    constexpr float StairFar = -106.0f;
     constexpr float PlatformTop = 100.0f;
     const std::vector<TestBox> boxes = {
-        { 100.0f, -BoxHalfDepth, 200.0f, BoxHalfDepth, StairTop },
+        { 100.0f, StairNear, 200.0f, StairFar, StairTop },
         { 200.0f, -BoxHalfDepth, 280.0f, BoxHalfDepth, PlatformTop },
         { 360.0f, -BoxHalfDepth, 480.0f, BoxHalfDepth, PlatformTop },
     };
@@ -1088,11 +1106,12 @@ void TestDelayedPaths() {
     CHECK(SameKeys(path, delayed));
 }
 
-// A jump that lands is one event, and so is one its player does not make.
+// A jump that lands is one event, and so is one its player does not make: it does
+// not get to where the jump starts and gives up, long before the move's time is up.
 void TestRouteEvents() {
     constexpr float BoxTop = 40.0f;
-    constexpr float MoveLimit = 2.5f;
-    constexpr float LimitTolerance = 0.05f;
+    constexpr float ShortestFailure = 2.0f;
+    constexpr float LongestFailure = 2.5f;
     const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } });
     const Vec3 goal(250.0f, 0.0f, BoxTop);
     bool planned = false;
@@ -1104,7 +1123,7 @@ void TestRouteEvents() {
         CHECK(events[0].kind == BB_ROUTE_EVENT_LANDED);
         CHECK(events[0].move == static_cast<int>(NavMove::Jump));
         CHECK(std::fabs(events[0].from.z) < 1.0f && std::fabs(events[0].to.z - BoxTop) < 1.0f);
-        CHECK(events[0].seconds > 0.1f && events[0].seconds < MoveLimit);
+        CHECK(events[0].seconds > 0.1f && events[0].seconds < ShortestFailure);
     }
 
     // The player stops at the takeoff.
@@ -1127,11 +1146,130 @@ void TestRouteEvents() {
         CHECK(event.move == static_cast<int>(NavMove::Jump));
         CHECK(event.cause == BB_ROUTE_CAUSE_TIME);
         CHECK(std::fabs(event.to.z - BoxTop) < 1.0f);
-        CHECK(std::fabs(event.seconds - MoveLimit) < LimitTolerance);
+        CHECK(event.seconds > ShortestFailure && event.seconds < LongestFailure);
     }
 
     walker.Update();
     CHECK(walker.output.event.kind == BB_ROUTE_EVENT_NONE);
+}
+
+// How a jump and a drop went that landed: one try, from where the player last stood,
+// as fast as it ran and as high as it came.
+void TestAttemptLands() {
+    constexpr float BoxTop = 40.0f;
+    constexpr int MostFrames = 3000;
+    constexpr float Exact = 0.01f;
+    const Vec3 up(250.0f, 0.0f, BoxTop);
+    Walker walker(BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } }), WestStart);
+    float standsSince = walker.time;
+    for (const Vec3 &goal : { up, WestStart }) {
+        walker.events.clear();
+        walker.route.SetGoal(goal);
+        Vec3 stood;
+        Vec3 leftFrom;
+        Vec3 touched;
+        float speed = 0.0f;
+        float rest = 0.0f;
+        float highest = -1000.0f;
+        float lowest = 1000.0f;
+        bool grounded = true;
+        for (int frame = 0; frame < MostFrames && walker.events.empty(); frame++) {
+            walker.Update();
+            const Vec3 feet = walker.Feet();
+            if (grounded && !walker.state.onGround) {
+                leftFrom = stood;
+                speed = Length2D(walker.state.velocity);
+                rest = std::min(walker.time - standsSince, BB_LONG_REST);
+            } else if (!grounded && walker.state.onGround) {
+                touched = feet;
+                standsSince = walker.time;
+            }
+
+            highest = walker.state.onGround ? highest : std::max(highest, feet.z);
+            lowest = std::min(lowest, feet.z);
+            grounded = walker.state.onGround;
+            stood = feet;
+            walker.Move();
+        }
+
+        CHECK(walker.events.size() == 1);
+        if (walker.events.size() != 1) {
+            return;
+        }
+
+        const bb_route_event &event = walker.events[0];
+        const bb_route_attempt &attempt = event.attempt;
+        const bool rises = goal.z > 0.0f;
+        CHECK(event.kind == BB_ROUTE_EVENT_LANDED);
+        CHECK(event.move == static_cast<int>(rises ? NavMove::Jump : NavMove::Drop));
+        CHECK(attempt.known == 1 && attempt.tries == 1 && attempt.touched == 1);
+        CHECK(SamePoint(ToVec3(attempt.took_off), leftFrom) && SamePoint(ToVec3(attempt.touch), touched));
+        CHECK(Near(attempt.speed, speed) && speed > 50.0f);
+        // Nobody saw the player come to stand where it began.
+        CHECK(rises ? attempt.rest == BB_LONG_REST : std::fabs(attempt.rest - rest) < Exact);
+        CHECK(std::fabs(attempt.rose - ((rises ? highest : lowest) - event.from.z)) < Exact);
+        CHECK(!rises || attempt.rose > BoxTop);
+        CHECK(SamePoint(ToVec3(event.at), stood));
+        for (int frame = 0; frame < MostFrames && !walker.At(goal); frame++) {
+            walker.Frame();
+        }
+
+        CHECK(walker.At(goal));
+    }
+}
+
+// Held at the takeoff a player has made no try, whatever it did before: the event
+// tells only where it is.
+void TestAttemptStays() {
+    constexpr float BoxTop = 40.0f;
+    constexpr int MostFrames = 1000;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } });
+    Walker walker(file, WestStart);
+    walker.route.SetGoal(Vec3(250.0f, 0.0f, BoxTop));
+    for (int frame = 0; frame < MostFrames && walker.events.empty(); frame++) {
+        walker.Update();
+        if (walker.output.steering) {
+            walker.output = RouteOutput();
+        }
+
+        walker.Move();
+    }
+
+    CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_FAILED);
+    if (!walker.events.empty()) {
+        const bb_route_attempt &attempt = walker.events[0].attempt;
+        CHECK(attempt.known == 1 && attempt.tries == 0 && attempt.touched == 0 && attempt.rose == 0.0f);
+        CHECK(Length(ToVec3(walker.events[0].at) - walker.Feet()) < 1.0f);
+    }
+}
+
+// A route tells the next point of its way and the move there.
+void TestNextPoint() {
+    constexpr float BoxTop = 40.0f;
+    constexpr int MostFrames = 1000;
+    Walker walker(BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } }), WestStart);
+    walker.Update();
+    CHECK(!walker.output.hasPath && SamePoint(walker.output.next, Vec3()));
+    const Vec3 goal(250.0f, 0.0f, BoxTop);
+    walker.route.SetGoal(goal);
+    bool jumped = false;
+    for (int frame = 0; frame < MostFrames && !walker.At(goal); frame++) {
+        walker.Update();
+        CHECK(walker.output.hasPath);
+        const std::vector<NavWaypoint> &points = walker.route.Points();
+        CHECK(std::any_of(points.begin(), points.end(), [&walker](const NavWaypoint &point) {
+            return SamePoint(point.point, walker.output.next) && point.move == walker.output.nextMove;
+        }));
+        if (walker.output.steering) {
+            jumped = true;
+            CHECK(walker.output.nextMove == NavMove::Jump && walker.output.next.z > BoxTop - 1.0f);
+        }
+
+        walker.Move();
+    }
+
+    CHECK(jumped);
+    CHECK(walker.output.nextMove == NavMove::Walk && Length(walker.output.next - goal) < 32.0f);
 }
 
 // Whether a route's way has a special move between the ends of a failed one.
@@ -1216,12 +1354,13 @@ void TestRouteClosures() {
 
 // Two platforms with a pit too deep to climb out of between them, the far one
 // higher than a jump lifts the feet: only a jump that lands ducked gets there.
+// The stair is a beam that leads straight to where that jump starts from.
 void TestGapUp() {
     constexpr float StairTop = 50.0f;
     constexpr float NearTop = 100.0f;
     constexpr float FarTop = 152.0f;
     const std::vector<std::uint8_t> file = BoxesMap({
-        { 100.0f, -100.0f, 200.0f, 100.0f, StairTop },
+        { 100.0f, -112.0f, 200.0f, -106.0f, StairTop },
         { 200.0f, -100.0f, 280.0f, 100.0f, NearTop },
         { 376.0f, -100.0f, 480.0f, 100.0f, FarTop },
     });
@@ -1564,6 +1703,63 @@ void TestClimbWithoutGoal() {
     walked.Update();
     CHECK(!walked.output.steering);
     CHECK(walked.route.Points().empty());
+}
+
+// A climb up and one down is one try each, from the ground to the ground, with the
+// time stood before it.
+void TestAttemptClimbs() {
+    constexpr int MostFrames = 3000;
+    constexpr float StoodSeconds = 2.0f;
+    // The first step up a ladder may still count as standing.
+    constexpr float Step = 4.0f;
+    Walker walker(LadderMap(), WestStart);
+    // Falling this fast hurts, so that nobody drops instead.
+    walker.params.maxSafeFallSpeed = 150.0f;
+    for (const Vec3 &goal : { LadderGoal, WestStart }) {
+        walker.events.clear();
+        walker.route.SetGoal(goal);
+        for (int frame = 0; frame < MostFrames && !walker.At(goal); frame++) {
+            walker.Frame();
+        }
+
+        CHECK(walker.At(goal) && walker.events.size() == 1);
+        if (walker.events.size() != 1) {
+            return;
+        }
+
+        const bb_route_event &event = walker.events[0];
+        const bb_route_attempt &attempt = event.attempt;
+        CHECK(event.kind == BB_ROUTE_EVENT_LANDED && event.move == static_cast<int>(NavMove::Ladder));
+        CHECK(attempt.known == 1 && attempt.tries == 1 && attempt.touched == 1);
+        CHECK(std::fabs(attempt.took_off.z - event.from.z) < Step);
+        CHECK(std::fabs(attempt.touch.z - event.to.z) < Step);
+        const float height = event.to.z - event.from.z;
+        CHECK(height > 0.0f ? attempt.rose >= height - 1.0f : std::fabs(attempt.rose - height) < 2.0f);
+        CHECK(attempt.rest > StoodSeconds);
+        for (float stood = 0.0f; stood < StoodSeconds; stood += walker.params.frameSeconds) {
+            walker.route.Clear();
+            walker.Frame();
+        }
+    }
+
+    // A new round knows nothing of the time before it.
+    walker.events.clear();
+    walker.route.SetGoal(LadderGoal);
+    for (int frame = 0; frame < MostFrames && !walker.OnLadder(); frame++) {
+        walker.Frame();
+    }
+
+    CHECK(walker.OnLadder());
+    walker.world.NewRound();
+    walker.Place(Vec3(100.0f, 0.0f, 0.0f));
+    for (int frame = 0; frame < MostFrames && walker.events.empty(); frame++) {
+        walker.Frame();
+    }
+
+    CHECK(walker.events.size() == 1);
+    if (!walker.events.empty()) {
+        CHECK(walker.events[0].attempt.tries == 1 && walker.events[0].attempt.rest == BB_LONG_REST);
+    }
 }
 
 // A ladder on each side of a box, or in the open, is listed with the side a
@@ -2329,6 +2525,82 @@ void TestRouteStartsAfresh() {
     CHECK(!walker.route.Points().empty() && SamePoint(walker.route.Points()[0].point, walker.Feet()));
 }
 
+// Holds a player that stands on the ground in the middle of a move, as to plant or to
+// throw, and then sends it to a goal: it walks there at once, and the move is over
+// without an event.
+void HoldAfterMove(Walker &walker, const Vec3 &goal, float seconds) {
+    constexpr float MostTurn = 45.0f;
+    constexpr float FullTurn = 360.0f;
+    constexpr int MostFrames = 1000;
+    const float step = walker.params.frameSeconds;
+    walker.time += step;
+    walker.Update();
+    CHECK(walker.state.onGround && walker.output.steering && walker.events.empty());
+    walker.flags |= BB_MOVEMENT_FROZEN;
+    for (float waited = 0.0f; waited < seconds; waited += step) {
+        walker.time += step;
+        walker.Update();
+        CHECK(!walker.output.steering);
+    }
+
+    walker.flags &= ~static_cast<std::uint32_t>(BB_MOVEMENT_FROZEN);
+    walker.route.SetGoal(goal);
+    walker.time += step;
+    walker.Update();
+    const Vec3 toward = goal - walker.Feet();
+    const float yaw = std::atan2(toward.y, toward.x) * DegreesPerRadian;
+    CHECK(walker.output.hasPath && !walker.output.steering);
+    CHECK(std::fabs(std::remainder(walker.output.pathYaw - yaw, FullTurn)) < MostTurn);
+    for (int frame = 0; frame < MostFrames && !walker.At(goal); frame++) {
+        walker.Frame();
+        CHECK(!walker.output.steering);
+    }
+
+    CHECK(walker.At(goal) && walker.events.empty());
+}
+
+// A player that drops off a ledge comes down past the landing, where it is held. After
+// that it does not go back to the foot of the ledge, neither when it is sent elsewhere
+// nor when it is to go on.
+void HoldPastLanding() {
+    constexpr float Top = 100.0f;
+    constexpr float West = 180.0f;
+    constexpr float PlantSeconds = 3.0f;
+    constexpr float ThrowSeconds = 1.0f;
+    constexpr float LandingDistance = 48.0f;
+    constexpr int MostFrames = 300;
+    const Vec3 goal(-300.0f, 0.0f, 0.0f);
+    const Vec3 elsewhere(0.0f, -350.0f, 0.0f);
+    const std::vector<std::uint8_t> file = BoxesMap({ { 100.0f, -100.0f, 350.0f, 100.0f, Top } });
+    for (const float seconds : { PlantSeconds, ThrowSeconds }) {
+        for (const Vec3 &next : { elsewhere, goal }) {
+            Walker walker(file, Vec3(120.0f, 0.0f, Top));
+            walker.route.SetGoal(goal);
+            for (int frame = 0; frame < MostFrames && walker.state.onGround; frame++) {
+                walker.Frame();
+            }
+
+            walker.Update();
+            const std::size_t index = walker.route.Next();
+            CHECK(!walker.state.onGround && walker.output.steering && walker.output.nextMove == NavMove::Drop);
+            if (index >= walker.route.Points().size()) {
+                return;
+            }
+
+            const Vec3 landing = walker.route.Points()[index].point;
+            for (int frame = 0; frame < MostFrames && !walker.state.onGround; frame++) {
+                walker.Update();
+                walker.output.moveYaw = West;
+                walker.output.moveSpeed = walker.params.maxSpeed;
+                walker.Move();
+            }
+
+            CHECK(Length2D(walker.Feet() - landing) > LandingDistance);
+            HoldAfterMove(walker, next, seconds);
+        }
+    }
+}
+
 // While the game holds the player still beside a takeoff its route shows the
 // way and begins nothing; a move begins in the next update, and the time of
 // one under way stands still.
@@ -2337,8 +2609,8 @@ void TestFrozen() {
     constexpr float BoxTop = 40.0f;
     const float step = MovementParams().frameSeconds;
     const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } });
-    // A takeoff of the way up.
-    const Vec3 takeoff(120.0f, -40.0f, 0.0f);
+    // The takeoff of the way up.
+    const Vec3 takeoff(120.0f, 24.0f, 0.0f);
     Walker walker(file, takeoff);
     walker.route.SetGoal(Vec3(250.0f, 0.0f, BoxTop));
     walker.flags = BB_MOVEMENT_FROZEN;
@@ -2366,6 +2638,34 @@ void TestFrozen() {
     CHECK(walker.output.steering);
     CHECK(walker.events.empty());
 
+    // Sent elsewhere meanwhile, it leaves the jump that it had lined up for.
+    walker.flags = BB_MOVEMENT_FROZEN;
+    walker.route.SetGoal(WestStart);
+    walker.time += step;
+    walker.Update();
+    walker.flags = 0;
+    walker.time += step;
+    walker.Update();
+    CHECK(walker.output.hasPath && !walker.output.steering);
+    CHECK(walker.events.empty());
+
+    // In the air it goes on with it, unless it comes down while it is held.
+    walker.route.SetGoal(Vec3(250.0f, 0.0f, BoxTop));
+    for (float waited = 0.0f; waited < FrozenSeconds && walker.state.onGround; waited += step) {
+        walker.Frame();
+    }
+
+    walker.flags = BB_MOVEMENT_FROZEN;
+    walker.Update();
+    CHECK(!walker.state.onGround && !walker.output.steering);
+    walker.flags = 0;
+    walker.time += step;
+    walker.Update();
+    CHECK(walker.output.steering && walker.events.empty());
+    walker.Place(takeoff);
+    HoldAfterMove(walker, WestStart, FrozenSeconds);
+    HoldPastLanding();
+
     // Without the world's live state the flag means nothing.
     Walker plain(file, takeoff);
     plain.live = nullptr;
@@ -2373,6 +2673,97 @@ void TestFrozen() {
     plain.route.SetGoal(Vec3(250.0f, 0.0f, BoxTop));
     plain.Update();
     CHECK(plain.output.steering);
+}
+
+// Hostages cannot climb, crawl, take a gap or jump onto what is 40 units high and
+// more: a player some follow goes around where there is a way, and by such a move where
+// there is none.
+void TestEscortWays() {
+    constexpr float West = 150.0f;
+    constexpr float East = 350.0f;
+    constexpr float Side = 100.0f;
+    constexpr float HighTop = 56.0f;
+    constexpr float LowTop = 32.0f;
+    constexpr float StepRise = 14.0f;
+    constexpr float StepDepth = 40.0f;
+    const Vec3 start(-60.0f, -200.0f, 0.0f);
+    // Steps up to a box from its north, away from the start.
+    const auto withSteps = [&](float top) {
+        std::vector<TestBox> boxes = { { West, -Side, East, Side, top } };
+        float north = Side;
+        for (float height = top - StepRise; height > 0.0f; height -= StepRise) {
+            boxes.push_back({ West, north, East, north + StepDepth, height });
+            north += StepDepth;
+        }
+
+        return boxes;
+    };
+    const auto moves = [&](const std::vector<std::uint8_t> &file, const Vec3 &goal, bool escorts) {
+        Bsp map;
+        std::string error;
+        CHECK(map.Load(file.data(), file.size(), error));
+        NavGraph graph;
+        graph.Build(map, NavBuildParams());
+        NavAbility ability = NavAbility::From(MovementParams());
+        ability.escorts = escorts;
+        std::vector<NavStep> path;
+        CHECK(graph.FindPath(start, goal, ability, path));
+        std::vector<NavMove> taken;
+        for (const NavStep &step : path) {
+            taken.push_back(step.move);
+        }
+
+        return taken;
+    };
+    const auto walks = [](const std::vector<NavMove> &taken) {
+        return !taken.empty()
+            && std::all_of(taken.begin(), taken.end(), [](NavMove move) { return move == NavMove::Walk; });
+    };
+    // Up the steps from their side, a hop of two of them is one they make too.
+    const auto climbs = [](const std::vector<NavMove> &taken) { return Took(taken, NavMove::Ladder); };
+
+    const Vec3 highGoal(200.0f, -50.0f, HighTop);
+    const std::vector<std::uint8_t> stepped = BoxesMap(withSteps(HighTop));
+    CHECK(Took(moves(stepped, highGoal, false), NavMove::CrouchJump));
+    CHECK(walks(moves(stepped, highGoal, true)));
+    const std::vector<std::uint8_t> bare = BoxesMap({ { West, -Side, East, Side, HighTop } });
+    CHECK(Took(moves(bare, highGoal, true), NavMove::CrouchJump));
+
+    // They follow up a low one.
+    const Vec3 lowGoal(200.0f, -50.0f, LowTop);
+    for (const bool escorts : { false, true }) {
+        CHECK(Took(moves(BoxesMap(withSteps(LowTop)), lowGoal, escorts), NavMove::Jump));
+    }
+
+    // A ladder at the box's west, with and without steps.
+    constexpr float LadderTop = 112.0f;
+    constexpr float LadderDepth = 4.0f;
+    const TestBrush ladder { { West - LadderDepth, -66.0f, 0.0f }, { West, -34.0f, LadderTop }, "func_ladder", "" };
+    const Vec3 ladderGoal(200.0f, -50.0f, LadderTop);
+    const std::vector<std::uint8_t> both = BoxesMap(withSteps(LadderTop), { ladder });
+    const std::vector<std::uint8_t> alone = BoxesMap({ { West, -Side, East, Side, LadderTop } }, { ladder });
+    CHECK(climbs(moves(both, ladderGoal, false)));
+    CHECK(!climbs(moves(both, ladderGoal, true)));
+    CHECK(!Took(moves(both, ladderGoal, true), NavMove::CrouchJump));
+    CHECK(climbs(moves(alone, ladderGoal, true)));
+
+    // A route whose bot gets hostages, or loses them, plans anew at once.
+    Walker walker(stepped, start);
+    walker.route.SetGoal(highGoal);
+    const auto jumps = [&]() {
+        walker.Update();
+        CHECK(walker.output.hasPath);
+        const std::vector<NavWaypoint> &points = walker.route.Points();
+        return std::any_of(points.begin(), points.end(),
+            [](const NavWaypoint &point) { return point.move == NavMove::CrouchJump; });
+    };
+    CHECK(jumps());
+    walker.time += walker.params.frameSeconds;
+    walker.flags = BB_MOVEMENT_ESCORTS;
+    CHECK(!jumps());
+    walker.time += walker.params.frameSeconds;
+    walker.flags = 0;
+    CHECK(jumps());
 }
 
 constexpr float GrateHealth = 20.0f;
@@ -3839,7 +4230,7 @@ void TestNotStuck() {
     // A jump has its own time.
     constexpr float BoxTop = 40.0f;
     constexpr float JumpSeconds = 2.0f;
-    Walker jumper(BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } }), Vec3(120.0f, -40.0f, 0.0f));
+    Walker jumper(BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, BoxTop } }), Vec3(120.0f, 24.0f, 0.0f));
     jumper.flags = BB_MOVEMENT_SHARES_BLOCKS;
     jumper.route.SetGoal(Vec3(250.0f, 0.0f, BoxTop));
     for (const float end = jumper.time + JumpSeconds; jumper.time < end; jumper.time += 0.01f) {
@@ -4278,13 +4669,1115 @@ std::vector<std::uint32_t> Contents(const NavGraph &graph, std::uint32_t without
             add(Vec3(link.rise, link.fall, link.span));
             add(Vec3(link.headroom, link.seconds, link.minSpeed));
             for (const int value : { link.target, static_cast<int>(link.move), link.record, link.breaks[0],
-                     link.breaks[1], link.jumps ? 1 : 0 }) {
+                     link.breaks[1], link.jumps ? 1 : 0, static_cast<int>(link.hopStart) }) {
                 values.push_back(static_cast<std::uint32_t>(value));
             }
         }
     }
 
     return values;
+}
+
+// A box beside a ramp that rises along it: only from the upper end of the ramp a
+// player gets up there, not from the floor behind that.
+constexpr float RampSlope = 0.25f;
+constexpr float RampTop = 40.0f;
+constexpr float BesideRampTop = 128.0f;
+constexpr float BehindRampTop = 64.5f;
+
+std::vector<std::uint8_t> RampMap() {
+    return BoxesMap({ { 60.0f, -120.0f, 150.0f, 60.0f, RampTop, 0.0f, 0.0f, RampSlope },
+        { 60.0f, 60.0f, 150.0f, 200.0f, BehindRampTop }, { 150.0f, -120.0f, 350.0f, 200.0f, BesideRampTop } });
+}
+
+// The times between a bot's commands: many, as usual, and few.
+constexpr float HopFrames[] = { 0.01f, 1.0f / 30.0f, 0.04f };
+
+// The first hop of a graph that leads to a place this high, as good as any.
+const NavLink *HopUpTo(const NavGraph &graph, float top) {
+    const NavLink *best = nullptr;
+    for (const NavNode &area : graph.Areas()) {
+        for (const NavLink &link : area.links) {
+            if (IsHop(link.move) && std::fabs(link.to.z - top) < 1.0f && link.seconds > 0.0f
+                && (best == nullptr || link.seconds < best->seconds)) {
+                best = &link;
+            }
+        }
+    }
+
+    CHECK(best != nullptr);
+    return best;
+}
+
+// What a player did on its first special move.
+struct HopTrip {
+    bool landed = false;
+    bool failed = false;
+    float seconds = 0.0f;
+    int jumps = 0;
+    // Until the first of them, and the lowest ground it jumped from.
+    float firstJump = 0.0f;
+    float lowest = 1000.0f;
+    // How long it was ducked on the ground.
+    float ducked = 0.0f;
+};
+
+HopTrip TakeHop(Walker &walker, const Vec3 &goal) {
+    constexpr float MostSeconds = 8.0f;
+    HopTrip trip;
+    walker.route.SetGoal(goal);
+    const float start = walker.time;
+    while (walker.events.empty() && walker.time < start + MostSeconds) {
+        walker.Update();
+        if (walker.output.jump && walker.state.onGround) {
+            trip.firstJump = trip.jumps == 0 ? walker.time - start : trip.firstJump;
+            trip.lowest = std::min(trip.lowest, walker.Feet().z);
+            trip.jumps++;
+        }
+
+        trip.ducked += walker.state.onGround && walker.state.ducked ? walker.params.frameSeconds : 0.0f;
+        walker.Move();
+    }
+
+    trip.landed = !walker.events.empty() && walker.events[0].kind == BB_ROUTE_EVENT_LANDED;
+    trip.failed = !walker.events.empty() && walker.events[0].kind == BB_ROUTE_EVENT_FAILED;
+    trip.seconds = walker.events.empty() ? 0.0f : walker.events[0].seconds;
+    return trip;
+}
+
+// Whether a player that presses nothing for so long is still at this height.
+bool StaysUp(Walker &walker, float top, float seconds) {
+    const PlayerMover mover(walker.map, walker.params, walker.mask);
+    for (float stood = 0.0f; stood < seconds; stood += walker.params.frameSeconds) {
+        mover.Step(walker.state, MoveInput());
+    }
+
+    return walker.state.onGround && std::fabs(walker.Feet().z - top) < 1.0f;
+}
+
+// The ground at this place, if a player gets from there to where a hop starts.
+bool HopGround(const Bsp &map, const Vec3 &place, const Vec3 &takeoff, Vec3 &feet) {
+    constexpr float Step = 18.0f;
+    const Vec3 middle = place + Vec3(0.0f, 0.0f, StandingHalfHeight);
+    const TraceResult ground = map.Trace(middle + Vec3(0.0f, 0.0f, Step), middle - Vec3(0.0f, 0.0f, Step),
+        Hull::Standing, TraceMask::Navigation);
+    feet = ground.end - Vec3(0.0f, 0.0f, StandingHalfHeight);
+    const Vec3 raised(0.0f, 0.0f, 2.0f * Step);
+    const TraceResult way = map.Trace(feet + raised, takeoff + raised, Hull::Ducking, TraceMask::Navigation);
+    return !ground.startSolid && ground.fraction < 1.0f && !way.startSolid && way.fraction >= 1.0f;
+}
+
+// Up a ledge that only the upper end of a ramp is high enough for, from all
+// around the takeoff, standing and running past it: it lands within its tries and
+// stays up, and does not jump from where it is in vain.
+void TestHopBesideRamp() {
+    constexpr float Circle = 6.2831853f;
+    constexpr float Slant = 0.6f;
+    constexpr float RunSpeed = 240.0f;
+    constexpr float MostRise = 62.0f;
+    constexpr int Places = 8;
+    Walker walker(RampMap(), WestStart);
+    const NavLink *link = HopUpTo(walker.graph, BesideRampTop);
+    if (link == nullptr) {
+        return;
+    }
+
+    const Vec3 goal(250.0f, 50.0f, BesideRampTop);
+    int tried = 0;
+    for (const float frame : HopFrames) {
+        walker.params.frameSeconds = frame;
+        for (int number = 0; number < 4 * Places; number++) {
+            const float distance = number % 2 == 0 ? 16.0f : 40.0f;
+            const float angle = Circle * static_cast<float>(number / 4) / static_cast<float>(Places);
+            const bool runs = number % 4 >= 2;
+            Vec3 feet;
+            if (!HopGround(walker.map, link->from + Vec3(std::cos(angle), std::sin(angle), 0.0f) * distance, link->from,
+                    feet)) {
+                continue;
+            }
+
+            walker.route = Route();
+            walker.events.clear();
+            walker.Place(feet);
+            const float across = angle + Slant;
+            walker.state.velocity =
+                Vec3(-std::cos(across), -std::sin(across), 0.0f) * (runs ? RunSpeed : 0.0f);
+            const HopTrip trip = TakeHop(walker, goal);
+            tried++;
+            CHECK(trip.landed && trip.jumps <= HopTries);
+            CHECK(BesideRampTop - trip.lowest < MostRise);
+            CHECK(StaysUp(walker, BesideRampTop, 0.5f));
+        }
+    }
+
+    CHECK(tried > Places);
+}
+
+// With a jump just behind it a player rests before one onto something high, and
+// not before a low one.
+void TestHopRests() {
+    constexpr float JustJumped = 1315.0f;
+    constexpr float LowTop = 30.0f;
+    constexpr float HighTop = 58.0f;
+    for (const float top : { LowTop, HighTop }) {
+        const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, top } });
+        for (const float frame : HopFrames) {
+            float waits[2] = {};
+            for (const bool tired : { false, true }) {
+                Walker walker(file, WestStart);
+                walker.params.frameSeconds = frame;
+                const NavLink *link = HopUpTo(walker.graph, top);
+                if (link == nullptr) {
+                    return;
+                }
+
+                walker.Place(link->from - Vec3(16.0f, 0.0f, 0.0f));
+                walker.state.staminaMs = tired ? JustJumped : 0.0f;
+                const HopTrip trip = TakeHop(walker, Vec3(250.0f, link->to.y, top));
+                CHECK(trip.landed && trip.jumps == 1);
+                CHECK(trip.ducked < 0.1f);
+                CHECK(StaysUp(walker, top, 0.5f));
+                waits[tired ? 1 : 0] = trip.firstJump;
+            }
+
+            // Tired legs also run slower, and the more so the more commands there are.
+            constexpr float MostSlower = 0.45f;
+            const float rest = HopRestSeconds(MovementParams(), top);
+            CHECK(waits[1] >= rest - frame);
+            CHECK(top == HighTop ? rest > 1.0f : rest == 0.0f && waits[1] - waits[0] < MostSlower);
+        }
+    }
+}
+
+// While somebody else takes the jumps away, as with a grenade in hand, the player
+// lines up again until one gets it off the ground: a jump that does not is no try.
+void TestHopWithoutJumps() {
+    constexpr float Top = 32.0f;
+    constexpr float MostSeconds = 8.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, Top } });
+    for (const float frame : HopFrames) {
+        for (const float without : { 0.4f, 0.8f, 1.2f, 1.6f, 2.0f }) {
+            Walker walker(file, WestStart);
+            walker.params.frameSeconds = frame;
+            const NavLink *link = HopUpTo(walker.graph, Top);
+            if (link == nullptr) {
+                return;
+            }
+
+            walker.Place(link->from - Vec3(40.0f, 0.0f, 0.0f));
+            walker.route.SetGoal(Vec3(250.0f, link->to.y, Top));
+            const float start = walker.time;
+            int lost = 0;
+            while (walker.events.empty() && walker.time < start + MostSeconds) {
+                walker.Update();
+                if (walker.time < start + without) {
+                    lost += walker.output.jump ? 1 : 0;
+                    walker.output.jump = false;
+                    walker.output.duck = false;
+                }
+
+                walker.Move();
+            }
+
+            CHECK(lost > 0);
+            CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+            CHECK(!walker.events.empty() && walker.events[0].attempt.tries == 1);
+            CHECK(walker.At(link->to) || std::fabs(walker.Feet().z - Top) < 1.0f);
+        }
+    }
+}
+
+// A bot that comes running at a slant at a low ledge jumps onto it as it comes. For a
+// high one it lines up.
+void TestHopInPassing() {
+    constexpr float LowTop = 30.0f;
+    constexpr float HighTop = 58.0f;
+    constexpr float Slant = 0.6f;
+    constexpr float Distance = 40.0f;
+    constexpr float Speed = 240.0f;
+    // The distance takes less without a stop.
+    constexpr float RunningSeconds = 0.25f;
+    for (const float top : { LowTop, HighTop }) {
+        const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, top } });
+        for (const float frame : HopFrames) {
+            for (const float angle : { -Slant, Slant }) {
+                Walker walker(file, WestStart);
+                walker.params.frameSeconds = frame;
+                const NavLink *link = HopUpTo(walker.graph, top);
+                if (link == nullptr) {
+                    return;
+                }
+
+                const Vec3 along = link->to - link->from;
+                const float course = std::atan2(along.y, along.x) + angle;
+                const Vec3 way(std::cos(course), std::sin(course), 0.0f);
+                walker.Place(link->from - way * Distance);
+                walker.state.velocity = way * Speed;
+                const HopTrip trip = TakeHop(walker, link->to + Vec3(along.x, along.y, 0.0f));
+                CHECK(trip.landed && trip.jumps == 1);
+                CHECK(StaysUp(walker, top, 0.5f));
+                CHECK((trip.firstJump < RunningSeconds) == (top == LowTop));
+            }
+        }
+    }
+}
+
+// One that comes at a very small top like that brakes in the air and comes down on it.
+void TestHopBrakes() {
+    constexpr float Top = 20.0f;
+    constexpr float Slant = 0.9f;
+    constexpr float Distance = 40.0f;
+    constexpr float Speed = 240.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 248.0f, -2.0f, 252.0f, 2.0f, Top } });
+    Walker walker(file, WestStart);
+    const NavLink *link = HopUpTo(walker.graph, Top);
+    if (link == nullptr) {
+        return;
+    }
+
+    HopPlan plan;
+    CHECK(PlanHop(&walker.map, link->from, link->to, link->hopStart, link->move == NavMove::CrouchJump, plan));
+    const Vec3 along = link->to - link->from;
+    for (const float frame : HopFrames) {
+        for (const float angle : { -Slant, Slant }) {
+            walker.params.frameSeconds = frame;
+            const PlayerMover mover(walker.map, walker.params);
+            const float course = std::atan2(along.y, along.x) + angle;
+            const Vec3 way(std::cos(course), std::sin(course), 0.0f);
+            PlayerMoveState state = mover.Stand(link->from - way * Distance);
+            state.velocity = way * Speed;
+            HopProgress progress;
+            HopOutcome outcome = HopOutcome::UnderWay;
+            for (float time = 0.0f; outcome == HopOutcome::UnderWay && time < HopSeconds; time += frame) {
+                HopSteps steps;
+                outcome = SteerHop(plan, state, walker.params, frame, HopTries, progress, steps);
+                MoveInput input;
+                input.yaw = steps.yaw;
+                input.forward = steps.speed;
+                input.jump = steps.jump;
+                input.duck = steps.duck;
+                mover.Step(state, input);
+            }
+
+            CHECK(outcome == HopOutcome::Landed && progress.tries == 0);
+            CHECK(std::fabs(PlayerMover::FeetZ(state) - Top) < 1.0f);
+        }
+    }
+}
+
+// A bot that is on its way up already when a hop begins goes on to the ledge without
+// another jump.
+void TestHopInTheAir() {
+    constexpr float Top = 30.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, Top } });
+    for (const float frame : HopFrames) {
+        Walker walker(file, WestStart);
+        walker.params.frameSeconds = frame;
+        const NavLink *link = HopUpTo(walker.graph, Top);
+        if (link == nullptr) {
+            return;
+        }
+
+        const Vec3 along = link->to - link->from;
+        const float speed = 200.0f / Length2D(along);
+        walker.Place(link->from - Vec3(along.x, along.y, 0.0f));
+        walker.state.origin.z += 4.0f;
+        walker.state.velocity = Vec3(along.x * speed, along.y * speed, 240.0f);
+        walker.state.onGround = false;
+        walker.state.staminaMs = 1280.0f;
+        const HopTrip trip = TakeHop(walker, link->to + Vec3(along.x, along.y, 0.0f));
+        CHECK(trip.landed && trip.jumps == 0);
+        CHECK(StaysUp(walker, Top, 0.5f));
+        // Nobody saw where it jumped from.
+        CHECK(!walker.events.empty() && walker.events[0].attempt.tries == 0);
+    }
+}
+
+// One that only runs over the top of a ramp there has not jumped: both its tries are
+// left. The same speed up is a jump to who jumped just now.
+void TestHopOverCrest() {
+    constexpr float Known = 56.0f;
+    constexpr float Higher = 70.0f;
+    constexpr float CrestRise = 67.0f;
+    constexpr float JustJumped = 1300.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, Known } });
+    const std::vector<std::uint8_t> real = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, Higher } });
+    for (const bool jumped : { false, true }) {
+        Walker walker(file, WestStart);
+        std::string error;
+        CHECK(walker.map.Load(real.data(), real.size(), error));
+        const NavLink *link = HopUpTo(walker.graph, Known);
+        if (link == nullptr) {
+            return;
+        }
+
+        walker.Place(link->from);
+        walker.state.origin.z += 1.0f;
+        walker.state.velocity = Vec3(0.0f, 0.0f, CrestRise);
+        walker.state.onGround = false;
+        walker.state.staminaMs = jumped ? JustJumped : 0.0f;
+        const HopTrip trip = TakeHop(walker, Vec3(250.0f, link->to.y, Known));
+        CHECK(trip.failed && trip.jumps == (jumped ? HopTries - 1 : HopTries));
+    }
+
+    PlayerMoveState player;
+    player.velocity = Vec3(0.0f, 0.0f, CrestRise);
+    MovementParams params;
+    CHECK(!HasJumped(player, params));
+    player.staminaMs = JustJumped;
+    CHECK(HasJumped(player, params));
+    player.onGround = true;
+    CHECK(!HasJumped(player, params));
+    // Without stamina only its speed tells.
+    player.onGround = false;
+    params.stamina = false;
+    CHECK(!HasJumped(player, params));
+    player.velocity.z = 200.0f;
+    CHECK(HasJumped(player, params));
+    player.velocity.z = -CrestRise;
+    CHECK(!HasJumped(player, params));
+}
+
+// Where a ladder stands on the ledge the player catches it in the air. That is as
+// good as the ledge: it climbs on from there.
+void TestHopOntoLadder() {
+    constexpr float Ledge = 48.0f;
+    constexpr float Top = 200.0f;
+    constexpr float Wall = 164.0f;
+    constexpr float MostSeconds = 2.0f;
+    const TestBrush ladder { { Wall - 4.0f, -100.0f, Ledge }, { Wall, 100.0f, Top }, "func_ladder", "" };
+    const std::vector<std::uint8_t> file =
+        BoxesMap({ { 150.0f, -100.0f, Wall, 100.0f, Ledge }, { Wall, -100.0f, 350.0f, 100.0f, Top } }, { ladder });
+    const Vec3 goal(250.0f, 0.0f, Top);
+    for (const float frame : HopFrames) {
+        Walker walker(file, WestStart);
+        walker.params.frameSeconds = frame;
+        const HopTrip trip = TakeHop(walker, goal);
+        CHECK(trip.landed && trip.seconds < MostSeconds);
+        const float start = walker.time;
+        while (!walker.At(goal) && walker.time < start + 10.0f) {
+            walker.Frame();
+        }
+
+        CHECK(walker.At(goal));
+        CHECK(std::none_of(walker.events.begin(), walker.events.end(),
+            [](const bb_route_event &event) { return event.kind == BB_ROUTE_EVENT_FAILED; }));
+    }
+}
+
+// A ledge along a wall with a part of it gone. A player gets up the wall from what is
+// left on both sides.
+constexpr float BrokenLedge = 60.0f;
+constexpr float BrokenLedgeWall = BrokenLedge + 40.0f;
+
+std::vector<std::uint8_t> BrokenLedgeMap() {
+    return BoxesMap({ { 150.0f, -100.0f, 170.0f, -5.0f, BrokenLedge }, { 150.0f, 60.0f, 170.0f, 68.0f, BrokenLedge },
+        { 170.0f, -100.0f, 350.0f, 100.0f, BrokenLedgeWall } });
+}
+
+// Has a walker that stands at feet plan its way to a goal up a jump; where that begins.
+Vec3 PlanJump(Walker &walker, const Vec3 &feet, const Vec3 &goal) {
+    walker.route.SetGoal(goal);
+    walker.flags = BB_MOVEMENT_FROZEN;
+    walker.Place(feet);
+    walker.Update();
+    walker.flags = 0;
+    const std::vector<NavWaypoint> &points = walker.route.Points();
+    const auto hop = std::find_if(
+        points.begin(), points.end(), [](const NavWaypoint &point) { return IsHop(point.move); });
+    CHECK(hop != points.begin() && hop != points.end());
+    return hop != points.begin() && hop != points.end() ? (hop - 1)->point : Vec3();
+}
+
+// The same up the wall from the far part of that ledge, where the walker comes to the
+// jump but does not begin yet.
+Vec3 ComeToJump(Walker &walker) {
+    const Vec3 feet(152.0f, 60.0f, BrokenLedge);
+    const Vec3 takeoff = PlanJump(walker, feet, Vec3(250.0f, feet.y, BrokenLedgeWall));
+    walker.flags = BB_MOVEMENT_FROZEN;
+    walker.Place(takeoff);
+    walker.Update();
+    walker.flags = 0;
+    CHECK(IsHop(walker.output.nextMove));
+    return takeoff;
+}
+
+// A bot that a hop begins for on one side of the hole, with the start on the other,
+// jumps from its own instead of walking over the edge.
+void TestHopFromNarrowLedge() {
+    constexpr float Near = 47.0f;
+    for (const float frame : HopFrames) {
+        Walker walker(BrokenLedgeMap(), WestStart);
+        walker.params.frameSeconds = frame;
+        const Vec3 there = ComeToJump(walker);
+        const Vec3 here = there - Vec3(0.0f, Near, 0.0f);
+        walker.Place(here);
+        const HopTrip trip = TakeHop(walker, walker.route.Points().back().point);
+        CHECK(trip.landed && trip.jumps == 1 && trip.lowest > BrokenLedge - 1.0f);
+        CHECK(StaysUp(walker, BrokenLedgeWall, 0.5f));
+
+        // The plan is left alone where it works, and where nothing does.
+        const PlayerMover mover(walker.map, walker.params);
+        const Vec3 up(168.0f, there.y, BrokenLedgeWall);
+        HopPlan plan;
+        CHECK(PlanHop(&walker.map, there, up, HopStart::AtWall, false, plan));
+        for (const Vec3 &place : { there, WestStart }) {
+            const bool lands = ChooseStart(walker.map, mover.Stand(place), walker.params, plan);
+            CHECK(lands == (Length(place - there) < 1.0f));
+            CHECK(Length(plan.start - there) < 0.1f && Length(plan.takeoff - there) < 0.1f);
+        }
+    }
+}
+
+// A bot that falls past a takeoff begins no jump, and none fails. It plans from where it
+// comes down.
+void TestHopNotWhileFalling() {
+    constexpr float Aside = 22.0f;
+    Walker walker(BrokenLedgeMap(), WestStart);
+    const Vec3 takeoff = ComeToJump(walker);
+    walker.Place(Vec3(takeoff.x - Aside, takeoff.y, 0.0f));
+    walker.state.origin.z += BrokenLedge - 1.0f;
+    walker.state.onGround = false;
+    while (!walker.state.onGround) {
+        walker.Frame();
+        CHECK(!walker.output.steering && walker.events.empty());
+    }
+
+    // The way it had is dear for a while, but the only one.
+    walker.Update();
+    CHECK(walker.output.hasPath && walker.events.empty());
+    CHECK(!walker.route.Points().empty() && walker.route.Points()[0].point.z < BrokenLedge - 1.0f);
+}
+
+// A bot on the floor right under a takeoff, where its way was to be up steps to that,
+// begins no jump from there. It looks for another way soon, and nothing has failed.
+void TestHopFromBelowTakeoff() {
+    constexpr float Low = 32.0f;
+    // Too high from the floor.
+    constexpr float High = Low + 56.0f;
+    constexpr float Aside = 20.0f;
+    // Less than a route waits until it is planned anew by itself.
+    constexpr float SoonSeconds = 2.5f;
+    const Vec3 goal(250.0f, 0.0f, High);
+    const std::vector<std::uint8_t> file =
+        BoxesMap({ { 150.0f, -100.0f, 170.0f, 100.0f, Low }, { 170.0f, -100.0f, 350.0f, 100.0f, High } });
+    for (const float frame : HopFrames) {
+        Walker walker(file, WestStart);
+        walker.params.frameSeconds = frame;
+        const Vec3 takeoff = PlanJump(walker, Vec3(152.0f, 36.0f, Low), goal);
+        CHECK(walker.output.nextMove == NavMove::Walk);
+        walker.Place(Vec3(takeoff.x - Aside, takeoff.y, 0.0f));
+        const float start = walker.time;
+        float jumped = 0.0f;
+        while (!walker.At(goal) && walker.time < start + 10.0f) {
+            walker.Frame();
+            jumped = jumped == 0.0f && walker.output.jump ? walker.time - start : jumped;
+        }
+
+        CHECK(walker.At(goal) && walker.events.size() == 2);
+        CHECK(jumped > 0.0f && jumped < SoonSeconds);
+        CHECK(std::all_of(walker.events.begin(), walker.events.end(),
+            [](const bb_route_event &event) { return event.kind == BB_ROUTE_EVENT_LANDED; }));
+    }
+}
+
+// A bot that something holds under the takeoff of the only way there is does not plan
+// that again and again: the route soon has none, as after a jump that failed, and has
+// it again later.
+void TestHopKeptFromTakeoff() {
+    constexpr float Step = 18.0f;
+    constexpr float High = 2.0f * Step + 56.0f;
+    constexpr float FrameSeconds = 1.0f / 30.0f;
+    constexpr float HeldSeconds = 5.0f;
+    constexpr float ClosedSeconds = 20.0f;
+    const Vec3 goal(250.0f, 0.0f, High);
+    Walker walker(BoxesMap({ { 150.0f, -100.0f, 160.0f, 100.0f, Step },
+                      { 160.0f, -100.0f, 180.0f, 100.0f, 2.0f * Step },
+                      { 180.0f, -100.0f, 350.0f, 100.0f, High } }),
+        WestStart);
+    walker.params.frameSeconds = FrameSeconds;
+    const Vec3 takeoff = PlanJump(walker, Vec3(100.0f, 0.0f, 0.0f), goal);
+    const Vec3 under(133.0f, takeoff.y, 0.0f);
+    CHECK(takeoff.z > Step && Length2D(takeoff - under) < 24.0f);
+    const float start = walker.time;
+    float lastPath = 0.0f;
+    while (walker.time < start + HeldSeconds) {
+        walker.Place(under);
+        walker.Frame();
+        lastPath = walker.output.hasPath ? walker.time - start : lastPath;
+    }
+
+    CHECK(lastPath > 0.0f && lastPath < 1.0f && walker.events.empty());
+    walker.Place(under);
+    while (!walker.At(goal) && walker.time < start + ClosedSeconds + HeldSeconds) {
+        walker.Frame();
+    }
+
+    CHECK(walker.At(goal));
+}
+
+// A hop ends one way or the other whatever happens to the player: held in the air it
+// fails after its time, pushed off its start at once.
+void TestHopLimits() {
+    constexpr float Top = 56.0f;
+    constexpr float MostSeconds = 8.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, Top } });
+    const std::vector<std::uint8_t> higher = BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, Top + 14.0f } });
+    for (const float frame : HopFrames) {
+        Walker held(file, WestStart);
+        held.params.frameSeconds = frame;
+        const NavLink *link = HopUpTo(held.graph, Top);
+        if (link == nullptr) {
+            return;
+        }
+
+        const Vec3 start(link->from.x - 16.0f, link->from.y, 0.0f);
+        const Vec3 goal(250.0f, link->to.y, Top);
+        const auto jump = [&](Walker &walker) {
+            walker.Place(start);
+            walker.route.SetGoal(goal);
+            const float begun = walker.time;
+            while (walker.state.onGround && walker.time < begun + MostSeconds) {
+                walker.Frame();
+            }
+
+            CHECK(!walker.state.onGround);
+        };
+        jump(held);
+        const float jumped = held.time;
+        while (held.events.empty() && held.time < jumped + MostSeconds) {
+            held.Update();
+            held.time += frame;
+        }
+
+        CHECK(held.events.size() == 1 && held.events[0].kind == BB_ROUTE_EVENT_FAILED);
+        CHECK(!held.events.empty() && std::fabs(held.events[0].seconds - HopSeconds) <= 2.0f * frame);
+
+        // Nobody led it for a moment as it was in the air: that was a try.
+        Walker left(file, WestStart);
+        left.params.frameSeconds = frame;
+        std::string error;
+        CHECK(left.map.Load(higher.data(), higher.size(), error));
+        jump(left);
+        constexpr float Gap = 0.3f;
+        left.time += Gap;
+        const HopTrip trip = TakeHop(left, goal);
+        CHECK(trip.failed && trip.jumps == HopTries - 2);
+    }
+}
+
+// The steering by itself: one that slips off the ledge as it goes in is in the air
+// again, one that fell from its start gives up at once, and one that somebody keeps from
+// the aim has landed where it is.
+void TestHopSlips() {
+    constexpr float Top = 48.0f;
+    constexpr float Frame = 0.01f;
+    const MovementParams params;
+    HopPlan plan;
+    CHECK(PlanHop(nullptr, Vec3(), Vec3(16.0f, 0.0f, Top), HopStart::AtWall, true, plan));
+    plan.aim.x += 16.0f;
+    const auto at = [](float x, float z, bool onGround) {
+        PlayerMoveState player;
+        player.origin = Vec3(x, 0.0f, z + StandingHalfHeight);
+        player.onGround = onGround;
+        return player;
+    };
+    HopSteps steps;
+    HopProgress progress;
+    progress.phase = HopPhase::Settle;
+    CHECK(SteerHop(plan, at(14.0f, Top - 4.0f, false), params, Frame, 1, progress, steps) == HopOutcome::UnderWay);
+    CHECK(progress.phase == HopPhase::Settle);
+    CHECK(SteerHop(plan, at(14.0f, Top - 10.0f, false), params, Frame, 1, progress, steps) == HopOutcome::UnderWay);
+    CHECK(progress.phase == HopPhase::Air && progress.slipped);
+    CHECK(SteerHop(plan, at(14.0f, 0.0f, true), params, 0.1f, 1, progress, steps) == HopOutcome::Failed);
+
+    progress = HopProgress();
+    CHECK(SteerHop(plan, at(-4.0f, -17.0f, true), params, Frame, HopTries, progress, steps) == HopOutcome::UnderWay);
+    CHECK(SteerHop(plan, at(-4.0f, -19.0f, true), params, Frame, HopTries, progress, steps) == HopOutcome::Failed);
+
+    constexpr float MostSeconds = 1.2f;
+    progress = HopProgress();
+    progress.phase = HopPhase::Settle;
+    float seconds = 0.0f;
+    HopOutcome outcome = HopOutcome::UnderWay;
+    while (outcome == HopOutcome::UnderWay && seconds < HopSeconds) {
+        seconds += Frame;
+        outcome = SteerHop(plan, at(14.0f, Top, true), params, Frame, 1, progress, steps);
+    }
+
+    CHECK(outcome == HopOutcome::Landed && seconds > 1.0f && seconds < MostSeconds);
+}
+
+// The place to land on is at the ledge's very edge: the player goes on in and
+// stands there, also when nobody leads it any more.
+void TestHopLeavesLip() {
+    constexpr float Top = 48.0f;
+    // One unit of the hull of a player at x = 136 is over it.
+    constexpr float Edge = 151.0f;
+    constexpr float FarIn = 8.0f;
+    for (const float frame : HopFrames) {
+        Walker walker(BoxesMap({ { Edge, -100.0f, 350.0f, 100.0f, Top } }), WestStart);
+        walker.params.frameSeconds = frame;
+        const NavLink *link = HopUpTo(walker.graph, Top);
+        if (link == nullptr) {
+            return;
+        }
+
+        const HopTrip trip = TakeHop(walker, Vec3(250.0f, 0.0f, Top));
+        CHECK(trip.landed);
+        CHECK(walker.Feet().x > Edge - HullHalfWidth + FarIn && !walker.state.ducked);
+        CHECK(StaysUp(walker, Top, 1.0f));
+    }
+}
+
+// From a top hardly larger than the player on to another one.
+void TestHopOnSmallTop() {
+    constexpr float FirstTop = 50.0f;
+    constexpr float SecondTop = 84.0f;
+    constexpr std::size_t Hops = 2;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -20.0f, 190.0f, 20.0f, FirstTop },
+        { 190.0f, -20.0f, 230.0f, 20.0f, SecondTop } });
+    const Vec3 goal(210.0f, 0.0f, SecondTop);
+    for (const float frame : HopFrames) {
+        Walker walker(file, WestStart);
+        walker.params.frameSeconds = frame;
+        walker.route.SetGoal(goal);
+        const float start = walker.time;
+        while (walker.events.size() < Hops && walker.time < start + 12.0f) {
+            walker.Frame();
+        }
+
+        CHECK(walker.events.size() == Hops);
+        CHECK(std::all_of(walker.events.begin(), walker.events.end(),
+            [](const bb_route_event &event) { return event.kind == BB_ROUTE_EVENT_LANDED; }));
+        CHECK(StaysUp(walker, SecondTop, 0.5f));
+    }
+}
+
+// Where the ledge is higher than the graph knows a player jumps twice and gives
+// up; where the ground before it is lower than that, so that no jump gets up, it
+// gives up without one.
+void TestHopGivesUp() {
+    constexpr float Known = 56.0f;
+    constexpr float Higher = 70.0f;
+    constexpr float Floor = 10.0f;
+    constexpr float LongestSeconds = 4.5f;
+    const TestBox floor = { 40.0f, -100.0f, 150.0f, 100.0f, Floor };
+    for (const float frame : HopFrames) {
+        for (const bool lower : { false, true }) {
+            const float base = lower ? Floor : 0.0f;
+            std::vector<TestBox> boxes = { { 150.0f, -100.0f, 350.0f, 100.0f, Known + base } };
+            const std::vector<std::uint8_t> real =
+                BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, lower ? Known + base : Higher } });
+            if (lower) {
+                boxes.push_back(floor);
+            }
+
+            Walker walker(BoxesMap(boxes), WestStart);
+            std::string error;
+            CHECK(walker.map.Load(real.data(), real.size(), error));
+            const NavLink *link = HopUpTo(walker.graph, Known + base);
+            if (link == nullptr) {
+                return;
+            }
+
+            walker.params.frameSeconds = frame;
+            walker.Place(Vec3(link->from.x - 16.0f, link->from.y, 0.0f));
+            const HopTrip trip = TakeHop(walker, Vec3(250.0f, link->to.y, Known + base));
+            CHECK(trip.failed && walker.events[0].cause == BB_ROUTE_CAUSE_TIME);
+            CHECK(trip.seconds < LongestSeconds);
+            CHECK(trip.jumps == (lower ? 0 : HopTries));
+            if (walker.events.empty()) {
+                continue;
+            }
+
+            // Of two jumps as high the first is told of, which came down on the floor
+            // again. One that the route never asked for is no try.
+            const bb_route_event &event = walker.events[0];
+            const bb_route_attempt &attempt = event.attempt;
+            CHECK(attempt.known == 1 && attempt.tries == trip.jumps);
+            CHECK(Length(ToVec3(event.at) - walker.input.feet) < 0.01f);
+            if (!lower) {
+                CHECK(attempt.touched == 1);
+                CHECK(std::fabs(attempt.took_off.z) < 1.0f && std::fabs(attempt.touch.z) < 1.0f);
+                CHECK(attempt.rose > 30.0f && attempt.rose < Higher - 1.0f);
+                CHECK(attempt.rest == BB_LONG_REST);
+            }
+        }
+    }
+}
+
+// A bot that falls off the edge it lines up on has not tried the jump, and one that
+// falls short over a gap tells where it came to stand below.
+void TestAttemptFalls() {
+    constexpr float Top = 100.0f;
+    constexpr float Ledge = 140.0f;
+    constexpr int MostFrames = 2000;
+    // Without a stair nobody gets up there.
+    constexpr float StairTop = 50.0f;
+    const TestBox stair { 100.0f, -112.0f, 200.0f, -106.0f, StairTop };
+    const std::vector<std::uint8_t> file = BoxesMap({ stair, { 200.0f, -100.0f, 280.0f, 100.0f, Top },
+        { 280.0f, -100.0f, 380.0f, 100.0f, Ledge } });
+    Walker walker(file, Vec3(220.0f, 0.0f, Top));
+    walker.route.SetGoal(Vec3(330.0f, 0.0f, Ledge));
+    for (int frame = 0; frame < MostFrames && !walker.output.steering; frame++) {
+        walker.Frame();
+    }
+
+    CHECK(walker.output.steering && walker.events.empty());
+    // It is pushed over the side as it lines up.
+    constexpr float PushSpeed = 200.0f;
+    bool fell = false;
+    for (int frame = 0; frame < MostFrames && walker.events.empty(); frame++) {
+        walker.Update();
+        walker.output.jump = false;
+        walker.output.moveYaw = 90.0f;
+        walker.output.moveSpeed = fell ? 0.0f : PushSpeed;
+        walker.Move();
+        fell = fell || !walker.state.onGround;
+    }
+
+    CHECK(fell && walker.events.size() == 1);
+    if (!walker.events.empty()) {
+        CHECK(walker.events[0].kind == BB_ROUTE_EVENT_FAILED && walker.events[0].attempt.known == 1);
+        CHECK(walker.events[0].attempt.tries == 0);
+    }
+
+    // Over a gap at half its speed.
+    constexpr float FarTop = 152.0f;
+    Walker walked(BoxesMap({ stair, { 200.0f, -100.0f, 280.0f, 100.0f, Top },
+                      { 376.0f, -100.0f, 480.0f, 100.0f, FarTop } }),
+        Vec3(220.0f, 0.0f, Top));
+    walked.route.SetGoal(Vec3(430.0f, 0.0f, FarTop));
+    bool missed = false;
+    for (int frame = 0; frame < MostFrames && !missed; frame++) {
+        walked.Update();
+        if (!walked.state.onGround) {
+            walked.output.moveSpeed = 0.0f;
+            walked.state.velocity.x = std::min(walked.state.velocity.x, 100.0f);
+        }
+
+        walked.Move();
+        missed = !walked.events.empty();
+    }
+
+    CHECK(missed);
+    if (missed) {
+        const bb_route_event &event = walked.events[0];
+        CHECK(event.kind == BB_ROUTE_EVENT_FAILED && event.move == static_cast<int>(NavMove::Gap));
+        CHECK(event.attempt.tries == 1 && event.attempt.touched == 1);
+        CHECK(std::fabs(event.attempt.took_off.z - Top) < 1.0f && event.attempt.touch.z < 1.0f);
+    }
+}
+
+// How many hops of a graph that lead this high nobody landed.
+std::size_t UnfitHops(const NavGraph &graph, float top) {
+    std::size_t count = 0;
+    for (const NavNode &area : graph.Areas()) {
+        count += static_cast<std::size_t>(
+            std::count_if(area.links.begin(), area.links.end(), [top](const NavLink &link) {
+                return IsHop(link.move) && std::fabs(link.to.z - top) < 1.0f && link.seconds >= HopUnfitSeconds;
+            }));
+    }
+
+    return count;
+}
+
+// The graph tries its hops: it leaves out those nobody lands if there is another
+// way, and else says that they cost much.
+void TestHopsTested() {
+    constexpr float Top = 56.0f;
+    constexpr float Third = 16.0f;
+    const TestBox box = { 150.0f, -100.0f, 350.0f, 100.0f, Top };
+    const std::vector<std::uint8_t> alone = BoxesMap({ box });
+    const std::vector<std::uint8_t> withStair = BoxesMap({ box, { 150.0f, 100.0f, 350.0f, 140.0f, 3.0f * Third },
+        { 150.0f, 140.0f, 350.0f, 180.0f, 2.0f * Third }, { 150.0f, 180.0f, 350.0f, 220.0f, Third } });
+    // Players that cannot steer in the air stay below any ledge they touch.
+    NavBuildParams stiff;
+    stiff.movement.airAccelerate = 0.0f;
+    const Vec3 goal(250.0f, 0.0f, Top);
+    const NavAbility ability = NavAbility::From(MovementParams());
+    const Walker kept(alone, WestStart, false, stiff);
+    const NavHopCounts &counts = kept.graph.HopCounts();
+    CHECK(counts.never > 0 && counts.always == 0 && counts.sometimes == 0 && counts.erased == 0);
+    CHECK(UnfitHops(kept.graph, Top) == static_cast<std::size_t>(counts.never));
+    std::vector<NavStep> path;
+    CHECK(kept.graph.FindPath(WestStart, goal, ability, path));
+    CHECK(std::any_of(path.begin(), path.end(), [](const NavStep &step) { return step.move == NavMove::CrouchJump; }));
+
+    const Walker erased(withStair, WestStart, false, stiff);
+    CHECK(erased.graph.HopCounts().never > 0);
+    CHECK(erased.graph.HopCounts().erased == erased.graph.HopCounts().never);
+    CHECK(UnfitHops(erased.graph, Top) == 0);
+    CHECK(erased.graph.FindPath(WestStart, goal, ability, path));
+    CHECK(std::none_of(path.begin(), path.end(), [](const NavStep &step) { return IsHop(step.move); }));
+
+    // Who can steer lands them all, and the link costs what that takes.
+    const Walker usual(alone, WestStart);
+    CHECK(usual.graph.HopCounts().always > 0 && usual.graph.HopCounts().never == 0);
+    const NavLink *link = HopUpTo(usual.graph, Top);
+    CHECK(link != nullptr && link->seconds > 0.5f && link->seconds < 2.0f);
+    CHECK(link != nullptr && NavGraph::LinkSeconds(*link, ability) == link->seconds);
+
+    // Without frames to spend nothing is tried, and with too few not all.
+    NavBuildParams poor;
+    poor.hopFrameBudget = 0;
+    const Walker untried(alone, WestStart, false, poor);
+    CHECK(untried.graph.HopCounts().frames == 0 && untried.graph.HopCounts().always == 0);
+    for (const NavNode &area : untried.graph.Areas()) {
+        CHECK(std::all_of(area.links.begin(), area.links.end(),
+            [](const NavLink &hop) { return hop.seconds == 0.0f; }));
+    }
+
+    poor.hopFrameBudget = usual.graph.HopCounts().frames / 2;
+    const Walker some(alone, WestStart, false, poor);
+    CHECK(some.graph.HopCounts().frames <= poor.hopFrameBudget);
+    CHECK(some.graph.HopCounts().always > 0 && some.graph.HopCounts().always < usual.graph.HopCounts().always);
+
+    // Beside the ramp every hop starts where it is high enough. The same map makes
+    // the same graph.
+    const Walker ramp(RampMap(), WestStart);
+    const NavLink *up = HopUpTo(ramp.graph, BesideRampTop);
+    CHECK(up != nullptr && up->rise + HopSpare < HopReach(MovementParams(), 0.0f, true) && up->seconds < 2.0f);
+    const Walker again(RampMap(), WestStart);
+    CHECK(Contents(ramp.graph) == Contents(again.graph));
+}
+
+// Of the places for a hop the graph takes one beside a learned way, where nobody who
+// jumps up stands before one that comes running along that.
+void TestHopsBesideWay() {
+    constexpr float Top = 32.0f;
+    static constexpr float Beside = 48.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -120.0f, 350.0f, 120.0f, Top } });
+    const auto hopsInWay = [](const NavGraph &graph) {
+        int count = 0;
+        for (const NavNode &area : graph.Areas()) {
+            count += static_cast<int>(std::count_if(area.links.begin(), area.links.end(), [](const NavLink &link) {
+                return IsHop(link.move) && link.to.x > link.from.x && link.from.x < 150.0f
+                    && std::fabs(link.from.y) < Beside;
+            }));
+        }
+
+        return count;
+    };
+    const Walker without(file, WestStart);
+    CHECK(hopsInWay(without.graph) > 0);
+
+    NavBuildParams build;
+    NavWay way;
+    way.takeoff = Vec3(100.0f, 0.0f, 0.0f);
+    way.landing = Vec3(220.0f, 0.0f, Top);
+    way.style = WayStyle::JumpDuck;
+    build.ways = { way };
+    const Walker with(file, WestStart, false, build);
+    CHECK(hopsInWay(with.graph) == 0);
+    CHECK(HopUpTo(with.graph, Top) != nullptr);
+    // One on another floor is in nobody's way.
+    build.ways[0].takeoff.z = 200.0f;
+    const Walker above(file, WestStart, false, build);
+    CHECK(hopsInWay(above.graph) == hopsInWay(without.graph));
+}
+
+// A learned way that runs up in the way of another one costs more than a hop to the same
+// place; one that nobody else runs through costs what it takes.
+void TestWayInWay() {
+    constexpr float Top = 32.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, -120.0f, 350.0f, 120.0f, Top } });
+    NavWay over;
+    over.takeoff = Vec3(100.0f, 0.0f, 0.0f);
+    over.landing = Vec3(220.0f, 0.0f, Top);
+    over.style = WayStyle::JumpDuck;
+    NavWay across = over;
+    across.takeoff = Vec3(126.0f, 20.0f, 0.0f);
+    across.runUp = 24.0f;
+    across.landing = Vec3(170.0f, 36.0f, Top);
+    // What that way costs, and the dearest hop between its areas.
+    struct Costs {
+        float way = 0.0f;
+        float hop = 0.0f;
+    };
+    const auto costs = [&](const std::vector<NavWay> &ways) {
+        NavBuildParams build;
+        build.ways = ways;
+        const Walker walker(file, WestStart, false, build);
+        CHECK(walker.graph.Ways().size() == ways.size());
+        const NavAbility ability = NavAbility::From(MovementParams());
+        Costs found;
+        for (const NavNode &area : walker.graph.Areas()) {
+            const auto way = std::find_if(area.links.begin(), area.links.end(), [&across](const NavLink &link) {
+                return link.move == NavMove::Way && Length2D(link.to - across.landing) == 0.0f;
+            });
+            if (way == area.links.end()) {
+                continue;
+            }
+
+            found.way = NavGraph::LinkSeconds(*way, ability);
+            for (const NavLink &link : area.links) {
+                if (IsHop(link.move) && link.target == way->target) {
+                    found.hop = std::max(found.hop, NavGraph::LinkSeconds(link, ability));
+                }
+            }
+        }
+
+        return found;
+    };
+    const Costs alone = costs({ across });
+    CHECK(alone.way > 0.0f && alone.hop > alone.way);
+    const Costs both = costs({ over, across });
+    CHECK(both.hop > 0.0f && both.way > both.hop);
+}
+
+// Where players fall otherwise than usual nothing is known of the hops: none is tried
+// and none left out. Nor is one left out that nobody lands but that is the only way back
+// out of a pit.
+void TestHopsKept() {
+    constexpr float Top = 56.0f;
+    constexpr float Third = 16.0f;
+    constexpr float Low = 400.0f;
+    const TestBox stairs[] = { { 150.0f, 200.0f, 350.0f, 240.0f, 3.0f * Third },
+        { 150.0f, 240.0f, 350.0f, 280.0f, 2.0f * Third }, { 150.0f, 280.0f, 350.0f, 320.0f, Third } };
+    const std::vector<std::uint8_t> file = BoxesMap({ { 150.0f, 100.0f, 350.0f, 200.0f, Top },
+        { 150.0f, -200.0f, 350.0f, -100.0f, Top }, { 100.0f, -200.0f, 150.0f, 200.0f, Top },
+        { 350.0f, -200.0f, 400.0f, 200.0f, Top }, stairs[0], stairs[1], stairs[2] });
+    NavBuildParams params;
+    params.movement.gravity = Low;
+    const Walker light(file, WestStart, false, params);
+    const NavHopCounts &counts = light.graph.HopCounts();
+    CHECK(counts.frames == 0 && counts.always == 0 && counts.sometimes == 0 && counts.never == 0);
+    CHECK(counts.erased == 0);
+    CHECK(std::any_of(light.graph.Areas().begin(), light.graph.Areas().end(), [](const NavNode &area) {
+        return std::any_of(area.links.begin(), area.links.end(), [](const NavLink &link) { return IsHop(link.move); });
+    }));
+
+    NavBuildParams stiff;
+    stiff.movement.airAccelerate = 0.0f;
+    const Walker pit(file, WestStart, false, stiff);
+    CHECK(pit.graph.HopCounts().erased > 0 && pit.graph.HopCounts().erased < pit.graph.HopCounts().never);
+    const NavAbility ability = NavAbility::From(MovementParams());
+    std::vector<NavStep> path;
+    CHECK(pit.graph.FindPath(Vec3(250.0f, 0.0f, 0.0f), WestStart, ability, path));
+    CHECK(std::any_of(path.begin(), path.end(), [](const NavStep &step) { return IsHop(step.move); }));
+}
+
+// What a path costs up to its goal, without the rests between its hops and what
+// those are.
+struct PathCost {
+    float seconds = 0.0f;
+    float rests = 0.0f;
+    int hops = 0;
+};
+
+PathCost CostOf(const NavGraph &graph, const Vec3 &start, const Vec3 &goal) {
+    const NavAbility ability = NavAbility::From(MovementParams());
+    std::vector<NavStep> path;
+    CHECK(graph.FindPath(start, goal, ability, path));
+    PathCost cost;
+    Vec3 place = start;
+    const NavLink *into = nullptr;
+    for (const NavStep &step : path) {
+        const NavNode &node = graph.Areas()[static_cast<std::size_t>(step.key.area)];
+        const NavLink &link = node.links[static_cast<std::size_t>(step.key.link)];
+        cost.seconds += Length(step.from - place) / ability.walkSpeed + NavGraph::LinkSecondsFrom(node, link, ability);
+        cost.rests += into != nullptr ? NavGraph::RestSeconds(*into, link, ability) : 0.0f;
+        cost.hops += IsHop(link.move) ? 1 : 0;
+        into = &link;
+        place = step.to;
+    }
+
+    cost.seconds += Length(goal - place) / ability.walkSpeed;
+    return cost;
+}
+
+// A second high hop right after a first one costs the rest between them too: a
+// stair that is quicker than that, but not without the rest, is taken.
+void TestPlanCountsRest() {
+    constexpr float Rise = 58.0f;
+    constexpr float Third = 16.0f;
+    constexpr int Steps = 7;
+    std::vector<TestBox> boxes = { { 150.0f, -40.0f, 200.0f, 40.0f, Rise },
+        { 200.0f, -40.0f, 300.0f, 40.0f, 2.0f * Rise } };
+    const Walker hops(BoxesMap(boxes), WestStart);
+    for (int step = 0; step < Steps; step++) {
+        constexpr float Depth = 24.0f;
+        const float near = 40.0f + Depth * static_cast<float>(step);
+        boxes.push_back({ 200.0f, near, 300.0f, near + Depth, 2.0f * Rise - Third * static_cast<float>(step + 1) });
+    }
+
+    const Walker stairs(BoxesMap(boxes), WestStart);
+    const Vec3 start(60.0f, -30.0f, 0.0f);
+    const Vec3 goal(250.0f, 0.0f, 2.0f * Rise);
+    const PathCost over = CostOf(hops.graph, start, goal);
+    CHECK(over.hops == 2);
+    // The two are a few steps apart, and the flight counts.
+    const float rest = HopRestSeconds(MovementParams(), Rise);
+    CHECK(over.rests > 0.3f && over.rests < rest - 0.5f);
+    const PathCost around = CostOf(stairs.graph, start, goal);
+    CHECK(around.hops == 0 && around.rests == 0.0f);
+    CHECK(over.seconds < around.seconds && around.seconds < over.seconds + over.rests);
+
+    // After a drop or a walk a player is rested, and a low hop needs no rest.
+    NavLink first;
+    first.move = NavMove::CrouchJump;
+    first.rise = Rise;
+    NavLink second = first;
+    const NavAbility ability = NavAbility::From(MovementParams());
+    CHECK(NavGraph::RestSeconds(first, second, ability) > 0.3f);
+    second.rise = 40.0f;
+    CHECK(NavGraph::RestSeconds(first, second, ability) == 0.0f);
+    second.rise = Rise;
+    second.from = Vec3(250.0f, 0.0f, 0.0f);
+    CHECK(NavGraph::RestSeconds(first, second, ability) == 0.0f);
+    second.from = Vec3();
+    for (const NavMove move : { NavMove::Walk, NavMove::Drop, NavMove::Ladder, NavMove::Way }) {
+        first.move = move;
+        CHECK(NavGraph::RestSeconds(first, second, ability) == 0.0f);
+    }
+}
+
+// How high a jump gets is what the simulated player gets, whatever is left of
+// its last one.
+void TestHopReach() {
+    constexpr float Tolerance = 1.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({});
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    const MovementParams params;
+    const PlayerMover mover(map, params);
+    for (const float staminaMs : { 0.0f, 650.0f, 1315.0f }) {
+        for (const bool ducks : { false, true }) {
+            PlayerMoveState state = mover.Stand(WestStart);
+            state.staminaMs = staminaMs;
+            float highest = 0.0f;
+            for (int frame = 0; frame < 100; frame++) {
+                MoveInput input;
+                input.jump = frame == 0;
+                input.duck = ducks && frame > 0;
+                mover.Step(state, input);
+                highest = std::max(highest, PlayerMover::FeetZ(state));
+            }
+
+            CHECK(std::fabs(HopReach(params, staminaMs, ducks) - highest) < Tolerance);
+        }
+    }
+
+    // The rest is as long as the reach needs, never negative, and all of it for
+    // what no jump reaches. Where nobody tires or falls there is none.
+    for (const float rise : { 45.0f, 50.0f, 55.0f, 60.0f }) {
+        const float rest = HopRestSeconds(params, rise);
+        CHECK(rest > 0.0f);
+        CHECK(std::fabs(HopReach(params, 1315.789f - rest * 1000.0f, true) - rise - HopSpare) < 0.1f);
+    }
+
+    CHECK(HopRestSeconds(params, 30.0f) == 0.0f && HopRestSeconds(params, -100.0f) == 0.0f);
+    CHECK(std::fabs(HopRestSeconds(params, 100.0f) - 1.3158f) < 0.001f);
+    MovementParams tireless;
+    tireless.stamina = false;
+    CHECK(HopRestSeconds(tireless, 60.0f) == 0.0f);
+    CHECK(HopReach(tireless, 1315.0f, false) == HopReach(params, 0.0f, false));
+    MovementParams weightless;
+    weightless.gravity = 0.0f;
+    CHECK(HopRestSeconds(weightless, 60.0f) == 0.0f && std::isinf(HopReach(weightless, 0.0f, false)));
 }
 
 // The map that the file of TestWayFile is for.
@@ -5440,7 +6933,7 @@ void TestRideCosts() {
     world.query.delays.clear();
     // On its way down it is soon there, on its way up not soon enough. The delay
     // is most of what the lift saves.
-    AddDelay(world.query.delays, key, 4.0f);
+    AddDelay(world.query.delays, key, 6.0f);
     world.brushes.Set(mover.model, MoverState(mover, 0.25f * top, -120.0f));
     CHECK(takesLift(LiftGoal));
     world.brushes.Set(mover.model, MoverState(mover, 0.1f * top, 120.0f));
@@ -6623,16 +8116,44 @@ int main() {
     TestNavGraph();
     TestRoute();
     TestRouteFailure();
+    TestHopReach();
+    TestHopBesideRamp();
+    TestHopRests();
+    TestHopWithoutJumps();
+    TestHopInPassing();
+    TestHopBrakes();
+    TestHopInTheAir();
+    TestHopOverCrest();
+    TestHopOntoLadder();
+    TestHopFromNarrowLedge();
+    TestHopNotWhileFalling();
+    TestHopFromBelowTakeoff();
+    TestHopKeptFromTakeoff();
+    TestHopLimits();
+    TestHopSlips();
+    TestHopLeavesLip();
+    TestHopOnSmallTop();
+    TestHopGivesUp();
+    TestAttemptFalls();
+    TestHopsTested();
+    TestHopsBesideWay();
+    TestWayInWay();
+    TestHopsKept();
+    TestPlanCountsRest();
     TestBrushModels();
     TestMoveNames();
     TestDelays();
     TestDelayedPaths();
     TestRouteEvents();
+    TestAttemptLands();
+    TestAttemptStays();
+    TestNextPoint();
     TestRouteClosures();
     TestGapUp();
     TestDuckedDrop();
     TestDuckedDropEnds();
     TestDuckedDropCost();
+    TestAttemptClimbs();
     TestLadders();
     TestLadderLimits();
     TestClimbing();
@@ -6653,6 +8174,7 @@ int main() {
     TestJumpWithoutGoal();
     TestRouteStartsAfresh();
     TestFrozen();
+    TestEscortWays();
     TestBreakableTraces();
     TestPathThroughBreakable();
     TestBreakPrice();

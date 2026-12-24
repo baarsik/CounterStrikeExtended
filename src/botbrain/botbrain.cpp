@@ -114,6 +114,10 @@ cse::botbrain::RouteInput RouteInputOf(const bb_player_state &self, const bb_mov
     input.knife = self.weapon_id == KnifeId || self.weapon_clip == 0;
     input.entity = self.entity_index;
     input.team = self.team;
+    // What a jump sets it to, rounded up.
+    constexpr float MostStaminaMs = 1316.0f;
+    input.staminaMs = std::clamp(movement.stamina_ms, 0.0f, MostStaminaMs);
+    input.ducked = ducking;
     return input;
 }
 
@@ -183,6 +187,10 @@ void bb_world_destroy(bb_world *world) {
 
 int bb_world_ways(const bb_world *world) {
     return world != nullptr && world->world.HasGraph() ? static_cast<int>(world->world.Graph().Ways().size()) : 0;
+}
+
+uint32_t bb_world_graph_id(const bb_world *world) {
+    return world != nullptr && world->world.HasGraph() ? world->world.Graph().Id() : 0;
 }
 
 int bb_world_has_threats(const bb_world *world) {
@@ -258,6 +266,7 @@ void bb_world_new_round(bb_world *world) {
     }
 
     world->world.Live().NewRound();
+    world->world.Smoke().Clear();
 }
 
 uint32_t bb_world_brushes(const bb_world *world, uint32_t *models, uint32_t capacity) {
@@ -314,6 +323,16 @@ bb_result bb_world_set_players(bb_world *world, const bb_player_state *players, 
         world->world.Live().ladders.SetPlayers(world->world.Graph(), players, count, time);
         world->world.Live().lifts.SetPlayers(world->world.Graph().Movers(), players, count, time);
         return BB_OK;
+    });
+}
+
+bb_result bb_world_set_smoke(bb_world *world, const bb_smoke *clouds, uint32_t count) {
+    if (world == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, clouds, count]() {
+        return world->world.Smoke().Set(clouds, count) ? BB_OK : BB_INVALID_ARGUMENT;
     });
 }
 
@@ -469,6 +488,10 @@ bb_policy bb_bot_policy(const bb_bot *bot) {
     return bot->bot.Policy();
 }
 
+uint32_t bb_bot_decisions(const bb_bot *bot) {
+    return bot != nullptr ? bot->bot.Decisions() : 0;
+}
+
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command) {
     if (bot == nullptr || snapshot == nullptr || out_command == nullptr) {
         return BB_INVALID_ARGUMENT;
@@ -601,6 +624,53 @@ int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, 
     return 1;
 }
 
+bb_result bb_coordinator_set_hostages(bb_coordinator *coordinator, const bb_hostage *hostages, uint32_t count,
+    const bb_vec3 *rescue_points, uint32_t rescue_count) {
+    if (coordinator == nullptr || (hostages == nullptr && count != 0) || count > BB_MAX_HOSTAGES
+        || (rescue_points == nullptr && rescue_count != 0) || rescue_count > BB_MAX_RESCUE_POINTS) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    for (uint32_t index = 0; index < count; index++) {
+        const bb_hostage &hostage = hostages[index];
+        if (hostage.entity_index <= 0 || !Finite(hostage.feet) || hostage.leader < 0
+            || hostage.leader >= cse::botbrain::TeamEntityCount) {
+            return BB_INVALID_ARGUMENT;
+        }
+    }
+
+    for (uint32_t index = 0; index < rescue_count; index++) {
+        if (!Finite(rescue_points[index])) {
+            return BB_INVALID_ARGUMENT;
+        }
+    }
+
+    return Guarded([coordinator, hostages, count, rescue_points, rescue_count]() {
+        std::vector<cse::botbrain::Vec3> points;
+        for (uint32_t index = 0; index < rescue_count; index++) {
+            points.push_back(cse::botbrain::ToVec3(rescue_points[index]));
+        }
+
+        coordinator->coordinator.SetHostages(std::vector<bb_hostage>(hostages, hostages + count), points);
+        return BB_OK;
+    });
+}
+
+int bb_coordinator_hostage_role(const bb_coordinator *coordinator, int entity_index, int32_t *out_hostage) {
+    int hostage = 0;
+    const int role = coordinator != nullptr ? coordinator->coordinator.HostageRole(entity_index, hostage)
+                                            : static_cast<int>(BB_HOSTAGE_ROLE_NONE);
+    if (out_hostage != nullptr && role == BB_HOSTAGE_ROLE_FETCH) {
+        *out_hostage = hostage;
+    }
+
+    return role;
+}
+
+int bb_coordinator_waits_for_hostages(const bb_coordinator *coordinator, int entity_index) {
+    return coordinator != nullptr && coordinator->coordinator.WaitsForHostages(entity_index) ? 1 : 0;
+}
+
 int bb_world_region(const bb_world *world, bb_vec3 position) {
     if (world == nullptr || !world->world.HasMapData()) {
         return -1;
@@ -694,7 +764,8 @@ bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb
     float reach, bb_route_result *out_result) {
     if (route == nullptr || self == nullptr || movement == nullptr || out_result == nullptr || !std::isfinite(time)
         || !std::isfinite(reach) || !std::isfinite(movement->gravity) || !std::isfinite(movement->max_speed)
-        || !std::isfinite(movement->jump_speed)) {
+        || !std::isfinite(movement->jump_speed) || !std::isfinite(movement->stamina_ms) || !Finite(self->origin)
+        || !Finite(self->velocity)) {
         return BB_INVALID_ARGUMENT;
     }
 
@@ -725,6 +796,8 @@ bb_result bb_route_update(bb_route *route, const bb_player_state *self, const bb
         result.view_angles = { output.pitch, output.yaw, 0.0f };
         result.look = cse::botbrain::ToBbVec3(output.look);
         result.event = output.event;
+        result.next = cse::botbrain::ToBbVec3(output.next);
+        result.next_move = static_cast<int32_t>(output.nextMove);
         *out_result = result;
         return BB_OK;
     });
@@ -775,9 +848,15 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
         return 0;
     }
 
+    const bb_player_state &player = players[self];
+    if (cse::botbrain::Blinded(player)) {
+        // The time it stays blind must not count as time spent looking.
+        route->lookout.Stop();
+        return 0;
+    }
+
     int found = 0;
     const bb_result result = Guarded([&]() {
-        const bb_player_state &player = players[self];
         cse::botbrain::LookoutInput input;
         input.team = player.team;
         input.time = time;
@@ -787,7 +866,8 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
         input.next = route->route.Next();
         for (uint32_t index = 0; index < player_count; index++) {
             const bb_player_state &other = players[index];
-            if (index != self && other.team == player.team && (other.flags & BB_PLAYER_ALIVE) != 0) {
+            if (index != self && other.team == player.team && (other.flags & BB_PLAYER_ALIVE) != 0
+                && !cse::botbrain::Blinded(other)) {
                 input.teammateEyes.push_back(cse::botbrain::EyePosition(other));
             }
         }

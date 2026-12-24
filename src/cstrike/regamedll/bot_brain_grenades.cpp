@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "bot_brain_grenades.h"
+#include "bot_brain_senses.h"
 
 namespace {
 
@@ -167,6 +168,8 @@ constexpr int TeamCount = 2;
 constexpr int RecentThrows = 4;
 
 std::array<GrenadeSlot, MAX_CLIENTS + 1> g_grenadeSlots;
+// Planned throws let go of since they were last asked for.
+int g_throws = 0;
 // Per team, the last smokes, and the last spots explosives and flashes were
 // thrown at.
 std::array<std::array<Recent, RecentThrows>, TeamCount> g_smokes;
@@ -656,7 +659,14 @@ float Turn(float &angle, float target, float seconds) {
 
 } // namespace
 
+int BotBrainGrenades_TakeThrows() {
+    const int throws = g_throws;
+    g_throws = 0;
+    return throws;
+}
+
 void BotBrainGrenades_Reset() {
+    g_throws = 0;
     g_grenadeSlots.fill(GrenadeSlot());
     for (auto &team : g_smokes) {
         team.fill(Recent());
@@ -693,10 +703,10 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, bool climbs) {
     }
 
     // ZBot stays in its attack state a while after the enemy takes cover,
-    // when a grenade is most use.
+    // when a grenade is most use. A blind bot plans none, but goes on with one.
     const float now = gpGlobals->time;
     if (climbs || now < slot.nextPlanTime || bot->IsThrowingGrenade() || bot->IsEnemyVisible() || bot->IsDefusingBomb()
-        || bot->IsEscapingFromBomb() || bot->IsCarryingBomb()) {
+        || bot->IsEscapingFromBomb() || bot->IsCarryingBomb() || BotBrainSenses_Blind(bot)) {
         return;
     }
 
@@ -766,6 +776,7 @@ bool BotBrainGrenades_Command(CCSBot *bot, const Vector &view, float seconds, bo
         plan.pitch = turned.x;
         plan.yaw = turned.y;
         plan.releasedAt = now;
+        g_throws++;
     } else {
         cmd.buttons = static_cast<unsigned short>(cmd.buttons | IN_ATTACK);
     }

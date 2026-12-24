@@ -15,6 +15,42 @@ namespace cse::botbrain {
 
 namespace {
 
+// FNV-1a over numbers, low byte first, so that it is the same on every machine.
+class IdSum {
+public:
+    void Whole(std::int32_t value) {
+        constexpr std::uint32_t Prime = 16777619u;
+        constexpr int ByteBits = 8;
+        constexpr std::uint32_t ByteMask = 0xFFu;
+        std::uint32_t rest = static_cast<std::uint32_t>(value);
+        for (std::size_t index = 0; index < sizeof(value); index++) {
+            m_value = (m_value ^ (rest & ByteMask)) * Prime;
+            rest >>= ByteBits;
+        }
+    }
+
+    // In eighths, which hides what the last bits of a float differ by.
+    void Number(float value) {
+        constexpr float Parts = 8.0f;
+        constexpr float Bound = 1.0e6f;
+        Whole(static_cast<std::int32_t>(std::lround(Parts * std::clamp(value, -Bound, Bound))));
+    }
+
+    void Place(const Vec3 &place) {
+        Number(place.x);
+        Number(place.y);
+        Number(place.z);
+    }
+
+    std::uint32_t Value() const {
+        return m_value;
+    }
+
+private:
+    static constexpr std::uint32_t Start = 2166136261u;
+    std::uint32_t m_value = Start;
+};
+
 constexpr float StandingHalfHeight = 36.0f;
 constexpr float DuckingHalfHeight = 18.0f;
 // Ducking in the air lifts the feet by the difference of the hulls.
@@ -52,6 +88,18 @@ constexpr float TeleportSeconds = 0.1f;
 // over such a ledge for about this long, slower players for longer.
 constexpr float LedgeDepth = 34.0f + DuckingHalfHeight;
 constexpr float LedgeCreepSeconds = 2.0f;
+// Of the places to hop from one area to another so many are tried, those with a
+// rise in steps of this from the least first.
+constexpr std::size_t HopCandidates = 3;
+constexpr float HopRiseStep = 4.0f;
+// Whoever hops this near the line of a learned way gets in the way of one that comes
+// running up to that: more than two bodies side by side are wide.
+constexpr float HopWayDistance = 48.0f;
+// So much dearer than a hop between the same areas is a learned way that runs up in the
+// way of another one.
+constexpr float WayInWaySeconds = 0.1f;
+// What it costs a player to miss a hop: about what two tries in vain took bots.
+constexpr float HopMissSeconds = 3.0f;
 // The longest simulated gap jump, and how many run-up speeds are tried.
 constexpr int GapFrames = 300;
 constexpr int GapSpeedSearches = 6;
@@ -198,12 +246,43 @@ float BrushDelay(const std::vector<NavDelay> &delays, int model) {
     return delay != delays.end() && delay->key == key && delay->seconds > 0.0f ? delay->seconds : 0.0f;
 }
 
+// The column or row of cells that a place along one axis lies in. A caller's place may
+// be anywhere: far off any map, or no number, it is in none.
+int CellOf(float place, float origin, float size) {
+    constexpr float MostCells = 1048576.0f;
+    constexpr int NoCell = -static_cast<int>(MostCells);
+    const float cell = std::floor((place - origin) / size);
+    return cell > -MostCells && cell < MostCells ? static_cast<int>(cell) : NoCell;
+}
+
 // Whether a place is less than so far from a line, on the ground plane.
 bool IsNearLine(const Vec3 &place, const Vec3 &from, const Vec3 &to, float distance) {
     const Vec3 line(to.x - from.x, to.y - from.y, 0.0f);
     const Vec3 offset(place.x - from.x, place.y - from.y, 0.0f);
     const float along = std::clamp(Dot(offset, line) / std::max(Dot(line, line), 1.0f), 0.0f, 1.0f);
     return Length2D(offset - line * along) < distance;
+}
+
+// Whether a bot at a place stands in the way of one that runs up and jumps over a
+// learned way.
+bool IsInWay(const NavWay &way, const Vec3 &place) {
+    const Vec3 across(way.landing.x - way.takeoff.x, way.landing.y - way.takeoff.y, 0.0f);
+    const float length = Length2D(across);
+    if (!(length > 0.0f) || std::fabs(place.z - way.takeoff.z) >= PlayerHeight) {
+        return false;
+    }
+
+    return IsNearLine(place, way.takeoff - across * (way.runUp / length), way.landing, HopWayDistance);
+}
+
+// Whether a move takes a jump that tires, other than a learned way's.
+bool IsJump(NavMove move) {
+    return IsHop(move) || move == NavMove::Gap;
+}
+
+// Whether a link is a hop that no simulated player landed.
+bool IsUnfit(const NavLink &link) {
+    return IsHop(link.move) && link.seconds >= HopUnfitSeconds;
 }
 
 bool Standable(const Cell &cell) {
@@ -829,6 +908,7 @@ bool Generator::GapLands(const Cell &from, const Vec3 &direction, float speed, c
     state.velocity = direction * speed;
     MoveInput input;
     input.yaw = std::atan2(direction.y, direction.x) * DegreesPerRadian;
+    input.heading = direction;
     input.forward = speed;
     input.jump = true;
     bool airborne = false;
@@ -1476,6 +1556,119 @@ void Funnel(const Vec3 &from, const Vec3 &to, std::vector<Portal> &portals, std:
     portals.clear();
 }
 
+// Which of the sample links between two areas a hop takes, and what became of the
+// players that tried it.
+struct HopChoice {
+    CellLink link;
+    HopStart start = HopStart::RunUp;
+    float seconds = 0.0f;
+    float share = 0.0f;
+};
+
+// Tries hops with simulated players, as long as there are frames left.
+class HopTester {
+public:
+    HopTester(const Bsp &map, const NavBuildParams &params)
+        : m_map(map), m_ways(params.ways), m_params(params.movement),
+          m_framesLeft(std::max(params.hopFrameBudget, 0)), m_ability(NavAbility::From(MovementParams())),
+          m_usual(IsUsual(m_params.gravity, MovementParams().gravity)
+              && IsUsual(m_params.jumpSpeed, MovementParams().jumpSpeed)) {
+    }
+
+    // Chooses among the sample links from first to last, of one kind between two
+    // areas, of which usual asks least. isDiagonal tells which lead across the
+    // corner of a cell. False when they are not tried.
+    template <typename IsDiagonal>
+    bool Choose(const CellLink *first, const CellLink *last, const CellLink &usual, const IsDiagonal &isDiagonal,
+        HopChoice &choice) {
+        if (!m_usual || !IsHop(usual.move) || NamesAny(usual.breaks) || !IsInReach(usual)) {
+            return false;
+        }
+
+        Vec3 middle;
+        for (const CellLink *link = first; link != last; link++) {
+            middle = middle + link->toFeet * (1.0f / static_cast<float>(last - first));
+        }
+
+        m_candidates.clear();
+        for (const CellLink *link = first; link != last; link++) {
+            if (IsInReach(*link)) {
+                m_candidates.push_back({ std::floor((link->rise - usual.rise) / HopRiseStep), IsInAnyWay(*link),
+                    isDiagonal(*link), Length2D(link->toFeet - middle), link });
+            }
+        }
+
+        std::stable_sort(m_candidates.begin(), m_candidates.end(), [](const Candidate &left, const Candidate &right) {
+            return std::tie(left.riseStep, left.inWay, left.diagonal, left.away)
+                < std::tie(right.riseStep, right.inWay, right.diagonal, right.away);
+        });
+        const auto usualPlace = std::find_if(m_candidates.begin(), m_candidates.end(),
+            [&usual](const Candidate &candidate) { return candidate.link == &usual; });
+        const std::size_t count = std::min(m_candidates.size(), HopCandidates);
+        const bool usualIsLeft = static_cast<std::size_t>(usualPlace - m_candidates.begin()) >= count;
+        choice = HopChoice();
+        choice.link = usual;
+        for (std::size_t index = 0; index < count && choice.share < 1.0f; index++) {
+            Try(*m_candidates[index].link, choice);
+        }
+
+        if (usualIsLeft && choice.share < 1.0f) {
+            Try(usual, choice);
+        }
+
+        return m_framesLeft > 0;
+    }
+
+    int FramesLeft() const {
+        return m_framesLeft;
+    }
+
+private:
+    struct Candidate {
+        float riseStep = 0.0f;
+        bool inWay = false;
+        bool diagonal = false;
+        float away = 0.0f;
+        const CellLink *link = nullptr;
+    };
+
+    bool IsInAnyWay(const CellLink &link) const {
+        return std::any_of(m_ways.begin(), m_ways.end(), [&link](const NavWay &way) {
+            return IsInWay(way, link.fromFeet) || IsInWay(way, link.toFeet);
+        });
+    }
+
+    bool IsInReach(const CellLink &link) const {
+        const float duck = link.move == NavMove::CrouchJump ? DuckLift : 0.0f;
+        return link.rise <= m_ability.JumpRise() + duck;
+    }
+
+    // Keeps the start of a sample link that more players land from than choice.
+    void Try(const CellLink &link, HopChoice &choice) {
+        for (const HopStart start : { HopStart::RunUp, HopStart::AtWall, HopStart::ShortRunUp }) {
+            HopPlan plan;
+            if (choice.share >= 1.0f
+                || !PlanHop(&m_map, link.fromFeet, link.toFeet, start, link.move == NavMove::CrouchJump, plan)) {
+                continue;
+            }
+
+            float seconds = 0.0f;
+            const float share = TestHop(m_map, plan, m_params, seconds, m_framesLeft);
+            if (share > choice.share) {
+                choice = { link, start, seconds, share };
+            }
+        }
+    }
+
+    const Bsp &m_map;
+    const std::vector<NavWay> &m_ways;
+    MovementParams m_params;
+    int m_framesLeft = 0;
+    NavAbility m_ability;
+    bool m_usual = false;
+    std::vector<Candidate> m_candidates;
+};
+
 // Marks in reached what follow leads to from areas, those included. follow
 // calls its second argument for each area next to its first.
 template <typename Follow>
@@ -1603,11 +1796,13 @@ float NavGraph::LinkSeconds(const NavLink &link, const NavAbility &ability) {
     case NavMove::Jump:
     case NavMove::CrouchJump:
     case NavMove::Gap: {
-        // A crouch jump asks more of a player than a jump where both do.
+        // What simulated players took counts where it is more. A crouch jump asks more
+        // of a player than a jump where both do.
         const float drop = link.fall - link.rise;
         const float air = link.move == NavMove::Gap ? ArcSeconds(ability, drop) : ability.AirSeconds(drop);
-        return JumpPrepareSeconds + (link.move == NavMove::CrouchJump ? CrouchJumpExtraSeconds : 0.0f)
+        const float least = JumpPrepareSeconds + (link.move == NavMove::CrouchJump ? CrouchJumpExtraSeconds : 0.0f)
             + (air > 0.0f ? air : across / walkSpeed);
+        return std::max(least, link.seconds);
     }
     case NavMove::Ladder:
         return LadderMountSeconds + (link.rise + link.fall) / LadderSpeed;
@@ -1631,6 +1826,55 @@ float NavGraph::LinkSecondsFrom(const NavNode &node, const NavLink &link, const 
     return LinkSeconds(link, ability) + creep;
 }
 
+float NavGraph::RestSeconds(const NavLink &link, const NavAbility &ability) {
+    if (!IsHop(link.move)) {
+        return 0.0f;
+    }
+
+    MovementParams params;
+    params.gravity = ability.gravity;
+    params.jumpSpeed = ability.jumpSpeed;
+    return HopRestSeconds(params, link.rise);
+}
+
+float NavGraph::FlightSeconds(const NavLink &link, const NavAbility &ability) {
+    return IsJump(link.move) ? std::max(ArcSeconds(ability, link.fall - link.rise), 0.0f) : 0.0f;
+}
+
+float NavGraph::RestSeconds(const NavLink &into, const NavLink &next, const NavAbility &ability) {
+    if (!IsHop(next.move) || !IsJump(into.move)) {
+        return 0.0f;
+    }
+
+    const float walk = Length(next.from - into.to) / std::max(ability.walkSpeed, 1.0f);
+    return std::max(RestSeconds(next, ability) - FlightSeconds(into, ability) - walk, 0.0f);
+}
+
+float NavGraph::EscortSeconds(const NavLink &link, const NavAbility &ability) {
+    // From this rise on hostages do not get up.
+    constexpr float HostageJumpRise = 40.0f;
+    // Twice what kept every quickest way from a hostage to a rescue zone on nine
+    // maps off such links.
+    constexpr float EscortDetourSeconds = 20.0f;
+    if (!ability.escorts) {
+        return 0.0f;
+    }
+
+    switch (link.move) {
+    case NavMove::Crouch:
+    case NavMove::Gap:
+    case NavMove::Ladder:
+    case NavMove::Way:
+    case NavMove::Ride:
+        return EscortDetourSeconds;
+    case NavMove::Jump:
+    case NavMove::CrouchJump:
+        return link.rise >= HostageJumpRise ? EscortDetourSeconds : 0.0f;
+    default:
+        return 0.0f;
+    }
+}
+
 void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
     m_areas.clear();
     m_columns.clear();
@@ -1638,6 +1882,7 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
     m_ways.clear();
     m_movers.clear();
     m_hasTeleports = false;
+    m_hopCounts = NavHopCounts();
     m_breakables = map.Breakables();
     m_cellSize = params.cellSize;
     Generator generator(map, params);
@@ -1792,7 +2037,8 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
     }
 
     // Area links: of the sample links between two areas by one move, or up one
-    // ladder, with the same in their way, the middle one for walks, else the one asking least.
+    // ladder, with the same in their way, the middle one for walks, for hops the one most
+    // simulated players land, else the one asking least.
     std::vector<CellLink> crossing;
     for (const CellLink &link : generator.links) {
         if (cells[static_cast<std::size_t>(link.from)].area != cells[static_cast<std::size_t>(link.to)].area) {
@@ -1806,6 +2052,10 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
     };
     std::stable_sort(crossing.begin(), crossing.end(),
         [&key](const CellLink &left, const CellLink &right) { return key(left) < key(right); });
+    HopTester hops(map, params);
+    // The last hop without a duck that every player landed, by the areas it joins.
+    HopChoice sureHop;
+    std::pair<int, int> sureAreas(-1, -1);
     for (std::size_t begin = 0; begin < crossing.size();) {
         std::size_t end = begin + 1;
         while (end < crossing.size() && key(crossing[end]) == key(crossing[begin])) {
@@ -1877,7 +2127,35 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
             }
         }
 
-        const CellLink &link = crossing[chosen];
+        // Who lands without a duck lands with one.
+        const std::pair<int, int> areas(cells[static_cast<std::size_t>(crossing[begin].from)].area,
+            cells[static_cast<std::size_t>(crossing[begin].to)].area);
+        HopChoice hop;
+        bool tried = false;
+        if (move == NavMove::CrouchJump && areas == sureAreas && !NamesAny(crossing[begin].breaks)) {
+            hop = sureHop;
+            hop.link.move = move;
+            hop.seconds += CrouchJumpExtraSeconds;
+            tried = true;
+        } else if (hops.Choose(crossing.data() + begin, crossing.data() + end, crossing[chosen], diagonal, hop)) {
+            tried = true;
+            int &count = hop.share >= 1.0f ? m_hopCounts.always
+                                           : (hop.share > 0.0f ? m_hopCounts.sometimes : m_hopCounts.never);
+            count++;
+            if (move == NavMove::Jump && hop.share >= 1.0f) {
+                sureHop = hop;
+                sureAreas = areas;
+            }
+
+            hop.seconds = hop.share > 0.0f ? hop.seconds + (1.0f - hop.share) * HopMissSeconds : HopUnfitSeconds;
+        }
+
+        const CellLink &link = tried ? hop.link : crossing[chosen];
+        if (tried) {
+            edgeA = link.fromFeet;
+            edgeB = edgeA;
+        }
+
         if (move == NavMove::Teleport) {
             const NavTeleport &teleport = generator.teleports[static_cast<std::size_t>(
                 cells[static_cast<std::size_t>(link.from)].teleport)];
@@ -1898,9 +2176,16 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
         area.headroom = link.headroom;
         area.breaks = link.breaks;
         area.record = link.record;
+        if (tried) {
+            area.seconds = hop.seconds;
+            area.hopStart = hop.start;
+        }
+
         m_areas[static_cast<std::size_t>(cells[static_cast<std::size_t>(link.from)].area)].links.push_back(area);
         begin = end;
     }
+
+    m_hopCounts.frames = std::max(params.hopFrameBudget, 0) - hops.FramesLeft();
 
     // The lookup grid: every column's samples, highest first.
     m_columns.assign(generator.columnCells.size(), Column());
@@ -1942,6 +2227,8 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
         }
     }
 
+    NavAbility ability = NavAbility::From(params.movement);
+    DropHops(spawns, ability);
     std::vector<std::uint8_t> reached(m_areas.size(), 0);
     Reach(spawns, reached, [this](int area, const auto &visit) {
         for (const NavLink &link : m_areas[static_cast<std::size_t>(area)].links) {
@@ -1950,7 +2237,6 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
             }
         }
     });
-    NavAbility ability = NavAbility::From(params.movement);
     ability.ways = true;
     ability.rides = true;
     KeepConditional(reached, ability);
@@ -1962,6 +2248,48 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
         return std::any_of(area.links.begin(), area.links.end(),
             [](const NavLink &link) { return link.move == NavMove::Teleport; });
     });
+}
+
+void NavGraph::DropHops(const std::vector<int> &spawns, const NavAbility &ability) {
+    const auto works = [&ability](const NavLink &link) {
+        return !NamesAny(link.breaks) && link.move != NavMove::Way && link.move != NavMove::Ride && !IsUnfit(link)
+            && Allows(link, ability);
+    };
+    std::vector<std::vector<int>> incoming(m_areas.size());
+    for (std::size_t area = 0; area < m_areas.size(); area++) {
+        for (const NavLink &link : m_areas[area].links) {
+            if (works(link)) {
+                incoming[static_cast<std::size_t>(link.target)].push_back(static_cast<int>(area));
+            }
+        }
+    }
+
+    std::vector<std::uint8_t> reached(m_areas.size(), 0);
+    Reach(spawns, reached, [this, &works](int area, const auto &visit) {
+        for (const NavLink &link : m_areas[static_cast<std::size_t>(area)].links) {
+            if (works(link)) {
+                visit(link.target);
+            }
+        }
+    });
+    std::vector<std::uint8_t> returns(m_areas.size(), 0);
+    Reach(spawns, returns, [&incoming](int area, const auto &visit) {
+        for (const int source : incoming[static_cast<std::size_t>(area)]) {
+            visit(source);
+        }
+    });
+    for (std::size_t area = 0; area < m_areas.size(); area++) {
+        if (returns[area] == 0) {
+            continue;
+        }
+
+        std::vector<NavLink> &links = m_areas[area].links;
+        const auto kept = std::remove_if(links.begin(), links.end(), [&reached](const NavLink &link) {
+            return IsUnfit(link) && reached[static_cast<std::size_t>(link.target)] != 0;
+        });
+        m_hopCounts.erased += static_cast<int>(links.end() - kept);
+        links.erase(kept, links.end());
+    }
 }
 
 void NavGraph::AddRides() {
@@ -2081,9 +2409,58 @@ void NavGraph::AddLearned(const Bsp &map, const NavBuildParams &params) {
         WayPlan plan;
         float seconds = 0.0f;
         if (m_ways.size() < MaxNavWays && CheckWay(map, way, plan, seconds, frameBudget)) {
-            AddWay(plan, seconds);
+            AddWay(plan, std::max(seconds, LeastWaySeconds(params, plan)));
         }
     }
+}
+
+float NavGraph::LeastWaySeconds(const NavBuildParams &params, const WayPlan &plan) const {
+    const auto runsUpIn = [&plan](const NavWay &way) {
+        const bool other =
+            Length(way.takeoff - plan.way.takeoff) > 0.0f || Length(way.landing - plan.way.landing) > 0.0f;
+        return other && IsInWay(way, plan.start) && IsInWay(way, plan.way.takeoff);
+    };
+    const int from = AreaNear(plan.start);
+    const int to = AreaNear(plan.way.landing);
+    if (from < 0 || to < 0 || !std::any_of(params.ways.begin(), params.ways.end(), runsUpIn)) {
+        return 0.0f;
+    }
+
+    float seconds = 0.0f;
+    const NavAbility ability = NavAbility::From(params.movement);
+    for (const NavLink &link : m_areas[static_cast<std::size_t>(from)].links) {
+        if (link.target == to && IsHop(link.move) && !IsUnfit(link)) {
+            seconds = std::max(seconds, LinkSeconds(link, ability) + WayInWaySeconds);
+        }
+    }
+
+    return seconds;
+}
+
+std::uint32_t NavGraph::Id() const {
+    IdSum sum;
+    for (const NavNode &area : m_areas) {
+        sum.Place(area.lo);
+        sum.Place(area.hi);
+        sum.Number(area.baseZ);
+        sum.Number(area.slopeX);
+        sum.Number(area.slopeY);
+        sum.Whole(area.flags);
+        for (const NavLink &link : area.links) {
+            if (link.move == NavMove::Way) {
+                continue;
+            }
+
+            sum.Whole(link.target);
+            sum.Whole(static_cast<std::int32_t>(link.move));
+            sum.Place(link.from);
+            sum.Place(link.to);
+            sum.Number(link.seconds);
+            sum.Whole(static_cast<std::int32_t>(link.hopStart));
+        }
+    }
+
+    return sum.Value();
 }
 
 bool NavGraph::AddWay(const WayPlan &plan, float seconds) {
@@ -2117,8 +2494,8 @@ void NavGraph::RemoveLastWay() {
 }
 
 int NavGraph::AreaNear(const Vec3 &feet) const {
-    const int column = static_cast<int>(std::floor((feet.x - m_originX) / m_cellSize));
-    const int row = static_cast<int>(std::floor((feet.y - m_originY) / m_cellSize));
+    const int column = CellOf(feet.x, m_originX, m_cellSize);
+    const int row = CellOf(feet.y, m_originY, m_cellSize);
     // The nearest sample of the column so many columns off the feet's own.
     const auto nearest = [&](int offsetX, int offsetY) {
         const int x = column + offsetX;
@@ -2154,8 +2531,8 @@ int NavGraph::ColumnAt(float x, float y) const {
         return -1;
     }
 
-    const int column = static_cast<int>(std::floor((x - m_originX) / m_cellSize));
-    const int row = static_cast<int>(std::floor((y - m_originY) / m_cellSize));
+    const int column = CellOf(x, m_originX, m_cellSize);
+    const int row = CellOf(y, m_originY, m_cellSize);
     return column < 0 || row < 0 || column >= m_width || row >= m_height ? -1 : row * m_width + column;
 }
 
@@ -2246,8 +2623,8 @@ int NavGraph::NearestArea(const Vec3 &feet, float maxDistance, const NavBrushes 
     }
 
     const int reach = static_cast<int>(std::ceil(maxDistance / std::max(m_cellSize, 1.0f)));
-    const int centerX = static_cast<int>(std::floor((feet.x - m_originX) / m_cellSize));
-    const int centerY = static_cast<int>(std::floor((feet.y - m_originY) / m_cellSize));
+    const int centerX = CellOf(feet.x, m_originX, m_cellSize);
+    const int centerY = CellOf(feet.y, m_originY, m_cellSize);
     int best = -1;
     float bestDistance = maxDistance;
     for (int y = centerY - reach; y <= centerY + reach; y++) {
@@ -2426,6 +2803,12 @@ bool NavGraph::FindPath(const Vec3 &start, const Vec3 &goal, const NavAbility &a
             continue;
         }
 
+        // The link that led here.
+        const int before = parent[static_cast<std::size_t>(area)];
+        const NavLink *into = before >= 0
+            ? &m_areas[static_cast<std::size_t>(before)]
+                   .links[static_cast<std::size_t>(parentLink[static_cast<std::size_t>(area)])]
+            : nullptr;
         for (std::size_t index = 0; index < node.links.size(); index++) {
             const NavLink &link = node.links[index];
             const std::size_t target = static_cast<std::size_t>(link.target);
@@ -2458,11 +2841,6 @@ bool NavGraph::FindPath(const Vec3 &start, const Vec3 &goal, const NavAbility &a
             }
 
             if (blocked) {
-                const int before = parent[static_cast<std::size_t>(area)];
-                const NavLink *into = before >= 0
-                    ? &m_areas[static_cast<std::size_t>(before)]
-                           .links[static_cast<std::size_t>(parentLink[static_cast<std::size_t>(area)])]
-                    : nullptr;
                 extraSeconds = SecondsToBreak(link, into, ability, query, opens);
                 if (extraSeconds == Unreachable) {
                     continue;
@@ -2471,7 +2849,9 @@ bool NavGraph::FindPath(const Vec3 &start, const Vec3 &goal, const NavAbility &a
 
             const float arrives = cost[static_cast<std::size_t>(area)]
                 + Length(link.from - entry[static_cast<std::size_t>(area)]) / speed;
-            const float reached = std::max(arrives, opens) + extraSeconds + LinkSecondsFrom(node, link, ability);
+            const float restSeconds = into != nullptr ? RestSeconds(*into, link, ability) : 0.0f;
+            const float reached = std::max(arrives, opens) + extraSeconds + restSeconds
+                + LinkSecondsFrom(node, link, ability) + EscortSeconds(link, ability);
             if (reached < cost[target]) {
                 cost[target] = reached;
                 entry[target] = link.to;

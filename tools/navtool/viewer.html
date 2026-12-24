@@ -154,6 +154,7 @@ kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; backgro
     <section id="picked"></section>
     <section id="lists">
         <div class="row" role="tablist" id="tabs"></div>
+        <div class="row" id="order"></div>
         <div id="list"></div>
     </section>
 </aside>
@@ -227,7 +228,8 @@ const CrouchOnly = 1;
 
 const FindingColors = { move: '#ffe14a', ladder: '#42d67e', ground: '#a678ff', fall: '#4aa3ff', through: '#ff5c93',
     assisted: '#ff9c33' };
-const TroubleColors = { stuck: '#ff4b3e', failed: '#ffb02e', blocked: '#cf8dff' };
+const TroubleColors = { stuck: '#ff4b3e', failed: '#ffb02e', blocked: '#cf8dff', noway: '#f2f2f2' };
+const LandedColor = '#35c26b';
 
 // How lines are broken: the length of a dash with its gap, and of the dash
 // alone, in units.
@@ -381,7 +383,7 @@ function readNavigation(text) {
             && isPlace(link.from) && isPlace(link.to) && (link.s === null || (isNumber(link.s) && link.s >= 0))
             && (link.breaks === undefined
                 || (Array.isArray(link.breaks) && link.breaks.every(model => models.has(model))))
-            && (link.wait === undefined || (isNumber(link.wait) && link.wait >= 0))
+            && [link.wait, link.rest, link.flight].every(time => time === undefined || (isNumber(time) && time >= 0))
             && (link.record === undefined || isIndex(link.record, records(link).length)),
         'a link is not valid');
     }
@@ -402,7 +404,8 @@ function readNavigation(text) {
     }
 
     for (const place of list('stuck')) {
-        need(isPlace(place.from) && isPlace(place.to) && isNumber(place.count), 'a stuck place is not valid');
+        need(isPlace(place.from) && isPlace(place.to) && isNumber(place.count)
+            && (place.seconds === undefined || isNumber(place.seconds)), 'a stuck place is not valid');
     }
 
     return prepare(file);
@@ -502,13 +505,29 @@ function prepare(file) {
         nav.areas[link.b].in.push(link);
     });
     nav.findings.sort((a, b) => b.people - a.people || (b.moves || 0) - (a.moves || 0));
-    nav.stuck.sort((a, b) => b.count - a.count);
+    nav.stuck.forEach(place => {
+        place.seconds = place.seconds || 0;
+    });
+    nav.landed = nav.stuck.filter(place => place.kind === 'landed');
+    nav.stuck = nav.stuck.filter(place => place.kind !== 'landed');
+    sortPlaces(nav.landed, 'count');
+    sortPlaces(nav.stuck, 'count');
     nav.low = Number.isFinite(low) ? Math.floor(low) - 1 : 0;
     nav.high = Number.isFinite(high) ? Math.ceil(high) + 1 : 1;
     nav.lo = Number.isFinite(low) ? lo : [0, 0];
     nav.hi = Number.isFinite(low) ? hi : [1, 1];
     return nav;
 }
+
+// By count or by seconds, the most first, and among equals by the other.
+function sortPlaces(places, order) {
+    const other = order === 'count' ? 'seconds' : 'count';
+    places.sort((a, b) => b[order] - a[order] || b[other] - a[other]);
+}
+
+// Whether a place tells of a bot and where it was to go, not of a move: the way
+// there is long and no straight line.
+const hasGoal = place => place.kind === 'stuck' || place.kind === 'noway';
 
 const groundAt = (area, x, y) => area.base + area.slope[0] * (x - area.lo[0]) + area.slope[1] * (y - area.lo[1]);
 
@@ -581,7 +600,7 @@ function singleDistance(a, b) {
 // The seconds a way takes that entered a link's area over the link into, null
 // for one that starts there, at entry after cost seconds, and goes on over the
 // link; infinite for a link that is closed. What stood in the way of into is
-// broken already, and a lift may have to come first.
+// broken already, a lift may have to come first, and the legs to rest from a jump.
 function costOver(nav, link, into, entry, cost, leftOut) {
     if (!link.open || leftOut.has(link.index)) {
         return Infinity;
@@ -594,11 +613,18 @@ function costOver(nav, link, into, entry, cost, leftOut) {
         }
     }
 
+    // The legs rest from one jump for the next.
     const walk = single(nav.ability.walk);
+    let resting = 0;
+    if (into !== null && into.flight > 0 && link.rest > 0) {
+        const between = single(singleDistance(link.from, into.to) / Math.max(walk, 1));
+        resting = Math.max(single(single(single(link.rest) - single(into.flight)) - between), 0);
+    }
+
     const crouching = (nav.areas[link.a].flags & CrouchOnly) !== 0;
     const speed = crouching ? single(walk * single(nav.ability.duck)) : walk;
     const leaves = single(cost + single(singleDistance(link.from, entry) / speed));
-    return single(single(leaves + waiting) + single(link.s));
+    return single(single(single(leaves + waiting) + resting) + single(link.s));
 }
 
 // The quickest way from a place in one area to a place in another: its cost
@@ -724,6 +750,8 @@ const state = {
     high: 1,
     solid: 100,
     people: 0,
+    // What the stuck places are sorted by.
+    order: 'count',
     // Layers switched by hand, by id; the others are as the file suggests.
     choices: {},
     start: null,   // { area, at }
@@ -1152,6 +1180,8 @@ function describeLayers(nav) {
 
     layers.push({ id: 'stuck', name: 'Stuck places', count: nav.stuck.length, on: nav.stuck.length > 0, round: true,
         legend: Object.entries(TroubleColors).map(([kind, color]) => [title(kind), color]) });
+    layers.push({ id: 'landed', name: 'Moves that landed', count: nav.landed.length, on: false, round: true,
+        color: LandedColor });
     return layers;
 }
 
@@ -1224,15 +1254,19 @@ function buildScene() {
 
     scene.stuck = new Discs();
     scene.stuckLines = new Ribbons();
-    for (const place of nav.stuck) {
-        const color = TroubleColors[place.kind] || Colors.unknown;
+    scene.landed = new Discs();
+    scene.landedLines = new Ribbons();
+    for (const place of [...nav.stuck, ...nav.landed]) {
+        const landed = place.kind === 'landed';
+        const color = landed ? LandedColor : TroubleColors[place.kind] || Colors.unknown;
         const item = { type: 'stuck', place };
-        scene.stuck.disc(lifted(place.from, DiscLift), 7 + 4 * Math.min(Math.sqrt(place.count), 10),
+        const discs = landed ? scene.landed : scene.stuck;
+        discs.disc(lifted(place.from, DiscLift), 7 + 4 * Math.min(Math.sqrt(place.count), 10),
             packed(color, 0.55), item);
-        // The way a stuck bot had to its goal is long and no straight line.
-        if (place.kind !== 'stuck') {
-            scene.stuckLines.path([lifted(place.from, DiscLift), lifted(place.to, DiscLift)], LinkWidth,
-                packed(color), item, true);
+        if (!hasGoal(place)) {
+            const lines = landed ? scene.landedLines : scene.stuckLines;
+            lines.path([lifted(place.from, DiscLift), lifted(place.to, DiscLift)], LinkWidth, packed(color), item,
+                true);
         }
     }
 
@@ -1258,7 +1292,7 @@ function* buffers() {
         yield* styles.values();
     }
 
-    yield* [scene.routes, scene.stuck, scene.stuckLines, scene.marks, scene.ends];
+    yield* [scene.routes, scene.stuck, scene.stuckLines, scene.landed, scene.landedLines, scene.marks, scene.ends];
 }
 
 function eachBuffer(action) {
@@ -1497,8 +1531,10 @@ function draw() {
         gl.disable(gl.DEPTH_TEST);
     }
 
-    if (isOn('stuck')) {
-        discs(scene.stuck);
+    for (const id of PlaceLayers) {
+        if (isOn(id)) {
+            discs(scene[id]);
+        }
     }
 
     gl.disable(gl.DEPTH_TEST);
@@ -1524,12 +1560,16 @@ function shownRibbons() {
             shown.push(scene.routes);
         } else if (layer.id === 'stuck') {
             shown.push(scene.stuckLines);
+        } else if (layer.id === 'landed') {
+            shown.push(scene.landedLines);
         }
     }
 
     return shown;
 }
 
+// The layers of discs, by which the scene names them too; those drawn last lie on top.
+const PlaceLayers = ['landed', 'stuck'];
 const LeastDisc = 10;
 const MostDisc = 60;
 
@@ -1821,8 +1861,8 @@ function pick(x, y) {
     const shown = place => inHeights(place) && dot(subtract(place, ray.origin), ray.direction) <= farthest;
     let best = null;
     let nearest = Reach;
-    if (isOn('stuck')) {
-        for (const { at, radius, item } of scene.stuck.places) {
+    for (const id of PlaceLayers.filter(isOn)) {
+        for (const { at, radius, item } of scene[id].places) {
             const [px, py, w] = project(at);
             const size = clamp(radius * view.scale / w, LeastDisc / 2, MostDisc / 2);
             // Of discs over each other, the one whose middle is nearest.
@@ -2215,6 +2255,7 @@ function linkPanel(link) {
             ['Asks for', describeDemand(link)],
             ['Takes', link.s === null ? 'this player cannot take it' : seconds(link.s)],
             link.breaks.length > 0 ? ['Breaks', link.breaks.map(breakText).join('; ')] : null,
+            link.rest > 0 ? ['Rests', `${seconds(link.rest)} after a jump before it`] : null,
             link.wait > 0 ? ['Waits', `${seconds(link.wait)} for the lift when a round begins`] : null,
             link.shut === true ? ['Closed', 'the lift comes down there'] : null,
             recordRow(link),
@@ -2243,8 +2284,9 @@ function stuckPanel(place) {
         el('h2', {}, `${title(String(place.kind))}: ${place.detail}`),
         table([
             ['Seen', count(place.count, 'time', 'times')],
-            [place.kind === 'stuck' ? 'At' : 'From', placeButton(place.from)],
-            [place.kind === 'stuck' ? 'Going to' : 'To', placeButton(place.to)],
+            place.seconds > 0 ? ['Lost there', seconds(place.seconds)] : null,
+            [hasGoal(place) ? 'At' : 'From', placeButton(place.from)],
+            [hasGoal(place) ? 'Going to' : 'To', placeButton(place.to)],
         ]),
     ];
 }
@@ -2427,9 +2469,17 @@ const Tabs = {
     stuck: {
         name: 'Stuck places',
         items: () => state.nav.stuck.map(place => ({ type: 'stuck', place })),
-        text: ({ place }) => [`${count(place.count, 'time', 'times')} ${place.kind}: ${place.detail}`, place.from],
-        places: ({ place }) => (place.kind === 'stuck' ? [place.from] : [place.from, place.to]),
+        text: ({ place }) => [`${count(place.count, 'time', 'times')} ${place.kind}: ${place.detail}`, place.from,
+            place.seconds > 0 ? `${placeText(place.from)}, ${seconds(place.seconds)} lost` : undefined],
+        places: ({ place }) => (hasGoal(place) ? [place.from] : [place.from, place.to]),
         none: 'None. navtool export --log adds those of a server log.',
+    },
+    landed: {
+        name: 'Landed',
+        items: () => state.nav.landed.map(place => ({ type: 'stuck', place })),
+        text: ({ place }) => [`${count(place.count, 'time', 'times')} landed: ${place.detail}`, place.from],
+        places: ({ place }) => [place.from, place.to],
+        none: 'None. navtool export --log adds those of a server log with bot_brain_nav_log 2.',
     },
     routes: {
         name: 'Routes',
@@ -2443,7 +2493,25 @@ const Tabs = {
 
 let listed = [];
 
+const Orders = { count: 'Most often first', seconds: 'Most seconds first' };
+
+// The choice of what the stuck places are sorted by, when their file tells both.
+function showOrder() {
+    const { stuck } = state.nav;
+    $('order').hidden = state.tab !== 'stuck' || !stuck.some(place => place.seconds > 0);
+    $('order').replaceChildren(...Object.entries(Orders).map(([order, name]) => {
+        const button = el('button', { 'aria-pressed': state.order === order }, name);
+        button.addEventListener('click', () => {
+            state.order = order;
+            sortPlaces(stuck, order);
+            showList();
+        });
+        return button;
+    }));
+}
+
 function showList() {
+    showOrder();
     const tab = Tabs[state.tab];
     $('tabs').replaceChildren(...Object.entries(Tabs).map(([id, { name }]) => {
         const button = el('button', { role: 'tab', 'aria-selected': id === state.tab }, name);
@@ -2843,7 +2911,7 @@ function openText(text) {
     }
 
     Object.assign(state, { nav, start: null, end: null, choosing: null, route: null, picked: null, hovered: null,
-        people: 0, tab: nav.findings.length > 0 || nav.stuck.length === 0 ? 'findings' : 'stuck' });
+        people: 0, order: 'count', tab: nav.findings.length > 0 || nav.stuck.length === 0 ? 'findings' : 'stuck' });
     state.leftOut.clear();
     state.layers = describeLayers(nav);
     $('open').hidden = true;

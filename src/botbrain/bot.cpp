@@ -5,6 +5,7 @@
 #include <numeric>
 
 #include "lookout.h"
+#include "world.h"
 
 namespace cse::botbrain {
 
@@ -269,7 +270,8 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             watch.maxDegrees = MaxWatchDegrees;
             for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
                 const bb_player_state &player = snapshot.players[index];
-                if (index != snapshot.self && player.team == self.team && (player.flags & BB_PLAYER_ALIVE) != 0) {
+                if (index != snapshot.self && player.team == self.team && (player.flags & BB_PLAYER_ALIVE) != 0
+                    && !Blinded(player)) {
                     watch.teammateEyes.push_back(EyePosition(player));
                 }
             }
@@ -369,12 +371,14 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
 
         // Once its crosshair is there, within WallbangSeconds, and its bullets
         // reach, it starts to fire through the wall more often than the
-        // model, which learned little of it, would.
+        // model, which learned little of it, would. Not blinded, nor when it lost
+        // it to smoke.
         constexpr float WallbangSeconds = 1.0f;
         constexpr float WallbangAimDegrees = 2.5f;
         constexpr float WallbangFireOnset = 4.0f;
         const bool wallbang = lost && lostAge <= WallbangSeconds
             && std::sqrt(lostYaw * lostYaw + lostPitch * lostPitch) <= WallbangAimDegrees
+            && !Blinded(self) && !m_world.Smoke().Blocks(EyePosition(self), lostHead)
             && BulletReaches(m_world, EyePosition(self), lostHead, self.weapon_id);
         if (wallbang) {
             bias.attackOnset = WallbangFireOnset;
@@ -510,6 +514,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             && snapshot.time - m_decisionTime < 2.0f * DecisionSeconds;
         m_decisionTime = onClock ? m_decisionTime + DecisionSeconds : snapshot.time;
         m_hasDecision = true;
+        m_decisions++;
     } else if ((self.flags & BB_PLAYER_ALIVE) == 0) {
         Forget();
         return snapshot.fallback;

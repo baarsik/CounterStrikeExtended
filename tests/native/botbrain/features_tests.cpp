@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "map_fixture.h"
 #include "model.h"
 #include "rollout.h"
+#include "smoke.h"
 #include "team.h"
 #include "world.h"
 
@@ -368,6 +370,243 @@ void TestObserver() {
     CHECK(Feature(features, "enemy0.visible") == 1.0f);
 }
 
+// The room's world, with its map and mesh loaded.
+bool LoadRoom(World &world) {
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    return world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error);
+}
+
+// The same over the C interface.
+bb_world *CreateRoom(const std::vector<std::uint8_t> &threats = {}) {
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    bb_world_desc desc {};
+    desc.map_name = "room";
+    desc.bsp_data = bsp.data();
+    desc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+    desc.nav_data = nav.data();
+    desc.nav_size = static_cast<std::uint32_t>(nav.size());
+    desc.threat_data = threats.empty() ? nullptr : threats.data();
+    desc.threat_size = static_cast<std::uint32_t>(threats.size());
+    bb_world *world = nullptr;
+    CHECK(bb_world_create(&desc, &world) == BB_OK);
+    return world;
+}
+
+// A bot, an enemy ahead and to its left in open view, and a cloud as the game
+// makes them on the floor half way between.
+constexpr float SelfX = -400.0f;
+constexpr float EnemyX = -200.0f;
+constexpr float EnemyY = 200.0f;
+constexpr float EyeHeight = 17.0f;
+constexpr float CloudRadius = 115.0f;
+constexpr bb_smoke CloudBetween = { { -300.0f, 100.0f, 0.0f }, CloudRadius };
+
+void TestSmokeClouds() {
+    // Lines along x past a cloud at the origin, with 0.7 of its radius, 80.5
+    // units, between a line that is seen through and one that is not.
+    struct Line {
+        float fromX;
+        float toX;
+        float y;
+        bool blocked;
+    };
+    constexpr Line Lines[] = {
+        { -200.0f, 200.0f, 0.0f, true },       // 230 units in smoke
+        { -200.0f, 200.0f, 107.0f, true },     // 84.3
+        { -200.0f, 200.0f, 108.0f, false },    // 79.0
+        { -200.0f, 200.0f, 116.0f, false },
+        { -35.0f, 35.0f, 0.0f, false },        // 70, both ends inside
+        { -45.0f, 45.0f, 0.0f, true },         // 90
+        { 60.0f, 130.0f, 0.0f, true },         // half a chord more than the 55 in smoke: 98.1
+        { 90.0f, 200.0f, 0.0f, false },        // 71.6
+        { 116.0f, 300.0f, 0.0f, false },
+        { 0.0f, 0.0f, 0.0f, false },
+    };
+    const bb_smoke cloud = { { 0.0f, 0.0f, 0.0f }, CloudRadius };
+    SmokeClouds clouds;
+    CHECK(!clouds.Blocks(Vec3(-200.0f, 0.0f, 0.0f), Vec3(200.0f, 0.0f, 0.0f)));
+    CHECK(clouds.Set(&cloud, 1));
+    for (const Line &line : Lines) {
+        const Vec3 from(line.fromX, line.y, 0.0f);
+        const Vec3 to(line.toX, line.y, 0.0f);
+        CHECK(clouds.Blocks(from, to) == line.blocked);
+        CHECK(clouds.Blocks(to, from) == line.blocked);
+        // Whichever way the line runs.
+        const Vec3 below(line.y, 0.0f, line.fromX);
+        const Vec3 above(line.y, 0.0f, line.toX);
+        CHECK(clouds.Blocks(below, above) == line.blocked);
+    }
+
+    // Two clouds grazed on the way hide together what neither hides alone.
+    const Vec3 from(-500.0f, 108.0f, 0.0f);
+    const Vec3 to(500.0f, 108.0f, 0.0f);
+    const bb_smoke two[] = { { { -200.0f, 0.0f, 0.0f }, CloudRadius }, { { 200.0f, 0.0f, 0.0f }, CloudRadius } };
+    CHECK(clouds.Set(&two[0], 1) && !clouds.Blocks(from, to));
+    CHECK(clouds.Set(&two[1], 1) && !clouds.Blocks(from, to));
+    CHECK(clouds.Set(two, 2) && clouds.Blocks(from, to) && clouds.Blocks(to, from));
+    clouds.Clear();
+    CHECK(!clouds.Blocks(from, to));
+
+    // The last of the most clouds counts, and one more is refused.
+    std::vector<bb_smoke> most(BB_MAX_SMOKES, bb_smoke { { 0.0f, 5000.0f, 0.0f }, CloudRadius });
+    most.back() = cloud;
+    CHECK(clouds.Set(most.data(), BB_MAX_SMOKES));
+    CHECK(clouds.Blocks(Vec3(-200.0f, 0.0f, 0.0f), Vec3(200.0f, 0.0f, 0.0f)));
+    most.push_back(cloud);
+    CHECK(!clouds.Set(most.data(), BB_MAX_SMOKES + 1));
+
+    // Places and clouds at the ends of the numbers hide nothing they should not.
+    constexpr float Largest = std::numeric_limits<float>::max();
+    const Vec3 corner(-Largest, -Largest, -Largest);
+    CHECK(!clouds.Blocks(corner, corner));
+    CHECK(!clouds.Blocks(corner, corner * 0.5f));
+    const bb_smoke tiny = { { 0.0f, 0.0f, 0.0f }, std::numeric_limits<float>::denorm_min() };
+    CHECK(clouds.Set(&tiny, 1));
+    CHECK(!clouds.Blocks(Vec3(-200.0f, 0.0f, 0.0f), Vec3(200.0f, 0.0f, 0.0f)));
+}
+
+// One rule decides what a player sees: a flash has not blinded it, the map
+// leaves the line free, and no smoke is in the way.
+void TestSenses() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    cells[0].rate = 4.0f;
+    cells[0].places[0].share = 1.0f;
+    cells[0].places[0].point = Vec3(EnemyX, EnemyY, PlayerZ + EyeHeight);
+    std::string error;
+    const std::vector<std::uint8_t> threats = ThreatMap::Serialize(world.MapCrc(), 1, cells);
+    CHECK(world.LoadThreats(threats.data(), threats.size(), error));
+
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    constexpr int MateEntity = EnemyEntity + 1;
+    constexpr float Start = 10.0f;
+    constexpr float Step = 0.125f;
+    constexpr float AimDegrees = 60.0f;
+    const std::vector<bb_player_state> open = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive),
+        Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, Alive),
+        Player(MateEntity, BB_TEAM_TERRORIST, EnemyX - 20.0f, EnemyY, Alive) };
+    std::vector<bb_player_state> flashed = open;
+    flashed[0].flags |= BB_PLAYER_BLIND;
+    Features clear {};
+    Observer first;
+    CHECK(first.Observe(world, Snapshot(Start, open), Action(), false, clear));
+    CHECK(Feature(clear, "enemy0.visible") == 1.0f);
+    CHECK(Feature(clear, "mate0.visible") == 1.0f);
+    CHECK(Feature(clear, "threat0.in_sight") == 1.0f);
+
+    for (const bool smoke : { true, false }) {
+        const std::vector<bb_player_state> &hidden = smoke ? open : flashed;
+        const auto hide = [&](bool on) {
+            CHECK(world.Smoke().Set(&CloudBetween, smoke && on ? 1 : 0));
+        };
+        Features features {};
+        hide(true);
+        Observer unaware;
+        CHECK(unaware.Observe(world, Snapshot(Start, hidden), Action(), false, features));
+        CHECK(Feature(features, "enemy0.present") == 0.0f);
+        CHECK(!unaware.SawEnemyWithin(Start, 1.0f));
+        CHECK(Feature(features, "mate0.present") == 1.0f);
+        CHECK(Feature(features, "mate0.visible") == 0.0f);
+        CHECK(Feature(features, "mate0.in_view") == 0.0f);
+        CHECK(Feature(features, "mate0.fwd") == Feature(clear, "mate0.fwd"));
+        CHECK(Feature(features, "mate0.left") == Feature(clear, "mate0.left"));
+        CHECK(Feature(features, "threat0.in_sight") == 0.0f);
+        CHECK(Feature(features, "threat0.share") == Feature(clear, "threat0.share"));
+        CHECK(Feature(features, "threat0.aim_yaw") == Feature(clear, "threat0.aim_yaw"));
+        // Nothing else tells the policy: it knows the map as before.
+        for (int index = 0; index < PlayerOffset; index++) {
+            CHECK(features[static_cast<std::size_t>(index)] == clear[static_cast<std::size_t>(index)]);
+        }
+
+        CHECK(!SeesPlayer(world, Snapshot(Start, hidden), EnemyEntity));
+        CHECK(AimedEnemy(world, Snapshot(Start, hidden), AimDegrees) == 0);
+
+        // One it saw before stays where it was, longer and longer ago, while
+        // it walks on; then the bot sees it again.
+        Observer observer;
+        hide(false);
+        CHECK(SeesPlayer(world, Snapshot(Start, open), EnemyEntity));
+        CHECK(AimedEnemy(world, Snapshot(Start, open), AimDegrees) == EnemyEntity);
+        CHECK(observer.Observe(world, Snapshot(Start, open), Action(), false, features));
+        const float left = Feature(features, "enemy0.left");
+        hide(true);
+        std::vector<bb_player_state> later = hidden;
+        for (int step = 1; step <= 2; step++) {
+            const float age = static_cast<float>(step) * Step;
+            later[1].origin.y += 10.0f;
+            CHECK(observer.Observe(world, Snapshot(Start + age, later), Action(), false, features));
+            CHECK(Feature(features, "enemy0.present") == 1.0f);
+            CHECK(Feature(features, "enemy0.visible") == 0.0f);
+            CHECK(Feature(features, "enemy0.in_view") == 0.0f);
+            CHECK(Near(Feature(features, "enemy0.age"), age / 5.0f, 0.001f));
+            CHECK(Feature(features, "enemy0.left") == left);
+            Vec3 head;
+            float lostAge = 0.0f;
+            CHECK(observer.LostEnemy(world, Start + age, 1.0f, head, lostAge));
+        }
+
+        hide(false);
+        later[0].flags = Alive;
+        CHECK(observer.Observe(world, Snapshot(Start + 3.0f * Step, later), Action(), false, features));
+        CHECK(Feature(features, "enemy0.visible") == 1.0f);
+        CHECK(Feature(features, "enemy0.age") == 0.0f);
+        CHECK(Feature(features, "enemy0.left") > left);
+    }
+
+    // In the cloud, players see each other at arm's length only.
+    CHECK(world.Smoke().Set(&CloudBetween, 1));
+    for (const float apart : { 70.0f, 110.0f }) {
+        const float half = 0.5f * apart;
+        const std::vector<bb_player_state> close = {
+            Player(SelfEntity, BB_TEAM_TERRORIST, CloudBetween.center.x - half, CloudBetween.center.y, Alive),
+            Player(EnemyEntity, BB_TEAM_CT, CloudBetween.center.x + half, CloudBetween.center.y, Alive),
+        };
+        Observer observer;
+        Features features {};
+        CHECK(observer.Observe(world, Snapshot(Start, close), Action(), false, features));
+        CHECK(Feature(features, "enemy0.visible") == (apart < 100.0f ? 1.0f : 0.0f));
+    }
+
+    // Smoke hides players from a world without map data too, and a blinded
+    // enemy is seen like any other.
+    World bare("room");
+    Features features {};
+    Observer mapless;
+    CHECK(bare.Smoke().Set(&CloudBetween, 1));
+    CHECK(mapless.Observe(bare, Snapshot(Start, open), Action(), false, features));
+    CHECK(Feature(features, "enemy0.present") == 0.0f);
+    world.Smoke().Clear();
+    std::vector<bb_player_state> other = open;
+    other[1].flags |= BB_PLAYER_BLIND;
+    Observer seeing;
+    CHECK(seeing.Observe(world, Snapshot(Start, other), Action(), false, features));
+    CHECK(features == clear);
+
+    // A world told that there is no smoke gives what one never told anything does.
+    World untold("room");
+    CHECK(LoadRoom(untold));
+    CHECK(untold.LoadThreats(threats.data(), threats.size(), error));
+    CHECK(world.Smoke().Set(nullptr, 0));
+    Observer told;
+    Observer plain;
+    std::vector<bb_player_state> moving = open;
+    for (int step = 0; step < 8; step++) {
+        const float time = Start + static_cast<float>(step) * Step;
+        moving[0].view_angles.y += 15.0f;
+        moving[1].origin.x += 40.0f;
+        moving[1].origin.y -= 25.0f;
+        Features left {};
+        Features right {};
+        CHECK(told.Observe(world, Snapshot(time, moving), Action(), true, left));
+        CHECK(plain.Observe(untold, Snapshot(time, moving), Action(), true, right));
+        CHECK(left == right);
+    }
+}
+
 // Snapshot frames of a recorder walking east at WalkSpeed and turning left at
 // TurnRate for Frames frames of FrameSeconds, then again after a gap, with an
 // enemy straight ahead at the start of each part.
@@ -529,14 +768,6 @@ void TestExport(const std::string &directory) {
     std::remove(trainingPath.c_str());
 }
 
-// The room's world, with its map and mesh loaded.
-bool LoadRoom(World &world) {
-    std::string error;
-    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
-    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
-    return world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error);
-}
-
 void TestThreatFiles() {
     World world("room");
     CHECK(LoadRoom(world));
@@ -692,6 +923,84 @@ void TestLookout() {
     const Vec3 enemyFeet(-400.0f, 250.0f, 0.0f);
     input.callouts.push_back({ 2, enemyFeet, 0.0f });
     CHECK(covered.Update(world, input, point) && Length2D(point - enemyFeet) < 1.0f && point.z > enemyFeet.z);
+
+    // Nothing behind smoke is worth turning for, and a teammate that has smoke
+    // before it covers nothing.
+    input.callouts.clear();
+    input.teammateEyes.clear();
+    const bb_smoke beforeBot = { { -250.0f, 125.0f, 0.0f }, CloudRadius };
+    CHECK(world.Smoke().Set(&beforeBot, 1));
+    Lookout smoked;
+    CHECK(!smoked.Update(world, input, point));
+    world.Smoke().Clear();
+    CHECK(smoked.Update(world, input, point));
+
+    input.teammateEyes.push_back(Vec3(0.0f, 250.0f, 53.0f));
+    Lookout beside;
+    CHECK(!beside.Update(world, input, point));
+    const bb_smoke beforeMate = { { -60.0f, 250.0f, 0.0f }, CloudRadius };
+    CHECK(world.Smoke().Set(&beforeMate, 1));
+    CHECK(beside.Update(world, input, point) && Length(point - open) < 1.0f);
+}
+
+// Over the C interface a blinded bot checks nothing, and a blinded teammate
+// covers nothing.
+void TestBlindLookout() {
+    World room("room");
+    CHECK(LoadRoom(room));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    cells[0].rate = 4.0f;
+    // Little enough that a teammate who covers it makes it not worth a look.
+    cells[0].places[0].share = 0.25f;
+    cells[0].places[0].point = Vec3(-200.0f, 250.0f, 53.0f);
+    const std::vector<std::uint8_t> threats = ThreatMap::Serialize(room.MapCrc(), 1, cells);
+    bb_world *world = CreateRoom(threats);
+    CHECK(bb_world_has_threats(world) == 1);
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -300.0f, 0.0f, BB_PLAYER_ALIVE),
+        Player(EnemyEntity, BB_TEAM_TERRORIST, -200.0f, 150.0f, BB_PLAYER_ALIVE) };
+    const auto looks = [&]() {
+        bb_route *route = nullptr;
+        CHECK(bb_route_create(world, &route) == BB_OK);
+        bb_vec3 point {};
+        const int found = bb_route_lookout(route, players.data(), static_cast<std::uint32_t>(players.size()), 0,
+            nullptr, 1.0f, &point);
+        bb_route_destroy(route);
+        return found != 0;
+    };
+    CHECK(!looks());
+    players[1].flags |= BB_PLAYER_BLIND;
+    CHECK(looks());
+    players[0].flags |= BB_PLAYER_BLIND;
+    CHECK(!looks());
+
+    // What a bot looked at as the flash hit it is worth a look again once it
+    // sees, however long it was blind; what it had checked before stays checked.
+    constexpr float LookTime = 1.0f;
+    constexpr float FlashTime = 1.1f;
+    constexpr float SightTime = 5.0f;
+    constexpr float CheckedTime = 8.1f;
+    constexpr float SecondFlashTime = 8.2f;
+    constexpr float SecondSightTime = 9.0f;
+    bb_route *route = nullptr;
+    CHECK(bb_route_create(world, &route) == BB_OK);
+    const auto looksAt = [&](float time, bool blind) {
+        players[0].flags = BB_PLAYER_ALIVE;
+        if (blind) {
+            players[0].flags |= BB_PLAYER_BLIND;
+        }
+
+        bb_vec3 point {};
+        return bb_route_lookout(route, players.data(), static_cast<std::uint32_t>(players.size()), 0, nullptr, time,
+            &point) != 0;
+    };
+    CHECK(looksAt(LookTime, false));
+    CHECK(!looksAt(FlashTime, true));
+    CHECK(looksAt(SightTime, false));
+    CHECK(!looksAt(CheckedTime, false));
+    CHECK(!looksAt(SecondFlashTime, true));
+    CHECK(!looksAt(SecondSightTime, false));
+    bb_route_destroy(route);
+    bb_world_destroy(world);
 }
 
 // An enemy behind the pillar would come round its east side: a bot looks
@@ -757,6 +1066,13 @@ void TestThreatToWatch() {
     input.teammateEyes.push_back(Vec3(0.0f, -150.0f, 53.0f));
     CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - corridor) < 1.0f);
     input.teammateEyes.clear();
+    // One with smoke before it covers nothing.
+    const bb_smoke beforeMate = { { 60.0f, -120.0f, 0.0f }, CloudRadius };
+    input.teammateEyes.push_back(Vec3(0.0f, -150.0f, 53.0f));
+    CHECK(world.Smoke().Set(&beforeMate, 1));
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - far) < 1.0f);
+    world.Smoke().Clear();
+    input.teammateEyes.clear();
     // Places far off the crosshair are left alone when asked: the far place
     // is 33 degrees to the left, the corridor 124.
     constexpr float NarrowDegrees = 20.0f;
@@ -770,6 +1086,24 @@ void TestThreatToWatch() {
     CHECK(world.LoadThreats(offMesh.data(), offMesh.size(), error));
     CHECK(ThreatToWatch(world, input, 0.15f, point));
     CHECK(Length(point - Vec3(400.0f, 100.0f, 53.0f)) < 1.0f);
+
+    // Of a place 20 degrees off the crosshair and one 40 degrees off, the
+    // second is watched while smoke hides the first, and the first again by a
+    // blinded bot, which sees neither.
+    const Vec3 nearer(400.0f, -27.0f, 53.0f);
+    const Vec3 farther(400.0f, 68.0f, 53.0f);
+    east.places[0].point = nearer;
+    east.places[1].point = farther;
+    const std::vector<std::uint8_t> two = ThreatMap::Serialize(world.MapCrc(), 1, cells);
+    CHECK(world.LoadThreats(two.data(), two.size(), error));
+    bb_player_state watcher = Player(SelfEntity, BB_TEAM_CT, 200.0f, -100.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND);
+    input.self = &watcher;
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - nearer) < 1.0f);
+    const bb_smoke beforeNearer = { { 420.0f, -70.0f, 0.0f }, CloudRadius };
+    CHECK(world.Smoke().Set(&beforeNearer, 1));
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - farther) < 1.0f);
+    watcher.flags |= BB_PLAYER_BLIND;
+    CHECK(ThreatToWatch(world, input, 0.15f, point) && Length(point - nearer) < 1.0f);
 }
 
 void TestThreatBuilder(const std::string &directory) {
@@ -1376,6 +1710,183 @@ void TestLearnedBot(const std::string &directory) {
     bb_model_destroy(nullptr);
 }
 
+// Whether a new bot whose model always fires attacks at each decision from
+// Start on, its crosshair where an enemy stood at first. The enemy is there
+// for Seen seconds; then hide changes the bot, the enemy or the world.
+template <typename Hide>
+std::vector<bool> Attacks(bb_world *world, const bb_model *model, int decisions, int seen, Hide hide) {
+    constexpr float Start = 1.0f;
+    constexpr float EnemyYaw = 45.0f;
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = model;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive),
+        Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, Alive) };
+    std::vector<bool> attacks;
+    for (int decision = 0; decision < decisions; decision++) {
+        if (decision == seen) {
+            hide(players);
+        }
+
+        players[0].view_angles.y = EnemyYaw;
+        const bb_snapshot snapshot = Snapshot(Start + static_cast<float>(decision) * DecisionSeconds, players);
+        bb_command command {};
+        CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        attacks.push_back((command.buttons & InAttack) != 0);
+    }
+
+    bb_bot_destroy(bot);
+    return attacks;
+}
+
+// Over a second of commands every 10 ms a bot makes the 32 decisions of a second. The
+// dead and the bots of the other policy make none.
+void TestDecisionCount() {
+    constexpr int Commands = 100;
+    constexpr int DecisionsASecond = 32;
+    constexpr float CommandSeconds = 0.01f;
+    constexpr float Start = 100.0f;
+    const std::vector<std::uint8_t> modelFile = ConstantModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    bb_world *world = CreateRoom();
+    for (const bb_policy policy : { BB_POLICY_LEARNED, BB_POLICY_PASSTHROUGH }) {
+        bb_bot_desc desc {};
+        desc.policy = policy;
+        desc.model = policy == BB_POLICY_LEARNED ? model : nullptr;
+        bb_bot *bot = nullptr;
+        CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+        CHECK(bb_bot_decisions(bot) == 0);
+        for (const std::uint32_t flags : { static_cast<std::uint32_t>(BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND), 0u }) {
+            const std::uint32_t before = bb_bot_decisions(bot);
+            const std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f,
+                flags) };
+            for (int command = 0; command < Commands; command++) {
+                bb_snapshot snapshot = Snapshot(Start + static_cast<float>(command) * CommandSeconds, players);
+                snapshot.fallback.msec = 10;
+                bb_command output {};
+                CHECK(bb_bot_think(bot, &snapshot, &output) == BB_OK);
+            }
+
+            const int made = static_cast<int>(bb_bot_decisions(bot) - before);
+            CHECK(made == (policy == BB_POLICY_LEARNED && flags != 0 ? DecisionsASecond : 0));
+        }
+
+        bb_bot_destroy(bot);
+    }
+
+    CHECK(bb_bot_decisions(nullptr) == 0);
+    bb_world_destroy(world);
+    bb_model_destroy(model);
+}
+
+// A bot does not fire at an enemy that it does not see for smoke or a flash. It
+// goes on for half a second when it loses one, but not through the smoke for
+// as long as it fires through a wall.
+void TestHeldFire() {
+    const std::vector<std::uint8_t> modelFile = ConstantModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    bb_world *world = CreateRoom();
+    constexpr int Decisions = 64;
+    constexpr int Seen = 4;
+    constexpr int RecentSight = 16;    // half a second
+    constexpr int Wallbang = 32;       // a second
+    using Players = std::vector<bb_player_state>;
+    const auto stay = [](Players &) {
+    };
+    const auto smoke = [world](Players &) {
+        CHECK(bb_world_set_smoke(world, &CloudBetween, 1) == BB_OK);
+    };
+    const auto blind = [](Players &players) {
+        players[0].flags |= BB_PLAYER_BLIND;
+    };
+    // Behind the pillar; the wallbang is at where it was, which is open.
+    const auto leave = [](Players &players) {
+        players[1].origin.x = 200.0f;
+        players[1].origin.y = 0.0f;
+    };
+    // As above, with another enemy that smoke hides on the bot's other side.
+    const auto leaveWithOther = [&](Players &players) {
+        leave(players);
+        players.push_back(Player(EnemyEntity + 1, BB_TEAM_CT, EnemyX, -EnemyY, BB_PLAYER_ALIVE));
+        const bb_smoke cloud = { { CloudBetween.center.x, -CloudBetween.center.y, 0.0f }, CloudRadius };
+        CHECK(bb_world_set_smoke(world, &cloud, 1) == BB_OK);
+    };
+    const auto count = [](const std::vector<bool> &attacks) {
+        return static_cast<int>(std::count(attacks.begin(), attacks.end(), true));
+    };
+    // How many decisions the bot still fires after it last saw the enemy.
+    const auto after = [&](const std::vector<bool> &attacks) {
+        const auto last = std::find(attacks.rbegin(), attacks.rend(), true);
+        return static_cast<int>(attacks.rend() - last) - Seen;
+    };
+
+    CHECK(count(Attacks(world, model, Decisions, Seen, stay)) == Decisions);
+    CHECK(count(Attacks(world, model, Decisions, 0, blind)) == 0);
+    CHECK(after(Attacks(world, model, Decisions, Seen, blind)) == RecentSight);
+    CHECK(after(Attacks(world, model, Decisions, Seen, leave)) == Wallbang);
+    CHECK(after(Attacks(world, model, Decisions, Seen, leaveWithOther)) == Wallbang);
+    bb_world_new_round(world);
+    CHECK(count(Attacks(world, model, Decisions, 0, smoke)) == 0);
+    bb_world_new_round(world);
+    CHECK(after(Attacks(world, model, Decisions, Seen, smoke)) == RecentSight);
+
+    bb_world_destroy(world);
+    bb_model_destroy(model);
+}
+
+// What a bot's choice of where to look adds to its model's odds, for a bot
+// with a threat place ahead and to the left and a teammate beside that place.
+std::vector<std::uint8_t> LookOffsets(bb_world *world, const bb_model *model, const std::string &path,
+    std::uint32_t mateFlags) {
+    bb_recorder *recorder = nullptr;
+    CHECK(bb_recorder_create(path.c_str(), &recorder) == BB_OK);
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = model;
+    desc.recorder = recorder;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    const std::vector<bb_player_state> players = {
+        Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND),
+        Player(EnemyEntity, BB_TEAM_TERRORIST, SelfX, EnemyY, mateFlags),
+    };
+    const bb_snapshot snapshot = Snapshot(1.0f, players);
+    bb_command command {};
+    CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+    bb_bot_destroy(bot);
+    bb_recorder_destroy(recorder);
+    const std::vector<std::uint8_t> file = ReadFile(path);
+    std::remove(path.c_str());
+    CHECK(file.size() == RolloutHeaderBytes + RolloutRecordBytes);
+    return std::vector<std::uint8_t>(file.end() - 2 * OutputCount, file.end());
+}
+
+// A bot watches a place that a teammate covers no less when a flash has
+// blinded that teammate.
+void TestBlindCover(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = ConstantModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    World room("room");
+    CHECK(LoadRoom(room));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    cells[0].rate = 4.0f;
+    cells[0].places[0].share = 1.0f;
+    cells[0].places[0].point = Vec3(-150.0f, 80.0f, 53.0f);
+    bb_world *world = CreateRoom(ThreatMap::Serialize(room.MapCrc(), 1, cells));
+    const std::string path = directory + "/features_cover.bbroll";
+    const std::vector<std::uint8_t> alone = LookOffsets(world, model, path, 0);
+    CHECK(LookOffsets(world, model, path, BB_PLAYER_ALIVE) != alone);
+    CHECK(LookOffsets(world, model, path, BB_PLAYER_ALIVE | BB_PLAYER_BLIND) == alone);
+    bb_world_destroy(world);
+    bb_model_destroy(model);
+}
+
 // A coordinator file: one layer of zeros, every region as likely.
 std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatureVersion) {
     constexpr char Magic[8] = { 'B', 'B', 'T', 'E', 'A', 'M', '\0', '\0' };
@@ -1569,6 +2080,53 @@ void TestCallouts() {
     memory.Update(world, players.data(), count, round, 3.0f);
     memory.Callouts(callouts);
     CHECK(callouts.empty());
+}
+
+// What a team knows after one look at players, in a round that has just begun.
+std::vector<Callout> CalloutsOf(const World &world, const std::vector<bb_player_state> &players) {
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    const auto count = static_cast<std::uint32_t>(players.size());
+    TeamMemory memory(BB_TEAM_TERRORIST);
+    bb_round_state round {};
+    round.time_remaining = FreezeLeft;
+    memory.Update(world, players.data(), 0, round, 1.0f);
+    round.time_remaining = RoundLeft;
+    memory.Update(world, players.data(), count, round, 2.0f);
+    std::vector<Callout> callouts;
+    memory.Callouts(callouts);
+    return callouts;
+}
+
+// A player calls out no enemy that it does not see for smoke or a flash; it
+// still hears one fire.
+void TestCalloutsUnseen() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, BB_PLAYER_ALIVE),
+        Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE) };
+    CHECK(CalloutsOf(world, players).size() == 1);
+
+    CHECK(world.Smoke().Set(&CloudBetween, 1));
+    CHECK(CalloutsOf(world, players).empty());
+    // A teammate on the enemy's side of the cloud sees it.
+    std::vector<bb_player_state> three = players;
+    three.push_back(Player(EnemyEntity + 1, BB_TEAM_TERRORIST, EnemyX - 100.0f, EnemyY + 100.0f, BB_PLAYER_ALIVE));
+    three[2].view_angles.y = -45.0f;
+    CHECK(CalloutsOf(world, three).size() == 1);
+    three[2].flags |= BB_PLAYER_BLIND;
+    CHECK(CalloutsOf(world, three).empty());
+
+    world.Smoke().Clear();
+    players[0].flags |= BB_PLAYER_BLIND;
+    CHECK(CalloutsOf(world, players).empty());
+    // Nor one whose middle is where its eyes are.
+    std::vector<bb_player_state> touching = players;
+    touching[1].origin = touching[0].origin;
+    touching[1].origin.z += EyeHeight;
+    CHECK(CalloutsOf(world, touching).empty());
+    players[1].flags |= BB_PLAYER_FIRING;
+    CHECK(CalloutsOf(world, players).size() == 1);
 }
 
 // A teammate in a fight (the counter-terrorist keeps the round going) draws
@@ -1781,10 +2339,21 @@ void TestBombRoles() {
     CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_NONE);
     CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_NONE);
 
+    // Looking at it, but blinded or with smoke before it, it finds none either.
+    players[2].view_angles.y = 0.0f;
+    players[2].flags |= BB_PLAYER_BLIND;
+    update();
+    CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_NONE);
+    players[2].flags &= ~static_cast<std::uint32_t>(BB_PLAYER_BLIND);
+    const bb_smoke cloud = { { 0.0f, Lane, 0.0f }, CloudRadius };
+    CHECK(world.Smoke().Set(&cloud, 1));
+    update();
+    CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_NONE);
+    world.Smoke().Clear();
+
     // The fetcher keeps its role as another bot comes nearer.
     players[0].origin.x = -350.0f;
     players[1].origin.x = 150.0f;
-    players[2].view_angles.y = 0.0f;
     update();
     CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_FETCH);
     CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_NONE);
@@ -1802,6 +2371,327 @@ void TestBombRoles() {
     CHECK(terrorists.BombRole(NearEntity) == BB_BOMB_ROLE_GUARD_PLANTED);
     CHECK(terrorists.BombRole(FarEntity) == BB_BOMB_ROLE_GUARD_PLANTED);
     CHECK(counters.BombRole(GuardEntity) == BB_BOMB_ROLE_NONE);
+}
+
+constexpr int FirstHostage = 40;
+constexpr int SecondHostage = 41;
+constexpr std::uint32_t LiveBot = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+
+bb_hostage Hostage(int entity, float x, float y, int leader = 0) {
+    bb_hostage hostage {};
+    hostage.entity_index = entity;
+    hostage.feet = { x, y, 0.0f };
+    hostage.leader = leader;
+    return hostage;
+}
+
+// A live round of a team that plays for hostages, told where they are before each
+// update.
+struct HostageRound {
+    HostageRound(const World &map, std::vector<bb_player_state> start, int team = BB_TEAM_CT)
+        : world(map), coordinator(team), players(std::move(start)) {
+        constexpr float FreezeLeft = 5.0f;
+        constexpr float RoundLeft = 115.0f;
+        round.time_remaining = FreezeLeft;
+        Update();
+        round.time_remaining = RoundLeft;
+        Update();
+    }
+
+    void Update(float seconds = 0.1f) {
+        time += seconds;
+        coordinator.SetHostages(hostages, zones);
+        coordinator.Update(world, model, players.data(), static_cast<std::uint32_t>(players.size()), round, time);
+    }
+
+    int Role(int entity) const {
+        int hostage = 0;
+        return coordinator.HostageRole(entity, hostage);
+    }
+
+    // The hostage the player with this entity index fetches, or 0.
+    int Fetches(int entity) const {
+        int hostage = 0;
+        return coordinator.HostageRole(entity, hostage) == BB_HOSTAGE_ROLE_FETCH ? hostage : 0;
+    }
+
+    const World &world;
+    Coordinator coordinator;
+    const TeamModel model;
+    std::vector<bb_player_state> players;
+    std::vector<bb_hostage> hostages;
+    std::vector<Vec3> zones;
+    bb_round_state round {};
+    float time = 1.0f;
+};
+
+// One bot fetches a free hostage, who leads some rescues them or takes one more on
+// the way, and a person beside a hostage is left to take it.
+void TestHostageRoles() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int First = 3;
+    constexpr int Second = 4;
+    constexpr int Third = 5;
+    constexpr int Terrorist = 6;
+    constexpr int Person = 7;
+    const bb_player_state enemy = Player(Terrorist, BB_TEAM_TERRORIST, 450.0f, 450.0f, LiveBot);
+    const std::vector<bb_player_state> team = { Player(First, BB_TEAM_CT, -250.0f, 0.0f, LiveBot),
+        Player(Second, BB_TEAM_CT, -400.0f, 0.0f, LiveBot), Player(Third, BB_TEAM_CT, -480.0f, 0.0f, LiveBot), enemy };
+
+    // The nearest fetches, and keeps to it as another comes nearer. Dead, the next one
+    // that does not fight takes over.
+    {
+        HostageRound game(world, team);
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE);
+        game.hostages = { Hostage(FirstHostage, -150.0f, 0.0f) };
+        game.zones = { Vec3(-450.0f, 0.0f, 0.0f) };
+        game.Update();
+        CHECK(game.Fetches(First) == FirstHostage);
+        CHECK(game.Role(Second) == BB_HOSTAGE_ROLE_NONE && game.Role(Third) == BB_HOSTAGE_ROLE_NONE);
+        CHECK(game.Role(Terrorist) == BB_HOSTAGE_ROLE_NONE);
+        game.players[1].origin.x = -160.0f;
+        game.Update();
+        CHECK(game.Fetches(First) == FirstHostage && game.Role(Second) == BB_HOSTAGE_ROLE_NONE);
+        game.players[0].flags = 0;
+        game.players[1].flags |= BB_PLAYER_FIRING;
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE && game.Role(Second) == BB_HOSTAGE_ROLE_NONE);
+        CHECK(game.Fetches(Third) == FirstHostage);
+
+        // A fetcher that begins to fight remains the fetcher.
+        game.players[2].flags |= BB_PLAYER_FIRING;
+        game.Update();
+        CHECK(game.Fetches(Third) == FirstHostage);
+    }
+
+    // With one that follows, the zone nearer than the next hostage: to the zone, and
+    // another bot fetches.
+    {
+        HostageRound game(world, team);
+        game.hostages = { Hostage(FirstHostage, -200.0f, 0.0f, First), Hostage(SecondHostage, 450.0f, 0.0f) };
+        game.zones = { Vec3(-300.0f, 0.0f, 0.0f) };
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_RESCUE);
+        CHECK(game.Fetches(Second) == SecondHostage && game.Role(Third) == BB_HOSTAGE_ROLE_NONE);
+    }
+
+    // The hostage nearer: that one first, and nobody else goes; not with too little
+    // time for both walks.
+    constexpr float LittleTime = 20.0f;
+    for (const bool late : { false, true }) {
+        HostageRound game(world, team);
+        game.hostages = { Hostage(FirstHostage, -200.0f, 0.0f, First), Hostage(SecondHostage, -150.0f, 0.0f) };
+        game.zones = { Vec3(1700.0f, 0.0f, 0.0f) };
+        if (late) {
+            game.round.time_remaining = LittleTime;
+        }
+
+        game.Update();
+        CHECK(game.Fetches(First) == (late ? 0 : SecondHostage));
+        CHECK(game.Role(First) == (late ? BB_HOSTAGE_ROLE_RESCUE : BB_HOSTAGE_ROLE_FETCH));
+        CHECK((game.Fetches(Second) == SecondHostage) == late);
+        CHECK(game.Role(Third) == BB_HOSTAGE_ROLE_NONE);
+
+        // Once that one follows too, both go to the zone.
+        game.hostages[1].leader = First;
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_RESCUE && game.Role(Second) == BB_HOSTAGE_ROLE_NONE);
+    }
+
+    // A person beside the only free hostage has ten seconds to take it.
+    {
+        HostageRound game(world, team);
+        game.players.push_back(Player(Person, BB_TEAM_CT, -100.0f, 50.0f, BB_PLAYER_ALIVE));
+        game.hostages = { Hostage(FirstHostage, -150.0f, 0.0f) };
+        game.zones = { Vec3(-450.0f, 0.0f, 0.0f) };
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE);
+        game.Update(9.0f);
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE && game.Role(Person) == BB_HOSTAGE_ROLE_NONE);
+        game.Update(1.5f);
+        CHECK(game.Fetches(First) == FirstHostage);
+    }
+
+    // A person who comes to the hostage of a bot on its way there does not stop it.
+    {
+        HostageRound game(world, team);
+        game.players.push_back(Player(Person, BB_TEAM_CT, 1700.0f, 0.0f, BB_PLAYER_ALIVE));
+        game.hostages = { Hostage(FirstHostage, -150.0f, 0.0f) };
+        game.zones = { Vec3(-450.0f, 0.0f, 0.0f) };
+        game.Update();
+        CHECK(game.Fetches(First) == FirstHostage);
+        game.players.back().origin.x = -100.0f;
+        game.Update();
+        CHECK(game.Fetches(First) == FirstHostage);
+        game.Update(5.0f);
+        CHECK(game.Fetches(First) == FirstHostage);
+
+        // Unless that one leads it away.
+        game.hostages[0].leader = Person;
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE);
+    }
+
+    // A hostage that is gone, none at all, the other team, and a round that is not live.
+    {
+        HostageRound game(world, team);
+        game.hostages = { Hostage(FirstHostage, -150.0f, 0.0f), Hostage(SecondHostage, 450.0f, 0.0f) };
+        game.zones = { Vec3(-450.0f, 0.0f, 0.0f) };
+        game.Update();
+        CHECK(game.Fetches(First) == FirstHostage);
+        game.hostages.erase(game.hostages.begin());
+        game.Update();
+        CHECK(game.Fetches(First) == SecondHostage);
+        game.hostages.clear();
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE);
+        game.hostages = { Hostage(FirstHostage, -150.0f, 0.0f) };
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_FETCH);
+        game.players[3].flags = 0;
+        game.Update();
+        CHECK(game.Role(First) == BB_HOSTAGE_ROLE_NONE);
+
+        HostageRound other(world, { enemy, team[0] }, BB_TEAM_TERRORIST);
+        other.hostages = { Hostage(FirstHostage, -150.0f, 0.0f) };
+        other.Update();
+        CHECK(other.Role(Terrorist) == BB_HOSTAGE_ROLE_NONE && other.Role(First) == BB_HOSTAGE_ROLE_NONE);
+    }
+
+    // The fetcher is not sent to a teammate's fight, nor to the site the enemy is at.
+    for (const bool told : { false, true }) {
+        Vec3 feet;
+        HostageRound fight(world, { Player(First, BB_TEAM_CT, 300.0f, 0.0f, LiveBot),
+                                      Player(Person, BB_TEAM_CT, -300.0f, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_FIRING),
+                                      enemy });
+        HostageRound attack(world, { Player(Terrorist, BB_TEAM_TERRORIST, 300.0f, 0.0f, LiveBot | BB_PLAYER_FIRING),
+                                       Player(Person, BB_TEAM_TERRORIST, 450.0f, 50.0f, LiveBot | BB_PLAYER_FIRING),
+                                       Player(Second, BB_TEAM_CT, -300.0f, 0.0f, LiveBot),
+                                       Player(First, BB_TEAM_CT, -1600.0f, 0.0f, LiveBot) });
+        if (told) {
+            fight.hostages = { Hostage(FirstHostage, 450.0f, 0.0f) };
+            attack.hostages = { Hostage(FirstHostage, -1650.0f, 0.0f) };
+        }
+
+        fight.Update();
+        attack.Update();
+        CHECK((fight.Fetches(First) != 0) == told && (attack.Fetches(First) != 0) == told);
+        CHECK(fight.coordinator.Support(First, feet) != told);
+        CHECK(attack.coordinator.Rotate(First, feet) != told);
+    }
+}
+
+// The one that fetches is placed where its hostage is, and one that rescues where the
+// zone is; without hostages a coordinator draws as it did.
+void TestHostagePlaces() {
+    constexpr float Width = 448.0f;
+    constexpr int Regions = 4;
+    std::vector<TestArea> areas;
+    for (int index = 0; index < Regions; index++) {
+        const auto id = static_cast<std::uint32_t>(index + 1);
+        const float west = static_cast<float>(index - Regions / 2) * Width;
+        areas.push_back({ id, west, -Width * 0.5f, west + Width, Width * 0.5f, 0.0f, { id - 1, id + 1 } });
+    }
+
+    World world("room");
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<std::uint8_t> nav = NavFile(areas, static_cast<std::uint32_t>(bsp.size()));
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+    CHECK(world.RegionCount() == Regions);
+    TeamModel model;
+    const std::vector<std::uint8_t> file = TeamModelFile();
+    CHECK(model.Load(file.data(), file.size(), error));
+
+    constexpr int First = 3;
+    constexpr int Second = 4;
+    constexpr int Terrorist = 6;
+    constexpr int Decisions = 50;
+    constexpr float WestX = -700.0f;
+    constexpr float EastX = 700.0f;
+    std::vector<bb_player_state> players = { Player(First, BB_TEAM_CT, 100.0f, 0.0f, LiveBot),
+        Player(Second, BB_TEAM_CT, -850.0f, 0.0f, LiveBot),
+        Player(Terrorist, BB_TEAM_TERRORIST, 450.0f, 0.0f, LiveBot) };
+    const auto count = static_cast<std::uint32_t>(players.size());
+    const int west = world.RegionFor(Vec3(WestX, 0.0f, 0.0f));
+    const int east = world.RegionFor(Vec3(EastX, 0.0f, 0.0f));
+    CHECK(west >= 0 && east >= 0 && west != east);
+    Coordinator told(BB_TEAM_CT, 1);
+    Coordinator empty(BB_TEAM_CT, 1);
+    Coordinator plain(BB_TEAM_CT, 1);
+    const std::vector<Vec3> zones = { Vec3(WestX, 0.0f, 0.0f) };
+    bb_round_state round {};
+    round.time_remaining = 5.0f;
+    float time = 1.0f;
+    for (Coordinator *coordinator : { &told, &empty, &plain }) {
+        coordinator->Update(world, model, players.data(), count, round, time);
+    }
+
+    round.time_remaining = 300.0f;
+    bool moved = false;
+    int last = -1;
+    for (int decision = 0; decision < 2 * Decisions; decision++) {
+        const bool rescues = decision >= Decisions;
+        time += TeamStaySeconds;
+        // On the move, so it is sent on, and always nearer the hostage than the other.
+        players[0].origin.x = (static_cast<float>(decision % Regions) - 1.5f) * Width;
+        told.SetHostages({ Hostage(FirstHostage, rescues ? 100.0f : EastX, 0.0f, rescues ? First : 0) }, zones);
+        empty.SetHostages({}, zones);
+        for (Coordinator *coordinator : { &told, &empty, &plain }) {
+            coordinator->Update(world, model, players.data(), count, round, time);
+        }
+
+        CHECK(told.Destination(First) == (rescues ? west : east));
+        CHECK(told.Destination(Second) >= 0);
+        CHECK(empty.Destination(First) == plain.Destination(First));
+        CHECK(empty.Destination(Second) == plain.Destination(Second));
+        moved = moved || (last >= 0 && plain.Destination(First) != last);
+        last = plain.Destination(First);
+    }
+
+    CHECK(moved);
+}
+
+// Who leads hostages waits for one that fell far behind until it is near again, but
+// not without an end.
+void TestHostageWaits() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int Leader = 3;
+    constexpr int Other = 4;
+    constexpr float LeaderX = 450.0f;
+    HostageRound game(world, { Player(Leader, BB_TEAM_CT, LeaderX, 0.0f, LiveBot),
+                                 Player(Other, BB_TEAM_CT, LeaderX, 50.0f, LiveBot),
+                                 Player(5, BB_TEAM_TERRORIST, 450.0f, 450.0f, LiveBot) });
+    game.zones = { Vec3(480.0f, 0.0f, 0.0f) };
+    const auto behind = [&](float distance, float seconds) {
+        game.hostages = { Hostage(FirstHostage, LeaderX - 50.0f, 0.0f, Leader),
+            Hostage(SecondHostage, LeaderX - distance, 0.0f, Leader) };
+        game.Update(seconds);
+        CHECK(!game.coordinator.WaitsForHostages(Other));
+        return game.coordinator.WaitsForHostages(Leader);
+    };
+
+    CHECK(!behind(499.0f, 0.1f));
+    CHECK(behind(501.0f, 0.1f));
+    CHECK(behind(300.0f, 0.1f));
+    CHECK(!behind(199.0f, 0.1f));
+    CHECK(!behind(300.0f, 0.1f));
+
+    // One that stays behind: ten seconds, then three on the way, then again.
+    CHECK(behind(600.0f, 0.1f));
+    CHECK(behind(600.0f, 9.5f));
+    CHECK(!behind(600.0f, 1.0f));
+    CHECK(!behind(600.0f, 2.5f));
+    CHECK(behind(600.0f, 1.0f));
+
+    // Nobody waits for one that follows no more.
+    game.hostages = { Hostage(FirstHostage, LeaderX - 50.0f, 0.0f, Leader),
+        Hostage(SecondHostage, LeaderX - 600.0f, 0.0f) };
+    game.Update();
+    CHECK(!game.coordinator.WaitsForHostages(Leader));
+    CHECK(!game.coordinator.WaitsForHostages(0));
 }
 
 void TestLostEnemy() {
@@ -1863,22 +2753,32 @@ int main(int argc, char **argv) {
     TestActions();
     TestHalf();
     TestObserver();
+    TestSmokeClouds();
+    TestSenses();
     TestCallouts();
+    TestCalloutsUnseen();
     TestSupport();
     TestExecute();
     TestRetake();
     TestRotate();
     TestBombRoles();
+    TestHostageRoles();
+    TestHostagePlaces();
+    TestHostageWaits();
     TestLostEnemy();
     TestExport(directory);
     TestThreatFiles();
     TestLookout();
+    TestBlindLookout();
     TestAppearancePoint();
     TestThreatToWatch();
     TestThreatBuilder(directory);
     TestSeenPlayers();
     TestModel();
     TestLearnedBot(directory);
+    TestDecisionCount();
+    TestHeldFire();
+    TestBlindCover(directory);
     TestTeam();
 
     if (g_failures != 0) {

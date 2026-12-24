@@ -7,4 +7,5 @@ set(CSE_NAVTOOL_SOURCES
   "${CSE_ROOT}/tools/navtool/nav_log.cpp"
   "${CSE_ROOT}/tools/navtool/navtool.cpp"
   "${CSE_ROOT}/tools/navtool/output.cpp"
+  "${CSE_ROOT}/tools/navtool/summary.cpp"
 )

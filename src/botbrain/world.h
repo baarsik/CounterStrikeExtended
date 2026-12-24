@@ -11,6 +11,7 @@
 #include "map/live.h"
 #include "map/nav.h"
 #include "map/navgraph.h"
+#include "smoke.h"
 #include "threats.h"
 #include "vec3.h"
 
@@ -111,6 +112,15 @@ public:
         return m_live;
     }
 
+    // The smoke that hides players now.
+    SmokeClouds &Smoke() {
+        return m_smoke;
+    }
+
+    const SmokeClouds &Smoke() const {
+        return m_smoke;
+    }
+
     const Goal &GoalAt(int slot) const {
         return m_goals[static_cast<std::size_t>(slot)];
     }
@@ -155,6 +165,7 @@ private:
     bool m_hasGraph = false;
     NavGraph m_graph;
     NavLive m_live;
+    SmokeClouds m_smoke;
     std::array<Goal, GoalCount> m_goals;
     std::vector<Region> m_regions;
     std::vector<int> m_areaRegions;

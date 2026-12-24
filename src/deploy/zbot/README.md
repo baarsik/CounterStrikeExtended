@@ -23,8 +23,9 @@ and 1,145,428 bytes) they record. Other maps retain the existing bot
 navigation-learning behavior. No BSPs or player models are bundled.
 
 `cstrike/botbrain/BotProfile.db` is CSE-authored and not an imported resource:
-profiles for bots run by the learned bot brain policy, which buy the weapons of
-the tournament demos it learned from. `docs/bot-brain.md` describes its use.
+optional profiles for bots run by the learned bot brain policy, which give them
+names and favourite weapons. Without it they buy only weapons the policy learned
+from as well. `docs/bot-brain.md` describes its use.
 
 `cstrike/botbrain/policy.bbmodel` is the CSE-trained default policy that the
 `bot_brain_model` cvar loads (SHA-256

@@ -1,16 +1,15 @@
 // Bot profiles for bots run by the learned bot brain policy (bot_brain 2).
 //
-// The policy learned from demos of tournament players, who buy the AK-47 as
-// terrorists, the M4A1 as counter-terrorists and sometimes the AWP, and save
-// with pistols when they cannot afford them. Bots that buy other weapons hold
-// guns the policy never saw. Select this file with a cstrike/BotPackList.db
+// Optional: it only gives these bots names and favourite weapons, as they buy
+// nothing the policy did not learn to fight with whatever their profile
+// (bot_brain_any_weapon 0). Select this file with a cstrike/BotPackList.db
 // that lists only it (bot_profile_db is registered too late to be set before
 // the first map on a dedicated server):
 //
 //   "botbrain/BotProfile.db"
 //
-// Every profile is valid for every bot_difficulty. ZBot buys the first
-// preference its team can buy and afford.
+// Every profile is valid for every bot_difficulty. A bot buys the first
+// primary its team can buy, or another learned one while it cannot afford that.
 
 Default
 	Skill = 80

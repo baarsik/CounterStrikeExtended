@@ -73,6 +73,9 @@ struct PlayerMoveState {
 // side in units per second) along yaw in degrees.
 struct MoveInput {
     float yaw = 0.0f;
+    // The unit vector along yaw where the caller knows it: unlike sines and
+    // cosines, it is the same on every platform.
+    Vec3 heading;
     float forward = 0.0f;
     float side = 0.0f;
     bool jump = false;

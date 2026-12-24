@@ -31,7 +31,9 @@ also cover which ladders the graph lists and on which side each is climbed. Furt
 checks cover paths with delayed links, how a route reports moves that landed or
 failed and what it then avoids, that it starts afresh in a new round or when its
 player is suddenly elsewhere, and that it begins nothing while the game holds
-the player. A route given the world's live state must ask the same as one
+the player. They also cover what a route tells of a move for the log: how often its player
+tried, from where, how fast and how high, also when it stayed, fell while it lined up or
+came down too low, and the next point of the way. A route given the world's live state must ask the same as one
 without it as long as nothing happens. Rooms with breakables check what each
 trace mask makes of them, paths through, around and over them whole, broken and
 unbreakable, what breaking costs, and that they leave every other link as it was.
@@ -46,9 +48,24 @@ and is remembered, that a player that walks through a block opens it both ways,
 that people, doors and pushes off the way leave none, that a walk is blamed up to
 the border before a jump or a breakable, that players keep a way where there is
 only one, and jumps and breakables that two players failed at.
-`botbrain_tests` checks the events, the freeze period, new rounds, pushes and the
+Players jump onto a box beside a ramp from places all around, at three frame rates, and
+only from ground from which it is in reach. They rest before a high jump and not before
+a low one, which they take running and, on their way up already, without another jump.
+They brake over a very small top, go on in from an edge they land on, stay on small
+tops, and give up after two jumps where a map is higher than its graph says. A graph's
+jumps are tried: one that never lands is left out where stairs join the two places and
+dear where nothing does, of two takeoffs the sound one is taken, and a path counts the
+rest between two jumps. The jumps begin beside a learned way, and a player that is held
+under the only takeoff there is does not plan that for ever. One whose jumps are taken
+away for up to 2 s gets up after that, with one try. One that is held past the landing of
+a drop goes on from there, and not back to it. A learned way that runs up in the way
+of another one costs more than a jump to the same place.
+`botbrain_tests` checks that a graph has the same checksum each time it is built and
+another with a wall moved, the events, the freeze period, new rounds, pushes and the
 state of breakables through the C interface, with the map's CRC and the names of the
-moves.
+moves, which clouds of smoke a world and which hostages a coordinator refuses, replaces and
+clears, and that a route
+rests a tired player before a jump and refuses stamina that is no number.
 
 `ladder_turn_tests` checks who may climb a ladder when, as requests and replies,
 and leads several simulated players that block each other's way over ladders: from
@@ -60,6 +77,10 @@ fight beside a free ladder must not count that as waiting, nor keep its turn whi
 must all come to a stand.
 Nobody may wait longer than 10 s or stay on a ladder longer than a climb and the
 way back take.
+
+A player whom hostages follow goes up steps rather than by a crouch jump or a ladder,
+takes those where there is no other way, still jumps onto a low box, and its route plans
+anew when hostages begin or cease to follow.
 
 Learned ways are checked over a gap that lies in none of the generator's
 directions: without the way nothing leads over it, with it a simulated player
@@ -102,14 +123,16 @@ learned way and a lift in one map, twice with the same results.
 `nav_bench <maps dir> <map>...` is not a test: it generates navigation for
 real maps (`<map>.bsp` with ZBot's `<map>.nav`) and reports build time,
 links, what breakables add, which ladders a simulated player gets up and down
-from their takeoffs and from around them,
-coverage against ZBot's mesh, paths between the
+from their takeoffs and from around them, how the jumps a graph is made of were
+tried, coverage against ZBot's mesh, paths between the
 goals, for a player that breaks things too, how long planning them takes, with
 and without delayed links, what it costs that one walk of them is blocked, and how
 long a route takes to look at a push. It lists a map's lifts with their stops,
 buttons and rides, and with `--points x,y,z x,y,z map.bsp` it measures the way between
 two places of a map without a `.nav`. With `--ways <directory>` first it also builds
 each map with the ways of `<map>.bbways` there, and compares build time and paths.
+With `--jumps` first it leads a player over every jump of the graph from around its
+takeoff and says how many land, by rise.
 
 `demo_container_tests` walks a synthetic demo holding every frame type, checks
 that malformed demos are rejected, and round-trips a snapshot file through a
@@ -122,7 +145,16 @@ rate bins, action and command conversion, half rounding, the observer on the
 synthetic room (rays, routes, visibility, memory, gaps), and exports training
 samples from a synthetic snapshot file. It builds a threat map from that file,
 round-trips threat files and checks that mismatched ones are refused, and
-checks the threat features and the threat place nearest the crosshair. It
+checks the threat features and the threat place nearest the crosshair. It checks
+which lines smoke blocks, at the lengths on both sides of the limit, and that a
+player behind smoke or before a blinded one is not visible, called out, looked at,
+found (the bomb) or fired at for longer than half a second, while where it was seen,
+where teammates are and heard gunfire stay known, and that a world without clouds
+gives the same features as one never told of any. It counts a bot's decisions. It checks
+who fetches hostages, keeps the role, takes one more on the way or brings them home, when
+a person is left to, that such a bot neither backs others up nor rotates and counts as
+placed, how long it waits for those behind, and that a coordinator told of no hostages
+draws as before. It
 also loads a constant model,
 checks that malformed and mismatched models are refused, and runs a learned
 bot through the C interface. The synthetic map and navigation
@@ -134,16 +166,37 @@ and that 10,000 damaged files are read without harm. It reads the exported JSON
 back, compares it with the graph and finds the routes again from its numbers
 alone, also through a breakable, over a lift and through a teleport, compares the
 ladders and lifts, checks that a hostile name cannot leave the page's data, and reads server
-logs and audit reports, whole, cut and damaged. Last, it runs the command in a
-scratch directory.
+logs, older ones too, and audit reports, whole, cut and damaged. It compares the summary of
+made-up games with numbers worked out by hand, with each of its warnings. Last, it runs the
+commands in a scratch directory, where the summary and the export must count the same.
+
+`bot_watch_tests` compiles `src/cstrike/regamedll/bot_brain_watch.cpp`, which decides what
+the server's log tells of learned bots and writes it, without GameDLL code. It checks when
+a stay is told of, with each cause and each end, which destinations without a way are, and
+what a round adds up to, without the time in which nobody counted, and has `navtool` read
+back every kind of line, the longest ones too, with hostile names in them.
+
+`weapon_choice_tests` compiles `src/cstrike/regamedll/bot_brain_weapons.cpp`, the
+rules by which the server's learned bots buy and swap primary weapons, which
+include no GameDLL code. It checks which weapons count as learned, that over all rolls
+each is drawn as often as players had it, what a bot buys with how much money at the
+game's prices, that it buys nothing its team or the server's owner does not allow, the
+profile's favourite, what is tried after a refused buy, which weapons a bot replaces
+when buying and which it swaps for one on the ground.
+
+`fire_line_tests` compiles `src/cstrike/regamedll/bot_brain_fire.cpp`, which tells whether
+an attack may hit a hostage. It checks shots at one, past one on each side, near and far,
+over one's head and with the back to one, one that stands before or behind the player hit
+first, and that it holds back whatever a slash with a knife would hit.
 
 `nav_viewer_tests.js` runs the script of the tool's page `viewer.html` with
 stand-ins for the browser and WebGL. It checks that the page refuses damaged
 files, that its self-check notices a changed link, what it counts for
 breakables and for the wait for a lift, what it says about a link's ladder or lift,
 that an address brings back
-the layers and the ends of a route, also when the areas have other numbers, and
-which ground a click can choose. It also checks that the page's WebGL programs are
+the layers and the ends of a route, also when the areas have other numbers,
+which ground a click can choose, and that moves that landed stay apart from the stuck
+places, which are sorted by count or by seconds. It also checks that the page's WebGL programs are
 given all they declare, that an error in one is reported with its name and the
 driver's log, and that the page draws again after a lost context, but not what it
 draws. The test

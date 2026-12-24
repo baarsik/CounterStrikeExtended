@@ -33,8 +33,10 @@ endforeach()
 
 set(saved_callbacks "${CSE_REGAMEDLL_INTEGRATION}/regamedll_saved_callbacks.cpp")
 target_sources(cs_server PRIVATE ${sources} "${CSE_REGAMEDLL_INTEGRATION}/game_module_entry.cpp" "${saved_callbacks}"
-  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_adapter.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenades.cpp"
-  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_nav.cpp")
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_adapter.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_fire.cpp"
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenades.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_nav.cpp"
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_senses.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_watch.cpp"
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_weapons.cpp")
 if(NOT TARGET botbrain)
   # The build inventory adds every target directory itself, botbrain before cs_server.
   add_subdirectory("${CSE_ROOT}/cmake/targets/botbrain" "${CMAKE_BINARY_DIR}/targets/botbrain")

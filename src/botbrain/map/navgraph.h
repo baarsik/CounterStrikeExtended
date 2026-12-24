@@ -7,6 +7,7 @@
 
 #include "map/brushes.h"
 #include "map/bsp.h"
+#include "map/hops.h"
 #include "map/ladders.h"
 #include "map/movement.h"
 #include "map/movers.h"
@@ -30,6 +31,11 @@ enum class NavMove : std::uint8_t {
 };
 
 constexpr int NavMoveCount = 10;
+
+// Whether a move is a hop: a jump onto something higher.
+constexpr bool IsHop(NavMove move) {
+    return move == NavMove::Jump || move == NavMove::CrouchJump;
+}
 
 // "walk", "crouch", "drop", "jump", "crouchjump", "gap", "ladder", "way",
 // "ride" or "teleport" by the move's number, "unknown" for any other.
@@ -121,7 +127,8 @@ struct NavLink {
     // it is.
     int record = -1;
     // Way and Ride: how long it takes from a stand at from, for a ride with the
-    // mover waiting there.
+    // mover waiting there. Jump and CrouchJump, if simulated players tried it: how
+    // long that took, and what those that missed cost; 0 for one not tried.
     float seconds = 0.0f;
     // Way: the slowest top speed that crosses it, and whether it needs the jump
     // it was checked with.
@@ -129,6 +136,26 @@ struct NavLink {
     bool jumps = false;
     // Ride: the mover's stop it starts from.
     std::uint8_t stop = 0;
+    // Jump and CrouchJump: where the player begins it.
+    HopStart hopStart = HopStart::RunUp;
+};
+
+// What a hop that no simulated player lands costs, in seconds: as much as a move
+// stays closed to a bot that failed it.
+constexpr float HopUnfitSeconds = 20.0f;
+
+// What trying the hops of one map may take, in frames of simulated players: twice
+// what the greediest map at hand does.
+constexpr int HopFrameBudget = 240000;
+
+// What became of the hops that were tried: how many landed from every start, from
+// some and from none, and of the last how many the graph left out.
+struct NavHopCounts {
+    int always = 0;
+    int sometimes = 0;
+    int never = 0;
+    int erased = 0;
+    int frames = 0;
 };
 
 // A rectangle of ground on one plane: z = baseZ + slopeX (x - lo.x) +
@@ -176,6 +203,8 @@ struct NavAbility {
     bool ways = false;
     // It takes lifts.
     bool rides = false;
+    // Hostages follow it, which cannot take every way.
+    bool escorts = false;
 
     // A player's ability under the given movement variables.
     static NavAbility From(const MovementParams &params);
@@ -233,13 +262,18 @@ struct NavBuildParams {
     std::vector<NavWay> ways;
     // Keeps the ground no spawn reaches.
     bool keepUnreached = false;
+    // Hops left when so many frames are spent are not tried; 0 tries none.
+    int hopFrameBudget = HopFrameBudget;
 };
 
 // Navigation generated from a map's collision hulls alone: where a player
 // can stand (standing or ducked), and every way between such places a player
 // can take: walking, steps, drops, jumps, crouch jumps, gaps and ladders, lifts
 // and teleports, and the moves learned from players that it is given. Ground
-// samples merge into rectangular areas on one plane.
+// samples merge into rectangular areas on one plane. Simulated players try the
+// jumps onto something higher: between two areas the graph takes the one that most
+// of them land, says what their misses cost, and leaves out what nobody lands where
+// there is another way.
 //
 // The graph holds both states of what players can break: the ground on top of
 // a crate and the floor beneath it, and the ways through a grate, which name
@@ -284,6 +318,14 @@ public:
         return m_hasTeleports;
     }
 
+    // How the tries of the last build went.
+    const NavHopCounts &HopCounts() const {
+        return m_hopCounts;
+    }
+
+    // A checksum of the areas and of all links but those of learned ways.
+    std::uint32_t Id() const;
+
     // Adds a learned way that takes this long as a link, after the build. False
     // when it begins or ends on no ground of the graph, or both in one area.
     bool AddWay(const WayPlan &plan, float seconds);
@@ -326,6 +368,21 @@ public:
     // the edge of a drop, which depends on node. The searches count this.
     static float LinkSecondsFrom(const NavNode &node, const NavLink &link, const NavAbility &ability);
 
+    // How long after a jump a player's legs get it up the hop link, and how long it
+    // flies over the jump link; 0 for other links.
+    static float RestSeconds(const NavLink &link, const NavAbility &ability);
+    static float FlightSeconds(const NavLink &link, const NavAbility &ability);
+
+    // How long a player that jumped over the link into waits before the hop next for
+    // legs that get it up there, besides the flight and the walk between the two; 0
+    // for any other links. FindPath counts this too.
+    static float RestSeconds(const NavLink &into, const NavLink &next, const NavAbility &ability);
+
+    // What FindPath adds for a link that hostages cannot follow a player over: they
+    // walk, climb steps and get onto ledges under 40 units. A price and not a ban, as
+    // the player goes there alone where there is no other way.
+    static float EscortSeconds(const NavLink &link, const NavAbility &ability);
+
     // FindPath looks for the areas a path starts and ends in this far around.
     static constexpr float EndReach = 64.0f;
     // The speed FindPath estimates the rest of a way with: no move covers
@@ -342,7 +399,9 @@ public:
     // that breaks nothing does not take the link before all of it is gone. A ride
     // costs RideWait too, and its mover's delay counts as the link's. Nobody is
     // led into a pit under a mover, nor onto the ground one comes down to while it
-    // is known to be away.
+    // is known to be away. A jump right after another is left no sooner than the
+    // player's legs are rested enough for it, and a link that hostages cannot take
+    // costs a player they follow EscortSeconds too.
     bool FindPath(const Vec3 &start, const Vec3 &goal, const NavAbility &ability, std::vector<NavStep> &path,
         const NavQuery &query = {}) const;
 
@@ -356,7 +415,7 @@ public:
 
     // Seconds to the goal area from every area for ability, by the links
     // that lead there (infinite where they do not) with nothing broken and no
-    // lift taken.
+    // lift taken, and without rests between jumps.
     void TimesTo(int goalArea, const NavAbility &ability, std::vector<float> &seconds) const;
 
     std::size_t CellCount() const {
@@ -376,7 +435,13 @@ private:
 
     // Drops the areas that are not in reached, with the links to them.
     void DropGround(const std::vector<std::uint8_t> &reached);
+    // Drops the hops nobody landed where ability has another way: from what the
+    // spawns reach without them, to what reaches a spawn without them.
+    void DropHops(const std::vector<int> &spawns, const NavAbility &ability);
     void AddLearned(const Bsp &map, const NavBuildParams &params);
+    // What a learned way costs at least: more than a hop between the same areas where it
+    // runs up in the way of another one, else nothing.
+    float LeastWaySeconds(const NavBuildParams &params, const WayPlan &plan) const;
     // The area whose ground is nearest a place, within a step above or below it,
     // in its column or else in one beside it; -1 for none. Ground that is only
     // there with something broken does not count.
@@ -407,6 +472,7 @@ private:
     std::vector<Column> m_columns;
     std::vector<Sample> m_samples;
     std::size_t m_cellCount = 0;
+    NavHopCounts m_hopCounts;
 };
 
 } // namespace cse::botbrain

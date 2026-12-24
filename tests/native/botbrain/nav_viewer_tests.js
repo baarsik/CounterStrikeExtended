@@ -364,6 +364,20 @@ function makeBreakablesExport() {
     };
 }
 
+// The walkway of makeBreakablesExport with nothing in its way, but with jumps
+// instead: after the first one the legs rest for the second, and the third is low.
+function makeJumpsExport() {
+    const file = makeBreakablesExport();
+    file.moves = ['walk', 'jump', 'crouchjump'];
+    file.breakables = [];
+    file.links.forEach(link => { delete link.breaks; });
+    Object.assign(file.links[0], { m: 2, s: 0.75, rise: 58, rest: 1.25, flight: 0.5 });
+    Object.assign(file.links[1], { m: 2, s: 0.75, rise: 58, rest: 1.25, flight: 0.5 });
+    Object.assign(file.links[2], { m: 1, s: 0.5, rise: 30, flight: 0.5 });
+    file.routes[0].cost = 0.18 + 0.75 + 0.36 + (1.25 - 0.5 - 0.36) + 0.75 + 0.36 + 0.5;
+    return file;
+}
+
 // The ground of makeExport with a ladder between its second and fourth area.
 function makeLadderExport() {
     const file = makeExport();
@@ -814,6 +828,62 @@ function testCounts(html) {
         'so does the text under the pointer');
 }
 
+function testLandings(html) {
+    const page = openPage(html);
+    const place = { from: [50, 50, 0], to: [250, 50, -60] };
+    const file = JSON.stringify({ ...makeExport(), stuck: [
+        { ...place, kind: 'landed', count: 40, detail: 'jump', seconds: 0 },
+        { ...place, kind: 'stuck', count: 3, detail: 'holds', seconds: 15.5 },
+        { ...place, kind: 'failed', count: 2, detail: 'jump time: low 2', seconds: 30 },
+        { ...place, kind: 'noway', count: 1, detail: 'lead', seconds: 0 },
+    ] });
+    page.openText(file);
+    const kinds = places => Array.from(places, ({ kind }) => kind).join(' ');
+    check(kinds(page.state.nav.landed) === 'landed', 'moves that landed are no trouble');
+    check(kinds(page.state.nav.stuck) === 'stuck failed noway', 'places are sorted by count');
+    check(!page.isOn('landed') && page.isOn('stuck'), 'moves that landed are not drawn at first');
+    check(!page.element('list').text.includes('landed'), 'nor among the stuck places');
+    page.drawFrames();
+    page.keepChoice('landed', true);
+    page.state.choices.landed = true;
+    check(page.isOn('landed'), 'their layer can be shown');
+
+    const press = (id, name) => {
+        const button = page.element(id).children.find(child => child.text === name);
+        check(button !== undefined, `there is a button ${name}`);
+        button.listeners.get('click')();
+    };
+    check(page.element('order').hidden === false, 'the places can be sorted');
+    press('order', 'Most seconds first');
+    check(kinds(page.state.nav.stuck) === 'failed stuck noway', 'by the seconds lost there too');
+    check(page.element('list').text.indexOf('2 times failed') < page.element('list').text.indexOf('3 times stuck'),
+        'and the list follows');
+    press('order', 'Most often first');
+    check(kinds(page.state.nav.stuck) === 'stuck failed noway', 'and by count again');
+    page.select({ type: 'stuck', place: page.state.nav.stuck[0] });
+    check(page.element('picked').text.includes('Lost there'), 'the panel tells the seconds');
+    press('tabs', 'Landed');
+    check(page.element('list').text.includes('40 times landed: jump') && page.element('order').hidden === true,
+        'moves that landed have a list of their own');
+
+    // An older file has no seconds and no such places.
+    page.openText(JSON.stringify({ ...makeExport(),
+        stuck: [{ ...place, kind: 'stuck', count: 1, detail: 'pushing' }] }));
+    check(page.state.nav.stuck[0].seconds === 0 && page.state.nav.landed.length === 0
+        && page.element('order').hidden === true, 'an export without seconds opens');
+    page.select({ type: 'stuck', place: page.state.nav.stuck[0] });
+    check(!page.element('picked').text.includes('Lost there'), 'and shows none');
+    let message = '';
+    try {
+        page.readNavigation(JSON.stringify({ ...makeExport(),
+            stuck: [{ ...place, kind: 'stuck', count: 1, detail: '', seconds: 'x' }] }));
+    } catch (error) {
+        message = error.message;
+    }
+
+    check(message.includes('a stuck place is not valid'), 'seconds must be a number');
+}
+
 // An export with something for each program to draw.
 function makeDrawnExport() {
     const place = { kind: 'stuck', from: [50, 50, 0], to: [250, 50, -60], count: 1, detail: 'pushing' };
@@ -855,6 +925,33 @@ function testPrograms(html) {
     check(gl.draws > 0, 'the page draws');
 }
 
+function testJumps(html) {
+    const wrongOf = change => {
+        const file = makeJumpsExport();
+        change(file);
+        const page = openPage(html);
+        return page.checkRoutes(page.readNavigation(JSON.stringify(file)));
+    };
+    check(wrongOf(() => {}).length === 0, 'the page rests between jumps as the library does');
+    check(wrongOf(file => { delete file.links[1].rest; }).length === 1, 'the rest before a jump counts');
+    check(wrongOf(file => { delete file.links[0].flight; }).length === 1, 'nobody rests from a link without a jump');
+
+    const page = openPage(html);
+    const damaged = makeJumpsExport();
+    damaged.links[1].rest = null;
+    let refused = false;
+    try {
+        page.readNavigation(JSON.stringify(damaged));
+    } catch (error) {
+        refused = error.message.includes('damaged');
+    }
+
+    check(refused, 'a rest that is no number is refused');
+    page.openText(JSON.stringify(makeJumpsExport()));
+    page.select({ type: 'link', link: page.state.nav.links[1] });
+    check(page.element('picked').text.includes('1.25 s after a jump before it'), 'the panel tells of a jump\'s rest');
+}
+
 // The context may go at any call. The page then waits for it without an error.
 function testLostContext(html) {
     for (const losesAt of ['createProgram', 'createShader', 'compileShader', 'linkProgram', 'getProgramParameter',
@@ -892,12 +989,14 @@ testLadders(html);
 testWays(html);
 testLifts(html);
 testBreakables(html);
+testJumps(html);
 testAddressEnds(html);
 testAddressLayers(html);
 testChoosing(html);
 testHits(html);
 testSharedEdges(html);
 testCounts(html);
+testLandings(html);
 testPrograms(html);
 testLostContext(html);
 testExports(html, process.argv.slice(3));

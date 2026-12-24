@@ -3,12 +3,14 @@
 // covers, how long the quickest paths between the map's goals take, as the map
 // is and for a player that breaks what stands in its way, how long planning them
 // takes with and without ways that are closed for a while, what a way that is
-// blocked costs, how long a route takes to look at a push, and which ladders a
-// simulated player that a route leads gets up and down. It names the map's lifts
-// and what the paths take by lift. With learned ways from another directory it
-// also says what they cost and save. With --points it takes one map without a
-// mesh and measures the way between two points and back.
-// Usage: nav_bench [--ways <directory>] <maps directory> <map name>...
+// blocked costs, how long a route takes to look at a push, what became of the
+// jumps the generation tried, and which ladders a simulated player that a route
+// leads gets up and down. It names the map's lifts and what the paths take by
+// lift. With --jumps it also says how many simulated players land the jumps from
+// around their takeoffs. With learned ways from another directory it says what
+// they cost and save. With --points it takes one map without a mesh and measures
+// the way between two points and back.
+// Usage: nav_bench [--jumps] [--ways <directory>] <maps directory> <map name>...
 //        nav_bench --points <x,y,z> <x,y,z> <map.bsp>
 
 #include <algorithm>
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "ladder_climber.h"
+#include "map/hops.h"
 #include "map/live.h"
 #include "map/navgraph.h"
 #include "map/route.h"
@@ -101,6 +104,7 @@ float ArrivalSeconds(const NavGraph &graph, const Vec3 &start, const std::vector
     const NavAbility &ability, const NavQuery &query) {
     float seconds = 0.0f;
     Vec3 place = start;
+    const NavLink *into = nullptr;
     for (const NavStep &step : path) {
         const NavNode &node = graph.Areas()[static_cast<std::size_t>(step.key.area)];
         const bool crouching = (node.flags & NavCrouchOnly) != 0;
@@ -110,7 +114,10 @@ float ArrivalSeconds(const NavGraph &graph, const Vec3 &start, const std::vector
             seconds = delay.key == step.key ? std::max(seconds, delay.seconds) : seconds;
         }
 
-        seconds += NavGraph::LinkSecondsFrom(node, node.links[static_cast<std::size_t>(step.key.link)], ability);
+        const NavLink &link = node.links[static_cast<std::size_t>(step.key.link)];
+        seconds += into != nullptr ? NavGraph::RestSeconds(*into, link, ability) : 0.0f;
+        seconds += NavGraph::LinkSecondsFrom(node, link, ability);
+        into = &link;
         place = step.to;
     }
 
@@ -366,6 +373,137 @@ void PrintLadders(const Bsp &map, const NavGraph &graph) {
         triedAround[1], landedAround[0], triedAround[0], static_cast<double>(slowest));
 }
 
+// Prints what became of the hops the graph tried, and how much longer it took to
+// build with them: the quickest of a few builds of each kind, by turns.
+void PrintHopTests(const Bsp &map, const NavGraph &graph) {
+    constexpr int Runs = 3;
+    double times[2] = {};
+    for (int run = 0; run < Runs; run++) {
+        for (const std::size_t tries : { 0, 1 }) {
+            NavBuildParams params;
+            params.hopFrameBudget = tries != 0 ? params.hopFrameBudget : 0;
+            NavGraph other;
+            const auto start = std::chrono::steady_clock::now();
+            other.Build(map, params);
+            const double took =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            times[tries] = run == 0 ? took : std::min(times[tries], took);
+        }
+    }
+
+    const NavHopCounts &counts = graph.HopCounts();
+    std::printf("  jumps: tested %d, always %d, sometimes %d, never %d (erased %d, kept %d), %d frames, %.0f ms of "
+                "%.0f\n",
+        counts.always + counts.sometimes + counts.never, counts.always, counts.sometimes, counts.never, counts.erased,
+        counts.never - counts.erased, counts.frames, times[1] - times[0], times[1]);
+}
+
+// Whether a player that begins a hop in this state is up there in the end: it
+// lands within the tries of a bot, and stands there some time later.
+bool LandsHop(const PlayerMover &mover, const HopPlan &plan, PlayerMoveState state) {
+    constexpr float StaysSeconds = 0.5f;
+    constexpr float SameHeight = 20.0f;
+    const MovementParams &params = mover.Params();
+    HopProgress progress;
+    for (float time = 0.0f; time < HopSeconds; time += params.frameSeconds) {
+        HopSteps steps;
+        const HopOutcome outcome =
+            SteerHop(plan, state, params, time > 0.0f ? params.frameSeconds : 0.0f, HopTries, progress, steps);
+        if (outcome == HopOutcome::Failed) {
+            return false;
+        }
+
+        if (outcome == HopOutcome::Landed) {
+            for (float stood = 0.0f; stood < StaysSeconds; stood += params.frameSeconds) {
+                mover.Step(state, MoveInput());
+            }
+
+            return std::fabs(PlayerMover::FeetZ(state) - plan.landing.z) < SameHeight;
+        }
+
+        MoveInput input;
+        input.yaw = steps.yaw;
+        input.forward = steps.speed;
+        input.jump = steps.jump;
+        input.duck = steps.duck;
+        mover.Step(state, input);
+    }
+
+    return false;
+}
+
+// Prints from how many places around their takeoffs simulated players land the
+// hops of a graph, by how high those are: standing and running past the takeoff,
+// rested and with a jump just behind them. Those nobody lands are left out.
+void PrintHopLandings(const Bsp &map, const NavGraph &graph) {
+    constexpr float Rises[] = { 44.0f, 55.0f, 62.0f };
+    constexpr std::size_t Ranges = sizeof(Rises) / sizeof(Rises[0]);
+    constexpr float FrameSeconds = 1.0f / 30.0f;
+    constexpr float Circle = 6.2831853f;
+    constexpr int Places = 8;
+    constexpr float Speed = 240.0f;
+    // They run past the takeoff at this angle to the way there.
+    constexpr float Slant = 0.6f;
+    constexpr float JustJumped = 1300.0f;
+    constexpr float Step = 18.0f;
+    const Vec3 up(0.0f, 0.0f, botbrain_fixture::StandingClimberHalfHeight);
+    // For a trace of the ducking hull over steps.
+    const Vec3 raised(0.0f, 0.0f, 2.0f * Step);
+    MovementParams params;
+    params.frameSeconds = FrameSeconds;
+    const PlayerMover mover(map, params, TraceMask::Navigation);
+    std::size_t tried[Ranges][2] = {};
+    std::size_t landed[Ranges][2] = {};
+    for (const NavNode &area : graph.Areas()) {
+        for (const NavLink &link : area.links) {
+            if (!IsHop(link.move) || link.seconds <= 0.0f || link.seconds >= HopUnfitSeconds) {
+                continue;
+            }
+
+            HopPlan plan;
+            PlanHop(&map, link.from, link.to, link.hopStart, link.move == NavMove::CrouchJump, plan);
+            const std::size_t range = static_cast<std::size_t>(
+                std::find_if(std::begin(Rises), std::end(Rises) - 1, [&link](float rise) { return link.rise < rise; })
+                - std::begin(Rises));
+            for (int number = 0; number < 2 * Places; number++) {
+                const float distance = number < Places ? 16.0f : 40.0f;
+                const float angle = Circle * static_cast<float>(number) / static_cast<float>(Places);
+                const Vec3 place = link.from + Vec3(std::cos(angle), std::sin(angle), 0.0f) * distance;
+                const TraceResult ground = map.Trace(place + up + Vec3(0.0f, 0.0f, Step),
+                    place + up - Vec3(0.0f, 0.0f, Step), Hull::Standing, TraceMask::Navigation);
+                const Vec3 feet = ground.end - up;
+                const TraceResult way = map.Trace(feet + raised, link.from + raised, Hull::Ducking,
+                    TraceMask::Navigation);
+                if (ground.startSolid || ground.fraction >= 1.0f || way.startSolid || way.fraction < 1.0f) {
+                    continue;
+                }
+
+                for (const bool runs : { false, true }) {
+                    for (const std::size_t tired : { 0, 1 }) {
+                        PlayerMoveState state = mover.Stand(feet);
+                        const float across = angle + Slant;
+                        state.velocity =
+                            Vec3(-std::cos(across), -std::sin(across), 0.0f) * (runs ? Speed : 0.0f);
+                        state.staminaMs = tired != 0 ? JustJumped : 0.0f;
+                        tried[range][tired]++;
+                        landed[range][tired] += LandsHop(mover, plan, state) ? 1 : 0;
+                    }
+                }
+            }
+        }
+    }
+
+    const auto share = [](std::size_t part, std::size_t whole) {
+        return 100.0 * static_cast<double>(part) / static_cast<double>(std::max<std::size_t>(1, whole));
+    };
+    for (std::size_t range = 0; range < Ranges; range++) {
+        const std::size_t starts = tried[range][0] + tried[range][1];
+        std::printf("  jumps with a rise up to %.0f: %zu starts, landed %.1f%%, rested %.1f%%, tired %.1f%%\n",
+            static_cast<double>(Rises[range]), starts, share(landed[range][0] + landed[range][1], starts),
+            share(landed[range][0], tried[range][0]), share(landed[range][1], tried[range][1]));
+    }
+}
+
 // Prints how many of a map's learned ways the graph takes, how much longer it
 // takes to build with them, and how much sooner a player is at the map's goals.
 void PrintWays(const World &world, const NavGraph &without, const std::vector<std::uint8_t> &file) {
@@ -485,7 +623,7 @@ int BenchPoints(const char *const *arguments) {
     return 0;
 }
 
-void Bench(const std::string &directory, const std::string &name, const std::string &waysDirectory) {
+void Bench(const std::string &directory, const std::string &name, const std::string &waysDirectory, bool jumps) {
     constexpr float CoverReach = 24.0f;
     std::vector<std::uint8_t> bsp;
     std::vector<std::uint8_t> nav;
@@ -524,6 +662,11 @@ void Bench(const std::string &directory, const std::string &name, const std::str
     std::printf("\n");
     const NavBrushes brushes = graph.WholeBrushes();
     PrintBreakables(graph, brushes);
+    PrintHopTests(world.Map(), graph);
+    if (jumps) {
+        PrintHopLandings(world.Map(), graph);
+    }
+
     PrintLadders(world.Map(), graph);
     PrintMovers(graph);
 
@@ -709,16 +852,20 @@ int main(int argc, char **argv) {
         return BenchPoints(argv + 2);
     }
 
-    const bool hasWays = argc > 2 && std::strcmp(argv[1], "--ways") == 0;
-    const int first = hasWays ? 3 : 1;
+    int first = 1;
+    const bool jumps = argc > first && std::strcmp(argv[first], "--jumps") == 0;
+    first += jumps ? 1 : 0;
+    const bool hasWays = argc > first + 1 && std::strcmp(argv[first], "--ways") == 0;
+    const char *const waysDirectory = hasWays ? argv[first + 1] : "";
+    first += hasWays ? 2 : 0;
     if (argc < first + 2) {
-        std::printf("usage: nav_bench [--ways <directory>] <maps directory> <map name>...\n"
+        std::printf("usage: nav_bench [--jumps] [--ways <directory>] <maps directory> <map name>...\n"
                     "       nav_bench --points <x,y,z> <x,y,z> <map.bsp>\n");
         return 1;
     }
 
     for (int index = first + 1; index < argc; index++) {
-        Bench(argv[first], argv[index], hasWays ? argv[2] : "");
+        Bench(argv[first], argv[index], waysDirectory, jumps);
     }
 
     return 0;

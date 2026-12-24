@@ -24,10 +24,13 @@ constexpr float ArriveHeight = 48.0f;
 // A special move starts this near its takeoff.
 constexpr float TakeoffDistance = 48.0f;
 constexpr float TakeoffHeight = 40.0f;
-// A jump onto something higher is taken this near the takeoff, a gap jump
-// once the bot is at its takeoff.
-constexpr float JumpDistance = 20.0f;
+// A gap jump is taken once the bot is at its takeoff.
 constexpr float GapLead = 2.0f;
+// A jump onto something higher that nobody led for this long begins anew.
+constexpr float HopGapSeconds = 0.25f;
+// A bot that has been under a takeoff this long, too low for the jump, was not on
+// steps up to it.
+constexpr float UnderSeconds = 0.5f;
 // Before a gap's takeoff the bot heads for the line through it this far
 // ahead of itself.
 constexpr float GapLineLead = 32.0f;
@@ -737,6 +740,17 @@ bool Hangs(const RouteInput &input) {
     return input.onLadder && !input.onGround;
 }
 
+// The bot as a hop's steering sees it.
+PlayerMoveState PlayerOf(const RouteInput &input) {
+    PlayerMoveState player;
+    player.origin = input.feet + Vec3(0.0f, 0.0f, input.ducked ? DuckingHalfHeight : StandingHalfHeight);
+    player.velocity = input.velocity;
+    player.onGround = input.onGround;
+    player.ducked = input.ducked;
+    player.staminaMs = input.staminaMs;
+    return player;
+}
+
 // Delays every link of a ladder: whoever is on it is in the way of all of them.
 void DelayLadder(const NavGraph &graph, int ladder, float seconds, std::vector<NavDelay> &delays) {
     for (std::size_t area = 0; area < graph.Areas().size(); area++) {
@@ -912,6 +926,10 @@ void Route::Begin(float time) {
     m_special = true;
     m_specialSince = time;
     m_leftGround = false;
+    m_hop = HopPlan();
+    m_hopProgress = HopProgress();
+    m_hopSeenAt = time;
+    m_hopRun = NoHopRun;
     m_way = WayProgress();
     m_creeps = false;
     m_climbed = false;
@@ -923,6 +941,62 @@ void Route::Begin(float time) {
     m_holds = false;
     // A ride goes on after a fight. Who stood in that was not held up on its way.
     m_ride.slowSince = time;
+    const float rise = m_points[m_next].point.z - m_points[m_next - 1].point.z;
+    m_flight.counts = false;
+    m_tries = Tries();
+    m_tries.fromZ = m_points[m_next - 1].point.z;
+    m_tries.rises = rise > 0.0f;
+    m_tries.falls = rise < 0.0f;
+}
+
+void Route::FollowFlight(const RouteInput &input) {
+    if (!input.onGround && !m_flight.open) {
+        m_tries.told = ToldTry();
+        m_flight = Flight();
+        m_flight.open = true;
+        m_flight.seen = m_onGround;
+        m_flight.asked = m_askedJump;
+        m_flight.tookOff = m_lastFeet;
+        m_flight.speed = Length2D(input.velocity);
+        m_flight.rest = std::min(input.time - m_groundSince, BB_LONG_REST);
+        m_flight.highest = input.feet.z;
+        m_flight.lowest = input.feet.z;
+    }
+
+    if (m_flight.open) {
+        m_flight.highest = std::max(m_flight.highest, input.feet.z);
+        m_flight.lowest = std::min(m_flight.lowest, input.feet.z);
+    }
+
+    if (input.onGround && m_flight.open) {
+        m_flight.open = false;
+        m_flight.touched = true;
+        m_flight.touch = input.feet;
+    }
+
+    // Until it stands the time on the ground has not begun.
+    if (!input.onGround || !m_onGround) {
+        m_groundSince = input.time;
+    }
+
+    m_onGround = input.onGround;
+}
+
+void Route::FollowAttempt() {
+    // Stepping off an edge as it lines up for a hop is no try of it.
+    const bool hop = IsHop(m_points[m_next].move);
+    if (m_flight.open && m_flight.seen && !m_flight.counts && (m_flight.asked || !hop)) {
+        m_flight.counts = true;
+        m_tries.count++;
+    }
+}
+
+Route::Flight Route::ToldTry() const {
+    // A later try has to rise this much higher to be the one worth telling of.
+    constexpr float HigherBy = 1.0f;
+    const bool first = !m_tries.told.counts;
+    const bool higher = m_tries.rises && m_flight.highest > m_tries.told.highest + HigherBy;
+    return m_flight.counts && (first || higher) ? m_flight : m_tries.told;
 }
 
 void Route::EndMove(bb_route_event_kind kind, bb_route_cause cause, float time, bb_route_event &event) {
@@ -943,6 +1017,26 @@ void Route::TellMove(bb_route_event_kind kind, bb_route_cause cause, float time,
     event.from = ToBbVec3(m_points[m_turnsBack ? m_next : m_next - 1].point);
     event.to = ToBbVec3(m_points[m_turnsBack ? m_next - 1 : m_next].point);
     event.seconds = time - m_specialSince;
+    event.at = ToBbVec3(m_feet);
+    const NavMove move = m_points[m_next].move;
+    if (move == NavMove::Ride || move == NavMove::Teleport) {
+        return;
+    }
+
+    bb_route_attempt &attempt = event.attempt;
+    attempt.known = 1;
+    attempt.tries = m_tries.count;
+    if (m_tries.count == 0) {
+        return;
+    }
+
+    const Flight told = ToldTry();
+    attempt.touched = told.touched ? 1 : 0;
+    attempt.took_off = ToBbVec3(told.tookOff);
+    attempt.touch = ToBbVec3(told.touch);
+    attempt.speed = told.speed;
+    attempt.rest = told.rest;
+    attempt.rose = (m_tries.falls ? told.lowest : told.highest) - m_tries.fromZ;
 }
 
 void Route::FailMove(const NavGraph &graph, const RouteInput &input, NavLive *live, bb_route_cause cause,
@@ -1014,6 +1108,8 @@ void Route::Plan(const NavGraph &graph, const RouteInput &input, const Bsp *map,
     NavAbility ability = NavAbility::From(input.movement);
     ability.ways = (input.flags & BB_MOVEMENT_WAYS) != 0;
     ability.rides = live != nullptr && (input.flags & BB_MOVEMENT_RIDES) != 0;
+    ability.escorts = live != nullptr && (input.flags & BB_MOVEMENT_ESCORTS) != 0;
+    m_plannedEscorts = ability.escorts;
     NavQuery query;
     if (live != nullptr) {
         m_plannedVersion = live->brushes.Version();
@@ -1117,6 +1213,16 @@ void Route::Advance(const NavGraph &graph, const RouteInput &input, const Bsp *m
         // lift others may stand where it would wait.
         const bool startsWay = m_next + 1 < m_points.size()
             && (m_points[m_next + 1].move == NavMove::Way || m_points[m_next + 1].move == NavMove::Ride);
+        // A jump begins from the floor of its takeoff, not from steps below that.
+        const bool startsHop = m_next + 1 < m_points.size() && IsHop(m_points[m_next + 1].move);
+        if (startsHop && input.feet.z < to.z - StepHeight) {
+            if (StandsUnder(input, to)) {
+                Avoid(m_points[m_next + 1].key, input.time);
+            }
+
+            break;
+        }
+
         const float arriveDistance = startsWay ? TakeoffDistance : ArriveDistance;
         const bool near =
             (Length2D(input.feet - to) <= arriveDistance && std::fabs(input.feet.z - to.z) <= ArriveHeight)
@@ -1127,6 +1233,24 @@ void Route::Advance(const NavGraph &graph, const RouteInput &input, const Bsp *m
 
         m_next++;
     }
+}
+
+void Route::Avoid(const NavKey &key, float time) {
+    Close(key, time + FailureSeconds, IsClosed(key, time));
+    m_plannedAt = std::min(m_plannedAt, time - ReplanSeconds);
+}
+
+bool Route::StandsUnder(const RouteInput &input, const Vec3 &takeoff) {
+    const bool under = input.onGround && Length2D(input.feet - takeoff) <= ArriveDistance;
+    if (!under || !(input.time - m_underAt >= 0.0f && input.time - m_underAt <= HopGapSeconds)) {
+        m_underSince = input.time;
+    }
+
+    if (under) {
+        m_underAt = input.time;
+    }
+
+    return input.time - m_underSince > UnderSeconds;
 }
 
 bool Route::IsObstacle(NavWaypoint &waypoint, const NavLive *live) {
@@ -1371,6 +1495,7 @@ void Route::EndBreak(bb_route_event_kind kind, bb_route_cause cause, float secon
     event.from = ToBbVec3(m_break.from);
     event.to = ToBbVec3(m_break.to);
     event.seconds = seconds;
+    event.at = ToBbVec3(m_feet);
     m_break = Break();
 }
 
@@ -1416,6 +1541,19 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
             return;
         }
 
+        // Nor does a hop from below its takeoff's floor, where the bot fell off that. It
+        // may do so again.
+        if (IsHop(move) && input.feet.z < takeoff.z - StepHeight) {
+            Avoid(m_points[m_next].key, input.time);
+            return;
+        }
+
+        // Nor does it line up in the air.
+        const bool jumped = IsHop(move) && HasJumped(PlayerOf(input), input.movement);
+        if (IsHop(move) && !input.onGround && !jumped) {
+            return;
+        }
+
         // No jump begins from a ladder.
         if (input.onLadder && !input.onGround && move != NavMove::Ladder && move != NavMove::Drop) {
             return;
@@ -1434,10 +1572,27 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
             m_climbTo = InsideLedge(landing, map);
         }
 
+        if (IsHop(move)) {
+            PlaceHop(graph, input, map);
+
+            // The bot jumped by itself as it came: that may do.
+            if (jumped) {
+                m_hopProgress.phase = HopPhase::Air;
+                m_hopProgress.ducks = m_hop.ducks;
+                m_flight.asked = true;
+            }
+        }
+
         // The bot may still be ducked where the takeoff's area lets it stand.
         m_creeps = move == NavMove::Drop
             && (CrouchOnly(graph, m_points[m_next].key.area)
                 || CrouchOnly(graph, graph.AreaAt(input.feet, live != nullptr ? &live->brushes : nullptr)));
+    }
+
+    FollowAttempt();
+    if (IsHop(move)) {
+        TakeHop(graph, input, map, live, output);
+        return;
     }
 
     if (move == NavMove::Way) {
@@ -1546,11 +1701,6 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         }
 
         break;
-    case NavMove::Jump:
-    case NavMove::CrouchJump:
-        output.jump = input.onGround && (Length2D(input.feet - takeoff) <= JumpDistance || past >= 0.0f);
-        output.duck = move == NavMove::CrouchJump && !input.onGround;
-        break;
     case NavMove::Gap:
         // Onto the line through the takeoff and straight across, jumping at
         // the takeoff, and ducking over a higher landing as the arc comes
@@ -1611,6 +1761,73 @@ void Route::ShareWays(const NavGraph &graph, const RouteInput &input, const Bsp 
         Plan(graph, input, map, &live);
         Advance(graph, input, map, &live);
     }
+}
+
+void Route::PlaceHop(const NavGraph &graph, const RouteInput &input, const Bsp *map) {
+    const Vec3 &takeoff = m_points[m_next - 1].point;
+    const Vec3 &landing = m_points[m_next].point;
+    const bool ducks = m_points[m_next].move == NavMove::CrouchJump;
+    const NavLink *link = LinkOf(graph, m_points[m_next].key);
+    const HopStart start = link != nullptr ? link->hopStart : HopStart::AtWall;
+    if (!PlanHop(map, takeoff, landing, start, ducks, m_hop)) {
+        PlanHop(map, takeoff, landing, HopStart::AtWall, ducks, m_hop);
+    }
+
+    if (map != nullptr && input.onGround) {
+        ChooseStart(*map, PlayerOf(input), input.movement, m_hop);
+        m_hopRun = m_hopProgress.tries + m_hopProgress.tooLow;
+    }
+}
+
+void Route::TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live,
+    RouteOutput &output) {
+    const float elapsed = input.time - m_hopSeenAt;
+    m_hopSeenAt = input.time;
+    if (!(elapsed >= 0.0f && elapsed <= HopGapSeconds)) {
+        // Something else moved the bot. In the air it may have jumped already.
+        m_hopProgress = HopProgress();
+        m_hopRun = NoHopRun;
+        if (!input.onGround) {
+            m_hopProgress.phase = HopPhase::Air;
+            m_hopProgress.tries = 1;
+            m_hopProgress.ducks = m_hop.ducks;
+        }
+    }
+
+    // It lines up for each run from somewhere else.
+    if (input.onGround && m_hopProgress.phase == HopPhase::LineUp
+        && m_hopRun != m_hopProgress.tries + m_hopProgress.tooLow) {
+        PlaceHop(graph, input, map);
+    }
+
+    HopSteps steps;
+    HopOutcome outcome = HopOutcome::Failed;
+    if (Hangs(input) && IsUp(m_hop, input.feet)) {
+        // It caught a ladder beside the ledge, and goes on from there.
+        outcome = HopOutcome::Landed;
+    } else if (input.time - m_specialSince <= HopSeconds) {
+        outcome = SteerHop(m_hop, PlayerOf(input), input.movement, std::clamp(elapsed, 0.0f, HopGapSeconds),
+            HopTries, m_hopProgress, steps);
+    }
+
+    if (outcome == HopOutcome::Failed) {
+        FailMove(graph, input, live, BB_ROUTE_CAUSE_TIME, output.event);
+        return;
+    }
+
+    if (outcome == HopOutcome::Landed) {
+        Pass(input, live, m_points[m_next].key);
+        EndMove(BB_ROUTE_EVENT_LANDED, BB_ROUTE_CAUSE_TIME, input.time, output.event);
+        m_next++;
+        return;
+    }
+
+    output.steering = true;
+    output.walks = false;
+    output.moveYaw = steps.yaw;
+    output.moveSpeed = steps.speed;
+    output.jump = steps.jump;
+    output.duck = steps.duck;
 }
 
 void Route::TakeWay(const NavGraph &graph, const RouteInput &input, NavLive *live, RouteOutput &output) {
@@ -2493,6 +2710,7 @@ void Route::GiveUpTurn(const RouteInput &input, std::size_t climb, int ladder, b
     event.from = ToBbVec3(m_points[climb - 1].point);
     event.to = ToBbVec3(m_points[climb].point);
     event.seconds = m_waited;
+    event.at = ToBbVec3(m_feet);
     Close({ NavKey(), input.time + FailureSeconds, true, ladder, false });
     m_waits = false;
     m_waited = 0.0f;
@@ -2767,6 +2985,7 @@ void Route::Update(const NavGraph &graph, const RouteInput &input, RouteOutput &
     NavLive *live) {
     m_asks = false;
     Lead(graph, input, output, map, live);
+    m_askedJump = output.jump;
     LeaveLadder(graph, input, map, output);
     // One that has just got off is in the way of those that come from there: it
     // keeps its turn until it is not.
@@ -2803,6 +3022,10 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
             m_goes = false;
             m_waits = false;
             m_waitedLadder = -1;
+            m_onGround = input.onGround;
+            m_groundSince = std::numeric_limits<float>::lowest();
+            m_flight = Flight();
+            m_flight.open = !input.onGround;
             elapsed = 0.0f;
         }
 
@@ -2814,12 +3037,23 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
 
     m_hasLive = live != nullptr;
     m_updatedAt = input.time;
+    m_lastFeet = m_feet;
     m_feet = input.feet;
+    FollowFlight(input);
     const bool frozen = m_hasLive && (input.flags & BB_MOVEMENT_FROZEN) != 0;
     if (frozen && m_special) {
         m_specialSince += elapsed;
         m_turnedAt += elapsed;
         m_wayAtSince += elapsed;
+        m_hopSeenAt += elapsed;
+        // Whoever holds the player may have moved it past the landing, and it may be sent
+        // elsewhere by then. A move it stands on the ground in is over, and a new way leads
+        // on from there. A climb and a ride go on.
+        const NavMove move = m_next < m_points.size() ? m_points[m_next].move : NavMove::Walk;
+        if (input.onGround && move != NavMove::Ladder && move != NavMove::Ride) {
+            m_special = false;
+            m_plannedAt = std::min(m_plannedAt, input.time - ReplanSeconds);
+        }
     }
 
     m_waits = m_waits && !frozen && input.time - m_waitedAt <= WaitGapSeconds;
@@ -2861,7 +3095,8 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
 
     if (!m_special) {
         const float since = input.time - m_plannedAt;
-        bool replan = Length(m_goal - m_plannedGoal) > GoalMoveDistance
+        const bool escorts = live != nullptr && (input.flags & BB_MOVEMENT_ESCORTS) != 0;
+        bool replan = Length(m_goal - m_plannedGoal) > GoalMoveDistance || escorts != m_plannedEscorts
             || since >= (m_points.empty() ? RetrySeconds : ReplanSeconds)
             || (live != nullptr && live->brushes.Version() != m_plannedVersion && since >= RetrySeconds);
         if (!replan && m_next > 0 && m_next < m_points.size()) {
@@ -2973,16 +3208,20 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
     output.goal = output.waits ? m_waitPlace : point;
     output.remaining = remaining;
     output.pathYaw = yaw;
+    const NavWaypoint &next = m_points[std::min(m_next, m_points.size() - 1)];
+    output.next = next.point;
+    output.nextMove = next.move;
 
     // Duck where standing does not fit, and just before. The ground behind an
     // obstacle is not there yet. Before a jump or a drop through one the bot
     // does not duck for what is behind it: from a floor below a vent that would
     // hide the grate it has to look at, and the move ducks by itself. So does a
-    // climb, and a learned way: slower than it was checked, it may fall short. On a
-    // lift the ground is that of the pit.
+    // climb, and so do a jump onto something higher and a learned way: slower than
+    // it was checked, it may fall short. On a lift the ground is that of the pit.
     const bool climbs = m_special && input.onLadder && m_points[m_next].move == NavMove::Ladder;
     const bool onWay = m_special && m_next < m_points.size()
-        && (m_points[m_next].move == NavMove::Way || m_points[m_next].move == NavMove::Ride);
+        && (IsHop(m_points[m_next].move) || m_points[m_next].move == NavMove::Way
+            || m_points[m_next].move == NavMove::Ride);
     if (!output.duck && !climbs && !onWay) {
         const NavBrushes *brushes = live != nullptr ? &live->brushes : nullptr;
         int areaAhead = -1;

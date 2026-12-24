@@ -5,6 +5,7 @@
 
 class CBaseEntity;
 class CBot;
+class CCSBot;
 struct usercmd_s;
 
 void BotBrain_RegisterCVars();
@@ -26,3 +27,19 @@ bool BotBrain_CommandDue(CBot *bot);
 // Hears the game events ZBot hears (GameEventType), to reward learned bots
 // for what came of their decisions while bot_brain_rollout records them.
 void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other);
+
+// Whether the bot may buy only weapons the learned policy was trained with
+// (bot_brain_any_weapon 0). Asked at every step of its buying.
+bool BotBrain_LimitsWeapons(CCSBot *bot);
+
+// The command that buys such a bot a primary, or null when there is none to
+// buy. attempt counts the bot's tries, from 0 at each spawn.
+const char *BotBrain_PrimaryToBuy(CCSBot *bot, int attempt);
+
+// Whether such a bot, after a try, still can pay a primary that is better than
+// what it holds. It keeps what it has bought since it spawned.
+bool BotBrain_WantsPrimary(CCSBot *bot);
+const char *BotBrain_PistolToBuy();
+
+// Whether such a bot drops the primary it holds for one on the ground.
+bool BotBrain_TakesDropped(CCSBot *bot, int heldWeaponId, int droppedWeaponId);

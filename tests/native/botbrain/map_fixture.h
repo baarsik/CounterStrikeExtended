@@ -55,14 +55,15 @@ inline void PutF32(std::vector<std::uint8_t> &out, float value) {
     PutS32(out, static_cast<std::int32_t>(bits));
 }
 
-// A plane across an axis, or with SlantedAxis an upright one with a horizontal
-// normal.
+// A plane across an axis, or with SlantedAxis one with any normal: an upright one,
+// whose normal is horizontal, or a slope.
 constexpr int SlantedAxis = 3;
 struct TestPlane {
     int axis;
     float dist;
     float normalX = 0.0f;
     float normalY = 0.0f;
+    float normalZ = 0.0f;
 };
 
 // A splitting node: children are node numbers, or values from Leaf()/Contents.
@@ -84,6 +85,11 @@ public:
         return static_cast<int>(m_planes.size()) - 1;
     }
 
+    int SlopedPlane(float normalX, float normalY, float normalZ, float dist) {
+        m_planes.push_back(TestPlane { SlantedAxis, dist, normalX, normalY, normalZ });
+        return static_cast<int>(m_planes.size()) - 1;
+    }
+
     std::vector<std::uint8_t> Build(const std::vector<TestNode> &nodes, const std::vector<TestNode> &clipNodes,
         const std::vector<std::int32_t> &leafContents, const std::vector<std::int32_t> &leafVisOffsets,
         const std::vector<std::uint8_t> &visibility, const std::vector<std::vector<std::int32_t>> &modelHeads,
@@ -96,7 +102,7 @@ public:
         for (const TestPlane &plane : m_planes) {
             PutF32(lumps[LumpPlanes], plane.axis == 0 ? 1.0f : plane.normalX);
             PutF32(lumps[LumpPlanes], plane.axis == 1 ? 1.0f : plane.normalY);
-            PutF32(lumps[LumpPlanes], plane.axis == 2 ? 1.0f : 0.0f);
+            PutF32(lumps[LumpPlanes], plane.axis == 2 ? 1.0f : plane.normalZ);
 
             PutF32(lumps[LumpPlanes], plane.dist);
             PutS32(lumps[LumpPlanes], plane.axis);
@@ -260,7 +266,8 @@ inline std::vector<std::uint8_t> RoomMap(NodeLinks links = NodeLinks::Tree, cons
 }
 
 // A box standing on the floor, east of the pillar, turned about its middle by
-// some radians.
+// some radians. Its top may rise by so much a unit along the axes; top is its
+// height in the middle.
 struct TestBox {
     float x0;
     float y0;
@@ -268,6 +275,8 @@ struct TestBox {
     float y1;
     float top;
     float turn = 0.0f;
+    float slopeX = 0.0f;
+    float slopeY = 0.0f;
 };
 
 // Appends a box grown to the sides and up by a hull: `inside` within it and
@@ -297,7 +306,20 @@ inline int AddBox(MapBuilder &builder, std::vector<TestNode> &nodes, const TestB
         nodes.push_back({ builder.SlantedPlane(-y, x, north - halfY), first + 4, outside });
     }
 
-    nodes.push_back({ builder.Plane(2, box.top + lift), outside, inside });
+    if (box.slopeX == 0.0f && box.slopeY == 0.0f) {
+        nodes.push_back({ builder.Plane(2, box.top + lift), outside, inside });
+        return first;
+    }
+
+    // The hull touches a slope with a corner of its bottom.
+    const float middleX = (box.x0 + box.x1) * 0.5f;
+    const float middleY = (box.y0 + box.y1) * 0.5f;
+    const float up = 1.0f / std::sqrt(1.0f + box.slopeX * box.slopeX + box.slopeY * box.slopeY);
+    const float x = -box.slopeX * up;
+    const float y = -box.slopeY * up;
+    const float reach = grow * (std::fabs(x) + std::fabs(y)) + lift * up;
+    const float dist = middleX * x + middleY * y + box.top * up + reach;
+    nodes.push_back({ builder.SlopedPlane(x, y, up, dist), outside, inside });
     return first;
 }
 

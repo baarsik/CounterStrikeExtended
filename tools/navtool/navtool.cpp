@@ -1,9 +1,11 @@
 // Works on the navigation generated for a map: export writes it, with the
 // map's faces and where bots had trouble, for the page viewer.html; audit
-// compares it with recordings of people.
+// compares it with recordings of people; summary tells what the logs of servers say
+// of the bots that used it.
 
 #include "navtool.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +23,7 @@
 #include "map_faces.h"
 #include "nav_log.h"
 #include "output.h"
+#include "summary.h"
 #include "vec3.h"
 #include "world.h"
 
@@ -52,7 +55,8 @@ void PrintUsage() {
         "                      [--jump 268.33] [--page tools/navtool/viewer.html]\n"
         "         (the maps directory holds <map>.bsp and, for the goals, <map>.nav; a page\n"
         "         with the data in it needs --page, the viewer; --ways needs <map>.nav)\n"
-        "       navtool audit, which says how\n");
+        "       navtool audit, which says how\n"
+        "       navtool summary, which says how\n");
 }
 
 bool EndsWith(const std::string &text, const std::string &end) {
@@ -183,6 +187,12 @@ void PrintLogStats(const std::string &path, const NavLogStats &stats) {
             path.c_str(), stats.otherVersion);
     }
 
+    if (stats.otherGraph > 0) {
+        std::fprintf(stderr,
+            "navtool: warning: %s: %d lines are of another graph of the map; learned ways change it too\n",
+            path.c_str(), stats.otherGraph);
+    }
+
     if (stats.beyondLimit > 0) {
         std::fprintf(stderr, "navtool: %s: more than %zu places, %d lines left out\n", path.c_str(), MaxNavPlaces,
             stats.beyondLimit);
@@ -287,7 +297,7 @@ bool Export(const ExportOptions &options) {
 
     for (const std::string &log : options.logs) {
         NavLogStats stats;
-        const bool read = ReadNavLog(log, options.map, data.crc, data.stuck, stats, error);
+        const bool read = ReadNavLog(log, options.map, data.crc, data.stuck, stats, error, data.graph->Id());
         PrintLogStats(log, stats);
         if (!read) {
             return Fail(error);
@@ -319,9 +329,12 @@ bool Export(const ExportOptions &options) {
         links += area.links.size();
     }
 
+    const auto landings = std::count_if(data.stuck.begin(), data.stuck.end(),
+        [](const NavPlace &place) { return place.kind == PlaceKind::Landed; });
     std::printf("%s: map %s crc %08x, %zu areas, %zu links, %zu routes, %zu findings, %zu places with trouble\n",
         options.output.c_str(), options.map.c_str(), static_cast<unsigned int>(data.crc), data.graph->Areas().size(),
-        links, data.routes.size(), data.findings.size(), data.stuck.size());
+        links, data.routes.size(), data.findings.size(),
+        data.stuck.size() - static_cast<std::size_t>(landings));
     return true;
 }
 
@@ -331,6 +344,10 @@ int RunNavTool(int argc, char **argv) {
     constexpr int FirstOption = 2;
     if (argc >= FirstOption && std::string(argv[1]) == "audit") {
         return RunAudit(argc - FirstOption, argv + FirstOption) ? ExitSuccess : ExitFailure;
+    }
+
+    if (argc >= FirstOption && std::string(argv[1]) == "summary") {
+        return RunSummary(argc - FirstOption, argv + FirstOption) ? ExitSuccess : ExitFailure;
     }
 
     if (argc < FirstOption || std::string(argv[1]) != "export") {

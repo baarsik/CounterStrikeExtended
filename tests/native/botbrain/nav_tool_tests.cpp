@@ -24,6 +24,7 @@
 #include "navtool/map_faces.h"
 #include "navtool/nav_log.h"
 #include "navtool/navtool.h"
+#include "navtool/summary.h"
 
 namespace {
 
@@ -601,7 +602,8 @@ Vec3 PlaceOf(const Json &value) {
 // The cost of the quickest way between two areas over the document's links
 // with the document's numbers alone; negative when there is none. A breakable is
 // paid for once: not again by a link that follows another through it. A ride may
-// have to wait for its lift, and nobody goes where one is closed.
+// have to wait for its lift, a jump for the legs to rest from the last one, and
+// nobody goes where one is closed.
 float CostByDocument(const Json &document, const Json &route) {
     const std::size_t count = document["areas"].items.size();
     std::vector<std::vector<const Json *>> links(count);
@@ -640,6 +642,16 @@ float CostByDocument(const Json &document, const Json &route) {
 
         return seconds;
     };
+    // After one jump the legs have to rest for the next.
+    const auto restSeconds = [walk](const Json &link, const Json *into) {
+        if (into == nullptr || !into->Has("flight") || !link.Has("rest")) {
+            return 0.0f;
+        }
+
+        const float between = Length(PlaceOf(link["from"]) - PlaceOf((*into)["to"])) / walk;
+        const float flight = static_cast<float>((*into)["flight"].number);
+        return std::max(static_cast<float>(link["rest"].number) - flight - between, 0.0f);
+    };
     std::vector<bool> closed(count, false);
     using Open = std::pair<float, std::size_t>;
     std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
@@ -669,7 +681,7 @@ float CostByDocument(const Json &document, const Json &route) {
             const Vec3 to = PlaceOf((*link)["to"]);
             const float wait = link->Has("wait") ? static_cast<float>((*link)["wait"].number) : 0.0f;
             const float reached = cost[area] + Length(PlaceOf((*link)["from"]) - entry[area]) / speed
-                + breakSeconds(*link, entered[area]) + wait
+                + breakSeconds(*link, entered[area]) + wait + restSeconds(*link, entered[area])
                 + static_cast<float>((*link)["s"].number);
             const std::size_t target = static_cast<std::size_t>((*link)["b"].number);
             if (!closed[target] && reached < cost[target]) {
@@ -733,7 +745,8 @@ void TestJson() {
     };
     data.findings = { { "move", "learned", 60, 58, 66, west, vent, 0.684f, std::numeric_limits<float>::infinity() },
         { "ladder", "refused", 2, 2, 3, vent, west, 1.0f, 6.71f } };
-    data.stuck = { { PlaceKind::Blocked, west, vent, 14, "<func_door>" } };
+    data.stuck = { { PlaceKind::Blocked, west, vent, 14, "<func_door>", {}, 0.0f },
+        { PlaceKind::Stuck, west, vent, 4, "", { { "rule-off", 1 }, { "holds", 3 } }, 31.04f } };
 
     const std::string text = WriteNavJson(data);
     CHECK(text == WriteNavJson(data));
@@ -744,9 +757,13 @@ void TestJson() {
     Json document;
     CHECK(JsonReader(text).Read(document));
     for (const char *section : { "format", "version", "map", "crc", "ability", "vertices", "groups", "areas", "moves",
-             "links", "ladders", "movers", "breakables", "goals", "routes", "findings", "stuck" }) {
+             "links", "ladders", "movers", "breakables", "goals", "routes", "findings", "stuck", "graph" }) {
         CHECK(document.Has(section));
     }
+
+    char graphText[16];
+    std::snprintf(graphText, sizeof(graphText), "%08x", static_cast<unsigned int>(graph.Id()));
+    CHECK(document["graph"].text == graphText);
 
     CHECK(document["format"].text == "botbrain-nav" && document["version"].number == 1.0);
     CHECK(document["map"].text == "de_test" && document["crc"].text == "00000abc");
@@ -830,11 +847,18 @@ void TestJson() {
         CHECK(findings[1]["graph"].number == 6.71);
     }
 
-    CHECK(document["stuck"].items.size() == 1);
+    CHECK(document["stuck"].items.size() == 2);
+    if (document["stuck"].items.size() == 2) {
+        const Json &stay = document["stuck"].items[1];
+        CHECK(stay["kind"].text == "stuck" && stay["detail"].text == "holds 3, rule-off 1");
+        CHECK(stay["seconds"].number == 31.0);
+    }
+
     if (!document["stuck"].items.empty()) {
         const Json &place = document["stuck"].items[0];
         CHECK(place["kind"].text == "blocked" && place["count"].number == 14.0);
         CHECK(place["detail"].text == "<func_door>" && SamePlace(PlaceOf(place["from"]), west));
+        CHECK(place["seconds"].number == 0.0);
     }
 }
 
@@ -1201,25 +1225,31 @@ void TestLogLines() {
             for (const char *line : { "bot_brain: map de_nuke crc 97408a07 ways 83", StuckLine, FailedLine,
                      "bot_brain: landed de_nuke (820 -1390 -416) -> (820 -1434 -416) break after 0.9 s enemy no",
                      BlockedLine, "bot_brain: crushed de_nuke (220 1470 -640) by func_door",
-                     "bot_brain: moves de_nuke jump 40/42 0.7 s, ladder 11/12 2.1 s", "bot_brain: log full" }) {
+                     "bot_brain: moves de_nuke jump 40/42 0.7 s, ladder 11/12 2.1 s",
+                     "bot_brain: errand de_nuke 4 gives-up-talking (632 -1144 -415) time 93.4",
+                     "bot_brain: log full" }) {
                 text += start + line + end;
             }
 
             const Log log = ReadLog(text);
             CHECK(log.read && log.error.empty() && log.stats.malformed == 0 && log.stats.otherVersion == 0);
-            CHECK(log.places.size() == 3);
-            if (log.places.size() != 3) {
+            CHECK(log.places.size() == 4);
+            if (log.places.size() != 4) {
                 continue;
             }
 
             const Vec3 at(632.0f, -1144.0f, -415.0f);
             const NavPlace &stuck = log.places[0];
-            CHECK(stuck.kind == PlaceKind::Stuck && stuck.detail == "pushing" && stuck.count == 1);
+            CHECK(stuck.kind == PlaceKind::Stuck && PlaceDetail(stuck) == "pushing" && stuck.count == 1);
+            CHECK(stuck.seconds == 5.0f);
             CHECK(SamePlace(stuck.from, at) && SamePlace(stuck.to, Vec3(700.0f, -1144.0f, -415.0f)));
             const NavPlace &failed = log.places[1];
-            CHECK(failed.kind == PlaceKind::Failed && failed.detail == "gap time" && SamePlace(failed.from, at));
-            const NavPlace &blocked = log.places[2];
-            CHECK(blocked.kind == PlaceKind::Blocked && blocked.detail == "func_door");
+            CHECK(failed.kind == PlaceKind::Failed && PlaceDetail(failed) == "gap time" && SamePlace(failed.from, at));
+            CHECK(failed.seconds == 2.5f);
+            const NavPlace &landed = log.places[2];
+            CHECK(landed.kind == PlaceKind::Landed && PlaceDetail(landed) == "break" && landed.seconds == 0.0f);
+            const NavPlace &blocked = log.places[3];
+            CHECK(blocked.kind == PlaceKind::Blocked && PlaceDetail(blocked) == "func_door");
             CHECK(SamePlace(blocked.to, Vec3(648.0f, -1144.0f, -415.0f)));
         }
     }
@@ -1278,19 +1308,25 @@ void TestLogPlaces() {
     log = ReadLog(otherVersion + "bot_brain: map de_dust2 crc 00000001 ways 0\n" + stuck);
     CHECK(log.read && log.stats.otherVersion == 0);
 
-    // Places near the first one's ends are one, when they are of a kind.
+    // Places near the first one's ends are one, when they are of a kind. Bots that stay
+    // are at one place wherever they are to go, and whether they push or stand.
     log = ReadLog("bot_brain: stuck de_nuke (0 0 0) pushing 5.0 s to (500 0 0)\n"
                   "bot_brain: stuck de_nuke (48 0 0) pushing 5.0 s to (500 -48 0)\n"
                   "bot_brain: stuck de_nuke (49 0 0) pushing 5.0 s to (500 0 0)\n"
                   "bot_brain: stuck de_nuke (0 0 0) pushing 5.0 s to (549 0 0)\n"
                   "bot_brain: stuck de_nuke (0 0 0) standing 5.0 s to (500 0 0)\n"
-                  "bot_brain: failed de_nuke (0 0 0) -> (500 0 0) gap time after 2.5 s enemy no\n");
-    CHECK(log.places.size() == 5);
-    CHECK(!log.places.empty() && log.places[0].count == 2 && log.places[0].from.x == 0.0f);
+                  "bot_brain: failed de_nuke (0 0 0) -> (500 0 0) gap time after 2.5 s enemy no\n"
+                  "bot_brain: failed de_nuke (0 0 0) -> (549 0 0) gap time after 2.5 s enemy no\n"
+                  "bot_brain: failed de_nuke (0 40 0) -> (500 0 0) gap time after 1.5 s enemy no\n");
+    CHECK(log.places.size() == 4);
+    CHECK(!log.places.empty() && log.places[0].count == 4 && log.places[0].from.x == 0.0f);
+    CHECK(!log.places.empty() && log.places[0].to.x == 500.0f && log.places[0].seconds == 20.0f);
+    CHECK(!log.places.empty() && PlaceDetail(log.places[0]) == "pushing 3, standing 1");
+    CHECK(log.places.size() == 4 && log.places[2].count == 2 && log.places[2].seconds == 4.0f);
 
     // A second log adds to the first.
     CHECK(ReadNavLog(ScratchFile("nav_tool.log", stuck), "de_nuke", LogCrc, log.places, log.stats, log.error));
-    CHECK(log.places.size() == 6);
+    CHECK(log.places.size() == 5);
 
     // No more places than there may be, but known ones go on counting.
     std::string many;
@@ -1307,6 +1343,328 @@ void TestLogPlaces() {
     log = ReadLog(many);
     CHECK(log.read && log.places.size() == MaxNavPlaces && log.stats.beyondLimit == Beyond);
     CHECK(!log.places.empty() && log.places[0].count == 2);
+}
+
+// The keys that a line may have after what older ones hold.
+void TestLogTails() {
+    const std::string stay = "bot_brain: stuck de_nuke (632 -1144 -415) standing 5.0 s to (700 -1144 -415)";
+    const std::string failed = "bot_brain: failed de_nuke (0 0 0) -> (0 0 60) jump time after 2.5 s enemy no";
+    // Keys that nobody knows yet, with each form a value may have.
+    const Log unknown = ReadLog(stay + " stay 3 mood angry cause holds spot (1 -2 3) spent 3.5 s left 10\n");
+    CHECK(unknown.read && unknown.stats.malformed == 0 && unknown.places.size() == 1);
+    CHECK(!unknown.places.empty() && PlaceDetail(unknown.places[0]) == "holds");
+    CHECK(PlaceDetail(ReadLog(stay + " cause boredom\n").places.at(0)) == "other");
+    for (const std::string &tail : { std::string(" stay"), std::string(" stay "), std::string(" stay 3 cause"),
+             std::string(" stay 3 stay 3"), std::string(" stay x"), std::string(" stay 3.5"), std::string(" stay -1"),
+             std::string(" next (1 2"), std::string(" clock 4.8"), std::string(" clock 4.8/8.0/1"),
+             std::string(" cause a\"b"), std::string(" mood"), std::string(" "),
+             " cause " + std::string(65, 'x') }) {
+        const Log log = ReadLog(stay + tail + "\n" + BlockedLine + "\n");
+        CHECK(log.read && log.places.size() == 1 && log.stats.malformed == 1);
+    }
+
+    // What went wrong with moves, by the tries they tell of.
+    struct Case {
+        const char *tail;
+        const char *detail;
+    };
+    for (const Case &one : { Case { "", "jump time" }, Case { " at (1 2 3)", "jump time" },
+             Case { " tries 0 at (1 2 3)", "jump time: stayed 1" },
+             Case { " tries 1 rose 58/60 touched (0 0 0)", "jump time: low 1" },
+             Case { " tries 1 rose 59/60 touched (0 0 0)", "jump time: short 1" },
+             Case { " tries 1 rose 70/60", "jump time: in-air 1" },
+             Case { " tries 2 rose -90/-60 touched (0 0 0)", "jump time: short 1" } }) {
+        const Log log = ReadLog(failed + one.tail + "\n");
+        CHECK(log.places.size() == 1 && log.stats.malformed == 0 && PlaceDetail(log.places[0]) == one.detail);
+    }
+
+    // The end of a stay tells how long it took; one of another map's stays does not.
+    const std::string end =
+        "bot_brain: unstuck de_nuke (632 -1144 -415) stay 3 after 8.5 s how moved by policy at (0 0 0)\n";
+    const std::string numbered = stay + " stay 3 cause holds\n";
+    CHECK(ReadLog(numbered + end).places.at(0).seconds == 8.5f);
+    CHECK(ReadLog(numbered + end + end).places.at(0).seconds == 8.5f);
+    CHECK(ReadLog(numbered + "bot_brain: map de_nuke crc 97408a07 ways 0\n" + end).places.at(0).seconds == 5.0f);
+    CHECK(ReadLog(numbered + end.substr(0, end.find(" after")) + "\n").stats.malformed == 1);
+
+    // Destinations without a way.
+    const Log noWay = ReadLog("bot_brain: noway de_nuke (0 0 0) to (100 200 -300) sent lead\n"
+                              "bot_brain: noway de_nuke (0 0 0) to (900 200 -300) sent nobody\n"
+                              "bot_brain: noway de_nuke (0 0 0) to\n");
+    CHECK(noWay.places.size() == 2 && noWay.stats.malformed == 1);
+    CHECK(noWay.places.size() == 2 && noWay.places[0].kind == PlaceKind::NoWay && noWay.places[0].detail == "lead");
+    CHECK(noWay.places.size() == 2 && noWay.places[1].detail == "other");
+
+    // Lines of another graph count and are told of, if both sides name theirs.
+    constexpr std::uint32_t Graph = 0x5B1F09C2u;
+    for (const char *graph : { " graph 5b1f09c2", " graph 5b1f09c3", "" }) {
+        const std::string path = ScratchFile("nav_tool.log",
+            std::string("bot_brain: map de_nuke crc 97408a07 ways 0") + graph + "\n" + stay + "\n");
+        for (const std::uint32_t own : { Graph, 0u }) {
+            Log log;
+            CHECK(ReadNavLog(path, "de_nuke", LogCrc, log.places, log.stats, log.error, own));
+            CHECK(log.places.size() == 1);
+            CHECK(log.stats.otherGraph == (own != 0 && Contains(graph, "5b1f09c3") ? 1 : 0));
+        }
+    }
+
+    // A map whose name the log could not write as it is.
+    Log odd;
+    CHECK(ReadNavLog(ScratchFile("nav_tool.log", "bot_brain: map de_a_b crc 97408a07 ways 0\n"
+                                                 "bot_brain: noway de_a_b (0 0 0) to (1 2 3) sent lead\n"),
+        "de_a b", LogCrc, odd.places, odd.stats, odd.error));
+    CHECK(odd.places.size() == 1);
+}
+
+// Made-up logs, whose numbers the comments work out.
+constexpr char RoundStart[] = "L 12/23/2026 - 01:53:11: World triggered \"Round_Start\"\n";
+
+std::string Repeated(const std::string &text, int count) {
+    std::string repeated;
+    for (int index = 0; index < count; index++) {
+        repeated += text;
+    }
+
+    return repeated;
+}
+
+std::string OldStays(int count, const char *seconds = "5.0") {
+    return Repeated(std::string("bot_brain: stuck de_test (0 0 0) standing ") + seconds + " s to (9 9 9)\n", count);
+}
+
+// A game with a "map" line in its first round, as a server prints it.
+std::string GameText(int rounds, const std::string &lines, const std::string &version = "crc 0000000a ways 0") {
+    return std::string(RoundStart) + "bot_brain: map de_test " + version + "\n" + lines
+        + Repeated(RoundStart, rounds - 1);
+}
+
+std::vector<NavGame> GamesOf(const std::vector<std::string> &texts) {
+    std::vector<NavGame> games;
+    for (std::size_t index = 0; index < texts.size(); index++) {
+        std::string error;
+        CHECK(ReadNavGames(ScratchFile("game" + std::to_string(index) + ".log", texts[index]), games, error));
+        std::remove((g_scratch + "/game" + std::to_string(index) + ".log").c_str());
+    }
+
+    return games;
+}
+
+// The line of a table that begins with name, its spaces drawn together; empty
+// without one.
+std::string RowOf(const std::string &text, const std::string &name) {
+    const std::size_t begin = ("\n" + text).find("\n" + name + " ");
+    if (begin == std::string::npos) {
+        return std::string();
+    }
+
+    std::string row;
+    for (const char letter : text.substr(begin, text.find('\n', begin) - begin)) {
+        if (letter != ' ' || row.empty() || row.back() != ' ') {
+            row += letter;
+        }
+    }
+
+    return row;
+}
+
+std::string RoundLine(int lived, int decisions, const std::string &movers) {
+    return "bot_brain: round de_test 1 bots 10 lived " + std::to_string(lived) + ".0 s game 20.0 s frames 2000 "
+        "longest 0.012 s decisions " + std::to_string(decisions) + " throws 3 blinded 1 noway 2.0 s stays 1 movers "
+        + movers + "\n";
+}
+
+void TestGames() {
+    // Two maps in one log and a third game after a restart, whose lines go to their own.
+    const std::string other = "L 12/23/2026 - 01:53:11: Started map \"de_other\" (CRC \"1\")\n"
+        + std::string(RoundStart) + RoundStart
+        + "bot_brain: map de_other crc 0000000b ways 2 graph 0000000c\n"
+          "bot_brain: settings de_other log 2 ways 1\nbot_brain: stuck de_test (0 0 0) standing 5.0 s to (9 9 9)\n"
+          "bot_brain: settings de_other log 2 ways 0\nbot_brain: log full\n";
+    const std::vector<NavGame> games = GamesOf({ GameText(3, OldStays(2)) + other + GameText(1, OldStays(1)) });
+    CHECK(games.size() == 3);
+    if (games.size() != 3) {
+        return;
+    }
+
+    CHECK(games[0].map == "de_test" && games[0].rounds == 3 && games[0].stays == 2 && games[0].stood == 10.0);
+    CHECK(games[0].settings.empty() && games[0].graph == 0 && !games[0].full);
+    // Of the second one's rounds before its "map" line only the last counts, and the start
+    // of the third one's.
+    CHECK(games[1].map == "de_other" && games[1].rounds == 2 && games[1].stays == 0 && games[1].full);
+    CHECK(games[1].ways == 2 && games[1].graph == 12 && games[1].settingsChanged && games[1].stats.malformed == 0);
+    CHECK(games[1].settings.size() == 2 && games[1].settings[1].second == "1");
+    CHECK(games[2].stays == 1);
+
+    // Without the server's own log, its "round" lines count the rounds.
+    const std::string bare = "bot_brain: map de_test crc 0000000a ways 0\n";
+    const std::vector<NavGame> quiet = GamesOf({ bare + Repeated(RoundLine(100, 3190, "policy 100.0 s 1"), 4) });
+    CHECK(quiet.size() == 1 && quiet[0].rounds == 4 && quiet[0].lived == 400.0);
+
+    // Switched on in a game's tenth round, a log is about that one and those after it.
+    const std::string late = Repeated(RoundStart, 9) + GameText(3, RoundLine(100, 3190, "policy 100.0 s 1"));
+    const std::vector<NavGame> joined = GamesOf({ late });
+    CHECK(joined.size() == 1 && joined[0].rounds == 3);
+
+    // The largest numbers that a line may hold add up all the same.
+    constexpr double Most = 1.0e9;
+    const std::vector<NavGame> large = GamesOf({ bare
+        + Repeated("bot_brain: moves de_test jump 1000000000/1000000000 1.0 s, drop 0/1000000000 1.0 s, "
+                   "jump 1000000000/1000000000 1.0 s, drop 0/1000000000 1.0 s\n", 2)
+        + Repeated("bot_brain: round de_test 1 bots 1 lived 1.0 s throws 1000000000 blinded 1000000000 "
+                   "movers policy 1.0 s 1000000000, policy 1.0 s 1000000000\n", 3) });
+    CHECK(large.size() == 1 && large[0].stats.malformed == 0);
+    if (large.size() == 1) {
+        NavGame game = large[0];
+        CHECK(game.throws == 3.0 * Most && game.blinded == 3.0 * Most && game.movers["policy"].times == 6.0 * Most);
+        CHECK(game.moves["jump"].landed == 4.0 * Most && game.moves["jump"].failed == 0.0);
+        CHECK(game.moves["drop"].landed == 0.0 && game.moves["drop"].failed == 4.0 * Most);
+    }
+
+    // A log's games end at a limit, and those of the next one count all the same.
+    const std::vector<NavGame> many = GamesOf({ Repeated(bare, static_cast<int>(MaxNavGames) + 1), bare });
+    CHECK(many.size() == MaxNavGames + 1);
+    CHECK(many.size() == MaxNavGames + 1 && many.back().log != many.front().log);
+
+    // Damaged lines are counted and change nothing.
+    for (const std::string &line : { std::string("round de_test x bots 1 lived 1.0 s"),
+             std::string("round de_test 1 bots 1"), std::string("round de_test 1 lived 1.0 s movers policy 3.0 s"),
+             std::string("round de_test 1 lived 1.0 s movers policy 3.0 s 1,"),
+             std::string("moves de_test jump 3/2 1.0 s"), std::string("moves de_test fly 1/2 1.0 s"),
+             std::string("moves de_test jump 1/2 1.0 s, "),
+             std::string("settings de_test log"), std::string("settings de_test log 2 log 2"),
+             std::string("settings de_test"), std::string("unstuck de_test (0 0 0) stay 1") }) {
+        const std::vector<NavGame> damaged = GamesOf({ GameText(1, "bot_brain: " + line + "\n") });
+        CHECK(damaged.size() == 1 && damaged[0].stats.malformed == 1 && damaged[0].lived == 0.0);
+        CHECK(damaged.size() == 1 && damaged[0].moves.empty() && damaged[0].settings.empty());
+    }
+
+    std::string error;
+    std::vector<NavGame> none;
+    CHECK(!ReadNavGames(ScratchFile("nav_tool.log", OldStays(1) + "bot_brain: map de_test\n"), none, error));
+    CHECK(none.empty() && !error.empty());
+    CHECK(!ReadNavGames(g_scratch + "/no such file", none, error));
+}
+
+void TestSpeed() {
+    const auto speedOf = [](const std::string &lines) {
+        return SpeedOf(GamesOf({ GameText(1, lines) }).at(0));
+    };
+    CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1")) == NavSpeed::Full);
+    CHECK(speedOf(RoundLine(100, 2980, "policy 100.0 s 1")) == NavSpeed::Slowed);
+    // The rate counts, whatever the stays say.
+    CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1") + OldStays(30, "5.2")) == NavSpeed::Full);
+    CHECK(speedOf(OldStays(19)) == NavSpeed::Unknown);
+    CHECK(speedOf(OldStays(20)) == NavSpeed::Full);
+    CHECK(speedOf(OldStays(19) + OldStays(1, "5.1")) == NavSpeed::Full);
+    CHECK(speedOf(OldStays(18) + OldStays(2, "5.1")) == NavSpeed::Slowed);
+}
+
+void TestSummary() {
+    const std::string stay = "bot_brain: stuck de_test (0 0 0) standing 5.0 s to (9 9 9) stay 1 cause holds\n";
+    const std::string end = "bot_brain: unstuck de_test (0 0 0) stay 1 after 8.0 s how moved by policy at (9 9 9)\n";
+    const std::string far = "bot_brain: stuck de_test (900 0 0) pushing 5.0 s to (9 9 9) stay 2 cause pushes\n";
+    const std::string landed = "bot_brain: landed de_test (0 0 0) -> (9 0 40) jump after 0.5 s enemy no tries 1 "
+                               "at (9 0 40)\n";
+    const std::string failed = "bot_brain: failed de_test (0 0 0) -> (9 0 40) jump time after 2.5 s enemy no tries 1 "
+                               "rose 20/40 touched (0 0 0) at (0 0 0)\n";
+    const std::string waited = "bot_brain: failed de_test (0 0 0) -> (9 0 40) ladder waited after 9.0 s enemy no "
+                               "tries 0 at (0 0 0)\n";
+    const std::string settings = "bot_brain: settings de_test log 2 ways 1\n";
+    const std::string version = "crc 0000000a ways 3 graph 0000000d";
+    // Stays 4, 1 and 4 in rounds 2, 1 and 2: 1.80 a round. Off that by 0.4, -0.8 and
+    // 0.4, whose squares are 0.96 together: 2 * sqrt(0.96 * 3 / 2) / 5 = 0.48.
+    const std::vector<std::string> first = {
+        GameText(2, settings + stay + end + Repeated(far, 3) + Repeated(landed, 3) + failed + waited
+                + RoundLine(100, 3190, "policy 60.0 s 5, route 40.0 s 4"), version),
+        GameText(1, settings + far + landed + RoundLine(100, 3190, "policy 80.0 s 5, route 20.0 s 4"), version),
+        GameText(2, settings + Repeated(far, 4) + landed + RoundLine(100, 3190, "policy 100.0 s 1"), version),
+    };
+    // One stay a round in each. Of 30 jumps 24 landed.
+    const std::string old = OldStays(2) + "bot_brain: moves de_test jump 8/10 0.5 s\n";
+    const std::vector<std::string> second = { GameText(2, old), GameText(2, old), GameText(2, old) };
+    SummaryOptions options;
+    options.logs = { "a" };
+    const std::vector<NavGame> games = GamesOf(first);
+    const std::string alone = SummaryText(games, {}, options);
+    CHECK(RowOf(alone, "de_test crc 0000000a") == "de_test crc 0000000a 3 games");
+    CHECK(RowOf(alone, "rounds") == "rounds 5");
+    CHECK(RowOf(alone, "stays a round") == "stays a round 1.80");
+    CHECK(RowOf(alone, "  pushes") == " pushes 1.60" && RowOf(alone, "  holds") == " holds 0.20");
+    // 9 stays of 5 s, one of which went on for 3 s.
+    CHECK(RowOf(alone, "seconds stood a round") == "seconds stood a round 9.6");
+    CHECK(RowOf(alone, "jump began / landed") == "jump began / landed 6 / 83%");
+    CHECK(RowOf(alone, "ladder began / landed") == "ladder began / landed 0 / -");
+    CHECK(RowOf(alone, "moved by policy") == "moved by policy 80.0%");
+    CHECK(RowOf(alone, "decisions a second") == "decisions a second 31.9");
+    CHECK(RowOf(alone, "throws a round") == "throws a round 1.80");
+    CHECK(RowOf(alone, "seconds without a way a round") == "seconds without a way a round 1.2");
+    CHECK(Contains(alone, "  2.5 s 1x (0 0 0) -> (9 0 40) jump time: low 1\n"));
+    CHECK(Contains(alone, "  40.0 s 8x (900 0 0) pushes\n  8.0 s 1x (0 0 0) holds\n"));
+    CHECK(!Contains(alone, "warning"));
+
+    options.against = { "b" };
+    const std::string both = SummaryText(games, GamesOf(second), options);
+    CHECK(RowOf(both, "de_test crc 0000000a") == "de_test crc 0000000a 3 games against 3 change");
+    CHECK(RowOf(both, "stays a round") == "stays a round 1.80 1.00 +0.80 +-0.48");
+    CHECK(RowOf(both, "decisions a second") == "decisions a second 31.9 -");
+    // As if one more had come off and one more had not: 6 of 8 and 25 of 32, so
+    // 2 * sqrt(0.1875 / 6 + 0.1709 / 30) = 0.38.
+    CHECK(RowOf(both, "jump began / landed") == "jump began / landed 6 / 83% 30 / 80% +3% +-38%");
+    for (const char *warning : { "the sets differ: settings known against unknown",
+             "the sets differ: graph 0000000d against unknown", "the sets differ: learned ways 3 against 0",
+             "the sets differ: level of the log 2 against 1", "game0.log: speed unknown" }) {
+        CHECK(Contains(both, std::string("warning: ") + warning + "\n"));
+    }
+
+    // With fewer than three games there is no telling how sure it is.
+    const std::string few = SummaryText({ games[0], games[2] }, GamesOf(second), options);
+    CHECK(RowOf(few, "stays a round") == "stays a round 2.00 1.00 +1.00");
+}
+
+void TestSummaryWarnings() {
+    SummaryOptions options;
+    options.logs = { "a" };
+    const std::string full = RoundLine(100, 3190, "policy 100.0 s 1");
+    const auto summaryOf = [&options](const std::vector<std::string> &texts, const std::vector<std::string> &against) {
+        options.against = against;
+        return SummaryText(GamesOf(texts), GamesOf(against), options);
+    };
+    const auto settings = [](const std::string &list) {
+        return "bot_brain: settings de_test " + list + "\n";
+    };
+    const std::string plain = settings("log 2 pace 1") + full;
+    CHECK(!Contains(summaryOf({ GameText(1, plain) }, { GameText(1, plain) }), "warning"));
+    CHECK(Contains(summaryOf({ GameText(1, plain), GameText(1, settings("log 1 pace 0.8") + full) }, {}),
+        "warning: games of one set differ: level of the log 1 and 2\n"
+        "warning: games of one set differ: pace 0.8 and 1\n"));
+    CHECK(Contains(summaryOf({ GameText(1, plain) }, { GameText(1, settings("log 2 pace 0.8") + full) }),
+        "warning: the sets differ: pace 1 against 0.8\n"));
+    CHECK(Contains(summaryOf({ GameText(1, plain + settings("log 2 pace 0.5")) }, {}),
+        "warning: game0.log: settings changed during the game\n"));
+    CHECK(Contains(summaryOf({ GameText(1, plain + "bot_brain: stuck de_test (0\nbot_brain: log full\n") }, {}),
+        "warning: game0.log: 1 damaged lines left out\nwarning: game0.log: the log was full before the game ended\n"));
+    const std::string versions = summaryOf({ GameText(1, plain) }, { GameText(1, plain, "crc 0000000b ways 0") });
+    CHECK(Contains(versions, "warning: only one set has games of this version of de_test\n"));
+    CHECK(Contains(versions, "warning: there are games of another version of de_test\n"));
+
+    // Slowed games, told by their rate or by late stays, and without them.
+    const std::vector<std::string> mixed = { GameText(1, plain),
+        GameText(1, settings("log 2 pace 1") + RoundLine(100, 2500, "policy 100.0 s 1")),
+        GameText(1, OldStays(15) + OldStays(5, "5.3")) };
+    const std::string slowed = summaryOf(mixed, {});
+    CHECK(Contains(slowed, "warning: game1.log: slowed, 25.0 decisions a second\n"));
+    CHECK(Contains(slowed, "warning: game2.log: slowed, 25% of its stays were logged late\n"));
+    CHECK(RowOf(slowed, "rounds") == "rounds 3" && !Contains(slowed, "game0.log"));
+    options.noSlow = true;
+    const std::string left = summaryOf(mixed, {});
+    CHECK(RowOf(left, "rounds") == "rounds 1" && Contains(left, "game1.log: left out, slowed, 25.0"));
+    options.noSlow = false;
+
+    // Only the map asked for.
+    options.map = "DE_TEST";
+    CHECK(Contains(summaryOf({ GameText(1, plain) }, {}), "de_test crc"));
+    options.map = "de_other";
+    CHECK(summaryOf({ GameText(1, plain) }, {}) == "no games\n");
 }
 
 constexpr char ReportHead[] = "bbaudit 1 de_nuke 97408a07 128\n"
@@ -1437,6 +1795,39 @@ void TestCommand(const std::string &viewer) {
     std::string html;
     CHECK(PutInPage(TextOf(viewer), json, html, error) && TextOf(page) == html);
 
+    // The summary counts as many lines of each kind as the export.
+    const std::string mapLog = " " + map + " (0 100 0) ";
+    const std::string mixedLog = ScratchFile("nav_tool_mixed.log", "bot_brain: map " + map + " crc " + crcText
+        + " ways 0\n" + Repeated("bot_brain: stuck" + mapLog + "pushing 5.0 s to (300 0 0)\n", 3)
+        + Repeated("bot_brain: failed" + mapLog + "-> (9 9 9) jump time after 2.5 s enemy no\n", 4)
+        + Repeated("bot_brain: landed" + mapLog + "-> (9 9 9) jump after 0.5 s enemy no\n", 5)
+        + Repeated("bot_brain: blocked" + mapLog + "-> (9 9 9) strikes 2 for 40 s by func_door\n", 6)
+        + "bot_brain: noway" + mapLog + "to (9 9 9) sent lead\n");
+    CHECK(Run({ "export", g_scratch, map, output, "--log", mixedLog }) == 0);
+    document = Json();
+    CHECK(JsonReader(TextOf(output)).Read(document));
+    std::map<std::string, int> counts;
+    for (const Json &place : document["stuck"].items) {
+        counts[place["kind"].text] += static_cast<int>(place["count"].number);
+    }
+
+    std::vector<NavGame> games;
+    CHECK(ReadNavGames(mixedLog, games, error));
+    SummaryOptions summary;
+    summary.logs = { mixedLog };
+    const std::string table = SummaryText(games, {}, summary);
+    CHECK(counts.size() == PlaceKindCount && counts["stuck"] == 3 && counts["landed"] == 5);
+    for (const auto &[kind, count] : counts) {
+        CHECK(RowOf(table, "lines " + kind) == "lines " + kind + " " + std::to_string(count));
+    }
+
+    CHECK(Run({ "summary", mixedLog }) == 0);
+    CHECK(Run({ "summary", mixedLog, "--against", mixedLog, "--no-slow", "--map", map }) == 0);
+    CHECK(Run({ "summary" }) == 1 && Run({ "summary", mixedLog, "--against" }) == 1);
+    CHECK(Run({ "summary", mixedLog, "--map" }) == 1 && Run({ "summary", mixedLog, "--colour" }) == 1);
+    CHECK(Run({ "summary", report }) == 1 && Run({ "summary", mixedLog, g_scratch + "/no such file" }) == 1);
+    std::remove(mixedLog.c_str());
+
     std::remove(output.c_str());
     std::remove(page.c_str());
     CHECK(fails({}));
@@ -1490,6 +1881,11 @@ int main(int argc, char **argv) {
     TestPage(argv[2]);
     TestLogLines();
     TestLogPlaces();
+    TestLogTails();
+    TestGames();
+    TestSpeed();
+    TestSummary();
+    TestSummaryWarnings();
     TestReport();
     TestCommand(argv[2]);
     if (g_failures != 0) {

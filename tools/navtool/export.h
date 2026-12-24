@@ -48,6 +48,7 @@ struct NavExport {
     std::vector<ExportGoal> goals;
     std::vector<ExportRoute> routes;
     std::vector<NavFinding> findings;
+    // From logs, moves that landed too.
     std::vector<NavPlace> stuck;
 };
 

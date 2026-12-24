@@ -282,6 +282,22 @@ void WriteBreaks(JsonWriter &json, const NavModels &breaks) {
     json.Close(']');
 }
 
+// How long after a jump a player gets up a hop, and how long it flies over a jump:
+// a way over both links takes the rest between them too.
+void WriteLegs(JsonWriter &json, const NavLink &link, const NavAbility &ability) {
+    const float rest = NavGraph::RestSeconds(link, ability);
+    if (rest > 0.0f) {
+        json.Key("rest");
+        json.Exact(rest);
+    }
+
+    const float flight = NavGraph::FlightSeconds(link, ability);
+    if (flight > 0.0f) {
+        json.Key("flight");
+        json.Exact(flight);
+    }
+}
+
 // What a ride takes longer for the lift being where it is when a round begins,
 // and whether a lift then keeps players from where a link leads.
 void WriteLift(JsonWriter &json, const NavGraph &graph, const NavBrushes &brushes, const NavNode &node,
@@ -333,6 +349,7 @@ void WriteLinks(JsonWriter &json, const NavGraph &graph, const NavAbility &abili
             WriteDemand(json, "rise", link.rise);
             WriteDemand(json, "fall", link.fall);
             WriteDemand(json, "span", link.span);
+            WriteLegs(json, link, ability);
             WriteBreaks(json, link.breaks);
             WriteLift(json, graph, brushes, node, link);
             if (link.record >= 0) {
@@ -516,6 +533,7 @@ void WriteRoutes(JsonWriter &json, const NavExport &data) {
 }
 
 void WriteTroubles(JsonWriter &json, const NavExport &data) {
+    constexpr int LostDecimals = 1;
     json.Section("findings");
     json.Open('[');
     for (const NavFinding &finding : data.findings) {
@@ -555,7 +573,9 @@ void WriteTroubles(JsonWriter &json, const NavExport &data) {
         json.Key("count");
         json.Whole(place.count);
         json.Key("detail");
-        json.Text(place.detail);
+        json.Text(PlaceDetail(place));
+        json.Key("seconds");
+        json.Number(place.seconds, LostDecimals);
         json.Close('}');
     }
 
@@ -584,6 +604,7 @@ ExportRoute PlanRoute(const NavGraph &graph, const NavAbility &ability, const st
     // As the search adds it up.
     Vec3 entry = from;
     NavModels broken {};
+    const NavLink *into = nullptr;
     for (const NavStep &step : path) {
         const NavNode &node = graph.Areas()[static_cast<std::size_t>(step.key.area)];
         const NavLink &link = node.links[static_cast<std::size_t>(step.key.link)];
@@ -601,7 +622,12 @@ ExportRoute PlanRoute(const NavGraph &graph, const NavAbility &ability, const st
             waitSeconds = RideWait(mover, link.stop, brushes.Find(mover.model));
         }
 
+        if (into != nullptr) {
+            waitSeconds += NavGraph::RestSeconds(*into, link, ability);
+        }
+
         broken = step.breaks;
+        into = &link;
         route.cost = leaves + waitSeconds + NavGraph::LinkSecondsFrom(node, link, ability);
         entry = link.to;
     }
@@ -615,9 +641,12 @@ ExportRoute PlanRoute(const NavGraph &graph, const NavAbility &ability, const st
 }
 
 std::string WriteNavJson(const NavExport &data) {
-    constexpr std::size_t CrcTextSize = 9;
-    char crc[CrcTextSize];
-    std::snprintf(crc, sizeof(crc), "%08x", static_cast<unsigned int>(data.crc));
+    const auto hexText = [](std::uint32_t value) {
+        constexpr std::size_t HexTextSize = 9;
+        char text[HexTextSize];
+        std::snprintf(text, sizeof(text), "%08x", static_cast<unsigned int>(value));
+        return std::string(text);
+    };
     JsonWriter json;
     json.Open('{');
     json.Section("format");
@@ -627,7 +656,9 @@ std::string WriteNavJson(const NavExport &data) {
     json.Section("map");
     json.Text(data.map);
     json.Section("crc");
-    json.Text(crc);
+    json.Text(hexText(data.crc));
+    json.Section("graph");
+    json.Text(hexText(data.graph->Id()));
     WriteAbility(json, *data.graph, data.ability);
     WriteGeometry(json, data);
     WriteAreas(json, *data.graph);

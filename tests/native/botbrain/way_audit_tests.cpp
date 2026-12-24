@@ -414,11 +414,23 @@ void TestNotWorthIt() {
 
     // The simulated player takes over a second longer from its stand than somebody
     // who comes flying.
-    constexpr float Lower = 75.0f;
+    constexpr float Lower = 60.0f;
     constexpr float WideGap = 130.0f;
     constexpr float FlyingSeconds = 0.1f;
     constexpr float LeapSeconds = 0.65f;
-    const std::vector<TestBox> apart = WayBoxes(Lower, WideGap);
+    std::vector<TestBox> apart = WayBoxes(Lower, WideGap);
+    // The lower platform is too high to climb from below, and walls along both sides
+    // of the way keep the graph's own gap jumps, which lead in other directions, out
+    // of the gap.
+    constexpr float WallAside = 38.0f;
+    constexpr float WallOver = 100.0f;
+    constexpr float WallHalf[2] = { 50.0f, 4.0f };
+    for (const float aside : { -WallAside, WallAside }) {
+        const Vec3 middle = AlongWay(WideGap * 0.5f, aside);
+        apart.push_back({ middle.x - WallHalf[0], middle.y - WallHalf[1], middle.x + WallHalf[0],
+            middle.y + WallHalf[1], WayTop + WallOver, WayTurn });
+    }
+
     CHECK(IsOnly(leap(apart, Lower, WideGap, FlyingSeconds), WayKind::Move, WayVerdict::Refused));
     CHECK(IsOnly(leap(apart, Lower, WideGap, LeapSeconds), WayKind::Move, WayVerdict::Learned));
 

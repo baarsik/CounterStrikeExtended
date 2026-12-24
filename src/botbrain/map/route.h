@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "map/bsp.h"
+#include "map/hops.h"
 #include "map/live.h"
 #include "map/navgraph.h"
 #include "vec3.h"
@@ -32,6 +33,10 @@ struct RouteInput {
     // Who the bot is, for what it tells others.
     int entity = 0;
     int team = 0;
+    // What is left of the last jump's stamina, in milliseconds (the engine's
+    // fuser2), and whether the bot is ducked.
+    float staminaMs = 0.0f;
+    bool ducked = false;
 };
 
 // Where the bot's movement keys took it with one command, and what stood
@@ -74,6 +79,9 @@ struct RouteOutput {
     float yaw = 0.0f;
     // How a special move or a break ended, for the one update in which it did.
     bb_route_event event {};
+    // The next point of the route and the move that leads there, with a path.
+    Vec3 next;
+    NavMove nextMove = NavMove::Walk;
     // Turn the view toward look, at a player's pace.
     bool looks = false;
     Vec3 look;
@@ -94,7 +102,8 @@ struct RouteOutput {
 // pulled tight, and replanned when the goal moves or the bot strays. Walking
 // is left to the bot, which is given a goal ahead on the route; jumps, crouch
 // jumps, gaps, drops, ladders, learned ways, lifts and teleports the route steers
-// through itself, from their takeoff to their landing.
+// through itself, from their takeoff to their landing. Before a jump onto something
+// high the bot steps back, rests its legs and runs up; it tries it twice.
 //
 // Where a breakable stands in the way the route has the bot shoot or cut it
 // from some way off, on its way to it, and then walk on.
@@ -151,6 +160,8 @@ public:
     }
 
 private:
+    static constexpr int NoHopRun = -1;
+
     // What the bot breaks. The times belong to the brush and outlive a plan
     // that leads to it again.
     struct Break {
@@ -175,8 +186,42 @@ private:
         Vec3 to;
     };
 
+    // The bot's time off the ground, in the air or on a ladder, or its last one. This
+    // and Tries are for what the route tells of a move: it decides nothing by them.
+    struct Flight {
+        // It is off the ground, and was seen to leave it.
+        bool open = false;
+        bool seen = false;
+        // The route had it jump. The flight is a try of the move under way.
+        bool asked = false;
+        bool counts = false;
+        bool touched = false;
+        Vec3 tookOff;
+        Vec3 touch;
+        float speed = 0.0f;
+        float rest = 0.0f;
+        float highest = 0.0f;
+        float lowest = 0.0f;
+    };
+
+    // The tries of the move under way: how many, the one to tell of, how high the
+    // move begins and whether it leads up or down.
+    struct Tries {
+        int count = 0;
+        Flight told;
+        float fromZ = 0.0f;
+        bool rises = false;
+        bool falls = false;
+    };
+
     void Plan(const NavGraph &graph, const RouteInput &input, const Bsp *map, const NavLive *live);
     void Advance(const NavGraph &graph, const RouteInput &input, const Bsp *map, const NavLive *live);
+    // Plans again, with the link as one that opens later: nothing failed, but another
+    // way may be better. Where the bot comes back to it meanwhile the link closes: with
+    // no other way the bot would only plan it again and again.
+    void Avoid(const NavKey &key, float time);
+    // Whether the bot has been on a floor under a hop's takeoff for some time.
+    bool StandsUnder(const RouteInput &input, const Vec3 &takeoff);
     // Whether something the way needs broken stands before the point; forgets
     // what is gone.
     static bool IsObstacle(NavWaypoint &waypoint, const NavLive *live);
@@ -211,6 +256,11 @@ private:
     // Has the bot look at what it breaks, go to it and attack it.
     void AimAndAttack(const Breakable &breakable, const RouteInput &input, const Bsp &map, RouteOutput &output);
     void Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live, RouteOutput &output);
+    // Leads the bot over a jump or crouch jump under way, until it stands on top
+    // or fails.
+    void TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live, RouteOutput &output);
+    // Places the hop under way, for a bot that stands from where that is now.
+    void PlaceHop(const NavGraph &graph, const RouteInput &input, const Bsp *map);
     // Leads the bot over a learned way under way, until it lands or fails.
     void TakeWay(const NavGraph &graph, const RouteInput &input, NavLive *live, RouteOutput &output);
     // A ride. What the bot pressed and how long it has been at it belong to the
@@ -371,6 +421,12 @@ private:
     void JumpOff(const NavGraph &graph, const RouteInput &input, NavLive &live, RouteOutput &output);
     // Begins the special move the bot heads for.
     void Begin(float time);
+    // Notes how the bot leaves the ground and comes back to it.
+    void FollowFlight(const RouteInput &input);
+    // Counts the flight under way as a try of the special move under way, if it is.
+    void FollowAttempt();
+    // The try to tell of, with the last flight.
+    Flight ToldTry() const;
     // Reports how the special move under way ended.
     void TellMove(bb_route_event_kind kind, bb_route_cause cause, float time, bb_route_event &event) const;
     // Ends the special move under way and reports it.
@@ -414,6 +470,16 @@ private:
     bool m_special = false;
     float m_specialSince = 0.0f;
     bool m_leftGround = false;
+    // The special move is a jump or crouch jump: where it leads over the map, how
+    // far the bot is on it, and when it was last led.
+    HopPlan m_hop;
+    HopProgress m_hopProgress;
+    float m_hopSeenAt = 0.0f;
+    // The run at the ledge the hop was last placed for, by number.
+    int m_hopRun = NoHopRun;
+    // Since when the bot is under the takeoff of the hop ahead, and when it last was.
+    float m_underSince = 0.0f;
+    float m_underAt = std::numeric_limits<float>::lowest();
     // The special move is a learned way: how far the bot is on it.
     WayProgress m_way;
     // Where and since when it has hardly moved there.
@@ -492,12 +558,22 @@ private:
     float m_searchedAt = std::numeric_limits<float>::lowest();
     // What of the world's brushes the plan knew.
     std::uint32_t m_plannedVersion = 0;
+    // Whether it was for a bot that hostages follow.
+    bool m_plannedEscorts = false;
     // The last update: whether it had the world's live state, the round, when
     // it was (long ago before the first one) and where the bot stood.
     bool m_hasLive = false;
     std::uint32_t m_round = 0;
     float m_updatedAt = std::numeric_limits<float>::lowest();
     Vec3 m_feet;
+    // For Flight: where the bot stood in the update before, whether on the ground and
+    // since when (long ago when nobody saw it land), and whether the route had it jump.
+    Vec3 m_lastFeet;
+    bool m_onGround = true;
+    float m_groundSince = std::numeric_limits<float>::lowest();
+    bool m_askedJump = false;
+    Flight m_flight;
+    Tries m_tries;
 };
 
 } // namespace cse::botbrain

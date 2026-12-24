@@ -3,16 +3,29 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <string>
 
 #include <botbrain/botbrain.h>
 
 #include "bot_brain_adapter.h"
+#include "bot_brain_fire.h"
 #include "bot_brain_grenades.h"
 #include "bot_brain_nav.h"
+#include "bot_brain_senses.h"
+#include "bot_brain_watch.h"
+#include "bot_brain_weapons.h"
 
 namespace {
+
+using cse::botbrain_fire::Attack;
+using cse::botbrain_fire::MayHit;
+using cse::botbrain_watch::BotMover;
+using cse::botbrain_watch::BotSent;
+using cse::botbrain_watch::StallClock;
+using cse::botbrain_watch::StallReset;
+using cse::botbrain_watch::StallRule;
 
 // bot_brain 0 leaves bots to ZBot; 1 sends their commands through the
 // pass-through policy; 2 runs the learned policy of bot_brain_model.
@@ -80,6 +93,14 @@ char g_botBrainLookoutCVarName[] = "bot_brain_lookout";
 char g_botBrainLookoutCVarDefault[] = "1";
 cvar_t cv_bot_brain_lookout = { g_botBrainLookoutCVarName, g_botBrainLookoutCVarDefault, 0, 0.0f, nullptr };
 
+// Whether learned bots buy whatever ZBot does; 0 keeps them to the weapons the
+// policy learned to fight with. Among the server's rules and in its log, as it
+// changes what a game is like.
+char g_botBrainAnyWeaponCVarName[] = "bot_brain_any_weapon";
+char g_botBrainAnyWeaponCVarDefault[] = "0";
+cvar_t cv_bot_brain_any_weapon = { g_botBrainAnyWeaponCVarName, g_botBrainAnyWeaponCVarDefault, FCVAR_SERVER, 0.0f,
+    nullptr };
+
 // Learned bots record their decisions, and what came of them, for learning
 // from play (tools/botbrain_rl.py) while this holds a path prefix: each map
 // writes <prefix><map>-<n>.bbroll. Empty records nothing.
@@ -131,9 +152,9 @@ struct BrainSlot {
     // Turning from a wall to the lookout's point.
     bool watching = false;
     // When the bot began to wait for its team before a retake, or -1, and
-    // whether it waits now.
+    // whether it waits now, for its team or for hostages that follow it.
     float retakeSince = -1.0f;
-    bool waitsForRetake = false;
+    bool waitsForTeam = false;
     // When the bot last saw each player, by entity index, while recording.
     std::array<float, MAX_CLIENTS + 1> sawAt {};
     // The bot stands still, pressing nothing, far from its goal since
@@ -171,6 +192,20 @@ struct BrainSlot {
     // The bomb role the coordinator gave the bot, and when.
     BombRole bombRole = BombRole::None;
     float bombRoleTime = 0.0f;
+    // What the bot does about the hostages (a bb_hostage_role), which hostage it
+    // fetches, where it is sent, and when ZBot was last told.
+    int errand = BB_HOSTAGE_ROLE_NONE;
+    int errandHostage = 0;
+    bool errandSent = false;
+    Vector errandGoal;
+    float errandTime = 0.0f;
+    // Since when it talks to the hostage, or -1, until when it does not try
+    // again, and when it last pressed use, or -1.
+    float talkSince = -1.0f;
+    float talkPausedUntil = 0.0f;
+    float pressedAt = -1.0f;
+    // Whether it waits for hostages that follow it.
+    bool waitsForHostages = false;
     // For a sniper's scope: how fast the policy has turned its view lately,
     // in degrees per second, how long the bot has stood or crept and how
     // long it has run, and the pause it takes before scoping in.
@@ -183,6 +218,13 @@ struct BrainSlot {
     // When the brain's next command is due, on its own clock.
     bool hasCommandClock = false;
     float nextCommandTime = 0.0f;
+    // For the log alone, which nothing here goes by: the clock of the rule that
+    // moves on a bot that stands, who chose where the bot is sent, where that is, a
+    // feet position, and whether there is no way there.
+    StallClock stall;
+    BotSent sent = BotSent::Nowhere;
+    Vector destination;
+    bool noWay = false;
 };
 
 // Indexed by entity index; index 0 is the world and stays empty.
@@ -195,8 +237,13 @@ std::string g_modelPath;
 // loaded for; null when they play g_model.
 bb_model *g_modelT = nullptr;
 std::string g_modelTPath;
+// Checksums of their files, 0 for none, for the log.
+uint32_t g_modelId = 0;
+uint32_t g_modelTId = 0;
 // The mode the world and model could not serve, reported once per map.
 int g_reportedMode = BotBrainOff;
+// Whether g_world knows the map, without which no learned policy runs.
+bool g_worldHasMap = false;
 bb_recorder *g_recorder = nullptr;
 // The coordinators of the terrorists and the counter-terrorists, when the map
 // has a coordinator file, and when they last heard where everyone is.
@@ -208,6 +255,9 @@ float g_liveSince = -1.0f;
 // rollout files this server has written.
 std::string g_rolloutPrefix;
 int g_rolloutFiles = 0;
+// The primaries each bot tried to buy since it spawned, by entity index: a bit
+// for each index into LearnedPrimaries.
+std::array<uint32_t, MAX_CLIENTS + 1> g_triedPrimaries {};
 
 // A file from the game's search paths, freed with the object.
 class GameFile {
@@ -240,6 +290,17 @@ private:
 
 bb_vec3 ToVec3(const Vector &value) {
     return { value.x, value.y, value.z };
+}
+
+// Ends what the bot does about the hostages.
+void ForgetErrand(BrainSlot &slot) {
+    slot.errand = BB_HOSTAGE_ROLE_NONE;
+    slot.errandHostage = 0;
+    slot.errandSent = false;
+    slot.talkSince = -1.0f;
+    slot.talkPausedUntil = 0.0f;
+    slot.pressedAt = -1.0f;
+    slot.waitsForHostages = false;
 }
 
 void ReleaseSlot(BrainSlot &slot) {
@@ -298,6 +359,9 @@ bb_player_state DescribePlayer(CBasePlayer *player) {
 
     if (player->IsAlive()) {
         state.flags |= BB_PLAYER_ALIVE;
+        if (BotBrainSenses_Blind(player)) {
+            state.flags |= BB_PLAYER_BLIND;
+        }
     }
 
     if (player->pev->flags & FL_ONGROUND) {
@@ -416,8 +480,9 @@ bool UpdateRoute(BrainSlot &slot, CBot *bot, const bb_player_state &self, const 
     movement.flags = BotBrainNav_MovementFlags(csBot, slot.lastCommand);
     // The freeze period leaves players a speed of 1, at which no gap can be
     // jumped and any detour looks long; the way is for when it is over.
-    const bool frozen = (movement.flags & BB_MOVEMENT_FROZEN) != 0;
+    const bool frozen = CSGameRules()->IsFreezePeriod();
     movement.max_speed = bot->pev->maxspeed > 0.0f && !frozen ? bot->pev->maxspeed : DefaultRunSpeed;
+    movement.stamina_ms = bot->pev->fuser2;
     bb_route_result result {};
     if (bb_route_update(slot.route, &self, &movement, gpGlobals->time, reach, &result) != BB_OK) {
         return false;
@@ -464,13 +529,32 @@ bool LooksForLead(const BrainSlot &slot) {
         || (since >= RetrySeconds && !steers);
 }
 
+// Notes for the log where the bot is sent and whether its route, which has just looked
+// for a way there, found none. A climb or a ride that goes on without a way says
+// nothing about it.
+void NoteWay(BrainSlot &slot, CBot *bot, BotSent sent, const Vector &destination, bool leads) {
+    slot.sent = sent;
+    slot.destination = destination;
+    slot.noWay = !leads && slot.routeResult.flags == 0 && slot.route != nullptr && cv_bot_brain_nav.value != 0.0f;
+    // Every Counter-Strike bot is a CCSBot.
+    BotBrainNav_Way(static_cast<CCSBot *>(bot), sent, destination, !slot.noWay);
+}
+
 // Leads the bot where the coordinator sends it, as RouteGoal does.
 bool FollowLead(BrainSlot &slot, CBot *bot, const bb_player_state &self, float reach, Vector &point) {
+    const BotSent sent = slot.bombRole == BombRole::Fetch ? BotSent::Bomb
+        : slot.errand != BB_HOSTAGE_ROLE_NONE             ? BotSent::Hostage
+                                                          : BotSent::Lead;
     if (!LooksForLead(slot)) {
+        // Led in vain a moment ago.
+        slot.sent = slot.led ? sent : BotSent::Nowhere;
+        slot.destination = slot.ledDestination;
+        slot.noWay = slot.led && slot.route != nullptr && cv_bot_brain_nav.value != 0.0f;
         return false;
     }
 
     const bool leads = RouteGoal(slot, bot, self, slot.ledDestination, reach, point);
+    NoteWay(slot, bot, sent, slot.ledDestination, leads);
     // A climb or a ride goes on without a way there, and says nothing about it.
     // Nor does one command without a way: a route whose move has just failed
     // plans again at the next.
@@ -479,6 +563,14 @@ bool FollowLead(BrainSlot &slot, CBot *bot, const bb_player_state &self, float r
     slot.leadMissed = missed;
     slot.vainDestination = slot.ledDestination;
     slot.vainTime = gpGlobals->time;
+    return leads;
+}
+
+// Leads the bot to the end of ZBot's path, as RouteGoal does.
+bool FollowPathEnd(BrainSlot &slot, CCSBot *bot, const bb_player_state &self, float reach, Vector &point) {
+    const Vector end = bot->GetPathEndpoint();
+    const bool leads = RouteGoal(slot, bot, self, end, reach, point);
+    NoteWay(slot, bot, BotSent::ZBot, end, leads);
     return leads;
 }
 
@@ -531,7 +623,7 @@ float EaseTurn(float from, float to, float seconds) {
 // in, as players flick to an angle and settle on it, and then the policy
 // looks again. Turned whenever no enemy was in sight, bots placed their
 // crosshair worse than the policy did. team is what the bot's team knows,
-// or null.
+// or null. A blind bot is not turned.
 // Returns the parts of the command replaced.
 uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *players, uint32_t count, uint32_t self,
     const bb_coordinator *team, float seconds, usercmd_t &cmd) {
@@ -540,7 +632,7 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
     if (cv_bot_brain_lookout.value == 0.0f || slot.route == nullptr || !slot.hasView
         || (slot.routeResult.flags & (BB_ROUTE_AIM | BB_ROUTE_LOOK)) != 0 || bot->IsAttacking()
         || bot->GetTimeSinceLastSawEnemy() < QuietSeconds || bot->IsUsingKnife() || bot->IsOnLadder()
-        || CSGameRules()->IsFreezePeriod()) {
+        || CSGameRules()->IsFreezePeriod() || BotBrainSenses_Blind(bot)) {
         slot.watching = false;
         return 0;
     }
@@ -575,6 +667,17 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
     constexpr float SettledDegrees = 5.0f;
     slot.watching = std::fabs(NormalizeAngle(wantYaw - angles.y)) > SettledDegrees;
     return BB_PART_VIEW;
+}
+
+// Tells the lookout of a blind bot's route that it sees nothing, whatever moves
+// the bot meanwhile: else the place it last looked at would count as checked
+// once the flash is over. WatchAngles does not ask the lookout of a blind bot.
+void RestBlindLookout(const BrainSlot &slot, const CCSBot *bot, const bb_player_state *players, uint32_t count,
+    uint32_t self) {
+    if (BotBrainSenses_Blind(bot)) {
+        bb_vec3 nothing {};
+        bb_route_lookout(slot.route, players, count, self, nullptr, gpGlobals->time, &nothing);
+    }
 }
 
 void StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd);
@@ -640,7 +743,7 @@ bb_intent DescribeIntent(BrainSlot &slot, CBot *bot, const bb_player_state &self
         slot.hasGoal = true;
         slot.goal = point;
         slot.goalTime = now;
-    } else if (pathLength > 0 && RouteGoal(slot, bot, self, csBot->GetPathEndpoint(), reach, point)) {
+    } else if (pathLength > 0 && FollowPathEnd(slot, csBot, self, reach, point)) {
         // ZBot gives up a path when its bot enters no new area for five
         // seconds; the bot keeps to its own way instead, which plans again
         // when the bot strays.
@@ -755,23 +858,81 @@ bool LateToDefuse(CCSBot *bot, const BrainSlot &slot) {
     return manager->GetBombTimeLeft() < slot.pathEndDistance / PolicyPace + defuse + SlackSeconds;
 }
 
+// The last units of a way that the policy, which picks its own spot in its goal's
+// region, is not left to walk.
+constexpr float LastStretch = 600.0f;
+
+// Whether the bots play for hostages; without that nothing of the errand happens.
+bool IsHostageMap() {
+    const CCSBotManager *manager = TheCSBots();
+    return manager != nullptr && manager->GetScenario() == CCSBotManager::SCENARIO_RESCUE_HOSTAGES;
+}
+
+// The living hostage with this entity index, or null.
+CHostage *FindHostage(int index) {
+    if (index <= 0 || index >= gpGlobals->maxEntities) {
+        return nullptr;
+    }
+
+    CBaseEntity *entity = nullptr;
+    while ((entity = UTIL_FindEntityByClassname(entity, "hostage_entity")) != nullptr) {
+        if (entity->entindex() == index) {
+            return entity->pev->deadflag == DEAD_NO ? static_cast<CHostage *>(entity) : nullptr;
+        }
+    }
+
+    return nullptr;
+}
+
+// The hostage the bot fetches while it still is there to be fetched, or null.
+CHostage *HostageToFetch(const BrainSlot &slot) {
+    CHostage *hostage = slot.errand == BB_HOSTAGE_ROLE_FETCH ? FindHostage(slot.errandHostage) : nullptr;
+    return hostage != nullptr && !hostage->IsFollowingSomeone() ? hostage : nullptr;
+}
+
+// Whether a fight, or a flash, takes the bot's mind off the hostages: then nothing
+// of the errand moves it, turns it or presses its keys.
+bool ForgetsHostages(CCSBot *bot) {
+    constexpr float ErrandQuietSeconds = 1.0f;
+    return bot->IsAttacking() || bot->GetTimeSinceLastSawEnemy() < ErrandQuietSeconds || BotBrainSenses_Blind(bot);
+}
+
+// Whether the bot is on the last stretch to the hostage it fetches, or into the
+// rescue zone: the hostages have to get in there after it.
+bool ErrandLastStretch(CCSBot *bot, const BrainSlot &slot) {
+    // Half again a player's width.
+    constexpr float ZoneArrived = 48.0f;
+    if (slot.errand == BB_HOSTAGE_ROLE_NONE || slot.pathEndDistance < 0.0f || slot.pathEndDistance >= LastStretch
+        || ForgetsHostages(bot)) {
+        return false;
+    }
+
+    return slot.errand == BB_HOSTAGE_ROLE_RESCUE ? slot.pathEndDistance > ZoneArrived
+                                                 : HostageToFetch(slot) != nullptr;
+}
+
+// Whether the bot runs that stretch along its own route.
+bool RunsErrand(CCSBot *bot, const BrainSlot &slot) {
+    return (slot.routeResult.flags & BB_ROUTE_PATH) != 0 && ErrandLastStretch(bot, slot);
+}
+
 // ZBot plants only inside the bomb zone, defuses only beside the bomb and
 // picks a dropped bomb up only by walking over it, but the policy picks its
 // own spot in its goal's region, which can stop short of each: sent for a
 // dropped bomb, learned bots never picked it up, ambling toward it and
 // stopping in its region. On the last stretch of a path to plant or to
 // defuse, all the way to a dropped bomb the coordinator sent the bot for, on
-// the way to a defuse that would come too late at the policy's pace, and on
-// the run from a bomb about to blow, ZBot moves the bot; the policy keeps
-// looking where it looks.
+// the way to a defuse that would come too late at the policy's pace, on the
+// last stretch to a hostage or into the rescue zone, and on the run from a bomb
+// about to blow, ZBot moves the bot; the policy keeps looking where it looks.
 bool ZBotFinishesTask(CCSBot *bot, const BrainSlot &slot) {
-    constexpr float LastStretch = 600.0f;
     const CCSBot::TaskType task = bot->GetTask();
     const bool planting = task == CCSBot::PLANT_BOMB && bot->IsCarryingBomb();
     const bool defusing = task == CCSBot::DEFUSE_BOMB;
     const bool fetching = slot.bombRole == BombRole::Fetch;
     const bool lastStretch = slot.pathEndDistance >= 0.0f && slot.pathEndDistance < LastStretch;
-    return ((planting || defusing) && lastStretch) || fetching || LateToDefuse(bot, slot) || bot->IsEscapingFromBomb();
+    return ((planting || defusing) && lastStretch) || fetching || LateToDefuse(bot, slot) || bot->IsEscapingFromBomb()
+        || ErrandLastStretch(bot, slot);
 }
 
 // A counter-terrorist who could not reach the bomb and defuse it before it
@@ -910,27 +1071,95 @@ void ChooseWeapon(CCSBot *bot, const BrainSlot &slot) {
     }
 }
 
+// How far an attack goes that may hit somebody by mistake.
+float AttackRange(CCSBot *bot) {
+    constexpr float ShotRange = 8192.0f;
+    // A slash goes 48 units and hits with a hull that is up to 29 from its middle to a
+    // corner; and somebody about to step into it.
+    constexpr float SlashRange = 80.0f;
+    return bot->IsUsingKnife() ? SlashRange : ShotRange;
+}
+
+// Whether nothing but people and glass is between a gun and somebody's middle or head.
+bool InReachOfShots(CCSBot *bot, const Vector &gun, CBaseEntity *target) {
+    constexpr float MiddleShare = 0.5f;
+    constexpr float HeadShare = 0.9f;
+    for (const float share : { MiddleShare, HeadShare }) {
+        const Vector aim = target->pev->origin + Vector(0.0f, 0.0f, target->pev->maxs.z * share);
+        TraceResult result {};
+        UTIL_TraceLine(gun, aim, ignore_monsters, ignore_glass, bot->edict(), &result);
+        if (result.flFraction == 1.0f) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Whether an attack with this view may hit a hostage: the policy knows nothing of
+// them, and bots shot those that followed them. One behind the player that the shot
+// hits first does not count.
+bool HostageInLineOfFire(CCSBot *bot, const Vector &view) {
+    if (!IsHostageMap()) {
+        return false;
+    }
+
+    Vector forward;
+    UTIL_MakeVectorsPrivate(view + bot->pev->punchangle, forward, nullptr, nullptr);
+    const Vector gun = bot->GetGunPosition();
+    const float range = AttackRange(bot);
+    TraceResult result {};
+    UTIL_TraceLine(gun, gun + forward * range, dont_ignore_monsters, ignore_glass, bot->edict(), &result);
+    CBaseEntity *hit = result.flFraction < 1.0f ? CBaseEntity::Instance(result.pHit) : nullptr;
+    const float reach = hit != nullptr && hit->IsPlayer() ? result.flFraction * range : range;
+    const Attack attack = bot->IsUsingKnife() ? Attack::Knife : Attack::Shot;
+    CBaseEntity *entity = nullptr;
+    while ((entity = UTIL_FindEntityByClassname(entity, "hostage_entity")) != nullptr) {
+        const Vector low = entity->pev->origin + entity->pev->mins;
+        const Vector high = entity->pev->origin + entity->pev->maxs;
+        if (entity->pev->deadflag == DEAD_NO
+            && MayHit(attack, ToVec3(gun), ToVec3(forward), reach, ToVec3(low), ToVec3(high))
+            && InReachOfShots(bot, gun, entity)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // The policy fires at enemies it sees itself (the bot brain library holds
-// fire with none in sight now or a moment ago), never through a teammate.
+// fire with none in sight now or a moment ago), never through a teammate or a
+// hostage.
 // Waiting for the enemy ZBot engages held bots that saw an enemy for ZBot's
 // reaction time, and bots whose ZBot engaged another enemy did not fire at
 // all. The second attack button is the one zbotButtons holds, ZBot's or the
 // sniper scope's: players in the demos press it to zoom, to fit a silencer
 // or to stab, and the policy cannot tell those apart.
 // A sniper fires when ZBot does: zoomed for the range and on target, and a
-// grenade ZBot holds out flies when ZBot throws it.
-// pev->v_angle must already hold the command's view.
-int DisciplinedButtons(CCSBot *bot, int buttons, int zbotButtons) {
+// grenade ZBot holds out flies when ZBot throws it. ZBot fires some of its
+// shots blind; a blinded sniper does not. The grenade's trigger stays ZBot's
+// even then, as letting go of it throws. No attack of a knife, ZBot's stab among
+// them, goes at a hostage; with a shield the second button only raises that.
+// view is where the command looks. The check for teammates is ZBot's, and goes by
+// pev->v_angle, which still holds the view of the command before.
+int DisciplinedButtons(CCSBot *bot, const Vector &view, int buttons, int zbotButtons) {
     buttons = (buttons & ~IN_ATTACK2) | (zbotButtons & IN_ATTACK2);
-    if (bot->IsUsingSniperRifle() || bot->IsUsingGrenade()) {
-        return (buttons & ~IN_ATTACK) | (zbotButtons & IN_ATTACK);
-    }
-
-    if ((buttons & IN_ATTACK) != 0 && bot->IsFriendInLineOfFire()) {
+    if (bot->IsUsingSniperRifle() && BotBrainSenses_Blind(bot)) {
         return buttons & ~IN_ATTACK;
     }
 
-    return buttons;
+    if (bot->IsUsingGrenade()) {
+        return (buttons & ~IN_ATTACK) | (zbotButtons & IN_ATTACK);
+    }
+
+    if (bot->IsUsingSniperRifle()) {
+        buttons = (buttons & ~IN_ATTACK) | (zbotButtons & IN_ATTACK);
+    } else if ((buttons & IN_ATTACK) != 0 && bot->IsFriendInLineOfFire()) {
+        buttons &= ~IN_ATTACK;
+    }
+
+    const int attacks = bot->IsUsingKnife() && !bot->HasShield() ? IN_ATTACK | IN_ATTACK2 : IN_ATTACK;
+    return (buttons & attacks) != 0 && HostageInLineOfFire(bot, view) ? buttons & ~attacks : buttons;
 }
 
 // Players hold angles with a sniper rifle scoped: in de_dust2 demos, AWP
@@ -1019,23 +1248,19 @@ bool RouteRides(const BrainSlot &slot) {
 // ZBot when that runs it outright. ZBot's tasks come after: its shots at a
 // grate do not reach the game, and it would stand before one, and it knows
 // nothing of lifts. A bot that plants, defuses or runs from the bomb waits for
-// nobody, though.
+// nobody, though; one that runs its own route to a dropped bomb or to a hostage
+// takes its turn.
 bool RouteHolds(CCSBot *bot, const BrainSlot &slot) {
     const bool waits = (slot.routeResult.flags & BB_ROUTE_WAIT) != 0;
-    return RouteBreaks(slot) || RouteRides(slot)
-        || (waits && (slot.bombRole == BombRole::Fetch || !ZBotFinishesTask(bot, slot)));
+    const bool runsRoute = slot.bombRole == BombRole::Fetch || RunsErrand(bot, slot);
+    return RouteBreaks(slot) || RouteRides(slot) || (waits && (runsRoute || !ZBotFinishesTask(bot, slot)));
 }
 
-// Turns the bot to where its route has it look, as players do. Returns the
-// parts of the command replaced.
-uint32_t LookAlongRoute(BrainSlot &slot, const CBot *bot, float seconds, usercmd_t &cmd) {
+// Turns the bot toward a point, as players do. Returns the parts of the command
+// replaced.
+uint32_t TurnToward(BrainSlot &slot, const CBot *bot, const Vector &point, float seconds, usercmd_t &cmd) {
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
-    if ((slot.routeResult.flags & BB_ROUTE_LOOK) == 0) {
-        return 0;
-    }
-
-    const bb_vec3 &look = slot.routeResult.look;
-    const Vector toward = Vector(look.x, look.y, look.z) - (bot->pev->origin + bot->pev->view_ofs);
+    const Vector toward = point - (bot->pev->origin + bot->pev->view_ofs);
     const float wantYaw = std::atan2(toward.y, toward.x) * RadiansToDegrees;
     // A positive pitch looks down.
     const float wantPitch = -std::atan2(toward.z, toward.Make2D().Length()) * RadiansToDegrees;
@@ -1043,6 +1268,17 @@ uint32_t LookAlongRoute(BrainSlot &slot, const CBot *bot, float seconds, usercmd
     TurnView(Vector(EaseTurn(view.x, wantPitch, seconds), EaseTurn(view.y, wantYaw, seconds), 0.0f), cmd);
     slot.watching = false;
     return BB_PART_VIEW;
+}
+
+// Turns the bot to where its route has it look. Returns the parts of the command
+// replaced.
+uint32_t LookAlongRoute(BrainSlot &slot, const CBot *bot, float seconds, usercmd_t &cmd) {
+    if ((slot.routeResult.flags & BB_ROUTE_LOOK) == 0) {
+        return 0;
+    }
+
+    const bb_vec3 &look = slot.routeResult.look;
+    return TurnToward(slot, bot, Vector(look.x, look.y, look.z), seconds, cmd);
 }
 
 // Has a bot that has just got off a ladder, looking up or down it, look ahead
@@ -1099,9 +1335,6 @@ void WeaponForBreaking(CCSBot *bot, const BrainSlot &slot) {
 // hits first: that is about to go. pev->v_angle must already hold the
 // command's view.
 bool TeammateInLineOfFire(CCSBot *bot) {
-    constexpr float ShotRange = 8192.0f;
-    // A slash's reach, and a teammate about to step into it.
-    constexpr float SlashRange = 80.0f;
     // The breakable, and what is behind it.
     constexpr int Traces = 2;
     if (CSGameRules()->IsFreeForAll()) {
@@ -1111,7 +1344,7 @@ bool TeammateInLineOfFire(CCSBot *bot) {
     Vector forward;
     UTIL_MakeVectorsPrivate(bot->pev->v_angle + bot->pev->punchangle, forward, nullptr, nullptr);
     Vector start = bot->GetGunPosition();
-    const Vector end = start + forward * (bot->IsUsingKnife() ? SlashRange : ShotRange);
+    const Vector end = start + forward * AttackRange(bot);
     edict_t *ignored = bot->edict();
     for (int trace = 0; trace < Traces; trace++) {
         TraceResult result;
@@ -1161,8 +1394,8 @@ bool HostageTakesUse(CCSBot *bot, const Vector &view) {
 }
 
 // The buttons of a bot that its route has. One that breaks what is in its way
-// attacks when its route says so, but never through a teammate, and remembers
-// for the route that one kept it from it. One by a lift uses nothing but that
+// attacks when its route says so, but never through a teammate or a hostage, and
+// remembers for the route that one kept it from it. One by a lift uses nothing but that
 // lift's button; view is where it looks.
 int RouteButtons(BrainSlot &slot, CCSBot *bot, const Vector &view, int buttons) {
     if (RouteRides(slot)) {
@@ -1181,7 +1414,7 @@ int RouteButtons(BrainSlot &slot, CCSBot *bot, const Vector &view, int buttons) 
     }
 
     bot->pev->v_angle = view;
-    slot.lastCommand.noShot = TeammateInLineOfFire(bot);
+    slot.lastCommand.noShot = TeammateInLineOfFire(bot) || HostageInLineOfFire(bot, view);
     return slot.lastCommand.noShot ? buttons : buttons | IN_ATTACK;
 }
 
@@ -1209,9 +1442,14 @@ void SetMoveKeys(usercmd_t &cmd) {
 
 // Gives cmd, which looks where the policy looks, ZBot's movement: its move
 // values turned from ZBot's view into the policy's, and its jump and duck. On a
-// ladder the view decides where a bot climbs, so there it gets ZBot's too.
+// ladder the view decides where a bot climbs, so there it gets ZBot's too. ZBot
+// staggers about at random while blind; a blind bot keeps the policy's movement.
 // Returns the parts of the command replaced.
 uint32_t MoveLikeZBot(CBot *bot, const usercmd_t &zbot, usercmd_t &cmd) {
+    if (BotBrainSenses_Blind(bot)) {
+        return 0;
+    }
+
     constexpr float DegreesToRadians = static_cast<float>(M_PI) / 180.0f;
     const float turn = static_cast<float>(NormalizeAngle(zbot.viewangles.y - cmd.viewangles.y)) * DegreesToRadians;
     const float cosine = std::cos(turn);
@@ -1286,7 +1524,10 @@ void StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd) {
 // units off, bots ran at full speed 31 per cent of the time and stood or
 // crept 24 per cent. A bot hurries while it has seen no enemy for a while,
 // does not fight or wait for a ladder or a lift, has far to go and its threats say enemies
-// seldom show up where it stands and a few seconds along its way.
+// seldom show up where it stands and a few seconds along its way. Without threats to
+// go by, one that is after the hostages hurries everywhere: the policy, on a map unlike
+// those it learned from, cut a bend beside a pit and fell in, and pushed at a yard's
+// walls for half a minute with its way round the corner.
 bool Hurries(const BrainSlot &slot, const CCSBot *bot) {
     constexpr float QuietSeconds = 3.0f;
     constexpr float FarDistance = 600.0f;
@@ -1302,7 +1543,11 @@ bool Hurries(const BrainSlot &slot, const CCSBot *bot) {
     const int team = bot->m_iTeam == TERRORIST ? BB_TEAM_TERRORIST : BB_TEAM_CT;
     const float here = bb_world_threat_rate(g_world, team, ToVec3(bot->pev->origin));
     const float ahead = bb_world_threat_rate(g_world, team, ToVec3(slot.goal));
-    return here >= 0.0f && ahead >= 0.0f && here < QuietRate && ahead < QuietRate;
+    if (here < 0.0f || ahead < 0.0f) {
+        return slot.errand != BB_HOSTAGE_ROLE_NONE;
+    }
+
+    return here < QuietRate && ahead < QuietRate;
 }
 
 void Reward(CBasePlayer *player, float reward);
@@ -1357,15 +1602,227 @@ uint32_t RunWhenHurrying(const BrainSlot &slot, CCSBot *bot, float seconds, user
     return parts;
 }
 
+// Whether there is no ground this far along a player's way, or so far down that the
+// fall hurts.
+bool IsPitAhead(CBasePlayer *player, const Vector2D &way, float distance) {
+    // A fall of 210 units hurts nobody.
+    constexpr float SafeFall = 210.0f;
+    // So a slope or a stair down begins no lower than its end.
+    constexpr float StepUp = 18.0f;
+    const int hull = (player->pev->flags & FL_DUCKING) != 0 ? head_hull : human_hull;
+    const Vector start = player->pev->origin + Vector(0.0f, 0.0f, StepUp);
+    TraceResult ahead {};
+    UTIL_TraceHull(start, start + Vector(way.x, way.y, 0.0f) * distance, ignore_monsters, hull, player->edict(),
+        &ahead);
+    if (ahead.fStartSolid || ahead.fAllSolid || ahead.flFraction < 1.0f) {
+        return false;
+    }
+
+    TraceResult down {};
+    UTIL_TraceHull(ahead.vecEndPos, ahead.vecEndPos - Vector(0.0f, 0.0f, StepUp + SafeFall), ignore_monsters, hull,
+        player->edict(), &down);
+    return !down.fStartSolid && !down.fAllSolid && down.flFraction >= 1.0f;
+}
+
+// Whether a player that goes this way is about to leave the ground over a pit.
+bool LeadsIntoPit(CBasePlayer *player, const Vector2D &way) {
+    // A quarter of a second's run, in which a player turns or stops. Half of it is
+    // looked at too: beyond the gap beside a bridge's end lies the bridge.
+    constexpr float EdgeReach = 64.0f;
+    return IsPitAhead(player, way, EdgeReach) || IsPitAhead(player, way, EdgeReach * 0.5f);
+}
+
+Vector2D WayOf(float yaw) {
+    constexpr float DegreesToRadians = static_cast<float>(M_PI) / 180.0f;
+    return Vector2D(std::cos(yaw * DegreesToRadians), std::sin(yaw * DegreesToRadians));
+}
+
+// The policy knows no pits: on its way to a bridge a bot cut the bend and fell 500
+// units, once a round on cs_siege. Where its keys, those that lead it around a
+// teammate, or its own speed take it over such an edge, it follows its route, or the
+// way nearest that with ground to it, and brakes against its speed as players do. Without
+// a route it follows ZBot. Bomb maps are left as they were. Returns the parts of the
+// command replaced.
+uint32_t KeepOffEdge(const BrainSlot &slot, CBot *bot, const usercmd_t &zbotCommand, usercmd_t &cmd) {
+    constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
+    // Slower than this a player stops within a few units.
+    constexpr float DriftSpeed = 60.0f;
+    if (!IsHostageMap() || (bot->pev->flags & FL_ONGROUND) == 0 || bot->IsOnLadder()) {
+        return 0;
+    }
+
+    const float keys = std::sqrt(cmd.forwardmove * cmd.forwardmove + cmd.sidemove * cmd.sidemove);
+    const float keysYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
+    const Vector2D velocity = bot->pev->velocity.Make2D();
+    const float drift = velocity.Length();
+    const bool slides = drift > DriftSpeed && LeadsIntoPit(bot, velocity / drift);
+    if (!slides && (keys <= 0.0f || !LeadsIntoPit(bot, WayOf(keysYaw)))) {
+        return 0;
+    }
+
+    if ((slot.routeResult.flags & BB_ROUTE_PATH) == 0) {
+        return MoveLikeZBot(bot, zbotCommand, cmd);
+    }
+
+    const float speed = bot->pev->maxspeed;
+    for (const float off : { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f }) {
+        const Vector2D way = WayOf(slot.routeResult.path_yaw + off);
+        if (!LeadsIntoPit(bot, way)) {
+            const Vector2D push = slides ? way * speed - velocity : way;
+            MoveToward(std::atan2(push.y, push.x) * RadiansToDegrees, speed, cmd);
+            return BB_PART_MOVE;
+        }
+    }
+
+    return 0;
+}
+
 // ZBot keeps moving a blocked bot at least this long, so it clears the obstacle.
 constexpr float ZBotMoveSeconds = 1.0f;
+
+// Whether the bot's route moves it through a jump, a climb or another move of its
+// own. Only what the route walks may be in somebody's way.
+bool RouteTakesMove(const BrainSlot &slot) {
+    return (slot.routeResult.flags & (BB_ROUTE_STEER | BB_ROUTE_WALK)) == BB_ROUTE_STEER;
+}
+
+// Where a bot that talks to a hostage looks: at its face, three quarters up its 62
+// units. From right beside it its middle is still within 45 degrees of that.
+Vector FaceOf(const CHostage *hostage) {
+    constexpr float TalkHeight = 46.0f;
+    return hostage->pev->origin + Vector(0.0f, 0.0f, TalkHeight);
+}
+
+// Whether the bot stands beside the hostage it fetches and has it follow now. ZBot
+// presses use only once the view, which is the policy's, points at the hostage, and
+// waits for that without an end. Where it does not come about the bot stops trying
+// for a while, and its route moves it meanwhile.
+bool TalksToHostage(CCSBot *bot, BrainSlot &slot) {
+    // The use key's 64 units, less the 14 ZBot leaves to be sure.
+    constexpr float TalkReach = 50.0f;
+    constexpr float TalkSeconds = 5.0f;
+    constexpr float TalkPauseSeconds = 3.0f;
+    const float now = gpGlobals->time;
+    CHostage *hostage = HostageToFetch(slot);
+    bool talks = hostage != nullptr && now >= slot.talkPausedUntil && !ForgetsHostages(bot)
+        && (bot->pev->flags & FL_ONGROUND) != 0 && !bot->IsOnLadder() && !RouteTakesMove(slot) && !ZBotRunsBot(bot)
+        && !BotBrainGrenades_Throwing(bot);
+    if (talks) {
+        const Vector &origin = bot->pev->origin;
+        const Vector &lo = hostage->pev->absmin;
+        const Vector &hi = hostage->pev->absmax;
+        const Vector nearest(std::clamp(origin.x, lo.x, hi.x), std::clamp(origin.y, lo.y, hi.y),
+            std::clamp(origin.z, lo.z, hi.z));
+        talks = (nearest - origin).Length() <= TalkReach && bot->FVisible(hostage);
+    }
+
+    if (!talks) {
+        slot.talkSince = -1.0f;
+        return false;
+    }
+
+    if (slot.talkSince < 0.0f) {
+        slot.talkSince = now;
+        BotBrainNav_Errand(bot, "talk");
+    } else if (now - slot.talkSince >= TalkSeconds) {
+        slot.talkSince = -1.0f;
+        slot.talkPausedUntil = now + TalkPauseSeconds;
+        BotBrainNav_Errand(bot, "gives-up-talking");
+        return false;
+    }
+
+    return true;
+}
+
+// Has the bot stand and turn to the hostage it talks to. Returns the parts of the
+// command replaced.
+uint32_t TalkToHostage(BrainSlot &slot, const CCSBot *bot, float seconds, usercmd_t &cmd) {
+    slot.blocked = false;
+    slot.stalled = false;
+    slot.zbotMoves = false;
+    slot.routeMoves = false;
+    cmd.forwardmove = 0.0f;
+    cmd.sidemove = 0.0f;
+    cmd.upmove = 0.0f;
+    cmd.buttons = static_cast<unsigned short>(cmd.buttons & ~(IN_JUMP | IN_DUCK));
+    const CHostage *hostage = HostageToFetch(slot);
+    if (hostage != nullptr) {
+        TurnToward(slot, bot, FaceOf(hostage), seconds, cmd);
+    }
+
+    return BB_PART_VIEW | BB_PART_MOVE | BB_PART_FIRE | BB_PART_BUTTONS;
+}
+
+// The hostage a press of the use key goes to with this view: the one nearest its
+// middle, not over 45 degrees off, within the key's reach. Null for none.
+CHostage *HostageForUse(const CCSBot *bot, const Vector &view) {
+    Vector forward;
+    UTIL_MakeVectorsPrivate(view, forward, nullptr, nullptr);
+    const Vector eye = bot->pev->origin + bot->pev->view_ofs;
+    float best = static_cast<float>(VIEW_FIELD_NARROW);
+    CHostage *chosen = nullptr;
+    CBaseEntity *entity = nullptr;
+    while ((entity = UTIL_FindEntityInSphere(entity, bot->pev->origin, MAX_PLAYER_USE_RADIUS)) != nullptr) {
+        if (!FClassnameIs(entity->pev, "hostage_entity")) {
+            continue;
+        }
+
+        const Vector toward = (entity->Center() - eye).Normalize();
+        const float dot = static_cast<float>(DotProduct(toward, forward));
+        if (dot > best) {
+            best = dot;
+            chosen = static_cast<CHostage *>(entity);
+        }
+    }
+
+    return chosen;
+}
+
+// The buttons of a bot that talks to a hostage: use, pressed once and let go of soon
+// after, once the game would give the press to that hostage or to another free one
+// beside it. One that follows the bot already would stop.
+int TalkButtons(BrainSlot &slot, const CCSBot *bot, const Vector &view, int buttons) {
+    // Far under the second after which a hostage takes the release for another use.
+    constexpr float PressSeconds = 0.1f;
+    // That second, and some time until the coordinator hears of it.
+    constexpr float PressAgainSeconds = 1.5f;
+    const float now = gpGlobals->time;
+    buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_RELOAD | IN_USE);
+    const float since = now - slot.pressedAt;
+    const bool pressed = slot.pressedAt >= 0.0f && since >= 0.0f;
+    if (pressed && since < PressSeconds) {
+        return buttons | IN_USE;
+    }
+
+    CHostage *hostage = HostageForUse(bot, view);
+    const bool free = hostage != nullptr && hostage->pev->deadflag == DEAD_NO && !hostage->IsFollowingSomeone();
+    if ((pressed && since < PressAgainSeconds) || !free) {
+        return buttons;
+    }
+
+    slot.pressedAt = now;
+    return buttons | IN_USE;
+}
+
+// Turns a bot that is about to reach the hostage it fetches to it, as players look at
+// who they come to talk to. Returns the parts of the command replaced.
+uint32_t WatchHostage(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd) {
+    constexpr float WatchHostageRange = 100.0f;
+    CHostage *hostage = HostageToFetch(slot);
+    if (hostage == nullptr || (slot.routeResult.flags & (BB_ROUTE_AIM | BB_ROUTE_LOOK)) != 0
+        || (hostage->pev->origin - bot->pev->origin).Length() > WatchHostageRange || !bot->FVisible(hostage)) {
+        return 0;
+    }
+
+    return TurnToward(slot, bot, FaceOf(hostage), seconds, cmd);
+}
 
 // A bot that presses movement keys and stands is blocked, mostly by a
 // teammate in its way: players in the demos rarely are, so the policy never
 // learned to step aside. Once blocked a moment, ZBot moves the bot, avoiding
-// friends and getting unstuck as it does, until it runs freely again. Returns
-// the parts of the command replaced.
-uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, usercmd_t &cmd) {
+// friends and getting unstuck as it does, until it runs freely again. Sets mover,
+// for the log, when a rule moves the bot. Returns the parts of the command replaced.
+uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, usercmd_t &cmd, BotMover &mover) {
     // Slower than this, a bot pressing keys is not getting anywhere.
     constexpr float BlockedSpeed = 20.0f;
     constexpr float BlockedSeconds = 0.3f;
@@ -1404,21 +1861,31 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
     // A bot that climbs moves up and down only.
     const Vector &velocity = bot->pev->velocity;
     const float speed = static_cast<float>(bot->IsOnLadder() ? velocity.Length() : velocity.Length2D());
-    const bool moving = speed >= BlockedSpeed;
+    // What the policy presses means nothing while the route takes a move: a bot
+    // that rests its legs before a jump is neither blocked nor idle.
+    const bool moving = speed >= BlockedSpeed || RouteTakesMove(slot);
     const bool pressing = cmd.forwardmove != 0.0f || cmd.sidemove != 0.0f;
     const bool farFromGoal = slot.hasGoal && (slot.goal - bot->pev->origin).Length2D() > StalledGoalDistance;
-    const bool zbotWalksOn = (zbot.forwardmove != 0.0f || zbot.sidemove != 0.0f)
+    // ZBot's keys of a blind bot are random.
+    const bool zbotWalksOn = !BotBrainSenses_Blind(bot) && (zbot.forwardmove != 0.0f || zbot.sidemove != 0.0f)
         && slot.pathEndDistance > WalkOnDistance && !csBot->IsAttacking();
     const CCSBot::TaskType task = csBot->GetTask();
     const bool afterBomb = task == CCSBot::DEFUSE_BOMB || task == CCSBot::FIND_TICKING_BOMB;
     const bool opening = g_liveSince >= 0.0f && now - g_liveSince < OpeningSeconds;
     // Hurrying through a quiet place, a bot stands only a short look.
     constexpr float HurryStalledSeconds = 1.5f;
-    const float quietSeconds = Hurries(slot, csBot) ? HurryStalledSeconds : StalledSeconds;
+    const bool hurries = Hurries(slot, csBot);
+    const float quietSeconds = hurries ? HurryStalledSeconds : StalledSeconds;
     const float farSeconds = opening ? OpeningStalledSeconds : quietSeconds;
     const float stalledSeconds = farFromGoal ? farSeconds : (afterBomb ? BombWalkOnSeconds : WalkOnSeconds);
     if (moving || pressing || !(farFromGoal || zbotWalksOn) || CSGameRules()->IsFreezePeriod()) {
         slot.stalled = false;
+        slot.stall.reset = CSGameRules()->IsFreezePeriod() ? StallReset::Freeze
+            : RouteTakesMove(slot)                         ? StallReset::Held
+            : moving                                       ? StallReset::Moving
+            : pressing                                     ? StallReset::Keys
+                                                           : StallReset::Near;
+        slot.stall.resetAt = now;
     } else if (!slot.stalled) {
         slot.stalled = true;
         slot.stalledSince = now;
@@ -1465,12 +1932,42 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
         slot.zbotMoveSeconds = ZBotMoveSeconds;
     }
 
+    slot.stall.rule = StallRule::None;
+    if (slot.zbotMoves) {
+        slot.stall.reset = StallReset::TookOver;
+        slot.stall.resetAt = now;
+    } else if (slot.stalled) {
+        const StallRule quietRule = hurries ? StallRule::Hurry : StallRule::Far;
+        const StallRule farRule = opening ? StallRule::Opening : quietRule;
+        const StallRule nearRule = afterBomb ? StallRule::Bomb : StallRule::WalkOn;
+        slot.stall.rule = farFromGoal ? farRule : nearRule;
+        slot.stall.since = slot.stalledSince;
+        slot.stall.limit = stalledSeconds;
+    } else if (slot.blocked) {
+        slot.stall.rule = StallRule::Blocked;
+        slot.stall.since = slot.blockedSince;
+        slot.stall.limit = BlockedSeconds;
+    }
+
     if (slot.zbotMoves && slot.routeMoves && (slot.routeResult.flags & BB_ROUTE_PATH) != 0) {
         MoveToward(slot.routeResult.path_yaw, bot->pev->maxspeed, cmd);
+        mover = BotMover::WalkOn;
         return BB_PART_MOVE;
     }
 
-    return slot.zbotMoves ? MoveLikeZBot(bot, zbot, cmd) : 0;
+    const uint32_t parts = slot.zbotMoves ? MoveLikeZBot(bot, zbot, cmd) : 0;
+    if ((parts & BB_PART_MOVE) != 0) {
+        mover = BotMover::Unstick;
+    }
+
+    return parts;
+}
+
+// No stall rule has a say while something other than the policy has the bot.
+void HoldStallClock(BrainSlot &slot) {
+    slot.stall.rule = StallRule::None;
+    slot.stall.reset = StallReset::Held;
+    slot.stall.resetAt = gpGlobals->time;
 }
 
 // Tells the bot's route what its command pushes toward. When the bot is stuck
@@ -1508,7 +2005,9 @@ void ReportPush(BrainSlot &slot, CCSBot *bot, const bb_player_state &self, const
 // the way lay over 45 degrees off the view, so a bot that had stood looking
 // one way ran sideways or backward at full speed. While it is moved with no
 // enemy seen for a while, the bot turns toward the way it moves, as
-// WatchAngles turns. Returns the parts of the command replaced.
+// WatchAngles turns. A blind one that nothing but its policy moves keeps its view:
+// those keys go by the view, and it would turn after them without end. Returns the
+// parts of the command replaced.
 uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd) {
     constexpr float QuietSeconds = 3.0f;
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
@@ -1516,6 +2015,11 @@ uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd)
     if (!slot.zbotMoves || !slot.hasView || !keys || bot->IsAttacking()
         || bot->GetTimeSinceLastSawEnemy() < QuietSeconds || bot->IsOnLadder()
         || (slot.routeResult.flags & (BB_ROUTE_AIM | BB_ROUTE_LOOK)) != 0) {
+        return 0;
+    }
+
+    const bool leads = slot.routeMoves && (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
+    if (BotBrainSenses_Blind(bot) && !leads) {
         return 0;
     }
 
@@ -1539,8 +2043,9 @@ const char *CVarString(const cvar_t &cvar) {
     return cvar.string != nullptr ? cvar.string : "";
 }
 
-// The model a game path names, or null.
-bb_model *ReadModel(const std::string &path) {
+// The model a game path names, or null, and in id a checksum of its file.
+bb_model *ReadModel(const std::string &path, uint32_t &id) {
+    id = 0;
     if (path.empty()) {
         return nullptr;
     }
@@ -1550,6 +2055,10 @@ bb_model *ReadModel(const std::string &path) {
     if (model.Size() != 0 && bb_model_create(model.Data(), model.Size(), &loaded) != BB_OK) {
         loaded = nullptr;
         CONSOLE_ECHO("bot_brain: %s is not a model for this build\n", path.c_str());
+    }
+
+    if (loaded != nullptr) {
+        id = cse::botbrain_watch::Checksum(model.Data(), model.Size());
     }
 
     return loaded;
@@ -1567,8 +2076,55 @@ void LoadModel() {
     g_reportedMode = BotBrainOff;
     g_modelPath = CVarString(cv_bot_brain_model);
     g_modelTPath = CVarString(cv_bot_brain_model_t);
-    g_model = ReadModel(g_modelPath);
-    g_modelT = ReadModel(g_modelTPath);
+    g_model = ReadModel(g_modelPath, g_modelId);
+    g_modelT = ReadModel(g_modelTPath, g_modelTId);
+}
+
+// The settings a game's log names, by the cvars that hold them: those that change
+// what learned bots do.
+cse::botbrain_watch::LogPairs BrainSettings() {
+    constexpr struct {
+        const char *key;
+        const char *cvar;
+    } Settings[] = {
+        { "log", "bot_brain_nav_log" },
+        { "brain", "bot_brain" },
+        { "model", nullptr },
+        { "model-t", nullptr },
+        { "temperature", "bot_brain_temperature" },
+        { "onset", "bot_brain_onset" },
+        { "pace", "bot_brain_pace" },
+        { "team", "bot_brain_team" },
+        { "nav", "bot_brain_nav" },
+        { "lookout", "bot_brain_lookout" },
+        { "senses", "bot_brain_senses" },
+        { "any-weapon", "bot_brain_any_weapon" },
+        { "break", "bot_brain_nav_break" },
+        { "blocks", "bot_brain_nav_blocks" },
+        { "ladders", "bot_brain_nav_ladders" },
+        { "ways", "bot_brain_nav_ways" },
+        { "ride", "bot_brain_nav_ride" },
+    };
+    constexpr std::size_t MaxValueLength = 32;
+    cse::botbrain_watch::LogPairs settings;
+    for (const auto &setting : Settings) {
+        char value[MaxValueLength];
+        if (setting.cvar != nullptr) {
+            std::snprintf(value, sizeof(value), "%g", static_cast<double>(CVAR_GET_FLOAT(setting.cvar)));
+        } else {
+            const uint32_t id = std::string(setting.key) == "model" ? g_modelId : g_modelTId;
+            std::snprintf(value, sizeof(value), id != 0 ? "%08x" : "%x", static_cast<unsigned int>(id));
+        }
+
+        settings.emplace_back(setting.key, value);
+    }
+
+    return settings;
+}
+
+// The model that bots of this team play.
+const bb_model *ModelOf(int team) {
+    return g_modelT != nullptr && team == TERRORIST ? g_modelT : g_model;
 }
 
 // Opens a rollout file for bot_brain_rollout, after every brain recording to
@@ -1809,6 +2365,19 @@ bool RetakeWaits(CCSBot *bot, BrainSlot &slot) {
     return now - slot.retakeSince <= MaxWaitSeconds;
 }
 
+// Whether the bot stands and waits now for hostages that follow it and fell behind,
+// for as long as the coordinator says so. One in a move of its route ends that first.
+bool WaitsForHostages(CCSBot *bot, BrainSlot &slot) {
+    const bool waits = slot.errand != BB_HOSTAGE_ROLE_NONE && !ForgetsHostages(bot) && !RouteTakesMove(slot)
+        && bb_coordinator_waits_for_hostages(SharedKnowledgeOf(CT), bot->entindex()) != 0;
+    if (waits != slot.waitsForHostages) {
+        slot.waitsForHostages = waits;
+        BotBrainNav_Errand(bot, waits ? "waits" : "walks-on");
+    }
+
+    return waits;
+}
+
 // Carries out the bomb roles the coordinators give learned bots (see
 // bb_coordinator_bomb_role). ZBot moves each bot as its own bots act when
 // they come across the bomb; led by the coordinator, they seldom did, and a
@@ -1869,6 +2438,180 @@ void AssignBombRoles() {
     }
 }
 
+// Whether the counter-terrorist bots leave the hostages to a person of their team
+// (bot_defer_to_human). ZBot then has them guard the hostages.
+bool LeavesHostagesToPeople() {
+    for (int index = 1; index <= gpGlobals->maxClients; index++) {
+        CBasePlayer *player = UTIL_PlayerByIndex(index);
+        if (UTIL_IsValidPlayer(player) && player->IsBot() && player->IsAlive() && player->m_iTeam == CT) {
+            // Every Counter-Strike bot is a CCSBot, and all of a team do the same.
+            return !static_cast<CCSBot *>(player)->IsDoingScenario();
+        }
+    }
+
+    return false;
+}
+
+// Tells the counter-terrorists' coordinator where the hostages are, which their radar
+// shows them, whom they follow, and where they are rescued.
+void TellHostages() {
+    static_assert(CCSBotManager::MAX_ZONES <= BB_MAX_RESCUE_POINTS, "the coordinator takes every zone");
+    bb_coordinator *coordinator = g_coordinators[1];
+    if (coordinator == nullptr || !IsHostageMap()) {
+        return;
+    }
+
+    std::array<bb_hostage, BB_MAX_HOSTAGES> hostages {};
+    uint32_t count = 0;
+    CBaseEntity *entity = LeavesHostagesToPeople() ? nullptr : UTIL_FindEntityByClassname(nullptr, "hostage_entity");
+    while (entity != nullptr && count < hostages.size()) {
+        // One that was rescued is about to go.
+        if (entity->pev->deadflag == DEAD_NO) {
+            CHostage *hostage = static_cast<CHostage *>(entity);
+            CBaseEntity *leader = hostage->IsFollowingSomeone() ? hostage->GetLeader() : nullptr;
+            bb_hostage &told = hostages[count];
+            told.entity_index = hostage->entindex();
+            told.feet = ToVec3(hostage->pev->origin);
+            told.leader = leader != nullptr && leader->IsPlayer() ? leader->entindex() : 0;
+            count++;
+        }
+
+        entity = UTIL_FindEntityByClassname(entity, "hostage_entity");
+    }
+
+    std::array<bb_vec3, BB_MAX_RESCUE_POINTS> zones {};
+    const CCSBotManager *manager = TheCSBots();
+    const uint32_t zoneCount = static_cast<uint32_t>(manager->GetZoneCount());
+    for (uint32_t zone = 0; zone < zoneCount; zone++) {
+        zones[zone] = ToVec3(manager->GetZone(static_cast<int>(zone))->m_center);
+    }
+
+    bb_coordinator_set_hostages(coordinator, hostages.data(), count, zones.data(), zoneCount);
+}
+
+// What ZBot has the bot do about the hostages, where no coordinator says so: the
+// adapter then only sees it through the last stretch and the talk. hostage is the one
+// it fetches.
+int ErrandOfZBot(CCSBot *bot, int &hostage) {
+    if (bot->GetTask() == CCSBot::COLLECT_HOSTAGES) {
+        CHostage *goal = bot->GetGoalEntity<CHostage>();
+        if (goal != nullptr && goal->pev->deadflag == DEAD_NO && !goal->IsFollowingSomeone()) {
+            hostage = goal->entindex();
+            return BB_HOSTAGE_ROLE_FETCH;
+        }
+
+        // It would stand before one that follows somebody for good.
+        bot->Idle();
+    }
+
+    return bot->GetHostageEscortCount() > 0 ? BB_HOSTAGE_ROLE_RESCUE : BB_HOSTAGE_ROLE_NONE;
+}
+
+// Sends ZBot on the bot's errand too: its path leads where the bot's route has no way,
+// and its own ideas would take the bot elsewhere.
+void SendOnErrand(CCSBot *bot, BrainSlot &slot) {
+    slot.errandTime = gpGlobals->time;
+    if (slot.errand == BB_HOSTAGE_ROLE_FETCH) {
+        CHostage *hostage = HostageToFetch(slot);
+        if (hostage == nullptr) {
+            return;
+        }
+
+        slot.errandGoal = hostage->pev->origin;
+        bot->SetTask(CCSBot::COLLECT_HOSTAGES);
+        bot->Run();
+        bot->SetGoalEntity(hostage);
+        bot->ResetWaitForHostagePatience();
+        bot->MoveTo(&slot.errandGoal, bot->GetHostageEscortCount() > 0 ? FASTEST_ROUTE : SAFEST_ROUTE);
+        slot.errandSent = true;
+        return;
+    }
+
+    const CCSBotManager *manager = TheCSBots();
+    const CCSBotManager::Zone *zone = manager->GetClosestZone(bot->GetLastKnownArea(), PathCost(bot, FASTEST_ROUTE));
+    if (zone == nullptr) {
+        zone = manager->GetClosestZone(bot);
+    }
+
+    if (zone == nullptr) {
+        return;
+    }
+
+    const Vector *place = manager->GetRandomPositionInZone(zone);
+    slot.errandGoal = place != nullptr ? *place : zone->m_center;
+    bot->SetTask(CCSBot::RESCUE_HOSTAGES);
+    bot->Run();
+    bot->MoveTo(&slot.errandGoal, FASTEST_ROUTE);
+    // After it: a bot that was moving somewhere forgets how to react as it is sent anew.
+    bot->SetDisposition(CCSBot::SELF_DEFENSE);
+    if (!slot.errandSent) {
+        bot->GetChatter()->EscortingHostages();
+    }
+
+    slot.errandSent = true;
+}
+
+// Carries out the hostage roles the coordinator gives learned counter-terrorist bots
+// (see bb_coordinator_hostage_role). ZBot knows the errand, but led by the coordinator
+// its bots went elsewhere, and no hostage was ever fetched.
+void AssignHostageRoles() {
+    // One whose path ZBot gave up this long ago is sent again.
+    constexpr float ResendSeconds = 3.0f;
+    // A bot this near its place in the rescue zone is there.
+    constexpr float ZoneArrived = 48.0f;
+    if (!IsHostageMap()) {
+        return;
+    }
+
+    const bb_coordinator *coordinator = CoordinatorOf(CT);
+    const float now = gpGlobals->time;
+    for (int index = 1; index <= gpGlobals->maxClients; index++) {
+        CBasePlayer *player = UTIL_PlayerByIndex(index);
+        BrainSlot &slot = g_slots[static_cast<size_t>(index)];
+        if (player == nullptr || !player->IsBot() || !player->IsAlive() || player->m_iTeam != CT
+            || slot.mode != BotBrainLearned) {
+            ForgetErrand(slot);
+            continue;
+        }
+
+        // Every Counter-Strike bot is a CCSBot.
+        CCSBot *bot = static_cast<CCSBot *>(player);
+        // ZBot counts again within a second, but only from above 0.
+        if (bot->GetHostageEscortCount() == 0 && bot->GetRangeToFarthestEscortedHostage() >= 0.0f) {
+            bot->IncreaseHostageEscortCount();
+        }
+
+        int hostage = 0;
+        const int role = coordinator != nullptr ? bb_coordinator_hostage_role(coordinator, index, &hostage)
+                                                : ErrandOfZBot(bot, hostage);
+        if (role != slot.errand || hostage != slot.errandHostage) {
+            ForgetErrand(slot);
+            slot.errand = role;
+            slot.errandHostage = hostage;
+            slot.led = false;
+            slot.ledRegion = -1;
+            BotBrainNav_Errand(bot, role == BB_HOSTAGE_ROLE_FETCH ? "fetch"
+                    : role == BB_HOSTAGE_ROLE_RESCUE              ? "rescue"
+                                                                  : "none");
+        }
+
+        if (coordinator == nullptr || role == BB_HOSTAGE_ROLE_NONE || bot->IsAttacking() || bot->IsBuying()
+            || ZBotRunsBot(bot) || BotBrainGrenades_Throwing(bot)) {
+            continue;
+        }
+
+        const bool rescues = role == BB_HOSTAGE_ROLE_RESCUE;
+        const bool strays = bot->GetTask() != (rescues ? CCSBot::RESCUE_HOSTAGES : CCSBot::COLLECT_HOSTAGES);
+        // Hostages stop some way behind their leader, which may be outside the zone.
+        const bool there =
+            rescues && slot.errandSent && (slot.errandGoal - bot->pev->origin).Make2D().Length() < ZoneArrived;
+        const bool again = now - slot.errandTime >= ResendSeconds && (strays || !bot->HasPath() || there);
+        if (!slot.errandSent || again) {
+            SendOnErrand(bot, slot);
+        }
+    }
+}
+
 // Tells the coordinators where everyone is, ten times a second.
 void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
     constexpr float UpdateSeconds = 0.1f;
@@ -1879,6 +2622,7 @@ void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
 
     g_coordinatorTime = now;
     const bb_round_state round = DescribeRound();
+    TellHostages();
     for (bb_coordinator *coordinator : g_coordinators) {
         bb_coordinator_update(coordinator, players, count, &round, now);
     }
@@ -1886,6 +2630,8 @@ void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
     if (cv_bot_brain_team.value != 0.0f && g_coordinators[0] != nullptr) {
         AssignBombRoles();
     }
+
+    AssignHostageRoles();
 }
 
 // Whether the coordinator may choose where the bot goes: ZBot keeps it while
@@ -1894,9 +2640,10 @@ void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
 // carrier too: recordings do not show who carries the bomb, so the
 // coordinator sends it where any terrorist would go. Led, carriers kept to
 // the middle of de_dust2 and the bomb went down in one round in eleven;
-// ZBot takes them to a site.
+// ZBot takes them to a site. Nor does it lead one that is after the hostages.
 bool CoordinatorMayLead(CCSBot *bot) {
-    if (g_slots[static_cast<size_t>(bot->entindex())].bombRole != BombRole::None) {
+    const BrainSlot &slot = g_slots[static_cast<size_t>(bot->entindex())];
+    if (slot.bombRole != BombRole::None || slot.errand != BB_HOSTAGE_ROLE_NONE) {
         return false;
     }
 
@@ -1991,6 +2738,19 @@ void FollowCoordinator(CCSBot *bot, BrainSlot &slot) {
         return;
     }
 
+    // One after the hostages goes to the one it fetches, or into the rescue zone.
+    if (slot.errand != BB_HOSTAGE_ROLE_NONE && coordinator != nullptr) {
+        const CHostage *hostage = HostageToFetch(slot);
+        const bool rescues = slot.errand == BB_HOSTAGE_ROLE_RESCUE && slot.errandSent;
+        slot.ledRegion = -1;
+        slot.led = (rescues || hostage != nullptr) && !bot->IsAttacking() && !bot->IsBuying();
+        if (slot.led) {
+            slot.ledDestination = rescues ? slot.errandGoal : hostage->pev->origin;
+        }
+
+        return;
+    }
+
     if (TakeSite(coordinator, bot, slot)) {
         return;
     }
@@ -2047,6 +2807,123 @@ void FollowCoordinator(CCSBot *bot, BrainSlot &slot) {
     slot.ledDestination = Vector(point.x, point.y, point.z);
 }
 
+namespace {
+
+namespace weapons = cse::botbrain_weapons;
+
+static_assert(weapons::NoWeapon == WEAPON_NONE && weapons::Galil == WEAPON_GALIL && weapons::Famas == WEAPON_FAMAS
+        && weapons::Usp == WEAPON_USP && weapons::Glock18 == WEAPON_GLOCK18 && weapons::Awp == WEAPON_AWP
+        && weapons::M4a1 == WEAPON_M4A1 && weapons::Deagle == WEAPON_DEAGLE && weapons::Ak47 == WEAPON_AK47,
+    "the weapon ids are the game's");
+static_assert(weapons::LearnedPrimaries.size() <= std::numeric_limits<uint32_t>::digits,
+    "g_triedPrimaries has a bit for each");
+
+// Whether bot_allow_* lets bots have this rifle or sniper rifle; the learned
+// primaries are nothing else.
+bool AllowedByOwner(int weaponId) {
+    switch (WeaponIDToWeaponClass(weaponId)) {
+    case WEAPONCLASS_RIFLE:
+        return TheCSBots()->AllowRifles();
+    case WEAPONCLASS_SNIPERRIFLE:
+        return TheCSBots()->AllowSnipers();
+    default:
+        return false;
+    }
+}
+
+bool OnTeamsMenu(CCSBot *bot, int weaponId) {
+    return CanBuyWeaponByMaptype(bot->m_iTeam, static_cast<WeaponIdType>(weaponId),
+        CSGameRules()->m_bMapHasVIPSafetyZone == TRUE);
+}
+
+// The first primary of the bot's profile that its team can buy, when it is a
+// learned one. What the profile names after it counts for nothing: stock ones
+// lead from a weapon nobody learned to the cheapest rifle, however rich the bot.
+int PreferredPrimary(CCSBot *bot) {
+    const BotProfile *profile = bot->GetProfile();
+    for (int i = 0; i < profile->GetWeaponPreferenceCount(); i++) {
+        const int weaponId = profile->GetWeaponPreference(i);
+        // The shield is a primary here.
+        if (IsPrimaryWeapon(weaponId) && OnTeamsMenu(bot, weaponId)) {
+            return weapons::IsLearned(weaponId) ? weaponId : weapons::NoWeapon;
+        }
+    }
+
+    return weapons::NoWeapon;
+}
+
+weapons::PrimaryNeed DescribeNeed(CCSBot *bot) {
+    weapons::PrimaryNeed need;
+    need.terrorist = bot->m_iTeam == TERRORIST;
+    need.money = bot->m_iAccount;
+    const CBasePlayerItem *held = bot->m_rgpPlayerItems[PRIMARY_WEAPON_SLOT];
+    if (held != nullptr) {
+        need.held = held->m_iId;
+    } else if (bot->HasShield()) {
+        need.held = WEAPON_SHIELDGUN;
+    }
+
+    need.preferred = PreferredPrimary(bot);
+    for (size_t index = 0; index < need.offers.size(); index++) {
+        const int weaponId = weapons::LearnedPrimaries[index].weaponId;
+        const WeaponInfoStruct *info = GetWeaponInfo(weaponId);
+        if (info != nullptr) {
+            need.offers[index].price = info->cost;
+            need.offers[index].offered = OnTeamsMenu(bot, weaponId) && AllowedByOwner(weaponId);
+        }
+    }
+
+    return need;
+}
+
+} // namespace
+
+bool BotBrain_LimitsWeapons(CCSBot *bot) {
+    // Where the policy cannot run, bots keep ZBot's commands and its weapons. Each
+    // team may have a model of its own, so one can lack it where the other plays.
+    return static_cast<int>(cv_bot_brain.value) == BotBrainLearned && cv_bot_brain_any_weapon.value == 0.0f
+        && g_worldHasMap && ModelOf(bot->m_iTeam) != nullptr;
+}
+
+const char *BotBrain_PrimaryToBuy(CCSBot *bot, int attempt) {
+    const int botIndex = bot->entindex();
+    if (botIndex <= 0 || botIndex >= static_cast<int>(g_triedPrimaries.size())) {
+        return nullptr;
+    }
+
+    uint32_t &tried = g_triedPrimaries[static_cast<size_t>(botIndex)];
+    if (attempt == 0) {
+        tried = 0;
+    }
+
+    const uint32_t roll = static_cast<uint32_t>(RANDOM_LONG(0, std::numeric_limits<int>::max()));
+    const int index = weapons::ChoosePrimary(DescribeNeed(bot), tried, roll);
+    if (index < 0) {
+        return nullptr;
+    }
+
+    tried |= uint32_t { 1 } << index;
+    return WeaponIDToAlias(weapons::LearnedPrimaries[static_cast<size_t>(index)].weaponId);
+}
+
+bool BotBrain_WantsPrimary(CCSBot *bot) {
+    const int botIndex = bot->entindex();
+    if (botIndex <= 0 || botIndex >= static_cast<int>(g_triedPrimaries.size())) {
+        return false;
+    }
+
+    return weapons::WantsPrimary(DescribeNeed(bot), g_triedPrimaries[static_cast<size_t>(botIndex)]);
+}
+
+const char *BotBrain_PistolToBuy() {
+    return WeaponIDToAlias(weapons::PistolToBuy);
+}
+
+bool BotBrain_TakesDropped(CCSBot *bot, int heldWeaponId, int droppedWeaponId) {
+    // One the owner forbids the bot could not pick up, and would stand without a gun.
+    return weapons::TakesDropped(heldWeaponId, droppedWeaponId) && AllowedByOwner(droppedWeaponId);
+}
+
 void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain);
     CVAR_REGISTER(&cv_bot_brain_model);
@@ -2058,7 +2935,9 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_team);
     CVAR_REGISTER(&cv_bot_brain_nav);
     CVAR_REGISTER(&cv_bot_brain_lookout);
+    CVAR_REGISTER(&cv_bot_brain_any_weapon);
     BotBrainNav_RegisterCVars();
+    BotBrainSenses_RegisterCVars();
 }
 
 void BotBrain_ServerActivate() {
@@ -2103,6 +2982,7 @@ void BotBrain_ServerActivate() {
         }
     }
 
+    g_worldHasMap = g_world != nullptr && desc.bsp_data != nullptr;
     if (desc.threat_data != nullptr && bb_world_has_threats(g_world) == 0) {
         CONSOLE_ECHO("bot_brain: maps/%s.bbthreat was built for another version of the map\n", mapName.c_str());
     }
@@ -2111,7 +2991,8 @@ void BotBrain_ServerActivate() {
         CONSOLE_ECHO("bot_brain: maps/%s.bbways was built for another version of the map\n", mapName.c_str());
     }
 
-    BotBrainNav_Start(g_world);
+    BotBrainNav_Start(g_world, BrainSettings);
+    BotBrainSenses_Reset();
     LoadCoordinators(mapName);
     LoadModel();
     OpenRecorder();
@@ -2134,15 +3015,20 @@ void BotBrain_ServerDeactivate() {
     g_coordinatorTime = 0.0f;
     g_liveSince = -1.0f;
     BotBrainNav_Stop();
+    BotBrainSenses_Reset();
     bb_world_destroy(g_world);
     g_world = nullptr;
+    g_worldHasMap = false;
     bb_model_destroy(g_model);
     g_model = nullptr;
     g_modelPath.clear();
     bb_model_destroy(g_modelT);
     g_modelT = nullptr;
     g_modelTPath.clear();
+    g_modelId = 0;
+    g_modelTId = 0;
     g_reportedMode = BotBrainOff;
+    g_triedPrimaries.fill(0);
 }
 
 // ZBot sends its commands at most every 1/30 s, which 10 ms server frames
@@ -2150,7 +3036,14 @@ void BotBrain_ServerDeactivate() {
 // where a player's client sends a command every 10 ms, and its decisions,
 // due every DecisionSeconds, came every 40 ms rather than every 31.25.
 bool BotBrain_SetsCommandRate(CBot *bot) {
-    if (static_cast<int>(cv_bot_brain.value) != BotBrainLearned || g_world == nullptr || !bot->IsAlive()) {
+    if (static_cast<int>(cv_bot_brain.value) != BotBrainLearned || g_world == nullptr) {
+        return false;
+    }
+
+    // The game asks for every bot in every frame, also for the dead and in frames that
+    // no bot sends a command in.
+    BotBrainNav_Frame();
+    if (!bot->IsAlive()) {
         return false;
     }
 
@@ -2207,8 +3100,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     }
 
     BrainSlot &slot = g_slots[botIndex];
-    const bb_model *model = g_modelT != nullptr && bot->m_iTeam == TERRORIST ? g_modelT : g_model;
-    bb_bot *brain = SlotBrain(slot, bot->GetID(), mode, model);
+    bb_bot *brain = SlotBrain(slot, bot->GetID(), mode, ModelOf(bot->m_iTeam));
     if (brain == nullptr) {
         return;
     }
@@ -2266,7 +3158,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             slot.pathEndDistance = -1.0f;
             slot.routeResult = bb_route_result {};
             slot.lastCommand = BotBrainNavCommand {};
-            slot.waitsForRetake = false;
+            slot.waitsForTeam = false;
             bb_route_set_destination(slot.route, nullptr);
             slot.ledRegion = -1;
             slot.led = false;
@@ -2274,12 +3166,15 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             slot.ledInVain = false;
             slot.routeMoves = false;
             slot.bombRole = BombRole::None;
+            ForgetErrand(slot);
             slot.plantTime = -1.0f;
         } else if (slot.hasView) {
             players[self].view_angles = ToVec3(slot.view);
         }
     }
 
+    // Whether the bot stands beside a hostage to have it follow.
+    bool talks = false;
     bb_snapshot snapshot {};
     snapshot.time = gpGlobals->time;
     snapshot.players = players.data();
@@ -2298,6 +3193,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     }
 
     if (learned) {
+        BotBrainSenses_Update(g_world);
         UpdateCoordinators(players.data(), playerCount);
         BotBrainNav_Update(g_world, players.data(), playerCount);
     }
@@ -2315,19 +3211,24 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         const bool zbotRuns = ZBotRunsBot(csBot);
         const bool onLadder = csBot->IsOnLadder() || (slot.routeResult.flags & (BB_ROUTE_AIM | BB_ROUTE_LOOK)) != 0;
         const bool busy = RouteBreaks(slot) || RouteRides(slot) || onLadder;
-        slot.waitsForRetake = !zbotRuns && !busy && RetakeWaits(csBot, slot);
+        const bool waitsForHostages = !zbotRuns && !busy && WaitsForHostages(csBot, slot);
+        slot.waitsForTeam = waitsForHostages || (!zbotRuns && !busy && RetakeWaits(csBot, slot));
+        talks = TalksToHostage(csBot, slot);
         slot.lastCommand.routeFlags = slot.routeResult.flags;
         slot.lastCommand.noShot = slot.lastCommand.noShot && RouteBreaks(slot);
         slot.lastCommand.zbotRuns = zbotRuns;
-        slot.lastCommand.handsFull = zbotRuns || slot.waitsForRetake || BotBrainGrenades_Throwing(csBot);
-        const bool ledToBomb = slot.bombRole == BombRole::Fetch && slot.led;
+        slot.lastCommand.handsFull =
+            zbotRuns || talks || slot.waitsForTeam || BotBrainGrenades_Throwing(csBot);
+        slot.lastCommand.stands = zbotRuns || talks || waitsForHostages;
+        const bool runsRoute = (slot.bombRole == BombRole::Fetch && slot.led) || RunsErrand(csBot, slot);
         slot.lastCommand.ledElsewhere =
-            slot.lastCommand.handsFull || (!ledToBomb && ZBotFinishesTask(csBot, slot));
+            slot.lastCommand.handsFull || (!runsRoute && ZBotFinishesTask(csBot, slot));
         snapshot.intent = DescribeIntent(slot, bot, players[self]);
         snapshot.team = SharedKnowledgeOf(bot->m_iTeam);
     }
 
     bb_command command {};
+    const uint32_t decisions = bb_bot_decisions(brain);
     if (bb_bot_think(brain, &snapshot, &command) != BB_OK) {
         return;
     }
@@ -2350,6 +3251,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         uint32_t overruled = CSGameRules()->IsFreezePeriod() ? BB_PART_MOVE : 0;
         // Whether the bot stands for a reason its route knows nothing of.
         bool stands = zbotRuns;
+        // Who has its movement, for the log.
+        BotMover mover = BotMover::Policy;
+        const bool steered = (slot.routeResult.flags & BB_ROUTE_STEER) != 0;
+        RestBlindLookout(slot, csBot, players.data(), playerCount, self);
         if (zbotRuns) {
             cmd = zbotCommand;
             msec = zbotMsec;
@@ -2357,20 +3262,31 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             slot.stalled = false;
             slot.zbotMoves = false;
             overruled |= BB_PART_VIEW | BB_PART_MOVE | BB_PART_FIRE | BB_PART_BUTTONS;
+            mover = BotMover::ZBot;
+            HoldStallClock(slot);
         } else if (held) {
             overruled |= HoldToRoute(slot, csBot, players.data(), playerCount, self, snapshot.team,
                 static_cast<float>(msec) / MillisecondsPerSecond, cmd);
+            mover = BotMover::Route;
+            HoldStallClock(slot);
+        } else if (talks) {
+            overruled |= TalkToHostage(slot, csBot, static_cast<float>(msec) / MillisecondsPerSecond, cmd);
+            stands = true;
+            mover = BotMover::Talk;
+            HoldStallClock(slot);
         } else if (slot.bombRole == BombRole::Fetch && slot.led && (slot.routeResult.flags & BB_ROUTE_PATH) != 0) {
             // The fetcher runs its own way to the bomb, moved by ZBot a
             // moment when something blocks it, but not where its route moves it:
             // that may hold it still on a ladder behind a teammate.
+            mover = BotMover::Fetch;
             MoveToward(slot.routeResult.path_yaw, bot->pev->maxspeed, cmd);
-            overruled |= BB_PART_MOVE | FreeBlockedBot(slot, bot, zbotCommand, cmd);
+            overruled |= BB_PART_MOVE | FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
             overruled |= LookUpFromLadder(slot, csBot, static_cast<float>(msec) / MillisecondsPerSecond, cmd);
             overruled |= SteerAlongRoute(slot, bot, cmd);
-        } else if (slot.waitsForRetake) {
+            mover = steered ? BotMover::Route : mover;
+        } else if (slot.waitsForTeam) {
             // The first counter-terrorist to reach the bomb waits for the rest
-            // there too.
+            // there too, and one that hostages follow for those that fell behind.
             cmd.forwardmove = 0.0f;
             cmd.sidemove = 0.0f;
             slot.blocked = false;
@@ -2378,21 +3294,42 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             slot.zbotMoves = false;
             stands = true;
             overruled |= BB_PART_MOVE;
+            mover = BotMover::Regroup;
+            HoldStallClock(slot);
+        } else if (RunsErrand(csBot, slot)) {
+            // To a hostage and into the rescue zone the bot runs its own way too.
+            const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
+            mover = BotMover::Errand;
+            MoveToward(slot.routeResult.path_yaw, bot->pev->maxspeed, cmd);
+            overruled |= BB_PART_MOVE | FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
+            overruled |= LookUpFromLadder(slot, csBot, seconds, cmd);
+            overruled |= SteerAlongRoute(slot, bot, cmd);
+            mover = steered ? BotMover::Route : mover;
+            overruled |= WatchHostage(slot, csBot, seconds, cmd);
         } else if (ZBotFinishesTask(csBot, slot)) {
             overruled |= MoveLikeZBot(bot, zbotCommand, cmd);
             slot.blocked = false;
             slot.stalled = false;
             slot.zbotMoves = false;
+            mover = BotMover::Task;
+            HoldStallClock(slot);
         } else {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
-            overruled |= FreeBlockedBot(slot, bot, zbotCommand, cmd);
+            overruled |= FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
             if (!slot.zbotMoves) {
                 overruled |= RunWhenHurrying(slot, csBot, seconds, cmd);
+                // What it returns also tells of a jump taken away.
+                const bool hurried = cmd.forwardmove != policyForward || cmd.sidemove != policySide;
+                mover = hurried ? BotMover::Hurry : mover;
                 StepAroundTeammates(bot, cmd);
             }
 
+            const uint32_t keptOff = KeepOffEdge(slot, bot, zbotCommand, cmd);
+            overruled |= keptOff;
+            mover = (keptOff & BB_PART_MOVE) != 0 ? BotMover::Edge : mover;
             overruled |= LookUpFromLadder(slot, csBot, seconds, cmd);
             overruled |= SteerAlongRoute(slot, bot, cmd);
+            mover = steered ? BotMover::Route : mover;
             const uint32_t facing = FaceTheWay(slot, csBot, seconds, cmd);
             overruled |= facing;
             if (facing == 0 && !BotBrainGrenades_Throwing(csBot)) {
@@ -2404,7 +3341,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         // ladder the view and the keys are the climb's.
         const bool climbs =
             !zbotRuns && (csBot->IsOnLadder() || (slot.routeResult.flags & BB_ROUTE_AIM) != 0);
-        if (!held || BotBrainGrenades_Throwing(csBot)) {
+        if ((!held && !talks) || BotBrainGrenades_Throwing(csBot)) {
             BotBrainGrenades_Update(csBot, g_world, climbs);
         }
 
@@ -2421,8 +3358,8 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
             const int scope = SniperScopeButtons(csBot, slot, cmd.viewangles, seconds, zbotCommand.buttons);
             const int zbotButtons = (zbotCommand.buttons & ~IN_ATTACK2) | scope;
-            const int buttons =
-                DefuseButtons(csBot, slot, DisciplinedButtons(csBot, cmd.buttons, zbotButtons), zbotCommand.buttons);
+            const int disciplined = DisciplinedButtons(csBot, cmd.viewangles, cmd.buttons, zbotButtons);
+            const int buttons = DefuseButtons(csBot, slot, disciplined, zbotCommand.buttons);
             if (((buttons ^ cmd.buttons) & IN_ATTACK) != 0 || csBot->IsUsingSniperRifle() || csBot->IsUsingGrenade()) {
                 overruled |= BB_PART_FIRE;
             }
@@ -2436,6 +3373,14 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             if (breaks || (held && RouteRides(slot))) {
                 cmd.buttons = static_cast<unsigned short>(RouteButtons(slot, csBot, cmd.viewangles, buttons));
                 overruled |= breaks ? BB_PART_FIRE : BB_PART_BUTTONS;
+            } else if (talks && !held) {
+                cmd.buttons = static_cast<unsigned short>(TalkButtons(slot, csBot, cmd.viewangles, buttons));
+            } else if ((buttons & IN_USE) != 0 && IsHostageMap() && csBot->m_iTeam == CT
+                && HostageTakesUse(csBot, cmd.viewangles)) {
+                // The policy knows nothing of hostages: its press would have one that
+                // follows stop, or follow somebody else.
+                cmd.buttons = static_cast<unsigned short>(buttons & ~IN_USE);
+                overruled |= BB_PART_BUTTONS;
             }
         }
 
@@ -2443,7 +3388,9 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         // A bot throwing keeps the policy's movement keys, but not its jumps
         // and ducks, which the movement part of a decision draws too.
         const unsigned short throwButtons = cmd.buttons;
-        if (BotBrainGrenades_Command(csBot, view, static_cast<float>(msec) / MillisecondsPerSecond, climbs, cmd)) {
+        const bool throws =
+            BotBrainGrenades_Command(csBot, view, static_cast<float>(msec) / MillisecondsPerSecond, climbs, cmd);
+        if (throws) {
             overruled |= BB_PART_VIEW | BB_PART_FIRE | BB_PART_BUTTONS;
             if (((throwButtons ^ cmd.buttons) & (IN_JUMP | IN_DUCK)) != 0) {
                 overruled |= BB_PART_MOVE;
@@ -2465,6 +3412,20 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             ReportPush(slot, csBot, players[self], cmd);
         }
 
-        BotBrainNav_WatchForStuck(csBot, stands ? bb_route_result {} : slot.routeResult, cmd);
+        BotBrainNavWatch watch;
+        watch.mover = mover;
+        watch.policyKeys = policyForward != 0.0f || policySide != 0.0f;
+        watch.zbotKeys = zbotCommand.forwardmove != 0.0f || zbotCommand.sidemove != 0.0f;
+        watch.throwing = throws;
+        watch.stands = stands;
+        watch.decided = bb_bot_decisions(brain) != decisions;
+        watch.noWay = slot.noWay;
+        watch.sent = slot.sent;
+        watch.destination = slot.destination;
+        watch.stall = slot.stall;
+        BotBrainNav_Watch(csBot, g_world, slot.routeResult, cmd, watch);
+        if (!CSGameRules()->IsFreezePeriod()) {
+            BotBrainSenses_Count(csBot, breaks);
+        }
     }
 }

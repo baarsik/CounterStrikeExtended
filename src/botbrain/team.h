@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "botbrain/botbrain.h"
+#include "map/nav.h"
 #include "model.h"
 #include "vec3.h"
 
@@ -223,6 +224,18 @@ public:
     // The bomb role (a bb_bomb_role) of the player with this entity index.
     int BombRole(int entity) const;
 
+    // The living hostages not yet rescued and the middles of the rescue zones, for
+    // the updates to come; without any, nothing of the errand below happens.
+    void SetHostages(const std::vector<bb_hostage> &hostages, const std::vector<Vec3> &rescuePoints);
+
+    // The hostage role (a bb_hostage_role) of the player with this entity index, and
+    // in hostage the entity index of the one it fetches, or 0.
+    int HostageRole(int entity, int &hostage) const;
+
+    // Whether the player with this entity index stands and waits for hostages that
+    // follow it.
+    bool WaitsForHostages(int entity) const;
+
     // Whether the player with this entity index, of a counter-terrorist
     // team, rotates to a bomb site the enemy hit: two or more enemies the
     // team saw or heard within 1000 units' walk of it in the last 5 s. The
@@ -260,6 +273,42 @@ private:
     // Walking distance from feet to the goal in slot, at least the straight
     // one, which stands in where the mesh has no way.
     static float SiteDistance(const World &world, int slot, const Vec3 &feet);
+
+    // What a player does about the hostages, and how it waits for its own.
+    struct Errand {
+        int role = BB_HOSTAGE_ROLE_NONE;
+        int hostage = 0;
+        int followers = 0;
+        bool waits = false;
+        float waitSince = 0.0f;
+        float walkOnUntil = 0.0f;
+    };
+
+    // Walking distances to one hostage.
+    struct HostageWalk {
+        int entity = 0;
+        int area = -1;
+        PathField paths;
+        // Since when a person is about, who may take it; negative while nobody is.
+        float personSince = -1.0f;
+    };
+
+    void AssignHostageRoles(const World &world, const bb_player_state *players, std::uint32_t count,
+        const bb_round_state &round, float time);
+    void UpdateHostageWaits(const bb_player_state *players, std::uint32_t count, float time);
+    // Brings m_hostageWalks up to date: one for each hostage, in their order.
+    void UpdateHostageWalks(const World &world, const bb_player_state *players, std::uint32_t count, float time);
+    void ClearErrands();
+    // Whether the hostage at this place in m_hostages is free, and not a person's to
+    // take.
+    bool IsAvailable(std::size_t hostage, float time) const;
+    // The place of a hostage in m_hostages, or the number of them.
+    std::size_t FindHostage(int entity) const;
+    float WalkToHostage(const World &world, std::size_t hostage, const Vec3 &feet) const;
+    float WalkToRescue(const World &world, const Vec3 &feet) const;
+    // The region a bot on the errand goes to, or -1.
+    int ErrandRegion(const World &world, const Errand &errand, const Vec3 &feet) const;
+    bool OnErrand(int entity) const;
 
     TeamMemory m_memory;
     Random m_random;
@@ -299,6 +348,13 @@ private:
     bool m_bombLoose = false;
     Vec3 m_looseBomb;
     bool m_bombSeen = false;
+    // The hostages and rescue zones as last told, the walks to them, and each
+    // player's errand.
+    std::vector<bb_hostage> m_hostages;
+    std::vector<Vec3> m_rescuePoints;
+    std::vector<HostageWalk> m_hostageWalks;
+    PathField m_rescuePaths;
+    std::array<Errand, TeamEntityCount> m_errands {};
     // The team's live players at the last update: entity index and feet.
     std::vector<std::pair<int, Vec3>> m_teamFeet;
 };

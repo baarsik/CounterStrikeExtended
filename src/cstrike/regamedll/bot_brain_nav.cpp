@@ -7,9 +7,13 @@
 #include <string>
 #include <vector>
 
+#include "bot_brain_grenades.h"
 #include "bot_brain_nav.h"
+#include "bot_brain_senses.h"
 
 namespace {
+
+using namespace cse::botbrain_watch;
 
 // What the navigation of learned bots prints: 0 nothing, 1 moves that failed,
 // ways found blocked, bots that are stuck or crushed and how the moves of each
@@ -48,7 +52,7 @@ constexpr float LogLandings = 2.0f;
 // Lines a map may print: a server that runs one map for days must not fill
 // its disk. Landings are many more: 20 rounds of ten bots that make 50 moves
 // each are 10,000.
-constexpr int MaxNavLogLines = 2000;
+constexpr int MaxNavLogLines = 4000;
 constexpr int MaxNavLogLinesWithLandings = 20000;
 constexpr std::size_t MaxNavLogLineLength = 1024;
 
@@ -58,18 +62,6 @@ struct MoveCount {
     int ended = 0;
     // Of those that landed, together.
     float seconds = 0.0f;
-};
-
-// A bot's stay near one place.
-struct Stay {
-    Vector place;
-    float since = 0.0f;
-    float lastTime = 0.0f;
-    // How much of the stay movement keys were down.
-    float pressedSeconds = 0.0f;
-    bool known = false;
-    // Logged; the bot has to leave the place before it is again.
-    bool reported = false;
 };
 
 // A brush whose state the world's navigation depends on.
@@ -83,8 +75,21 @@ std::vector<Brush> g_brushes;
 std::vector<bb_brush_state> g_brushStates;
 // When the world was last told of them; negative before the first time.
 float g_updateTime = -1.0f;
-// By entity index.
-std::array<Stay, MAX_CLIENTS + 1> g_stays;
+// The last server frame that was counted; negative before the first.
+float g_frameTime = -1.0f;
+BotStays g_stays;
+NoWays g_noWays;
+RoundTally g_tally;
+// Rounds whose line was printed.
+int g_rounds = 0;
+// The world of the map under way, and what gives its settings; null without a map.
+const bb_world *g_world = nullptr;
+LogPairs (*g_settings)() = nullptr;
+// The settings last printed.
+std::string g_settingsLine;
+// The map's name as the log writes it. As a map ends the game may already have the
+// next one's.
+std::string g_mapName;
 uint32_t g_mapCrc = 0;
 // How many learned ways its navigation has.
 int g_ways = 0;
@@ -95,9 +100,8 @@ bool Logs(float level) {
     return cv_bot_brain_nav_log.value >= level;
 }
 
-// Prints one line of the log, and before a map's first one which map it is:
-// the cvar may be set after the map has started.
-void LogNavigation(const char *format, ...) {
+// Prints one line of the log within its limits.
+void PrintLine(const std::string &line) {
     if (g_logFull) {
         return;
     }
@@ -108,18 +112,41 @@ void LogNavigation(const char *format, ...) {
         return;
     }
 
-    if (g_logLines == 0) {
-        CONSOLE_ECHO("bot_brain: map %s crc %08x ways %d\n", STRING(gpGlobals->mapname), g_mapCrc, g_ways);
-        g_logLines++;
+    CONSOLE_ECHO("bot_brain: %s\n", line.substr(0, MaxLineLength).c_str());
+    g_logLines++;
+}
+
+// Prints the settings if they are not those last printed.
+void LogSettings() {
+    if (g_settings == nullptr) {
+        return;
     }
 
+    const std::string line = SettingsLine(g_mapName, g_settings());
+    if (line != g_settingsLine) {
+        g_settingsLine = line;
+        PrintLine(line);
+    }
+}
+
+// Prints one line of the log, and before a map's first one which map it is and with
+// what settings: the cvar may be set after the map has started.
+void LogLine(const std::string &line) {
+    if (g_logLines == 0) {
+        PrintLine(MapLine(g_mapName, g_mapCrc, g_ways, bb_world_graph_id(g_world)));
+        LogSettings();
+    }
+
+    PrintLine(line);
+}
+
+void LogNavigation(const char *format, ...) {
     char line[MaxNavLogLineLength];
     va_list arguments;
     va_start(arguments, format);
     std::vsnprintf(line, sizeof(line), format, arguments);
     va_end(arguments);
-    CONSOLE_ECHO("bot_brain: %s\n", line);
-    g_logLines++;
+    LogLine(line);
 }
 
 // A place as the log writes it, in whole units.
@@ -132,19 +159,13 @@ std::string PlaceText(const bb_vec3 &place) {
     return PlaceText(place.x, place.y, place.z);
 }
 
-const char *CauseName(int32_t cause) {
-    switch (cause) {
-    case BB_ROUTE_CAUSE_TIME:
-        return "time";
-    case BB_ROUTE_CAUSE_WAITED:
-        return "waited";
-    case BB_ROUTE_CAUSE_TURNED_BACK:
-        return "turned-back";
-    case BB_ROUTE_CAUSE_JUMPED_OFF:
-        return "jumped-off";
-    default:
-        return "unknown";
-    }
+Vector FeetOf(const CBasePlayer *player) {
+    const bool ducking = (player->pev->flags & FL_DUCKING) != 0;
+    return player->pev->origin + (ducking ? VEC_DUCK_HULL_MIN_Z : VEC_HULL_MIN_Z);
+}
+
+bb_vec3 ToPlace(const Vector &place) {
+    return { place.x, place.y, place.z };
 }
 
 // The breakable or door drawn with a brush model of the map, or null.
@@ -194,8 +215,24 @@ bb_obstacle ObstacleKind(CBaseEntity *entity) {
     return state == TS_GOING_UP || state == TS_GOING_DOWN || moves ? BB_OBSTACLE_MOVING : BB_OBSTACLE_MAP;
 }
 
-// Whether a bot with this route should be getting on.
-bool ShouldGetOn(const CCSBot *bot, const bb_route_result &route) {
+// The entity a player's hull meets within half a player's width toward yaw (degrees);
+// hit says whether it meets anything. Null for the world.
+CBaseEntity *InFront(CCSBot *bot, float yaw, bool &hit) {
+    // One cell of the generated navigation.
+    constexpr float ProbeDistance = 16.0f;
+    constexpr float DegreesToRadians = static_cast<float>(M_PI) / 180.0f;
+    const Vector toward(std::cos(yaw * DegreesToRadians), std::sin(yaw * DegreesToRadians), 0.0f);
+    TraceResult result;
+    const int hull = (bot->pev->flags & FL_DUCKING) != 0 ? head_hull : human_hull;
+    UTIL_TraceHull(bot->pev->origin, bot->pev->origin + toward * ProbeDistance, dont_ignore_monsters, hull,
+        bot->edict(), &result);
+    hit = result.flFraction < 1.0f || result.fStartSolid || result.fAllSolid;
+    CBaseEntity *entity = hit && result.pHit != nullptr ? CBaseEntity::Instance(result.pHit) : nullptr;
+    return entity != nullptr && !FClassnameIs(entity->pev, "worldspawn") ? entity : nullptr;
+}
+
+// Why a bot with this route need not get on; stands: for a reason of the host's.
+StayExcuse Excuse(const CCSBot *bot, const bb_route_result &route, bool stands) {
     // Nearer to the end of its way than this, a bot is about where it should be.
     constexpr float ArrivedDistance = 100.0f;
     // A fight keeps a bot where it is, and so does waiting for its enemy to
@@ -204,9 +241,113 @@ bool ShouldGetOn(const CCSBot *bot, const bb_route_result &route) {
     // One that breaks something, waits for its turn or takes a lift stands for it,
     // and its route gives up in time.
     constexpr uint32_t Stands = BB_ROUTE_BREAK | BB_ROUTE_WAIT | BB_ROUTE_RIDE;
-    return (route.flags & BB_ROUTE_PATH) != 0 && (route.flags & Stands) == 0
-        && route.remaining >= ArrivedDistance && !CSGameRules()->IsFreezePeriod() && !bot->IsAttacking()
-        && bot->GetTimeSinceLastSawEnemy() >= EnemySeconds;
+    if (stands || (route.flags & Stands) != 0) {
+        return StayExcuse::Stands;
+    }
+
+    if ((route.flags & BB_ROUTE_PATH) == 0) {
+        return StayExcuse::NoWay;
+    }
+
+    // Not a number would be no arrival.
+    if (!(route.remaining >= ArrivedDistance)) {
+        return StayExcuse::Arrived;
+    }
+
+    if (CSGameRules()->IsFreezePeriod()) {
+        return StayExcuse::Freeze;
+    }
+
+    const bool fights = bot->IsAttacking() || !(bot->GetTimeSinceLastSawEnemy() >= EnemySeconds);
+    return fights ? StayExcuse::Fight : StayExcuse::None;
+}
+
+const char *StandsOn(CCSBot *bot) {
+    // The game's waterlevel from the waist up.
+    constexpr int DeepWater = 2;
+    if (bot->IsOnLadder()) {
+        return "ladder";
+    }
+
+    if ((bot->pev->flags & FL_ONGROUND) != 0) {
+        return "ground";
+    }
+
+    return bot->pev->waterlevel >= DeepWater ? "water" : "air";
+}
+
+// Logs a stay that has just begun to count.
+void LogStay(CCSBot *bot, const bb_world *world, const bb_route_result &route, const BotBrainNavWatch &watch,
+    const BotStay &stay) {
+    StayFacts facts;
+    facts.goal = route.goal;
+    const int region = bb_world_region(world, ToPlace(watch.destination));
+    facts.holds = watch.sent != BotSent::Nowhere && region >= 0
+        && bb_world_region(world, ToPlace(FeetOf(bot))) == region;
+    facts.sent = watch.sent;
+    facts.left = route.remaining;
+    facts.next = route.next;
+    facts.move = route.next_move;
+    facts.on = StandsOn(bot);
+    bool hit = false;
+    // The trace leaves its result in the game's globals, where the log must not
+    // change what the game may still read.
+    const globalvars_t globals = *gpGlobals;
+    CBaseEntity *entity = InFront(bot, route.path_yaw, hit);
+    *gpGlobals = globals;
+    if (entity != nullptr) {
+        facts.front = entity->IsPlayer() ? "player" : STRING(entity->pev->classname);
+    } else if (hit) {
+        facts.front = "world";
+    }
+
+    g_tally.Stay();
+    LogLine(StuckLine(g_mapName, stay, facts));
+}
+
+// Ends every stay, and prints what the round came to.
+void EndRound(StayEnd how) {
+    for (int bot = 1; bot <= MaxPlayers; bot++) {
+        const StayNews news = g_stays.End(bot, how, gpGlobals->time);
+        if (news.ended && Logs(LogProblems)) {
+            LogLine(UnstuckLine(g_mapName, news));
+        }
+    }
+
+    std::string moves;
+    for (std::size_t move = 0; move < g_moves.size(); move++) {
+        const MoveCount &count = g_moves[move];
+        if (count.ended == 0) {
+            continue;
+        }
+
+        constexpr std::size_t MaxCountLength = 96;
+        char text[MaxCountLength];
+        const float seconds = count.landed > 0 ? count.seconds / static_cast<float>(count.landed) : 0.0f;
+        std::snprintf(text, sizeof(text), "%s %s %d/%d %.1f s", moves.empty() ? "" : ",",
+            bb_route_move_name(static_cast<int32_t>(move)), count.landed, count.ended, seconds);
+        moves += text;
+    }
+
+    g_moves = {};
+    const int throws = BotBrainGrenades_TakeThrows();
+    if (!Logs(LogProblems)) {
+        g_tally.Clear();
+        return;
+    }
+
+    if (!moves.empty()) {
+        LogLine("moves " + g_mapName + moves);
+    }
+
+    g_tally.Throws(throws);
+    g_tally.Blinded(BotBrainSenses_Blinded());
+    const std::string round = g_tally.Line(g_mapName, g_rounds + 1);
+    g_tally.Clear();
+    if (!round.empty()) {
+        g_rounds++;
+        LogLine(round);
+    }
 }
 
 } // namespace
@@ -220,8 +361,11 @@ void BotBrainNav_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_nav_ways);
 }
 
-void BotBrainNav_Start(bb_world *world) {
+void BotBrainNav_Start(bb_world *world, LogPairs (*settings)()) {
     BotBrainNav_Stop();
+    g_world = world;
+    g_settings = settings;
+    g_mapName = LogWord(STRING(gpGlobals->mapname));
     g_mapCrc = bb_world_map_crc(world);
     g_ways = bb_world_ways(world);
     std::vector<uint32_t> models(bb_world_brushes(world, nullptr, 0));
@@ -239,16 +383,51 @@ void BotBrainNav_Start(bb_world *world) {
     }
 }
 
+bool BotBrainNav_Logs() {
+    return Logs(LogProblems);
+}
+
+void BotBrainNav_Print(const char *line) {
+    if (Logs(LogProblems)) {
+        LogNavigation("%s", line);
+    }
+}
+
 void BotBrainNav_Stop() {
+    // No map ends as the server starts.
+    if (g_settings != nullptr) {
+        EndRound(StayEnd::Gone);
+        BotBrainSenses_NewRound(g_mapName);
+    }
+
     g_moves = {};
-    g_stays = {};
+    g_stays.Clear();
+    g_noWays.Clear();
+    g_tally.Clear();
+    g_rounds = 0;
+    g_world = nullptr;
+    g_settings = nullptr;
+    g_settingsLine.clear();
+    g_mapName.clear();
     g_brushes.clear();
     g_brushStates.clear();
     g_updateTime = -1.0f;
+    g_frameTime = -1.0f;
     g_mapCrc = 0;
     g_ways = 0;
     g_logLines = 0;
     g_logFull = false;
+}
+
+void BotBrainNav_Frame() {
+    if (g_frameTime == gpGlobals->time) {
+        return;
+    }
+
+    g_frameTime = gpGlobals->time;
+    if (Logs(LogProblems)) {
+        g_tally.Frame(gpGlobals->time);
+    }
 }
 
 void BotBrainNav_Update(bb_world *world, const bb_player_state *players, uint32_t count) {
@@ -272,24 +451,11 @@ void BotBrainNav_Update(bb_world *world, const bb_player_state *players, uint32_
 
 void BotBrainNav_NewRound(bb_world *world) {
     bb_world_new_round(world);
-    std::string moves;
-    for (std::size_t move = 0; move < g_moves.size(); move++) {
-        const MoveCount &count = g_moves[move];
-        if (count.ended == 0) {
-            continue;
-        }
-
-        constexpr std::size_t MaxCountLength = 96;
-        char text[MaxCountLength];
-        const float seconds = count.landed > 0 ? count.seconds / static_cast<float>(count.landed) : 0.0f;
-        std::snprintf(text, sizeof(text), "%s %s %d/%d %.1f s", moves.empty() ? "" : ",",
-            bb_route_move_name(static_cast<int32_t>(move)), count.landed, count.ended, seconds);
-        moves += text;
-    }
-
-    g_moves = {};
-    if (!moves.empty() && Logs(LogProblems)) {
-        LogNavigation("moves %s%s", STRING(gpGlobals->mapname), moves.c_str());
+    EndRound(StayEnd::Round);
+    BotBrainSenses_NewRound(g_mapName);
+    // Before a map's first line there is nothing to compare them with.
+    if (Logs(LogProblems) && g_logLines > 0) {
+        LogSettings();
     }
 }
 
@@ -298,7 +464,8 @@ uint32_t BotBrainNav_MovementFlags(CCSBot *bot, const BotBrainNavCommand &last) 
     // one, a bot minds its way again.
     constexpr float QuietSeconds = 1.0f;
     constexpr float HurtSeconds = 3.0f;
-    uint32_t flags = CSGameRules()->IsFreezePeriod() ? static_cast<uint32_t>(BB_MOVEMENT_FROZEN) : 0u;
+    const bool frozen = CSGameRules()->IsFreezePeriod() || last.stands;
+    uint32_t flags = frozen ? static_cast<uint32_t>(BB_MOVEMENT_FROZEN) : 0u;
     // What a knife does not reach takes a gun.
     const bool needsGun = (last.routeFlags & BB_ROUTE_BREAK) != 0 && (last.routeFlags & BB_ROUTE_KNIFE) == 0;
     const bool hasGun = !bot->IsPrimaryWeaponEmpty() || !bot->IsPistolEmpty();
@@ -319,7 +486,9 @@ uint32_t BotBrainNav_MovementFlags(CCSBot *bot, const BotBrainNavCommand &last) 
     }
 
     // Hostages would stay behind.
-    if (cv_bot_brain_nav_ride.value != 0.0f && bot->GetHostageEscortCount() == 0) {
+    if (bot->GetHostageEscortCount() > 0) {
+        flags |= BB_MOVEMENT_ESCORTS;
+    } else if (cv_bot_brain_nav_ride.value != 0.0f) {
         flags |= BB_MOVEMENT_RIDES;
     }
 
@@ -335,6 +504,16 @@ uint32_t BotBrainNav_MovementFlags(CCSBot *bot, const BotBrainNavCommand &last) 
     }
 
     return flags;
+}
+
+void BotBrainNav_Errand(CCSBot *bot, const char *what) {
+    if (!Logs(LogProblems)) {
+        return;
+    }
+
+    const Vector feet = FeetOf(bot);
+    LogNavigation("errand %s %d %s %s time %.1f", g_mapName.c_str(), bot->entindex(), what,
+        PlaceText(feet.x, feet.y, feet.z).c_str(), gpGlobals->time);
 }
 
 void BotBrainNav_Event(CCSBot *bot, const bb_route_event &event) {
@@ -358,29 +537,27 @@ void BotBrainNav_Event(CCSBot *bot, const bb_route_event &event) {
 
     // Whether a fight may have got in the way.
     constexpr float EnemySeconds = 1.0f;
-    const char *enemy = bot->GetTimeSinceLastSawEnemy() <= EnemySeconds ? "yes" : "no";
-    const std::string cause = landed ? "" : std::string(" ") + CauseName(event.cause);
-    LogNavigation("%s %s %s -> %s %s%s after %.1f s enemy %s", landed ? "landed" : "failed",
-        STRING(gpGlobals->mapname), PlaceText(event.from).c_str(), PlaceText(event.to).c_str(),
-        bb_route_move_name(event.move), cause.c_str(), event.seconds, enemy);
+    LogLine(MoveLine(g_mapName, event, bot->GetTimeSinceLastSawEnemy() <= EnemySeconds));
 }
 
 void BotBrainNav_Died(CBasePlayer *victim) {
+    const StayNews news = g_stays.End(victim->entindex(), StayEnd::Died, gpGlobals->time);
+    if (news.ended && Logs(LogProblems)) {
+        LogLine(UnstuckLine(g_mapName, news));
+    }
+
     CBaseEntity *killer = CBaseEntity::Instance(victim->pev->dmg_inflictor);
     const bool byPlayer = killer != nullptr && killer->IsPlayer();
     if (byPlayer || (victim->m_bitsDamageType & DMG_CRUSH) == 0 || !Logs(LogProblems)) {
         return;
     }
 
-    const bool ducking = (victim->pev->flags & FL_DUCKING) != 0;
-    const Vector feet = victim->pev->origin + (ducking ? VEC_DUCK_HULL_MIN_Z : VEC_HULL_MIN_Z);
-    LogNavigation("crushed %s %s by %s", STRING(gpGlobals->mapname), PlaceText(feet.x, feet.y, feet.z).c_str(),
-        killer != nullptr ? STRING(killer->pev->classname) : "world");
+    const Vector feet = FeetOf(victim);
+    LogNavigation("crushed %s %s by %s", g_mapName.c_str(), PlaceText(feet.x, feet.y, feet.z).c_str(),
+        LogWord(killer != nullptr ? STRING(killer->pev->classname) : "world").c_str());
 }
 
 bb_push BotBrainNav_Push(CCSBot *bot, const usercmd_t &cmd, const char *&className) {
-    // One cell of the generated navigation, half a player's width.
-    constexpr float ProbeDistance = 16.0f;
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
     className = "world";
     bb_push push {};
@@ -398,17 +575,14 @@ bb_push BotBrainNav_Push(CCSBot *bot, const usercmd_t &cmd, const char *&classNa
         return push;
     }
 
-    TraceResult result;
-    const int hull = (bot->pev->flags & FL_DUCKING) != 0 ? head_hull : human_hull;
-    UTIL_TraceHull(bot->pev->origin, bot->pev->origin + toward * ProbeDistance, dont_ignore_monsters, hull,
-        bot->edict(), &result);
-    if (result.flFraction >= 1.0f && !result.fStartSolid && !result.fAllSolid) {
+    bool hit = false;
+    CBaseEntity *entity = InFront(bot, push.yaw, hit);
+    if (!hit) {
         return push;
     }
 
     push.obstacle = BB_OBSTACLE_MAP;
-    CBaseEntity *entity = result.pHit != nullptr ? CBaseEntity::Instance(result.pHit) : nullptr;
-    if (entity != nullptr && !FClassnameIs(entity->pev, "worldspawn")) {
+    if (entity != nullptr) {
         className = STRING(entity->pev->classname);
         push.obstacle = ObstacleKind(entity);
     }
@@ -421,64 +595,50 @@ void BotBrainNav_Blocked(const bb_block &block, const char *className) {
         return;
     }
 
-    LogNavigation("blocked %s %s -> %s strikes %u for %.0f s by %s", STRING(gpGlobals->mapname),
-        PlaceText(block.from).c_str(), PlaceText(block.to).c_str(), block.strikes, block.seconds, className);
+    LogNavigation("blocked %s %s -> %s strikes %u for %.0f s by %s", g_mapName.c_str(),
+        PlaceText(block.from).c_str(), PlaceText(block.to).c_str(), block.strikes, block.seconds,
+        LogWord(className).c_str());
 }
 
-void BotBrainNav_WatchForStuck(CCSBot *bot, const bb_route_result &route, const usercmd_t &cmd) {
-    // A bot within a player's width of one place for longer than anything
-    // that frees blocked bots takes is one nothing helped.
-    constexpr float StuckRadius = 32.0f;
-    constexpr float StuckSeconds = 5.0f;
-    // Between two commands of a bot that is alive and watched.
-    constexpr float MaxCommandGap = 0.5f;
-    constexpr float PushingShare = 0.5f;
+void BotBrainNav_Way(CCSBot *bot, BotSent sent, const Vector &destination, bool found) {
+    if (!Logs(LogProblems)) {
+        return;
+    }
+
+    const bb_vec3 to = ToPlace(destination);
+    if (g_noWays.Follow(bot->entindex(), sent, to, found, gpGlobals->time)) {
+        LogLine(NoWayLine(g_mapName, ToPlace(FeetOf(bot)), to, sent));
+    }
+}
+
+void BotBrainNav_Watch(CCSBot *bot, const bb_world *world, const bb_route_result &route, const usercmd_t &cmd,
+    const BotBrainNavWatch &watch) {
     if (!Logs(LogProblems)) {
         return;
     }
 
     const int index = bot->entindex();
-    if (index < 1 || index >= static_cast<int>(g_stays.size())) {
-        return;
-    }
-
-    Stay &stay = g_stays[static_cast<std::size_t>(index)];
-    const bool ducking = (bot->pev->flags & FL_DUCKING) != 0;
-    const Vector feet = bot->pev->origin + (ducking ? VEC_DUCK_HULL_MIN_Z : VEC_HULL_MIN_Z);
     const float now = gpGlobals->time;
-    const float elapsed = now - stay.lastTime;
-    if (!stay.known || elapsed < 0.0f || elapsed > MaxCommandGap || (feet - stay.place).Length() > StuckRadius) {
-        stay = Stay {};
-        stay.known = true;
-        stay.place = feet;
-        stay.since = now;
-        stay.lastTime = now;
-        return;
+    BotStand stand;
+    stand.time = now;
+    stand.feet = ToPlace(FeetOf(bot));
+    stand.excuse = Excuse(bot, route, watch.stands);
+    stand.mover = watch.mover;
+    stand.policyKeys = watch.policyKeys;
+    stand.keys = cmd.forwardmove != 0.0f || cmd.sidemove != 0.0f;
+    stand.zbotKeys = watch.zbotKeys;
+    stand.throwing = watch.throwing;
+    stand.clock = watch.stall;
+    const StayNews news = g_stays.Follow(index, stand);
+    if (news.ended) {
+        LogLine(UnstuckLine(g_mapName, news));
     }
 
-    stay.lastTime = now;
-    if (!ShouldGetOn(bot, route)) {
-        // The time starts again; the place too, unless it was logged.
-        stay.since = now;
-        stay.pressedSeconds = 0.0f;
-        if (!stay.reported) {
-            stay.place = feet;
-        }
-
-        return;
+    if (news.began) {
+        LogStay(bot, world, route, watch, news.stay);
     }
 
-    if (cmd.forwardmove != 0.0f || cmd.sidemove != 0.0f) {
-        stay.pressedSeconds += elapsed;
+    if (!CSGameRules()->IsFreezePeriod()) {
+        g_tally.Command(index, now, watch.mover, watch.decided, watch.noWay);
     }
-
-    const float stayed = now - stay.since;
-    if (stay.reported || stayed < StuckSeconds) {
-        return;
-    }
-
-    stay.reported = true;
-    LogNavigation("stuck %s %s %s %.1f s to %s", STRING(gpGlobals->mapname),
-        PlaceText(stay.place.x, stay.place.y, stay.place.z).c_str(),
-        stay.pressedSeconds >= PushingShare * stayed ? "pushing" : "standing", stayed, PlaceText(route.goal).c_str());
 }

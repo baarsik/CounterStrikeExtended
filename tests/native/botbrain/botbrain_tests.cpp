@@ -289,14 +289,14 @@ void TestRouteMoveNames() {
 }
 
 // A route for a player that stands at a takeoff the whole time: no move while
-// the game holds it, then one that fails and names itself, once. A new round
-// starts the route afresh.
+// the game holds it, then one that fails and names itself, once: no jump gets it off
+// the ground until the time for all of it is over. A new round starts the route afresh.
 void TestRouteOverInterface() {
     constexpr float FrameSeconds = 0.01f;
     constexpr float Reach = 64.0f;
-    constexpr float MoveLimit = 2.5f;
+    constexpr float MoveLimit = 5.0f;
     constexpr int FrozenFrames = 500;
-    constexpr int MostFrames = 400;
+    constexpr int MostFrames = 600;
     constexpr int JumpMove = 3;
     bb_world_new_round(nullptr);
     bb_world *world = CreateWorld(BoxMap());
@@ -307,7 +307,7 @@ void TestRouteOverInterface() {
 
     bb_player_state self {};
     self.flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
-    self.origin = { 120.0f, -40.0f, StandingHalfHeight };
+    self.origin = { 120.0f, 24.0f, StandingHalfHeight };
     bb_movement movement {};
     movement.gravity = 800.0f;
     movement.max_speed = 250.0f;
@@ -360,6 +360,79 @@ void TestRouteOverInterface() {
     CHECK(std::fabs(event.from.z) < 1.0f && std::fabs(event.to.z - BoxTop) < 1.0f);
     CHECK(bb_route_update(route, &self, &movement, time + FrameSeconds, Reach, &result) == BB_OK);
     CHECK(result.event.kind == BB_ROUTE_EVENT_NONE);
+
+    bb_route_destroy(route);
+    bb_world_destroy(world);
+}
+
+// Tired legs delay the jump onto something high, and a stamina that is no number
+// is refused.
+void TestRouteStamina() {
+    constexpr float HighTop = 56.0f;
+    constexpr float FrameSeconds = 0.01f;
+    constexpr float Reach = 64.0f;
+    constexpr float JustJumped = 1315.0f;
+    constexpr float LongestWait = 2.0f;
+    const bb_vec3 destination = { 250.0f, 24.0f, HighTop };
+    // Where the run-up to the box begins.
+    bb_player_state self {};
+    self.flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    self.origin = { 104.0f, 24.0f, StandingHalfHeight };
+    bb_movement movement {};
+    movement.gravity = 800.0f;
+    movement.max_speed = 250.0f;
+    bb_world *world = CreateWorld(BoxesMap({ { 150.0f, -100.0f, 350.0f, 100.0f, HighTop } }));
+    // Seconds until the route asks for a jump; the player stands still.
+    const auto waits = [&](float staminaMs) {
+        bb_route *route = nullptr;
+        CHECK(bb_route_create(world, &route) == BB_OK);
+        bb_route_set_destination(route, &destination);
+        bb_route_result result {};
+        float waited = 0.0f;
+        for (; waited < LongestWait && (result.buttons & BB_BUTTON_JUMP) == 0; waited += FrameSeconds) {
+            movement.stamina_ms = staminaMs - waited * 1000.0f;
+            CHECK(bb_route_update(route, &self, &movement, 100.0f + waited, Reach, &result) == BB_OK);
+        }
+
+        bb_route_destroy(route);
+        return waited;
+    };
+    const float rested = waits(0.0f);
+    const float tired = waits(JustJumped);
+    CHECK(rested < 0.3f);
+    CHECK(tired > rested + 0.8f && tired < rested + 1.1f);
+    // More than a jump leaves counts as that.
+    CHECK(std::fabs(waits(std::numeric_limits<float>::max()) - LongestWait) < 0.1f);
+
+    bb_route *route = nullptr;
+    CHECK(bb_route_create(world, &route) == BB_OK);
+    bb_route_result result {};
+    for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+        movement.stamina_ms = value;
+        CHECK(bb_route_update(route, &self, &movement, 100.0f, Reach, &result) == BB_INVALID_ARGUMENT);
+    }
+
+    movement.stamina_ms = 0.0f;
+    CHECK(bb_route_update(route, &self, &movement, 100.0f, Reach, &result) == BB_OK);
+
+    // Nor is a player taken that is nowhere or moves without measure. One far off the
+    // map has no way.
+    bb_route_set_destination(route, &destination);
+    for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+        bb_player_state lost = self;
+        lost.origin.x = value;
+        CHECK(bb_route_update(route, &lost, &movement, 100.0f, Reach, &result) == BB_INVALID_ARGUMENT);
+        bb_player_state wild = self;
+        wild.velocity.y = value;
+        CHECK(bb_route_update(route, &wild, &movement, 100.0f, Reach, &result) == BB_INVALID_ARGUMENT);
+    }
+
+    for (const float value : { -1.0e30f, 1.0e30f }) {
+        bb_player_state away = self;
+        away.origin = { value, value, value };
+        CHECK(bb_route_update(route, &away, &movement, 100.0f, Reach, &result) == BB_OK);
+        CHECK((result.flags & BB_ROUTE_PATH) == 0);
+    }
 
     bb_route_destroy(route);
     bb_world_destroy(world);
@@ -462,6 +535,166 @@ void TestWorldBrushes() {
     }
 
     CHECK(spots > 0);
+    bb_world_destroy(world);
+}
+
+// The hostages a host tells a coordinator: what is refused leaves the last ones in
+// force.
+void TestHostageList() {
+    constexpr int HostageEntity = 40;
+    bb_world *world = CreateWorld(BoxMap());
+    bb_coordinator *coordinator = nullptr;
+    CHECK(bb_coordinator_create(world, nullptr, 0, BB_TEAM_CT, 1, &coordinator) == BB_OK);
+    bb_player_state players[PlayerCount] {};
+    players[0].entity_index = ThinkingBotEntity;
+    players[0].team = BB_TEAM_CT;
+    players[0].flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND | BB_PLAYER_BOT;
+    players[0].origin = { -400.0f, 0.0f, StandingHalfHeight };
+    players[1].entity_index = OtherPlayerEntity;
+    players[1].team = BB_TEAM_TERRORIST;
+    players[1].flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    players[1].origin = { 450.0f, 450.0f, StandingHalfHeight };
+    bb_round_state round {};
+    float time = 1.0f;
+    const auto fetched = [&]() {
+        round.time_remaining = time == 1.0f ? 5.0f : 115.0f;
+        bb_coordinator_update(coordinator, players, PlayerCount, &round, time);
+        time += 1.0f;
+        int32_t hostage = 0;
+        const int role = bb_coordinator_hostage_role(coordinator, ThinkingBotEntity, &hostage);
+        CHECK((role == BB_HOSTAGE_ROLE_FETCH) == (hostage != 0));
+        CHECK(bb_coordinator_hostage_role(coordinator, ThinkingBotEntity, nullptr) == role);
+        return hostage;
+    };
+
+    const bb_hostage good = { HostageEntity, { -300.0f, 0.0f, 0.0f }, 0 };
+    const bb_vec3 zone = { -450.0f, 0.0f, 0.0f };
+    CHECK(fetched() == 0);
+    CHECK(fetched() == 0);
+    CHECK(bb_coordinator_set_hostages(coordinator, &good, 1, &zone, 1) == BB_OK);
+    CHECK(fetched() == HostageEntity);
+
+    const auto refused = [&](const bb_hostage *hostages, std::uint32_t count, const bb_vec3 *points,
+                             std::uint32_t pointCount) {
+        CHECK(bb_coordinator_set_hostages(coordinator, hostages, count, points, pointCount)
+            == BB_INVALID_ARGUMENT);
+        CHECK(fetched() == HostageEntity);
+    };
+
+    bb_hostage other = good;
+    other.entity_index = HostageEntity + 1;
+    const std::vector<bb_hostage> many(BB_MAX_HOSTAGES + 1, other);
+    const std::vector<bb_vec3> points(BB_MAX_RESCUE_POINTS + 1, zone);
+    CHECK(bb_coordinator_set_hostages(nullptr, &good, 1, &zone, 1) == BB_INVALID_ARGUMENT);
+    refused(many.data(), BB_MAX_HOSTAGES + 1, &zone, 1);
+    refused(&other, 1, points.data(), BB_MAX_RESCUE_POINTS + 1);
+    refused(nullptr, 1, &zone, 1);
+    refused(&other, 1, nullptr, 1);
+    for (const float value : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+        bb_hostage bad = other;
+        bad.feet.y = value;
+        refused(&bad, 1, &zone, 1);
+        const bb_vec3 nowhere = { 0.0f, 0.0f, value };
+        refused(&other, 1, &nowhere, 1);
+    }
+
+    for (const int entity : { 0, -1 }) {
+        bb_hostage bad = other;
+        bad.entity_index = entity;
+        refused(&bad, 1, &zone, 1);
+    }
+
+    for (const int leader : { 33, -1 }) {
+        bb_hostage bad = other;
+        bad.leader = leader;
+        refused(&bad, 1, &zone, 1);
+    }
+
+    CHECK(bb_coordinator_set_hostages(coordinator, &other, 1, &zone, 1) == BB_OK);
+    CHECK(fetched() == HostageEntity + 1);
+    CHECK(bb_coordinator_waits_for_hostages(coordinator, ThinkingBotEntity) == 0);
+    CHECK(bb_coordinator_set_hostages(coordinator, nullptr, 0, nullptr, 0) == BB_OK);
+    CHECK(fetched() == 0);
+    CHECK(bb_coordinator_hostage_role(nullptr, ThinkingBotEntity, nullptr) == BB_HOSTAGE_ROLE_NONE);
+    CHECK(bb_coordinator_waits_for_hostages(nullptr, ThinkingBotEntity) == 0);
+    bb_coordinator_destroy(coordinator);
+    bb_world_destroy(world);
+}
+
+// The clouds a host tells its world. Whether smoke hides the dropped bomb from
+// a counter-terrorist bot that looks at it shows which ones count.
+void TestWorldSmoke() {
+    constexpr float CloudRadius = 115.0f;
+    constexpr float NotANumber = std::numeric_limits<float>::quiet_NaN();
+    constexpr float Infinite = std::numeric_limits<float>::infinity();
+    bb_world *world = CreateWorld(BoxMap());
+    const auto sees = [world]() {
+        bb_coordinator *coordinator = nullptr;
+        CHECK(bb_coordinator_create(world, nullptr, 0, BB_TEAM_CT, 1, &coordinator) == BB_OK);
+        bb_player_state players[PlayerCount] {};
+        bb_player_state &guard = players[0];
+        guard.entity_index = ThinkingBotEntity;
+        guard.team = BB_TEAM_CT;
+        guard.flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND | BB_PLAYER_BOT;
+        guard.origin = { -400.0f, 0.0f, StandingHalfHeight };
+        // An enemy far from both keeps the round going.
+        players[1].entity_index = OtherPlayerEntity;
+        players[1].team = BB_TEAM_TERRORIST;
+        players[1].flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+        players[1].origin = { 450.0f, 450.0f, StandingHalfHeight };
+        // A round begins when its timer is set back.
+        bb_round_state round {};
+        round.time_remaining = 5.0f;
+        bb_coordinator_update(coordinator, players, PlayerCount, &round, 1.0f);
+        round.flags = BB_ROUND_BOMB_LOOSE;
+        round.bomb = { -100.0f, 0.0f, 0.0f };
+        round.time_remaining = 115.0f;
+        bb_coordinator_update(coordinator, players, PlayerCount, &round, 2.0f);
+        const int role = bb_coordinator_bomb_role(coordinator, ThinkingBotEntity);
+        bb_coordinator_destroy(coordinator);
+        return role == BB_BOMB_ROLE_GUARD_LOOSE;
+    };
+
+    const bb_smoke between = { { -250.0f, 0.0f, 0.0f }, CloudRadius };
+    const bb_smoke elsewhere = { { 0.0f, 400.0f, 0.0f }, CloudRadius };
+    CHECK(sees());
+    CHECK(bb_world_set_smoke(world, &between, 1) == BB_OK);
+    CHECK(!sees());
+
+    // What is refused leaves the clouds told before.
+    CHECK(bb_world_set_smoke(nullptr, &elsewhere, 1) == BB_INVALID_ARGUMENT);
+    CHECK(bb_world_set_smoke(nullptr, nullptr, 0) == BB_INVALID_ARGUMENT);
+    CHECK(bb_world_set_smoke(world, nullptr, 1) == BB_INVALID_ARGUMENT);
+    const std::vector<bb_smoke> most(BB_MAX_SMOKES + 1, elsewhere);
+    CHECK(bb_world_set_smoke(world, most.data(), BB_MAX_SMOKES + 1) == BB_INVALID_ARGUMENT);
+    CHECK(bb_world_set_smoke(world, most.data(), std::numeric_limits<std::uint32_t>::max()) == BB_INVALID_ARGUMENT);
+    for (const float value : { NotANumber, Infinite, -Infinite }) {
+        for (int field = 0; field < 4; field++) {
+            bb_smoke clouds[] = { elsewhere, elsewhere };
+            float *const fields[] = { &clouds[1].center.x, &clouds[1].center.y, &clouds[1].center.z,
+                &clouds[1].radius };
+            *fields[field] = value;
+            CHECK(bb_world_set_smoke(world, clouds, 2) == BB_INVALID_ARGUMENT);
+        }
+    }
+
+    for (const float radius : { 0.0f, -CloudRadius }) {
+        const bb_smoke cloud = { elsewhere.center, radius };
+        CHECK(bb_world_set_smoke(world, &cloud, 1) == BB_INVALID_ARGUMENT);
+    }
+
+    CHECK(!sees());
+
+    // Those told next replace them, also none at all, and a new round clears them.
+    CHECK(bb_world_set_smoke(world, most.data(), BB_MAX_SMOKES) == BB_OK);
+    CHECK(sees());
+    CHECK(bb_world_set_smoke(world, &between, 1) == BB_OK);
+    CHECK(!sees());
+    CHECK(bb_world_set_smoke(world, nullptr, 0) == BB_OK);
+    CHECK(sees());
+    CHECK(bb_world_set_smoke(world, &between, 1) == BB_OK);
+    bb_world_new_round(world);
+    CHECK(sees());
     bb_world_destroy(world);
 }
 
@@ -872,6 +1105,56 @@ void TestLearnedWays() {
     bb_world_destroy(unmapped);
 }
 
+// A graph's checksum is the same each time it is built, and another with the box's
+// wall moved. Learned ways do not change it.
+void TestGraphId() {
+    const auto idOf = [](float moved, bool learned) {
+        // Onto a platform so low there is a way over the floor, too: a learned way that
+        // alone leads somewhere adds that ground to the graph.
+        constexpr float Lower = 80.0f;
+        std::vector<TestBox> boxes = WayBoxes(Lower);
+        boxes.back().x1 += moved;
+        const std::vector<std::uint8_t> bsp = BoxesMap(boxes, {}, WaySpawn);
+        const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+        std::uint32_t crc = 0;
+        std::string error;
+        CHECK(cse::botbrain::MapCrc(bsp.data(), bsp.size(), crc, error));
+        cse::botbrain::NavWay way;
+        PlaceAlong(4.0f, 0.0f, way.takeoff.x, way.takeoff.y);
+        PlaceAlong(WayGap + 30.0f, 0.0f, way.landing.x, way.landing.y);
+        way.takeoff.z = WayTop;
+        way.landing.z = WayTop - Lower;
+        way.style = cse::botbrain::WayStyle::Jump;
+        const std::vector<std::uint8_t> ways = cse::botbrain::SerializeWays(crc, 20, { way });
+        bb_world_desc desc {};
+        desc.map_name = "de_test";
+        desc.bsp_data = bsp.data();
+        desc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+        desc.nav_data = nav.data();
+        desc.nav_size = static_cast<std::uint32_t>(nav.size());
+        desc.ways_data = learned ? ways.data() : nullptr;
+        desc.ways_size = learned ? static_cast<std::uint32_t>(ways.size()) : 0;
+        bb_world *world = nullptr;
+        CHECK(bb_world_create(&desc, &world) == BB_OK && bb_world_ways(world) == (learned ? 1 : 0));
+        const std::uint32_t id = bb_world_graph_id(world);
+        CHECK(id != 0 && id == bb_world_graph_id(world));
+        bb_world_destroy(world);
+        return id;
+    };
+    constexpr float Moved = 32.0f;
+    const std::uint32_t id = idOf(0.0f, false);
+    CHECK(id == idOf(0.0f, false));
+    CHECK(id == idOf(0.0f, true));
+    CHECK(id != idOf(Moved, false));
+
+    bb_world_desc desc {};
+    desc.map_name = "de_test";
+    bb_world *unmapped = nullptr;
+    CHECK(bb_world_create(&desc, &unmapped) == BB_OK);
+    CHECK(bb_world_graph_id(unmapped) == 0 && bb_world_graph_id(nullptr) == 0);
+    bb_world_destroy(unmapped);
+}
+
 // A bot that has its turn on a learned way gives it back when it is gone, and
 // with the round.
 void TestWayTurnsOverInterface() {
@@ -1035,11 +1318,15 @@ int main() {
     TestWorldMapCrc();
     TestRouteMoveNames();
     TestRouteOverInterface();
+    TestRouteStamina();
     TestWorldBrushes();
+    TestHostageList();
+    TestWorldSmoke();
     TestBreakingOverInterface();
     TestPushOverInterface();
     TestLadderTurnsOverInterface();
     TestLearnedWays();
+    TestGraphId();
     TestLiftOverInterface();
     TestWayTurnsOverInterface();
 

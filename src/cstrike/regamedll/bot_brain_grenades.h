@@ -20,6 +20,9 @@ void BotBrainGrenades_Reset();
 // While it climbs a ladder it plans none, and gives up one whose pin is in.
 void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, bool climbs);
 
+// How many planned throws bots have let go of since the last call, for the log.
+int BotBrainGrenades_TakeThrows();
+
 // Whether the bot carries out a throw planned here.
 bool BotBrainGrenades_Throwing(CCSBot *bot);
 

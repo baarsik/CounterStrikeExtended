@@ -54,6 +54,7 @@ typedef enum bb_player_flags {
     BB_PLAYER_BOT = 1u << 5,
     BB_PLAYER_FIRING = 1u << 6,        // fired a weapon in the last quarter second
     BB_PLAYER_HAS_BOMB = 1u << 7,      // carries the bomb, where the host knows it
+    BB_PLAYER_BLIND = 1u << 8,         // a flash has blinded it: it sees nobody
 } bb_player_flags;
 
 typedef enum bb_round_flags {
@@ -189,8 +190,8 @@ const char *bb_world_map_name(const bb_world *world);
 // The map's CRC as demos record it; 0 without map data or for a null world.
 uint32_t bb_world_map_crc(const bb_world *world);
 // Tells the world that a new round begins: what stood in a way in the last
-// one is back in place, what was blocked is tried again, and routes start
-// afresh. Call it once a round, when players are put at their spawns. Ignored
+// one is back in place, what was blocked is tried again, routes start
+// afresh, and smoke is gone. Call it once a round, when players are put at their spawns. Ignored
 // for a null world.
 void bb_world_new_round(bb_world *world);
 
@@ -227,10 +228,33 @@ bb_result bb_world_set_brushes(bb_world *world, const bb_brush_state *brushes, u
 // are left out. BB_INVALID_ARGUMENT, with nothing changed, for a null world,
 // null players with a count, or a time that is not finite.
 bb_result bb_world_set_players(bb_world *world, const bb_player_state *players, uint32_t count, float time);
+
+// The cloud of a smoke grenade that has burst, a sphere.
+typedef struct bb_smoke {
+    bb_vec3 center;
+    float radius;
+} bb_smoke;
+
+// As many clouds as a world keeps.
+#define BB_MAX_SMOKES 32
+
+// Tells the world which clouds block sight now; they replace those told before.
+// A sight line is blocked once more than 0.7 of a cloud's radius of it lies in
+// smoke, over all clouds. Call it once per server frame, before the frame's
+// first coordinator update or bot. A new round clears them.
+// BB_INVALID_ARGUMENT, with nothing changed, for a null world, null clouds with
+// a count, more than BB_MAX_SMOKES, a value that is not finite or a radius
+// that is not positive.
+bb_result bb_world_set_smoke(bb_world *world, const bb_smoke *clouds, uint32_t count);
+
 // How many of the learned ways it was given the world's navigation uses: those a
 // simulated player crosses on this map. 0 when they were learned on another
 // version of the map, without any, or for a null world.
 int bb_world_ways(const bb_world *world);
+// A checksum of the navigation the world generated, but for the links of learned ways,
+// to tell the logs of one graph from those of another. Worked out at each call. 0
+// without navigation or for a null world.
+uint32_t bb_world_graph_id(const bb_world *world);
 // Whether the world took the threat data it was given; 0 for a null world.
 int bb_world_has_threats(const bb_world *world);
 // How often a player of team (BB_TEAM_TERRORIST or BB_TEAM_CT) standing at
@@ -276,6 +300,10 @@ void bb_bot_reward(bb_bot *bot, float reward);
 // bits) of the commands of the decision the bot holds, so nothing is learned
 // about those parts from it.
 void bb_bot_overrule(bb_bot *bot, uint32_t parts);
+
+// How many decisions the bot's learned policy has made since the bot was created: a
+// command between two of them carries the last one out. 0 for a null bot.
+uint32_t bb_bot_decisions(const bb_bot *bot);
 
 // Produces the bot's next command. On failure out_command is left unchanged,
 // and the host should run its fallback command.
@@ -346,6 +374,42 @@ int bb_coordinator_rotate(const bb_coordinator *coordinator, int entity_index, b
 // leaving out_hold alone, otherwise. Works without a model.
 int bb_coordinator_retake(const bb_coordinator *coordinator, int entity_index, bb_vec3 bomb_feet,
     float bomb_seconds_left, float defuse_seconds, bb_vec3 *out_hold);
+
+// A living hostage that is not yet rescued.
+typedef struct bb_hostage {
+    int32_t entity_index;
+    bb_vec3 feet;
+    int32_t leader;      // entity index of the player it follows, or 0
+} bb_hostage;
+
+#define BB_MAX_HOSTAGES 12
+#define BB_MAX_RESCUE_POINTS 4
+
+typedef enum bb_hostage_role {
+    BB_HOSTAGE_ROLE_NONE = 0,
+    BB_HOSTAGE_ROLE_FETCH = 1,   // go to a free hostage and have it follow
+    BB_HOSTAGE_ROLE_RESCUE = 2,  // lead those that follow to a rescue zone
+} bb_hostage_role;
+
+// Tells a counter-terrorist coordinator the hostages and the middles of the rescue
+// zones, for the updates after it; without a call there are none. Copied. Refuses,
+// and keeps what it had, too many, positions that are not finite, and hostages whose
+// entity index is not positive or whose leader is no player's index or 0.
+bb_result bb_coordinator_set_hostages(bb_coordinator *coordinator, const bb_hostage *hostages, uint32_t count,
+    const bb_vec3 *rescue_points, uint32_t rescue_count);
+// The role (a bb_hostage_role) of the bot with entity_index; with FETCH
+// out_hostage, if given, is the hostage's entity index. One bot at a time fetches a
+// free hostage, the one with the shortest walk to it, unless a person of its team has
+// stood within 500 units of the hostage for less than 10 s; a bot that hostages follow
+// leads them to a rescue zone, or fetches another free one first where that is nearer
+// and the round leaves time for both. A bot keeps its role until it is done, dies or
+// loses its hostages. Bots that fire are not sent to fetch. Works without a model.
+int bb_coordinator_hostage_role(const bb_coordinator *coordinator, int entity_index, int32_t *out_hostage);
+// Whether the player with entity_index should stand and wait for hostages that follow
+// it: one is over 500 units away, until all are within 200, for at most 10 s at a time
+// and not again for 3 s after that.
+int bb_coordinator_waits_for_hostages(const bb_coordinator *coordinator, int entity_index);
+
 // The region of the navigation area under position, or -1 without map data.
 int bb_world_region(const bb_world *world, bb_vec3 position);
 // A spot in region for a player to hold, a feet position in out_spot: one of
@@ -375,12 +439,17 @@ typedef enum bb_movement_flags {
     // The player takes lifts (bb_world_set_brushes). Without it one that waits
     // for a lift gives the ride up, which is no failure.
     BB_MOVEMENT_RIDES = 1u << 5,
-    // The game holds the player still, as in the freeze period: its route
-    // shows the way but begins no move, and no move's time runs.
+    // The game or the host holds the player still, as in the freeze period: its
+    // route shows the way but begins no move, and no move's time runs. One under
+    // way ends without an event once the player stands on the ground, unless it
+    // is a climb or a lift ride: after that the route leads on from there.
     BB_MOVEMENT_FROZEN = 1u << 6,
     // A teammate stood in the player's line of fire at its last command, so
     // it did not shoot at what it breaks.
     BB_MOVEMENT_NO_SHOT = 1u << 7,
+    // Hostages follow the player: ways they cannot take (ladders, gaps, learned
+    // ways, crawling, jumps of 40 units and more) count as much longer.
+    BB_MOVEMENT_ESCORTS = 1u << 8,
 } bb_movement_flags;
 
 // How a player moves on the server, for ways it can take: a jump's height
@@ -393,6 +462,10 @@ typedef struct bb_movement {
     // default 268.33 (jump_height 45).
     float jump_speed;
     uint32_t flags;      // bb_movement_flags
+    // What is left of the last jump's stamina, in milliseconds (the engine's
+    // fuser2), 0 for rested legs: a jump right after another is lower, so a route
+    // has the player rest before one onto something high.
+    float stamina_ms;
 } bb_movement;
 
 typedef enum bb_route_flags {
@@ -456,6 +529,25 @@ typedef enum bb_route_cause {
     BB_ROUTE_CAUSE_JUMPED_OFF = 3,     // held on the ladder from both sides
 } bb_route_cause;
 
+// The longest rest an attempt tells of, in seconds.
+#define BB_LONG_REST 9.9f
+
+// What a player did on a move its route steered, for a log. A try begins when the
+// player leaves the ground or gets onto the ladder, or is in the air already as the
+// move begins; onto something higher only if the route had it jump or found it on its
+// way up. Of several tries it tells of the first, or of a later one that rose more than 1 unit higher
+// when the landing is above the takeoff.
+typedef struct bb_route_attempt {
+    int32_t known;           // 0 for a break, a ride, a teleport and a turn that never came
+    int32_t tries;
+    int32_t touched;         // whether it stood again after the try told of
+    bb_vec3 took_off;        // feet when it last stood; with tries, as are the rest
+    bb_vec3 touch;           // feet where it next stood; with touched
+    float speed;             // on the ground plane as it left the ground
+    float rest;              // seconds on the ground before, BB_LONG_REST at most
+    float rose;              // highest feet over the move's from; to a lower landing the lowest
+} bb_route_attempt;
+
 // How a move the route steers, or breaking something, ended.
 typedef struct bb_route_event {
     int32_t kind;            // bb_route_event_kind
@@ -464,6 +556,8 @@ typedef struct bb_route_event {
     bb_vec3 from;            // the move's ends, feet positions
     bb_vec3 to;
     float seconds;           // since it began
+    bb_route_attempt attempt;
+    bb_vec3 at;              // the player's feet as it ended
 } bb_route_event;
 
 typedef struct bb_route_result {
@@ -486,6 +580,10 @@ typedef struct bb_route_result {
     // Set for the one update in which a move ended, with or without a path:
     // read it before looking at flags.
     bb_route_event event;
+    // The next point of the way, a feet position, and the move that leads there, see
+    // bb_route_move_name; with BB_ROUTE_PATH.
+    bb_vec3 next;
+    int32_t next_move;
 } bb_route_result;
 
 // Routes lead one player over navigation the world generates from its map's
@@ -555,9 +653,11 @@ int bb_route_push(bb_route *route, const bb_player_state *self, const bb_push *p
 // is in sight, as an eye-level point in out_point: what its team (team's
 // coordinator, may be null) knows of enemies, and where the world's threats
 // say enemies show up from where it stands and along the way ahead, of what
-// it can see; places a teammate near them sees count less, and so do places
+// it can see. Places a teammate near them sees count less, and so do places
 // it has held a while, so it clears one angle after another. Returns 0,
-// leaving out_point alone, when nothing is worth turning for. Call it after
+// leaving out_point alone, when nothing is worth turning for. A blinded player
+// checks nothing: it gets 0, and the place it was looking at stops counting as
+// held, so call it while the player is blind too. Call it after
 // bb_route_update, at most once per command.
 int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t player_count, uint32_t self,
     const bb_coordinator *team, float time, bb_vec3 *out_point);

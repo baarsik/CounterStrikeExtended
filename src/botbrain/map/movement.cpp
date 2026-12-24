@@ -408,8 +408,9 @@ void PlayerMover::Step(PlayerMoveState &state, const MoveInput &input) const {
 
     ClampVelocity(state);
     const float yaw = input.yaw * DegreesToRadians;
-    const Vec3 forwardDir(std::cos(yaw), std::sin(yaw), 0.0f);
-    const Vec3 rightDir(std::sin(yaw), -std::cos(yaw), 0.0f);
+    const bool hasHeading = Length2D(input.heading) > 0.0f;
+    const Vec3 forwardDir = hasHeading ? input.heading : Vec3(std::cos(yaw), std::sin(yaw), 0.0f);
+    const Vec3 rightDir(forwardDir.y, -forwardDir.x, 0.0f);
     const Vec3 wish = forwardDir * forward + rightDir * side;
     float wishSpeed = Length(wish);
     const Vec3 wishDir = wishSpeed > 0.0f ? wish * (1.0f / wishSpeed) : Vec3();
