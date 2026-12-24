@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Say what you expected as well. You can drag screenshots here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: List the steps, with the map or server if it matters. Say if it only happens sometimes.
+      placeholder: |
+        1. Open the game
+        2. Join a server
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - macOS
+        - Windows
+        - Linux dedicated server
+        - AMX Mod X module
+    validations:
+      required: true
+
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: >-
+        Open the console, usually with the key under Esc, type `version` and paste what it prints.
+        If the game does not start, name the file you downloaded.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: computer
+    attributes:
+      label: Computer and system version
+      placeholder: MacBook Air M2, macOS 15.5
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Console output or crash report
+      description: Paste anything that looks related. Remove passwords and other private details first.
+      render: text
