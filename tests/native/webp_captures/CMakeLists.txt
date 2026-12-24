@@ -33,7 +33,7 @@ else()
   endif()
 endif()
 enable_testing()
-foreach(scenario IN ITEMS metal-retained-size metal-no-presentation hardware-screenshot hardware-snapshot hardware-rect hardware-fullscreen hardware-movie
+foreach(scenario IN ITEMS automation-capture metal-retained-size metal-no-presentation hardware-screenshot hardware-snapshot hardware-rect hardware-fullscreen hardware-movie
     client-numbering failed-write failed-flush failed-open numbering-exhausted invalid-dimensions client-long-name movie-long-name)
   add_test(NAME webp-capture-${scenario} COMMAND webp_capture_tests ${scenario})
 endforeach()

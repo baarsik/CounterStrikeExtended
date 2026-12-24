@@ -5,6 +5,9 @@
 
 #include "cvar.h"
 
+#include <string>
+#include <vector>
+
 extern vrect_t*	pconupdate;
 extern vrect_t	scr_vrect;
 extern int		sb_lines;
@@ -45,6 +48,8 @@ extern cvar_t	gl_vsync;
 void	SCR_SizeUp_f();
 void	SCR_SizeDown_f();
 void	SCR_ScreenShot_f();
+// Encodes the last complete frame as lossless WebP for automation.
+bool SCR_CaptureScreenshot(std::vector<unsigned char>& webp, int& width, int& height, std::string& error);
 void	SCR_CenterPrint( char* text );
 void	SCR_EraseCenterString();
 void	SCR_DrawCenterString();

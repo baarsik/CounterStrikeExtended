@@ -1,7 +1,9 @@
 #include "render/backend.h"
 #if !defined(CSE_DEDICATED_ENGINE)
 #include "../common/renderer_choice.h"
+#include "automation/Automation.h"
 #include "registry.h"
+#include "screen.h"
 #include "glquake.h"
 #endif
 #include "../public/radar_engine_api.h"
@@ -1583,6 +1585,15 @@ void ShowGameWindow(SDL_Window* window) {
     SDL_StartTextInput(window);
 }
 
+// auto_window. Only a headless game keeps its window hidden, so no other game has something to show.
+bool SetAutomationWindowShown(bool shown) {
+    if (!cse::headless::Enabled()) {
+        return false;
+    }
+    cse::headless::SetShown(reinterpret_cast<SDL_Window*>(game->GetMainWindow()), shown);
+    return true;
+}
+
 int OpenGLSize(SDL_GLAttr attribute, const char* name) {
     int size = 0;
     if (!SDL_GL_GetAttribute(attribute, &size)) {
@@ -1807,6 +1818,7 @@ bool CGame::CreateGameWindow() {
     m_bLegacyRender = opened.legacyRender;
     m_hSDLRenderer = nullptr;
     m_bCreatedRenderer = false;
+    cse::automation::SetClientHooks({SCR_CaptureScreenshot, SetAutomationWindowShown});
 
 #if defined(__APPLE__)
     if (cse_vgui1_native::RendererCreated() != cse_vgui1_native::Result::Ready) {

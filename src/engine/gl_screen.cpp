@@ -11,6 +11,7 @@
 #include "host.h"
 #include "keys.h"
 #include "render.h"
+#include "screen.h"
 #include "sys.h"
 #include "vid.h"
 #include "cmd.h"
@@ -22,6 +23,8 @@
 
 #include <cstdio>
 #include <limits>
+#include <string>
+#include <vector>
 
 #if !defined(_WIN32)
 #include "../common/cse_rect.h"
@@ -405,13 +408,8 @@ void SCR_SizeDown_f()
 	vid.recalc_refdef = 1;
 }
 
-void SCR_ScreenShot_f() {
-    constexpr int ScreenshotNameLength = 80;
-    constexpr int ScreenshotLimit = 100;
-    constexpr int ScreenshotTens = 8;
-    constexpr int ScreenshotOnes = 9;
-    int width;
-    int height;
+// The size of the last complete frame.
+static bool SCR_ScreenshotSize(int& width, int& height, std::string& error) {
     if (bDoScaledFBO > 0 || VideoMode_IsWindowed() != 0) {
 #if defined(_WIN32)
         width = static_cast<int>(window_rect.right - window_rect.left);
@@ -425,11 +423,59 @@ void SCR_ScreenShot_f() {
         height = static_cast<int>(vid.height);
     }
 
+    if (cse::render::UsingGpu() && !cse::render::BackendPresentedSize(width, height)) {
+        error = std::string("No ") + cse::render::BackendLabel() + " frame has been presented";
+        return false;
+    }
+    return true;
+}
+
+static bool SCR_ReadScreenshot(int width, int height, std::vector<unsigned char>& pixels, std::string& error) {
+    if (!cse::capture::AllocateRGB(width, height, pixels)) {
+        error = "Invalid capture dimensions or insufficient memory";
+        return false;
+    }
+    qglPixelStorei(GL_PACK_ALIGNMENT, 1);
     if (cse::render::UsingGpu()) {
-        if (!cse::render::BackendPresentedSize(width, height)) {
-            Con_Printf("SCR_ScreenShot_f: No %s frame has been presented\n", cse::render::BackendLabel());
-            return;
+        if (!cse::render::BackendReadPixels(true, 0, 0, width, height, 3, 1, pixels.data())) {
+            error = std::string(cse::render::BackendLabel()) + " readback failed";
+            return false;
         }
+    } else {
+        qglReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    }
+    return true;
+}
+
+static bool SCR_EncodeScreenshot(const std::vector<unsigned char>& pixels, int width, int height,
+    std::vector<unsigned char>& webp) {
+    return cse::image::EncodeWebPLossless(pixels.data(), width, height, width * cse::image::RgbChannels,
+        cse::image::RgbChannels, true, webp);
+}
+
+bool SCR_CaptureScreenshot(std::vector<unsigned char>& webp, int& width, int& height, std::string& error) {
+    std::vector<unsigned char> pixels;
+    if (!SCR_ScreenshotSize(width, height, error) || !SCR_ReadScreenshot(width, height, pixels, error)) {
+        return false;
+    }
+    if (!SCR_EncodeScreenshot(pixels, width, height, webp)) {
+        error = "Couldn't encode the image";
+        return false;
+    }
+    return true;
+}
+
+void SCR_ScreenShot_f() {
+    constexpr int ScreenshotNameLength = 80;
+    constexpr int ScreenshotLimit = 100;
+    constexpr int ScreenshotTens = 8;
+    constexpr int ScreenshotOnes = 9;
+    int width = 0;
+    int height = 0;
+    std::string error;
+    if (!SCR_ScreenshotSize(width, height, error)) {
+        Con_Printf("SCR_ScreenShot_f: %s\n", error.c_str());
+        return;
     }
     char filename[ScreenshotNameLength];
     Q_strcpy(filename, "HalfLife__.webp");
@@ -447,22 +493,12 @@ void SCR_ScreenShot_f() {
     }
 
     std::vector<unsigned char> pixels;
-    std::vector<unsigned char> encoded;
-    if (!cse::capture::AllocateRGB(width, height, pixels)) {
-        Con_Printf("SCR_ScreenShot_f: Invalid capture dimensions or insufficient memory\n");
+    if (!SCR_ReadScreenshot(width, height, pixels, error)) {
+        Con_Printf("SCR_ScreenShot_f: %s\n", error.c_str());
         return;
     }
-    qglPixelStorei(GL_PACK_ALIGNMENT, 1);
-    if (cse::render::UsingGpu()) {
-        if (!cse::render::BackendReadPixels(true, 0, 0, width, height, 3, 1, pixels.data())) {
-            Con_Printf("SCR_ScreenShot_f: %s readback failed\n", cse::render::BackendLabel());
-            return;
-        }
-    } else {
-        qglReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-    }
-    if (!cse::image::EncodeWebPLossless(pixels.data(), width, height, width * cse::image::RgbChannels,
-        cse::image::RgbChannels, true, encoded) || !cse::capture::WriteWebP(filename, encoded)) {
+    std::vector<unsigned char> encoded;
+    if (!SCR_EncodeScreenshot(pixels, width, height, encoded) || !cse::capture::WriteWebP(filename, encoded)) {
         Con_Printf("SCR_ScreenShot_f: Couldn't write WebP screenshot %s\n", filename);
         return;
     }

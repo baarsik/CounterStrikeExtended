@@ -6,27 +6,52 @@
 #include "../common.h"
 #include "../conprint.h"
 #include "../cvar.h"
+#include "../headless.h"
 #include "../sys.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
+#include <system_error>
+#include <vector>
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace cse::automation {
 namespace {
 
 // Every line of the VGUI toolkit starts with this, so logs can be filtered for it.
 constexpr char VguiPrefix[] = "[vgui] ";
+// The results of auto_* commands.
+constexpr char AutoPrefix[] = "[auto] ";
 constexpr float RequiredDeveloperLevel = 1.0f;
 // Launch parameter naming the folder of the command inbox and the results log.
 constexpr char AutomationParameter[] = "-automation";
+// Launch parameter with the seconds without a new inbox batch after which the game quits. 0 means never.
+constexpr char IdleParameter[] = "-automation-idle";
 constexpr char InboxFileName[] = "commands.cfg";
 constexpr char ResultsFileName[] = "results.log";
+// Its modification time tells scripts that the game still runs frames.
+constexpr char HeartbeatFileName[] = "heartbeat";
+// Added to the name of a file until it is complete.
+constexpr char StagingSuffix[] = ".tmp";
+constexpr char ScreenshotExtension[] = ".webp";
 // Internal command queued behind a console command to learn when that command has run.
 constexpr char ConsoleCommandDoneCommand[] = "_vgui_then_done";
 constexpr double InboxPollSeconds = 0.05;
+constexpr double HeartbeatSeconds = 1.0;
+// Frames to wait before a screenshot, so that the image shows everything the commands before it did.
+constexpr int ScreenshotFrames = 2;
+// Console text kept for the result of one auto_run.
+constexpr std::size_t MaxCapturedBytes = 64 * 1024;
 // The console command buffer holds 16 KiB, and other commands may already be waiting in it.
 constexpr std::size_t MaxInboxBytes = 8 * 1024;
 // The inbox is read in pieces of this size.
@@ -45,9 +70,27 @@ bool g_reportedResultsFailure = false;
 // Tickets of console commands that were queued and that have run.
 int g_commandsIssued = 0;
 int g_commandsCompleted = 0;
+ClientHooks g_hooks{};
+double g_nextHeartbeat = 0.0;
+double g_idleLimitSeconds = 0.0;
+std::optional<double> g_lastBatchTime;
+
+// A console command of auto_run and what it has printed.
+struct CommandRun {
+    int ticket = 0;
+    std::string output;
+    bool truncated = false;
+};
+// Expires with the queued step that owns the run. That is at the end of the frame, not when the ticket completes: a
+// command such as map runs the command buffer, completion command included, long before it is finished itself.
+std::weak_ptr<CommandRun> g_commandRun;
+// An automation line is being printed. It is not output of the running command.
+bool g_emitting = false;
 
 void EmitLine(const char* prefix, const std::string& line) {
+    g_emitting = true;
     Con_Printf("%s%s\n", prefix, line.c_str());
+    g_emitting = false;
     if (g_results) {
         std::fprintf(g_results, "%s%s\n", prefix, line.c_str());
         std::fflush(g_results);
@@ -114,21 +157,24 @@ bool OpenResults() {
     return true;
 }
 
-// Reads -automation <dir>. Empty without a directory.
-std::string AutomationDirectory() {
-    const int parameter = COM_CheckParm(AutomationParameter);
+// The value after a launch parameter. Empty when either is missing.
+std::string LaunchValue(const char* name) {
+    const int parameter = COM_CheckParm(name);
     if (parameter <= 0 || parameter + 1 >= com_argc || !com_argv[parameter + 1] || com_argv[parameter + 1][0] == '-') {
         return std::string();
     }
-    std::string directory = com_argv[parameter + 1];
+    return com_argv[parameter + 1];
+}
+
+std::string AutomationDirectory() {
+    std::string directory = LaunchValue(AutomationParameter);
     while (!directory.empty() && (directory.back() == '/' || directory.back() == '\\')) {
         directory.pop_back();
     }
     return directory;
 }
 
-void PollInbox() {
-    const double now = Sys_FloatTime();
+void PollInbox(double now) {
     if (now < g_nextInboxPoll) {
         return;
     }
@@ -158,6 +204,7 @@ void PollInbox() {
     }
     std::fclose(file);
     std::remove(g_inboxPath.c_str());
+    g_lastBatchTime = now;
     if (text.size() > MaxInboxBytes) {
         EmitVgui("fail automation: inbox file is larger than " + std::to_string(MaxInboxBytes) + " bytes");
         return;
@@ -172,6 +219,197 @@ void PollInbox() {
     }
 }
 
+void UpdateHeartbeat(double now) {
+    if (now < g_nextHeartbeat) {
+        return;
+    }
+    g_nextHeartbeat = now + HeartbeatSeconds;
+    // Writing a byte changes the modification time on every file system.
+    if (std::FILE* file = std::fopen((g_directory + "/" + HeartbeatFileName).c_str(), "wb")) {
+        std::fputc('\n', file);
+        std::fclose(file);
+    }
+}
+
+// Quits a game that its script has left behind.
+void CheckIdle(double now) {
+    if (!g_lastBatchTime) {
+        // Count from the first frame, not from the start of loading.
+        g_lastBatchTime = now;
+    }
+    if (g_idleLimitSeconds <= 0.0 || now - *g_lastBatchTime < g_idleLimitSeconds) {
+        return;
+    }
+    if (AddConsoleText("quit\n")) {
+        Con_Printf("No automation commands for %g seconds; quitting.\n", g_idleLimitSeconds);
+        g_idleLimitSeconds = 0.0;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Commands
+
+bool CheckDeveloper(const char* verb) {
+    if (!DeveloperEnabled()) {
+        EmitFail(verb, "automation needs developer 1");
+        return false;
+    }
+    return true;
+}
+
+// Everything after the command name as written, without spaces around it. Cmd_Argv would lose quotes and split at
+// commas.
+std::string ArgumentText() {
+    const char* raw = Cmd_Args();
+    std::string text = raw ? raw : "";
+    while (!text.empty() && static_cast<unsigned char>(text.back()) <= ' ') {
+        text.pop_back();
+    }
+    return text;
+}
+
+void RunCommand() {
+    const char* verb = "run";
+    if (!CheckDeveloper(verb)) {
+        return;
+    }
+    const std::string command = ArgumentText();
+    if (command.empty()) {
+        EmitFail(verb, "needs a console command");
+        return;
+    }
+    auto run = std::make_shared<CommandRun>();
+    Queue().Enqueue(Step{verb, Runner::Engine, false, [verb, command, run](int frame) {
+        if (frame == 0) {
+            if (!StartConsoleCommand(command, run->ticket)) {
+                EmitFail(verb, "the console command buffer is full; the command was not run");
+                return StepResult::Done;
+            }
+            g_commandRun = run;
+            return StepResult::Running;
+        }
+        if (!ConsoleCommandDone(run->ticket)) {
+            return StepResult::Running;
+        }
+        EmitOk(verb, "{\"output\":" + JsonQuote(run->output) + ",\"truncated\":" +
+                         (run->truncated ? "true" : "false") + "}");
+        return StepResult::Done;
+    }});
+}
+
+// A name without a folder that every file system accepts, such as menu.webp.
+bool IsScreenshotName(const std::string& name) {
+    const std::string extension = ScreenshotExtension;
+    if (name.size() <= extension.size() || name.front() == '.' ||
+        name.compare(name.size() - extension.size(), extension.size(), extension) != 0) {
+        return false;
+    }
+    const std::string reserved = "/\\:*?\"<>|";
+    return std::none_of(name.begin(), name.end(), [&reserved](char character) {
+        return static_cast<unsigned char>(character) < ' ' || reserved.find(character) != std::string::npos;
+    });
+}
+
+// Writes under a temporary name first, so that a script never reads half a file.
+bool WriteWholeFile(const std::string& path, const std::vector<unsigned char>& content) {
+    const std::string staging = path + StagingSuffix;
+    std::FILE* file = std::fopen(staging.c_str(), "wb");
+    if (!file) {
+        return false;
+    }
+    bool written = std::fwrite(content.data(), 1, content.size(), file) == content.size();
+    written = std::fclose(file) == 0 && written;
+    std::error_code error;
+    if (written) {
+        std::filesystem::rename(staging, path, error);
+    }
+    if (!written || error) {
+        std::remove(staging.c_str());
+        return false;
+    }
+    return true;
+}
+
+void ScreenshotCommand() {
+    const char* verb = "screenshot";
+    if (!CheckDeveloper(verb)) {
+        return;
+    }
+    const std::string name = ArgumentText();
+    if (!IsScreenshotName(name)) {
+        EmitFail(verb, "the name must be a plain .webp file name");
+        return;
+    }
+    auto firstFrame = std::make_shared<int>(0);
+    Queue().Enqueue(Step{verb, Runner::Engine, true, [verb, name, firstFrame](int frame) {
+        if (frame == 0) {
+            *firstFrame = host_framecount;
+        }
+        if (host_framecount - *firstFrame < ScreenshotFrames) {
+            return StepResult::Running;
+        }
+        std::vector<unsigned char> webp;
+        int width = 0;
+        int height = 0;
+        std::string error = "this game draws no image";
+        if (!g_hooks.captureScreenshot || !g_hooks.captureScreenshot(webp, width, height, error)) {
+            EmitFail(verb, error);
+            return StepResult::Done;
+        }
+        const std::string path = g_directory + "/" + name;
+        if (!WriteWholeFile(path, webp)) {
+            EmitFail(verb, "cannot write " + path);
+            return StepResult::Done;
+        }
+        EmitOk(verb, "{\"file\":" + JsonQuote(name) + ",\"width\":" + std::to_string(width) + ",\"height\":" +
+                         std::to_string(height) + "}");
+        return StepResult::Done;
+    }});
+}
+
+void WindowCommand() {
+    const char* verb = "window";
+    if (!CheckDeveloper(verb)) {
+        return;
+    }
+    const std::string action = ArgumentText();
+    if (action != "show" && action != "hide") {
+        EmitFail(verb, "needs show or hide");
+        return;
+    }
+    const bool shown = action == "show";
+    Queue().Enqueue(Step{verb, Runner::Engine, true, [verb, shown](int) {
+        if (!g_hooks.setWindowShown || !g_hooks.setWindowShown(shown)) {
+            EmitFail(verb, "the game was not started with -headless");
+            return StepResult::Done;
+        }
+        EmitOk(verb, std::string("{\"shown\":") + (shown ? "true" : "false") + "}");
+        return StepResult::Done;
+    }});
+}
+
+void PingCommand() {
+    const char* verb = "ping";
+    if (!CheckDeveloper(verb)) {
+        return;
+    }
+    Queue().Enqueue(Step{verb, Runner::Engine, true, [verb](int) {
+#if defined(_WIN32)
+        const int processId = _getpid();
+#else
+        const int processId = static_cast<int>(getpid());
+#endif
+        EmitOk(verb, "{\"pid\":" + std::to_string(processId) + ",\"headless\":" +
+                         (headless::Enabled() ? "true" : "false") + "}");
+        return StepResult::Done;
+    }});
+}
+
+struct CommandEntry {
+    const char* name;
+    xcommand_t function;
+};
+
 } // namespace
 
 void Init() {
@@ -182,15 +420,29 @@ void Init() {
     // Servers cannot stuff this command into a client.
     Cmd_AddCommandWithFlags(const_cast<char*>(ConsoleCommandDoneCommand), ConsoleCommandDone_f, CMD_FLAG_PRIVILEGED);
     g_directory = AutomationDirectory();
-    if (Active()) {
-        OpenResults();
+    if (!Active()) {
+        return;
     }
+    static const CommandEntry commands[] = {
+        {"auto_run", RunCommand},
+        {"auto_screenshot", ScreenshotCommand},
+        {"auto_window", WindowCommand},
+        {"auto_ping", PingCommand},
+    };
+    for (const CommandEntry& command : commands) {
+        Cmd_AddCommandWithFlags(const_cast<char*>(command.name), command.function, CMD_FLAG_PRIVILEGED);
+    }
+    g_idleLimitSeconds = std::atof(LaunchValue(IdleParameter).c_str());
+    OpenResults();
 }
 
 void Poll() {
     Queue().BeginFrame();
     if (Active()) {
-        PollInbox();
+        const double now = Sys_FloatTime();
+        UpdateHeartbeat(now);
+        PollInbox(now);
+        CheckIdle(now);
     }
     RunSteps(Runner::Engine);
 }
@@ -218,6 +470,33 @@ bool DeveloperEnabled() {
 
 void EmitVgui(const std::string& line) {
     EmitLine(VguiPrefix, line);
+}
+
+void EmitOk(const std::string& verb, const std::string& json) {
+    EmitLine(AutoPrefix, "ok " + verb + " " + json);
+}
+
+void EmitFail(const std::string& verb, const std::string& reason) {
+    Queue().Fail([line = "fail " + verb + ": " + reason] { EmitLine(AutoPrefix, line); });
+}
+
+void OnConsoleText(const char* text) {
+    if (g_emitting) {
+        return;
+    }
+    const std::shared_ptr<CommandRun> run = g_commandRun.lock();
+    if (!run || run->truncated) {
+        return;
+    }
+    run->output += text;
+    if (run->output.size() > MaxCapturedBytes) {
+        run->output.resize(Utf8PrefixBytes(run->output, MaxCapturedBytes));
+        run->truncated = true;
+    }
+}
+
+void SetClientHooks(const ClientHooks& hooks) {
+    g_hooks = hooks;
 }
 
 bool StartConsoleCommand(const std::string& command, int& ticket) {
