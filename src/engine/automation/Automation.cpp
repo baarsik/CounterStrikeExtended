@@ -17,7 +17,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
-#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -41,7 +40,7 @@ constexpr std::size_t MaxConsoleResultBytes = 1022;
 constexpr float RequiredDeveloperLevel = 1.0f;
 // Launch parameter naming the folder of the command inbox and the results log.
 constexpr char AutomationParameter[] = "-automation";
-// Launch parameter with the seconds without a new inbox batch after which the game quits. 0 means never.
+// Launch parameter with the seconds without a new inbox batch or queued step after which the game quits. 0 means never.
 constexpr char IdleParameter[] = "-automation-idle";
 constexpr char InboxFileName[] = "commands.cfg";
 constexpr char ResultsFileName[] = "results.log";
@@ -83,7 +82,7 @@ double g_nextHeartbeat = 0.0;
 double g_idleLimitSeconds = 0.0;
 // Why the idle limit could not be read; reported once the results log is open.
 std::string g_idleProblem;
-std::optional<double> g_lastBatchTime;
+IdleTimer g_idle;
 
 // A console command of auto_run and what it has printed.
 struct CommandRun {
@@ -230,7 +229,7 @@ void PollInbox(double now) {
     }
     std::fclose(file);
     std::remove(g_inboxPath.c_str());
-    g_lastBatchTime = now;
+    g_idle.Restart(now);
     if (text.size() > MaxInboxBytes) {
         EmitVgui("fail automation: inbox file is larger than " + std::to_string(MaxInboxBytes) + " bytes");
         return;
@@ -259,11 +258,8 @@ void UpdateHeartbeat(double now) {
 
 // Quits a game that its script has left behind.
 void CheckIdle(double now) {
-    if (!g_lastBatchTime) {
-        // Count from the first frame, not from the start of loading.
-        g_lastBatchTime = now;
-    }
-    if (g_idleLimitSeconds <= 0.0 || now - *g_lastBatchTime < g_idleLimitSeconds) {
+    // The count starts at the first frame, not at the start of loading.
+    if (!g_idle.Expired(now, Queue().Empty(), g_idleLimitSeconds) || g_idleLimitSeconds <= 0.0) {
         return;
     }
     if (AddConsoleText("quit\n")) {
@@ -304,6 +300,11 @@ void RunCommand() {
     const std::string command = ArgumentText();
     if (command.empty()) {
         EmitFail(verb, "needs a console command");
+        return;
+    }
+    if (WaitsInQueue(command)) {
+        EmitFail(verb, "cannot run a vgui_ or auto_ command, whose result would come after its own; send that "
+                       "command itself");
         return;
     }
     auto run = std::make_shared<CommandRun>();

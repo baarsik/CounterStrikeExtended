@@ -1,6 +1,7 @@
 #include "step_queue.h"
 
 #include <cstddef>
+#include <string_view>
 #include <utility>
 
 namespace cse::automation {
@@ -13,7 +14,36 @@ bool RunsInEitherFrame(const Step& step) {
     return step.verb == MarkVerb || step.verb == FailVerb;
 }
 
+// Command names are ASCII and the console ignores their case.
+bool StartsWithName(const std::string& text, std::size_t position, std::string_view prefix) {
+    if (text.size() - position < prefix.size()) {
+        return false;
+    }
+    for (const char expected : prefix) {
+        char character = text[position++];
+        if (character >= 'A' && character <= 'Z') {
+            character = static_cast<char>(character - 'A' + 'a');
+        }
+        if (character != expected) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
+
+bool WaitsInQueue(const std::string& command) {
+    // The name as the console reads it: without the spaces before it, and without quotes around it.
+    std::size_t start = 0;
+    while (start < command.size() && static_cast<unsigned char>(command[start]) <= ' ') {
+        ++start;
+    }
+    if (start < command.size() && command[start] == '"') {
+        ++start;
+    }
+    return StartsWithName(command, start, "vgui_") || StartsWithName(command, start, "auto_");
+}
 
 StepQueue::StepQueue(std::function<void(const std::string&)> report) : m_report(std::move(report)) {
 }

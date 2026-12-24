@@ -26,6 +26,26 @@ It exits with 0 when every command succeeded, 1 when any command failed, and 2 w
 
 The commands can also be typed in the console. The console is itself a VGUI dialog that holds keyboard focus while open, so close it before sending keys.
 
+## Commands of the game itself
+
+A game started with `-automation <dir>` also has these commands. They work while `developer` is `1`, wait in the same queue as the `vgui_*` commands, and print one `[auto]` line to the console and to `results.log`:
+
+| Command | Effect | Result |
+| --- | --- | --- |
+| `auto_run <command>` | runs a console command and collects what it prints, up to 64 KiB | `[auto] ok run {"output":"...","truncated":false}` |
+| `auto_screenshot <name>.webp` | saves the last complete frame in `<dir>`. A plain name, without quotes | `[auto] ok screenshot {"file":"...","width":...,"height":...}` |
+| `auto_window show\|hide` | shows or hides the window of a `-headless` game | `[auto] ok window {"shown":true}` |
+| `auto_ping` | answers when its turn comes | `[auto] ok ping {"pid":...,"headless":...}` |
+
+A failure is `[auto] fail <verb>: <reason>`, and it skips the commands queued after it. `auto_run` refuses `vgui_*` and `auto_*` commands, whose results would come after its own. `tools/vgui_automation.py` ignores the `[auto]` lines, so an `auto_*` command that fails does not change its exit status: use [`tools/playtest.py`](playtest.md) for these commands.
+
+Also with `-automation`:
+
+- The game writes `<dir>/heartbeat` once a second. Its modification time shows that frames still run.
+- `-automation-idle <seconds>` quits the game after that long with an empty queue and no new inbox file. `0`, the default, means never.
+
+`-headless` runs the client without showing its window. It keeps real input and the Dock icon away, needs the Metal renderer and refuses to connect to a public server. It works without `-automation`, but `auto_window` needs both.
+
 ## Start a game and join a team
 
 This batch starts a listen server on de_dust2 with four bots and joins the Terrorists, using only the menus:

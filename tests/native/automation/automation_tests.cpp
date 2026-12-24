@@ -10,7 +10,9 @@
 #include <vector>
 
 namespace {
+using cse::automation::IdleTimer;
 using cse::automation::JsonQuote;
+using cse::automation::WaitsInQueue;
 using cse::automation::Shortened;
 using cse::automation::Runner;
 using cse::automation::Step;
@@ -163,6 +165,33 @@ void TestCancel() {
     Require(released == 1, "cancel lets the owner release held input");
 }
 
+void TestQueuedCommandNames() {
+    for (const char* command : {"vgui_click Nothing", "  VGUI_Click x", "\t\"vgui_click\" x", "\"Vgui_dump\"",
+                                "auto_run echo", " \"AUTO_window\" show", "vgui_click(x)"}) {
+        Require(WaitsInQueue(command), command);
+    }
+    for (const char* command : {"echo vgui_click", "map de_dust2", "", "   ", "\"", "vgui", "vguix_click",
+                                "_vgui_then_done 1", "say auto_ping"}) {
+        Require(!WaitsInQueue(command), command);
+    }
+}
+
+void TestIdleTimer() {
+    constexpr double Limit = 5.0;
+    IdleTimer timer;
+    Require(!timer.Expired(100.0, true, Limit), "the time counts from the first check");
+    Require(!timer.Expired(104.9, true, Limit), "not before the limit");
+    Require(timer.Expired(105.0, true, Limit), "an empty queue for the limit is idle");
+
+    timer.Restart(200.0);
+    Require(!timer.Expired(204.0, true, Limit) && timer.Expired(205.0, true, Limit), "a batch restarts the count");
+
+    timer.Restart(300.0);
+    Require(!timer.Expired(330.0, false, Limit), "a game with queued work is not idle, however long it takes");
+    Require(!timer.Expired(334.9, true, Limit), "the count starts when the work is done");
+    Require(timer.Expired(335.0, true, Limit), "and runs for the whole limit");
+}
+
 void TestJson() {
     Require(JsonQuote("a\"b\\c\n\x01ż") == "\"a\\\"b\\\\c\\n\\u0001ż\"", "JSON escapes, with UTF-8 kept");
     Require(JsonQuote("\r\t") == "\"\\r\\t\"", "short escapes");
@@ -186,6 +215,8 @@ int main() {
     TestParseFailure();
     TestQueuedParseFailure();
     TestCancel();
+    TestQueuedCommandNames();
+    TestIdleTimer();
     TestJson();
     TestShortened();
     return EXIT_SUCCESS;

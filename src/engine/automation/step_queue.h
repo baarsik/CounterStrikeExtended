@@ -2,6 +2,7 @@
 
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace cse::automation {
@@ -25,6 +26,30 @@ struct Step {
     std::function<StepResult(int frame)> tick;
     // Calls of tick so far.
     int frame = 0;
+};
+
+// Whether a console command is a vgui_* or auto_* one, which enters the queue only when the console runs it. A step
+// that runs such a command cannot report its result: that comes after the step's own.
+bool WaitsInQueue(const std::string& command);
+
+// How long a game has had nothing to do, for -automation-idle.
+class IdleTimer {
+public:
+    // Something arrived: counting starts over.
+    void Restart(double now) {
+        m_since = now;
+    }
+
+    // True when the queue has been empty, and nothing has arrived, for "limit" seconds. Call it once a frame.
+    bool Expired(double now, bool queueEmpty, double limit) {
+        if (!m_since || !queueEmpty) {
+            m_since = now;
+        }
+        return now - *m_since >= limit;
+    }
+
+private:
+    std::optional<double> m_since;
 };
 
 // Runs automation steps in order, whichever frame each of them needs.
