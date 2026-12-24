@@ -21,7 +21,8 @@ if sys.platform != 'darwin':
 source = out / 'source'
 source.mkdir(exist_ok=True)
 names = ('interface_language.h', 'interface_language_catalogue.h', 'interface_language_preference.h',
-         'interface_language_preference.cpp', 'mac_settings_store.h', 'mac_settings_store.cpp')
+         'interface_language_preference.cpp', 'mac_settings_store.h', 'mac_settings_store.cpp',
+         'preference_directory.h', 'user_data_directory.h')
 missing = [name for name in names if not (root / 'src/common' / name).exists()]
 if missing:
     raise SystemExit('FAIL: missing preference reader feature: ' + ', '.join(missing))

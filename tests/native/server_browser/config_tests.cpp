@@ -298,6 +298,23 @@ void NativeAtomic(const std::filesystem::path& parent) {
     NativeConfigStorage next(&filesystem, root.string());
     CHECK(next.Available());
 }
+void SetPreferencesVariable(const char* value) {
+#if defined(_WIN32)
+    CHECK(_putenv_s("CSE_PREFERENCES_DIR", value) == 0);
+#else
+    CHECK(setenv("CSE_PREFERENCES_DIR", value, 1) == 0);
+#endif
+}
+// Without an explicit root, the replacement preferences folder holds the browser's settings.
+void PreferencesReplacement(const std::filesystem::path& parent) {
+    const auto chosen = parent / "replacement preferences";
+    SetPreferencesVariable(chosen.string().c_str());
+    MountFilesystem filesystem;
+    NativeConfigStorage storage(&filesystem, {});
+    CHECK(storage.Available());
+    CHECK(storage.Directory() == std::filesystem::weakly_canonical(chosen / "server-browser").string());
+    SetPreferencesVariable("");
+}
 int main(int argc, char** argv) {
     try {
         CHECK(argc == 2);
@@ -309,7 +326,8 @@ int main(int argc, char** argv) {
         UnknownAndFailures();
         RejectKnownStringNul();
         NativeAtomic(std::filesystem::absolute(argv[1]));
-        std::cout << "8 config cases passed\n";
+        PreferencesReplacement(std::filesystem::absolute(argv[1]));
+        std::cout << "9 config cases passed\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

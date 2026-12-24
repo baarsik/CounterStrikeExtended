@@ -1,5 +1,6 @@
 #include "ServerBrowserConfig.h"
 #include "../../public/FileSystem.h"
+#include "../../common/preference_directory.h"
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 
@@ -600,14 +601,16 @@ struct NativeConfigStorage::State {
 NativeConfigStorage::NativeConfigStorage(IFileSystem* filesystem, std::string preferenceRoot)
     : state_(new State) {
     state_->filesystem = filesystem;
-    if (preferenceRoot.empty()) {
+    if (preferenceRoot.empty() && !cse::preference_directory::UseReplacement(preferenceRoot)) {
         char* path = SDL_GetPrefPath(PreferenceOrganization, PreferenceApplication);
-        if (!path) {
-            state_->error = "Could not resolve browser preferences";
-            return;
+        if (path) {
+            preferenceRoot = path;
+            SDL_free(path);
         }
-        preferenceRoot = path;
-        SDL_free(path);
+    }
+    if (preferenceRoot.empty()) {
+        state_->error = "Could not resolve browser preferences";
+        return;
     }
     std::error_code error;
     const auto root = std::filesystem::u8path(preferenceRoot);

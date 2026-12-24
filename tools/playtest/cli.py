@@ -192,8 +192,10 @@ def _launch_command(session, runtime, data, arguments, size, config, record_audi
                '-automation-idle', f'{arguments.idle_timeout:g}', '+developer', '1', '+fps_max', str(FRAME_LIMIT)]
     if config is not None:
         command += ['+exec', CONFIG_NAME]
-    environment = {'CSE_USER_DATA_DIR': str(session.user), DATA_VARIABLE: str(data), 'SteamAppId': STEAM_APP,
-                   'SteamGameId': STEAM_APP, 'SDL_AUDIO_DRIVER': 'dummy'}
+    # The preferences folder is apart from the user data, and would otherwise be the player's.
+    environment = {'CSE_USER_DATA_DIR': str(session.user), 'CSE_PREFERENCES_DIR': str(session.user / 'preferences'),
+                   DATA_VARIABLE: str(data), 'SteamAppId': STEAM_APP, 'SteamGameId': STEAM_APP,
+                   'SDL_AUDIO_DRIVER': 'dummy'}
     if record_audio:
         environment.update(SDL_AUDIO_DRIVER='disk', SDL_AUDIO_DISK_OUTPUT_FILE=record_audio)
     return command, environment

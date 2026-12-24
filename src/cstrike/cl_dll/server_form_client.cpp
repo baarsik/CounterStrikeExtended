@@ -16,6 +16,7 @@
 #include "cl_util.h"
 #include "../../common/demo_api.h"
 #include "../../common/net_api.h"
+#include "../../common/preference_directory.h"
 
 namespace cse::forms {
 namespace {
@@ -84,11 +85,18 @@ std::string CurrentPeer() {
 
 std::filesystem::path CacheRoot() {
     constexpr char application[] = "CounterStrikeExtended";
-    const std::unique_ptr<char, decltype(&SDL_free)> preferences(SDL_GetPrefPath(application, application), SDL_free);
-    if (!preferences) {
+    std::string preferences;
+    if (!cse::preference_directory::UseReplacement(preferences)) {
+        const std::unique_ptr<char, decltype(&SDL_free)> systemFolder(SDL_GetPrefPath(application, application),
+            SDL_free);
+        if (systemFolder) {
+            preferences = systemFolder.get();
+        }
+    }
+    if (preferences.empty()) {
         return {};
     }
-    return std::filesystem::u8path(preferences.get()) / "server-forms-v1";
+    return std::filesystem::u8path(preferences) / "server-forms-v1";
 }
 
 bool GenerateNonce(Nonce& nonce) {
