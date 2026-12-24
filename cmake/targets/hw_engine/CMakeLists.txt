@@ -92,6 +92,8 @@ if(MSVC)
   set_property(SOURCE "${CSE_SDK_DIR}/engine/tmessage_localization.cpp" APPEND PROPERTY COMPILE_OPTIONS /EHsc)
   set_property(SOURCE
     "${CSE_SDK_DIR}/common/steam_service.cpp"
+    "${CSE_SDK_DIR}/engine/automation/Automation.cpp"
+    "${CSE_SDK_DIR}/engine/automation/step_queue.cpp"
     "${CSE_SDK_DIR}/engine/BaseSystemModule.cpp"
     "${CSE_SDK_DIR}/engine/bitmap_win.cpp"
     "${CSE_SDK_DIR}/engine/buildnum.cpp"
@@ -138,6 +140,7 @@ if(MSVC)
     "${CSE_SDK_DIR}/engine/gl_vidnt.cpp"
     "${CSE_SDK_DIR}/engine/gl_warp.cpp"
     "${CSE_SDK_DIR}/engine/hashpak.cpp"
+    "${CSE_SDK_DIR}/engine/headless.cpp"
     "${CSE_SDK_DIR}/engine/host.cpp"
     "${CSE_SDK_DIR}/engine/host_cmd.cpp"
     "${CSE_SDK_DIR}/engine/hud.cpp"

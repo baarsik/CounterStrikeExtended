@@ -11,10 +11,10 @@ struct GameUIControl {
     bool (*isActive)();
 };
 
-// Registers the console commands and opens the -automation inbox. Later calls only refresh gameUI.
+// Registers the console commands and starts automation. Later calls only refresh gameUI.
 void Init(const GameUIControl& gameUI);
 
-// Runs queued automation steps and polls the inbox. BaseUI calls it once per frame before VGUI runs its frame.
+// Runs queued automation steps. BaseUI calls it once per frame before VGUI runs its frame.
 void Frame();
 
 // Reports the cursor position that automation injected, until the real mouse moves.

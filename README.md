@@ -463,6 +463,7 @@ messages.
 | Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
 | Match bar and server HUD elements | [docs/server-hud.md](docs/server-hud.md) |
 | VGUI automation for test scripts | [docs/vgui-automation.md](docs/vgui-automation.md) |
+| Running the game without a window from scripts | [docs/playtest.md](docs/playtest.md) |
 | Entity tools for server operators | [docs/entity-tools.md](docs/entity-tools.md) |
 | Metal renderer benchmarks | [docs/metal-benchmark.md](docs/metal-benchmark.md) |
 | Component tests and qualification tools | [tests/native](tests/native/README.md), [tools/qualification](tools/qualification/README.md) |

@@ -27,6 +27,7 @@
 #include "../cvar.h"
 #include <SDL3/SDL.h>
 #include "../filesystem.h"
+#include "../headless.h"
 #include "../../common/interface_language.h"
 #include "../../public/vgui_glass_optics.h"
 #include "../../public/vgui_style.h"
@@ -296,7 +297,7 @@ void BaseUISurface::CalculateMouseVisible() {
 
     SetCursor(vgui2::dc_none);
     LockCursor();
-    if (!m_rawinput.value && BUsesSDLInput()
+    if (!cse::headless::Enabled() && !m_rawinput.value && BUsesSDLInput()
 #if defined(__APPLE__) && INTPTR_MAX > INT32_MAX
         && CseSdl_QueryMouseModeV1(CSE_SDL_MOUSE_MODE_CONTRACT_V1) == CseSdlMouseModeAbsolute
 #endif
@@ -517,6 +518,7 @@ void BaseUISurface::SetCursor(vgui2::HCursor cursor) {
     constexpr bool gameplayCapture = true;
 #endif
     SDL_Window *window = (SDL_Window *)game->GetMainWindow();
+    const bool grabMouse = !s_bCursorVisible && cl_mousegrab.value != 0.0f && !cse::headless::Enabled();
 #if INTPTR_MAX > INT32_MAX
     cse::NativeMouseWindow &mouseWindow = cse::NativeMouseWindowState();
     if (cse::CursorRequestChanged(wasVisible, s_bCursorVisible, s_bUsedRawInputLast, useRawInput) ||
@@ -529,12 +531,11 @@ void BaseUISurface::SetCursor(vgui2::HCursor cursor) {
         if (mouseWindow.Begin(window, cse::NativeCursorOwner::VGui2, s_bCursorVisible, useRawInput, transaction,
                               gameplayCapture
 #if defined(__APPLE__)
-                              , !s_bCursorVisible && cl_mousegrab.value != 0.0f ?
-                                cse::NativeMouseGrab::Enabled : cse::NativeMouseGrab::Disabled
+                              , grabMouse ? cse::NativeMouseGrab::Enabled : cse::NativeMouseGrab::Disabled
 #endif
                               )) {
 #if !defined(__APPLE__)
-            SDL_SetWindowMouseGrab(window, !s_bCursorVisible && cl_mousegrab.value != 0.0f);
+            SDL_SetWindowMouseGrab(window, grabMouse);
 #endif
             if (transaction.Current() && transaction.Changed()) {
 #if defined(__APPLE__)
@@ -567,7 +568,7 @@ void BaseUISurface::SetCursor(vgui2::HCursor cursor) {
 #else
     if (cse::CursorRequestChanged(wasVisible, s_bCursorVisible, s_bUsedRawInputLast, useRawInput)) {
         cse::ApplyCursorVisibility(window, s_bCursorVisible, useRawInput);
-        SDL_SetWindowMouseGrab(window, !s_bCursorVisible && cl_mousegrab.value != 0.0f);
+        SDL_SetWindowMouseGrab(window, grabMouse);
         SDL_PumpEvents();
         SDL_GetRelativeMouseState(nullptr, nullptr);
         m_deltax = 0.0f;

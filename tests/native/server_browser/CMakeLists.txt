@@ -64,6 +64,9 @@ foreach(target browser_model browser_config browser_config_macro_contract model_
 endforeach()
 add_test(NAME server_browser_model COMMAND model_tests)
 add_test(NAME server_browser_config COMMAND config_tests "${CMAKE_CURRENT_BINARY_DIR}/config-fixture")
+# SDL resolves the player's preferences under this folder instead, should the replacement not be taken.
+set_tests_properties(server_browser_config PROPERTIES
+    ENVIRONMENT "CFFIXED_USER_HOME=${CMAKE_CURRENT_BINARY_DIR}/config-home")
 add_test(NAME server_browser_favorite_adapter COMMAND favorite_adapter_tests)
 
 add_test(NAME server_browser_config_macro_contract

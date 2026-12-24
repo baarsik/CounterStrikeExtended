@@ -19,7 +19,7 @@ RESULTS_NAME = 'results.log'
 LINE_PREFIX = '[vgui] '
 POLL_SECONDS = 0.05
 DEFAULT_TIMEOUT_SECONDS = 30.0
-# The game rejects a larger inbox file whole; see MaxInboxBytes in src/engine/vgui2/VGuiAutomation.cpp.
+# The game rejects a larger inbox file whole; see MaxInboxBytes in src/engine/automation/Automation.cpp.
 MAX_INBOX_BYTES = 8 * 1024
 # The console cuts longer commands short; see MaxCommandLineBytes there.
 MAX_COMMAND_LINE_BYTES = 1023

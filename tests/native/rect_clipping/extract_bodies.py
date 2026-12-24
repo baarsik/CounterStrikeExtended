@@ -58,14 +58,14 @@ def generate(source, output, windows, baseline_types=False):
         code += '\n' + bodies[signature] + '\n'
     (output / 'imported_surface.cpp').write_text(code)
     screen = source.with_name('gl_screen.cpp')
-    screen_text = function(screen.read_text(), 'void SCR_ScreenShot_f()')
-    # The window/video size block runs from its declarations to the first blank line.
-    dimensions_start = screen_text.rindex('\n', 0, screen_text.index('int width;')) + 1
+    screen_text = function(screen.read_text(),
+        'static bool SCR_ScreenshotSize(int& width, int& height, std::string& error)')
+    # The window/video size block runs from the start of the body to the first blank line.
+    dimensions_start = screen_text.index('{\n') + 2
     dimensions = screen_text[dimensions_start:screen_text.index('\n\n', dimensions_start)]
     screen_code = prefix + '#include "vid.h"\nRECT window_rect;\nviddef_t vid{};\nint bDoScaledFBO;\n'
     screen_code += 'int windowedResult;\nint windowedCalls;\nextern "C" int VideoMode_IsWindowed() { ++windowedCalls; return windowedResult; }\n'
-    screen_code += 'void ImportedScreenDimensions(int& outputWidth, int& outputHeight) {\n' + dimensions
-    screen_code += '\noutputWidth = width;\noutputHeight = height;\n}\n'
+    screen_code += 'void ImportedScreenDimensions(int& width, int& height) {\n' + dimensions + '\n}\n'
     (output / 'imported_screen.cpp').write_text(screen_code)
     (output / 'imports.json').write_text(json.dumps({'source':str(source),
         'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(), 'windows_branch':windows,

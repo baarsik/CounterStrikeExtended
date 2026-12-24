@@ -6,6 +6,7 @@ Runtime use requires source selection, CoreFoundation linking and the Mac App ad
 
 The product domain is exactly `org.counterstrikeextended.settings`, current user / any host. Release and
 Debug intentionally share it. No Steam, global preferences, browser-profile or cwd setting is redirected.
+When the `CSE_PREFERENCES_DIR` environment variable holds an absolute path, the domain is instead a file in that folder.
 No test in CTest calls CFPreferences. Real persistent fixtures are built but require a separate reviewed run.
 
 ## Byte and type contract

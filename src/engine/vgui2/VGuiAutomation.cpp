@@ -1,9 +1,8 @@
 #include "VGuiAutomation.h"
 
+#include "../automation/Automation.h"
+#include "../automation/json_text.h"
 #include "../cmd.h"
-#include "../common.h"
-#include "../conprint.h"
-#include "../cvar.h"
 #include "../sys.h"
 #include "../vgui/IInput.h"
 #include "../vgui/IInputInternal.h"
@@ -21,7 +20,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -35,17 +33,12 @@ namespace cse::vgui_automation {
 namespace {
 
 namespace automation = vgui2::automation;
+using cse::automation::DeveloperEnabled;
+using cse::automation::JsonQuote;
+using cse::automation::Runner;
+using cse::automation::Step;
+using cse::automation::StepResult;
 
-// Every line the toolkit prints starts with this, so logs can be filtered for it.
-constexpr char LinePrefix[] = "[vgui] ";
-constexpr float RequiredDeveloperLevel = 1.0f;
-// Launch parameter naming the folder of the command inbox and the results log.
-constexpr char AutomationParameter[] = "-automation";
-constexpr char InboxFileName[] = "commands.cfg";
-constexpr char ResultsFileName[] = "results.log";
-// Internal command that vgui_then queues behind its console command to learn when that command has run.
-constexpr char ThenDoneCommand[] = "_vgui_then_done";
-constexpr double InboxPollSeconds = 0.05;
 // vgui_waitfor re-reads the panel tree this often rather than every frame.
 constexpr double WaitPollSeconds = 0.1;
 constexpr double DefaultWaitTimeoutSeconds = 10.0;
@@ -58,18 +51,10 @@ constexpr int DragMoveFrames = 8;
 constexpr int MaxScrollSteps = 100;
 // Probe points per axis when the centre of an element is covered by another panel.
 constexpr int ProbeGridPoints = 5;
-// The console command buffer holds 16 KiB, and other commands may already be waiting in it.
-constexpr std::size_t MaxInboxBytes = 8 * 1024;
-// The inbox is read in pieces of this size.
-constexpr std::size_t InboxReadChunkBytes = 4096;
-// The console copies each command into a 1024-byte line buffer and cuts longer commands short.
-constexpr std::size_t MaxCommandLineBytes = 1023;
 // Spaces per nesting level in dumps.
 constexpr std::size_t DumpIndentSpaces = 2;
 // Room for any double printed with "%gs".
 constexpr std::size_t SecondsTextBytes = 32;
-// Room for the six-character JSON escape of a control character and its terminator.
-constexpr std::size_t EscapedCharacterBytes = 8;
 
 constexpr std::uint32_t HighSurrogateFirst = 0xD800;
 constexpr std::uint32_t HighSurrogateLast = 0xDBFF;
@@ -80,16 +65,6 @@ constexpr int SurrogateShift = 10;
 
 GameUIControl g_gameUI{};
 bool g_registered = false;
-std::string g_inboxPath;
-std::FILE* g_results = nullptr;
-double g_nextInboxPoll = 0.0;
-bool g_reportedInboxWaiting = false;
-// The directory passed with -automation. The inbox opens once the results log in it can be created.
-std::string g_automationDirectory;
-bool g_reportedResultsFailure = false;
-// Tickets of vgui_then console commands that were queued and that have run.
-int g_thenIssued = 0;
-int g_thenCompleted = 0;
 
 struct CursorOverride {
     bool active = false;
@@ -102,18 +77,12 @@ CursorOverride g_cursor;
 // Output
 
 void Emit(const std::string& line) {
-    Con_Printf("%s%s\n", LinePrefix, line.c_str());
-    if (g_results) {
-        std::fprintf(g_results, "%s%s\n", LinePrefix, line.c_str());
-        std::fflush(g_results);
-    }
+    cse::automation::EmitVgui(line);
 }
-
-void ReportFailure(const std::string& line);
 
 // Reports a failure and skips the commands queued after it, which were written expecting it to succeed.
 void Fail(const std::string& verb, const std::string& reason) {
-    ReportFailure("fail " + verb + ": " + reason);
+    cse::automation::Queue().Fail("fail " + verb + ": " + reason);
 }
 
 void AppendUtf8(std::string& out, std::uint32_t codePoint) {
@@ -220,58 +189,6 @@ std::wstring FromUtf8(const std::string& text) {
             out += static_cast<wchar_t>(codePoint);
         }
     }
-    return out;
-}
-
-// Quotes text the way JSON does, so a line stays one line and can be parsed back.
-std::string Quote(const std::string& text, std::size_t maxBytes = std::string::npos) {
-    constexpr unsigned char FirstPrintable = 0x20;
-    std::string out = "\"";
-    std::size_t length = text.size();
-    bool truncated = false;
-    if (length > maxBytes) {
-        length = maxBytes;
-        // Do not cut a UTF-8 sequence in half.
-        constexpr unsigned char ContinuationMask = 0xC0;
-        constexpr unsigned char ContinuationTag = 0x80;
-        while (length > 0 && (static_cast<unsigned char>(text[length]) & ContinuationMask) == ContinuationTag) {
-            --length;
-        }
-        truncated = true;
-    }
-    for (std::size_t index = 0; index < length; ++index) {
-        const char character = text[index];
-        switch (character) {
-        case '"':
-            out += "\\\"";
-            break;
-        case '\\':
-            out += "\\\\";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(character) < FirstPrintable) {
-                char escaped[EscapedCharacterBytes];
-                std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(character));
-                out += escaped;
-            } else {
-                out += character;
-            }
-            break;
-        }
-    }
-    if (truncated) {
-        out += "...";
-    }
-    out += "\"";
     return out;
 }
 
@@ -472,42 +389,6 @@ std::vector<std::string> Split(const std::string& text, const std::string& separ
         start = found + separator.size();
     }
     return parts;
-}
-
-// Appends text to the console command buffer. The engine drops text that does not fit, without telling the caller,
-// so this checks first and reports whether the text was added.
-bool AddConsoleText(const std::string& text) {
-    if (static_cast<std::size_t>(cmd_text.cursize) + text.size() >= static_cast<std::size_t>(cmd_text.maxsize)) {
-        return false;
-    }
-    Cbuf_AddText(text.c_str());
-    return true;
-}
-
-// The longest command in console text, split the way the console splits it: at line ends and at semicolons
-// outside double quotes.
-std::size_t LongestCommandBytes(const std::string& text) {
-    std::size_t longest = 0;
-    std::size_t length = 0;
-    bool quoted = false;
-    for (char character : text) {
-        if (character == '"') {
-            quoted = !quoted;
-        }
-        if (character == '\n' || (character == ';' && !quoted)) {
-            longest = std::max(longest, length);
-            length = 0;
-            // The console counts quotes from the start of each command.
-            quoted = false;
-            continue;
-        }
-        ++length;
-    }
-    return std::max(longest, length);
-}
-
-bool DeveloperEnabled() {
-    return developer.value >= RequiredDeveloperLevel;
 }
 
 bool VguiReady() {
@@ -817,9 +698,9 @@ std::string RectText(int x, int y, int wide, int tall) {
 std::string ElementLine(const Element& element, std::size_t maxTextBytes) {
     std::string line = "#" + std::to_string(element.handle) + " " + element.role;
     if (!element.text.empty()) {
-        line += " " + Quote(element.text, maxTextBytes);
+        line += " " + JsonQuote(element.text, maxTextBytes);
     }
-    line += " path=" + Quote(element.path);
+    line += " path=" + JsonQuote(element.path);
     line += " class=" + element.className;
     line += " rect=" + RectText(element.x, element.y, element.wide, element.tall);
     if (!element.shown) {
@@ -846,13 +727,13 @@ std::string ElementLine(const Element& element, std::size_t maxTextBytes) {
         line += " modal";
     }
     for (const Field& field : element.fields) {
-        line += " " + field.name + "=" + (field.quoted ? Quote(field.value) : field.value);
+        line += " " + field.name + "=" + (field.quoted ? JsonQuote(field.value) : field.value);
     }
     return line;
 }
 
 std::string ItemLine(const Item& item) {
-    std::string line = "item row=" + std::to_string(item.row) + " " + Quote(item.text, MaxDumpTextBytes);
+    std::string line = "item row=" + std::to_string(item.row) + " " + JsonQuote(item.text, MaxDumpTextBytes);
     if (item.hasRect) {
         line += " rect=" + RectText(item.x, item.y, item.wide, item.tall);
     }
@@ -964,7 +845,7 @@ bool ParseCondition(const std::string& text, Condition& condition, std::string& 
     int handle = 0;
     if (text[0] == '#' && ParseInt(text.substr(1), handle)) {
         if (handle <= 0) {
-            error = "bad element id " + Quote(text);
+            error = "bad element id " + JsonQuote(text);
             return false;
         }
         condition.kind = Condition::Kind::Handle;
@@ -993,7 +874,7 @@ bool ParseCondition(const std::string& text, Condition& condition, std::string& 
     }
     const bool path = prefixed ? condition.kind == Condition::Kind::Path : HasUnescaped(text, '/');
     if (!prefixed && !path && equals != std::string::npos) {
-        error = "bad condition " + Quote(text) + ", see vgui_help for the selector syntax";
+        error = "bad condition " + JsonQuote(text) + ", see vgui_help for the selector syntax";
         return false;
     }
     if (!prefixed) {
@@ -1027,7 +908,7 @@ bool ParseSelector(const std::string& raw, Selector& selector, std::string& erro
     if (selector.source[0] == '@') {
         selector.isPoint = true;
         if (!ParsePoint(selector.source.substr(1), selector.x, selector.y)) {
-            error = "bad point " + Quote(selector.source) + ", expected @x,y";
+            error = "bad point " + JsonQuote(selector.source) + ", expected @x,y";
             return false;
         }
         return true;
@@ -1150,16 +1031,16 @@ Selector HandleSelector(vgui2::HPanel handle) {
 bool ResolveOne(const Snapshot& snapshot, const Selector& selector, int& index, std::string& error) {
     const std::vector<int> matches = Resolve(snapshot, selector);
     if (matches.empty()) {
-        error = "no visible element matches " + Quote(selector.source);
+        error = "no visible element matches " + JsonQuote(selector.source);
         return false;
     }
     if (matches.size() > 1) {
-        error = std::to_string(matches.size()) + " elements match " + Quote(selector.source) +
+        error = std::to_string(matches.size()) + " elements match " + JsonQuote(selector.source) +
                 "; narrow it with >> or use a path or #id:";
         for (std::size_t candidate = 0; candidate < matches.size() && candidate < MaxReportedCandidates;
              ++candidate) {
             const Element& element = snapshot.elements[matches[candidate]];
-            error += " #" + std::to_string(element.handle) + " " + Quote(element.path);
+            error += " #" + std::to_string(element.handle) + " " + JsonQuote(element.path);
         }
         return false;
     }
@@ -1193,7 +1074,7 @@ bool PointHits(int x, int y, vgui2::VPANEL panel) {
 std::string TargetDescription(const Element& element) {
     std::string description = "#" + std::to_string(element.handle) + " " + element.role;
     if (!element.text.empty()) {
-        description += " " + Quote(element.text, MaxDumpTextBytes);
+        description += " " + JsonQuote(element.text, MaxDumpTextBytes);
     }
     return description;
 }
@@ -1211,7 +1092,7 @@ bool ResolveTarget(const Selector& selector, const TargetOptions& options, Targe
         target.panel = hit.panel;
         const int hitIndex = snapshot.IndexOf(hit.panel);
         target.description = hitIndex >= 0 ? TargetDescription(snapshot.elements[hitIndex])
-                                           : HandleText(hit.panel) + " " + Quote(BaseSegment(hit.panel));
+                                           : HandleText(hit.panel) + " " + JsonQuote(BaseSegment(hit.panel));
         return true;
     }
     int index = -1;
@@ -1252,7 +1133,8 @@ bool ResolveTarget(const Selector& selector, const TargetOptions& options, Targe
             }
             target.x = rowX0 + (rowX1 - rowX0) / 2;
             target.y = rowY0 + (rowY1 - rowY0) / 2;
-            target.description += " item row=" + std::to_string(item.row) + " " + Quote(item.text, MaxDumpTextBytes);
+            target.description +=
+                " item row=" + std::to_string(item.row) + " " + JsonQuote(item.text, MaxDumpTextBytes);
             const Hit hit = HitTest(target.x, target.y);
             if (!Receives(hit.panel, element.panel)) {
                 error = "item row " + std::to_string(options.itemRow) + " is covered: " +
@@ -1298,7 +1180,7 @@ bool ResolveTarget(const Selector& selector, const TargetOptions& options, Targe
         }
     }
     error = target.description + " cannot be reached with the mouse: " +
-            (centre.panel ? "it is covered by " + HandleText(centre.panel) + " " + Quote(BaseSegment(centre.panel))
+            (centre.panel ? "it is covered by " + HandleText(centre.panel) + " " + JsonQuote(BaseSegment(centre.panel))
                           : centre.blocked);
     return false;
 }
@@ -1366,7 +1248,7 @@ bool ParseChord(const std::string& text, std::vector<vgui2::KeyCode>& keys, std:
     for (const std::string& part : Split(text, "+")) {
         vgui2::KeyCode code = vgui2::KEY_NONE;
         if (!ParseKey(Trim(part), code)) {
-            error = "unknown key " + Quote(part);
+            error = "unknown key " + JsonQuote(part);
             return false;
         }
         keys.push_back(code);
@@ -1377,75 +1259,9 @@ bool ParseChord(const std::string& text, std::vector<vgui2::KeyCode>& keys, std:
 // ---------------------------------------------------------------------------------------------------------------------
 // Queue
 
-// Failed ends a step like Done; a step that wraps another uses it to tell a failure that was already reported from
-// a success.
-enum class StepResult { Running, Done, Failed };
-
-struct Step {
-    std::string verb;
-    // Steps that inject no input finish in the frame they start, so the next step may start in the same frame.
-    bool instant = false;
-    std::function<StepResult(int frame)> tick;
-    int frame = 0;
-};
-
-// Marks survive a failure, so a script waiting for its mark still learns that the batch ended.
-constexpr char MarkVerb[] = "mark";
-
-std::deque<Step> g_queue;
-// Counts toolkit frames. Every line of one inbox batch or console input is queued within one frame.
-int g_frame = 0;
-// The frame in which a command failed to parse; the rest of that batch is skipped.
-int g_failedFrame = -1;
-// A running step failed; the steps queued after it are dropped once it finishes.
-bool g_failedWhileRunning = false;
-bool g_running = false;
-
-void DropQueuedSteps() {
-    std::size_t skipped = 0;
-    for (auto step = g_queue.begin(); step != g_queue.end();) {
-        if (step->verb == MarkVerb) {
-            ++step;
-            continue;
-        }
-        step = g_queue.erase(step);
-        ++skipped;
-    }
-    if (skipped > 0) {
-        Emit("skipped " + std::to_string(skipped) + " queued command(s) after the failure");
-    }
-}
-
-void SkipAfterFailure() {
-    if (g_running) {
-        // The failing step is at the front of the queue and still running; drop the rest when it ends.
-        g_failedWhileRunning = true;
-        return;
-    }
-    // A command that failed to parse skips the lines after it; the lines before it do not depend on it.
-    g_failedFrame = g_frame;
-}
-
+// Queues a step for the VGUI frame, which handles the input that the step injects.
 void Enqueue(const std::string& verb, bool instant, std::function<StepResult(int frame)> tick) {
-    if (g_failedFrame == g_frame && verb != MarkVerb) {
-        Emit("skipped " + verb + " after the failure");
-        return;
-    }
-    g_queue.push_back(Step{verb, instant, std::move(tick), 0});
-}
-
-void ReportFailure(const std::string& line) {
-    if (g_running || g_queue.empty()) {
-        Emit(line);
-        SkipAfterFailure();
-        return;
-    }
-    // Earlier commands are still queued, so the failure is reported in its turn, after their results.
-    Enqueue("fail", true, [line](int) {
-        Emit(line);
-        SkipAfterFailure();
-        return StepResult::Done;
-    });
+    cse::automation::Queue().Enqueue(Step{verb, Runner::Vgui, instant, std::move(tick)});
 }
 
 // Keys that automation pressed and has not released yet.
@@ -1478,15 +1294,6 @@ void ReleaseHeldInput() {
     while (!g_heldKeys.empty()) {
         ReleaseKey(g_heldKeys.back());
     }
-}
-
-void CancelQueue(const std::string& reason) {
-    if (g_queue.empty()) {
-        return;
-    }
-    Emit("cancelled " + std::to_string(g_queue.size()) + " queued step(s): " + reason);
-    g_queue.clear();
-    ReleaseHeldInput();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1851,7 +1658,7 @@ void FindCommand() {
         for (int match : matches) {
             PrintElement(snapshot.elements[match], 1, MaxDumpTextBytes);
         }
-        Emit("ok find matches=" + std::to_string(matches.size()) + " selector=" + Quote(selector.source));
+        Emit("ok find matches=" + std::to_string(matches.size()) + " selector=" + JsonQuote(selector.source));
         return StepResult::Done;
     });
 }
@@ -1892,7 +1699,7 @@ void InfoCommand() {
              " keyboard=" + (element.keyboardInput ? "1" : "0"));
         for (int ancestor = element.parent; ancestor >= 0; ancestor = snapshot.elements[ancestor].parent) {
             const Element& parent = snapshot.elements[ancestor];
-            Emit("  in #" + std::to_string(parent.handle) + " " + parent.role + " " + Quote(parent.name) +
+            Emit("  in #" + std::to_string(parent.handle) + " " + parent.role + " " + JsonQuote(parent.name) +
                  " class=" + parent.className);
         }
         Target target;
@@ -2208,7 +2015,7 @@ void EnqueueTyping(const std::string& text) {
             }
             return StepResult::Running;
         }
-        Emit("ok type " + Quote(text) + " focus=" + HandleText(vgui2::input()->GetFocus()));
+        Emit("ok type " + JsonQuote(text) + " focus=" + HandleText(vgui2::input()->GetFocus()));
         return StepResult::Done;
     });
 }
@@ -2295,7 +2102,7 @@ void SendCommand() {
         const std::string& word = words[index].text;
         const std::size_t equals = word.find('=');
         if (equals == std::string::npos || equals == 0) {
-            Fail(verb, "parameter " + Quote(word) + " is not key=value");
+            Fail(verb, "parameter " + JsonQuote(word) + " is not key=value");
             return;
         }
         parameters.emplace_back(word.substr(0, equals), word.substr(equals + 1));
@@ -2390,7 +2197,7 @@ void WaitForCommand() {
         const std::vector<int> matches = Resolve(snapshot, selector);
         const bool satisfied = gone ? matches.empty() : !matches.empty();
         if (satisfied) {
-            std::string line = "ok waitfor " + Quote(selector.source) + (gone ? " gone" : "");
+            std::string line = "ok waitfor " + JsonQuote(selector.source) + (gone ? " gone" : "");
             if (!gone) {
                 line += " found #" + std::to_string(snapshot.elements[matches.front()].handle);
                 if (matches.size() > 1) {
@@ -2402,7 +2209,7 @@ void WaitForCommand() {
         }
         if (now >= state->deadline) {
             Fail("waitfor", "timed out after " + SecondsText(timeout) + " waiting for " +
-                                Quote(selector.source) + (gone ? " to go away" : ""));
+                                JsonQuote(selector.source) + (gone ? " to go away" : ""));
             return StepResult::Done;
         }
         return StepResult::Running;
@@ -2414,7 +2221,7 @@ void MarkCommand() {
         return;
     }
     const std::string token = JoinArguments(1);
-    Enqueue(MarkVerb, true, [token](int) {
+    Enqueue(cse::automation::MarkVerb, true, [token](int) {
         Emit("mark " + token);
         return StepResult::Done;
     });
@@ -2433,29 +2240,18 @@ void ThenCommand() {
     auto ticket = std::make_shared<int>(0);
     Enqueue(verb, false, [command, ticket](int frame) {
         if (frame == 0) {
-            // The engine runs the command buffer later in the frame. A completion command queued behind the console
-            // command tells this step when it has run, even if the command itself waits.
-            *ticket = ++g_thenIssued;
-            if (!AddConsoleText(command + "\n" + ThenDoneCommand + " " + std::to_string(*ticket) + "\n")) {
+            if (!cse::automation::StartConsoleCommand(command, *ticket)) {
                 Fail("then", "the console command buffer is full; the command was not run");
                 return StepResult::Done;
             }
             return StepResult::Running;
         }
-        if (g_thenCompleted < *ticket) {
+        if (!cse::automation::ConsoleCommandDone(*ticket)) {
             return StepResult::Running;
         }
-        Emit("ok then " + Quote(command));
+        Emit("ok then " + JsonQuote(command));
         return StepResult::Done;
     });
-}
-
-// Runs after a vgui_then console command; see ThenCommand.
-void ThenDoneCommand_f() {
-    int ticket = 0;
-    if (ParseInt(Argv(1), ticket) && ticket > g_thenCompleted) {
-        g_thenCompleted = ticket;
-    }
 }
 
 void GameUICommand() {
@@ -2483,11 +2279,12 @@ void GameUICommand() {
 }
 
 void CancelCommand() {
-    if (g_queue.empty()) {
+    cse::automation::StepQueue& queue = cse::automation::Queue();
+    if (queue.Empty()) {
         Emit("ok cancel nothing queued");
         return;
     }
-    CancelQueue("vgui_cancel");
+    queue.Cancel("vgui_cancel");
 }
 
 void HelpCommand() {
@@ -2520,91 +2317,6 @@ void HelpCommand() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Inbox
-
-// Opens the results log, which also starts inbox polling. A script may create the directory after the game starts,
-// so a failure is reported once and retried on later polls.
-bool OpenResults() {
-    if (g_results) {
-        return true;
-    }
-    const std::string resultsPath = g_automationDirectory + "/" + ResultsFileName;
-    g_results = std::fopen(resultsPath.c_str(), "a");
-    if (!g_results) {
-        if (!g_reportedResultsFailure) {
-            Con_Printf("%sfail automation: cannot open %s; retrying until the directory exists\n", LinePrefix,
-                       resultsPath.c_str());
-            g_reportedResultsFailure = true;
-        }
-        return false;
-    }
-    g_inboxPath = g_automationDirectory + "/" + InboxFileName;
-    Emit("automation inbox " + Quote(g_inboxPath) + " results " + Quote(resultsPath));
-    return true;
-}
-
-void OpenInbox() {
-    const int parameter = COM_CheckParm(AutomationParameter);
-    if (parameter <= 0 || parameter + 1 >= com_argc || !com_argv[parameter + 1] || com_argv[parameter + 1][0] == '-') {
-        return;
-    }
-    std::string directory = com_argv[parameter + 1];
-    while (!directory.empty() && (directory.back() == '/' || directory.back() == '\\')) {
-        directory.pop_back();
-    }
-    g_automationDirectory = directory;
-    OpenResults();
-}
-
-void PollInbox() {
-    if (g_automationDirectory.empty()) {
-        return;
-    }
-    const double now = Sys_FloatTime();
-    if (now < g_nextInboxPoll) {
-        return;
-    }
-    g_nextInboxPoll = now + InboxPollSeconds;
-    if (!OpenResults()) {
-        return;
-    }
-    std::FILE* file = std::fopen(g_inboxPath.c_str(), "rb");
-    if (!file) {
-        g_reportedInboxWaiting = false;
-        return;
-    }
-    if (!DeveloperEnabled()) {
-        std::fclose(file);
-        if (!g_reportedInboxWaiting) {
-            Emit("fail automation: commands are waiting in the inbox; set developer 1 to run them");
-            g_reportedInboxWaiting = true;
-        }
-        return;
-    }
-    std::string text;
-    char buffer[InboxReadChunkBytes];
-    std::size_t read = 0;
-    // Reading stops once the text passes the limit, so any oversized file is detected and rejected whole.
-    while (text.size() <= MaxInboxBytes && (read = std::fread(buffer, 1, sizeof(buffer), file)) > 0) {
-        text.append(buffer, read);
-    }
-    std::fclose(file);
-    std::remove(g_inboxPath.c_str());
-    if (text.size() > MaxInboxBytes) {
-        Emit("fail automation: inbox file is larger than " + std::to_string(MaxInboxBytes) + " bytes");
-        return;
-    }
-    if (LongestCommandBytes(text) > MaxCommandLineBytes) {
-        Emit("fail automation: the inbox has a command longer than " + std::to_string(MaxCommandLineBytes) +
-             " bytes, which the console would cut short; nothing in it was run");
-        return;
-    }
-    if (!AddConsoleText(text + "\n")) {
-        Emit("fail automation: the console command buffer is full; nothing in the inbox was run");
-    }
-}
-
 struct CommandEntry {
     const char* name;
     xcommand_t function;
@@ -2625,43 +2337,18 @@ void Init(const GameUIControl& gameUI) {
         {"vgui_type", TypeCommand},       {"vgui_settext", SetTextCommand},   {"vgui_focus", FocusCommand},
         {"vgui_send", SendCommand},       {"vgui_wait", WaitCommand},         {"vgui_waitfor", WaitForCommand},
         {"vgui_mark", MarkCommand},       {"vgui_then", ThenCommand},         {"vgui_gameui", GameUICommand},
-        {"vgui_cancel", CancelCommand},     {ThenDoneCommand, ThenDoneCommand_f},
+        {"vgui_cancel", CancelCommand},
     };
     for (const CommandEntry& command : commands) {
         // Servers cannot stuff these commands into a client.
         Cmd_AddCommandWithFlags(const_cast<char*>(command.name), command.function, CMD_FLAG_PRIVILEGED);
     }
-    OpenInbox();
+    cse::automation::Queue().SetCancelHandler(ReleaseHeldInput);
+    cse::automation::Init();
 }
 
 void Frame() {
-    ++g_frame;
-    PollInbox();
-    if (g_queue.empty()) {
-        return;
-    }
-    if (!DeveloperEnabled()) {
-        CancelQueue("developer is no longer 1");
-        return;
-    }
-    while (!g_queue.empty()) {
-        Step& step = g_queue.front();
-        const bool instant = step.instant;
-        g_running = true;
-        const StepResult result = step.tick(step.frame++);
-        g_running = false;
-        if (result == StepResult::Running) {
-            return;
-        }
-        g_queue.pop_front();
-        if (g_failedWhileRunning) {
-            g_failedWhileRunning = false;
-            DropQueuedSteps();
-        }
-        if (!instant) {
-            return;
-        }
-    }
+    cse::automation::RunSteps(Runner::Vgui);
 }
 
 bool GetCursorOverride(int& x, int& y) {

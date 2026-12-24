@@ -1,3 +1,4 @@
+#include "../headless/disabled.cpp"
 #include "check.h"
 #include "native_gameui_retirement.h"
 #include <cstring>

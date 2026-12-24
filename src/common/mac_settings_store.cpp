@@ -1,5 +1,7 @@
 #include "mac_settings_store.h"
 
+#include "preference_directory.h"
+
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <array>
@@ -318,26 +320,40 @@ PreferencesOps NativeOperations() noexcept {
     return {nullptr, CopyPreference, SetPreference, SynchronizePreferences};
 }
 
+// The domain the settings live in. With a replacement preferences folder it is a file inside that folder, which
+// CoreFoundation accepts as a domain; were the folder unusable, reading and writing would fail.
+std::string SettingsDomain() {
+    std::string directory;
+    if (!preference_directory::UseReplacement(directory)) {
+        return ProductDomain;
+    }
+    return std::string(preference_directory::Replacement()) + "/" + ProductDomain;
+}
+
+Store NativeStore(const std::string& domain) noexcept {
+    return Store(domain.c_str(), NativeOperations());
+}
+
 } // namespace
 
 bool ReadBytes(const char* key, void* destination, std::size_t capacity, std::size_t* requiredBytes) noexcept {
-    return Store(ProductDomain, NativeOperations()).ReadBytes(key, destination, capacity, requiredBytes);
+    return NativeStore(SettingsDomain()).ReadBytes(key, destination, capacity, requiredBytes);
 }
 
 bool WriteBytes(const char* key, const void* source, std::size_t bytes) noexcept {
-    return Store(ProductDomain, NativeOperations()).WriteBytes(key, source, bytes);
+    return NativeStore(SettingsDomain()).WriteBytes(key, source, bytes);
 }
 
 bool WriteString(const char* key, const char* value) noexcept {
-    return Store(ProductDomain, NativeOperations()).WriteString(key, value);
+    return NativeStore(SettingsDomain()).WriteString(key, value);
 }
 
 bool ReadInt32(const char* key, std::int32_t& value) noexcept {
-    return Store(ProductDomain, NativeOperations()).ReadInt32(key, value);
+    return NativeStore(SettingsDomain()).ReadInt32(key, value);
 }
 
 bool WriteInt32(const char* key, std::int32_t value) noexcept {
-    return Store(ProductDomain, NativeOperations()).WriteInt32(key, value);
+    return NativeStore(SettingsDomain()).WriteInt32(key, value);
 }
 
 } // namespace mac_settings

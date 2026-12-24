@@ -37,6 +37,8 @@
 #include "cl_demo.h"
 #include "server.h"
 #include "steam_api.h"
+#include "headless.h"
+#include "private_address.h"
 #include "cmd.h"
 #include "info.h"
 #include "net_api.h"
@@ -1091,6 +1093,18 @@ static void CL_ServiceChallenge()
 	CL_SendRcon( &net_from, (unsigned int)Q_atoi( Cmd_Argv( 2 ) ) );
 }
 
+// A tool drives a headless client, so it must never join a public server. True when this ended the attempt.
+static bool CL_RefuseHeadlessPublicServer( const netadr_t& adr )
+{
+    if (!cse::headless::Enabled() || adr.type == NA_LOOPBACK
+        || (adr.type == NA_IP && cse::IsPrivateIPv4(adr.ip))) {
+        return false;
+    }
+    COM_ExplainDisconnection( TRUE, "Headless sessions connect only to local servers." );
+    CL_Disconnect();
+    return true;
+}
+
 /*
 =================
 CL_CheckForResend
@@ -1174,6 +1188,10 @@ void CL_CheckForResend()
 
 	if ( !adr.port )
 		adr.port = BigShort( PORT_SERVER );
+
+    if (CL_RefuseHeadlessPublicServer(adr)) {
+        return;
+    }
 
 	// Only retry so many times before failure.
 	if ( cls.connect_retry >= CL_CONNECTION_RETRIES )
@@ -1261,6 +1279,10 @@ void CL_SendConnectPacket()
 
 	if ( !adr.port )
 		adr.port = BigShort( PORT_SERVER );
+
+    if (CL_RefuseHeadlessPublicServer(adr)) {
+        return;
+    }
 
 	if ( cls.authprotocol == PROTOCOL_STEAM )
 	{

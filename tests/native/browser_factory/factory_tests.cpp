@@ -72,6 +72,14 @@ private:
     bool& moduleAlive_;
 };
 
+void SetPreferencesVariable(const char* value) {
+#if defined(_WIN32)
+    Require(_putenv_s("CSE_PREFERENCES_DIR", value) == 0, "preferences variable");
+#else
+    Require(setenv("CSE_PREFERENCES_DIR", value, 1) == 0, "preferences variable");
+#endif
+}
+
 int main(int count, char* arguments[]) {
     Require(count == 2 && SDL_Init(0), "factory fixture arguments and SDL provider");
     const auto directory = std::filesystem::absolute(std::filesystem::u8path(arguments[1]));
@@ -95,6 +103,13 @@ int main(int count, char* arguments[]) {
         error), "absolute configured host rejected");
     Require(!ResolveEngineControllerPaths(base.u8string(), preferences.u8string(), "", config, error),
         "missing configured host rejected");
+
+    const auto replacement = directory / "replacement preferences";
+    SetPreferencesVariable(replacement.string().c_str());
+    Require(GetEngineControllerConfiguration(config, error) &&
+        std::filesystem::u8path(config.profileDirectory) == (replacement / "browser").lexically_normal() &&
+        std::filesystem::is_directory(replacement), "the replacement preferences folder holds the profile");
+    SetPreferencesVariable("");
 
     const char* borrowedBase = SDL_GetBasePath();
     Require(borrowedBase != nullptr, "actual SDL3 application directory");

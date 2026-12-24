@@ -14,6 +14,7 @@
 #include "vid.h"
 #include "zone.h"
 #include "engine_apiproxy.h"
+#include "automation/Automation.h"
 #include "../common/user_data_directory.h"
 
 #include <cerrno>
@@ -150,6 +151,7 @@ void Con_DPrintf( const char* fmt, ... )
 	OutputDebugStringA( msg );
 #endif
 	Sys_Printf( "%s", msg );
+    cse::automation::OnConsoleText(msg);
 
 	if ( con_debuglog )
 		Con_DebugLog( "qconsole.log", "%s", msg );
@@ -178,6 +180,7 @@ void Con_Printf( const char* fmt, ... )
 		strncat( outputbuf, msg, sizeof( outputbuf ) - 1 );
 		return;
 	}
+    cse::automation::OnConsoleText(msg);
 
 	// log all messages to file
 	if ( con_debuglog )

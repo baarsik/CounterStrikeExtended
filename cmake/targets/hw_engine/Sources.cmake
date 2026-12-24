@@ -7,6 +7,8 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/tmessage_localization.cpp"
   "${CSE_SDK_DIR}/common/steam_service.cpp"
   "${CSE_SDK_DIR}/common/server_dns_srv.cpp"
+  "${CSE_SDK_DIR}/engine/automation/Automation.cpp"
+  "${CSE_SDK_DIR}/engine/automation/step_queue.cpp"
   "${CSE_SDK_DIR}/engine/BaseSystemModule.cpp"
   "${CSE_SDK_DIR}/engine/bitmap_win.cpp"
   "${CSE_SDK_DIR}/engine/buildnum.cpp"
@@ -22,6 +24,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/cl_ents.cpp"
   "${CSE_SDK_DIR}/engine/cl_extrap.cpp"
   "${CSE_SDK_DIR}/engine/entity_interpolation_policy.h"
+  "${CSE_SDK_DIR}/engine/private_address.h"
   "${CSE_SDK_DIR}/engine/cl_main.cpp"
   "${CSE_SDK_DIR}/engine/cl_parse.cpp"
   "${CSE_SDK_DIR}/engine/image_consistency.cpp"
@@ -64,6 +67,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/gl_vidnt.cpp"
   "${CSE_SDK_DIR}/engine/gl_warp.cpp"
   "${CSE_SDK_DIR}/engine/hashpak.cpp"
+  "${CSE_SDK_DIR}/engine/headless.cpp"
   "${CSE_SDK_DIR}/engine/host.cpp"
   "${CSE_SDK_DIR}/engine/host_cmd.cpp"
   "${CSE_SDK_DIR}/engine/hud.cpp"
@@ -243,6 +247,9 @@ if(APPLE)
   cse_link_native_voice_mixer(hw_engine)
 endif()
 if(APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/headless_mac.mm")
+  set_property(SOURCE "${CSE_SDK_DIR}/engine/headless_mac.mm" APPEND PROPERTY COMPILE_OPTIONS -fobjc-arc)
+  target_link_libraries(hw_engine PRIVATE "-framework AppKit")
   target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/VGui1NativeRuntime.cpp")
   target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/VGui1NativeAtlas.cpp")
   target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/VGui1NativeFontSelection.cpp")

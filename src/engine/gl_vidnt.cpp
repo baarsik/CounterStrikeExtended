@@ -17,6 +17,7 @@
 #include "glquake.h"
 #include "render/native/legacy_dispatch.h"
 #include "filesystem.h"
+#include "headless.h"
 #include "ivideomode.h"
 #include "mem.h"
 #include "vid.h"
@@ -733,7 +734,7 @@ void GL_EndRendering()
                 s_fYMouseAspectAdjustment = static_cast<float>(sourceAspect / windowAspect);
             }
         }
-        cse::render::PresentBackendFrame(gl_vsync.value > 0, EnforceAspect());
+        cse::render::PresentBackendFrame(gl_vsync.value > 0 && !cse::headless::Enabled(), EnforceAspect());
     } else {
         VID_FlipScreen();
     }

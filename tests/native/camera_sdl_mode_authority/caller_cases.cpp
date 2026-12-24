@@ -16,6 +16,14 @@ static bool CallerMode(SDL_Window *window, bool enabled) {
 #undef SDL_SetWindowRelativeMouseMode
 #pragma pop_macro("SDL_SetWindowRelativeMouseMode")
 
+namespace cse {
+namespace headless {
+static bool Enabled() {
+    return false;
+}
+}
+}
+
 static void Require(bool value, const char *expression, int line) {
     if (!value) {
         std::fprintf(stderr, "caller:%d:%s\n", line, expression);

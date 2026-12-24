@@ -1,4 +1,5 @@
 #include "gpu_session.h"
+#include "../../headless.h"
 #include "../../native_frame_timings.h"
 #include "surface_mesh.h"
 #include "gpu_effect_access.h"
@@ -2520,7 +2521,10 @@ bool GpuSession::Present(bool vsync, bool preserveAspect, std::string& error) {
     if (windowCanPresent && !state.SelectPresentMode(vsync, error)) {
         return false;
     }
-    state.surface->Prepare(state.device, state.presentMode == SDL_GPU_PRESENTMODE_VSYNC);
+    // Preparing lets the helper thread fetch drawables, which a hidden window never supplies.
+    if (windowCanPresent || !headless::Enabled()) {
+        state.surface->Prepare(state.device, state.presentMode == SDL_GPU_PRESENTMODE_VSYNC);
+    }
     const bool acquireWaits = state.surface->AcquireWaits();
     int drawableWidth = 0;
     int drawableHeight = 0;

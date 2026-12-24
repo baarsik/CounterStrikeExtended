@@ -1191,6 +1191,7 @@ EXPOSE_SINGLE_INTERFACE( CGameUIFuncs, IGameUIFuncs, "VENGINE_GAMEUIFUNCS_VERSIO
 #include "crc.h"
 #include "cvar.h"
 #include "filesystem.h"
+#include "headless.h"
 #include "host.h"
 #include "cd.h"
 #include "iengine.h"
@@ -1458,7 +1459,8 @@ void Sys_VID_FlipScreen()
 {
 #if !defined(CSE_DEDICATED_ENGINE)
     if (cse::render::UsingGpu()) {
-        cse::render::PresentBackendFrame(Cvar_VariableValue("gl_vsync") > 0, COM_CheckParm("-stretchaspect") == 0);
+        const bool vsync = Cvar_VariableValue("gl_vsync") > 0 && !cse::headless::Enabled();
+        cse::render::PresentBackendFrame(vsync, COM_CheckParm("-stretchaspect") == 0);
         return;
     }
 #endif
@@ -2008,7 +2010,11 @@ int Sys_InitGame( char* cmdline, [[maybe_unused]] char* basedir, void* windowAdd
 		std::snprintf( message, sizeof( message ),
 			"SetLocale('%s') failed. Using '%s'.\nYou may have limited glyph support.\nPlease install '%s' locale.",
 			localeName, currentLocale, localeName );
-		SDL_ShowSimpleMessageBox( 0, "Warning", message, *pmainwindow );
+        if (cse::headless::Enabled()) {
+            std::fprintf(stderr, "Warning: %s\n", message);
+        } else {
+            SDL_ShowSimpleMessageBox(0, "Warning", message, *pmainwindow);
+        }
 	}
 #endif
 	return 1;

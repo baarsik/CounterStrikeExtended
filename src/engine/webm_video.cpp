@@ -2,6 +2,7 @@
 #if defined(__APPLE__)
 #include "native_mouse_window.h"
 #endif
+#include "headless.h"
 #include "webm_video.h"
 #include "webm_pcm_allocation.h"
 
@@ -1773,6 +1774,9 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
                 cse::RefreshNativeGameplayShortcuts() &&
 #endif
                 SDL_PollEvent(&event)) {
+                if (cse::headless::IgnoresEvent(event)) {
+                    continue;
+                }
                 if (PlaybackKey(event)) {
                     skipped = true;
                 }

@@ -184,6 +184,10 @@ struct FixtureServerForms;
 static FixtureServerForms* ClientDLL_ServerForms() {
     return nullptr;
 }
+// This client did not start with -headless, so no server address is refused.
+static bool CL_RefuseHeadlessPublicServer(const netadr_t&) {
+    return false;
+}
 #include "actual_connection.h"
 void SetFixtureEndpoint(std::uint32_t hostIP, unsigned short hostPort) {
     Require((hostIP == LoopbackHostIP && hostPort == FixtureServerPort)

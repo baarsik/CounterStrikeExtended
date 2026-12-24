@@ -4,6 +4,8 @@ Test scripts and coding agents can read and operate the game's VGUI2 menus with 
 
 The commands work only while `developer` is `1` or higher. Servers cannot run them: they are privileged commands, and servers cannot change `developer` either.
 
+On macOS, [`tools/playtest.py`](playtest.md) starts a game without a visible window and runs these commands in it.
+
 ## Start the game for automation
 
 Pass `-automation <dir>` and `+developer 1` on the command line:
@@ -23,6 +25,26 @@ python3 tools/vgui_automation.py --dir auto "vgui_dump"
 It exits with 0 when every command succeeded, 1 when any command failed, and 2 when the results did not arrive before `--timeout` (30 seconds by default). Pass each console command as one argument. Inside a command, put double quotes around a selector or text that contains spaces, or around an option value, as in `to="OptionsDialog >> OKButton"`. `vgui_type` and `vgui_settext` type the words without the quotes that group them.
 
 The commands can also be typed in the console. The console is itself a VGUI dialog that holds keyboard focus while open, so close it before sending keys.
+
+## Commands of the game itself
+
+A game started with `-automation <dir>` also has these commands. They work while `developer` is `1`, wait in the same queue as the `vgui_*` commands, and print one `[auto]` line to the console and to `results.log`:
+
+| Command | Effect | Result |
+| --- | --- | --- |
+| `auto_run <command>` | runs a console command and collects what it prints, up to 64 KiB | `[auto] ok run {"output":"...","truncated":false}` |
+| `auto_screenshot <name>.webp` | saves the last complete frame in `<dir>`. A plain name, without quotes | `[auto] ok screenshot {"file":"...","width":...,"height":...}` |
+| `auto_window show\|hide` | shows or hides the window of a `-headless` game | `[auto] ok window {"shown":true}` |
+| `auto_ping` | answers when its turn comes | `[auto] ok ping {"pid":...,"headless":...}` |
+
+A failure is `[auto] fail <verb>: <reason>`, and it skips the commands queued after it. `auto_run` refuses `vgui_*` and `auto_*` commands, whose results would come after its own. `tools/vgui_automation.py` ignores the `[auto]` lines, so an `auto_*` command that fails does not change its exit status: use [`tools/playtest.py`](playtest.md) for these commands.
+
+Also with `-automation`:
+
+- The game writes `<dir>/heartbeat` once a second. Its modification time shows that frames still run.
+- `-automation-idle <seconds>` quits the game after that long with an empty queue and no new inbox file. `0`, the default, means never.
+
+`-headless` runs the client without showing its window. It keeps real input and the Dock icon away, needs the Metal renderer and refuses to connect to a public server. It needs `-automation <dir>`: without it the game stops at start with `-headless needs -automation <dir>.`
 
 ## Start a game and join a team
 
@@ -141,12 +163,12 @@ Commands run in order, one input event per frame, so each click is handled befor
 - `vgui_waitfor <selector> [timeout=<seconds>] [gone]` waits until a visible element matches, or with `gone` until none does. The timeout is 10 seconds by default.
 - `vgui_then <command>` runs a console command when its turn comes, and the next step starts after it has run. It fails if the console command buffer is full.
 - `vgui_gameui show|hide` opens or closes the game menu, which the engine toggles with Escape outside VGUI.
-- `vgui_mark <token>` prints `ok mark <token>` when its turn comes.
+- `vgui_mark <token>` prints `mark <token>`, without `ok`, when its turn comes.
 - `vgui_cancel` empties the queue and releases any mouse buttons and keys that automation holds. It acts as soon as it is read, so send it in a batch of its own.
 
 When a command fails, the commands queued after it are skipped, because they were written expecting it to succeed. Marks still run, so a script that waits for its mark always gets an answer. Wait for the batch to finish before sending the next one, as the helper script does.
 
-Every command ends with one line that starts with `ok <verb>` or `fail <verb>: <reason>`, after any detail lines.
+Every command except `vgui_mark` ends with one line that starts with `ok <verb>` or `fail <verb>: <reason>`, after any detail lines.
 
 ## Limits
 

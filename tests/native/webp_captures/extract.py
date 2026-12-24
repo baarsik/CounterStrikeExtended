@@ -29,7 +29,14 @@ for variant, screen, video in (
 ):
     bodies = f"namespace {variant} {{\n"
     source = (root / "src/engine" / screen).read_text(encoding="latin1")
-    bodies += function(source, "void SCR_ScreenShot_f()")
+    for signature in (
+        "static bool SCR_ScreenshotSize(",
+        "static bool SCR_ReadScreenshot(",
+        "static bool SCR_EncodeScreenshot(",
+        "bool SCR_CaptureScreenshot(",
+        "void SCR_ScreenShot_f()",
+    ):
+        bodies += function(source, signature)
     source = (root / "src/engine" / video).read_text(encoding="latin1")
     for signature in (
         "static void SwapSnapshotChannels(",

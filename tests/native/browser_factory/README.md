@@ -19,6 +19,7 @@ The writable root comes from `SDL_GetPrefPath("CounterStrikeExtended", app)`, wi
 `CounterStrikeExtended Debug`. Browser data lives in its `browser` child. This is a fresh owned CEF profile; the legacy
 cache/cookie filenames are not imported or reinterpreted as native locations. Existing game configuration and save
 files are not moved by this component. Their native writable-location integration remains separate plan work.
+An absolute path in the `CSE_PREFERENCES_DIR` environment variable replaces the folder of `SDL_GetPrefPath` here.
 Production configuration supplies no fixture Keychain identifier and retains the provider's stable real encryption
 identity. Host/profile paths never fall back to the working directory or the install/data directory for writes.
 

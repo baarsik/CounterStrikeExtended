@@ -180,6 +180,22 @@ int main(int argc, char** argv) {
             hardware::SCR_ScreenShot_f();
             CheckImage("HalfLife01.webp", glExpected);
             Require(files["HalfLife00.webp"] == std::vector<byte>{42}, "screenshot overwrote an earlier image");
+        } else if (scenario == "automation-capture") {
+            cse::render::metal = true;
+            window_rect.right = 100;
+            int width = 0;
+            int height = 0;
+            std::string error;
+            std::vector<byte> webp;
+            Require(hardware::SCR_CaptureScreenshot(webp, width, height, error), "the capture failed");
+            Require(width == 3 && height == 2, "the capture does not have the size of the retained presentation");
+            Require(files.empty() && messages.empty(), "the capture wrote a file or printed something");
+            files["capture.webp"] = webp;
+            CheckImage("capture.webp", glExpected);
+            cse::render::presented = false;
+            Require(!hardware::SCR_CaptureScreenshot(webp, width, height, error) &&
+                    error.find("frame has been presented") != std::string::npos,
+                "a missing presentation has no reason");
         } else if (scenario == "metal-retained-size") {
             cse::render::metal = true;
             window_rect.right = 100;

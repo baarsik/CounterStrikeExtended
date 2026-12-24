@@ -1,4 +1,5 @@
 #include "controller_factory.h"
+#include "../../../common/preference_directory.h"
 
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
@@ -56,13 +57,22 @@ bool GetEngineControllerConfiguration(ControllerConfig& config, std::string& err
         error = "Could not resolve the native application directory: " + std::string(SDL_GetError());
         return false;
     }
-    const std::unique_ptr<char, SdlPathDeleter> preferences(SDL_GetPrefPath(PreferenceOrganization,
-        PreferenceApplication));
-    if (!preferences) {
-        error = "Could not resolve writable native preferences: " + std::string(SDL_GetError());
-        return false;
+    std::string preferences;
+    if (cse::preference_directory::UseReplacement(preferences)) {
+        if (preferences.empty()) {
+            error = "Could not create the folder that CSE_PREFERENCES_DIR names";
+            return false;
+        }
+    } else {
+        const std::unique_ptr<char, SdlPathDeleter> systemFolder(SDL_GetPrefPath(PreferenceOrganization,
+            PreferenceApplication));
+        if (!systemFolder) {
+            error = "Could not resolve writable native preferences: " + std::string(SDL_GetError());
+            return false;
+        }
+        preferences = systemFolder.get();
     }
-    return ResolveEngineControllerPaths(base, preferences.get(), ConfiguredHostRelativePath, config, error);
+    return ResolveEngineControllerPaths(base, preferences, ConfiguredHostRelativePath, config, error);
 }
 
 std::unique_ptr<IHTMLChromeController> CreateInitializedController(const ControllerConfig& config,
