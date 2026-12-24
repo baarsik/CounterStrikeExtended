@@ -69,6 +69,13 @@ class RuntimeTests(TemporaryTestCase):
         (rebuilt / 'hw.dylib').write_bytes(b'')
         self.assertEqual(runtime.find_runtime(self.temporary, None), rebuilt)
 
+    def test_other_files_do_not_make_a_build_newer(self):
+        older = self.build('runtime-macos-arm64-release', age=100)
+        newer = self.build('runtime-macos-arm64-debug', age=50)
+        (older / '.DS_Store').write_bytes(b'')
+        (older / 'qconsole.log').write_bytes(b'')
+        self.assertEqual(runtime.find_runtime(self.temporary, None), newer)
+
     def test_explicit_folder_overrides(self):
         self.build('runtime-macos-arm64-release')
         other = make_game(self.temporary / 'other' / 'runtime' / 'Release', age=100)
@@ -129,7 +136,7 @@ class CliTestCase(TemporaryTestCase):
         environment = mock.patch.dict(os.environ, {'HOME': str(self.home), 'CSE_GAME_DATA_DIR': str(self.data)})
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ('FAKE_GAME_MODE', 'FAKE_GAME_FILL'):
+        for name in ('FAKE_GAME_MODE', 'FAKE_GAME_FILL', 'FAKE_GAME_SCREENSHOT'):
             os.environ.pop(name, None)
         self.patch('REPOSITORY', self.repository)
         self.patch('STOP_GRACE', GRACE)
@@ -236,7 +243,7 @@ class StartTests(CliTestCase):
 
     def test_waits_until_the_menu_is_drawn(self):
         os.environ['FAKE_GAME_FILL'] = '3'
-        self.expect(0, 'start')
+        self.assertIs(self.json(0, 'start')['settled'], True)
         # Three images of a menu that is still filling, then two that are the same.
         self.assertEqual(sum(line.startswith('auto_screenshot ') for line in self.received()), 5)
         self.assertEqual(list(self.session().client.glob('*.webp*')), [])
@@ -244,9 +251,21 @@ class StartTests(CliTestCase):
     def test_an_image_that_keeps_changing_does_not_fail_the_start(self):
         os.environ['FAKE_GAME_FILL'] = '1000000'
         self.patch('SETTLE_SECONDS', 0.5)
-        self.expect(0, 'start')
+        output, _ = self.expect(0, 'start')
+        self.assertIn('the menu was still changing after 0.5 s', output)
         self.assertTrue(self.session().alive())
         self.assertEqual(list(self.session().client.glob('*.webp*')), [])
+        self.assertIs(self.json(0, 'start', '--session', 'two')['settled'], False)
+
+    def test_start_fails_without_a_drawn_menu(self):
+        self.patch('START_SECONDS', 1.5)
+        for behaviour, status, message in (('fail', 1, 'No space left on device'), ('stuck', 2, 'menu'),
+                                           ('hang', 2, 'menu')):
+            with self.subTest(behaviour):
+                os.environ['FAKE_GAME_SCREENSHOT'] = behaviour
+                report = self.json(status, 'start')
+                self.assertIn(message, report['error'])
+                self.assertFalse(self.session().alive())
 
     def test_failed_start_stops_the_game_and_shows_its_console(self):
         self.mode('crash')
@@ -283,6 +302,22 @@ class StartTests(CliTestCase):
         self.expect(0, 'start')
         self.assertTrue((self.session().user / 'kept').exists())
 
+    def test_restart_keeps_the_logs(self):
+        self.expect(0, 'start')
+        self.expect(0, 'run', 'first game')
+        self.expect(0, 'stop')
+        self.expect(0, 'start')
+        session = self.session()
+        self.assertIn('fake game ready', (session.directory / 'console.1.log').read_text(encoding='utf-8'))
+        self.assertIn('first game', (session.client / 'results.1.log').read_text(encoding='utf-8'))
+        self.expect(0, 'stop')
+        # Without its record the folder still counts as a session, so it is reused and cleaned.
+        self.expect(0, 'list')
+        self.expect(0, 'start')
+        self.expect(0, 'stop')
+        self.expect(0, 'list')
+        self.assertEqual(self.json(0, 'clean')['deleted'], ['default'])
+
     def test_fifth_session_needs_force(self):
         self.patch('MAX_SESSIONS', 2)
         self.expect(0, 'start', '--session', 'a')
@@ -313,6 +348,44 @@ class CommandTests(CliTestCase):
         self.assertEqual(self.received()[-1], 'auto_run echo "a  b;c" zażółć')
         self.assertEqual(self.expect(0, 'run', 'say', '--json', '-x')[0], 'say --json -x\n')
         self.assertEqual(self.json(0, 'run', 'version')['output'], 'version')
+
+    def test_several_words_keep_their_bounds(self):
+        for words, sent in ((['name', 'My Name'], 'name "My Name"'), (['say', 'a;b', '', 'c\td'], 'say "a;b" "" "c\td"'),
+                            (['echo', 'x"y'], 'echo x"y'), (['--', 'version'], 'version'),
+                            (['name  "as typed"'], 'name  "as typed"')):
+            with self.subTest(words):
+                self.expect(0, 'run', *words)
+                self.assertEqual(self.received()[-1], f'auto_run {sent}')
+        self.expect(0, 'menu', 'vgui_click', 'text=Change filters')
+        self.assertEqual(self.received()[-1], 'vgui_click "text=Change filters"')
+        self.expect(0, 'menu', '--', 'vgui_dump')
+        count = len(self.received())
+        for words in (['say', 'a "b" c'], ['say', 'a;"']):
+            with self.subTest(words):
+                self.assertIn('as one argument', self.json(1, 'run', *words)['error'])
+        self.assertEqual(len(self.received()), count)
+
+    def test_note_about_cut_output_is_not_part_of_json(self):
+        self.assertIn('cut at 64 KiB', self.expect(0, 'run', 'much')[1])
+        self.assertIn('cut at 64 KiB', self.expect(0, 'batch', '-', stdin='run much\n')[1])
+        for arguments, options in ((('run', 'much'), {}), (('batch', '-'), {'stdin': 'run much\n'})):
+            output, errors = self.expect(0, '--json', *arguments, **options)
+            self.assertEqual(errors, '')
+
+    def test_screenshot_writes_through_a_link(self):
+        real = self.work / 'real.webp'
+        real.write_bytes(b'old')
+        link = self.work / 'link.webp'
+        link.symlink_to('real.webp')
+        self.expect(0, 'screenshot', 'link.webp')
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(real.read_bytes().startswith(b'RIFF'))
+
+    def test_nul_is_refused(self):
+        for report in (self.json(1, 'screenshot', 'a\0.webp'), self.json(1, 'run', 'say a\0b'),
+                       self.json(1, 'batch', '-', stdin='screenshot a\0.webp\n'),
+                       self.json(1, 'batch', '-', stdin='run say a\0b\n')):
+            self.assertIn('NUL', report['error'])
 
     def test_run_refuses_what_would_be_split(self):
         for command in ('say a;b', 'say a\nquit'):
@@ -490,6 +563,36 @@ class SessionCommandTests(CliTestCase):
         self.assertTrue((self.temporary / 'outside' / 'session.json').exists())
 
 
+class FailureTests(CliTestCase):
+    def test_clean_reports_what_it_deleted_before_a_failure(self):
+        for name in ('a', 'b'):
+            self.expect(0, 'start', '--session', name)
+        self.expect(0, 'stop', '--all')
+        remove = shutil.rmtree
+
+        def fails_for_b(path, *arguments, **options):
+            if Path(path).name == 'b':
+                raise PermissionError(13, 'Permission denied', str(path))
+            remove(path, *arguments, **options)
+
+        with mock.patch.object(shutil, 'rmtree', fails_for_b):
+            report = self.json(1, 'clean')
+            self.assertIn('Permission denied', report['error'])
+            self.assertEqual(report['deleted'], ['a'])
+            self.expect(0, 'start', '--session', 'a')
+            self.expect(0, 'stop', '--session', 'a')
+            output, errors = self.expect(1, 'clean')
+        self.assertEqual(output, 'deleted session a\n')
+        self.assertIn('Permission denied', errors)
+
+    def test_unexpected_error_is_still_one_object(self):
+        with mock.patch.object(cli, 'find_runtime', side_effect=RuntimeError('surprise')):
+            self.assertIn('surprise', self.json(1, 'start')['error'])
+            output, errors = self.expect(1, 'start')
+        self.assertEqual(output, '')
+        self.assertEqual(errors, 'error: unexpected RuntimeError: surprise\n')
+
+
 class UsageTests(CliTestCase):
     def test_usage_errors_exit_with_1(self):
         for arguments in ((), ('nothing',), ('start', '--size'), ('batch',), ('list', '--unknown')):
@@ -548,6 +651,65 @@ class ScriptTests(CliTestCase):
                 self.assertFalse(self.session().alive())
                 state = session_module._process_info(pid)[0]
                 self.assertTrue(not state or state.startswith('Z'), state)
+
+    def patched(self, patches, *arguments):
+        """The tool in its own process group, as under a terminal, with names of its modules changed."""
+        tools = self.repository / 'tools'
+        code = ('import os, signal, sys\n'
+                f'sys.path.insert(0, {str(tools)!r})\n'
+                'from playtest import cli, session\n'
+                f'{patches}\n'
+                # What the tool puts back when it has finished must not end it on a late Ctrl-C.
+                'signal.signal(signal.SIGINT, lambda *ignored: None)\n'
+                'status = cli.main(sys.argv[1:])\n'
+                'sys.stdout.flush()\n'
+                # Without the shutdown of the interpreter, which restores the default and would let one end it.
+                'os._exit(status)\n')
+        process = subprocess.Popen([sys.executable, '-c', code, *arguments], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def await_path(self, found):
+        deadline = time.monotonic() + WAIT_SECONDS
+        while not found():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
+
+    def interrupted(self, process):
+        output, errors = process.communicate(timeout=WAIT_SECONDS)
+        self.assertEqual(process.returncode, 1, output + errors)
+        self.assertIn('interrupted', json.loads(output)['error'])
+        self.assertFalse(self.session().alive())
+
+    def test_repeated_interrupts_leave_no_hung_game(self):
+        self.mode('hang')
+        for attempt in range(3):
+            with self.subTest(attempt):
+                shutil.rmtree(self.root, ignore_errors=True)
+                process = self.patched('cli.STOP_GRACE = 0.3', '--json', 'start')
+                self.await_path(self.client_file('received.log').exists)
+                deadline = time.monotonic() + WAIT_SECONDS
+                while process.poll() is None and time.monotonic() < deadline:
+                    try:
+                        os.killpg(process.pid, signal.SIGINT)
+                    except (PermissionError, ProcessLookupError):
+                        break  # It has just ended; macOS says the first of these for a group of only a zombie.
+                    time.sleep(0.003)
+                self.interrupted(process)
+
+    def test_interrupt_while_the_launch_looks_at_its_process(self):
+        looked = self.temporary / 'looked'
+        program = self.temporary / 'ps'
+        program.write_text(f'#!/bin/sh\nif [ ! -e {looked} ]; then /usr/bin/touch {looked}; /bin/sleep 0.5; fi\n'
+                           'exec /bin/ps "$@"\n')
+        program.chmod(0o755)
+        self.mode('no-menu')
+        process = self.patched(f'session.PS = {str(program)!r}', '--json', 'start')
+        self.await_path(looked.exists)
+        os.killpg(process.pid, signal.SIGINT)
+        self.interrupted(process)
 
     def test_stop_during_start(self):
         process = self.starting()

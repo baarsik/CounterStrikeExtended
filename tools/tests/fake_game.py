@@ -4,6 +4,7 @@ Usage: fake_game.py <mode> <inbox directory>
    or: main() in a program named hl, given the game's own command line. It then takes the folder from -automation,
        writes its command line and environment to launch.json there, and takes its mode from FAKE_GAME_MODE.
        FAKE_GAME_FILL is the number of screenshots that differ from each other before the menu is complete.
+       FAKE_GAME_SCREENSHOT makes a screenshot fail, stay stuck in the queue (stuck) or hang the game (hang).
 
 Modes: answer; slow (each batch takes a while); crash (dies when it reads a batch); hang (stops its heartbeat and
 does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM); no-menu (vgui_waitfor waits out
@@ -90,6 +91,16 @@ class Game:
             self.line('[auto] fail screenshot: the name must be a plain .webp file name')
             self.failed = True
             return
+        behaviour = os.environ.get('FAKE_GAME_SCREENSHOT')
+        if behaviour == 'stuck':
+            self.wait(LIFETIME_SECONDS)
+        elif behaviour == 'hang':
+            time.sleep(LIFETIME_SECONDS)
+            sys.exit(1)
+        elif behaviour == 'fail':
+            self.line(f'[auto] fail screenshot: cannot write {name}: No space left on device')
+            self.failed = True
+            return
         self.screenshots += 1
         filling = self.screenshots <= int(os.environ.get('FAKE_GAME_FILL', '0'))
         # A decoder ignores what follows the image, so the count only makes the files differ.
@@ -113,7 +124,9 @@ class Game:
         elif name == 'auto_ping':
             self.line('[auto] ok ping ' + json.dumps({'pid': os.getpid()}))
         elif name == 'auto_run':
-            self.line('[auto] ok run ' + json.dumps({'output': argument}, ensure_ascii=False))
+            # As the game does when a command prints more than it keeps.
+            result = {'output': argument, 'truncated': True} if argument == 'much' else {'output': argument}
+            self.line('[auto] ok run ' + json.dumps(result, ensure_ascii=False))
         elif name == 'auto_split':
             self.split_result()
         elif name == 'auto_bytes':

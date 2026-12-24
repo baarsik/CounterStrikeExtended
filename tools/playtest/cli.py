@@ -21,8 +21,8 @@ import uuid
 
 from .protocol import REPORT_WAIT_SECONDS, send
 from .runtime import DATA_VARIABLE, PROGRAM_NAME, find_game_data, find_runtime
-from .session import (EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, LAUNCH_LOCK_SECONDS, POLL_SECONDS, RECORD_NAME,
-                      STOP_GRACE_SECONDS, PlaytestError, Session, fcntl)
+from .session import (CONSOLE_NAME, EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, LAUNCH_LOCK_SECONDS, POLL_SECONDS,
+                      RECORD_NAME, STOP_GRACE_SECONDS, PlaytestError, Session, fcntl)
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_SESSION = 'default'
@@ -48,7 +48,8 @@ ROOT_LOCK_NAME = '.lock'
 ROOT_LOCK_SECONDS = 30.0
 LOCK_NAME = 'lock'
 # What a session folder holds at its top, besides temporary files.
-SESSION_ENTRIES = frozenset((LOCK_NAME, 'client', 'user', 'console.log', RECORD_NAME))
+SESSION_ENTRIES = frozenset((LOCK_NAME, 'client', 'user', CONSOLE_NAME, RECORD_NAME))
+EARLIER_CONSOLE = re.compile(r'console\.[1-9][0-9]*\.log')
 CONFIG_NAME = 'playtest.cfg'
 CONSOLE_LINES = 20
 SIPS = '/usr/bin/sips'
@@ -108,7 +109,8 @@ def _is_session(directory):
     if (directory / RECORD_NAME).is_file():
         return True
     return (directory / LOCK_NAME).is_file() and all(
-        entry.name in SESSION_ENTRIES or entry.name.endswith('.tmp') for entry in directory.iterdir())
+        entry.name in SESSION_ENTRIES or EARLIER_CONSOLE.fullmatch(entry.name) or entry.name.endswith('.tmp')
+        for entry in directory.iterdir())
 
 
 def _sessions():
@@ -154,12 +156,16 @@ class _Interrupts:
 
     @contextmanager
     def deferred(self):
-        """Holds an interrupt back until the end of the block."""
+        """Holds an interrupt back until the end of the block, also one that ends in an error."""
         self.armed = False
-        yield
-        if self.received:
-            raise KeyboardInterrupt
-        self.armed = True
+        try:
+            yield
+        finally:
+            # Armed before looking, so that no interrupt falls between the two.
+            self.armed = True
+            if self.received:
+                self.armed = False
+                raise KeyboardInterrupt
 
 
 def _check_free(session, force):
@@ -202,40 +208,43 @@ def _launch_command(session, runtime, data, arguments, size, config, record_audi
 
 
 def _wait_until_drawn(session, deadline):
-    """Takes images until two in a row are the same, or the deadline passes."""
+    """Takes images until two in a row are the same. Returns False if they still differ after SETTLE_SECONDS.
+
+    deadline is that of the whole start: a screenshot that is not done by then has failed.
+    """
     name = 'start-menu.webp'
     image = session.client / name
+    settle_deadline = min(deadline, time.monotonic() + SETTLE_SECONDS)
     previous = None
     try:
-        while time.monotonic() < deadline:
-            try:
-                send(session, [f'auto_screenshot {name}'], deadline - time.monotonic(), report_wait=REPORT_SECONDS)
-                current = image.read_bytes()
-            except PlaytestError as error:
-                if error.exit_status == EXIT_NOT_RUNNING:
-                    raise
-                current = None
-            except OSError:
-                current = None
-            if current is not None and current == previous:
-                return
+        while True:
+            send(session, [f'auto_screenshot {name}'], max(0.0, deadline - time.monotonic()),
+                 report_wait=REPORT_SECONDS)
+            current = image.read_bytes()
+            if current == previous:
+                return True
             previous = current
-            time.sleep(max(0.0, min(SETTLE_INTERVAL, deadline - time.monotonic())))
+            time.sleep(max(0.0, min(SETTLE_INTERVAL, settle_deadline - time.monotonic())))
+            if time.monotonic() >= settle_deadline:
+                return False
     finally:
         image.unlink(missing_ok=True)
 
 
 def _wait_for_menu(session, deadline):
+    """Waits for a drawn menu. Returns False if it was still changing when the wait for that ended."""
     remaining = max(0.0, deadline - time.monotonic())
     # The game's own timeout is the longer one, so that running out of time is always reported as a timeout.
     wait = f'vgui_waitfor GameMenu timeout={math.ceil(remaining) + 1}'
+    failure = 'did not appear'
     try:
         send(session, [wait], remaining, report_wait=REPORT_SECONDS)
+        failure = 'could not be captured'
+        return _wait_until_drawn(session, deadline)
     except PlaytestError as error:
         if error.exit_status != EXIT_TIMEOUT:
             raise
-        raise PlaytestError(f'the game menu did not appear within {START_SECONDS:g}s', EXIT_TIMEOUT) from None
-    _wait_until_drawn(session, min(deadline, time.monotonic() + SETTLE_SECONDS))
+        raise PlaytestError(f'the game menu {failure} within {START_SECONDS:g}s', EXIT_TIMEOUT) from None
 
 
 def _stop_failed_start(session, pid):
@@ -289,7 +298,8 @@ def _start(arguments):
     data = find_game_data(os.environ, Path.home())
     command, environment = _launch_command(session, runtime, data, arguments, size, config, record_audio)
     pid = None
-    with _Interrupts() as interrupts:
+    interrupts = arguments.interrupts
+    try:
         try:
             with _root_lock():
                 _check_free(session, arguments.force)
@@ -302,18 +312,23 @@ def _start(arguments):
                     with interrupts.deferred():
                         session.launch(command, environment)
                         pid = _recorded_pid(session)
-            _wait_for_menu(session, deadline)
-        except BaseException as error:
+            settled = _wait_for_menu(session, deadline)
+        finally:
+            # From here nothing interrupts: the start has succeeded, or its game is being stopped.
             interrupts.armed = False
-            if pid is None:
-                raise
-            if not isinstance(error, (PlaytestError, OSError, KeyboardInterrupt)):
-                _stop_failed_start(session, pid)
-                raise
-            raise _start_failure(session, pid, error) from None
+    except BaseException as error:
+        if pid is None:
+            raise
+        if not isinstance(error, (PlaytestError, OSError, KeyboardInterrupt)):
+            _stop_failed_start(session, pid)
+            raise
+        raise _start_failure(session, pid, error) from None
     fields = {'session': session.name, 'pid': pid, 'directory': str(session.directory), 'runtime': str(runtime),
-              'game_data': str(data), 'size': 'x'.join(size)}
-    return fields, f'session {session.name} is running (process {pid}) in {session.directory}\n'
+              'game_data': str(data), 'size': 'x'.join(size), 'settled': settled}
+    text = f'session {session.name} is running (process {pid}) in {session.directory}\n'
+    if not settled:
+        text += f'the menu was still changing after {SETTLE_SECONDS:g} s\n'
+    return fields, text
 
 
 def _send_one(session, command):
@@ -325,12 +340,10 @@ def _run(session, text):
         raise PlaytestError('run needs a console command')
     data = _send_one(session, f'auto_run {text}').data
     output = data.get('output', '')
-    truncated = data.get('truncated', False)
-    if truncated:
-        print('the output was cut at 64 KiB', file=sys.stderr)
+    fields = {'output': output, 'truncated': data.get('truncated', False)}
     if output and not output.endswith('\n'):
         output += '\n'
-    return {'output': data.get('output', ''), 'truncated': truncated}, output
+    return fields, output
 
 
 def _menu(session, text):
@@ -353,10 +366,14 @@ def _convert(image, target):
 
 
 def _screenshot(session, path):
-    target = Path(os.path.abspath(path))
-    suffix = target.suffix.lower()
+    if '\0' in path:
+        raise PlaytestError(f'a path cannot hold a NUL character: {path!r}')
+    named = Path(os.path.abspath(path))
+    suffix = named.suffix.lower()
     if suffix not in IMAGE_SUFFIXES:
         raise PlaytestError(f'the screenshot name must end in .webp or .png: {path!r}')
+    # The file that a link points to is written, and the link stays.
+    target = Path(os.path.realpath(named)) if named.is_symlink() else named
     if not target.parent.is_dir():
         raise PlaytestError(f'no such folder: {target.parent}')
     if target.is_dir():
@@ -380,7 +397,7 @@ def _screenshot(session, path):
                 leftover.unlink()
             except OSError:
                 pass
-    return {'file': str(target)}, f'{target}\n'
+    return {'file': str(named)}, f'{named}\n'
 
 
 def _window(session, action):
@@ -398,12 +415,43 @@ SESSION_COMMANDS = {
 }
 
 
+def _join_words(words):
+    """The command line that the words of a run or menu make.
+
+    One argument is the command as typed. Several are what the shell split, so those that the console would split
+    again are quoted.
+    """
+    if len(words) == 1:
+        return words[0]
+    quoted = []
+    for word in words:
+        if not word or any(character == ';' or character.isspace() for character in word):
+            if '"' in word:
+                raise PlaytestError(f'cannot quote {word!r}: pass the whole command as one argument, as the console '
+                                    'should read it')
+            word = f'"{word}"'
+        quoted.append(word)
+    return ' '.join(quoted)
+
+
+def _note(fields):
+    """What a person should know about a result, which --json says in its fields."""
+    if fields.get('truncated'):
+        print('the output was cut at 64 KiB', file=sys.stderr)
+
+
 def _session_command(arguments):
     words = getattr(arguments, 'words', [])
-    # One argument is the command as typed; several are what the shell split.
-    text = ' '.join(words)
+    if arguments.action in ('run', 'menu'):
+        if words[:1] == ['--']:
+            words = words[1:]
+        text = _join_words(words)
+    else:
+        text = ''.join(words)
     session = _session(arguments.session)
     fields, output = SESSION_COMMANDS[arguments.action](session, text)
+    if not arguments.json:
+        _note(fields)
     return {'session': session.name, **fields}, output
 
 
@@ -455,6 +503,7 @@ def _batch(arguments):
             raise CommandError(f'line {number}: {error}', error.exit_status, **failure) from None
         results.append({'line': number, 'command': word, **fields})
         if not arguments.json:
+            _note(fields)
             sys.stdout.write(output)
             sys.stdout.flush()
     return {'session': session.name, 'results': results}, ''
@@ -525,23 +574,32 @@ def _remove(session):
 
 
 def _clean(arguments):
-    deleted, running = [], []
+    deleted, kept = [], []
     chosen = _session(arguments.session) if arguments.session else None
     if chosen and not _is_session(chosen.directory):
         raise PlaytestError(f'there is no session folder {chosen.directory}; nothing was deleted')
     if _root().is_dir():
         with _root_lock():
             for session in [chosen] if chosen else _sessions():
-                reason = _remove(session)
+                try:
+                    reason = _remove(session)
+                except (PlaytestError, OSError) as error:
+                    raise CommandError(f'cannot delete session {session.name}: {error}',
+                                       getattr(error, 'exit_status', EXIT_FAILED), deleted=deleted,
+                                       running=kept) from None
                 if reason is None:
                     deleted.append(session.name)
+                    # At once, so that a later failure does not hide what is gone.
+                    if not arguments.json:
+                        print(f'deleted session {session.name}', flush=True)
                 elif chosen:
                     raise PlaytestError(f'session {session.name} {reason}')
                 else:
-                    running.append(session.name)
-    text = ''.join(f'deleted session {name}\n' for name in deleted)
-    text += ''.join(f'kept session {name}, which is running or in use\n' for name in running)
-    return {'deleted': deleted, 'running': running}, text or 'nothing to clean\n'
+                    kept.append(session.name)
+    text = ''.join(f'kept session {name}, which is running or in use\n' for name in kept)
+    if not deleted and not kept:
+        text = 'nothing to clean\n'
+    return {'deleted': deleted, 'running': kept}, text
 
 
 def _parser():
@@ -598,23 +656,31 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     # For usage errors, which leave no parsed arguments.
     as_json = '--json' in argv
-    try:
-        arguments = _parser().parse_args(argv, argparse.Namespace(session=None, json=False))
-        as_json = arguments.json
-        fields, text = arguments.handler(arguments)
-    except SystemExit as error:  # --help
-        return error.code or 0
-    except PlaytestError as error:
-        fields = dict(getattr(error, 'fields', {}))
-        if error.failure and error.failure.lines:
-            fields['lines'] = error.failure.lines
-        return _fail(as_json, str(error), error.exit_status, fields)
-    except OSError as error:
-        return _fail(as_json, f'{error.filename or "system error"}: {error.strerror or error}', EXIT_FAILED, {})
-    except KeyboardInterrupt:
-        return _fail(as_json, 'interrupted', EXIT_FAILED, {})
-    if as_json:
-        print(json.dumps({'ok': True, **fields}))
-    else:
-        sys.stdout.write(text)
-    return 0
+    # Around the output too, so that a start that has succeeded is never reported as interrupted.
+    with _Interrupts() as interrupts:
+        try:
+            if any('\0' in argument for argument in argv):
+                raise PlaytestError('an argument cannot hold a NUL character')
+            arguments = _parser().parse_args(argv, argparse.Namespace(session=None, json=False,
+                                                                      interrupts=interrupts))
+            as_json = arguments.json
+            fields, text = arguments.handler(arguments)
+        except SystemExit as error:  # --help
+            return error.code or 0
+        except PlaytestError as error:
+            fields = dict(getattr(error, 'fields', {}))
+            if error.failure and error.failure.lines:
+                fields['lines'] = error.failure.lines
+            return _fail(as_json, str(error), error.exit_status, fields)
+        except OSError as error:
+            return _fail(as_json, f'{error.filename or "system error"}: {error.strerror or error}', EXIT_FAILED, {})
+        except KeyboardInterrupt:
+            return _fail(as_json, 'interrupted', EXIT_FAILED, {})
+        except Exception as error:
+            # A mistake in the tool; a script that reads --json still gets its object.
+            return _fail(as_json, f'unexpected {type(error).__name__}: {error}', EXIT_FAILED, {})
+        if as_json:
+            print(json.dumps({'ok': True, **fields}))
+        else:
+            sys.stdout.write(text)
+        return 0

@@ -19,8 +19,12 @@ def _games(build):
 
 
 def _modified(game):
-    """The newest of the files, because a rebuild may leave hl as it was and replace only a library."""
-    return max(path.stat().st_mtime for path in game.iterdir() if path.is_file())
+    """The newest of hl and the libraries, because a rebuild may leave hl as it was and replace only a library.
+
+    Other files, such as .DS_Store, say nothing about the build.
+    """
+    programs = [game / PROGRAM_NAME, *game.glob('*.dylib')]
+    return max(path.stat().st_mtime for path in programs if path.is_file())
 
 
 def find_runtime(repository, explicit=None):

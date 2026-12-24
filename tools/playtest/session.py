@@ -27,6 +27,9 @@ INBOX_NAME = 'commands.cfg'
 RESULTS_NAME = 'results.log'
 HEARTBEAT_NAME = 'heartbeat'
 RECORD_NAME = 'session.json'
+CONSOLE_NAME = 'console.log'
+# The logs of this many earlier games stay beside the current ones, as console.1.log (the newest) and so on.
+KEPT_LOGS = 5
 # Session names become folder names.
 NAME_PATTERN = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}')
 POLL_SECONDS = 0.02
@@ -80,6 +83,17 @@ def write_atomically(path, content):
         raise
 
 
+def _rotate(log):
+    """Moves a log out of the way of the next game, and those of earlier games one place further."""
+    if not log.exists():
+        return
+    places = [log] + [log.with_name(f'{log.stem}.{age}{log.suffix}') for age in range(1, KEPT_LOGS + 1)]
+    # From the oldest, so that each move replaces a log that has already moved on, or the one to drop.
+    for older, newer in zip(places[:0:-1], places[-2::-1]):
+        if newer.exists():
+            os.replace(newer, older)
+
+
 def folder_error(name, path, error, **details):
     """The PlaytestError for an OSError from a session's files."""
     return PlaytestError(f'cannot use session {name}: {error.filename or path}: {error.strerror or error}', **details)
@@ -98,9 +112,10 @@ def read_tail(path):
 def _process_info(pid):
     """The state and the start time of a process as ps prints them; two empty strings when there is none."""
     try:
-        # A fixed locale and time zone, so that every run of the tool reads the same text.
+        # A fixed locale and time zone, so that every run of the tool reads the same text. Its own process session,
+        # so that Ctrl-C in the terminal does not end it and leave the question unanswered.
         ps = subprocess.run([PS, '-o', 'stat=,lstart=', '-p', str(pid)], capture_output=True, text=True,
-                            env={'LC_ALL': 'C', 'TZ': 'UTC0'})
+                            env={'LC_ALL': 'C', 'TZ': 'UTC0'}, start_new_session=True)
     except OSError as error:
         raise PlaytestError(f'cannot check process {pid}: {PS}: {error.strerror or error}') from None
     # ps exits with 1 and says nothing when there is no such process. Anything else is not an answer.
@@ -124,11 +139,20 @@ def _runs(record):
     return running
 
 
+def _still_runs(record):
+    """_runs, asked a second time when the first check fails, so that one failure does not abandon a game."""
+    try:
+        return _runs(record)
+    except PlaytestError:
+        time.sleep(POLL_SECONDS)
+        return _runs(record)
+
+
 def _ended(record, timeout, repeat=None):
     """Waits for the process to end, calling repeat now and then."""
     deadline = time.monotonic() + timeout
     next_repeat = time.monotonic() + QUIT_REPEAT_SECONDS
-    while _runs(record):
+    while _still_runs(record):
         now = time.monotonic()
         if now >= deadline:
             return False
@@ -148,7 +172,7 @@ class Session:
         self.directory = Path(root) / name
         self.client = self.directory / 'client'
         self.user = self.directory / 'user'
-        self.console = self.directory / 'console.log'
+        self.console = self.directory / CONSOLE_NAME
         self.record = self.directory / RECORD_NAME
         self.crash_reports = Path(crash_reports or Path.home() / 'Library' / 'Logs' / 'DiagnosticReports')
 
@@ -206,8 +230,10 @@ class Session:
             raise PlaytestError(f'session {self.name} is already running')
         self.client.mkdir(exist_ok=True)
         self.user.mkdir(exist_ok=True)
-        # What an earlier game of this session left must not be taken for the new one's.
-        for name in (INBOX_NAME, RESULTS_NAME, HEARTBEAT_NAME):
+        # What an earlier game of this session left must not be taken for the new one's. Its logs stay.
+        _rotate(self.console)
+        _rotate(self.client / RESULTS_NAME)
+        for name in (INBOX_NAME, HEARTBEAT_NAME):
             (self.client / name).unlink(missing_ok=True)
         created = time.time()
         with self.console.open('wb') as output:
@@ -284,7 +310,7 @@ class Session:
     def stop(self, grace=STOP_GRACE_SECONDS):
         """Asks the game to quit, then ends it by force. Signals only the process recorded when it was called."""
         record = self._read_record()
-        if record is None or not _runs(record):
+        if record is None or not _still_runs(record):
             return
         pid = record['pid']
         inbox = self.client / INBOX_NAME
@@ -304,7 +330,7 @@ class Session:
             return
         for number, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, KILL_SECONDS)):
             # Checked again before each signal: the ID may have passed to another program.
-            if not _runs(record):
+            if not _still_runs(record):
                 return
             try:
                 os.kill(pid, number)

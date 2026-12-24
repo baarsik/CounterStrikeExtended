@@ -375,6 +375,49 @@ class SessionTests(SessionTestCase):
                         call()
         self.assertTrue(session.alive())
 
+    def finished(self, session, text):
+        """One run of a session whose program prints and ends."""
+        session.launch([sys.executable, '-c', f'print("{text}", flush=True)'], {})
+        deadline = time.monotonic() + TIMEOUT
+        while session.alive():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+
+    def test_launch_keeps_the_logs_of_earlier_games(self):
+        session = self.session()
+        for number in range(8):
+            self.finished(session, f'console {number}')
+            (session.client / 'results.log').write_text(f'results {number}\n')
+        session.client.joinpath('results.log').unlink()
+        self.finished(session, 'console 8')
+
+        def read(folder, name):
+            return (folder / name).read_text().strip()
+
+        self.assertEqual(read(session.directory, 'console.log'), 'console 8')
+        self.assertEqual([read(session.directory, f'console.{age}.log') for age in range(1, 6)],
+                         [f'console {number}' for number in (7, 6, 5, 4, 3)])
+        self.assertEqual([read(session.client, f'results.{age}.log') for age in range(1, 6)],
+                         [f'results {number}' for number in (6, 5, 4, 3, 2)])
+        for folder, name in ((session.directory, 'console'), (session.client, 'results')):
+            self.assertFalse((folder / f'{name}.6.log').exists())
+
+    def test_stop_survives_one_failed_check(self):
+        session = self.start('hang')
+        self.failure(2, session, ['auto_ping'], 0.3)
+        process_info = session_module._process_info
+        calls = []
+
+        def fails_now_and_then(pid):
+            calls.append(pid)
+            if len(calls) in (1, 3, 6):
+                raise PlaytestError(f'cannot check process {pid}')
+            return process_info(pid)
+
+        with mock.patch.object(session_module, '_process_info', fails_now_and_then):
+            session.stop(GRACE)
+        self.assertFalse(session.alive())
+
     def test_unusable_root_is_reported(self):
         self.root.write_bytes(b'')
         with self.assertRaises(PlaytestError) as raised:
