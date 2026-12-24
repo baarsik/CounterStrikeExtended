@@ -47,10 +47,10 @@ Every command takes `--session <name>` and `--json`. For `run` and `menu` they g
 | `--config <file>` | Runs this config at start |
 | `--size <width>x<height>` | Image size, `1280x720` by default |
 | `--record-audio <file>` | Writes the sound to the file. Without it there is no sound |
-| `--idle-timeout <seconds>` | The game quits after this long without a command: 30 minutes by default, `0` for never |
+| `--idle-timeout <seconds>` | The game quits after this long with no command to run: 30 minutes by default, `0` for never |
 | `--force` | Starts a session although four already run |
 
-The `--config` file runs when the main menu appears, after the game's own `config.cfg`, so its settings take effect. `start` fails when the game cannot run it.
+The `--config` file runs when the main menu appears, after the game's own `config.cfg`, so its settings take effect. `start` fails when the game cannot run it. It does not check the commands inside the file.
 
 ### run and menu
 
@@ -66,6 +66,10 @@ The console does not say whether a command worked. An unknown plain console comm
 $ python3 tools/playtest.py menu vgui_clik
 error: vgui_clik: the game gave no result; is the command name right?
 ```
+
+`run` refuses `vgui_*` and `auto_*` commands, because it could not tell whether they worked: use `menu`, `screenshot`, `show` or `hide`. A config file cannot check them either, whether `--config` names it or `run` executes it with `exec`: it succeeds when such a command in it fails.
+
+A command that restarts the game, such as `_restart` or a video change that needs a restart, fails with `the game restarted and lost the command`. The session goes on. Wait until the menu is back, for example with `menu "vgui_waitfor GameMenu"`; a command sent while the game is still restarting can fail the same way.
 
 The `vgui_*` commands and their selectors are described in [VGUI automation](vgui-automation.md).
 
@@ -122,7 +126,9 @@ $ python3 tools/playtest.py --json --session other run version
 
 ## Isolation
 
-Each session has its own player folder and its own preferences. Your settings are neither read nor changed, so the menus come up in the default language.
+Each session has its own player folder and its own preferences. Your own CounterStrikeExtended folder and preferences are neither read nor changed, so the menus come up in the default language.
+
+Configs that the session's player folder does not have come from the game data folder. A new session therefore runs `cstrike/config.cfg` from there, and an `autoexec.cfg` or `userconfig.cfg` if the folder has one. When the game data is Steam's own `Half-Life` folder, these are the settings of the original game.
 
 The tool does this with two variables, which you can also set for a game that you start yourself. Both take an absolute path.
 
@@ -145,7 +151,7 @@ After a change to the engine or to the tool, run:
 python3 tools/playtest.py selftest
 ```
 
-It takes about 15 seconds, uses sessions of its own, does not start when your own sessions leave no room for two more, and prints one line per check: `ok`, `fail` or `skip`, a name and what it measured. It exits with 0 when nothing failed. It checks the window, the frontmost app, the Dock, the screenshot, the menus, the frame rate, two sessions at once, and that your own game folders and preferences did not change.
+It takes about 15 seconds, uses sessions of its own, does not start when your own sessions leave no room for two more, and prints one line per check: `ok`, `fail` or `skip`, a name and what it measured. It exits with 0 when nothing failed. It checks the window, the frontmost app, the Dock, the screenshot, the menus, the frame rate, two sessions at once, the refusal of a public server, and that your own game folders and preferences did not change. For the refusal it tries to connect to `192.0.2.1`, an address reserved for documentation.
 
 A check is skipped when it cannot say anything:
 

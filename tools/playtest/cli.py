@@ -57,6 +57,8 @@ CONFIG_FAILURES = (f"couldn't exec {CONFIG_NAME}", f'exec {CONFIG_NAME}: ', 'exe
 CONSOLE_LINES = 20
 SIPS = '/usr/bin/sips'
 IMAGE_SUFFIXES = ('.webp', '.png')
+# The characters that the console skips before a command name.
+CONSOLE_SPACES = ''.join(map(chr, range(ord(' ') + 1)))
 BATCH_LINE = re.compile(r'(\S+)[ \t]*(.*)', re.DOTALL)
 
 
@@ -370,9 +372,21 @@ def _send_one(session, command):
     return send(session, [command], COMMAND_SECONDS, report_wait=REPORT_SECONDS)[0]
 
 
+def _refuse_queued(text):
+    """Refuses run for a vgui_ or auto_ command: its result would come after that of run, which would succeed."""
+    # The name as the console reads it, as WaitsInQueue in the game does.
+    name = text.lstrip(CONSOLE_SPACES).removeprefix('"').lower()
+    if name.startswith('vgui_'):
+        raise PlaytestError(f'run cannot tell whether a vgui_ command worked; use menu for {text!r}')
+    if name.startswith('auto_'):
+        raise PlaytestError(f'run cannot tell whether an auto_ command worked; use screenshot, show or hide instead '
+                            f'of {text!r}')
+
+
 def _run(session, text):
     if not text.strip():
         raise PlaytestError('run needs a console command')
+    _refuse_queued(text)
     data = _send_one(session, f'auto_run {text}').data
     output = data.get('output', '')
     fields = {'output': output, 'truncated': data.get('truncated', False)}

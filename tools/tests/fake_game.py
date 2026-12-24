@@ -13,6 +13,9 @@ Modes: answer; slow (each batch takes a while); crash (dies when it reads a batc
 does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM); no-menu (vgui_waitfor waits out
 its timeout and fails).
 
+As the game, it writes a line to results.log when automation starts; auto_run _restart writes it again and loses the
+rest of the batch, as a restart does. auto_run connect refuses a public address, unless FAKE_GAME_PUBLIC=allowed.
+
 Besides vgui_mark, it knows the commands in Game.queued. As in the game, a failure skips the commands queued after it,
 while other console commands still run, and an unknown command is only reported on the console. Every batch it reads is
 appended to received.log.
@@ -66,6 +69,7 @@ class Game:
         self.mode = mode
         self.directory = Path(directory)
         self.results = (self.directory / 'results.log').open('ab')
+        self.announce()
         self.next_heartbeat = 0.0
         self.end = time.monotonic() + LIFETIME_SECONDS
         self.failed = False
@@ -80,6 +84,11 @@ class Game:
 
     def line(self, text):
         self.write(text.encode('utf-8') + b'\n')
+
+    def announce(self):
+        """The line with which the game says that it reads its inbox."""
+        inbox, results = (json.dumps(str(self.directory / name)) for name in ('commands.cfg', 'results.log'))
+        self.line(f'[vgui] automation inbox {inbox} results {results}')
 
     def idle(self, seconds=POLL_SECONDS):
         """Passes time as a running game does: with a heartbeat."""
@@ -154,6 +163,18 @@ class Game:
         elif name == 'auto_ping':
             self.line('[auto] ok ping ' + json.dumps({'pid': os.getpid()}))
         elif name == 'auto_run':
+            inner = argument.lstrip().removeprefix('"').lower()
+            if argument == '_restart':
+                self.announce()
+                return False
+            if inner.startswith(('vgui_', 'auto_')):
+                self.line('[auto] fail run: cannot run a vgui_ or auto_ command, whose result would come after its '
+                          'own; send that command itself')
+                self.failed = True
+                return True
+            if argument.startswith('connect ') and os.environ.get('FAKE_GAME_PUBLIC') != 'allowed':
+                argument = 'Headless sessions connect only to local servers.\n'
+                print(argument, end='', flush=True)
             if argument.startswith('host_speeds '):
                 self.frames = argument.endswith('1')
                 self.next_frame = time.monotonic()

@@ -18,8 +18,8 @@ from playtest import cli, selftest  # noqa: E402
 
 GAME = 500
 OTHER = 40
-CHECKS = ('start', 'screenshot', 'options', 'frame-rate', 'sessions', 'stop-all', 'hidden-window', 'frontmost', 'dock',
-          'player-folder')
+CHECKS = ('start', 'screenshot', 'options', 'frame-rate', 'sessions', 'public-server', 'stop-all', 'hidden-window',
+          'frontmost', 'dock', 'player-folder')
 
 
 def chunk(name, data):
@@ -184,6 +184,23 @@ class ObservationTests(unittest.TestCase):
             self.assertEqual(status, 'skip', value)
             self.assertIn(named, value)
 
+    def test_a_display_connected_during_the_run(self):
+        single = sample()
+        single['displays'] = single['displays'][:1]
+        status, value = selftest.judge_screen(observed(single, *[sample(desktop=(True, False))] * 9))[0]
+        self.assertEqual(status, 'skip', value)
+        self.assertIn('no desktop on display 2 (1440x2560)', value)
+        status, value = selftest.judge_screen(observed(single, *[sample()] * 9))[0]
+        self.assertEqual(status, 'ok', value)
+        self.assertIn('display 2 (1440x2560)', value)
+
+    def test_no_display_is_not_a_desktop(self):
+        blind = sample()
+        blind['displays'] = []
+        status, value = selftest.judge_screen(observed(*[blind] * 8))[0]
+        self.assertEqual(status, 'skip', value)
+        self.assertIn('0 of 8 samples', value)
+
     def test_what_is_not_a_desktop(self):
         # A full-screen window below a notch, without a menu bar.
         notch = sample()
@@ -343,11 +360,12 @@ class FakeSampler:
 class SelftestTests(CliTestCase):
     def setUp(self):
         super().setUp()
-        for name in ('FAKE_GAME_PICTURE', 'FAKE_GAME_FPS', 'FAKE_GAME_WRITE', 'FAKE_GAME_OPTIONS'):
+        for name in ('FAKE_GAME_PICTURE', 'FAKE_GAME_FPS', 'FAKE_GAME_WRITE', 'FAKE_GAME_OPTIONS', 'FAKE_GAME_PUBLIC'):
             os.environ.pop(name, None)
         os.environ['FAKE_GAME_PICTURE'] = '1'
         for name, value in (('Sampler', FakeSampler), ('START_GAP_SECONDS', 0.0), ('FRAME_SECONDS', 0.5),
-                            ('FRAME_SETTLE_SECONDS', 0.1), ('AFTER_STOP_SECONDS', 0.0), ('TOOL', self.tool())):
+                            ('FRAME_SETTLE_SECONDS', 0.1), ('AFTER_STOP_SECONDS', 0.0), ('REFUSAL_SECONDS', 0.5),
+                            ('TOOL', self.tool())):
             patcher = mock.patch.object(selftest, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -382,6 +400,13 @@ class SelftestTests(CliTestCase):
         self.assertFalse(self.folder.exists())
         self.assertFalse(self.root.exists())
         self.assert_no_games()
+
+    def test_a_game_that_joins_a_public_server(self):
+        os.environ['FAKE_GAME_PUBLIC'] = 'allowed'
+        results, output = self.selftest(1)
+        self.assertEqual(results['public-server'][0], 'fail', output)
+        self.assertIn('192.0.2.1', results['public-server'][1])
+        self.assertEqual(results['sessions'][0], 'ok', output)
 
     def test_json_and_keep(self):
         report = self.json(0, 'selftest', '--runtime', str(self.game), '--keep')
@@ -447,8 +472,14 @@ class SelftestTests(CliTestCase):
         output, _ = self.expect(0, '--help')
         self.assertNotIn('selftest', output)
 
-    def test_a_failed_start_leaves_nothing_to_stop(self):
+    def test_a_failed_start_that_launched_a_game(self):
         os.environ['FAKE_GAME_SCREENSHOT'] = 'fail'
+        results, output = self.selftest(1)
+        self.assertEqual(results['start'][0], 'fail', output)
+        self.assertEqual(results['stop-all'], ('ok', 'the failed start left 0 process(es)'), output)
+
+    def test_a_start_that_launched_nothing(self):
+        (self.game / 'hl').unlink()
         results, output = self.selftest(1)
         self.assertEqual(results['start'][0], 'fail', output)
         self.assertEqual(results['stop-all'], ('skip', 'nothing was started'), output)

@@ -16,17 +16,17 @@ import threading
 import time
 import zlib
 
-from .session import PlaytestError
+from .session import RECORD_NAME, PlaytestError
 
 TOOL = Path(__file__).resolve().parents[1] / 'playtest.py'
 ROOT_VARIABLE = 'CSE_PLAYTEST_ROOT'
 ROOT_FOLDER = Path('build', 'playtest-selftest')
 SESSIONS = ('selftest-a', 'selftest-b')
 # In the order of the lines of a run.
-CHECKS = ('start', 'screenshot', 'options', 'frame-rate', 'sessions', 'stop-all', 'hidden-window', 'frontmost', 'dock',
-          'player-folder')
+CHECKS = ('start', 'screenshot', 'options', 'frame-rate', 'sessions', 'public-server', 'stop-all', 'hidden-window',
+          'frontmost', 'dock', 'player-folder')
 # The checks that need a running game; after a failure the later ones of these are not run.
-DRIVEN_CHECKS = CHECKS[:5]
+DRIVEN_CHECKS = CHECKS[:6]
 # So that games which a killed self-test leaves behind quit by themselves.
 IDLE_SECONDS = 300
 # Two games are not loaded at the same moment.
@@ -42,6 +42,11 @@ FRAME_SETTLE_SECONDS = 0.5
 MINIMUM_FRAME_RATE = 90.0
 # What host_speeds prints for every frame.
 FRAME_LINE = b' fps -- host('
+# An address that is reserved for documentation (RFC 5737), so that nothing is there should the game try to join it.
+PUBLIC_ADDRESS = '192.0.2.1:27015'
+# What the game prints when it refuses a public server.
+REFUSAL = 'Headless sessions connect only to local servers.'
+REFUSAL_SECONDS = 5.0
 SAMPLE_SECONDS = 0.25
 # Fewer samples than this while the game ran prove nothing, and neither does a sampler that stops for longer than this.
 MINIMUM_SAMPLES = 4
@@ -241,6 +246,7 @@ def _shows_desktop(display, windows):
 
 
 def _display_names(displays, numbers):
+    """Names the displays of these numbers; displays holds the bounds of each by its number."""
     return ', '.join(f'display {number + 1} ({displays[number][2]:g}x{displays[number][3]:g})' for number in numbers)
 
 
@@ -290,9 +296,11 @@ def _judge_windows(observation):
     alive = _alive(observation)
     # The game may put its window on any display, so each of them needs its desktop.
     desktops = [[_shows_desktop(display, sample['windows']) for display in sample['displays']] for sample in alive]
-    judged = sum(all(desktop) for desktop in desktops)
+    # A sample without displays shows no desktop.
+    judged = sum(bool(desktop) and all(desktop) for desktop in desktops)
     total = len(alive) + observation.bad
-    displays = alive[0]['displays']
+    # Displays can be connected during the run.
+    displays = {number: display for sample in alive for number, display in enumerate(sample['displays'])}
     unreadable = f' ({observation.bad} unreadable)' if observation.bad else ''
     if judged < MINIMUM_DESKTOP * total:
         hidden = sorted({number for desktop in desktops for number, visible in enumerate(desktop) if not visible})
@@ -300,7 +308,7 @@ def _judge_windows(observation):
         return 'skip', (f'a desktop was on every display in {judged} of {total} samples while the game ran'
                         f'{unreadable}, {MINIMUM_DESKTOP:.0%} needed{where}; leave full screen and run again')
     return 'ok', (f'no window of the {len(game)} process(es) of the game in {judged} of {total} samples with a desktop '
-                  f'on {_display_names(displays, range(len(displays)))}{unreadable}')
+                  f'on {_display_names(displays, sorted(displays))}{unreadable}')
 
 
 def judge_screen(observation):
@@ -459,6 +467,19 @@ def dialog_open(dump):
     return any('/OptionsDialog"' in line for line in dump)
 
 
+def refused(console, offset):
+    """Whether the game prints the refusal of a public server, after offset in its console, within REFUSAL_SECONDS."""
+    deadline = time.monotonic() + REFUSAL_SECONDS
+    while True:
+        with console.open('rb') as stream:
+            stream.seek(offset)
+            if REFUSAL.encode('ascii') in stream.read():
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(SAMPLE_SECONDS)
+
+
 class _Selftest:
     def __init__(self, root, runtime, interrupts, report, sampler, others=()):
         self.sampler = sampler
@@ -561,6 +582,12 @@ class _Selftest:
                    f'{len(running)} running; each printed its own line: {outputs}; '
                    f'Options open in {second}: {"no" if untouched else "yes"}')
 
+        console = self.root / first / 'console.log'
+        offset = console.stat().st_size
+        self.tool('run', f'connect {PUBLIC_ADDRESS}', session=first)
+        passed = refused(console, offset)
+        self.check('public-server', passed, f'connect {PUBLIC_ADDRESS} was {"" if passed else "not "}refused')
+
     def left_over(self):
         deadline = time.monotonic() + EXIT_SECONDS
         while True:
@@ -584,12 +611,17 @@ class _Selftest:
                 process.kill()
         stopped = self.tool('stop', '--all')['stopped']
         left = self.left_over()
-        if not (self.started or stopped or left):
+        # A start that failed after its launch has stopped its game itself, and left the record of it.
+        launched = any((self.root / name / RECORD_NAME).exists() for name in SESSIONS)
+        if not (launched or stopped or left):
             self.record('stop-all', 'skip', 'nothing was started')
             return
+        if self.started or stopped:
+            value = f'stopped {len(stopped)} session(s), {len(left)} process(es) left'
+        else:
+            value = f'the failed start left {len(left)} process(es)'
         self.check('stop-all', set(self.started) <= set(stopped) and not left,
-                   f'stopped {len(stopped)} session(s), {len(left)} process(es) left'
-                   + (f': {sorted(left)}' if left else ''))
+                   value + (f': {sorted(left)}' if left else ''))
 
 
 def _player_check(home, before, foreign_pids):

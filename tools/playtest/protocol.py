@@ -26,6 +26,9 @@ IMMEDIATE_COMMANDS = (CANCEL_COMMAND, 'vgui_help')
 MAX_INBOX_BYTES = 8 * 1024
 MAX_COMMAND_BYTES = 1023
 IDLE_QUIT = VGUI_PREFIX + 'automation idle for '
+# What the game writes when it starts to read its inbox. A second one in a session is a restart (_restart, or a video
+# change that needs one), which keeps the process and loses the queue, marks included.
+STARTED = VGUI_PREFIX + 'automation inbox '
 # Asking whether the process still runs starts ps, so not on every poll.
 LIVENESS_SECONDS = 0.2
 # While waiting, an old heartbeat must also stay unchanged this long (or for the response limit, if that is shorter).
@@ -157,6 +160,8 @@ class _Exchange:
         self.waiting = ''
         self.next_liveness = 0.0
         self.offset = self.log.stat().st_size if self.log.exists() else 0
+        # The log is new for each game and begins with its STARTED line.
+        self.started = self.offset > 0
         # Bytes, so that a line the game is still writing is never decoded with half of a UTF-8 character.
         self.partial = b''
         self.lines = deque()
@@ -249,6 +254,10 @@ class _Exchange:
                 line = self.lines.popleft()
                 if line == expected:
                     return lines
+                if line.startswith(STARTED):
+                    if self.started:
+                        raise self.error(f'{self.waiting}: the game restarted and lost the command', EXIT_FAILED)
+                    self.started = True
                 # The inbox was not run, or the queue was emptied, marks included: the mark will not come.
                 if line.startswith(VGUI_PREFIX + 'fail automation:') or (
                         line.startswith(VGUI_PREFIX + 'cancelled ') and not cancelling):

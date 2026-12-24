@@ -364,7 +364,8 @@ class CommandTests(CliTestCase):
         self.assertEqual(self.json(0, 'run', 'version')['output'], 'version')
 
     def test_several_words_keep_their_bounds(self):
-        for words, sent in ((['name', 'My Name'], 'name "My Name"'), (['say', 'a;b', '', 'c\td'], 'say "a;b" "" "c\td"'),
+        for words, sent in ((['name', 'My Name'], 'name "My Name"'),
+                            (['say', 'a;b', '', 'c\td'], 'say "a;b" "" "c\td"'),
                             (['echo', 'x"y'], 'echo x"y'), (['--', 'version'], 'version'),
                             (['name  "as typed"'], 'name  "as typed"')):
             with self.subTest(words):
@@ -407,6 +408,32 @@ class CommandTests(CliTestCase):
                 self.assertIn('one command at a time', self.json(1, 'run', command)['error'])
         self.json(1, 'run')
         self.json(1, 'run', ' ')
+
+    def test_run_refuses_commands_of_the_queue(self):
+        """Their results would come after the mark of run, so a failure would pass for success."""
+        count = len(self.received())
+        for command in ('vgui_click Nothing', '  VGUI_Click x', '\t"vgui_click" x', '"Vgui_dump"'):
+            with self.subTest(command):
+                self.assertIn('use menu', self.json(1, 'run', command)['error'])
+        for command in ('auto_window show', ' "AUTO_run" vgui_click x', 'auto_ping'):
+            with self.subTest(command):
+                self.assertIn('use screenshot, show or hide', self.json(1, 'run', command)['error'])
+        self.assertIn('use menu', self.json(1, 'run', 'vgui_click', 'Nothing')['error'])
+        report = self.json(1, 'batch', '-', stdin='run a\nrun vgui_click Nothing\n')
+        self.assertEqual(report['line'], 2)
+        self.assertIn('use menu', report['error'])
+        self.assertEqual(self.received()[count:], ['auto_run a'])
+        # Only the name of the command counts.
+        self.expect(0, 'run', 'echo vgui_click')
+
+    def test_a_restart_of_the_game_fails_the_command_at_once(self):
+        self.patch('COMMAND_SECONDS', WAIT_SECONDS)
+        started = time.monotonic()
+        report = self.json(1, 'run', '_restart')
+        self.assertIn('the game restarted and lost the command', report['error'])
+        self.assertLess(time.monotonic() - started, WAIT_SECONDS / 2)
+        # The restart is behind the next call.
+        self.assertEqual(self.json(0, 'run', 'version')['output'], 'version')
 
     def test_menu(self):
         output, _ = self.expect(0, 'menu', 'vgui_dump')
