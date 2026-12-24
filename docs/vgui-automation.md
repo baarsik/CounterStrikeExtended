@@ -4,6 +4,8 @@ Test scripts and coding agents can read and operate the game's VGUI2 menus with 
 
 The commands work only while `developer` is `1` or higher. Servers cannot run them: they are privileged commands, and servers cannot change `developer` either.
 
+On macOS, [`tools/playtest.py`](playtest.md) starts a game without a visible window and runs these commands in it.
+
 ## Start the game for automation
 
 Pass `-automation <dir>` and `+developer 1` on the command line:

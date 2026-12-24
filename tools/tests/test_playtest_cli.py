@@ -209,7 +209,8 @@ class StartTests(CliTestCase):
             '+developer', '1', '+fps_max', '100'])
         self.assertEqual(launched['environment'], {
             'CSE_USER_DATA_DIR': str(session.user), 'CSE_PREFERENCES_DIR': str(session.user / 'preferences'),
-            'CSE_GAME_DATA_DIR': str(self.data), 'SteamAppId': '10', 'SteamGameId': '10', 'SDL_AUDIO_DRIVER': 'dummy', 'SDL_AUDIO_DISK_OUTPUT_FILE': None})
+            'CSE_GAME_DATA_DIR': str(self.data), 'SteamAppId': '10', 'SteamGameId': '10', 'SDL_AUDIO_DRIVER': 'dummy',
+            'SDL_AUDIO_DISK_OUTPUT_FILE': None})
         self.assertTrue(self.received()[0].startswith('vgui_waitfor GameMenu timeout='))
 
     def test_options(self):

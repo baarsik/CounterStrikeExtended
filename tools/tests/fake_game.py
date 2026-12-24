@@ -5,6 +5,9 @@ Usage: fake_game.py <mode> <inbox directory>
        writes its command line and environment to launch.json there, and takes its mode from FAKE_GAME_MODE.
        FAKE_GAME_FILL is the number of screenshots that differ from each other before the menu is complete.
        FAKE_GAME_SCREENSHOT makes a screenshot fail, stay stuck in the queue (stuck) or hang the game (hang).
+       FAKE_GAME_PICTURE makes screenshots a 1280x720 PNG that changes when Options is open, FAKE_GAME_OPTIONS=broken
+       makes the click that opens it fail, FAKE_GAME_FPS is the frame rate that host_speeds shows (100) and
+       FAKE_GAME_WRITE names a file to write at the start.
 
 Modes: answer; slow (each batch takes a while); crash (dies when it reads a batch); hang (stops its heartbeat and
 does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM); no-menu (vgui_waitfor waits out
@@ -19,8 +22,10 @@ import json
 import os
 from pathlib import Path
 import signal
+import struct
 import sys
 import time
+import zlib
 
 POLL_SECONDS = 0.01
 HEARTBEAT_SECONDS = 0.1
@@ -32,6 +37,24 @@ CRASH_STATUS = 70
 IMAGE = base64.b64decode('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==')
 RECORDED_ENVIRONMENT = ('CSE_USER_DATA_DIR', 'CSE_PREFERENCES_DIR', 'CSE_GAME_DATA_DIR', 'SteamAppId', 'SteamGameId',
                         'SDL_AUDIO_DRIVER', 'SDL_AUDIO_DISK_OUTPUT_FILE')
+PICTURE_SIZE = (1280, 720)
+OPTIONS_COMMAND = 'command=OpenOptionsDialog'
+
+
+def picture(options):
+    """A PNG of many colors; its lower half is other colors while Options is open."""
+    width, height = PICTURE_SIZE
+    rows = []
+    for half, blue in enumerate((0, 128 if options else 0)):
+        row = b'\0' + bytes(value for x in range(width) for value in (x & 0xff, x >> 8, blue))
+        rows += [row] * (height // 2)
+
+    def chunk(name, data):
+        return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
+
+    header = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(b''.join(rows), 1))
+            + chunk(b'IEND', b''))
 
 
 class Game:
@@ -47,6 +70,9 @@ class Game:
         self.end = time.monotonic() + LIFETIME_SECONDS
         self.failed = False
         self.screenshots = 0
+        self.options = False
+        self.frames = False
+        self.next_frame = 0.0
 
     def write(self, data):
         self.results.write(data)
@@ -65,6 +91,9 @@ class Game:
             if now >= self.next_heartbeat:
                 self.next_heartbeat = now + HEARTBEAT_SECONDS
                 (self.directory / 'heartbeat').write_bytes(b'\n')
+            while self.frames and now >= self.next_frame:
+                print(' 99 fps -- host(  9) sv(  0)', flush=True)
+                self.next_frame += 1.0 / float(os.environ.get('FAKE_GAME_FPS', '100'))
             if now >= end:
                 return
             time.sleep(min(POLL_SECONDS, end - now))
@@ -104,7 +133,8 @@ class Game:
         self.screenshots += 1
         filling = self.screenshots <= int(os.environ.get('FAKE_GAME_FILL', '0'))
         # A decoder ignores what follows the image, so the count only makes the files differ.
-        content = IMAGE + (str(self.screenshots).encode('ascii') if filling else b'')
+        content = picture(self.options) if os.environ.get('FAKE_GAME_PICTURE') else IMAGE
+        content += str(self.screenshots).encode('ascii') if filling else b''
         (self.directory / (name + '.tmp')).write_bytes(content)
         os.replace(self.directory / (name + '.tmp'), self.directory / name)
         self.line('[auto] ok screenshot ' + json.dumps({'file': name, 'width': 1280, 'height': 720}))
@@ -124,6 +154,12 @@ class Game:
         elif name == 'auto_ping':
             self.line('[auto] ok ping ' + json.dumps({'pid': os.getpid()}))
         elif name == 'auto_run':
+            if argument.startswith('host_speeds '):
+                self.frames = argument.endswith('1')
+                self.next_frame = time.monotonic()
+            elif argument.startswith('echo ') and os.environ.get('FAKE_GAME_PICTURE'):
+                # What the self-test reads back; other tests take the output for the command as it arrived.
+                argument = argument[len('echo '):] + ' \n'
             # As the game does when a command prints more than it keeps.
             result = {'output': argument, 'truncated': True} if argument == 'much' else {'output': argument}
             self.line('[auto] ok run ' + json.dumps(result, ensure_ascii=False))
@@ -149,13 +185,23 @@ class Game:
             self.line('[vgui] ok cancel nothing queued')
         elif name == 'vgui_dump':
             self.line('[vgui] #1 Panel "root"')
+            # As in the game, the menu item that opens the dialog names it too.
+            if os.environ.get('FAKE_GAME_PICTURE'):
+                self.line('[vgui]   #3 menuitem "Options" command="OpenOptionsDialog"')
+            if self.options:
+                self.line('[vgui] #2 window path="TaskBar/OptionsDialog"')
             self.line('[vgui] ok dump count=1')
         elif name == 'auto_screenshot':
             self.screenshot(argument)
         elif name == 'auto_window':
             self.line('[auto] ok window ' + json.dumps({'shown': argument == 'show'}))
         elif name == 'vgui_click':
-            self.line('[vgui] ok click ' + argument)
+            if argument == OPTIONS_COMMAND and os.environ.get('FAKE_GAME_OPTIONS') == 'broken':
+                self.line('[vgui] fail click: nothing matches')
+                self.failed = True
+            else:
+                self.options = self.options or argument == OPTIONS_COMMAND
+                self.line('[vgui] ok click ' + argument)
         elif name == 'vgui_stuck':
             self.wait(LIFETIME_SECONDS)
         elif name == 'vgui_waitfor':
@@ -214,6 +260,8 @@ def main():
         mode = os.environ.get('FAKE_GAME_MODE', 'answer')
         launch = {'arguments': sys.argv, 'environment': {name: os.environ.get(name) for name in RECORDED_ENVIRONMENT}}
         (Path(directory) / 'launch.json').write_text(json.dumps(launch), encoding='utf-8')
+        if os.environ.get('FAKE_GAME_WRITE'):
+            Path(os.environ['FAKE_GAME_WRITE']).write_bytes(b'x')
     else:
         mode, directory = sys.argv[1:]
     if mode == 'ignore-quit':

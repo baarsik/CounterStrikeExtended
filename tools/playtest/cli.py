@@ -21,6 +21,7 @@ import uuid
 
 from .protocol import REPORT_WAIT_SECONDS, send
 from .runtime import DATA_VARIABLE, PROGRAM_NAME, find_game_data, find_runtime
+from .selftest import ROOT_VARIABLE, run_selftest
 from .session import (CONSOLE_NAME, EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, LAUNCH_LOCK_SECONDS, POLL_SECONDS,
                       RECORD_NAME, STOP_GRACE_SECONDS, PlaytestError, Session, fcntl)
 
@@ -75,7 +76,8 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _root():
-    return Path(REPOSITORY) / 'build' / 'playtest'
+    # The self-test keeps its sessions apart from the user's.
+    return Path(os.environ.get(ROOT_VARIABLE) or Path(REPOSITORY) / 'build' / 'playtest')
 
 
 def _session(name):
@@ -156,14 +158,17 @@ class _Interrupts:
 
     @contextmanager
     def deferred(self):
-        """Holds an interrupt back until the end of the block, also one that ends in an error."""
-        self.armed = False
+        """Holds an interrupt back until the end of the block, also one that ends in an error.
+
+        Inside a part that nothing may interrupt, such as a cleanup, it stays held back.
+        """
+        armed, self.armed = self.armed, False
         try:
             yield
         finally:
             # Armed before looking, so that no interrupt falls between the two.
-            self.armed = True
-            if self.received:
+            self.armed = armed
+            if armed and self.received:
                 self.armed = False
                 raise KeyboardInterrupt
 
@@ -602,6 +607,29 @@ def _clean(arguments):
     return {'deleted': deleted, 'running': kept}, text
 
 
+def _selftest(arguments):
+    if arguments.session:
+        raise PlaytestError('selftest uses sessions of its own; do not give --session')
+
+    def report(line):
+        if not arguments.json:
+            print(line, flush=True)
+
+    checks, folder = run_selftest(REPOSITORY, Path.home(), arguments.runtime, arguments.keep, arguments.interrupts,
+                                  report)
+    fields = {'checks': checks}
+    text = ''
+    if folder:
+        fields['folder'] = str(folder)
+        text = f'logs and images are in {folder}\n'
+    failed = sum(check['status'] == 'fail' for check in checks)
+    if failed:
+        if not arguments.json:
+            sys.stdout.write(text)
+        raise CommandError(f'{failed} check(s) failed', **fields)
+    return fields, text
+
+
 def _parser():
     # Accepted before and after the command; SUPPRESS keeps one place from overwriting the other.
     common = _Parser(add_help=False)
@@ -639,6 +667,11 @@ def _parser():
     add('list', _list, 'List the sessions and forget those whose game has ended.')
     add('stop', _stop, 'Quit the game.').add_argument('--all', action='store_true', help='stop every session')
     add('clean', _clean, 'Delete the folders of sessions that are not running.')
+    # Without help=, so that the list of commands leaves it out; it is for work on the tool and the game.
+    selftest = commands.add_parser('selftest', parents=[common], description='Check the tool on the built game.')
+    selftest.set_defaults(handler=_selftest)
+    selftest.add_argument('--runtime', help='folder of the build to check (default: the newest one)')
+    selftest.add_argument('--keep', action='store_true', help='keep the logs and images also when nothing fails')
     return parser
 
 
