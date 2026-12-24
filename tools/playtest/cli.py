@@ -21,7 +21,7 @@ import uuid
 
 from .protocol import REPORT_WAIT_SECONDS, send
 from .runtime import DATA_VARIABLE, PROGRAM_NAME, find_game_data, find_runtime
-from .selftest import ROOT_VARIABLE, run_selftest
+from .selftest import ROOT_FOLDER, ROOT_VARIABLE, SESSIONS as SELFTEST_SESSIONS, run_selftest
 from .session import (CONSOLE_NAME, EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, LAUNCH_LOCK_SECONDS, POLL_SECONDS,
                       RECORD_NAME, STOP_GRACE_SECONDS, PlaytestError, Session, fcntl)
 
@@ -52,6 +52,8 @@ LOCK_NAME = 'lock'
 SESSION_ENTRIES = frozenset((LOCK_NAME, 'client', 'user', CONSOLE_NAME, RECORD_NAME))
 EARLIER_CONSOLE = re.compile(r'console\.[1-9][0-9]*\.log')
 CONFIG_NAME = 'playtest.cfg'
+# What exec prints when it does not run the file.
+CONFIG_FAILURES = (f"couldn't exec {CONFIG_NAME}", f'exec {CONFIG_NAME}: ', 'exec: not enough space')
 CONSOLE_LINES = 20
 SIPS = '/usr/bin/sips'
 IMAGE_SUFFIXES = ('.webp', '.png')
@@ -75,9 +77,25 @@ class _Parser(argparse.ArgumentParser):
         raise PlaytestError(f'{self.format_usage().strip()}\n{self.prog}: {message}', EXIT_FAILED)
 
 
+def _user_root():
+    return Path(REPOSITORY) / 'build' / 'playtest'
+
+
 def _root():
-    # The self-test keeps its sessions apart from the user's.
-    return Path(os.environ.get(ROOT_VARIABLE) or Path(REPOSITORY) / 'build' / 'playtest')
+    """Where the sessions are. The self-test keeps its own apart from the user's, and names the place.
+
+    Only a folder of a self-test is taken: clean deletes below the root, and the game would ignore a relative one for
+    its preferences, which would then be the player's.
+    """
+    value = os.environ.get(ROOT_VARIABLE)
+    if not value:
+        return _user_root()
+    allowed = (Path(REPOSITORY) / ROOT_FOLDER).resolve()
+    root = Path(value)
+    if not root.is_absolute() or allowed not in root.resolve().parents:
+        raise PlaytestError(f'{ROOT_VARIABLE}, which the self-test sets, must be an absolute path below {allowed}, '
+                            f'not {value!r}')
+    return root.resolve()
 
 
 def _session(name):
@@ -108,15 +126,15 @@ def _is_session(directory):
     """Whether the folder was made by this tool: it has a record, or is what a failed or listed session left."""
     if directory.is_symlink() or not directory.is_dir():
         return False
-    if (directory / RECORD_NAME).is_file():
-        return True
+    if (directory / RECORD_NAME).exists():
+        return Session(directory.parent, directory.name).wrote_record()
     return (directory / LOCK_NAME).is_file() and all(
         entry.name in SESSION_ENTRIES or EARLIER_CONSOLE.fullmatch(entry.name) or entry.name.endswith('.tmp')
         for entry in directory.iterdir())
 
 
-def _sessions():
-    return [session for session in Session.all(_root()) if _is_session(session.directory)]
+def _sessions(root=None):
+    return [session for session in Session.all(root or _root()) if _is_session(session.directory)]
 
 
 def _recorded_pid(session):
@@ -195,14 +213,12 @@ def _parse_size(text):
     return match.groups()
 
 
-def _launch_command(session, runtime, data, arguments, size, config, record_audio):
+def _launch_command(session, runtime, data, arguments, size, record_audio):
     width, height = size
     command = [str(runtime / PROGRAM_NAME), '-game', 'cstrike', '-headless', '-automation', str(session.client),
                # -forceres keeps a size that no display mode has.
                '-w', width, '-h', height, '-forceres', '-windowed', '-novid',
                '-automation-idle', f'{arguments.idle_timeout:g}', '+developer', '1', '+fps_max', str(FRAME_LIMIT)]
-    if config is not None:
-        command += ['+exec', CONFIG_NAME]
     # The preferences folder is apart from the user data, and would otherwise be the player's.
     environment = {'CSE_USER_DATA_DIR': str(session.user), 'CSE_PREFERENCES_DIR': str(session.user / 'preferences'),
                    DATA_VARIABLE: str(data), 'SteamAppId': STEAM_APP, 'SteamGameId': STEAM_APP,
@@ -236,20 +252,34 @@ def _wait_until_drawn(session, deadline):
         image.unlink(missing_ok=True)
 
 
-def _wait_for_menu(session, deadline):
-    """Waits for a drawn menu. Returns False if it was still changing when the wait for that ended."""
+def _run_config(session, timeout):
+    """Runs the config of start. Not on the command line, where the game's own config.cfg would run after it."""
+    result = send(session, [f'auto_run exec {CONFIG_NAME}'], timeout, report_wait=REPORT_SECONDS)[0]
+    output = result.data.get('output', '')
+    if any(failure in output for failure in CONFIG_FAILURES):
+        raise PlaytestError(f'the config was not run: {output.strip()}')
+
+
+def _wait_for_menu(session, deadline, config):
+    """Waits for the menu, runs the config there if there is one, and waits for the menu to be drawn.
+
+    Returns False if it was still changing when the wait for that ended.
+    """
     remaining = max(0.0, deadline - time.monotonic())
     # The game's own timeout is the longer one, so that running out of time is always reported as a timeout.
     wait = f'vgui_waitfor GameMenu timeout={math.ceil(remaining) + 1}'
-    failure = 'did not appear'
+    failure = 'the game menu did not appear'
     try:
         send(session, [wait], remaining, report_wait=REPORT_SECONDS)
-        failure = 'could not be captured'
+        if config:
+            failure = 'the config did not finish'
+            _run_config(session, max(0.0, deadline - time.monotonic()))
+        failure = 'the game menu could not be captured'
         return _wait_until_drawn(session, deadline)
     except PlaytestError as error:
         if error.exit_status != EXIT_TIMEOUT:
             raise
-        raise PlaytestError(f'the game menu {failure} within {START_SECONDS:g}s', EXIT_TIMEOUT) from None
+        raise PlaytestError(f'{failure} within {START_SECONDS:g}s', EXIT_TIMEOUT) from None
 
 
 def _stop_failed_start(session, pid):
@@ -301,7 +331,7 @@ def _start(arguments):
     session = _session(arguments.session)
     runtime = find_runtime(REPOSITORY, arguments.runtime)
     data = find_game_data(os.environ, Path.home())
-    command, environment = _launch_command(session, runtime, data, arguments, size, config, record_audio)
+    command, environment = _launch_command(session, runtime, data, arguments, size, record_audio)
     pid = None
     interrupts = arguments.interrupts
     try:
@@ -317,7 +347,7 @@ def _start(arguments):
                     with interrupts.deferred():
                         session.launch(command, environment)
                         pid = _recorded_pid(session)
-            settled = _wait_for_menu(session, deadline)
+            settled = _wait_for_menu(session, deadline, config is not None)
         finally:
             # From here nothing interrupts: the start has succeeded, or its game is being stopped.
             interrupts.armed = False
@@ -610,13 +640,17 @@ def _clean(arguments):
 def _selftest(arguments):
     if arguments.session:
         raise PlaytestError('selftest uses sessions of its own; do not give --session')
+    others = [session.name for session in _sessions(_user_root()) if session.alive()]
+    if len(others) + len(SELFTEST_SESSIONS) > MAX_SESSIONS:
+        raise PlaytestError(f'{len(others)} playtest sessions are running ({", ".join(others)}); the self-test starts '
+                            f'{len(SELFTEST_SESSIONS)} more, and at most {MAX_SESSIONS} run at once; stop some first')
 
     def report(line):
         if not arguments.json:
             print(line, flush=True)
 
     checks, folder = run_selftest(REPOSITORY, Path.home(), arguments.runtime, arguments.keep, arguments.interrupts,
-                                  report)
+                                  report, others)
     fields = {'checks': checks}
     text = ''
     if folder:

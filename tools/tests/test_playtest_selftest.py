@@ -1,8 +1,10 @@
 """The playtest self-test: its measurements, and whole runs against a stand-in game."""
+import json
 import os
 from pathlib import Path
 import signal
 import struct
+import subprocess
 import sys
 import time
 import unittest
@@ -12,7 +14,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_playtest_cli  # noqa: E402  (also puts tools/ on the path)
 from test_playtest_cli import WAIT_SECONDS, CliTestCase, TemporaryTestCase  # noqa: E402
-from playtest import selftest  # noqa: E402
+from playtest import cli, selftest  # noqa: E402
 
 GAME = 500
 OTHER = 40
@@ -100,29 +102,49 @@ class FolderTests(TemporaryTestCase):
                          [f'added {added}', f'changed {touched}', f'removed {removed}'])
 
     def test_verdict(self):
-        self.assertEqual(selftest.judge_folder(12, [], set()), ('ok', '12 files unchanged'))
-        status, value = selftest.judge_folder(12, ['changed /a', 'added /b'], set())
+        self.assertEqual(selftest.judge_folder(True, 12, [], set()), ('ok', '12 files unchanged'))
+        status, value = selftest.judge_folder(True, 12, ['changed /a', 'added /b'], set())
         self.assertEqual(status, 'fail')
         self.assertIn('changed /a', value)
         self.assertIn('added /b', value)
-        status, value = selftest.judge_folder(12, ['changed /a'], {OTHER})
+        status, value = selftest.judge_folder(True, 12, ['changed /a'], {OTHER})
         self.assertEqual(status, 'skip')
         self.assertIn(f'another game is running (process {OTHER})', value)
+        status, value = selftest.judge_folder(False, 1, [], set())
+        self.assertEqual(status, 'ok')
+        self.assertIn('does not exist', value)
+
+    @unittest.skipIf(sys.platform == 'win32' or os.geteuid() == 0, 'needs a folder that cannot be listed')
+    def test_an_unreadable_folder_is_not_an_empty_one(self):
+        folder = self.write('Library/Application Support/CounterStrikeExtended/saves/a').parent
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o755)
+        with self.assertRaises(PermissionError):
+            selftest.snapshot(self.temporary)
 
 
-DISPLAY = [0, 0, 2560, 1440]
+DISPLAYS = ([0, 0, 2560, 1440], [-1440, -700, 1440, 2560])
 
 
-def sample(windows=(OTHER,), front=OTHER, regular=(OTHER,), covered=False):
+def sample(windows=(OTHER,), front=OTHER, regular=(OTHER,), desktop=(True, True)):
     listed = [[pid, 10, 40, 100, 100, 0] for pid in windows]
-    if covered:
-        # A full-screen application: it reaches to the top of the main display, where the menu bar otherwise is.
-        listed.append([OTHER, 0, 0, 2560, 1440, 0])
-    return {'display': DISPLAY, 'windows': listed, 'front': front, 'regular': list(regular)}
+    for (x, y, width, height), shown in zip(DISPLAYS, desktop):
+        if shown:
+            listed.append([OTHER, x, y, width, 30, selftest.MENU_BAR_LEVEL])
+        else:
+            # What the window server puts behind a full-screen application.
+            listed.append([OTHER, x, y, width, height, selftest.BACKDROP_LEVEL])
+        # The wallpaper is listed either way.
+        listed.append([OTHER, x, y, width, height, selftest.BACKDROP_LEVEL - 2])
+    return {'displays': [list(display) for display in DISPLAYS], 'windows': listed, 'front': front,
+            'regular': list(regular)}
 
 
-def observed(*samples, game=(GAME,), problem=None):
-    return selftest.Observation(list(samples), set(game), set(), problem)
+def observed(*samples, game=(GAME,), problem=None, step=0.25, lifetime=None, end=None, bad=0):
+    timed = [{'t': 100.0 + index * step, **each} for index, each in enumerate(samples)]
+    last = timed[-1]['t'] if timed else 100.0
+    return selftest.Observation(timed, set(game), set(), problem, lifetime or (100.0, last),
+                                last if end is None else end, bad)
 
 
 class ObservationTests(unittest.TestCase):
@@ -131,50 +153,181 @@ class ObservationTests(unittest.TestCase):
 
     def test_a_game_that_stays_away(self):
         # The person switching between their own apps is not a failure.
-        self.assertEqual(self.statuses(observed(sample(), sample(front=41, windows=(41,)))), ['ok', 'ok', 'ok'])
+        observation = observed(*[sample()] * 3, sample(front=41, windows=(41,)))
+        self.assertEqual(self.statuses(observation), ['ok', 'ok', 'ok'])
+        value = selftest.judge_screen(observation)[0][1]
+        self.assertIn('4 of 4 samples', value)
+        self.assertIn('display 1 (2560x1440)', value)
+        self.assertIn('display 2 (1440x2560)', value)
 
     def test_each_intrusion_is_seen(self):
-        self.assertEqual(self.statuses(observed(sample(), sample(windows=(OTHER, GAME)))), ['fail', 'ok', 'ok'])
-        self.assertEqual(self.statuses(observed(sample(front=GAME))), ['ok', 'fail', 'ok'])
-        self.assertEqual(self.statuses(observed(sample(regular=(GAME,)))), ['ok', 'ok', 'fail'])
+        good = [sample()] * 4
+        self.assertEqual(self.statuses(observed(*good, sample(windows=(OTHER, GAME)))), ['fail', 'ok', 'ok'])
+        self.assertEqual(self.statuses(observed(*good, sample(front=GAME))), ['ok', 'fail', 'ok'])
+        self.assertEqual(self.statuses(observed(*good, sample(regular=(GAME,)))), ['ok', 'ok', 'fail'])
 
-    def test_a_full_screen_application_hides_what_the_game_would_show(self):
-        covered = sample(covered=True)
-        self.assertEqual(self.statuses(observed(covered, covered)), ['skip', 'ok', 'ok'])
-        self.assertIn('full-screen', selftest.judge_screen(observed(covered))[0][1])
-        # One look at the desktop is enough, and a window of the game is seen whatever covers it.
-        self.assertEqual(self.statuses(observed(covered, sample())), ['ok', 'ok', 'ok'])
-        self.assertEqual(self.statuses(observed(sample(windows=(GAME,), covered=True))), ['fail', 'ok', 'ok'])
-        # The wallpaper covers the display too, below the windows.
-        wallpaper = sample()
-        wallpaper['windows'].append([OTHER, 0, 0, 2560, 1440, -2147483624])
-        self.assertEqual(self.statuses(observed(wallpaper)), ['ok', 'ok', 'ok'])
+    def test_the_desktop_must_have_been_visible(self):
+        covered = sample(desktop=(False, False))
+        status, value = selftest.judge_screen(observed(sample(), *[covered] * 54))[0]
+        self.assertEqual(status, 'skip', value)
+        self.assertIn('1 of 55 samples', value)
+        # Four of five is enough, less is not.
+        self.assertEqual(self.statuses(observed(*[sample()] * 44, *[covered] * 11)), ['ok', 'ok', 'ok'])
+        self.assertEqual(self.statuses(observed(*[sample()] * 43, *[covered] * 12)), ['skip', 'ok', 'ok'])
+        # A window of the game is seen whatever else is on screen.
+        shown = sample(windows=(GAME,), desktop=(False, False))
+        self.assertEqual(self.statuses(observed(*[covered] * 4, shown)), ['fail', 'ok', 'ok'])
+
+    def test_a_full_screen_application_on_either_display(self):
+        for desktop, named in (((False, True), 'display 1 (2560x1440)'), ((True, False), 'display 2 (1440x2560)')):
+            status, value = selftest.judge_screen(observed(*[sample(desktop=desktop)] * 4))[0]
+            self.assertEqual(status, 'skip', value)
+            self.assertIn(named, value)
+
+    def test_what_is_not_a_desktop(self):
+        # A full-screen window below a notch, without a menu bar.
+        notch = sample()
+        notch['windows'] = [[OTHER, 0, 33, 2560, 1407, 0]]
+        # The menu bar that slides in over a full-screen application.
+        revealed = sample(desktop=(False, False))
+        revealed['windows'] += sample()['windows']
+        for covered in (notch, revealed):
+            self.assertEqual(self.statuses(observed(*[covered] * 4)), ['skip', 'ok', 'ok'], covered)
+
+    def test_only_the_time_the_game_ran_counts(self):
+        covered = sample(desktop=(False, False))
+        # The desktop was there before the game started and after it had ended.
+        observation = observed(*[sample()] * 8, *[covered] * 8, *[sample()] * 8, lifetime=(102.0, 103.75))
+        status, value = selftest.judge_screen(observation)[0]
+        self.assertEqual(status, 'skip', value)
+        self.assertIn('0 of 8 samples', value)
+
+    def test_unreadable_samples_count_against_the_desktop(self):
+        status, value = selftest.judge_screen(observed(*[sample()] * 4, bad=4))[0]
+        self.assertEqual(status, 'skip', value)
+        self.assertIn('4 of 8 samples', value)
+        self.assertIn('4 unreadable', value)
 
     def test_a_blind_sampler_proves_nothing(self):
-        for observation in (observed(), observed(sample(windows=(), front=None)), observed(sample(), game=()),
-                            observed(sample(), problem='the window sampler ended')):
+        good = [sample()] * 8
+        nothing = sample()
+        nothing.update(windows=[], front=None)
+        for observation in (observed(), observed(*[nothing] * 8), observed(*good, game=()),
+                            observed(*good, problem='the window sampler ended'),
+                            # Too few while the game ran, holes, a late start and an early end.
+                            observed(*good[:3]), observed(*good, step=2.5), observed(*good, lifetime=(90.0, 101.75)),
+                            observed(*good, end=104.5)):
             self.assertEqual(self.statuses(observation), ['fail', 'fail', 'fail'], observation)
 
     def test_the_processes_of_the_game(self):
         root = '/r/build/playtest-selftest/1'
-        processes = {
-            10: (1, f'/b/hl -game cstrike -headless -automation {root}/selftest-a/client -w 1280'),
-            11: (10, '/b/cse_cef_host.app/Contents/MacOS/cse_cef_host --cse-browser-host'),
-            12: (11, '/b/cse_cef_host Helper (GPU).app/Contents/MacOS/cse_cef_host Helper (GPU) --type=gpu'),
-            13: (1, f'/b/cse_cef_host --cse-storage={root}/selftest-b/user/preferences/browser'),
-            20: (1, f'/usr/bin/python3 /r/tools/playtest.py screenshot {root}/menu.png'),
-            30: (1, '/Users/x/My Apps/CSE.app/Contents/MacOS/CSEGameEntry -game cstrike'),
-            31: (1, './hl -game cstrike'),
-            32: (1, './hlds -console -game cstrike'),
-            33: (1, '/bin/zsh -c ls /tmp/hl'),
+        build = '/Users/x/CounterStrikeExtended/build/runtime-macos-arm64-release/runtime/Release'
+        commands = {
+            10: (1, '/b/hl', f'/b/hl -game cstrike -headless -automation {root}/selftest-a/client -w 1280'),
+            11: (10, '/b/cse_cef_host', '/b/cse_cef_host.app/Contents/MacOS/cse_cef_host --cse-browser-host'),
+            12: (11, '/b/cse_cef_host Helper (GPU)', '/b/cse_cef_host Helper (GPU) --type=gpu'),
+            13: (1, '/b/cse_cef_host', f'/b/cse_cef_host --cse-storage={root}/selftest-b/user/preferences/browser'),
+            20: (1, '/usr/bin/python3', f'/usr/bin/python3 /r/tools/playtest.py screenshot {root}/menu.png'),
+            30: (1, '/Users/x/My Apps/CSE.app/Contents/MacOS/CSEGameEntry',
+                 '/Users/x/My Apps/CSE.app/Contents/MacOS/CSEGameEntry -game cstrike'),
+            31: (1, './hl', './hl -game cstrike'),
+            32: (1, './hlds', './hlds -console -game cstrike'),
+            33: (1, '/bin/zsh', '/bin/zsh -c ls /tmp/hl'),
+            34: (1, f'{build}/hl', f'{build}/hl -game cstrike'),
+            # Another playtest session, which keeps to its own folders.
+            35: (1, f'{build}/hl', f'{build}/hl -game cstrike -headless -automation /r/build/playtest/a/client'),
+            # One that someone started by hand to be driven, in a window and with their own preferences.
+            36: (1, f'{build}/hl', f'{build}/hl -game cstrike -automation /tmp/auto'),
         }
-        self.assertEqual(selftest.classify(processes, Path(root)), ({10, 11, 12, 13}, {30, 31}))
+        table = {pid: selftest.Process(parent, 'then', program, command)
+                 for pid, (parent, program, command) in commands.items()}
+        self.assertEqual(selftest.classify(table, Path(root)), ({10, 11, 12, 13}, {30, 31, 34, 36}))
+
+
+@unittest.skipIf(sys.platform == 'win32', 'sessions need ps')
+class ProcessTests(TemporaryTestCase):
+    def child(self, arguments, **options):
+        process = subprocess.Popen(arguments, stdout=subprocess.DEVNULL, **options)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def test_a_game_run_from_a_build_folder(self):
+        program = self.temporary / 'build' / 'runtime-macos-arm64-release' / 'hl'
+        process = self.child([str(program), '30'], executable='/bin/sleep')
+        _, foreign = selftest.classify(selftest.processes(), self.temporary / 'root')
+        self.assertIn(process.pid, foreign)
+
+    def test_helpers_whose_parent_has_ended(self):
+        orphan = self.child(['/bin/sleep', '30'])
+        started = selftest.processes()[orphan.pid].started
+
+        class Seen:
+            seen = {orphan.pid: started}
+
+        test = selftest._Selftest(self.temporary, None, None, print, Seen())
+        with mock.patch.object(selftest, 'EXIT_SECONDS', 0.0):
+            self.assertEqual(test.left_over(), {orphan.pid})
+            # The ID has passed to another program.
+            Seen.seen = {orphan.pid: 'another time'}
+            self.assertEqual(test.left_over(), set())
+
+
+# Stands for osascript: it prints samples as the script does, in the way that its name says.
+STAND_IN = """#!{python}
+import json, sys, time
+sample = json.loads({sample!r})
+while True:
+    print(json.dumps({{'t': time.time(), **sample}}), flush=True)
+    {then}
+    time.sleep(0.05)
+"""
+
+
+@unittest.skipIf(sys.platform == 'win32', 'sessions need ps')
+class SamplerTests(TemporaryTestCase):
+    def watch(self, then, seconds=1.5):
+        program = self.temporary / 'osascript'
+        program.write_text(STAND_IN.format(python=sys.executable, sample=json.dumps(sample()), then=then),
+                           encoding='utf-8')
+        program.chmod(0o755)
+        root = self.temporary / 'root'
+        root.mkdir()
+        with mock.patch.object(selftest, 'OSASCRIPT', str(program)), \
+                mock.patch.object(selftest, 'SAMPLE_SECONDS', 0.05), \
+                mock.patch.object(selftest, 'MAXIMUM_GAP_SECONDS', 0.8):
+            sampler = selftest.Sampler(root)
+            sampler.start()
+            game = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', '-automation',
+                                     f'{root}/a/client'])
+            try:
+                time.sleep(seconds)
+                observation = sampler.stop()
+            finally:
+                game.kill()
+                game.wait()
+            return observation, [status for status, _ in selftest.judge_screen(observation)]
+
+    def test_a_sampler_that_works(self):
+        observation, statuses = self.watch('pass')
+        self.assertEqual(statuses, ['ok', 'ok', 'ok'], observation)
+
+    def test_a_sampler_that_hangs(self):
+        _, statuses = self.watch('time.sleep(60)')
+        self.assertEqual(statuses, ['fail', 'fail', 'fail'])
+
+    def test_an_unreadable_line(self):
+        observation, statuses = self.watch("print('{', flush=True) if time.time() % 1 < 0.1 else None")
+        self.assertGreater(observation.bad, 0)
+        self.assertTrue(observation.samples)
+        self.assertEqual(statuses[1:], ['ok', 'ok'])
 
 
 class FakeSampler:
     """Stands for the screen: one window of another program, and whatever a test puts in front."""
 
     front = OTHER
+    seen = {}
 
     def __init__(self, root):
         self.root = root
@@ -183,7 +336,7 @@ class FakeSampler:
         pass
 
     def stop(self):
-        return observed(sample(front=self.front))
+        return observed(*[sample(front=self.front)] * 8)
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'screenshots are converted with sips')
@@ -194,11 +347,22 @@ class SelftestTests(CliTestCase):
             os.environ.pop(name, None)
         os.environ['FAKE_GAME_PICTURE'] = '1'
         for name, value in (('Sampler', FakeSampler), ('START_GAP_SECONDS', 0.0), ('FRAME_SECONDS', 0.5),
-                            ('FRAME_SETTLE_SECONDS', 0.1), ('AFTER_STOP_SECONDS', 0.0)):
+                            ('FRAME_SETTLE_SECONDS', 0.1), ('AFTER_STOP_SECONDS', 0.0), ('TOOL', self.tool())):
             patcher = mock.patch.object(selftest, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.folder = self.repository / 'build' / 'playtest-selftest'
+
+    def tool(self):
+        """tools/playtest.py for the repository of the test."""
+        program = self.temporary / 'playtest_tool.py'
+        program.write_text('from pathlib import Path\n'
+                           'import sys\n'
+                           f'sys.path.insert(0, {str(test_playtest_cli.TOOLS)!r})\n'
+                           'from playtest import cli\n'
+                           f'cli.REPOSITORY = Path({str(self.repository)!r})\n'
+                           'sys.exit(cli.main())\n', encoding='utf-8')
+        return program
 
     def selftest(self, status, *arguments):
         output, errors = self.expect(status, 'selftest', '--runtime', str(self.game), *arguments)
@@ -282,6 +446,30 @@ class SelftestTests(CliTestCase):
     def test_hidden_from_the_help(self):
         output, _ = self.expect(0, '--help')
         self.assertNotIn('selftest', output)
+
+    def test_a_failed_start_leaves_nothing_to_stop(self):
+        os.environ['FAKE_GAME_SCREENSHOT'] = 'fail'
+        results, output = self.selftest(1)
+        self.assertEqual(results['start'][0], 'fail', output)
+        self.assertEqual(results['stop-all'], ('skip', 'nothing was started'), output)
+
+    def test_an_unreadable_player_folder(self):
+        with mock.patch.object(selftest, 'snapshot', side_effect=PermissionError(13, 'Permission denied', '/p')):
+            results, output = self.selftest(1)
+        self.assertEqual(results['player-folder'][0], 'fail', output)
+        self.assertIn('Permission denied', results['player-folder'][1])
+        self.assertEqual(results['sessions'][0], 'ok', output)
+
+    def test_the_sessions_of_the_person(self):
+        self.expect(0, 'start', '--session', 'mine')
+        results, output = self.selftest(0)
+        self.assertIn('1 other session(s) running: mine', results['frame-rate'][1], output)
+        self.assertTrue(self.session('mine').alive())
+        self.expect(0, 'start', '--session', 'mine-too')
+        self.expect(0, 'start', '--session', 'mine-three')
+        _, errors = self.expect(1, 'selftest', '--runtime', str(self.game))
+        self.assertIn('3 playtest sessions are running', errors)
+        self.assertEqual(list(self.folder.glob('*')), [])
 
     def test_takes_no_session(self):
         _, errors = self.expect(1, '--session', 'mine', 'selftest')

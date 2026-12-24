@@ -7,7 +7,6 @@ from collections import namedtuple
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import signal
 import struct
@@ -44,6 +43,14 @@ MINIMUM_FRAME_RATE = 90.0
 # What host_speeds prints for every frame.
 FRAME_LINE = b' fps -- host('
 SAMPLE_SECONDS = 0.25
+# Fewer samples than this while the game ran prove nothing, and neither does a sampler that stops for longer than this.
+MINIMUM_SAMPLES = 4
+MAXIMUM_GAP_SECONDS = 2.0
+# The part of the samples in the game's lifetime that must have a desktop to look at.
+MINIMUM_DESKTOP = 0.8
+# Window levels: the menu bar, and what the window server puts behind a full-screen application, one above the desktop.
+MENU_BAR_LEVEL = 24
+BACKDROP_LEVEL = -2147483622
 # Ends a screen sampler that a killed self-test leaves behind.
 SAMPLER_SECONDS = 600
 SAMPLER_START_SECONDS = 15.0
@@ -54,14 +61,14 @@ TOOL_SECONDS = 180.0
 LISTED_CHANGES = 10
 OSASCRIPT = '/usr/bin/osascript'
 PS = '/bin/ps'
-# The program of a game, as distributed or built. Not the dedicated server, hlds.
-GAME_PROGRAM = re.compile(r'(?:[^-]*/)?(?:hl|CSEGameEntry)(?: |$)')
+# The programs of a game, as built and as distributed. Not the dedicated server, hlds.
+GAME_PROGRAMS = ('hl', 'CSEGameEntry')
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 # The bytes of a pixel of the two kinds of 8-bit color image.
 PNG_PIXEL_BYTES = {2: 3, 6: 4}
-# Writes a line of JSON four times a second: the main display, the windows on screen as [owner, x, y, width, height,
-# level], the frontmost application and the applications that are in the Dock. None of this needs the Screen Recording
-# permission.
+# Writes a line of JSON four times a second: the time, the bounds of the displays, the windows on screen as [owner, x,
+# y, width, height, level], the frontmost application and the applications that are in the Dock. None of this needs the
+# Screen Recording permission.
 SAMPLER_SCRIPT = '''
 ObjC.import('AppKit');
 ObjC.import('CoreGraphics');
@@ -74,15 +81,16 @@ function run(argv) {
             $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)));
         const windows = list.map(w => [w.kCGWindowOwnerPID, w.kCGWindowBounds.X, w.kCGWindowBounds.Y,
                                        w.kCGWindowBounds.Width, w.kCGWindowBounds.Height, w.kCGWindowLayer]);
-        const bounds = $.CGDisplayBounds($.CGMainDisplayID());
-        const display = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height];
+        const displays = $.NSScreen.screens.js.map(screen => {
+            const bounds = $.CGDisplayBounds(screen.deviceDescription.objectForKey('NSScreenNumber').unsignedIntValue);
+            return [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height];
+        });
         const workspace = $.NSWorkspace.sharedWorkspace;
         const regular = workspace.runningApplications.js
             .filter(a => a.activationPolicy == $.NSApplicationActivationPolicyRegular).map(a => a.processIdentifier);
         const front = workspace.frontmostApplication;
-        const line = JSON.stringify(
-            {display: display, windows: windows, front: front.isNil() ? null : front.processIdentifier,
-             regular: regular}) + '\\n';
+        const line = JSON.stringify({t: Date.now() / 1000, displays: displays, windows: windows,
+            front: front.isNil() ? null : front.processIdentifier, regular: regular}) + '\\n';
         output.writeData($(line).dataUsingEncoding($.NSUTF8StringEncoding));
         // AppKit learns of changes only while the run loop runs.
         $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(interval));
@@ -90,8 +98,15 @@ function run(argv) {
 }
 '''
 
-# What the screen sampler and the process list saw during a run. problem says why the samples cannot be trusted.
-Observation = namedtuple('Observation', 'samples game_pids foreign_pids problem')
+# The fields of a sample of the screen.
+SAMPLE_FIELDS = frozenset(('t', 'displays', 'windows', 'front', 'regular'))
+
+# What the screen sampler and the process list saw during a run. problem says why the samples cannot be trusted,
+# lifetime is when a process of the game was first and last seen, end is when the sampling ended and bad counts the
+# samples that could not be read.
+Observation = namedtuple('Observation', 'samples game_pids foreign_pids problem lifetime end bad')
+# A line of the process list. program is the path the process was run by.
+Process = namedtuple('Process', 'parent started program command')
 
 
 class Image(namedtuple('Image', 'width height size pixels')):
@@ -159,11 +174,28 @@ def read_png(content):
     return Image(width, height, size, bytes(pixels))
 
 
+def _player_folder(home):
+    return Path(home) / 'Library' / 'Application Support' / 'CounterStrikeExtended'
+
+
+def _unless_missing(error):
+    if not isinstance(error, FileNotFoundError):
+        raise error
+
+
 def snapshot(home):
-    """The modification time of every file in the player's own folder and of the game's preference files."""
-    library = Path(home) / 'Library'
-    paths = list(library.glob('Preferences/org.counterstrikeextended*.plist'))
-    for folder, folders, files in os.walk(library / 'Application Support' / 'CounterStrikeExtended'):
+    """The modification time of every file in the player's own folder and of the game's preference files.
+
+    Raises OSError when a part of them cannot be read: it must not look like an empty one.
+    """
+    paths = []
+    try:
+        with os.scandir(Path(home) / 'Library' / 'Preferences') as entries:
+            paths = [entry.path for entry in entries
+                     if entry.name.startswith('org.counterstrikeextended') and entry.name.endswith('.plist')]
+    except FileNotFoundError:
+        pass
+    for folder, folders, files in os.walk(_player_folder(home), onerror=_unless_missing):
         # A link to a folder is listed as a folder, and is not followed.
         links = [name for name in folders if os.path.islink(os.path.join(folder, name))]
         paths += [os.path.join(folder, name) for name in files + links]
@@ -183,10 +215,11 @@ def compare(before, after):
             + [f'removed {path}' for path in sorted(before.keys() - after.keys())])
 
 
-def judge_folder(files, changes, foreign_pids):
-    """The status and value of the check of the player's folder."""
+def judge_folder(exists, files, changes, foreign_pids):
+    """The status and value of the check of the player's folder. exists says whether there is such a folder."""
     if not changes:
-        return 'ok', f'{files} files unchanged'
+        value = f'{files} files unchanged'
+        return 'ok', value if exists else f"the player's folder does not exist; {value}"
     listed = '; '.join(changes[:LISTED_CHANGES])
     if len(changes) > LISTED_CHANGES:
         listed += f'; and {len(changes) - LISTED_CHANGES} more'
@@ -196,42 +229,90 @@ def judge_folder(files, changes, foreign_pids):
     return 'fail', f'{len(changes)} change(s): {listed}'
 
 
-def _full_screen(sample):
-    """Whether a full-screen application has the main display, where the game would put its window.
+def _shows_desktop(display, windows):
+    """Whether a desktop is in front on the display, so that a new window there would be on screen.
 
-    Its Space is then on screen, and a window on the desktop is not. A full-screen window reaches into the place of
-    the menu bar, which other windows of the ordinary level, 0, cannot.
+    A desktop has the menu bar. A full-screen application has none, wherever its window starts, and the menu bar that
+    slides in over it comes with the backdrop still there. A menu bar that hides itself reads as no desktop.
     """
-    return any(window[5] == 0 and window[1:5] == sample['display'] for window in sample['windows'])
+    x, y, width, _ = display
+    menu_bar = any(window[5] == MENU_BAR_LEVEL and window[1:4] == [x, y, width] for window in windows)
+    return menu_bar and not any(window[5] == BACKDROP_LEVEL and window[1:5] == display for window in windows)
+
+
+def _display_names(displays, numbers):
+    return ', '.join(f'display {number + 1} ({displays[number][2]:g}x{displays[number][3]:g})' for number in numbers)
+
+
+def _alive(observation):
+    """The samples taken while the game ran."""
+    first, last = observation.lifetime
+    return [sample for sample in observation.samples if first <= sample['t'] <= last]
+
+
+def _sampling_problem(observation):
+    """Why the samples say nothing about the game, or None."""
+    if observation.problem:
+        return observation.problem
+    if not observation.samples:
+        return 'the screen was never sampled'
+    if not observation.game_pids:
+        return 'no process of the game was seen'
+    # On a desktop some program always has a window and one is always in front.
+    if not (any(sample['windows'] for sample in observation.samples)
+            and any(sample['front'] is not None for sample in observation.samples)):
+        return 'the sampler saw no window or no frontmost application at all'
+    times = [sample['t'] for sample in observation.samples]
+    if len(_alive(observation)) < MINIMUM_SAMPLES:
+        return f'only {len(_alive(observation))} samples were taken while the game ran'
+    if times[0] - observation.lifetime[0] > MAXIMUM_GAP_SECONDS:
+        return f'the sampling started {times[0] - observation.lifetime[0]:.1f} s after the game'
+    gap = max(later - earlier for earlier, later in zip(times, times[1:]))
+    if gap > MAXIMUM_GAP_SECONDS:
+        return f'the screen was not sampled for {gap:.1f} s'
+    if observation.end - times[-1] > MAXIMUM_GAP_SECONDS:
+        return f'the sampling stopped {observation.end - times[-1]:.1f} s before the end'
+    return None
+
+
+def _judge_windows(observation):
+    """The status and value of the check that no window of the game was on screen."""
+    samples, game = observation.samples, observation.game_pids
+    shown = [[window for window in sample['windows'] if window[0] in game] for sample in samples]
+    shown = [windows for windows in shown if windows]
+    # A window that was seen was there, whatever else is wrong with the sampling.
+    if shown:
+        return 'fail', (f'a window of the game, {shown[0][0][3]:g}x{shown[0][0][4]:g}, was on screen in {len(shown)} '
+                        f'of {len(samples)} samples')
+    problem = _sampling_problem(observation)
+    if problem:
+        return 'fail', problem
+    alive = _alive(observation)
+    # The game may put its window on any display, so each of them needs its desktop.
+    desktops = [[_shows_desktop(display, sample['windows']) for display in sample['displays']] for sample in alive]
+    judged = sum(all(desktop) for desktop in desktops)
+    total = len(alive) + observation.bad
+    displays = alive[0]['displays']
+    unreadable = f' ({observation.bad} unreadable)' if observation.bad else ''
+    if judged < MINIMUM_DESKTOP * total:
+        hidden = sorted({number for desktop in desktops for number, visible in enumerate(desktop) if not visible})
+        where = f'; no desktop on {_display_names(displays, hidden)}' if hidden else ''
+        return 'skip', (f'a desktop was on every display in {judged} of {total} samples while the game ran'
+                        f'{unreadable}, {MINIMUM_DESKTOP:.0%} needed{where}; leave full screen and run again')
+    return 'ok', (f'no window of the {len(game)} process(es) of the game in {judged} of {total} samples with a desktop '
+                  f'on {_display_names(displays, range(len(displays)))}{unreadable}')
 
 
 def judge_screen(observation):
     """The status and value of the three checks of the screen: windows, the frontmost application and the Dock."""
-    samples, game = observation.samples, observation.game_pids
-    problem = observation.problem
-    if not problem and not samples:
-        problem = 'the screen was never sampled'
-    if not problem and not game:
-        problem = 'no process of the game was seen'
-    # On a desktop some program always has a window and one is always in front.
-    if not problem and not (any(sample['windows'] for sample in samples)
-                            and any(sample['front'] is not None for sample in samples)):
-        problem = 'the sampler saw no window or no frontmost application at all'
+    window = _judge_windows(observation)
+    problem = _sampling_problem(observation)
     if problem:
-        return [('fail', problem)] * 3
-    seen = f'in {len(samples)} samples'
-    windows = [window for sample in samples for window in sample['windows'] if window[0] in game]
+        return [window, ('fail', problem), ('fail', problem)]
+    samples, game = observation.samples, observation.game_pids
+    seen = f'in {len(samples)} samples' + (f' ({observation.bad} unreadable)' if observation.bad else '')
     in_front = sum(sample['front'] in game for sample in samples)
     in_dock = sum(bool(game.intersection(sample['regular'])) for sample in samples)
-    with_window = sum(any(window[0] in game for window in sample['windows']) for sample in samples)
-    if windows:
-        window = ('fail', f'a window of the game, {windows[0][3]:g}x{windows[0][4]:g}, was on screen in {with_window} '
-                          f'of {len(samples)} samples')
-    elif all(_full_screen(sample) for sample in samples):
-        window = ('skip', 'a full-screen application had the main display throughout, so a window of the game would '
-                          'not have been on screen; run again with the desktop in front')
-    else:
-        window = ('ok', f'no window of the {len(game)} process(es) of the game {seen}')
     return [
         window,
         ('fail', f'the game was in front in {in_front} of {len(samples)} samples') if in_front
@@ -241,30 +322,59 @@ def judge_screen(observation):
     ]
 
 
+def _ps(columns):
+    # The C locale for times only, so that paths are printed as they are.
+    environment = {name: value for name, value in os.environ.items() if name != 'LC_ALL'}
+    environment.update(LC_TIME='C', TZ='UTC0')
+    return subprocess.run([PS, '-axww', '-o', columns], capture_output=True, text=True, errors='replace',
+                          env=environment, start_new_session=True, check=True).stdout.splitlines()
+
+
 def processes():
-    """The parent and command line of every process, by ID."""
-    ps = subprocess.run([PS, '-axww', '-o', 'pid=,ppid=,command='], capture_output=True, text=True, errors='replace',
-                        start_new_session=True, check=True)
+    """Every process by its ID."""
+    programs = {}
+    for line in _ps('pid=,comm='):
+        pid, _, program = line.strip().partition(' ')
+        programs[int(pid)] = program.strip()
     result = {}
-    for line in ps.stdout.splitlines():
-        fields = line.split(None, 2)
-        if len(fields) == 3:
-            result[int(fields[0])] = (int(fields[1]), fields[2])
+    # The start time is five words.
+    for line in _ps('pid=,ppid=,lstart=,command='):
+        fields = line.split(None, 7)
+        if len(fields) == 8:
+            pid = int(fields[0])
+            result[pid] = Process(int(fields[1]), ' '.join(fields[2:7]), programs.get(pid, ''), fields[7])
     return result
+
+
+def _is_playtest_session(command):
+    """A game that keeps away from the player's folders, so that no change there may be put down to it."""
+    words = command.split()
+    return '-headless' in words and '-automation' in words
 
 
 def classify(table, root):
     """The IDs of the games under root with their child processes, and those of other games."""
     # The game is given its client folder, and the embedded browser its storage folder.
     marks = (f'-automation {root}{os.sep}', f'--cse-storage={root}{os.sep}')
-    game = {pid for pid, (_, command) in table.items() if any(mark in command for mark in marks)}
+    game = {pid for pid, process in table.items() if any(mark in process.command for mark in marks)}
     while True:
-        children = {pid for pid, (parent, _) in table.items() if parent in game} - game
+        children = {pid for pid, process in table.items() if process.parent in game} - game
         if not children:
             break
         game |= children
-    foreign = {pid for pid, (_, command) in table.items() if pid not in game and GAME_PROGRAM.match(command)}
+    foreign = {pid for pid, process in table.items()
+               if pid not in game and os.path.basename(process.program) in GAME_PROGRAMS
+               and not _is_playtest_session(process.command)}
     return game, foreign
+
+
+def _read_sample(line):
+    """A sample of the screen, or None when the line is not one."""
+    try:
+        sample = json.loads(line)
+    except ValueError:
+        return None
+    return sample if isinstance(sample, dict) and SAMPLE_FIELDS <= sample.keys() else None
 
 
 class Sampler:
@@ -274,7 +384,9 @@ class Sampler:
         self.root = root
         self.log = root / 'screen.jsonl'
         self.errors = root / 'screen-errors.log'
-        self.game_pids = set()
+        # The start time of every process of the game that was seen, by its ID.
+        self.seen = {}
+        self.lifetime = None
         self.foreign_pids = set()
         self.problem = None
         self.screen = None
@@ -282,8 +394,12 @@ class Sampler:
         self.watcher = threading.Thread(target=self._watch, daemon=True)
 
     def _look(self):
-        game, foreign = classify(processes(), self.root)
-        self.game_pids |= game
+        table = processes()
+        game, foreign = classify(table, self.root)
+        if game:
+            now = time.time()
+            self.lifetime = (self.lifetime[0] if self.lifetime else now, now)
+        self.seen.update((pid, table[pid].started) for pid in game)
         self.foreign_pids |= foreign
 
     def _watch(self):
@@ -309,7 +425,8 @@ class Sampler:
         self.ended.set()
         if self.watcher.is_alive():
             self.watcher.join()
-        problem, samples = self.problem, []
+        end = time.time()
+        problem, samples, bad = self.problem, [], 0
         if self.screen is not None:
             if self.screen.poll() is not None:
                 problem = f'the screen sampler ended: {self.errors.read_text(errors="replace").strip()[-300:]}'
@@ -317,8 +434,12 @@ class Sampler:
             self.screen.wait()
             # The last line may be cut short.
             for line in self.log.read_bytes().split(b'\n')[:-1]:
-                samples.append(json.loads(line))
-        return Observation(samples, self.game_pids, self.foreign_pids, problem)
+                sample = _read_sample(line)
+                if sample is None:
+                    bad += 1
+                else:
+                    samples.append(sample)
+        return Observation(samples, set(self.seen), self.foreign_pids, problem, self.lifetime, end, bad)
 
 
 def frame_rate(console):
@@ -339,7 +460,10 @@ def dialog_open(dump):
 
 
 class _Selftest:
-    def __init__(self, root, runtime, interrupts, report):
+    def __init__(self, root, runtime, interrupts, report, sampler, others=()):
+        self.sampler = sampler
+        # The sessions of the person that run beside the self-test.
+        self.others = list(others)
         self.root = root
         self.runtime = runtime
         self.interrupts = interrupts
@@ -422,7 +546,8 @@ class _Selftest:
         self.tool('run', 'host_speeds 1', session=first)
         rate = frame_rate(self.root / first / 'console.log')
         self.tool('run', 'host_speeds 0', session=first)
-        self.check('frame-rate', rate >= MINIMUM_FRAME_RATE, f'{rate:.1f} frames a second')
+        beside = f'; {len(self.others)} other session(s) running: {", ".join(self.others)}' if self.others else ''
+        self.check('frame-rate', rate >= MINIMUM_FRAME_RATE, f'{rate:.1f} frames a second{beside}')
 
         time.sleep(max(0.0, started + START_GAP_SECONDS - time.monotonic()))
         self.tool(*self.start_arguments(), session=second)
@@ -439,7 +564,12 @@ class _Selftest:
     def left_over(self):
         deadline = time.monotonic() + EXIT_SECONDS
         while True:
-            game, _ = classify(processes(), self.root)
+            table = processes()
+            game, _ = classify(table, self.root)
+            # Also those seen earlier, such as helpers whose game has ended. The start time tells an ID that has passed
+            # to another program.
+            game |= {pid for pid, started in self.sampler.seen.copy().items()
+                     if pid in table and table[pid].started == started}
             if not game or time.monotonic() >= deadline:
                 return game
             time.sleep(SAMPLE_SECONDS)
@@ -454,21 +584,38 @@ class _Selftest:
                 process.kill()
         stopped = self.tool('stop', '--all')['stopped']
         left = self.left_over()
+        if not (self.started or stopped or left):
+            self.record('stop-all', 'skip', 'nothing was started')
+            return
         self.check('stop-all', set(self.started) <= set(stopped) and not left,
                    f'stopped {len(stopped)} session(s), {len(left)} process(es) left'
                    + (f': {sorted(left)}' if left else ''))
 
 
-def run_selftest(repository, home, runtime, keep, interrupts, report):
+def _player_check(home, before, foreign_pids):
+    """The status and value of the check of the player's folder. before is its snapshot, or why there is none."""
+    try:
+        if isinstance(before, OSError):
+            raise before
+        changes = compare(before, snapshot(home))
+        return judge_folder(_player_folder(home).exists(), len(before), changes, foreign_pids)
+    except OSError as error:
+        return 'fail', f"cannot read the player's files: {error}"
+
+
+def run_selftest(repository, home, runtime, keep, interrupts, report, others=()):
     """Runs the checks, handing each line to report as soon as it is known.
 
     Returns the checks as dicts, and the folder with the logs and images when it was kept, or else None.
     """
     root = Path(repository).resolve() / ROOT_FOLDER / f'{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}'
     root.mkdir(parents=True)
-    test = _Selftest(root, os.path.abspath(runtime) if runtime else None, interrupts, report)
-    before = snapshot(home)
+    try:
+        before = snapshot(home)
+    except OSError as error:
+        before = error
     sampler = Sampler(root)
+    test = _Selftest(root, os.path.abspath(runtime) if runtime else None, interrupts, report, sampler, others)
     observation = None
     error = None
     try:
@@ -495,7 +642,7 @@ def run_selftest(repository, home, runtime, keep, interrupts, report):
         observation = sampler.stop()
     for name, (status, value) in zip(('hidden-window', 'frontmost', 'dock'), judge_screen(observation)):
         test.record(name, status, value)
-    test.record('player-folder', *judge_folder(len(before), compare(before, snapshot(home)), observation.foreign_pids))
+    test.record('player-folder', *_player_check(home, before, observation.foreign_pids))
     if not keep and not any(check['status'] == 'fail' for check in test.checks.values()):
         shutil.rmtree(root)
         try:

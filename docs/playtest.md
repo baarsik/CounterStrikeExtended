@@ -39,7 +39,7 @@ python3 tools/playtest.py stop
 | `stop` | Quits the game. `stop --all` quits every session |
 | `clean` | Deletes the folders of sessions that are not running |
 
-Every command takes `--session <name>` and `--json`. `start` also takes:
+Every command takes `--session <name>` and `--json`. For `run` and `menu` they go before the command word, as in `playtest.py --session other run version`: everything after `run` or `menu` belongs to the console command, so `run version --session other` drives the `default` session. `start` also takes:
 
 | Option | Effect |
 | --- | --- |
@@ -50,7 +50,7 @@ Every command takes `--session <name>` and `--json`. `start` also takes:
 | `--idle-timeout <seconds>` | The game quits after this long without a command: 30 minutes by default, `0` for never |
 | `--force` | Starts a session although four already run |
 
-The `--config` file runs before the game's own `config.cfg`, which overwrites the settings that it also holds, such as `fps_max`. Change those with `run` after the start.
+The `--config` file runs when the main menu appears, after the game's own `config.cfg`, so its settings take effect. `start` fails when the game cannot run it.
 
 ### run and menu
 
@@ -108,7 +108,7 @@ A new start keeps the logs of the five earlier runs, as `console.1.log` to `cons
 | --- | --- |
 | 0 | Success |
 | 1 | The command failed, or the tool was used wrongly |
-| 2 | Timeout: the game did not finish in 120 seconds |
+| 2 | Timeout: the game did not finish in 120 seconds, or another playtest command held the session for too long (10 to 120 seconds, depending on the command) |
 | 3 | The game is not running, or has not answered for 120 seconds and is left running |
 
 With `--json` the tool prints one object. `ok` says whether the command succeeded; a failure adds `error` and `exit_status`.
@@ -127,7 +127,7 @@ Each session has its own player folder and its own preferences. Your settings ar
 The tool does this with two variables, which you can also set for a game that you start yourself. Both take an absolute path.
 
 - `CSE_USER_DATA_DIR` moves the player folder: configs, saves, downloads and `hl.conf`.
-- `CSE_PREFERENCES_DIR` moves what the player folder does not hold: the embedded browser's profile, the server browser's settings, and the settings that Windows keeps in the registry, such as the interface language.
+- `CSE_PREFERENCES_DIR` moves what the player folder does not hold: the embedded browser's profile, the server browser's settings, the server forms cache, and the settings that Windows keeps in the registry, such as the interface language.
 
 One thing stays shared. An unsigned build keeps the embedded browser's encryption key in one Keychain item, which all runs of that build use.
 
@@ -145,8 +145,13 @@ After a change to the engine or to the tool, run:
 python3 tools/playtest.py selftest
 ```
 
-It takes about 15 seconds, uses sessions of its own and prints one line per check: `ok`, `fail` or `skip`, a name and what it measured. It exits with 0 when nothing failed. It checks the window, the frontmost app, the Dock, the screenshot, the menus, the frame rate, two sessions at once, and that your own game folders and preferences did not change.
+It takes about 15 seconds, uses sessions of its own, does not start when your own sessions leave no room for two more, and prints one line per check: `ok`, `fail` or `skip`, a name and what it measured. It exits with 0 when nothing failed. It checks the window, the frontmost app, the Dock, the screenshot, the menus, the frame rate, two sessions at once, and that your own game folders and preferences did not change.
 
-A check is skipped when it cannot say anything. The window check is skipped while a full-screen app has the main display, because a window of the game would not be on screen then. The check of your folders is skipped when they changed while another game was running.
+A check is skipped when it cannot say anything:
+
+- The window check, unless a desktop was on every display for 80% of the time the game ran. A window of the game would not be on screen behind a full-screen app. A desktop is recognised by its menu bar, so a menu bar that hides itself also skips the check.
+- The check of your folders, when they changed while another game was running. Other playtest sessions do not count.
+- `stop-all`, when no game was started.
+- The checks after a step that failed, which say `not run`.
 
 The logs and images are kept when a check fails, or with `--keep`, and the tool prints where they are. `--runtime <dir>` checks another build.

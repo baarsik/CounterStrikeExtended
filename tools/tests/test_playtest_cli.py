@@ -136,7 +136,8 @@ class CliTestCase(TemporaryTestCase):
         environment = mock.patch.dict(os.environ, {'HOME': str(self.home), 'CSE_GAME_DATA_DIR': str(self.data)})
         environment.start()
         self.addCleanup(environment.stop)
-        for name in ('FAKE_GAME_MODE', 'FAKE_GAME_FILL', 'FAKE_GAME_SCREENSHOT'):
+        for name in ('FAKE_GAME_MODE', 'FAKE_GAME_FILL', 'FAKE_GAME_SCREENSHOT', 'FAKE_GAME_CONFIG',
+                     'CSE_PLAYTEST_ROOT'):
             os.environ.pop(name, None)
         self.patch('REPOSITORY', self.repository)
         self.patch('STOP_GRACE', GRACE)
@@ -224,10 +225,22 @@ class StartTests(CliTestCase):
         self.assertEqual(arguments[0], str(other / 'hl'))
         self.assertEqual(arguments[arguments.index('-w'):][:4], ['-w', '1000', '-h', '700'])
         self.assertEqual(arguments[arguments.index('-automation-idle') + 1], '2.5')
-        self.assertEqual(arguments[-2:], ['+exec', 'playtest.cfg'])
+        self.assertNotIn('+exec', arguments)
+        # Once the menu is there, so that the game's own config.cfg has run, and before its image is awaited.
+        sent = self.received('two')
+        self.assertTrue(sent[0].startswith('vgui_waitfor GameMenu '))
+        self.assertEqual(sent[1], 'auto_run exec playtest.cfg')
+        self.assertTrue(sent[2].startswith('auto_screenshot '))
         self.assertEqual((self.session('two').user / 'cstrike' / 'playtest.cfg').read_bytes(), b'echo ready\n')
         self.assertEqual(launched['environment']['SDL_AUDIO_DRIVER'], 'disk')
         self.assertEqual(launched['environment']['SDL_AUDIO_DISK_OUTPUT_FILE'], str(self.work / 'sound.raw'))
+
+    def test_a_config_that_does_not_run_fails_the_start(self):
+        (self.work / 'my.cfg').write_bytes(b'echo ready\n')
+        os.environ['FAKE_GAME_CONFIG'] = 'missing'
+        error = self.json(1, 'start', '--config', 'my.cfg')['error']
+        self.assertIn("couldn't exec playtest.cfg", error)
+        self.assertFalse(self.session().alive())
 
     def test_bad_options_fail_before_anything_starts(self):
         for arguments in (('--config', 'missing.cfg'), ('--size', '1280'), ('--size', '0x720'),
@@ -718,6 +731,49 @@ class ScriptTests(CliTestCase):
         output, errors = process.communicate(timeout=WAIT_SECONDS)
         self.assertEqual(process.returncode, 3, output + errors)
         self.assertFalse(self.session().alive())
+
+
+class RootTests(CliTestCase):
+    """CSE_PLAYTEST_ROOT, which the self-test sets, and what clean deletes."""
+
+    def test_the_root_of_a_self_test(self):
+        root = self.repository / 'build' / 'playtest-selftest' / 'one'
+        os.environ['CSE_PLAYTEST_ROOT'] = str(root)
+        self.expect(0, 'start')
+        self.assertTrue((root / 'default' / 'session.json').is_file())
+        self.expect(0, 'stop')
+
+    def test_other_roots_are_refused(self):
+        inside = self.repository / 'build' / 'playtest-selftest'
+        inside.mkdir(parents=True)
+        outside = self.temporary / 'scratch'
+        kept = outside / 'project' / 'session.json'
+        kept.parent.mkdir(parents=True)
+        kept.write_text('{}', encoding='utf-8')
+        (inside / 'link').symlink_to(outside)
+        for value in (str(outside), 'build/playtest-selftest/one', str(inside), str(inside / 'link'),
+                      str(inside / '..' / 'playtest')):
+            with self.subTest(value):
+                os.environ['CSE_PLAYTEST_ROOT'] = value
+                for command in ('start', 'clean', 'list'):
+                    self.assertIn('CSE_PLAYTEST_ROOT', self.json(1, command)['error'])
+                self.assertTrue(kept.is_file())
+
+    def test_clean_keeps_folders_that_other_programs_recorded(self):
+        records = ({}, {'pid': 5}, {'pid': 5, 'started': None, 'runtime': 'hl', 'created': 1.0, 'user': 'x'},
+                   {'pid': 'x', 'started': None, 'runtime': 'hl', 'created': 1.0}, [1])
+        for number, record in enumerate(records):
+            folder = self.root / f'foreign-{number}'
+            folder.mkdir(parents=True)
+            (folder / 'session.json').write_text(json.dumps(record), encoding='utf-8')
+            (folder / 'lock').write_bytes(b'')
+        output, _ = self.expect(0, 'clean')
+        self.assertEqual(output, 'nothing to clean\n')
+        self.expect(1, '--session', 'foreign-0', 'clean')
+        self.assertEqual(len(list(self.root.glob('foreign-*'))), len(records))
+        self.expect(0, 'start')
+        self.expect(0, 'stop')
+        self.assertEqual(self.json(0, 'clean')['deleted'], ['default'])
 
 
 if __name__ == '__main__':

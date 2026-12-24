@@ -7,7 +7,7 @@ Usage: fake_game.py <mode> <inbox directory>
        FAKE_GAME_SCREENSHOT makes a screenshot fail, stay stuck in the queue (stuck) or hang the game (hang).
        FAKE_GAME_PICTURE makes screenshots a 1280x720 PNG that changes when Options is open, FAKE_GAME_OPTIONS=broken
        makes the click that opens it fail, FAKE_GAME_FPS is the frame rate that host_speeds shows (100) and
-       FAKE_GAME_WRITE names a file to write at the start.
+       FAKE_GAME_WRITE names a file to write at the start. FAKE_GAME_CONFIG=missing makes exec find no file.
 
 Modes: answer; slow (each batch takes a while); crash (dies when it reads a batch); hang (stops its heartbeat and
 does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM); no-menu (vgui_waitfor waits out
@@ -157,6 +157,8 @@ class Game:
             if argument.startswith('host_speeds '):
                 self.frames = argument.endswith('1')
                 self.next_frame = time.monotonic()
+            elif argument.startswith('exec ') and os.environ.get('FAKE_GAME_CONFIG') == 'missing':
+                argument = "couldn't " + argument + '\n'
             elif argument.startswith('echo ') and os.environ.get('FAKE_GAME_PICTURE'):
                 # What the self-test reads back; other tests take the output for the command as it arrived.
                 argument = argument[len('echo '):] + ' \n'

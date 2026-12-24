@@ -28,6 +28,8 @@ RESULTS_NAME = 'results.log'
 HEARTBEAT_NAME = 'heartbeat'
 RECORD_NAME = 'session.json'
 CONSOLE_NAME = 'console.log'
+# What session.json holds; stopped is added by stop.
+RECORD_FIELDS = frozenset(('pid', 'started', 'runtime', 'created'))
 # The logs of this many earlier games stay beside the current ones, as console.1.log (the newest) and so on.
 KEPT_LOGS = 5
 # Session names become folder names.
@@ -271,6 +273,12 @@ class Session:
                 or not isinstance(created, (int, float))):
             return None
         return record
+
+    def wrote_record(self):
+        """Whether session.json is one that this tool wrote, and not another program's file of that name."""
+        record = self._read_record()
+        return (record is not None and RECORD_FIELDS <= record.keys() <= RECORD_FIELDS | {'stopped'}
+                and isinstance(record['runtime'], str) and isinstance(record.get('stopped', False), bool))
 
     def alive(self):
         record = self._read_record()
