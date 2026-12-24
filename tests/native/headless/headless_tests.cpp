@@ -1,5 +1,6 @@
-// The start checks and the input filter of -headless. Uses SDL's headers only.
+// The start checks, the input filter and the server address rule of -headless. Uses SDL's headers only.
 #include "headless.h"
+#include "private_address.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -34,10 +35,24 @@ void TestInputEvents() {
         Require(!IsInputEvent(type), "window and quit events still arrive");
     }
 }
+
+void TestPrivateAddresses() {
+    constexpr std::uint8_t privateAddresses[][4] = {
+        {10, 0, 0, 1}, {127, 0, 0, 1}, {172, 16, 0, 1}, {172, 31, 255, 255}, {192, 168, 0, 1}};
+    for (const auto& address : privateAddresses) {
+        Require(cse::IsPrivateIPv4(address), "a private address is local");
+    }
+    constexpr std::uint8_t publicAddresses[][4] = {{172, 15, 0, 1}, {172, 32, 0, 1}, {192, 167, 1, 1},
+        {192, 169, 0, 1}, {192, 255, 0, 1}, {8, 8, 8, 8}, {0, 0, 0, 0}};
+    for (const auto& address : publicAddresses) {
+        Require(!cse::IsPrivateIPv4(address), "a public address is not local");
+    }
+}
 }
 
 int main() {
     TestStartupProblem();
     TestInputEvents();
+    TestPrivateAddresses();
     return EXIT_SUCCESS;
 }

@@ -47,6 +47,10 @@ inline void SetLoadingProgressBarStatusText(const char*) {}
 inline int Q_strlen(const char* text) {
     return static_cast<int>(std::strlen(text));
 }
+// This client did not start with -headless, so no server address is refused.
+inline bool CL_RefuseHeadlessPublicServer(const netadr_t&) {
+    return false;
+}
 #include "actual_resend.h"
 
 namespace {
