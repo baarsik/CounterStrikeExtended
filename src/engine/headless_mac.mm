@@ -14,8 +14,8 @@ void PreventAppNap() {
 }
 
 void StayOutOfDock() {
-    // Inside an app bundle the process would otherwise be a regular app. A prohibited one cannot become active either,
-    // so macOS sends it no keys, while its window can still be put on screen.
+    // Inside an app bundle the process would otherwise be a regular app. The window of a prohibited one can still be put
+    // on screen, without bringing the app to the front.
     constexpr NSApplicationActivationPolicy Policy = NSApplicationActivationPolicyProhibited;
     if (NSApp) {
         [NSApp setActivationPolicy:Policy];
