@@ -1774,7 +1774,7 @@ void WebMPlayer::PlayVideo(const char *szPath, SDL_Window *pSDLWindow) {
                 cse::RefreshNativeGameplayShortcuts() &&
 #endif
                 SDL_PollEvent(&event)) {
-                if (cse::headless::Enabled() && cse::headless::IsInputEvent(event.type)) {
+                if (cse::headless::IgnoresEvent(event)) {
                     continue;
                 }
                 if (PlaybackKey(event)) {

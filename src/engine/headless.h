@@ -44,15 +44,23 @@ inline bool IsInputEvent(std::uint32_t sdlEventType) {
 inline bool Enabled() {
     return false;
 }
+
+inline bool IgnoresEvent(const SDL_Event&) {
+    return false;
+}
 #else
 // -headless was given.
 bool Enabled();
+
+// Whether a headless game skips this event. Also forgets real keys, whose state SDL has already changed.
+bool IgnoresEvent(const SDL_Event& event);
 
 // The window of a headless game is on screen, so that someone can watch. Real input stays ignored.
 bool Shown();
 void SetShown(SDL_Window* window, bool shown);
 
-// Keeps the process out of the Dock and running at full speed. Call before the first start of SDL's video subsystem.
+// Keeps the process out of the Dock and running at full speed, and lets the display sleep. Call before the first start
+// of SDL's video subsystem.
 void PrepareProcess();
 #endif
 

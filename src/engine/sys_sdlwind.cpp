@@ -1488,6 +1488,8 @@ static void RequireHeadlessStart(bool openGL) {
         com_argv[parameter + 1][0] != '-';
     const std::string problem = cse::headless::StartupProblem({cse::headless::Enabled(), automation, openGL});
     if (!problem.empty()) {
+        // The launcher must not take a refused start for a crash.
+        registry->WriteInt(cse::render::kVideoStartKey, 0);
         Sys_Error("%s", problem.c_str());
     }
 }
@@ -1530,6 +1532,10 @@ SDL_Window* CreateHiddenWindow(cse::render::Backend backend, const char* title, 
     }
     if (COM_CheckParm("-noborder")) {
         flags |= SDL_WINDOW_BORDERLESS;
+    }
+    if (cse::headless::Enabled()) {
+        // Watching a shown window must not take the keyboard focus from the person at the computer.
+        flags |= SDL_WINDOW_NOT_FOCUSABLE;
     }
     SDL_Window* window = SDL_CreateWindow(title, kStartupWindowWidth, kStartupWindowHeight, flags);
     if (!window && openGL) {
@@ -1784,6 +1790,10 @@ bool CGame::CreateGameWindow() {
     if (!SDL_InitSubSystem(headless ? SDL_INIT_VIDEO : SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         Sys_Error("SDL initialization failed: %s", SDL_GetError());
     }
+    if (headless) {
+        // SDL starts with the real Caps Lock state, which VGUI polls as well.
+        SDL_SetModState(SDL_KMOD_NONE);
+    }
 
     char gameWindowName[512];
     Q_strcpy(gameWindowName, "Half-Life");
@@ -1922,7 +1932,7 @@ void CGame::SleepUntilInput(int time) {
 #endif
 
     do {
-        if (cse::headless::Enabled() && cse::headless::IsInputEvent(ev.type)) {
+        if (cse::headless::IgnoresEvent(ev)) {
             continue;
         }
 #if defined(__APPLE__) && INTPTR_MAX > INT32_MAX
