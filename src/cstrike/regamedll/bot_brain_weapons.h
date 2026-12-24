@@ -11,13 +11,19 @@ namespace cse::botbrain_weapons {
 
 // Counter-Strike weapon ids (WEAPON_*).
 constexpr int NoWeapon = 0;
+constexpr int Scout = 3;
+constexpr int Aug = 8;
+constexpr int Sg550 = 13;
 constexpr int Galil = 14;
 constexpr int Famas = 15;
 constexpr int Usp = 16;
 constexpr int Glock18 = 17;
 constexpr int Awp = 18;
+constexpr int M249 = 20;
 constexpr int M4a1 = 22;
+constexpr int G3sg1 = 24;
 constexpr int Deagle = 26;
+constexpr int Sg552 = 27;
 constexpr int Ak47 = 28;
 
 // Lives of 10 s or more in the training recordings, and the share of them in

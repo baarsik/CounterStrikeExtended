@@ -187,7 +187,9 @@ when buying and which it swaps for one on the ground.
 `fire_line_tests` compiles `src/cstrike/regamedll/bot_brain_fire.cpp`, which tells whether
 an attack may hit a hostage. It checks shots at one, past one on each side, near and far,
 over one's head and with the back to one, one that stands before or behind the player hit
-first, and that it holds back whatever a slash with a knife would hit.
+first, and that it holds back whatever a slash with a knife would hit. For every weapon
+it checks a hostage right behind that player: in danger from the rounds that go through
+the player, up to the distance at which they no longer do, unless they hit a shield.
 
 `nav_viewer_tests.js` runs the script of the tool's page `viewer.html` with
 stand-ins for the browser and WebGL. It checks that the page refuses damaged

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "bot_brain_weapons.h"
+
 namespace cse::botbrain_fire {
 
 namespace {
@@ -24,9 +26,46 @@ bool Narrow(float start, float direction, float low, float high, float &enters, 
     return enters <= leaves;
 }
 
+// How far from the gun a player may be for a weapon's round to go through: the
+// penetration distance that FireBullets3 gives the round, for the weapons that have it
+// go through more than one thing. The other guns' stop in the first player.
+float PiercingRange(int weaponId) {
+    constexpr float Range50Ae = 1000.0f;
+    constexpr float Range556 = 4000.0f;
+    constexpr float Range762 = 5000.0f;
+    constexpr float Range338 = 8000.0f;
+    constexpr float None = -1.0f;
+    switch (weaponId) {
+    case botbrain_weapons::Deagle:
+        return Range50Ae;
+    case botbrain_weapons::Aug:
+    case botbrain_weapons::Sg550:
+    case botbrain_weapons::Galil:
+    case botbrain_weapons::Famas:
+    case botbrain_weapons::M249:
+    case botbrain_weapons::M4a1:
+    case botbrain_weapons::Sg552:
+        return Range556;
+    case botbrain_weapons::Scout:
+    case botbrain_weapons::G3sg1:
+    case botbrain_weapons::Ak47:
+        return Range762;
+    case botbrain_weapons::Awp:
+        return Range338;
+    default:
+        return None;
+    }
+}
+
 } // namespace
 
-bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, float reach, const bb_vec3 &low,
+Reach ReachAtPlayer(int weaponId, float range, float playerAt, bool hitsShield) {
+    // Whom else it hits on its way is not looked at: a rifle's round stops in the second.
+    const bool pierces = !hitsShield && playerAt <= PiercingRange(weaponId);
+    return { playerAt, pierces ? range : playerAt };
+}
+
+bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, const Reach &reach, const bb_vec3 &low,
     const bb_vec3 &high) {
     // Somebody who walks beside the shot is soon in it.
     constexpr float NearMargin = 8.0f;
@@ -35,6 +74,10 @@ bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, float r
     constexpr float Spread = 0.05f;
     // Far away it is mostly not that bad, and a bot has to fight there too.
     constexpr float MostMargin = 40.0f;
+    // What goes through a player passes within half that one's width of the line, and
+    // farther aside the farther it goes on.
+    constexpr float PlayerHalfWidth = 16.0f;
+    constexpr float LeastWay = 1.0f;
     // Half a ducked player's width and height.
     constexpr float KnifeHalfWidth = 16.0f;
     constexpr float KnifeHalfHeight = 18.0f;
@@ -42,7 +85,7 @@ bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, float r
         + ((low.y + high.y) * Half - gun.y) * direction.y + ((low.z + high.z) * Half - gun.z) * direction.z;
     const float deep = ((high.x - low.x) * std::fabs(direction.x) + (high.y - low.y) * std::fabs(direction.y)
         + (high.z - low.z) * std::fabs(direction.z)) * Half;
-    if (along - deep >= reach) {
+    if (along - deep >= reach.end) {
         return false;
     }
 
@@ -50,7 +93,9 @@ bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, float r
     // Nobody behind a player with a knife walks into that.
     const float walks = shoots || along > 0.0f ? NearMargin : 0.0f;
     const float spread = shoots ? Spread * std::max(along, 0.0f) : 0.0f;
-    const float margin = std::min(walks + spread, MostMargin);
+    const bool behind = along - deep >= reach.through;
+    const float passes = behind ? PlayerHalfWidth * along / std::max(reach.through, LeastWay) : MostMargin;
+    const float margin = std::min({ walks + spread, passes, MostMargin });
     const float aside = margin + (shoots ? 0.0f : KnifeHalfWidth);
     const float above = margin + (shoots ? 0.0f : KnifeHalfHeight);
     float enters = 0.0f;

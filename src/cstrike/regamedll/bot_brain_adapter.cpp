@@ -21,6 +21,8 @@ namespace {
 
 using cse::botbrain_fire::Attack;
 using cse::botbrain_fire::MayHit;
+using cse::botbrain_fire::Reach;
+using cse::botbrain_fire::ReachAtPlayer;
 using cse::botbrain_watch::BotMover;
 using cse::botbrain_watch::BotSent;
 using cse::botbrain_watch::StallClock;
@@ -1097,8 +1099,8 @@ bool InReachOfShots(CCSBot *bot, const Vector &gun, CBaseEntity *target) {
 }
 
 // Whether an attack with this view may hit a hostage: the policy knows nothing of
-// them, and bots shot those that followed them. One behind the player that the shot
-// hits first does not count.
+// them, and bots shot those that followed them. One behind the player that the attack
+// hits first counts only where it goes through that player.
 bool HostageInLineOfFire(CCSBot *bot, const Vector &view) {
     if (!IsHostageMap()) {
         return false;
@@ -1111,7 +1113,13 @@ bool HostageInLineOfFire(CCSBot *bot, const Vector &view) {
     TraceResult result {};
     UTIL_TraceLine(gun, gun + forward * range, dont_ignore_monsters, ignore_glass, bot->edict(), &result);
     CBaseEntity *hit = result.flFraction < 1.0f ? CBaseEntity::Instance(result.pHit) : nullptr;
-    const float reach = hit != nullptr && hit->IsPlayer() ? result.flFraction * range : range;
+    Reach reach = { range, range };
+    if (hit != nullptr && hit->IsPlayer()) {
+        const CBasePlayerWeapon *weapon = bot->GetActiveWeapon();
+        reach = ReachAtPlayer(weapon != nullptr ? weapon->m_iId : WEAPON_NONE, range, result.flFraction * range,
+            result.iHitgroup == HITGROUP_SHIELD);
+    }
+
     const Attack attack = bot->IsUsingKnife() ? Attack::Knife : Attack::Shot;
     CBaseEntity *entity = nullptr;
     while ((entity = UTIL_FindEntityByClassname(entity, "hostage_entity")) != nullptr) {
@@ -2813,7 +2821,9 @@ namespace weapons = cse::botbrain_weapons;
 
 static_assert(weapons::NoWeapon == WEAPON_NONE && weapons::Galil == WEAPON_GALIL && weapons::Famas == WEAPON_FAMAS
         && weapons::Usp == WEAPON_USP && weapons::Glock18 == WEAPON_GLOCK18 && weapons::Awp == WEAPON_AWP
-        && weapons::M4a1 == WEAPON_M4A1 && weapons::Deagle == WEAPON_DEAGLE && weapons::Ak47 == WEAPON_AK47,
+        && weapons::M4a1 == WEAPON_M4A1 && weapons::Deagle == WEAPON_DEAGLE && weapons::Ak47 == WEAPON_AK47
+        && weapons::Scout == WEAPON_SCOUT && weapons::Aug == WEAPON_AUG && weapons::Sg550 == WEAPON_SG550
+        && weapons::M249 == WEAPON_M249 && weapons::G3sg1 == WEAPON_G3SG1 && weapons::Sg552 == WEAPON_SG552,
     "the weapon ids are the game's");
 static_assert(weapons::LearnedPrimaries.size() <= std::numeric_limits<uint32_t>::digits,
     "g_triedPrimaries has a bit for each");

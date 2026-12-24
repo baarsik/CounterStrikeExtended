@@ -1012,7 +1012,11 @@ The adapter keeps some of ZBot's judgement over the policy:
   move. The policy's own use key does not reach a hostage in view, which would stop
   following, and no learned bot fires while its shot, with a rifle's spread, or uses a
   knife while that, as wide as it hits, may hit a hostage nearer than the player it would
-  hit first.
+  hit first. The rounds of rifles, sniper rifles, the M249 and the Desert Eagle go through
+  a player, so with those a bot also holds fire for a hostage behind the player, if the
+  player is near enough for that (1000 units for the Desert Eagle, 4000 to 8000 for the
+  others) and the shot hits no shield. A hostage right behind the player counts up to 16
+  units aside of the shot, one before the player or far behind up to 40.
   In a fight or blinded, none of this moves the bot. On hostage maps learned bots also
   keep off edges: where their keys or their speed take them over a drop of more than 210
   units they follow their route, or the way nearest it with ground, and brake. On
