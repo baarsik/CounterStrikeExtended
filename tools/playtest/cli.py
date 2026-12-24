@@ -48,8 +48,8 @@ STOP_GRACE = STOP_GRACE_SECONDS
 ROOT_LOCK_NAME = '.lock'
 ROOT_LOCK_SECONDS = 30.0
 LOCK_NAME = 'lock'
-# What a session folder holds at its top, besides temporary files.
-SESSION_ENTRIES = frozenset((LOCK_NAME, 'client', 'user', CONSOLE_NAME, RECORD_NAME))
+# What a session folder holds at its top, besides temporary files. Finder adds .DS_Store to a folder that someone views.
+SESSION_ENTRIES = frozenset((LOCK_NAME, 'client', 'user', CONSOLE_NAME, RECORD_NAME, '.DS_Store'))
 EARLIER_CONSOLE = re.compile(r'console\.[1-9][0-9]*\.log')
 CONFIG_NAME = 'playtest.cfg'
 # What exec prints when it does not run the file.

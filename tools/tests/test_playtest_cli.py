@@ -350,6 +350,18 @@ class StartTests(CliTestCase):
         self.assertIn('not a session folder', self.json(1, 'start', '--session', 'manual')['error'])
         self.assertEqual([path.name for path in foreign.iterdir()], ['client'])
 
+    def test_a_folder_viewed_in_finder_is_still_a_session(self):
+        for command in ('start', 'clean'):
+            with self.subTest(command):
+                self.expect(0, 'start')
+                self.expect(0, 'stop')
+                # Removes the record, so only the entries of the folder tell that it is a session.
+                self.expect(0, 'list')
+                (self.session().directory / '.DS_Store').write_bytes(b'x')
+                self.expect(0, command)
+                self.expect(0, 'stop', '--all')
+        self.assertFalse(self.session().directory.exists())
+
 
 class CommandTests(CliTestCase):
     def setUp(self):
