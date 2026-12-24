@@ -12,7 +12,7 @@ import time
 import uuid
 
 from .session import (EXIT_FAILED, EXIT_NOT_RUNNING, EXIT_TIMEOUT, INBOX_NAME, POLL_SECONDS, RESPONSE_LIMIT_SECONDS,
-                      RESULTS_NAME, PlaytestError, read_tail, write_atomically)
+                      RESULTS_NAME, PlaytestError, folder_error, read_tail, write_atomically)
 
 VGUI_PREFIX = '[vgui] '
 AUTO_PREFIX = '[auto] '
@@ -28,6 +28,12 @@ MAX_COMMAND_BYTES = 1023
 IDLE_QUIT = VGUI_PREFIX + 'automation idle for '
 # Asking whether the process still runs starts ps, so not on every poll.
 LIVENESS_SECONDS = 0.2
+# While waiting, an old heartbeat must also stay unchanged this long (or for the response limit, if that is shorter).
+# File times alone would condemn a running game just after the computer has slept.
+CONFIRM_SECONDS = 5.0
+NO_RESULT = 'the game gave no result; is the command name right?'
+# The lines that answer vgui_cancel. Others may come from the command it cancels.
+CANCEL_ANSWERS = tuple(VGUI_PREFIX + answer for answer in ('ok cancel', 'cancelled ', 'fail cancel'))
 REPORT_WAIT_SECONDS = 3.0
 CONSOLE_LINES = 20
 
@@ -42,9 +48,13 @@ class Result:
     lines: list = field(default_factory=list)
 
 
-def _verb(command):
+def _name(command):
+    """The command name as the console looks it up."""
     words = command.split()
-    name = words[0].lower() if words else ''
+    return words[0].lower() if words else ''
+
+
+def _verb(name):
     for prefix in QUEUED_PREFIXES:
         if name.startswith(prefix):
             return name[len(prefix):]
@@ -77,8 +87,7 @@ def _batches(commands, token):
     indices = []
     for index, command in enumerate(commands):
         entry = _encode(command) + f'\n{MARK_COMMAND} {token}-{index}\n'.encode('ascii')
-        words = command.split()
-        name = words[0].lower() if words else ''
+        name = _name(command)
         # A command outside the queue runs as soon as it is read, so it starts a batch: the commands before it have
         # then finished, and none of them failed.
         alone = not name.startswith(QUEUED_PREFIXES) or name in IMMEDIATE_COMMANDS
@@ -95,7 +104,11 @@ def _batches(commands, token):
 
 def _result(command, lines):
     """What the lines between two marks say about the command."""
-    result = Result(True, _verb(command))
+    name = _name(command)
+    if name == CANCEL_COMMAND:
+        lines = [line for line in lines if line.startswith(CANCEL_ANSWERS)]
+    result = Result(True, _verb(name))
+    answered = False
     for line in lines:
         if line.startswith(VGUI_PREFIX):
             text = line[len(VGUI_PREFIX):]
@@ -107,6 +120,7 @@ def _result(command, lines):
                 result.ok = False
                 result.reason = text
             continue
+        answered = True
         status, _, rest = line[len(AUTO_PREFIX):].partition(' ')
         if status == 'fail':
             result.ok = False
@@ -118,6 +132,12 @@ def _result(command, lines):
             except ValueError:
                 result.ok = False
                 result.reason = f'unreadable result: {text}'
+    # The game reports an unknown command only on its console, so silence is not success for these.
+    if name.startswith('vgui_'):
+        answered = bool(result.lines)
+    if result.ok and name.startswith(QUEUED_PREFIXES) and not answered:
+        result.ok = False
+        result.reason = NO_RESULT
     return result
 
 
@@ -140,6 +160,18 @@ class _Exchange:
         # Bytes, so that a line the game is still writing is never decoded with half of a UTF-8 character.
         self.partial = b''
         self.lines = deque()
+        self.beat = session.heartbeat()
+        self.beat_since = time.monotonic()
+
+    def hung(self):
+        """Whether the heartbeat is older than the limit and has not changed for a while under our eyes."""
+        now = time.monotonic()
+        beat = self.session.heartbeat()
+        if beat != self.beat:
+            self.beat = beat
+            self.beat_since = now
+        return (not self.session.responding(self.response_limit)
+                and now - self.beat_since >= min(self.response_limit, CONFIRM_SECONDS))
 
     def read(self):
         """Takes in the new whole lines of the results log. Returns whether there were any."""
@@ -162,6 +194,8 @@ class _Exchange:
         idle = [line for line in read_tail(self.log).splitlines() if line.startswith(IDLE_QUIT)]
         if idle:
             message += f': {idle[-1][len(VGUI_PREFIX):]}'
+        elif self.session.stopped():
+            message += ': it was stopped'
         if self.waiting:
             message += f' (waiting for {self.waiting})'
         tail = self.session.console_tail(CONSOLE_LINES)
@@ -183,7 +217,7 @@ class _Exchange:
                 if self.read():
                     return
                 raise self.not_running()
-            if not self.session.responding(self.response_limit):
+            if self.hung():
                 raise self.error(f'the game of session {self.session.name} is not responding: no heartbeat for '
                                  f'{self.response_limit:g}s (waiting for {self.waiting}); it is left running',
                                  EXIT_NOT_RUNNING)
@@ -237,6 +271,13 @@ def send(session, commands, timeout, *, response_limit=RESPONSE_LIMIT_SECONDS, r
     batches = _batches(commands, token)
     if not batches:
         return []
+    try:
+        return _exchange_batches(session, commands, batches, token, timeout, response_limit, report_wait)
+    except OSError as error:
+        raise folder_error(session.name, session.directory, error) from None
+
+
+def _exchange_batches(session, commands, batches, token, timeout, response_limit, report_wait):
     # A session that was never launched gets no folder.
     if not session.record.exists():
         raise PlaytestError(f'session {session.name} is not running', EXIT_NOT_RUNNING)
@@ -245,7 +286,7 @@ def send(session, commands, timeout, *, response_limit=RESPONSE_LIMIT_SECONDS, r
         if not session.alive():
             raise exchange.not_running()
         # Cancelling is for a queue that is stuck, so it does not wait for the queue.
-        if _verb(commands[0]) != _verb(CANCEL_COMMAND):
+        if _name(commands[0]) != CANCEL_COMMAND:
             batches.insert(0, (f'{MARK_COMMAND} {token}-start\n'.encode('ascii'), []))
         for content, indices in batches:
             exchange.waiting = repr(commands[indices[0] if indices else 0])
@@ -256,12 +297,16 @@ def send(session, commands, timeout, *, response_limit=RESPONSE_LIMIT_SECONDS, r
                 for index in indices:
                     command = commands[index]
                     exchange.waiting = repr(command)
-                    cancelling = _verb(command) == _verb(CANCEL_COMMAND)
+                    cancelling = _name(command) == CANCEL_COMMAND
                     result = _result(command, exchange.await_mark(f'{token}-{index}', cancelling))
                     if not result.ok:
                         raise exchange.error(f'{command}: {result.reason}', EXIT_FAILED, result)
                     exchange.results.append(result)
-            except PlaytestError:
+            except PlaytestError as error:
                 exchange.withdraw(content)
+                # One from the session itself does not know what has already run.
+                error.results = error.results or list(exchange.results)
                 raise
+            except OSError as error:
+                raise folder_error(session.name, session.directory, error, results=exchange.results) from None
         return exchange.results

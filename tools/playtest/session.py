@@ -37,6 +37,12 @@ STOP_GRACE_SECONDS = 10.0
 KILL_SECONDS = 5.0
 LAUNCH_LOCK_SECONDS = 10.0
 TAIL_BYTES = 64 * 1024
+PS = '/bin/ps'
+# A game whose last heartbeat is older than this ended long ago: its crash report is there or never comes.
+RECENT_SECONDS = 30.0
+# A quit that another command's batch has replaced is written again.
+QUIT_REPEAT_SECONDS = 0.5
+QUIT_BATCH = b'quit\n'
 
 # Processes launched by this Python process, by ID. Polling them reaps those that have ended.
 _children = {}
@@ -61,8 +67,22 @@ class PlaytestError(Exception):
 def write_atomically(path, content):
     """Writes under a temporary name first, so that a reader never sees half a file."""
     staging = path.with_name(f'{path.name}.{uuid.uuid4().hex[:8]}.tmp')
-    staging.write_bytes(content)
-    os.replace(staging, path)
+    try:
+        staging.write_bytes(content)
+        os.replace(staging, path)
+    except OSError as error:
+        # A full disk, for one, comes without the name of the file.
+        error.filename = error.filename or str(path)
+        try:
+            staging.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def folder_error(name, path, error, **details):
+    """The PlaytestError for an OSError from a session's files."""
+    return PlaytestError(f'cannot use session {name}: {error.filename or path}: {error.strerror or error}', **details)
 
 
 def read_tail(path):
@@ -75,24 +95,28 @@ def read_tail(path):
         return ''
 
 
-def _start_time(pid):
-    """When the process started, as ps prints it; None when it is not running."""
+def _process_info(pid):
+    """The state and the start time of a process as ps prints them; two empty strings when there is none."""
     try:
         # A fixed locale and time zone, so that every run of the tool reads the same text.
-        output = subprocess.run(['/bin/ps', '-o', 'stat=,lstart=', '-p', str(pid)], capture_output=True, text=True,
-                                env={'LC_ALL': 'C', 'TZ': 'UTC0'}).stdout
-    except OSError:
-        return None
-    state, _, started = output.strip().partition(' ')
-    # A zombie has ended and only waits for its parent.
-    if not state or state.startswith('Z'):
-        return None
-    return started.strip()
+        ps = subprocess.run([PS, '-o', 'stat=,lstart=', '-p', str(pid)], capture_output=True, text=True,
+                            env={'LC_ALL': 'C', 'TZ': 'UTC0'})
+    except OSError as error:
+        raise PlaytestError(f'cannot check process {pid}: {PS}: {error.strerror or error}') from None
+    # ps exits with 1 and says nothing when there is no such process. Anything else is not an answer.
+    if ps.returncode not in (0, 1) or (ps.returncode == 1 and ps.stderr.strip()):
+        raise PlaytestError(f'cannot check process {pid}: {PS} exited with {ps.returncode}: {ps.stderr.strip()}')
+    state, _, started = ps.stdout.strip().partition(' ')
+    return state, started.strip()
 
 
 def _runs(record):
     """Whether the process of the record still runs: its ID and its start time both match."""
-    running = _start_time(record['pid']) == record['started']
+    running = False
+    if record['started'] is not None:
+        state, started = _process_info(record['pid'])
+        # A zombie has ended and only waits for its parent.
+        running = bool(state) and not state.startswith('Z') and started == record['started']
     # After asking ps, so that a child it has just seen ended is reaped.
     child = _children.get(record['pid'])
     if child is not None:
@@ -100,11 +124,17 @@ def _runs(record):
     return running
 
 
-def _ended(record, timeout):
+def _ended(record, timeout, repeat=None):
+    """Waits for the process to end, calling repeat now and then."""
     deadline = time.monotonic() + timeout
+    next_repeat = time.monotonic() + QUIT_REPEAT_SECONDS
     while _runs(record):
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             return False
+        if repeat and now >= next_repeat:
+            next_repeat = now + QUIT_REPEAT_SECONDS
+            repeat()
         time.sleep(POLL_SECONDS)
     return True
 
@@ -141,8 +171,12 @@ class Session:
             yield
             return
         deadline = time.monotonic() + timeout
-        self.directory.mkdir(parents=True, exist_ok=True)
-        with open(path, 'ab') as stream:
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            stream = open(path, 'ab')
+        except OSError as error:
+            raise folder_error(self.name, path, error) from None
+        with stream:
             while True:
                 try:
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -162,32 +196,43 @@ class Session:
     def launch(self, arguments, environment):
         """Starts the program in arguments[0], with environment added to that of this process."""
         with self.lock(LAUNCH_LOCK_SECONDS):
-            if self.alive():
-                raise PlaytestError(f'session {self.name} is already running')
-            self.client.mkdir(exist_ok=True)
-            self.user.mkdir(exist_ok=True)
-            # What an earlier game of this session left must not be taken for the new one's.
-            for name in (INBOX_NAME, RESULTS_NAME, HEARTBEAT_NAME):
-                (self.client / name).unlink(missing_ok=True)
-            created = time.time()
             try:
-                with self.console.open('wb') as output:
-                    # Its own process session, so that closing the terminal does not end the game.
-                    process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=output,
-                                               stderr=subprocess.STDOUT, env={**os.environ, **environment},
-                                               start_new_session=True)
+                self._launch(arguments, environment)
+            except OSError as error:
+                raise folder_error(self.name, self.directory, error) from None
+
+    def _launch(self, arguments, environment):
+        if self.alive():
+            raise PlaytestError(f'session {self.name} is already running')
+        self.client.mkdir(exist_ok=True)
+        self.user.mkdir(exist_ok=True)
+        # What an earlier game of this session left must not be taken for the new one's.
+        for name in (INBOX_NAME, RESULTS_NAME, HEARTBEAT_NAME):
+            (self.client / name).unlink(missing_ok=True)
+        created = time.time()
+        with self.console.open('wb') as output:
+            try:
+                # Its own process session, so that closing the terminal does not end the game.
+                process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=output,
+                                           stderr=subprocess.STDOUT, env={**os.environ, **environment},
+                                           start_new_session=True)
             except OSError as error:
                 raise PlaytestError(f'cannot start {arguments[0]}: {error}') from None
-            _children[process.pid] = process
-            try:
-                record = {'pid': process.pid, 'started': _start_time(process.pid), 'runtime': str(arguments[0]),
-                          'created': created}
-                write_atomically(self.record, json.dumps(record).encode('utf-8'))
-            except BaseException:
-                # Without a record nothing could stop it later.
-                process.kill()
-                process.wait()
-                raise
+        _children[process.pid] = process
+        try:
+            # ps names the start time also of a program that has already ended and is not reaped yet. Without one
+            # the session counts as not running, and its console and crash report can still be read.
+            started = _process_info(process.pid)[1] or None
+            record = {'pid': process.pid, 'started': started, 'runtime': str(arguments[0]), 'created': created}
+            self._write_record(record)
+        except BaseException:
+            # Without a record nothing could stop it later.
+            process.kill()
+            process.wait()
+            raise
+
+    def _write_record(self, record):
+        write_atomically(self.record, json.dumps(record).encode('utf-8'))
 
     def _read_record(self):
         try:
@@ -196,7 +241,8 @@ class Session:
         except (OSError, ValueError, TypeError, KeyError):
             return None
         # A process ID of 0 or below would name a group of processes.
-        if type(pid) is not int or pid <= 1 or not isinstance(started, str) or not isinstance(created, (int, float)):
+        if (type(pid) is not int or pid <= 1 or not isinstance(started, (str, type(None)))
+                or not isinstance(created, (int, float))):
             return None
         return record
 
@@ -204,17 +250,36 @@ class Session:
         record = self._read_record()
         return record is not None and _runs(record)
 
-    def responding(self, limit=RESPONSE_LIMIT_SECONDS):
-        """Whether the game ran a frame in the last limit seconds, or was launched in them and has run none."""
-        record = self._read_record()
-        if record is None:
-            return False
-        last = record['created']
+    def heartbeat(self):
+        """When the game last wrote its heartbeat, or None."""
         try:
-            last = max(last, (self.client / HEARTBEAT_NAME).stat().st_mtime)
+            return (self.client / HEARTBEAT_NAME).stat().st_mtime
         except OSError:
-            pass
-        return time.time() - last <= limit
+            return None
+
+    def _last_sign(self, record):
+        """When the game was last known to run: its launch, or a later heartbeat."""
+        return max(record['created'], self.heartbeat() or 0)
+
+    def responding(self, limit=RESPONSE_LIMIT_SECONDS):
+        """Whether the game ran a frame in the last limit seconds, or was launched in them and has run none.
+
+        It compares file times with the clock, so just after the computer has slept a running game can fail this
+        check. A caller that waits should also see the heartbeat stay the same for a while, as send does.
+        """
+        record = self._read_record()
+        return record is not None and time.time() - self._last_sign(record) <= limit
+
+    def stopped(self):
+        """Whether stop ended the game."""
+        record = self._read_record()
+        return record is not None and record.get('stopped') is True
+
+    def _note_stopped(self, record, stopped):
+        try:
+            self._write_record({**record, 'stopped': stopped})
+        except OSError:
+            pass  # Only the search for a crash report depends on it.
 
     def stop(self, grace=STOP_GRACE_SECONDS):
         """Asks the game to quit, then ends it by force. Signals only the process recorded when it was called."""
@@ -222,11 +287,20 @@ class Session:
         if record is None or not _runs(record):
             return
         pid = record['pid']
-        try:
-            write_atomically(self.client / INBOX_NAME, b'quit\n')
-        except OSError:
-            pass  # The signals below still work.
-        if _ended(record, grace):
+        inbox = self.client / INBOX_NAME
+        # Before the game can end, for another command that is waiting for it.
+        self._note_stopped(record, True)
+
+        def ask():
+            try:
+                if not inbox.exists() or inbox.read_bytes() != QUIT_BATCH:
+                    write_atomically(inbox, QUIT_BATCH)
+            except OSError:
+                pass  # The signals below still work.
+
+        # A command that was about to write may replace the first quit, so it is repeated while the game runs.
+        ask()
+        if _ended(record, grace, ask):
             return
         for number, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, KILL_SECONDS)):
             # Checked again before each signal: the ID may have passed to another program.
@@ -238,6 +312,7 @@ class Session:
                 return
             if _ended(record, wait):
                 return
+        self._note_stopped(record, False)
         raise PlaytestError(f'process {pid} of session {self.name} does not end', EXIT_NOT_RUNNING)
 
     def console_tail(self, lines=20):
@@ -246,11 +321,14 @@ class Session:
     def crash_report(self, wait):
         """The crash report of the ended game, or None. The system takes a few seconds to write one.
 
-        None without waiting when the game is known to have exited normally.
+        None without waiting when stop ended the game or it is known to have exited normally. For a game that ended
+        long ago it looks only once.
         """
         record = self._read_record()
-        if record is None:
+        if record is None or record.get('stopped') is True:
             return None
+        if time.time() - self._last_sign(record) > RECENT_SECONDS:
+            wait = 0
         child = _children.get(record['pid'])
         if child is not None and child.poll() == 0:
             return None

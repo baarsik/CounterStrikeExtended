@@ -5,7 +5,9 @@ Usage: fake_game.py <mode> <inbox directory>
 Modes: answer; slow (each batch takes a while); crash (dies when it reads a batch); hang (stops its heartbeat and
 does nothing more when it reads a batch); ignore-quit (ignores both quit and SIGTERM).
 
-Besides vgui_mark, it knows the commands below. Every batch it reads is appended to received.log.
+Besides vgui_mark, it knows the commands in Game.queued. As in the game, a failure skips the commands queued after it,
+while other console commands still run, and an unknown command is only reported on the console. Every batch it reads is
+appended to received.log.
 """
 import json
 import os
@@ -23,6 +25,9 @@ CRASH_STATUS = 70
 
 
 class Game:
+    queued = frozenset(('auto_ping', 'auto_run', 'auto_split', 'auto_bytes', 'auto_fail', 'auto_stuck', 'auto_idle',
+                        'auto_refused', 'auto_undeveloped', 'vgui_cancel', 'vgui_dump', 'vgui_fail'))
+
     def __init__(self, mode, directory):
         self.mode = mode
         self.directory = Path(directory)
@@ -61,14 +66,17 @@ class Game:
         self.write(data[cut:])
 
     def command(self, command):
+        """Runs one console command. Returns False when the rest of the batch and its marks are lost."""
         name, _, argument = command.partition(' ')
         if name == 'vgui_mark':
             self.line('[vgui] mark ' + argument)
         elif name == 'quit':
             if self.mode != 'ignore-quit':
                 sys.exit(0)
+        elif name not in self.queued:
+            print(f'console: {command}', flush=True)
         elif self.failed:
-            self.line(f'[vgui] skipped {name} after the failure')
+            pass
         elif name == 'auto_ping':
             self.line('[auto] ok ping ' + json.dumps({'pid': os.getpid()}))
         elif name == 'auto_run':
@@ -85,6 +93,14 @@ class Game:
         elif name == 'auto_idle':
             self.line('[vgui] automation idle for 5 seconds; quitting')
             sys.exit(0)
+        elif name == 'auto_refused':
+            self.line('[vgui] fail automation: the console command buffer is full; nothing in the inbox was run')
+            return False
+        elif name == 'auto_undeveloped':
+            self.line('[vgui] cancelled 2 queued step(s): developer is no longer 1')
+            return False
+        elif name == 'vgui_cancel':
+            self.line('[vgui] ok cancel nothing queued')
         elif name == 'vgui_dump':
             self.line('[vgui] #1 Panel "root"')
             self.line('[vgui] ok dump count=1')
@@ -92,7 +108,19 @@ class Game:
             self.line('[vgui] candidate #2')
             self.line('[vgui] fail click: ' + argument)
             self.failed = True
-        # Anything else is a console command: it runs and prints no result.
+        return True
+
+    def batch(self, text):
+        self.failed = False
+        commands = text.splitlines()
+        for index, command in enumerate(commands):
+            failed = self.failed
+            if not self.command(command):
+                return
+            if self.failed and not failed:
+                count = sum(later.partition(' ')[0] in self.queued for later in commands[index + 1:])
+                if count:
+                    self.line(f'[vgui] skipped {count} queued command(s) after the failure')
 
     def run(self):
         print('fake game ready', flush=True)
@@ -116,9 +144,7 @@ class Game:
                 sys.exit(1)
             if self.mode == 'slow':
                 self.idle(SLOW_SECONDS)
-            self.failed = False
-            for command in batch.decode('utf-8').splitlines():
-                self.command(command)
+            self.batch(batch.decode('utf-8'))
 
 
 def main():

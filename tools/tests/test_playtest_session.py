@@ -8,9 +8,10 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from playtest import PlaytestError, Result, Session, send  # noqa: E402
+from playtest import PlaytestError, Result, Session, send, session as session_module  # noqa: E402
 
 FAKE_GAME = Path(__file__).resolve().parent / 'fake_game.py'
 TIMEOUT = 10.0
@@ -39,6 +40,22 @@ class SessionTestCase(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, session.console_tail())
             time.sleep(0.01)
         return session
+
+    def sleeper(self, name='one', seconds=30):
+        """A session whose process never touches its folder: no heartbeat, no answers."""
+        session = self.session(name)
+        self.addCleanup(session.stop, GRACE)
+        session.launch([sys.executable, '-c', f'import time; time.sleep({seconds})'], {})
+        return session
+
+    def age(self, session, seconds):
+        """Makes the launch and the last heartbeat of a session older."""
+        record = json.loads(session.record.read_text(encoding='utf-8'))
+        record['created'] -= seconds
+        session.record.write_text(json.dumps(record), encoding='utf-8')
+        heartbeat = session.client / 'heartbeat'
+        heartbeat.touch()
+        os.utime(heartbeat, (time.time() - seconds, time.time() - seconds))
 
     def failure(self, status, *arguments, **options):
         with self.assertRaises(PlaytestError) as raised:
@@ -81,6 +98,78 @@ class SendTests(SessionTestCase):
         error = self.failure(1, self.start(), ['vgui_fail ambiguous selector'], TIMEOUT)
         self.assertEqual(error.failure.reason, 'ambiguous selector')
         self.assertEqual(error.failure.lines, ['candidate #2', 'fail click: ambiguous selector'])
+
+    def test_command_without_a_result_fails(self):
+        session = self.start()
+        for command in ('auto_screenshoot menu.webp', 'vgui_clik OK', 'VGUI_CLIK OK'):
+            with self.subTest(command):
+                error = self.failure(1, session, ['auto_run a', command], TIMEOUT)
+                self.assertIn('the game gave no result; is the command name right?', str(error))
+                self.assertFalse(error.failure.ok)
+                self.assertEqual(len(error.results), 1)
+        self.assertTrue(send(session, ['sai hello'], TIMEOUT)[0].ok)
+
+    def test_refused_inbox_and_cancelled_queue_fail_at_once(self):
+        session = self.start()
+        error = self.failure(1, session, ['auto_run a', 'auto_refused'], TIMEOUT)
+        self.assertIn('the console command buffer is full', str(error))
+        self.assertEqual(len(error.results), 1)
+        error = self.failure(1, session, ['auto_undeveloped'], TIMEOUT)
+        self.assertIn('developer is no longer 1', str(error))
+
+    def test_cancel_is_not_blamed_for_an_abandoned_command(self):
+        session = self.start('slow')
+        self.failure(2, session, ['auto_fail old'], 0.45)
+        results = send(session, ['vgui_cancel'], TIMEOUT)
+        self.assertEqual(results, [Result(True, 'cancel', {}, '', ['ok cancel nothing queued'])])
+
+    def test_unusable_folder_is_reported(self):
+        session = self.sleeper()
+        session.client.rmdir()
+        error = self.failure(1, session, ['auto_ping'], TIMEOUT)
+        self.assertIn(str(session.client), str(error))
+
+    def test_old_heartbeat_is_not_judged_at_once(self):
+        # As after the computer has slept: the file is old although the game runs.
+        session = self.sleeper()
+        self.age(session, 60)
+        stop = threading.Event()
+
+        def beat():
+            while not stop.wait(0.1):
+                (session.client / 'heartbeat').write_bytes(b'\n')
+
+        thread = threading.Timer(0.3, beat)
+        thread.start()
+        try:
+            self.failure(2, session, ['auto_ping'], 2.0, response_limit=1.0)
+        finally:
+            stop.set()
+            thread.join(TIMEOUT)
+
+    def test_no_report_is_awaited_after_stop(self):
+        session = self.start()
+        session.stop(TIMEOUT)
+        self.assertTrue(json.loads(session.record.read_text(encoding='utf-8'))['stopped'])
+        started = time.monotonic()
+        error = self.failure(3, self.session(), ['auto_ping'], TIMEOUT, report_wait=5.0)
+        # As another run of the tool sees it, which does not know the exit status.
+        with mock.patch.dict(session_module._children, clear=True):
+            self.assertIsNone(self.session().crash_report(5.0))
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertIn('was stopped', str(error))
+
+    def test_long_ended_game_is_looked_up_once(self):
+        session = self.sleeper(seconds=0)
+        self.age(session, 3600)
+        report = self.reports / 'hl-2026-01-01-000000.ips'
+        with mock.patch.dict(session_module._children, clear=True):
+            time.sleep(0.2)
+            started = time.monotonic()
+            self.assertIsNone(session.crash_report(5.0))
+            self.assertLess(time.monotonic() - started, 1.0)
+            report.write_text('{"pid" : %d}' % self.pid(session))
+            self.assertEqual(session.crash_report(5.0), report)
 
     def test_partial_line(self):
         results = send(self.start(), ['auto_split', 'auto_bytes'], TIMEOUT)
@@ -242,6 +331,87 @@ class SessionTests(SessionTestCase):
             self.session().launch([str(self.root / 'missing')], {})
         self.assertEqual(raised.exception.exit_status, 1)
         self.assertFalse(self.session().alive())
+
+    def test_program_that_dies_at_once_keeps_its_console_and_report(self):
+        process_info = session_module._process_info
+
+        def after_the_end(pid):
+            while True:
+                state, started = process_info(pid)
+                if not state or state.startswith('Z'):
+                    return state, started
+                time.sleep(0.01)
+
+        session = self.session()
+        with mock.patch.object(session_module, '_process_info', after_the_end):
+            session.launch([sys.executable, '-c', 'import os; print("no library", flush=True); os._exit(6)'], {})
+        self.assertFalse(session.alive())
+        report = self.reports / 'hl-2026-01-01-000000.ips'
+        report.write_text('{"pid" : %d}' % self.pid(session))
+        error = self.failure(3, session, ['auto_ping'], TIMEOUT)
+        self.assertIn('no library', str(error))
+        self.assertIn(str(report), str(error))
+
+    def test_program_that_left_no_start_time_is_not_alive(self):
+        # As when something else has reaped the program before ps could see it.
+        session = self.session()
+        with mock.patch.object(session_module, '_process_info', return_value=('', '')):
+            session.launch([sys.executable, '-c', 'print("gone", flush=True)'], {})
+        session_module._children[self.pid(session)].wait(TIMEOUT)
+        self.assertFalse(session.alive())
+        session.stop(GRACE)
+        self.assertIn('gone', str(self.failure(3, session, ['auto_ping'], TIMEOUT)))
+
+    def test_failing_ps_is_not_taken_for_an_ended_game(self):
+        session = self.start()
+        broken = Path(self.root) / 'ps'
+        broken.write_text('#!/bin/sh\necho no permission >&2\nexit 1\n')
+        broken.chmod(0o755)
+        for program in (str(broken), str(self.root / 'absent')):
+            with self.subTest(program), mock.patch.object(session_module, 'PS', program):
+                for call in (session.alive, lambda: session.stop(GRACE),
+                             lambda: session.launch([sys.executable, '-c', 'pass'], {})):
+                    with self.assertRaisesRegex(PlaytestError, 'cannot check process'):
+                        call()
+        self.assertTrue(session.alive())
+
+    def test_unusable_root_is_reported(self):
+        self.root.write_bytes(b'')
+        with self.assertRaises(PlaytestError) as raised:
+            self.session().launch([sys.executable, '-c', 'pass'], {})
+        self.assertIn(str(self.root), str(raised.exception))
+
+    def test_launch_removes_what_an_earlier_game_left(self):
+        session = self.session()
+        session.client.mkdir(parents=True)
+        names = ('commands.cfg', 'results.log', 'heartbeat')
+        for name in names:
+            (session.client / name).write_bytes(b'old\n')
+        self.addCleanup(session.stop, GRACE)
+        session.launch([sys.executable, '-c', 'import time; time.sleep(30)'], {})
+        self.assertEqual([name for name in names if (session.client / name).exists()], [])
+
+    def test_stop_repeats_a_replaced_quit(self):
+        session = self.start('slow')
+        inbox = session.client / 'commands.cfg'
+        inbox.write_bytes(b'auto_run busy\n')
+        deadline = time.monotonic() + TIMEOUT
+        while inbox.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
+        started = time.monotonic()
+        thread = threading.Thread(target=session.stop, args=(TIMEOUT,))
+        thread.start()
+        while not inbox.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
+        # What a send does that found the inbox free just before stop wrote to it.
+        staging = session.client / 'other.tmp'
+        staging.write_bytes(b'say late\n')
+        os.replace(staging, inbox)
+        thread.join(2 * TIMEOUT)
+        self.assertLess(time.monotonic() - started, TIMEOUT / 2)
+        self.assertEqual(self.received(session)[-1], 'quit\n')
 
     def test_bad_names_are_refused(self):
         for name in ('', '.', '..', '.hidden', 'a/b', 'a b', '\u017c', 'a' * 65, 'a\n'):
