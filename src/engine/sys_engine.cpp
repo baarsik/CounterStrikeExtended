@@ -7,6 +7,7 @@
 #include "client.h"
 #include "server.h"
 #include "../common/dll_state.h"
+#include "automation/Automation.h"
 #include "native_gameui_retirement.h"
 #include "interface.h"
 #include <thread>
@@ -239,6 +240,8 @@ int CEngine::Frame()
 #if INTPTR_MAX > INT32_MAX
     cse::NativeGameUIUseScope nativeUse;
 #endif
+    // Here rather than in Host_Frame, which can skip its work.
+    cse::automation::Poll();
 	cdaudio->Frame();
 
 	if ( !game->IsActiveApp() )
