@@ -52,9 +52,7 @@ plays without one.
 drops that players were seen to make in 851 and 706 of those demos and that the
 generated navigation does not find. It holds positions only, no recording and no
 player, and fits only that version of the map. The learned bots' routes use it
-with `bot_brain_nav_ways 1`. The default is `0`: bots landed 166 of 169 of these
-ways, but how much like people they move with them, and how well they play, has not
-been measured.
+unless `bot_brain_nav_ways` is `0`.
 
 `cmake/ZBot.cmake` owns the default-on `CSE_ENABLE_ZBOT` option and attaches a
 single resource-staging target to the Counter-Strike server and GameUI. Staging

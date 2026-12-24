@@ -34,11 +34,9 @@ char g_botBrainNavLaddersCVarName[] = "bot_brain_nav_ladders";
 char g_botBrainNavLaddersCVarDefault[] = "1";
 cvar_t cv_bot_brain_nav_ladders = { g_botBrainNavLaddersCVarName, g_botBrainNavLaddersCVarDefault, 0, 0.0f, nullptr };
 // Whether learned bots take the moves people were seen to make on a map
-// (maps/<map>.bbways) where that is quicker. Off by default: they land, but
-// nobody has measured whether bots that take them move like people and win as
-// often.
+// (maps/<map>.bbways) where that is quicker.
 char g_botBrainNavWaysCVarName[] = "bot_brain_nav_ways";
-char g_botBrainNavWaysCVarDefault[] = "0";
+char g_botBrainNavWaysCVarDefault[] = "1";
 cvar_t cv_bot_brain_nav_ways = { g_botBrainNavWaysCVarName, g_botBrainNavWaysCVarDefault, 0, 0.0f, nullptr };
 // Whether learned bots take the lifts of a map; off, as rides have not been proven
 // on a map as it is. They keep from under them either way.

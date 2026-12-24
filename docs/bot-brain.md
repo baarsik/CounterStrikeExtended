@@ -485,7 +485,7 @@ mesh leaves the world without map data. It also reads the map's
 [threats](#threats) from `maps/<map>.bbthreat` when there is one; a file built
 for another version of the map or its mesh is refused, and bots run without
 threats. The same goes for the [learned ways](#learned-ways) of
-`maps/<map>.bbways`, which bots take with `bot_brain_nav_ways 1`. It also
+`maps/<map>.bbways`, which bots take unless `bot_brain_nav_ways` is 0. It also
 loads the model named by the
 `bot_brain_model` cvar (default `botbrain/policy.bbmodel`, relative to the game
 directory, which builds stage from `src/deploy/zbot/cstrike/botbrain`), and loads it again whenever the cvar changes, restarting every
@@ -1248,14 +1248,24 @@ in the same runs:
 | de_inferno | 14 | 8 of 8 | 8 of 10 | 7 of 8 | 80% | no, too few |
 | de_train | | | | | | no, not tried with this file |
 
-They are off by default (`bot_brain_nav_ways 0`) all the same. Landing says nothing
-of how bots look or play with them: neither the detector that tells bots from people
-by what a spectator sees nor a match against bots without them has been run with
-ways. The detector was last run before there were ways, on bots that break things and
-take turns on ladders. Over seven games on each map its AUC was 0.869 on de_dust2 and
-0.778 on de_nuke. Two such sets with bots that do neither gave 0.816 and 0.853 on
-de_dust2, and 0.781 and 0.801 on de_nuke. A match of at least 120 rounds has not been
-played for breaking, turns on ladders or lifts either.
+Bots take them by default; `bot_brain_nav_ways 0` turns them off. Before that became
+the default, bots that take ways, break things and take turns on ladders were compared
+with bots that do none of it:
+
+| | Without, two sets | With, no ways | With ways |
+| --- | --- | --- | --- |
+| Detector, de_dust2 | 0.822 and 0.871 | 0.875 | 0.877 |
+| Detector, de_nuke | 0.877 and 0.881 | 0.872 | 0.876 |
+
+The detector tells bots from people by what a spectator sees, and lower is more like
+people. The numbers are the mean AUC of seven games of 20 minutes, each game scored by
+itself with samples 0.043 s apart, so they are not comparable with the AUCs elsewhere in
+this document. Each set had to stay within 0.01 of the worse set without, which on
+de_dust2 left little room: ways do not make bots look more like people, and the two
+sets without differ by more than anything seen here. In these games 870 of 896 ways
+landed. In a match on both maps the bots with all three won 92 of 163 rounds, 56%,
+against bots with none, so they do not play worse. All of these games were played with
+every weapon allowed.
 
 On de_nuke most of them were one way. In a run of de_dust2 with
 `bot_brain_nav_ways 0`, 13 rounds, 69 of 73 jumps and gaps landed. On de_train bots
