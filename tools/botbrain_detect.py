@@ -11,20 +11,28 @@ alone, by turning alone, and by everything a spectator sees. Where and when
 something was done is never told. Needs only numpy.
 
     python3 tools/botbrain_detect.py --people people.json game.bbplay... [--json out.json]
+    python3 tools/botbrain_detect.py people --pro dir --public dir --used dir... --out people.json
 
-people.json names the people of each map, professional and public players:
+The second form makes people.json, which names the people of each map, professional and public players:
 
     {"version": 1, "digest": "<sha256>", "maps": {"de_dust2": {
         "pro": [{"sha1": "<of the recording>", "bbplay": "<path>", "source": "..."}, ...],
         "public": [...]}}}
 
 Paths are relative to its folder. Every other recording of each kind trains
-the network and the rest are scored.
+the network and the rest are scored. The folders of --pro and --public hold
+<SHA-1 of the recording>.bbplay files and a sources.tsv, whose lines give a
+recording's SHA-1, a tab and where it comes from. Those of --used hold files
+named by the SHA-1 of recordings that a policy was trained on, which are left
+out.
 """
 import argparse
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -60,6 +68,10 @@ SIDEWAYS = ('velLeft', 'yawRate', 'side', 'enemyYaw', 'enemyFineYaw')
 
 PEOPLE_VERSION = 1
 KINDS = ('pro', 'public')
+# Recordings of each kind that a map needs: one to train the network with and one to score.
+MIN_RECORDINGS = 2
+SOURCES_FILE = 'sources.tsv'
+SHA1 = re.compile('[0-9a-f]{40}')
 
 # Rows of a window, and from one window's beginning to the next one's.
 WINDOW = 64
@@ -90,9 +102,10 @@ def read_play(path):
     if len(data) < PLAY_HEADER_BYTES or data[:len(PLAY_MAGIC)] != PLAY_MAGIC:
         raise ValueError(f'{path}: not a play record')
     version, header_bytes, columns, spacing = struct.unpack_from('<3If', data, len(PLAY_MAGIC))
-    if (version != PLAY_VERSION or header_bytes != PLAY_HEADER_BYTES or columns != len(PLAY_COLUMNS)
-            or spacing != np.float32(PLAY_SPACING)):
-        raise ValueError(f'{path}: a play record of another version ({version}, this tool reads {PLAY_VERSION})')
+    for field, value, known in (('version', version, PLAY_VERSION), ('header bytes', header_bytes, PLAY_HEADER_BYTES),
+                                ('columns', columns, len(PLAY_COLUMNS)), ('spacing', spacing, PLAY_SPACING)):
+        if np.float32(value) != np.float32(known):
+            raise ValueError(f'{path}: a play record with {field} {value:.6g}, this tool reads {known}')
     row = np.dtype([(name, '<f4') for name in PLAY_COLUMNS])
     rows = np.frombuffer(data, row, (len(data) - PLAY_HEADER_BYTES) // row.itemsize, PLAY_HEADER_BYTES)
     if not np.isfinite(rows.view('<f4')).all():
@@ -280,6 +293,87 @@ def score_game(people, game_rows, seed=0, steps=None):
     return result
 
 
+def refuse_repeats(recordings):
+    """Raise ValueError if two of these (SHA-1, path of the play record) are the same recording.
+
+    It would weigh double, or train the network in one half and be scored in the other.
+    """
+    seen = set()
+    for sha1, path in recordings:
+        for name in (sha1.lower(), Path(path).resolve()):
+            if name in seen:
+                raise ValueError(f'{path}: recording {sha1} is given twice')
+            seen.add(name)
+
+
+def used_recordings(folders):
+    """The SHA-1 of every recording that names a file in these folders."""
+    used = set()
+    for folder in folders:
+        named = {path.stem.lower() for path in Path(folder).iterdir() if SHA1.fullmatch(path.stem.lower())}
+        if not named:
+            raise ValueError(f'{folder}: no file is named by the SHA-1 of a recording')
+        used |= named
+    return used
+
+
+def recordings_in(folder):
+    """SHA-1, path and source of each play record in a folder of the people command."""
+    folder = Path(folder)
+    lines = (folder / SOURCES_FILE).read_text(encoding='utf-8').splitlines()
+    sources = dict(line.split('\t', 1) for line in lines if '\t' in line)
+    found = []
+    for path in sorted(folder.glob('*.bbplay')):
+        sha1 = path.stem
+        if not SHA1.fullmatch(sha1):
+            raise ValueError(f'{path}: not named by the SHA-1 of its recording')
+        if sha1 not in sources:
+            raise ValueError(f'{path}: {folder / SOURCES_FILE} does not say where it comes from')
+        found.append((sha1, path, sources[sha1]))
+    return found
+
+
+def make_people(folders, used_folders, out, log):
+    """Write a people.json of the recordings in each kind's folder but those that a policy was trained on."""
+    used = used_recordings(used_folders)
+    given = [(kind, *recording) for kind in KINDS for recording in recordings_in(folders[kind])]
+    refuse_repeats([(sha1, path) for _, sha1, path, _ in given])
+    maps = {}
+    for kind, sha1, path, source in given:
+        if sha1 in used:
+            log(f'{path}: left out, a policy was trained on it')
+            continue
+        map_name, rows = read_play(path)
+        maps.setdefault(map_name, {name: [] for name in KINDS})[kind].append((len(rows), sha1, path, source))
+    if not maps:
+        raise ValueError('no recordings')
+    missing = [f'{map_name}: {len(maps[map_name][kind])} recordings of {kind} players, it needs {MIN_RECORDINGS}'
+               for map_name in sorted(maps) for kind in KINDS if len(maps[map_name][kind]) < MIN_RECORDINGS]
+    if missing:
+        raise ValueError('; '.join(missing))
+
+    folder = os.path.abspath(Path(out).parent)
+    # What is compared with: which files, in which order, and what they hold.
+    digest = hashlib.sha256()
+    document = {}
+    for map_name in sorted(maps):
+        document[map_name] = {}
+        for kind in KINDS:
+            # Longest first: every other one trains, so that both halves hold about as much.
+            files = sorted(maps[map_name][kind], key=lambda file: (-file[0], file[1]))
+            for _, sha1, path, _ in files:
+                content = hashlib.sha256(path.read_bytes()).hexdigest()
+                digest.update(f'{map_name}\t{kind}\t{sha1}\t{content}\n'.encode())
+            document[map_name][kind] = [
+                {'sha1': sha1, 'bbplay': Path(os.path.relpath(path, folder)).as_posix(), 'source': source}
+                for _, sha1, path, source in files]
+            minutes = sum(file[0] for file in files) * PLAY_SPACING / 60.0
+            log(f'{map_name}: {len(files)} recordings of {kind} players, {minutes:.0f} minutes alive')
+    people = {'version': PEOPLE_VERSION, 'digest': digest.hexdigest(), 'maps': document}
+    Path(out).write_text(json.dumps(people, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    log(f'digest {people["digest"]}')
+
+
 def read_people(path):
     """A people.json file, checked."""
     path = Path(path)
@@ -287,6 +381,8 @@ def read_people(path):
         document = json.loads(path.read_text(encoding='utf-8'))
         if document['version'] != PEOPLE_VERSION:
             raise ValueError(f'version {document["version"]}, this tool reads {PEOPLE_VERSION}')
+        refuse_repeats([(entry['sha1'], path.parent / entry['bbplay'])
+                        for kinds in document['maps'].values() for kind in KINDS for entry in kinds[kind]])
         maps = {map_name.lower(): {kind: [path.parent / entry['bbplay'] for entry in kinds[kind]] for kind in KINDS}
                 for map_name, kinds in document['maps'].items()}
         return {'digest': document['digest'], 'maps': maps}
@@ -362,7 +458,29 @@ def print_table(result):
     print('0.5: not told from people, 1: always told. +-: two standard errors, from the spread between games')
 
 
+def people_main(argv):
+    parser = argparse.ArgumentParser(prog='botbrain_detect.py people', description='Make a people.json.')
+    parser.add_argument('--pro', required=True, help='folder of professional players\' play records')
+    parser.add_argument('--public', required=True, help='folder of public players\' play records')
+    parser.add_argument('--used', required=True, nargs='+',
+                        help='folders of files named by the SHA-1 of recordings that a policy was trained on')
+    parser.add_argument('--out', required=True, help='the list to write')
+    arguments = parser.parse_args(argv)
+    if np is None:
+        print('error: numpy is not installed', file=sys.stderr)
+        return 1
+    try:
+        make_people({kind: getattr(arguments, kind) for kind in KINDS}, arguments.used, arguments.out, log=print)
+    except (OSError, ValueError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['people']:
+        return people_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--people', required=True, help='the people of each map (people.json)')
     parser.add_argument('--json', help='also write the scores to this file')

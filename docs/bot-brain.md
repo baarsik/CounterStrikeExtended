@@ -1291,12 +1291,50 @@ A game takes about 10 s and the tool needs numpy.
 `people.json` names the people: `{"version": 1, "digest": sha256, "maps":
 {map: {"pro": [...], "public": [...]}}}`, each entry holding the recording's
 `sha1`, its `bbplay`, a path relative to the list's folder, and its `source`.
-Each kind needs at least two recordings on a map. They must be recordings no
-policy was trained on.
+Each kind needs at least two recordings on a map, and no recording may appear
+twice. This makes the list:
 
-People do not score exactly 0.5 against people: a network that has seen some
-players' other rounds knows them again. Six people posing as one game's bots
-score about 0.55 for movement, and 0.5 when scored on six others.
+```sh
+python3 tools/botbrain_detect.py people --pro people/pro --public people/public \
+    --used library/split/train library/split/valid --out people/people.json
+```
+
+The folders of `--pro` and `--public` hold a `<sha1>.bbplay` for each recording,
+named by the SHA-1 of the demo, and a `sources.tsv`, whose lines give the SHA-1,
+a tab and where the recording comes from. Those of `--used` hold files named by
+the SHA-1 of recordings a policy was trained on: pass the training and the
+validation half of every library that trained one. Such recordings are named and
+left out. A map that then has fewer than two recordings of a kind is named too,
+and no list is written. Each kind is listed longest first, so that both halves hold
+about as much. The digest covers the recordings, their order and what their files
+hold; scores from lists of different digests cannot be compared.
+
+Choose the recordings with care, one for each person on a map, or the network is
+scored on people it has seen. Make every play record from the demo itself, not
+from an old snapshot file (see the [known gaps](#training-data-from-demos)).
+Public servers often change how people move: some let them run 3 to 10 per cent
+faster, soften landings or hand out parachutes. With 20 such players of de_dust2,
+5 to 7 per cent faster, in place of 20 at the game's own speed, the same bots
+scored 0.72 for movement instead of 0.67.
+
+People do not score 0.5 against people. The network trains on other rounds of the
+same game, so it learns to know its players, the more easily the fewer they are.
+People left out of the list and scored as if they were a game's bots got:
+
+| People as one game | Movement | Turning | Everything |
+|---|---|---|---|
+| de_dust2, five professionals | 0.56 | 0.55 | 0.56 |
+| de_dust2, five public players | 0.58 | 0.60 | 0.63 |
+| de_inferno, three professionals | 0.51 | 0.59 | 0.56 |
+| de_inferno, three public players | 0.63 | 0.64 | 0.71 |
+| de_nuke, one professional | 0.54 | 0.60 | 0.61 |
+| de_nuke, one public player | 0.68 | 0.65 | 0.70 |
+
+These are means of four or five draws, which on de_nuke lie up to 0.23 apart. Six
+people of de_dust2 with long recordings, each scored alone, got 0.57 to 0.78 for
+movement and 0.60 to 0.86 for everything. Bots that all play by one policy are
+like one person in this, so a score in that range does not show by itself that
+they move unlike people. Compare scores with each other, on one list.
 
 ### What a bot sees
 
@@ -1881,6 +1919,11 @@ Known gaps between demos and the server:
   policy trained on them, hold the other's movement as his own play, with his
   idle keys and view: 16 per cent of the play rows in 150 held-out recordings.
   A snapshot does not keep the observer mode; convert again from the `.dem`.
+  Threat maps and learned ways built from older snapshots hold it too.
+- A paused match ends the episode in play records, but not in training samples,
+  which keep the frozen player with his running client's keys and view.
+- Some public servers send every other player as a spectator. The converter
+  leaves spectators out, so recordings made there show no teammates or enemies.
 - Smoke and flashes hide enemies from live bots but not in recordings, which do
   not hold them: there, a player who fires through smoke or waits out a flash
   counts as seeing what the map leaves in the open.

@@ -1,5 +1,6 @@
 """Check the detector that tells bots from people, on made-up play records."""
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import math
@@ -29,10 +30,10 @@ def play_rows(count):
     return np.zeros(count, [(name, '<f4') for name in COLUMNS])
 
 
-def play_bytes(rows, map_name=b'de_test', version=1, columns=len(COLUMNS)):
+def play_bytes(rows, map_name=b'de_test', version=1, header_bytes=128, columns=len(COLUMNS), spacing=SPACING):
     """A .bbplay file as the library writes it."""
     header = bytearray(128)
-    struct.pack_into('<8s3If', header, 0, b'BBPLAY\0\0', version, 128, columns, SPACING)
+    struct.pack_into('<8s3If', header, 0, b'BBPLAY\0\0', version, header_bytes, columns, spacing)
     header[24:24 + len(map_name)] = map_name
     return bytes(header) + rows.tobytes()
 
@@ -77,6 +78,13 @@ def make_people(rng, files=6):
     return detect.People([play(rng) for _ in range(files)], [play(rng) for _ in range(files)])
 
 
+def run_tool(*arguments):
+    output, errors = io.StringIO(), io.StringIO()
+    with redirect_stdout(output), redirect_stderr(errors):
+        status = detect.main([str(argument) for argument in arguments])
+    return status, output.getvalue(), errors.getvalue()
+
+
 @unittest.skipIf(np is None, 'numpy is not installed')
 class PlayFileTest(unittest.TestCase):
     def setUp(self):
@@ -118,8 +126,6 @@ class PlayFileTest(unittest.TestCase):
         damaged = play_rows(2)
         damaged['yawRate'][1] = np.nan
         wrong = {
-            'version.bbplay': play_bytes(rows, version=2),
-            'columns.bbplay': play_bytes(rows, columns=28),
             'other.bbplay': b'BBTRAIN\0' + play_bytes(rows)[8:],
             'short.bbplay': play_bytes(rows)[:100],
             'damaged.bbplay': play_bytes(damaged),
@@ -127,6 +133,15 @@ class PlayFileTest(unittest.TestCase):
         for name, data in wrong.items():
             with self.assertRaisesRegex(ValueError, name.replace('.', r'\.')):
                 detect.read_play(self.write(name, data))
+
+    def test_names_what_differs_from_this_version(self):
+        rows = play_rows(2)
+        for field, differs in {'version 2': {'version': 2}, 'header bytes 256': {'header_bytes': 256},
+                               'columns 28': {'columns': 28}, 'spacing 0.05': {'spacing': 0.05}}.items():
+            with self.assertRaisesRegex(ValueError, r'a\.bbplay: .*' + field.replace('.', r'\.')) as caught:
+                detect.read_play(self.write('a.bbplay', play_bytes(rows, **differs)))
+            for other in ('version', 'header bytes', 'columns', 'spacing'):
+                self.assertEqual(other in str(caught.exception), field.startswith(other))
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')
@@ -346,10 +361,11 @@ class ScoreGamesTest(unittest.TestCase):
         self.document = {'version': 1, 'digest': '0' * 64, 'maps': {}}
         for map_name in ('de_test', 'de_other'):
             entries = self.document['maps'][map_name] = {'pro': [], 'public': []}
-            for kind, index in (('pro', 0), ('pro', 1), ('public', 0), ('public', 1)):
+            for index, kind in enumerate(('pro', 'pro', 'public', 'public')):
                 name = f'{map_name}-{kind}{index}.bbplay'
                 (self.folder / name).write_bytes(play_bytes(play(rng), map_name.encode()))
-                entries[kind].append({'sha1': f'{index}' * 40, 'bbplay': name, 'source': 'made up'})
+                sha1 = hashlib.sha1(name.encode()).hexdigest()
+                entries[kind].append({'sha1': sha1, 'bbplay': name, 'source': 'made up'})
         self.people = self.folder / 'people.json'
         self.people.write_text(json.dumps(self.document))
         self.games = []
@@ -357,12 +373,6 @@ class ScoreGamesTest(unittest.TestCase):
             path = self.folder / f'{name}.bbplay'
             path.write_bytes(play_bytes(play(rng), map_name))
             self.games.append(path)
-
-    def run_tool(self, *arguments):
-        output, errors = io.StringIO(), io.StringIO()
-        with redirect_stdout(output), redirect_stderr(errors):
-            status = detect.main([str(argument) for argument in arguments])
-        return status, output.getvalue(), errors.getvalue()
 
     def test_mean_and_error_per_map_and_overall(self):
         values = iter([0.6, 0.8, 0.7, 0.9])
@@ -394,7 +404,7 @@ class ScoreGamesTest(unittest.TestCase):
     def test_command(self):
         output = self.folder / 'out.json'
         with mock.patch.object(detect, 'STEPS', 5):
-            status, text, errors = self.run_tool('--people', self.people, '--json', output, *self.games[:2])
+            status, text, errors = run_tool('--people', self.people, '--json', output, *self.games[:2])
         self.assertEqual((status, errors), (0, ''))
         written = json.loads(output.read_text())
         self.assertEqual(written['people'], self.document['digest'])
@@ -405,27 +415,198 @@ class ScoreGamesTest(unittest.TestCase):
         self.assertIn(f'{written["overall"]["movement"]["mean"]:.3f}', text)
 
     def test_command_names_what_is_wrong(self):
-        status, _, errors = self.run_tool('--people', self.people, self.folder / 'missing.bbplay')
+        status, _, errors = run_tool('--people', self.people, self.folder / 'missing.bbplay')
         self.assertEqual(status, 1)
         self.assertIn('missing.bbplay', errors)
 
         elsewhere = self.folder / 'e.bbplay'
         elsewhere.write_bytes(play_bytes(play_rows(1), b'de_elsewhere'))
-        status, _, errors = self.run_tool('--people', self.people, elsewhere)
+        status, _, errors = run_tool('--people', self.people, elsewhere)
         self.assertEqual(status, 1)
         self.assertIn('de_elsewhere', errors)
 
         # A recording of another map must not stand in for this one's people.
         (self.folder / 'de_test-pro1.bbplay').write_bytes(play_bytes(play(np.random.default_rng(1)), b'de_elsewhere'))
-        status, _, errors = self.run_tool('--people', self.people, self.games[0])
+        status, _, errors = run_tool('--people', self.people, self.games[0])
         self.assertEqual(status, 1)
         self.assertIn('de_test-pro1.bbplay', errors)
 
+        # The same recording twice, by its SHA-1 and by its file.
+        test, other = self.document['maps']['de_test'], self.document['maps']['de_other']
+        first = test['pro'][0]
+        for entries, repeat in ((test['pro'], dict(first, bbplay='copy.bbplay')),
+                                (test['public'], dict(first, bbplay='copy.bbplay', sha1=first['sha1'].upper())),
+                                (test['public'], dict(first, bbplay='./' + first['bbplay'], sha1='f' * 40)),
+                                (other['public'], dict(first, bbplay='copy.bbplay'))):
+            entries.append(repeat)
+            self.people.write_text(json.dumps(self.document))
+            status, _, errors = run_tool('--people', self.people, self.games[0])
+            self.assertEqual(status, 1)
+            self.assertIn('twice', errors)
+            entries.pop()
+
         self.document['version'] = 2
         self.people.write_text(json.dumps(self.document))
-        status, _, errors = self.run_tool('--people', self.people, self.games[0])
+        status, _, errors = run_tool('--people', self.people, self.games[0])
         self.assertEqual(status, 1)
         self.assertIn('people.json', errors)
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class PeopleTest(unittest.TestCase):
+    """The list of people, made from folders of play records named by the recordings' SHA-1."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.list = self.folder / 'lists' / 'people.json'
+        for name in ('pro', 'public', 'used', 'lists'):
+            (self.folder / name).mkdir()
+        (self.folder / 'used' / (self.sha1(99) + '.bbtrain')).touch()
+        for number in range(3):
+            self.add('pro', number, 100 * (number + 1))
+            self.add('public', 10 + number, 100 * (number + 1))
+
+    @staticmethod
+    def sha1(number):
+        return f'{number:040x}'
+
+    def path(self, kind, number):
+        return self.folder / kind / f'{self.sha1(number)}.bbplay'
+
+    def add(self, kind, number, rows, map_name=b'de_test'):
+        self.path(kind, number).write_bytes(play_bytes(play_rows(rows), map_name))
+        with (self.folder / kind / 'sources.tsv').open('a', encoding='utf-8') as sources:
+            sources.write(f'{self.sha1(number)}\tevent {number}\n')
+
+    def make(self, *used):
+        return run_tool('people', '--pro', self.folder / 'pro', '--public', self.folder / 'public',
+                        '--used', self.folder / 'used', *used, '--out', self.list)
+
+    def numbers(self, kind, map_name='de_test'):
+        return [int(entry['sha1'], 16) for entry in json.loads(self.list.read_text())['maps'][map_name][kind]]
+
+    def test_lists_every_recording(self):
+        self.add('pro', 3, 50, b'DE_Other')
+        self.add('pro', 4, 60, b'de_other')
+        self.add('public', 13, 50, b'de_other')
+        self.add('public', 14, 60, b'de_other')
+        status, text, errors = self.make()
+        self.assertEqual((status, errors), (0, ''))
+        self.assertIn('de_other', text)
+        document = json.loads(self.list.read_text())
+        self.assertEqual(document['version'], 1)
+        self.assertRegex(document['digest'], '^[0-9a-f]{64}$')
+        self.assertEqual(set(document['maps']), {'de_test', 'de_other'})
+        self.assertEqual(document['maps']['de_test']['pro'][0],
+                         {'sha1': self.sha1(2), 'bbplay': f'../pro/{self.sha1(2)}.bbplay', 'source': 'event 2'})
+        # The detector reads what the command wrote.
+        people = detect.load_people(detect.read_people(self.list), 'de_test')
+        self.assertEqual([len(rows) for rows in people.kinds['public']], [300, 200, 100])
+
+    def test_longest_first(self):
+        # So that the halves, every other recording, hold about as much.
+        self.add('pro', 5, 250)
+        self.assertEqual(self.make()[0], 0)
+        self.assertEqual(self.numbers('pro'), [2, 5, 1, 0])
+
+    def test_refuses_what_a_policy_was_trained_on(self):
+        more = self.folder / 'more'
+        more.mkdir()
+        (self.folder / 'used' / (self.sha1(1) + '.bbtrain')).touch()
+        (more / (self.sha1(12) + '.bbtrain')).touch()
+        status, text, _ = self.make(more)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.numbers('pro'), [2, 0])
+        self.assertEqual(self.numbers('public'), [11, 10])
+        self.assertIn(self.sha1(1), text)
+        self.assertIn(self.sha1(12), text)
+
+    def test_a_folder_that_names_no_recording_is_a_mistake(self):
+        empty = self.folder / 'empty'
+        empty.mkdir()
+        (empty / 'index.tsv').touch()
+        for wrong in (empty, self.folder / 'missing'):
+            status, _, errors = self.make(wrong)
+            self.assertEqual(status, 1)
+            self.assertIn(wrong.name, errors)
+            self.assertFalse(self.list.exists())
+
+    def test_fails_without_both_kinds(self):
+        self.add('pro', 3, 50, b'de_other')
+        self.add('pro', 4, 60, b'de_other')
+        self.add('public', 13, 50, b'de_third')
+        self.add('public', 14, 60, b'de_third')
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn('de_other: 0 recordings of public players', errors)
+        self.assertIn('de_third: 0 recordings of pro players', errors)
+        self.assertNotIn('de_test', errors)
+        self.assertFalse(self.list.exists())
+
+    def test_fails_without_one_for_each_half(self):
+        for number in (11, 12):
+            (self.folder / 'used' / (self.sha1(number) + '.bbtrain')).touch()
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn('de_test: 1 recordings of public players', errors)
+        self.assertFalse(self.list.exists())
+
+    def digest(self):
+        self.assertEqual(self.make()[0], 0)
+        return json.loads(self.list.read_text())['digest']
+
+    def test_digest_tells_sets_apart(self):
+        first = self.digest()
+        self.assertEqual(self.digest(), first)
+        data = bytearray(self.path('public', 11).read_bytes())
+        data[128] ^= 1
+        self.path('public', 11).write_bytes(data)
+        changed = self.digest()
+        self.assertNotEqual(changed, first)
+        self.path('public', 11).unlink()
+        self.assertNotIn(self.digest(), (first, changed))
+
+    def test_digest_tells_kinds_apart(self):
+        # The same files in the same order, but one of them is now a professional's.
+        for kind, number, rows in (('pro', 3, 90), ('pro', 4, 80), ('public', 13, 70), ('public', 14, 60),
+                                   ('public', 15, 50)):
+            self.add(kind, number, rows, b'de_other')
+        first = self.digest()
+        self.path('public', 13).unlink()
+        self.add('pro', 13, 70, b'de_other')
+        self.assertNotEqual(self.digest(), first)
+
+    def test_refuses_a_recording_given_twice(self):
+        self.add('public', 2, 300)
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn(self.sha1(2), errors)
+        self.assertIn('twice', errors)
+        self.assertFalse(self.list.exists())
+
+    def test_refuses_a_file_given_twice(self):
+        self.add('public', 20, 300)
+        self.path('public', 20).unlink()
+        self.path('public', 20).symlink_to(self.path('pro', 2))
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn('twice', errors)
+        self.assertFalse(self.list.exists())
+
+    def test_needs_a_name_and_a_source(self):
+        unnamed = self.folder / 'pro' / 'someone.bbplay'
+        unnamed.write_bytes(play_bytes(play_rows(100)))
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn('someone.bbplay: not named by', errors)
+        unnamed.rename(self.path('pro', 7))
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn(self.sha1(7), errors)
+        self.assertIn('sources.tsv', errors)
+        self.assertFalse(self.list.exists())
 
 
 if __name__ == '__main__':
