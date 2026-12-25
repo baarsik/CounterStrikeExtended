@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import botbrain_train as trainer
@@ -18,7 +19,7 @@ TURN_BIN = trainer.RATE_ZERO_BIN + 7
 
 
 def training_bytes(samples, feature_version=trainer.FEATURE_VERSION,
-                   previous=(trainer.PREVIOUS_ACTION_OFFSET, trainer.PREVIOUS_ACTION_FEATURES)):
+                   previous=(trainer.PREVIOUS_ACTION_OFFSET, trainer.PREVIOUS_ACTION_FEATURES), map_name='room'):
     """A .bbtrain file as demo2snap --train writes it."""
     count = trainer.FEATURE_COUNT
     header = bytearray(trainer.TRAINING_HEADER_BYTES)
@@ -26,7 +27,7 @@ def training_bytes(samples, feature_version=trainer.FEATURE_VERSION,
     struct.pack_into('<7I2fI', header, 8, trainer.TRAINING_VERSION, trainer.TRAINING_HEADER_BYTES, feature_version,
                      count, 2 * count + trainer.TRAINING_LABEL_BYTES, trainer.RATE_BIN_COUNT, len(RATE_EDGES),
                      1.0 / 32.0, 3200.0, trainer.BUTTON_COUNT)
-    header[48:52] = b'room'
+    header[48:48 + len(map_name)] = map_name.encode()
     struct.pack_into(f'<{len(RATE_EDGES)}f', header, 112, *RATE_EDGES)
     struct.pack_into('<2I', header, 112 + 4 * len(RATE_EDGES), *previous)
     return bytes(header) + samples.tobytes()
@@ -47,6 +48,33 @@ def rule_samples(rng, count, episode=0):
     samples['buttons'] = np.where(features[:, 2] > 1.0, 1, 0)
     samples['episode'] = episode
     return samples
+
+
+ROW_DIGIT = 1024  # Half precision holds every whole number up to 2048.
+
+
+def numbered_samples(file_number, count):
+    """Samples that say in their features which file and row they are."""
+    samples = np.zeros(count, trainer.sample_dtype(trainer.FEATURE_COUNT))
+    rows = np.arange(count)
+    samples['features'][:, 0] = file_number
+    samples['features'][:, 1] = rows // ROW_DIGIT
+    samples['features'][:, 2] = rows % ROW_DIGIT
+    return samples
+
+
+def rows_of(features):
+    """(file number, row) of numbered samples, one row each."""
+    numbers = features[:, :3].astype(np.int64)
+    return np.stack([numbers[:, 0], numbers[:, 1] * ROW_DIGIT + numbers[:, 2]], axis=1)
+
+
+def write_maps(directory, maps):
+    """One file of numbered samples for each (map name, sample count)."""
+    for number, (map_name, count) in enumerate(maps):
+        Path(directory, f'{number}.bbtrain').write_bytes(
+            training_bytes(numbered_samples(number, count), map_name=map_name))
+    return trainer.open_files([directory], log=lambda message: None)
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')
@@ -256,6 +284,133 @@ class TrainerTest(unittest.TestCase):
                 self.assertEqual(len(features), len(labels['yaw_bin']))
                 seen.append(features[:, 0])
             np.testing.assert_array_equal(np.sort(np.concatenate(seen)), np.sort(samples['features'][:, 0]))
+
+    def test_batches_without_draws_keep_their_order(self):
+        """The order and the use of the generator before maps could be balanced."""
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
+                mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 4):
+            files = write_maps(directory, [('a', 200), ('b', 70)])
+            blocks = trainer.file_blocks(files, [0, 1])
+            # Shuffling throws some draws away, which can hide a draw too many: several seeds.
+            for seed in range(8):
+                rng, reference = np.random.default_rng(seed), np.random.default_rng(seed)
+                order = [blocks[index] for index in reference.permutation(len(blocks))]
+                expected = []
+                for group in range(0, len(order), 4):
+                    rows = np.concatenate([[(index, row) for row in range(start, stop)]
+                                           for index, start, stop in order[group:group + 4]])
+                    expected.append(rows[reference.permutation(len(rows))])
+                seen = [rows_of(features) for features, _ in trainer.batches(files, blocks, 10, rng)]
+                np.testing.assert_array_equal(np.concatenate(seen), np.concatenate(expected))
+                self.assertEqual(rng.random(), reference.random())
+
+    def test_balanced_maps_get_their_shares(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # A quarter of the largest map's time doubles the rate; a 64th would
+            # make it eight times as high, and four is the limit.
+            counts = [6400, 1600, 100]
+            files = write_maps(directory, zip(['large', 'middle', 'small'], counts))
+            blocks = trainer.file_blocks(files, range(3))
+            messages = []
+            draws = trainer.balance_blocks(files, blocks, log=messages.append)
+            epoch = sum(counts)
+            scale = epoch / (6400 + 2 * 1600 + 4 * 100)
+            np.testing.assert_allclose([draws[blocks.index((index, 0, min(count, trainer.BLOCK_ROWS)))]
+                                        for index, count in enumerate(counts)], [scale, 2 * scale, 4 * scale])
+            for name, before, after in (('large', '79.0', '64.0'), ('middle', '19.8', '32.0'), ('small', '1.2', '4.0')):
+                line = next(message for message in messages if name in message)
+                self.assertRegex(line, rf'\b{before} %.*\b{after} %')
+
+            rng = np.random.default_rng(5)
+            drawn = [np.zeros(count) for count in counts]
+            epochs = 40
+            for _ in range(epochs):
+                rows = np.concatenate([rows_of(features)
+                                       for features, _ in trainer.batches(files, blocks, 1000, rng, draws)])
+                # An epoch keeps its size, and each map its share of it.
+                self.assertEqual(len(rows), epoch)
+                for index, share in enumerate((0.64, 0.32, 0.04)):
+                    times = np.bincount(rows[rows[:, 0] == index, 1], minlength=counts[index])
+                    self.assertLessEqual(abs(times.sum() - share * epoch), 1)
+                    # Evenly within a recording: counts differ by one at most.
+                    self.assertLessEqual(times.max() - times.min(), 1)
+                    drawn[index] += times
+            for index, factor in enumerate((1, 2, 4)):
+                tenths = [part.mean() / epochs for part in np.array_split(drawn[index], 10)]
+                np.testing.assert_allclose(tenths, factor * scale, rtol=0.06)
+
+    def test_balanced_copies_lie_in_different_buffers(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
+                mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 4):
+            files = write_maps(directory, [('large', 3200), ('small', 150), ('other', 40)])
+            blocks = trainer.file_blocks(files, range(3))
+            draws = trainer.balance_blocks(files, blocks, log=lambda message: None)
+            self.assertGreater(max(draws), 3.0)
+            rng = np.random.default_rng(8)
+            for _ in range(20):
+                # One batch is one buffer here.
+                for features, _ in trainer.batches(files, blocks, 16 * 4, rng, draws):
+                    rows = rows_of(features)
+                    self.assertEqual(len(np.unique(rows, axis=0)), len(rows))
+
+    def test_names_of_one_map_count_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = write_maps(directory, [('de_big', 1600), ('DE_big', 1600), ('mill_a', 100), ('mill_b', 100),
+                                           ('Mill_C', 200), ('yard', 400)])
+            blocks = trainer.file_blocks(files, range(6))
+            draws = trainer.balance_blocks(files, blocks, same_maps=[('MILL_a', 'mill_b'), ('mill_c', 'mill_a')],
+                                           log=lambda message: None)
+            # Spelling never makes another map, and the three mills hold as much as the yard.
+            np.testing.assert_allclose(np.array(draws) / draws[0], [1, 1, 8 ** 0.5, 8 ** 0.5, 8 ** 0.5, 8 ** 0.5])
+            with self.assertRaisesRegex(ValueError, 'mil_b'):
+                trainer.balance_blocks(files, blocks, same_maps=[('mill_a', 'mil_b')], log=lambda message: None)
+
+    def test_balance_option_changes_training_only(self):
+        rng = np.random.default_rng(12)
+        with tempfile.TemporaryDirectory() as directory:
+            train_folder = Path(directory, 'train')
+            valid_folder = Path(directory, 'valid')
+            train_folder.mkdir()
+            valid_folder.mkdir()
+            for name, count in (('large', 800), ('small', 50)):
+                Path(train_folder, f'{name}.bbtrain').write_bytes(
+                    training_bytes(rule_samples(rng, count), map_name=name))
+            # The validation files' time counts for no map.
+            Path(valid_folder, 'held.bbtrain').write_bytes(training_bytes(rule_samples(rng, 900), map_name='small'))
+
+            def run(*options):
+                output = Path(directory, 'policy.bbmodel')
+                messages = io.StringIO()
+                with redirect_stdout(messages):
+                    self.assertEqual(trainer.main(['--output', str(output), '--epochs', '2', '--hidden', '8', *options,
+                                                   '--validation-inputs', str(valid_folder), '--',
+                                                   str(train_folder)]), 0)
+                return messages.getvalue(), output.read_bytes()
+
+            plain, plain_model = run()
+            balanced, balanced_model = run('--balance-maps')
+            self.assertNotIn('small', plain)
+            self.assertRegex(balanced, r'small .*\b5\.9 %.*\b20\.0 %')
+            self.assertLess(balanced.index('20.0 %'), balanced.index('epoch 1'))
+            self.assertNotEqual(plain_model, balanced_model)
+
+            def prior(text):
+                return next(line for line in text.splitlines() if line.startswith('prior only'))
+
+            self.assertEqual(prior(plain), prior(balanced))
+            # The last improvement's validation loss is the plain loss of the held file.
+            network, standardize = trainer.read_model(Path(directory, 'policy.bbmodel'))
+            files = trainer.open_files([valid_folder], log=lambda message: None)
+            held = trainer.evaluate(network, standardize, files, trainer.file_blocks(files, [0]))
+            self.assertIn(f'validation {trainer.describe(held)}', balanced)
+
+            self.assertRegex(run('--balance-maps', '--same-map', 'large=small')[0], r'large=small .*\b100\.0 %')
+            for options in (['--same-map', 'large=small'], ['--balance-maps', '--same-map', 'large']):
+                with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                    run(*options)
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                trainer.main(['--evaluate', str(Path(directory, 'policy.bbmodel')), '--balance-maps',
+                              str(valid_folder)])
 
 
 if __name__ == '__main__':

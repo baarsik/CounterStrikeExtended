@@ -2251,6 +2251,35 @@ file. The learning rate halves after every `--decay-patience` checks in a row
 without improvement (2), since one check can be worse by chance, and
 `--patience` of them in a row (6) end training with the best weights. Ctrl-C
 does the same.
+
+Most recordings come from a few maps. `--balance-maps` lets the others count
+more: a map with h hours of training samples counts as √h, but a recording is
+drawn at most four times as often as one of the largest map, so that a few
+recordings are not learned by heart. The share of every map with and without
+the option is printed before training starts.
+
+```sh
+python3 tools/botbrain_train.py --balance-maps --same-map de_cpl_mill=de_clan1_mill --output policy.bbmodel \
+    --validation-inputs valid/ -- train/
+```
+
+- An epoch still draws as many samples as there are, so `--check-every`,
+  `--patience` and the learning rate's schedule mean what they mean without
+  the option. It is no longer one pass over the data: a sample of a large map
+  comes less than once an epoch on average, one of a small map up to four
+  times, and within a map all samples come equally often. Copies of a sample
+  lie at least a quarter of an epoch apart, so they share a shuffle buffer
+  only when the training set is no larger than a few buffers (131,072 samples
+  each).
+- Only the drawing of training samples changes. Validation and `--evaluate`
+  losses, the standardization and the starting biases are not weighted, so
+  runs with and without the option can be compared by their validation losses.
+  Their training losses cannot: those are of the samples drawn.
+- Training files hold the name of their map, not its checksum. Names that
+  differ only in upper and lower case are one map, and so are versions of a
+  map under one name. `--same-map` joins two other names of one map; it may be
+  repeated, and a name that no training file has is an error.
+
 A non-finite loss stops training with an error. Features that never change in
 training get no weight at all, so values the training set never showed cannot
 push a model around. Samples stream from the memory-mapped files in shuffled

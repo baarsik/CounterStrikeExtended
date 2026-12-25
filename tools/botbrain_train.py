@@ -68,6 +68,11 @@ MIN_FILES_FOR_FILE_SPLIT = 5
 # blocks drawn in random order: about 100 MB, whatever the corpus size.
 BLOCK_ROWS = 4096
 SHUFFLE_BLOCKS = 32
+# With balanced maps, a recording is drawn at most this many times as often as
+# one of the map with the most samples: a few recordings must not be learned
+# by heart.
+MAX_MAP_RATE = 4.0
+SECONDS_PER_HOUR = 3600.0
 LOSS_PARTS = ('yaw', 'pitch', 'keys', 'flags')
 
 
@@ -220,13 +225,81 @@ def labels_of(samples):
     return labels
 
 
-def batches(files, blocks, batch, rng=None):
+def map_places(files, same_maps=()):
+    """The place each file was recorded at: its map's name in lower case, since
+    recordings spell one map in several ways. The pairs of names in same_maps
+    are one place, named after all of them."""
+    names = [training.map_name.lower() for training in files]
+    places = {name: {name} for name in names}
+    for pair in same_maps:
+        first, second = (name.lower() for name in pair)
+        for name in (first, second):
+            if name not in places:
+                raise ValueError(f'no training file is from the map {name}; there are: {", ".join(sorted(places))}')
+        joined = places[first] | places[second]
+        places.update(dict.fromkeys(joined, joined))
+    return ['='.join(sorted(places[name])) for name in names]
+
+
+def balance_blocks(files, blocks, same_maps=(), log=print):
+    """How many times an epoch draws each sample of each block so that a map
+    with h hours of samples counts as the square root of h, but no recording
+    more than MAX_MAP_RATE times as much as one of the largest map. An epoch
+    keeps its size: samples of large maps are drawn less than once. Logs the
+    share of every map."""
+    indices = sorted({index for index, _, _ in blocks})
+    place_of = dict(zip(indices, map_places([files[index] for index in indices], same_maps)))
+    rows = dict.fromkeys(place_of.values(), 0)
+    for index, start, stop in blocks:
+        rows[place_of[index]] += stop - start
+    largest = max(rows.values())
+    rates = {place: min(MAX_MAP_RATE, math.sqrt(largest / count)) for place, count in rows.items()}
+    epoch = sum(rows.values())
+    scale = epoch / sum(rates[place] * count for place, count in rows.items())
+    draws = {place: rate * scale for place, rate in rates.items()}
+
+    log(f'balanced maps: an epoch draws {epoch} samples, as many as there are')
+    width = max(map(len, rows))
+    for place, count in sorted(rows.items(), key=lambda item: -item[1]):
+        log(f'  {place:{width}} {count * DECISION_SECONDS / SECONDS_PER_HOUR:7.2f} h, '
+            f'share {100.0 * count / epoch:5.1f} % -> {100.0 * draws[place] * count / epoch:5.1f} %, '
+            f'each sample {draws[place]:.2f} times an epoch')
+    return [draws[place_of[index]] for index, _, _ in blocks]
+
+
+def balanced_order(blocks, draws, rng):
+    """The parts of one epoch in random order: (file index, first row, end row),
+    followed by a number of samples when only so many of the block are drawn.
+    A block drawn 2.3 times comes twice whole and once with 0.3 of its samples,
+    a third of an epoch apart, so copies of a sample do not meet in a buffer
+    unless the epoch has only a few buffers."""
+    rows = np.array([stop - start for _, start, stop in blocks])
+    whole = np.floor(draws).astype(np.int64)
+    # Rounding the running sum rather than each block keeps the shares exact.
+    ends = np.rint(np.cumsum(rows * (draws - whole))).astype(np.int64)
+    partial = np.minimum(np.diff(ends, prepend=0), rows)
+    copies = whole + (partial > 0)
+    parts = np.repeat(np.arange(len(blocks)), copies)
+    copy = np.arange(len(parts)) - np.repeat(np.cumsum(copies) - copies, copies)
+    position = (rng.random(len(blocks))[parts] + copy / copies[parts]) % 1.0
+    return [blocks[parts[part]] + (() if copy[part] < whole[parts[part]] else (partial[parts[part]],))
+            for part in np.argsort(position)]
+
+
+def batches(files, blocks, batch, rng=None, draws=None):
     """Yields (half-precision features, labels) batches of the blocks, in
-    order, or shuffled when rng is given."""
-    order = [blocks[index] for index in rng.permutation(len(blocks))] if rng is not None else blocks
+    order, or shuffled when rng is given. With draws, from balance_blocks, the
+    samples of each block come that many times on average."""
+    def read(index, start, stop, count=None):
+        samples = np.asarray(files[index].samples[start:stop])
+        return samples if count is None else samples[rng.choice(len(samples), count, replace=False)]
+
+    if draws is not None:
+        order = balanced_order(blocks, draws, rng)
+    else:
+        order = [blocks[index] for index in rng.permutation(len(blocks))] if rng is not None else blocks
     for group in range(0, len(order), SHUFFLE_BLOCKS):
-        samples = np.concatenate([np.asarray(files[index].samples[start:stop])
-                                  for index, start, stop in order[group:group + SHUFFLE_BLOCKS]])
+        samples = np.concatenate([read(*part) for part in order[group:group + SHUFFLE_BLOCKS]])
         if rng is not None:
             samples = samples[rng.permutation(len(samples))]
         for start in range(0, len(samples), batch):
@@ -391,18 +464,22 @@ def report(network, standardize, files, blocks):
 
 
 def train(files, hidden, epochs, batch, learning_rate, validation, previous_dropout, patience, seed,
-          check_every=2_000_000, save=None, log=print, held_files=None, decay_patience=2):
+          check_every=2_000_000, save=None, log=print, held_files=None, decay_patience=2,
+          balance_maps=False, same_maps=()):
     """Trains with Adam, checking validation every check_every samples and at
     the end of every epoch. The learning rate halves after every decay_patience
     checks in a row without improvement, and training stops after patience of
     them; save(network, standardize) receives every improvement. Ctrl-C stops
-    training and keeps the best weights."""
+    training and keeps the best weights. With balance_maps, small maps are
+    drawn more often (balance_blocks); validation, the standardization and the
+    starting biases stay as they are without it."""
     rng = np.random.default_rng(seed)
     train_blocks, held_blocks = split_blocks(files, validation, log, held_files)
     train_count = block_rows(train_blocks)
     if train_count == 0:
         raise ValueError('no training samples')
     log(f'{train_count} training and {block_rows(held_blocks)} validation samples from {len(files)} file(s)')
+    draws = balance_blocks(files, train_blocks, same_maps, log) if balance_maps else None
 
     standardize = Standardizer.fit(files, train_blocks)
     network = Network([FEATURE_COUNT, *hidden, OUTPUT_COUNT], rng)
@@ -468,7 +545,7 @@ def train(files, hidden, epochs, batch, learning_rate, validation, previous_drop
         for epoch in range(epochs):
             if not running:
                 break
-            for features, labels in batches(files, train_blocks, batch, rng):
+            for features, labels in batches(files, train_blocks, batch, rng, draws):
                 raw = features.astype(np.float32)
                 if previous_dropout > 0.0:
                     raw[rng.random(len(raw)) < previous_dropout, PREVIOUS] = 0.0
@@ -577,6 +654,10 @@ def main(argv=None):
                         help='checks in a row without improvement before each halving of the learning rate')
     parser.add_argument('--check-every', type=int, default=2_000_000,
                         help='training samples between validation checks (and at every epoch end)')
+    parser.add_argument('--balance-maps', action='store_true',
+                        help='draw samples of small maps more often, by the square root of each map\'s time')
+    parser.add_argument('--same-map', action='append', default=[], metavar='NAME=NAME',
+                        help='two names of one map, which count together in --balance-maps; may be repeated')
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if np is None:
@@ -590,6 +671,13 @@ def main(argv=None):
         parser.error('--patience and --decay-patience must be positive')
     if args.evaluate and args.validation_inputs:
         parser.error('--validation-inputs is for training')
+    if args.evaluate and args.balance_maps:
+        parser.error('--balance-maps is for training')
+    if args.same_map and not args.balance_maps:
+        parser.error('--same-map needs --balance-maps')
+    same_maps = [names.split('=') for names in args.same_map]
+    if not all(len(pair) == 2 and all(pair) for pair in same_maps):
+        parser.error('--same-map takes two names, as in de_one=de_two')
     # Training files come first, so a validation file with the same contents as
     # a training file is the one skipped as a duplicate. Paths compare as given:
     # links to one file from both sides must not move the training copy.
@@ -622,7 +710,8 @@ def main(argv=None):
     network, standardize, reference = train(files, args.hidden, args.epochs, args.batch, args.learning_rate,
                                             args.validation, args.previous_dropout, args.patience, args.seed,
                                             check_every=args.check_every, save=save, held_files=held_files,
-                                            decay_patience=args.decay_patience)
+                                            decay_patience=args.decay_patience, balance_maps=args.balance_maps,
+                                            same_maps=same_maps)
     write_model(args.output, network, standardize, reference)
     print(f'wrote {args.output}')
     return 0
