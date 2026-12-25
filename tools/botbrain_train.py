@@ -228,15 +228,13 @@ def labels_of(samples):
 def map_places(files, same_maps=()):
     """The place each file was recorded at: its map's name in lower case, since
     recordings spell one map in several ways. The pairs of names in same_maps
-    are one place, named after all of them."""
+    are one place, named after all of them, whether or not a file has them:
+    all recordings of a name may be held out."""
     names = [training.map_name.lower() for training in files]
     places = {name: {name} for name in names}
     for pair in same_maps:
         first, second = (name.lower() for name in pair)
-        for name in (first, second):
-            if name not in places:
-                raise ValueError(f'no training file is from the map {name}; there are: {", ".join(sorted(places))}')
-        joined = places[first] | places[second]
+        joined = places.get(first, {first}) | places.get(second, {second})
         places.update(dict.fromkeys(joined, joined))
     return ['='.join(sorted(places[name])) for name in names]
 
@@ -245,7 +243,7 @@ def balance_blocks(files, blocks, same_maps=(), log=print):
     """How many times an epoch draws each sample of each block so that a map
     with h hours of samples counts as the square root of h, but no recording
     more than MAX_MAP_RATE times as much as one of the largest map. An epoch
-    keeps its size: samples of large maps are drawn less than once. Logs the
+    keeps its size: samples of the largest maps are drawn less than once. Logs the
     share of every map."""
     indices = sorted({index for index, _, _ in blocks})
     place_of = dict(zip(indices, map_places([files[index] for index in indices], same_maps)))
@@ -275,8 +273,11 @@ def balanced_order(blocks, draws, rng):
     unless the epoch has only a few buffers."""
     rows = np.array([stop - start for _, start, stop in blocks])
     whole = np.floor(draws).astype(np.int64)
-    # Rounding the running sum rather than each block keeps the shares exact.
-    ends = np.rint(np.cumsum(rows * (draws - whole))).astype(np.int64)
+    # Rounding the running sum rather than each block keeps the size of the
+    # epoch, and the random offset gives every block its draws on average. The
+    # sum ends at a whole number but for float errors, about 1e-5 at 1e8 samples.
+    sums = np.round(np.cumsum(rows * (draws - whole)), 3)
+    ends = np.minimum(np.floor(sums + rng.random()), sums[-1]).astype(np.int64)
     partial = np.minimum(np.diff(ends, prepend=0), rows)
     copies = whole + (partial > 0)
     parts = np.repeat(np.arange(len(blocks)), copies)
@@ -675,9 +676,16 @@ def main(argv=None):
         parser.error('--balance-maps is for training')
     if args.same_map and not args.balance_maps:
         parser.error('--same-map needs --balance-maps')
-    same_maps = [names.split('=') for names in args.same_map]
+    same_maps = [[name.strip().lower() for name in names.split('=')] for names in args.same_map]
     if not all(len(pair) == 2 and all(pair) for pair in same_maps):
         parser.error('--same-map takes two names, as in de_one=de_two')
+    if same_maps:
+        # The headers alone: reading all files, as open_files does, takes minutes.
+        known = {TrainingFile(path).map_name.lower()
+                 for path in expand_paths(args.inputs + (args.validation_inputs or []))}
+        unknown = sorted({name for pair in same_maps for name in pair} - known)
+        if unknown:
+            parser.error(f'--same-map: no file is from {", ".join(unknown)}; there are {", ".join(sorted(known))}')
     # Training files come first, so a validation file with the same contents as
     # a training file is the one skipped as a duplicate. Paths compare as given:
     # links to one file from both sides must not move the training copy.

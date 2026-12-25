@@ -2265,12 +2265,12 @@ python3 tools/botbrain_train.py --balance-maps --same-map de_cpl_mill=de_clan1_m
 
 - An epoch still draws as many samples as there are, so `--check-every`,
   `--patience` and the learning rate's schedule mean what they mean without
-  the option. It is no longer one pass over the data: a sample of a large map
-  comes less than once an epoch on average, one of a small map up to four
-  times, and within a map all samples come equally often. Copies of a sample
-  lie at least a quarter of an epoch apart, so they share a shuffle buffer
-  only when the training set is no larger than a few buffers (131,072 samples
-  each).
+  the option. It is no longer one pass over the data: a sample of the largest
+  map comes less than once an epoch on average, one of a small map up to four
+  times, and over the epochs all samples of a map come equally often. Copies
+  of a sample lie about a quarter of an epoch or more apart, so they share a
+  shuffle buffer only when the training set is no larger than a few buffers
+  (131,072 samples each).
 - Only the drawing of training samples changes. Validation and `--evaluate`
   losses, the standardization and the starting biases are not weighted, so
   runs with and without the option can be compared by their validation losses.
@@ -2278,7 +2278,7 @@ python3 tools/botbrain_train.py --balance-maps --same-map de_cpl_mill=de_clan1_m
 - Training files hold the name of their map, not its checksum. Names that
   differ only in upper and lower case are one map, and so are versions of a
   map under one name. `--same-map` joins two other names of one map; it may be
-  repeated, and a name that no training file has is an error.
+  repeated, and a name that no training or validation file has is an error.
 
 A non-finite loss stops training with an error. Features that never change in
 training get no weight at all, so values the training set never showed cannot

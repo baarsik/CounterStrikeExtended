@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -304,6 +305,33 @@ class TrainerTest(unittest.TestCase):
                 np.testing.assert_array_equal(np.concatenate(seen), np.concatenate(expected))
                 self.assertEqual(rng.random(), reference.random())
 
+    def test_training_without_balance_leaves_the_generator_alone(self):
+        original = trainer.batches
+        with tempfile.TemporaryDirectory() as directory:
+            for index in range(5):
+                Path(directory, f'{index}.bbtrain').write_bytes(
+                    training_bytes(rule_samples(np.random.default_rng(index), 60)))
+            files = trainer.open_files([directory], log=lambda message: None)
+            for seed in range(3):
+                states = []
+
+                def spy(files, blocks, batch, rng=None, *others):
+                    if rng is not None:
+                        states.append(rng.bit_generator.state)
+                    return original(files, blocks, batch, rng, *others)
+
+                with mock.patch.object(trainer, 'batches', spy):
+                    # Without a learning rate the weights stay as they were drawn.
+                    network, _, _ = trainer.train(files, hidden=[8], epochs=1, batch=64, learning_rate=0.0,
+                                                  validation=0.2, previous_dropout=0.3, patience=1, seed=seed,
+                                                  log=lambda message: None)
+                reference = np.random.default_rng(seed)
+                drawn = trainer.Network([trainer.FEATURE_COUNT, 8, trainer.OUTPUT_COUNT], reference)
+                trainer.Network([trainer.FEATURE_COUNT, trainer.OUTPUT_COUNT], reference)  # The prior's.
+                for weights, expected in zip(network.weights, drawn.weights):
+                    np.testing.assert_array_equal(weights, expected)
+                self.assertEqual(states, [reference.bit_generator.state])
+
     def test_balanced_maps_get_their_shares(self):
         with tempfile.TemporaryDirectory() as directory:
             # A quarter of the largest map's time doubles the rate; a 64th would
@@ -311,15 +339,11 @@ class TrainerTest(unittest.TestCase):
             counts = [6400, 1600, 100]
             files = write_maps(directory, zip(['large', 'middle', 'small'], counts))
             blocks = trainer.file_blocks(files, range(3))
-            messages = []
-            draws = trainer.balance_blocks(files, blocks, log=messages.append)
+            draws = trainer.balance_blocks(files, blocks, log=lambda message: None)
             epoch = sum(counts)
             scale = epoch / (6400 + 2 * 1600 + 4 * 100)
             np.testing.assert_allclose([draws[blocks.index((index, 0, min(count, trainer.BLOCK_ROWS)))]
                                         for index, count in enumerate(counts)], [scale, 2 * scale, 4 * scale])
-            for name, before, after in (('large', '79.0', '64.0'), ('middle', '19.8', '32.0'), ('small', '1.2', '4.0')):
-                line = next(message for message in messages if name in message)
-                self.assertRegex(line, rf'\b{before} %.*\b{after} %')
 
             rng = np.random.default_rng(5)
             drawn = [np.zeros(count) for count in counts]
@@ -338,6 +362,59 @@ class TrainerTest(unittest.TestCase):
             for index, factor in enumerate((1, 2, 4)):
                 tenths = [part.mean() / epochs for part in np.array_split(drawn[index], 10)]
                 np.testing.assert_allclose(tenths, factor * scale, rtol=0.06)
+
+    def test_shares_are_printed(self):
+        hour = round(3600 / trainer.DECISION_SECONDS)
+        files = [SimpleNamespace(map_name=name, count=hours * hour)
+                 for name, hours in (('small', 1), ('large', 64), ('middle', 16))]
+        messages = []
+        trainer.balance_blocks(files, trainer.file_blocks(files, range(3)), log=messages.append)
+        self.assertEqual(messages, [
+            f'balanced maps: an epoch draws {81 * hour} samples, as many as there are',
+            '  large    64.00 h, share  79.0 % ->  64.0 %, each sample 0.81 times an epoch',
+            '  middle   16.00 h, share  19.8 % ->  32.0 %, each sample 1.62 times an epoch',
+            '  small     1.00 h, share   1.2 % ->   4.0 %, each sample 3.24 times an epoch'])
+
+    def test_balanced_buffers_mix_the_files(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
+                mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 20):
+            files = write_maps(directory, [('large', 640)] * 10 + [('small', 160)])
+            blocks = trainer.file_blocks(files, range(11))
+            draws = trainer.balance_blocks(files, blocks, log=lambda message: None)
+            order = trainer.balanced_order(blocks, np.array(draws), np.random.default_rng(9))
+            # Ten files in file order would leave one or two of them in each buffer.
+            for start in range(0, len(order) - 20, 20):
+                buffer = {part[0] for part in order[start:start + 20]}
+                self.assertGreaterEqual(len(buffer - {10}), 5, start)
+
+    def test_every_block_gets_its_draws_over_the_epochs(self):
+        blocks = [(index, 0, count) for index, count in enumerate([1, 3, 2, 1, 5] * 8)]
+        rows = np.array([stop for _, _, stop in blocks])
+        # As balance_blocks gives them: the draws of one epoch add up to all samples.
+        draws = np.where(np.arange(len(blocks)) % 2, 2.3, 0.7)
+        draws *= rows.sum() / (rows * draws).sum()
+        rng = np.random.default_rng(10)
+        drawn = np.zeros(len(blocks))
+        epochs = 3000
+        for _ in range(epochs):
+            order = trainer.balanced_order(blocks, draws, rng)
+            counts = [part[3] if len(part) > 3 else part[2] for part in order]
+            self.assertEqual(sum(counts), rows.sum())
+            np.add.at(drawn, [part[0] for part in order], counts)
+        np.testing.assert_allclose(drawn / epochs, rows * draws, atol=0.05)
+
+    def test_a_large_epoch_keeps_its_size(self):
+        """Running sums of many blocks are not whole numbers; the epoch is, whatever is drawn."""
+        rng = np.random.default_rng(11)
+        files = [SimpleNamespace(map_name=f'map{min(index // 100, 20)}', count=int(count))
+                 for index, count in enumerate(rng.integers(5000, 50000, 2600))]
+        blocks = trainer.file_blocks(files, range(len(files)))
+        draws = np.array(trainer.balance_blocks(files, blocks, log=lambda message: None))
+        for offset in (0.0, 0.5, np.nextafter(1.0, 0.0)):
+            fixed = SimpleNamespace(random=lambda count=None: offset if count is None else np.zeros(count))
+            order = trainer.balanced_order(blocks, draws, fixed)
+            self.assertEqual(sum(part[3] if len(part) > 3 else part[2] - part[1] for part in order),
+                             trainer.block_rows(blocks))
 
     def test_balanced_copies_lie_in_different_buffers(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
@@ -362,8 +439,10 @@ class TrainerTest(unittest.TestCase):
                                            log=lambda message: None)
             # Spelling never makes another map, and the three mills hold as much as the yard.
             np.testing.assert_allclose(np.array(draws) / draws[0], [1, 1, 8 ** 0.5, 8 ** 0.5, 8 ** 0.5, 8 ** 0.5])
-            with self.assertRaisesRegex(ValueError, 'mil_b'):
-                trainer.balance_blocks(files, blocks, same_maps=[('mill_a', 'mil_b')], log=lambda message: None)
+            # A name between two others joins them, also when all its recordings validate.
+            draws = trainer.balance_blocks(files, blocks, same_maps=[('mill_a', 'held'), ('held', 'yard')],
+                                           log=lambda message: None)
+            np.testing.assert_allclose(np.array(draws)[[2, 5]] / draws[0], [(3200 / 500) ** 0.5] * 2)
 
     def test_balance_option_changes_training_only(self):
         rng = np.random.default_rng(12)
@@ -405,9 +484,21 @@ class TrainerTest(unittest.TestCase):
             self.assertIn(f'validation {trainer.describe(held)}', balanced)
 
             self.assertRegex(run('--balance-maps', '--same-map', 'large=small')[0], r'large=small .*\b100\.0 %')
-            for options in (['--same-map', 'large=small'], ['--balance-maps', '--same-map', 'large']):
-                with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            self.assertRegex(run('--balance-maps', '--same-map', ' Large = small ')[0], r'large=small .*\b100\.0 %')
+            # A name that only validation files have is no mistake.
+            Path(valid_folder, 'other.bbtrain').write_bytes(training_bytes(rule_samples(rng, 30), map_name='other'))
+            self.assertRegex(run('--balance-maps', '--same-map', 'small=other')[0], r'small .*\b20\.0 %')
+
+            for options, message in ((['--same-map', 'large=small'], 'needs --balance-maps'),
+                                     (['--balance-maps', '--same-map', 'large'], 'takes two names'),
+                                     (['--balance-maps', '--same-map', 'large= '], 'takes two names'),
+                                     (['--balance-maps', '--same-map', 'large=smal'], 'smal.*large, other, small')):
+                errors = io.StringIO()
+                # Mistakes are told before all the files are read.
+                with self.assertRaises(SystemExit), redirect_stderr(errors), \
+                        mock.patch.object(trainer.TrainingFile, 'digest', side_effect=AssertionError('read a file')):
                     run(*options)
+                self.assertRegex(errors.getvalue(), message)
             with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 trainer.main(['--evaluate', str(Path(directory, 'policy.bbmodel')), '--balance-maps',
                               str(valid_folder)])
