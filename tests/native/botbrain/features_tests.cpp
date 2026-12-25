@@ -1000,6 +1000,17 @@ void TestBlindLookout() {
     CHECK(!looksAt(SecondFlashTime, true));
     CHECK(!looksAt(SecondSightTime, false));
     bb_route_destroy(route);
+
+    // Nor does a place count that the host did not turn the bot to, however
+    // long ago it was picked.
+    route = nullptr;
+    CHECK(bb_route_create(world, &route) == BB_OK);
+    CHECK(looksAt(LookTime, false));
+    bb_route_rest_lookout(route);
+    CHECK(looksAt(SightTime, false));
+    CHECK(!looksAt(CheckedTime, false));
+    bb_route_destroy(route);
+    bb_route_rest_lookout(nullptr);
     bb_world_destroy(world);
 }
 

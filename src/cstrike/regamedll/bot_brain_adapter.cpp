@@ -14,6 +14,7 @@
 #include "bot_brain_grenades.h"
 #include "bot_brain_nav.h"
 #include "bot_brain_senses.h"
+#include "bot_brain_turn.h"
 #include "bot_brain_watch.h"
 #include "bot_brain_weapons.h"
 
@@ -151,8 +152,13 @@ struct BrainSlot {
     float zbotMoveSeconds = 0.0f;
     // A stalled bot is moved on along its route rather than by ZBot.
     bool routeMoves = false;
-    // Turning from a wall to the lookout's point.
+    // Turning from a wall to a point its lookout gave, until it looks at it, and
+    // whether WatchAngles had its say in the bot's last command.
     bool watching = false;
+    Vector watchPoint;
+    bool lookedOut = false;
+    // What turned the view of late, for the rules that turn it.
+    cse::botbrain_turn::TurnLimit turnLimit;
     // When the bot began to wait for its team before a retake, or -1, and
     // whether it waits now, for its team or for hostages that follow it.
     float retakeSince = -1.0f;
@@ -625,12 +631,16 @@ float EaseTurn(float from, float to, float seconds) {
 // in, as players flick to an angle and settle on it, and then the policy
 // looks again. Turned whenever no enemy was in sight, bots placed their
 // crosshair worse than the policy did. team is what the bot's team knows,
-// or null. A blind bot is not turned.
+// or null. A blind bot is not turned. It turns to one point before the lookout
+// picks another: picking on the way there, usually farther round the same way,
+// chained turns until the bot had gone all the way round. For that too it leaves
+// alone what would take the view past its TurnLimit.
 // Returns the parts of the command replaced.
 uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *players, uint32_t count, uint32_t self,
     const bb_coordinator *team, float seconds, usercmd_t &cmd) {
     constexpr float QuietSeconds = 1.0f;
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
+    slot.lookedOut = true;
     if (cv_bot_brain_lookout.value == 0.0f || slot.route == nullptr || !slot.hasView
         || (slot.routeResult.flags & (BB_ROUTE_AIM | BB_ROUTE_LOOK)) != 0 || bot->IsAttacking()
         || bot->GetTimeSinceLastSawEnemy() < QuietSeconds || bot->IsUsingKnife() || bot->IsOnLadder()
@@ -650,19 +660,27 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
         if (trace.flFraction >= 1.0f) {
             return 0;
         }
+
+        bb_vec3 point {};
+        if (bb_route_lookout(slot.route, players, count, self, team, gpGlobals->time, &point) == 0) {
+            return 0;
+        }
+
+        slot.watchPoint = Vector(point.x, point.y, point.z);
     }
 
-    bb_vec3 point {};
-    if (bb_route_lookout(slot.route, players, count, self, team, gpGlobals->time, &point) == 0) {
-        slot.watching = false;
-        return 0;
-    }
-
-    const Vector toward = Vector(point.x, point.y, point.z) - eye;
+    const Vector toward = slot.watchPoint - eye;
     const float flat = toward.Make2D().Length();
     const float wantYaw = std::atan2(toward.y, toward.x) * RadiansToDegrees;
     // A positive pitch looks down.
     const float wantPitch = -std::atan2(toward.z, flat) * RadiansToDegrees;
+    if (!slot.turnLimit.Allows(gpGlobals->time, static_cast<float>(NormalizeAngle(wantYaw - slot.view.y)))) {
+        // It has not looked there, so the place must not count as checked.
+        bb_route_rest_lookout(slot.route);
+        slot.watching = false;
+        return 0;
+    }
+
     const Vector angles(EaseTurn(slot.view.x, wantPitch, seconds), EaseTurn(slot.view.y, wantYaw, seconds), 0.0f);
     TurnView(angles, cmd);
     // Turned until it looks at the point, then the policy looks again.
@@ -674,11 +692,9 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
 // Tells the lookout of a blind bot's route that it sees nothing, whatever moves
 // the bot meanwhile: else the place it last looked at would count as checked
 // once the flash is over. WatchAngles does not ask the lookout of a blind bot.
-void RestBlindLookout(const BrainSlot &slot, const CCSBot *bot, const bb_player_state *players, uint32_t count,
-    uint32_t self) {
+void RestBlindLookout(const BrainSlot &slot, const CCSBot *bot) {
     if (BotBrainSenses_Blind(bot)) {
-        bb_vec3 nothing {};
-        bb_route_lookout(slot.route, players, count, self, nullptr, gpGlobals->time, &nothing);
+        bb_route_rest_lookout(slot.route);
     }
 }
 
@@ -2011,11 +2027,11 @@ void ReportPush(BrainSlot &slot, CCSBot *bot, const bb_player_state &self, const
 // forward. FreeBlockedBot moves a bot whatever way it looks: three in four
 // of its takeovers came with no enemy seen for 10 s, and in more than half
 // the way lay over 45 degrees off the view, so a bot that had stood looking
-// one way ran sideways or backward at full speed. While it is moved with no
-// enemy seen for a while, the bot turns toward the way it moves, as
-// WatchAngles turns. A blind one that nothing but its policy moves keeps its view:
-// those keys go by the view, and it would turn after them without end. Returns the
-// parts of the command replaced.
+// one way ran sideways or backward at full speed. While its route moves it with
+// no enemy seen for a while, the bot turns toward the way it moves, as
+// WatchAngles turns and within the same TurnLimit. One that ZBot moves, or a blind
+// one that its policy does, keeps its view: those keys go by the view, and it
+// would turn after them without end. Returns the parts of the command replaced.
 uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd) {
     constexpr float QuietSeconds = 3.0f;
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
@@ -2027,14 +2043,25 @@ uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd)
     }
 
     const bool leads = slot.routeMoves && (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
-    if (BotBrainSenses_Blind(bot) && !leads) {
+    if (!leads) {
         return 0;
     }
 
     const float wayYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
+    if (!slot.turnLimit.Allows(gpGlobals->time, static_cast<float>(NormalizeAngle(wayYaw - slot.view.y)))) {
+        return 0;
+    }
+
     TurnView(Vector(cmd.viewangles.x, EaseTurn(slot.view.y, wayYaw, seconds), 0.0f), cmd);
     slot.watching = false;
     return BB_PART_VIEW;
+}
+
+// The bot has no view of its own to turn from: it died or was put elsewhere.
+void ForgetView(BrainSlot &slot) {
+    slot.hasView = false;
+    slot.watching = false;
+    slot.turnLimit.Reset();
 }
 
 void ApplyBrainCommand(const bb_command &command, usercmd_t &cmd, byte &msec) {
@@ -3150,7 +3177,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             && (elapsed < 0.0f || (origin - slot.position).Length() > MaxTravelSpeed * elapsed + TeleportMargin)) {
             // Training episodes end where the player was teleported, so the
             // bot keeps nothing it saw or did before either.
-            slot.hasView = false;
+            ForgetView(slot);
             slot.leadMissed = false;
             slot.ledInVain = false;
             bb_bot_forget(brain);
@@ -3160,7 +3187,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         slot.position = origin;
         slot.positionTime = gpGlobals->time;
         if (!bot->IsAlive()) {
-            slot.hasView = false;
+            ForgetView(slot);
             slot.blocked = false;
             slot.stalled = false;
             slot.zbotMoves = false;
@@ -3264,7 +3291,8 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         // Who has its movement, for the log.
         BotMover mover = BotMover::Policy;
         const bool steered = (slot.routeResult.flags & BB_ROUTE_STEER) != 0;
-        RestBlindLookout(slot, csBot, players.data(), playerCount, self);
+        RestBlindLookout(slot, csBot);
+        slot.lookedOut = false;
         if (zbotRuns) {
             cmd = zbotCommand;
             msec = zbotMsec;
@@ -3413,6 +3441,13 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
 
         RewardCrosshair(csBot, slot);
+        // What else had the bot meanwhile may have taken it far from the point.
+        slot.watching = slot.watching && slot.lookedOut;
+        if (slot.hasView) {
+            slot.turnLimit.Turned(
+                gpGlobals->time, static_cast<float>(NormalizeAngle(cmd.viewangles.y - slot.view.y)));
+        }
+
         // ExecuteCommand turns the player model to v_angle before running the command.
         slot.view = cmd.viewangles;
         slot.hasView = true;

@@ -1079,7 +1079,14 @@ The adapter keeps some of ZBot's judgement over the policy:
   (`bb_route_lookout`) picks, from where it last looked, at eight times the
   angle left each second (20 to 540 degrees a second), so it flicks toward an
   angle and settles on it, and then the policy looks again; its movement
-  keeps its direction. The lookout
+  keeps its direction. It turns to one point before the lookout picks another.
+  With a new one picked on the way, and with a stalled bot turning to the way its
+  route moves it, bots turned all the way round: neither turns a bot now where that,
+  with what the view turned the same way within the last second, comes to more than
+  200 degrees (`bot_brain_turn.*`), and a place it does not turn to does not count as
+  looked at (`bb_route_rest_lookout`). A bot that ZBot moves is not turned to where it
+  goes at all: ZBot's keys go by the view, so the bot turned after them without end.
+  The lookout
   scores, of what the bot can see within 3000 units, where its team called
   enemies in the last 10 s, and the [threat](#threats) places of the area it
   stands in and of the areas 250, 500 and 800 units ahead on its way (counting
@@ -2134,13 +2141,13 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has three tests of the game side, `weapon_choice_tests`,
-  `fire_line_tests` and `bot_watch_tests`, which compile `bot_brain_weapons.cpp`,
-  `bot_brain_fire.cpp` and `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in the fixture's
+  the fixture has four tests of the game side, `weapon_choice_tests`,
+  `fire_line_tests`, `turn_limit_tests` and `bot_watch_tests`, which compile
+  `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp` and `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in the fixture's
   `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
-  `bot_brain_weapons.*`, `bot_brain_fire.*`, their hooks in `cse.patch`
+  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, their hooks in `cse.patch`
   (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`, `BotBrain_OnEvent`,
   `BotBrain_CommandDue`, `BotBrain_SetsCommandRate`,
   `BotBrain_ExecuteCommand`, `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`,
