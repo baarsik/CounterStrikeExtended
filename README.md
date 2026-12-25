@@ -121,6 +121,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
 | ReGameDLL as the Counter-Strike game DLL | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
+| Delta table with exact weapon attack timers, for fewer mispredicted shots | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
 | ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
 | Learned bot brain that moves, aims and fights like players while ZBot keeps game decisions | Server | Off | `bot_brain 2`, [Bot brain](docs/bot-brain.md) |
 

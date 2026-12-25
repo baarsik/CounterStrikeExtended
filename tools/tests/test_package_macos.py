@@ -66,6 +66,18 @@ class PackageMacosTests(unittest.TestCase):
         self.write('valve_russian/titles.txt', b'stock')
         self.refuse('valve_russian/titles.txt')
 
+    def test_patched_delta_table_is_accepted_only_from_this_build(self):
+        table = self.root / 'build' / package_macos.DELTA_TABLE
+        table.parent.mkdir(parents=True)
+        table.write_bytes(b'patched table')
+        with mock.patch.object(package_macos, 'run', return_value=''):
+            known = package_macos.known_contents(self.root / 'build', 'Release')
+        self.write('cstrike/delta.lst', b'patched table')
+        self.assertIn(Path('cstrike/delta.lst'), package_macos.check_runtime(self.runtime, KNOWN | known))
+        self.write('cstrike/delta.lst', b'stock table')
+        with self.assertRaisesRegex(package_macos.PackagingError, 'cstrike/delta.lst'):
+            package_macos.check_runtime(self.runtime, KNOWN | known)
+
     def test_unknown_module_is_refused(self):
         for name in ('chromehtml.dylib', 'cstrike/dlls/other.dylib'):
             with self.subTest(name):
