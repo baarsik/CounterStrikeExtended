@@ -480,6 +480,12 @@ class PeopleTest(unittest.TestCase):
         with (self.folder / kind / 'sources.tsv').open('a', encoding='utf-8') as sources:
             sources.write(f'{self.sha1(number)}\tevent {number}\n')
 
+    def remove(self, kind, number):
+        self.path(kind, number).unlink()
+        sources = self.folder / kind / 'sources.tsv'
+        lines = sources.read_text(encoding='utf-8').splitlines(keepends=True)
+        sources.write_text(''.join(line for line in lines if not line.startswith(self.sha1(number))), encoding='utf-8')
+
     def make(self, *used):
         return run_tool('people', '--pro', self.folder / 'pro', '--public', self.folder / 'public',
                         '--used', self.folder / 'used', *used, '--out', self.list)
@@ -565,7 +571,7 @@ class PeopleTest(unittest.TestCase):
         self.path('public', 11).write_bytes(data)
         changed = self.digest()
         self.assertNotEqual(changed, first)
-        self.path('public', 11).unlink()
+        self.remove('public', 11)
         self.assertNotIn(self.digest(), (first, changed))
 
     def test_digest_tells_kinds_apart(self):
@@ -574,9 +580,36 @@ class PeopleTest(unittest.TestCase):
                                    ('public', 15, 50)):
             self.add(kind, number, rows, b'de_other')
         first = self.digest()
-        self.path('public', 13).unlink()
+        self.remove('public', 13)
         self.add('pro', 13, 70, b'de_other')
         self.assertNotEqual(self.digest(), first)
+
+    def test_fails_when_every_recording_of_a_map_was_trained_on(self):
+        for kind, first in (('pro', 3), ('public', 13)):
+            for number in (first, first + 1):
+                self.add(kind, number, 50, b'de_other')
+                (self.folder / 'used' / (self.sha1(number) + '.bbtrain')).touch()
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn('de_other: 0 recordings of pro players', errors)
+        self.assertIn('de_other: 0 recordings of public players', errors)
+        self.assertFalse(self.list.exists())
+
+    def test_a_source_without_its_play_record_is_a_mistake(self):
+        self.path('public', 11).unlink()
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn(f'sources.tsv:2: no {self.sha1(11)}.bbplay', errors)
+        self.assertFalse(self.list.exists())
+
+    def test_a_source_line_without_a_tab_is_a_mistake(self):
+        with (self.folder / 'pro' / 'sources.tsv').open('a', encoding='utf-8') as sources:
+            sources.write(f'{self.sha1(4)} event 4\n')
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertIn('sources.tsv:4: ', errors)
+        self.assertIn('tab', errors)
+        self.assertFalse(self.list.exists())
 
     def test_refuses_a_recording_given_twice(self):
         self.add('public', 2, 300)

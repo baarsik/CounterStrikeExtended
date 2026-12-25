@@ -320,8 +320,16 @@ def used_recordings(folders):
 def recordings_in(folder):
     """SHA-1, path and source of each play record in a folder of the people command."""
     folder = Path(folder)
-    lines = (folder / SOURCES_FILE).read_text(encoding='utf-8').splitlines()
-    sources = dict(line.split('\t', 1) for line in lines if '\t' in line)
+    sources = {}
+    # A line without its play record is a lost file, which would shrink the set unnoticed.
+    for number, line in enumerate((folder / SOURCES_FILE).read_text(encoding='utf-8').splitlines(), 1):
+        where = f'{folder / SOURCES_FILE}:{number}'
+        sha1, tab, source = line.partition('\t')
+        if not tab:
+            raise ValueError(f'{where}: no tab between a SHA-1 and a source')
+        if not (folder / f'{sha1}.bbplay').is_file():
+            raise ValueError(f'{where}: no {sha1}.bbplay')
+        sources[sha1] = source
     found = []
     for path in sorted(folder.glob('*.bbplay')):
         sha1 = path.stem
@@ -340,11 +348,13 @@ def make_people(folders, used_folders, out, log):
     refuse_repeats([(sha1, path) for _, sha1, path, _ in given])
     maps = {}
     for kind, sha1, path, source in given:
+        map_name, rows = read_play(path)
+        # Before the check, so that a map which loses every recording is missed.
+        files = maps.setdefault(map_name, {name: [] for name in KINDS})[kind]
         if sha1 in used:
             log(f'{path}: left out, a policy was trained on it')
-            continue
-        map_name, rows = read_play(path)
-        maps.setdefault(map_name, {name: [] for name in KINDS})[kind].append((len(rows), sha1, path, source))
+        else:
+            files.append((len(rows), sha1, path, source))
     if not maps:
         raise ValueError('no recordings')
     missing = [f'{map_name}: {len(maps[map_name][kind])} recordings of {kind} players, it needs {MIN_RECORDINGS}'

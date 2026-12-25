@@ -1301,40 +1301,52 @@ python3 tools/botbrain_detect.py people --pro people/pro --public people/public 
 
 The folders of `--pro` and `--public` hold a `<sha1>.bbplay` for each recording,
 named by the SHA-1 of the demo, and a `sources.tsv`, whose lines give the SHA-1,
-a tab and where the recording comes from. Those of `--used` hold files named by
-the SHA-1 of recordings a policy was trained on: pass the training and the
-validation half of every library that trained one. Such recordings are named and
-left out. A map that then has fewer than two recordings of a kind is named too,
-and no list is written. Each kind is listed longest first, so that both halves hold
-about as much. The digest covers the recordings, their order and what their files
-hold; scores from lists of different digests cannot be compared.
+a tab and where the recording comes from; a line without a tab or without its
+play record is an error. Those of `--used` hold files named by the SHA-1 of
+recordings a policy was trained on: pass the training and the validation half of
+every library that trained one. Such recordings are named and left out. A map
+that then has fewer than two recordings of a kind is named too, and no list is
+written. Each kind is listed longest first, so that both halves hold about as
+much. The digest covers the recordings, their order and what their files hold;
+scores from lists of different digests cannot be compared.
 
 Choose the recordings with care, one for each person on a map, or the network is
 scored on people it has seen. Make every play record from the demo itself, not
 from an old snapshot file (see the [known gaps](#training-data-from-demos)).
 Public servers often change how people move: some let them run 3 to 10 per cent
-faster, soften landings or hand out parachutes. With 20 such players of de_dust2,
-5 to 7 per cent faster, in place of 20 at the game's own speed, the same bots
-scored 0.72 for movement instead of 0.67.
+faster, soften landings or hand out parachutes. Check for that against
+professionals: how often a player runs steadily at a speed no weapon allows, how
+fast he takes off, how high he jumps right after landing, and how often he falls
+at a constant speed. With 20 such players of de_dust2, 5 to 7 per cent faster,
+in place of 20 at the game's own speed, the same bots scored 0.72 for movement
+instead of 0.67.
 
-People do not score 0.5 against people. The network trains on other rounds of the
-same game, so it learns to know its players, the more easily the fewer they are.
-People left out of the list and scored as if they were a game's bots got:
+The list of December 2026 holds such checked players on de_dust2 only. On
+de_inferno 7 of its 10 public players and on de_nuke 1 of 4 run 3 to 10 per cent
+faster than the game allows. There 6 of 10 and 2 of 4 were also suspected of
+cheating: they sent their recording because an admin asked for it or someone
+complained, and nobody has cleared them. No better recordings were found.
+
+People do not score 0.5 against people. The network trains on other rounds of
+the same game, so it probably learns to know its players, the more easily the
+fewer they are. People left out of the list and scored as if they were a game's
+bots got:
 
 | People as one game | Movement | Turning | Everything |
 |---|---|---|---|
-| de_dust2, five professionals | 0.56 | 0.55 | 0.56 |
-| de_dust2, five public players | 0.58 | 0.60 | 0.63 |
+| de_dust2, five professionals | 0.55 | 0.56 | 0.54 |
+| de_dust2, five public players | 0.63 | 0.58 | 0.66 |
 | de_inferno, three professionals | 0.51 | 0.59 | 0.56 |
 | de_inferno, three public players | 0.63 | 0.64 | 0.71 |
 | de_nuke, one professional | 0.54 | 0.60 | 0.61 |
 | de_nuke, one public player | 0.68 | 0.65 | 0.70 |
 
-These are means of four or five draws, which on de_nuke lie up to 0.23 apart. Six
-people of de_dust2 with long recordings, each scored alone, got 0.57 to 0.78 for
-movement and 0.60 to 0.86 for everything. Bots that all play by one policy are
-like one person in this, so a score in that range does not show by itself that
-they move unlike people. Compare scores with each other, on one list.
+These are means of four or five draws, which on de_nuke lie up to 0.23 apart.
+Six people of de_dust2 with long recordings, each scored alone, got 0.58 to 0.78
+for movement and 0.61 to 0.86 for everything. Bots that all play by one policy
+are probably like one person in this, so a score in that range does not show by
+itself that they move unlike people. Compare scores with each other, on one
+list.
 
 ### What a bot sees
 
