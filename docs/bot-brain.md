@@ -2267,6 +2267,41 @@ default 256 × 256 hidden layers on an Apple M-series core.
 The trainer mirrors the feature layout constants it uses from `features.h`
 for one feature version and refuses files of any other.
 
+### Replaying a recording
+
+`demo2snap --replay` shows whether a change to the library changes how a learned
+bot plays. It puts a bot in the recorder's place in every frame of a recording,
+through the interface servers use, and writes what it does to a text file:
+
+```sh
+build/demo2snap/demo2snap --replay policy.bbmodel match.bbsnap maps/ before.txt
+```
+
+Two builds that write the same file for the same input play alike in it, to the
+last bit. The maps directory is the one `--train` takes. The coordinators use
+the model `coordinator.bbteam` in the policy's folder. The tool says whether it
+found that and the map's threats, and for how many decisions the bot had a
+threat place to watch, an enemy in sight, one it had just lost, one it knew of,
+a lookout point and a way to where the coordinator sent it: files that are equal
+say nothing about a rule whose count is 0. `--seed` changes the bot's seed, 1.
+
+Each frame is one line:
+
+```
+<frame> <time> <d or -> <view angles, forward, side and up move> <buttons> <impulse> <msec> look <point>
+```
+
+Numbers after the first are hexadecimal, times, angles, moves and points the bits
+of 32-bit floats. `d` marks a new decision, a command of `none` a frame without
+the recorder, and a point of `-` that there is nothing worth a look.
+
+It is no test of how well a bot plays, since what the bot does leads nowhere: in
+the next frame it stands and looks where the recorder did. Both coordinators
+hear of all players every 0.1 s. A recording leaves out living players the
+recorder could not have seen; for the coordinators they stand where they last
+were, or a round would end as soon as no enemy was near. Recordings hold no
+gunfire of others, smoke or flashes, so what bots make of those is not covered.
+
 ### Learning from play
 
 A policy learned from demos copies what players do, not why: nothing in the

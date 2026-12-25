@@ -306,6 +306,18 @@ void bb_bot_overrule(bb_bot *bot, uint32_t parts);
 // command between two of them carries the last one out. 0 for a null bot.
 uint32_t bb_bot_decisions(const bb_bot *bot);
 
+// What a learned bot's rules had to go by in a decision.
+typedef enum bb_decision_basis {
+    BB_BASIS_THREAT_PLACE = 1u << 0,      // with no enemy about, a place to watch where enemies show up
+    BB_BASIS_ENEMY_IN_SIGHT = 1u << 1,
+    BB_BASIS_ENEMY_LOST = 1u << 2,        // an enemy it just lost sight of, and where it should be now
+    BB_BASIS_ENEMY_KNOWN = 1u << 3,       // an enemy out of sight, and where it would come into it
+} bb_decision_basis;
+
+// The bb_decision_basis bits of the bot's latest decision, to tell what a replay
+// or a log covers. 0 before a bot's first decision and for a null bot.
+uint32_t bb_bot_decision_basis(const bb_bot *bot);
+
 // Produces the bot's next command. On failure out_command is left unchanged,
 // and the host should run its fallback command.
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command);

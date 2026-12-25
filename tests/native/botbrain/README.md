@@ -158,7 +158,9 @@ placed, how long it waits for those behind, and that a coordinator told of no ho
 draws as before. It
 also loads a constant model,
 checks that malformed and mismatched models are refused, and runs a learned
-bot through the C interface. The synthetic map and navigation
+bot through the C interface. It replays a recording with that bot twice and with another
+seed, reads the lines of the file back, counts what its rules had to go by, and
+checks that the coordinator is heard though the recording leaves an enemy out. The synthetic map and navigation
 builders live in `map_fixture.h`.
 
 `play_record_tests` walks a player through the synthetic room at 10 ms a command and checks the

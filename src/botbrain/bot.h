@@ -41,6 +41,11 @@ public:
         return m_decisions;
     }
 
+    // What the rules had to go by in the latest of them: bb_decision_basis bits.
+    std::uint32_t DecisionBasis() const {
+        return m_basis;
+    }
+
     // Writes the next command and returns BB_OK, or leaves command unchanged
     // and returns an error when the snapshot or the result is unusable.
     // callouts, when given, are what the bot's team knows of enemies, and
@@ -81,6 +86,7 @@ private:
     bool m_hasDecision = false;
     float m_decisionTime = 0.0f;
     std::uint32_t m_decisions = 0;
+    std::uint32_t m_basis = 0;
     // The yaw, in degrees, each of the decisions of the last second turned,
     // as a ring.
     static constexpr int TurnHistory = static_cast<int>(1.0f / DecisionSeconds);

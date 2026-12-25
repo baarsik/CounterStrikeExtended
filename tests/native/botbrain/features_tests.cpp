@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "demo/replay.h"
 #include "demo/snapshot_file.h"
 #include "demo/threat_builder.h"
 #include "demo/training_set.h"
@@ -2085,6 +2086,229 @@ void TestTeam() {
     CHECK(bb_coordinator_destination(nullptr, SelfEntity, nullptr) == -1);
 }
 
+// A recording for a replay, FrameSeconds a frame: the recorder looks at a place
+// where enemies show up, an enemy steps out from behind the pillar and goes
+// back, the recorder is put elsewhere, and at last he dies and leaves the list of players.
+constexpr int ReplaySeenFrame = 53;
+constexpr int ReplayHiddenFrame = 100;
+constexpr int ReplayMovedFrame = 340;
+constexpr int ReplayDeadFrame = 350;
+constexpr int ReplayGoneFrame = 360;
+constexpr int ReplayFrames = 370;
+constexpr float ReplayStart = 10.0f;
+constexpr float DeadSideMove = 123.0f;
+
+bool WriteReplayRecording(const std::string &path, std::uint32_t mapCrc, float viewYaw, std::string &error) {
+    constexpr float FreezeLeft = 5.0f;
+    constexpr float RoundLeft = 115.0f;
+    constexpr int AbsentFrame = 10;
+    constexpr int LiveFrame = 20;
+    constexpr int CommandMsec = 10;
+    // Farther than a player gets in a frame.
+    constexpr float MovedDistance = 100.0f;
+    SnapshotFileHeader header;
+    header.mapName = "room";
+    header.gameDirectory = "cstrike";
+    header.recorderEntity = SelfEntity;
+    header.maxClients = 2;
+    header.mapCrc = mapCrc;
+    SnapshotWriter writer;
+    if (!writer.Open(path, header, error)) {
+        return false;
+    }
+
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    for (int frame = 0; frame < ReplayFrames; frame++) {
+        std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive) };
+        players[0].view_angles.y = viewYaw;
+        if (frame >= ReplayMovedFrame) {
+            players[0].origin.x += MovedDistance;
+        }
+
+        if (frame >= ReplayDeadFrame) {
+            players[0].flags = 0;
+        }
+
+        // As the round starts the enemy is out of the recorder's potential sight.
+        const bool seen = frame >= ReplaySeenFrame && frame < ReplayHiddenFrame;
+        if (frame < AbsentFrame || frame >= ReplaySeenFrame) {
+            players.push_back(Player(EnemyEntity, BB_TEAM_CT, seen ? EnemyX : -EnemyX, 0.0f, Alive));
+        }
+
+        bb_snapshot snapshot = Snapshot(ReplayStart + static_cast<float>(frame) * FrameSeconds, players);
+        snapshot.self = frame < ReplayGoneFrame ? 0 : SnapshotNoSelf;
+        snapshot.round.time_remaining = frame < LiveFrame ? FreezeLeft : RoundLeft;
+        SnapshotCommands commands;
+        commands.hostFrame = static_cast<std::uint32_t>(frame);
+        commands.previous.known = true;
+        commands.previous.demoTime = snapshot.time;
+        commands.previous.command = Command(0.0f, viewYaw, 0.0f, DeadSideMove, InJump);
+        commands.previous.command.msec = CommandMsec;
+        if (!writer.Write(snapshot, commands, error)) {
+            return false;
+        }
+    }
+
+    return writer.Close(error);
+}
+
+bool WriteFile(const std::string &path, const std::vector<std::uint8_t> &bytes) {
+    std::FILE *file = std::fopen(path.c_str(), "wb");
+    if (file == nullptr) {
+        return false;
+    }
+
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    return std::fclose(file) == 0 && written;
+}
+
+std::vector<std::string> ReadLines(const std::string &path) {
+    std::vector<std::string> lines;
+    std::string line;
+    for (const std::uint8_t letter : ReadFile(path)) {
+        if (letter == '\n') {
+            lines.push_back(line);
+            line.clear();
+        } else {
+            line.push_back(static_cast<char>(letter));
+        }
+    }
+
+    // A line cut short counts too.
+    if (!line.empty()) {
+        lines.push_back(line);
+    }
+
+    return lines;
+}
+
+// A learned bot in a recorder's place plays the same each time, and what it
+// does and looks at is in the file to the last bit.
+void TestReplay(const std::string &directory) {
+    // The model of a policy finds its coordinator beside it, by name.
+    const std::string mapBase = directory + "/room";
+    const std::string teamPath = directory + "/coordinator.bbteam";
+    const std::string snapshotPath = directory + "/features_replay.bbsnap";
+    const std::string firstPath = directory + "/features_replay_1.txt";
+    const std::string secondPath = directory + "/features_replay_2.txt";
+    World room("room");
+    CHECK(LoadRoom(room));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    cells[0].rate = 4.0f;
+    cells[0].places[0].share = 0.5f;
+    cells[0].places[0].point = Vec3(-200.0f, 250.0f, 53.0f);
+    const std::vector<std::uint8_t> threats = ThreatMap::Serialize(room.MapCrc(), 1, cells);
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    CHECK(WriteFile(mapBase + ".bsp", bsp));
+    CHECK(WriteFile(mapBase + ".nav", NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()))));
+    CHECK(WriteFile(mapBase + ".bbthreat", threats));
+    CHECK(WriteFile(teamPath, TeamModelFile()));
+
+    ReplayInput input;
+    input.modelPath = directory + "/features_replay.bbmodel";
+    input.snapshotPath = snapshotPath;
+    input.mapsDirectory = directory;
+    CHECK(WriteFile(input.modelPath, ConstantModel()));
+    std::string error;
+    CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 0.0f, error));
+    ReplayStats stats;
+    CHECK(ReplayRecording(input, firstPath, stats, error));
+    CHECK(error.empty());
+    CHECK(stats.hasThreats && stats.hasCoordinatorModel);
+    CHECK(stats.frames == ReplayFrames);
+    // The recorder lives for 3.5 s, at 32 decisions a second.
+    constexpr int LifeDecisions = 112;
+    CHECK(std::abs(static_cast<int>(stats.decisions) - LifeDecisions) <= 1);
+    // An enemy is in sight for 0.47 s, then lost for 1.5 s and known after that;
+    // before it came there was a place to watch.
+    const auto seconds = [](std::uint64_t decisions) { return static_cast<float>(decisions) * DecisionSeconds; };
+    constexpr float Tolerance = 0.1f;
+    CHECK(Near(seconds(stats.threatPlaces), 0.53f, Tolerance));
+    CHECK(Near(seconds(stats.enemiesInSight), 0.47f, Tolerance));
+    CHECK(Near(seconds(stats.enemiesLost), 1.5f, Tolerance));
+    CHECK(Near(seconds(stats.enemiesKnown), 0.94f, Tolerance));
+    CHECK(stats.lookouts > 0 && stats.lookouts <= stats.decisions);
+    // The coordinator sends the bot once the round is on, 0.2 s in.
+    CHECK(Near(seconds(stats.led), 3.3f, Tolerance));
+
+    // The same again gives the same file, another seed another one.
+    ReplayStats again;
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    const std::vector<std::uint8_t> first = ReadFile(firstPath);
+    CHECK(!first.empty() && first == ReadFile(secondPath));
+    CHECK(again.decisions == stats.decisions && again.lookouts == stats.lookouts);
+    input.seed = 2;
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    CHECK(first != ReadFile(secondPath));
+    input.seed = ReplayInput().seed;
+
+    // One line a frame. The dead run the recorder's command, field by field:
+    // the angles, the moves, the buttons, the impulse and the milliseconds. A
+    // frame without the recorder has none.
+    const std::vector<std::string> lines = ReadLines(firstPath);
+    CHECK(lines.size() == ReplayFrames);
+    if (lines.size() == ReplayFrames) {
+        const std::string dead = " - 00000000 00000000 00000000 00000000 42f60000 00000000 0002 00 0a look -";
+        CHECK(lines[0].compare(0, 13, "0 41200000 d ") == 0);
+        CHECK(lines[1].compare(0, 2, "1 ") == 0 && lines[1].find(" - ") != std::string::npos);
+        CHECK(lines[ReplayDeadFrame].size() > dead.size()
+            && lines[ReplayDeadFrame].substr(lines[ReplayDeadFrame].size() - dead.size()) == dead);
+        // Put elsewhere it starts afresh: it decides again 0.02 s after a decision.
+        CHECK(lines[ReplayMovedFrame - 2].find(" d ") != std::string::npos);
+        CHECK(lines[ReplayMovedFrame].find(" d ") != std::string::npos);
+        const std::string gone = " - none look -";
+        CHECK(lines[ReplayGoneFrame].size() > gone.size()
+            && lines[ReplayGoneFrame].substr(lines[ReplayGoneFrame].size() - gone.size()) == gone);
+
+        // The lookout hears of the enemy from the coordinator, which takes
+        // note of it every tenth of a second: not yet as it comes, but soon.
+        const std::string enemyHead = " look c3480000 00000000 42540000";
+        constexpr int UpdateFrames = 11;
+        CHECK(lines[ReplaySeenFrame].find(enemyHead) == std::string::npos);
+        CHECK(lines[ReplaySeenFrame + UpdateFrames].find(enemyHead) != std::string::npos);
+    }
+
+    // A view the least bit aside changes the file.
+    CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 1.0e-6f, error));
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    CHECK(first != ReadFile(secondPath));
+
+    // Without threats and a coordinator's model it plays on and says so.
+    std::remove((mapBase + ".bbthreat").c_str());
+    std::remove(teamPath.c_str());
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    CHECK(!again.hasThreats && !again.hasCoordinatorModel);
+    CHECK(again.threatPlaces == 0 && again.led == 0 && again.enemiesInSight == stats.enemiesInSight);
+
+    // Damaged ones, another version of the map and a missing model are
+    // refused, and leave no file. Nor does a recording cut short.
+    const std::vector<std::uint8_t> garbage(8, 0);
+    std::vector<std::uint8_t> cut = ReadFile(snapshotPath);
+    cut.pop_back();
+    CHECK(WriteFile(snapshotPath, cut));
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    CHECK(ReadFile(secondPath).empty());
+    CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 0.0f, error));
+    // Not even one of an earlier replay.
+    CHECK(WriteFile(secondPath, garbage));
+    CHECK(WriteFile(mapBase + ".bbthreat", garbage));
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    CHECK(ReadFile(secondPath).empty());
+    std::remove((mapBase + ".bbthreat").c_str());
+    CHECK(WriteFile(teamPath, garbage));
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    std::remove(teamPath.c_str());
+    CHECK(WriteReplayRecording(snapshotPath, room.MapCrc() + 1, 0.0f, error));
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    std::remove(input.modelPath.c_str());
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    CHECK(ReadFile(secondPath).empty());
+
+    for (const std::string &path : { mapBase + ".bsp", mapBase + ".nav", snapshotPath, firstPath }) {
+        std::remove(path.c_str());
+    }
+}
+
 void TestCallouts() {
     World world("room");
     CHECK(LoadRoom(world));
@@ -2853,6 +3077,7 @@ int main(int argc, char **argv) {
     TestHeldFire();
     TestBlindCover(directory);
     TestTeam();
+    TestReplay(directory);
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d feature check(s) failed\n", g_failures);

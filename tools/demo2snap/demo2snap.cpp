@@ -1,5 +1,5 @@
-// Converts a Half-Life demo into a bot brain snapshot file, prints one, or
-// turns one into training samples or a play record.
+// Converts a Half-Life demo into a bot brain snapshot file, prints one, turns
+// one into training samples or a play record, or has a learned bot play it.
 
 #include <algorithm>
 #include <cctype>
@@ -14,6 +14,7 @@
 #include "demo/demo_file.h"
 #include "demo/map_files.h"
 #include "demo/play_set.h"
+#include "demo/replay.h"
 #include "demo/snapshot_builder.h"
 #include "demo/snapshot_file.h"
 #include "demo/team_set.h"
@@ -40,6 +41,9 @@ void PrintUsage() {
         "         ex_interp, 0.1 by default)\n"
         "       demo2snap --play [--interp <seconds>] <file.bbsnap> <maps directory> <output.bbplay>\n"
         "         (what the recorder did, as bot_brain_play records bots, for tools/botbrain_detect.py)\n"
+        "       demo2snap --replay [--seed <number>] <policy.bbmodel> <file.bbsnap> <maps directory> <output.txt>\n"
+        "         (what a learned bot does in the recorder's place, bit for bit, to compare two builds;\n"
+        "         coordinator.bbteam beside the policy and <map>.bbthreat are used when they are there)\n"
         "       demo2snap --evaluate <model.bbmodel> <file.bbtrain>...\n"
         "       demo2snap --team <file.bbsnap> <maps directory> <output.bbteams>\n"
         "         (coordinator samples from a recording that shows every player)\n"
@@ -117,6 +121,24 @@ int Play(const char *snapshotPath, const char *mapsDirectory, const char *output
 
     std::printf("%s: map %s, %llu frames, %llu rows\n", snapshotPath, mapName.c_str(),
         static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.rows));
+    return ExitSuccess;
+}
+
+int Replay(const ReplayInput &input, const char *outputPath) {
+    std::string error;
+    ReplayStats stats;
+    if (!ReplayRecording(input, outputPath, stats, error)) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        return ExitFailure;
+    }
+
+    std::printf("%s: threats %s, coordinator model %s, %llu frames, %llu decisions: %llu with a threat place, "
+                "%llu enemy in sight, %llu enemy lost, %llu enemy known, %llu lookout point, %llu led\n",
+        input.snapshotPath.c_str(), stats.hasThreats ? "yes" : "no", stats.hasCoordinatorModel ? "yes" : "no",
+        static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.decisions),
+        static_cast<unsigned long long>(stats.threatPlaces), static_cast<unsigned long long>(stats.enemiesInSight),
+        static_cast<unsigned long long>(stats.enemiesLost), static_cast<unsigned long long>(stats.enemiesKnown),
+        static_cast<unsigned long long>(stats.lookouts), static_cast<unsigned long long>(stats.led));
     return ExitSuccess;
 }
 
@@ -445,6 +467,31 @@ int main(int argc, char **argv) {
         }
 
         return Team(argv[2], argv[3], argv[4]);
+    }
+
+    constexpr int ReplayArguments = 6;
+    if (argc >= 2 && std::strcmp(argv[1], "--replay") == 0) {
+        ReplayInput input;
+        int first = 2;
+        if (argc == ReplayArguments + 2 && std::strcmp(argv[2], "--seed") == 0) {
+            char *end = nullptr;
+            const unsigned long long seed = std::strtoull(argv[3], &end, DecimalBase);
+            if (end == argv[3] || *end != '\0' || argv[3][0] == '-' || seed > UINT32_MAX) {
+                std::fprintf(stderr, "demo2snap: --seed takes a whole number from 0 to %u\n", UINT32_MAX);
+                return ExitUsage;
+            }
+
+            input.seed = static_cast<std::uint32_t>(seed);
+            first += 2;
+        } else if (argc != ReplayArguments) {
+            PrintUsage();
+            return ExitUsage;
+        }
+
+        input.modelPath = argv[first];
+        input.snapshotPath = argv[first + 1];
+        input.mapsDirectory = argv[first + 2];
+        return Replay(input, argv[first + 3]);
     }
 
     // Both take the same arguments.

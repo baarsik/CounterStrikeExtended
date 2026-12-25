@@ -504,6 +504,10 @@ uint32_t bb_bot_decisions(const bb_bot *bot) {
     return bot != nullptr ? bot->bot.Decisions() : 0;
 }
 
+uint32_t bb_bot_decision_basis(const bb_bot *bot) {
+    return bot != nullptr ? bot->bot.DecisionBasis() : 0;
+}
+
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command) {
     if (bot == nullptr || snapshot == nullptr || out_command == nullptr) {
         return BB_INVALID_ARGUMENT;

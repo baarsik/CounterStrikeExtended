@@ -157,6 +157,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         }
 
         m_model->Evaluate(m_features, m_outputs);
+        m_basis = SeesEnemy(m_features) ? BB_BASIS_ENEMY_IN_SIGHT : 0u;
         // In a fight the bot reacts as the model learned: players turn to an
         // enemy they see at once.
         // Bots come to face a wall about as often as players, but stay
@@ -285,6 +286,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         }
 
         if (watchThreat) {
+            m_basis |= BB_BASIS_THREAT_PLACE;
             bias.look = ThreatLook;
             bias.lookYaw = std::fabs(threatYaw) > LookDegrees ? threatYaw : 0.0f;
             bias.lookPitch = std::fabs(threatPitch) > LookDegrees ? threatPitch : 0.0f;
@@ -333,6 +335,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         float lostYaw = 0.0f;
         float lostPitch = 0.0f;
         if (lost) {
+            m_basis |= BB_BASIS_ENEMY_LOST;
             AimTowards(self, lostHead, lostYaw, lostPitch);
             bias.look = LostLook;
             bias.lookSeconds = LostLookSeconds;
@@ -357,6 +360,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         if (!SeesEnemy(m_features) && !lost
             && m_observer.KnownEnemy(ToVec3(self.origin), snapshot.time, KnownSeconds, knownFeet, knownAge)
             && EnemyCorner(self, knownFeet, snapshot.time, corner)) {
+            m_basis |= BB_BASIS_ENEMY_KNOWN;
             float cornerYaw = 0.0f;
             float cornerPitch = 0.0f;
             AimTowards(self, corner, cornerYaw, cornerPitch);

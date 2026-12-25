@@ -44,7 +44,7 @@ int botbrain_c_header_check(void) {
         0.0f, { 0, 0, 0, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, 0.0f, BB_LONG_REST, 0.0f }, { 0.0f, 0.0f, 0.0f } };
     route.next = event.at;
     route.next_move = event.attempt.tries;
-    if (bb_bot_decisions(0) != 0u || bb_world_graph_id(0) != 0u) {
+    if (bb_bot_decisions(0) != 0u || bb_bot_decision_basis(0) != 0u || bb_world_graph_id(0) != 0u) {
         return (int)route.next.x + (int)route.next_move;
     }
 
