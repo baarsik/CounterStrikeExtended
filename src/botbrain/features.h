@@ -275,8 +275,27 @@ public:
     explicit Observer(bool throughSmoke) : m_throughSmoke(throughSmoke) {
     }
 
-    // Forgets everything but how it was created.
+    // Forgets everything but how it was created and its reaction.
     void Reset();
+
+    // Seconds an enemy is in sight (a clear line, and in view) before the bot
+    // notices it; until then it counts as out of sight. With 0, as at first,
+    // every enemy with a clear line counts as in sight, in view or not. Holds
+    // from the next observation on; an enemy noticed before stays noticed.
+    void SetReaction(float seconds) {
+        m_reaction = seconds;
+    }
+
+    // The enemies in sight at the last observation that the bot has not
+    // noticed yet, bit entity - 1.
+    std::uint32_t Pending() const {
+        return m_pending;
+    }
+
+    // Writes up to capacity of the enemies pending or known at the last
+    // observation, by entity, and returns how many there are; see
+    // bb_bot_known_enemies.
+    std::uint32_t KnownEnemies(bb_known_enemy *out, std::uint32_t capacity) const;
 
     // Features for snapshot.self. previous is the action decided at the last
     // observation and hasPrevious tells whether there was one. Observations
@@ -306,6 +325,8 @@ public:
     bool KnownEnemy(const Vec3 &origin, float time, float seconds, Vec3 &feet, float &age) const;
 
 private:
+    static constexpr float NeverNoticed = -1.0f;
+
     // What the observer knows about one player slot.
     struct Track {
         bool seen = false;           // the position below is a sighting
@@ -316,6 +337,12 @@ private:
         bool ducking = false;
         int weaponId = 0;
         int team = 0;
+        float noticedTime = NeverNoticed;
+        // For how long the enemy has been in sight, but for short breaks, when
+        // it last was, and whether that was long enough at some time.
+        float sightSeconds = 0.0f;
+        float sightTime = 0.0f;
+        bool noticed = false;
         // Velocity estimation from observed positions.
         bool sampled = false;
         float sampleTime = 0.0f;
@@ -324,9 +351,14 @@ private:
     };
 
     Vec3 EstimateVelocity(Track &track, const Vec3 &origin, float time);
+    // Counts an enemy as in sight now and returns whether the bot has noticed
+    // it; sightBefore says whether it was in sight at the last observation.
+    bool Notice(Track &track, bool sightBefore, float time) const;
 
     static constexpr int TrackCount = 33;   // entity indices 0..32
+    static_assert(TrackCount - 1 <= 32, "Pending has a bit for every entity but 0");
     bool m_throughSmoke = false;
+    float m_reaction = 0.0f;
     std::array<Track, TrackCount> m_tracks {};
     // The enemy the bot fights, 0 for none, and when it last saw it.
     int m_focus = 0;
@@ -337,6 +369,10 @@ private:
     bool m_foughtVisible = false;
     // Enemies in the bot's line of sight at the last observation.
     std::array<bool, TrackCount> m_visible {};
+    // Enemies in sight and in view at the last observation, noticed and not,
+    // bit entity - 1.
+    std::uint32_t m_noticed = 0;
+    std::uint32_t m_pending = 0;
     int m_team = 0;
     // Per HoldChannel: the state the previous decision held and since when.
     bool m_hasHold = false;

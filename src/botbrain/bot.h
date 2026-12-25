@@ -40,6 +40,7 @@ public:
     // also after Forget, and changes nothing the bot knows.
     void SetSkill(const bb_skill &skill) {
         m_skill = skill;
+        m_observer.SetReaction(skill.reaction);
     }
 
     // How many decisions the learned policy has made.
@@ -50,6 +51,11 @@ public:
     // What the rules had to go by in the latest of them: bb_decision_basis bits.
     std::uint32_t DecisionBasis() const {
         return m_basis;
+    }
+
+    // As Observer::KnownEnemies, at the latest decision.
+    std::uint32_t KnownEnemies(bb_known_enemy *out, std::uint32_t capacity) const {
+        return m_observer.KnownEnemies(out, capacity);
     }
 
     // Writes the next command and returns BB_OK, or leaves command unchanged

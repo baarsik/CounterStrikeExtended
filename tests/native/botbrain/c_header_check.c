@@ -30,6 +30,11 @@ int botbrain_c_header_check(void) {
         return (int)BB_MOVEMENT_RIDES;
     }
 
+    bb_known_enemy enemy = { 2, 0, 1, -1.0f, { 0.0f, 0.0f, 0.0f } };
+    if (bb_bot_known_enemies(0, &enemy, 1u) != 0u) {
+        return enemy.entity_index + enemy.noticed + enemy.pending + (int)enemy.noticed_time;
+    }
+
     bb_smoke cloud = { { 0.0f, 0.0f, 0.0f }, 115.0f };
     if (bb_world_set_smoke(0, &cloud, 1u) != BB_INVALID_ARGUMENT || BB_MAX_SMOKES < 1) {
         return (int)BB_PLAYER_BLIND;

@@ -236,6 +236,11 @@ private:
     int m_index;
 };
 
+// The bit of an entity, 1 to 32, in a set of players.
+std::uint32_t EntityBit(int entity) {
+    return 1u << (entity - 1);
+}
+
 // A player as one slot of the player features.
 struct Sighting {
     bool visible = false;
@@ -752,6 +757,8 @@ void Observer::Reset() {
     m_fought = 0;
     m_foughtVisible = false;
     m_visible = {};
+    m_noticed = 0;
+    m_pending = 0;
     m_team = 0;
     m_hasHold = false;
     m_hasTime = false;
@@ -839,6 +846,47 @@ Vec3 Observer::EstimateVelocity(Track &track, const Vec3 &origin, float time) {
     track.sampleOrigin = origin;
     track.sampleVelocity = velocity;
     return velocity;
+}
+
+bool Observer::Notice(Track &track, bool sightBefore, float time) const {
+    // Someone strafing behind a post is not new each time it comes out.
+    constexpr float SightBreakSeconds = 0.5f;
+    if (sightBefore) {
+        track.sightSeconds += time - m_lastTime;
+    } else if (time - track.sightTime >= SightBreakSeconds) {
+        track.sightSeconds = 0.0f;
+        track.noticed = false;
+    }
+
+    track.sightTime = time;
+    track.noticed = track.noticed || track.sightSeconds >= m_reaction;
+    return track.noticed;
+}
+
+std::uint32_t Observer::KnownEnemies(bb_known_enemy *out, std::uint32_t capacity) const {
+    std::uint32_t count = 0;
+    for (int entity = 1; entity < TrackCount; entity++) {
+        const Track &track = m_tracks[static_cast<std::size_t>(entity)];
+        const std::uint32_t bit = EntityBit(entity);
+        const float age = m_lastTime - track.seenTime;
+        const bool known = track.seen && track.team != m_team && age >= 0.0f && age <= MemorySeconds;
+        if (!known && (m_pending & bit) == 0) {
+            continue;
+        }
+
+        if (count < capacity) {
+            bb_known_enemy &enemy = out[count];
+            enemy.entity_index = entity;
+            enemy.noticed = (m_noticed & bit) != 0 ? 1 : 0;
+            enemy.pending = (m_pending & bit) != 0 ? 1 : 0;
+            enemy.noticed_time = track.noticedTime;
+            enemy.position = ToBbVec3(track.origin);
+        }
+
+        count++;
+    }
+
+    return count;
 }
 
 bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Action &previous, bool hasPrevious,
@@ -1063,11 +1111,18 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
     std::vector<Sighting> mates;
     std::array<bool, TrackCount> visibleNow {};
     std::array<bool, TrackCount> deadNow {};
+    std::uint32_t presentNow = 0;
+    const std::uint32_t sightBefore = m_noticed | m_pending;
+    m_noticed = 0;
+    m_pending = 0;
     for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
         const bb_player_state &player = snapshot.players[index];
         if (index == snapshot.self || player.entity_index <= 0 || player.entity_index >= TrackCount) {
             continue;
         }
+
+        const std::uint32_t bit = EntityBit(player.entity_index);
+        presentNow |= bit;
 
         // Players are known to be dead from the scoreboard: forget them.
         if ((player.flags & BB_PLAYER_ALIVE) == 0 || !IsCombatTeam(player.team)) {
@@ -1122,11 +1177,23 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             continue;
         }
 
+        // An enemy the bot has not noticed yet is out of its sight; with a
+        // reaction so is one it does not face, whose time does not run.
+        const bool noticed = sighting.inView && Notice(track, (sightBefore & bit) != 0, time);
+        if (sighting.inView) {
+            (noticed ? m_noticed : m_pending) |= bit;
+        }
+
+        if (m_reaction > 0.0f && !noticed) {
+            continue;
+        }
+
         visibleNow[static_cast<std::size_t>(player.entity_index)] = true;
         if (sighting.inView) {
             track.seen = true;
             track.heard = false;
             track.seenTime = time;
+            track.noticedTime = time;
             track.origin = sighting.origin;
             track.velocity = sighting.velocity;
             track.ducking = sighting.ducking;
@@ -1134,6 +1201,15 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         }
 
         enemies.push_back(sighting);
+    }
+
+    // Whoever takes the place of a player who left is new to the bot.
+    for (int entity = 1; entity < TrackCount; entity++) {
+        if ((presentNow & EntityBit(entity)) == 0) {
+            Track &track = m_tracks[static_cast<std::size_t>(entity)];
+            track.sightSeconds = 0.0f;
+            track.noticed = false;
+        }
     }
 
     // Players hear where their teammates see enemies, or hear them fire, by

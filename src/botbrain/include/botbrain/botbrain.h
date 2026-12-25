@@ -155,7 +155,9 @@ typedef struct bb_world_desc {
 // How good a learned bot is. Zero in every field plays as the policy and its
 // rules do on their own.
 typedef struct bb_skill {
-    float reaction;      // seconds in sight before a new enemy exists for the bot, 0 to 1; no effect yet
+    // Seconds an enemy is in the bot's sight and view before it exists for the bot, 0 to 1. Above 0
+    // an enemy with a clear line to the bot from outside its view does not exist for it either.
+    float reaction;
     float settle;        // seconds in which it brings its view onto an enemy, 0.1 to 1; 0 means 0.1
     float preaim_cut;    // how much less it looks where enemies show up, 0 (as today) to 1 (not at all)
 } bb_skill;
@@ -292,7 +294,8 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
 void bb_bot_destroy(bb_bot *bot);
 // Returns BB_POLICY_PASSTHROUGH for a null bot.
 bb_policy bb_bot_policy(const bb_bot *bot);
-// Changes the bot's skill from its next decision on; it keeps what it knows.
+// Changes the bot's skill from its next decision on; it keeps what it knows. An
+// enemy it has noticed stays noticed, and time in sight before the change counts.
 // BB_INVALID_ARGUMENT, leaving the skill as it was, for a null bot or skill
 // or a value out of range.
 bb_result bb_bot_set_skill(bb_bot *bot, const bb_skill *skill);
@@ -331,6 +334,28 @@ typedef enum bb_decision_basis {
 // The bb_decision_basis bits of the bot's latest decision, to tell what a replay
 // or a log covers. 0 before a bot's first decision and for a null bot.
 uint32_t bb_bot_decision_basis(const bb_bot *bot);
+
+// What a learned bot knows of one enemy, as of its latest decision. In sight means a clear
+// line to it, with neither smoke nor a flash hiding it, and within the bot's view.
+typedef struct bb_known_enemy {
+    int entity_index;
+    int noticed;          // in sight now, and for as long as bb_skill::reaction asks
+    int pending;          // in sight now, but not yet long enough; never with a reaction of 0
+    float noticed_time;   // when it last was noticed, a snapshot's time; below 0 when never
+    // Where the bot last knew it, a player's origin: where it saw it, or the middle of the
+    // area a teammate named. All zero for one that is only pending. A pending enemy does
+    // not move it.
+    bb_vec3 position;
+} bb_known_enemy;
+
+// Writes up to capacity of the enemies the bot has pending or knows, in ascending order of
+// entity index, and returns how many there are. It knows those it noticed, or its team
+// called out, within the last 5 seconds, as its policy does. A dead enemy is not among
+// them from the first decision that finds it dead. One that is gone from the snapshot is
+// neither noticed nor pending, and is known for the rest of those 5 seconds, like one
+// out of sight. 0 for a null or pass-through bot, before a bot's first decision, and while
+// it is dead or after bb_bot_forget. With a null out nothing is written.
+uint32_t bb_bot_known_enemies(const bb_bot *bot, bb_known_enemy *out, uint32_t capacity);
 
 // Produces the bot's next command. On failure out_command is left unchanged,
 // and the host should run its fallback command.

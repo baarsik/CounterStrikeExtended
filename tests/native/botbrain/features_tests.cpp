@@ -2385,6 +2385,695 @@ void TestSkillWhilePlaying(const std::string &directory) {
     bb_model_destroy(model);
 }
 
+// Where an enemy of a bot at SelfX that looks along x stands: in view, there on the
+// other side, behind the pillar, and behind the bot with nothing between them.
+constexpr bb_vec3 EnemyInView = { EnemyX, EnemyY, PlayerZ };
+constexpr bb_vec3 EnemyAcross = { EnemyX, -EnemyY, PlayerZ };
+constexpr bb_vec3 EnemyHidden = { -EnemyX, 0.0f, PlayerZ };
+constexpr bb_vec3 EnemyBehind = { SelfX - 80.0f, 0.0f, PlayerZ };
+constexpr float Reaction = 0.3f;
+// A bot with it notices an enemy at this decision, the first in sight counting as 0.
+constexpr int ReactionDecisions = 10;
+static_assert((ReactionDecisions - 1) * DecisionSeconds < Reaction && ReactionDecisions * DecisionSeconds >= Reaction,
+    "the enemy is noticed at the first decision after the reaction");
+// Decisions that take less than the reaction, but not twice.
+constexpr int GlimpseDecisions = 8;
+
+constexpr std::uint32_t BitOf(int entity) {
+    return 1u << (entity - 1);
+}
+
+// The bot, a teammate behind it, whom it always knows of, and an enemy.
+std::vector<bb_player_state> SceneWith(const bb_vec3 &enemy, int entity = EnemyEntity) {
+    constexpr int MateEntity = 9;
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive),
+        Player(MateEntity, BB_TEAM_TERRORIST, SelfX - 60.0f, 40.0f, Alive),
+        Player(entity, BB_TEAM_CT, enemy.x, enemy.y, Alive) };
+    return players;
+}
+
+std::vector<bb_player_state> SceneWithout() {
+    std::vector<bb_player_state> players = SceneWith(EnemyHidden);
+    players.pop_back();
+    return players;
+}
+
+// An observer that sees one decision after another.
+struct Watcher {
+    Watcher(const World &seenWorld, float reaction, float stepSeconds = DecisionSeconds)
+        : world(seenWorld), step(stepSeconds) {
+        observer.SetReaction(reaction);
+    }
+
+    const Features &See(const std::vector<bb_player_state> &players, const std::vector<Callout> *callouts = nullptr) {
+        time += step;
+        CHECK(observer.Observe(world, Snapshot(time, players), Action(), true, features, callouts));
+        return features;
+    }
+
+    // How many decisions the enemies of players are not visible, up to limit.
+    int DecisionsUnseen(const std::vector<bb_player_state> &players, int limit = 64) {
+        int unseen = 0;
+        while (unseen < limit && !SeesEnemy(See(players))) {
+            unseen++;
+        }
+
+        return unseen;
+    }
+
+    std::vector<bb_known_enemy> Known() const {
+        std::vector<bb_known_enemy> known(observer.KnownEnemies(nullptr, 0));
+        CHECK(observer.KnownEnemies(known.data(), static_cast<std::uint32_t>(known.size())) == known.size());
+        return known;
+    }
+
+    const World &world;
+    float step;
+    float time = 1000.0f;
+    Observer observer;
+    Features features {};
+};
+
+// An enemy that steps out does not exist for a bot until it was in sight for the
+// bot's reaction, however its decisions are spaced; then it is as at once with none.
+void TestReaction() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int HiddenDecisions = 5;
+    constexpr int SeenDecisions = 40;
+    constexpr float EnemySpeed = 100.0f;
+    // The second is that of a server whose frames are 40 ms.
+    for (const float step : { DecisionSeconds, 0.04f }) {
+        for (const int entity : { EnemyEntity, 32 }) {
+            Watcher slow(world, Reaction, step);
+            Watcher quick(world, 0.0f, step);
+            Watcher alone(world, Reaction, step);
+            for (int decision = 0; decision < HiddenDecisions; decision++) {
+                const std::vector<bb_player_state> players = SceneWith(EnemyHidden, entity);
+                CHECK(slow.See(players) == alone.See(SceneWithout()));
+                CHECK(quick.See(players) == alone.features);
+                CHECK(slow.observer.Pending() == 0);
+            }
+
+            int unseen = 0;
+            for (int decision = 0; decision < SeenDecisions; decision++) {
+                const float inSight = static_cast<float>(decision) * step;
+                std::vector<bb_player_state> players = SceneWith(EnemyInView, entity);
+                players.back().origin.x += inSight * EnemySpeed;
+                slow.See(players);
+                quick.See(players);
+                alone.See(SceneWithout());
+                CHECK(SeesEnemy(quick.features) && quick.observer.Pending() == 0);
+                if (inSight < Reaction) {
+                    CHECK(slow.features == alone.features);
+                    CHECK(slow.observer.Pending() == BitOf(entity));
+                    CHECK(!slow.observer.SawEnemyWithin(slow.time, 1.0f));
+                    unseen++;
+                } else {
+                    CHECK(slow.features == quick.features);
+                    CHECK(slow.observer.Pending() == 0);
+                    CHECK(slow.observer.SawEnemyWithin(slow.time, 0.0f));
+                }
+            }
+
+            CHECK(unseen == static_cast<int>(std::ceil(Reaction / step)));
+        }
+    }
+
+    // The bot itself may have the last entity, and an enemy the first.
+    Watcher last(world, Reaction);
+    std::vector<bb_player_state> players = SceneWith(EnemyInView, 1);
+    players[0].entity_index = 32;
+    last.See(players);
+    CHECK(last.observer.Pending() == BitOf(1));
+
+    // Each enemy takes its own time: another that comes later is not there yet
+    // while the bot fights the first, and leaves it the place it has.
+    Watcher two(world, Reaction);
+    Watcher one(world, Reaction);
+    CHECK(two.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+    CHECK(one.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+    std::vector<bb_player_state> both = SceneWith(EnemyInView);
+    both.push_back(SceneWith(EnemyAcross, EnemyEntity + 1).back());
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        CHECK(two.See(both) == one.See(SceneWith(EnemyInView)));
+        CHECK(two.observer.Pending() == BitOf(EnemyEntity + 1));
+    }
+
+    CHECK(Feature(two.See(both), "enemy1.visible") == 1.0f);
+    CHECK(two.observer.Pending() == 0);
+}
+
+// Time in sight adds up over breaks shorter than half a second, whatever hides the enemy.
+void TestReactionAddsUp() {
+    constexpr int ShortBreak = 12;      // 0.4 s
+    constexpr int LongestBreak = 14;    // back in sight 0.47 s after it was
+    constexpr int HalfSecond = 15;      // ... 0.5 s
+    constexpr int LongBreak = 19;       // 0.6 s
+    // Of its decisions in sight, the first of each spell adds no time.
+    constexpr int Left = ReactionDecisions - (GlimpseDecisions - 1);
+    static_assert(Left > 0 && Left < ReactionDecisions, "a glimpse is part of the reaction");
+    enum class Cover {
+        Wall,
+        Smoke,
+        Flash,
+    };
+    for (const Cover cover : { Cover::Wall, Cover::Smoke, Cover::Flash }) {
+        World world("room");
+        CHECK(LoadRoom(world));
+        const std::vector<bb_player_state> open = SceneWith(EnemyInView);
+        std::vector<bb_player_state> covered = SceneWith(cover == Cover::Wall ? EnemyHidden : EnemyInView);
+        covered[0].flags |= cover == Cover::Flash ? BB_PLAYER_BLIND : 0u;
+        // How many decisions an enemy the bot saw for so many is unseen after so many covered.
+        const auto unseenAfter = [&](int seenDecisions, int coveredDecisions) {
+            Watcher watcher(world, Reaction);
+            CHECK(watcher.DecisionsUnseen(open, seenDecisions) == std::min(seenDecisions, ReactionDecisions));
+            CHECK(world.Smoke().Set(&CloudBetween, cover == Cover::Smoke ? 1 : 0));
+            for (int decision = 0; decision < coveredDecisions; decision++) {
+                CHECK(!SeesEnemy(watcher.See(covered)));
+                CHECK(KnowsEnemy(watcher.features) == (seenDecisions > ReactionDecisions));
+                CHECK(watcher.observer.Pending() == 0);
+            }
+
+            CHECK(world.Smoke().Set(nullptr, 0));
+            return watcher.DecisionsUnseen(open);
+        };
+
+        CHECK(unseenAfter(GlimpseDecisions, ShortBreak) == Left);
+        CHECK(unseenAfter(GlimpseDecisions, LongestBreak) == Left);
+        CHECK(unseenAfter(GlimpseDecisions, HalfSecond) == ReactionDecisions);
+        CHECK(unseenAfter(GlimpseDecisions, LongBreak) == ReactionDecisions);
+        // Covered from the start, however long, it uses up nothing.
+        CHECK(unseenAfter(0, 2 * ReactionDecisions) == ReactionDecisions);
+        // One noticed is not new after a short break, but is after a longer one.
+        CHECK(unseenAfter(ReactionDecisions + 1, ShortBreak) == 0);
+        CHECK(unseenAfter(ReactionDecisions + 1, LongBreak) == ReactionDecisions);
+    }
+}
+
+// An enemy behind the bot uses up no time, and with a reaction is not there.
+void TestReactionBehind() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int BehindDecisions = 64;
+    constexpr float Around = 180.0f;
+    Watcher slow(world, Reaction);
+    Watcher quick(world, 0.0f);
+    Watcher alone(world, Reaction);
+    for (int decision = 0; decision < BehindDecisions; decision++) {
+        CHECK(slow.See(SceneWith(EnemyBehind)) == alone.See(SceneWithout()));
+        CHECK(slow.observer.Pending() == 0);
+        CHECK(SeesEnemy(quick.See(SceneWith(EnemyBehind))));
+        CHECK(quick.observer.Pending() == 0);
+    }
+
+    std::vector<bb_player_state> turned = SceneWith(EnemyBehind);
+    turned[0].view_angles.y = Around;
+    CHECK(slow.DecisionsUnseen(turned) == ReactionDecisions);
+
+    // Turned away again the bot remembers it, and knows it at once on turning back.
+    const float lastSeen = slow.time;
+    slow.See(SceneWith(EnemyBehind));
+    CHECK(!SeesEnemy(slow.features) && KnowsEnemy(slow.features));
+    CHECK(slow.observer.SawEnemyWithin(lastSeen, 0.0f) && !slow.observer.SawEnemyWithin(slow.time, 0.0f));
+    CHECK(slow.DecisionsUnseen(turned) == 0);
+}
+
+// An enemy pending again changes nothing of what the bot remembers of it.
+void TestReactionKeepsMemory() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int HiddenDecisions = 64;
+    constexpr float Long = 5.0f;
+    Watcher watcher(world, Reaction);
+    Watcher hidden(world, Reaction);
+    for (Watcher *each : { &watcher, &hidden }) {
+        CHECK(each->DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+        for (int decision = 0; decision < HiddenDecisions; decision++) {
+            CHECK(!SeesEnemy(each->See(SceneWith(EnemyHidden))));
+        }
+    }
+
+    const Vec3 origin(SelfX, 0.0f, PlayerZ);
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        CHECK(watcher.See(SceneWith(EnemyAcross)) == hidden.See(SceneWith(EnemyHidden)));
+        CHECK(watcher.observer.Pending() == BitOf(EnemyEntity) && hidden.observer.Pending() == 0);
+        Vec3 feet;
+        Vec3 head;
+        float knownAge = 0.0f;
+        float lostAge = 0.0f;
+        CHECK(watcher.observer.KnownEnemy(origin, watcher.time, Long, feet, knownAge));
+        CHECK(Near(feet.x, EnemyX) && Near(feet.y, EnemyY));
+        CHECK(watcher.observer.LostEnemy(world, watcher.time, Long, head, lostAge));
+        CHECK(Near(head.x, EnemyX) && Near(head.y, EnemyY));
+        const float expectedAge = static_cast<float>(HiddenDecisions + decision + 1) * DecisionSeconds;
+        CHECK(Near(knownAge, expectedAge) && Near(lostAge, expectedAge));
+        CHECK(!watcher.observer.SawEnemyWithin(watcher.time, 1.0f));
+    }
+
+    CHECK(SeesEnemy(watcher.See(SceneWith(EnemyAcross))));
+    CHECK(Feature(watcher.features, "enemy0.left") < 0.0f);
+    CHECK(Feature(watcher.features, "enemy1.present") == 0.0f);
+}
+
+// Where a bot looks that has its crosshair on EnemyInView.
+constexpr float EnemyYaw = 45.0f;
+
+// A learned bot whose model always fires, its crosshair where the enemy steps out.
+struct Shooter {
+    // With an onset of 0, the model's, and a recording it writes its decisions there.
+    explicit Shooter(float reaction, float onset = 0.0f, const std::string &recording = {}) {
+        const std::vector<std::uint8_t> modelFile = ConstantModel();
+        CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+        world = CreateRoom();
+        bb_bot_desc desc {};
+        desc.policy = BB_POLICY_LEARNED;
+        desc.model = model;
+        desc.onset = onset;
+        desc.skill.reaction = reaction;
+        if (!recording.empty()) {
+            CHECK(bb_recorder_create(recording.c_str(), &recorder) == BB_OK);
+        }
+
+        desc.recorder = recorder;
+        CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    }
+
+    Shooter(const Shooter &) = delete;
+    Shooter &operator=(const Shooter &) = delete;
+
+    ~Shooter() {
+        bb_bot_destroy(bot);
+        bb_recorder_destroy(recorder);
+        bb_world_destroy(world);
+        bb_model_destroy(model);
+    }
+
+    // Whether it fires at its next decision, or with fewer seconds its next command.
+    bool Fires(std::vector<bb_player_state> players, float viewYaw = EnemyYaw, float seconds = DecisionSeconds) {
+        time += seconds;
+        players[0].view_angles.y = viewYaw;
+        const bb_snapshot snapshot = Snapshot(time, players);
+        bb_command command {};
+        CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        return (command.buttons & InAttack) != 0;
+    }
+
+    bool Sees() const {
+        return (bb_bot_decision_basis(bot) & BB_BASIS_ENEMY_IN_SIGHT) != 0;
+    }
+
+    // How many decisions it holds its fire at the enemy in view, up to limit.
+    int DecisionsHeld(int limit = 64) {
+        int held = 0;
+        while (held < limit && !Fires(SceneWith(EnemyInView))) {
+            CHECK(bb_bot_decision_basis(bot) == 0);
+            held++;
+        }
+
+        CHECK(held == limit || Sees());
+        return held;
+    }
+
+    bb_result SetReaction(float reaction) {
+        const bb_skill skill = { reaction, 0.0f, 0.0f };
+        return bb_bot_set_skill(bot, &skill);
+    }
+
+    // The enemies it knows, asked for with room to spare.
+    std::vector<bb_known_enemy> Known() const {
+        constexpr std::size_t Room = 4;
+        std::vector<bb_known_enemy> known(Room);
+        const std::uint32_t count = bb_bot_known_enemies(bot, known.data(), static_cast<std::uint32_t>(Room));
+        CHECK(count <= Room);
+        known.resize(std::min<std::size_t>(count, Room));
+        return known;
+    }
+
+    bb_model *model = nullptr;
+    bb_world *world = nullptr;
+    bb_recorder *recorder = nullptr;
+    bb_bot *bot = nullptr;
+    float time = 1.0f;
+};
+
+// An enemy that dies, or whose entity another player takes, is new to the bot, whether
+// it was noticed or not. So is everyone once the bot itself has died.
+void TestReactionNextLife() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    std::vector<bb_player_state> dead = SceneWith(EnemyInView);
+    dead.back().flags = 0;
+    std::vector<bb_player_state> watching = SceneWith(EnemyInView);
+    watching.back().team = BB_TEAM_SPECTATOR;
+    for (const std::vector<bb_player_state> &between : { dead, watching, SceneWithout() }) {
+        for (const int decisions : { GlimpseDecisions, ReactionDecisions + 1 }) {
+            Watcher watcher(world, Reaction);
+            CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView), decisions)
+                == std::min(decisions, ReactionDecisions));
+            CHECK(!SeesEnemy(watcher.See(between)));
+            CHECK(watcher.observer.Pending() == 0);
+            CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+        }
+    }
+
+    // The bot's own death, which it finds out by itself: at a decision, or at a
+    // command between two that it is alive again before the next.
+    std::vector<bb_player_state> selfDead = SceneWith(EnemyInView);
+    selfDead[0].flags = 0;
+    constexpr float BetweenDecisions = 0.01f;
+    static_assert(BetweenDecisions < DecisionSeconds, "a command that carries a decision on");
+    for (const float after : { DecisionSeconds, BetweenDecisions }) {
+        for (const int decisions : { GlimpseDecisions, ReactionDecisions + 1 }) {
+            Shooter shooter(Reaction);
+            CHECK(shooter.DecisionsHeld(decisions) == std::min(decisions, ReactionDecisions));
+            const std::uint32_t before = bb_bot_decisions(shooter.bot);
+            CHECK(!shooter.Fires(selfDead, EnemyYaw, after));
+            CHECK(bb_bot_decisions(shooter.bot) == before);
+            CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+        }
+    }
+
+    // An enemy killed while pending, by way of the bot.
+    Shooter shooter(Reaction);
+    CHECK(shooter.DecisionsHeld(GlimpseDecisions) == GlimpseDecisions);
+    CHECK(!shooter.Fires(dead));
+    CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+}
+
+// A bot holds its fire at an enemy it has not noticed, also in a new round.
+void TestReactionFire() {
+    Shooter today(0.0f);
+    CHECK(today.DecisionsHeld() == 0);
+    Shooter shooter(Reaction);
+    CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+    bb_bot_forget(shooter.bot);
+    CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+}
+
+bool SamePlace(const bb_vec3 &left, const bb_vec3 &right) {
+    return left.x == right.x && left.y == right.y && left.z == right.z;
+}
+
+// What a bot's rules add to its model's odds in every decision, with the onset servers
+// use: a bot that sees nobody starts to act less often. Without a reaction they turn on
+// what stands in a clear line, wherever the bot looks, as they always have; with one on whom it
+// has noticed, and a pending enemy leaves no trace in what it sees or draws.
+void TestReactionOdds(const std::string &directory) {
+    constexpr float ServerOnset = 0.6f;
+    constexpr float LooseAimFireOnset = 0.45f;
+    constexpr float QuietPitchMove = 0.85f;
+    constexpr float QuietFastPitch = 0.6f;
+    constexpr float QuietFastRate = 110.0f;
+    constexpr float Tolerance = 0.001f;
+    // What the rules know of enemies.
+    enum class About {
+        Nobody,
+        Sees,
+        Lost,
+    };
+    struct Spell {
+        bb_vec3 enemy;
+        int decisions;
+        About today;
+    };
+    // The crosshair is on the enemy in view and stays where it was, so no rule turns it.
+    constexpr int Short = 5;
+    constexpr Spell Spells[] = {
+        { EnemyHidden, Short, About::Nobody },
+        { EnemyBehind, Short, About::Sees },
+        { EnemyHidden, Short, About::Nobody },
+        { EnemyInView, ReactionDecisions + Short, About::Sees },
+        { EnemyHidden, Short, About::Lost },
+    };
+    // The constant model turns, runs and fires, and holds its pitch and the keys to the side still.
+    const auto expected = [&](About about) {
+        std::vector<float> offsets(OutputCount, 0.0f);
+        const float start = about == About::Sees ? 0.0f : std::log(ServerOnset);
+        offsets[OutputSide + MoveNone - 1] = start;
+        offsets[OutputSide + MoveNone + 1] = start;
+        for (int bin = 0; bin < RateBinCount; bin++) {
+            float low = 0.0f;
+            float high = 0.0f;
+            RateBinRange(bin, low, high);
+            const bool fast = std::min(std::fabs(low), std::fabs(high)) >= QuietFastRate;
+            const float quiet = std::log(QuietPitchMove) + (fast ? std::log(QuietFastPitch) : 0.0f);
+            offsets[static_cast<std::size_t>(OutputPitch + bin)] =
+                bin == RateZeroBin ? 0.0f : start + (about == About::Nobody ? quiet : 0.0f);
+        }
+
+        return offsets;
+    };
+
+    const std::string path = directory + "/features_reaction.bbroll";
+    // The records of a bot through all spells; without an enemy it plays them alone.
+    const auto play = [&](float reaction, bool enemy) {
+        {
+            Shooter shooter(reaction, ServerOnset, path);
+            for (const Spell &spell : Spells) {
+                for (int decision = 0; decision < spell.decisions; decision++) {
+                    shooter.Fires(enemy ? SceneWith(spell.enemy) : SceneWithout());
+                }
+            }
+        }
+
+        std::vector<std::vector<std::uint8_t>> records;
+        const std::vector<std::uint8_t> file = ReadFile(path);
+        std::remove(path.c_str());
+        for (std::size_t start = RolloutHeaderBytes; start + RolloutRecordBytes <= file.size();
+             start += RolloutRecordBytes) {
+            const auto first = file.begin() + static_cast<std::ptrdiff_t>(start);
+            records.emplace_back(first, first + static_cast<std::ptrdiff_t>(RolloutRecordBytes));
+        }
+
+        return records;
+    };
+
+    // The index-th of the features, or after them of the offsets, of a record.
+    const auto value = [](const std::vector<std::uint8_t> &record, int index) {
+        std::uint16_t half = 0;
+        const std::size_t end = static_cast<std::size_t>(FeatureCount + OutputCount - index) * sizeof(half);
+        std::memcpy(&half, &record[record.size() - end], sizeof(half));
+        return HalfToFloat(half);
+    };
+    const int present = PlayerOffset + PlayerPresentFeature;
+    const int visible = PlayerOffset + PlayerVisibleFeature;
+    const int inView = PlayerOffset + PlayerInViewFeature;
+
+    const std::vector<std::vector<std::uint8_t>> alone = play(Reaction, false);
+    for (const float reaction : { 0.0f, Reaction }) {
+        const std::vector<std::vector<std::uint8_t>> records = play(reaction, true);
+        std::size_t index = 0;
+        // Until something differs a bot is the one that is alone, to the last bit.
+        bool apart = false;
+        for (const Spell &spell : Spells) {
+            for (int decision = 0; decision < spell.decisions; decision++, index++) {
+                About about = spell.today;
+                const bool faces = SamePlace(spell.enemy, EnemyInView);
+                if (reaction > 0.0f && about == About::Sees && (!faces || decision < ReactionDecisions)) {
+                    about = About::Nobody;
+                }
+
+                apart = apart || about != About::Nobody;
+                CHECK(index < records.size() && index < alone.size());
+                if (index >= records.size() || index >= alone.size()) {
+                    return;
+                }
+
+                const std::vector<std::uint8_t> &record = records[index];
+                CHECK((record == alone[index]) == !apart);
+                CHECK(value(record, present) == (about == About::Nobody ? 0.0f : 1.0f));
+                CHECK(value(record, visible) == (about == About::Sees ? 1.0f : 0.0f));
+                CHECK(value(record, inView) == (about == About::Sees && faces ? 1.0f : 0.0f));
+                // The first decision continues none.
+                std::vector<float> offsets = expected(about);
+                // It opens fire less often on one off its crosshair, and held its fire before.
+                if (about == About::Sees && !faces && decision == 0) {
+                    offsets[OutputButtons + ActionAttack] = std::log(LooseAimFireOnset);
+                }
+
+                for (int output = 0; index > 0 && output < OutputCount; output++) {
+                    CHECK(Near(value(record, FeatureCount + output), offsets[static_cast<std::size_t>(output)],
+                        Tolerance));
+                }
+            }
+        }
+
+        CHECK(apart && index == records.size());
+    }
+}
+
+// A reaction told while the bot plays holds at once. What the bot noticed stays
+// noticed, and the time an enemy was in sight before counts.
+void TestReactionWhilePlaying() {
+    Shooter shooter(0.0f);
+    CHECK(shooter.Fires(SceneWith(EnemyInView)));
+    CHECK(shooter.SetReaction(Reaction) == BB_OK);
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        CHECK(shooter.Fires(SceneWith(EnemyInView)) && shooter.Sees());
+    }
+
+    // The next enemy takes its time, unless the reaction is cut short.
+    bb_bot_forget(shooter.bot);
+    CHECK(shooter.SetReaction(1.0f) == BB_OK);
+    CHECK(shooter.DecisionsHeld(GlimpseDecisions) == GlimpseDecisions);
+    CHECK(shooter.SetReaction(2.0f) == BB_INVALID_ARGUMENT);
+    CHECK(shooter.DecisionsHeld(1) == 1);
+    CHECK(shooter.SetReaction(Reaction) == BB_OK);
+    CHECK(shooter.DecisionsHeld() == ReactionDecisions - (GlimpseDecisions + 1));
+
+    // One seen through the back of the head was not noticed.
+    Shooter turned(0.0f);
+    constexpr float Ahead = 0.0f;
+    turned.Fires(SceneWith(EnemyBehind), Ahead);
+    CHECK(turned.Sees());
+    CHECK(turned.SetReaction(Reaction) == BB_OK);
+    turned.Fires(SceneWith(EnemyBehind), Ahead);
+    CHECK(!turned.Sees());
+}
+
+// Whether known holds just this enemy. noticedTime below 0 stands for never.
+bool KnowsJust(const std::vector<bb_known_enemy> &known, bool noticed, bool pending, float noticedTime,
+    const bb_vec3 &position) {
+    return known.size() == 1 && known[0].entity_index == EnemyEntity && known[0].noticed == (noticed ? 1 : 0)
+        && known[0].pending == (pending ? 1 : 0) && SamePlace(known[0].position, position)
+        && (noticedTime < 0.0f ? known[0].noticed_time < 0.0f : known[0].noticed_time == noticedTime);
+}
+
+void TestKnownEnemies() {
+    constexpr float Never = -1.0f;
+    constexpr bb_vec3 Nowhere = {};
+    constexpr int MemoryDecisions = 160;    // 5 s
+    Shooter shooter(Reaction);
+    CHECK(shooter.Known().empty());
+    shooter.Fires(SceneWith(EnemyHidden));
+    CHECK(shooter.Known().empty());
+
+    // New to the bot: it tells who, not where.
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        shooter.Fires(SceneWith(EnemyInView));
+        CHECK(KnowsJust(shooter.Known(), false, true, Never, Nowhere));
+    }
+
+    // Noticed, then lost, then pending elsewhere, and noticed there.
+    shooter.Fires(SceneWith(EnemyInView));
+    CHECK(KnowsJust(shooter.Known(), true, false, shooter.time, EnemyInView));
+    shooter.Fires(SceneWith(EnemyInView));
+    const float lastNoticed = shooter.time;
+    CHECK(KnowsJust(shooter.Known(), true, false, lastNoticed, EnemyInView));
+    constexpr int HiddenDecisions = 64;
+    for (int decision = 0; decision < HiddenDecisions; decision++) {
+        shooter.Fires(SceneWith(EnemyHidden));
+        CHECK(KnowsJust(shooter.Known(), false, false, lastNoticed, EnemyInView));
+    }
+
+    constexpr float Ahead = 0.0f;
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        shooter.Fires(SceneWith(EnemyAcross), Ahead);
+        CHECK(KnowsJust(shooter.Known(), false, true, lastNoticed, EnemyInView));
+    }
+
+    shooter.Fires(SceneWith(EnemyAcross), Ahead);
+    CHECK(KnowsJust(shooter.Known(), true, false, shooter.time, EnemyAcross));
+
+    // With less room than enemies only that much is written, and none without any.
+    std::vector<bb_player_state> both = SceneWith(EnemyAcross);
+    both.push_back(SceneWith(EnemyInView, EnemyEntity + 1).back());
+    shooter.Fires(both, Ahead);
+    constexpr int Untouched = 77;
+    bb_known_enemy written[2] = {};
+    written[0].entity_index = Untouched;
+    written[1].entity_index = Untouched;
+    CHECK(bb_bot_known_enemies(shooter.bot, nullptr, 0) == 2);
+    CHECK(bb_bot_known_enemies(shooter.bot, nullptr, 2) == 2);
+    CHECK(bb_bot_known_enemies(shooter.bot, written, 0) == 2);
+    CHECK(written[0].entity_index == Untouched);
+    CHECK(bb_bot_known_enemies(shooter.bot, written, 1) == 2);
+    CHECK(written[0].entity_index == EnemyEntity && written[0].noticed == 1);
+    CHECK(written[1].entity_index == Untouched);
+    CHECK(bb_bot_known_enemies(shooter.bot, written, 2) == 2);
+    CHECK(written[1].entity_index == EnemyEntity + 1 && written[1].pending == 1);
+
+    // One that is gone is known like one out of sight, for 5 seconds.
+    shooter.Fires(SceneWith(EnemyAcross), Ahead);
+    const float lastThere = shooter.time;
+    for (int decision = 0; decision < MemoryDecisions; decision++) {
+        shooter.Fires(SceneWithout(), Ahead);
+        CHECK(KnowsJust(shooter.Known(), false, false, lastThere, EnemyAcross));
+    }
+
+    shooter.Fires(SceneWithout(), Ahead);
+    CHECK(shooter.Known().empty());
+
+    // One that is dead is not known, and new when it lives again.
+    CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+    std::vector<bb_player_state> dead = SceneWith(EnemyInView);
+    dead.back().flags = 0;
+    shooter.Fires(dead);
+    CHECK(shooter.Known().empty());
+    shooter.Fires(SceneWith(EnemyInView));
+    CHECK(KnowsJust(shooter.Known(), false, true, Never, Nowhere));
+
+    // A bot that forgets or is dead knows nobody.
+    bb_bot_forget(shooter.bot);
+    CHECK(shooter.Known().empty());
+    shooter.Fires(SceneWith(EnemyInView));
+    CHECK(shooter.Known().size() == 1);
+    std::vector<bb_player_state> selfDead = SceneWith(EnemyInView);
+    selfDead[0].flags = 0;
+    shooter.Fires(selfDead);
+    CHECK(shooter.Known().empty());
+
+    // Without a reaction nobody is ever pending. One seen through the back of the
+    // head is not noticed and not known; one seen before is where it was then.
+    Shooter today(0.0f);
+    today.Fires(SceneWith(EnemyBehind), Ahead);
+    CHECK(today.Sees() && today.Known().empty());
+    today.Fires(SceneWith(EnemyInView));
+    CHECK(KnowsJust(today.Known(), true, false, today.time, EnemyInView));
+    const float seenAhead = today.time;
+    today.Fires(SceneWith(EnemyBehind), Ahead);
+    CHECK(today.Sees() && KnowsJust(today.Known(), false, false, seenAhead, EnemyInView));
+
+    // One a teammate called out is known in the middle of the area named, without having been
+    // noticed, and called out after it was noticed still tells when that was.
+    World world("room");
+    CHECK(LoadRoom(world));
+    Watcher watcher(world, Reaction);
+    const auto calledOut = [&]() {
+        return std::vector<Callout> { { EnemyEntity, Vec3(-EnemyX, 0.0f, 0.0f), watcher.time + DecisionSeconds } };
+    };
+    const Vec3 center = world.Navigation().Areas()[static_cast<std::size_t>(world.AreaFor(
+        Vec3(-EnemyX, 0.0f, 0.0f)))].center;
+    const bb_vec3 middle = { center.x, center.y, center.z + PlayerZ };
+    std::vector<Callout> callouts = calledOut();
+    watcher.See(SceneWith(EnemyHidden), &callouts);
+    CHECK(KnowsJust(watcher.Known(), false, false, Never, middle));
+    CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+    const float noticed = watcher.time;
+    for (int decision = 0; decision < HiddenDecisions; decision++) {
+        callouts = calledOut();
+        watcher.See(SceneWith(EnemyHidden), &callouts);
+    }
+
+    CHECK(KnowsJust(watcher.Known(), false, false, noticed, middle));
+
+    // Nobody to ask.
+    CHECK(bb_bot_known_enemies(nullptr, written, 2) == 0);
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_PASSTHROUGH;
+    desc.skill.reaction = Reaction;
+    bb_bot *follower = nullptr;
+    CHECK(bb_bot_create(shooter.world, &desc, &follower) == BB_OK);
+    const std::vector<bb_player_state> players = SceneWith(EnemyInView);
+    const bb_snapshot snapshot = Snapshot(shooter.time, players);
+    bb_command command {};
+    CHECK(bb_bot_think(follower, &snapshot, &command) == BB_OK);
+    CHECK(bb_bot_known_enemies(follower, written, 2) == 0);
+    bb_bot_destroy(follower);
+}
+
 // A coordinator file: one layer of zeros, every region as likely.
 std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatureVersion) {
     constexpr char Magic[8] = { 'B', 'B', 'T', 'E', 'A', 'M', '\0', '\0' };
@@ -3505,6 +4194,15 @@ int main(int argc, char **argv) {
     TestSettle(directory);
     TestPreaim(directory);
     TestSkillWhilePlaying(directory);
+    TestReaction();
+    TestReactionAddsUp();
+    TestReactionBehind();
+    TestReactionKeepsMemory();
+    TestReactionNextLife();
+    TestReactionFire();
+    TestReactionOdds(directory);
+    TestReactionWhilePlaying();
+    TestKnownEnemies();
     TestTeam();
     TestReplay(directory);
 

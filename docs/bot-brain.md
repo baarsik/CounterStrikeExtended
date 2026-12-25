@@ -2227,15 +2227,34 @@ is the bot described above. The other values weaken its rules, not its model:
 
 | Field | Range | Effect |
 | --- | --- | --- |
-| `reaction` | 0 to 1 s | None yet: it is stored and checked. Meant as the time an enemy is in sight before it exists for the bot |
+| `reaction` | 0 to 1 s | How long an enemy is in sight before it exists for the bot, on top of what the model learned |
 | `settle` | 0.1 to 1 s, or 0 for 0.1 | The time within which a turn toward an enemy in sight would not pass it, instead of 0.1 s. For an enemy just lost and one it knows of it is the larger of `settle` and their own 0.15 and 0.2 s |
 | `preaim_cut` | 0 to 1 | How much of the extra odds of looking where enemies show up goes away: the factors 4 of a threat place and 6 of a known enemy become 1 + (factor - 1) × (1 - cut), and the halved odds of holding the pitch there 1 - 0.5 × (1 - cut). At 1 the bot looks there as often as its model alone |
+
+With a `reaction` above 0 an enemy in sight that the bot has not **noticed** yet is
+**pending**. In sight means visible and in view, as the [observations](#observations-and-actions) have it.
+A pending enemy counts as out of sight in the features and in every rule that goes by
+them, and what the bot remembers of it stays as it was. Its time in sight runs from one
+decision to the next if it was in sight at both. That time adds up over short breaks. It
+starts again once the enemy was out of sight for half a second, was dead or was missing
+from a snapshot. The features show an enemy with a clear line to the bot from outside
+its view at 0; with a reaction they do not, and its time does not run. At 0 nothing is
+ever pending. Teammates are always seen as before. What a teammate
+[calls out](#coordinator) still reaches the bot at once, also about a pending enemy.
+
+`bb_bot_known_enemies` lists the enemies a bot has pending or knows, as of its latest
+decision (`bb_known_enemy`): whether each is noticed or pending now, when it last was
+noticed, and where the bot last knew it. For one it never knew it gives no place. The
+dead are not listed. One that left the snapshot is listed as out of sight until it is
+forgotten, after 5 seconds.
 
 A longer `settle` makes a bot turn onto enemies more slowly, in smaller corrections; it
 adds no aim error. The factors for an enemy in sight and one just lost do not change with
 skill, nor does what a route's lookout picks. `bb_bot_set_skill` changes the skill of a
 bot from its next decision on. The bot keeps what it saw, its random
-generator and its timers, and `bb_bot_forget` leaves its skill. Both `bb_bot_create` and
+generator and its timers, and `bb_bot_forget` leaves its skill. An enemy it has noticed
+stays noticed when `reaction` grows, and a pending one is noticed as soon as its time in
+sight reaches a shorter one. Both `bb_bot_create` and
 `bb_bot_set_skill` refuse a value out of range or not finite with
 `BB_INVALID_ARGUMENT`; the bot then keeps the skill it had.
 

@@ -154,7 +154,13 @@ where teammates are and heard gunfire stay known, and that a world without cloud
 gives the same features as one never told of any. It counts a bot's decisions. It checks
 that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
 and by how much, and that a skill of zero, one that settles in 0.1 s and one told again
-at every decision play the same to the last bit. It checks
+at every decision play the same to the last bit. It checks that a bot with a reaction
+sees, remembers and fires at nothing new while an enemy is pending, and sees what one without
+sees from the first decision after, also at a server's 40 ms frames; how time in sight adds up
+over breaks; that an enemy behind the bot uses up none and that one that died or left is new
+again, as is everyone once the bot died; what its rules add to the odds of every decision, seeing
+or not; what a reaction changed while the bot plays does; and what the bot tells of the enemies
+it knows. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages

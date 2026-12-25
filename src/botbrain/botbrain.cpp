@@ -518,6 +518,10 @@ uint32_t bb_bot_decision_basis(const bb_bot *bot) {
     return bot != nullptr ? bot->bot.DecisionBasis() : 0;
 }
 
+uint32_t bb_bot_known_enemies(const bb_bot *bot, bb_known_enemy *out, uint32_t capacity) {
+    return bot != nullptr ? bot->bot.KnownEnemies(out, out != nullptr ? capacity : 0) : 0;
+}
+
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command) {
     if (bot == nullptr || snapshot == nullptr || out_command == nullptr) {
         return BB_INVALID_ARGUMENT;
