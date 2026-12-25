@@ -184,6 +184,19 @@ def split_game(rows):
     return np.concatenate(train), np.concatenate(score)
 
 
+def after_start(rows):
+    """A game's rows without its first GAME_START_SECONDS."""
+    return rows[rows['time'] >= rows['time'].min() + GAME_START_SECONDS] if len(rows) else rows
+
+
+def game_halves(rows):
+    """The rows of split_game() without the game's start; ValueError if either has no window."""
+    halves = split_game(after_start(rows))
+    if not all(any(len(run) >= WINDOW for run in runs(half)) for half in halves):
+        raise ValueError('too short a game to score')
+    return halves
+
+
 class People:
     """The people of one map: the rows of each recording of professional and of public players."""
 
@@ -275,14 +288,10 @@ def fit_and_score(people_train, game_train, people_score, game_score, sides, see
 
 def score_game(people, game_rows, seed=0, steps=None):
     """How well the bots of one game are told from the People of its map, by each of GROUPS."""
-    if len(game_rows):
-        game_rows = game_rows[game_rows['time'] >= game_rows['time'].min() + GAME_START_SECONDS]
-    train, score = split_game(game_rows)
+    train, score = game_halves(game_rows)
     result = {}
     for name, columns in GROUPS.items():
         game_train, game_score = windows(train, columns), windows(score, columns)
-        if not len(game_train) or not len(game_score):
-            raise ValueError('too short a game to score')
         people_score = people.windows(columns, 1)
         # As many of each kind, chosen from the one with more.
         count = min(map(len, people_score))
@@ -423,37 +432,56 @@ def summary(values):
     return {'mean': float(np.mean(values)), 'error': error}
 
 
-def score_games(people, paths, log=None):
+def score_games(people, paths, log=None, warn=None):
     """Score play files against a read_people() list: every game, and mean and two standard errors by map and overall.
 
     Overall every map counts alike, and the error is that of the maps' means: how maps differ is no part of it.
+    A game that cannot be scored is left out, with the reason. All are checked before the first is scored: log is
+    called with a line for each score and warn with one for each game left out. A game's seed is its place in paths.
     """
-    games = []
+    left_out = []
+
+    def leave_out(path, error):
+        left_out.append({'play': str(path), 'why': str(error)})
+        if warn is not None:
+            warn(f'{path}: left out: {error}')
+
+    ready = []
     loaded = {}
-    for path in paths:
-        map_name, rows = read_play(path)
-        if map_name not in loaded:
-            loaded[map_name] = load_people(people, map_name)
+    for seed, path in enumerate(paths):
         try:
-            scores = score_game(loaded[map_name], rows)
-        except ValueError as error:
-            raise ValueError(f'{path}: {map_name}: {error}') from error
+            map_name, rows = read_play(path)
+            if map_name not in loaded:
+                loaded[map_name] = load_people(people, map_name)
+            game_halves(rows)
+        except (OSError, ValueError) as error:
+            leave_out(path, error)
+        else:
+            ready.append((seed, path))
+    games = []
+    for seed, path in ready:
+        try:
+            map_name, rows = read_play(path)
+            scores = score_game(loaded[map_name], rows, seed=seed)
+        except (OSError, ValueError) as error:
+            leave_out(path, error)
+            continue
         games.append({'play': str(path), 'map': map_name, **scores})
         if log is not None:
             log(f'{path}: ' + ', '.join(f'{name} {scores[name]:.3f}' for name in GROUPS))
     maps = {}
-    for map_name in sorted(loaded):
+    for map_name in sorted({game['map'] for game in games}):
         played = [game for game in games if game['map'] == map_name]
         maps[map_name] = {'games': len(played),
                           **{name: summary([game[name] for game in played]) for name in GROUPS}}
     overall = {'games': len(games)}
-    for name in GROUPS:
+    for name in GROUPS if games else ():
         errors = [scores[name]['error'] for scores in maps.values()]
         overall[name] = {
             'mean': float(np.mean([scores[name]['mean'] for scores in maps.values()])),
             'error': None if None in errors else math.sqrt(sum(error ** 2 for error in errors)) / len(errors),
         }
-    return {'games': games, 'maps': maps, 'overall': overall}
+    return {'games': games, 'maps': maps, 'overall': overall, 'left_out': left_out}
 
 
 def print_table(result):
@@ -501,12 +529,16 @@ def main(argv=None):
         return 1
     try:
         people = read_people(arguments.people)
-        result = score_games(people, arguments.games, log=lambda line: print(line, flush=True))
+        result = score_games(people, arguments.games, log=lambda line: print(line, flush=True),
+                             warn=lambda line: print(line, file=sys.stderr, flush=True))
         if arguments.json:
             Path(arguments.json).write_text(json.dumps({'people': people['digest'], **result}, indent=2) + '\n',
                                             encoding='utf-8')
     except (OSError, ValueError) as error:
         print(f'error: {error}', file=sys.stderr)
+        return 1
+    if not result['games']:
+        print('error: no game to score', file=sys.stderr)
         return 1
     print_table(result)
     return 0

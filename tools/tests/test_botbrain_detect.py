@@ -375,10 +375,11 @@ class ScoreGamesTest(unittest.TestCase):
             self.games.append(path)
 
     def test_mean_and_error_per_map_and_overall(self):
-        values = iter([0.6, 0.8, 0.7, 0.9])
+        values = [0.6, 0.8, 0.7, 0.9]
 
-        def score(people, rows, seed=0):
-            value = next(values)
+        def score(people, rows, seed):
+            # Every game has a seed of its own, by its place in the list.
+            value = values[seed]
             return {'movement': value, 'turning': 0.5, 'everything': value}
 
         with mock.patch.object(detect, 'score_game', side_effect=score):
@@ -401,6 +402,37 @@ class ScoreGamesTest(unittest.TestCase):
         self.assertEqual(result['maps']['de_test']['movement'], {'mean': 0.6, 'error': None})
         self.assertEqual(result['overall']['movement'], {'mean': 0.6, 'error': None})
 
+    def test_a_bad_game_or_map_costs_no_other_score(self):
+        short, elsewhere = self.folder / 'short.bbplay', self.folder / 'elsewhere.bbplay'
+        short.write_bytes(play_bytes(play(np.random.default_rng(2), lives=3, length=50), b'de_test'))
+        elsewhere.write_bytes(play_bytes(play(np.random.default_rng(2)), b'de_elsewhere'))
+        cut = self.folder / 'cut.bbplay'
+        cut.write_bytes(b'BBPLAY')
+        output = self.folder / 'out.json'
+        with mock.patch.object(detect, 'STEPS', 5):
+            status, text, errors = run_tool('--people', self.people, '--json', output, short, self.games[0], elsewhere,
+                                            cut, self.folder / 'missing.bbplay', self.games[1])
+        self.assertEqual(status, 0)
+        written = json.loads(output.read_text())
+        self.assertEqual([game['play'] for game in written['games']], [str(self.games[0]), str(self.games[1])])
+        self.assertEqual([left['play'] for left in written['left_out']],
+                         [str(short), str(elsewhere), str(cut), str(self.folder / 'missing.bbplay')])
+        for name, why in (('short', 'too short'), ('elsewhere', 'no people'), ('cut', 'not a play record'),
+                          ('missing', 'No such file')):
+            self.assertRegex(errors, f'{name}.bbplay.*left out.*{why}')
+            self.assertNotIn(f'{name}.bbplay', text)
+
+    def test_checks_every_game_before_scoring_one(self):
+        lines = []
+        short = self.folder / 'short.bbplay'
+        short.write_bytes(play_bytes(play(np.random.default_rng(2), lives=3, length=50), b'de_test'))
+        with mock.patch.object(detect, 'score_game', side_effect=lambda *_, **__: lines.append('scored') or
+                               {'movement': 0.5, 'turning': 0.5, 'everything': 0.5}):
+            detect.score_games(detect.read_people(self.people), [self.games[0], short],
+                               log=lines.append, warn=lines.append)
+        self.assertIn('left out', lines[0])
+        self.assertEqual(lines[1], 'scored')
+
     def test_command(self):
         output = self.folder / 'out.json'
         with mock.patch.object(detect, 'STEPS', 5):
@@ -408,6 +440,7 @@ class ScoreGamesTest(unittest.TestCase):
         self.assertEqual((status, errors), (0, ''))
         written = json.loads(output.read_text())
         self.assertEqual(written['people'], self.document['digest'])
+        self.assertEqual(written['left_out'], [])
         self.assertEqual(set(written['maps']), {'de_test', 'de_other'})
         self.assertEqual([game['play'] for game in written['games']], [str(path) for path in self.games[:2]])
         for name in ('movement', 'turning', 'everything', 'de_test', 'de_other'):

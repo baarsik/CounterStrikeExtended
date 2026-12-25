@@ -1284,8 +1284,12 @@ with as many windows of professional as of public players in both. The network
 trains on windows and on their mirror images, left for right. Of a game
 the first 70 % of each unbroken run of rows train and the rest score; its first 10 s
 are left out, as the restart when the game commences can leave a bot's freeze
-period in them. The tool prints the mean of the games by map and overall, where
-every map counts alike, with two standard errors from the spread between games.
+period in them. A run must therefore last about 9 s for its rest to hold a
+window: how bots play in shorter lives is not scored. Every game's network
+begins with another seed, the game's place in the list. The tool prints the mean
+of the games by map and overall, where every map counts alike, with two standard
+errors from the spread between games. A game that is damaged, too short or on a
+map without people is named and left out; the others are scored.
 A game takes about 10 s and the tool needs numpy.
 
 `people.json` names the people: `{"version": 1, "digest": sha256, "maps":
@@ -1347,6 +1351,109 @@ for movement and 0.61 to 0.86 for everything. Bots that all play by one policy
 are probably like one person in this, so a score in that range does not show by
 itself that they move unlike people. Compare scores with each other, on one
 list.
+
+### Measuring bots
+
+`tools/botbrain_measure.py` plays games on local dedicated servers and prints one
+table of how human the bots look and how well they play. Changes to the bots are
+judged by it, against a baseline. It runs on macOS and Linux.
+
+1. Make a server folder: a runtime build with the game files from Steam, as for any
+   dedicated server, whose `cstrike/game_init.cfg` holds `bot_enable 1`. Each map
+   needs its `.bsp` and `.nav` in `cstrike/maps`. After a change copy the new game module
+   into `cstrike/dlls`, on macOS after removing the old one, and the models into
+   `cstrike/botbrain`.
+2. Play the games, by default seven of 20 minutes on each of de_dust2, de_inferno,
+   de_nuke, de_train and cs_italy, which takes about 50 minutes:
+
+   ```sh
+   python3 tools/botbrain_measure.py run --server build/measure-server --out ~/BotBrainData/measure/new
+   ```
+
+3. Report on the baseline once, then on the new games against it:
+
+   ```sh
+   python3 tools/botbrain_measure.py report ~/BotBrainData/measure/old --people people.json
+   python3 tools/botbrain_measure.py report ~/BotBrainData/measure/new --people people.json \
+       --against ~/BotBrainData/measure/old
+   ```
+
+**Playing.** At most four servers run at a time, one on each of the ports 27300 to
+27303 (`--ports` takes fewer), and they start 15 s apart, as Steam's start-up races
+with servers that start together. A server that does not start is tried four times. A
+port in use is refused, and only servers that the run started are ever stopped.
+Settings are ten bots, `bot_brain 2`, 3 s of freeze time, rounds of 2 minutes and no
+submachine guns, shotguns or machine guns, in `SETTINGS` of the tool; `--set
+cvar=value` changes them, and `--minutes`, `--games`, `--maps` and `--timescale` (4)
+the rest. A game's length is counted by the game's own clock. Each game leaves
+`<map>-<n>.log`, `<map>-<n>.bbplay` and, last, `<map>-<n>.json` with its settings, the
+commit of the checkout the tool is in (`+` when files were changed) and of the engine,
+checksums of the game modules, models and map files, the processor time and the game's
+seconds. The commit says nothing about when the server folder was made; the checksums
+do. The same command goes on where an earlier one stopped, plays unfinished games
+anew, and with a higher `--games` adds some. It refuses a folder with games of another
+setup, and begins no more games once the modules, models or maps in the server folder
+change.
+
+**Reporting.** `report` names the games that do not count and why: one that is not
+finished or shorter than asked, whose log shows no learned bots, or fewer than 30
+decisions for each second a bot lived (those in the `round` lines of
+[`bot_brain_nav_log`](#looking-at-it)), and one whose play record does not cover it.
+The server does not tell when it fails to write a record, so the record must begin and
+end within 30 s of the game and hold at least 80 % of the seconds that the log says
+bots lived; whole ones hold 96 to 99 %. A map without people gets every row but the
+detector's. The report goes to `report.json` in the folder of games, which `--against`
+reads of the other folder; nothing else there changes. Keep every `.bbplay`: when the
+people change, both folders have to be reported on again, and `--against` refuses
+reports with other people. While it scores, `report` holds
+`~/BotBrainData/evaltools/out/analysis.lock`, so that one analysis runs at a time; a
+killed one leaves that folder behind.
+
+| Row | What it counts |
+|---|---|
+| Told by movement, turning, everything | [the detector](#telling-bots-from-people)'s scores, the mean of single games' |
+| Bombs planted a round, defused a plant | `Planted_The_Bomb` and `Defused_The_Bomb` in the server's log, on `de_` maps |
+| Rounds out of time | `Target_Saved` and `Hostages_Not_Rescued` |
+| Hostages touched, rescued a round | `Touched_A_Hostage` and `Rescued_A_Hostage`, on `cs_` maps |
+| Seconds stuck a bot-minute | the length of the stays in the `stuck` and `unstuck` lines, as `navtool summary` counts them, for each minute that bots lived |
+| Kills a round and rounds won, by side | the log; teammates killed and suicides do not count |
+| Server CPU | the server's processor time for each second of the game, with about 1 s for its start |
+| Time standing | rows of the play record below 20 units/s |
+| Units walked a living minute | the mean speed over the ground |
+| Spins a bot-hour | turns of 360 degrees or more one way within 1 s |
+| First sight to first shot | the median time from an enemy coming into view, after 0.5 s without one, to the first attack while one stays in view; a mean over games |
+
+Rounds are the `Round_Start` lines. Rows from the play record leave out a game's first
+10 s, as the detector does. A server at `-timescale 4` moves bots about 4 per cent
+less far than their speed says, as it counts a command's time in whole milliseconds:
+compare games of one timescale.
+
+Every row is shown for each map and as the mean over the maps. The mean of all rows
+but the hostages' leaves `cs_` maps out when there are others, and defusals are pooled
+over the maps, being rare. `+-` is two standard errors from the spread between the
+games of each map, which takes three. With `--against`, only maps that both sets have
+count, and each row of the mean says:
+
+- `ok`: the detector's score is at most 0.02 (movement) or 0.03 (turning, everything)
+  above the baseline's, or another row is no worse than it by more than the spread of
+  the difference.
+- `worse`: it is, and by more than the spread. Defusals and rescues below half
+  the baseline's are worse whatever the spread.
+- `unclear`: there are fewer than three games on a map; a score is over
+  its limit by no more than chance could make it; the spread of hostage touches
+  is over a third of the baseline's touches, so more games are needed; or a row without a
+  limit changed by more than its spread. Those rows are kills, rounds won, standing,
+  distance, spins and the first shot.
+
+The table shows about 20 differences, so now and then one passes its spread by chance.
+Read the detector's rows against the baseline, not against 0.5: one person alone
+scores as high as today's bots do. The scores of de_dust2 stand beside the mean,
+because only there do all people play at the game's own speed.
+
+For ZBot's own play run with `--set bot_brain=0`, and report with `--zbot` in place of
+`--people`. The table then has only plants, defusals, kills and rounds won, a game is
+refused only when it is unfinished or shorter than asked, and a row is `worse` when it
+changed by more than its spread either way.
 
 ### What a bot sees
 
@@ -2332,7 +2439,8 @@ cmake --build build/botbrain-release
 ctest --test-dir build/botbrain-release --output-on-failure
 ```
 
-Live bots are best judged over many rounds. A dedicated server started with
+Live bots are best judged over many rounds, for which there is
+[a tool](#measuring-bots). A dedicated server started with
 `-timescale <x>` runs its clock `x` times as fast as real time (0.1 to 16),
 so ten minutes of play take 2.5 at `-timescale 4`; the server needs the CPU
 for `x` times its usual frame rate, and players on it see the game sped up.
