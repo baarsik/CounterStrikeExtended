@@ -140,6 +140,15 @@ void TestFilesWithoutTheEnabledKey() {
         "an old file saved with Expert bots");
 }
 
+void TestValuesThatAreNoNumbers() {
+    for (const char* value : {"", " ", "many", "-", "\"9"}) {
+        RequireShown(BotsToShow({{"bot_quota", value}, {"bot_difficulty", value}, {"bots_enabled", value}}, {}), true,
+            DefaultBots, Easy, "a value that is no number counts as missing");
+    }
+    RequireShown(BotsToShow({{"bot_quota", "4 bots"}, {"bot_difficulty", " 2"}}, {}), true, 4, Hard,
+        "a number is read as far as it goes");
+}
+
 void TestLiveSettings() {
     const Settings file = {{"bots_enabled", "1"}, {"bot_difficulty", "1"}, {"bot_quota", "4"}};
     RequireShown(BotsToShow(file, {{"bot_quota", "12"}, {"bot_difficulty", "3"}}), true, 12, Expert,
@@ -194,6 +203,7 @@ int main() {
     TestSkillLinesAreNotSent();
     TestWithoutBots();
     TestFilesWithoutTheEnabledKey();
+    TestValuesThatAreNoNumbers();
     TestLiveSettings();
     TestShownType();
     TestSavedBbotWithoutModel();

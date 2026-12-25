@@ -62,6 +62,10 @@ static void CopyQuotedServerSetting( char* buffer, size_t bufferSize, const char
 static std::vector<cse::ui::BotSetting> SettingsIn(KeyValues* data) {
     std::vector<cse::ui::BotSetting> settings;
     for (KeyValues* key = data->GetFirstSubKey(); key; key = key->GetNextKey()) {
+        // A damaged file can hold a name without a value.
+        if (key->GetDataType() == KeyValues::TYPE_NONE) {
+            continue;
+        }
         settings.push_back({key->GetName(), key->GetDataType() == KeyValues::TYPE_STRING ? key->GetString() :
             std::to_string(key->GetInt())});
     }

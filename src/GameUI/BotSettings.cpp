@@ -11,6 +11,7 @@ constexpr const char* MapKey = "map";
 // Skill lines are for configs only: one that was written into the menu's file by hand is not sent.
 constexpr const char* SkillLinePrefix = "bbot_skill_";
 constexpr int DefaultQuota = 9;
+constexpr int DecimalBase = 10;
 constexpr int LowestDifficulty = 0;
 constexpr int HighestDifficulty = 3;
 constexpr const char* QuotaWithoutBots = "0";
@@ -32,9 +33,19 @@ const std::string* Find(const std::vector<BotSetting>& settings, const char* key
     return nullptr;
 }
 
+bool IsNumber(const std::string* value) {
+    if (!value) {
+        return false;
+    }
+    char* end = nullptr;
+    std::strtol(value->c_str(), &end, DecimalBase);
+    return end != value->c_str();
+}
+
+// A value that is no number, as in a damaged file, counts as missing.
 int Number(const std::vector<BotSetting>& settings, const char* key, int missing) {
     const std::string* value = Find(settings, key);
-    return value ? std::atoi(value->c_str()) : missing;
+    return IsNumber(value) ? std::atoi(value->c_str()) : missing;
 }
 
 bool IsMenuOnly(const std::string& name) {
@@ -70,7 +81,7 @@ std::vector<BotSetting> BotCommands(const std::vector<BotSetting>& saved, const 
 
 ShownBots BotsToShow(const std::vector<BotSetting>& saved, const std::vector<BotSetting>& live) {
     const int savedDifficulty = Number(saved, BotDifficultyKey, LowestDifficulty);
-    const bool known = Find(saved, BotsEnabledKey) != nullptr;
+    const bool known = IsNumber(Find(saved, BotsEnabledKey));
     ShownBots shown{known ? Number(saved, BotsEnabledKey, 0) != 0 : savedDifficulty >= LowestDifficulty,
         Number(saved, BotQuotaKey, DefaultQuota), savedDifficulty};
     if (!known && !shown.enabled && shown.quota <= 0) {
