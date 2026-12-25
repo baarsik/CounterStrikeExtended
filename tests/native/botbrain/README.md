@@ -164,9 +164,10 @@ builders live in `map_fixture.h`.
 the rows of its play record: how far apart they are, turns over the 180 degree seam and on a
 clock of their own while the server's jitters, and that a press of one command is in one row,
 wherever it falls and also when only its buttons are told. No row may come from before the
-player left the spot an episode began at, or span a death, a teleport, a change of team, or a
-clock that goes back or skips. An enemy that only a teammate sees must not show, while smoke
-and flashes must change nothing. The header and a row of the file are read back by hand.
+player first walks, however long it creeps and hops in the freeze period, or span a death, a
+teleport, a change of team, or a clock that goes back or skips. An enemy that only a teammate
+sees must not show, while smoke and flashes must change nothing. The header and a row of the
+file are read back by hand.
 
 `nav_tool_tests` compiles `tools/navtool`. It adds faces to the synthetic map
 and checks which are kept, that every wrong index, size or number is refused,

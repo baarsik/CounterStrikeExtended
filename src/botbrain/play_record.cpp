@@ -20,9 +20,10 @@ constexpr std::size_t SpacingOffset = ColumnsOffset + sizeof(std::uint32_t);
 constexpr std::size_t MapNameOffset = SpacingOffset + sizeof(float);
 static_assert(MapNameOffset + PlayMapNameBytes <= PlayHeaderBytes, "the header holds its fields");
 
-// How far over the ground a player gets from where its episode began before
-// it counts as moving: more than the drop onto the floor as it spawns.
-constexpr float SpotRadius = 1.0f;
+// A player over the ground faster than this, in units per second, is on its
+// way: in the freeze period it can still creep and hop at 1, and walking is
+// many times this.
+constexpr float MovingSpeed = 10.0f;
 
 constexpr float DegreesToRadians = 3.14159265358979323846f / 180.0f;
 
@@ -70,13 +71,12 @@ bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_co
         m_inEpisode = true;
         m_episodes++;
         m_team = self.team;
-        m_episodeOrigin = origin;
         m_moved = false;
         m_cell = cell;
         return false;
     }
 
-    m_moved = m_moved || Length2D(origin - m_episodeOrigin) > SpotRadius;
+    m_moved = m_moved || Length2D(ToVec3(self.velocity)) > MovingSpeed;
     if (m_open) {
         m_rowButtons = static_cast<std::uint8_t>(m_rowButtons | earlierButtons);
         // The command a row began with may be passed again with a newer snapshot.

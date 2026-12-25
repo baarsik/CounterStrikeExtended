@@ -81,8 +81,8 @@ static_assert(PlayColumns == 27, "readers know the columns of version 1");
 // first of a later one; it holds where the player was and looked as it began,
 // and the keys and turns that led to its end, as training labels do. A death,
 // a change of team or a break ends the episode and drops the row under way.
-// An episode has no rows until the player leaves the spot it began at: bots
-// and people wait out the freeze period differently.
+// An episode has no rows until the player first moves faster than one can in
+// the freeze period, which bots and people wait out differently.
 class PlayTrack {
 public:
     // command is what the game ran, commandTime its own clock: a person's view
@@ -106,8 +106,7 @@ private:
     std::uint32_t m_episodes = 0;
     bool m_inEpisode = false;
     int m_team = 0;
-    Vec3 m_episodeOrigin;
-    bool m_moved = false;        // away from there
+    bool m_moved = false;        // in this episode
     float m_lastCommandTime = 0.0f;
     float m_lastServerTime = 0.0f;
     Vec3 m_lastOrigin;

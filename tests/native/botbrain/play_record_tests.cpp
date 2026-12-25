@@ -173,6 +173,7 @@ void TestRates(const World &world) {
     Play turning(world);
     for (int index = 0; index < Commands; index++) {
         turning.players[0].origin.x += 1.0f;
+        turning.players[0].velocity.x = 100.0f;
         turning.command.view_angles.y = TurnRate * static_cast<float>(CommandSeconds * index);
         turning.Send(TimeOf(index), TimeOf(index) + JitterSeconds[index % JitterCount]);
     }
@@ -262,6 +263,32 @@ void TestKeys(const World &world) {
     }
 }
 
+// Seconds of freeze in which a player creeps and hops as far as the game lets
+// it, then walks.
+void TestDrift(const World &world) {
+    constexpr int DriftCommands = 1500;
+    constexpr int WalkCommands = 100;
+    constexpr int HopCommands = 70;
+    constexpr float HopHeight = 45.0f;
+    Play play(world);
+    const float startX = play.players[0].origin.x;
+    play.speed = 1.0f;
+    for (int index = 0; index < DriftCommands; index++) {
+        const float share = static_cast<float>(index % HopCommands) / static_cast<float>(HopCommands);
+        play.players[0].origin.z = PlayerZ + 4.0f * HopHeight * share * (1.0f - share);
+        play.players[0].flags = share > 0.0f ? BB_PLAYER_ALIVE : Standing;
+        play.Step();
+    }
+
+    CHECK(play.players[0].origin.x - startX > 10.0f);
+    CHECK(play.rows.empty());
+
+    play.speed = 100.0f;
+    play.Steps(WalkCommands);
+    CHECK(play.rows.size() > 20);
+    CHECK(!play.rows.empty() && play.rows.front().speed == play.speed);
+}
+
 void TestFreeze(const World &world) {
     constexpr int FreezeCommands = 300;
     constexpr int DropCommands = 20;
@@ -287,7 +314,7 @@ void TestFreeze(const World &world) {
     play.Steps(FreezeCommands);
     CHECK(play.rows.size() > 60);
     for (const PlayRow &row : play.rows) {
-        CHECK(row.x - startX > 1.0f);
+        CHECK(row.speed == play.speed);
     }
 
     // Once on its way a player that stands still is recorded, also where it
@@ -480,6 +507,7 @@ void TestUnseen(const std::string &directory) {
     const bb_command command {};
     for (int index = 0; index < Commands; index++) {
         team[0].origin.x += 1.0f;
+        team[0].velocity.x = 100.0f;
         bb_coordinator_update(coordinator, team.data(), count, &round, TimeOf(index));
         bb_snapshot snapshot = Snapshot(TimeOf(index), team);
         snapshot.team = coordinator;
@@ -603,6 +631,7 @@ int main(int argc, char **argv) {
     TestStance(world);
     TestKeys(world);
     TestFreeze(world);
+    TestDrift(world);
     TestEpisodes(world);
     TestUnseen(directory);
     TestFile(directory);
