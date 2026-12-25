@@ -701,7 +701,7 @@ void Host_Version_f()
 {
 	Con_Printf( "Protocol version %i\nExe version %s (%s)\n", PROTOCOL_VERSION, gpszVersionString, gpszProductString );
 	Con_Printf( "Exe build: " ENGINE_BUILD_TIME " Oct  7 2024 (%i)\n", build_number() );
-	Con_Printf( "CounterStrikeExtended version: %s\n", build_version() );
+    Con_Printf("CounterStrikeExtended version: %s\n", build_version());
 	Con_Printf( "CounterStrikeExtended build: %s\n", PROJECT_URL );
 	Con_Printf( "Commit: %s\nBuild date: %s UTC\n", build_commit(), build_date() );
 }
