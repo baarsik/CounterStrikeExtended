@@ -90,10 +90,21 @@ struct Play {
     }
 
     void Send(float commandTime, float serverTime, std::uint8_t earlierButtons = 0) {
+        bb_snapshot snapshot = Snapshot(serverTime, players);
+        if (roundEnd > 0.0f) {
+            const float left = std::max(roundEnd - serverTime, 0.0f);
+            snapshot.round.time_remaining = wholeSeconds ? std::floor(left) : left;
+        }
+
         PlayRow row;
-        if (track.Add(world, Snapshot(serverTime, players), command, commandTime, earlierButtons, row)) {
+        if (track.Add(world, snapshot, command, commandTime, earlierButtons, row)) {
             rows.push_back(row);
         }
+    }
+
+    // Sets the round's timer to so many seconds from the next command on.
+    void SetTimer(float seconds) {
+        roundEnd = TimeOf(index + serverAhead) + seconds;
     }
 
     // The next command, before which the player moved on.
@@ -117,6 +128,8 @@ struct Play {
     float speed = 100.0f;
     int index = 0;
     int serverAhead = 0;         // of the command clock, in commands
+    float roundEnd = 0.0f;       // server time; 0 with the round's timer unknown
+    bool wholeSeconds = false;   // the timer as a live server gives it
     std::vector<PlayRow> rows;
 };
 
@@ -325,6 +338,85 @@ void TestFreeze(const World &world) {
     play.Steps(FreezeCommands);
     CHECK(play.rows.size() > moving + 60);
     CHECK(play.rows.back().x == startX);
+}
+
+// A restart puts a survivor back 30 units away, too near for a teleport, and
+// sets the round's timer to the freeze time, down or, once time ran out, up.
+void TestRestart(const World &world) {
+    constexpr int StepsBefore = 300;
+    constexpr int FreezeCommands = 600;
+    constexpr float FreezeSeconds = 6.0f;
+    constexpr float RoundSeconds = 120.0f;
+    constexpr float SpawnDistance = 30.0f;
+    for (const float left : { 70.0f, 0.0f }) {
+        for (const bool wholeSeconds : { false, true }) {
+            Play play(world);
+            play.wholeSeconds = wholeSeconds;
+            play.speed = 50.0f;
+            // What is left of the round at the restart, or a second too little.
+            play.SetTimer(left > 0.0f ? left + TimeOf(StepsBefore) - StartTime : 1.0f);
+            play.Steps(StepsBefore);
+            const std::size_t before = play.rows.size();
+            CHECK(before > 60);
+            CHECK(!play.rows.empty() && play.rows.back().episode == 0.0f);
+
+            play.players[0].origin.y += SpawnDistance;
+            play.speed = 0.0f;
+            play.SetTimer(FreezeSeconds);
+            play.Steps(FreezeCommands);
+            CHECK(play.rows.size() == before);
+
+            play.SetTimer(RoundSeconds);
+            play.speed = 50.0f;
+            play.Steps(StepsBefore);
+            CHECK(play.rows.size() > before + 60);
+            for (std::size_t index = before; index < play.rows.size(); index++) {
+                CHECK(play.rows[index].episode > 0.0f);
+                CHECK(play.rows[index].speed == play.speed);
+            }
+        }
+    }
+}
+
+// What the round's timer does without a restart starts no episode.
+void TestTimer(const World &world) {
+    constexpr int Commands = 300;
+    for (const bool wholeSeconds : { false, true }) {
+        // It runs down to 0 and stays there.
+        Play play(world);
+        play.wholeSeconds = wholeSeconds;
+        play.speed = 50.0f;
+        play.SetTimer(4.5f);
+        play.Steps(2 * Commands);
+        CHECK(play.rows.size() > 120);
+        CHECK(!play.rows.empty() && play.rows.back().episode == 0.0f);
+
+        // It is unknown until the first message, and for a while later on.
+        Play unknown(world);
+        unknown.wholeSeconds = wholeSeconds;
+        unknown.speed = 50.0f;
+        for (const float seconds : { 0.0f, 100.0f, 0.0f, 90.0f }) {
+            if (seconds > 0.0f) {
+                unknown.SetTimer(seconds);
+            } else {
+                unknown.roundEnd = 0.0f;
+            }
+
+            unknown.Steps(Commands / 2);
+        }
+
+        CHECK(unknown.rows.size() > 120);
+        CHECK(!unknown.rows.empty() && unknown.rows.back().episode == 0.0f);
+    }
+
+    // The game sends whole seconds, so a message may set it off by one.
+    Play corrected(world);
+    corrected.speed = 50.0f;
+    corrected.SetTimer(60.0f);
+    corrected.Steps(Commands);
+    corrected.roundEnd -= 1.0f;
+    corrected.Steps(Commands);
+    CHECK(!corrected.rows.empty() && corrected.rows.back().episode == 0.0f);
 }
 
 void TestEpisodes(const World &world) {
@@ -632,6 +724,8 @@ int main(int argc, char **argv) {
     TestKeys(world);
     TestFreeze(world);
     TestDrift(world);
+    TestRestart(world);
+    TestTimer(world);
     TestEpisodes(world);
     TestUnseen(directory);
     TestFile(directory);

@@ -80,9 +80,11 @@ static_assert(PlayColumns == 27, "readers know the columns of version 1");
 // command of each PlaySpacing of the player's command clock and ends at the
 // first of a later one; it holds where the player was and looked as it began,
 // and the keys and turns that led to its end, as training labels do. A death,
-// a change of team or a break ends the episode and drops the row under way.
-// An episode has no rows until the player first moves faster than one can in
-// the freeze period, which bots and people wait out differently.
+// a change of team, a break or a round's timer set anew ends the episode and
+// drops the row under way. The timer shows a restart that puts a survivor back
+// too near for a break. An episode has no rows until the player first moves
+// faster than one can in the freeze period, which bots and people wait out
+// differently.
 class PlayTrack {
 public:
     // command is what the game ran, commandTime its own clock: a person's view
@@ -96,6 +98,8 @@ public:
 
 private:
     void EndEpisode();
+    // Whether the round's timer was set to remaining rather than ran on to it.
+    bool TimerSet(float remaining, float serverTime);
     // Fills in what the row under way holds from its beginning.
     void Begin(const World &world, const bb_snapshot &snapshot, const bb_command &command, float commandTime);
 
@@ -110,6 +114,10 @@ private:
     float m_lastCommandTime = 0.0f;
     float m_lastServerTime = 0.0f;
     Vec3 m_lastOrigin;
+    // The round's timer, and the server time it was last seen at.
+    bool m_timerKnown = false;
+    float m_lastRemaining = 0.0f;
+    float m_timerTime = 0.0f;
     float m_cell = 0.0f;         // the PlaySpacing of the last command
     // The row under way.
     bool m_open = false;

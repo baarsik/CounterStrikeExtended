@@ -25,6 +25,11 @@ static_assert(MapNameOffset + PlayMapNameBytes <= PlayHeaderBytes, "the header h
 // many times this.
 constexpr float MovingSpeed = 10.0f;
 
+// A round's timer this many seconds off a running clock was set anew: a
+// restart sets it to the freeze time, mostly down, and the freeze period's end
+// up. Whole seconds, as the game gives them, put it off by up to one.
+constexpr float TimerTolerance = 2.0f;
+
 constexpr float DegreesToRadians = 3.14159265358979323846f / 180.0f;
 
 float Flag(bool value) {
@@ -46,8 +51,22 @@ void PlayTrack::EndEpisode() {
     m_observer.Reset();
 }
 
+bool PlayTrack::TimerSet(float remaining, float serverTime) {
+    const float expected = m_lastRemaining - (serverTime - m_timerTime);
+    // An unknown time is 0 too: only a timer that ran down to 0 is known to
+    // be there.
+    const bool known = remaining > 0.0f || (m_timerKnown && expected <= TimerTolerance);
+    const bool set = m_timerKnown && known && std::fabs(remaining - expected) > TimerTolerance;
+    m_timerKnown = known;
+    m_lastRemaining = remaining;
+    m_timerTime = serverTime;
+    return set;
+}
+
 bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_command &command, float commandTime,
     std::uint8_t earlierButtons, PlayRow &row) {
+    // Followed also while the player is dead.
+    const bool timerSet = TimerSet(snapshot.round.time_remaining, snapshot.time);
     const bb_player_state &self = snapshot.players[snapshot.self];
     if ((self.flags & BB_PLAYER_ALIVE) == 0 || (self.team != BB_TEAM_TERRORIST && self.team != BB_TEAM_CT)) {
         EndEpisode();
@@ -56,7 +75,7 @@ bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_co
 
     const Vec3 origin = ToVec3(self.origin);
     if (m_inEpisode
-        && (self.team != m_team
+        && (self.team != m_team || timerSet
             || Breaks(commandTime, m_lastCommandTime, snapshot.time, m_lastServerTime, origin, m_lastOrigin))) {
         EndEpisode();
     }
