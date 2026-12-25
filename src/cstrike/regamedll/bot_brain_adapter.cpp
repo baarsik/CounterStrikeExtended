@@ -623,6 +623,18 @@ float EaseTurn(float from, float to, float seconds) {
     return from + std::copysign(step, error);
 }
 
+// Whether bot runs away from what lies toward of it, by the measures of the
+// lookout, which picks no place behind a running bot.
+bool RunsFrom(const CCSBot *bot, const Vector &toward) {
+    constexpr float RunSpeed = 150.0f;
+    constexpr float RunConeCosine = -0.34f;    // 110 degrees from the way the bot runs
+    const Vector2D velocity = bot->pev->velocity.Make2D();
+    const Vector2D way = toward.Make2D();
+    const float speed = velocity.Length();
+    const float distance = way.Length();
+    return speed > RunSpeed && distance > 0.0f && DotProduct(velocity, way) < RunConeCosine * speed * distance;
+}
+
 // Players moving through places nobody has cleared keep their crosshair on
 // the angles enemies would come from; the policy, left to itself, at times
 // stared at walls. While a bot that has seen no enemy for a moment and does
@@ -634,7 +646,8 @@ float EaseTurn(float from, float to, float seconds) {
 // or null. A blind bot is not turned. It turns to one point before the lookout
 // picks another: picking on the way there, usually farther round the same way,
 // chained turns until the bot had gone all the way round. For that too it leaves
-// alone what would take the view past its TurnLimit.
+// alone what would take the view past its TurnLimit. It lets go of a point that a
+// bot on the run has left behind, as the lookout does, or it ran on backward.
 // Returns the parts of the command replaced.
 uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *players, uint32_t count, uint32_t self,
     const bb_coordinator *team, float seconds, usercmd_t &cmd) {
@@ -674,7 +687,8 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
     const float wantYaw = std::atan2(toward.y, toward.x) * RadiansToDegrees;
     // A positive pitch looks down.
     const float wantPitch = -std::atan2(toward.z, flat) * RadiansToDegrees;
-    if (!slot.turnLimit.Allows(gpGlobals->time, static_cast<float>(NormalizeAngle(wantYaw - slot.view.y)))) {
+    const float turn = static_cast<float>(NormalizeAngle(wantYaw - slot.view.y));
+    if (RunsFrom(bot, toward) || !slot.turnLimit.Allows(gpGlobals->time, turn)) {
         // It has not looked there, so the place must not count as checked.
         bb_route_rest_lookout(slot.route);
         slot.watching = false;
@@ -2029,9 +2043,11 @@ void ReportPush(BrainSlot &slot, CCSBot *bot, const bb_player_state &self, const
 // the way lay over 45 degrees off the view, so a bot that had stood looking
 // one way ran sideways or backward at full speed. While its route moves it with
 // no enemy seen for a while, the bot turns toward the way it moves, as
-// WatchAngles turns and within the same TurnLimit. One that ZBot moves, or a blind
-// one that its policy does, keeps its view: those keys go by the view, and it
-// would turn after them without end. Returns the parts of the command replaced.
+// WatchAngles turns and within the same TurnLimit. One that ZBot moves turns to
+// where its route goes on: ZBot's keys go by the view, so turning after them it
+// went round without end, and keeping its view it ran on backward once free. A
+// blind one that its route does not move keeps its view. Returns the parts of the
+// command replaced.
 uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd) {
     constexpr float QuietSeconds = 3.0f;
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
@@ -2042,12 +2058,13 @@ uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd)
         return 0;
     }
 
-    const bool leads = slot.routeMoves && (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
-    if (!leads) {
+    if ((slot.routeResult.flags & BB_ROUTE_PATH) == 0 || (BotBrainSenses_Blind(bot) && !slot.routeMoves)) {
         return 0;
     }
 
-    const float wayYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
+    const float wayYaw = slot.routeMoves
+        ? cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees
+        : slot.routeResult.path_yaw;
     if (!slot.turnLimit.Allows(gpGlobals->time, static_cast<float>(NormalizeAngle(wayYaw - slot.view.y)))) {
         return 0;
     }

@@ -1079,13 +1079,15 @@ The adapter keeps some of ZBot's judgement over the policy:
   (`bb_route_lookout`) picks, from where it last looked, at eight times the
   angle left each second (20 to 540 degrees a second), so it flicks toward an
   angle and settles on it, and then the policy looks again; its movement
-  keeps its direction. It turns to one point before the lookout picks another.
+  keeps its direction. It turns to one point before the lookout picks another, unless
+  it runs away from it.
   With a new one picked on the way, and with a stalled bot turning to the way its
   route moves it, bots turned all the way round: neither turns a bot now where that,
   with what the view turned the same way within the last second, comes to more than
   200 degrees (`bot_brain_turn.*`), and a place it does not turn to does not count as
-  looked at (`bb_route_rest_lookout`). A bot that ZBot moves is not turned to where it
-  goes at all: ZBot's keys go by the view, so the bot turned after them without end.
+  looked at (`bb_route_rest_lookout`). A bot that ZBot moves turns to where its route
+  goes on, not to where it moves: ZBot's keys go by the view, so the bot turned after
+  them without end.
   The lookout
   scores, of what the bot can see within 3000 units, where its team called
   enemies in the last 10 s, and the [threat](#threats) places of the area it
