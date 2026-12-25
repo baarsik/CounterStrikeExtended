@@ -1275,7 +1275,7 @@ told:
 
 - movement: velocities, being on the ground or crouched, movement keys and
   walking;
-- turning: the turn rates, in the policy's bins, and the pitch;
+- turning: the turn rates, in the policy's bins, their sizes, and the pitch;
 - everything: both, the buttons, the nearest enemy and the nearest wall.
 
 It is never told where or when. People are split into halves by recording,

@@ -114,11 +114,15 @@ def binned(rate):
 
 
 def channels(rows, columns):
-    """The network's inputs for each row: its columns, with rates binned and every button on its own."""
+    """The network's inputs for each row: its columns, with rates binned and every button on its own.
+
+    A rate's size stands beside it: from turns to both sides the network hardly learns how fast they are.
+    """
     values = []
     for name in columns:
         if name in ('yawRate', 'pitchRate'):
-            values.append(binned(rows[name]))
+            rate = binned(rows[name])
+            values += [rate, np.abs(rate)]
         elif name == 'buttons':
             buttons = rows[name].astype(np.int64)
             values += [(buttons >> bit) & 1 for bit in range(policy.BUTTON_COUNT)]

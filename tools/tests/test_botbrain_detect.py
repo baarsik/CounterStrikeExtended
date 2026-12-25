@@ -63,9 +63,10 @@ def play(rng, players=1, lives=10, length=300, turn=1.0, first_time=100.0):
     rows['side'] = -np.sign(np.round(rows['velLeft'] / 100.0))
     rows['onGround'] = wander(rng, runs, length, 0.9) < 1.5
     rows['pitch'] = 10.0 * wander(rng, runs, length, 0.9)
-    # Always turning left and down, which takes few steps to tell from faster.
+    # As often to one side as to the other.
     for name, rate in (('yawRate', 60.0), ('pitchRate', 20.0)):
-        rows[name] = turn * rate * np.exp(0.5 * wander(rng, runs, length, 0.7))
+        side = np.sign(wander(rng, runs, length, 0.9))
+        rows[name] = side * turn * rate * np.exp(0.5 * wander(rng, runs, length, 0.7))
     rows['buttons'] = wander(rng, runs, length, 0.7) > 1.5
     rows['wallNearest'] = np.abs(wander(rng, runs, length, 0.9))
     rows = rows.reshape(-1)
@@ -173,6 +174,14 @@ class WindowTest(unittest.TestCase):
         self.assertLess(rates[3], rates[4])
         self.assertEqual(rates[5], -rates[2])
         self.assertEqual(rates[6], rates[7])
+
+    def test_rates_come_with_their_size(self):
+        rows = play(np.random.default_rng(1), lives=1, length=WINDOW)
+        for name in ('yawRate', 'pitchRate'):
+            signed, size = detect.windows(rows, [name])[0].T
+            self.assertTrue((signed < 0.0).any() and (signed > 0.0).any())
+            self.assertEqual(size.tolist(), np.abs(signed).tolist())
+        self.assertEqual(detect.windows(rows, detect.GROUPS['turning']).shape[2], 5)
 
     def test_buttons_are_told_apart(self):
         rows = play(np.random.default_rng(1), lives=1, length=WINDOW)
