@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Measure how human bots look and how well they play, over games on local dedicated servers.
+r"""Measure how human bots look and how well they play, over games on local dedicated servers.
 
-    python3 tools/botbrain_measure.py run --server build/measure-server --out measure/new [--minutes 20]
-    python3 tools/botbrain_measure.py report measure/new --against measure/old --people people.json
+    python3 tools/botbrain_measure.py run --server build/measure-server --out ~/BotBrainData/measure/new
+    python3 tools/botbrain_measure.py report ~/BotBrainData/measure/new --against ~/BotBrainData/measure/old \
+        --people people.json
 
 The first form plays --games games on each map, up to four at a time, and
 leaves <map>-<n>.log, .bbplay and .json of each. It goes on where an earlier
@@ -21,6 +22,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -91,6 +93,7 @@ GAME_NAME = re.compile(r'(?P<map>.+)-(?P<number>\d+)')
 REPORT_VERSION = 1
 REPORT_FILE = 'report.json'
 PART = '.part'
+NOT_FINISHED = 'not finished'
 CHECKSUM_DIGITS = 12
 
 # A bot decides 32 times a second; bots of a slower server react late. As navtool summary has it.
@@ -183,7 +186,7 @@ PLAYER_EVENT = re.compile(TIME + PLAYER + r' triggered "(\w+)"')
 ROUND_WON = re.compile(TIME + r'Team "(CT|TERRORIST)" triggered "(\w+)" \(CT "\d+"\) \(T "\d+"\)')
 ROUND_START = re.compile(TIME + 'World triggered "Round_Start"')
 NAV_LINE = f'(?:{TIME})?bot_brain: '
-NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ .*?\blived ([\d.]+) s .*?\bdecisions (\d+)\b')
+NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ bots (\d+) lived ([\d.]+) s .*?\bdecisions (\d+)\b')
 NAV_STUCK = re.compile(NAV_LINE + r'stuck \S+ \([^)]*\) (?:standing|pushing) ([\d.]+) s .*?\bstay (\d+)\b')
 NAV_UNSTUCK = re.compile(NAV_LINE + r'unstuck \S+ \([^)]*\) stay (\d+) after ([\d.]+) s\b')
 NAV_FULL = re.compile(NAV_LINE + 'log full$')
@@ -202,13 +205,16 @@ def read_log(text):
     counts = dict.fromkeys(['rounds', 'planted', 'defused', 'touched', 'rescued', 'out_of_time', 'kills_ct', 'kills_t',
                             'won_ct', 'won_t', 'lived', 'decisions', 'stuck'], 0)
     counts['full'] = False
+    # How many bots played in each round that a line tells of.
+    counts['bots'] = []
     # The seconds told so far of each stay that has not ended.
     stays = {}
     for line in text.split('\n'):
         line = line.rstrip('\r')
         if match := NAV_ROUND.match(line):
-            counts['lived'] += float(match[1])
-            counts['decisions'] += int(match[2])
+            counts['bots'].append(int(match[1]))
+            counts['lived'] += float(match[2])
+            counts['decisions'] += int(match[3])
         elif match := NAV_STUCK.match(line):
             stays[match[2]] = float(match[1])
             counts['stuck'] += float(match[1])
@@ -326,6 +332,10 @@ def check_record(path, map_name, counts, game_seconds):
     if recorded_seconds < LEAST_RECORDED_SHARE * counts['lived']:
         raise ValueError(f'the play record holds {recorded_seconds:.0f} s of the {counts["lived"]:.0f} s that its bots '
                          'lived')
+    # LEAST_RECORDED_SHARE alone would let one of ten bots be missing.
+    recorded_bots, bots = len(np.unique(rows['entity'])), max(counts['bots'])
+    if recorded_bots < bots:
+        raise ValueError(f'the play record holds {recorded_bots} of {bots} bots')
     return rows
 
 
@@ -361,6 +371,10 @@ def read_game(folder, name, zbot):
             raise ValueError(f'the server was too slow, {rate:.1f} decisions a second')
         if counts['full']:
             raise ValueError('its log of navigation was full before the end')
+        # Bots still join in the first round.
+        bots, asked_bots = min(counts['bots'][1:] or counts['bots']), int(game['settings']['bot_quota'])
+        if bots < asked_bots:
+            raise ValueError(f'only {bots} of {asked_bots} bots played in a round')
         values.update(play_values(check_record(folder / f'{name}.bbplay', map_name, counts, played)))
     rows = [row for row in ROWS if row.key in values and map_name.startswith(row.maps) and (row.zbot or not zbot)]
     return {'name': name, 'map': map_name, 'setup': {key: game[key] for key in SETUP_KEYS},
@@ -620,7 +634,7 @@ def read_report(folder, zbot):
     try:
         report = json.loads(path.read_text(encoding='utf-8'))
         version, known = report['version'], {game['name'] for game in report['games']}
-        known |= {left['game'] for left in report['left_out']}
+        known |= {left['game'] for left in report['left_out'] if left['why'] != NOT_FINISHED}
         kind, _, _, _ = report['zbot'], report['people'], report['detector'], report['unscored']
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f'{path}: not a report: {error!r}') from error
@@ -628,7 +642,8 @@ def read_report(folder, zbot):
         raise ValueError(f'{path}: a report of version {version}, this tool reads {REPORT_VERSION}: report on it again')
     if kind != zbot:
         raise ValueError(f'{path}: a report ' + ('with' if kind else 'without') + ' --zbot')
-    if known != set().union(*game_names(folder)):
+    finished, _ = game_names(folder)
+    if known != set(finished):
         raise ValueError(f'{path}: {folder} has other games by now: report on it again')
     return report
 
@@ -636,7 +651,7 @@ def read_report(folder, zbot):
 def make_report(folder, people, zbot, log):
     """Reads and scores every game of a folder; what cannot count is named in the report instead."""
     finished, unfinished = game_names(folder)
-    left_out = [{'game': name, 'why': 'not finished'} for name in unfinished]
+    left_out = [{'game': name, 'why': NOT_FINISHED} for name in unfinished]
     games = []
     for name in finished:
         try:
@@ -706,6 +721,10 @@ class NotStarted(Exception):
     """No server starts, or none may, so that further games need not be tried."""
 
 
+class PortTaken(Exception):
+    """Another program has the port."""
+
+
 class Broken(Exception):
     """A game that a server began and did not finish."""
 
@@ -739,9 +758,16 @@ def commit_of(repository):
 
 
 def played_files(game_folder, map_name):
-    """The checksums of what decides how bots play: the game's modules, the models and the map's files."""
-    paths = [path for pattern in ('dlls/*', 'botbrain/*', f'maps/{map_name}.*') for path in game_folder.glob(pattern)]
-    return {path.relative_to(game_folder).as_posix(): checksum_of(path) for path in sorted(paths) if path.is_file()}
+    """The checksums of what decides how bots play: the server, the game's modules, the models and the map's files.
+
+    Of the server's own folder these are hlds and every library, a client's too.
+    """
+    checksums = {}
+    for folder, patterns in ((game_folder.parent, ('hlds', '*.dylib', '*.so', '*.so.*')),
+                             (game_folder, ('dlls/*', 'botbrain/*', f'maps/{map_name}.*'))):
+        paths = {path for pattern in patterns for path in folder.glob(pattern) if path.is_file()}
+        checksums.update({path.relative_to(folder).as_posix(): checksum_of(path) for path in sorted(paths)})
+    return checksums
 
 
 class Server:
@@ -788,10 +814,12 @@ class Server:
     def stop(self):
         """Ends the server, by its console if it listens."""
         self.send('quit')
-        for end in (self.process.terminate, self.process.kill):
+        for end in (signal.SIGTERM, signal.SIGKILL):
             if self.exits_within(STOP_SECONDS):
                 break
-            end()
+            # Not by Popen, which would first take the status that running() waits for. Until that is taken, the
+            # process keeps its number, even when it has ended, so this neither fails nor reaches another.
+            os.kill(self.process.pid, end)
         while self.running():
             time.sleep(min(POLL_SECONDS, 0.1))
         with contextlib.suppress(OSError):
@@ -821,6 +849,7 @@ class Run:
         # By number first, so that a run cut short has as many games of each map.
         self.games = [(name, number) for number in range(arguments.games) for name in arguments.maps]
         self.failures = []
+        self.taken_ports = []
         self.lock = threading.Lock()
         self.next_start = 0.0
         self.stopping = threading.Event()
@@ -832,10 +861,10 @@ class Run:
         finished, _ = game_names(self.out)
         for name in finished:
             game = read_game_file(self.out, name)
-            files = self.files.get(game['map'], next(iter(self.files.values())))
+            files = self.files.get(game['map']) or played_files(self.game_folder, game['map'])
             ours = {'minutes': self.minutes, 'timescale': self.timescale, 'settings': self.settings}
             differs = [key for key, value in ours.items() if game[key] != value]
-            differs += [key for key, checksum in game['files'].items() if files.get(key, checksum) != checksum]
+            differs += [key for key in sorted({*files, *game['files']}) if files.get(key) != game['files'].get(key)]
             if differs:
                 raise ValueError(f'{self.out} holds games of another setup: {name} differs in {", ".join(differs)}')
         self.games = [(name, number) for name, number in self.games if f'{name}-{number}' not in finished]
@@ -867,7 +896,7 @@ class Run:
         for attempt in range(1, START_TRIES + 1):
             self.wait_for_start()
             if not port_is_free(port):
-                raise NotStarted(f'port {port} is busy')
+                raise PortTaken(f'port {port} is busy')
             server = Server(self.server, port, config.name, map_name, self.timescale, folder / 'log')
             why = 'no round began'
             try:
@@ -891,7 +920,8 @@ class Run:
             for record in folder.glob('*.bbplay'):
                 record.unlink()
             self.log(f'{map_name} on port {port} did not start, try {attempt} of {START_TRIES}: {why}')
-        raise NotStarted(f'no server started in {START_TRIES} tries; the last log is {folder / "log"}')
+        failed = f'no server started in {START_TRIES} tries; the last log is {folder / "log"}'
+        raise NotStarted(failed) if own_port else PortTaken(failed)
 
     def follow(self, server):
         """Waits until the game is as long as asked; its seconds and the engine's commit."""
@@ -970,6 +1000,12 @@ class Run:
                 self.play(port, map_name, number)
             except Stopped:
                 return
+            except PortTaken as error:
+                self.log(f'{map_name}-{number}: {error}; no more games on this port')
+                with self.lock:
+                    self.games.insert(0, (map_name, number))
+                    self.taken_ports.append(port)
+                return
             except (NotStarted, Broken) as error:
                 self.log(f'{map_name}-{number}: {error}')
                 self.failures.append(f'{map_name}-{number}')
@@ -1036,9 +1072,13 @@ def run_command(arguments, log):
         run = Run(arguments, settings, log)
         run.check_finished()
         run.play_all()
+    taken = ' and '.join(f'port {port} was taken' for port in sorted(run.taken_ports))
     if run.failures or run.games:
-        raise ValueError(f'{len(run.failures)} games failed ({", ".join(run.failures)}) and {len(run.games)} were not '
-                         'begun: run again to play them')
+        names = f' ({", ".join(run.failures)})' if run.failures else ''
+        raise ValueError(f'{len(run.failures)} games failed{names} and {len(run.games)} were not begun'
+                         + (f', and {taken}' if taken else '') + ': run again to play them')
+    if taken:
+        raise ValueError(f'every game is finished, but {taken} by another program')
     log('every game is finished')
 
 
@@ -1079,7 +1119,6 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    import signal
     # As Ctrl+C, so that servers are stopped and the lock is given back.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     sys.exit(main())

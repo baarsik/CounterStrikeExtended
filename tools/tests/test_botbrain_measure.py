@@ -7,7 +7,9 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -60,7 +62,7 @@ L 12/25/2026 - 20:09:43: "Allen<2><BOT><CT>" triggered "Rescued_A_Hostage"
 L 12/25/2026 - 20:09:44: "Allen<2><BOT><CT>" say "World triggered "Round_Start""
 L 12/25/2026 - 20:09:50: Team "TERRORIST" triggered "Hostages_Not_Rescued" (CT "2") (T "2")
 L 12/25/2026 - 20:09:50: World triggered "Round_Draw" (CT "2") (T "2")
-bot_brain: round de_dust2 2 bots 10 lived 100.0 s game 53.6 s frames 3547 longest 0.049 s decisions 3100 throws 3
+bot_brain: round de_dust2 2 bots 9 lived 100.0 s game 53.6 s frames 3547 longest 0.049 s decisions 3100 throws 3
 '''
 
 
@@ -77,6 +79,7 @@ class LogTest(unittest.TestCase):
         expected = {
             'rounds': 4, 'planted': 2, 'defused': 1, 'touched': 2, 'rescued': 1, 'out_of_time': 2, 'kills_ct': 1,
             'kills_t': 1, 'won_ct': 2, 'won_t': 2, 'lived': 400.0, 'decisions': 12700, 'stuck': 13.5, 'full': False,
+            'bots': [10, 9],
         }
         self.assertEqual(measure.read_log(EXAMPLE), expected)
         self.assertEqual(measure.read_log(EXAMPLE.replace('\n', '\r\n')), expected)
@@ -322,8 +325,12 @@ class ReportTest(unittest.TestCase):
         self.people.write_text(json.dumps(document))
 
     def add(self, folder, name, planted=10, seconds=SECONDS, rate=31.9, learned=True, recorded=SECONDS, share=1.0,
-            minutes=20.0, record=True, commit='1' * 40, settings=None, cpu=120.0, score=None):
-        """A game of 40 rounds with two bots, each round won by CTs with 3 kills to 2."""
+            minutes=20.0, record=True, commit='1' * 40, settings=(), cpu=120.0, score=None, bots=2, told=None,
+            missing=()):
+        """A game of 40 rounds, each won by CTs with 3 kills to 2.
+
+        Its log tells of rounds with the numbers of bots in told, and its record lacks the entities in missing.
+        """
         folder.mkdir(exist_ok=True)
         map_name = name.rpartition('-')[0]
         lines = []
@@ -335,19 +342,23 @@ class ReportTest(unittest.TestCase):
                 lines.append(STAMP + '"B<2><BOT><TERRORIST>" triggered "Planted_The_Bomb"')
             lines.append(STAMP + 'Team "CT" triggered "CTs_Win" (CT "1") (T "0")')
         if learned:
-            lines.append(f'bot_brain: round {map_name} 1 bots 2 lived {2 * self.SECONDS:.1f} s game 1.0 s frames 3 '
-                         f'longest 0.049 s decisions {round(rate * 2 * self.SECONDS)} throws 0')
+            told = told or [bots]
+            lived = bots * self.SECONDS / len(told)
+            lines += [f'bot_brain: round {map_name} {number} bots {count} lived {lived:.1f} s game 1.0 s frames 3 '
+                      f'longest 0.049 s decisions {round(rate * lived)} throws 0'
+                      for number, count in enumerate(told, 1)]
         (folder / f'{name}.log').write_text('\n'.join(lines) + '\n')
         if record:
-            rows = play_rows((2, round(recorded / SPACING)))
+            rows = play_rows((bots, round(recorded / SPACING)))
             rows['time'] = np.arange(rows.shape[1]) * SPACING
-            rows['entity'] = np.array([[1], [2]])
+            rows['entity'] = np.arange(1, bots + 1)[:, np.newaxis]
             rows = rows.T.reshape(-1)
+            rows = rows[~np.isin(rows['entity'], missing)]
             rows = rows[:round(share * len(rows))] if share < 1.0 else rows
             (folder / f'{name}.bbplay').write_bytes(play_bytes(rows, map_name.encode()))
         (folder / f'{name}.json').write_text(json.dumps({
             'version': 1, 'map': map_name, 'minutes': minutes, 'timescale': 4.0, 'commit': commit,
-            'engine_commit': 'abc', 'settings': settings or {'bot_quota': '10'}, 'files': {'dlls/mp.dylib': 'f' * 64},
+            'engine_commit': 'abc', 'settings': {'bot_quota': str(bots), **dict(settings)}, 'files': {'dlls/mp.dylib': 'f' * 64},
             'cpu_seconds': cpu, 'game_seconds': seconds}))
         if score is not None:
             self.scores[(folder / f'{name}.bbplay').stat().st_ino] = score
@@ -451,6 +462,22 @@ class ReportTest(unittest.TestCase):
             self.assertRegex(errors, f'{name}: left out: .*{why}')
         self.assertEqual(self.row(text, 'games'), ['1', '1'])
         self.assertNotIn('de_dust2-0:', text)
+
+    def test_games_short_of_bots_do_not_count(self):
+        # Nine of ten bots leave more of the record than the least share.
+        self.add(self.games, 'de_dust2-0', bots=10, missing=(10,))
+        self.add(self.games, 'de_dust2-1', told=[2, 2, 1, 2])
+        self.add(self.games, 'de_dust2-2', told=[1])
+        self.add(self.games, 'de_dust2-3', settings={'bot_quota': '3'})
+        # Bots still join in the first round.
+        self.add(self.games, 'de_dust2-4', told=[1, 2, 2])
+        self.add(self.games, 'de_dust2-5', bots=10)
+        status, text, _ = self.report(self.games)
+        self.assertEqual(status, 0)
+        for name, why in (('de_dust2-0', 'the play record holds 9 of 10 bots'), ('de_dust2-1', '1 of 2 bots played'),
+                          ('de_dust2-2', '1 of 2 bots played'), ('de_dust2-3', '2 of 3 bots played')):
+            self.assertRegex(text, f'left out: {name}: .*{why}')
+        self.assertEqual(self.row(text, 'games'), ['2', '2'])
 
     def test_no_game_that_counts_is_an_error(self):
         self.add(self.games, 'de_dust2-0', rate=20.0)
@@ -560,6 +587,20 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('other games by now', errors)
 
+    def test_against_a_report_from_before_a_run_went_on(self):
+        self.add_set(self.games, 'de_dust2', (0.6,))
+        self.add_set(self.old, 'de_dust2', (0.6,))
+        self.add(self.old, 'de_dust2-1', rate=20.0)
+        (self.old / 'de_dust2-2.part').mkdir()
+        # A game that does not count, and one that has not ended, leave the report whole.
+        status, _, errors = self.compare()
+        self.assertEqual(status, 0, errors)
+        (self.old / 'de_dust2-2.part').rmdir()
+        self.add(self.old, 'de_dust2-2')
+        status, _, errors = self.report(self.games, '--against', self.old)
+        self.assertEqual(status, 1)
+        self.assertIn('other games by now', errors)
+
     def test_no_map_in_common_is_an_error(self):
         self.add_set(self.old, 'de_nuke', (0.6,))
         self.add_set(self.games, 'de_dust2', (0.6,))
@@ -568,12 +609,12 @@ class ReportTest(unittest.TestCase):
         self.assertIn('no map in common', errors)
 
     def test_tells_other_setups(self):
-        self.add(self.old, 'de_dust2-0')
-        self.add(self.games, 'de_dust2-0', commit='2' * 40, settings={'bot_quota': '8'})
-        self.add(self.games, 'de_dust2-1', commit='2' * 40, settings={'bot_quota': '9'})
+        self.add(self.old, 'de_dust2-0', settings={'bot_skill': '10'})
+        self.add(self.games, 'de_dust2-0', commit='2' * 40, settings={'bot_skill': '8'})
+        self.add(self.games, 'de_dust2-1', commit='2' * 40, settings={'bot_skill': '9'})
         _, text, _ = self.compare()
-        self.assertIn('warning: games of one set differ: bot_quota 8 and 9', text)
-        self.assertIn('the sets differ: bot_quota 8 and 9 against 10', text)
+        self.assertIn('warning: games of one set differ: bot_skill 8 and 9', text)
+        self.assertIn('the sets differ: bot_skill 8 and 9 against 10', text)
         self.assertIn(f'the sets differ: commit {"2" * 40} against {"1" * 40}', text)
         self.assertNotIn('differ: minutes', text)
 
@@ -627,6 +668,8 @@ class RunTest(unittest.TestCase):
         for name in ('dlls/mp.dylib', 'botbrain/policy.bbmodel', *(f'maps/{map_name}.{kind}' for kind in ('bsp', 'nav')
                                                                   for map_name in ('de_dust2', 'cs_italy'))):
             (self.server / 'cstrike' / name).write_text(name)
+        for name in ('swds.dylib', 'libSDL3.so.0', 'readme.txt'):
+            (self.server / name).write_text(name)
         hlds = self.server / 'hlds'
         hlds.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{FAKE_SERVER}" "$@"\n')
         hlds.chmod(0o755)
@@ -687,8 +730,8 @@ class RunTest(unittest.TestCase):
         self.assertLess(game['cpu_seconds'], 5.0)
         self.assertEqual(game['engine_commit'], '0123456789')
         self.assertRegex(game['commit'] or '0' * 40, r'^[0-9a-f]{40}\+?$')
-        self.assertEqual(set(game['files']), {'dlls/mp.dylib', 'botbrain/policy.bbmodel', 'maps/cs_italy.bsp',
-                                              'maps/cs_italy.nav'})
+        self.assertEqual(set(game['files']), {'hlds', 'swds.dylib', 'libSDL3.so.0', 'dlls/mp.dylib',
+                                              'botbrain/policy.bbmodel', 'maps/cs_italy.bsp', 'maps/cs_italy.nav'})
         self.assertEqual((game['settings']['mp_roundtime'], game['settings']['bot_skill']), ('3', 'a b'))
         self.assertEqual(game['settings']['bot_quota'], '10')
         # No config is left behind, and no server.
@@ -750,25 +793,68 @@ class RunTest(unittest.TestCase):
             status, _, errors = self.play('--games', 2, *arguments)
             self.assertEqual(status, 1)
             self.assertRegex(errors, f'another setup: de_dust2-0 differs in {what}')
-        (self.server / 'cstrike/botbrain/policy.bbmodel').write_text('another')
-        status, _, errors = self.play('--games', 2)
-        self.assertEqual(status, 1)
-        self.assertIn('policy.bbmodel', errors)
+        # A changed file and an added one.
+        for name in ('cstrike/botbrain/policy.bbmodel', 'swds.dylib', 'tier0.dylib'):
+            path = self.server / name
+            before = path.read_text() if path.exists() else None
+            path.write_text('another')
+            status, _, errors = self.play('--games', 2)
+            self.assertEqual(status, 1, name)
+            self.assertRegex(errors, f'another setup: de_dust2-0 differs in \\S*{path.name}\n')
+            if before is None:
+                path.unlink()
+            else:
+                path.write_text(before)
         self.assertEqual(len(self.starts()), 1)
 
     def test_a_server_folder_that_changes_ends_the_run(self):
         start = measure.Server.__init__
+        for name in ('cstrike/dlls/mp.dylib', 'swds.dylib'):
+            def change(server, *arguments):
+                start(server, *arguments)
+                (self.server / name).write_text('a new build')
 
-        def change(server, *arguments):
-            start(server, *arguments)
-            (self.server / 'cstrike/dlls/mp.dylib').write_text('a new build')
+            with self.subTest(name), mock.patch.object(measure.Server, '__init__', change):
+                shutil.rmtree(self.out, ignore_errors=True)
+                (self.server / 'starts.txt').unlink(missing_ok=True)
+                status, _, errors = self.play('--games', 3, '--ports', self.ports[0])
+                self.assertEqual(status, 1)
+                self.assertRegex(errors, 'de_dust2-1: .*changed since the run began')
+                self.assertEqual(len(self.starts()), 1)
+                self.assertIn('de_dust2-0.json', self.names())
 
-        with mock.patch.object(measure.Server, '__init__', change):
-            status, _, errors = self.play('--games', 3, '--ports', self.ports[0])
+    def play_without(self, port, *arguments):
+        """Plays while another program takes a port once the run has begun."""
+        asked = []
+
+        def port_is_free(each):
+            asked.append(each)
+            return each != port or asked.count(port) == 1
+
+        with mock.patch.object(measure, 'port_is_free', port_is_free):
+            return self.play(*arguments)
+
+    def test_a_port_taken_ends_only_its_own_games(self):
+        lost, kept = self.ports[:2]
+        status, _, errors = self.play_without(lost, '--games', 4, '--ports', lost, kept)
         self.assertEqual(status, 1)
-        self.assertRegex(errors, 'de_dust2-1: .*changed since the run began')
-        self.assertEqual(len(self.starts()), 1)
-        self.assertIn('de_dust2-0.json', self.names())
+        self.assertRegex(errors, f'error: every game is finished, but port {lost} was taken')
+        self.assertEqual([port for _, _, port, _ in self.starts()], [kept] * 4)
+        self.assertEqual(self.names(), sorted(f'de_dust2-{number}.{kind}' for number in range(4)
+                                              for kind in ('log', 'bbplay', 'json')))
+
+    def test_tells_of_games_left_when_every_port_is_taken(self):
+        lost = self.ports[0]
+        status, _, errors = self.play_without(lost, '--games', 2, '--ports', lost)
+        self.assertEqual(status, 1)
+        self.assertRegex(errors, f'error: 0 games failed and 2 were not begun, and port {lost} was taken')
+        self.assertEqual(self.starts(), [])
+
+    def test_a_port_that_servers_never_get_is_taken(self):
+        status, _, errors = self.play('--games', 2, '--ports', self.ports[0], mode='port')
+        self.assertEqual(status, 1)
+        self.assertRegex(errors, f'2 were not begun, and port {self.ports[0]} was taken')
+        self.assertEqual(len(self.starts()), 4)
 
     def test_tries_again_when_a_server_does_not_start(self):
         for mode in ('silent', 'exit', 'port'):
@@ -810,7 +896,27 @@ class RunTest(unittest.TestCase):
         self.assertLess(time.monotonic() - begin, 15.0)
         self.assert_all_ended()
 
+    def test_stops_a_server_that_ends_by_itself_meanwhile(self):
+        config = self.server / 'cstrike/test.cfg'
+        config.write_text('')
+        with mock.patch.dict(os.environ, FAKE_HLDS_MODE='exit'):
+            server = measure.Server(self.server, self.ports[0], config.name, 'de_dust2', 4.0, self.server / 'log')
+        deadline = time.monotonic() + 10.0
+        state = ''
+        # Ended, and nobody has asked for its status yet.
+        while not state.startswith('Z') and time.monotonic() < deadline:
+            state = subprocess.run(['ps', '-o', 'stat=', '-p', str(server.process.pid)], capture_output=True,
+                                   text=True, check=False).stdout.strip()
+        self.assertTrue(state.startswith('Z'), state)
+        # As if it had ended just after the last look.
+        with mock.patch.object(server, 'exits_within', return_value=False):
+            server.stop()
+        self.assertEqual(server.process.returncode, 3)
+        self.assertGreater(server.cpu_seconds, 0.0)
+
     def test_an_interrupted_run_stops_its_servers(self):
+        # A shell starts background programs with it ignored.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         # As Ctrl+C does, which only the main thread learns of.
         interrupt = threading.Timer(0.5, _thread.interrupt_main)
         interrupt.start()

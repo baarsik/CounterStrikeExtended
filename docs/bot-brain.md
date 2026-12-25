@@ -1381,33 +1381,35 @@ judged by it, against a baseline. It runs on macOS and Linux.
 **Playing.** At most four servers run at a time, one on each of the ports 27300 to
 27303 (`--ports` takes fewer), and they start 15 s apart, as Steam's start-up races
 with servers that start together. A server that does not start is tried four times. A
-port in use is refused, and only servers that the run started are ever stopped.
-Settings are ten bots, `bot_brain 2`, 3 s of freeze time, rounds of 2 minutes and no
-submachine guns, shotguns or machine guns, in `SETTINGS` of the tool; `--set
-cvar=value` changes them, and `--minutes`, `--games`, `--maps` and `--timescale` (4)
-the rest. A game's length is counted by the game's own clock. Each game leaves
-`<map>-<n>.log`, `<map>-<n>.bbplay` and, last, `<map>-<n>.json` with its settings, the
-commit of the checkout the tool is in (`+` when files were changed) and of the engine,
-checksums of the game modules, models and map files, the processor time and the game's
-seconds. The commit says nothing about when the server folder was made; the checksums
-do. The same command goes on where an earlier one stopped, plays unfinished games
-anew, and with a higher `--games` adds some. It refuses a folder with games of another
-setup, and begins no more games once the modules, models or maps in the server folder
-change.
+port in use is refused; when another program takes one during the run, the other ports
+play on, and the run ends with an error that names it. Only servers that the run
+started are ever stopped. Settings are ten bots, `bot_brain 2`, 3 s of freeze time,
+rounds of 2 minutes and no submachine guns, shotguns or machine guns, in `SETTINGS` of
+the tool; `--set cvar=value` changes them, and `--minutes`, `--games`, `--maps` and
+`--timescale` (4) the rest. A game's length is counted by the game's own clock. Each
+game leaves `<map>-<n>.log`, `<map>-<n>.bbplay` and, last, `<map>-<n>.json` with its
+settings, the commit of the checkout the tool is in (`+` when files were changed) and
+of the engine, checksums of `hlds` and all libraries beside it, the game modules,
+models and map files, the processor time and the game's seconds. The commit says
+nothing about when the server folder was made; the checksums do. The same command goes
+on where an earlier one stopped, plays unfinished games anew, and with a higher
+`--games` adds some. It refuses a folder with games of another setup, and begins no
+more games once any of these files in the server folder changes.
 
 **Reporting.** `report` names the games that do not count and why: one that is not
 finished or shorter than asked, whose log shows no learned bots, or fewer than 30
 decisions for each second a bot lived (those in the `round` lines of
-[`bot_brain_nav_log`](#looking-at-it)), and one whose play record does not cover it.
-The server does not tell when it fails to write a record, so the record must begin and
-end within 30 s of the game and hold at least 80 % of the seconds that the log says
-bots lived; whole ones hold 96 to 99 %. A map without people gets every row but the
-detector's. The report goes to `report.json` in the folder of games, which `--against`
-reads of the other folder; nothing else there changes. Keep every `.bbplay`: when the
-people change, both folders have to be reported on again, and `--against` refuses
-reports with other people. While it scores, `report` holds
-`~/BotBrainData/evaltools/out/analysis.lock`, so that one analysis runs at a time; a
-killed one leaves that folder behind.
+[`bot_brain_nav_log`](#looking-at-it)), one in which fewer bots than `bot_quota`
+played in any round after the first, and one whose play record does not cover it. The
+server does not tell when it fails to write a record, so the record must begin and end
+within 30 s of the game and hold at least 80 % of the seconds that the log says bots
+lived; whole ones hold 96 to 99 %. It must also hold as many bots as the `round` lines
+tell of. A map without people gets every row but the detector's. The report goes to
+`report.json` in the folder of games, which `--against` reads of the other folder;
+nothing else there changes. Keep every `.bbplay`: when the people change, both folders
+have to be reported on again, and `--against` refuses reports with other people. While
+it scores, `report` holds `~/BotBrainData/evaltools/out/analysis.lock`, so that one
+analysis runs at a time; a killed one leaves that folder behind.
 
 | Row | What it counts |
 |---|---|
@@ -1444,6 +1446,8 @@ count, and each row of the mean says:
   is over a third of the baseline's touches, so more games are needed; or a row without a
   limit changed by more than its spread. Those rows are kills, rounds won, standing,
   distance, spins and the first shot.
+
+Only `ok` meets the design's limit. `unclear` does not pass: it asks for more games.
 
 The table shows about 20 differences, so now and then one passes its spread by chance.
 Read the detector's rows against the baseline, not against 0.5: one person alone
