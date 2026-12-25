@@ -43,12 +43,14 @@ add_executable(bot_watch_tests bot_watch_tests.cpp "${CSE_SDK_DIR}/cstrike/regam
 target_include_directories(bot_watch_tests PRIVATE "${CSE_ROOT}/tools")
 # Which bot plays and who may join: the server's rules, without the server.
 add_executable(bot_type_tests bot_type_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_type.cpp")
+# What a server's skill lines say of a bot; the library must take whatever they give.
+add_executable(skill_tests skill_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_skill.cpp" ${CSE_BOTBRAIN_SOURCES})
 # Not a test: generates navigation for real maps given on the command line.
 add_executable(nav_bench nav_bench.cpp ${CSE_BOTBRAIN_SOURCES})
 
 foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_tests demo_parser_tests features_tests
     play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests fire_line_tests turn_limit_tests
-    bot_watch_tests bot_type_tests nav_bench)
+    bot_watch_tests bot_type_tests skill_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
   target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
@@ -93,6 +95,7 @@ add_test(NAME fire_line COMMAND fire_line_tests)
 add_test(NAME turn_limit COMMAND turn_limit_tests)
 add_test(NAME bot_watch COMMAND bot_watch_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME bot_type COMMAND bot_type_tests)
+add_test(NAME skill COMMAND skill_tests)
 # The logic of the viewer's page, without a browser.
 find_program(CSE_NODE_EXECUTABLE NAMES node nodejs)
 if(CSE_NODE_EXECUTABLE)

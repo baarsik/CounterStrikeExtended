@@ -224,6 +224,16 @@ first, and that it holds back whatever a slash with a knife would hit. For every
 it checks a hostage right behind that player: in danger from the rounds that go through
 the player, up to the distance at which they no longer do, unless they hit a shield.
 
+`skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
+how good learned bots are at each difficulty, without GameDLL code. It checks the four
+built-in lines, words in any order and left out, and that a wrong word or number refuses the
+whole line with a short, plain message that names it, whatever the line holds and also where the
+locale has a decimal comma. The factors that make single bots differ must be the same on
+every platform. Expert must give a reaction of 0, a settle time of 0.1 s and no pre-aim cut to
+the last bit for every bot, and the library must take the skill of every bot under every
+valid line. It also checks which level a team plays at and that a line is told of once until it
+changes.
+
 `nav_viewer_tests.js` runs the script of the tool's page `viewer.html` with
 stand-ins for the browser and WebGL. It checks that the page refuses damaged
 files, that its self-check notices a changed link, what it counts for

@@ -33,7 +33,7 @@ endforeach()
 
 set(saved_callbacks "${CSE_REGAMEDLL_INTEGRATION}/regamedll_saved_callbacks.cpp")
 target_sources(cs_server PRIVATE ${sources} "${CSE_REGAMEDLL_INTEGRATION}/game_module_entry.cpp" "${saved_callbacks}"
-  "${CSE_REGAMEDLL_INTEGRATION}/bbot_type.cpp"
+  "${CSE_REGAMEDLL_INTEGRATION}/bbot_skill.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bbot_type.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_adapter.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_fire.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenades.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_nav.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_senses.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_turn.cpp"
