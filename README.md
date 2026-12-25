@@ -338,6 +338,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
 | `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
+| `bot_brain_play` | *(empty)* | Path prefix for recording what learned bots do as a spectator would see it, to compare them with people. |
 | `sv_enttools_enable` | `0` | Enable the entity tools for the server console, rcon and the listen-server host. See [Entity tools](docs/entity-tools.md). |
 | `sv_enttools_players` | `0` | Also let connected players run the entity tools. |
 | `sv_enttools_maxfire` | `5` | Most entities one `ent_fire` acts on when it selects by name or class; `0` or less does nothing. |

@@ -1239,6 +1239,19 @@ maps, and the detector told it from players as well as before (AUC 0.82
 against 0.82, four games each on de_dust2), with first sights over 90
 degrees off 9.2 per cent against 9.8.
 
+`bot_brain_play` (empty by default) records what the learned bots do as a
+spectator would see it, to tell them from people: each map writes
+`<value><map>-<n>.bbplay`. The value is a path prefix, relative to the folder
+the server runs in, and `n` counts the files since the server started, which
+replace those of an earlier run with the same names. Every 0.043 s of a living
+bot's play gives a row, from its first movement after a spawn on: where it
+was and looked, how it moved, the keys it held, and the nearest enemy and
+wall. View and keys are those the game ran, after every rule, not those the
+policy chose. [`play_record.h`](../src/botbrain/play_record.h) has the
+columns. Changing the value starts another file and emptying it ends the
+recording; neither touches how bots play. A server stopped without shutting
+down can leave the last row cut short.
+
 ### What a bot sees
 
 A player sees a point when no flash has blinded it, the map leaves the line to

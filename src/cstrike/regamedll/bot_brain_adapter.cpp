@@ -110,6 +110,15 @@ cvar_t cv_bot_brain_any_weapon = { g_botBrainAnyWeaponCVarName, g_botBrainAnyWea
 char g_botBrainRolloutCVarName[] = "bot_brain_rollout";
 char g_botBrainRolloutCVarDefault[] = "";
 cvar_t cv_bot_brain_rollout = { g_botBrainRolloutCVarName, g_botBrainRolloutCVarDefault, 0, 0.0f, nullptr };
+
+// What learned bots do is recorded as a spectator would see it, to tell bots
+// from people, while this holds a path prefix: each map writes
+// <prefix><map>-<n>.bbplay. Empty records nothing. It changes nothing of how
+// bots play.
+char g_botBrainPlayCVarName[] = "bot_brain_play";
+char g_botBrainPlayCVarDefault[] = "";
+cvar_t cv_bot_brain_play = { g_botBrainPlayCVarName, g_botBrainPlayCVarDefault, 0, 0.0f, nullptr };
+
 // Temperatures and onsets are kept above this, so 0 cannot mean the
 // library's default.
 constexpr float MinTemperature = 0.01f;
@@ -263,6 +272,11 @@ float g_liveSince = -1.0f;
 // rollout files this server has written.
 std::string g_rolloutPrefix;
 int g_rolloutFiles = 0;
+bb_play_record *g_playRecord = nullptr;
+// The bot_brain_play value g_playRecord was opened for, and how many play
+// files this server has written.
+std::string g_playPrefix;
+int g_playFiles = 0;
 // The primaries each bot tried to buy since it spawned, by entity index: a bit
 // for each index into LearnedPrimaries.
 std::array<uint32_t, MAX_CLIENTS + 1> g_triedPrimaries {};
@@ -2202,6 +2216,35 @@ void OpenRecorder() {
     }
 }
 
+// Opens a play file for bot_brain_play in place of the current one.
+void OpenPlayRecord() {
+    bb_play_record_destroy(g_playRecord);
+    g_playRecord = nullptr;
+    g_playPrefix = CVarString(cv_bot_brain_play);
+    // Without map data no learned policy runs either.
+    if (g_playPrefix.empty() || !g_worldHasMap) {
+        return;
+    }
+
+    const std::string path = g_playPrefix + STRING(gpGlobals->mapname) + "-" + std::to_string(g_playFiles) + ".bbplay";
+    g_playFiles++;
+    if (bb_play_record_create(g_world, path.c_str(), &g_playRecord) != BB_OK) {
+        g_playRecord = nullptr;
+        CONSOLE_ECHO("bot_brain: cannot write %s\n", path.c_str());
+    }
+}
+
+// Records the command the game runs for snapshot.self, whose view in the
+// snapshot is the one before it: the record takes the command's.
+void RecordPlay(const bb_snapshot &snapshot, const usercmd_t &cmd, byte msec) {
+    if (g_playRecord == nullptr) {
+        return;
+    }
+
+    const bb_command command = ToBrainCommand(cmd, msec);
+    bb_play_record_add(g_playRecord, &snapshot, &command);
+}
+
 CBasePlayer *PlayerOf(CBaseEntity *entity) {
     return entity != nullptr && entity->IsPlayer() ? static_cast<CBasePlayer *>(entity) : nullptr;
 }
@@ -2987,6 +3030,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_onset);
     CVAR_REGISTER(&cv_bot_brain_pace);
     CVAR_REGISTER(&cv_bot_brain_rollout);
+    CVAR_REGISTER(&cv_bot_brain_play);
     CVAR_REGISTER(&cv_bot_brain_team);
     CVAR_REGISTER(&cv_bot_brain_nav);
     CVAR_REGISTER(&cv_bot_brain_lookout);
@@ -3051,6 +3095,7 @@ void BotBrain_ServerActivate() {
     LoadCoordinators(mapName);
     LoadModel();
     OpenRecorder();
+    OpenPlayRecord();
 }
 
 void BotBrain_ServerDeactivate() {
@@ -3061,6 +3106,9 @@ void BotBrain_ServerDeactivate() {
     bb_recorder_destroy(g_recorder);
     g_recorder = nullptr;
     g_rolloutPrefix.clear();
+    bb_play_record_destroy(g_playRecord);
+    g_playRecord = nullptr;
+    g_playPrefix.clear();
 
     for (bb_coordinator *&coordinator : g_coordinators) {
         bb_coordinator_destroy(coordinator);
@@ -3152,6 +3200,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
 
     if (g_rolloutPrefix != CVarString(cv_bot_brain_rollout)) {
         OpenRecorder();
+    }
+
+    if (g_playPrefix != CVarString(cv_bot_brain_play)) {
+        OpenPlayRecord();
     }
 
     BrainSlot &slot = g_slots[botIndex];
@@ -3285,6 +3337,11 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     bb_command command {};
     const uint32_t decisions = bb_bot_decisions(brain);
     if (bb_bot_think(brain, &snapshot, &command) != BB_OK) {
+        if (learned) {
+            // The game runs ZBot's command.
+            RecordPlay(snapshot, cmd, msec);
+        }
+
         return;
     }
 
@@ -3490,5 +3547,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         if (!CSGameRules()->IsFreezePeriod()) {
             BotBrainSenses_Count(csBot, breaks);
         }
+    }
+
+    // After every rule, the command is what the game runs.
+    if (learned) {
+        RecordPlay(snapshot, cmd, msec);
     }
 }
