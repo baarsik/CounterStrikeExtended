@@ -358,8 +358,8 @@ class ReportTest(unittest.TestCase):
             (folder / f'{name}.bbplay').write_bytes(play_bytes(rows, map_name.encode()))
         (folder / f'{name}.json').write_text(json.dumps({
             'version': 1, 'map': map_name, 'minutes': minutes, 'timescale': 4.0, 'commit': commit,
-            'engine_commit': 'abc', 'settings': {'bot_quota': str(bots), **dict(settings)}, 'files': {'dlls/mp.dylib': 'f' * 64},
-            'cpu_seconds': cpu, 'game_seconds': seconds}))
+            'engine_commit': 'abc', 'settings': {'bot_quota': str(bots), **dict(settings)},
+            'files': {'dlls/mp.dylib': 'f' * 64}, 'cpu_seconds': cpu, 'game_seconds': seconds}))
         if score is not None:
             self.scores[(folder / f'{name}.bbplay').stat().st_ino] = score
 
