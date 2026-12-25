@@ -2314,32 +2314,55 @@ through the interface servers use, and writes what it does to a text file:
 
 ```sh
 build/demo2snap/demo2snap --replay policy.bbmodel match.bbsnap maps/ before.txt
+build/demo2snap/demo2snap --replay --rollout before.bbroll policy.bbmodel match.bbsnap maps/ before.txt
 ```
 
-Two builds that write the same file for the same input play alike in it, to the
-last bit. The maps directory is the one `--train` takes. The coordinators use
+Two builds that write the same files for the same input play alike in it, to the
+last bit. Compare the [rollout](#rollout-file) too: the text shows only what the
+bot did, and a small change of the odds seldom changes that, while the rollout
+has what the bot saw at each decision and how its rules shifted the odds. It is
+about 40 MB for a match, and recording it changes nothing of what the bot does.
+The bot has the temperature and onset servers give it by default, and its route
+their default movement flags. The maps directory is the one `--train` takes. The coordinators use
 the model `coordinator.bbteam` in the policy's folder. The tool says whether it
 found that and the map's threats, and for how many decisions the bot had a
 threat place to watch, an enemy in sight, one it had just lost, one it knew of,
-a lookout point and a way to where the coordinator sent it: files that are equal
+a lookout point, a way to where the coordinator sent it, a teammate to support
+and a bomb site to rotate to: files that are equal
 say nothing about a rule whose count is 0. `--seed` changes the bot's seed, 1.
 
 Each frame is one line:
 
 ```
-<frame> <time> <d or -> <view angles, forward, side and up move> <buttons> <impulse> <msec> look <point>
+<frame> <time> <d or -> <view angles, forward, side and up move> <buttons> <impulse> <msec> look <point> support <point> rotate <point>
 ```
 
 Numbers after the first are hexadecimal, times, angles, moves and points the bits
 of 32-bit floats. `d` marks a new decision, a command of `none` a frame without
-the recorder, and a point of `-` that there is nothing worth a look.
+the recorder, and a point of `-` that there is none. The last two are the
+coordinator's answers, which the bot of a replay does not follow.
 
 It is no test of how well a bot plays, since what the bot does leads nowhere: in
 the next frame it stands and looks where the recorder did. Both coordinators
 hear of all players every 0.1 s. A recording leaves out living players the
 recorder could not have seen; for the coordinators they stand where they last
-were, or a round would end as soon as no enemy was near. Recordings hold no
-gunfire of others, smoke or flashes, so what bots make of those is not covered.
+were, or a round would end as soon as no enemy was near.
+
+Equal files say nothing about:
+
+- what recordings do not hold: gunfire of others, smoke and flashes, the freeze
+  period, a loose bomb and who carries the bomb, hostages, and weapons' speeds
+  (the bot's route always counts on 250 units a second, on a gun at hand, and on
+  nobody disturbing it);
+- what the coordinator answers besides a destination, support and rotation:
+  executes, bomb and hostage roles, retakes;
+- what the replay never calls: `bb_world_new_round`, `bb_world_set_players`,
+  `bb_world_set_brushes`, `bb_route_push` and `bb_route_rest_lookout`, and with them
+  turns on ladders, breakables, lifts and blocked ways. It loads no learned ways,
+  and asks for a lookout point in every frame, where a server asks seldom;
+- the bot's own view: a server shows the bot the view its last command left it
+  with, the replay the recorder's;
+- the rules of the server around the library.
 
 ### Learning from play
 

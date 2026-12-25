@@ -41,7 +41,8 @@ void PrintUsage() {
         "         ex_interp, 0.1 by default)\n"
         "       demo2snap --play [--interp <seconds>] <file.bbsnap> <maps directory> <output.bbplay>\n"
         "         (what the recorder did, as bot_brain_play records bots, for tools/botbrain_detect.py)\n"
-        "       demo2snap --replay [--seed <number>] <policy.bbmodel> <file.bbsnap> <maps directory> <output.txt>\n"
+        "       demo2snap --replay [--seed <number>] [--rollout <output.bbroll>] <policy.bbmodel> <file.bbsnap>\n"
+        "         <maps directory> <output.txt>\n"
         "         (what a learned bot does in the recorder's place, bit for bit, to compare two builds;\n"
         "         coordinator.bbteam beside the policy and <map>.bbthreat are used when they are there)\n"
         "       demo2snap --evaluate <model.bbmodel> <file.bbtrain>...\n"
@@ -132,13 +133,16 @@ int Replay(const ReplayInput &input, const char *outputPath) {
         return ExitFailure;
     }
 
-    std::printf("%s: threats %s, coordinator model %s, %llu frames, %llu decisions: %llu with a threat place, "
-                "%llu enemy in sight, %llu enemy lost, %llu enemy known, %llu lookout point, %llu led\n",
+    std::printf("%s: threats %s, coordinator model %s, onset %g, %llu frames, %llu decisions: "
+                "%llu with a threat place, %llu enemy in sight, %llu enemy lost, %llu enemy known, "
+                "%llu lookout point, %llu led, %llu support, %llu rotate\n",
         input.snapshotPath.c_str(), stats.hasThreats ? "yes" : "no", stats.hasCoordinatorModel ? "yes" : "no",
-        static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.decisions),
+        static_cast<double>(ServerOnset), static_cast<unsigned long long>(stats.frames),
+        static_cast<unsigned long long>(stats.decisions),
         static_cast<unsigned long long>(stats.threatPlaces), static_cast<unsigned long long>(stats.enemiesInSight),
         static_cast<unsigned long long>(stats.enemiesLost), static_cast<unsigned long long>(stats.enemiesKnown),
-        static_cast<unsigned long long>(stats.lookouts), static_cast<unsigned long long>(stats.led));
+        static_cast<unsigned long long>(stats.lookouts), static_cast<unsigned long long>(stats.led),
+        static_cast<unsigned long long>(stats.supports), static_cast<unsigned long long>(stats.rotations));
     return ExitSuccess;
 }
 
@@ -473,17 +477,28 @@ int main(int argc, char **argv) {
     if (argc >= 2 && std::strcmp(argv[1], "--replay") == 0) {
         ReplayInput input;
         int first = 2;
-        if (argc == ReplayArguments + 2 && std::strcmp(argv[2], "--seed") == 0) {
-            char *end = nullptr;
-            const unsigned long long seed = std::strtoull(argv[3], &end, DecimalBase);
-            if (end == argv[3] || *end != '\0' || argv[3][0] == '-' || seed > UINT32_MAX) {
-                std::fprintf(stderr, "demo2snap: --seed takes a whole number from 0 to %u\n", UINT32_MAX);
-                return ExitUsage;
+        // Each option has a value.
+        while (argc - first > ReplayArguments - 2) {
+            const char *value = argv[first + 1];
+            if (std::strcmp(argv[first], "--rollout") == 0) {
+                input.rolloutPath = value;
+            } else if (std::strcmp(argv[first], "--seed") == 0) {
+                char *end = nullptr;
+                const unsigned long long seed = std::strtoull(value, &end, DecimalBase);
+                if (end == value || *end != '\0' || value[0] == '-' || seed > UINT32_MAX) {
+                    std::fprintf(stderr, "demo2snap: --seed takes a whole number from 0 to %u\n", UINT32_MAX);
+                    return ExitUsage;
+                }
+
+                input.seed = static_cast<std::uint32_t>(seed);
+            } else {
+                break;
             }
 
-            input.seed = static_cast<std::uint32_t>(seed);
             first += 2;
-        } else if (argc != ReplayArguments) {
+        }
+
+        if (argc - first != ReplayArguments - 2) {
             PrintUsage();
             return ExitUsage;
         }

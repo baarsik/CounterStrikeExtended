@@ -11,6 +11,7 @@
 #include "features.h"
 #include "map_files.h"
 #include "play_record.h"
+#include "rollout.h"
 #include "snapshot_file.h"
 #include "team.h"
 #include "vec3.h"
@@ -28,6 +29,7 @@ struct Destroyer {
 
 using WorldHandle = std::unique_ptr<bb_world, Destroyer<bb_world, bb_world_destroy>>;
 using ModelHandle = std::unique_ptr<bb_model, Destroyer<bb_model, bb_model_destroy>>;
+using RecorderHandle = std::unique_ptr<bb_recorder, Destroyer<bb_recorder, bb_recorder_destroy>>;
 using BotHandle = std::unique_ptr<bb_bot, Destroyer<bb_bot, bb_bot_destroy>>;
 using CoordinatorHandle = std::unique_ptr<bb_coordinator, Destroyer<bb_coordinator, bb_coordinator_destroy>>;
 using RouteHandle = std::unique_ptr<bb_route, Destroyer<bb_route, bb_route_destroy>>;
@@ -103,16 +105,19 @@ class Replayer {
 public:
     bool Create(const ReplayInput &input, const SnapshotFileHeader &header, ReplayStats &stats, std::string &error);
     bool Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats, std::string &error);
+    // Writes the rest of the rollout: the last decision comes as the bot goes.
+    void Finish();
 
 private:
     // Tells the coordinators where everybody is, as a server does. A recording
     // leaves out living players the recorder could not have seen, and without
     // any enemy alive a coordinator takes the round for over and falls silent:
-    // those stand where they last were.
+    // those stand where they last were. So does one who has left the game, for
+    // the recording does not tell him from the others: he stays alive for the
+    // coordinators.
     void UpdateCoordinators(const SnapshotFrame &frame);
-    // Whether the recorder died, was gone or was put elsewhere since the last
-    // frame: the bot's life begins or ends.
-    bool Breaks(const bb_snapshot &snapshot);
+    // Whether the recorder, alive, was put elsewhere since the last frame.
+    bool Moved(const bb_snapshot &snapshot);
     // The way to where the coordinator sends the bot, as its intent; without
     // one the bot means to stay.
     bb_intent Lead(const bb_snapshot &snapshot, const bb_coordinator *team, bool &led);
@@ -121,6 +126,7 @@ private:
     WorldHandle m_world;
     ModelHandle m_model;
     std::array<CoordinatorHandle, Teams.size()> m_coordinators;
+    RecorderHandle m_recorder;
     BotHandle m_bot;
     RouteHandle m_route;
     // By entity index, as last seen alive; index 0 for nobody.
@@ -157,10 +163,25 @@ bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header
         m_coordinators[index].reset(coordinator);
     }
 
+    if (!input.rolloutPath.empty()) {
+        bb_recorder *recorder = nullptr;
+        if (bb_recorder_create(input.rolloutPath.c_str(), &recorder) != BB_OK) {
+            error = "cannot create " + input.rolloutPath;
+            return false;
+        }
+
+        m_recorder.reset(recorder);
+    }
+
+    // As the server's, but for the seed. The rest stays zero: the bot plays as
+    // the policy and its rules do.
     bb_bot_desc desc {};
     desc.policy = BB_POLICY_LEARNED;
     desc.model = m_model.get();
     desc.seed = input.seed;
+    desc.temperature = ServerTemperature;
+    desc.onset = ServerOnset;
+    desc.recorder = m_recorder.get();
     bb_bot *bot = nullptr;
     bb_route *route = nullptr;
     if (bb_bot_create(m_world.get(), &desc, &bot) != BB_OK) {
@@ -215,24 +236,27 @@ void Replayer::UpdateCoordinators(const SnapshotFrame &frame) {
     }
 }
 
-bool Replayer::Breaks(const bb_snapshot &snapshot) {
+bool Replayer::Moved(const bb_snapshot &snapshot) {
     const bool present = snapshot.self < snapshot.player_count;
     const bool alive = present && (snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) != 0;
     const Vec3 origin = alive ? ToVec3(snapshot.players[snapshot.self].origin) : Vec3();
     const float elapsed = snapshot.time - m_lastTime;
     const bool moved = alive && m_wasAlive
         && (elapsed < 0.0f || Length(origin - m_lastOrigin) > MaxTravelSpeed * elapsed + TeleportMargin);
-    const bool breaks = alive != m_wasAlive || moved;
     m_wasAlive = alive;
     m_lastTime = snapshot.time;
     m_lastOrigin = origin;
-    return breaks;
+    return moved;
 }
 
 bb_intent Replayer::Lead(const bb_snapshot &snapshot, const bb_coordinator *team, bool &led) {
     // What the game gives a player with a knife or a pistol.
     constexpr float Gravity = 800.0f;
     constexpr float RunSpeed = 250.0f;
+    // The defaults of bot_brain_nav_break, bot_brain_nav_ladders and
+    // bot_brain_nav_ways; those of its other flags are off
+    // (src/cstrike/regamedll/bot_brain_nav.cpp).
+    constexpr std::uint32_t ServerMovement = BB_MOVEMENT_BREAKS | BB_MOVEMENT_LADDER_TURNS | BB_MOVEMENT_WAYS;
     const bb_player_state &self = snapshot.players[snapshot.self];
     bb_intent intent {};
     intent.flags = BB_INTENT_GOAL;
@@ -245,6 +269,7 @@ bb_intent Replayer::Lead(const bb_snapshot &snapshot, const bb_coordinator *team
     bb_movement movement {};
     movement.gravity = Gravity;
     movement.max_speed = RunSpeed;
+    movement.flags = ServerMovement;
     bb_route_result result {};
     led = bb_route_update(m_route.get(), &self, &movement, snapshot.time, RunSpeed * BB_INTENT_GOAL_SECONDS, &result)
             == BB_OK
@@ -269,6 +294,16 @@ void WriteVector(std::FILE *output, const bb_vec3 &value) {
     WriteFloat(output, value.z);
 }
 
+// A point that is there or not.
+void WritePoint(std::FILE *output, const char *name, bool found, const bb_vec3 &point) {
+    std::fprintf(output, " %s", name);
+    if (found) {
+        WriteVector(output, point);
+    } else {
+        std::fputs(" -", output);
+    }
+}
+
 bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats, std::string &error) {
     SnapshotFrame frame;
     while (reader.Next(frame, error)) {
@@ -284,8 +319,14 @@ bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats
         }
 
         UpdateCoordinators(frame);
-        if (Breaks(snapshot)) {
+        // As the server: a bot put elsewhere starts afresh, though its way goes
+        // on. One that dies needs no telling, but its way ends.
+        if (Moved(snapshot) || !present) {
             bb_bot_forget(m_bot.get());
+        }
+
+        const bool alive = present && (snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) != 0;
+        if (!alive) {
             bb_route_set_destination(m_route.get(), nullptr);
         }
 
@@ -294,6 +335,10 @@ bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats
         bool thought = false;
         bb_vec3 look {};
         bool looks = false;
+        bb_vec3 support {};
+        bool supports = false;
+        bb_vec3 rotation {};
+        bool rotates = false;
         bool led = false;
         if (present) {
             const bb_player_state &self = snapshot.players[snapshot.self];
@@ -303,8 +348,10 @@ bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats
                 }
             }
 
-            const bool plays = (self.flags & BB_PLAYER_ALIVE) != 0 && snapshot.team != nullptr;
+            const bool plays = alive && snapshot.team != nullptr;
             if (plays) {
+                supports = bb_coordinator_support(snapshot.team, self.entity_index, &support) != 0;
+                rotates = bb_coordinator_rotate(snapshot.team, self.entity_index, &rotation) != 0;
                 snapshot.intent = Lead(snapshot, snapshot.team, led);
             }
 
@@ -330,13 +377,9 @@ bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats
             std::fputs(" none", output);
         }
 
-        std::fputs(" look", output);
-        if (looks) {
-            WriteVector(output, look);
-        } else {
-            std::fputs(" -", output);
-        }
-
+        WritePoint(output, "look", looks, look);
+        WritePoint(output, "support", supports, support);
+        WritePoint(output, "rotate", rotates, rotation);
         std::fputc('\n', output);
         stats.frames++;
         if (decided) {
@@ -348,19 +391,34 @@ bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats
             stats.enemiesKnown += (basis & BB_BASIS_ENEMY_KNOWN) != 0 ? 1 : 0;
             stats.lookouts += looks ? 1 : 0;
             stats.led += led ? 1 : 0;
+            stats.supports += supports ? 1 : 0;
+            stats.rotations += rotates ? 1 : 0;
         }
     }
 
     return error.empty();
 }
 
-} // namespace
+void Replayer::Finish() {
+    m_bot.reset();
+    m_recorder.reset();
+}
 
-bool ReplayRecording(const ReplayInput &input, const std::string &outputPath, ReplayStats &stats, std::string &error) {
-    stats = ReplayStats();
-    error.clear();
-    // One of an earlier replay must not pass for this one's.
-    std::remove(outputPath.c_str());
+// Whether the rollout holds a record for every decision: a recorder stops
+// without a word at the first write that fails.
+bool IsWholeRollout(const std::string &path, std::uint64_t decisions) {
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+
+    const bool atEnd = std::fseek(file, 0, SEEK_END) == 0;
+    const long size = atEnd ? std::ftell(file) : -1;
+    std::fclose(file);
+    return size >= 0 && static_cast<std::uint64_t>(size) == RolloutHeaderBytes + decisions * RolloutRecordBytes;
+}
+
+bool WriteReplay(const ReplayInput &input, const std::string &outputPath, ReplayStats &stats, std::string &error) {
     SnapshotReader reader;
     Replayer replayer;
     if (!reader.Open(input.snapshotPath, error) || !replayer.Create(input, reader.Header(), stats, error)) {
@@ -374,18 +432,42 @@ bool ReplayRecording(const ReplayInput &input, const std::string &outputPath, Re
         return false;
     }
 
-    bool written = replayer.Run(reader, output, stats, error);
+    const bool replayed = replayer.Run(reader, output, stats, error);
+    replayer.Finish();
     const bool failed = std::ferror(output) != 0;
-    if ((std::fclose(output) != 0 || failed) && written) {
-        error = "cannot write " + outputPath;
-        written = false;
+    if (std::fclose(output) != 0 || failed) {
+        error = error.empty() ? "cannot write " + outputPath : error;
+        return false;
     }
 
-    if (!written) {
-        std::remove(outputPath.c_str());
+    if (replayed && !input.rolloutPath.empty() && !IsWholeRollout(input.rolloutPath, stats.decisions)) {
+        error = "cannot write " + input.rolloutPath;
+        return false;
     }
 
-    return written;
+    return replayed;
+}
+
+void RemoveOutputs(const ReplayInput &input, const std::string &outputPath) {
+    std::remove(outputPath.c_str());
+    if (!input.rolloutPath.empty()) {
+        std::remove(input.rolloutPath.c_str());
+    }
+}
+
+} // namespace
+
+bool ReplayRecording(const ReplayInput &input, const std::string &outputPath, ReplayStats &stats, std::string &error) {
+    stats = ReplayStats();
+    error.clear();
+    // Those of an earlier replay must not pass for this one's.
+    RemoveOutputs(input, outputPath);
+    if (!WriteReplay(input, outputPath, stats, error)) {
+        RemoveOutputs(input, outputPath);
+        return false;
+    }
+
+    return true;
 }
 
 } // namespace cse::botbrain::demo

@@ -3202,9 +3202,11 @@ void TestTeam() {
 
 // A recording for a replay, FrameSeconds a frame: the recorder looks at a place
 // where enemies show up, an enemy steps out from behind the pillar and goes
-// back, the recorder is put elsewhere, and at last he dies and leaves the list of players.
+// back, a teammate falls, the recorder is put elsewhere, and at last he dies and leaves the list of players.
 constexpr int ReplaySeenFrame = 53;
 constexpr int ReplayHiddenFrame = 100;
+constexpr int ReplayTeammateFrame = 300;
+constexpr int ReplayFallFrame = 320;
 constexpr int ReplayMovedFrame = 340;
 constexpr int ReplayDeadFrame = 350;
 constexpr int ReplayGoneFrame = 360;
@@ -3220,6 +3222,8 @@ bool WriteReplayRecording(const std::string &path, std::uint32_t mapCrc, float v
     constexpr int CommandMsec = 10;
     // Farther than a player gets in a frame.
     constexpr float MovedDistance = 100.0f;
+    // Farther from the bot than a teammate it need not go to.
+    constexpr float TeammateX = -150.0f;
     SnapshotFileHeader header;
     header.mapName = "room";
     header.gameDirectory = "cstrike";
@@ -3247,6 +3251,11 @@ bool WriteReplayRecording(const std::string &path, std::uint32_t mapCrc, float v
         const bool seen = frame >= ReplaySeenFrame && frame < ReplayHiddenFrame;
         if (frame < AbsentFrame || frame >= ReplaySeenFrame) {
             players.push_back(Player(EnemyEntity, BB_TEAM_CT, seen ? EnemyX : -EnemyX, 0.0f, Alive));
+        }
+
+        if (frame >= ReplayTeammateFrame) {
+            players.push_back(Player(EnemyEntity + 1, BB_TEAM_TERRORIST, TeammateX, 0.0f,
+                frame < ReplayFallFrame ? Alive : 0u));
         }
 
         bb_snapshot snapshot = Snapshot(ReplayStart + static_cast<float>(frame) * FrameSeconds, players);
@@ -3326,6 +3335,7 @@ void TestReplay(const std::string &directory) {
     std::string error;
     CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 0.0f, error));
     ReplayStats stats;
+    input.rolloutPath = directory + "/features_replay_1.bbroll";
     CHECK(ReplayRecording(input, firstPath, stats, error));
     CHECK(error.empty());
     CHECK(stats.hasThreats && stats.hasCoordinatorModel);
@@ -3344,17 +3354,53 @@ void TestReplay(const std::string &directory) {
     CHECK(stats.lookouts > 0 && stats.lookouts <= stats.decisions);
     // The coordinator sends the bot once the round is on, 0.2 s in.
     CHECK(Near(seconds(stats.led), 3.3f, Tolerance));
+    CHECK(stats.supports > 0 && stats.rotations == 0);
 
-    // The same again gives the same file, another seed another one.
+    // The rollout has a record for every decision. The bot has the onset
+    // servers give it: after a decision without a key to the side, pressing one
+    // has that share of its odds, but with an enemy in sight all of them.
+    const std::string firstRollout = input.rolloutPath;
+    const std::string secondRollout = directory + "/features_replay_2.bbroll";
+    const std::vector<std::uint8_t> rollout = ReadFile(firstRollout);
+    CHECK(rollout.size() == RolloutHeaderBytes + stats.decisions * RolloutRecordBytes);
+    if (rollout.size() == RolloutHeaderBytes + stats.decisions * RolloutRecordBytes) {
+        constexpr std::size_t TemperatureAt = 12;
+        constexpr std::size_t FeaturesAt = 24;
+        constexpr std::size_t SideKeyAt = FeaturesAt
+            + sizeof(std::uint16_t) * (static_cast<std::size_t>(FeatureCount) + OutputSide + MoveNone + 1);
+        const auto record = [](std::size_t index) { return RolloutHeaderBytes + index * RolloutRecordBytes; };
+        const auto sideKeyOffset = [&](std::size_t index) {
+            const std::size_t at = record(index) + SideKeyAt;
+            return HalfToFloat(static_cast<std::uint16_t>(rollout[at] | (rollout[at + 1] << 8)));
+        };
+        constexpr std::size_t SeenDecision = 24;
+        CHECK(F32(rollout, record(1) + TemperatureAt) == 1.0f);
+        CHECK(Near(sideKeyOffset(1), std::log(0.6f), 0.001f));
+        CHECK(sideKeyOffset(SeenDecision) == 0.0f);
+    }
+
+    // The same again gives the same files, another seed other ones.
     ReplayStats again;
+    input.rolloutPath = secondRollout;
     CHECK(ReplayRecording(input, secondPath, again, error));
     const std::vector<std::uint8_t> first = ReadFile(firstPath);
     CHECK(!first.empty() && first == ReadFile(secondPath));
+    CHECK(rollout == ReadFile(secondRollout));
     CHECK(again.decisions == stats.decisions && again.lookouts == stats.lookouts);
     input.seed = 2;
     CHECK(ReplayRecording(input, secondPath, again, error));
     CHECK(first != ReadFile(secondPath));
+    CHECK(rollout != ReadFile(secondRollout));
     input.seed = ReplayInput().seed;
+
+    // A rollout that cannot be written leaves nothing, and recording one
+    // changes nothing of what the bot does.
+    input.rolloutPath = directory + "/missing/features_replay.bbroll";
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    CHECK(ReadFile(secondPath).empty());
+    input.rolloutPath.clear();
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    CHECK(first == ReadFile(secondPath));
 
     // One line a frame. The dead run the recorder's command, field by field:
     // the angles, the moves, the buttons, the impulse and the milliseconds. A
@@ -3362,7 +3408,9 @@ void TestReplay(const std::string &directory) {
     const std::vector<std::string> lines = ReadLines(firstPath);
     CHECK(lines.size() == ReplayFrames);
     if (lines.size() == ReplayFrames) {
-        const std::string dead = " - 00000000 00000000 00000000 00000000 42f60000 00000000 0002 00 0a look -";
+        constexpr int UpdateFrames = 11;
+        const std::string dead =
+            " - 00000000 00000000 00000000 00000000 42f60000 00000000 0002 00 0a look - support - rotate -";
         CHECK(lines[0].compare(0, 13, "0 41200000 d ") == 0);
         CHECK(lines[1].compare(0, 2, "1 ") == 0 && lines[1].find(" - ") != std::string::npos);
         CHECK(lines[ReplayDeadFrame].size() > dead.size()
@@ -3370,14 +3418,18 @@ void TestReplay(const std::string &directory) {
         // Put elsewhere it starts afresh: it decides again 0.02 s after a decision.
         CHECK(lines[ReplayMovedFrame - 2].find(" d ") != std::string::npos);
         CHECK(lines[ReplayMovedFrame].find(" d ") != std::string::npos);
-        const std::string gone = " - none look -";
+        const std::string gone = " - none look - support - rotate -";
         CHECK(lines[ReplayGoneFrame].size() > gone.size()
             && lines[ReplayGoneFrame].substr(lines[ReplayGoneFrame].size() - gone.size()) == gone);
+
+        // The coordinator sends the bot to where its teammate fell.
+        const std::string fallen = " support c3160000 00000000 00000000 rotate -";
+        CHECK(lines[ReplayFallFrame - 1].find(" support - ") != std::string::npos);
+        CHECK(lines[ReplayFallFrame + UpdateFrames - 1].find(fallen) != std::string::npos);
 
         // The lookout hears of the enemy from the coordinator, which takes
         // note of it every tenth of a second: not yet as it comes, but soon.
         const std::string enemyHead = " look c3480000 00000000 42540000";
-        constexpr int UpdateFrames = 11;
         CHECK(lines[ReplaySeenFrame].find(enemyHead) == std::string::npos);
         CHECK(lines[ReplaySeenFrame + UpdateFrames].find(enemyHead) != std::string::npos);
     }
@@ -3405,9 +3457,11 @@ void TestReplay(const std::string &directory) {
     CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 0.0f, error));
     // Not even one of an earlier replay.
     CHECK(WriteFile(secondPath, garbage));
+    CHECK(WriteFile(secondRollout, garbage));
+    input.rolloutPath = secondRollout;
     CHECK(WriteFile(mapBase + ".bbthreat", garbage));
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
-    CHECK(ReadFile(secondPath).empty());
+    CHECK(ReadFile(secondPath).empty() && ReadFile(secondRollout).empty());
     std::remove((mapBase + ".bbthreat").c_str());
     CHECK(WriteFile(teamPath, garbage));
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
@@ -3418,7 +3472,7 @@ void TestReplay(const std::string &directory) {
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     CHECK(ReadFile(secondPath).empty());
 
-    for (const std::string &path : { mapBase + ".bsp", mapBase + ".nav", snapshotPath, firstPath }) {
+    for (const std::string &path : { mapBase + ".bsp", mapBase + ".nav", snapshotPath, firstPath, firstRollout }) {
         std::remove(path.c_str());
     }
 }
