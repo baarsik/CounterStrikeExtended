@@ -79,12 +79,6 @@ constexpr float WalkThreshold = 140.0f;
 constexpr float RunMove = 400.0f;
 constexpr float WalkMove = 120.0f;
 constexpr float InverseSqrtTwo = 0.70710678f;
-// Key bits for the movement keys a command holds: ladders, trains and
-// pushables read these, not the move values.
-constexpr std::uint16_t ForwardKeyBit = 1u << 3;    // IN_FORWARD
-constexpr std::uint16_t BackKeyBit = 1u << 4;       // IN_BACK
-constexpr std::uint16_t LeftKeyBit = 1u << 9;       // IN_MOVELEFT
-constexpr std::uint16_t RightKeyBit = 1u << 10;     // IN_MOVERIGHT
 
 enum WeaponCategory : int {
     WeaponNone = 0,

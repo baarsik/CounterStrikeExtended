@@ -24,6 +24,9 @@ static_assert(MapNameOffset + PlayMapNameBytes <= PlayHeaderBytes, "the header h
 // way: in the freeze period it can still creep and hop at 1, and walking is
 // many times this.
 constexpr float MovingSpeed = 10.0f;
+// How far it goes like that, in units, before its rows begin: landing on a
+// sloped spawn slides it about 3, faster than MovingSpeed.
+constexpr float MovingDistance = 16.0f;
 
 // A round's timer this many seconds off a running clock was set anew: a
 // restart sets it to the freeze time, mostly down, and the freeze period's end
@@ -34,6 +37,11 @@ constexpr float DegreesToRadians = 3.14159265358979323846f / 180.0f;
 
 float Flag(bool value) {
     return value ? 1.0f : 0.0f;
+}
+
+// 1 with only the first of two opposite keys held, -1 with only the second.
+float KeyPair(std::uint16_t buttons, std::uint16_t positive, std::uint16_t negative) {
+    return Flag((buttons & positive) != 0) - Flag((buttons & negative) != 0);
 }
 
 } // namespace
@@ -80,6 +88,7 @@ bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_co
         EndEpisode();
     }
 
+    const float elapsed = commandTime - m_lastCommandTime;
     m_lastCommandTime = commandTime;
     m_lastServerTime = snapshot.time;
     m_lastOrigin = origin;
@@ -91,11 +100,16 @@ bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_co
         m_episodes++;
         m_team = self.team;
         m_moved = false;
+        m_way = 0.0f;
         m_cell = cell;
         return false;
     }
 
-    m_moved = m_moved || Length2D(ToVec3(self.velocity)) > MovingSpeed;
+    // By speed, not by origin: a restart may move the player a command before it
+    // stops it.
+    const float speed = Length2D(ToVec3(self.velocity));
+    m_way = speed > MovingSpeed ? m_way + speed * elapsed : 0.0f;
+    m_moved = m_moved || m_way >= MovingDistance;
     if (m_open) {
         m_rowButtons = static_cast<std::uint8_t>(m_rowButtons | earlierButtons);
         // The command a row began with may be passed again with a newer snapshot.
@@ -115,8 +129,8 @@ bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_co
         row = m_row;
         row.yawRate = action.yawRate;
         row.pitchRate = action.pitchRate;
-        row.forward = static_cast<float>(action.forward - MoveNone);
-        row.side = static_cast<float>(action.side - MoveNone);
+        row.forward = KeyPair(command.buttons, ForwardKeyBit, BackKeyBit);
+        row.side = KeyPair(command.buttons, RightKeyBit, LeftKeyBit);
         row.walk = Flag(action.walk);
         row.buttons = static_cast<float>(action.buttons);
     }

@@ -48,6 +48,13 @@ constexpr std::uint16_t ActionButtonBits[ActionButtonCount] = {
     1u << 5,    // IN_USE
 };
 
+// Key bits for the movement keys a command holds: ladders, trains and
+// pushables read these, not the move values.
+constexpr std::uint16_t ForwardKeyBit = 1u << 3;    // IN_FORWARD
+constexpr std::uint16_t BackKeyBit = 1u << 4;       // IN_BACK
+constexpr std::uint16_t LeftKeyBit = 1u << 9;       // IN_MOVELEFT
+constexpr std::uint16_t RightKeyBit = 1u << 10;     // IN_MOVERIGHT
+
 // View rates are classified into bins: one around zero, then bins bounded by
 // these edges (degrees per second) on either side, the last open-ended.
 constexpr float RateBinEdges[] = {

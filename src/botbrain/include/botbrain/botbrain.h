@@ -318,8 +318,9 @@ bb_result bb_play_record_create(bb_world *world, const char *path, bb_play_recor
 void bb_play_record_destroy(bb_play_record *record);
 // Adds the command the game ran for snapshot.self, after every rule of the
 // host; call it for each command, also while the player is dead. Its view is
-// the command's, whatever the snapshot has. Recording stops, without an error,
-// at the first write that fails. BB_INVALID_ARGUMENT, with nothing recorded, for
+// the command's, whatever the snapshot has, and its movement keys are read from
+// its buttons, not its move values. Recording stops, without an error, at the
+// first write that fails. BB_INVALID_ARGUMENT, with nothing recorded, for
 // null arguments, a snapshot or command with values that are not finite, and a
 // self that is no player's entity index (1 to 32).
 bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot, const bb_command *command);

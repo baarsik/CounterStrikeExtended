@@ -44,11 +44,17 @@ constexpr int EnemyEntity = 2;
 constexpr float PlayerZ = 36.0f;
 constexpr std::uint32_t Standing = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
 constexpr std::uint16_t InAttack = 1u << 0;
+constexpr std::uint16_t InForward = 1u << 3;
+constexpr std::uint16_t InBack = 1u << 4;
+constexpr std::uint16_t InMoveLeft = 1u << 9;
+constexpr std::uint16_t InMoveRight = 1u << 10;
 constexpr float AttackBit = 1.0f;
 constexpr float RunMove = 250.0f;
 
 constexpr float StartTime = 100.0f;
 constexpr double CommandSeconds = 0.01;
+// How far a player goes before its rows begin.
+constexpr float WayBeforeRows = 16.0f;
 
 float TimeOf(int index) {
     return static_cast<float>(static_cast<double>(StartTime) + CommandSeconds * index);
@@ -134,7 +140,8 @@ struct Play {
 };
 
 void TestSpacing(const World &world) {
-    constexpr int Commands = 1000;
+    // The way before the first row takes the first 18.
+    constexpr int Commands = 1018;
     constexpr int ExpectedRows = 232;
     constexpr float ClosestRows = 0.03f;
     constexpr float FarthestRows = 0.06f;
@@ -215,7 +222,7 @@ void TestStance(const World &world) {
     play.command.view_angles.y = 90.0f;
     play.players[0].velocity.z = -30.0f;
     play.players[0].flags = BB_PLAYER_ALIVE | BB_PLAYER_DUCKING;
-    play.Steps(20);
+    play.Steps(40);
     CHECK(!play.rows.empty());
     for (const PlayRow &row : play.rows) {
         CHECK(Near(row.velForward, 0.0f));
@@ -228,15 +235,17 @@ void TestStance(const World &world) {
 }
 
 void TestKeys(const World &world) {
-    constexpr int StepsHeld = 50;
+    constexpr int StepsHeld = 60;
     constexpr float WalkMove = 120.0f;
     Play play(world);
     play.command.forward_move = RunMove;
     play.command.side_move = -RunMove;
+    play.command.buttons = InForward | InMoveLeft;
     play.Steps(StepsHeld);
     const float released = TimeOf(play.index);
     play.command.forward_move = 0.0f;
     play.command.side_move = WalkMove;
+    play.command.buttons = InMoveRight;
     play.Steps(StepsHeld);
     CHECK(play.rows.size() > 20);
     for (std::size_t index = 0; index + 1 < play.rows.size(); index++) {
@@ -246,6 +255,40 @@ void TestKeys(const World &world) {
         CHECK(row.side == (held ? -1.0f : 1.0f));
         CHECK(row.walk == (held ? 0.0f : 1.0f));
         CHECK(row.buttons == 0.0f);
+    }
+
+    // The keys are those held, whatever the move values: a rule bends them
+    // without a second key, and two opposite keys cancel out.
+    struct KeyCase {
+        std::uint16_t buttons;
+        float forwardMove;
+        float sideMove;
+        float forward;
+        float side;
+    };
+    constexpr KeyCase Cases[] = {
+        { InForward, RunMove, 30.0f, 1.0f, 0.0f },
+        { InBack, -RunMove, -30.0f, -1.0f, 0.0f },
+        { InMoveRight, 30.0f, RunMove, 0.0f, 1.0f },
+        { InMoveLeft, -30.0f, -RunMove, 0.0f, -1.0f },
+        { InForward | InBack, RunMove, 0.0f, 0.0f, 0.0f },
+        { InMoveLeft | InMoveRight, 0.0f, RunMove, 0.0f, 0.0f },
+        { InForward | InMoveLeft | InMoveRight, RunMove, RunMove, 1.0f, 0.0f },
+        { 0, RunMove, RunMove, 0.0f, 0.0f },
+    };
+    for (const KeyCase &keys : Cases) {
+        Play bent(world);
+        bent.command.forward_move = keys.forwardMove;
+        bent.command.side_move = keys.sideMove;
+        bent.command.buttons = keys.buttons;
+        bent.Steps(StepsHeld);
+        CHECK(!bent.rows.empty());
+        for (const PlayRow &row : bent.rows) {
+            CHECK(row.forward == keys.forward);
+            CHECK(row.side == keys.side);
+            CHECK(row.walk == 0.0f);
+            CHECK(row.buttons == 0.0f);
+        }
     }
 
     // A press of one command is in the row it falls into and in no other,
@@ -276,11 +319,22 @@ void TestKeys(const World &world) {
     }
 }
 
+// Rows begin within a cell of the way a walk needs, begun at startX.
+void CheckWalk(const Play &play, float startX) {
+    constexpr float CellSeconds = 0.05f;
+    CHECK(play.rows.size() > 20);
+    if (!play.rows.empty()) {
+        const float way = play.rows.front().x - startX;
+        CHECK(way > WayBeforeRows - 0.01f && way < WayBeforeRows + 2.0f * CellSeconds * play.speed);
+        CHECK(play.rows.front().speed == play.speed);
+    }
+}
+
 // Seconds of freeze in which a player creeps and hops as far as the game lets
 // it, then walks.
 void TestDrift(const World &world) {
     constexpr int DriftCommands = 1500;
-    constexpr int WalkCommands = 100;
+    constexpr int WalkCommands = 150;
     constexpr int HopCommands = 70;
     constexpr float HopHeight = 45.0f;
     Play play(world);
@@ -296,10 +350,37 @@ void TestDrift(const World &world) {
     CHECK(play.players[0].origin.x - startX > 10.0f);
     CHECK(play.rows.empty());
 
+    const float walkX = play.players[0].origin.x;
     play.speed = 100.0f;
     play.Steps(WalkCommands);
-    CHECK(play.rows.size() > 20);
-    CHECK(!play.rows.empty() && play.rows.front().speed == play.speed);
+    CheckWalk(play, walkX);
+}
+
+// A freeze on a sloped spawn: each landing slides the player 3 units. Together
+// they lead farther than the way before the first row.
+void TestSlides(const World &world) {
+    constexpr int Slides = 15;
+    constexpr int SlideCommands = 5;
+    constexpr int RestCommands = 15;
+    constexpr int WalkCommands = 150;
+    constexpr float SlideSpeed = 62.0f;
+    // The slowest that still counts as standing.
+    for (const float restSpeed : { 0.0f, 10.0f }) {
+        Play play(world);
+        for (int slide = 0; slide < Slides; slide++) {
+            play.speed = SlideSpeed;
+            play.Steps(SlideCommands);
+            play.speed = restSpeed;
+            play.Steps(RestCommands);
+        }
+
+        CHECK(play.rows.empty());
+
+        const float walkX = play.players[0].origin.x;
+        play.speed = 100.0f;
+        play.Steps(WalkCommands);
+        CheckWalk(play, walkX);
+    }
 }
 
 void TestFreeze(const World &world) {
@@ -325,7 +406,7 @@ void TestFreeze(const World &world) {
 
     play.speed = 20.0f;
     play.Steps(FreezeCommands);
-    CHECK(play.rows.size() > 60);
+    CHECK(play.rows.size() > 45);
     for (const PlayRow &row : play.rows) {
         CHECK(row.speed == play.speed);
     }
@@ -420,7 +501,7 @@ void TestTimer(const World &world) {
 }
 
 void TestEpisodes(const World &world) {
-    constexpr int StepsBetween = 60;
+    constexpr int StepsBetween = 80;
     // Less than a teleport's margin makes up for, and more than the longest gap.
     constexpr int StepBack = 3;
     constexpr int Gap = 30;
@@ -477,8 +558,11 @@ void TestEpisodes(const World &world) {
         play.command.view_angles.y = 90.0f;
         event(play);
         CHECK(play.rows.size() == before);
+        const float eventX = play.players[0].origin.x;
         play.Steps(StepsBetween);
         CHECK(play.rows.size() > before + 10);
+        // The new episode's rows wait for a way of its own.
+        CHECK(play.rows.size() <= before || std::fabs(play.rows[before].x - eventX) > WayBeforeRows - 0.01f);
         for (std::size_t index = 0; index < play.rows.size(); index++) {
             CHECK(play.rows[index].episode == (index < before ? 0.0f : 1.0f));
             CHECK(play.rows[index].yawRate == 0.0f);
@@ -571,7 +655,7 @@ void TestUnseen(const std::string &directory) {
     world.Smoke().Clear();
 
     // Behind the pillar stands an enemy that a teammate sees and calls out.
-    constexpr int Commands = 60;
+    constexpr int Commands = 100;
     std::vector<bb_player_state> team = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f),
         Player(EnemyEntity, BB_TEAM_CT, 200.0f, 0.0f),
         Player(EnemyEntity + 1, BB_TEAM_TERRORIST, 200.0f, 200.0f) };
@@ -632,13 +716,13 @@ void TestFile(const std::string &directory) {
 
     // Two players that take turns, as in a game.
     constexpr int OtherEntity = 32;
-    constexpr int Commands = 100;
+    constexpr int Commands = 120;
     std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f),
         Player(OtherEntity, BB_TEAM_TERRORIST, -400.0f, -300.0f) };
     bb_command command {};
     command.view_angles.x = 12.0f;
     command.forward_move = RunMove;
-    command.buttons = InAttack;
+    command.buttons = InAttack | InForward;
     bb_snapshot snapshot = Snapshot(StartTime, players);
     CHECK(bb_play_record_add(nullptr, &snapshot, &command) == BB_INVALID_ARGUMENT);
     CHECK(bb_play_record_add(record, nullptr, &command) == BB_INVALID_ARGUMENT);
@@ -685,10 +769,10 @@ void TestFile(const std::string &directory) {
         return byte == 0;
     }));
 
-    // The first row begins at the first command of the second cell: the
-    // third, at 100.02 s, the cell from 100.018 s on.
-    const float x = -400.0f + 3.0f * 2.0f;
-    const float expected[Columns] = { TimeOf(2), 1.0f, 0.0f, x, 0.0f, PlayerZ, 200.0f, 0.0f, 0.0f, 200.0f, 1.0f, 0.0f,
+    // The player has covered 16 units at 100.08 s. The next cell begins at
+    // 100.104 s, its first command, the twelfth, is at 100.11 s.
+    const float x = -400.0f + 12.0f * 2.0f;
+    const float expected[Columns] = { TimeOf(11), 1.0f, 0.0f, x, 0.0f, PlayerZ, 200.0f, 0.0f, 0.0f, 200.0f, 1.0f, 0.0f,
         12.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, AttackBit, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
         (x + RoomHalfWidth) / 1024.0f };
     for (std::size_t column = 0; column < Columns; column++) {
@@ -724,6 +808,7 @@ int main(int argc, char **argv) {
     TestKeys(world);
     TestFreeze(world);
     TestDrift(world);
+    TestSlides(world);
     TestRestart(world);
     TestTimer(world);
     TestEpisodes(world);

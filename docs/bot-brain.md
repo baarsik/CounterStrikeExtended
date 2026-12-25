@@ -1244,7 +1244,7 @@ spectator would see it, to tell them from people: each map writes
 `<value><map>-<n>.bbplay`. The value is a path prefix, relative to the folder
 the server runs in, and `n` counts the files since the server started, which
 replace those of an earlier run with the same names. Every 0.043 s of a living
-bot's play gives a row, from its first movement after a spawn on: where it
+bot's play gives a row, from its first steps after a spawn on: where it
 was and looked, how it moved, the keys it held, and the nearest enemy and
 wall. View and keys are those the game ran, after every rule, not those the
 policy chose. [`play_record.h`](../src/botbrain/play_record.h) has the

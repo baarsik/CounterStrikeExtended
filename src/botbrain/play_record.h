@@ -55,7 +55,7 @@ struct PlayRow {
     float pitch = 0.0f;
     float yawRate = 0.0f;
     float pitchRate = 0.0f;
-    // Keys: back or left -1, none 0, forward or right 1.
+    // Keys: back or left -1, none or both 0, forward or right 1.
     float forward = 0.0f;
     float side = 0.0f;
     float walk = 0.0f;
@@ -79,12 +79,14 @@ static_assert(PlayColumns == 27, "readers know the columns of version 1");
 // Turns the commands of one player into rows. A row begins at the first
 // command of each PlaySpacing of the player's command clock and ends at the
 // first of a later one; it holds where the player was and looked as it began,
-// and the keys and turns that led to its end, as training labels do. A death,
+// and the keys and turns that led to its end, as training labels do; but the
+// movement keys are those its last command holds, not what its move values come
+// to, which a bot's rules bend without pressing a second key. A death,
 // a change of team, a break or a round's timer set anew ends the episode and
 // drops the row under way. The timer shows a restart that puts a survivor back
-// too near for a break. An episode has no rows until the player first moves
-// faster than one can in the freeze period, which bots and people wait out
-// differently.
+// too near for a break. An episode has no rows until the player has gone some
+// way at one go, faster than one can creep in the freeze period, which bots and
+// people wait out differently.
 class PlayTrack {
 public:
     // command is what the game ran, commandTime its own clock: a person's view
@@ -111,6 +113,8 @@ private:
     bool m_inEpisode = false;
     int m_team = 0;
     bool m_moved = false;        // in this episode
+    // How far the player has gone since it last stood.
+    float m_way = 0.0f;
     float m_lastCommandTime = 0.0f;
     float m_lastServerTime = 0.0f;
     Vec3 m_lastOrigin;
