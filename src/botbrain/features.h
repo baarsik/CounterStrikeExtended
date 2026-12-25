@@ -136,8 +136,11 @@ constexpr int PlayerVelocityLeftFeature = 13;
 // it has a route there.
 constexpr int IntentInRegionFeature = 0;
 constexpr int IntentKnownFeature = 1;
-// The self feature of the bot's speed.
+// The self features of the bot's speed, whether it is on a ladder, and its
+// view's pitch, which follows what it wears and holds.
 constexpr int SelfSpeedFeature = 3;
+constexpr int SelfOnLadderFeature = 6;
+constexpr int SelfPitchFeature = 3 + 1 + 4 + 2 + 2 + WeaponIdCount + 2;
 // The geometry feature of the eye-height ray straight ahead.
 constexpr int EyeRayAheadFeature = 0;
 constexpr int PlayerFeatures = (EnemySlots + TeammateSlots) * PlayerSlotFeatures;
@@ -179,6 +182,11 @@ bool SawEnemyWithin(const Features &features, float seconds);
 bool FacesWall(const Features &features, float distance);
 // The bot's speed in units per second.
 float Speed(const Features &features);
+// Whether the bot is on a ladder.
+bool OnLadder(const Features &features);
+// Degrees the view's pitch lies outside the range from level to the head of
+// the first enemy slot, 0 within it or without an enemy.
+float PitchOffEnemy(const Features &features);
 // Whether the bot has a goal region it is not in yet, with a route there.
 bool Travelling(const Features &features);
 // Whether quiet footsteps could matter: no enemy in sight, enemies likely
@@ -212,6 +220,8 @@ bool SeesPlayer(const World &world, const bb_snapshot &snapshot, int entity);
 // Whether eyes at eye that no flash has blinded have a sight line to some part
 // of player.
 bool SeesPlayerFrom(const World &world, const Vec3 &eye, const bb_player_state &player);
+// Whether a Counter-Strike weapon id is a grenade's.
+bool IsGrenade(int weaponId);
 // The weapon category of a Counter-Strike weapon id, 0 for none or unknown;
 // below WeaponCategoryCount.
 int WeaponCategoryOf(int weaponId);

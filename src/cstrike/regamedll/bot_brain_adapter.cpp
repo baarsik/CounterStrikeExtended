@@ -2222,13 +2222,14 @@ void Reward(CBasePlayer *player, float reward) {
 // Players hold their crosshair where enemies show up. While recording, a
 // learned bot earns for where it looks as an enemy comes into view after
 // none was for a second: CrosshairReward looking at the enemy's eyes,
-// nothing 45 degrees off and -CrosshairReward at 90 or more. Without it,
-// self-play kept the demos' look, which placed the crosshair over 90
-// degrees off for one sight in ten.
+// nothing 15 degrees off and -CrosshairReward at 30 or more. Neutral at 45
+// degrees and worst at 90, it had bots look the other way less often than
+// players, but within 5 degrees of an enemy they had not known of only 23 per
+// cent of the time, public players 33 and professionals 42.
 void RewardCrosshair(CCSBot *bot, BrainSlot &slot) {
     constexpr float CrosshairReward = 0.15f;
-    constexpr float NeutralDegrees = 45.0f;
-    constexpr float WorstDegrees = 90.0f;
+    constexpr float NeutralDegrees = 15.0f;
+    constexpr float WorstDegrees = 30.0f;
     constexpr float UnseenSeconds = 1.0f;
     constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
     if (g_recorder == nullptr || slot.mode != BotBrainLearned || !slot.hasView || !bot->IsAlive()) {

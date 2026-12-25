@@ -1179,11 +1179,12 @@ bot or the freeze period holds it, fire while a sniper rifle or grenade is
 out or a teammate stands in the line of fire. Changing it restarts every
 bot's brain. Besides kills, damage and rounds, a recorded bot earns for
 where it looks as an enemy comes into view after none was for a second:
-0.15 of a kill looking at the enemy's eyes, nothing 45 degrees off and
--0.15 at 90 or more (`RewardCrosshair`). Players hold their crosshair
+0.15 of a kill looking at the enemy's eyes, nothing 15 degrees off and
+-0.15 at 30 or more (`RewardCrosshair`). Players hold their crosshair
 where enemies appear; turning bots toward the lookout's angles by rule made
 their placement worse, so self-play learns it instead.
-Resumed from the deployed policy for 22 iterations on four maps, bots
+When it was still nothing at 45 degrees and -0.15 at 90, resumed from the
+deployed policy for 22 iterations on four maps, bots
 placed the crosshair over 90 degrees off at 10.7 per cent of first sights
 rather than 13.4, with a median of 10.2 degrees rather than 12.4 (pooled
 over iterations 13 to 22, about 3,800 sights). Iteration 22 won 60 per cent
@@ -1194,7 +1195,7 @@ With no enemy about, players flick to a new angle and stop, where bots
 panned: the largest tenth of their turns swept 52 degrees, bots' 98 to 106.
 Rules that cut such turns short made bots look for enemies worse, so a
 recorded bot with no enemy known also pays 0.0015 of a kill for every
-degree a turn sweeps one way past 60 (`PanFreeDegrees`), a turn lasting
+degree a turn sweeps one way past 60 (`LookCost`), a turn lasting
 until a decision holds the view still or turns it back. Resumed from the
 deployed policy for 20 iterations on four maps, the largest tenth of bots'
 quiet turns swept 52 to 55 degrees, the fastest turns fell from 3.5 to 1.3
@@ -1204,6 +1205,14 @@ per cent of rounds against the one it started from. The detector told it
 from players as well as before (AUC 0.77 to 0.82): its view now pitches a
 little more than before, 68 per cent of quiet decisions still rather than
 70 (players 72).
+
+Knowing of an enemy it does not see, a recorded bot pays half as much a degree
+for a turn past 90 degrees, and half a kill for each second it looks more than 20 degrees
+above or below everything between level and that enemy, unless it climbs or
+holds a grenade. That is where bots looked at the sky and turned all the way
+round: 3.1 per cent of that time so far up or down (players 1.0 to 1.3), and 69
+of the 96 turns of 270 degrees within a second that the policy made in 558
+bot-minutes.
 
 The rules that move a bot are what a spectator sees most: two-second windows
 in which a rule moved the bot told it from players with an AUC of 0.90,

@@ -4,6 +4,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/bot.cpp"
   "${CSE_SDK_DIR}/botbrain/botbrain.cpp"
   "${CSE_SDK_DIR}/botbrain/features.cpp"
+  "${CSE_SDK_DIR}/botbrain/lookcost.cpp"
   "${CSE_SDK_DIR}/botbrain/lookout.cpp"
   "${CSE_SDK_DIR}/botbrain/map/blocks.cpp"
   "${CSE_SDK_DIR}/botbrain/map/brushes.cpp"
