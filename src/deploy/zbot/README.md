@@ -8,7 +8,8 @@ hashes are recorded in `provenance.json`; these are existing game resources,
 not newly authored CSE content.
 
 `resource/CseZBotServerPage.res` adapts Steam Counter-Strike's create-server page:
-its existing bot controls are visible and Steam Networking sits below them.
+its existing bot controls are visible, a CSE row chooses the bot type (ZBot or
+bbot), and Steam Networking sits below them.
 The bot-options layout uses the available page width for translated labels,
 with full-width behavior checkboxes and a wider caption column.
 GameUI selects the server layout only when ZBot is enabled for Counter-Strike.

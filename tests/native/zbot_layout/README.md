@@ -8,7 +8,8 @@ at the position assigned by Label, and restore the shared bitmap dimensions.
 `layout_tests.cpp` uses the real shared VGUI controls, resource parser, schemes
 and fonts to apply both bundled ZBot page layouts. It checks translated label
 content in the dialog's 436×365 page viewport at 2x HD scale and captures both pages.
-Cvar checkboxes
+The bot type
+row must have a translated label and overlap no other control. Cvar checkboxes
 use their unchanged `CheckButton` geometry; no game or engine cvars are changed.
 
 Build with `tests/native/server_browser_ui/build_vgui_component.py --driver

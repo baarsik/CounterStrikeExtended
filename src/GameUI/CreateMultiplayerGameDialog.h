@@ -19,7 +19,7 @@ class KeyValues;
 //-----------------------------------------------------------------------------
 class CCreateMultiplayerGameDialog : public vgui2::PropertyDialog
 {
-	typedef vgui2::PropertyDialog BaseClass;
+    DECLARE_CLASS_SIMPLE_NAMED(CCreateMultiplayerGameDialog, vgui2::PropertyDialog, "PropertyDialog");
 
 public:
 	CCreateMultiplayerGameDialog( vgui2::Panel* parent );
@@ -34,6 +34,7 @@ protected:
 
 private:
     bool StartServer();
+    MESSAGE_FUNC(OnBotTypeChanged, "BotTypeChanged");
 
     // Smoked grew the dialog past its Original size.
     bool m_smokedResized = false;

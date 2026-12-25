@@ -133,6 +133,7 @@
         "Game_radio_location" "%s1 @ %s2 (라디오): %s3"
         "CSE_Chat_Say" "말하기:"
         "CSE_Chat_SayTeam" "말하기 (팀):"
+        "CSE_Bot_Type" "봇 종류"
         "CSEInterface_ChatWindow" "기록이 있는 채팅 창"
         "CSEInterface_KillfeedRows" "킬 피드 줄 수"
         "CSEInterface_KillfeedTime" "킬 피드 시간"

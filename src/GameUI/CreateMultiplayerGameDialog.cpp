@@ -9,6 +9,7 @@
 #include "CreateMultiplayerGameServerPage.h"
 #include "CreateMultiplayerGameGameplayPage.h"
 #include "CreateMultiplayerGameBotPage.h"
+#include "BotSettings.h"
 #include "ConsoleCommandText.h"
 #include "GameUI_Interface.h"
 #include "ModInfo.h"
@@ -26,6 +27,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <iterator>
+#include <string>
+#include <vector>
+
 #ifndef _WIN32
 #include <strings.h>
 #define stricmp strcasecmp
@@ -38,6 +43,11 @@ static constexpr size_t SERVER_SETTING_TEXT_BYTES = 128;
 static constexpr int OriginalDialogWidth = 448;
 static constexpr int OriginalDialogHeight = 460;
 
+// The difficulty radio buttons, from level 0 up.
+static constexpr const char* DifficultyButtons[] = {
+    "SkillLevelEasy", "SkillLevelNormal", "SkillLevelHard", "SkillLevelExpert"
+};
+
 //-----------------------------------------------------------------------------
 // Purpose: copies a value that goes inside a quoted argument of the server
 //          command, cutting it to the buffer at a whole UTF-8 character and
@@ -47,6 +57,27 @@ static void CopyQuotedServerSetting( char* buffer, size_t bufferSize, const char
 {
     UTIL_CopyUtf8Prefix( buffer, bufferSize, value );
     UTIL_StripQuotedCommandBreaks( buffer );
+}
+
+static std::vector<cse::ui::BotSetting> SettingsIn(KeyValues* data) {
+    std::vector<cse::ui::BotSetting> settings;
+    for (KeyValues* key = data->GetFirstSubKey(); key; key = key->GetNextKey()) {
+        settings.push_back({key->GetName(), key->GetDataType() == KeyValues::TYPE_STRING ? key->GetString() :
+            std::to_string(key->GetInt())});
+    }
+    return settings;
+}
+
+// The number and level of the running server's bots; empty before the first game, when it has no bot settings yet.
+static std::vector<cse::ui::BotSetting> LiveBotSettings() {
+    std::vector<cse::ui::BotSetting> settings;
+    for (const char* name : {cse::ui::BotQuotaKey, cse::ui::BotDifficultyKey}) {
+        if (engine->pfnGetCvarPointer(name)) {
+            const float value = engine->pfnGetCvarFloat(const_cast<char*>(name));
+            settings.push_back({name, std::to_string(static_cast<int>(value))});
+        }
+    }
+    return settings;
 }
 
 CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent ) :
@@ -97,25 +128,11 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 		AddPage( m_pBotPage, "#GameUI_CPUPlayerOptions" );
 	}
 
-	engine->pfnGetCvarFloat( "bot_difficulty" );
-	int difficulty;
-	if ( engine->pfnGetCvarPointer( "bot_difficulty" ) )
-		difficulty = (int)engine->pfnGetCvarFloat( "bot_difficulty" );
-	else
-		difficulty = m_pBotSavedData->GetInt( "bot_difficulty", 0 );
-
-	if ( engine->pfnGetCvarPointer( "bot_quota" ) )
-		m_pServerPage->SetBotQuota( (int)engine->pfnGetCvarFloat( "bot_quota" ) );
-	else
-		m_pServerPage->SetBotQuota( atoi( m_pBotSavedData->GetString( "bot_quota", "" ) ) );
-
-	if ( m_bBotsEnabled )
-		m_pServerPage->SetBotsEnabled( difficulty >= 0 );
-	else
-	{
-		m_pServerPage->SetBotsEnabled( false );
-		difficulty = -1;
-	}
+    const cse::ui::ShownBots shown = cse::ui::BotsToShow(SettingsIn(m_pBotSavedData), LiveBotSettings());
+    m_pServerPage->SetBotQuota(shown.quota);
+    m_pServerPage->SetBotsEnabled(m_bBotsEnabled && shown.enabled);
+    m_pServerPage->SetBotType(m_pBotSavedData->GetString("bot_type", ""));
+    OnBotTypeChanged();
 
 	if ( engine->pfnGetCvarPointer( "sv_use_steam_networking" ) )
 		m_pServerPage->SetSteamNetworkingEnabled( (int)engine->pfnGetCvarFloat( "sv_use_steam_networking" ) != 0 );
@@ -124,21 +141,10 @@ CCreateMultiplayerGameDialog::CCreateMultiplayerGameDialog( vgui2::Panel* parent
 	if ( *map )
 		m_pServerPage->SetMap( map );
 
-	if ( difficulty > 3 )
-		difficulty = 3;
-	if ( difficulty < 0 )
-		difficulty = 0;
-
-	// set bot difficulty radio buttons
-	static const char* buttonName[] =
-	{
-		"SkillLevelEasy",
-		"SkillLevelNormal",
-		"SkillLevelHard",
-		"SkillLevelExpert"
-	};
-
-	vgui2::RadioButton* button = (vgui2::RadioButton*)m_pServerPage->FindChildByName( buttonName[difficulty], false );
+    // set bot difficulty radio buttons
+    const int difficulty = m_bBotsEnabled ? shown.difficulty : 0;
+    vgui2::RadioButton* button = static_cast<vgui2::RadioButton*>(
+        m_pServerPage->FindChildByName(DifficultyButtons[difficulty], false));
 	if ( button )
 		button->SetSelected( true );
 }
@@ -286,27 +292,22 @@ bool CCreateMultiplayerGameDialog::StartServer()
 
 	if ( m_bBotsEnabled )
 	{
-		float difficulty = -1.0f;
-		if ( m_pServerPage->GetBotsEnabled() )
-		{
-			if ( m_pServerPage->GetControlInt( "SkillLevelEasy", 0 ) )
-				difficulty = 0.0f;
-			if ( m_pServerPage->GetControlInt( "SkillLevelNormal", 0 ) )
-				difficulty = 1.0f;
-			if ( m_pServerPage->GetControlInt( "SkillLevelHard", 0 ) )
-				difficulty = 2.0f;
-			if ( m_pServerPage->GetControlInt( "SkillLevelExpert", 0 ) )
-				difficulty = 3.0f;
-		}
+        // With bots off the number and level are saved all the same, for the next time.
+        cse::ui::ShownBots bots{m_pServerPage->GetBotsEnabled(), m_pServerPage->GetBotQuota(), 0};
+        for (int level = 0; level < static_cast<int>(std::size(DifficultyButtons)); ++level) {
+            if (m_pServerPage->GetControlInt(DifficultyButtons[level], 0)) {
+                bots.difficulty = level;
+            }
+        }
 
-		// update keys
-		m_pBotSavedData->SetInt( "bot_difficulty", (int)difficulty );
-		if ( m_pBotPage )
-			m_pBotPage->UpdateKeys( m_pBotSavedData );
-
-		m_pBotSavedData->SetInt( "bot_quota", m_pServerPage->GetBotQuota() );
-		if ( m_pBotSavedData->GetInt( "bot_difficulty", 0 ) < 0 )
-			m_pBotSavedData->SetInt( "bot_quota", 0 );
+        // update keys
+        if (m_pBotPage) {
+            m_pBotPage->UpdateKeys(m_pBotSavedData);
+        }
+        for (const cse::ui::BotSetting& change :
+             cse::ui::BotsToSave(bots, m_pServerPage->GetBotType(), m_pServerPage->IsBotTypeChosen())) {
+            m_pBotSavedData->SetString(change.name.c_str(), change.value.c_str());
+        }
 
 		if ( m_pServerPage->IsRandomMapSelected() )
 			m_pBotSavedData->SetString( "map", "" );
@@ -325,29 +326,19 @@ bool CCreateMultiplayerGameDialog::StartServer()
 	if ( m_bBotsEnabled )
 	{
 		// set all of the bot cvars
-		for ( KeyValues* key = m_pBotSavedData->GetFirstSubKey(); key; key = key->GetNextKey() )
-		{
-			if ( !stricmp( key->GetName(), "map" ) )
-				continue;
+        for (const cse::ui::BotSetting& command : cse::ui::BotCommands(SettingsIn(m_pBotSavedData),
+                 m_pServerPage->GetBotType(), m_pServerPage->GetBotsEnabled())) {
             // CSBotConfig.vdf can be edited by hand and the cvar name goes into the command unquoted,
             // so a name that could add commands is skipped
-            if ( !UTIL_IsUnquotedCommandArgument( key->GetName() ) )
-            {
+            if (!UTIL_IsUnquotedCommandArgument(command.name.c_str())) {
                 continue;
             }
 
-			static char buffer[128];
-            int written = 0;
-            if (key->GetDataType() == KeyValues::TYPE_STRING) {
-                // The value goes inside quotes: a quote or line break in it would start another command.
-                char value[sizeof(buffer)]{};
-                strncpy(value, key->GetString(), sizeof(value) - 1);
-                UTIL_StripQuotedCommandBreaks(value);
-                written = snprintf(buffer, sizeof(buffer), "%s \"%s\"\n", key->GetName(), value);
-            } else {
-                written = snprintf(buffer, sizeof(buffer), "%s %d\n", key->GetName(), key->GetInt());
-            }
-            if (written < 0 || written >= static_cast<int>(sizeof(buffer))) {
+            // The value goes inside quotes: a quote or line break in it would start another command.
+            char value[SERVER_SETTING_TEXT_BYTES];
+            CopyQuotedServerSetting(value, sizeof(value), command.value.c_str());
+            char buffer[SERVER_SETTING_TEXT_BYTES];
+            if (!UTIL_FormatString(buffer, sizeof(buffer), "%s \"%s\"\n", command.name.c_str(), value)) {
                 continue;
             }
 
@@ -359,6 +350,13 @@ bool CCreateMultiplayerGameDialog::StartServer()
 	}
 
     return true;
+}
+
+// The options page follows the type chosen on the server page.
+void CCreateMultiplayerGameDialog::OnBotTypeChanged() {
+    if (m_pBotPage) {
+        m_pBotPage->SetBotType(m_pServerPage->GetBotType() == cse::ui::BbotType);
+    }
 }
 
 //-----------------------------------------------------------------------------

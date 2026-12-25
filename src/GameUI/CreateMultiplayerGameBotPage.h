@@ -32,6 +32,9 @@ public:
 	// put all cvars and their current values into 'botKeys'
 	void UpdateKeys( KeyValues* botKeys );
 
+    // Greys out the options that mean nothing to bbot. Their values stay, and are saved, for ZBot.
+    void SetBotType(bool bbot);
+
 protected:
 	virtual void OnResetChanges();
 	void OnApplyChanges() override;
