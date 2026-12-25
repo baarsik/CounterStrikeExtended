@@ -217,6 +217,33 @@ class LifeTest(SpectatorTest):
         # HLTV's own longest step is no gap.
         self.assertEqual(len(self.lives(self.from_snapshot(self.frames))), 1)
 
+    def standing(self, until):
+        """Frames of a player who runs from 2 to 3 s and from until on, and stands otherwise; none from 6 to 6.2."""
+        way = Way(lambda t: np.where((t > 2.0) & (t < 3.0) | (t > until), 250.0, 0.0), constant(0.0), constant(0.0))
+        return [frame for frame in way.frames(self.times) if not 6.0 < frame[0] < 6.2]
+
+    def test_who_stands_after_a_gap_still_plays(self):
+        # A play record has no such gap, and so it has these rows.
+        rows = self.from_snapshot(self.standing(20.0))
+        first, second = self.lives(rows)
+        self.assertLess(first[0], 2.3)
+        self.assertGreater(first[1], 5.75)
+        self.assertLess(second[0], 6.45)
+        self.assertGreater(second[1], 8.7)
+        # None is made of what lies on both sides of the gap.
+        self.assertFalse(((rows['time'] > 5.91) & (rows['time'] < 6.29)).any())
+
+    def test_a_gap_does_not_set_a_player_off(self):
+        # He stands until 8 s and the gap comes before; or he is somewhere else after it, in a new round.
+        way = Way(lambda t: np.where(t > 8.0, 250.0, 0.0), constant(0.0), constant(0.0))
+        frames = [frame for frame in way.frames(self.times) if not 6.0 < frame[0] < 6.2]
+        self.assertGreater(self.lives(self.from_snapshot(frames))[0][0], 8.1)
+        moved = np.array([200.0, 0.0, 0.0])
+        frames = [(time, [(*players[0][:3], players[0][3] + moved * (time > 6.1), *players[0][4:])])
+                  for time, players in self.standing(20.0)]
+        (_, last), = self.lives(self.from_snapshot(frames))
+        self.assertLess(last, 6.0)
+
     def test_a_missing_player_is_a_gap(self):
         frames = [(time, [] if 4.0 < time < 4.2 else players) for time, players in self.frames]
         self.assertEqual(len(self.lives(self.from_snapshot(frames))), 2)
@@ -337,30 +364,62 @@ class FileTest(SpectatorTest):
         # Never where, when or who.
         self.assertFalse({'time', 'entity', 'episode', 'x', 'y', 'z'} & set(spectator.GROUPS['everything']))
 
-    def compare(self, seen_speed):
-        """The command on a player who runs about, at up to 250 in the play record and up to this in HLTV's."""
-        played, watched = [Way(lambda t: speed * np.abs(np.sin(0.8 * t + 1.0)), lambda t: 90.0 * np.sin(0.7 * t),
-                                 lambda t: 90.0 * np.sin(0.7 * t) + 40.0 * np.sin(2.0 * t), end=200.0)
-                           for speed in (250.0, seen_speed)]
-        play = self.write('a.bbplay', play_bytes(played.play(clock(PLAY_STEPS, 1.0, 200.0)), b'de_test'))
-        seen = self.write('a.bbsnap', snapshot_bytes(watched.frames(clock(HLTV_STEPS, 1.0, 200.0))))
+    def compare(self, slower=1.0, gaps=()):
+        """The command's output for a player who runs about, whom HLTV shows so much slower and misses at the gaps."""
+        rng = np.random.default_rng(1)
+        knots = np.arange(0.0, 402.0, 0.4)
+        speeds, headings = rng.choice([0.0, 120.0, 250.0], len(knots)), np.cumsum(rng.normal(0.0, 40.0, len(knots)))
+        views = headings + rng.normal(0.0, 30.0, len(knots))
+        played, watched = [Way(lambda t: share * np.interp(t, knots, speeds), lambda t: np.interp(t, knots, headings),
+                               lambda t: np.interp(t, knots, views), end=400.0) for share in (1.0, slower)]
+        frames = [frame for frame in watched.frames(clock(HLTV_STEPS, 1.0, 400.0))
+                  if not any(gap < frame[0] < gap + 0.12 for gap in gaps)]
+        play = self.write('a.bbplay', play_bytes(played.play(clock(PLAY_STEPS, 1.0, 400.0)), b'de_test'))
         output, errors = io.StringIO(), io.StringIO()
-        with redirect_stdout(output), redirect_stderr(errors), mock.patch.object(detect, 'STEPS', 300):
-            status = spectator.main([str(play), str(seen)])
-        return status, output.getvalue(), errors.getvalue()
+        with redirect_stdout(output), redirect_stderr(errors), mock.patch.object(detect, 'STEPS', 600):
+            status = spectator.main([str(play), str(self.write('a.bbsnap', snapshot_bytes(frames)))])
+        self.assertEqual((status, errors.getvalue()), (0, ''))
+        return output.getvalue()
+
+    @staticmethod
+    def score(text):
+        return float(text.split('movement')[1].split()[0])
 
     def test_command_tells_the_sources_apart_only_when_they_differ(self):
-        status, text, errors = self.compare(250.0)
-        self.assertEqual((status, errors), (0, ''))
-        self.assertLess(float(text.split('movement')[1].split()[0]), 0.6)
-        status, text, _ = self.compare(150.0)
-        self.assertEqual(status, 0)
-        self.assertGreater(float(text.split('movement')[1].split()[0]), 0.9)
+        # With gaps, too, which only HLTV has: each moment must train or score for both sources alike.
+        for gaps in ((), (90.0, 170.0, 290.0)):
+            self.assertAlmostEqual(self.score(self.compare(gaps=gaps)), 0.5, delta=0.03)
+            self.assertGreater(self.score(self.compare(0.9, gaps)), 0.6)
+
+    def test_command_shows_which_way_the_rows_differ(self):
+        def mean(text):
+            return float(text.split("HLTV's rows less")[1].split('speed')[1].split()[0])
+        self.assertAlmostEqual(mean(self.compare()), 0.0, delta=0.5)
+        # Of a mean speed of about 120.
+        self.assertAlmostEqual(mean(self.compare(0.9)), -12.0, delta=3.0)
+
+    def test_matched_rows_share_their_episodes(self):
+        first, second = [spectator.empty_rows(12) for _ in range(2)]
+        for rows in (first, second):
+            rows['entity'] = [1] * 8 + [2] * 4
+            rows['time'] = np.concatenate([np.arange(8), np.arange(4)]) * ROW + 30.0
+        first['episode'] = [0] * 3 + [1] * 5 + [2] * 4
+        second['episode'] = [0] * 6 + [1] * 6
+        # One row fewer in the second, and in another order.
+        first, second = spectator.matched(first, np.delete(second, 10)[::-1])
+        for name in ('entity', 'time', 'episode'):
+            self.assertEqual(first[name].tolist(), second[name].tolist())
+        self.assertEqual(first['entity'].tolist(), [1] * 8 + [2] * 3)
+        self.assertEqual(first['episode'].tolist(), [0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 4])
 
     def test_command_names_what_is_wrong(self):
         play = self.write('a.bbplay', play_bytes(self.path.play(clock(PLAY_STEPS, 0.0, 9.0)), b'de_other'))
         seen = self.write('a.bbsnap', snapshot_bytes(self.frames))
-        for arguments, why in (([play, seen], 'de_other'), ([play, self.folder / 'missing.bbsnap'], 'missing.bbsnap')):
+        same_map = self.write('b.bbplay', play_bytes(self.path.play(clock(PLAY_STEPS, 0.0, 9.0)), b'de_test'))
+        no_rows = self.write('no_rows.bbplay', play_bytes(play_rows(0), b'de_test'))
+        no_frames = self.write('no_frames.bbsnap', snapshot_bytes([]))
+        for arguments, why in (([play, seen], 'de_other'), ([play, self.folder / 'missing.bbsnap'], 'missing.bbsnap'),
+                               ([no_rows, seen], 'no_rows.bbplay'), ([same_map, no_frames], 'no_frames.bbsnap')):
             errors = io.StringIO()
             with redirect_stderr(errors):
                 self.assertEqual(spectator.main([str(path) for path in arguments]), 1)

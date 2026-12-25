@@ -1373,24 +1373,30 @@ holds it exactly:
 - **Speeds and turn rates** are what changed within 0.2 s around a row, with straight
   lines between the samples. A person's commands reach the server early or late, so a
   steady run looks uneven from one HLTV frame to the next: half the steps are more than
-  about 14 per cent off. Bots' commands run with the server's frames. Play records of
-  seven people, set against the same play in HLTV's spacing and rounding with such
-  delays, were told apart with 0.83 for movement when speeds were taken over 0.05 s,
-  0.65 over 0.1 s and 0.47 over 0.2 s.
+  about 14 per cent off. Bots' commands run with the server's frames. The table shows how
+  well movement told play records from the same play written as HLTV would, with its
+  spacing, rounding and such delays, by the time that speeds are taken over:
+
+  | Delays | 0.05 s | 0.1 s | 0.2 s |
+  |---|---|---|---|
+  | simulated, on the play of seven people | 0.82 | 0.67 | 0.50 |
+  | taken from steady runs of real HLTV players, on bots' play | 0.59 | 0.56 | 0.51 |
+
 - **Yaw** is not in a play record. Its rates tell how the view turned, and the angle
   between the way from row to row and the velocity along and across the view tells from
   where. Against the views in people's own recordings half the rows are within 0.2
   degrees and 95 per cent within 1.3.
-- **A life** ends at death, a change of team, more than 0.1 s without a sample or a step
-  of more than 70 units; HLTV keeps a dead player's last place. It has rows once the
-  player has gone 16 units at one go, as a play record's does, so that waiting for the
-  round is in neither.
+- **A life** ends at death, a change of team or a step of more than 70 units; HLTV keeps a
+  dead player's last place. It has rows once the player has gone 16 units at one go, as a
+  play record's does, so that waiting for the round is in neither. More than 0.1 s
+  without a sample ends a run of rows but not the life: none is made across such a gap,
+  and who had set off before it has rows again right after, standing or not.
 - **Crouching** is the same flag of the server in both. In 14 professional recordings
   the recorders crouched 8.2 times a minute by their own flag, and the others 7.1 times
   by the flag that spectators get.
 
 The forms agree on real play too: 12 professionals' play records and the players they
-saw in the same matches, cut to HLTV's spacing, were told apart with 0.53 for movement,
+saw in the same matches, cut to HLTV's spacing, were told apart with 0.52 for movement,
 0.52 for turning and 0.53 for everything.
 
 What still differs between a play record and HLTV:
@@ -1410,8 +1416,12 @@ build/demo2snap/demo2snap game.dem game.bbsnap
 python3 tools/botbrain_spectator.py game.bbplay game.bbsnap
 ```
 
-This prints how well the detector tells the two apart, which should be no more than
-0.55, and how far the rows of the same player at the same time differ.
+This compares the rows of the same player at the same time. It prints how well the
+detector tells the two files apart, which should be no more than 0.55, and how the rows
+differ: the mean of HLTV's less the play record's, which shows whether one side is
+always slower, and the size of the differences. A run of rows ends for both files where
+it ends in either, so that no moment trains the detector in one and is scored in the
+other.
 
 ### Measuring bots
 

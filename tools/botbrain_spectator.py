@@ -45,8 +45,8 @@ SPACING = 0.05
 # A row's speeds and turn rates are what changed in so many seconds around it.
 # People's commands reach the server early or late, so that in HLTV a steady run
 # looks uneven from frame to frame; bots' commands run with the server's frames.
-# Over one row that alone told recordings of the same play apart with 0.83, over
-# this with 0.47.
+# Over one row that alone told recordings of the same play apart with 0.82 when
+# simulated and 0.59 with delays of real players, over this with 0.50 and 0.51.
 SPAN = 0.2
 # A step this long, in units, is a new round or life and no movement.
 MAX_STEP = 70.0
@@ -69,19 +69,27 @@ def empty_rows(count=0):
     return np.zeros(count, [(name, '<f4') for name in COLUMNS])
 
 
+def pieces(breaks):
+    """The places of the samples of each piece, given whether one ends between each sample and the next."""
+    return np.split(np.arange(len(breaks) + 1), np.flatnonzero(breaks) + 1)
+
+
 def lives(times, positions):
-    """The places in times of each stretch without a gap or a step that nobody can walk."""
-    elapsed = np.diff(times)
+    """The places in times of each life: the clock goes on, and no step is one that nobody can walk."""
     steps = np.linalg.norm(np.diff(positions, axis=0), axis=1)
-    breaks = (elapsed <= 0.0) | (elapsed > detect.MAX_GAP) | (steps > MAX_STEP)
-    return np.split(np.arange(len(times)), np.flatnonzero(breaks) + 1)
+    return pieces((np.diff(times) <= 0.0) | (steps > MAX_STEP))
+
+
+def stretches(times):
+    """The places in times of each stretch without a gap."""
+    return pieces(np.diff(times) > detect.MAX_GAP)
 
 
 def spectator_rows(times, positions, yaw, pitch, ducking):
-    """The rows of one life (see lives), at whole multiples of SPACING, with entity and episode left 0.
+    """The rows of one stretch of a life, at whole multiples of SPACING, with entity and episode left 0.
 
     positions holds x, y and z of each time, angles are in degrees and yaw may jump by full turns. Between the
-    samples everything runs straight. The first and the last half SPAN have no rows.
+    samples everything runs straight. The first and the last half SPAN have no rows, so none reaches across a gap.
     """
     half = SPAN / 2.0
     begin = int(np.ceil((times[0] + half) / SPACING))
@@ -110,7 +118,7 @@ def spectator_rows(times, positions, yaw, pitch, ducking):
 
 
 def joined(parts):
-    """The (entity, rows) of each life as one array; every life is an episode of its own."""
+    """The (entity, rows) of each stretch as one array; every stretch is an episode of its own."""
     kept = []
     for episode, (entity, rows) in enumerate(parts):
         rows['entity'], rows['episode'] = entity, episode
@@ -192,7 +200,10 @@ def read_snapshot(path):
 
 
 def under_way(times, positions):
-    """The sample of a life at which the player has gone MOVING_DISTANCE at one go; len(times) if it never does."""
+    """The sample of a life at which the player has gone MOVING_DISTANCE at one go; len(times) if it never does.
+
+    A gap is a long step like any other: who had set off before it need not do so again.
+    """
     steps = np.hypot(*np.diff(positions[:, :2], axis=0).T)
     way = 0.0
     for index, (step, elapsed) in enumerate(zip(steps, np.diff(times)), 1):
@@ -203,7 +214,7 @@ def under_way(times, positions):
 
 
 def from_snapshot(path):
-    """The map and the rows of every living player of a spectator's .bbsnap file, each life an episode."""
+    """The map and the rows of every living player of a spectator's .bbsnap file."""
     map_name, times, players = read_snapshot(path)
     parts = []
     for entity in np.unique(players['entity']):
@@ -211,24 +222,42 @@ def from_snapshot(path):
         own = players['entity'] == entity
         own_times, own_players = times[own], players[own]
         side = np.where((own_players['flags'] & ALIVE) != 0, own_players['team'], 0)
-        for stretch in np.split(np.arange(len(side)), np.flatnonzero(np.diff(side)) + 1):
-            if side[stretch[0]] not in TEAMS:
+        for alive in pieces(np.diff(side) != 0):
+            if side[alive[0]] not in TEAMS:
                 continue
-            positions = own_players['origin'][stretch].astype(np.float64)
-            for life in lives(own_times[stretch], positions):
-                life = life[under_way(own_times[stretch][life], positions[life]):]
-                if not len(life):
-                    continue
-                seen = own_players[stretch][life]
-                parts.append((entity, spectator_rows(own_times[stretch][life], positions[life], seen['view'][:, 1],
-                                                     seen['view'][:, 0], (seen['flags'] & DUCKING) != 0)))
+            for life in lives(own_times[alive], own_players['origin'][alive].astype(np.float64)):
+                life = alive[life]
+                life = life[under_way(own_times[life], own_players['origin'][life].astype(np.float64)):]
+                for stretch in stretches(own_times[life]) if len(life) else ():
+                    seen = own_players[life[stretch]]
+                    parts.append((entity, spectator_rows(own_times[life[stretch]], seen['origin'], seen['view'][:, 1],
+                                                         seen['view'][:, 0], (seen['flags'] & DUCKING) != 0)))
     return map_name, joined(parts)
+
+
+def matched(first, second):
+    """The rows of both that hold the same player at the same time, with one numbering of episodes.
+
+    An episode ends wherever it does in either, or where either lacks a row. Cut each by its own, the detector would
+    train on a moment of one source and be scored on the same moment of the other.
+    """
+    keys = [rows['entity'].astype(np.int64) * (1 << 32) + np.round(rows['time'] / SPACING).astype(np.int64)
+            for rows in (first, second)]
+    shared, left, right = np.intersect1d(*keys, return_indices=True)
+    first, second = first[left], second[right]
+    ends = np.diff(shared) != 1
+    for rows in (first, second):
+        ends |= np.diff(rows['episode']) != 0
+    for rows in (first, second):
+        rows['episode'] = np.concatenate([[0], np.cumsum(ends)])[:len(rows)]
+    return first, second
 
 
 def told_apart(first, second, seed=0):
     """How well the detector tells the rows of two sources apart, by each of GROUPS.
 
-    Both must hold the same play. As with a game of bots, the first part of each life trains and the rest scores.
+    Both must hold the same play, as matched() gives it. As with a game of bots, the first part of each episode
+    trains and the rest scores.
     """
     halves = [detect.split_game(rows) for rows in (first, second)]
     result = {}
@@ -240,14 +269,6 @@ def told_apart(first, second, seed=0):
         result[name] = detect.area(*detect.fit_and_score([first_train], second_train, [first_score], second_score,
                                                          detect.mirror(columns), seed, detect.STEPS))
     return result
-
-
-def matched(first, second):
-    """The rows of both that hold the same player at the same time."""
-    keys = [np.round(rows['time'] / SPACING).astype(np.int64) * (1 << 16) + rows['entity'].astype(np.int64)
-            for rows in (first, second)]
-    _, left, right = np.intersect1d(*keys, return_indices=True)
-    return first[left], second[right]
 
 
 def main(argv=None):
@@ -262,16 +283,13 @@ def main(argv=None):
         (play_map, play), (seen_map, seen) = from_play(arguments.play), from_snapshot(arguments.snapshot)
         if play_map != seen_map:
             raise ValueError(f'{arguments.play} was played on {play_map}, {arguments.snapshot} on {seen_map}')
-        if not len(play) or not len(seen):
-            raise ValueError('nobody moves in one of the files')
-        # One recording may have begun earlier or ended later.
-        begin = max(play['time'].min(), seen['time'].min())
-        end = min(play['time'].max(), seen['time'].max())
-        play, seen = [rows[(rows['time'] >= begin) & (rows['time'] <= end)] for rows in (play, seen)]
+        for path, rows in ((arguments.play, play), (arguments.snapshot, seen)):
+            if not len(rows):
+                raise ValueError(f'{path}: holds nobody who moves')
         same_play, same_seen = matched(play, seen)
         if not len(same_play):
-            raise ValueError('the files have no player at the same time')
-        scores = told_apart(play, seen)
+            raise ValueError(f'{arguments.play} and {arguments.snapshot} have no player at the same time')
+        scores = told_apart(same_play, same_seen)
     except (OSError, ValueError) as error:
         print(f'error: {error}', file=sys.stderr)
         return 1
@@ -279,10 +297,11 @@ def main(argv=None):
     print('told apart (0.5: not at all, 1: always)')
     for name, score in scores.items():
         print(f'  {name:12}{score:.3f}')
-    print('difference of rows: half are below, 95 per cent are below')
+    print("HLTV's rows less the play record's: mean, and the size that half and 95 per cent are below")
     for name in GROUPS['everything']:
-        differences = np.abs(same_play[name] - same_seen[name])
-        print(f'  {name:12}{np.percentile(differences, 50):8.2f}{np.percentile(differences, 95):8.2f}')
+        differences = same_seen[name].astype(np.float64) - same_play[name]
+        half, most = np.percentile(np.abs(differences), (50, 95))
+        print(f'  {name:12}{differences.mean():+9.2f}{half:9.2f}{most:9.2f}')
     return 0
 
 
