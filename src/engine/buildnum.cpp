@@ -45,6 +45,11 @@ int build_number()
 	return b;
 }
 
+const char* build_version()
+{
+	return CSE_BUILD_VERSION;
+}
+
 const char* build_commit()
 {
 	return CSE_BUILD_COMMIT;
