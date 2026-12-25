@@ -71,12 +71,23 @@ bool PlayTrack::TimerSet(float remaining, float serverTime) {
     return set;
 }
 
+bool PlayTrack::Paused(float commandTime, float serverTime) {
+    if (!m_clockKnown || serverTime != m_clockTime || commandTime < m_clockCommandTime) {
+        m_clockKnown = true;
+        m_clockTime = serverTime;
+        m_clockCommandTime = commandTime;
+    }
+
+    return commandTime - m_clockCommandTime > MaxObservationGap;
+}
+
 bool PlayTrack::Add(const World &world, const bb_snapshot &snapshot, const bb_command &command, float commandTime,
     std::uint8_t earlierButtons, PlayRow &row) {
-    // Followed also while the player is dead.
+    // Both followed also while the player is dead.
     const bool timerSet = TimerSet(snapshot.round.time_remaining, snapshot.time);
+    const bool paused = Paused(commandTime, snapshot.time);
     const bb_player_state &self = snapshot.players[snapshot.self];
-    if ((self.flags & BB_PLAYER_ALIVE) == 0 || (self.team != BB_TEAM_TERRORIST && self.team != BB_TEAM_CT)) {
+    if (paused || (self.flags & BB_PLAYER_ALIVE) == 0 || (self.team != BB_TEAM_TERRORIST && self.team != BB_TEAM_CT)) {
         EndEpisode();
         return false;
     }

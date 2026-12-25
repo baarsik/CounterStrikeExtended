@@ -574,6 +574,59 @@ void TestEpisodes(const World &world) {
     }
 }
 
+// In a paused match the server's clock stands still and the players with it,
+// speeds and all, while a person's client goes on sending commands.
+void TestPause(const World &world) {
+    constexpr int StepsBetween = 80;
+    constexpr int PausedCommands = 300;
+    // The rows that fit into the 0.25 s after which a clock counts as stopped.
+    constexpr std::size_t RowsBeforePause = 7;
+    for (const int stepsBefore : { 0, StepsBetween }) {
+        Play play(world, -500.0f);
+        play.Steps(stepsBefore);
+        const std::size_t before = play.rows.size();
+        const float stopped = TimeOf(play.index);
+        play.players[0].velocity.x = play.speed;
+        for (int command = 0; command < PausedCommands; command++) {
+            // Looking around does not start the clock.
+            play.command.view_angles.y = command < PausedCommands / 2 ? 0.0f : 90.0f;
+            play.Send(TimeOf(play.index), stopped);
+            play.index++;
+        }
+
+        const std::size_t paused = play.rows.size();
+        CHECK(paused <= before + RowsBeforePause);
+        play.serverAhead = -PausedCommands;
+        const float resumedX = play.players[0].origin.x;
+        play.Steps(StepsBetween);
+        CHECK(play.rows.size() > paused + 10);
+        CHECK(play.rows.size() <= paused || std::fabs(play.rows[paused].x - resumedX) > WayBeforeRows - 0.01f);
+        for (std::size_t index = 0; index < play.rows.size(); index++) {
+            CHECK(play.rows[index].episode == (index < paused ? 0.0f : 1.0f));
+            CHECK(play.rows[index].yawRate == 0.0f);
+        }
+    }
+
+    // Commands sent between two packets are no pause, however far apart those
+    // of a poor connection are.
+    constexpr int Commands = 400;
+    Play even(world, -500.0f);
+    even.Steps(Commands);
+    for (const int packetEvery : { 2, 10, 20 }) {
+        Play uneven(world, -500.0f);
+        for (int index = 0; index < Commands; index++) {
+            uneven.players[0].origin.x += uneven.speed * static_cast<float>(CommandSeconds);
+            uneven.players[0].velocity.x = uneven.speed;
+            uneven.Send(TimeOf(index), TimeOf(index - index % packetEvery));
+        }
+
+        CHECK(uneven.rows.size() == even.rows.size());
+        for (const PlayRow &row : uneven.rows) {
+            CHECK(row.episode == 0.0f);
+        }
+    }
+}
+
 constexpr float TurnedYaw = 30.0f;
 
 // The rows of a player that walks in sight of an enemy, with more flags of its
@@ -1043,6 +1096,7 @@ int main(int argc, char **argv) {
     TestRestart(world);
     TestTimer(world);
     TestEpisodes(world);
+    TestPause(world);
     TestUnseen(directory);
     TestFile(directory);
     TestPeople(world, directory);

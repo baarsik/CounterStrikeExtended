@@ -1247,7 +1247,8 @@ replace those of an earlier run with the same names. Every 0.043 s of a living
 bot's play gives a row, from its first steps after a spawn on: where it
 was and looked, how it moved, the keys it held, and the nearest enemy and
 wall. View and keys are those the game ran, after every rule, not those the
-policy chose. [`play_record.h`](../src/botbrain/play_record.h) has the
+policy chose. A person's rows stop while a match is paused, when the server's
+clock stands still. [`play_record.h`](../src/botbrain/play_record.h) has the
 columns. Changing the value starts another file and emptying it ends the
 recording; neither touches how bots play. A server stopped without shutting
 down can leave the last row cut short.

@@ -82,11 +82,11 @@ static_assert(PlayColumns == 27, "readers know the columns of version 1");
 // and the keys and turns that led to its end, as training labels do; but the
 // movement keys are those its last command holds, not what its move values come
 // to, which a bot's rules bend without pressing a second key. A death,
-// a change of team, a break or a round's timer set anew ends the episode and
-// drops the row under way. The timer shows a restart that puts a survivor back
-// too near for a break. An episode has no rows until the player has gone some
-// way at one go, faster than one can creep in the freeze period, which bots and
-// people wait out differently.
+// a change of team, a break, a paused match or a round's timer set anew ends
+// the episode and drops the row under way. The timer shows a restart that puts
+// a survivor back too near for a break. An episode has no rows until the player
+// has gone some way at one go, faster than one can creep in the freeze period,
+// which bots and people wait out differently.
 class PlayTrack {
 public:
     // command is what the game ran, commandTime its own clock: a person's view
@@ -102,6 +102,10 @@ private:
     void EndEpisode();
     // Whether the round's timer was set to remaining rather than ran on to it.
     bool TimerSet(float remaining, float serverTime);
+    // Whether the server's clock has stood still for over MaxObservationGap of
+    // the command clock, as in a paused match: the client's commands go on, but
+    // nobody moves. A live bot's commands run on the server's clock.
+    bool Paused(float commandTime, float serverTime);
     // Fills in what the row under way holds from its beginning.
     void Begin(const World &world, const bb_snapshot &snapshot, const bb_command &command, float commandTime);
 
@@ -122,6 +126,10 @@ private:
     bool m_timerKnown = false;
     float m_lastRemaining = 0.0f;
     float m_timerTime = 0.0f;
+    // The server's clock, and the command that first showed it there.
+    bool m_clockKnown = false;
+    float m_clockTime = 0.0f;
+    float m_clockCommandTime = 0.0f;
     float m_cell = 0.0f;         // the PlaySpacing of the last command
     // The row under way.
     bool m_open = false;
