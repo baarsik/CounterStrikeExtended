@@ -1079,7 +1079,16 @@ The adapter keeps some of ZBot's judgement over the policy:
   (`bb_route_lookout`) picks, from where it last looked, at eight times the
   angle left each second (20 to 540 degrees a second), so it flicks toward an
   angle and settles on it, and then the policy looks again; its movement
-  keeps its direction. The lookout
+  keeps its direction. It turns to one point before the lookout picks another, unless
+  it runs away from it.
+  With a new one picked on the way, and with a stalled bot turning to the way its
+  route moves it, bots turned all the way round: neither turns a bot now where that,
+  with what the view turned the same way within the last second, comes to more than
+  200 degrees (`bot_brain_turn.*`), and a place it does not turn to does not count as
+  looked at (`bb_route_rest_lookout`). A bot that ZBot moves turns to where its route
+  goes on, not to where it moves: ZBot's keys go by the view, so the bot turned after
+  them without end.
+  The lookout
   scores, of what the bot can see within 3000 units, where its team called
   enemies in the last 10 s, and the [threat](#threats) places of the area it
   stands in and of the areas 250, 500 and 800 units ahead on its way (counting
@@ -1170,11 +1179,12 @@ bot or the freeze period holds it, fire while a sniper rifle or grenade is
 out or a teammate stands in the line of fire. Changing it restarts every
 bot's brain. Besides kills, damage and rounds, a recorded bot earns for
 where it looks as an enemy comes into view after none was for a second:
-0.15 of a kill looking at the enemy's eyes, nothing 45 degrees off and
--0.15 at 90 or more (`RewardCrosshair`). Players hold their crosshair
+0.15 of a kill looking at the enemy's eyes, nothing 15 degrees off and
+-0.15 at 30 or more (`RewardCrosshair`). Players hold their crosshair
 where enemies appear; turning bots toward the lookout's angles by rule made
 their placement worse, so self-play learns it instead.
-Resumed from the deployed policy for 22 iterations on four maps, bots
+When it was still nothing at 45 degrees and -0.15 at 90, resumed from the
+deployed policy for 22 iterations on four maps, bots
 placed the crosshair over 90 degrees off at 10.7 per cent of first sights
 rather than 13.4, with a median of 10.2 degrees rather than 12.4 (pooled
 over iterations 13 to 22, about 3,800 sights). Iteration 22 won 60 per cent
@@ -1185,7 +1195,7 @@ With no enemy about, players flick to a new angle and stop, where bots
 panned: the largest tenth of their turns swept 52 degrees, bots' 98 to 106.
 Rules that cut such turns short made bots look for enemies worse, so a
 recorded bot with no enemy known also pays 0.0015 of a kill for every
-degree a turn sweeps one way past 60 (`PanFreeDegrees`), a turn lasting
+degree a turn sweeps one way past 60 (`LookCost`), a turn lasting
 until a decision holds the view still or turns it back. Resumed from the
 deployed policy for 20 iterations on four maps, the largest tenth of bots'
 quiet turns swept 52 to 55 degrees, the fastest turns fell from 3.5 to 1.3
@@ -1195,6 +1205,24 @@ per cent of rounds against the one it started from. The detector told it
 from players as well as before (AUC 0.77 to 0.82): its view now pitches a
 little more than before, 68 per cent of quiet decisions still rather than
 70 (players 72).
+
+Knowing of an enemy it does not see, a recorded bot pays half as much a degree
+for a turn past 90 degrees, and half a kill for each second it looks more than 20 degrees
+above or below everything between level and that enemy, unless it climbs or
+holds a grenade. That is where bots looked at the sky and turned all the way
+round: 3.1 per cent of that time so far up or down (players 1.0 to 1.3), and 69
+of the 96 turns of 270 degrees within a second that the policy made in 558
+bot-minutes.
+Two runs of 20 iterations resumed from the policy deployed then, one with these costs
+and the stricter crosshair reward, one with neither. Over eight games each on
+de_dust2, about 1,000 bot-minutes, bots turned 270 degrees within a second 0.074
+times a minute with them, 0.227 without and 0.200 before training (players 0.04
+to 0.08), and looked that far up or down 1.96, 3.39 and 2.69 per cent of that time.
+The policy won 53 per cent of 112 rounds against the one it started from. The stricter
+crosshair reward did not do its work: first sights of an unknown enemy within 5
+degrees stayed at 21 to 22 per cent in all three (players 33 to 42), and those of a
+known one fell from 46 to 40 per cent in both runs. The policy trained with these
+costs is the one deployed now.
 
 The rules that move a bot are what a spectator sees most: two-second windows
 in which a rule moved the bot told it from players with an AUC of 0.90,
@@ -2134,13 +2162,14 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has three tests of the game side, `weapon_choice_tests`,
-  `fire_line_tests` and `bot_watch_tests`, which compile `bot_brain_weapons.cpp`,
-  `bot_brain_fire.cpp` and `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in the fixture's
-  `CMakeLists.txt`.
+  the fixture has four tests of the game side, `weapon_choice_tests`,
+  `fire_line_tests`, `turn_limit_tests` and `bot_watch_tests`, which compile
+  `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp` and
+  `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in
+  the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
-  `bot_brain_weapons.*`, `bot_brain_fire.*`, their hooks in `cse.patch`
+  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, their hooks in `cse.patch`
   (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`, `BotBrain_OnEvent`,
   `BotBrain_CommandDue`, `BotBrain_SetsCommandRate`,
   `BotBrain_ExecuteCommand`, `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`,

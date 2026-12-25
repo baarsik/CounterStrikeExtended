@@ -407,6 +407,24 @@ float Speed(const Features &features) {
     return features[static_cast<std::size_t>(SelfOffset + SelfSpeedFeature)] * SpeedScale;
 }
 
+bool OnLadder(const Features &features) {
+    return features[static_cast<std::size_t>(SelfOffset + SelfOnLadderFeature)] > 0.0f;
+}
+
+float PitchOffEnemy(const Features &features) {
+    const std::size_t enemy = static_cast<std::size_t>(PlayerOffset);
+    if (features[enemy + PlayerPresentFeature] <= 0.0f) {
+        return 0.0f;
+    }
+
+    const float pitch = features[static_cast<std::size_t>(SelfOffset + SelfPitchFeature)] * PitchScale;
+    const float enemyPitch = std::clamp(pitch + features[enemy + PlayerAimPitchFeature] * AimPitchScale, -MaxPitch,
+        MaxPitch);
+    const float highest = std::min(enemyPitch, 0.0f);
+    const float lowest = std::max(enemyPitch, 0.0f);
+    return std::max({ highest - pitch, pitch - lowest, 0.0f });
+}
+
 bool FacesWall(const Features &features, float distance) {
     // Ray features hold the share of RayLength a ray travels.
     return features[static_cast<std::size_t>(GeometryOffset + EyeRayAheadFeature)] * RayLength < distance;
@@ -659,6 +677,10 @@ void AimTowards(const bb_player_state &player, const Vec3 &target, float &yaw, f
 
 bool SeesPlayerFrom(const World &world, const Vec3 &eye, const bb_player_state &player) {
     return CanSee(world, eye, ToVec3(player.origin), (player.flags & BB_PLAYER_DUCKING) != 0);
+}
+
+bool IsGrenade(int weaponId) {
+    return InfoFor(weaponId).category == WeaponGrenade;
 }
 
 int WeaponCategoryOf(int weaponId) {

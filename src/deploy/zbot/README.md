@@ -29,11 +29,13 @@ from as well. `docs/bot-brain.md` describes its use.
 
 `cstrike/botbrain/policy.bbmodel` is the CSE-trained default policy that the
 `bot_brain_model` cvar loads (SHA-256
-`e612791f70ea7873ff454781c6476e1ee35afa06e73ae711256e7695e4a4c6f5`). It was
+`d7c48bd78883cfcbd4d20ee7d60106acfc5cd9d3aad3cb922f1c1470f3e5480a`). It was
 learned from player-view demos of de_dust2, de_inferno, de_nuke and de_train,
-then fine-tuned in self-play with a reward for playing like those players. It
-was chosen because a detector trained to tell bots from players told its
-movement apart least; no demo data is bundled.
+then fine-tuned in self-play with a reward for playing like those players and,
+last, costs for turning and looking up or down as players do not. It was chosen
+because it spins about as rarely as players, while a detector trained to tell
+bots from players tells it apart no better than the policy before it; no demo
+data is bundled.
 
 `cstrike/botbrain/coordinator.bbteam` is the CSE-trained team coordinator the
 server loads at map start, part of the learned bots as much as the policy: it

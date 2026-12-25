@@ -16,6 +16,7 @@
 #include "demo/training_set.h"
 #include "features.h"
 #include "half.h"
+#include "lookcost.h"
 #include "lookout.h"
 #include "map_fixture.h"
 #include "model.h"
@@ -1000,7 +1001,78 @@ void TestBlindLookout() {
     CHECK(!looksAt(SecondFlashTime, true));
     CHECK(!looksAt(SecondSightTime, false));
     bb_route_destroy(route);
+
+    // Nor does a place count that the host did not turn the bot to, however
+    // long ago it was picked.
+    route = nullptr;
+    CHECK(bb_route_create(world, &route) == BB_OK);
+    CHECK(looksAt(LookTime, false));
+    bb_route_rest_lookout(route);
+    CHECK(looksAt(SightTime, false));
+    CHECK(!looksAt(CheckedTime, false));
+    bb_route_destroy(route);
+    bb_route_rest_lookout(nullptr);
     bb_world_destroy(world);
+}
+
+// What a bot pays in self-play for how it looks around with no enemy in sight.
+void TestLookCost() {
+    constexpr float Tolerance = 0.0001f;
+    constexpr float QuietPerDegree = 0.0015f;
+    constexpr float KnownPerDegree = 0.00075f;
+    constexpr float PitchDecision = 0.5f * DecisionSeconds;
+    const std::size_t pitch = static_cast<std::size_t>(FeatureIndex("self.pitch"));
+    const std::size_t ladder = static_cast<std::size_t>(FeatureIndex("self.on_ladder"));
+    const std::size_t present = static_cast<std::size_t>(FeatureIndex("enemy0.present"));
+    const std::size_t visible = static_cast<std::size_t>(FeatureIndex("enemy0.visible"));
+    const std::size_t aimPitch = static_cast<std::size_t>(FeatureIndex("enemy0.aim_pitch"));
+    constexpr float FullPitch = 90.0f;
+    Features features {};
+
+    // With no enemy known a turn costs from 60 degrees on, each degree once,
+    // and looking up nothing.
+    CHECK(LookCost(features, false, { 40.0f, 60.0f }) == 0.0f);
+    CHECK(Near(LookCost(features, false, { 40.0f, 80.0f }), 20.0f * QuietPerDegree, Tolerance));
+    CHECK(Near(LookCost(features, false, { 80.0f, 100.0f }), 20.0f * QuietPerDegree, Tolerance));
+    // A turn that ended or went back.
+    CHECK(LookCost(features, false, { 0.0f, 0.0f }) == 0.0f);
+    features[pitch] = -60.0f / FullPitch;
+    CHECK(LookCost(features, false, {}) == 0.0f);
+
+    // Knowing of one it does not see it may turn 90, and look anywhere between
+    // level and the enemy, or 20 degrees past that.
+    features[present] = 1.0f;
+    features[pitch] = 0.0f;
+    CHECK(LookCost(features, false, { 40.0f, 90.0f }) == 0.0f);
+    CHECK(Near(LookCost(features, false, { 85.0f, 110.0f }), 20.0f * KnownPerDegree, Tolerance));
+    const auto looks = [&](float at, float enemy) {
+        features[pitch] = at / FullPitch;
+        features[aimPitch] = (enemy - at) / FullPitch;
+        return LookCost(features, false, {});
+    };
+    CHECK(looks(-19.0f, 0.0f) == 0.0f);
+    CHECK(Near(looks(-21.0f, 0.0f), PitchDecision, Tolerance));
+    CHECK(Near(looks(21.0f, 0.0f), PitchDecision, Tolerance));
+    CHECK(looks(-40.0f, -30.0f) == 0.0f);
+    CHECK(looks(-10.0f, -40.0f) == 0.0f);
+    CHECK(Near(looks(30.0f, -40.0f), PitchDecision, Tolerance));
+    CHECK(Near(looks(-60.0f, -30.0f), PitchDecision, Tolerance));
+    CHECK(Near(looks(-60.0f, 30.0f), PitchDecision, Tolerance));
+
+    // Not on a ladder, with a grenade out or with the enemy in sight.
+    features[ladder] = 1.0f;
+    CHECK(LookCost(features, false, {}) == 0.0f);
+    features[ladder] = 0.0f;
+    CHECK(LookCost(features, true, {}) == 0.0f);
+    features[visible] = 1.0f;
+    CHECK(LookCost(features, false, { 100.0f, 300.0f }) == 0.0f);
+
+    constexpr int Knife = 29;
+    for (const int weapon : { 4, 9, 25 }) {
+        CHECK(IsGrenade(weapon));
+    }
+
+    CHECK(!IsGrenade(Knife) && !IsGrenade(0) && !IsGrenade(-1) && !IsGrenade(WeaponIdCount));
 }
 
 // An enemy behind the pillar would come round its east side: a bot looks
@@ -2770,6 +2842,7 @@ int main(int argc, char **argv) {
     TestThreatFiles();
     TestLookout();
     TestBlindLookout();
+    TestLookCost();
     TestAppearancePoint();
     TestThreatToWatch();
     TestThreatBuilder(directory);

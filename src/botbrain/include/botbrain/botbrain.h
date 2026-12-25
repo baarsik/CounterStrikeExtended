@@ -657,10 +657,14 @@ int bb_route_push(bb_route *route, const bb_player_state *self, const bb_push *p
 // it has held a while, so it clears one angle after another. Returns 0,
 // leaving out_point alone, when nothing is worth turning for. A blinded player
 // checks nothing: it gets 0, and the place it was looking at stops counting as
-// held, so call it while the player is blind too. Call it after
-// bb_route_update, at most once per command.
+// held, as after bb_route_rest_lookout. Call it after bb_route_update, at most
+// once per command.
 int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t player_count, uint32_t self,
     const bb_coordinator *team, float time, bb_vec3 *out_point);
+// Tells the route that its player does not look at the place bb_route_lookout
+// gave last, blinded or because the host did not turn it there: the time that
+// passes does not count as time spent looking. Null is ignored.
+void bb_route_rest_lookout(bb_route *route);
 
 #ifdef __cplusplus
 }

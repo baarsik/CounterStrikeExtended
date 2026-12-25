@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numeric>
 
+#include "lookcost.h"
 #include "lookout.h"
 #include "world.h"
 
@@ -490,19 +491,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
                 m_record.offsets[index] = draw.logits[index] - m_outputs[index];
             }
 
-            // With no enemy about, players flick to a new angle and stop: the
-            // longest tenth of their turns swept 52 degrees, bots' 80 to 106,
-            // panning slowly across. Rules that cut such turns short made
-            // bots look for enemies worse, so in self-play a bot with no
-            // enemy about pays for every degree a turn sweeps one way past
-            // PanFreeDegrees.
-            constexpr float PanFreeDegrees = 60.0f;
-            constexpr float PanCostPerDegree = 0.0015f;
-            const float pastFree = std::fabs(m_sweep) - std::max(sweptBefore, PanFreeDegrees);
-            if (!KnowsEnemy(m_features) && pastFree > 0.0f) {
-                m_record.reward -= PanCostPerDegree * pastFree;
-            }
-
+            m_record.reward -= LookCost(m_features, IsGrenade(self.weapon_id), { sweptBefore, std::fabs(m_sweep) });
             m_recording = true;
         }
 

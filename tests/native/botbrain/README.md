@@ -184,6 +184,11 @@ game's prices, that it buys nothing its team or the server's owner does not allo
 profile's favourite, what is tried after a refused buy, which weapons a bot replaces
 when buying and which it swaps for one on the ground.
 
+`turn_limit_tests` compiles `src/cstrike/regamedll/bot_brain_turn.cpp`, which limits how far
+rules turn a bot within a second. It checks a half turn from rest, turns chained the same way
+and back, that a second later and after a death or a new map nothing of it counts, and more
+commands than a server runs.
+
 `fire_line_tests` compiles `src/cstrike/regamedll/bot_brain_fire.cpp`, which tells whether
 an attack may hit a hostage. It checks shots at one, past one on each side, near and far,
 over one's head and with the back to one, one that stands before or behind the player hit

@@ -887,4 +887,10 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
     return result == BB_OK ? found : 0;
 }
 
+void bb_route_rest_lookout(bb_route *route) {
+    if (route != nullptr) {
+        route->lookout.Stop();
+    }
+}
+
 } // extern "C"
