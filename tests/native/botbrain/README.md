@@ -139,7 +139,8 @@ that malformed demos are rejected, and round-trips a snapshot file through a
 scratch directory. `demo_parser_tests` checks bit reading, delta descriptions
 and decoding, weapon model mapping, and parses synthetic server messages
 (serverinfo, delta descriptions, user messages, resources, full and delta
-packet entities) into snapshots, and pairs snapshots with the recorder's
+packet entities) into snapshots, where a recorder who watches others is dead, and
+pairs snapshots with the recorder's
 previous and response commands by client frame. `features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the
 synthetic room (rays, routes, visibility, memory, gaps), and exports training

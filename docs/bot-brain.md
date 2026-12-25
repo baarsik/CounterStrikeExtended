@@ -1873,9 +1873,12 @@ Known gaps between demos and the server:
   defuse; a demo started after a plant does not know of it.
 - For what a bot sees, doors are always closed and breakables intact, also
   after one broke, and sounds are not observed but for the gunfire a team notes.
-- A dead recorder who watches another player through that player's eyes counts
-  as alive, since the server then sends it that player's state: its samples and
-  its play record show the other's moves with its own idle commands.
+- A dead recorder who watches another player through that player's eyes is sent
+  that player's state, alive. He counts as dead, by his observer mode, only in
+  snapshots converted since that was added. Older ones, and so the shipped
+  policy trained on them, hold the other's movement as his own play, with his
+  idle keys and view: 16 per cent of the play rows in 150 held-out recordings.
+  A snapshot does not keep the observer mode; convert again from the `.dem`.
 - Smoke and flashes hide enemies from live bots but not in recordings, which do
   not hold them: there, a player who fires through smoke or waits out a flash
   counts as seeing what the map leaves in the open.

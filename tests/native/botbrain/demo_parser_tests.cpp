@@ -664,6 +664,94 @@ void TestLegacyVoiceAndWeapons(bool lateBuild) {
     }
 }
 
+// Fields of clientdata that say whether the recorder lives.
+constexpr int HealthBits = 10;
+constexpr int DeadFlagBits = 3;
+constexpr int ObserverModeBits = 3;
+const TestField RecorderFields[] = {
+    { "health", DeltaInteger, HealthBits, 1.0f, 0 },
+    { "deadflag", DeltaInteger, DeadFlagBits, 1.0f, FloatBytes },
+    { "iuser1", DeltaInteger, ObserverModeBits, 1.0f, 2 * FloatBytes },
+};
+
+struct RecorderCase {
+    std::uint32_t health;
+    std::uint32_t deadFlag;
+    std::uint32_t observerMode;
+    bool alive;
+};
+
+// A dead recorder who watches another player through his eyes is sent that
+// player's clientdata: alive, with his health. The observer mode stays the
+// recorder's.
+void TestWatchingRecorder() {
+    constexpr std::uint32_t FullHealth = 100;
+    constexpr std::uint32_t DeadFlagDead = 2;
+    constexpr std::uint32_t ObserverRoaming = 3;
+    constexpr std::uint32_t ObserverInEye = 4;
+    constexpr RecorderCase Cases[] = {
+        { FullHealth, 0, 0, true },
+        { FullHealth, 0, ObserverInEye, false },
+        { FullHealth, 0, ObserverRoaming, false },
+        { 0, 0, 0, false },
+        { FullHealth, DeadFlagDead, 0, false },
+        // Spawned again.
+        { FullHealth, 0, 0, true },
+    };
+    constexpr std::uint32_t AllFields = 7;
+    constexpr float FirstTime = 100.0f;
+
+    std::vector<std::uint8_t> signon = StartupMessage();
+    PutDeltaDescription(signon, "clientdata_t", RecorderFields, sizeof(RecorderFields) / sizeof(RecorderFields[0]));
+    PutDeltaDescription(signon, "weapon_data_t", WeaponFields, sizeof(WeaponFields) / sizeof(WeaponFields[0]));
+    MessageParser parser;
+    SnapshotBuilder builder;
+    std::string error;
+    CHECK(parser.Parse(MessageFrame(FrameType::Startup, 1, signon), error));
+    CHECK(error.empty());
+
+    std::int32_t sequence = 1;
+    for (const RecorderCase &recorder : Cases) {
+        sequence++;
+        std::vector<std::uint8_t> update;
+        update.push_back(SvcTime);
+        PutF32(update, FirstTime + static_cast<float>(sequence));
+        update.push_back(SvcClientData);
+        BitWriter client;
+        client.Bit(false);
+        client.Bits(SingleMaskByte, MaskCountBits);
+        client.Bits(AllFields, MaskByteBits);
+        client.Bits(recorder.health, HealthBits);
+        client.Bits(recorder.deadFlag, DeadFlagBits);
+        client.Bits(recorder.observerMode, ObserverModeBits);
+        client.Bit(false);
+        client.FlushTo(update);
+        update.push_back(SvcPacketEntities);
+        update.push_back(1);
+        update.push_back(0);
+        BitWriter entities;
+        entities.Bit(true);
+        entities.Bit(false);
+        entities.Bit(false);
+        PutPlayerDelta(entities, 0.0f, 0.0f, 0.0f, true, false);
+        entities.Bits(0, PacketEndBits);
+        entities.FlushTo(update);
+
+        const Frame frame = MessageFrame(FrameType::Normal, sequence, update);
+        CHECK(parser.Parse(frame, error));
+        CHECK(error.empty());
+        CHECK(parser.ClientDataUpdated());
+        bb_snapshot snapshot {};
+        CHECK(builder.Build(parser, frame, snapshot));
+        CHECK(snapshot.player_count == 2);
+        if (snapshot.player_count == 2) {
+            CHECK(((snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) != 0) == recorder.alive);
+            // The player he watches lives on.
+            CHECK((snapshot.players[0].flags & BB_PLAYER_ALIVE) != 0);
+        }
+    }
+}
+
 // HLTV proxies of protocol 45 end serverinfo with the level name and follow
 // svc_hltv command 2 with two shorts and a long.
 void TestEarlyHltv() {
@@ -847,6 +935,7 @@ int main() {
     TestMessagesToSnapshot();
     TestLegacyVoiceAndWeapons(false);
     TestLegacyVoiceAndWeapons(true);
+    TestWatchingRecorder();
     TestEarlyHltv();
     TestCommandPairing();
     TestFixedRateDetector();

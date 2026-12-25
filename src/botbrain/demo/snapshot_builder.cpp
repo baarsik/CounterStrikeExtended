@@ -198,7 +198,9 @@ void SnapshotBuilder::AddRecorder(const MessageParser &parser, const Frame &fram
 
     const auto engineFlags = static_cast<std::uint32_t>(client.Number("flags"));
     const double health = client.Number("health", view.health);
-    const bool dead = client.Number("deadflag") != 0.0 || health <= 0.0;
+    // A dead recorder who watches another player through his eyes is sent that
+    // player's clientdata, alive; only iuser1, the observer mode, stays his own.
+    const bool dead = client.Number("iuser1") != 0.0 || client.Number("deadflag") != 0.0 || health <= 0.0;
     std::uint32_t flags = player.flags & BB_PLAYER_ON_LADDER;
     if (!dead) {
         flags |= BB_PLAYER_ALIVE;
