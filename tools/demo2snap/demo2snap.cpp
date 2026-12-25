@@ -1,5 +1,5 @@
 // Converts a Half-Life demo into a bot brain snapshot file, prints one, or
-// turns one into training samples.
+// turns one into training samples or a play record.
 
 #include <algorithm>
 #include <cctype>
@@ -13,12 +13,14 @@
 
 #include "demo/demo_file.h"
 #include "demo/map_files.h"
+#include "demo/play_set.h"
 #include "demo/snapshot_builder.h"
 #include "demo/snapshot_file.h"
 #include "demo/team_set.h"
 #include "demo/threat_builder.h"
 #include "demo/training_set.h"
 #include "model.h"
+#include "play_record.h"
 #include "world.h"
 
 namespace {
@@ -36,6 +38,8 @@ void PrintUsage() {
         "       demo2snap --train [--interp <seconds>] <file.bbsnap> <maps directory> <output.bbtrain>\n"
         "         (the maps directory holds <map>.bsp and <map>.nav; --interp is the recorder's\n"
         "         ex_interp, 0.1 by default)\n"
+        "       demo2snap --play [--interp <seconds>] <file.bbsnap> <maps directory> <output.bbplay>\n"
+        "         (what the recorder did, as bot_brain_play records bots, for tools/botbrain_detect.py)\n"
         "       demo2snap --evaluate <model.bbmodel> <file.bbtrain>...\n"
         "       demo2snap --team <file.bbsnap> <maps directory> <output.bbteams>\n"
         "         (coordinator samples from a recording that shows every player)\n"
@@ -76,6 +80,43 @@ int Train(const char *snapshotPath, const char *mapsDirectory, const char *outpu
         snapshotPath, mapName.c_str(), static_cast<unsigned long long>(stats.frames),
         static_cast<unsigned long long>(stats.decisions), static_cast<unsigned long long>(stats.samples),
         static_cast<unsigned long long>(stats.unlabelled), static_cast<unsigned long long>(stats.episodes));
+    return ExitSuccess;
+}
+
+int Play(const char *snapshotPath, const char *mapsDirectory, const char *outputPath, float interpSeconds) {
+    std::string error;
+    SnapshotReader reader;
+    if (!reader.Open(snapshotPath, error)) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        return ExitFailure;
+    }
+
+    const std::string &mapName = reader.Header().mapName;
+    cse::botbrain::World world(mapName);
+    if (!LoadWorld(mapsDirectory, reader.Header().mapCrc, world, error)) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        return ExitFailure;
+    }
+
+    cse::botbrain::PlayWriter writer;
+    PlayExporter exporter(world, interpSeconds);
+    PlayExportStats stats;
+    bool written = writer.Open(outputPath, mapName, error) && exporter.Run(reader, writer, stats, error);
+    if (written && !writer.Close()) {
+        error = "cannot finish writing the play file";
+        written = false;
+    }
+
+    if (!written) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        // A partial file must not pass for a complete one; close it before removing it.
+        writer.Close();
+        std::remove(outputPath);
+        return ExitFailure;
+    }
+
+    std::printf("%s: map %s, %llu frames, %llu rows\n", snapshotPath, mapName.c_str(),
+        static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.rows));
     return ExitSuccess;
 }
 
@@ -406,7 +447,9 @@ int main(int argc, char **argv) {
         return Team(argv[2], argv[3], argv[4]);
     }
 
-    if (argc >= 2 && std::strcmp(argv[1], "--train") == 0) {
+    // Both take the same arguments.
+    const bool play = argc >= 2 && std::strcmp(argv[1], "--play") == 0;
+    if (play || (argc >= 2 && std::strcmp(argv[1], "--train") == 0)) {
         float interpSeconds = cse::botbrain::demo::DefaultInterpSeconds;
         int first = 2;
         if (argc == TrainArguments + 2 && std::strcmp(argv[2], "--interp") == 0) {
@@ -425,7 +468,8 @@ int main(int argc, char **argv) {
             return ExitUsage;
         }
 
-        return Train(argv[first], argv[first + 1], argv[first + 2], interpSeconds);
+        return play ? Play(argv[first], argv[first + 1], argv[first + 2], interpSeconds)
+                    : Train(argv[first], argv[first + 1], argv[first + 2], interpSeconds);
     }
 
     if (argc != ConvertArguments) {

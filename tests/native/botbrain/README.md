@@ -170,7 +170,9 @@ teleport, a change of team, a clock that goes back or skips, or a new round that
 survivor back near where it was, which only the round's timer shows; a timer that runs, has
 run out or is unknown starts no episode. An enemy that only a teammate sees must not show,
 while smoke and flashes must change nothing. The header and a row of the file are read back
-by hand.
+by hand. A `.bbsnap` recording of a walk must give the very file the same commands give live,
+with another player where the recorder saw it, a press known only as the reply to a message in
+the right row, turns timed by the recorder's clock, and frames that cannot be used passed over.
 
 `nav_tool_tests` compiles `tools/navtool`. It adds faces to the synthetic map
 and checks which are kept, that every wrong index, size or number is refused,

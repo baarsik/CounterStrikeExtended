@@ -1252,6 +1252,50 @@ columns. Changing the value starts another file and emptying it ends the
 recording; neither touches how bots play. A server stopped without shutting
 down can leave the last row cut short.
 
+### Telling bots from people
+
+`demo2snap --play` writes the same record of a person, from a
+[snapshot file](#training-data-from-demos) and the maps directory `--train`
+takes. The library's own code makes the rows of both, so that nothing but how
+they play sets them apart: a person's commands are timed by the client's clock,
+and others stand where the client drew them, `--interp` seconds behind.
+
+```sh
+build/demo2snap/demo2snap --play match.bbsnap maps/ match.bbplay
+python3 tools/botbrain_detect.py --people people.json --json scores.json games/*.bbplay
+```
+
+`tools/botbrain_detect.py` measures how well bots are told from people. For
+each game it trains a small network on windows of 64 rows, about 2.75 s, of
+the game's bots and of people on the same map, and scores it on windows it has
+not seen. A score is the area under the ROC curve: 0.5 when bots cannot be told
+from people, 1 when they always can. There are three, by what the network is
+told:
+
+- movement: velocities, being on the ground or crouched, movement keys and
+  walking;
+- turning: the turn rates, in the policy's bins, and the pitch;
+- everything: both, the buttons, the nearest enemy and the nearest wall.
+
+It is never told where or when. People are split into halves by recording,
+every other one of each kind training the network and the rest being scored,
+with as many windows of professional as of public players in both. Of a game
+the first 70 % of each unbroken run of rows train and the rest score; its first 10 s
+are left out, as the restart when the game commences can leave a bot's freeze
+period in them. The tool prints the mean of the games by map and overall, where
+every map counts alike, with two standard errors from the spread between games.
+A game takes about 10 s and the tool needs numpy.
+
+`people.json` names the people: `{"version": 1, "digest": sha256, "maps":
+{map: {"pro": [...], "public": [...]}}}`, each entry holding the recording's
+`sha1`, its `bbplay`, a path relative to the list's folder, and its `source`.
+Each kind needs at least two recordings on a map. They must be recordings no
+policy was trained on.
+
+People do not score exactly 0.5 against people: a network that has seen some
+players' other rounds knows them again. Six people posing as one game's bots
+score about 0.55 for movement, and 0.5 when scored on six others.
+
 ### What a bot sees
 
 A player sees a point when no flash has blinded it, the map leaves the line to
@@ -1829,6 +1873,9 @@ Known gaps between demos and the server:
   defuse; a demo started after a plant does not know of it.
 - For what a bot sees, doors are always closed and breakables intact, also
   after one broke, and sounds are not observed but for the gunfire a team notes.
+- A dead recorder who watches another player through that player's eyes counts
+  as alive, since the server then sends it that player's state: its samples and
+  its play record show the other's moves with its own idle commands.
 - Smoke and flashes hide enemies from live bots but not in recordings, which do
   not hold them: there, a player who fires through smoke or waits out a flash
   counts as seeing what the map leaves in the open.

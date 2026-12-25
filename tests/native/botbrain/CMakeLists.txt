@@ -21,7 +21,7 @@ add_executable(demo_container_tests demo_container_tests.cpp ${CSE_BOTBRAIN_SOUR
 add_executable(demo_parser_tests demo_parser_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(features_tests features_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # What bots and people did, as a spectator would see it.
-add_executable(play_record_tests play_record_tests.cpp ${CSE_BOTBRAIN_SOURCES})
+add_executable(play_record_tests play_record_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # The tool that exports the generated navigation for its viewer.
 add_executable(nav_tool_tests nav_tool_tests.cpp ${CSE_NAVTOOL_SOURCES} ${CSE_BOTBRAIN_SOURCES}
   ${CSE_BOTBRAIN_DEMO_SOURCES})

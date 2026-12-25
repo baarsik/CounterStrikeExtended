@@ -1,5 +1,6 @@
 // Checks of the play record: which rows a player's commands give, on the
-// synthetic room of map_fixture.h, and the file they are written to.
+// synthetic room of map_fixture.h, the file they are written to, and that a
+// recording of a person gives the rows its commands give live.
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,9 @@
 #include <string>
 #include <vector>
 
+#include "demo/play_set.h"
+#include "demo/snapshot_file.h"
+#include "demo/training_set.h"
 #include "features.h"
 #include "little_endian.h"
 #include "map_fixture.h"
@@ -613,6 +617,8 @@ float Column(const std::vector<std::uint8_t> &file, std::size_t row, std::size_t
 }
 
 constexpr std::size_t EntityColumn = 1;
+constexpr std::size_t YawRateColumn = 13;
+constexpr std::size_t ButtonsColumn = 18;
 constexpr std::size_t EnemyVisibleColumn = 19;
 constexpr std::size_t EnemyDistanceColumn = 25;
 
@@ -796,6 +802,231 @@ void TestFile(const std::string &directory) {
     bb_world_destroy(world);
 }
 
+// The commands of a recorder, 10 ms apart, and what the server told it of the
+// players at each.
+struct Recorded {
+    std::vector<float> commandTimes;
+    std::vector<float> serverTimes;
+    std::vector<bb_command> commands;
+    std::vector<std::vector<bb_player_state>> players;
+};
+
+// Walks to and fro and turns, with keys and presses that change, past an
+// enemy that walks too.
+Recorded RecordedWalk(int count) {
+    constexpr int LegCommands = 200;
+    constexpr int PressEvery = 37;
+    constexpr float Speed = 200.0f;
+    constexpr float EnemySpeed = 100.0f;
+    constexpr float TurnRate = 45.0f;
+    Recorded recorded;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, -200.0f),
+        Player(EnemyEntity, BB_TEAM_CT, -300.0f, 200.0f) };
+    for (int index = 0; index < count; index++) {
+        const bool ahead = index / LegCommands % 2 == 0;
+        const float way = ahead ? 1.0f : -1.0f;
+        players[0].velocity.x = way * Speed;
+        players[0].origin.x += players[0].velocity.x * static_cast<float>(CommandSeconds);
+        players[1].velocity.x = way * EnemySpeed;
+        players[1].origin.x += players[1].velocity.x * static_cast<float>(CommandSeconds);
+        bb_command command {};
+        command.view_angles = bb_vec3 { 5.0f * way, TurnRate * static_cast<float>(CommandSeconds * index), 0.0f };
+        command.forward_move = way * RunMove;
+        command.buttons = static_cast<std::uint16_t>(ahead ? InForward : InBack | InMoveLeft);
+        if (index % PressEvery == 0) {
+            command.buttons |= InAttack;
+        }
+
+        players[0].view_angles = command.view_angles;
+        recorded.commandTimes.push_back(TimeOf(index));
+        recorded.serverTimes.push_back(TimeOf(index));
+        recorded.commands.push_back(command);
+        recorded.players.push_back(players);
+    }
+
+    return recorded;
+}
+
+// Writes the .bbsnap demo2snap makes of it when a server message arrives only
+// every so many commands.
+bool WriteRecording(const std::string &path, const Recorded &recorded, int every) {
+    demo::SnapshotFileHeader header;
+    header.mapName = "room";
+    header.recorderEntity = SelfEntity;
+    demo::SnapshotWriter writer;
+    std::string error;
+    if (!writer.Open(path, header, error)) {
+        return false;
+    }
+
+    const std::size_t count = recorded.commands.size();
+    for (std::size_t index = 0; index < count; index += static_cast<std::size_t>(every)) {
+        demo::SnapshotCommands commands;
+        commands.hostFrame = static_cast<std::uint32_t>(index);
+        commands.previous.known = true;
+        commands.previous.demoTime = recorded.commandTimes[index];
+        commands.previous.command = recorded.commands[index];
+        if (index + 1 < count) {
+            commands.response.known = true;
+            commands.response.frameOffset = 1;
+            commands.response.demoTime = recorded.commandTimes[index + 1];
+            commands.response.command = recorded.commands[index + 1];
+        }
+
+        if (!writer.Write(Snapshot(recorded.serverTimes[index], recorded.players[index]), commands, error)) {
+            return false;
+        }
+    }
+
+    return writer.Close(error);
+}
+
+// The play file a recording gives, and what was counted.
+std::vector<std::uint8_t> PlayOfRecording(const World &world, const std::string &recording, const std::string &path,
+    float interpSeconds, demo::PlayExportStats &stats) {
+    demo::SnapshotReader reader;
+    PlayWriter writer;
+    std::string error;
+    CHECK(reader.Open(recording, error));
+    CHECK(writer.Open(path, reader.Header().mapName, error));
+    demo::PlayExporter exporter(world, interpSeconds);
+    CHECK(exporter.Run(reader, writer, stats, error));
+    CHECK(error.empty());
+    CHECK(writer.Close());
+    const std::vector<std::uint8_t> file = ReadFile(path);
+    CHECK(file.size() == HeaderBytes + static_cast<std::size_t>(stats.rows) * RowBytes);
+    return file;
+}
+
+// The play file the server makes of the same commands run by a bot.
+std::vector<std::uint8_t> PlayOfBot(const Recorded &recorded, const std::string &path) {
+    bb_world *room = CreateRoom();
+    bb_play_record *record = nullptr;
+    CHECK(bb_play_record_create(room, path.c_str(), &record) == BB_OK);
+    for (std::size_t index = 0; index < recorded.commands.size(); index++) {
+        const bb_snapshot snapshot = Snapshot(recorded.serverTimes[index], recorded.players[index]);
+        CHECK(bb_play_record_add(record, &snapshot, &recorded.commands[index]) == BB_OK);
+    }
+
+    bb_play_record_destroy(record);
+    bb_world_destroy(room);
+    return ReadFile(path);
+}
+
+void TestPeople(const World &world, const std::string &directory) {
+    constexpr int Commands = 1000;
+    constexpr float NoInterp = 0.0f;
+    const std::string snapshots = directory + "/play_record_people.bbsnap";
+    const std::string output = directory + "/play_record_people.bbplay";
+    const std::string live = directory + "/play_record_people_live.bbplay";
+    demo::PlayExportStats stats;
+
+    // The same commands give the same file, whoever ran them.
+    const Recorded walk = RecordedWalk(Commands);
+    CHECK(WriteRecording(snapshots, walk, 1));
+    const std::vector<std::uint8_t> person = PlayOfRecording(world, snapshots, output, NoInterp, stats);
+    const std::vector<std::uint8_t> bot = PlayOfBot(walk, live);
+    CHECK(stats.frames == Commands);
+    CHECK(stats.rows > 200);
+    CHECK(person == bot);
+
+    // Others are where the recorder saw them, a moment behind: as for a bot
+    // that sees them there.
+    constexpr int BehindCommands = 10;
+    Recorded behind = walk;
+    for (std::size_t index = 0; index < behind.players.size(); index++) {
+        const std::size_t seen = index < BehindCommands ? 0 : index - BehindCommands;
+        behind.players[index][1].origin = walk.players[seen][1].origin;
+    }
+
+    const std::vector<std::uint8_t> delayed =
+        PlayOfRecording(world, snapshots, output, demo::DefaultInterpSeconds, stats);
+    const std::vector<std::uint8_t> trailing = PlayOfBot(behind, live);
+    CHECK(delayed.size() == trailing.size());
+    CHECK(delayed != person);
+    float farthest = 0.0f;
+    for (std::size_t offset = HeaderBytes; offset < std::min(delayed.size(), trailing.size()); offset += 4) {
+        farthest = std::max(farthest, std::fabs(ReadF32(delayed.data() + offset) - ReadF32(trailing.data() + offset)));
+    }
+
+    CHECK(farthest < 0.01f);
+
+    // A press of a command between two messages is known only as the reply to
+    // the first. It is in the row it falls into and in no other.
+    constexpr int Every = 2;
+    constexpr int FirstPress = 41;
+    constexpr int LastPress = 61;
+    for (int press = FirstPress; press <= LastPress; press += Every) {
+        Recorded pressing = RecordedWalk(2 * LastPress);
+        for (std::size_t index = 0; index < pressing.commands.size(); index++) {
+            pressing.commands[index].buttons = static_cast<int>(index) == press ? InAttack : 0;
+        }
+
+        CHECK(WriteRecording(snapshots, pressing, Every));
+        const std::vector<std::uint8_t> file = PlayOfRecording(world, snapshots, output, NoInterp, stats);
+        int found = 0;
+        for (std::size_t row = 0; row + 1 < static_cast<std::size_t>(stats.rows); row++) {
+            if (Column(file, row, ButtonsColumn) != 0.0f) {
+                found++;
+                CHECK(Column(file, row, ButtonsColumn) == AttackBit);
+                CHECK(Column(file, row, 0) < TimeOf(press) && TimeOf(press) < Column(file, row + 1, 0));
+            }
+        }
+
+        CHECK(found == 1);
+    }
+
+    // Turns are timed by the recorder's clock, which starts anywhere and runs
+    // evenly, while messages arrive unevenly. The time column is the server's.
+    constexpr float ClockOffset = 70.0f;
+    constexpr float JitterSeconds[] = { -0.008f, 0.0f, 0.008f, 0.005f, 0.0f, -0.004f };
+    constexpr std::size_t JitterCount = sizeof(JitterSeconds) / sizeof(JitterSeconds[0]);
+    Recorded jittered = walk;
+    for (std::size_t index = 0; index < jittered.serverTimes.size(); index++) {
+        jittered.commandTimes[index] -= ClockOffset;
+        jittered.serverTimes[index] += JitterSeconds[index % JitterCount];
+    }
+
+    CHECK(WriteRecording(snapshots, jittered, 1));
+    const std::vector<std::uint8_t> uneven = PlayOfRecording(world, snapshots, output, NoInterp, stats);
+    CHECK(stats.rows > 200);
+    for (std::size_t row = 0; row < static_cast<std::size_t>(stats.rows); row++) {
+        CHECK(Near(Column(uneven, row, YawRateColumn), 45.0f, 0.5f));
+        CHECK(Column(uneven, row, 0) > StartTime);
+    }
+
+    // Frames that cannot be used, without the recorder, its command or a
+    // place, are passed over, as the server's library refuses them.
+    demo::SnapshotFileHeader header;
+    header.mapName = "room";
+    demo::SnapshotWriter writer;
+    std::string error;
+    CHECK(writer.Open(snapshots, header, error));
+    for (std::size_t index = 0; index < walk.commands.size(); index++) {
+        // Each comes before the frame it could take the place of.
+        demo::SnapshotCommands commands;
+        CHECK(writer.Write(Snapshot(walk.serverTimes[index], walk.players[index]), commands, error));
+        commands.previous.known = true;
+        commands.previous.demoTime = walk.commandTimes[index];
+        commands.previous.command = walk.commands[index];
+        bb_snapshot missing = Snapshot(walk.serverTimes[index], walk.players[index]);
+        missing.self = demo::SnapshotNoSelf;
+        CHECK(writer.Write(missing, commands, error));
+        std::vector<bb_player_state> nowhere = walk.players[index];
+        nowhere[0].origin.x = std::numeric_limits<float>::quiet_NaN();
+        CHECK(writer.Write(Snapshot(walk.serverTimes[index], nowhere), commands, error));
+        demo::SnapshotCommands unusable = commands;
+        unusable.previous.command.view_angles.y = std::numeric_limits<float>::quiet_NaN();
+        CHECK(writer.Write(Snapshot(walk.serverTimes[index], walk.players[index]), unusable, error));
+
+        CHECK(writer.Write(Snapshot(walk.serverTimes[index], walk.players[index]), commands, error));
+    }
+
+    CHECK(writer.Close(error));
+    CHECK(PlayOfRecording(world, snapshots, output, NoInterp, stats) == person);
+    CHECK(stats.frames == 5 * Commands);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -814,6 +1045,7 @@ int main(int argc, char **argv) {
     TestEpisodes(world);
     TestUnseen(directory);
     TestFile(directory);
+    TestPeople(world, directory);
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d play record check(s) failed\n", g_failures);

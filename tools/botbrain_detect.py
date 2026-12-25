@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Measure how well a classifier tells learned bots from people.
+
+Bots and people are compared by their play records (.bbplay): the server
+writes those of bots (bot_brain_play), demo2snap --play those of people. A
+small network learns to tell windows of 64 rows, about 2.75 seconds, of one
+game's bots from windows of people on the same map, and is scored on windows
+it has not seen. A score is the area under the ROC curve: 0.5 when the two
+cannot be told apart, 1 when they always can. There are three: by movement
+alone, by turning alone, and by everything a spectator sees. Where and when
+something was done is never told. Needs only numpy.
+
+    python3 tools/botbrain_detect.py --people people.json game.bbplay... [--json out.json]
+
+people.json names the people of each map, professional and public players:
+
+    {"version": 1, "digest": "<sha256>", "maps": {"de_dust2": {
+        "pro": [{"sha1": "<of the recording>", "bbplay": "<path>", "source": "..."}, ...],
+        "public": [...]}}}
+
+Paths are relative to its folder. Every other recording of each kind trains
+the network and the rest are scored.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+
+try:
+    import numpy as np
+except ModuleNotFoundError:  # The tools test suite runs without numpy.
+    np = None
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import botbrain_train as policy  # noqa: E402  (the policy's rate bins and buttons)
+
+# Mirrored from src/botbrain/play_record.h: the header, and the columns.
+PLAY_MAGIC = b'BBPLAY\0\0'
+PLAY_VERSION = 1
+PLAY_HEADER_BYTES = 128
+PLAY_SPACING = 0.043
+PLAY_MAP_NAME = slice(24, 88)
+MOVEMENT = ['velForward', 'velLeft', 'velUp', 'speed', 'onGround', 'ducking', 'forward', 'side', 'walk']
+TURNING = ['yawRate', 'pitchRate', 'pitch']
+PLAY_COLUMNS = ['time', 'entity', 'episode', 'x', 'y', 'z', 'velForward', 'velLeft', 'velUp', 'speed', 'onGround',
+                'ducking', 'pitch', 'yawRate', 'pitchRate', 'forward', 'side', 'walk', 'buttons', 'enemyVisible',
+                'enemyInView', 'enemyYaw', 'enemyPitch', 'enemyFineYaw', 'enemyFinePitch', 'enemyDistance',
+                'wallNearest']
+# What each score is told.
+GROUPS = {
+    'movement': MOVEMENT,
+    'turning': TURNING,
+    'everything': MOVEMENT + TURNING + PLAY_COLUMNS[PLAY_COLUMNS.index('buttons'):],
+}
+
+PEOPLE_VERSION = 1
+KINDS = ('pro', 'public')
+
+# Rows of a window, and from one window's beginning to the next one's.
+WINDOW = 64
+STRIDE = 8
+# Rows further apart than this, in seconds, do not follow one another.
+MAX_GAP = 0.1
+# Seconds at the beginning of a game that are left out: the restart when it
+# commences can leave a bot's freeze period in its record.
+GAME_START_SECONDS = 10.0
+# The share of each run of a game's rows that trains.
+TRAIN_SHARE = 0.7
+
+HIDDEN = (128, 64)
+STEPS = 3000
+# Windows of people, and as many of bots, in each step.
+BATCH = 256
+LEARNING_RATE = 1e-3
+WEIGHT_DECAY = 1e-4
+MOMENTUM = 0.9
+SQUARE_MOMENTUM = 0.999
+STD_FLOOR = 1e-3
+LOGIT_LIMIT = 80.0
+
+
+def read_play(path):
+    """The map, in lower case, and the rows of a .bbplay file. A last row cut off by a killed server is left out."""
+    data = Path(path).read_bytes()
+    if len(data) < PLAY_HEADER_BYTES or data[:len(PLAY_MAGIC)] != PLAY_MAGIC:
+        raise ValueError(f'{path}: not a play record')
+    version, header_bytes, columns, spacing = struct.unpack_from('<3If', data, len(PLAY_MAGIC))
+    if (version != PLAY_VERSION or header_bytes != PLAY_HEADER_BYTES or columns != len(PLAY_COLUMNS)
+            or spacing != np.float32(PLAY_SPACING)):
+        raise ValueError(f'{path}: a play record of another version ({version}, this tool reads {PLAY_VERSION})')
+    row = np.dtype([(name, '<f4') for name in PLAY_COLUMNS])
+    rows = np.frombuffer(data, row, (len(data) - PLAY_HEADER_BYTES) // row.itemsize, PLAY_HEADER_BYTES)
+    if not np.isfinite(rows.view('<f4')).all():
+        raise ValueError(f'{path}: damaged, holds values that are no numbers')
+    return data[PLAY_MAP_NAME].split(b'\0', 1)[0].decode('utf-8', 'replace').lower(), rows
+
+
+def runs(rows):
+    """The rows of each run: one player's in one episode, none more than MAX_GAP after the last."""
+    # A file holds every player's rows in the order they were played.
+    rows = rows[np.lexsort((rows['episode'], rows['entity']))]
+    breaks = ((np.diff(rows['entity']) != 0) | (np.diff(rows['episode']) != 0)
+              | (np.diff(rows['time'].astype(np.float64)) > MAX_GAP))
+    return np.split(rows, np.flatnonzero(breaks) + 1)
+
+
+def binned(rate):
+    """A turn rate as the policy acts, in bins: bots and people are compared at that resolution."""
+    edges = np.array(policy.RATE_EDGES, np.float32)
+    centres = np.concatenate([[0.0], np.sqrt(edges[:-1] * edges[1:]), edges[-1:]])
+    return np.sign(rate) * np.log1p(centres[np.searchsorted(edges, np.abs(rate))]) / np.log1p(edges[-1])
+
+
+def channels(rows, columns):
+    """The network's inputs for each row: its columns, with rates binned and every button on its own."""
+    values = []
+    for name in columns:
+        if name in ('yawRate', 'pitchRate'):
+            values.append(binned(rows[name]))
+        elif name == 'buttons':
+            buttons = rows[name].astype(np.int64)
+            values += [(buttons >> bit) & 1 for bit in range(policy.BUTTON_COUNT)]
+        else:
+            values.append(rows[name])
+    return np.stack(values, 1).astype(np.float32)
+
+
+def windows(rows, columns):
+    """Windows of WINDOW rows, a new one every STRIDE rows, each within one run: (windows, rows, channels)."""
+    cut = []
+    for run in runs(rows):
+        if len(run) >= WINDOW:
+            values = channels(run, columns)
+            starts = np.arange(0, len(run) - WINDOW + 1, STRIDE)
+            cut.append(values[starts[:, None] + np.arange(WINDOW)])
+    if not cut:
+        return np.zeros((0, WINDOW, channels(rows[:0], columns).shape[1]), np.float32)
+    return np.concatenate(cut)
+
+
+def split_game(rows):
+    """A game's rows to train with and to score: the first part of every run and the rest."""
+    train, score = [], []
+    for run in runs(rows):
+        cut = int(len(run) * TRAIN_SHARE)
+        train.append(run[:cut])
+        score.append(run[cut:])
+    return np.concatenate(train), np.concatenate(score)
+
+
+class People:
+    """The people of one map: the rows of each recording of professional and of public players."""
+
+    def __init__(self, pro, public):
+        self.kinds = dict(zip(KINDS, (pro, public)))
+
+    def windows(self, columns, half):
+        """The windows of each kind in one half of its files, 0 to train with or 1 to score."""
+        cut = []
+        for kind, files in self.kinds.items():
+            files = [windows(rows, columns) for rows in files[half::2]]
+            if not sum(map(len, files)):
+                raise ValueError(f'too few recordings of {kind} players')
+            cut.append(np.concatenate(files))
+        return cut
+
+
+def draw(rng, kinds, count):
+    """count windows, equally many of each kind, drawn with replacement."""
+    share = count // len(kinds)
+    return np.concatenate([kind[rng.integers(0, len(kind), share)] for kind in kinds])
+
+
+def area(people, game):
+    """The area under the ROC curve: how often a game's window scores above a person's, equal scores counting half."""
+    values, places, counts = np.unique(np.concatenate([people, game]), return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(counts) - (counts - 1) / 2.0)[places]
+    pairs = len(people) * len(game)
+    return float((ranks[len(people):].sum() - len(game) * (len(game) + 1) / 2.0) / pairs)
+
+
+def fit_and_score(people_train, game_train, people_score, game_score, seed, steps):
+    """Train a network to tell a game's windows from people's, given by kind; its scores of people's and the game's."""
+    rng = np.random.default_rng(seed)
+    people_train = [kind.reshape(len(kind), -1) for kind in people_train]
+    game_train = game_train.reshape(len(game_train), -1)
+    known = np.concatenate(people_train + [game_train])
+    mean = known.mean(0)
+    std = known.std(0) + STD_FLOOR
+    del known
+    sizes = [game_train.shape[1], *HIDDEN, 1]
+    # Weights and biases of each layer in turn.
+    parameters = []
+    for inputs, outputs in zip(sizes[:-1], sizes[1:]):
+        parameters += [rng.normal(0.0, math.sqrt(2.0 / inputs), (inputs, outputs)).astype(np.float32),
+                       np.zeros(outputs, np.float32)]
+    first = [np.zeros_like(value) for value in parameters]
+    second = [np.zeros_like(value) for value in parameters]
+
+    def forward(batch):
+        activations = [(batch - mean) / std]
+        for layer in range(0, len(parameters), 2):
+            value = activations[-1] @ parameters[layer] + parameters[layer + 1]
+            activations.append(np.maximum(value, 0.0) if layer + 2 < len(parameters) else value)
+        return activations
+
+    labels = np.concatenate([np.zeros((BATCH, 1), np.float32), np.ones((BATCH, 1), np.float32)])
+    for step in range(1, steps + 1):
+        activations = forward(np.concatenate([draw(rng, people_train, BATCH), draw(rng, [game_train], BATCH)]))
+        # Kept in the range of exp: beyond it a window is as good as certain.
+        odds = np.exp(np.clip(-activations[-1], -LOGIT_LIMIT, LOGIT_LIMIT))
+        gradient = (1.0 / (1.0 + odds) - labels) / len(labels)
+        for layer in range(len(parameters) - 2, -1, -2):
+            inputs = activations[layer // 2]
+            changes = (inputs.T @ gradient + WEIGHT_DECAY * parameters[layer], gradient.sum(0))
+            if layer > 0:
+                gradient = (gradient @ parameters[layer].T) * (inputs > 0.0)
+            # Adam.
+            for index, change in zip((layer, layer + 1), changes):
+                first[index] = MOMENTUM * first[index] + (1.0 - MOMENTUM) * change
+                second[index] = SQUARE_MOMENTUM * second[index] + (1.0 - SQUARE_MOMENTUM) * change * change
+                rate = first[index] / (1.0 - MOMENTUM ** step)
+                scale = np.sqrt(second[index] / (1.0 - SQUARE_MOMENTUM ** step)) + 1e-8
+                parameters[index] -= LEARNING_RATE * rate / scale
+
+    def scores(part):
+        return forward(part.reshape(len(part), -1))[-1][:, 0]
+
+    return np.concatenate([scores(kind) for kind in people_score]), scores(game_score)
+
+
+def score_game(people, game_rows, seed=0, steps=None):
+    """How well the bots of one game are told from the People of its map, by each of GROUPS."""
+    if len(game_rows):
+        game_rows = game_rows[game_rows['time'] >= game_rows['time'].min() + GAME_START_SECONDS]
+    train, score = split_game(game_rows)
+    result = {}
+    for name, columns in GROUPS.items():
+        game_train, game_score = windows(train, columns), windows(score, columns)
+        if not len(game_train) or not len(game_score):
+            raise ValueError('too short a game to score')
+        people_score = people.windows(columns, 1)
+        # As many of each kind, chosen from the one with more.
+        count = min(map(len, people_score))
+        rng = np.random.default_rng(seed)
+        people_score = [kind[np.sort(rng.permutation(len(kind))[:count])] for kind in people_score]
+        result[name] = area(*fit_and_score(people.windows(columns, 0), game_train, people_score, game_score, seed,
+                                           STEPS if steps is None else steps))
+    return result
+
+
+def read_people(path):
+    """A people.json file, checked."""
+    path = Path(path)
+    try:
+        document = json.loads(path.read_text(encoding='utf-8'))
+        if document['version'] != PEOPLE_VERSION:
+            raise ValueError(f'version {document["version"]}, this tool reads {PEOPLE_VERSION}')
+        maps = {map_name.lower(): {kind: [path.parent / entry['bbplay'] for entry in kinds[kind]] for kind in KINDS}
+                for map_name, kinds in document['maps'].items()}
+        return {'digest': document['digest'], 'maps': maps}
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ValueError(f'{path}: not a list of people: {error!r}') from error
+
+
+def load_people(people, map_name):
+    """The People of one map of a read_people() list."""
+    if map_name not in people['maps']:
+        raise ValueError(f'no people to compare with on {map_name}')
+    kinds = []
+    for kind in KINDS:
+        files = []
+        for path in people['maps'][map_name][kind]:
+            recorded, rows = read_play(path)
+            if recorded != map_name:
+                raise ValueError(f'{path}: recorded on {recorded}, not on {map_name}')
+            files.append(rows)
+        kinds.append(files)
+    return People(*kinds)
+
+
+def summary(values):
+    """The mean of single games' scores and two standard errors of it, None for the error of one game."""
+    count = len(values)
+    error = 2.0 * float(np.std(values, ddof=1)) / math.sqrt(count) if count > 1 else None
+    return {'mean': float(np.mean(values)), 'error': error}
+
+
+def score_games(people, paths, log=None):
+    """Score play files against a read_people() list: every game, and mean and two standard errors by map and overall.
+
+    Overall every map counts alike, and the error is that of the maps' means: how maps differ is no part of it.
+    """
+    games = []
+    loaded = {}
+    for path in paths:
+        map_name, rows = read_play(path)
+        if map_name not in loaded:
+            loaded[map_name] = load_people(people, map_name)
+        try:
+            scores = score_game(loaded[map_name], rows)
+        except ValueError as error:
+            raise ValueError(f'{path}: {map_name}: {error}') from error
+        games.append({'play': str(path), 'map': map_name, **scores})
+        if log is not None:
+            log(f'{path}: ' + ', '.join(f'{name} {scores[name]:.3f}' for name in GROUPS))
+    maps = {}
+    for map_name in sorted(loaded):
+        played = [game for game in games if game['map'] == map_name]
+        maps[map_name] = {'games': len(played),
+                          **{name: summary([game[name] for game in played]) for name in GROUPS}}
+    overall = {'games': len(games)}
+    for name in GROUPS:
+        errors = [scores[name]['error'] for scores in maps.values()]
+        overall[name] = {
+            'mean': float(np.mean([scores[name]['mean'] for scores in maps.values()])),
+            'error': None if None in errors else math.sqrt(sum(error ** 2 for error in errors)) / len(errors),
+        }
+    return {'games': games, 'maps': maps, 'overall': overall}
+
+
+def print_table(result):
+    print(f'{"":16}{"games":>5}' + ''.join(f'{name:>18}' for name in GROUPS))
+    for map_name, scores in [*result['maps'].items(), ('overall', result['overall'])]:
+        line = f'{map_name:16}{scores["games"]:5}'
+        for name in GROUPS:
+            error = scores[name]['error']
+            cell = f'{scores[name]["mean"]:.3f} +- ' + ('?' if error is None else f'{error:.3f}')
+            line += f'{cell:>18}'
+        print(line)
+    print('0.5: not told from people, 1: always told. +-: two standard errors, from the spread between games')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--people', required=True, help='the people of each map (people.json)')
+    parser.add_argument('--json', help='also write the scores to this file')
+    parser.add_argument('games', nargs='+', help='play records of bots, a game each')
+    arguments = parser.parse_args(argv)
+    if np is None:
+        print('error: numpy is not installed', file=sys.stderr)
+        return 1
+    try:
+        people = read_people(arguments.people)
+        result = score_games(people, arguments.games, log=lambda line: print(line, flush=True))
+        if arguments.json:
+            Path(arguments.json).write_text(json.dumps({'people': people['digest'], **result}, indent=2) + '\n',
+                                            encoding='utf-8')
+    except (OSError, ValueError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 1
+    print_table(result)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

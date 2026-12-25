@@ -38,6 +38,7 @@ set(CSE_BOTBRAIN_DEMO_SOURCES
   "${CSE_SDK_DIR}/botbrain/demo/demo_file.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/map_files.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/message_parser.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/play_set.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/snapshot_builder.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/snapshot_file.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/team_set.cpp"
