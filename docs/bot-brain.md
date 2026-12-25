@@ -1213,16 +1213,16 @@ holds a grenade. That is where bots looked at the sky and turned all the way
 round: 3.1 per cent of that time so far up or down (players 1.0 to 1.3), and 69
 of the 96 turns of 270 degrees within a second that the policy made in 558
 bot-minutes.
-Two runs of 20 iterations resumed from the deployed policy, one with these costs
+Two runs of 20 iterations resumed from the policy deployed then, one with these costs
 and the stricter crosshair reward, one with neither. Over eight games each on
 de_dust2, about 1,000 bot-minutes, bots turned 270 degrees within a second 0.074
 times a minute with them, 0.227 without and 0.200 before training (players 0.04
 to 0.08), and looked that far up or down 1.96, 3.39 and 2.69 per cent of that time.
-The policy won 53 per cent of 112 rounds against the deployed one. The stricter
+The policy won 53 per cent of 112 rounds against the one it started from. The stricter
 crosshair reward did not do its work: first sights of an unknown enemy within 5
 degrees stayed at 21 to 22 per cent in all three (players 33 to 42), and those of a
-known one fell from 46 to 40 per cent in both runs. The deployed policy is still
-the one from before these runs.
+known one fell from 46 to 40 per cent in both runs. The policy trained with these
+costs is the one deployed now.
 
 The rules that move a bot are what a spectator sees most: two-second windows
 in which a rule moved the bot told it from players with an AUC of 0.90,
