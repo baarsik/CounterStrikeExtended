@@ -17,6 +17,7 @@ typedef struct bb_world bb_world;
 typedef struct bb_model bb_model;
 typedef struct bb_bot bb_bot;
 typedef struct bb_recorder bb_recorder;
+typedef struct bb_play_record bb_play_record;
 typedef struct bb_coordinator bb_coordinator;
 typedef struct bb_route bb_route;
 
@@ -308,6 +309,20 @@ uint32_t bb_bot_decisions(const bb_bot *bot);
 // Produces the bot's next command. On failure out_command is left unchanged,
 // and the host should run its fallback command.
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command);
+
+// Play records write what players did, as a spectator would see it, to a play
+// file, from which bots are told from people; path is created or replaced, and
+// its layout is in play_record.h. They need a world with map data and change
+// nothing of how bots play. Destroy every play record before its world.
+bb_result bb_play_record_create(bb_world *world, const char *path, bb_play_record **out_record);
+void bb_play_record_destroy(bb_play_record *record);
+// Adds the command the game ran for snapshot.self, after every rule of the
+// host; call it for each command, also while the player is dead. Its view is
+// the command's, whatever the snapshot has. Recording stops, without an error,
+// at the first write that fails. BB_INVALID_ARGUMENT, with nothing recorded, for
+// null arguments, a snapshot or command with values that are not finite, and a
+// self that is no player's entity index (1 to 32).
+bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot, const bb_command *command);
 
 // Coordinators send the players of one team (BB_TEAM_TERRORIST or
 // BB_TEAM_CT) where a team of players would go: what the team's players see

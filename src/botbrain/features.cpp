@@ -195,11 +195,11 @@ void AnglesTowards(const Vec3 &from, const Vec3 &to, float &yaw, float &pitch) {
 
 // Whether a sight line from eye reaches the head, chest or knees of a player
 // at origin. Without map data every player that no smoke hides counts as visible.
-bool CanSee(const World &world, const Vec3 &eye, const Vec3 &origin, bool ducking) {
+bool CanSee(const World &world, const Vec3 &eye, const Vec3 &origin, bool ducking, bool throughSmoke = false) {
     const Vec3 points[] = { origin + Vec3(0.0f, 0.0f, ViewHeight(ducking)), origin,
         origin - Vec3(0.0f, 0.0f, HalfHeight(ducking) * 0.5f) };
     for (const Vec3 &point : points) {
-        if (SightLine(world, eye, point)) {
+        if (SightLine(world, eye, point, throughSmoke)) {
             return true;
         }
     }
@@ -623,8 +623,9 @@ bool Blinded(const bb_player_state &player) {
     return (player.flags & BB_PLAYER_BLIND) != 0;
 }
 
-bool SightLine(const World &world, const Vec3 &from, const Vec3 &to) {
-    return !world.Smoke().Blocks(from, to) && (!world.HasMapData() || world.Map().LineOfSight(from, to));
+bool SightLine(const World &world, const Vec3 &from, const Vec3 &to, bool throughSmoke) {
+    return (throughSmoke || !world.Smoke().Blocks(from, to))
+        && (!world.HasMapData() || world.Map().LineOfSight(from, to));
 }
 
 bool BulletReaches(const World &world, const Vec3 &from, const Vec3 &to, int weaponId) {
@@ -1106,7 +1107,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         sighting.entity = player.entity_index;
 
         const Vec3 head = playerOrigin + Vec3(0.0f, 0.0f, ViewHeight(playerDucking));
-        sighting.visible = !blind && CanSee(world, eye, playerOrigin, playerDucking);
+        sighting.visible = !blind && CanSee(world, eye, playerOrigin, playerDucking, m_throughSmoke);
 
         float aimYaw = 0.0f;
         float aimPitch = 0.0f;
@@ -1320,7 +1321,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             out.Put(Clamp(pitchError / FineAimDegrees, 1.0f));
             out.Put(std::min(Length(place.point - eye) / DistanceScale, MaxDistanceFeature));
             out.Put(Clamp((place.point.z - eye.z) / VerticalProbe, MaxVerticalFeature));
-            out.PutFlag(!blind && SightLine(world, eye, place.point));
+            out.PutFlag(!blind && SightLine(world, eye, place.point, m_throughSmoke));
         }
     } else {
         out.Skip(ThreatFeatures);

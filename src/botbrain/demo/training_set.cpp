@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "half.h"
+#include "play_record.h"
 #include "world.h"
 
 namespace cse::botbrain::demo {
@@ -19,20 +20,6 @@ constexpr std::size_t FlushThresholdBytes = 1 << 20;
 constexpr float MaxWindowDecisions = 3.0f;
 // View rates beyond this are server-set view changes, not a player turning.
 constexpr float MaxLabelRate = 5000.0f;
-// The recorder moving faster than this, beyond a margin, was teleported (a
-// round restart moves survivors to the spawns without killing them).
-constexpr float MaxTravelSpeed = 2000.0f;
-constexpr float TeleportMargin = 64.0f;
-
-// Whether the recording breaks between two usable frames: the command or
-// server clock steps back or skips, or the recorder was teleported. An
-// episode, and the stretch its intents look ahead in, ends there.
-bool Breaks(float commandTime, float lastCommandTime, float serverTime, float lastServerTime, const Vec3 &origin,
-    const Vec3 &lastOrigin) {
-    return commandTime < lastCommandTime || commandTime - lastCommandTime > MaxObservationGap
-        || serverTime < lastServerTime || serverTime - lastServerTime > MaxObservationGap
-        || Length(origin - lastOrigin) > MaxTravelSpeed * (serverTime - lastServerTime) + TeleportMargin;
-}
 
 void PutU8(std::vector<std::uint8_t> &out, std::uint8_t value) {
     out.push_back(value);

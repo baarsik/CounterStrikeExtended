@@ -121,6 +121,8 @@ constexpr int PlayerSlotFeatures = 18 + WeaponCategoryCount;
 constexpr int PlayerPresentFeature = 0;
 // A player slot's flag that the player is in the bot's line of sight now.
 constexpr int PlayerVisibleFeature = 1;
+// A player slot's flag that the player is also in the view the game draws.
+constexpr int PlayerInViewFeature = 2;
 // A player slot's time since the player was last in sight, as a share of
 // how long sightings are remembered.
 constexpr int PlayerAgeFeature = 3;
@@ -129,6 +131,9 @@ constexpr int PlayerDistanceFeature = 7;
 // A player slot's yaw and pitch from the crosshair to the player's head.
 constexpr int PlayerAimYawFeature = 8;
 constexpr int PlayerAimPitchFeature = 9;
+// The same within a few degrees of the crosshair, at a finer scale.
+constexpr int PlayerFineYawFeature = 10;
+constexpr int PlayerFinePitchFeature = 11;
 // A player slot's velocity forward and to the left of the bot's view.
 constexpr int PlayerVelocityForwardFeature = 12;
 constexpr int PlayerVelocityLeftFeature = 13;
@@ -212,8 +217,9 @@ Vec3 EyePosition(const bb_player_state &player);
 // Whether a flash has blinded player, who then sees nobody.
 bool Blinded(const bb_player_state &player);
 // Whether neither the map nor smoke is between two points; without map data
-// only smoke counts. Every sight of a player follows this and Blinded.
-bool SightLine(const World &world, const Vec3 &from, const Vec3 &to);
+// only smoke counts. Every sight of a player follows this and Blinded, but for
+// an observer that looks through smoke.
+bool SightLine(const World &world, const Vec3 &from, const Vec3 &to, bool throughSmoke = false);
 
 // Whether snapshot.self has a sight line to the live player with this entity index.
 bool SeesPlayer(const World &world, const bb_snapshot &snapshot, int entity);
@@ -255,6 +261,14 @@ void AimTowards(const bb_player_state &player, const Vec3 &target, float &yaw, f
 // one Observer must see every decision of one life, in order.
 class Observer {
 public:
+    Observer() = default;
+
+    // With throughSmoke it sees as if the world held no smoke, for records in
+    // which bots must see what recordings of people, which hold none, show.
+    explicit Observer(bool throughSmoke) : m_throughSmoke(throughSmoke) {
+    }
+
+    // Forgets everything but how it was created.
     void Reset();
 
     // Features for snapshot.self. previous is the action decided at the last
@@ -305,6 +319,7 @@ private:
     Vec3 EstimateVelocity(Track &track, const Vec3 &origin, float time);
 
     static constexpr int TrackCount = 33;   // entity indices 0..32
+    bool m_throughSmoke = false;
     std::array<Track, TrackCount> m_tracks {};
     // The enemy the bot fights, 0 for none, and when it last saw it.
     int m_focus = 0;

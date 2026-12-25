@@ -1,0 +1,617 @@
+// Checks of the play record: which rows a player's commands give, on the
+// synthetic room of map_fixture.h, and the file they are written to.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "features.h"
+#include "little_endian.h"
+#include "map_fixture.h"
+#include "play_record.h"
+#include "team.h"
+#include "world.h"
+
+namespace {
+
+using namespace cse::botbrain;
+using namespace botbrain_fixture;
+
+int g_failures = 0;
+
+void Check(bool condition, const char *expression, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "play_record_tests.cpp:%d: check failed: %s\n", line, expression);
+        g_failures++;
+    }
+}
+
+#define CHECK(expression) Check((expression), #expression, __LINE__)
+
+bool Near(float value, float expected, float tolerance = 0.01f) {
+    return std::fabs(value - expected) <= tolerance;
+}
+
+constexpr int SelfEntity = 1;
+constexpr int EnemyEntity = 2;
+constexpr float PlayerZ = 36.0f;
+constexpr std::uint32_t Standing = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+constexpr std::uint16_t InAttack = 1u << 0;
+constexpr float AttackBit = 1.0f;
+constexpr float RunMove = 250.0f;
+
+constexpr float StartTime = 100.0f;
+constexpr double CommandSeconds = 0.01;
+
+float TimeOf(int index) {
+    return static_cast<float>(static_cast<double>(StartTime) + CommandSeconds * index);
+}
+
+bb_player_state Player(int entity, int team, float x, float y) {
+    bb_player_state player {};
+    player.entity_index = entity;
+    player.team = team;
+    player.flags = Standing;
+    player.origin = bb_vec3 { x, y, PlayerZ };
+    player.health = 100.0f;
+    player.weapon_id = 28;   // ak47
+    player.weapon_clip = 15;
+    return player;
+}
+
+bb_snapshot Snapshot(float time, const std::vector<bb_player_state> &players) {
+    bb_snapshot snapshot {};
+    snapshot.time = time;
+    snapshot.players = players.data();
+    snapshot.player_count = static_cast<std::uint32_t>(players.size());
+    snapshot.self = 0;
+    return snapshot;
+}
+
+bool LoadRoom(World &world) {
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap();
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    return world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error);
+}
+
+// One player's commands, 10 ms apart, and the rows they give. The player,
+// players[0], goes along the x axis at speed.
+struct Play {
+    explicit Play(const World &owner, float x = -400.0f, float y = -200.0f)
+        : world(owner), players({ Player(SelfEntity, BB_TEAM_TERRORIST, x, y) }) {
+    }
+
+    void Send(float commandTime, float serverTime, std::uint8_t earlierButtons = 0) {
+        PlayRow row;
+        if (track.Add(world, Snapshot(serverTime, players), command, commandTime, earlierButtons, row)) {
+            rows.push_back(row);
+        }
+    }
+
+    // The next command, before which the player moved on.
+    void Step(std::uint8_t earlierButtons = 0) {
+        players[0].origin.x += speed * static_cast<float>(CommandSeconds);
+        players[0].velocity.x = speed;
+        Send(TimeOf(index), TimeOf(index + serverAhead), earlierButtons);
+        index++;
+    }
+
+    void Steps(int count) {
+        for (int step = 0; step < count; step++) {
+            Step();
+        }
+    }
+
+    const World &world;
+    PlayTrack track;
+    std::vector<bb_player_state> players;
+    bb_command command {};
+    float speed = 100.0f;
+    int index = 0;
+    int serverAhead = 0;         // of the command clock, in commands
+    std::vector<PlayRow> rows;
+};
+
+void TestSpacing(const World &world) {
+    constexpr int Commands = 1000;
+    constexpr int ExpectedRows = 232;
+    constexpr float ClosestRows = 0.03f;
+    constexpr float FarthestRows = 0.06f;
+    constexpr float StartX = -450.0f;
+    Play play(world, StartX);
+    play.speed = 90.0f;
+    play.Steps(Commands);
+    CHECK(std::abs(static_cast<int>(play.rows.size()) - ExpectedRows) <= 1);
+    for (std::size_t index = 0; index < play.rows.size(); index++) {
+        const PlayRow &row = play.rows[index];
+        CHECK(row.entity == static_cast<float>(SelfEntity));
+        CHECK(row.episode == 0.0f);
+        // A row holds where the player was as it began.
+        const float commands = (row.time - StartTime) / static_cast<float>(CommandSeconds) + 1.0f;
+        CHECK(Near(row.x, StartX + play.speed * static_cast<float>(CommandSeconds) * commands, 0.05f));
+        CHECK(index == 0 || row.time - play.rows[index - 1].time >= ClosestRows);
+        CHECK(index == 0 || row.time - play.rows[index - 1].time <= FarthestRows);
+    }
+}
+
+void TestRates(const World &world) {
+    // Over the seam at 180 degrees, the short way round.
+    constexpr int StepsBefore = 50;
+    Play play(world);
+    play.command.view_angles = bb_vec3 { 10.0f, 170.0f, 0.0f };
+    play.Steps(StepsBefore);
+    play.command.view_angles = bb_vec3 { 5.0f, -170.0f, 0.0f };
+    play.Steps(StepsBefore);
+    int turns = 0;
+    for (std::size_t index = 0; index + 1 < play.rows.size(); index++) {
+        const PlayRow &row = play.rows[index];
+        const float seconds = play.rows[index + 1].time - row.time;
+        if (row.yawRate != 0.0f) {
+            turns++;
+            CHECK(Near(row.yawRate * seconds, 20.0f));
+            CHECK(Near(row.pitchRate * seconds, -5.0f));
+            CHECK(row.pitch == 10.0f);
+        }
+    }
+
+    CHECK(turns == 1);
+
+    // An even turn on the player's clock stays even although packets arrive
+    // unevenly.
+    constexpr float TurnRate = 90.0f;
+    constexpr float JitterSeconds[] = { -0.008f, 0.0f, 0.008f, 0.005f, 0.0f, -0.004f };
+    constexpr int JitterCount = static_cast<int>(sizeof(JitterSeconds) / sizeof(JitterSeconds[0]));
+    constexpr int Commands = 300;
+    Play turning(world);
+    for (int index = 0; index < Commands; index++) {
+        turning.players[0].origin.x += 1.0f;
+        turning.command.view_angles.y = TurnRate * static_cast<float>(CommandSeconds * index);
+        turning.Send(TimeOf(index), TimeOf(index) + JitterSeconds[index % JitterCount]);
+    }
+
+    CHECK(turning.rows.size() > 60);
+    float shortest = std::numeric_limits<float>::max();
+    float longest = 0.0f;
+    for (std::size_t index = 0; index < turning.rows.size(); index++) {
+        CHECK(Near(turning.rows[index].yawRate, TurnRate, 0.5f));
+        CHECK(turning.rows[index].episode == 0.0f);
+        if (index > 0) {
+            const float gap = turning.rows[index].time - turning.rows[index - 1].time;
+            shortest = std::min(shortest, gap);
+            longest = std::max(longest, gap);
+        }
+    }
+
+    // The time column is the server's, jitter and all.
+    CHECK(shortest < 0.035f && longest > 0.055f);
+}
+
+void TestStance(const World &world) {
+    // Speeds are along the view the command turned to, not the one the
+    // snapshot still holds.
+    Play play(world);
+    play.command.view_angles.y = 90.0f;
+    play.players[0].velocity.z = -30.0f;
+    play.players[0].flags = BB_PLAYER_ALIVE | BB_PLAYER_DUCKING;
+    play.Steps(20);
+    CHECK(!play.rows.empty());
+    for (const PlayRow &row : play.rows) {
+        CHECK(Near(row.velForward, 0.0f));
+        CHECK(Near(row.velLeft, -play.speed));
+        CHECK(row.velUp == -30.0f);
+        CHECK(Near(row.speed, play.speed));
+        CHECK(row.onGround == 0.0f);
+        CHECK(row.ducking == 1.0f);
+    }
+}
+
+void TestKeys(const World &world) {
+    constexpr int StepsHeld = 50;
+    constexpr float WalkMove = 120.0f;
+    Play play(world);
+    play.command.forward_move = RunMove;
+    play.command.side_move = -RunMove;
+    play.Steps(StepsHeld);
+    const float released = TimeOf(play.index);
+    play.command.forward_move = 0.0f;
+    play.command.side_move = WalkMove;
+    play.Steps(StepsHeld);
+    CHECK(play.rows.size() > 20);
+    for (std::size_t index = 0; index + 1 < play.rows.size(); index++) {
+        const PlayRow &row = play.rows[index];
+        const bool held = play.rows[index + 1].time < released;
+        CHECK(row.forward == (held ? 1.0f : 0.0f));
+        CHECK(row.side == (held ? -1.0f : 1.0f));
+        CHECK(row.walk == (held ? 0.0f : 1.0f));
+        CHECK(row.buttons == 0.0f);
+    }
+
+    // A press of one command is in the row it falls into and in no other,
+    // wherever in the row it falls, also when only its buttons are passed on.
+    constexpr int FirstPress = 40;
+    constexpr int Presses = 10;
+    for (int press = FirstPress; press < FirstPress + Presses; press++) {
+        for (const bool earlier : { false, true }) {
+            Play pressing(world);
+            for (int index = 0; index < 2 * StepsHeld; index++) {
+                const bool pressed = index == press;
+                pressing.command.buttons = pressed && !earlier ? InAttack : 0;
+                pressing.Step(static_cast<std::uint8_t>(pressed && earlier ? 1u << ActionAttack : 0u));
+            }
+
+            int found = 0;
+            for (std::size_t index = 0; index + 1 < pressing.rows.size(); index++) {
+                const PlayRow &row = pressing.rows[index];
+                if (row.buttons != 0.0f) {
+                    found++;
+                    CHECK(row.buttons == AttackBit);
+                    CHECK(row.time < TimeOf(press) && TimeOf(press) <= pressing.rows[index + 1].time);
+                }
+            }
+
+            CHECK(found == 1);
+        }
+    }
+}
+
+void TestFreeze(const World &world) {
+    constexpr int FreezeCommands = 300;
+    constexpr int DropCommands = 20;
+    constexpr float DropHeight = 4.0f;
+    constexpr int CrouchBegin = 100;
+    constexpr int CrouchEnd = 150;
+    constexpr float CrouchDrop = StandingHalfHeight - DuckingHalfHeight;
+    Play play(world);
+    const float startX = play.players[0].origin.x;
+    play.speed = 0.0f;
+    for (int index = 0; index < FreezeCommands; index++) {
+        const float fallen = std::min(static_cast<float>(index) / static_cast<float>(DropCommands), 1.0f);
+        const bool crouched = index >= CrouchBegin && index < CrouchEnd;
+        play.players[0].origin.z = PlayerZ + DropHeight * (1.0f - fallen) - (crouched ? CrouchDrop : 0.0f);
+        play.players[0].flags = Standing | (crouched ? BB_PLAYER_DUCKING : 0u);
+        play.command.view_angles.y = static_cast<float>(index % 90);
+        play.Step();
+    }
+
+    CHECK(play.rows.empty());
+
+    play.speed = 20.0f;
+    play.Steps(FreezeCommands);
+    CHECK(play.rows.size() > 60);
+    for (const PlayRow &row : play.rows) {
+        CHECK(row.x - startX > 1.0f);
+    }
+
+    // Once on its way a player that stands still is recorded, also where it
+    // began.
+    const std::size_t moving = play.rows.size();
+    play.players[0].origin.x = startX;
+    play.speed = 0.0f;
+    play.Steps(FreezeCommands);
+    CHECK(play.rows.size() > moving + 60);
+    CHECK(play.rows.back().x == startX);
+}
+
+void TestEpisodes(const World &world) {
+    constexpr int StepsBetween = 60;
+    // Less than a teleport's margin makes up for, and more than the longest gap.
+    constexpr int StepBack = 3;
+    constexpr int Gap = 30;
+    // What ends the first episode; each gives no row of its own.
+    const std::function<void(Play &)> events[] = {
+        // Death.
+        [](Play &play) {
+            play.players[0].flags = 0;
+            play.Step();
+            play.players[0].flags = Standing;
+        },
+        // A move to a spawn.
+        [](Play &play) {
+            play.players[0].origin.x += 1000.0f;
+            play.speed = -play.speed;
+            play.Step();
+        },
+        // Both clocks going back, and each alone.
+        [](Play &play) {
+            play.index -= StepsBetween / 2;
+            play.Step();
+        },
+        [](Play &play) {
+            play.index -= StepBack;
+            play.serverAhead = StepBack;
+            play.Step();
+        },
+        [](Play &play) {
+            play.serverAhead = -StepBack;
+            play.Step();
+        },
+        // A gap on either.
+        [](Play &play) {
+            play.index += Gap;
+            play.serverAhead = -Gap;
+            play.Step();
+        },
+        [](Play &play) {
+            play.serverAhead = Gap;
+            play.Step();
+        },
+        // Another team.
+        [](Play &play) {
+            play.players[0].team = BB_TEAM_CT;
+            play.Step();
+        },
+    };
+    for (const auto &event : events) {
+        Play play(world, -500.0f);
+        play.Steps(StepsBetween);
+        const std::size_t before = play.rows.size();
+        CHECK(before > 10);
+        // A row across the event would hold this turn.
+        play.command.view_angles.y = 90.0f;
+        event(play);
+        CHECK(play.rows.size() == before);
+        play.Steps(StepsBetween);
+        CHECK(play.rows.size() > before + 10);
+        for (std::size_t index = 0; index < play.rows.size(); index++) {
+            CHECK(play.rows[index].episode == (index < before ? 0.0f : 1.0f));
+            CHECK(play.rows[index].yawRate == 0.0f);
+        }
+    }
+}
+
+constexpr float TurnedYaw = 30.0f;
+
+// The rows of a player that walks in sight of an enemy, with more flags of its
+// own. Its command turned the view; the snapshot has it straight ahead.
+std::vector<PlayRow> RowsBeforeEnemy(const World &world, std::uint32_t flags) {
+    Play play(world, -400.0f, 0.0f);
+    play.players[0].flags |= flags;
+    play.command.view_angles.y = TurnedYaw;
+    play.players.push_back(Player(EnemyEntity, BB_TEAM_CT, -200.0f, 200.0f));
+    play.Steps(30);
+    return play.rows;
+}
+
+bool SameRows(const std::vector<PlayRow> &left, const std::vector<PlayRow> &right) {
+    return left.size() == right.size() && std::memcmp(left.data(), right.data(), left.size() * sizeof(PlayRow)) == 0;
+}
+
+std::vector<std::uint8_t> ReadFile(const std::string &path) {
+    std::vector<std::uint8_t> bytes;
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    CHECK(file != nullptr);
+    if (file == nullptr) {
+        return bytes;
+    }
+
+    for (int byte = std::fgetc(file); byte != EOF; byte = std::fgetc(file)) {
+        bytes.push_back(static_cast<std::uint8_t>(byte));
+    }
+
+    std::fclose(file);
+    return bytes;
+}
+
+// The layout as written down, not as the library's constants have it.
+constexpr std::size_t HeaderBytes = 128;
+constexpr std::size_t Columns = 27;
+constexpr std::size_t RowBytes = Columns * 4;
+
+float Column(const std::vector<std::uint8_t> &file, std::size_t row, std::size_t column) {
+    return ReadF32(file.data() + HeaderBytes + row * RowBytes + column * 4);
+}
+
+constexpr std::size_t EntityColumn = 1;
+constexpr std::size_t EnemyVisibleColumn = 19;
+constexpr std::size_t EnemyDistanceColumn = 25;
+
+bb_world *CreateRoom() {
+    const std::vector<std::uint8_t> bsp = RoomMap();
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    bb_world_desc desc {};
+    desc.map_name = "room";
+    desc.bsp_data = bsp.data();
+    desc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+    desc.nav_data = nav.data();
+    desc.nav_size = static_cast<std::uint32_t>(nav.size());
+    bb_world *world = nullptr;
+    CHECK(bb_world_create(&desc, &world) == BB_OK);
+    return world;
+}
+
+void TestUnseen(const std::string &directory) {
+    // Neither smoke nor a flash changes what is recorded.
+    World world("room");
+    CHECK(LoadRoom(world));
+    const std::vector<PlayRow> clear = RowsBeforeEnemy(world, 0);
+    CHECK(!clear.empty());
+    for (const PlayRow &row : clear) {
+        CHECK(row.enemyVisible == 1.0f && row.enemyInView == 1.0f);
+        // Half a turn is 1, as is ten degrees for the fine angles.
+        const float yaw = std::atan2(200.0f, -200.0f - row.x) * 57.29578f - TurnedYaw;
+        CHECK(Near(row.enemyYaw, yaw / 180.0f, 0.001f) && row.enemyFineYaw == 1.0f);
+        CHECK(Near(row.enemyPitch, 0.0f) && Near(row.enemyFinePitch, 0.0f));
+        CHECK(Near(row.enemyDistance, std::hypot(200.0f, -200.0f - row.x) / 1024.0f, 0.001f));
+    }
+
+    CHECK(SameRows(RowsBeforeEnemy(world, BB_PLAYER_BLIND), clear));
+    const bb_smoke cloud = { { -300.0f, 100.0f, 0.0f }, 115.0f };
+    CHECK(world.Smoke().Set(&cloud, 1));
+    const std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f),
+        Player(EnemyEntity, BB_TEAM_CT, -200.0f, 200.0f) };
+    CHECK(!SeesPlayer(world, Snapshot(StartTime, players), EnemyEntity));
+    CHECK(SameRows(RowsBeforeEnemy(world, 0), clear));
+    world.Smoke().Clear();
+
+    // Behind the pillar stands an enemy that a teammate sees and calls out.
+    constexpr int Commands = 60;
+    std::vector<bb_player_state> team = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f),
+        Player(EnemyEntity, BB_TEAM_CT, 200.0f, 0.0f),
+        Player(EnemyEntity + 1, BB_TEAM_TERRORIST, 200.0f, 200.0f) };
+    team[2].view_angles.y = -90.0f;
+    const auto count = static_cast<std::uint32_t>(team.size());
+    bb_round_state round {};
+    round.time_remaining = 5.0f;
+    TeamMemory memory(BB_TEAM_TERRORIST);
+    memory.Update(world, team.data(), count, round, StartTime - 2.0f);
+    round.time_remaining = 115.0f;
+    memory.Update(world, team.data(), count, round, StartTime - 1.0f);
+    std::vector<Callout> callouts;
+    memory.Callouts(callouts);
+    CHECK(callouts.size() == 1);
+
+    const std::string path = directory + "/play_record_unseen.bbplay";
+    bb_world *room = CreateRoom();
+    bb_coordinator *coordinator = nullptr;
+    CHECK(bb_coordinator_create(room, nullptr, 0, BB_TEAM_TERRORIST, 1, &coordinator) == BB_OK);
+    bb_play_record *record = nullptr;
+    CHECK(bb_play_record_create(room, path.c_str(), &record) == BB_OK);
+    round.time_remaining = 5.0f;
+    bb_coordinator_update(coordinator, team.data(), count, &round, StartTime - 1.0f);
+    round.time_remaining = 115.0f;
+    const bb_command command {};
+    for (int index = 0; index < Commands; index++) {
+        team[0].origin.x += 1.0f;
+        bb_coordinator_update(coordinator, team.data(), count, &round, TimeOf(index));
+        bb_snapshot snapshot = Snapshot(TimeOf(index), team);
+        snapshot.team = coordinator;
+        CHECK(bb_play_record_add(record, &snapshot, &command) == BB_OK);
+    }
+
+    bb_play_record_destroy(record);
+    bb_coordinator_destroy(coordinator);
+    bb_world_destroy(room);
+    const std::vector<std::uint8_t> file = ReadFile(path);
+    const std::size_t rows = (file.size() - HeaderBytes) / RowBytes;
+    CHECK(rows > 10);
+    for (std::size_t row = 0; row < rows; row++) {
+        CHECK(Column(file, row, EnemyVisibleColumn) == 0.0f);
+        CHECK(Column(file, row, EnemyDistanceColumn) == 0.0f);
+    }
+}
+
+void TestFile(const std::string &directory) {
+    const std::string path = directory + "/play_record_tests.bbplay";
+    bb_world *world = CreateRoom();
+    bb_play_record *record = nullptr;
+    CHECK(bb_play_record_create(nullptr, path.c_str(), &record) == BB_INVALID_ARGUMENT);
+    CHECK(bb_play_record_create(world, nullptr, &record) == BB_INVALID_ARGUMENT);
+    CHECK(bb_play_record_create(world, path.c_str(), nullptr) == BB_INVALID_ARGUMENT);
+    CHECK(bb_play_record_create(world, (directory + "/missing/x.bbplay").c_str(), &record) == BB_INVALID_ARGUMENT);
+    CHECK(record == nullptr);
+    bb_play_record_destroy(nullptr);
+    CHECK(bb_play_record_create(world, path.c_str(), &record) == BB_OK);
+
+    // Two players that take turns, as in a game.
+    constexpr int OtherEntity = 32;
+    constexpr int Commands = 100;
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f),
+        Player(OtherEntity, BB_TEAM_TERRORIST, -400.0f, -300.0f) };
+    bb_command command {};
+    command.view_angles.x = 12.0f;
+    command.forward_move = RunMove;
+    command.buttons = InAttack;
+    bb_snapshot snapshot = Snapshot(StartTime, players);
+    CHECK(bb_play_record_add(nullptr, &snapshot, &command) == BB_INVALID_ARGUMENT);
+    CHECK(bb_play_record_add(record, nullptr, &command) == BB_INVALID_ARGUMENT);
+    CHECK(bb_play_record_add(record, &snapshot, nullptr) == BB_INVALID_ARGUMENT);
+    snapshot.time = std::numeric_limits<float>::quiet_NaN();
+    CHECK(bb_play_record_add(record, &snapshot, &command) == BB_INVALID_ARGUMENT);
+    snapshot.time = StartTime;
+    for (const int entity : { -1, 0, OtherEntity + 1 }) {
+        players[0].entity_index = entity;
+        CHECK(bb_play_record_add(record, &snapshot, &command) == BB_INVALID_ARGUMENT);
+    }
+
+    players[0].entity_index = SelfEntity;
+    for (int index = 0; index < Commands; index++) {
+        for (std::uint32_t self = 0; self < players.size(); self++) {
+            players[self].origin.x += 2.0f;
+            players[self].velocity = bb_vec3 { 200.0f, 0.0f, 0.0f };
+            snapshot = Snapshot(TimeOf(index), players);
+            snapshot.self = self;
+            CHECK(bb_play_record_add(record, &snapshot, &command) == BB_OK);
+        }
+    }
+
+    // The dead give nothing, and no error.
+    players[0].flags = 0;
+    snapshot = Snapshot(TimeOf(Commands), players);
+    CHECK(bb_play_record_add(record, &snapshot, &command) == BB_OK);
+    bb_play_record_destroy(record);
+    bb_world_destroy(world);
+
+    const std::vector<std::uint8_t> file = ReadFile(path);
+    CHECK(file.size() > HeaderBytes + 40 * RowBytes && (file.size() - HeaderBytes) % RowBytes == 0);
+    if (file.size() < HeaderBytes + RowBytes) {
+        return;
+    }
+
+    CHECK(std::memcmp(file.data(), "BBPLAY\0\0", 8) == 0);
+    CHECK(ReadU32(file.data() + 8) == 1);
+    CHECK(ReadU32(file.data() + 12) == HeaderBytes);
+    CHECK(ReadU32(file.data() + 16) == Columns);
+    CHECK(ReadF32(file.data() + 20) == 0.043f);
+    CHECK(std::memcmp(file.data() + 24, "room", 5) == 0);
+    CHECK(std::all_of(file.begin() + 28, file.begin() + HeaderBytes, [](std::uint8_t byte) {
+        return byte == 0;
+    }));
+
+    // The first row begins at the first command of the second cell: the
+    // third, at 100.02 s, the cell from 100.018 s on.
+    const float x = -400.0f + 3.0f * 2.0f;
+    const float expected[Columns] = { TimeOf(2), 1.0f, 0.0f, x, 0.0f, PlayerZ, 200.0f, 0.0f, 0.0f, 200.0f, 1.0f, 0.0f,
+        12.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, AttackBit, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        (x + RoomHalfWidth) / 1024.0f };
+    for (std::size_t column = 0; column < Columns; column++) {
+        CHECK(Near(Column(file, 0, column), expected[column], 0.001f));
+    }
+
+    // Each player has rows of its own, at the same times.
+    const std::size_t rows = (file.size() - HeaderBytes) / RowBytes;
+    for (std::size_t row = 0; row < rows; row++) {
+        CHECK(Column(file, row, EntityColumn) == static_cast<float>(row % 2 == 0 ? SelfEntity : OtherEntity));
+        CHECK(Column(file, row, 0) == Column(file, row - row % 2, 0));
+    }
+
+    // Without the map every player would count as visible.
+    bb_world_desc bare {};
+    bare.map_name = "room";
+    CHECK(bb_world_create(&bare, &world) == BB_OK);
+    record = nullptr;
+    CHECK(bb_play_record_create(world, path.c_str(), &record) == BB_INVALID_MAP_DATA);
+    CHECK(record == nullptr);
+    bb_world_destroy(world);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    const std::string directory = argc > 1 ? argv[1] : ".";
+    World world("room");
+    CHECK(LoadRoom(world));
+    TestSpacing(world);
+    TestRates(world);
+    TestStance(world);
+    TestKeys(world);
+    TestFreeze(world);
+    TestEpisodes(world);
+    TestUnseen(directory);
+    TestFile(directory);
+
+    if (g_failures != 0) {
+        std::fprintf(stderr, "%d play record check(s) failed\n", g_failures);
+        return 1;
+    }
+
+    std::puts("play record: all checks passed");
+    return 0;
+}

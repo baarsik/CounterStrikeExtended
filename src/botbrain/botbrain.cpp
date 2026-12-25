@@ -1,6 +1,7 @@
 #include "botbrain/botbrain.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -12,6 +13,7 @@
 #include "lookout.h"
 #include "map/route.h"
 #include "model.h"
+#include "play_record.h"
 #include "rollout.h"
 #include "team.h"
 #include "world.h"
@@ -38,6 +40,16 @@ struct bb_model {
 struct bb_recorder {
     Recorder recorder;
     unsigned int liveBots = 0;
+};
+
+struct bb_play_record {
+    explicit bb_play_record(bb_world &owner) : world(owner) {
+    }
+
+    bb_world &world;
+    cse::botbrain::PlayWriter writer;
+    // By entity index.
+    std::array<cse::botbrain::PlayTrack, cse::botbrain::TeamEntityCount> tracks;
 };
 
 struct bb_coordinator {
@@ -507,6 +519,65 @@ bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out
         memory.Callouts(bot->callouts);
         const float roundStart = memory.RoundLive() ? memory.RoundStart() : -1.0f;
         return bot->bot.Think(*snapshot, *out_command, &bot->callouts, roundStart);
+    });
+}
+
+bb_result bb_play_record_create(bb_world *world, const char *path, bb_play_record **out_record) {
+    if (world == nullptr || path == nullptr || out_record == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, path, out_record]() {
+        // Without the map every player would count as visible.
+        if (!world->world.HasMapData()) {
+            return BB_INVALID_MAP_DATA;
+        }
+
+        std::unique_ptr<bb_play_record> record(new (std::nothrow) bb_play_record(*world));
+        if (record == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!record->writer.Open(path, world->world.MapName(), error)) {
+            return BB_INVALID_ARGUMENT;
+        }
+
+        ++world->liveBots;
+        *out_record = record.release();
+        return BB_OK;
+    });
+}
+
+void bb_play_record_destroy(bb_play_record *record) {
+    if (record == nullptr) {
+        return;
+    }
+
+    --record->world.liveBots;
+    delete record;
+}
+
+bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot, const bb_command *command) {
+    if (record == nullptr || snapshot == nullptr || command == nullptr || !cse::botbrain::IsValidSnapshot(*snapshot)
+        || !cse::botbrain::IsValidCommand(*command)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    const int32_t entity = snapshot->players[snapshot->self].entity_index;
+    if (entity < 1 || entity >= cse::botbrain::TeamEntityCount) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([record, snapshot, command, entity]() {
+        // A bot's commands run on the server's clock, one at a time.
+        cse::botbrain::PlayTrack &track = record->tracks[static_cast<std::size_t>(entity)];
+        cse::botbrain::PlayRow row;
+        if (track.Add(record->world.world, *snapshot, *command, snapshot->time, 0, row)) {
+            record->writer.Write(row);
+        }
+
+        return BB_OK;
     });
 }
 

@@ -48,5 +48,11 @@ int botbrain_c_header_check(void) {
         return (int)route.next.x + (int)route.next_move;
     }
 
+    bb_play_record *record = 0;
+    if (bb_play_record_create(0, "play", &record) != BB_INVALID_ARGUMENT
+        || bb_play_record_add(record, 0, &command) != BB_INVALID_ARGUMENT) {
+        bb_play_record_destroy(record);
+    }
+
     return (int)command.msec + (int)BB_OK;
 }
