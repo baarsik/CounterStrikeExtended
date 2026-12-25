@@ -11,9 +11,21 @@ through the detector of botbrain_detect.py like play records.
 
 compares one game recorded both ways at once: how well the detector tells the
 two apart, which should be no more than by chance, 0.5, and how far the rows of
-the same player at the same time differ. Needs only numpy.
+the same player at the same time differ.
+
+    python3 tools/botbrain_spectator.py excerpt match.bbsnap excerpt.bbsnap
+    python3 tools/botbrain_spectator.py people --people people.json --watched dir --out people-watched.json
+
+The first takes 20 minutes of play from an HLTV recording, spread over its
+players. The second adds a folder of such excerpts to a list of people as the
+kind "watched", which botbrain_measure.py scores bots against. The folder
+holds <SHA-1 of the recording>.bbsnap files and a sources.tsv, as those of
+botbrain_detect.py people do. Needs only numpy.
 """
 import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -76,6 +88,11 @@ TURNING = ['yawRate', 'pitchRate', 'pitch']
 COLUMNS = ['time', 'entity', 'episode', *MOVEMENT, *TURNING]
 # What each score is told, as detect.GROUPS.
 GROUPS = {'movement': MOVEMENT, 'turning': TURNING, 'everything': MOVEMENT + TURNING}
+
+SECONDS_PER_MINUTE = 60.0
+# Minutes of living play, all players together, that a recording needs to be used, and that an excerpt holds at most.
+LEAST_MINUTES = 30.0
+MOST_MINUTES = 20.0
 
 
 def empty_rows(count=0):
@@ -226,27 +243,176 @@ def under_way(steps, elapsed):
     return len(steps)
 
 
+def seen_lives(times, players):
+    """The entity and the places in times of each life of a player in a team, of what read_snapshot() gives."""
+    for entity in np.unique(players['entity']):
+        # The dead stay in the file with their last place, so that they mark where a life ends.
+        own = np.flatnonzero(players['entity'] == entity)
+        side = np.where((players['flags'][own] & ALIVE) != 0, players['team'][own], 0)
+        for alive in pieces(np.diff(side) != 0):
+            if side[alive[0]] in TEAMS:
+                alive = own[alive]
+                for life in lives(times[alive], players['origin'][alive].astype(np.float64)):
+                    yield entity, alive[life]
+
+
+def life_rows(times, players):
+    """The rows of each stretch of one life."""
+    ways = np.diff(players['origin'][:, :2].astype(np.float64), axis=0)
+    begin = under_way(np.hypot(*ways.T), np.diff(times)) + 1
+    times, players = times[begin:], players[begin:]
+    return [spectator_rows(times[stretch], players['origin'][stretch], players['view'][stretch, 1],
+                           players['view'][stretch, 0], (players['flags'][stretch] & DUCKING) != 0)
+            for stretch in (stretches(times) if len(times) else ())]
+
+
 def from_snapshot(path):
     """The map and the rows of every living player of a spectator's .bbsnap file."""
     map_name, times, players = read_snapshot(path)
-    parts = []
-    for entity in np.unique(players['entity']):
-        # The dead stay in the file with their last place, so that they mark where a life ends.
-        own = players['entity'] == entity
-        own_times, own_players = times[own], players[own]
-        side = np.where((own_players['flags'] & ALIVE) != 0, own_players['team'], 0)
-        for alive in pieces(np.diff(side) != 0):
-            if side[alive[0]] not in TEAMS:
-                continue
-            for life in lives(own_times[alive], own_players['origin'][alive].astype(np.float64)):
-                life = alive[life]
-                ways = np.diff(own_players['origin'][life][:, :2].astype(np.float64), axis=0)
-                life = life[under_way(np.hypot(*ways.T), np.diff(own_times[life])) + 1:]
-                for stretch in stretches(own_times[life]) if len(life) else ():
-                    seen = own_players[life[stretch]]
-                    parts.append((entity, spectator_rows(own_times[life[stretch]], seen['origin'], seen['view'][:, 1],
-                                                         seen['view'][:, 0], (seen['flags'] & DUCKING) != 0)))
-    return map_name, joined(parts)
+    return map_name, joined([(entity, rows) for entity, life in seen_lives(times, players)
+                             for rows in life_rows(times[life], players[life])])
+
+
+def minutes_of(rows):
+    """How long so many rows of living play last."""
+    return rows * SPACING / SECONDS_PER_MINUTE
+
+
+def spread(owners, sizes, most):
+    """Which of these lives to keep: one of each owner in turn, his drawn at random, until the next passes most."""
+    order = np.random.default_rng(0).permutation(len(owners))
+    turns = np.zeros(len(owners), np.int64)
+    taken = {}
+    for life in order:
+        turns[life] = taken[owners[life]] = taken.get(owners[life], 0) + 1
+    order = order[np.argsort(turns[order], kind='stable')]
+    return order[:np.searchsorted(np.cumsum(sizes[order]), most, side='right')]
+
+
+def excerpt(path, out, log):
+    """Write a .bbsnap file with whole lives of another, MOST_MINUTES together and spread over the players."""
+    map_name, times, players = read_snapshot(path)
+    found = []
+    for entity, life in seen_lives(times, players):
+        size = sum(map(len, life_rows(times[life], players[life])))
+        if size:
+            found.append((entity, life, size))
+    owners, places, sizes = zip(*found) if found else ((), (), ())
+    whole = minutes_of(sum(sizes))
+    if whole < LEAST_MINUTES:
+        raise ValueError(f'{path}: holds {whole:.1f} minutes of living play, it needs {LEAST_MINUTES:g}')
+    chosen = spread(owners, np.array(sizes), MOST_MINUTES * SECONDS_PER_MINUTE / SPACING)
+    kept = np.zeros(len(times), bool)
+    for life in chosen:
+        kept[places[life]] = True
+        # What comes next of the same player ends his life: he is dead, in another team or far away.
+        last = places[life][-1]
+        kept[last + 1:][np.flatnonzero(players['entity'][last + 1:] == owners[life])[:1]] = True
+
+    data = Path(path).read_bytes()
+    parts = [data[:SNAPSHOT_HEADER_BYTES]]
+    position, first = SNAPSHOT_HEADER_BYTES, 0
+    while position < len(data):
+        time, frame, count = FRAME_START.unpack_from(data, position)
+        own = kept[first:first + count]
+        if own.any():
+            parts += [FRAME_START.pack(time, frame, int(own.sum())),
+                      data[position + FRAME_START.size:position + FRAME_BYTES],
+                      players[first:first + count][own].tobytes()]
+        first += count
+        position += FRAME_BYTES + count * players.itemsize
+    Path(out).write_bytes(b''.join(parts))
+    log(f'{map_name}: {minutes_of(sum(sizes[life] for life in chosen)):.1f} of {whole:.0f} minutes of living play, '
+        f'{len(chosen)} lives in {len({owners[life] for life in chosen})} slots of players')
+
+
+class Watched:
+    """The people that spectators saw on one map: the rows of each recording. For detect.score_game(), as People is."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def windows(self, columns, half):
+        """The windows of one half of the files, 0 to train with or 1 to score, equally many of each: one kind."""
+        cut = [detect.windows(rows, columns) for rows in self.files[half::2]]
+        least = min(map(len, cut), default=0)
+        if not least:
+            raise ValueError('too few or too short recordings of players that spectators saw')
+        # Evenly from the whole file.
+        return [np.concatenate([part[np.arange(least) * len(part) // least] for part in cut])]
+
+
+def load_watched(people, map_name):
+    """The Watched people of one map of a detect.read_people() list."""
+    paths = people['maps'].get(map_name, {}).get(detect.WATCHED)
+    if not paths:
+        raise ValueError(f"no spectators' recordings to compare with on {map_name}")
+    files = []
+    for path in paths:
+        recorded, rows = from_snapshot(path)
+        if recorded != map_name:
+            raise ValueError(f'{path}: recorded on {recorded}, not on {map_name}')
+        files.append(rows)
+    return Watched(files)
+
+
+def score_game(watched, rows, seed=0, steps=None):
+    """How well the rows of one game are told from the Watched people of its map, by each of GROUPS."""
+    return detect.score_game(watched, rows, seed, steps, GROUPS)
+
+
+def score_games(people, paths, log=None, warn=None):
+    """As detect.score_games(), but as a spectator sees the games, and against the kind detect.WATCHED."""
+    return detect.score_games(people, paths, log, warn, from_play, load_watched, score_game)
+
+
+def add_watched(list_path, watched_folder, out, log):
+    """Write a list of people anew with a folder of excerpts as the kind detect.WATCHED; all else in it stays."""
+    # Checks the list.
+    detect.read_people(list_path)
+    people = json.loads(Path(list_path).read_text(encoding='utf-8'))
+    maps = {map_name.lower(): kinds for map_name, kinds in people['maps'].items()}
+    if any(detect.WATCHED in kinds for kinds in maps.values()):
+        raise ValueError(f"{list_path}: has spectators' recordings already, begin with a list without")
+    given = detect.recordings_in(watched_folder, '.bbsnap')
+    entries = [entry for kinds in maps.values() for kind in detect.KINDS for entry in kinds[kind]]
+    detect.refuse_repeats([(entry['sha1'], Path(list_path).parent / entry['bbplay']) for entry in entries]
+                          + [(sha1, path) for sha1, path, _ in given])
+    found = {}
+    for sha1, path, source in given:
+        map_name, rows = from_snapshot(path)
+        if map_name not in maps:
+            raise ValueError(f'{path}: recorded on {map_name}, which {list_path} does not have')
+        if minutes_of(len(rows)) > MOST_MINUTES:
+            raise ValueError(f'{path}: holds {minutes_of(len(rows)):.0f} minutes of living play, make an excerpt of it')
+        found.setdefault(map_name, []).append((len(rows), sha1, path, source))
+    if not found:
+        raise ValueError(f'{watched_folder}: no recordings')
+
+    folder = os.path.abspath(Path(out).parent)
+
+    def from_out(path):
+        return Path(os.path.relpath(path, folder)).as_posix()
+
+    for entry in entries:
+        entry['bbplay'] = from_out(Path(list_path).parent / entry['bbplay'])
+    # What the list held before, and what is added: which files, in which order, and what they hold.
+    digest = hashlib.sha256(f'{people["digest"]}\n'.encode())
+    for map_name in sorted(found):
+        # Longest first, as the other kinds: every other one trains.
+        files = sorted(found[map_name], key=lambda file: (-file[0], file[1]))
+        if len(files) < detect.MIN_RECORDINGS:
+            raise ValueError(f"{map_name}: {len(files)} recordings of spectators, it needs {detect.MIN_RECORDINGS}")
+        for _, sha1, path, _ in files:
+            content = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest.update(f'{map_name}\t{detect.WATCHED}\t{sha1}\t{content}\n'.encode())
+        maps[map_name][detect.WATCHED] = [{'sha1': sha1, 'bbsnap': from_out(path), 'source': source}
+                                          for _, sha1, path, source in files]
+        log(f'{map_name}: {len(files)} recordings of spectators, '
+            f'{minutes_of(sum(file[0] for file in files)):.0f} minutes alive')
+    people['digest'] = digest.hexdigest()
+    Path(out).write_text(json.dumps(people, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    log(f'digest {people["digest"]}')
 
 
 def moments(rows):
@@ -326,7 +492,36 @@ def check_shares(path, rows, other, others):
     return f'{other} lacks rows of {path}: it holds {", ".join(lacking)}' if lacking else None
 
 
+def list_main(argv):
+    """The commands excerpt and people."""
+    parser = argparse.ArgumentParser(description="Bring spectators' recordings into a list of people.")
+    commands = parser.add_subparsers(dest='command', required=True)
+    cut = commands.add_parser('excerpt', help=f'take {MOST_MINUTES:g} minutes of play from a recording')
+    cut.add_argument('snapshot', help='what HLTV recorded (.bbsnap)')
+    cut.add_argument('out', help='the excerpt to write (.bbsnap)')
+    add = commands.add_parser('people', help='add excerpts to a list of people')
+    add.add_argument('--people', required=True, help='a list without any (people.json)')
+    add.add_argument('--watched', required=True, help='folder of excerpts')
+    add.add_argument('--out', required=True, help='the list to write')
+    arguments = parser.parse_args(argv)
+    if np is None:
+        print('error: numpy is not installed', file=sys.stderr)
+        return 1
+    try:
+        if arguments.command == 'excerpt':
+            excerpt(arguments.snapshot, arguments.out, log=print)
+        else:
+            add_watched(arguments.people, arguments.watched, arguments.out, log=print)
+    except (OSError, ValueError) as error:
+        print(f'error: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (['excerpt'], ['people']):
+        return list_main(argv)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('play', help='the game as the server recorded it (.bbplay)')
     parser.add_argument('snapshot', help='the same game as HLTV recorded it, without a delay (.bbsnap)')

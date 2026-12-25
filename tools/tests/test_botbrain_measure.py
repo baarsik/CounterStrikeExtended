@@ -314,19 +314,22 @@ class ReportTest(unittest.TestCase):
         # The movement score of each game by its folder and name; the others are 0.1 and 0.2 above.
         self.scores = {}
         self.seeds = []
+        self.watched_seeds = []
         for name, value in (('ANALYSIS_LOCK', self.lock), ('LOCK_POLL_SECONDS', 0.02)):
             patch = mock.patch.object(measure, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
-    def write_people(self, digest, maps=('de_dust2', 'de_nuke')):
+    def write_people(self, digest, maps=('de_dust2', 'de_nuke'), watched=()):
         """People that nothing is read of, as score_game is replaced."""
         document = {'version': 1, 'digest': digest, 'maps': {name: {'pro': [], 'public': []} for name in maps}}
+        for name in watched:
+            document['maps'][name]['watched'] = []
         self.people.write_text(json.dumps(document))
 
     def add(self, folder, name, planted=10, seconds=SECONDS, rate=31.9, learned=True, recorded=SECONDS, share=1.0,
             minutes=20.0, record=True, commit='1' * 40, settings=(), cpu=120.0, score=None, bots=2, told=None,
-            missing=()):
+            missing=(), timescale=4.0):
         """A game of 40 rounds, each won by CTs with 3 kills to 2.
 
         Its log tells of rounds with the numbers of bots in told, and its record lacks the entities in missing.
@@ -357,7 +360,7 @@ class ReportTest(unittest.TestCase):
             rows = rows[:round(share * len(rows))] if share < 1.0 else rows
             (folder / f'{name}.bbplay').write_bytes(play_bytes(rows, map_name.encode()))
         (folder / f'{name}.json').write_text(json.dumps({
-            'version': 1, 'map': map_name, 'minutes': minutes, 'timescale': 4.0, 'commit': commit,
+            'version': 1, 'map': map_name, 'minutes': minutes, 'timescale': timescale, 'commit': commit,
             'engine_commit': 'abc', 'settings': {'bot_quota': str(bots), **dict(settings)},
             'files': {'dlls/mp.dylib': 'f' * 64}, 'cpu_seconds': cpu, 'game_seconds': seconds}))
         if score is not None:
@@ -380,7 +383,17 @@ class ReportTest(unittest.TestCase):
                     if self.scores.get(Path(path).stat().st_ino) == 'bad']
             return {'games': games, 'left_out': left}
 
-        with mock.patch.object(measure.detect, 'score_games', side_effect=score_games):
+        def score_watched(people, paths, log=None, warn=None):
+            """0.2 below the others; a game that both are to refuse was too short for either."""
+            result = score_games(people, paths)
+            self.seeds.pop()
+            self.watched_seeds.append([Path(path).stem for path in paths])
+            for game in result['games']:
+                game.update({name: game[name] - 0.2 for name in ('movement', 'turning', 'everything')})
+            return result
+
+        with mock.patch.object(measure.detect, 'score_games', side_effect=score_games), \
+                mock.patch.object(measure.spectator, 'score_games', side_effect=score_watched):
             return run_tool('report', *arguments, *(('--people', self.people) if people else ()))
 
     def row(self, text, label, section=0):
@@ -497,6 +510,74 @@ class ReportTest(unittest.TestCase):
         self.assertIn('no detector score: de_train: no people', text)
         self.assertRegex(text, r'rows .* cover de_dust2; people: a{64}')
         self.assertEqual(self.seeds, [['de_dust2-0']])
+
+    def test_a_map_with_spectators_recordings_gets_their_rows(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.games, 'de_dust2', (0.7, 0.8, 0.9), timescale=1.0)
+        self.add_set(self.games, 'de_nuke', (0.7, 0.8, 0.9), timescale=1.0)
+        status, text, _ = self.report(self.games)
+        self.assertEqual(status, 0)
+        for name, value in (('movement', '0.600'), ('turning', '0.700'), ('everything', '0.800')):
+            # The map without has none, and does not count for the mean.
+            self.assertEqual(self.row(text, f'watched by {name}'), [value, '+-', '0.115', value, '+-', '0.115', '-'])
+        self.assertEqual(self.row(text, 'told by movement')[::3], ['0.800', '0.800', '0.800'])
+        self.assertEqual(self.watched_seeds, [['de_dust2-0', 'de_dust2-1', 'de_dust2-2']])
+        self.assertRegex(text, r'watched by turning: .*kick.* 0\.54')
+        self.assertNotIn('timescale', text)
+
+    def test_a_list_without_spectators_recordings_changes_nothing(self):
+        self.add_set(self.games, 'de_dust2', (0.7, 0.8, 0.9))
+        status, text, _ = self.report(self.games)
+        self.assertEqual(status, 0)
+        self.assertNotIn('watched', text)
+        self.assertEqual(self.watched_seeds, [])
+        self.assertNotIn('watched', (self.games / 'report.json').read_text())
+        self.assertEqual(set(json.loads((self.games / 'report.json').read_text())),
+                         {'version', 'zbot', 'people', 'detector', 'games', 'left_out', 'unscored'})
+        self.add_set(self.old, 'de_dust2', (0.7, 0.8, 0.9))
+        self.assertNotIn('watched', self.compare()[1])
+
+    def test_spectators_rows_at_another_timescale_are_no_measure(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.games, 'de_dust2', (0.7, 0.8), timescale=1.0)
+        self.add(self.games, 'de_dust2-2', score=0.9, timescale=4.0)
+        self.add(self.games, 'de_nuke-0', timescale=2.0)
+        status, text, _ = self.report(self.games)
+        self.assertEqual(status, 0)
+        # They are scored all the same.
+        self.assertEqual(self.row(text, 'watched by movement')[0], '0.600')
+        self.assertRegex(text, r'warning: .*"watched by" .*not comparable with people: .*timescale 4')
+        self.assertNotIn('timescale 2', text)
+
+    def test_against_does_not_judge_spectators_rows(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.old, 'de_dust2', (0.60, 0.61, 0.62), timescale=1.0)
+        self.add_set(self.games, 'de_dust2', (0.70, 0.71, 0.72), timescale=1.0)
+        status, text, _ = self.compare()
+        self.assertEqual(status, 0)
+        self.assertEqual(self.row(text, 'told by movement')[-1], 'worse')
+        for section in (0, 1):
+            self.assertEqual(self.row(text, 'watched by movement', section),
+                             ['0.510', '+-', '0.012', '0.410', '+-', '0.012', '+0.100', '+-', '0.016'])
+        self.assertEqual(text.count('watched by turning: '), 1)
+
+    def test_a_game_refused_as_a_spectator_sees_it_is_named(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.games, 'de_dust2', (0.6, 'bad'), timescale=1.0)
+        status, text, _ = self.report(self.games)
+        self.assertEqual(status, 0)
+        self.assertIn('no detector score: de_dust2-1: too short', text)
+        self.assertRegex(text, 'no detector score: de_dust2-1: as a spectator sees it: too short')
+
+    def test_warns_of_another_version_for_spectators_rows(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.old, 'de_dust2', (0.6,), timescale=1.0)
+        self.add_set(self.games, 'de_dust2', (0.6,), timescale=1.0)
+        self.assertNotIn('different versions', self.compare()[1])
+        path = self.old / 'report.json'
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), spectator='0' * 64)))
+        self.assertIn('different versions of botbrain_spectator.py',
+                      self.report(self.games, '--against', self.old)[1])
 
     def test_a_game_the_detector_refuses_keeps_its_other_rows(self):
         self.add_set(self.games, 'de_dust2', (0.6, 'bad'), planted=10)

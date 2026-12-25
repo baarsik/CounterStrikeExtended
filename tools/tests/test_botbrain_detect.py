@@ -395,6 +395,36 @@ class ScoreGamesTest(unittest.TestCase):
         self.assertAlmostEqual(result['overall']['movement']['mean'], 0.75)
         self.assertAlmostEqual(result['overall']['movement']['error'], 0.1 / math.sqrt(2.0))
 
+    def add_watched(self):
+        entries = [{'sha1': f'{number:040x}', 'bbsnap': f'watched/{number}.bbsnap', 'source': 'made up'}
+                   for number in range(3)]
+        self.document['maps']['de_test']['watched'] = entries
+        self.people.write_text(json.dumps(self.document))
+        return entries
+
+    def test_a_map_may_have_spectators_recordings(self):
+        before = detect.read_people(self.people)
+        self.assertEqual([set(kinds) for kinds in before['maps'].values()], [{'pro', 'public'}] * 2)
+        self.add_watched()
+        people = detect.read_people(self.people)
+        self.assertEqual(people['maps']['de_test'].pop('watched'),
+                         [self.folder / 'watched' / f'{number}.bbsnap' for number in range(3)])
+        self.assertEqual(people, before)
+
+    def test_spectators_recordings_change_no_score(self):
+        with mock.patch.object(detect, 'STEPS', 5):
+            before = detect.score_games(detect.read_people(self.people), self.games[:1])
+            self.add_watched()
+            self.assertEqual(detect.score_games(detect.read_people(self.people), self.games[:1]), before)
+
+    def test_refuses_a_spectators_recording_given_twice(self):
+        first = self.document['maps']['de_test']['pro'][0]
+        for repeat in ({'sha1': first['sha1']}, {'sha1': f'{1:040x}'}, {'bbsnap': 'watched/1.bbsnap'}):
+            self.add_watched()[0].update(repeat)
+            self.people.write_text(json.dumps(self.document))
+            with self.assertRaisesRegex(ValueError, 'twice'):
+                detect.read_people(self.people)
+
     def test_one_game_has_no_error(self):
         scores = {'movement': 0.6, 'turning': 0.5, 'everything': 0.7}
         with mock.patch.object(detect, 'score_game', return_value=scores):

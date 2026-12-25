@@ -1,6 +1,7 @@
 """Check what a spectator sees of play, on made-up paths written as a server's play record and as HLTV's snapshots."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
 from pathlib import Path
 import struct
 import sys
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import botbrain_detect as detect
 import botbrain_spectator as spectator
-from test_botbrain_detect import play_bytes, play_rows
+from test_botbrain_detect import WINDOW, play, play_bytes, play_rows
 
 np = detect.np
 # As snapshot_file.h and botbrain.h have it, not as the tool does.
@@ -560,6 +561,316 @@ class SharesTest(SpectatorTest):
         another['entity'] = 4
         self.assertEqual(len(spectator.within(rows, another, begin, end)), 37)
         self.assertEqual(len(spectator.within(rows[:60], rows[:0], begin, end)), 0)
+
+
+def crowd(players=6, lives=8, seconds=10.0, pause=2.0, seed=1, share=1.0):
+    """Frames of players who run about for so many lives each, all dead between them; they go share of the way."""
+    rng = np.random.default_rng(seed)
+    end = lives * (seconds + pause)
+    times = clock(HLTV_STEPS, 0.0, end)
+    knots = np.arange(0.0, end + 2.0, 0.4)
+    alive = times % (seconds + pause) < seconds
+    together = [[] for _ in times]
+    for entity in range(1, players + 1):
+        speeds, headings = rng.choice([0.0, 120.0, 250.0], len(knots)), np.cumsum(rng.normal(0.0, 40.0, len(knots)))
+        way = Way(lambda t: share * np.interp(t, knots, speeds), lambda t: np.interp(t, knots, headings),
+                  lambda t: np.interp(t, knots, headings), end=end)
+        for record, (_, own), living in zip(together, way.frames(times, entity=entity, team=1 + entity % 2), alive):
+            record.append(own[0] if living else (own[0][0], own[0][1], 0, *own[0][3:]))
+    return list(zip(times, together))
+
+
+class ExcerptTest(SpectatorTest):
+    """Six players with eight lives of about 9.5 s each: 7.6 minutes."""
+
+    LIVES = 48
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (('LEAST_MINUTES', 5.0), ('MOST_MINUTES', 3.0)):
+            patch = mock.patch.object(spectator, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.whole = self.write('whole.bbsnap', snapshot_bytes(crowd()))
+        self.out = self.folder / 'out.bbsnap'
+
+    def excerpt(self, path):
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = spectator.main(['excerpt', str(path), str(self.out)])
+        return status, output.getvalue(), errors.getvalue()
+
+    @staticmethod
+    def by_life(rows):
+        columns = ['time', *spectator.GROUPS['everything']]
+        return {(int(life['entity'][0]), float(life['time'][0])): life[columns].tolist() for life in detect.runs(rows)}
+
+    def kept(self):
+        self.assertEqual(self.excerpt(self.whole)[0], 0)
+        map_name, rows = spectator.from_snapshot(self.out)
+        self.assertEqual(map_name, 'de_test')
+        return rows
+
+    def test_keeps_whole_lives_as_they_were(self):
+        whole, kept = self.by_life(spectator.from_snapshot(self.whole)[1]), self.by_life(self.kept())
+        self.assertEqual(len(whole), self.LIVES)
+        self.assertLess(len(kept), len(whole))
+        for life, rows in kept.items():
+            self.assertEqual(rows, whole[life])
+
+    def test_keeps_lives_that_end_with_a_step(self):
+        # In a new round at once: nobody is dead between the lives, and the next begins somewhere else.
+        frames = [(time, [(entity, team, ALIVE, place + (time // 12.0) % 2.0 * 500.0, pitch, yaw)
+                          for entity, team, _, place, pitch, yaw in players]) for time, players in crowd()]
+        self.whole = self.write('steps.bbsnap', snapshot_bytes(frames))
+        whole, kept = self.by_life(spectator.from_snapshot(self.whole)[1]), self.by_life(self.kept())
+        self.assertGreater(len(kept), 10)
+        for life, rows in kept.items():
+            self.assertEqual(rows, whole[life])
+
+    def test_who_comes_back_where_he_died_begins_anew(self):
+        # He stands for 3 s of each life, which is no play yet, and then goes to and fro on the spot.
+        frames = []
+        for time, players in crowd(players=2, lives=30):
+            since = max(time % 12.0 - 3.0, 0.0)
+            frames.append((time, [(entity, team, state, (30.0 * np.sin(since), 100.0 * entity, 36.0), 0.0, 0.0)
+                                  for entity, team, state, *_ in players]))
+        self.whole = self.write('spot.bbsnap', snapshot_bytes(frames))
+        whole, kept = self.by_life(spectator.from_snapshot(self.whole)[1]), self.by_life(self.kept())
+        self.assertGreater(len(kept), 10)
+        for life, rows in kept.items():
+            self.assertEqual(rows, whole[life])
+
+    def test_holds_no_more_than_it_may(self):
+        minutes = len(self.kept()) * ROW / 60.0
+        self.assertLessEqual(minutes, 3.0)
+        # At most the life that did not fit is missing.
+        self.assertGreater(minutes, 2.8)
+
+    def test_spread_over_players_and_time(self):
+        lives = list(self.by_life(self.kept()))
+        counts = [sum(entity == player for entity, _ in lives) for player in range(1, 7)]
+        self.assertLessEqual(max(counts) - min(counts), 1)
+        self.assertGreater(min(counts), 0)
+        begins = [time for _, time in lives]
+        self.assertLess(min(begins), 24.0)
+        self.assertGreater(max(begins), 72.0)
+
+    def test_who_plays_more_gets_no_more(self):
+        # Two players of six, who alone play the first half.
+        frames = [(time, players[:2] if time < 48.0 else players) for time, players in crowd()]
+        self.whole = self.write('few.bbsnap', snapshot_bytes(frames))
+        with mock.patch.object(spectator, 'MOST_MINUTES', 2.0):
+            lives = list(self.by_life(self.kept()))
+        counts = [sum(entity == player for entity, _ in lives) for player in range(1, 7)]
+        self.assertLessEqual(max(counts) - min(counts), 1)
+
+    def test_repeats_exactly(self):
+        self.kept()
+        first = self.out.read_bytes()
+        self.kept()
+        self.assertEqual(self.out.read_bytes(), first)
+        self.assertLess(len(first), 0.5 * self.whole.stat().st_size)
+
+    def test_refuses_too_little_play_by_name(self):
+        short = self.write('short.bbsnap', snapshot_bytes(crowd(lives=5)))
+        status, _, errors = self.excerpt(short)
+        self.assertEqual(status, 1)
+        self.assertRegex(errors, r'short\.bbsnap: .*4\.\d minutes.* needs 5')
+        self.assertFalse(self.out.exists())
+        status, _, errors = self.excerpt(self.write('empty.bbsnap', snapshot_bytes([])))
+        self.assertEqual(status, 1)
+        self.assertIn('empty.bbsnap', errors)
+
+
+class WatchedTest(SpectatorTest):
+    """People that spectators saw, in a list and as the detector's people."""
+
+    def setUp(self):
+        super().setUp()
+        (self.folder / 'watched').mkdir()
+        self.list = self.folder / 'people.json'
+        self.out = self.folder / 'people-watched.json'
+        self.document = {'version': 1, 'digest': 'd' * 64, 'maps': {name: {kind: [
+            {'sha1': f'{16 * index + number:040x}', 'bbplay': f'{kind}/{name}-{number}.bbplay', 'source': 'an event'}
+            for number in range(2)] for index, kind in enumerate(('pro', 'public'), 1 + 2 * place)}
+            for place, name in enumerate(('de_test', 'de_other'))}}
+        self.write_list()
+
+    def write_list(self):
+        self.list.write_text(json.dumps(self.document))
+
+    def add(self, number, map_name=b'DE_Test', **shape):
+        name = f'{number:040x}'
+        path = self.write(f'watched/{name}.bbsnap', snapshot_bytes(crowd(seed=number, **shape), map_name=map_name))
+        with (self.folder / 'watched' / 'sources.tsv').open('a', encoding='utf-8') as sources:
+            sources.write(f'{name}\trecording {number}\n')
+        return path
+
+    def make(self, out=None):
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = spectator.main(['people', '--people', str(self.list), '--watched', str(self.folder / 'watched'),
+                                     '--out', str(out or self.out)])
+        return status, output.getvalue(), errors.getvalue()
+
+    def test_adds_a_kind_and_keeps_the_others(self):
+        for number, lives in ((201, 2), (202, 3), (203, 1)):
+            self.add(number, lives=lives)
+        before = self.list.read_bytes()
+        status, text, errors = self.make()
+        self.assertEqual((status, errors), (0, ''))
+        self.assertIn('de_test: 3 ', text)
+        self.assertEqual(self.list.read_bytes(), before)
+        written = json.loads(self.out.read_text())
+        self.assertRegex(written['digest'], '^[0-9a-f]{64}$')
+        self.assertNotEqual(written.pop('digest'), self.document.pop('digest'))
+        watched = written['maps']['de_test'].pop('watched')
+        self.assertEqual(written, self.document)
+        # Longest first, as the other kinds.
+        self.assertEqual([entry['source'] for entry in watched], ['recording 202', 'recording 201', 'recording 203'])
+        self.assertEqual(watched[0], {'sha1': f'{202:040x}', 'bbsnap': f'watched/{202:040x}.bbsnap',
+                                      'source': 'recording 202'})
+        people = detect.read_people(self.out)
+        self.assertEqual(len(spectator.load_watched(people, 'de_test').files), 3)
+
+    def test_a_list_elsewhere_names_the_same_files(self):
+        self.add(201, lives=1)
+        self.add(202, lives=1)
+        elsewhere = self.folder / 'lists' / 'more.json'
+        elsewhere.parent.mkdir()
+        self.assertEqual(self.make(elsewhere)[0], 0)
+        self.assertEqual(json.loads(elsewhere.read_text())['maps']['de_other']['pro'][0]['bbplay'],
+                         '../pro/de_other-0.bbplay')
+        self.assertEqual(self.make()[0], 0)
+        first, second = [detect.read_people(path) for path in (self.out, elsewhere)]
+        self.assertEqual([path.resolve() for path in first['maps']['de_test']['watched']],
+                         [path.resolve() for path in second['maps']['de_test']['watched']])
+        self.assertEqual(first['digest'], second['digest'])
+
+    def test_digest_tells_lists_apart(self):
+        paths = [self.add(number, lives=1) for number in (201, 202)]
+
+        def digest():
+            self.assertEqual(self.make()[0], 0)
+            return json.loads(self.out.read_text())['digest']
+        digests = [digest()]
+        self.assertEqual(digest(), digests[0])
+        data = bytearray(paths[0].read_bytes())
+        data[-1] ^= 1
+        paths[0].write_bytes(data)
+        digests.append(digest())
+        self.document['digest'] = 'e' * 64
+        self.write_list()
+        digests.append(digest())
+        self.assertEqual(len(set(digests)), 3)
+
+    def refused(self, why):
+        status, _, errors = self.make()
+        self.assertEqual(status, 1)
+        self.assertRegex(errors, why)
+        self.assertFalse(self.out.exists())
+
+    def test_refuses_what_makes_no_list(self):
+        self.refused('sources.tsv')
+        self.add(201, lives=1)
+        self.refused('de_test: 1 recordings')
+        self.add(202, lives=1)
+        with mock.patch.object(spectator, 'MOST_MINUTES', 0.5):
+            self.refused('excerpt')
+        other = self.add(203, map_name=b'de_third', lives=1)
+        self.add(204, map_name=b'de_third', lives=1)
+        self.refused('de_third')
+        other.write_bytes(b'')
+        self.refused(other.name)
+
+    def test_refuses_a_recording_given_twice(self):
+        self.add(201, lives=1)
+        self.add(16, lives=1)
+        self.refused('twice')
+
+    def test_refuses_a_list_that_has_the_kind(self):
+        self.add(201, lives=1)
+        self.add(202, lives=1)
+        self.document['maps']['de_other']['watched'] = []
+        self.write_list()
+        self.refused('has spectators')
+
+    @staticmethod
+    def seen(rng, **shape):
+        """Rows as a spectator sees play, with its columns."""
+        played = play(rng, **shape)
+        rows = spectator.empty_rows(len(played))
+        for name in spectator.COLUMNS:
+            rows[name] = played[name]
+        return rows
+
+    def test_halves_by_file_with_files_alike(self):
+        rng = np.random.default_rng(1)
+        files = [self.seen(rng, lives=lives) for lives in (9, 2, 5, 3, 4)]
+        for number, rows in enumerate(files):
+            rows['velUp'] = number * 10000 + np.arange(len(rows))
+        watched = spectator.Watched(files)
+        column = spectator.GROUPS['movement'].index('velUp')
+        for half, own in ((0, [0, 2, 4]), (1, [1, 3])):
+            kind, = watched.windows(spectator.GROUPS['movement'], half)
+            numbers = kind[:, 0, column]
+            counts = np.unique(numbers // 10000, return_counts=True)
+            self.assertEqual(counts[0].tolist(), own)
+            # As many windows as the shortest file has: a run of 300 rows has 30.
+            self.assertEqual(counts[1].tolist(), [30 * (4 if half == 0 else 2)] * len(own))
+            self.assertEqual(len(np.unique(numbers)), len(numbers))
+            # From all over the longer files.
+            for number in own:
+                last = numbers[numbers // 10000 == number].max() - number * 10000
+                self.assertGreater(last, 0.8 * len(files[number]))
+
+    def test_needs_a_recording_in_each_half(self):
+        rng = np.random.default_rng(1)
+        with self.assertRaisesRegex(ValueError, 'too few'):
+            spectator.score_game(spectator.Watched([self.seen(rng)]), self.seen(rng), steps=1)
+        # One without a window would leave none of the others.
+        files = [self.seen(rng, length=length) for length in (300, 300, WINDOW - 1, 300)]
+        with self.assertRaisesRegex(ValueError, 'too short'):
+            spectator.score_game(spectator.Watched(files), self.seen(rng), steps=1)
+
+    def test_scores_by_what_a_spectator_sees(self):
+        rng = np.random.default_rng(1)
+        watched = spectator.Watched([self.seen(rng, players=2) for _ in range(6)])
+        alike, restless = [self.seen(rng, players=10, lives=30, turn=turn) for turn in (1.0, 2.0)]
+        for score in spectator.score_game(watched, alike, steps=200).values():
+            self.assertAlmostEqual(score, 0.5, delta=0.05)
+        scores = spectator.score_game(watched, restless, steps=200)
+        self.assertAlmostEqual(scores['movement'], 0.5, delta=0.05)
+        self.assertGreater(scores['turning'], 0.9)
+
+    def test_scores_play_records_against_recordings(self):
+        for number in (201, 202, 203):
+            self.add(number, lives=4, seconds=30.0)
+        self.assertEqual(self.make()[0], 0)
+        path = Way(lambda t: np.clip(400.0 * np.sin(1.3 * t), 0.0, 250.0), lambda t: 70.0 * np.sin(0.9 * t),
+                   lambda t: 120.0 * np.sin(1.7 * t), end=60.0)
+        game = self.write('game.bbplay', play_bytes(path.play(clock(PLAY_STEPS, 1.0, 60.0)), b'DE_Test'))
+        elsewhere = self.write('elsewhere.bbplay', play_bytes(path.play(clock(PLAY_STEPS, 1.0, 60.0)), b'de_other'))
+        lines, warnings = [], []
+        with mock.patch.object(detect, 'STEPS', 5):
+            result = spectator.score_games(detect.read_people(self.out), [elsewhere, game], log=lines.append,
+                                           warn=warnings.append)
+            alone = spectator.score_game(spectator.load_watched(detect.read_people(self.out), 'de_test'),
+                                         spectator.from_play(game)[1], seed=1)
+        (scores,), (left,) = result['games'], result['left_out']
+        self.assertEqual(scores, {'play': str(game), 'map': 'de_test', **alone})
+        self.assertEqual(left['play'], str(elsewhere))
+        self.assertIn('no spectators', left['why'])
+        self.assertEqual((len(lines), len(warnings)), (1, 1))
+
+    def test_refuses_a_recording_of_another_map(self):
+        self.add(201, lives=1)
+        path = self.add(202, lives=1)
+        self.assertEqual(self.make()[0], 0)
+        path.write_bytes(snapshot_bytes(crowd(lives=1), map_name=b'de_other'))
+        with self.assertRaisesRegex(ValueError, f'{path.name}: recorded on de_other'):
+            spectator.load_watched(detect.read_people(self.out), 'de_test')
 
 
 if __name__ == '__main__':

@@ -1312,7 +1312,9 @@ every library that trained one. Such recordings are named and left out. A map
 that then has fewer than two recordings of a kind is named too, and no list is
 written. Each kind is listed longest first, so that both halves hold about as
 much. The digest covers the recordings, their order and what their files hold;
-scores from lists of different digests cannot be compared.
+scores from lists of different digests cannot be compared. A map may have a third
+kind, `watched`, for [spectators' recordings](#players-of-a-public-server), which these
+scores do not use.
 
 Choose the recordings with care, one for each person on a map, or the network is
 scored on people it has seen. Make every play record from the demo itself, not
@@ -1437,6 +1439,82 @@ This compares the rows of the same player at the same time. It prints:
 A run of rows ends for both files where it ends in either, so that no moment trains the
 detector in one and is scored in the other.
 
+#### Players of a public server
+
+A list of people may hold HLTV recordings of a map as a third kind, `watched`, whose
+entries have `bbsnap` in place of `bbplay`. `report` of
+[`botbrain_measure.py`](#measuring-bots) then scores bots against them too. To make
+such a list, convert each recording, take an excerpt, and add the folder of excerpts to
+a list that has the other kinds of the map:
+
+```sh
+build/demo2snap/demo2snap match.dem match.bbsnap
+python3 tools/botbrain_spectator.py excerpt match.bbsnap people/watched/<sha1>.bbsnap
+python3 tools/botbrain_spectator.py people --people people/people.json --watched people/watched \
+    --out people/people-watched.json
+```
+
+- `excerpt` takes at most 20 minutes of living play: whole lives, one from each player
+  slot in turn, each slot's drawn at random but the same every time. A recording with less
+  than 30 minutes is refused by name: servers stand empty at night. The excerpt is a
+  snapshot file itself, so what a spectator sees is worked out anew at each reading, for
+  people as for bots.
+- `people` leaves the given list as it is and writes another with the same other entries
+  and a digest of its own, so scores of the two lists cannot be compared. The folder
+  holds a `<sha1>.bbsnap` for each recording, named by the SHA-1 of the demo, and a
+  `sources.tsv` as for the other kinds. A map needs two recordings.
+
+Look at the recordings first. Two that overlap in time would put one moment on both
+sides, which the tool does not notice. Compare fast runs and falls with professionals'.
+
+The detector works as on play records, with these differences: the columns are those of
+`GROUPS` in `botbrain_spectator.py`; there is one kind of people; and every recording
+gives as many windows as the shortest one, spread evenly over it. Every other recording
+trains and the rest are scored.
+
+**Halves are split by recording, not by person.** The same people play on such a server
+day after day, and nobody is identified here. So some people train the network and are
+scored by it as well, in other recordings. It may know them, which makes them easier to
+tell from bots, and makes a held-out recording of the server look more like the others
+than a stranger's would. A score says how bots differ from this server's regular
+players, not from people at large.
+
+The list of December 2026 holds 28 recordings of de_dust2 on one public server, from ten
+days, each of about an hour, with 544 minutes in the excerpts. Three more were refused,
+with 4, 8 and 23 minutes of play. No two overlap. Fast runs and falls are
+as in professionals' recordings, so the server changes neither speed nor falls. What was
+scored against them:
+
+| As one game | Minutes | Movement | Turning | Everything |
+|---|---|---|---|---|
+| five recordings against the other 23, eight choices | 97 | 0.49 (0.47-0.51) | 0.50 (0.48-0.51) | 0.50 (0.48-0.52) |
+| the same, cut to a short game | 34 | 0.47 (0.43-0.51) | 0.51 (0.49-0.53) | 0.50 (0.47-0.55) |
+| bots, one short game **at timescale 4**, four seeds | 31 | 0.57 (0.57-0.58) | 0.63 (0.62-0.63) | 0.68 (0.67-0.69) |
+| five public players' own recordings, five choices | 49-91 | 0.69 (0.63-0.73) | 0.60 (0.57-0.65) | 0.72 (0.67-0.76) |
+| five professionals' own recordings, five choices | 62-77 | 0.68 (0.63-0.73) | 0.61 (0.60-0.63) | 0.69 (0.65-0.72) |
+
+Each cell is the mean and, in brackets, the lowest and highest score. The recordings of
+the server score nearer to 0.5 than the bots do, but the game of bots is no measure of
+them: at timescale 4 they cover less ground than their speed says, which counts against
+them in movement. With its speeds multiplied by what is missing, 1/0.957, the same game
+got 0.55, 0.62 and 0.66. That is above every choice of five recordings, but in movement
+no further from 0.5 than some of the short ones: judge movement by several whole games.
+
+Players' own recordings score further from 0.5 than bots do in movement. They crouch
+more often than this server's players, among other things. They are shown to say how far
+people differ from people, and are no bound for bots. In turning, 0.54 comes from the
+kick of the weapon alone, which HLTV's angles hold and play records do not: that is part
+of the last three rows, not of the first two.
+
+The score of today's bots is still open. It takes games at timescale 1:
+
+```sh
+python3 tools/botbrain_measure.py run --server build/measure-server --out ~/BotBrainData/measure/watched \
+    --maps de_dust2 --games 4 --timescale 1
+python3 tools/botbrain_measure.py report ~/BotBrainData/measure/watched \
+    --people ~/BotBrainData/people/people-watched.json
+```
+
 ### Measuring bots
 
 `tools/botbrain_measure.py` plays games on local dedicated servers and prints one
@@ -1499,6 +1577,7 @@ analysis runs at a time; a killed one leaves that folder behind.
 | Row | What it counts |
 |---|---|
 | Told by movement, turning, everything | [the detector](#telling-bots-from-people)'s scores, the mean of single games' |
+| Watched by movement, turning, everything | the same, [as a spectator sees them](#players-of-a-public-server), against a public server's players |
 | Bombs planted a round, defused a plant | `Planted_The_Bomb` and `Defused_The_Bomb` in the server's log, on `de_` maps |
 | Rounds out of time | `Target_Saved` and `Hostages_Not_Rescued` |
 | Hostages touched, rescued a round | `Touched_A_Hostage` and `Rescued_A_Hostage`, on `cs_` maps |
@@ -1531,6 +1610,12 @@ count, and each row of the mean says:
   is over a third of the baseline's touches, so more games are needed; or a row without a
   limit changed by more than its spread. Those rows are kills, rounds won, standing,
   distance, spins and the first shot.
+
+The rows "watched by" are there only for maps whose people include spectators'
+recordings, and get no verdict, as nobody knows yet how much they vary. They need games
+at `--timescale 1`: others are scored too, but the report warns that they are not
+comparable with people. The weapon's kick alone gives 0.54 in "watched by turning",
+which the report says as well.
 
 Only `ok` meets the design's limit. `unclear` does not pass: it asks for more games.
 

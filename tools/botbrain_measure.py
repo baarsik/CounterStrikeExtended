@@ -33,6 +33,7 @@ from typing import NamedTuple, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import botbrain_detect as detect  # noqa: E402
+import botbrain_spectator as spectator  # noqa: E402
 
 np = detect.np
 
@@ -95,6 +96,8 @@ REPORT_FILE = 'report.json'
 PART = '.part'
 NOT_FINISHED = 'not finished'
 CHECKSUM_DIGITS = 12
+# Before what is said of a game's rows "watched by".
+AS_SEEN = 'as a spectator sees it: '
 
 # A bot decides 32 times a second; bots of a slower server react late. As navtool summary has it.
 LEAST_DECISION_RATE = 30.0
@@ -124,6 +127,8 @@ ROUNDING = 1e-9
 STEADY_SHARE = 1.0 / 3.0
 # Below this share of the baseline, rare events are worse whatever the spread.
 FALLEN_SHARE = 0.5
+# The only speed of a server at which bots cover the ground that their speed says, as people do.
+PEOPLES_TIMESCALE = 1.0
 # The people of this map all play at the game's own speed, those of the others do not.
 STOCK_MAP = 'de_dust2'
 
@@ -151,12 +156,17 @@ class Row(NamedTuple):
     # Whether a spread over STEADY_SHARE leaves it open.
     must_be_steady: bool = False
     zbot: bool = False
+    # Whether --against says if it is worse. One that is not judged is left out when no map has it.
+    judged: bool = True
 
 
 ROWS = [
     Row('movement', 'told by movement', 3, worse=1, limit=MOVEMENT_LIMIT),
     Row('turning', 'told by turning', 3, worse=1, limit=OTHER_LIMIT),
     Row('everything', 'told by everything', 3, worse=1, limit=OTHER_LIMIT),
+    Row('watched_movement', 'watched by movement', 3, judged=False),
+    Row('watched_turning', 'watched by turning', 3, judged=False),
+    Row('watched_everything', 'watched by everything', 3, judged=False),
     Row('planted', 'bombs planted a round', 3, worse=-1, maps=BOMB_MAPS, zbot=True),
     Row('defused', 'bombs defused a plant', 3, worse=-1, maps=BOMB_MAPS, pooled=True, may_not_fall=True, zbot=True),
     Row('out_of_time', 'rounds out of time', 1, 100.0, '%', worse=1),
@@ -174,6 +184,8 @@ ROWS = [
     Row('first_shot', 'first sight to first shot, s', 3),
 ]
 DETECTOR_ROWS = tuple(detect.GROUPS)
+# The rows of botbrain_spectator.py by the names of its scores.
+WATCHED_ROWS = {name: f'watched_{name}' for name in spectator.GROUPS}
 
 
 # Reading games
@@ -509,7 +521,7 @@ def table_text(report):
              f'{"games":{LABEL_WIDTH}}' + ''.join(f'{count:>{CELL_WIDTH}}' for count in [sum(counts), *counts])]
     for row in ROWS:
         maps = by_map(row, report)
-        if row.zbot or not report['zbot']:
+        if (row.zbot or not report['zbot']) and (row.judged or maps):
             cells = [shown(row, over_maps(row, maps, counted_maps(row, map_order(maps))))]
             cells += [shown(row, ratio([maps[name]]) if name in maps else None) for name in names]
             lines.append(f'{row.label:{LABEL_WIDTH}}' + ''.join(f'{cell:>{CELL_WIDTH}}' for cell in cells))
@@ -537,16 +549,17 @@ def comparison_text(new, old):
         lines.append(line)
 
     rows = [(row, by_map(row, new), by_map(row, old)) for row in ROWS if row.zbot or not new['zbot']]
+    rows = [(row, first, second) for row, first, second in rows if row.judged or first or second]
     heading('mean over the maps')
     for row, first, second in rows:
         common = counted_maps(row, [name for name in names if name in first and name in second])
         if common:
-            add(row.label, row, over_maps(row, first, common), over_maps(row, second, common), judged=True)
+            add(row.label, row, over_maps(row, first, common), over_maps(row, second, common), judged=row.judged)
         else:
             # What only one of the sets has.
             sides = [over_maps(row, maps, counted_maps(row, [name for name in names if name in maps]))
                      for maps in (first, second)]
-            add(row.label, row, *sides, judged=True)
+            add(row.label, row, *sides, judged=row.judged)
         if row.key in DETECTOR_ROWS and STOCK_MAP in common:
             add(f'  on {STOCK_MAP}', row, ratio([first[STOCK_MAP]]), ratio([second[STOCK_MAP]]), judged=True)
     for name in names:
@@ -572,6 +585,22 @@ def setup_values(report):
     return values
 
 
+def watched_notes(report, against):
+    """What a reader must know of the rows "watched by", if there are any."""
+    lines = []
+    for label, each in (('', report), ('against: ', against)):
+        games = [game for game in each['games'] if WATCHED_ROWS['movement'] in game['values']] if each else []
+        timescales = {game['setup']['timescale'] for game in games} - {PEOPLES_TIMESCALE}
+        if games and not lines:
+            lines.append("watched by turning: HLTV's angles hold the kick of the weapon and play records do not, which "
+                         'alone gives 0.54')
+        if timescales:
+            lines.append(f'{label}warning: the rows "watched by" are not comparable with people: games at timescale '
+                         + ' and '.join(f'{timescale:g}' for timescale in sorted(timescales))
+                         + ', where bots cover less ground than their speed says')
+    return lines
+
+
 def notes(report, against=None):
     """What a reader must know of the sets: games left out, what the detector's rows cover, and other setups."""
     lines = []
@@ -590,8 +619,10 @@ def notes(report, against=None):
         for label, those, others in (('these', report, against), ('those against them', against, report)):
             only = {game['map'] for game in those['games']} - {game['map'] for game in others['games']}
             lines += [f'not compared: only {label} have {name}' for name in map_order(only)]
-        if report['detector'] != against['detector']:
-            lines.append('warning: the sets were scored by different versions of botbrain_detect.py')
+        for key, tool in (('detector', detect), ('spectator', spectator)):
+            versions = {each[key] for each in (report, against) if each.get(key)}
+            if len(versions) > 1:
+                lines.append(f'warning: the sets were scored by different versions of {Path(tool.__file__).name}')
     if not report['zbot']:
         covered = {game['map'] for each in (report, against) if each for game in each['games']
                    if DETECTOR_ROWS[0] in game['values']}
@@ -599,6 +630,7 @@ def notes(report, against=None):
             covered &= {game['map'] for game in each['games'] if DETECTOR_ROWS[0] in game['values']}
         lines.append('the detector\'s rows ("told by") cover ' + (', '.join(map_order(covered)) or 'no map')
                      + f'; people: {report["people"]}')
+    lines += watched_notes(report, against)
     lines.append(f'+-: two standard errors, from the spread between games; ? with fewer than {LEAST_GAMES} on a map')
     return lines
 
@@ -664,6 +696,7 @@ def make_report(folder, people, zbot, log):
         raise ValueError(f'{folder}: no game that counts')
 
     unscored = []
+    watched = []
     if not zbot:
         scored = {}
         for game in games:
@@ -677,11 +710,21 @@ def make_report(folder, people, zbot, log):
             values = {name: [scores[name], 1] for name in DETECTOR_ROWS}
             scored[scores['play']]['values'].update(values)
         unscored += [{'game': scored[left['play']]['name'], 'why': left['why']} for left in result['left_out']]
+        watched = [play for play, game in scored.items() if detect.WATCHED in people['maps'][game['map'].lower()]]
+        if watched:
+            result = spectator.score_games(people, watched, log=lambda line: log(f'{AS_SEEN}{line}'), warn=log)
+            for scores in result['games']:
+                values = {row: [scores[name], 1] for name, row in WATCHED_ROWS.items()}
+                scored[scores['play']]['values'].update(values)
+            unscored += [{'game': scored[left['play']]['name'], 'why': AS_SEEN + left['why']}
+                         for left in result['left_out']]
     return {
         'version': REPORT_VERSION,
         'zbot': zbot,
         'people': None if zbot else people['digest'],
         'detector': None if zbot else checksum_of(Path(detect.__file__)),
+        # Only with what it scored.
+        **({'spectator': checksum_of(Path(spectator.__file__))} if watched else {}),
         'games': games,
         'left_out': left_out,
         'unscored': unscored,
