@@ -55,6 +55,8 @@ class CMakeInventoryTests(unittest.TestCase):
                 self.assertIn(str(cbase.parent), compiled[cbase]['include_directories'])
                 self.assertEqual(compiled[cbase].get('generated'),
                                  {'source': str(cbase), 'registration': 'dlls_cbase'})
+                self.assertIn({'source': str(upstream / 'dist/delta.lst'), 'destination': 'cstrike/delta.lst'},
+                              data['runtime_resources'])
                 airbox = upstream / 'regamedll/dlls/addons/item_airbox.cpp'
                 self.assertEqual(compiled[airbox].get('generated'),
                                  {'source': str(airbox), 'registration': 'dlls_addons_item_airbox'})

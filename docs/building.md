@@ -273,6 +273,19 @@ build-directory copy and stages `cstrike/dlls/mp.dll` on Windows or
 `cstrike/dlls/mp.dylib` with a `cs.dylib` alias on macOS.
 Use `game version` at the server console to identify the ReGameDLL build.
 
+The target also stages ReGameDLL's `delta.lst` as `cstrike/delta.lst`. A server loads
+this table to encode what it sends and gives it to every client that connects, so clients
+need no matching file and joining other servers is not affected. Compared with the stock
+table it keeps weapon attack timers exact, sends the player's own position in finer steps
+and raises the limits for health, coordinates, `body` and `effects`. The CSE patch keeps
+the second `eflags` bit of Valve's table. Half-Life keeps its stock file.
+
+Copying a Windows or dedicated server build over a game folder replaces the
+`cstrike/delta.lst` there. Server owners who changed that file should keep their copy and
+merge the differences. On macOS the staged file takes precedence over the one imported
+from Steam; put a customized copy in `cstrike/` of the
+[user data directory](#macos-user-data).
+
 The macOS portability changes in the CSE patch come from the
 [Xash3D FWGS port at `2959452`](https://github.com/Vladislav4KZ/ReGameDLL_CS/commit/29594522d2426af66cf18f9e5a0f4b3aee21bd95).
 

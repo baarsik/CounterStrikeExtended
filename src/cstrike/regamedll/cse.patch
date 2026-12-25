@@ -1,3 +1,16 @@
+diff --git a/dist/delta.lst b/dist/delta.lst
+index 285a29a..c1cf814 100644
+--- a/dist/delta.lst
++++ b/dist/delta.lst
+@@ -97,7 +97,7 @@
+ 	DEFINE_DELTA( weaponmodel, DT_INTEGER, 10, 1.0 ),
+ 	DEFINE_DELTA( owner, DT_INTEGER, 5, 1.0 ),
+ 	DEFINE_DELTA( effects, DT_INTEGER, 8, 1.0 ),
+-	DEFINE_DELTA( eflags, DT_INTEGER, 1, 1.0 ),
++	DEFINE_DELTA( eflags, DT_INTEGER, 2, 1.0 ), // EFLAG_SLERP and EFLAG_FLESH_SOUND, as in Valve's table
+ 	DEFINE_DELTA( angles[2], DT_ANGLE, 16, 1.0 ),
+ 	DEFINE_DELTA( colormap, DT_INTEGER, 16, 1.0 ),
+ 	DEFINE_DELTA( framerate, DT_SIGNED | DT_FLOAT, 8, 16.0 ),
 diff --git a/regamedll/dlls/addons/item_airbox.h b/regamedll/dlls/addons/item_airbox.h
 index 2ced811..52a8c66 100644
 --- a/regamedll/dlls/addons/item_airbox.h

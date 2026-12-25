@@ -45,6 +45,8 @@ REQUIRED_FILES = (
 # Programs and modules differ in every build, so they are known by path. All other files are known by content.
 MODULES = {name for name in REQUIRED_FILES if not name.startswith(BROWSER_HOST)} | {
     'libcse_font_registration.dylib', 'libmpg123.dylib', 'cstrike/dlls/cs.dylib'}
+# cs_server stages this file as cstrike/delta.lst.
+DELTA_TABLE = 'targets/cs_server/regamedll-source/dist/delta.lst'
 GAME_DATA_SUFFIXES = {'.bsp', '.wad'}
 
 
@@ -61,11 +63,13 @@ def digest(path):
 
 
 def known_contents(build, configuration):
-    """Digests of everything the build may stage: files tracked by the repository and generated translations."""
+    """Digests of everything the build may stage: files tracked by the repository, generated translations and the
+    patched ReGameDLL delta table."""
     listing = run('git', '-C', ROOT, 'ls-files', '-z', '--recurse-submodules')
     sources = [ROOT / name for name in listing.split('\0') if name]
     translations = build / 'localization' / configuration
     sources += [translations / name for name in tree_files(translations)]
+    sources.append(build / DELTA_TABLE)
     return {digest(path) for path in sources if path.is_file() and not path.is_symlink()}
 
 

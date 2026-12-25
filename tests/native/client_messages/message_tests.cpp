@@ -284,6 +284,67 @@ void UsercmdDescription() {
     RequireThrows<fixture::HostError>( [&] { ReceiveDescription( "usercmd_t", tooMany ); }, "too many fields" );
 }
 
+// Sends a structure from the server's side of the table to the client's.
+template<typename State>
+State SendState( delta_t* description, const State& sent ) {
+    State empty{};
+    State copy = sent;
+    State received{};
+    Begin();
+    DELTA_WriteDelta(
+        reinterpret_cast<byte*>( &empty ), reinterpret_cast<byte*>( &copy ), true, description, nullptr );
+    Finish();
+    MSG_StartBitReading( &net_message );
+    DELTA_ParseDelta(
+        reinterpret_cast<byte*>( &empty ), reinterpret_cast<byte*>( &received ), description, sizeof( State ) );
+    MSG_EndBitReading( &net_message );
+    return received;
+}
+
+// The table that Counter-Strike servers load from cstrike/delta.lst.
+void CounterStrikeDeltaTable() {
+    constexpr char TABLE_NAME[] = "delta.lst";
+    std::FILE* file = std::fopen( CSE_DELTA_TABLE, "rb" );
+    Require( file, "open the staged table" );
+    std::vector<byte>& table = fixture::files[TABLE_NAME];
+    for ( int value = std::fgetc( file ); value != EOF; value = std::fgetc( file ) ) {
+        table.push_back( static_cast<byte>( value ) );
+    }
+    std::fclose( file );
+
+    std::map<std::string, delta_t*> descriptions;
+    for ( const char* name : { "clientdata_t", "entity_state_t", "entity_state_player_t", "custom_entity_state_t",
+              "usercmd_t", "weapon_data_t", "event_t" } ) {
+        Require( DELTA_Load( const_cast<char*>( name ), &descriptions[name], const_cast<char*>( TABLE_NAME ) )
+                && descriptions[name] && descriptions[name]->fieldCount > 0,
+            name );
+    }
+
+    // Fire delays, and what is left of them after some commands. Milliseconds would lose part of each.
+    for ( const float timer : { 0.0955f, 0.0875f, 1.45f, 0.0300001f, 0.0004f, -0.0004f, -1.0f } ) {
+        weapon_data_t weapon{};
+        weapon.m_flNextPrimaryAttack = timer;
+        weapon.m_flNextSecondaryAttack = timer;
+        const weapon_data_t receivedWeapon = SendState( descriptions["weapon_data_t"], weapon );
+        Require( receivedWeapon.m_flNextPrimaryAttack == timer, "exact primary attack timer" );
+        Require( receivedWeapon.m_flNextSecondaryAttack == timer, "exact secondary attack timer" );
+
+        clientdata_t client{};
+        client.m_flNextAttack = timer;
+        Require( SendState( descriptions["clientdata_t"], client ).m_flNextAttack == timer, "exact attack timer" );
+    }
+
+    for ( const int flags : { EFLAG_SLERP, EFLAG_FLESH_SOUND, EFLAG_SLERP | EFLAG_FLESH_SOUND } ) {
+        entity_state_t entity{};
+        entity.eflags = flags;
+        Require( SendState( descriptions["entity_state_t"], entity ).eflags == flags, "both entity flags" );
+    }
+
+    for ( auto& description : descriptions ) {
+        DELTA_FreeDescription( &description.second );
+    }
+}
+
 void StaticSound( int index, int flags ) {
     const byte message[] = { 0, 0, 0, 0, 0, 0, static_cast<byte>( index ), static_cast<byte>( index >> 8 ), 255, 64, 1,
         0, 100, static_cast<byte>( flags ) };
@@ -697,7 +758,7 @@ int main( int argc, char** argv ) {
     } tests[] = { { "entity-count", EntityCount }, { "entity-numbers", EntityNumbers },
         { "entity-offset", EntityOffset }, { "entity-truncated", EntityTruncated },
         { "missing-descriptions", MissingDescriptions }, { "usercmd-description", UsercmdDescription },
-        { "sounds", Sounds }, { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
+        { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
         { "light-style", LightStyle }, { "server-info", ServerInfo }, { "extra-info", ExtraInfo },
         { "events", Events }, { "resource-batch", ResourceBatch }, { "startup-sequence", StartupSequence },
         { "consistency", Consistency }, { "player-hulls", PlayerHulls }, { "player-index", PlayerIndex },

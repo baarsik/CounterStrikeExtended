@@ -13,9 +13,25 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${sources} extrac
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
     "${CSE_CLIENT_ENGINE}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 
+# The Counter-Strike delta table that cs_server stages: ReGameDLL's, with the part of the CSE patch that changes it.
+set(regamedll "${CSE_ROOT}/src/external/regamedll")
+set(patch "${CSE_ROOT}/src/cstrike/regamedll/cse.patch")
+set(staged "${CMAKE_CURRENT_BINARY_DIR}/regamedll")
+if(NOT EXISTS "${regamedll}/dist/delta.lst")
+    message(FATAL_ERROR "Initialize the ReGameDLL submodule with git submodule update --init src/external/regamedll")
+endif()
+find_package(Git REQUIRED)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${regamedll}/dist/delta.lst" "${patch}")
+file(REMOVE_RECURSE "${staged}")
+file(COPY "${regamedll}/dist/delta.lst" DESTINATION "${staged}/dist")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+    "${GIT_EXECUTABLE}" apply --include=dist/delta.lst --ignore-space-change --whitespace=nowarn "${patch}"
+    WORKING_DIRECTORY "${staged}" COMMAND_ERROR_IS_FATAL ANY)
+
 add_executable(client_messages_tests message_tests.cpp engine.cpp "${CSE_CLIENT_ENGINE}/delta.cpp"
     "${CSE_CLIENT_ENGINE}/unicode_strtools.cpp")
 target_compile_features(client_messages_tests PRIVATE cxx_std_17)
+target_compile_definitions(client_messages_tests PRIVATE "CSE_DELTA_TABLE=\"${staged}/dist/delta.lst\"")
 target_include_directories(client_messages_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(client_messages_tests SYSTEM PRIVATE "${CSE_CLIENT_ENGINE}" "${CSE_ROOT}/src/common"
     "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/pm_shared" "${CSE_ROOT}/src/cl_dll"
@@ -42,9 +58,9 @@ else()
 endif()
 
 enable_testing()
-foreach(case entity-count entity-numbers entity-offset entity-truncated missing-descriptions usercmd-description sounds
-        userinfo pings director light-style server-info extra-info events resource-batch startup-sequence consistency
-        player-hulls player-index text-message demo-title demo-copy parse-file startup-timings command-flags)
+foreach(case entity-count entity-numbers entity-offset entity-truncated missing-descriptions usercmd-description
+        cs-delta-table sounds userinfo pings director light-style server-info extra-info events resource-batch
+        startup-sequence consistency player-hulls player-index text-message demo-title demo-copy parse-file startup-timings command-flags)
     add_test(NAME ${case} COMMAND client_messages_tests ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 20)
 endforeach()

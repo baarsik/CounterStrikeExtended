@@ -103,6 +103,9 @@ if(CSE_STAGE_DISTRIBUTION_MATERIALS)
     "${CSE_REGAMEDLL_STAGED_SOURCE_ROOT}/LICENSE"
     "${CSE_REGAMEDLL_STAGED_SOURCE_ROOT}/LICENSE-TRANSITION.md")
 endif()
+# The server loads its delta encoding table from the game folder and sends it to every client. Upstream's table
+# keeps weapon timers exact, which the stock one rounds down to milliseconds.
+cse_runtime_assets(cs_server "cstrike" "${CSE_REGAMEDLL_STAGED_SOURCE_ROOT}/dist/delta.lst")
 cse_zbot_assets(cs_server)
 cse_runtime_directory(cs_server "cstrike/dlls")
 cse_native_module_alias(cs_server "cs")

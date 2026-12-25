@@ -190,8 +190,14 @@ void COM_AddDefaultDir( char* directory ) {
 }
 
 // Files. The demo functions work on ordinary files.
-byte* COM_LoadFile( char*, int, int* ) {
-    return nullptr;
+byte* COM_LoadFile( char* name, int, int* ) {
+    const auto file = fixture::files.find( name );
+    if ( file == fixture::files.end() ) {
+        return nullptr;
+    }
+    byte* text = static_cast<byte*>( std::calloc( file->second.size() + 1, 1 ) );
+    std::copy( file->second.begin(), file->second.end(), text );
+    return text;
 }
 
 int FS_FileExists( const char* name ) {
