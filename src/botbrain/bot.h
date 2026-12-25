@@ -36,6 +36,12 @@ public:
         return m_world;
     }
 
+    // skill must be valid (IsValidSkill). It holds from the next decision on,
+    // also after Forget, and changes nothing the bot knows.
+    void SetSkill(const bb_skill &skill) {
+        m_skill = skill;
+    }
+
     // How many decisions the learned policy has made.
     std::uint32_t Decisions() const {
         return m_decisions;
@@ -79,6 +85,7 @@ private:
     Random m_random;
     float m_temperature;
     float m_onset;
+    bb_skill m_skill {};
     Observer m_observer;
     Features m_features {};
     Outputs m_outputs {};
@@ -123,6 +130,7 @@ private:
 };
 
 bool IsSupportedPolicy(bb_policy policy);
+bool IsValidSkill(const bb_skill &skill);
 bool IsValidSnapshot(const bb_snapshot &snapshot);
 bool IsValidCommand(const bb_command &command);
 

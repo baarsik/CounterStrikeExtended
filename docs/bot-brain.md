@@ -11,7 +11,8 @@ header [`botbrain.h`](../src/botbrain/include/botbrain/botbrain.h):
 - A **world** (`bb_world`) holds per-map knowledge. Create one per map; give
   it the map's `.bsp` and `.nav` data for policies that need geometry and
   routes.
-- A **bot** (`bb_bot`) belongs to a world and has a policy.
+- A **bot** (`bb_bot`) belongs to a world and has a policy and a
+  [skill](#skill).
 - A **coordinator** (`bb_coordinator`) belongs to a world and sends the
   players of one team where a team of players would go, and its bots to back
   up a teammate in a fight (see [Coordinator](#coordinator)).
@@ -2218,6 +2219,25 @@ A model file is little-endian:
 Loading refuses models trained for another feature version, feature count,
 rate bins or decision interval, layers that do not chain, non-finite values,
 and trailing bytes.
+
+### Skill
+
+`bb_bot_desc::skill` (`bb_skill`) says how good a learned bot is. Zero in every field
+is the bot described above. The other values weaken its rules, not its model:
+
+| Field | Range | Effect |
+| --- | --- | --- |
+| `reaction` | 0 to 1 s | None yet: it is stored and checked. Meant as the time an enemy is in sight before it exists for the bot |
+| `settle` | 0.1 to 1 s, or 0 for 0.1 | The time within which a turn toward an enemy in sight would not pass it, instead of 0.1 s. For an enemy just lost and one it knows of it is the larger of `settle` and their own 0.15 and 0.2 s |
+| `preaim_cut` | 0 to 1 | How much of the extra odds of looking where enemies show up goes away: the factors 4 of a threat place and 6 of a known enemy become 1 + (factor - 1) × (1 - cut), and the halved odds of holding the pitch there 1 - 0.5 × (1 - cut). At 1 the bot looks there as often as its model alone |
+
+A longer `settle` makes a bot turn onto enemies more slowly, in smaller corrections; it
+adds no aim error. The factors for an enemy in sight and one just lost do not change with
+skill, nor does what a route's lookout picks. `bb_bot_set_skill` changes the skill of a
+bot from its next decision on. The bot keeps what it saw, its random
+generator and its timers, and `bb_bot_forget` leaves its skill. Both `bb_bot_create` and
+`bb_bot_set_skill` refuse a value out of range or not finite with
+`BB_INVALID_ARGUMENT`; the bot then keeps the skill it had.
 
 ### Training
 

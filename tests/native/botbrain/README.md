@@ -152,6 +152,9 @@ player behind smoke or before a blinded one is not visible, called out, looked a
 found (the bomb) or fired at for longer than half a second, while where it was seen,
 where teammates are and heard gunfire stay known, and that a world without clouds
 gives the same features as one never told of any. It counts a bot's decisions. It checks
+that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
+and by how much, and that a skill of zero, one that settles in 0.1 s and one told again
+at every decision play the same to the last bit. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages

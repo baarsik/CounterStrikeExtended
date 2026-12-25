@@ -48,6 +48,11 @@ int botbrain_c_header_check(void) {
         return (int)route.next.x + (int)route.next_move;
     }
 
+    bb_bot_desc bot = { BB_POLICY_LEARNED, 0, 0u, 0.0f, 0.0f, 0, { 0.0f, 0.1f, 1.0f } };
+    if (bb_bot_set_skill(0, &bot.skill) != BB_INVALID_ARGUMENT) {
+        return (int)(bot.skill.reaction + bot.skill.settle + bot.skill.preaim_cut);
+    }
+
     bb_play_record *record = 0;
     if (bb_play_record_create(0, "play", &record) != BB_INVALID_ARGUMENT
         || bb_play_record_add(record, 0, &command) != BB_INVALID_ARGUMENT) {

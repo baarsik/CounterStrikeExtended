@@ -66,6 +66,7 @@ struct bb_bot {
         : world(owner), model(desc.model), recorder(desc.recorder),
           bot(owner.world, desc.policy, model != nullptr ? &model->model : nullptr, desc.seed, desc.temperature,
               desc.onset, recorder != nullptr ? &recorder->recorder : nullptr) {
+        bot.SetSkill(desc.skill);
     }
 
     bb_world &world;
@@ -382,7 +383,7 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
     if (world == nullptr || desc == nullptr || out_bot == nullptr
         || !cse::botbrain::IsSupportedPolicy(desc->policy) || !std::isfinite(desc->temperature)
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
-        || desc->onset > cse::botbrain::ModelOnset) {
+        || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)) {
         return BB_INVALID_ARGUMENT;
     }
 
@@ -498,6 +499,15 @@ bb_policy bb_bot_policy(const bb_bot *bot) {
     }
 
     return bot->bot.Policy();
+}
+
+bb_result bb_bot_set_skill(bb_bot *bot, const bb_skill *skill) {
+    if (bot == nullptr || skill == nullptr || !cse::botbrain::IsValidSkill(*skill)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    bot->bot.SetSkill(*skill);
+    return BB_OK;
 }
 
 uint32_t bb_bot_decisions(const bb_bot *bot) {

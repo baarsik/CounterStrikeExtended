@@ -16,10 +16,28 @@ bool IsFinite(const bb_vec3 &value) {
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
+// A factor on the odds of looking where enemies show up, brought toward
+// leaving them as learned by the share preaimCut. Without a cut it is the very same number.
+float PreaimFactor(float factor, float preaimCut) {
+    return preaimCut == 0.0f ? factor : ModelOnset + (factor - ModelOnset) * (1.0f - preaimCut);
+}
+
 } // namespace
 
 bool IsSupportedPolicy(bb_policy policy) {
     return policy == BB_POLICY_PASSTHROUGH || policy == BB_POLICY_LEARNED;
+}
+
+bool IsValidSkill(const bb_skill &skill) {
+    constexpr float MaxReaction = 1.0f;
+    // FightLookSeconds, how fast the best bots settle.
+    constexpr float MinSettle = 0.1f;
+    constexpr float MaxSettle = 1.0f;
+    constexpr float MaxPreaimCut = 1.0f;
+    // Every comparison with NaN is false.
+    return skill.reaction >= 0.0f && skill.reaction <= MaxReaction
+        && (skill.settle == 0.0f || (skill.settle >= MinSettle && skill.settle <= MaxSettle))
+        && skill.preaim_cut >= 0.0f && skill.preaim_cut <= MaxPreaimCut;
 }
 
 bool IsValidSnapshot(const bb_snapshot &snapshot) {
@@ -251,6 +269,8 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float FacingThreatDegrees = 15.0f;
         constexpr float ThreatPitchDegrees = 1.0f;
         constexpr float ThreatPitchHold = 0.5f;
+        // A bot of less skill looks less where enemies show up.
+        const float threatPitchHold = PreaimFactor(ThreatPitchHold, m_skill.preaim_cut);
         // A place no enemy can be at is no place to watch: early in the
         // round one an enemy cannot yet have run to from its spawn, and one a
         // teammate near it sees. With those left out the nearest place left
@@ -287,12 +307,12 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
 
         if (watchThreat) {
             m_basis |= BB_BASIS_THREAT_PLACE;
-            bias.look = ThreatLook;
+            bias.look = PreaimFactor(ThreatLook, m_skill.preaim_cut);
             bias.lookYaw = std::fabs(threatYaw) > LookDegrees ? threatYaw : 0.0f;
             bias.lookPitch = std::fabs(threatPitch) > LookDegrees ? threatPitch : 0.0f;
             if (std::fabs(threatYaw) < FacingThreatDegrees && std::fabs(threatPitch) > ThreatPitchDegrees) {
                 bias.lookPitch = threatPitch;
-                bias.lookPitchHold = ThreatPitchHold;
+                bias.lookPitchHold = threatPitchHold;
             }
         }
 
@@ -308,12 +328,15 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float FightLookRange = 45.0f;
         constexpr float FightLook = 8.0f;
         constexpr float FightLookSeconds = 0.1f;
+        // A bot of less skill takes longer to settle on an enemy: it turns
+        // more slowly and corrects less at a time, but adds no error.
+        const float settleSeconds = m_skill.settle == 0.0f ? FightLookSeconds : m_skill.settle;
         float enemyYaw = 0.0f;
         float enemyPitch = 0.0f;
         if (VisibleEnemyAim(m_features, enemyYaw, enemyPitch)
             && std::sqrt(enemyYaw * enemyYaw + enemyPitch * enemyPitch) <= FightLookRange) {
             bias.look = FightLook;
-            bias.lookSeconds = FightLookSeconds;
+            bias.lookSeconds = settleSeconds;
             bias.lookPitchHold = ModelOnset;
             bias.lookYaw = std::fabs(enemyYaw) > FightLookDegrees ? enemyYaw : 0.0f;
             bias.lookPitch = std::fabs(enemyPitch) > FightLookDegrees ? enemyPitch : 0.0f;
@@ -338,7 +361,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             m_basis |= BB_BASIS_ENEMY_LOST;
             AimTowards(self, lostHead, lostYaw, lostPitch);
             bias.look = LostLook;
-            bias.lookSeconds = LostLookSeconds;
+            bias.lookSeconds = std::max(LostLookSeconds, settleSeconds);
             bias.lookPitchHold = ModelOnset;
             bias.lookYaw = std::fabs(lostYaw) > FightLookDegrees ? lostYaw : 0.0f;
             bias.lookPitch = std::fabs(lostPitch) > FightLookDegrees ? lostPitch : 0.0f;
@@ -364,13 +387,13 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             float cornerYaw = 0.0f;
             float cornerPitch = 0.0f;
             AimTowards(self, corner, cornerYaw, cornerPitch);
-            bias.look = KnownLook;
-            bias.lookSeconds = KnownLookSeconds;
+            bias.look = PreaimFactor(KnownLook, m_skill.preaim_cut);
+            bias.lookSeconds = std::max(KnownLookSeconds, settleSeconds);
             bias.lookYaw = std::fabs(cornerYaw) > LookDegrees ? cornerYaw : 0.0f;
             bias.lookPitch = std::fabs(cornerPitch) > LookDegrees ? cornerPitch : 0.0f;
             if (std::fabs(cornerYaw) < FacingThreatDegrees && std::fabs(cornerPitch) > ThreatPitchDegrees) {
                 bias.lookPitch = cornerPitch;
-                bias.lookPitchHold = ThreatPitchHold;
+                bias.lookPitchHold = threatPitchHold;
             }
         }
 

@@ -152,6 +152,14 @@ typedef struct bb_world_desc {
     uint32_t ways_size;
 } bb_world_desc;
 
+// How good a learned bot is. Zero in every field plays as the policy and its
+// rules do on their own.
+typedef struct bb_skill {
+    float reaction;      // seconds in sight before a new enemy exists for the bot, 0 to 1; no effect yet
+    float settle;        // seconds in which it brings its view onto an enemy, 0.1 to 1; 0 means 0.1
+    float preaim_cut;    // how much less it looks where enemies show up, 0 (as today) to 1 (not at all)
+} bb_skill;
+
 typedef struct bb_bot_desc {
     bb_policy policy;
     const bb_model *model;   // BB_POLICY_LEARNED only; must outlive the bot
@@ -174,6 +182,8 @@ typedef struct bb_bot_desc {
     // makes, with the rewards and overrules the host reports for it. Must
     // outlive the bot.
     bb_recorder *recorder;
+    // Used by BB_POLICY_LEARNED only. Values out of range are refused.
+    bb_skill skill;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
@@ -282,6 +292,10 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
 void bb_bot_destroy(bb_bot *bot);
 // Returns BB_POLICY_PASSTHROUGH for a null bot.
 bb_policy bb_bot_policy(const bb_bot *bot);
+// Changes the bot's skill from its next decision on; it keeps what it knows.
+// BB_INVALID_ARGUMENT, leaving the skill as it was, for a null bot or skill
+// or a value out of range.
+bb_result bb_bot_set_skill(bb_bot *bot, const bb_skill *skill);
 
 // Recorders write what learned bots decided and what came of it to a rollout
 // file, which tools/botbrain_rl.py learns from; path is created or replaced.

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1960,6 +1961,430 @@ void TestBlindCover(const std::string &directory) {
     bb_model_destroy(model);
 }
 
+// The constant model but for its turns: every yaw and pitch rate bin has even odds.
+std::vector<std::uint8_t> EvenTurnModel() {
+    std::vector<std::uint8_t> file = ConstantModel();
+    static_assert(OutputPitch == OutputYaw + RateBinCount);
+    const auto turns = file.end() - static_cast<std::ptrdiff_t>((OutputCount - OutputYaw) * sizeof(float));
+    std::fill(turns, turns + static_cast<std::ptrdiff_t>(2 * RateBinCount * sizeof(float)), std::uint8_t { 0 });
+    return file;
+}
+
+// A bot, and an enemy or a place where enemies show up at the height of its
+// eyes, this many degrees to the left of its crosshair. At 30 degrees the rates that
+// reach a lost or known enemy in its time, 200 and 150, would be edges of rate bins.
+constexpr float SideDegrees = 31.0f;
+constexpr float SideX = -250.0f;
+const float SideY = (SideX - SelfX) * std::tan(SideDegrees * 3.14159265f / 180.0f);
+
+// The rules' factors on the odds of turning toward what a bot sees, lost, knows
+// of or expects, and the seconds within which such a turn does not pass it, at a skill of zero.
+constexpr float FightLook = 8.0f;
+constexpr float FightSeconds = 0.1f;
+constexpr float LostLook = 4.0f;
+constexpr float LostSeconds = 0.15f;
+constexpr float KnownLook = 6.0f;
+constexpr float KnownSeconds = 0.2f;
+constexpr float ThreatLook = 4.0f;
+constexpr float ThreatSeconds = DefaultLookSeconds;
+// The factor on the odds of holding the pitch still while it is off a corner or place it faces.
+constexpr float PitchHold = 0.5f;
+constexpr float SlowSettle = 0.3f;
+
+// The room with one place where terrorists in its west first see enemies, off to the side.
+bb_world *CreateThreatRoom() {
+    World room("room");
+    CHECK(LoadRoom(room));
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    cells[0].rate = 4.0f;
+    cells[0].places[0].share = 1.0f;
+    cells[0].places[0].point = Vec3(SideX, SideY, PlayerZ + EyeHeight);
+    return CreateRoom(ThreatMap::Serialize(room.MapCrc(), 1, cells));
+}
+
+// What a bot's rules have to go by in a decision.
+enum class Sight {
+    Nothing,
+    ThreatPlace,
+    Enemy,
+    LostEnemy,
+    KnownEnemy,
+};
+
+// What a bot drew, and what its rules added to its model's odds before.
+struct Drawn {
+    int yawBin = RateZeroBin;
+    std::vector<float> offsets = std::vector<float>(OutputCount, 0.0f);
+};
+
+// The decisions of count new bots with seeds of their own, whose view is this
+// far down and to the left: the first with what sight says. For an enemy lost or
+// known they saw it first.
+std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, const bb_skill &skill, Sight sight,
+    std::uint32_t count, const bb_vec3 &view = {}) {
+    constexpr float Start = 10.0f;
+    // The enemy counts as lost for 1.5 s, then as known.
+    constexpr int KnownAfter = 60;
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    int hiddenDecisions = 0;
+    std::uint32_t basis = 0;
+    if (sight == Sight::ThreatPlace) {
+        basis = BB_BASIS_THREAT_PLACE;
+    } else if (sight == Sight::Enemy) {
+        basis = BB_BASIS_ENEMY_IN_SIGHT;
+    } else if (sight == Sight::LostEnemy) {
+        basis = BB_BASIS_ENEMY_LOST;
+        hiddenDecisions = 1;
+    } else if (sight == Sight::KnownEnemy) {
+        basis = BB_BASIS_ENEMY_KNOWN;
+        hiddenDecisions = KnownAfter;
+    }
+
+    bb_world *world = sight == Sight::ThreatPlace ? CreateThreatRoom() : CreateRoom();
+    bb_recorder *recorder = nullptr;
+    CHECK(bb_recorder_create(path.c_str(), &recorder) == BB_OK);
+    std::vector<bb_player_state> seen = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive) };
+    seen[0].view_angles = view;
+    const bool enemy = sight != Sight::Nothing && sight != Sight::ThreatPlace;
+    if (enemy) {
+        seen.push_back(Player(EnemyEntity, BB_TEAM_CT, SideX, SideY, Alive));
+    }
+
+    // Behind the pillar.
+    std::vector<bb_player_state> hidden = seen;
+    if (enemy) {
+        hidden[1].origin = bb_vec3 { -EnemyX, 0.0f, PlayerZ };
+    }
+
+    for (std::uint32_t seed = 0; seed < count; seed++) {
+        bb_bot_desc desc {};
+        desc.policy = BB_POLICY_LEARNED;
+        desc.model = model;
+        desc.seed = seed;
+        desc.recorder = recorder;
+        desc.skill = skill;
+        bb_bot *bot = nullptr;
+        CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+        // A new round changes nothing about how good a bot is.
+        bb_bot_forget(bot);
+        for (int decision = 0; decision <= hiddenDecisions; decision++) {
+            const float time = Start + static_cast<float>(decision) * DecisionSeconds;
+            const bb_snapshot snapshot = Snapshot(time, decision == 0 ? seen : hidden);
+            bb_command command {};
+            CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        }
+
+        CHECK(bb_bot_decision_basis(bot) == basis);
+        bb_bot_destroy(bot);
+    }
+
+    bb_recorder_destroy(recorder);
+    bb_world_destroy(world);
+    const std::vector<std::uint8_t> file = ReadFile(path);
+    std::remove(path.c_str());
+    const std::size_t recordsPerBot = static_cast<std::size_t>(hiddenDecisions) + 1;
+    const bool whole = file.size() == RolloutHeaderBytes + count * recordsPerBot * RolloutRecordBytes;
+    CHECK(whole);
+    std::vector<Drawn> draws(count);
+    for (std::size_t index = 0; whole && index < draws.size(); index++) {
+        constexpr std::size_t YawBinOffset = 16;
+        const std::size_t end = RolloutHeaderBytes + (index + 1) * recordsPerBot * RolloutRecordBytes;
+        draws[index].yawBin = file[end - RolloutRecordBytes + YawBinOffset];
+        for (int output = 0; output < OutputCount; output++) {
+            std::uint16_t half = 0;
+            std::memcpy(&half, &file[end - static_cast<std::size_t>(OutputCount - output) * sizeof(half)],
+                sizeof(half));
+            draws[index].offsets[static_cast<std::size_t>(output)] = HalfToFloat(half);
+        }
+    }
+
+    return draws;
+}
+
+// Of the bots that turned to the left, the share that did so faster than this.
+constexpr float FastTurn = 110.0f;
+
+float FastShare(const std::vector<Drawn> &draws) {
+    int turns = 0;
+    int fast = 0;
+    for (const Drawn &drawn : draws) {
+        turns += drawn.yawBin > RateZeroBin ? 1 : 0;
+        fast += drawn.yawBin >= RateBin(FastTurn) ? 1 : 0;
+    }
+
+    CHECK(turns > 0);
+    return turns > 0 ? static_cast<float>(fast) / static_cast<float>(turns) : 0.0f;
+}
+
+// The share of the bots that turned to the left.
+float LeftShare(const std::vector<Drawn> &draws) {
+    const auto left = std::count_if(draws.begin(), draws.end(), [](const Drawn &drawn) {
+        return drawn.yawBin > RateZeroBin;
+    });
+    return static_cast<float>(left) / static_cast<float>(draws.size());
+}
+
+// Whether offsets raise the odds of the turns to the left that would not pass
+// a point SideDegrees away within seconds by factor, those of holding still
+// so that they keep their share, and no others.
+bool RaisesTurns(const std::vector<float> &offsets, float factor, float seconds) {
+    constexpr float Tolerance = 0.01f;
+    int raised = 0;
+    for (int bin = 0; bin < RateBinCount; bin++) {
+        float slowest = 0.0f;
+        float fastest = 0.0f;
+        RateBinRange(bin, slowest, fastest);
+        const bool raise = bin > RateZeroBin && slowest <= SideDegrees / seconds;
+        raised += raise ? 1 : 0;
+        const float expected = raise ? std::log(factor) : 0.0f;
+        if (bin != RateZeroBin && !Near(offsets[static_cast<std::size_t>(OutputYaw + bin)], expected, Tolerance)) {
+            return false;
+        }
+    }
+
+    const float turns = static_cast<float>(RateBinCount - 1);
+    const float still = std::log((turns + static_cast<float>(raised) * (factor - 1.0f)) / turns);
+    return Near(offsets[static_cast<std::size_t>(OutputYaw + RateZeroBin)], still, Tolerance);
+}
+
+// Skills out of range are refused, by a new bot and by one that plays.
+void TestSkillRange() {
+    const std::vector<std::uint8_t> modelFile = EvenTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    bb_world *world = CreateRoom();
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = model;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    const auto check = [&](const bb_skill &skill, bb_result expected) {
+        bb_bot_desc skilled = desc;
+        skilled.skill = skill;
+        bb_bot *created = nullptr;
+        CHECK(bb_bot_create(world, &skilled, &created) == expected);
+        CHECK((created != nullptr) == (expected == BB_OK));
+        bb_bot_destroy(created);
+        CHECK(bb_bot_set_skill(bot, &skill) == expected);
+    };
+
+    for (float bb_skill::*field : { &bb_skill::reaction, &bb_skill::settle, &bb_skill::preaim_cut }) {
+        for (const float value : { -0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN(),
+                 std::numeric_limits<float>::infinity() }) {
+            bb_skill skill {};
+            skill.*field = value;
+            check(skill, BB_INVALID_ARGUMENT);
+        }
+
+        for (const float value : { 0.0f, 0.1f, 1.0f }) {
+            bb_skill skill {};
+            skill.*field = value;
+            check(skill, BB_OK);
+        }
+    }
+
+    constexpr float ShortSettle = 0.05f;
+    bb_skill skill {};
+    skill.settle = ShortSettle;
+    check(skill, BB_INVALID_ARGUMENT);
+    CHECK(bb_bot_set_skill(nullptr, &desc.skill) == BB_INVALID_ARGUMENT);
+    CHECK(bb_bot_set_skill(bot, nullptr) == BB_INVALID_ARGUMENT);
+    bb_bot_destroy(bot);
+    bb_world_destroy(world);
+    bb_model_destroy(model);
+}
+
+// How long a bot takes to bring its view onto an enemy it sees, lost or knows of.
+void TestSettle(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = EvenTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    const std::string path = directory + "/features_settle.bbroll";
+    // Of the 18 bins to the left 11 have FightLook times the odds of the
+    // others, 4 of them and the 7 others faster than FastTurn. Settling in
+    // SlowSettle 7 have, and only the 11 others are faster.
+    constexpr std::uint32_t Bots = 2000;
+    constexpr float QuickFastShare = (4.0f * FightLook + 7.0f) / (11.0f * FightLook + 7.0f);
+    constexpr float SlowFastShare = 11.0f / (7.0f * FightLook + 11.0f);
+    constexpr float Spread = 0.05f;
+    CHECK(Near(FastShare(SkilledDraws(model, path, {}, Sight::Enemy, Bots)), QuickFastShare, Spread));
+    CHECK(Near(FastShare(SkilledDraws(model, path, { 0.0f, SlowSettle, 0.0f }, Sight::Enemy, Bots)), SlowFastShare,
+        Spread));
+
+    // Which turns are likelier, and by how much. An enemy lost or known has a
+    // time of its own that settling faster does not shorten; a threat place's stays.
+    constexpr float MiddleSettle = 0.18f;
+    const auto raises = [&](float settle, Sight sight, float factor, float seconds) {
+        return RaisesTurns(SkilledDraws(model, path, { 0.0f, settle, 0.0f }, sight, 1)[0].offsets, factor, seconds);
+    };
+    for (const float settle : { 0.0f, FightSeconds, MiddleSettle, SlowSettle }) {
+        CHECK(raises(settle, Sight::Enemy, FightLook, std::max(settle, FightSeconds)));
+        CHECK(raises(settle, Sight::LostEnemy, LostLook, std::max(settle, LostSeconds)));
+        CHECK(raises(settle, Sight::KnownEnemy, KnownLook, std::max(settle, KnownSeconds)));
+        CHECK(raises(settle, Sight::ThreatPlace, ThreatLook, ThreatSeconds));
+    }
+
+    bb_model_destroy(model);
+}
+
+// How much more often than its model a bot looks where enemies show up.
+void TestPreaim(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = EvenTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    const std::string path = directory + "/features_preaim.bbroll";
+    constexpr std::uint32_t Bots = 2000;
+    constexpr float ClearlyMore = 0.1f;
+    constexpr float Same = 0.03f;
+    constexpr bb_skill NoPreaim = { 0.0f, 0.0f, 1.0f };
+    const float today = LeftShare(SkilledDraws(model, path, {}, Sight::ThreatPlace, Bots));
+    const float cut = LeftShare(SkilledDraws(model, path, NoPreaim, Sight::ThreatPlace, Bots));
+    const float without = LeftShare(SkilledDraws(model, path, {}, Sight::Nothing, Bots));
+    CHECK(today > cut + ClearlyMore);
+    CHECK(Near(cut, without, Same));
+
+    // The factors of a threat place and a known enemy shrink toward 1 with
+    // the cut; those of an enemy in sight or just lost stay. A bot facing the
+    // first two with its pitch a little off holds that pitch less often, on top
+    // of the share that the likelier turns leave it: those of three bins,
+    // four for an enemy in sight, would not pass the point.
+    constexpr bb_vec3 Facing = { 2.8f, SideDegrees, 0.0f };
+    constexpr float FarTurns = 3.0f;
+    constexpr float FightTurns = 4.0f;
+    constexpr float Tolerance = 0.01f;
+    for (const float preaimCut : { 0.0f, 0.25f, 1.0f }) {
+        const bb_skill skill = { 0.0f, 0.0f, preaimCut };
+        const auto raises = [&](Sight sight, float factor, float seconds) {
+            return RaisesTurns(SkilledDraws(model, path, skill, sight, 1)[0].offsets, factor, seconds);
+        };
+        const float left = 1.0f - preaimCut;
+        CHECK(raises(Sight::Enemy, FightLook, FightSeconds));
+        CHECK(raises(Sight::LostEnemy, LostLook, LostSeconds));
+        CHECK(raises(Sight::KnownEnemy, 1.0f + (KnownLook - 1.0f) * left, KnownSeconds));
+        CHECK(raises(Sight::ThreatPlace, 1.0f + (ThreatLook - 1.0f) * left, ThreatSeconds));
+
+        const auto holds = [&](Sight sight, float factor, float raised, float hold) {
+            constexpr float Turns = static_cast<float>(RateBinCount - 1);
+            const float still = (Turns + raised * (factor - 1.0f)) / Turns;
+            const std::vector<Drawn> draws = SkilledDraws(model, path, skill, sight, 1, Facing);
+            return Near(draws[0].offsets[OutputPitch + RateZeroBin], std::log(still * hold), Tolerance);
+        };
+        const float hold = 1.0f - (1.0f - PitchHold) * left;
+        CHECK(holds(Sight::Enemy, FightLook, FightTurns, 1.0f));
+        CHECK(holds(Sight::LostEnemy, LostLook, FarTurns, 1.0f));
+        CHECK(holds(Sight::KnownEnemy, 1.0f + (KnownLook - 1.0f) * left, FarTurns, hold));
+        CHECK(holds(Sight::ThreatPlace, 1.0f + (ThreatLook - 1.0f) * left, FarTurns, hold));
+    }
+
+    bb_model_destroy(model);
+}
+
+// What a bot did over two minutes in which an enemy comes and goes, to the last bit.
+struct Played {
+    std::vector<std::uint8_t> commands;
+    // What it drew and what its rules added to its model's odds, as recorded.
+    std::vector<std::uint8_t> decisions;
+    // How many decisions it had each of these to go by.
+    int threatPlaces = 0;
+    int enemiesInSight = 0;
+    int enemiesLost = 0;
+    int enemiesKnown = 0;
+
+    bool operator==(const Played &other) const {
+        return commands == other.commands && decisions == other.decisions;
+    }
+};
+
+// Calls change with the bot before each decision.
+template <typename Change>
+Played PlaySkilled(const bb_model *model, const std::string &path, const bb_skill &skill, Change change) {
+    constexpr float Start = 10.0f;
+    constexpr int Decisions = 4000;
+    // An enemy in sight for a second, then behind the pillar until the bot has forgotten it.
+    constexpr int Cycle = 480;
+    constexpr int SeenDecisions = 32;
+    // Turns at even odds end anywhere: the view is put back this often.
+    constexpr int ViewDecisions = 8;
+    constexpr std::uint32_t Seed = 7;
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    bb_world *world = CreateThreatRoom();
+    bb_recorder *recorder = nullptr;
+    CHECK(bb_recorder_create(path.c_str(), &recorder) == BB_OK);
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = model;
+    desc.seed = Seed;
+    desc.recorder = recorder;
+    desc.skill = skill;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive),
+        Player(EnemyEntity, BB_TEAM_CT, SideX, SideY, Alive) };
+    Played played;
+    for (int decision = 0; decision < Decisions; decision++) {
+        const bool seen = decision % Cycle < SeenDecisions;
+        players[1].origin = seen ? bb_vec3 { SideX, SideY, PlayerZ } : bb_vec3 { -EnemyX, 0.0f, PlayerZ };
+        if (decision % ViewDecisions == 0) {
+            players[0].view_angles = bb_vec3 {};
+        }
+
+        change(bot);
+        const bb_snapshot snapshot = Snapshot(Start + static_cast<float>(decision) * DecisionSeconds, players);
+        bb_command command {};
+        CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        players[0].view_angles = command.view_angles;
+        const auto *bytes = reinterpret_cast<const std::uint8_t *>(&command);
+        played.commands.insert(played.commands.end(), bytes, bytes + sizeof(command));
+        const std::uint32_t basis = bb_bot_decision_basis(bot);
+        played.threatPlaces += (basis & BB_BASIS_THREAT_PLACE) != 0 ? 1 : 0;
+        played.enemiesInSight += (basis & BB_BASIS_ENEMY_IN_SIGHT) != 0 ? 1 : 0;
+        played.enemiesLost += (basis & BB_BASIS_ENEMY_LOST) != 0 ? 1 : 0;
+        played.enemiesKnown += (basis & BB_BASIS_ENEMY_KNOWN) != 0 ? 1 : 0;
+    }
+
+    CHECK(bb_bot_decisions(bot) == Decisions);
+    bb_bot_destroy(bot);
+    bb_recorder_destroy(recorder);
+    bb_world_destroy(world);
+    played.decisions = ReadFile(path);
+    std::remove(path.c_str());
+    return played;
+}
+
+// The best level settles in 0.1 s, which is what a skill of zero means, and a
+// bot told its skill while it plays keeps what it saw, drew and timed.
+void TestSkillWhilePlaying(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = EvenTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    const std::string path = directory + "/features_skill.bbroll";
+    const auto leave = [](bb_bot *) {
+    };
+    const Played today = PlaySkilled(model, path, {}, leave);
+    constexpr int Many = 200;
+    CHECK(today.threatPlaces > Many && today.enemiesInSight > Many);
+    CHECK(today.enemiesLost > Many && today.enemiesKnown > Many);
+    CHECK(PlaySkilled(model, path, { 0.0f, FightSeconds, 0.0f }, leave) == today);
+    CHECK(PlaySkilled(model, path, {}, [](bb_bot *bot) {
+        const bb_skill same {};
+        CHECK(bb_bot_set_skill(bot, &same) == BB_OK);
+    }) == today);
+
+    // Told before it plays, it plays as one made that way; a refused skill changes nothing.
+    constexpr bb_skill Worse = { 0.0f, SlowSettle, 0.5f };
+    const Played worse = PlaySkilled(model, path, Worse, leave);
+    CHECK(!(worse == today));
+    CHECK(PlaySkilled(model, path, {}, [&](bb_bot *bot) {
+        CHECK(bb_bot_set_skill(bot, &Worse) == BB_OK);
+    }) == worse);
+    CHECK(PlaySkilled(model, path, Worse, [](bb_bot *bot) {
+        constexpr bb_skill Refused = { 0.0f, 1.0f, 2.0f };
+        CHECK(bb_bot_set_skill(bot, &Refused) == BB_INVALID_ARGUMENT);
+    }) == worse);
+
+    bb_model_destroy(model);
+}
+
 // A coordinator file: one layer of zeros, every region as likely.
 std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatureVersion) {
     constexpr char Magic[8] = { 'B', 'B', 'T', 'E', 'A', 'M', '\0', '\0' };
@@ -3076,6 +3501,10 @@ int main(int argc, char **argv) {
     TestDecisionCount();
     TestHeldFire();
     TestBlindCover(directory);
+    TestSkillRange();
+    TestSettle(directory);
+    TestPreaim(directory);
+    TestSkillWhilePlaying(directory);
     TestTeam();
     TestReplay(directory);
 
