@@ -1380,7 +1380,9 @@ holds it exactly:
   | Delays | 0.05 s | 0.1 s | 0.2 s |
   |---|---|---|---|
   | simulated, on the play of seven people | 0.82 | 0.67 | 0.50 |
-  | taken from steady runs of real HLTV players, on bots' play | 0.59 | 0.56 | 0.51 |
+  | taken from steady runs of real HLTV players, on people's play | 0.65 to 0.66 | 0.61 | 0.53 |
+  | the same, on bots' play | 0.71 to 0.72 | 0.63 to 0.64 | 0.52 to 0.53 |
+  | none, on bots' play | 0.72 to 0.73 | 0.57 to 0.58 | 0.51 to 0.52 |
 
 - **Yaw** is not in a play record. Its rates tell how the view turned, and the angle
   between the way from row to row and the velocity along and across the view tells from
@@ -1416,12 +1418,24 @@ build/demo2snap/demo2snap game.dem game.bbsnap
 python3 tools/botbrain_spectator.py game.bbplay game.bbsnap
 ```
 
-This compares the rows of the same player at the same time. It prints how well the
-detector tells the two files apart, which should be no more than 0.55, and how the rows
-differ: the mean of HLTV's less the play record's, which shows whether one side is
-always slower, and the size of the differences. A run of rows ends for both files where
-it ends in either, so that no moment trains the detector in one and is scored in the
-other.
+This compares the rows of the same player at the same time. It prints:
+
+- how long both files recorded. Only this time counts, so one may begin later. With less
+  than five minutes it warns: in a short game a copy 4.5 per cent slower was told with
+  no more than 0.53;
+- which share of each file's rows the other holds, and the lowest of any player, by his
+  slot. Rows that one file lacks are not scored, so nothing else would show that HLTV
+  lost, say, everyone who crouched. Under 95 per cent the files are refused, whether of
+  all rows or of one player's; up to 30 rows of a player, 1.5 s, may be missing whatever
+  their share. Sound copies held 99 per cent of all rows, faulty ones 90 at most;
+- how well the detector tells the two files apart, which should be no more than 0.55;
+- how the rows differ: the mean of HLTV's less the play record's, and the size of the
+  differences. Read the mean speed as well as the scores: a copy 3 per cent slower
+  scores about 0.55 to 0.56, right at the limit, but its mean shows that it is always
+  slower.
+
+A run of rows ends for both files where it ends in either, so that no moment trains the
+detector in one and is scored in the other.
 
 ### Measuring bots
 

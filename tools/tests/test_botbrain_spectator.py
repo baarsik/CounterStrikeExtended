@@ -379,6 +379,7 @@ class FileTest(SpectatorTest):
         with redirect_stdout(output), redirect_stderr(errors), mock.patch.object(detect, 'STEPS', 600):
             status = spectator.main([str(play), str(self.write('a.bbsnap', snapshot_bytes(frames)))])
         self.assertEqual((status, errors.getvalue()), (0, ''))
+        self.assertNotIn('warning', output.getvalue())
         return output.getvalue()
 
     @staticmethod
@@ -424,6 +425,141 @@ class FileTest(SpectatorTest):
             with redirect_stderr(errors):
                 self.assertEqual(spectator.main([str(path) for path in arguments]), 1)
             self.assertIn(why, errors.getvalue())
+
+
+def everything(entity, times):
+    return np.ones(len(times), bool)
+
+
+def crouched(times):
+    """Whether the players of SharesTest crouch: 12 per cent of the time."""
+    return times % 10.0 > 8.8
+
+
+class SharesTest(SpectatorTest):
+    """What the command makes of rows that one file lacks. Four players run about for two minutes."""
+
+    PLAYERS = (3, 4, 5, 6)
+    END = 120.0
+
+    def way(self, entity):
+        def speed(times):
+            # Who stands while a recording begins, as after a bot's way to its place.
+            return np.where((entity == 4) & (times > 35.0) & (times < 60.0), 0.0, 200.0)
+        return Way(speed, lambda t: 40.0 * t + 90.0 * entity, lambda t: 40.0 * t, end=self.END)
+
+    def run_command(self, in_play=everything, in_snapshot=everything, ends=None):
+        """The status, output and errors for files that hold what the two say, given a slot and times.
+
+        ends says when a slot is there for the last time.
+        """
+        rows, frames = [], []
+        for entity in self.PLAYERS:
+            way, end = self.way(entity), (ends or {}).get(entity, self.END)
+            times = clock(PLAY_STEPS, 1.0, end)
+            rows.append(way.play(times, entity, ducking=crouched)[in_play(entity, times)])
+            times = clock(HLTV_STEPS, 1.0, end)
+            frames += way.frames(times[in_snapshot(entity, times)], entity, ducking=crouched)
+        play = self.write('a.bbplay', play_bytes(np.concatenate(rows), b'de_test'))
+        seen = self.write('a.bbsnap', snapshot_bytes(sorted(frames, key=lambda frame: frame[0])))
+        output, errors = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(errors), \
+                mock.patch.object(spectator, 'told_apart', return_value={'movement': 0.5}):
+            status = spectator.main([str(play), str(seen)])
+        # Without the folder, which may hold any digits.
+        return status, *(text.getvalue().replace(f'{self.folder}/', '') for text in (output, errors))
+
+    def assert_passes(self, minutes, **files):
+        status, output, errors = self.run_command(**files)
+        self.assertEqual((status, errors), (0, ''))
+        self.assertIn(f'both files cover {minutes} minutes', output)
+        return output
+
+    def assert_both_ways_refused(self, holds, *parts):
+        """Either file is refused for holding no more than holds says, and the message has these parts."""
+        for lacking, lacks, whole in (('in_snapshot', 'a.bbsnap', 'a.bbplay'), ('in_play', 'a.bbplay', 'a.bbsnap')):
+            with self.subTest(lacking):
+                status, output, errors = self.run_command(**{lacking: holds})
+                self.assertEqual(status, 1)
+                self.assertNotIn('told apart', output)
+                self.assertIn(f'{lacks} lacks rows of {whole}: it holds ', errors)
+                self.assertNotIn(f'{whole} lacks', errors)
+                for part in parts:
+                    self.assertRegex(errors, part)
+
+    def test_whole_files_pass_and_show_their_shares(self):
+        output = self.assert_passes('2.0')
+        for path, other in (('a.bbplay', 'a.bbsnap'), ('a.bbsnap', 'a.bbplay')):
+            self.assertRegex(output, rf"{other} holds (99\.\d|100\.0)% of the \d+ rows of {path}, and of each player's "
+                                     r'at least (99\.\d|100\.0)% \(slot [3-6], \d+ rows\)')
+
+    def test_short_common_time_is_said(self):
+        self.assertIn('warning: only 119 seconds in common', self.assert_passes('2.0'))
+        late = self.assert_passes('1.3', in_snapshot=lambda entity, times: times > 40.0)
+        self.assertRegex(late, 'warning: only (79|80) seconds in common')
+
+    def test_missing_crouched_players_are_refused(self):
+        self.assert_both_ways_refused(lambda entity, times: ~crouched(times), r'8\d\.\d% of all', r'8\d\.\d% of slot 3')
+
+    def test_missing_player_is_refused(self):
+        self.assert_both_ways_refused(lambda entity, times: np.full(len(times), entity != 5), r'7\d\.\d% of all',
+                                      r' 0\.0% of slot 5\. 95% are needed')
+
+    def test_one_player_with_too_few_rows_is_refused_alone(self):
+        # 88 per cent of his make 97 of the file's.
+        self.assert_both_ways_refused(lambda entity, times: (entity != 5) | ~crouched(times),
+                                      r'it holds 8\d\.\d% of slot 5\. 95')
+
+    def test_late_start_is_not_refused(self):
+        # At 40 s slot 4 stands, so that HLTV has no rows of him for 20 s.
+        for lacking in ('in_play', 'in_snapshot'):
+            with self.subTest(lacking):
+                self.assert_passes('1.3', **{lacking: lambda entity, times: times > 40.0})
+
+    def test_early_end_is_not_refused(self):
+        for lacking in ('in_play', 'in_snapshot'):
+            with self.subTest(lacking):
+                self.assert_passes('1.3', **{lacking: lambda entity, times: times < 80.0})
+
+    def test_late_start_hides_no_missing_rows(self):
+        self.assert_both_ways_refused(lambda entity, times: (times > 40.0) & ~crouched(times), r'8\d\.\d% of all')
+
+    def test_player_with_few_rows(self):
+        # Five seconds, about 90 rows: 0.5 s and the rows around it are a fifth of them, but few.
+        ends = {6: 6.0}
+        output = self.assert_passes('2.0', ends=ends, in_snapshot=lambda entity, times: (
+            (entity != 6) | (times < 3.0) | (times > 3.5)))
+        self.assertRegex(output, r'at least [78]\d\.\d% \(slot 6, \d\d rows\)')
+        # Missing altogether he is refused, though he is 1 per cent of the file.
+        status, _, errors = self.run_command(
+            ends=ends, in_snapshot=lambda entity, times: np.full(len(times), entity != 6))
+        self.assertEqual(status, 1)
+        self.assertIn('it holds 0.0% of slot 6. ', errors)
+
+    def test_many_players_with_few_rows_are_refused_together(self):
+        rows = spectator.empty_rows(40 * 100)
+        rows['entity'] = np.repeat(np.arange(40), 100)
+        rows['time'] = np.tile(np.arange(100), 40) * ROW
+        with redirect_stdout(io.StringIO()):
+            for lost, wrong in ((4, None), (20, 'b lacks rows of a: it holds 80.0% of all')):
+                held = rows[np.arange(len(rows)) % 100 >= lost]
+                self.assertEqual(spectator.check_shares('a', rows, 'b', held), wrong)
+
+    def test_standing_at_the_start_of_a_life_counts_from_when_either_knows(self):
+        rows = spectator.empty_rows(100)
+        rows['entity'], rows['time'] = 3, np.arange(100) * ROW + 5.0
+        # Stands for 3 s and then goes 5 units a row: the fourth is his 16th unit.
+        rows['speed'][60:] = 100.0
+        begin, end = 5.0, 20.0
+        for others, first in ((rows[63:], 63), (rows[80:], 63), (rows[20:], 20), (rows[:0], 63), (rows, 0)):
+            kept = spectator.within(rows, others, begin, end)
+            self.assertAlmostEqual(float(kept['time'][0]), float(rows['time'][first]), places=4)
+            self.assertEqual(len(kept), 100 - first)
+        # Another player's rows say nothing about him, and who never moves has none.
+        another = rows.copy()
+        another['entity'] = 4
+        self.assertEqual(len(spectator.within(rows, another, begin, end)), 37)
+        self.assertEqual(len(spectator.within(rows[:60], rows[:0], begin, end)), 0)
 
 
 if __name__ == '__main__':

@@ -45,8 +45,8 @@ SPACING = 0.05
 # A row's speeds and turn rates are what changed in so many seconds around it.
 # People's commands reach the server early or late, so that in HLTV a steady run
 # looks uneven from frame to frame; bots' commands run with the server's frames.
-# Over one row that alone told recordings of the same play apart with 0.82 when
-# simulated and 0.59 with delays of real players, over this with 0.50 and 0.51.
+# Over one row that alone told people's play from the same play with 0.82 when
+# simulated and 0.65 with delays of real players, over this with 0.50 and 0.53.
 SPAN = 0.2
 # A step this long, in units, is a new round or life and no movement.
 MAX_STEP = 70.0
@@ -57,6 +57,19 @@ MOVING_SPEED = 10.0
 MOVING_DISTANCE = 16.0
 # Seconds for which a direction of movement helps to tell a play record's yaw.
 YAW_MEMORY = 0.5
+
+# The least share of a file's rows, and of each player's, that the other must hold
+# while both recorded. Rows that one lacks are not scored, so that a recording
+# without its crouched players would pass. Sound copies of six games in HLTV's form
+# held 99 per cent, and 97 of any player's, whenever they began; without the
+# crouched, the standing, the airborne or one player of ten, 90 at most.
+LEAST_SHARE = 0.95
+# So many rows of any player, 1.5 s, may be missing whatever their share: the ends of
+# a life cost up to 5, a gap about 6, and who has few rows soon loses 5 per cent.
+SPARE_ROWS = 30
+# Seconds in common that a score needs: in a game shorter than this a copy 4.5 per
+# cent slower was told apart with no more than 0.53.
+LEAST_SECONDS = 300.0
 
 MOVEMENT = ['velForward', 'velLeft', 'velUp', 'speed', 'ducking']
 TURNING = ['yawRate', 'pitchRate', 'pitch']
@@ -199,18 +212,18 @@ def read_snapshot(path):
     return data[SNAPSHOT_MAP_NAME].split(b'\0', 1)[0].decode('utf-8', 'replace').lower(), times, players
 
 
-def under_way(times, positions):
-    """The sample of a life at which the player has gone MOVING_DISTANCE at one go; len(times) if it never does.
+def under_way(steps, elapsed):
+    """Which step of a life brings the player to MOVING_DISTANCE at one go, by length and seconds of each; their number
+    if none does.
 
     A gap is a long step like any other: who had set off before it need not do so again.
     """
-    steps = np.hypot(*np.diff(positions[:, :2], axis=0).T)
     way = 0.0
-    for index, (step, elapsed) in enumerate(zip(steps, np.diff(times)), 1):
-        way = way + step if step > MOVING_SPEED * elapsed else 0.0
+    for index, (step, seconds) in enumerate(zip(steps, elapsed)):
+        way = way + step if step > MOVING_SPEED * seconds else 0.0
         if way >= MOVING_DISTANCE:
             return index
-    return len(times)
+    return len(steps)
 
 
 def from_snapshot(path):
@@ -227,12 +240,43 @@ def from_snapshot(path):
                 continue
             for life in lives(own_times[alive], own_players['origin'][alive].astype(np.float64)):
                 life = alive[life]
-                life = life[under_way(own_times[life], own_players['origin'][life].astype(np.float64)):]
+                ways = np.diff(own_players['origin'][life][:, :2].astype(np.float64), axis=0)
+                life = life[under_way(np.hypot(*ways.T), np.diff(own_times[life])) + 1:]
                 for stretch in stretches(own_times[life]) if len(life) else ():
                     seen = own_players[life[stretch]]
                     parts.append((entity, spectator_rows(own_times[life[stretch]], seen['origin'], seen['view'][:, 1],
                                                          seen['view'][:, 0], (seen['flags'] & DUCKING) != 0)))
     return map_name, joined(parts)
+
+
+def moments(rows):
+    """A number for each row's player and time."""
+    return rows['entity'].astype(np.int64) * (1 << 32) + np.round(rows['time'] / SPACING).astype(np.int64)
+
+
+def within(rows, others, begin, end):
+    """The rows from begin to end, less those at a life's start that others can lack without a fault.
+
+    A player has rows once he has set off. A recording that began later cannot tell that he had, and a unit more or
+    less can decide it. So who stands at the start of a life counts from when he moves or the others hold him.
+    """
+    rows = rows[(rows['time'] >= begin) & (rows['time'] <= end)]
+    others = others[(others['time'] >= begin) & (others['time'] <= end)]
+    held, kept = np.isin(moments(rows), moments(others)), np.ones(len(rows), bool)
+    for life in pieces((np.diff(rows['entity']) != 0) | (np.diff(rows['episode']) != 0)) if len(rows) else ():
+        waiting = life[:under_way(rows['speed'][life] * SPACING, np.full(len(life), SPACING))]
+        kept[waiting[:np.argmax(held[waiting])] if held[waiting].any() else waiting] = False
+    return rows[kept]
+
+
+def shares(rows, others):
+    """Which share of rows the others hold too: of all, and of each slot that has any, with its number of rows."""
+    held = np.isin(moments(rows), moments(others))
+    slots = {}
+    for slot in np.unique(rows['entity']):
+        own = rows['entity'] == slot
+        slots[int(slot)] = (float(held[own].mean()), int(own.sum()))
+    return float(held.mean()), slots
 
 
 def matched(first, second):
@@ -241,9 +285,7 @@ def matched(first, second):
     An episode ends wherever it does in either, or where either lacks a row. Cut each by its own, the detector would
     train on a moment of one source and be scored on the same moment of the other.
     """
-    keys = [rows['entity'].astype(np.int64) * (1 << 32) + np.round(rows['time'] / SPACING).astype(np.int64)
-            for rows in (first, second)]
-    shared, left, right = np.intersect1d(*keys, return_indices=True)
+    shared, left, right = np.intersect1d(moments(first), moments(second), return_indices=True)
     first, second = first[left], second[right]
     ends = np.diff(shared) != 1
     for rows in (first, second):
@@ -271,6 +313,19 @@ def told_apart(first, second, seed=0):
     return result
 
 
+def check_shares(path, rows, other, others):
+    """Print which share of the rows of path the other file holds; what is wrong if that is too little, else None."""
+    share, slots = shares(rows, others)
+    lowest = min(slots, key=lambda slot: slots[slot][0])
+    print(f"{other} holds {share:.1%} of the {len(rows)} rows of {path}, and of each player's at least "
+          f'{slots[lowest][0]:.1%} (slot {lowest}, {slots[lowest][1]} rows)')
+    lacking = [f'{share:.1%} of all'] if share < LEAST_SHARE else []
+    for slot, (own, count) in slots.items():
+        if own < LEAST_SHARE and (1.0 - own) * count > SPARE_ROWS + 0.5:
+            lacking.append(f'{own:.1%} of slot {slot}')
+    return f'{other} lacks rows of {path}: it holds {", ".join(lacking)}' if lacking else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('play', help='the game as the server recorded it (.bbplay)')
@@ -286,14 +341,21 @@ def main(argv=None):
         for path, rows in ((arguments.play, play), (arguments.snapshot, seen)):
             if not len(rows):
                 raise ValueError(f'{path}: holds nobody who moves')
+        # One recording may have begun later or ended earlier.
+        begin, end = max(play['time'].min(), seen['time'].min()), min(play['time'].max(), seen['time'].max())
+        play, seen = within(play, seen, begin, end), within(seen, play, begin, end)
+        if not len(play) or not len(seen):
+            raise ValueError(f'{arguments.play} and {arguments.snapshot} hold nobody who moves at the same time')
+        print(f'both files cover {(end - begin) / 60.0:.1f} minutes')
+        wrong = [check_shares(arguments.play, play, arguments.snapshot, seen),
+                 check_shares(arguments.snapshot, seen, arguments.play, play)]
+        if any(wrong):
+            raise ValueError(f'{"; ".join(filter(None, wrong))}. {LEAST_SHARE:.0%} are needed')
         same_play, same_seen = matched(play, seen)
-        if not len(same_play):
-            raise ValueError(f'{arguments.play} and {arguments.snapshot} have no player at the same time')
         scores = told_apart(same_play, same_seen)
     except (OSError, ValueError) as error:
         print(f'error: {error}', file=sys.stderr)
         return 1
-    print(f'{len(play)} and {len(seen)} rows, {len(same_play)} of the same player at the same time')
     print('told apart (0.5: not at all, 1: always)')
     for name, score in scores.items():
         print(f'  {name:12}{score:.3f}')
@@ -302,6 +364,9 @@ def main(argv=None):
         differences = same_seen[name].astype(np.float64) - same_play[name]
         half, most = np.percentile(np.abs(differences), (50, 95))
         print(f'  {name:12}{differences.mean():+9.2f}{half:9.2f}{most:9.2f}')
+    if end - begin < LEAST_SECONDS:
+        print(f'warning: only {end - begin:.0f} seconds in common, too little to trust a low score: '
+              f'{LEAST_SECONDS:.0f} are needed')
     return 0
 
 
