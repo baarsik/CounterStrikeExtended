@@ -168,10 +168,26 @@ whose contents match a file tracked by the repository or a generated translation
 anything else, such as Steam's game files or files left by running the game from the build
 output, so add new assets to git first. It never replaces an existing app.
 
-### Build Installer action
+### Build release action
 
-The manual **Build Installer** action builds the disk image on GitHub and attaches it to the
-run. With these repository secrets it signs and notarizes the app and the image:
+The manual **Build release** action builds the game for macOS and the
+[AMXX module](extended-stats.md) for Windows and Linux from one commit. Enter the version as
+`YYYYMM.N`, for example `202612.2`. The console `version` command, the Mac app and
+`amxx modules` report it; other builds report `devbuild`, or `0.0` in the app's `Info.plist`.
+To set a version in a local build, configure with `-DCSE_VERSION=202612.2`.
+
+When every build succeeds, the action drafts a GitHub release with that version as its title and
+tag, and these files:
+
+- `Counter-Strike-Extended.dmg`
+- `module-csextended-win32.zip`
+- `module-csextended-linux32.zip`
+
+Write the notes and publish the draft yourself. Running the action again for the same version
+replaces the draft's files and commit and keeps its notes. It refuses a version whose tag
+already exists.
+
+With these repository secrets the action signs and notarizes the app and the disk image:
 
 | Secret | Value |
 | --- | --- |
@@ -181,8 +197,9 @@ run. With these repository secrets it signs and notarizes the app and the image:
 | `APPLE_API_KEY_ID` | ID of that key |
 | `APPLE_API_ISSUER_ID` | Issuer ID shown above the list of team keys |
 
-Without any of them the artifact is named `Counter-Strike-Extended-unsigned`, and macOS warns
-about the app when it is opened. The action fails when only some are set.
+Without any of them the action drafts no release. The disk image stays on the run as
+`Counter-Strike-Extended-unsigned`, and macOS warns about the app when it is opened. The action
+fails when only some are set.
 
 ### Launch checks
 
