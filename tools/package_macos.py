@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from binary_identity import looks_native, require_architecture  # noqa: E402
 
 APP_NAME = 'Counter-Strike Extended'
+IMAGE_NAME = 'Counter-Strike-Extended.dmg'
 RESOURCES = ROOT / 'src/deploy/macos'
 BROWSER_HOST = 'cse_cef_host.app'
 PROGRAMS = ('CSEGameEntry', 'CSEGameSetup')
@@ -139,6 +140,12 @@ def read_cache(build):
     return cache
 
 
+def bundle_version(cache):
+    """The build's version for Info.plist, where macOS expects numbers. A development build has none."""
+    version = cache.get('CSE_VERSION', '')
+    return version if re.fullmatch(r'\d+(\.\d+){0,2}', version) else '0.0'
+
+
 def bundle_information(cache, configuration, now):
     information = plistlib.loads((RESOURCES / 'Info.plist.in').read_bytes())
 
@@ -146,7 +153,7 @@ def bundle_information(cache, configuration, now):
         return run('git', '-C', ROOT, *arguments).strip()
 
     information.update(
-        CFBundleShortVersionString=cache.get('CMAKE_PROJECT_VERSION', '0.1'),
+        CFBundleShortVersionString=bundle_version(cache),
         CFBundleVersion=now.strftime('%Y%m%d.%H%M%S'),
         CSESourceCommit=git('rev-parse', 'HEAD'),
         CSESourceDirty=bool(git('status', '--porcelain')),
@@ -277,7 +284,7 @@ def package(options):
     build = options.build_dir.resolve()
     output = options.output.resolve()
     app = output / f'{APP_NAME}.app'
-    image = output / f'{APP_NAME}.dmg'
+    image = output / IMAGE_NAME
     for path in [app] + ([image] if options.dmg else []):
         if path.exists():
             raise PackagingError(f'{path} already exists. Move it away or choose another output directory.')
