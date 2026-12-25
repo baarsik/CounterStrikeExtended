@@ -183,6 +183,24 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(size.tolist(), np.abs(signed).tolist())
         self.assertEqual(detect.windows(rows, detect.GROUPS['turning']).shape[2], 5)
 
+    def test_mirror_swaps_left_and_right(self):
+        rng = np.random.default_rng(1)
+        rows = play(rng, lives=1, length=WINDOW)
+        for name in COLUMNS[6:]:
+            if name != 'buttons':
+                rows[name] = 1.0 + rng.random(WINDOW)
+        rows['yawRate'] *= 100.0
+        mirrored = rows.copy()
+        for name in ('velLeft', 'yawRate', 'side', 'enemyYaw', 'enemyFineYaw'):
+            mirrored[name] *= -1.0
+        for columns in detect.GROUPS.values():
+            sides = detect.mirror(columns)
+            window = detect.windows(rows, columns)
+            self.assertEqual((window * sides).tolist(), detect.windows(mirrored, columns).tolist())
+            self.assertEqual((window * sides * sides).tolist(), window.tolist())
+        # The rates' sizes are no sides.
+        self.assertEqual(detect.mirror(['yawRate', 'pitchRate', 'buttons']).tolist(), [-1, 1, 1, 1] + [1] * 6)
+
     def test_buttons_are_told_apart(self):
         rows = play(np.random.default_rng(1), lives=1, length=WINDOW)
         rows['buttons'] = 0b100101
@@ -224,6 +242,19 @@ class ScoreTest(unittest.TestCase):
         self.assertGreater(scores['turning'], 0.9)
         self.assertAlmostEqual(scores['movement'], 0.5, delta=0.05)
         self.assertGreater(scores['everything'], 0.6)
+
+    def test_trains_on_mirror_images_too(self):
+        # People who only turn right and bots who only turn left are each other's mirror images.
+        rng = np.random.default_rng(6)
+
+        def turning(side, **shape):
+            rows = play(rng, **shape)
+            rows['yawRate'] = side * np.abs(rows['yawRate'])
+            return rows
+
+        people = detect.People(*[[turning(-1.0) for _ in range(6)] for _ in detect.KINDS])
+        scores = detect.score_game(people, turning(1.0, players=10, lives=30), steps=STEPS)
+        self.assertAlmostEqual(scores['turning'], 0.5, delta=0.1)
 
     def test_repeats_exactly(self):
         first = detect.score_game(self.people, self.restless, seed=3, steps=20)

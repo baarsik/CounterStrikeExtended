@@ -55,6 +55,9 @@ GROUPS = {
     'everything': MOVEMENT + TURNING + PLAY_COLUMNS[PLAY_COLUMNS.index('buttons'):],
 }
 
+# The columns that a mirror, left for right, gives the other sign.
+SIDEWAYS = ('velLeft', 'yawRate', 'side', 'enemyYaw', 'enemyFineYaw')
+
 PEOPLE_VERSION = 1
 KINDS = ('pro', 'public')
 
@@ -131,6 +134,20 @@ def channels(rows, columns):
     return np.stack(values, 1).astype(np.float32)
 
 
+def mirror(columns):
+    """What each of the channels of these columns is multiplied by in a mirror: -1 or 1."""
+    sides = []
+    for name in columns:
+        side = -1.0 if name in SIDEWAYS else 1.0
+        if name in ('yawRate', 'pitchRate'):
+            sides += [side, 1.0]
+        elif name == 'buttons':
+            sides += [1.0] * policy.BUTTON_COUNT
+        else:
+            sides.append(side)
+    return np.array(sides, np.float32)
+
+
 def windows(rows, columns):
     """Windows of WINDOW rows, a new one every STRIDE rows, each within one run: (windows, rows, channels)."""
     cut = []
@@ -185,14 +202,20 @@ def area(people, game):
     return float((ranks[len(people):].sum() - len(game) * (len(game) + 1) / 2.0) / pairs)
 
 
-def fit_and_score(people_train, game_train, people_score, game_score, seed, steps):
-    """Train a network to tell a game's windows from people's, given by kind; its scores of people's and the game's."""
+def fit_and_score(people_train, game_train, people_score, game_score, sides, seed, steps):
+    """Train a network to tell a game's windows from people's, given by kind; its scores of people's and the game's.
+
+    It trains on the windows and, as often, on their mirror images, by sides (see mirror). What differs between
+    players is mostly not which side they turn to, and it learns fewer windows by heart.
+    """
     rng = np.random.default_rng(seed)
     people_train = [kind.reshape(len(kind), -1) for kind in people_train]
     game_train = game_train.reshape(len(game_train), -1)
+    sides = np.tile(sides, WINDOW)
     known = np.concatenate(people_train + [game_train])
-    mean = known.mean(0)
-    std = known.std(0) + STD_FLOOR
+    # Of the windows together with their mirror images.
+    mean = np.where(sides < 0.0, 0.0, known.mean(0))
+    std = np.sqrt(known.var(0) + (known.mean(0) - mean) ** 2) + STD_FLOOR
     del known
     sizes = [game_train.shape[1], *HIDDEN, 1]
     # Weights and biases of each layer in turn.
@@ -212,7 +235,9 @@ def fit_and_score(people_train, game_train, people_score, game_score, seed, step
 
     labels = np.concatenate([np.zeros((BATCH, 1), np.float32), np.ones((BATCH, 1), np.float32)])
     for step in range(1, steps + 1):
-        activations = forward(np.concatenate([draw(rng, people_train, BATCH), draw(rng, [game_train], BATCH)]))
+        batch = np.concatenate([draw(rng, people_train, BATCH), draw(rng, [game_train], BATCH)])
+        batch[rng.random(len(batch)) < 0.5] *= sides
+        activations = forward(batch)
         # Kept in the range of exp: beyond it a window is as good as certain.
         odds = np.exp(np.clip(-activations[-1], -LOGIT_LIMIT, LOGIT_LIMIT))
         gradient = (1.0 / (1.0 + odds) - labels) / len(labels)
@@ -250,8 +275,8 @@ def score_game(people, game_rows, seed=0, steps=None):
         count = min(map(len, people_score))
         rng = np.random.default_rng(seed)
         people_score = [kind[np.sort(rng.permutation(len(kind))[:count])] for kind in people_score]
-        result[name] = area(*fit_and_score(people.windows(columns, 0), game_train, people_score, game_score, seed,
-                                           STEPS if steps is None else steps))
+        result[name] = area(*fit_and_score(people.windows(columns, 0), game_train, people_score, game_score,
+                                           mirror(columns), seed, STEPS if steps is None else steps))
     return result
 
 

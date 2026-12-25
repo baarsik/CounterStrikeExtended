@@ -1280,7 +1280,8 @@ told:
 
 It is never told where or when. People are split into halves by recording,
 every other one of each kind training the network and the rest being scored,
-with as many windows of professional as of public players in both. Of a game
+with as many windows of professional as of public players in both. The network
+trains on windows and on their mirror images, left for right. Of a game
 the first 70 % of each unbroken run of rows train and the rest score; its first 10 s
 are left out, as the restart when the game commences can leave a bot's freeze
 period in them. The tool prints the mean of the games by map and overall, where
