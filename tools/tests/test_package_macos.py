@@ -156,6 +156,22 @@ class PackageMacosTests(unittest.TestCase):
                 package_macos.package(options)
             assemble.assert_not_called()
 
+    def test_existing_disk_image_is_never_replaced(self):
+        output = self.root / 'out'
+        output.mkdir()
+        (output / 'Counter-Strike-Extended.dmg').touch()
+        options = argparse.Namespace(build_dir=self.root, output=output, config='Release', identity=None,
+                                     notary_profile=None, dmg=True)
+        with mock.patch.object(package_macos, 'assemble') as assemble:
+            with self.assertRaisesRegex(package_macos.PackagingError, 'already exists'):
+                package_macos.package(options)
+            assemble.assert_not_called()
+
+    def test_app_version_is_numeric(self):
+        self.assertEqual(package_macos.bundle_version({'CSE_VERSION': '202612.2'}), '202612.2')
+        self.assertEqual(package_macos.bundle_version({'CSE_VERSION': 'devbuild'}), '0.0')
+        self.assertEqual(package_macos.bundle_version({}), '0.0')
+
 
 if __name__ == '__main__':
     unittest.main()
