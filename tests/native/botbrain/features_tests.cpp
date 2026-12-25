@@ -2419,6 +2419,11 @@ std::vector<bb_player_state> SceneWithout() {
     return players;
 }
 
+// Where the feet of a standing player with its origin there are, as callouts have them.
+Vec3 FeetOf(const bb_vec3 &origin) {
+    return Vec3(origin.x, origin.y, origin.z - StandingHalfHeight);
+}
+
 // An observer that sees one decision after another.
 struct Watcher {
     Watcher(const World &seenWorld, float reaction, float stepSeconds = DecisionSeconds)
@@ -2600,6 +2605,18 @@ void TestReactionBehind() {
     CHECK(slow.DecisionsUnseen(turned) == 0);
 }
 
+// EnemyAcross as another player would be: with another weapon, ducking, and on the move
+// from one decision to the next.
+std::vector<bb_player_state> SceneWithStranger(int decision) {
+    constexpr int Awp = 18;
+    constexpr float UnitsPerDecision = 4.0f;
+    std::vector<bb_player_state> players = SceneWith(EnemyAcross);
+    players.back().weapon_id = Awp;
+    players.back().flags |= BB_PLAYER_DUCKING;
+    players.back().origin.x += UnitsPerDecision * static_cast<float>(decision);
+    return players;
+}
+
 // An enemy pending again changes nothing of what the bot remembers of it.
 void TestReactionKeepsMemory() {
     World world("room");
@@ -2617,7 +2634,7 @@ void TestReactionKeepsMemory() {
 
     const Vec3 origin(SelfX, 0.0f, PlayerZ);
     for (int decision = 0; decision < ReactionDecisions; decision++) {
-        CHECK(watcher.See(SceneWith(EnemyAcross)) == hidden.See(SceneWith(EnemyHidden)));
+        CHECK(watcher.See(SceneWithStranger(decision)) == hidden.See(SceneWith(EnemyHidden)));
         CHECK(watcher.observer.Pending() == BitOf(EnemyEntity) && hidden.observer.Pending() == 0);
         Vec3 feet;
         Vec3 head;
@@ -2635,6 +2652,30 @@ void TestReactionKeepsMemory() {
     CHECK(SeesEnemy(watcher.See(SceneWith(EnemyAcross))));
     CHECK(Feature(watcher.features, "enemy0.left") < 0.0f);
     CHECK(Feature(watcher.features, "enemy1.present") == 0.0f);
+
+    // One the bot only heard of stays one it did not see itself.
+    Watcher told(world, Reaction);
+    const std::vector<Callout> callouts = { { EnemyEntity, FeetOf(EnemyHidden), told.time } };
+    told.See(SceneWith(EnemyHidden), &callouts);
+    CHECK(KnowsEnemy(told.features));
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        told.See(SceneWithStranger(decision));
+        CHECK(told.observer.Pending() == BitOf(EnemyEntity));
+        CHECK(!told.observer.SawEnemyWithin(told.time, Long));
+    }
+
+    told.See(SceneWithStranger(ReactionDecisions));
+    CHECK(told.observer.SawEnemyWithin(told.time, 0.0f));
+}
+
+// Decisions too far apart start a glimpse afresh, as they do everything else.
+void TestReactionOverGap() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    Watcher watcher(world, Reaction);
+    CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView), GlimpseDecisions) == GlimpseDecisions);
+    watcher.time += 2.0f * MaxObservationGap;
+    CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
 }
 
 // Where a bot looks that has its crosshair on EnemyInView.
@@ -2674,7 +2715,8 @@ struct Shooter {
     bool Fires(std::vector<bb_player_state> players, float viewYaw = EnemyYaw, float seconds = DecisionSeconds) {
         time += seconds;
         players[0].view_angles.y = viewYaw;
-        const bb_snapshot snapshot = Snapshot(time, players);
+        bb_snapshot snapshot = Snapshot(time, players);
+        snapshot.team = team;
         bb_command command {};
         CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
         return (command.buttons & InAttack) != 0;
@@ -2715,6 +2757,7 @@ struct Shooter {
     bb_world *world = nullptr;
     bb_recorder *recorder = nullptr;
     bb_bot *bot = nullptr;
+    const bb_coordinator *team = nullptr;
     float time = 1.0f;
 };
 
@@ -3593,6 +3636,562 @@ void TestCalloutsUnseen() {
     CHECK(CalloutsOf(world, players).size() == 1);
 }
 
+// The round's timer as it is in the freeze period, and once the round has begun.
+constexpr float TimerFrozen = 5.0f;
+constexpr float TimerLive = 115.0f;
+constexpr float TellSeconds = 0.1f;
+
+// The terrorists' memory, told ten times a second where everyone is, from the freeze
+// period on.
+struct Team {
+    explicit Team(const World &seenWorld) : world(seenWorld) {
+        Update(SceneWith(EnemyHidden), true);
+    }
+
+    void Update(const std::vector<bb_player_state> &players, bool frozen = false) {
+        time += TellSeconds;
+        bb_round_state round {};
+        round.flags = frozen ? BB_ROUND_FREEZE_PERIOD : 0u;
+        round.time_remaining = frozen ? TimerFrozen : TimerLive;
+        memory.Update(world, players.data(), static_cast<std::uint32_t>(players.size()), round, time);
+    }
+
+    std::vector<Callout> Known() const {
+        std::vector<Callout> callouts;
+        memory.Callouts(callouts);
+        return callouts;
+    }
+
+    // Whether players has an enemy called out as seen just now.
+    bool CallsOut(const std::vector<bb_player_state> &players) {
+        Update(players);
+        const std::vector<Callout> callouts = Known();
+        return callouts.size() == 1 && !callouts[0].heard && callouts[0].time == time;
+    }
+
+    const World &world;
+    float time = 1.0f;
+    TeamMemory memory { BB_TEAM_TERRORIST };
+};
+
+// The scene with the teammate looking the other way, so only the bot can see the enemy.
+constexpr std::size_t MatePlace = 1;
+std::vector<bb_player_state> SceneAlone(const bb_vec3 &enemy, int entity = EnemyEntity) {
+    constexpr float FacingAway = 180.0f;
+    std::vector<bb_player_state> players = SceneWith(enemy, entity);
+    players[MatePlace].view_angles.y = FacingAway;
+    return players;
+}
+
+// A player told to notice late calls out only whom it has noticed, and of them only whom
+// it sees; everybody else calls out whom they see at once.
+void TestCalloutOut() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr std::uint32_t Everyone = ~0u;
+    const std::vector<bb_player_state> open = SceneAlone(EnemyInView);
+    Team team(world);
+    CHECK(team.CallsOut(open));
+
+    Team slow(world);
+    slow.memory.SetNoticed(SelfEntity, 0);
+    for (int update = 0; update < 5; update++) {
+        slow.Update(open);
+        CHECK(slow.Known().empty());
+    }
+
+    // Noticing another says nothing of this one. From the next update on it is called out.
+    slow.memory.SetNoticed(SelfEntity, ~BitOf(EnemyEntity));
+    slow.Update(open);
+    CHECK(slow.Known().empty());
+    slow.memory.SetNoticed(SelfEntity, BitOf(EnemyEntity));
+    CHECK(slow.Known().empty());
+    CHECK(slow.CallsOut(open));
+    CHECK(Length(slow.Known()[0].position - FeetOf(EnemyInView)) < 1.0f);
+    CHECK(slow.CallsOut(open));
+
+    // The team remembers, but hears nothing new of one no longer noticed.
+    slow.memory.SetNoticed(SelfEntity, 0);
+    const float last = slow.time;
+    slow.Update(open);
+    CHECK(slow.Known().size() == 1 && slow.Known()[0].time == last);
+
+    // Nobody calls out what they cannot see, whatever they are said to have noticed.
+    Team eager(world);
+    eager.memory.SetNoticed(SelfEntity, Everyone);
+    CHECK(eager.CallsOut(open));
+    Team blocked(world);
+    blocked.memory.SetNoticed(SelfEntity, Everyone);
+    blocked.Update(SceneAlone(EnemyHidden));
+    blocked.Update(SceneAlone(EnemyBehind));
+    std::vector<bb_player_state> selfDead = open;
+    selfDead[0].flags = 0;
+    blocked.Update(selfDead);
+    CHECK(blocked.Known().empty());
+
+    // A second spotter, of whom nothing was said, is not held up by the first.
+    Team mixed(world);
+    mixed.memory.SetNoticed(SelfEntity, 0);
+    CHECK(mixed.CallsOut(SceneWith(EnemyInView)));
+
+    // Cleared, a player is as everybody else again: a person in a bot's place.
+    Team cleared(world);
+    cleared.memory.SetNoticed(SelfEntity, 0);
+    cleared.Update(open);
+    CHECK(cleared.Known().empty());
+    cleared.memory.ClearNoticed(SelfEntity);
+    CHECK(cleared.CallsOut(open));
+
+    // What was said before the round began, or before time went back, still holds.
+    // Outside a round nothing is called out, noticed or not.
+    Team waiting(world);
+    waiting.memory.SetNoticed(SelfEntity, Everyone);
+    waiting.Update(open, true);
+    CHECK(waiting.Known().empty());
+    waiting.memory.SetNoticed(SelfEntity, 0);
+    waiting.Update(open, true);
+    waiting.Update(open);
+    CHECK(waiting.memory.RoundLive() && waiting.Known().empty());
+    waiting.time -= 1.0f;
+    waiting.Update(open, true);
+    waiting.Update(open);
+    CHECK(waiting.memory.RoundLive() && waiting.Known().empty());
+
+    // The first and the last entity, and none at all.
+    std::vector<bb_player_state> ends = SceneAlone(EnemyInView, 1);
+    ends[0].entity_index = 32;
+    Team edge(world);
+    edge.memory.SetNoticed(32, ~BitOf(1));
+    edge.Update(ends);
+    CHECK(edge.Known().empty());
+    edge.memory.SetNoticed(32, BitOf(1));
+    CHECK(edge.CallsOut(ends));
+    for (const int nobody : { -1, 0, 33 }) {
+        Team odd(world);
+        odd.memory.SetNoticed(nobody, 0);
+        odd.memory.ClearNoticed(nobody);
+        CHECK(odd.CallsOut(open));
+    }
+}
+
+// A callout says whether an enemy was seen or heard, the newer of the two, and with a
+// sighting where it was heard. Hearing needs nobody to have noticed it.
+void TestCalloutKinds() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    const auto firing = [](std::vector<bb_player_state> players) {
+        players.back().flags |= BB_PLAYER_FIRING;
+        return players;
+    };
+    Team team(world);
+    team.Update(SceneAlone(EnemyInView));
+    std::vector<Callout> known = team.Known();
+    CHECK(known.size() == 1 && !known[0].heard && !known[0].alsoHeard);
+
+    // Seen and heard at once.
+    team.Update(firing(SceneAlone(EnemyInView)));
+    known = team.Known();
+    CHECK(known.size() == 1 && !known[0].heard && known[0].alsoHeard && known[0].time == team.time);
+    CHECK(known[0].heardTime == team.time && Length(known[0].heardPosition - known[0].position) == 0.0f);
+
+    // Heard later, elsewhere.
+    team.Update(firing(SceneAlone(EnemyHidden)));
+    const float heardTime = team.time;
+    known = team.Known();
+    CHECK(known.size() == 1 && known[0].heard && !known[0].alsoHeard && known[0].time == heardTime);
+    CHECK(Length(known[0].position - FeetOf(EnemyHidden)) < 1.0f);
+
+    // Seen again after that: both, each with its own place and time.
+    team.Update(SceneAlone(EnemyAcross));
+    known = team.Known();
+    CHECK(known.size() == 1 && !known[0].heard && known[0].alsoHeard && known[0].time == team.time);
+    CHECK(Length(known[0].position - FeetOf(EnemyAcross)) < 1.0f);
+    CHECK(known[0].heardTime == heardTime && Length(known[0].heardPosition - FeetOf(EnemyHidden)) < 1.0f);
+
+    // The dead are not called out, and a new round knows nothing of the last.
+    std::vector<bb_player_state> dead = SceneAlone(EnemyAcross);
+    dead.back().flags = 0;
+    dead.push_back(SceneWith(EnemyHidden, EnemyEntity + 1).back());
+    team.Update(dead);
+    CHECK(team.memory.RoundLive() && team.Known().empty());
+    team.Update(firing(SceneAlone(EnemyInView)));
+    CHECK(team.Known().size() == 1);
+    team.Update(firing(SceneAlone(EnemyInView)), true);
+    CHECK(team.Known().empty());
+    CHECK(team.CallsOut(SceneAlone(EnemyInView)) && !team.Known()[0].alsoHeard);
+
+    // A bot that has not noticed the enemy hears it, with nobody else about.
+    std::vector<bb_player_state> nobodyElse = firing(SceneAlone(EnemyInView));
+    nobodyElse.erase(nobodyElse.begin() + static_cast<std::ptrdiff_t>(MatePlace));
+    Team slow(world);
+    slow.memory.SetNoticed(SelfEntity, 0);
+    slow.Update(nobodyElse);
+    known = slow.Known();
+    CHECK(known.size() == 1 && known[0].heard && !known[0].alsoHeard);
+}
+
+// What a team called out of an enemy: that it saw it, or saw and heard it, or heard it.
+Callout Seen(const bb_vec3 &origin, float time, int entity = EnemyEntity) {
+    Callout callout;
+    callout.entity = entity;
+    callout.position = FeetOf(origin);
+    callout.time = time;
+    return callout;
+}
+
+Callout SeenAndHeard(const bb_vec3 &origin, float time, const bb_vec3 &heardOrigin, float heardTime) {
+    Callout callout = Seen(origin, time);
+    callout.alsoHeard = true;
+    callout.heardPosition = FeetOf(heardOrigin);
+    callout.heardTime = heardTime;
+    return callout;
+}
+
+Callout Heard(const bb_vec3 &origin, float time) {
+    Callout callout = Seen(origin, time);
+    callout.heard = true;
+    return callout;
+}
+
+// Teammates do not tell a bot of the enemy before its eyes; of others they do.
+void TestCalloutIn() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    Watcher told(world, Reaction);
+    Watcher alone(world, Reaction);
+    // Called out at every decision, the enemy is noticed neither sooner nor later.
+    for (int decision = 0; decision < ReactionDecisions; decision++) {
+        const std::vector<Callout> callouts = { Seen(EnemyInView, told.time + told.step) };
+        CHECK(told.See(SceneWith(EnemyInView), &callouts) == alone.See(SceneWithout()));
+        CHECK(KnowsJust(told.Known(), false, true, -1.0f, bb_vec3 {}));
+    }
+
+    std::vector<Callout> callouts = { Seen(EnemyInView, told.time + told.step) };
+    CHECK(SeesEnemy(told.See(SceneWith(EnemyInView), &callouts)));
+
+    // Of one behind the pillar a bot hears as one without a reaction does; behind the
+    // bot, which the latter has in its features, as of one behind the pillar.
+    Watcher slow(world, Reaction);
+    Watcher quick(world, 0.0f);
+    Watcher turned(world, Reaction);
+    for (int decision = 0; decision < GlimpseDecisions; decision++) {
+        callouts = { Seen(EnemyHidden, slow.time + slow.step) };
+        slow.See(SceneWith(EnemyHidden), &callouts);
+        CHECK(KnowsEnemy(slow.features) && !SeesEnemy(slow.features));
+        CHECK(slow.features == quick.See(SceneWith(EnemyHidden), &callouts));
+        CHECK(slow.features == turned.See(SceneWith(EnemyBehind), &callouts));
+    }
+
+    // What it heard of an enemy before that steps out it still knows, growing older.
+    const float before = slow.time;
+    const Vec3 origin(SelfX, 0.0f, PlayerZ);
+    for (int decision = 0; decision < GlimpseDecisions; decision++) {
+        callouts = { Seen(EnemyInView, slow.time + slow.step) };
+        slow.See(SceneWith(EnemyInView), &callouts);
+        CHECK(slow.observer.Pending() == BitOf(EnemyEntity));
+        Vec3 feet;
+        float age = 0.0f;
+        constexpr float Long = 5.0f;
+        constexpr float CalloutAge = 0.5f;
+        CHECK(slow.observer.KnownEnemy(origin, slow.time, Long, feet, age));
+        CHECK(Length(feet - NamedPlace(world, FeetOf(EnemyHidden))) < 1.0f);
+        CHECK(Near(age, slow.time - before + CalloutAge, 0.001f));
+    }
+
+    // Another enemy's callout counts while the first is pending, and the first's own again
+    // once it is out of sight, noticed or not.
+    const bb_player_state other = SceneWith(EnemyHidden, EnemyEntity + 1).back();
+    std::vector<bb_player_state> both = SceneWith(EnemyAcross);
+    both.push_back(other);
+    std::vector<bb_player_state> justOther = SceneWithout();
+    justOther.push_back(other);
+    Watcher two(world, Reaction);
+    Watcher one(world, Reaction);
+    const Callout otherSeen = Seen(EnemyHidden, two.time + two.step, EnemyEntity + 1);
+    const std::vector<Callout> bothSeen = { Seen(EnemyAcross, two.time + two.step), otherSeen };
+    const std::vector<Callout> otherAlone = { otherSeen };
+    CHECK(two.See(both, &bothSeen) == one.See(justOther, &otherAlone));
+    CHECK(KnowsEnemy(two.features) && two.observer.Pending() == BitOf(EnemyEntity));
+    both[both.size() - 2] = SceneWith(EnemyHidden).back();
+    two.See(both, &bothSeen);
+    CHECK(two.Known().size() == 2);
+}
+
+// Gunfire is heard at once, also of a pending enemy: the bot knows the middle of the area it
+// came from, as it does of one it does not see, and nothing of where the enemy was seen.
+void TestCalloutHeard() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float HeardBefore = 0.2f;
+    constexpr float Never = -1.0f;
+    const Vec3 middle = NamedPlace(world, FeetOf(EnemyHidden));
+    CHECK(Length(middle - NamedPlace(world, FeetOf(EnemyInView))) > 100.0f);
+    const bb_vec3 heardPlace = { middle.x, middle.y, middle.z + StandingHalfHeight };
+    for (const bool alsoSeen : { false, true }) {
+        Watcher pending(world, Reaction);
+        Watcher hidden(world, Reaction);
+        pending.See(SceneWith(EnemyInView));
+        hidden.See(SceneWith(EnemyHidden));
+        const float now = pending.time + pending.step;
+        const Callout heard = Heard(EnemyHidden, now - HeardBefore);
+        const Callout called = alsoSeen ? SeenAndHeard(EnemyInView, now, EnemyHidden, now - HeardBefore) : heard;
+        const std::vector<Callout> toPending = { called };
+        const std::vector<Callout> toHidden = { heard };
+        CHECK(pending.See(SceneWith(EnemyInView), &toPending) == hidden.See(SceneWith(EnemyHidden), &toHidden));
+        CHECK(KnowsEnemy(pending.features) && !SeesEnemy(pending.features));
+        CHECK(KnowsJust(pending.Known(), false, true, Never, heardPlace));
+        CHECK(!pending.observer.SawEnemyWithin(pending.time, 1.0f));
+    }
+
+    // Heard before the bot last saw it, it is where the bot saw it.
+    Watcher watcher(world, Reaction);
+    const float early = watcher.time;
+    CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+    const float noticed = watcher.time;
+    constexpr int LongBreak = 19;    // 0.6 s
+    for (int decision = 0; decision < LongBreak; decision++) {
+        watcher.See(SceneWith(EnemyHidden));
+    }
+
+    const std::vector<Callout> old = { SeenAndHeard(EnemyAcross, watcher.time, EnemyHidden, early) };
+    watcher.See(SceneWith(EnemyAcross), &old);
+    CHECK(KnowsJust(watcher.Known(), false, true, noticed, EnemyInView));
+
+    // Of one out of sight the bot takes the newer: where it was seen.
+    Watcher hidden(world, Reaction);
+    const std::vector<Callout> newer = { SeenAndHeard(EnemyInView, hidden.time, EnemyHidden, early) };
+    hidden.See(SceneWith(EnemyBehind), &newer);
+    const Vec3 seenMiddle = NamedPlace(world, FeetOf(EnemyInView));
+    const bb_vec3 seenPlace = { seenMiddle.x, seenMiddle.y, seenMiddle.z + StandingHalfHeight };
+    CHECK(KnowsJust(hidden.Known(), false, false, Never, seenPlace));
+
+    // One in sight and noticed is where it is, whatever is heard.
+    Watcher quick(world, 0.0f);
+    const std::vector<Callout> loud = { SeenAndHeard(EnemyInView, quick.time, EnemyHidden, quick.time) };
+    quick.See(SceneWith(EnemyInView), &loud);
+    CHECK(KnowsJust(quick.Known(), true, false, quick.time, EnemyInView));
+}
+
+// Tells a coordinator where everyone is, the round begun or not.
+void Tell(bb_coordinator *team, const std::vector<bb_player_state> &players, float time, float timeLeft = TimerLive) {
+    bb_round_state round {};
+    round.time_remaining = timeLeft;
+    bb_coordinator_update(team, players.data(), static_cast<std::uint32_t>(players.size()), &round, time);
+}
+
+// The terrorists' coordinator without a model, which only shares what the team knows.
+bb_coordinator *CreateTeam(bb_world *world) {
+    bb_coordinator *team = nullptr;
+    CHECK(bb_coordinator_create(world, nullptr, 0, BB_TEAM_TERRORIST, 0, &team) == BB_OK);
+    return team;
+}
+
+// A route's lookout does not turn its player onto an enemy it has yet to notice, but does
+// to the area where one was heard, and to the enemy once it is not pending.
+void TestLookoutPending() {
+    bb_world *world = CreateRoom();
+    bb_coordinator *team = CreateTeam(world);
+    // In an area whose middle is another place, both in sight of the bot.
+    constexpr bb_vec3 EnemyAside = { -80.0f, 130.0f, PlayerZ };
+    constexpr float FacingAway = 180.0f;
+    std::vector<bb_player_state> players = SceneAlone(EnemyAside);
+    bb_coordinator_set_noticed(team, SelfEntity, 0);
+    Tell(team, players, 1.0f, TimerFrozen);
+    Tell(team, players, 1.1f);
+    bb_route *route = nullptr;
+    bb_route *other = nullptr;
+    CHECK(bb_route_create(world, &route) == BB_OK);
+    CHECK(bb_route_create(world, &other) == BB_OK);
+    const auto looksAt = [&](bb_route *by, float time, const Vec3 &place) {
+        bb_vec3 point {};
+        const int found = bb_route_lookout(by, players.data(), static_cast<std::uint32_t>(players.size()), 0, team,
+            time, &point);
+        return found != 0 && Length2D(ToVec3(point) - place) < 1.0f;
+    };
+    const auto looks = [&](float time) {
+        bb_vec3 point {};
+        return bb_route_lookout(route, players.data(), static_cast<std::uint32_t>(players.size()), 0, team, time,
+            &point) != 0;
+    };
+    const Vec3 aside = ToVec3(EnemyAside);
+    CHECK(!looks(1.1f));
+    bb_coordinator_clear_noticed(team, SelfEntity);
+    Tell(team, players, 1.1f);
+    CHECK(looksAt(route, 1.1f, aside));
+
+    // Also a place it was looking at already, and whether or not that look was ended.
+    bb_route_set_pending(route, BitOf(EnemyEntity));
+    CHECK(!looks(1.1f));
+    CHECK(looksAt(other, 1.1f, aside));
+    bb_route_rest_lookout(route);
+    CHECK(!looks(1.2f));
+    bb_route_set_pending(route, BitOf(EnemyEntity + 1));
+    CHECK(looksAt(route, 1.2f, aside));
+    bb_route_set_pending(route, BitOf(EnemyEntity));
+    CHECK(!looks(1.3f));
+    bb_route_set_pending(route, 0);
+    CHECK(looksAt(route, 1.3f, aside));
+
+    // It fires, seen and heard at once, then only heard: the middle of the area while it
+    // is pending, the very place when it is not.
+    World room("room");
+    CHECK(LoadRoom(room));
+    const Vec3 middle = NamedPlace(room, FeetOf(EnemyAside));
+    CHECK(Length2D(middle - aside) > 50.0f);
+    players.back().flags |= BB_PLAYER_FIRING;
+    for (const float time : { 1.4f, 1.5f }) {
+        Tell(team, players, time);
+        bb_route_set_pending(route, BitOf(EnemyEntity));
+        CHECK(looksAt(route, time, middle));
+        bb_route_set_pending(route, 0);
+        // A place as near as the middle is the same angle to a lookout under way.
+        bb_route_rest_lookout(route);
+        CHECK(looksAt(route, time, aside));
+        // For the second time nobody looks its way.
+        players[0].view_angles.y = FacingAway;
+    }
+
+    bb_route_set_pending(nullptr, 0);
+    bb_coordinator_set_noticed(nullptr, SelfEntity, 0);
+    bb_coordinator_clear_noticed(nullptr, SelfEntity);
+    bb_route_destroy(route);
+    bb_route_destroy(other);
+    bb_coordinator_destroy(team);
+    bb_world_destroy(world);
+}
+
+// A bot and its team as a server runs them: every third decision the coordinator hears
+// what the bot has noticed and where everyone is.
+struct TeamGame {
+    explicit TeamGame(float reaction) : shooter(reaction), team(CreateTeam(shooter.world)) {
+        shooter.team = team;
+        // The mate, who hears what the team knows.
+        bb_bot_desc desc {};
+        desc.policy = BB_POLICY_LEARNED;
+        desc.model = shooter.model;
+        // Without one it would see the enemy through the back of its head.
+        desc.skill.reaction = Reaction;
+        CHECK(bb_bot_create(shooter.world, &desc, &mate) == BB_OK);
+        Tell(team, SceneAlone(EnemyHidden), shooter.time, TimerFrozen);
+    }
+
+    TeamGame(const TeamGame &) = delete;
+    TeamGame &operator=(const TeamGame &) = delete;
+
+    ~TeamGame() {
+        bb_bot_destroy(mate);
+        bb_coordinator_destroy(team);
+    }
+
+    // How many decisions the bot holds its fire at the enemy of players.
+    int DecisionsHeld(const std::vector<bb_player_state> &players) {
+        constexpr int Limit = 64;
+        constexpr int DecisionsPerUpdate = 3;
+        int held = 0;
+        while (held < Limit) {
+            if (decisions % DecisionsPerUpdate == 0) {
+                std::uint32_t noticed = 0;
+                for (const bb_known_enemy &enemy : shooter.Known()) {
+                    noticed |= enemy.noticed != 0 ? BitOf(enemy.entity_index) : 0u;
+                }
+
+                bb_coordinator_set_noticed(team, players[0].entity_index, noticed);
+                Tell(team, players, shooter.time);
+            }
+
+            decisions++;
+            const bool fires = shooter.Fires(players);
+            bb_snapshot snapshot = Snapshot(shooter.time, players);
+            snapshot.self = static_cast<std::uint32_t>(MatePlace);
+            snapshot.team = team;
+            bb_command command {};
+            CHECK(bb_bot_think(mate, &snapshot, &command) == BB_OK);
+            if (fires) {
+                break;
+            }
+
+            held++;
+        }
+
+        return held;
+    }
+
+    bool MateKnows() const {
+        return bb_bot_known_enemies(mate, nullptr, 0) != 0;
+    }
+
+    Shooter shooter;
+    bb_coordinator *team;
+    bb_bot *mate = nullptr;
+    int decisions = 0;
+};
+
+// Through its team a bot notices nobody sooner: neither by its own callout nor by that of a
+// teammate who sees the enemy all along. Nor does its team learn of the enemy before.
+void TestReactionInTeam() {
+    TeamGame alone(Reaction);
+    CHECK(alone.DecisionsHeld(SceneAlone(EnemyInView)) == ReactionDecisions);
+    CHECK(!alone.MateKnows());
+    alone.decisions = 0;
+    CHECK(alone.DecisionsHeld(SceneAlone(EnemyInView)) == 0);
+    CHECK(alone.MateKnows());
+
+    TeamGame together(Reaction);
+    std::vector<bb_player_state> players = SceneWith(EnemyInView);
+    CHECK(together.DecisionsHeld(players) == ReactionDecisions);
+}
+
+// Whom the counter-terrorists rotate for goes by the newer of where an enemy was seen and
+// heard, and by nobody whom only a bot sees that has not noticed him.
+void TestRotateKinds() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int SecondEnemyEntity = EnemyEntity + 1;
+    constexpr int NearEntity = EnemyEntity + 2;
+    constexpr int FarEntity = EnemyEntity + 3;
+    constexpr float FarX = -1600.0f;
+    constexpr std::uint32_t Live = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+    const TeamModel model;
+    // The enemies at the site in sight of the near player, or far from it and firing.
+    const auto scene = [&](bool atSite) {
+        const std::uint32_t flags = atSite ? Live : Live | BB_PLAYER_FIRING;
+        std::vector<bb_player_state> players = {
+            Player(EnemyEntity, BB_TEAM_TERRORIST, atSite ? EnemyX : FarX, EnemyY, flags),
+            Player(SecondEnemyEntity, BB_TEAM_TERRORIST, atSite ? EnemyX - 60.0f : FarX, EnemyY, flags),
+            Player(NearEntity, BB_TEAM_CT, SelfX, 0.0f, Live), Player(FarEntity, BB_TEAM_CT, FarX, -EnemyY, Live) };
+        players[2].view_angles.y = EnemyYaw;
+        players[3].view_angles.y = -90.0f;
+        return players;
+    };
+    const auto rotates = [&](const std::vector<bool> &atSite, bool noticed) {
+        Coordinator counters(BB_TEAM_CT);
+        if (!noticed) {
+            counters.SetNoticed(NearEntity, 0);
+        }
+
+        float time = 1.0f;
+        bb_round_state round {};
+        round.time_remaining = TimerFrozen;
+        std::vector<bb_player_state> players = scene(false);
+        const auto count = static_cast<std::uint32_t>(players.size());
+        counters.Update(world, model, players.data(), count, round, time);
+        round.time_remaining = TimerLive;
+        for (const bool there : atSite) {
+            time += TellSeconds;
+            players = scene(there);
+            counters.Update(world, model, players.data(), count, round, time);
+        }
+
+        Vec3 site;
+        return counters.Rotate(FarEntity, site);
+    };
+    CHECK(!rotates({ false }, true));
+    CHECK(rotates({ true }, true));
+    CHECK(rotates({ false, true }, true));
+    CHECK(!rotates({ false, true }, false));
+    CHECK(!rotates({ true }, false));
+}
+
 // A teammate in a fight (the counter-terrorist keeps the round going) draws
 // the nearest bots that are not there already;
 // once the fight is over they are no longer needed, and a teammate's death
@@ -4252,11 +4851,19 @@ int main(int argc, char **argv) {
     TestReactionAddsUp();
     TestReactionBehind();
     TestReactionKeepsMemory();
+    TestReactionOverGap();
     TestReactionNextLife();
     TestReactionFire();
     TestReactionOdds(directory);
     TestReactionWhilePlaying();
     TestKnownEnemies();
+    TestCalloutOut();
+    TestCalloutKinds();
+    TestCalloutIn();
+    TestCalloutHeard();
+    TestLookoutPending();
+    TestReactionInTeam();
+    TestRotateKinds();
     TestTeam();
     TestReplay(directory);
 

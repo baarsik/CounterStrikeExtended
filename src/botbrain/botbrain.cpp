@@ -85,6 +85,8 @@ struct bb_route {
     bb_world &world;
     cse::botbrain::Route route;
     cse::botbrain::Lookout lookout;
+    // The enemies its player has in sight and has not noticed, bit entity - 1.
+    std::uint32_t pending = 0;
     // How the player moved at the last update; no flags before the first.
     bb_movement movement {};
     // Who that was, for its turn on a ladder; nobody before the first.
@@ -647,6 +649,18 @@ void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *p
     });
 }
 
+void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies) {
+    if (coordinator != nullptr) {
+        coordinator->coordinator.SetNoticed(spotter, enemies);
+    }
+}
+
+void bb_coordinator_clear_noticed(bb_coordinator *coordinator, int spotter) {
+    if (coordinator != nullptr) {
+        coordinator->coordinator.ClearNoticed(spotter);
+    }
+}
+
 int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_point) {
     if (coordinator == nullptr) {
         return -1;
@@ -953,6 +967,7 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
         input.velocity = cse::botbrain::ToVec3(player.velocity);
         input.way = &route->route.Points();
         input.next = route->route.Next();
+        input.pending = route->pending;
         for (uint32_t index = 0; index < player_count; index++) {
             const bb_player_state &other = players[index];
             if (index != self && other.team == player.team && (other.flags & BB_PLAYER_ALIVE) != 0
@@ -974,6 +989,19 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
         return BB_OK;
     });
     return result == BB_OK ? found : 0;
+}
+
+void bb_route_set_pending(bb_route *route, uint32_t enemies) {
+    if (route == nullptr) {
+        return;
+    }
+
+    // The place it looks at may be where the team saw the enemy that is new here.
+    if ((enemies & ~route->pending) != 0) {
+        route->lookout.Stop();
+    }
+
+    route->pending = enemies;
 }
 
 void bb_route_rest_lookout(bb_route *route) {

@@ -214,6 +214,24 @@ void TeamMemory::Reset() {
     m_deaths.clear();
 }
 
+void TeamMemory::SetNoticed(int spotter, std::uint32_t enemies) {
+    if (ValidEntity(spotter)) {
+        m_slow |= EntityBit(spotter);
+        m_noticed[static_cast<std::size_t>(spotter)] = enemies;
+    }
+}
+
+void TeamMemory::ClearNoticed(int spotter) {
+    if (ValidEntity(spotter)) {
+        m_slow &= ~EntityBit(spotter);
+    }
+}
+
+bool TeamMemory::HasNoticed(int spotter, int enemy) const {
+    return !ValidEntity(spotter) || (m_slow & EntityBit(spotter)) == 0
+        || (m_noticed[static_cast<std::size_t>(spotter)] & EntityBit(enemy)) != 0;
+}
+
 void TeamMemory::StartRound(float time) {
     m_live = true;
     m_roundStart = time;
@@ -315,7 +333,8 @@ void TeamMemory::Update(const World &world, const bb_player_state *players, std:
 
         for (std::uint32_t index = 0; index < count; index++) {
             const bb_player_state &spotter = players[index];
-            if (Alive(spotter) && spotter.team == m_team && Spots(world, spotter, enemy)) {
+            if (Alive(spotter) && spotter.team == m_team && HasNoticed(spotter.entity_index, enemy.entity_index)
+                && Spots(world, spotter, enemy)) {
                 m_enemies[static_cast<std::size_t>(enemy.entity_index)] = { true, FeetPosition(enemy), time };
                 break;
             }
@@ -352,10 +371,24 @@ void TeamMemory::Callouts(std::vector<Callout> &callouts) const {
     for (int entity = 1; entity < TeamEntityCount; entity++) {
         const Sighting &seen = m_enemies[static_cast<std::size_t>(entity)];
         const Sighting &heard = m_heard[static_cast<std::size_t>(entity)];
-        const Sighting &latest = !heard.known || (seen.known && seen.time >= heard.time) ? seen : heard;
-        if (latest.known) {
-            callouts.push_back({ entity, latest.position, latest.time });
+        const bool sighting = !heard.known || (seen.known && seen.time >= heard.time);
+        const Sighting &latest = sighting ? seen : heard;
+        if (!latest.known) {
+            continue;
         }
+
+        Callout callout;
+        callout.entity = entity;
+        callout.position = latest.position;
+        callout.time = latest.time;
+        callout.heard = !sighting;
+        if (sighting && heard.known) {
+            callout.alsoHeard = true;
+            callout.heardPosition = heard.position;
+            callout.heardTime = heard.time;
+        }
+
+        callouts.push_back(callout);
     }
 }
 

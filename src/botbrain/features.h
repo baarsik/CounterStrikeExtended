@@ -243,13 +243,32 @@ int WeaponCategoryOf(int weaponId);
 // visible and within maxDegrees of where it looks, or 0 when there is none.
 int AimedEnemy(const World &world, const bb_snapshot &snapshot, float maxDegrees);
 
+// The bit of an entity, 1 to 32, in a set of players.
+constexpr std::uint32_t EntityBit(int entity) {
+    return 1u << (entity - 1);
+}
+
 // What a bot's team knows of an enemy: where one of its players last saw it
-// or heard it fire, at its feet, and when.
+// or heard it fire, at its feet, and when, the newer of the two.
 struct Callout {
     int entity = 0;
     Vec3 position;
     float time = 0.0f;
+    // Whether the above is where it was heard.
+    bool heard = false;
+    // With a sighting: whether the enemy was heard this round too, where and when.
+    bool alsoHeard = false;
+    Vec3 heardPosition {};
+    float heardTime = 0.0f;
 };
+
+// Leaves of callout what a bot goes by that has the enemy in sight and has not
+// noticed it: where it was heard. False when the team only saw it.
+bool KeepHeard(Callout &callout);
+
+// Where a bot takes an enemy to stand that was named to be at feet: in the middle
+// of the navigation area there, on its ground, or at feet itself without one.
+Vec3 NamedPlace(const World &world, const Vec3 &feet);
 
 // Whether a bullet of weaponId fired from from reaches to, going through
 // walls as Counter-Strike's bullets do: weapons that pierce (rifles, sniper
@@ -305,7 +324,7 @@ public:
     // callouts, when given, are what the bot's team knows of enemies: one
     // newer than the bot's own sighting becomes its memory of that enemy, as
     // a player hears a callout, at the middle of the navigation area named
-    // and CalloutSeconds old.
+    // and CalloutSeconds old. Of a pending enemy it takes only where it was heard.
     bool Observe(const World &world, const bb_snapshot &snapshot, const Action &previous, bool hasPrevious,
         Features &features, const std::vector<Callout> *callouts = nullptr);
 
@@ -319,8 +338,9 @@ public:
     // ago; what the team called out does not count.
     bool SawEnemyWithin(float time, float seconds) const;
 
-    // The nearest live enemy the bot knows of but has not in its line of
-    // sight now: one it saw, or its team called out, at most seconds ago.
+    // The nearest live enemy the bot knows of but does not see now: one it
+    // saw, or its team called out, at most seconds ago. A pending enemy that it
+    // knew before is among them, where it knew it.
     // feet receives where it was last known to stand and age how long ago.
     bool KnownEnemy(const Vec3 &origin, float time, float seconds, Vec3 &feet, float &age) const;
 
@@ -367,7 +387,8 @@ private:
     // the bot's line of sight at the last observation.
     int m_fought = 0;
     bool m_foughtVisible = false;
-    // Enemies in the bot's line of sight at the last observation.
+    // Enemies the bot saw at the last observation: in its line of sight, and
+    // with a reaction also noticed, so no pending one.
     std::array<bool, TrackCount> m_visible {};
     // Enemies in sight and in view at the last observation, noticed and not,
     // bit entity - 1.

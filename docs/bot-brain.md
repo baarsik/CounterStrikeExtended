@@ -1876,7 +1876,15 @@ silent in Half-Life, and not with a knife or a silenced weapon
 with its team's coordinator in its snapshot (`bb_snapshot.team`) hears the
 newer of the two for each enemy as a callout: unless it sees that enemy or
 saw it itself since, it remembers it at the middle of the navigation area
-named, half a second old. Bots that knew only what they saw themselves
+named, half a second old. A callout says which of the two it is, and a sighting
+carries along where the enemy was heard, for bots with a [reaction](#skill): of an
+enemy pending for it such a bot takes only where it was heard, and so does its
+route's lookout, which turns to the middle of the area there
+(`bb_route_set_pending`). Nor does the team see through such a bot before it has
+noticed: the host tells the coordinator which enemies it has
+(`bb_coordinator_set_noticed`), and of those the coordinator's test has it see only
+these are called out. People and bots without a reaction are not told of and call out at once.
+Gunfire is heard whoever noticed. Bots that knew only what they saw themselves
 ignored their teammates' fights and deaths. A coordinator created without a
 model only does this, and sends nobody anywhere. A
 round starts when the freeze period ends or the round timer is set back by
@@ -2240,7 +2248,8 @@ starts again once the enemy was out of sight for half a second, was dead or was 
 from a snapshot. The features show an enemy with a clear line to the bot from outside
 its view at 0; with a reaction they do not, and its time does not run. At 0 nothing is
 ever pending. Teammates are always seen as before. What a teammate
-[calls out](#coordinator) still reaches the bot at once, also about a pending enemy.
+[calls out](#coordinator) about a pending enemy does not reach the bot, unless the
+team heard the enemy fire; about any other it does, at once.
 
 `bb_bot_known_enemies` lists the enemies a bot has pending or knows, as of its latest
 decision (`bb_known_enemy`): whether each is noticed or pending now, when it last was

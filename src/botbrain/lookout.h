@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "botbrain/botbrain.h"
@@ -25,6 +26,9 @@ struct LookoutInput {
     std::size_t next = 0;
     std::vector<Vec3> teammateEyes;
     std::vector<Callout> callouts;
+    // Enemies the bot has in sight and has not noticed, bit entity - 1: of them
+    // only where they were heard counts, in the middle of the area there.
+    std::uint32_t pending = 0;
 };
 
 // Where a bot checks for enemies while none is in sight. Players moving

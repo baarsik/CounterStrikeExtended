@@ -160,7 +160,10 @@ sees from the first decision after, also at a server's 40 ms frames; how time in
 over breaks; that an enemy behind the bot uses up none and that one that died or left is new
 again, as is everyone once the bot died; what its rules add to the odds of every decision, seeing
 or not; what a reaction changed while the bot plays does; and what the bot tells of the enemies
-it knows. It checks
+it knows. It checks that a team hears of an enemy from a bot told to notice late only once it
+has noticed, and from everybody else at once; that a callout about a pending enemy, and its
+place in a route's lookout, reach the bot only where the enemy was heard; and that such a bot
+playing with its team notices at the same decision as alone. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages

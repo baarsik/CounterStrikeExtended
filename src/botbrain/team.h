@@ -109,6 +109,13 @@ public:
     void Update(const World &world, const bb_player_state *players, std::uint32_t count, const bb_round_state &round,
         float time);
 
+    // Which enemies (bit entity - 1) the player with entity index spotter has
+    // noticed: of those the team spots through it, from the next update on, only
+    // these. Holds through rounds and Reset, until told again or cleared; everyone
+    // else is taken to notice at once. What it hears does not depend on it.
+    void SetNoticed(int spotter, std::uint32_t enemies);
+    void ClearNoticed(int spotter);
+
     // The features of players[self], a live player of this team, given the
     // destination regions already chosen for players (one per player, -1
     // for none): TeamGlobalFeatures values in global, and TeamRegionFeatures
@@ -118,7 +125,9 @@ public:
 
     // What the team knows of each live enemy this round, the newer of where
     // a player of the team last saw it and where one heard it fire, in
-    // callouts (cleared first).
+    // callouts (cleared first), one for each enemy. A sighting carries along
+    // where the enemy was heard; one heard later than seen does not say where
+    // it was seen.
     void Callouts(std::vector<Callout> &callouts) const;
 
 private:
@@ -135,6 +144,8 @@ private:
     };
 
     void StartRound(float time);
+    // Whether spotter calls out enemy, a valid entity, if it sees it.
+    bool HasNoticed(int spotter, int enemy) const;
 
     int m_team;
     bool m_live = false;
@@ -151,6 +162,11 @@ private:
     // Where players of the team heard enemies fire; kept apart from what
     // they saw, which the coordinator's model learned from.
     std::array<Sighting, TeamEntityCount> m_heard {};
+    static_assert(TeamEntityCount - 1 <= 32, "a mask has a bit for every entity but 0");
+    // Of the players told to notice late: which they are, bit entity - 1, and
+    // the enemies each has noticed.
+    std::uint32_t m_slow = 0;
+    std::array<std::uint32_t, TeamEntityCount> m_noticed {};
     std::array<bool, TeamEntityCount> m_alive {};
     std::array<Vec3, TeamEntityCount> m_lastFeet {};
     std::vector<Death> m_deaths;
@@ -203,6 +219,15 @@ public:
 
     int Team() const {
         return m_memory.Team();
+    }
+
+    // As TeamMemory's.
+    void SetNoticed(int spotter, std::uint32_t enemies) {
+        m_memory.SetNoticed(spotter, enemies);
+    }
+
+    void ClearNoticed(int spotter) {
+        m_memory.ClearNoticed(spotter);
     }
 
     void Update(const World &world, const TeamModel &model, const bb_player_state *players, std::uint32_t count,

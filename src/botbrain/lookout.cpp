@@ -233,10 +233,19 @@ void Lookout::Collect(const World &world, const LookoutInput &input, std::vector
         candidates.push_back({ point, score });
     };
 
-    for (const Callout &callout : input.callouts) {
+    for (Callout callout : input.callouts) {
+        if ((input.pending & EntityBit(callout.entity)) != 0) {
+            if (!KeepHeard(callout)) {
+                continue;
+            }
+
+            // The very place would turn the bot onto the enemy in its sight.
+            callout.position = NamedPlace(world, callout.position);
+        }
+
         const float age = input.time - callout.time;
         if (age >= 0.0f && age < CalloutSeconds) {
-            add(callout.position + Vec3(0.0f, 0.0f, StandingEyeHeight), CalloutWeight * (1.0f - age / CalloutSeconds));
+            add(HeadAbove(callout.position), CalloutWeight * (1.0f - age / CalloutSeconds));
         }
     }
 

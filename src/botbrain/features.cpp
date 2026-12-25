@@ -236,11 +236,6 @@ private:
     int m_index;
 };
 
-// The bit of an entity, 1 to 32, in a set of players.
-std::uint32_t EntityBit(int entity) {
-    return 1u << (entity - 1);
-}
-
 // A player as one slot of the player features.
 struct Sighting {
     bool visible = false;
@@ -750,6 +745,27 @@ int AimedEnemy(const World &world, const bb_snapshot &snapshot, float maxDegrees
     return aimed;
 }
 
+bool KeepHeard(Callout &callout) {
+    if (callout.heard) {
+        return true;
+    }
+
+    if (!callout.alsoHeard) {
+        return false;
+    }
+
+    callout.position = callout.heardPosition;
+    callout.time = callout.heardTime;
+    callout.heard = true;
+    callout.alsoHeard = false;
+    return true;
+}
+
+Vec3 NamedPlace(const World &world, const Vec3 &feet) {
+    const int area = world.HasMapData() ? world.AreaFor(feet) : -1;
+    return area >= 0 ? world.Navigation().Areas()[static_cast<std::size_t>(area)].center : feet;
+}
+
 void Observer::Reset() {
     m_tracks = {};
     m_focus = 0;
@@ -1218,10 +1234,16 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
     constexpr float CalloutSeconds = 0.5f;
     const int enemyTeam = self.team == BB_TEAM_TERRORIST ? BB_TEAM_CT : BB_TEAM_TERRORIST;
     for (std::size_t index = 0; callouts != nullptr && index < callouts->size(); index++) {
-        const Callout &callout = (*callouts)[index];
+        Callout callout = (*callouts)[index];
         if (callout.entity <= 0 || callout.entity >= TrackCount
             || visibleNow[static_cast<std::size_t>(callout.entity)]
             || deadNow[static_cast<std::size_t>(callout.entity)]) {
+            continue;
+        }
+
+        // Nobody tells a bot of an enemy before its own eyes that it has yet to
+        // notice, but it hears that one fire.
+        if ((m_pending & EntityBit(callout.entity)) != 0 && !KeepHeard(callout)) {
             continue;
         }
 
@@ -1236,14 +1258,10 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             track.team = enemyTeam;
         }
 
-        const int calloutArea = hasMap ? world.AreaFor(callout.position) : -1;
-        const Vec3 place = calloutArea >= 0
-            ? world.Navigation().Areas()[static_cast<std::size_t>(calloutArea)].center
-            : callout.position;
         track.seen = true;
         track.heard = true;
         track.seenTime = heard;
-        track.origin = place + Vec3(0.0f, 0.0f, StandingHalfHeight);
+        track.origin = NamedPlace(world, callout.position) + Vec3(0.0f, 0.0f, StandingHalfHeight);
         track.velocity = Vec3();
         track.ducking = false;
     }

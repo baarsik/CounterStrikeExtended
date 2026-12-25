@@ -143,6 +143,12 @@ struct BrainSlot {
     const bb_model *model = nullptr;
     float temperature = 0.0f;
     float onset = 0.0f;
+    // The bb_skill::reaction the brain plays with: whoever gives it another skill
+    // sets this too. At 0 nobody asks what the bot has noticed.
+    float reaction = 0.0f;
+    // The enemies it had in sight and had not noticed at its last command, bit
+    // entity index - 1.
+    uint32_t pending = 0;
     // The learned policy's own view: ZBot's look updates move pev->v_angle
     // between commands, and the policy must not see or keep them.
     bool hasView = false;
@@ -371,6 +377,7 @@ bb_bot *SlotBrain(BrainSlot &slot, unsigned int botId, int mode, const bb_model 
     slot.model = model;
     slot.temperature = temperature;
     slot.onset = onset;
+    slot.reaction = desc.skill.reaction;
     return brain;
 }
 
@@ -715,6 +722,36 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
     constexpr float SettledDegrees = 5.0f;
     slot.watching = std::fabs(NormalizeAngle(wantYaw - angles.y)) > SettledDegrees;
     return BB_PART_VIEW;
+}
+
+// The enemies of a brain's latest decision for which wanted holds, bit entity
+// index - 1.
+template <typename Wanted>
+uint32_t KnownEnemies(const bb_bot *brain, Wanted wanted) {
+    std::array<bb_known_enemy, MAX_CLIENTS> known;
+    const uint32_t count = bb_bot_known_enemies(brain, known.data(), static_cast<uint32_t>(known.size()));
+    uint32_t enemies = 0;
+    for (uint32_t index = 0; index < std::min(count, static_cast<uint32_t>(known.size())); index++) {
+        if (wanted(known[index])) {
+            enemies |= 1u << (known[index].entity_index - 1);
+        }
+    }
+
+    return enemies;
+}
+
+// Tells the route which enemies the bot has in sight and has not noticed as of
+// the decision it holds, so its lookout does not turn it onto one. A turn under
+// way when there is a new one ends, as the route's own look does: its place was
+// chosen before, and may be where that enemy was called out.
+void HoldBackPending(BrainSlot &slot) {
+    const uint32_t before = slot.pending;
+    slot.pending = slot.reaction > 0.0f
+        ? KnownEnemies(slot.brain, [](const bb_known_enemy &enemy) { return enemy.pending != 0; }) : 0;
+    bb_route_set_pending(slot.route, slot.pending);
+    if ((slot.pending & ~before) != 0) {
+        slot.watching = false;
+    }
 }
 
 // Tells the lookout of a blind bot's route that it sees nothing, whatever moves
@@ -2092,6 +2129,7 @@ uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd)
 void ForgetView(BrainSlot &slot) {
     slot.hasView = false;
     slot.watching = false;
+    slot.pending = 0;
     slot.turnLimit.Reset();
 }
 
@@ -2708,6 +2746,53 @@ void AssignHostageRoles() {
     }
 }
 
+// Whether the bot was put where it cannot have walked since its last command, as
+// a new round does.
+bool WasMoved(const BrainSlot &slot, const Vector &origin) {
+    const float elapsed = gpGlobals->time - slot.positionTime;
+    return slot.hasPosition
+        && (elapsed < 0.0f || (origin - slot.position).Length() > MaxTravelSpeed * elapsed + TeleportMargin);
+}
+
+// The enemies a learned bot has noticed and sees, as of its latest decision, which
+// is up to one decision old. None when that says nothing of the bot as it is now:
+// before the first decision of its life, while its slot still holds another bot's
+// brain, after it was put elsewhere and when it has not decided for a while.
+uint32_t NoticedEnemies(CBot *bot, const BrainSlot &slot) {
+    // Decisions further apart than this have the library start afresh, too.
+    constexpr float LatestSeconds = 0.25f;
+    if (slot.botId != bot->GetID() || WasMoved(slot, bot->pev->origin)) {
+        return 0;
+    }
+
+    // An enemy noticed in the latest decision was so at the time of it.
+    return KnownEnemies(slot.brain, [](const bb_known_enemy &enemy) {
+        const float age = gpGlobals->time - enemy.noticed_time;
+        return enemy.noticed != 0 && age >= 0.0f && age <= LatestSeconds;
+    });
+}
+
+// Tells the coordinators whom each bot with a reaction calls out: only enemies it
+// has noticed, where the coordinators' own test finds what anybody could see. The
+// test alone goes for everybody else: people, bots without a reaction, and who
+// comes into a slot that such a bot had.
+void TellNoticed() {
+    for (int index = 1; index <= gpGlobals->maxClients; index++) {
+        CBasePlayer *player = UTIL_PlayerByIndex(index);
+        const BrainSlot &slot = g_slots[static_cast<size_t>(index)];
+        const bool slow = UTIL_IsValidPlayer(player) && player->IsBot() && player->IsAlive()
+            && slot.mode == BotBrainLearned && slot.reaction > 0.0f;
+        const uint32_t noticed = slow ? NoticedEnemies(static_cast<CBot *>(player), slot) : 0;
+        for (bb_coordinator *coordinator : g_coordinators) {
+            if (slow) {
+                bb_coordinator_set_noticed(coordinator, index, noticed);
+            } else {
+                bb_coordinator_clear_noticed(coordinator, index);
+            }
+        }
+    }
+}
+
 // Tells the coordinators where everyone is, ten times a second.
 void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
     constexpr float UpdateSeconds = 0.1f;
@@ -2719,6 +2804,7 @@ void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
     g_coordinatorTime = now;
     const bb_round_state round = DescribeRound();
     TellHostages();
+    TellNoticed();
     for (bb_coordinator *coordinator : g_coordinators) {
         bb_coordinator_update(coordinator, players, count, &round, now);
     }
@@ -3242,9 +3328,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         // The policy turns from where it last looked; a new life or a teleport
         // starts from the view the game gave the bot.
         const Vector &origin = bot->pev->origin;
-        const float elapsed = gpGlobals->time - slot.positionTime;
-        if (slot.hasPosition
-            && (elapsed < 0.0f || (origin - slot.position).Length() > MaxTravelSpeed * elapsed + TeleportMargin)) {
+        if (WasMoved(slot, origin)) {
             // Training episodes end where the player was teleported, so the
             // bot keeps nothing it saw or did before either.
             ForgetView(slot);
@@ -3367,6 +3451,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         BotMover mover = BotMover::Policy;
         const bool steered = (slot.routeResult.flags & BB_ROUTE_STEER) != 0;
         RestBlindLookout(slot, csBot);
+        HoldBackPending(slot);
         slot.lookedOut = false;
         if (zbotRuns) {
             cmd = zbotCommand;

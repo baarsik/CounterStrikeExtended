@@ -343,14 +343,16 @@ typedef struct bb_known_enemy {
     int pending;          // in sight now, but not yet long enough; never with a reaction of 0
     float noticed_time;   // when it last was noticed, a snapshot's time; below 0 when never
     // Where the bot last knew it, a player's origin: where it saw it, or the middle of the
-    // area a teammate named. All zero for one that is only pending. A pending enemy does
-    // not move it.
+    // area where a teammate saw it or the team heard it. All zero for one it never knew.
+    // That an enemy is pending does not move it: also after the 5 seconds below it is
+    // still the old place, unless the team hears the enemy fire.
     bb_vec3 position;
 } bb_known_enemy;
 
 // Writes up to capacity of the enemies the bot has pending or knows, in ascending order of
 // entity index, and returns how many there are. It knows those it noticed, or its team
-// called out, within the last 5 seconds, as its policy does. A dead enemy is not among
+// called out, within the last 5 seconds, as its policy does; what is called out counts as
+// half a second old when it comes, so it lasts 4.5 seconds. A dead enemy is not among
 // them from the first decision that finds it dead. One that is gone from the snapshot is
 // neither noticed nor pending, and is known for the rest of those 5 seconds, like one
 // out of sight. 0 for a null or pass-through bot, before a bot's first decision, and while
@@ -392,6 +394,14 @@ void bb_coordinator_destroy(bb_coordinator *coordinator);
 // seconds; call it often (ten times a second) and in time order.
 void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *players, uint32_t player_count,
     const bb_round_state *round, float time);
+// Which enemies (bit entity_index - 1) the player at spotter has noticed and sees, for a
+// player slower to notice than the coordinator's own test. Of those the test has it see it
+// calls out these alone, from the next update on, until told again or cleared, also over
+// rounds. Enemies it hears fire are called out all the same. Ignored for a null
+// coordinator and a spotter that is no player's entity index (1 to 32).
+void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies);
+// The player at spotter is judged as everybody else again, by the coordinator's test alone.
+void bb_coordinator_clear_noticed(bb_coordinator *coordinator, int spotter);
 // The region the bot with entity_index is sent to (for a player without
 // BB_PLAYER_BOT, the region it is taken to be heading for), with the feet
 // position of its centre in out_point, or -1 when it is sent nowhere.
@@ -728,6 +738,12 @@ int bb_route_push(bb_route *route, const bb_player_state *self, const bb_push *p
 // once per command.
 int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t player_count, uint32_t self,
     const bb_coordinator *team, float time, bb_vec3 *out_point);
+// Enemies (bit entity_index - 1) the route's player has in sight and has not noticed:
+// lookouts leave out what the team saw of them, and take one the team heard fire to be in
+// the middle of the area there. One that is new among them also ends the look under way,
+// as bb_route_rest_lookout does: the host lets go of the place it was given before. It
+// holds until told again; 0 as a route starts. Null is ignored.
+void bb_route_set_pending(bb_route *route, uint32_t enemies);
 // Tells the route that its player does not look at the place bb_route_lookout
 // gave last, blinded or because the host did not turn it there: the time that
 // passes does not count as time spent looking. Null is ignored.
