@@ -16,8 +16,8 @@ constexpr float QuietCostPerDegree = 0.0015f;
 // past this, bots 540, and seven in ten turns all the way round that the policy
 // made came then.
 constexpr float KnownFreeDegrees = 90.0f;
-// At the rate above the turns that bots drew then cost them 1.7 kills a minute,
-// spent so, at this one half of that.
+// At the quiet rate bots first paid 1.7 kills for each minute they knew of such an
+// enemy, and half of that at this one.
 constexpr float KnownCostPerDegree = 0.00075f;
 
 // Knowing of an enemy they do not see, players look between level and its height:

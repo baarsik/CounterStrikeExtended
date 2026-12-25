@@ -2164,8 +2164,9 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
   the fixture has four tests of the game side, `weapon_choice_tests`,
   `fire_line_tests`, `turn_limit_tests` and `bot_watch_tests`, which compile
-  `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp` and `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in the fixture's
-  `CMakeLists.txt`.
+  `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp` and
+  `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in
+  the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
   `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, their hooks in `cse.patch`
