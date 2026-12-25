@@ -1352,6 +1352,67 @@ are probably like one person in this, so a score in that range does not show by
 itself that they move unlike people. Compare scores with each other, on one
 list.
 
+### Watching bots and players
+
+Some public servers offer HLTV recordings of whole games, which hold every player but
+only what a spectator sees: places, view angles and crouching, about 19 times a second.
+`tools/botbrain_spectator.py` brings them and play records to one form, so that bots
+can be compared with these players. `from_play` reads a `.bbplay` and `from_snapshot`
+the `.bbsnap` that `demo2snap` makes of an HLTV recording. Both return the map and rows
+every 0.05 s, which go through the detector's windows with the column lists in
+`GROUPS`:
+
+- movement: speeds along and across the view, vertical and over the ground, and
+  crouching;
+- turning: the turn rates and the pitch;
+- everything: both.
+
+Everything but crouching is worked out from places and angles, even where a play record
+holds it exactly:
+
+- **Speeds and turn rates** are what changed within 0.2 s around a row, with straight
+  lines between the samples. A person's commands reach the server early or late, so a
+  steady run looks uneven from one HLTV frame to the next: half the steps are more than
+  about 14 per cent off. Bots' commands run with the server's frames. Play records of
+  seven people, set against the same play in HLTV's spacing and rounding with such
+  delays, were told apart with 0.83 for movement when speeds were taken over 0.05 s,
+  0.65 over 0.1 s and 0.47 over 0.2 s.
+- **Yaw** is not in a play record. Its rates tell how the view turned, and the angle
+  between the way from row to row and the velocity along and across the view tells from
+  where. Against the views in people's own recordings half the rows are within 0.2
+  degrees and 95 per cent within 1.3.
+- **A life** ends at death, a change of team, more than 0.1 s without a sample or a step
+  of more than 70 units; HLTV keeps a dead player's last place. It has rows once the
+  player has gone 16 units at one go, as a play record's does, so that waiting for the
+  round is in neither.
+- **Crouching** is the same flag of the server in both. In 14 professional recordings
+  the recorders crouched 8.2 times a minute by their own flag, and the others 7.1 times
+  by the flag that spectators get.
+
+The forms agree on real play too: 12 professionals' play records and the players they
+saw in the same matches, cut to HLTV's spacing, were told apart with 0.53 for movement,
+0.52 for turning and 0.53 for everything.
+
+What still differs between a play record and HLTV:
+
+- HLTV's angles hold the kick of the weapon, a play record's do not. That alone was
+  told with 0.54 for turning; movement does not notice.
+- A server at `-timescale 4` moves bots about 4.5 per cent less far than their speed
+  says. Here speeds come from places, so such bots look slow, which alone was told with
+  0.59 for movement. Compare bots with people from games at timescale 1.
+
+To check the two forms against each other, record one game of bots both ways at
+timescale 1, with `bot_brain_play` and an `hltv` proxy whose `delay` is 0, as a delay
+shifts the times it writes. Then:
+
+```sh
+build/demo2snap/demo2snap game.dem game.bbsnap
+python3 tools/botbrain_spectator.py game.bbplay game.bbsnap
+```
+
+This prints how well the detector tells the two apart, which should be no more than
+0.55, and how far the rows of the same player at the same time differ.
+
 ### Measuring bots
 
 `tools/botbrain_measure.py` plays games on local dedicated servers and prints one
