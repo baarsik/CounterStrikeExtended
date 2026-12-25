@@ -48,7 +48,7 @@ class CMakeInventoryTests(unittest.TestCase):
                 data = query_target(ROOT, 'cs_server', target_os=target_os, architecture=architecture)
                 self.assertEqual(data['source_overlay']['root'], str(upstream))
                 self.assertEqual(data['source_overlay']['patch'], str(integration / 'cse.patch'))
-                self.assertEqual(data['source_overlay']['revision'], '1f16a7f25c14225931f8df1abc51f68d18ded839')
+                self.assertEqual(data['source_overlay']['revision'], '856e0d2361cf1f07bc004ad1c7f9aa3871030d33')
                 compiled = {Path(item['path']): item for item in data['sources'] if item['language'] == 'CXX'}
                 cbase = upstream / 'regamedll/dlls/cbase.cpp'
                 self.assertIn(cbase, compiled)
