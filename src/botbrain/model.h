@@ -107,6 +107,11 @@ struct Bias {
     // The factor on the odds of those turns against the other turns; holding
     // still keeps the odds the model gave it (above 0).
     float look = ModelOnset;
+    // The factor on the odds of the turns as fast as those that would pass
+    // the point within lookSeconds, toward it or away from it (above 0, at
+    // most ModelOnset). Below ModelOnset the slowest turn to either side is
+    // never one of them, however near the point is.
+    float lookPassing = ModelOnset;
     // With a point lookPitch degrees away, the factor on the odds of holding
     // the pitch still against every other pitch rate (above 0).
     float lookPitchHold = ModelOnset;
@@ -141,8 +146,8 @@ struct Draw {
 // starting to act where that action held still, leaving the odds among the
 // ways to start as they were, bias.attackOnset those of starting to fire
 // where it did not fire, and bias.forwardRelease those of letting go of
-// forward where it held forward; bias.forward, bias.look, bias.lookPitchHold
-// and bias.spin apply with or without one. draw, when given, receives what the draw chose from.
+// forward where it held forward; bias.forward, bias.look, bias.lookPassing,
+// bias.lookPitchHold and bias.spin apply with or without one. draw, when given, receives what the draw chose from.
 Action SampleAction(const Outputs &outputs, Random &random, float temperature = ModelTemperature,
     const Action *previous = nullptr, const Bias &bias = Bias(), Draw *draw = nullptr);
 

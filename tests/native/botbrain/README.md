@@ -153,7 +153,9 @@ found (the bomb) or fired at for longer than half a second, while where it was s
 where teammates are and heard gunfire stay known, and that a world without clouds
 gives the same features as one never told of any. It counts a bot's decisions. It checks
 that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
-and by how much, and that a skill of zero, one that settles in 0.1 s and one told again
+or less likely and by how much, that a bot whose model prefers fast turns, as the shipped policy
+does, turns onto an enemy more slowly the longer it settles, turns away from it or back no more often
+and still arrives, and that a skill of zero, one that settles in 0.1 s and one told again
 at every decision play the same to the last bit. It checks that a bot with a reaction
 sees, remembers and fires at nothing new while an enemy is pending, and sees what one without
 sees from the first decision after, also at a server's 40 ms frames; how time in sight adds up

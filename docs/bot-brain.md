@@ -2236,7 +2236,7 @@ is the bot described above. The other values weaken its rules, not its model:
 | Field | Range | Effect |
 | --- | --- | --- |
 | `reaction` | 0 to 1 s | How long an enemy is in sight before it exists for the bot, on top of what the model learned |
-| `settle` | 0.1 to 1 s, or 0 for 0.1 | The time within which a turn toward an enemy in sight would not pass it, instead of 0.1 s. For an enemy just lost and one it knows of it is the larger of `settle` and their own 0.15 and 0.2 s |
+| `settle` | 0.1 to 1 s, or 0 for 0.1 | The time within which likelier turns toward an enemy do not pass it, if it is longer than the rule's own: 0.1 s for one in sight, 0.15 s for one just lost, 0.2 s for one the bot knows of. Turns that would pass it within that time, and turns away from it that are as fast, get their odds times (own / `settle`)² |
 | `preaim_cut` | 0 to 1 | How much of the extra odds of looking where enemies show up goes away: the factors 4 of a threat place and 6 of a known enemy become 1 + (factor - 1) × (1 - cut), and the halved odds of holding the pitch there 1 - 0.5 × (1 - cut). At 1 the bot looks there as often as its model alone |
 
 With a `reaction` above 0 an enemy in sight that the bot has not **noticed** yet is
@@ -2257,15 +2257,30 @@ noticed, and where the bot last knew it. For one it never knew it gives no place
 dead are not listed. One that left the snapshot is listed as out of sight until it is
 forgotten, after 5 seconds.
 
-A longer `settle` makes a bot turn onto enemies more slowly, in smaller corrections; it
-adds no aim error. The factors for an enemy in sight and one just lost do not change with
-skill, nor does what a route's lookout picks. `bb_bot_set_skill` changes the skill of a
-bot from its next decision on. The bot keeps what it saw, its random
-generator and its timers, and `bb_bot_forget` leaves its skill. An enemy it has noticed
-stays noticed when `reaction` grows, and a pending one is noticed as soon as its time in
-sight reaches a shorter one. Both `bb_bot_create` and
-`bb_bot_set_skill` refuse a value out of range or not finite with
-`BB_INVALID_ARGUMENT`; the bot then keeps the skill it had.
+A longer `settle` makes a bot turn onto enemies more slowly; it adds no aim error of its
+own. The second half of the rule, lowering the odds of fast turns, is what slows it: the
+policy prefers those, and with only the first half a longer time raised fewer slow ones
+and bots turned faster. It lowers them to both sides, since a bot whose turns toward the
+enemy alone grew rarer swung back and forth more. A rate bin counts by its slowest rate:
+it is fast if the view would turn further than the enemy is off within `settle` at that
+rate, toward it or away. Holding still keeps the share the model gave it, and once
+`settle` is longer than the rule's own time the slowest bin on either side never counts
+as fast, however near the enemy is, so the bot still arrives.
+
+With the policy of December 2026 and an enemy standing 31° to the left at 175 units,
+half the bots had it within 2° after 0.19 s at 0.1, 0.22 s at 0.2, 0.28 s at 0.3, 0.38 s
+at 0.6 and 0.53 s at 1, turning back 0.3 to 0.6 times on the way. Their first shot came
+hardly later, after 0.22 s rather than 0.19 at 0.3. The policy can be so sure of a fast
+turn that the rule hardly slows it: with the enemy as far to the right it took 0.19 s at
+0.1 and 0.25 s at both 0.3 and 1. From about 0.4 on the last degrees are a slow creep.
+
+The factors for an enemy in sight and one just lost do not change with skill, nor does
+what a route's lookout picks. `bb_bot_set_skill` changes the skill of a bot from its
+next decision on. The bot keeps what it saw, its random generator and its timers, and
+`bb_bot_forget` leaves its skill. An enemy it has noticed stays noticed when `reaction`
+grows, and a pending one is noticed as soon as its time in sight reaches a shorter one.
+Both `bb_bot_create` and `bb_bot_set_skill` refuse a value out of range or not finite
+with `BB_INVALID_ARGUMENT`; the bot then keeps the skill it had.
 
 ### Training
 

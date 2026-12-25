@@ -306,6 +306,7 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
     assert(bias.yawOnset > 0.0f && bias.forward > 0.0f && bias.attackOnset > 0.0f && bias.forwardRelease > 0.0f
         && bias.look > 0.0f && bias.lookSeconds > 0.0f && bias.lookPitchHold > 0.0f && bias.spin > 0.0f
         && bias.pitchMove > 0.0f && bias.fastPitch > 0.0f);
+    assert(bias.lookPassing > 0.0f && bias.lookPassing <= ModelOnset);
     Outputs logits = outputs;
     // Scaling the odds of a choice by a factor after the temperature divides
     // the logits.
@@ -351,9 +352,14 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
         scale(OutputForward + MoveForward, bias.forward);
     }
 
-    // The odds of the rates that turn toward a point error degrees away
-    // without passing it within lookSeconds, against the other turns; holding
-    // still keeps the share the model gave it.
+    // Against the other turns, look scales the odds of the rates that turn
+    // toward a point error degrees away without passing it within lookSeconds,
+    // and lookPassing those of the rates as fast as would pass it, toward it
+    // or away from it. A rate bin is as fast as that if at its slowest rate
+    // the view would turn further than error within lookSeconds, so a bin and
+    // its mirror image always count alike; with a lookPassing below ModelOnset the
+    // slowest bin on either side never is. Holding still keeps the share the
+    // model gave it.
     const auto scaleTowards = [&](int start, float error) {
         if (bias.look == ModelOnset || error == 0.0f) {
             return;
@@ -362,6 +368,7 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
         const float *rates = logits.data() + start;
         const float top = *std::max_element(rates, rates + RateBinCount);
         const float fastest = std::fabs(error) / bias.lookSeconds;
+        const bool slowed = bias.lookPassing != ModelOnset;
         float turns = 0.0f;
         float scaledTurns = 0.0f;
         for (int bin = 0; bin < RateBinCount; bin++) {
@@ -374,18 +381,23 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
             RateBinRange(bin, low, high);
             const bool towards = error > 0.0f ? low >= 0.0f : high <= 0.0f;
             const float slowest = std::min(std::fabs(low), std::fabs(high));
+            const bool slowestBin = bin == RateZeroBin + 1 || bin == RateZeroBin - 1;
+            const bool passing = slowest > fastest && !(slowed && slowestBin);
             const float weight = std::exp((rates[bin] - top) / temperature);
             turns += weight;
-            if (towards && slowest <= fastest) {
+            if (towards && !passing) {
                 scale(start + bin, bias.look);
                 scaledTurns += weight * bias.look;
+            } else if (slowed && passing) {
+                scale(start + bin, bias.lookPassing);
+                scaledTurns += weight * bias.lookPassing;
             } else {
                 scaledTurns += weight;
             }
         }
 
         // Turns too unlikely to weigh anything leave holding still as it is.
-        if (turns > 0.0f) {
+        if (turns > 0.0f && scaledTurns > 0.0f) {
             scale(start + RateZeroBin, scaledTurns / turns);
         }
     };

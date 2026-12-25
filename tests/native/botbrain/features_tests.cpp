@@ -1970,6 +1970,42 @@ std::vector<std::uint8_t> EvenTurnModel() {
     return file;
 }
 
+// The constant model but for its yaw: like the shipped policy it turns toward the first enemy,
+// the surer and faster the farther off that is, and prefers fast turns to slow ones.
+std::vector<std::uint8_t> FastTurnModel() {
+    // For the feature, which is the angle over 180 degrees.
+    constexpr float SlowHoming = 120.0f;
+    constexpr float FastHoming = 135.0f;
+    constexpr float FastOdds = 2.0f;
+    constexpr float SlowestFast = 55.0f;
+    constexpr float FastestFast = 640.0f;
+    constexpr float StillOdds = 5.0f;
+    std::vector<std::uint8_t> file = ConstantModel();
+    const std::size_t biases = file.size() - static_cast<std::size_t>(OutputCount) * sizeof(float);
+    const std::size_t weights = biases - static_cast<std::size_t>(OutputCount) * FeatureCount * sizeof(float);
+    const std::size_t enemyYaw = static_cast<std::size_t>(FeatureIndex("enemy0.aim_yaw"));
+    const auto set = [&file](std::size_t offset, float value) {
+        std::memcpy(file.data() + offset, &value, sizeof(value));
+    };
+    for (int bin = 0; bin < RateBinCount; bin++) {
+        float low = 0.0f;
+        float high = 0.0f;
+        RateBinRange(bin, low, high);
+        const float slowest = std::min(std::fabs(low), std::fabs(high));
+        float bias = slowest >= SlowestFast ? std::log(FastOdds) : 0.0f;
+        bias = slowest >= FastestFast ? -Certain : bias;
+        bias = bin == RateZeroBin ? std::log(StillOdds) : bias;
+        const auto output = static_cast<std::size_t>(OutputYaw + bin);
+        set(biases + output * sizeof(float), bias);
+        if (bin != RateZeroBin) {
+            const float homing = slowest >= SlowestFast ? FastHoming : SlowHoming;
+            set(weights + (output * FeatureCount + enemyYaw) * sizeof(float), bin > RateZeroBin ? homing : -homing);
+        }
+    }
+
+    return file;
+}
+
 // A bot, and an enemy or a place where enemies show up at the height of its
 // eyes, this many degrees to the left of its crosshair. At 30 degrees the rates that
 // reach a lost or known enemy in its time, 200 and 150, would be edges of rate bins.
@@ -2014,6 +2050,7 @@ enum class Sight {
 // What a bot drew, and what its rules added to its model's odds before.
 struct Drawn {
     int yawBin = RateZeroBin;
+    Features features {};
     std::vector<float> offsets = std::vector<float>(OutputCount, 0.0f);
 };
 
@@ -2090,11 +2127,20 @@ std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, 
         constexpr std::size_t YawBinOffset = 16;
         const std::size_t end = RolloutHeaderBytes + (index + 1) * recordsPerBot * RolloutRecordBytes;
         draws[index].yawBin = file[end - RolloutRecordBytes + YawBinOffset];
-        for (int output = 0; output < OutputCount; output++) {
+        const auto valueAt = [&file](std::size_t offset) {
             std::uint16_t half = 0;
-            std::memcpy(&half, &file[end - static_cast<std::size_t>(OutputCount - output) * sizeof(half)],
-                sizeof(half));
-            draws[index].offsets[static_cast<std::size_t>(output)] = HalfToFloat(half);
+            std::memcpy(&half, &file[offset], sizeof(half));
+            return HalfToFloat(half);
+        };
+        std::size_t offset = end - (FeatureCount + OutputCount) * sizeof(std::uint16_t);
+        for (float &feature : draws[index].features) {
+            feature = valueAt(offset);
+            offset += sizeof(std::uint16_t);
+        }
+
+        for (float &added : draws[index].offsets) {
+            added = valueAt(offset);
+            offset += sizeof(std::uint16_t);
         }
     }
 
@@ -2124,27 +2170,78 @@ float LeftShare(const std::vector<Drawn> &draws) {
     return static_cast<float>(left) / static_cast<float>(draws.size());
 }
 
-// Whether offsets raise the odds of the turns to the left that would not pass
-// a point SideDegrees away within seconds by factor, those of holding still
-// so that they keep their share, and no others.
-bool RaisesTurns(const std::vector<float> &offsets, float factor, float seconds) {
-    constexpr float Tolerance = 0.01f;
-    int raised = 0;
+// How a rule changes the odds of the turns toward a point.
+struct Pull {
+    float degrees;    // to the point, positive to the left or down
+    float factor;     // on the odds of turns that do not pass it
+    float own;        // the seconds within which those do not, at a skill of zero
+    float used;       // those seconds at the bot's skill
+};
+
+// Whether offsets change the odds of the yaw or pitch rates from start on as
+// pull says: turns toward the point that would not pass it by its factor,
+// those as fast as would pass it, toward it or away from it, by the square of
+// how much longer it takes than at a skill of zero, holding still so that it
+// keeps its share, and nothing else. For a bot that takes longer the slowest turn is
+// never that fast. At a skill of zero the match must be exact.
+bool Pulls(const std::vector<float> &offsets, int start, const Pull &pull) {
+    const float tolerance = pull.used == pull.own ? 0.0f : 0.01f;
+    const float passing = (pull.own / pull.used) * (pull.own / pull.used);
+    constexpr float Turns = static_cast<float>(RateBinCount - 1);
+    float scaledTurns = Turns;
+    bool matches = true;
     for (int bin = 0; bin < RateBinCount; bin++) {
-        float slowest = 0.0f;
-        float fastest = 0.0f;
-        RateBinRange(bin, slowest, fastest);
-        const bool raise = bin > RateZeroBin && slowest <= SideDegrees / seconds;
-        raised += raise ? 1 : 0;
-        const float expected = raise ? std::log(factor) : 0.0f;
-        if (bin != RateZeroBin && !Near(offsets[static_cast<std::size_t>(OutputYaw + bin)], expected, Tolerance)) {
-            return false;
+        if (bin == RateZeroBin) {
+            continue;
         }
+
+        float low = 0.0f;
+        float high = 0.0f;
+        RateBinRange(bin, low, high);
+        const bool toward = pull.degrees > 0.0f ? bin > RateZeroBin : bin < RateZeroBin;
+        const bool never = pull.used > pull.own && std::abs(bin - RateZeroBin) == 1;
+        const float slowest = std::min(std::fabs(low), std::fabs(high));
+        float factor = 1.0f;
+        if (!never && slowest > std::fabs(pull.degrees) / pull.used) {
+            factor = passing;
+        } else if (toward) {
+            factor = pull.factor;
+        }
+
+        scaledTurns += factor - 1.0f;
+        matches = matches
+            && Near(offsets[static_cast<std::size_t>(start + bin)], RoundToHalf(std::log(factor)), tolerance);
     }
 
-    const float turns = static_cast<float>(RateBinCount - 1);
-    const float still = std::log((turns + static_cast<float>(raised) * (factor - 1.0f)) / turns);
-    return Near(offsets[static_cast<std::size_t>(OutputYaw + RateZeroBin)], still, Tolerance);
+    return matches && Near(offsets[static_cast<std::size_t>(start + RateZeroBin)],
+        RoundToHalf(std::log(scaledTurns / Turns)), tolerance);
+}
+
+// What a bot would draw for its yaw.
+struct YawOdds {
+    float meanRate = 0.0f;      // positive to the left
+    float rightShare = 0.0f;    // the odds of turning to the right
+};
+
+YawOdds OddsOfYaw(const Model &model, const Drawn &drawn) {
+    Outputs outputs {};
+    model.Evaluate(drawn.features, outputs);
+    float sum = 0.0f;
+    YawOdds odds;
+    for (int bin = 0; bin < RateBinCount; bin++) {
+        const auto output = static_cast<std::size_t>(OutputYaw + bin);
+        const float weight = std::exp(outputs[output] + drawn.offsets[output]);
+        float low = 0.0f;
+        float high = 0.0f;
+        RateBinRange(bin, low, high);
+        sum += weight;
+        odds.meanRate += bin == RateZeroBin ? 0.0f : weight * 0.5f * (low + high);
+        odds.rightShare += bin < RateZeroBin ? weight : 0.0f;
+    }
+
+    odds.meanRate /= sum;
+    odds.rightShare /= sum;
+    return odds;
 }
 
 // Skills out of range are refused, by a new bot and by one that plays.
@@ -2202,28 +2299,146 @@ void TestSettle(const std::string &directory) {
     const std::string path = directory + "/features_settle.bbroll";
     // Of the 18 bins to the left 11 have FightLook times the odds of the
     // others, 4 of them and the 7 others faster than FastTurn. Settling in
-    // SlowSettle 7 have, and only the 11 others are faster.
+    // SlowSettle 7 have, and only the 11 others are faster, at a ninth of their odds.
     constexpr std::uint32_t Bots = 2000;
     constexpr float QuickFastShare = (4.0f * FightLook + 7.0f) / (11.0f * FightLook + 7.0f);
-    constexpr float SlowFastShare = 11.0f / (7.0f * FightLook + 11.0f);
+    constexpr float SlowFastShare = (11.0f / 9.0f) / (7.0f * FightLook + 11.0f / 9.0f);
     constexpr float Spread = 0.05f;
     CHECK(Near(FastShare(SkilledDraws(model, path, {}, Sight::Enemy, Bots)), QuickFastShare, Spread));
     CHECK(Near(FastShare(SkilledDraws(model, path, { 0.0f, SlowSettle, 0.0f }, Sight::Enemy, Bots)), SlowFastShare,
         Spread));
 
-    // Which turns are likelier, and by how much. An enemy lost or known has a
-    // time of its own that settling faster does not shorten; a threat place's stays.
+    // Which turns are likelier or less likely, and by how much. An enemy lost
+    // or known has a time of its own that settling faster does not shorten; a
+    // threat place's stays.
     constexpr float MiddleSettle = 0.18f;
-    const auto raises = [&](float settle, Sight sight, float factor, float seconds) {
-        return RaisesTurns(SkilledDraws(model, path, { 0.0f, settle, 0.0f }, sight, 1)[0].offsets, factor, seconds);
-    };
-    for (const float settle : { 0.0f, FightSeconds, MiddleSettle, SlowSettle }) {
-        CHECK(raises(settle, Sight::Enemy, FightLook, std::max(settle, FightSeconds)));
-        CHECK(raises(settle, Sight::LostEnemy, LostLook, std::max(settle, LostSeconds)));
-        CHECK(raises(settle, Sight::KnownEnemy, KnownLook, std::max(settle, KnownSeconds)));
-        CHECK(raises(settle, Sight::ThreatPlace, ThreatLook, ThreatSeconds));
+    constexpr float LongSettle = 1.0f;
+    for (const float settle : { 0.0f, FightSeconds, MiddleSettle, SlowSettle, LongSettle }) {
+        // So near that no turn would leave it unpassed for LongSettle.
+        constexpr float NearDegrees = 1.4f;
+        for (const float degrees : { SideDegrees, -SideDegrees, NearDegrees }) {
+            const auto pulls = [&](Sight sight, float factor, float own, float used) {
+                const bb_vec3 view = { 0.0f, SideDegrees - degrees, 0.0f };
+                const std::vector<Drawn> draws =
+                    SkilledDraws(model, path, { 0.0f, settle, 0.0f }, sight, 1, view);
+                return Pulls(draws[0].offsets, OutputYaw, { degrees, factor, own, used });
+            };
+            CHECK(pulls(Sight::Enemy, FightLook, FightSeconds, std::max(settle, FightSeconds)));
+            CHECK(pulls(Sight::LostEnemy, LostLook, LostSeconds, std::max(settle, LostSeconds)));
+            // Nearer than 5 degrees a corner or a place is looked at.
+            if (degrees == SideDegrees) {
+                CHECK(pulls(Sight::KnownEnemy, KnownLook, KnownSeconds, std::max(settle, KnownSeconds)));
+                CHECK(pulls(Sight::ThreatPlace, ThreatLook, ThreatSeconds, ThreatSeconds));
+            }
+        }
+
+        // The pitch settles alike: here the enemy is above the crosshair.
+        constexpr float DownDegrees = 12.0f;
+        const std::vector<Drawn> above =
+            SkilledDraws(model, path, { 0.0f, settle, 0.0f }, Sight::Enemy, 1, { DownDegrees, SideDegrees, 0.0f });
+        CHECK(Pulls(above[0].offsets, OutputPitch,
+            { -DownDegrees, FightLook, FightSeconds, std::max(settle, FightSeconds) }));
     }
 
+    bb_model_destroy(model);
+}
+
+// A bot whose model prefers fast turns to both sides, as the shipped policy
+// does, turns the more slowly the longer it takes to settle, not more often away
+// from the enemy or back and forth, and still gets there.
+void TestSettleSlows(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = FastTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    Model evaluated;
+    std::string error;
+    CHECK(evaluated.Load(modelFile.data(), modelFile.size(), error));
+    const std::string path = directory + "/features_slows.bbroll";
+    constexpr float Settles[] = { 0.0f, 0.2f, SlowSettle, 1.0f };
+    // So close that the model is not certain to which side to turn.
+    constexpr float CloseDegrees = 3.0f;
+    for (const float degrees : { CloseDegrees, 8.0f, 20.0f }) {
+        const bb_vec3 view = { 0.0f, SideDegrees - degrees, 0.0f };
+        for (const Sight sight : { Sight::Enemy, Sight::LostEnemy, Sight::KnownEnemy }) {
+            // So close it looks at the corner of a known enemy.
+            if (sight == Sight::KnownEnemy && degrees == CloseDegrees) {
+                continue;
+            }
+
+            float faster = MaxRate;
+            float oftener = 1.0f;
+            for (const float settle : Settles) {
+                // Settling in the known enemy's own time changes nothing.
+                if (sight == Sight::KnownEnemy && settle == KnownSeconds) {
+                    continue;
+                }
+
+                const bb_skill skill = { 0.0f, settle, 0.0f };
+                const YawOdds odds = OddsOfYaw(evaluated, SkilledDraws(model, path, skill, sight, 1, view)[0]);
+                CHECK(odds.meanRate > 0.0f && odds.meanRate < faster);
+                CHECK(degrees != CloseDegrees || odds.rightShare < oftener);
+                faster = odds.meanRate;
+                oftener = odds.rightShare;
+            }
+        }
+    }
+
+    // From SideDegrees aside to within ArrivedDegrees of an enemy that stands still.
+    constexpr float ArrivedDegrees = 2.0f;
+    constexpr int MaxDecisions = 640;
+    constexpr std::uint32_t Bots = 400;
+    constexpr float Start = 10.0f;
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    // The mean number of times a bot turns back on the way is about 1, with a
+    // standard error of 0.07: five times that of a difference of two.
+    constexpr float ReversalMargin = 0.5f;
+    bb_world *world = CreateRoom();
+    float quicker = 0.0f;
+    float reversalsToday = 0.0f;
+    for (const float settle : Settles) {
+        int decisions = 0;
+        int reversals = 0;
+        for (std::uint32_t seed = 0; seed < Bots; seed++) {
+            bb_bot_desc desc {};
+            desc.policy = BB_POLICY_LEARNED;
+            desc.model = model;
+            desc.seed = seed;
+            desc.skill.settle = settle;
+            bb_bot *bot = nullptr;
+            CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+            std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, Alive),
+                Player(EnemyEntity, BB_TEAM_CT, SideX, SideY, Alive) };
+            bool arrived = false;
+            float lastTurn = 0.0f;
+            for (int decision = 0; !arrived && decision < MaxDecisions; decision++) {
+                const float time = Start + static_cast<float>(decision) * DecisionSeconds;
+                const bb_snapshot snapshot = Snapshot(time, players);
+                bb_command command {};
+                CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+                const float turn = command.view_angles.y - players[0].view_angles.y;
+                if (turn != 0.0f) {
+                    reversals += turn * lastTurn < 0.0f ? 1 : 0;
+                    lastTurn = turn;
+                }
+
+                players[0].view_angles = command.view_angles;
+                arrived = std::fabs(command.view_angles.y - SideDegrees) < ArrivedDegrees;
+                decisions++;
+            }
+
+            CHECK(arrived);
+            bb_bot_destroy(bot);
+        }
+
+        const float seconds = static_cast<float>(decisions) * DecisionSeconds / static_cast<float>(Bots);
+        CHECK(seconds > quicker);
+        quicker = seconds;
+        const float meanReversals = static_cast<float>(reversals) / static_cast<float>(Bots);
+        reversalsToday = settle == 0.0f ? meanReversals : reversalsToday;
+        CHECK(meanReversals < reversalsToday + ReversalMargin);
+    }
+
+    bb_world_destroy(world);
     bb_model_destroy(model);
 }
 
@@ -2255,7 +2470,8 @@ void TestPreaim(const std::string &directory) {
     for (const float preaimCut : { 0.0f, 0.25f, 1.0f }) {
         const bb_skill skill = { 0.0f, 0.0f, preaimCut };
         const auto raises = [&](Sight sight, float factor, float seconds) {
-            return RaisesTurns(SkilledDraws(model, path, skill, sight, 1)[0].offsets, factor, seconds);
+            const std::vector<Drawn> draws = SkilledDraws(model, path, skill, sight, 1);
+            return Pulls(draws[0].offsets, OutputYaw, { SideDegrees, factor, seconds, seconds });
         };
         const float left = 1.0f - preaimCut;
         CHECK(raises(Sight::Enemy, FightLook, FightSeconds));
@@ -4845,6 +5061,7 @@ int main(int argc, char **argv) {
     TestBlindCover(directory);
     TestSkillRange();
     TestSettle(directory);
+    TestSettleSlows(directory);
     TestPreaim(directory);
     TestSkillWhilePlaying(directory);
     TestReaction();

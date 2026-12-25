@@ -158,7 +158,9 @@ typedef struct bb_skill {
     // Seconds an enemy is in the bot's sight and view before it exists for the bot, 0 to 1. Above 0
     // an enemy with a clear line to the bot from outside its view does not exist for it either.
     float reaction;
-    float settle;        // seconds in which it brings its view onto an enemy, 0.1 to 1; 0 means 0.1
+    // Seconds within which its turns toward an enemy rather do not pass it,
+    // 0.1 to 1, 0 meaning 0.1: the longer, the slower it turns onto one.
+    float settle;
     float preaim_cut;    // how much less it looks where enemies show up, 0 (as today) to 1 (not at all)
 } bb_skill;
 
