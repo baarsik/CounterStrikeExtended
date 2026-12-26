@@ -670,7 +670,7 @@ index 7bb31ed..4654ce3 100644
  	if (cv_bot_zombie.value != 0.0f)
  		return;
 diff --git a/regamedll/dlls/bot/cs_bot_update.cpp b/regamedll/dlls/bot/cs_bot_update.cpp
-index de75bf6..c5e299e 100644
+index de75bf6..5d04d79 100644
 --- a/regamedll/dlls/bot/cs_bot_update.cpp
 +++ b/regamedll/dlls/bot/cs_bot_update.cpp
 @@ -27,6 +27,7 @@
@@ -681,7 +681,18 @@ index de75bf6..c5e299e 100644
  
  // Lightweight maintenance, invoked frequently
  void CCSBot::Upkeep()
-@@ -439,7 +440,7 @@ void CCSBot::Update()
+@@ -347,7 +348,9 @@ void CCSBot::Update()
+ 
+ 		if (IsUsingGrenade())
+ 		{
+-			ThrowGrenade(&threat->pev->origin);
++			// CSE: a bbot does not know where one it no longer notices is
++			if (!BotBrain_Overlooks(this, threat))
++				ThrowGrenade(&threat->pev->origin);
+ 		}
+ 		else
+ 		{
+@@ -439,7 +442,7 @@ void CCSBot::Update()
  		{
  			// check LOS to current enemy (chest & head), in case he's dead (GetNearestEnemy() only returns live players)
  			// note we're not checking FOV - once we've acquired an enemy (which does check FOV), assume we know roughly where he is
@@ -690,7 +701,7 @@ index de75bf6..c5e299e 100644
  			{
  				m_isEnemyVisible = true;
  				m_lastSawEnemyTimestamp = gpGlobals->time;
-@@ -523,7 +524,7 @@ void CCSBot::Update()
+@@ -523,7 +526,7 @@ void CCSBot::Update()
  	}
  #endif
  
@@ -755,7 +766,7 @@ index ac9b723..88ee88d 100644
  				// don't change weapons if we've seen enemies recently
  				const float safeTime = 2.5f;
 diff --git a/regamedll/dlls/bot/states/cs_bot_attack.cpp b/regamedll/dlls/bot/states/cs_bot_attack.cpp
-index 23f7220..7cf63ec 100644
+index 23f7220..9f49076 100644
 --- a/regamedll/dlls/bot/states/cs_bot_attack.cpp
 +++ b/regamedll/dlls/bot/states/cs_bot_attack.cpp
 @@ -27,6 +27,7 @@
@@ -766,7 +777,34 @@ index 23f7220..7cf63ec 100644
  
  // Begin attacking
  void AttackState::OnEnter(CCSBot *me)
-@@ -312,15 +313,17 @@ void AttackState::OnUpdate(CCSBot *me)
+@@ -223,6 +224,17 @@ void AttackState::OnUpdate(CCSBot *me)
+ 	// We need to pathfind right to the enemy to cut him
+ 	if (me->IsUsingKnife())
+ 	{
++		// CSE: a bbot that has not noticed its prey for a moment looks where it last saw him, as with a gun.
++		// The fight goes on for as long as it takes to forget him, since until then he is noticed again at once.
++		const bool overlooked = BotBrain_Overlooks(me, pEnemy);
++		const float forgetTime = 0.5f;
++		if (overlooked && me->GetTimeSinceLastSawEnemy() > forgetTime)
++		{
++			me->SetTask(CCSBot::MOVE_TO_LAST_KNOWN_ENEMY_POSITION, pEnemy);
++			me->MoveTo(&me->GetLastKnownEnemyPosition());
++			return;
++		}
++
+ 		// can't crouch and hold with a knife
+ 		m_crouchAndHold = false;
+ 		me->StandUp();
+@@ -256,7 +268,7 @@ void AttackState::OnUpdate(CCSBot *me)
+ 			repath = true;
+ 		}
+ 
+-		if (repath && m_repathTimer.IsElapsed())
++		if (repath && !overlooked && m_repathTimer.IsElapsed())
+ 		{
+ 			me->ComputePath(TheNavAreaGrid.GetNearestNavArea(&pEnemy->pev->origin), &pEnemy->pev->origin, FASTEST_ROUTE);
+ 
+@@ -312,15 +324,17 @@ void AttackState::OnUpdate(CCSBot *me)
  	{
  		// if we have a sniper rifle and our enemy is too close, switch to pistol
  		// NOTE: Must be larger than NO_ZOOM range in AdjustZoom()

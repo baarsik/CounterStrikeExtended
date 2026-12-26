@@ -2311,11 +2311,18 @@ switches and scope would give away one the bot has not noticed. For a bot with a
 none before the first decision after a spawn. It does not find another one in its search,
 loses one it had as if out of sight, begins no fight with it, and neither draws a pistol
 because one with a sniper rifle has it close or one with a shotgun has it far, nor gives up
-a hiding place that it stands in. The adapter's zoom looks past it. Shots, steps, wounds
+a hiding place that it stands in. A bot with a knife does not follow it, and after half a
+second goes to where it last saw it; one with a grenade in hand does not throw at it. The
+adapter's zoom looks past it. Shots, steps, wounds
 and the deaths of teammates reach ZBot as before, since people hear and feel those too;
 they only begin no fight with somebody unnoticed. An enemy that dies in the bot's sight
-stays seen, though the library no longer lists it. With a `reaction` of 0 nothing of this
-applies.
+stays seen, though the library no longer lists it. In a free-for-all (`mp_freeforall`) a
+bot never overlooks players of its own team, whom the library does not take for enemies, so
+ZBot sees those without the delay. With a `reaction` of 0 nothing of this applies.
+
+ZBot fires sniper rifles, and at every level its shot also waits for the reaction time and
+the attack delay of the bot's ZBot profile, so when it comes depends on the `BotProfile.db`
+in use as well.
 
 A longer `settle` makes a bot turn onto enemies more slowly; it adds no aim error of its
 own. The second half of the rule, lowering the odds of fast turns, is what slows it: the
