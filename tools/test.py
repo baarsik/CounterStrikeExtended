@@ -348,6 +348,10 @@ def suite_environment(settings, suite, inputs, work):
         # Some suites build with sanitizers on their own. Without this, undefined behavior would only be printed.
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1",
     })
+    if settings.platform == "windows":
+        # Windows looks for the game's DLLs, such as SDL, beside the test program and then here.
+        runtime = settings.build / "runtime" / settings.configuration
+        environment["PATH"] = os.pathsep.join([str(runtime), environment.get("PATH", "")])
     for name, value in suite.env.items():
         if value is None:
             environment.pop(name, None)
@@ -392,6 +396,15 @@ def run_suite(settings, suite):
         return result("passed", tests=tests)
     except SuiteFailure as failure:
         return result("failed", str(failure))
+
+
+def turn_off_error_boxes():
+    """Let a program that crashes or misses a DLL fail at once. Programs started from here inherit this."""
+    if os.name == "nt":
+        import ctypes
+
+        fail_critical_errors, no_crash_box, no_open_file_box = 0x0001, 0x0002, 0x8000
+        ctypes.windll.kernel32.SetErrorMode(fail_critical_errors | no_crash_box | no_open_file_box)
 
 
 def remove(path):
@@ -519,6 +532,7 @@ def main():
         for suite in suites:
             print(f"{suite.name}: excluded, {suite.exclude}" if suite.exclude else suite.name)
         return 0
+    turn_off_error_boxes()
     with case_sensitive_directory(settings, suites) as settings.case_sensitive:
         results = run_suites(suites, settings, print_result)
     print()

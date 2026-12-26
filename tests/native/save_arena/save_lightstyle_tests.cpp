@@ -13,8 +13,11 @@
 #include <iterator>
 #include <memory>
 #include <string>
-#include <strings.h>
 #include <vector>
+
+#ifndef _WIN32
+#include <strings.h>
+#endif
 
 server_t sv{};
 DLL_FUNCTIONS gEntityInterface{};
@@ -150,7 +153,11 @@ int Q_strcmp(const char *first, const char *second) {
 }
 
 int Q_strcasecmp(const char *first, const char *second) {
+#ifdef _WIN32
+    return _stricmp(first, second);
+#else
     return strcasecmp(first, second);
+#endif
 }
 
 void *Hunk_Alloc(int bytes) {

@@ -15,6 +15,9 @@
   "localization": {
     "macos": {
       "exclude": "Tests Windows code and builds only with MSVC."
+    },
+    "windows": {
+      "exclude": "Needs the 32-bit Microsoft compiler; the game is 64-bit."
     }
   },
   "music": {
@@ -31,6 +34,9 @@
   "native/a3d_buffers": {
     "define": {
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
     }
   },
   "native/a3d_live": {
@@ -39,31 +45,51 @@
   "native/a3d_module": {
     "define": {
       "A3D_MODULE": "{runtime}/a3dapi.dylib"
+    },
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
     }
   },
   "native/a3d_notifications": {
     "define": {
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
     }
   },
   "native/a3d_output": {
     "define": {
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
     }
   },
   "native/a3d_resources": {
     "define": {
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
     }
   },
   "native/a3d_spatial": {
     "define": {
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
     }
   },
   "native/audio_module_lifecycle": {
     "define": {
       "CSE_LIFECYCLE_PROVIDER_DIRECTORY": "{runtime}"
+    },
+    "windows": {
+      "define": {
+        "CSE_LIFECYCLE_IMPORT_DIRECTORY": "{build}/lib/Release"
+      }
     }
   },
   "native/botbrain": {
@@ -76,6 +102,12 @@
   "native/browser_factory": {
     "define": {
       "CSE_BROWSER_SDL_PROVIDER": "{sdl_library}"
+    },
+    "windows": {
+      "define": {
+        "CSE_BROWSER_SDL_PROVIDER": "{sdl_runtime}",
+        "CSE_BROWSER_SDL_IMPORT_ARCHIVE": "{sdl_library}"
+      }
     }
   },
   "native/bsp_loading": {
@@ -125,6 +157,11 @@
       "exclude": "Tests the macOS clipboard code."
     }
   },
+  "native/common_commandline": {
+    "windows": {
+      "exclude": "Tests an overload that Windows builds do not contain."
+    }
+  },
   "native/cs_game_layout": {
     "commands": [
       [
@@ -152,6 +189,16 @@
       "exclude": "Compiles its fixture with Clang or GCC options."
     }
   },
+  "native/cs_studio_models": {
+    "windows": {
+      "exclude": "Compiles the client with the settings of the Mac build."
+    }
+  },
+  "native/dedicated_admin": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
   "native/dedicated_engine": {
     "commands": [
       [
@@ -166,7 +213,10 @@
     }
   },
   "native/dedicated_host": {
-    "reloads_modules": true
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
   },
   "native/dedicated_host/actual_runtime": {
     "exclude": "Runs one accepted build of the dedicated server by its recorded hash."
@@ -389,7 +439,20 @@
       "CSE_FS_REFERENCE_LOG": "{recorded}/windows.log",
       "CSE_FILESYSTEM_CASE_ROOT": "{case_sensitive}/filesystem_platform"
     },
-    "reloads_modules": true
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "On Windows it only writes the recorded results that the Mac compares with."
+    }
+  },
+  "native/font_discovery": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/font_registration": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
   },
   "native/game_app": {
     "part_of": "native/macos_app",
@@ -403,6 +466,14 @@
   "native/gameplay_shortcuts": {
     "define": {
       "CSE_SDL_CONFIG": "{sdl_config}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/gameplay_shortcuts/engine": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/gpu_device": {
@@ -413,13 +484,17 @@
     "env": {
       "SDL_VIDEO_DRIVER": null,
       "SDL_VIDEODRIVER": null
+    },
+    "windows": {
+      "exclude_tests": {
+        "gpu-device-capabilities": "Asks for Direct3D 12 features that the game does not need and virtual machines lack.",
+        "gpu-device-fewer-resource-slots": "Asks for Direct3D 12 features that the game does not need and virtual machines lack."
+      }
     }
   },
   "native/gpu_renderer": {
     "define": {
-      "CSE_GPU_SDL_LIBRARY": "{sdl_library}",
-      "CSE_METAL_COMPILER": "{metal_compiler}",
-      "CSE_METAL_LINKER": "{metal_linker}"
+      "CSE_GPU_SDL_LIBRARY": "{sdl_library}"
     },
     "env": {
       "SDL_VIDEO_DRIVER": null,
@@ -431,6 +506,10 @@
         "metal-session-layer-presentation": "Opens a window on the screen and takes the keyboard.",
         "metal-swapchain-missing-drawable": "Opens a window on the screen and takes the keyboard.",
         "renderer-window-startup": "Opens a window on the screen and takes the keyboard."
+      },
+      "define": {
+        "CSE_METAL_COMPILER": "{metal_compiler}",
+        "CSE_METAL_LINKER": "{metal_linker}"
       }
     },
     "sanitize": {
@@ -440,6 +519,16 @@
       "exclude_tests": {
         "metal-driver-masked-coverage": "Its pixel limits hold for optimized shaders."
       }
+    },
+    "windows": {
+      "define": {
+        "CSE_GPU_SDL_RUNTIME": "{sdl_runtime}"
+      }
+    }
+  },
+  "native/hl_banner": {
+    "windows": {
+      "exclude": "Links a part of VGUI, which only the Mac linker accepts."
     }
   },
   "native/hl_menu_localization": {
@@ -601,9 +690,19 @@
       "exclude": "Uses the macOS compile commands of the built game."
     }
   },
+  "native/hltv_streams": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
   "native/hltv_timestamp": {
     "macos": {
       "exclude": "Tests Windows code and builds only with MSVC."
+    },
+    "windows": {
+      "exclude": "Compares with sources of a former HLTV version, which the repository does not have."
     }
   },
   "native/image_consistency": {
@@ -700,6 +799,14 @@
   "native/launcher_bootstrap": {
     "define": {
       "CSE_BOOTSTRAP_FILESYSTEM": "{runtime}/filesystem_stdio.dylib"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/launcher_entry": {
+    "windows": {
+      "exclude": "Tests the launcher entry point of the Mac and Linux builds."
     }
   },
   "native/live_localization_cs": {
@@ -957,6 +1064,9 @@
   "native/mac_client": {
     "define": {
       "CSE_CLIENT_RUNTIME": "{runtime}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/mac_cursor": {
@@ -966,6 +1076,14 @@
     "exclude_tests": {
       "mac-gameplay-cursor-policy": "Moves the real pointer over a real window.",
       "mac-gameplay-cursor-image": "Moves the real pointer over a real window."
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/macos_app": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/main_image_publication": {
@@ -1000,6 +1118,11 @@
   },
   "native/module_loading": {
     "reloads_modules": true
+  },
+  "native/music_focus": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
   },
   "native/native_mouse_window": {
     "define": {
@@ -1078,6 +1201,11 @@
   "native/particle_memory": {
     "reloads_modules": true
   },
+  "native/process_stats": {
+    "windows": {
+      "exclude": "Tests the Mac and Linux code; Windows has its own."
+    }
+  },
   "native/pvs_decompression": {
     "commands": [
       [
@@ -1095,6 +1223,9 @@
   "native/rect_clipping": {
     "define": {
       "RECT_GOLDEN": "{recorded}/windows.jsonl"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/render_gpu": {
@@ -1111,6 +1242,12 @@
     "env": {
       "SDL_VIDEO_DRIVER": null,
       "SDL_VIDEODRIVER": null
+    },
+    "windows": {
+      "exclude_tests": {
+        "render-real-gl-lowering": "Compares exact pixels and object rules with the display driver, and virtual machines have different ones.",
+        "render-real-gl-textures": "Compares exact pixels and object rules with the display driver, and virtual machines have different ones."
+      }
     }
   },
   "native/sdl_cocoa_mouse": {
@@ -1667,11 +1804,7 @@
     "commands": [
       [
         "{python}",
-        "-m",
-        "unittest",
-        "discover",
-        "-s",
-        "{suite}"
+        "{suite}/run_all.py"
       ]
     ]
   }

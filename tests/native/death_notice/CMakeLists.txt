@@ -19,6 +19,7 @@ target_include_directories(death_payload_tests PRIVATE "${CSE_ROOT}/src/cstrike/
 target_compile_features(death_notice PRIVATE cxx_std_17)
 target_include_directories(death_notice PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/src/cstrike/cl_dll")
 if(MSVC)
+    target_compile_definitions(death_notice PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(death_notice PRIVATE /W4 /WX)
 else()
     target_compile_options(death_notice PRIVATE -Wall -Wextra -Werror)
