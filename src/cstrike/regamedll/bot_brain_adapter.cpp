@@ -10,6 +10,7 @@
 
 #include <botbrain/botbrain.h>
 
+#include "bbot_sight.h"
 #include "bbot_skill.h"
 #include "bbot_type.h"
 #include "bot_brain_adapter.h"
@@ -1407,6 +1408,30 @@ int DisciplinedButtons(CCSBot *bot, const Vector &view, int buttons, int zbotBut
     return (buttons & attacks) != 0 && HostageInLineOfFire(bot, view) ? buttons & ~attacks : buttons;
 }
 
+// How far the bot looks, as ZBot measures it: to a wall or to whoever stands there. A bot
+// looks past an enemy it has not noticed, or its zoom would change as one steps in.
+float SightRange(CCSBot *bot) {
+    constexpr float FarthestSight = 10000.0f;
+    const float range = bot->ComputeWeaponSightRange();
+    if (SkillFor(bot).reaction <= 0.0f) {
+        return range;
+    }
+
+    Vector forward;
+    UTIL_MakeVectorsPrivate(bot->pev->v_angle + bot->pev->punchangle, forward, nullptr, nullptr);
+    const Vector gun = bot->GetGunPosition();
+    const Vector end = gun + forward * FarthestSight;
+    TraceResult result {};
+    UTIL_TraceLine(gun, end, dont_ignore_monsters, ignore_glass, bot->edict(), &result);
+    CBaseEntity *hit = result.flFraction < 1.0f ? CBaseEntity::Instance(result.pHit) : nullptr;
+    if (hit == nullptr || !hit->IsPlayer() || !BotBrain_Overlooks(bot, static_cast<CBasePlayer *>(hit))) {
+        return range;
+    }
+
+    UTIL_TraceLine(gun, end, ignore_monsters, ignore_glass, bot->edict(), &result);
+    return (result.vecEndPos - gun).Length();
+}
+
 // Players hold angles with a sniper rifle scoped: in de_dust2 demos, AWP
 // holders with no enemy about were scoped (counting their second attack
 // presses) 58 per cent of the time standing still, 49 moving slowly, 33 at
@@ -1466,7 +1491,7 @@ int SniperScopeButtons(CCSBot *bot, BrainSlot &slot, const Vector &view, float s
     const CCSBot::ZoomType zoom = bot->GetZoomLevel();
     CCSBot::ZoomType wanted = zoom;
     if (slot.stillSeconds >= slot.scopeDelay && slot.turnRate < HoldTurnRate) {
-        const float range = bot->ComputeWeaponSightRange();
+        const float range = SightRange(bot);
         if (range > FarZoomRange) {
             wanted = CCSBot::HIGH_ZOOM;
         } else if (range > ZoomRange) {
@@ -2935,17 +2960,12 @@ bool WasMoved(const BrainSlot &slot, const Vector &origin) {
 // before the first decision of its life, while its slot still holds another bot's
 // brain, after it was put elsewhere and when it has not decided for a while.
 uint32_t NoticedEnemies(CBot *bot, const BrainSlot &slot) {
-    // Decisions further apart than this have the library start afresh, too.
-    constexpr float LatestSeconds = 0.25f;
     if (slot.botId != bot->GetID() || WasMoved(slot, bot->pev->origin)) {
         return 0;
     }
 
-    // An enemy noticed in the latest decision was so at the time of it.
-    return KnownEnemies(slot.brain, [](const bb_known_enemy &enemy) {
-        const float age = gpGlobals->time - enemy.noticed_time;
-        return enemy.noticed != 0 && age >= 0.0f && age <= LatestSeconds;
-    });
+    return KnownEnemies(
+        slot.brain, [](const bb_known_enemy &enemy) { return cse::bbot::IsNoticed(enemy, gpGlobals->time); });
 }
 
 // Tells the coordinators whom each bot with a reaction calls out: only enemies it
@@ -3282,6 +3302,17 @@ const char *BotBrain_PistolToBuy() {
 bool BotBrain_TakesDropped(CCSBot *bot, int heldWeaponId, int droppedWeaponId) {
     // One the owner forbids the bot could not pick up, and would stand without a gun.
     return weapons::TakesDropped(heldWeaponId, droppedWeaponId) && AllowedByOwner(droppedWeaponId);
+}
+
+bool BotBrain_Overlooks(CCSBot *bot, CBasePlayer *enemy) {
+    // The skill kept for the bot holds before the bot has a brain.
+    if (enemy == nullptr || SkillFor(bot).reaction <= 0.0f) {
+        return false;
+    }
+
+    const cse::bbot::EnemySight sight { enemy->entindex(), enemy->m_iTeam == bot->m_iTeam,
+        enemy->IsAlive() != FALSE, bot->GetEnemy() == enemy && bot->IsEnemyVisible() };
+    return cse::bbot::Overlooks(sight, NoticedEnemies(bot, g_slots[static_cast<size_t>(bot->entindex())]));
 }
 
 void BotBrain_RegisterCVars() {

@@ -646,11 +646,51 @@ index f750251..43ab1f3 100644
  	if (!force && !m_voiceFeedbackEndTimestamp)
  		return;
  
+diff --git a/regamedll/dlls/bot/cs_bot_statemachine.cpp b/regamedll/dlls/bot/cs_bot_statemachine.cpp
+index 7bb31ed..4654ce3 100644
+--- a/regamedll/dlls/bot/cs_bot_statemachine.cpp
++++ b/regamedll/dlls/bot/cs_bot_statemachine.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // This method is the ONLY legal way to change a bot's current state
+ void CCSBot::SetState(BotState *state)
+@@ -295,6 +296,10 @@ void CCSBot::Attack(CBasePlayer *victim)
+ 	if (!victim)
+ 		return;
+ 
++	// CSE: a bbot fights only whom it has noticed
++	if (BotBrain_Overlooks(this, victim))
++		return;
++
+ 	// zombies never attack
+ 	if (cv_bot_zombie.value != 0.0f)
+ 		return;
 diff --git a/regamedll/dlls/bot/cs_bot_update.cpp b/regamedll/dlls/bot/cs_bot_update.cpp
-index de75bf6..30bd589 100644
+index de75bf6..c5e299e 100644
 --- a/regamedll/dlls/bot/cs_bot_update.cpp
 +++ b/regamedll/dlls/bot/cs_bot_update.cpp
-@@ -523,7 +523,7 @@ void CCSBot::Update()
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Lightweight maintenance, invoked frequently
+ void CCSBot::Upkeep()
+@@ -439,7 +440,7 @@ void CCSBot::Update()
+ 		{
+ 			// check LOS to current enemy (chest & head), in case he's dead (GetNearestEnemy() only returns live players)
+ 			// note we're not checking FOV - once we've acquired an enemy (which does check FOV), assume we know roughly where he is
+-			if (IsVisible(m_enemy, false, &m_visibleEnemyParts))
++			if (IsVisible(m_enemy, false, &m_visibleEnemyParts) && !BotBrain_Overlooks(this, m_enemy))	// CSE: a bbot has to notice him
+ 			{
+ 				m_isEnemyVisible = true;
+ 				m_lastSawEnemyTimestamp = gpGlobals->time;
+@@ -523,7 +524,7 @@ void CCSBot::Update()
  	}
  #endif
  
@@ -659,6 +699,29 @@ index de75bf6..30bd589 100644
  	{
  		EquipBestWeapon(MUST_EQUIP);
  	}
+diff --git a/regamedll/dlls/bot/cs_bot_vision.cpp b/regamedll/dlls/bot/cs_bot_vision.cpp
+index 5e4e302..bec9726 100644
+--- a/regamedll/dlls/bot/cs_bot_vision.cpp
++++ b/regamedll/dlls/bot/cs_bot_vision.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Used to update view angles to stay on a ladder
+ float StayOnLadderLine(CCSBot *me, const CNavLadder *ladder)
+@@ -770,6 +771,10 @@ CBasePlayer *CCSBot::FindMostDangerousThreat()
+ 			if (!IsVisible(pPlayer, CHECK_FOV, &visParts))
+ 				continue;
+ 
++			// CSE: a bbot takes in only whom it has noticed
++			if (BotBrain_Overlooks(this, pPlayer))
++				continue;
++
+ #ifdef REGAMEDLL_ADD
+ 			// do we notice this enemy? (always notice current enemy)
+ 			if (pPlayer != currentThreat)
 diff --git a/regamedll/dlls/bot/cs_bot_weapon.cpp b/regamedll/dlls/bot/cs_bot_weapon.cpp
 index ac9b723..88ee88d 100644
 --- a/regamedll/dlls/bot/cs_bot_weapon.cpp
@@ -691,6 +754,38 @@ index ac9b723..88ee88d 100644
  			{
  				// don't change weapons if we've seen enemies recently
  				const float safeTime = 2.5f;
+diff --git a/regamedll/dlls/bot/states/cs_bot_attack.cpp b/regamedll/dlls/bot/states/cs_bot_attack.cpp
+index 23f7220..7cf63ec 100644
+--- a/regamedll/dlls/bot/states/cs_bot_attack.cpp
++++ b/regamedll/dlls/bot/states/cs_bot_attack.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Begin attacking
+ void AttackState::OnEnter(CCSBot *me)
+@@ -312,15 +313,17 @@ void AttackState::OnUpdate(CCSBot *me)
+ 	{
+ 		// if we have a sniper rifle and our enemy is too close, switch to pistol
+ 		// NOTE: Must be larger than NO_ZOOM range in AdjustZoom()
++		// CSE: a bbot has to notice how near he is
+ 		const float sniperMinRange = 310.0f;
+-		if ((pEnemy->pev->origin - me->pev->origin).IsLengthLessThan(sniperMinRange))
++		if ((pEnemy->pev->origin - me->pev->origin).IsLengthLessThan(sniperMinRange) && !BotBrain_Overlooks(me, pEnemy))
+ 			me->EquipPistol();
+ 	}
+ 	else if (me->IsUsingShotgun())
+ 	{
+ 		// if we have a shotgun equipped and enemy is too far away, switch to pistol
++		// CSE: a bbot has to notice how far he is
+ 		const float shotgunMaxRange = 1000.0f;
+-		if ((pEnemy->pev->origin - me->pev->origin).IsLengthGreaterThan(shotgunMaxRange))
++		if ((pEnemy->pev->origin - me->pev->origin).IsLengthGreaterThan(shotgunMaxRange) && !BotBrain_Overlooks(me, pEnemy))
+ 			me->EquipPistol();
+ 	}
+ 
 diff --git a/regamedll/dlls/bot/states/cs_bot_buy.cpp b/regamedll/dlls/bot/states/cs_bot_buy.cpp
 index c34351f..dcb7094 100644
 --- a/regamedll/dlls/bot/states/cs_bot_buy.cpp
@@ -772,6 +867,38 @@ index c34351f..dcb7094 100644
  #ifdef REGAMEDLL_FIXES
  					// pistols - if we have no preferred pistol, buy at random
  					if (!me->GetProfile()->HasPistolPreference())
+diff --git a/regamedll/dlls/bot/states/cs_bot_hide.cpp b/regamedll/dlls/bot/states/cs_bot_hide.cpp
+index 826a870..82603b0 100644
+--- a/regamedll/dlls/bot/states/cs_bot_hide.cpp
++++ b/regamedll/dlls/bot/states/cs_bot_hide.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Begin moving to a nearby hidey-hole.
+ // NOTE: Do not forget this state may include a very long "move-to" time to get to our hidey spot!
+@@ -195,7 +196,8 @@ void HideState::OnUpdate(CCSBot *me)
+ 					if ((toDefuser - me->pev->origin).IsLengthLessThan(hearDefuseRange))
+ 					{
+ 						// if we are nearby, attack, otherwise move to the bomb (which will cause us to attack when we see defuser)
+-						if (me->CanSeePlantedBomb())
++						// CSE: a bbot that hears him but has not noticed him goes there as well
++						if (me->CanSeePlantedBomb() && !BotBrain_Overlooks(me, TheCSBots()->GetBombDefuser()))
+ 						{
+ 							me->Attack(TheCSBots()->GetBombDefuser());
+ 						}
+@@ -345,7 +347,8 @@ void HideState::OnUpdate(CCSBot *me)
+ 		CBasePlayer *pCamper = UTIL_GetClosestPlayer(&m_hidingSpot, &range);
+ 
+ 		const float closeRange = 75.0f;
+-		if (pCamper && pCamper != me && range < closeRange && me->IsVisible(pCamper, CHECK_FOV))
++		if (pCamper && pCamper != me && range < closeRange && me->IsVisible(pCamper, CHECK_FOV)
++			&& !BotBrain_Overlooks(me, pCamper))	// CSE: a bbot has to notice an enemy there
+ 		{
+ 			// player is in our hiding spot
+ 			me->PrintIfWatched("Someone's in my hiding spot - picking another...\n");
 diff --git a/regamedll/dlls/cbase.cpp b/regamedll/dlls/cbase.cpp
 index e6edc87..8eb3991 100644
 --- a/regamedll/dlls/cbase.cpp

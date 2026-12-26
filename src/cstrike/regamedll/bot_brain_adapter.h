@@ -59,6 +59,12 @@ bool BotBrain_CommandDue(CBot *bot);
 // bot_brain_rollout records them.
 void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other);
 
+// Whether ZBot, which still runs under a learned bot, must act as if this enemy were not
+// in sight: the bot's skill has a reaction, and the bot has not noticed the enemy, or has
+// no decision yet that could tell. Asked where ZBot takes an enemy in. Never so for ZBot's
+// bots, for a bot without a reaction and while bot_brain_rollout records.
+bool BotBrain_Overlooks(CCSBot *bot, CBasePlayer *enemy);
+
 // Whether the bot may buy only weapons the learned policy was trained with
 // (bot_brain_any_weapon 0). Asked at every step of its buying.
 bool BotBrain_LimitsWeapons(CCSBot *bot);

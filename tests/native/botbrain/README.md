@@ -253,6 +253,12 @@ the last bit for every bot, and the library must take the skill of every bot und
 valid line. It also checks which level a team plays at and that a line is told of once until it
 changes.
 
+`sight_tests` compiles `src/cstrike/regamedll/bbot_sight.cpp`, which tells which enemies ZBot
+must overlook under a bot with a reaction, without GameDLL code. Only one the library lists as
+noticed, by a decision not older than 0.25 s, is not overlooked: neither one still pending nor
+one out of sight, also when ZBot saw it a moment ago. One that died in sight stays seen, any
+other dead one does not, and a teammate is never overlooked.
+
 `nav_viewer_tests.js` runs the script of the tool's page `viewer.html` with
 stand-ins for the browser and WebGL. It checks that the page refuses damaged
 files, that its self-check notices a changed link, what it counts for

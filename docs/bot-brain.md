@@ -686,6 +686,7 @@ adds these calls to ReGameDLL:
 | `CBot::BotThink` | `BotBrain_SetsCommandRate` and `BotBrain_CommandDue` send learned bots' commands every 10 ms |
 | `BuyState::OnUpdate` | `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`, `BotBrain_PrimaryToBuy` and `BotBrain_PistolToBuy` choose the guns learned bots buy (see [Weapons](#weapons)) |
 | `CCSBot::OnTouchingWeapon` | `BotBrain_LimitsWeapons` and `BotBrain_TakesDropped` tell whether a learned bot swaps its primary for one on the ground |
+| `CCSBot::Update`, `CCSBot::FindMostDangerousThreat`, `CCSBot::Attack`, `AttackState::OnUpdate`, `HideState::OnUpdate` | `BotBrain_Overlooks` keeps ZBot from taking in an enemy that a bbot has not noticed (see [Skill](#skill)) |
 | `CBotManager::GetSmokeClouds` | new: tells the adapter where smoke hides players now |
 | `CCSBotManager::OnEvent` | `BotBrain_OnEvent` gives bbots their skill as they spawn, credits rewards to recorded bots, begins a round for the navigation when there is no freeze period, and logs learned bots that were crushed |
 
@@ -2304,6 +2305,18 @@ noticed, and where the bot last knew it. For one it never knew it gives no place
 dead are not listed. One that left the snapshot is listed as out of sight until it is
 forgotten, after 5 seconds.
 
+ZBot, which still runs under a bbot, looks for enemies itself, and so its fights, weapon
+switches and scope would give away one the bot has not noticed. For a bot with a
+`reaction` it therefore takes in only enemies the latest decision lists as noticed, and
+none before the first decision after a spawn. It does not find another one in its search,
+loses one it had as if out of sight, begins no fight with it, and neither draws a pistol
+because one with a sniper rifle has it close or one with a shotgun has it far, nor gives up
+a hiding place that it stands in. The adapter's zoom looks past it. Shots, steps, wounds
+and the deaths of teammates reach ZBot as before, since people hear and feel those too;
+they only begin no fight with somebody unnoticed. An enemy that dies in the bot's sight
+stays seen, though the library no longer lists it. With a `reaction` of 0 nothing of this
+applies.
+
 A longer `settle` makes a bot turn onto enemies more slowly; it adds no aim error of its
 own. The second half of the rule, lowering the odds of fast turns, is what slows it: the
 policy prefers those, and with only the first half a longer time raised fewer slow ones
@@ -2594,7 +2607,7 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`, `BotBrain_OnEvent`,
   `BotBrain_CommandDue`, `BotBrain_SetsCommandRate`,
   `BotBrain_ExecuteCommand`, `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`,
-  `BotBrain_PrimaryToBuy`, `BotBrain_PistolToBuy`, `BotBrain_TakesDropped`,
+  `BotBrain_PrimaryToBuy`, `BotBrain_PistolToBuy`, `BotBrain_TakesDropped`, `BotBrain_Overlooks`,
   `BotBrainGrenades_Throwing`, `CBotManager::GetSmokeClouds`) and the deployed
   models under `src/deploy/zbot/cstrike/botbrain`. In
   `cmake/targets/cs_server/ReGameDLLTarget.cmake`, link the library from
