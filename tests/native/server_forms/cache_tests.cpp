@@ -119,10 +119,11 @@ void EndpointEviction(const fs::path& root) {
 
 } // namespace
 
-int main(int argc, char** argv) {
-    assert(argc == 2);
+int main() {
+    // Windows limits a path to 260 characters, and the names in the cache need 170 of them.
+    const std::filesystem::path temporary = std::filesystem::temp_directory_path();
     const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
-    const std::filesystem::path root = std::filesystem::path(argv[1]) / ("cache-test-" + std::to_string(run));
+    const std::filesystem::path root = temporary / ("cache-test-" + std::to_string(run));
     const std::string bytes("\1\0\1\0\xff\xff\0\xff", 8);
     const auto digest = Hash(bytes);
     Nonce nonce{};
@@ -144,7 +145,7 @@ int main(int argc, char** argv) {
     assert(reconnect.Load(kind, digest, MakeProof(nonce, bytes), nonce, bytes.size()));
     std::filesystem::remove_all(root);
 
-    const auto evictionRoot = std::filesystem::path(argv[1]) / ("cache-eviction-test-" + std::to_string(run));
+    const auto evictionRoot = temporary / ("cache-eviction-test-" + std::to_string(run));
     fs::create_directories(evictionRoot / "images");
     ImageEviction(evictionRoot / "images");
     fs::create_directories(evictionRoot / "endpoints");

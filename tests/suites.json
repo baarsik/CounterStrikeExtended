@@ -1281,7 +1281,15 @@
     }
   },
   "native/socket_lifetime": {
-    "reloads_modules": true
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/software_lifetime": {
+    "windows": {
+      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+    }
   },
   "native/steam_server": {
     "exclude": "Starts real sessions with Steam."
@@ -1309,15 +1317,26 @@
   "native/system_capture": {
     "define": {
       "CSE_SDL_CONFIG": "{sdl_config}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/system_capture/engine": {
     "define": {
       "CSE_SDL_CONFIG": "{sdl_config}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/system_modules": {
-    "reloads_modules": true
+    "reloads_modules": true,
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
   },
   "native/system_wrapper_logging": {
     "commands": [
@@ -1352,6 +1371,9 @@
   "native/test_thread": {
     "define": {
       "CSE_TEST_THREAD_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/text_to_integer": {
@@ -1506,16 +1528,25 @@
   "native/tier0_posix_platform": {
     "define": {
       "CSE_POSIX_PLATFORM_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/tier0_pthreads": {
     "define": {
       "CSE_TIER0_SPIKE_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/tier0_thread_ids": {
     "define": {
       "CSE_THREAD_ID_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
     }
   },
   "native/vcr_posix": {
@@ -1552,6 +1583,11 @@
     ],
     "windows": {
       "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/vgui1_app_cold_admission": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
     }
   },
   "native/vgui1_app_cold_admission/helper": {
@@ -1597,11 +1633,27 @@
       "exclude": "Uses the macOS font services."
     }
   },
+  "native/vgui1_debug": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_default_cursor": {
+    "windows": {
+      "exclude": "Links a part of VGUI, which only the Mac linker accepts."
+    }
+  },
   "native/vgui1_fixedsys_owner": {
-    "reloads_modules": true
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
   },
   "native/vgui1_fixedsys_readability": {
-    "build_only": "Checks at compile time."
+    "build_only": "Checks at compile time.",
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
   },
   "native/vgui1_fixedsys_reference": {
     "exclude": "Records Windows font reference output by hand; checks nothing by itself."
@@ -1612,14 +1664,32 @@
   "native/vgui1_fixedsys_symbols": {
     "exclude": "Records Windows font reference output by hand; checks nothing by itself."
   },
+  "native/vgui1_font_selection": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_host_image_owner": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
   "native/vgui1_matched_program": {
     "exclude": "Records Windows font reference output by hand; checks nothing by itself."
   },
   "native/vgui1_metric_matrix": {
     "exclude": "Records Windows font reference output by hand; checks nothing by itself."
   },
+  "native/vgui1_native_atlas": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
   "native/vgui1_native_font_probe": {
-    "build_only": "Checks at compile time."
+    "build_only": "Checks at compile time.",
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
   },
   "native/vgui2_clipboard": {
     "commands": [
@@ -1664,6 +1734,9 @@
       "define": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    "windows": {
+      "exclude": "Links object files of the Mac build."
     }
   },
   "native/vgui2_system_clock": {
@@ -1715,7 +1788,10 @@
     "build_only": "Checks at compile time."
   },
   "native/vgui_font_services/component": {
-    "reloads_modules": true
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
   },
   "native/vgui_font_services/real_gdi": {
     "exclude": "Records Windows font reference output by hand; checks nothing by itself."
@@ -1733,6 +1809,11 @@
     ],
     "windows": {
       "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/vgui_tick": {
+    "windows": {
+      "exclude": "Tests a 64-bit clock type that Windows does not have."
     }
   },
   "native/webp_ui": {
