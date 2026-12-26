@@ -1475,9 +1475,9 @@ judged by it, against a baseline. It runs on macOS and Linux.
 3. Report on the baseline once, then on the new games against it:
 
    ```sh
-   python3 tools/botbrain_measure.py report ~/BotBrainData/measure/baseline-a --people people.json
+   python3 tools/botbrain_measure.py report ~/BotBrainData/measure/baseline-c --people people.json
    python3 tools/botbrain_measure.py report ~/BotBrainData/measure/new --people people.json \
-       --against ~/BotBrainData/measure/baseline-a
+       --against ~/BotBrainData/measure/baseline-c
    ```
 
 **Playing.** At most four servers run at a time, one on each of the ports 27300 to
@@ -1589,13 +1589,13 @@ lost. To see what `settle` does, compare with the same skill line at `settle 0.1
 
 - **Which turns count:** those onto an enemy who comes into view after 0.5 s without one, as
   for the first shot, 10 to 45° off the crosshair, up and down included. Nearer is hardly a
-  turn, and from further off `settle` does not act. A game on a bomb map has about 130. The
+  turn, and from further off `settle` does not act. A game on a bomb map has 110 to 130. The
   angle is to his head, where the policy aims.
 - **When a turn ends:** at 2° off. From one row of the record to the next, 43 ms later, the
   view is taken to go straight and evenly, so a turn ends between two rows if the view
   comes within 2° there, also when it swings past him and both rows lie further off. The
   10° at which the rate begins are found in the same way.
-- **Turns that are not finished:** nearly four in ten. The enemy goes behind something or dies, the
+- **Turns that are not finished:** four in ten. The enemy goes behind something or dies, the
   bot dies, or another enemy takes his place in the record, which does not name him: that is
   one who would have had to pass the bot at more than 800 units/s. Such a turn counts as
   under way for as long as it was followed, and from then on is taken to go on as those did
@@ -1607,9 +1607,9 @@ lost. To see what `settle` does, compare with the same skill line at `settle 0.1
   ones counted in the same way. All turns start at the same angle that way, and the reaction
   is over when most get there. A turn that never came within 10° does not count.
 
-The angle at first sight matters little: in run A of the [baseline](#the-baseline) turns from
-10 to 20° took 0.33 s, those from 30 to 45° 0.40 s, and to the left and to the right 0.37 s.
-In made-up fights with that baseline's policy, in an empty room without a game, the levels'
+The angle at first sight matters little: in the [baseline](#the-baseline) turns from 10 to 20°
+took 0.29 s, those from 30 to 45° 0.37 s, to the left 0.34 s and to the right 0.32 s.
+In made-up fights with the baseline's policy, in an empty room without a game, the levels'
 [built-in lines](#skill) gave the following, once with enemies who stayed in sight and once with
 enemies who were lost at random, after 0.4 s on average:
 
@@ -1623,11 +1623,11 @@ enemies who were lost at random, after 0.4 s on average:
 | `settle 0.3` alone | 0.60 | 0.63 | 19.8 | 19.8 |
 
 The first shot has two rows. "First sight to first shot" leaves out the enemies who leave the
-view before one, a third of all in run A, so there a slow bot looks faster than it is. "First
+view before one, a third of all in the baseline, so there a slow bot looks faster than it is. "First
 shot, lost ones too" has the same first sights and counts those as turns that are not
 finished, for as long as the enemy stays in view, and no wait for more than 1 s. Judge levels
 by this one. It is a mean with a limit, the other a median, so the two are not to be compared
-with each other: the same bots have 0.284 s in the one and 0.127 s in the other. In the made-up
+with each other: the same bots have 0.245 s in the one and 0.106 s in the other. In the made-up
 fights, with enemies who stayed and with enemies soon lost, in seconds:
 
 | Level | Lost ones too | the same, enemies soon lost | First sight to first shot | the same, enemies soon lost |
@@ -1668,87 +1668,143 @@ line, does not count. It refuses sets
 
 It does not check that the skill in the log is the one that the lines ask for.
 
-Four games a side on each of four maps tell the share to within about 2 points, one game to
-within about 4.5: so much did it vary in the baseline's games, where both sides were alike.
+Four games a side on each of four maps tell the share to within about 2 points, as
+[the four levels](#the-four-levels) showed. One game a side tells it to within about 4.5.
 
 #### The baseline
 
-Today's learned bot, measured in December 2026. Changes to the bots are compared with
-run A. Run B is the same again, with nothing changed, and shows how well a measurement
-repeats. ZBot played two sets on the same server folder with `bot_brain 0`:
+Today's learned bot, measured in December 2026. Changes to the bots are compared with it.
+Older sets of learned bots are [not comparable with it](#how-well-a-measurement-repeats).
 
-- **at its easiest**, `bot_difficulty 0`, the default. Runs A and B had it too, so in all
-  three sets every bot had a profile named Easy or Fair;
+ZBot played two sets with `bot_brain 0`, on the same server folder as the older sets:
+
+- **at its easiest**, `bot_difficulty 0`, the default. The baseline had it too, so in both
+  sets every bot had a profile named Easy or Fair;
 - **at Expert**, `bot_difficulty 3`, with profiles named Expert or Elite.
+
+They still hold for today's ZBot. Its easiest set was played again with a game module that has
+bbot in it (`levels/zbot`), and no row of the report changed by more than its spread. The
+changes made since then leave ZBot's commands as they were.
 
 The tool records `bot_difficulty` only when `--set` names it, and a report then says that
 the sets differ: `bot_difficulty 3 against not set`. Leave it at 0 to compare learned bots
-with runs A and B.
+of `bot_type zbot` with the baseline.
 
-The learned bot's policy does not read `bot_difficulty`, but the bot is not independent
-of it. The setting picks its ZBot profile, which names the [weapon](#weapons) it prefers
-and says how soon ZBot notices an enemy, and several rules ask ZBot whether the bot
-fights or when it last saw one. How much this matters was not measured.
+The learned bot's policy does not read `bot_difficulty`, but with `bot_type zbot` the bot is
+not independent of it. The setting picks its ZBot profile, which names the
+[weapon](#weapons) it prefers and says how soon ZBot notices an enemy, and several rules ask
+ZBot whether the bot fights or when it last saw one. How much this matters was not measured.
 
 | Setup | |
 |---|---|
-| Commit | `533bae23` for the game module and the tool, `0702881d` for the engine |
+| Commit | `e3a3e4ad` for the game module and the tool, `0702881d` for the engine; ZBot `533bae23` for the first two |
 | Settings | the tool's own: ten bots, `bot_brain 2`, 3 s of freeze time, rounds of 2 minutes, no submachine guns, shotguns or machine guns, `-timescale 4`; `bot_difficulty` 0, its default, but 3 for ZBot at Expert |
 | Games | 20 minutes each; 7 on each of de_dust2, de_inferno, de_nuke and de_train, 20 on cs_italy (ZBot 7 in either set) |
-| Folders | `baseline-a`, `baseline-b`, `zbot` (at its easiest) and `zbot-expert` in `~/BotBrainData/measure` |
-| `dlls/mp.dylib` | `34a063079844e62ff728728477f1b1118692d7920bcffa3d4445d1dd3016b7d5` |
-| `botbrain/policy.bbmodel` | `d7c48bd78883cfcbd4d20ee7d60106acfc5cd9d3aad3cb922f1c1470f3e5480a` |
+| Folders | `baseline-c`, `zbot` (at its easiest) and `zbot-expert` in `~/BotBrainData/measure`; the server folder is `servers/final` there |
+| `dlls/mp.dylib` | `1df2511ce0f892973268ff7206be3359fff7b972d06cc74ed7c7e85b6eb3882b` |
+| `botbrain/policy.bbmodel` | `c98d9877e15a4d291cd3d88c36c6583e6bdbf92d10ede61ce4311013583010e3` |
 | `botbrain/coordinator.bbteam` | `d2ebfcab70a8c36a29c7920404b230c7a8437a1ac4bccabcfcef179f1354cd68` |
 | `game_init.cfg` | `1bae5777593f0f3d540c184e6ed57b41ad5b39a0fc275ef461b832a0d504f98e` |
 | `BotProfile.db` | `b1ee270d717d7bef6b2cd53e851cf1b558cd2ecdde89a4e45267481183673fba` |
 | `maps/cs_italy.nav` | `fb0ef236abccb9440b57df0efe1fe3b334f4ebc7411d2304c4c3251f3c77ce83` |
 | People, the list's digest | `f72d4a4f80ae2e6d5e06cad8f96c1e843f9e2006e16fd2949b0465bd39ac82b8` |
 
-The checksums are SHA-256; the `.json` beside each game has those of the other files, but
-not of `game_init.cfg` and `BotProfile.db`, which the tool did not look at yet.
+The checksums are SHA-256; the `.json` beside each game has those of the other files too.
 cs_italy ships without a `.nav`. ZBot's own analysis made this one, which is kept in
 `~/BotBrainData/measure/maps`: every set must use it.
 
 Means over the maps, the hostages' rows over cs_italy alone:
 
-| Row | Run A | Run B | B less A | ZBot at its easiest | ZBot at Expert |
-|---|---|---|---|---|---|
-| Told by movement | 0.696 ± 0.006 | 0.700 ± 0.006 | +0.005 ± 0.008 | | |
-| Told by turning | 0.771 ± 0.005 | 0.768 ± 0.004 | -0.003 ± 0.006 | | |
-| Told by everything | 0.826 ± 0.006 | 0.823 ± 0.006 | -0.003 ± 0.008 | | |
-| Bombs planted a round | 0.375 ± 0.038 | 0.339 ± 0.052 | -0.037 ± 0.064 | 0.703 ± 0.049 | 0.672 ± 0.054 |
-| Bombs defused a plant | 0.306 ± 0.074 | 0.392 ± 0.081 | +0.086 ± 0.109 | 0.256 ± 0.064 | 0.107 ± 0.048 |
-| Rounds out of time | 3.5 ± 1.7 % | 3.6 ± 1.6 % | +0.1 ± 2.4 % | | |
-| Hostages touched a round | 0.611 ± 0.141 | 0.588 ± 0.129 | -0.023 ± 0.191 | | |
-| Hostages rescued a round | 0.164 ± 0.086 | 0.165 ± 0.071 | +0.000 ± 0.112 | | |
-| Seconds stuck a bot-minute | 3.22 ± 0.23 | 3.31 ± 0.27 | +0.10 ± 0.36 | | |
-| Kills by CTs a round | 3.38 ± 0.16 | 3.47 ± 0.17 | +0.09 ± 0.23 | 2.84 ± 0.28 | 2.92 ± 0.21 |
-| Kills by terrorists a round | 3.17 ± 0.17 | 3.04 ± 0.18 | -0.13 ± 0.24 | 3.61 ± 0.24 | 4.06 ± 0.16 |
-| Rounds won by CTs | 52.6 ± 5.1 % | 53.1 ± 5.1 % | +0.5 ± 7.2 % | 36.7 ± 7.6 % | 27.5 ± 7.3 % |
-| Rounds won by terrorists | 45.6 ± 5.1 % | 43.1 ± 5.0 % | -2.5 ± 7.1 % | 58.9 ± 8.0 % | 69.5 ± 7.2 % |
-| Server CPU, ms a game second | 64.3 ± 1.0 | | | | |
-| Time standing | 22.3 ± 0.5 % | 22.3 ± 0.6 % | +0.0 ± 0.8 % | | |
-| Units walked a living minute | 7925 ± 79 | 7930 ± 96 | +5 ± 124 | | |
-| Spins a bot-hour | 2.66 ± 0.89 | 2.36 ± 0.54 | -0.30 ± 1.04 | | |
-| First sight to first shot, s | 0.127 ± 0.006 | 0.116 ± 0.007 | -0.011 ± 0.009 | | |
-| First shot, lost ones too, s | 0.284 ± 0.013 | 0.267 ± 0.012 | -0.017 ± 0.018 | | |
-| First sight to within 2 deg, s | 0.367 ± 0.014 | 0.358 ± 0.019 | -0.009 ± 0.024 | | |
-| Turn onto an enemy, deg/s | 40.1 ± 2.0 | 40.9 ± 2.3 | +0.8 ± 3.1 | | |
+| Row | Baseline | ZBot at its easiest | ZBot at Expert |
+|---|---|---|---|
+| Told by movement | 0.689 ± 0.007 | | |
+| Told by turning | 0.773 ± 0.004 | | |
+| Told by everything | 0.826 ± 0.006 | | |
+| Bombs planted a round | 0.399 ± 0.053 | 0.703 ± 0.049 | 0.672 ± 0.054 |
+| Bombs defused a plant | 0.318 ± 0.048 | 0.256 ± 0.064 | 0.107 ± 0.048 |
+| Rounds out of time | 3.9 ± 1.5 % | | |
+| Hostages touched a round | 0.535 ± 0.124 | | |
+| Hostages rescued a round | 0.217 ± 0.088 | | |
+| Seconds stuck a bot-minute | 3.08 ± 0.26 | | |
+| Kills by CTs a round | 3.48 ± 0.17 | 2.84 ± 0.28 | 2.92 ± 0.21 |
+| Kills by terrorists a round | 3.32 ± 0.18 | 3.61 ± 0.24 | 4.06 ± 0.16 |
+| Rounds won by CTs | 50.9 ± 5.1 % | 36.7 ± 7.6 % | 27.5 ± 7.3 % |
+| Rounds won by terrorists | 46.6 ± 5.3 % | 58.9 ± 8.0 % | 69.5 ± 7.2 % |
+| Server CPU, ms a game second | 66.4 ± 2.1 | | |
+| Time standing | 22.1 ± 0.5 % | | |
+| Units walked a living minute | 7792 ± 68 | | |
+| Spins a bot-hour | 1.01 ± 0.27 | | |
+| First sight to first shot, s | 0.106 ± 0.006 | | |
+| First shot, lost ones too, s | 0.245 ± 0.016 | | |
+| First sight to within 2 deg, s | 0.331 ± 0.019 | | |
+| Turn onto an enemy, deg/s | 43.7 ± 3.5 | | |
 
 The detector's rows cover de_dust2, de_inferno and de_nuke, as there are no people of
-de_train in the list. Movement alone scores 0.679, 0.718 and 0.689 there in run A, turning
-0.805, 0.806 and 0.702.
+de_train in the list. Movement alone scores 0.675, 0.709 and 0.683 there, turning 0.806,
+0.805 and 0.708.
 
 For ZBot the report prints only plants, defusals, kills and rounds won, although its logs
-tell more. Counted in the same way from those of its seven games on cs_italy in each set,
-ZBot touched 2.48 ± 0.31 hostages a round and rescued 0.126 ± 0.181 at its easiest, and
-touched 1.66 ± 0.26 and rescued 0.058 ± 0.080 at Expert.
+tell more. Counted in the same way from its seven games on cs_italy in each set, ZBot touched
+2.48 ± 0.31 hostages a round and rescued 0.126 ± 0.181 at its easiest, and touched
+1.66 ± 0.26 and rescued 0.058 ± 0.080 at Expert. When it played its easiest set again it
+touched only 1.78 ± 0.50, so seven games do not tell this number well.
+
+Sets do not show how strong bots are where both teams have the same ones. Kills and rounds
+won show how the sides balance, so more of them for one side do not mean better bots, and
+nothing here says how hard a level is for a person to beat.
+
+Where today's bot is weak:
+
+- It plants 0.399 ± 0.053 bombs a round, little more than half as many as ZBot at either
+  setting: 0.703 ± 0.049 at its easiest and 0.672 ± 0.054 at Expert.
+- It touches 0.535 ± 0.124 hostages a round, ZBot about three times as many or more in every
+  set. Rescues show no such gap.
+- It is stuck for 3.1 s of every minute it lives.
+- On de_dust2 and de_inferno its turning gives it away more than its movement: 0.806
+  against 0.675 and 0.805 against 0.709. On de_nuke the two are closer, 0.708 and 0.683.
+
+#### How well a measurement repeats
+
+Before the baseline the learned bot was measured twice with nothing changed in between: runs
+A and B, in the folders `baseline-a` and `baseline-b`. Games, settings and maps were those of
+the baseline. The game module (`mp.dylib` `34a06307`, commit `533bae23`) and the policy
+(`d7c48bd7`) were older. Compare no later bot with them. They only show how much two sets of
+the same bots differ, and what the two fixes since then changed:
+
+- **Weapons:** the [policy](#learned-policy) had learned nothing useful for players whose weapon
+  is not known. It now takes it for a rifle.
+- **Clock:** a learned bot lost about 4 per cent of its time, and the adapter now
+  [makes up for it](#in-the-counter-strike-server).
+
+| Row | Run A | Run B | B less A | Baseline less A |
+|---|---|---|---|---|
+| Told by movement | 0.696 ± 0.006 | 0.700 ± 0.006 | +0.005 ± 0.008 | -0.007 ± 0.009 |
+| Told by turning | 0.771 ± 0.005 | 0.768 ± 0.004 | -0.003 ± 0.006 | +0.002 ± 0.006 |
+| Told by everything | 0.826 ± 0.006 | 0.823 ± 0.006 | -0.003 ± 0.008 | -0.000 ± 0.009 |
+| Bombs planted a round | 0.375 ± 0.038 | 0.339 ± 0.052 | -0.037 ± 0.064 | +0.024 ± 0.065 |
+| Bombs defused a plant | 0.306 ± 0.074 | 0.392 ± 0.081 | +0.086 ± 0.109 | +0.012 ± 0.088 |
+| Rounds out of time | 3.5 ± 1.7 % | 3.6 ± 1.6 % | +0.1 ± 2.4 % | +0.4 ± 2.3 % |
+| Hostages touched a round | 0.611 ± 0.141 | 0.588 ± 0.129 | -0.023 ± 0.191 | -0.077 ± 0.188 |
+| Hostages rescued a round | 0.164 ± 0.086 | 0.165 ± 0.071 | +0.000 ± 0.112 | +0.052 ± 0.123 |
+| Seconds stuck a bot-minute | 3.22 ± 0.23 | 3.31 ± 0.27 | +0.10 ± 0.36 | -0.14 ± 0.35 |
+| Kills by CTs a round | 3.38 ± 0.16 | 3.47 ± 0.17 | +0.09 ± 0.23 | +0.09 ± 0.23 |
+| Kills by terrorists a round | 3.17 ± 0.17 | 3.04 ± 0.18 | -0.13 ± 0.24 | +0.16 ± 0.25 |
+| Rounds won by CTs | 52.6 ± 5.1 % | 53.1 ± 5.1 % | +0.5 ± 7.2 % | -1.7 ± 7.2 % |
+| Rounds won by terrorists | 45.6 ± 5.1 % | 43.1 ± 5.0 % | -2.5 ± 7.1 % | +1.0 ± 7.3 % |
+| Server CPU, ms a game second | 64.3 ± 1.0 | | | +2.1 ± 2.4 |
+| Time standing | 22.3 ± 0.5 % | 22.3 ± 0.6 % | +0.0 ± 0.8 % | -0.2 ± 0.7 % |
+| Units walked a living minute | 7925 ± 79 | 7930 ± 96 | +5 ± 124 | -132 ± 104 |
+| Spins a bot-hour | 2.66 ± 0.89 | 2.36 ± 0.54 | -0.30 ± 1.04 | -1.65 ± 0.93 |
+| First sight to first shot, s | 0.127 ± 0.006 | 0.116 ± 0.007 | -0.011 ± 0.009 | -0.020 ± 0.008 |
+| First shot, lost ones too, s | 0.284 ± 0.013 | 0.267 ± 0.012 | -0.017 ± 0.018 | -0.039 ± 0.021 |
+| First sight to within 2 deg, s | 0.367 ± 0.014 | 0.358 ± 0.019 | -0.009 ± 0.024 | -0.036 ± 0.024 |
+| Turn onto an enemy, deg/s | 40.1 ± 2.0 | 40.9 ± 2.3 | +0.8 ± 3.1 | +3.6 ± 4.0 |
 
 How to read it:
 
 - **What repeats well:** the detector's means, to within 0.008, distance (2 per cent) and
-  time standing. A single map repeats less well: movement on de_dust2 scored 0.694 in
-  run B, 0.015 ± 0.009 more. Seconds stuck repeat to about a tenth, plants
+  time standing. A single map repeats less well: movement on de_dust2 scored 0.679 in run A
+  and 0.694 in run B, 0.015 ± 0.009 more. Seconds stuck repeat to about a tenth, plants
   to a sixth.
 - **What only shows large changes:** defusals, rounds out of time, spins, hostages and
   rounds won. Two sets of the same bots can differ by 30 per cent or more in the first
@@ -1759,24 +1815,58 @@ How to read it:
   and made it 12 per cent dearer. It depends on the machine and its load, so the table's
   verdict on it counts for nothing by itself: to judge a change, let the old and the new
   build play alternately on an otherwise idle machine.
-- **Not how strong bots are:** in every set both teams have the same bots. Kills and rounds
-  won show how the sides balance, so more of them for one side do not mean better bots, and
-  nothing here says how hard a level is for a person to beat.
 
-Where today's bot is weak:
+What the two fixes changed together; they were not measured apart:
 
-- It plants 0.375 ± 0.038 bombs a round, little more than half as many as ZBot at either
-  setting: 0.703 ± 0.049 at its easiest and 0.672 ± 0.054 at Expert.
-- It touches 0.611 ± 0.141 hostages a round, ZBot 2.48 ± 0.31 at its easiest and
-  1.66 ± 0.26 at Expert. Rescues show no such gap.
-- It is stuck for 3.2 s of every minute it lives.
-- It covered about 4 per cent less ground than its speed said, at every timescale tried
-  (1 and 4): its command clock ran slow, as the game drops the fraction of a millisecond
-  of each command (`CBot::ThrottledMsec`). The adapter now
-  [makes up for it](#in-the-counter-strike-server), so runs A and B have to be played again
-  before a later bot is compared with them.
-- On de_dust2 and de_inferno its turning gives it away more than its movement: 0.805
-  against 0.679 and 0.806 against 0.718. On de_nuke both are about alike, 0.702 and 0.689.
+- No row got worse.
+- Spins fell from 2.66 to 1.01 a bot-hour. Run B had 2.36, so this is more than chance.
+- The first shot comes sooner, after 0.245 s rather than 0.284 with lost ones counted, and the
+  crosshair is on the enemy after 0.331 s rather than 0.367. Run B lies in between, and against
+  it these gains are no larger than the spread.
+- The mean speed fell by 1.7 per cent, yet bots cover about 2.6 per cent more ground. In runs
+  A and B they covered 0.956 of the ground their speed said, and now 0.998.
+
+#### The four levels
+
+The [built-in lines](#skill) of the levels, played by bbots on the baseline's server folder.
+Neighbouring levels played [against each other](#two-levels-against-each-other), four games of
+20 minutes a side on each map, 32 games a pair. The lower level is to get 35 to 45 per cent of
+the kills over all maps:
+
+| Pair | Lower level's kills | as terrorists | as CTs | de_dust2 | de_inferno | de_nuke | de_train |
+|---|---|---|---|---|---|---|---|
+| Easy against Normal | 39.6 ± 2.3 % | 36.3 ± 3.3 % | 43.1 ± 3.2 % | 38.4 ± 4.8 % | 38.5 ± 5.4 % | 38.5 ± 3.1 % | 43.4 ± 4.2 % |
+| Normal against Hard | 41.8 ± 2.0 % | 39.2 ± 3.0 % | 44.4 ± 2.6 % | 44.6 ± 4.6 % | 39.8 ± 3.4 % | 40.7 ± 4.5 % | 41.7 ± 3.3 % |
+| Hard against Expert | 39.6 ± 2.1 % | 37.8 ± 3.2 % | 41.3 ± 2.9 % | 39.5 ± 2.5 % | 43.3 ± 3.5 % | 41.3 ± 3.7 % | 33.7 ± 6.6 % |
+
+A single map has too few games to be judged. The games are in `final/easy-normal-t` and `-ct`,
+`final/normal-hard-t` and `-ct`, and `final/hard-expert-t` and `-ct` in
+`~/BotBrainData/measure`.
+
+Each level alone, with the same level on both teams: seven games on each of the four bomb maps,
+in `final/easy`, `final/normal`, `final/hard` and `final/expert`. Expert played 20 more on
+cs_italy, which these rows leave out:
+
+| Row | Easy | Normal | Hard | Expert |
+|---|---|---|---|---|
+| Told by movement | 0.691 ± 0.004 | 0.698 ± 0.006 | 0.695 ± 0.008 | 0.688 ± 0.008 |
+| Told by everything | 0.817 ± 0.006 | 0.815 ± 0.006 | 0.814 ± 0.006 | 0.828 ± 0.007 |
+| Time standing | 23.0 ± 0.4 % | 23.0 ± 0.5 % | 22.6 ± 0.5 % | 22.3 ± 0.5 % |
+| Units walked a living minute | 7669 ± 56 | 7608 ± 87 | 7723 ± 93 | 7762 ± 73 |
+| Spins a bot-hour | 1.03 ± 0.22 | 1.07 ± 0.29 | 1.69 ± 0.35 | 1.13 ± 0.46 |
+| Seconds stuck a bot-minute | 3.55 ± 0.24 | 3.60 ± 0.22 | 3.61 ± 0.23 | 3.25 ± 0.18 |
+| First shot, lost ones too, s | 0.582 ± 0.009 | 0.446 ± 0.013 | 0.334 ± 0.009 | 0.244 ± 0.014 |
+| First sight to within 2 deg, s | 0.706 ± 0.015 | 0.551 ± 0.016 | 0.427 ± 0.015 | 0.319 ± 0.015 |
+| Turn onto an enemy, deg/s | 20.2 ± 1.0 | 28.7 ± 1.7 | 38.1 ± 2.5 | 47.4 ± 3.4 |
+
+Each easier level reacts later, and none is told from people more easily than Expert by more than
+0.01. Two rows are worth knowing. Hard spins the most, mainly on de_nuke, though not in the games
+against Normal and Expert, where it made 0.79 a bot-hour and Expert 0.85. And all three levels
+are stuck for about a tenth longer than Expert. The causes are the same in the same shares, only
+more frequent.
+
+Expert plays like the baseline: over all 48 games no mean changed by more than its spread.
+Hostage touches vary too much to tell.
 
 ### What a bot sees
 
@@ -2653,7 +2743,8 @@ lie above or below the other three. Which way a bot goes depends on its id, so i
 same while the bot is in the game. The words may come in any order, and one left out keeps
 its default. A line with a mistake counts as a whole for nothing: the defaults apply, and the
 console names the setting and the mistake once, when a bbot of that level spawns. Settings
-count from a bot's next spawn on. Expert is the learned bot as it is, without a skill. While
+count from a bot's next spawn on. How the levels compare was
+[measured](#the-four-levels). Expert is the learned bot as it is, without a skill. While
 `bot_brain_rollout` records, all bots play like that.
 
 ### Training
