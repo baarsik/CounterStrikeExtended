@@ -4,16 +4,20 @@ engine destinations and native setter results are controlled seams; no window,
 provider callback, keyboard event or game is opened/injected here.
 
 The hardware lifecycle target also executes the complete `RunListenServer` and
-hardware `CGame::Shutdown` bodies, deferred cleanup phases, actual native bootstrap TU and
-actual launcher `Session::Close` body. The launcher image-owner calls are counted
-seams, not a real dyld unload. `pthread_main_np` and the worker thread are real.
+hardware `CGame::Shutdown` bodies, deferred cleanup phases, the main-thread retirement
+guard, `TryShutdownNativeGame`, `CEngine::TryUnload`, actual native bootstrap TU and
+actual launcher `Session::Close` body. The launcher image-owner and socket-owner calls
+are counted seams, not a real dyld unload. Host, memory, Steam and renderer shutdown are
+counted seams too. `pthread_main_np` and the worker thread are real.
 
 Coverage includes committed gameplay versus chat/menu/console/custom cursor,
 current focus/window identity, pending/failed UI requests, both VGUI callers in
 the retained mouse suite, unchanged Control/Space delivery, no steady setter
 writes, all native-dispatch refresh sites, suspension/resumption, native failure,
-nested invalidation, failed startup, quit before engine unload, retryable later
-shutdown, replacement admission and recursive cleanup. Audio-extra-update and
+nested invalidation, failed startup, quit before engine unload, a host or renderer
+that retires only on a later try, sockets that keep the launcher session open and
+recursive cleanup. `CEngineAPI::Run`, which rejects a second run during cleanup, is
+not executed. Audio-extra-update and
 WebM dispatch blocks run with controlled audio/playback seams; this is not audio
 or renderer qualification. Existing client fixtures cover accepted motion,
 raw-off capture, cutoff/first delta and mouse arithmetic. Command/binding/wait

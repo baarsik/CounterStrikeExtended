@@ -10,6 +10,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract.py
     "${CSE_ROOT}/src/engine/vgui_int.cpp"
     "${CSE_ROOT}/src/engine/cdll_int.cpp"
     "${CSE_ROOT}/src/engine/sys_dll2.cpp"
+    "${CSE_ROOT}/src/engine/sys_engine.cpp"
     "${CSE_ROOT}/src/engine/snd_dma.cpp"
     "${CSE_ROOT}/src/engine/webm_video.cpp"
     "${CSE_ROOT}/src/launcher/native/MacRuntimeSession.cpp")
