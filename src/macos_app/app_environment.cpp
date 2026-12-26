@@ -1,14 +1,14 @@
 #include "app_environment.h"
 
 #include "../common/mac_user_data.h"
-#include "game_data_import.h"
+#include "../game_app/game_data_import.h"
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <Security/Security.h>
 #include <cstdint>
 #include <mach-o/dyld.h>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 namespace {
 
 template <typename Reference>
@@ -98,4 +98,4 @@ bool IsOptionKeyDown() {
     return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskAlternate) != 0;
 }
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

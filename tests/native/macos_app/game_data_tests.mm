@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-using namespace cse::macos_app;
+using namespace cse::game_app;
 namespace fs = std::filesystem;
 
 namespace {

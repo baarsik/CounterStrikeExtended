@@ -5,7 +5,7 @@
 #include "launch_checks.h"
 #include "steam_library.h"
 
-namespace cse::macos_app {
+namespace cse::game_app {
 
 enum class SetupState {
     Checking,
@@ -22,6 +22,12 @@ enum class SetupState {
     Importing,
     Failed,
 };
+
+constexpr char InstallAddress[] = "steam://install/10";
+constexpr char StoreAddress[] = "steam://store/10";
+constexpr char SteamAddress[] = "steam://open/main";
+constexpr char SteamDownloadAddress[] = "https://store.steampowered.com/about/";
+constexpr char DownloadAddress[] = "https://github.com/baarsik/CounterStrikeExtended/releases";
 
 struct SetupText {
     const char* title;
@@ -47,9 +53,15 @@ inline SetupText TextFor(SetupState state) {
                 "They will be copied from Steam again. Your settings and downloads stay as they are.",
                 "Repair and Play", "Choose Folder…"};
         case SetupState::NotInstalled:
+#if defined(__APPLE__)
             return {"Install Counter-Strike in Steam",
                 "This window continues when it is ready. Steam may warn that the game does not run on this Mac. "
                 "Install it anyway: only its game files are needed.", "Open in Steam", "Choose Folder…"};
+#else
+            return {"Install Counter-Strike in Steam",
+                "This window continues when it is ready. You can install it on any drive.", "Open in Steam",
+                "Choose Folder…"};
+#endif
         case SetupState::Downloading:
             return {"Steam is downloading Counter-Strike", "This window continues when the download is finished.", "",
                 "Choose Folder…"};
@@ -104,4 +116,24 @@ inline SetupState StateFor(Problem problem, CopyState copy) {
     return copy == CopyState::Downloading ? SetupState::Downloading : SetupState::NotInstalled;
 }
 
-} // namespace cse::macos_app
+// States that continue by themselves when the player fixes something elsewhere.
+inline bool IsWaiting(SetupState state) {
+    switch (state) {
+        case SetupState::NotInstalled:
+        case SetupState::Downloading:
+        case SetupState::NoSteam:
+        case SetupState::SteamNotRunning:
+        case SetupState::SteamNotReady:
+        case SetupState::NotOwned:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Reports whether everything before the game data is in order, so an import may start.
+inline bool ConcernsGameData(Problem problem) {
+    return problem == Problem::None || problem == Problem::GameDataMissing || problem == Problem::GameDataDamaged;
+}
+
+} // namespace cse::game_app

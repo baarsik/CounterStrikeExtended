@@ -3,7 +3,7 @@
 #include <atomic>
 #include <memory>
 
-using namespace cse::macos_app;
+using namespace cse::game_app;
 
 namespace {
 
@@ -16,31 +16,6 @@ constexpr CGFloat ButtonGap = 20;
 constexpr CGFloat TitleSize = 17;
 constexpr NSTimeInterval CheckInterval = 2;
 constexpr NSTimeInterval ShowDelay = 1;
-
-NSString* const InstallAddress = @"steam://install/10";
-NSString* const StoreAddress = @"steam://store/10";
-NSString* const SteamAddress = @"steam://open/main";
-NSString* const SteamDownloadAddress = @"https://store.steampowered.com/about/";
-NSString* const DownloadAddress = @"https://github.com/baarsik/CounterStrikeExtended/releases";
-
-// States that continue by themselves when the player fixes something elsewhere.
-bool IsWaiting(SetupState state) {
-    switch (state) {
-        case SetupState::NotInstalled:
-        case SetupState::Downloading:
-        case SetupState::NoSteam:
-        case SetupState::SteamNotRunning:
-        case SetupState::SteamNotReady:
-        case SetupState::NotOwned:
-            return true;
-        default:
-            return false;
-    }
-}
-
-bool ConcernsGameData(Problem problem) {
-    return problem == Problem::None || problem == Problem::GameDataMissing || problem == Problem::GameDataDamaged;
-}
 
 NSTextField* WrappingLabel(NSFont* font, NSColor* color) {
     NSTextField* label = [NSTextField wrappingLabelWithString:@""];
@@ -259,20 +234,20 @@ NSTextField* WrappingLabel(NSFont* font, NSColor* color) {
             }
             break;
         case SetupState::NotInstalled:
-            _services.open(InstallAddress);
+            _services.open(@(InstallAddress));
             break;
         case SetupState::NoSteam:
-            _services.open(SteamDownloadAddress);
+            _services.open(@(SteamDownloadAddress));
             break;
         case SetupState::SteamNotRunning:
         case SetupState::SteamNotReady:
-            _services.open(SteamAddress);
+            _services.open(@(SteamAddress));
             break;
         case SetupState::NotOwned:
-            _services.open(StoreAddress);
+            _services.open(@(StoreAddress));
             break;
         case SetupState::AppDamaged:
-            _services.open(DownloadAddress);
+            _services.open(@(DownloadAddress));
             break;
         case SetupState::Importing:
             *_cancelled = true;

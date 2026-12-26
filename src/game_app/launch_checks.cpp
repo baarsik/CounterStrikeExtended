@@ -1,9 +1,8 @@
 #include "launch_checks.h"
 
-#include <algorithm>
-#include <strings.h>
+#include "../common/ascii_text.h"
 
-namespace cse::macos_app {
+namespace cse::game_app {
 namespace {
 
 constexpr std::uint32_t CounterStrikeApp = 10;
@@ -43,12 +42,8 @@ Problem CheckLaunch(const LaunchProbes& probes, bool gameDataPreset) {
 
 std::string SelectedGame(const std::vector<std::string>& arguments) {
     for (std::size_t index = 0; index + 1 < arguments.size(); ++index) {
-        if (strcasecmp(arguments[index].c_str(), "-game") == 0) {
-            std::string game = arguments[index + 1];
-            std::transform(game.begin(), game.end(), game.begin(), [](char character) {
-                return character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a') : character;
-            });
-            return game;
+        if (ascii_text::Lowercase(arguments[index]) == "-game") {
+            return ascii_text::Lowercase(arguments[index + 1]);
         }
     }
     return {};
@@ -61,4 +56,4 @@ std::vector<std::uint32_t> RequiredApps(const std::string& game) {
     return {CounterStrikeApp};
 }
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

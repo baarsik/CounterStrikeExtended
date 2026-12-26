@@ -1,16 +1,17 @@
 #include "steam_library.h"
 
+#include "../common/ascii_text.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <optional>
-#include <strings.h>
 #include <system_error>
 #include <vector>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 namespace {
 
 constexpr std::uintmax_t MaximumFileBytes = 4 * 1024 * 1024;
@@ -105,7 +106,7 @@ private:
 
 const Node* Find(const std::vector<Node>& nodes, const char* key) {
     for (const Node& node : nodes) {
-        if (strcasecmp(node.key.c_str(), key) == 0) {
+        if (ascii_text::Lowercase(node.key) == ascii_text::Lowercase(key)) {
             return &node;
         }
     }
@@ -137,7 +138,7 @@ std::vector<std::filesystem::path> Libraries(const std::filesystem::path& steamR
     for (const Node& entry : folders->children) {
         const Node* path = Find(entry.children, "path");
         // Older clients store the library path as the entry's own value.
-        const std::filesystem::path library = path ? path->value : entry.value;
+        const auto library = std::filesystem::u8path(path ? path->value : entry.value).make_preferred();
         if (library.is_absolute() && std::find(libraries.begin(), libraries.end(), library) == libraries.end()) {
             libraries.push_back(library);
         }
@@ -145,8 +146,9 @@ std::vector<std::filesystem::path> Libraries(const std::filesystem::path& steamR
     return libraries;
 }
 
+// A colon starts a drive or an alternate stream on Windows, which also ignores dots and spaces at the end.
 bool IsPlainName(const std::string& name) {
-    return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\") == std::string::npos;
+    return !name.empty() && name.find_first_of("/\\:") == std::string::npos && name.back() != '.' && name.back() != ' ';
 }
 
 SteamCopy ReadCopy(const std::filesystem::path& library) {
@@ -171,7 +173,7 @@ SteamCopy ReadCopy(const std::filesystem::path& library) {
         copy.state = CopyState::Downloading;
         return copy;
     }
-    const auto root = library / "steamapps/common" / directory->value;
+    const auto root = library / "steamapps" / "common" / std::filesystem::u8path(directory->value);
     if (IsGameFolder(root)) {
         copy.state = CopyState::Installed;
         copy.root = root;
@@ -211,4 +213,4 @@ SteamCopy FindSteamCopy(const std::filesystem::path& steamRoot) {
     return best;
 }
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

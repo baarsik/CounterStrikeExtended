@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 
 // What keeps the game from starting, in the order it is checked.
 enum class Problem {
@@ -39,4 +39,4 @@ std::string SelectedGame(const std::vector<std::string>& arguments);
 // the default game.
 std::vector<std::uint32_t> RequiredApps(const std::string& game);
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

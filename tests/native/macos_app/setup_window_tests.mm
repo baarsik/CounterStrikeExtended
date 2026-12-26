@@ -7,7 +7,7 @@
 #include <mutex>
 #include <vector>
 
-using namespace cse::macos_app;
+using namespace cse::game_app;
 namespace fs = std::filesystem;
 
 namespace {

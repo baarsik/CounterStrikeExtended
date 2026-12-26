@@ -1,13 +1,11 @@
-#include "game_data_receipt.h"
+#include "../game_app/game_data_receipt.h"
+
+#include "../game_app/import_platform.h"
 
 #import <Foundation/Foundation.h>
 
-#include <sys/stat.h>
-
-namespace cse::macos_app {
+namespace cse::game_app {
 namespace {
-
-constexpr std::int64_t NanosecondsPerSecond = 1000000000;
 
 NSString* Text(const std::string& value) {
     NSString* text = [NSString stringWithUTF8String:value.c_str()];
@@ -23,12 +21,10 @@ bool IsContainedPath(NSString* path) {
 }
 
 bool MatchesReceipt(const std::filesystem::path& gameData, NSDictionary* entry) {
-    struct stat information{};
-    const auto path = gameData / [entry[@"path"] fileSystemRepresentation];
-    return lstat(path.c_str(), &information) == 0 && S_ISREG(information.st_mode)
-        && static_cast<std::uint64_t>(information.st_size) == [entry[@"size"] unsignedLongLongValue]
-        && information.st_mtimespec.tv_sec * NanosecondsPerSecond + information.st_mtimespec.tv_nsec
-            == [entry[@"modified"] longLongValue];
+    platform::FileDetails details;
+    return platform::ReadFileDetails(gameData / [entry[@"path"] fileSystemRepresentation], details)
+        && details.size == [entry[@"size"] unsignedLongLongValue]
+        && details.modifiedNanoseconds == [entry[@"modified"] longLongValue];
 }
 
 } // namespace
@@ -88,4 +84,4 @@ GameDataState CheckGameData(const std::filesystem::path& gameData) {
     }
 }
 
-} // namespace cse::macos_app
+} // namespace cse::game_app
