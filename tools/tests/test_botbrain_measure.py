@@ -1,6 +1,7 @@
 """Check the tool that plays games of bots and reports on them, with a fake server and made-up games."""
 import _thread
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import math
@@ -522,7 +523,7 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(self.row(text, f'watched by {name}'), [value, '+-', '0.115', value, '+-', '0.115', '-'])
         self.assertEqual(self.row(text, 'told by movement')[::3], ['0.800', '0.800', '0.800'])
         self.assertEqual(self.watched_seeds, [['de_dust2-0', 'de_dust2-1', 'de_dust2-2']])
-        self.assertRegex(text, r'watched by turning: .*kick.* 0\.54')
+        self.assertRegex(text, r'watched by turning: .*kick.* 0\.52')
         self.assertNotIn('timescale', text)
 
     def test_a_list_without_spectators_recordings_changes_nothing(self):
@@ -561,6 +562,30 @@ class ReportTest(unittest.TestCase):
                              ['0.510', '+-', '0.012', '0.410', '+-', '0.012', '+0.100', '+-', '0.016'])
         self.assertEqual(text.count('watched by turning: '), 1)
 
+    def test_against_games_at_another_timescale_warns_too(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.old, 'de_dust2', (0.6, 0.6, 0.6), timescale=4.0)
+        self.add_set(self.games, 'de_dust2', (0.6, 0.6, 0.6), timescale=1.0)
+        _, text, _ = self.compare()
+        self.assertRegex(text, r'\nagainst: warning: the rows "watched by" .*timescale 4')
+        self.assertNotRegex(text, r'\nwarning: the rows "watched by"')
+
+    def test_spectators_rows_of_only_one_set_get_no_verdict(self):
+        self.write_people('a' * 64, watched=('de_dust2',))
+        self.add_set(self.old, 'de_dust2', (0.6, 0.6, 0.6), timescale=1.0)
+        self.add_set(self.games, 'de_dust2', (0.7, 0.7, 0.7), timescale=1.0)
+        self.report(self.old)
+        # As if none of them could be scored so.
+        path = self.old / 'report.json'
+        report = json.loads(path.read_text())
+        for game in report['games']:
+            for name in ('movement', 'turning', 'everything'):
+                del game['values'][f'watched_{name}']
+        path.write_text(json.dumps(report))
+        status, text, _ = self.report(self.games, '--against', self.old)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.row(text, 'watched by movement'), ['0.500', '+-', '0.000', '-'])
+
     def test_a_game_refused_as_a_spectator_sees_it_is_named(self):
         self.write_people('a' * 64, watched=('de_dust2',))
         self.add_set(self.games, 'de_dust2', (0.6, 'bad'), timescale=1.0)
@@ -575,6 +600,9 @@ class ReportTest(unittest.TestCase):
         self.add_set(self.games, 'de_dust2', (0.6,), timescale=1.0)
         self.assertNotIn('different versions', self.compare()[1])
         path = self.old / 'report.json'
+        report = json.loads(path.read_text())
+        for key, tool in (('detector', measure.detect), ('spectator', measure.spectator)):
+            self.assertEqual(report[key], hashlib.sha256(Path(tool.__file__).read_bytes()).hexdigest())
         path.write_text(json.dumps(dict(json.loads(path.read_text()), spectator='0' * 64)))
         self.assertIn('different versions of botbrain_spectator.py',
                       self.report(self.games, '--against', self.old)[1])

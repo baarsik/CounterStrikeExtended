@@ -89,6 +89,13 @@ COLUMNS = ['time', 'entity', 'episode', *MOVEMENT, *TURNING]
 # What each score is told, as detect.GROUPS.
 GROUPS = {'movement': MOVEMENT, 'turning': TURNING, 'everything': MOVEMENT + TURNING}
 
+# Steps of training in score_game(), against the players of a server. At
+# detect.STEPS, 3000, the network learns the few lives of a game by heart. Told by
+# movement, a game of bots with 31 minutes alive scored 0.65 on windows it had not
+# seen and 0.82 on those it trained on after 300 steps, 0.57 and 0.97 after 3000.
+# 100 steps told no more. Held-out recordings of the server got 0.47 to 0.49 at each.
+STEPS = 300
+
 SECONDS_PER_MINUTE = 60.0
 # Minutes of living play, all players together, that a recording needs to be used, and that an excerpt holds at most.
 LEAST_MINUTES = 30.0
@@ -358,7 +365,7 @@ def load_watched(people, map_name):
 
 def score_game(watched, rows, seed=0, steps=None):
     """How well the rows of one game are told from the Watched people of its map, by each of GROUPS."""
-    return detect.score_game(watched, rows, seed, steps, GROUPS)
+    return detect.score_game(watched, rows, seed, STEPS if steps is None else steps, GROUPS)
 
 
 def score_games(people, paths, log=None, warn=None):
@@ -370,6 +377,9 @@ def add_watched(list_path, watched_folder, out, log):
     """Write a list of people anew with a folder of excerpts as the kind detect.WATCHED; all else in it stays."""
     # Checks the list.
     detect.read_people(list_path)
+    # By any name: the list without the kind would be lost.
+    if Path(out).exists() and os.path.samefile(out, list_path):
+        raise ValueError(f'{out}: is the given list, name another to write')
     people = json.loads(Path(list_path).read_text(encoding='utf-8'))
     maps = {map_name.lower(): kinds for map_name, kinds in people['maps'].items()}
     if any(detect.WATCHED in kinds for kinds in maps.values()):
@@ -465,7 +475,7 @@ def told_apart(first, second, seed=0):
     """How well the detector tells the rows of two sources apart, by each of GROUPS.
 
     Both must hold the same play, as matched() gives it. As with a game of bots, the first part of each episode
-    trains and the rest scores.
+    trains and the rest scores. This trains for detect.STEPS: after STEPS uneven timing goes nearly unnoticed.
     """
     halves = [detect.split_game(rows) for rows in (first, second)]
     result = {}

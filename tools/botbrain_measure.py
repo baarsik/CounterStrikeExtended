@@ -593,7 +593,7 @@ def watched_notes(report, against):
         timescales = {game['setup']['timescale'] for game in games} - {PEOPLES_TIMESCALE}
         if games and not lines:
             lines.append("watched by turning: HLTV's angles hold the kick of the weapon and play records do not, which "
-                         'alone gives 0.54')
+                         'alone gives 0.52')
         if timescales:
             lines.append(f'{label}warning: the rows "watched by" are not comparable with people: games at timescale '
                          + ' and '.join(f'{timescale:g}' for timescale in sorted(timescales))

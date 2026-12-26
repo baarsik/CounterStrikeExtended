@@ -1433,11 +1433,17 @@ This compares the rows of the same player at the same time. It prints:
 - how well the detector tells the two files apart, which should be no more than 0.55;
 - how the rows differ: the mean of HLTV's less the play record's, and the size of the
   differences. Read the mean speed as well as the scores: a copy 3 per cent slower
-  scores about 0.55 to 0.56, right at the limit, but its mean shows that it is always
+  scores about 0.54 to 0.56, right at the limit, but its mean shows that it is always
   slower.
 
 A run of rows ends for both files where it ends in either, so that no moment trains the
 detector in one and is scored in the other.
+
+The network trains for the detector's 3000 steps here, not for the 300 of the next
+section. With 115 minutes alive and HLTV's delays that told a copy 4.5 per cent slower
+with 0.59, and a sound one with 0.52 to 0.53. After 300 steps uneven timing goes nearly
+unnoticed: with speeds over 0.05 s the first row of the table above falls from 0.82 to
+0.54.
 
 #### Players of a public server
 
@@ -1462,15 +1468,28 @@ python3 tools/botbrain_spectator.py people --people people/people.json --watched
 - `people` leaves the given list as it is and writes another with the same other entries
   and a digest of its own, so scores of the two lists cannot be compared. The folder
   holds a `<sha1>.bbsnap` for each recording, named by the SHA-1 of the demo, and a
-  `sources.tsv` as for the other kinds. A map needs two recordings.
+  `sources.tsv` as for the other kinds. A map needs two recordings. The digest is of the
+  excerpts as they were then, and no later reading checks them: after changing one, make
+  the list anew.
 
 Look at the recordings first. Two that overlap in time would put one moment on both
 sides, which the tool does not notice. Compare fast runs and falls with professionals'.
 
 The detector works as on play records, with these differences: the columns are those of
-`GROUPS` in `botbrain_spectator.py`; there is one kind of people; and every recording
-gives as many windows as the shortest one, spread evenly over it. Every other recording
-trains and the rest are scored.
+`GROUPS` in `botbrain_spectator.py`; there is one kind of people; every recording gives
+as many windows as the shortest one, spread evenly over it; and the network trains for
+300 steps, not 3000. Every other recording trains and the rest are scored.
+
+**Why 300 steps.** With 3000 the network learns the few lives of one game by heart. Told
+by movement, a game of bots with 31 minutes alive and five held-out recordings of the
+server cut to its length got:
+
+| Steps | Bots, unseen windows | Bots, windows trained on | People, unseen windows |
+|---|---|---|---|
+| 100 | 0.65 | 0.76 | 0.49 |
+| 300 | 0.65 | 0.82 | 0.48 |
+| 1000 | 0.62 | 0.91 | 0.48 |
+| 3000 | 0.57 | 0.97 | 0.47 |
 
 **Halves are split by recording, not by person.** The same people play on such a server
 day after day, and nobody is identified here. So some people train the network and are
@@ -1485,26 +1504,38 @@ with 4, 8 and 23 minutes of play. No two overlap. Fast runs and falls are
 as in professionals' recordings, so the server changes neither speed nor falls. What was
 scored against them:
 
-| As one game | Minutes | Movement | Turning | Everything |
+| As one game | Minutes alive | Movement | Turning | Everything |
 |---|---|---|---|---|
-| five recordings against the other 23, eight choices | 97 | 0.49 (0.47-0.51) | 0.50 (0.48-0.51) | 0.50 (0.48-0.52) |
-| the same, cut to a short game | 34 | 0.47 (0.43-0.51) | 0.51 (0.49-0.53) | 0.50 (0.47-0.55) |
-| bots, one short game **at timescale 4**, four seeds | 31 | 0.57 (0.57-0.58) | 0.63 (0.62-0.63) | 0.68 (0.67-0.69) |
-| five public players' own recordings, five choices | 49-91 | 0.69 (0.63-0.73) | 0.60 (0.57-0.65) | 0.72 (0.67-0.76) |
-| five professionals' own recordings, five choices | 62-77 | 0.68 (0.63-0.73) | 0.61 (0.60-0.63) | 0.69 (0.65-0.72) |
+| five recordings against the other 23, eight choices | 97 | 0.49 (0.46-0.52) | 0.49 (0.47-0.51) | 0.49 (0.47-0.55) |
+| the same, cut to a short game | 34 | 0.48 (0.45-0.52) | 0.51 (0.48-0.55) | 0.50 (0.45-0.57) |
+| bots, one short game **at timescale 4**, four seeds | 31 | 0.65 (0.64-0.66) | 0.64 (0.64-0.65) | 0.69 (0.68-0.71) |
+| five public players' own recordings, five choices | 49-91 | 0.73 (0.63-0.78) | 0.61 (0.54-0.65) | 0.73 (0.67-0.78) |
+| five professionals' own recordings, five choices | 62-77 | 0.70 (0.63-0.75) | 0.60 (0.58-0.63) | 0.70 (0.63-0.73) |
 
-Each cell is the mean and, in brackets, the lowest and highest score. The recordings of
-the server score nearer to 0.5 than the bots do, but the game of bots is no measure of
-them: at timescale 4 they cover less ground than their speed says, which counts against
-them in movement. With its speeds multiplied by what is missing, 1/0.957, the same game
-got 0.55, 0.62 and 0.66. That is above every choice of five recordings, but in movement
-no further from 0.5 than some of the short ones: judge movement by several whole games.
+Each cell is the mean and, in brackets, the lowest and highest score.
 
-Players' own recordings score further from 0.5 than bots do in movement. They crouch
-more often than this server's players, among other things. They are shown to say how far
-people differ from people, and are no bound for bots. In turning, 0.54 comes from the
-kick of the weapon alone, which HLTV's angles hold and play records do not: that is part
-of the last three rows, not of the first two.
+**Reading a score.**
+
+- Compare it with the mean of the held-out recordings at the same length, and only
+  upwards. A score below 0.5 is no sign of a difference: a game trains the network with
+  the first 70 per cent of each life and is scored on the rest, which pushes people
+  against people to a little under 0.5.
+- Compare games only at about equal minutes alive, as the score grows with them. Of one
+  game of bots at timescale 4, the first 3, 5 and 10 minutes and the whole 20, with 21,
+  34, 61 and 120 minutes alive, got 0.64, 0.67, 0.69 and 0.72 for movement.
+- The `+-` of a report comes from the spread between games. It leaves out which
+  recordings the list has and which of them train: with the 28 put in twelve other
+  orders, one game's movement score varied by 0.02 with 31 minutes alive and by 0.01 with
+  120 (two standard deviations). More games do not make that smaller. It cancels only
+  between sets scored with one list.
+- The game of bots above is no measure of them: at timescale 4 they cover less ground
+  than their speed says, which counts against them in movement. With its speeds
+  multiplied by what is missing, 1/0.957, the same game got 0.62, 0.64 and 0.68.
+- Other people's own recordings score as high in movement as bots of equal minutes alive
+  do, or higher. They crouch more often than this server's players, among other things.
+  They are shown to say how far people differ from people.
+- In turning, 0.52 comes from the kick of the weapon alone, which HLTV's angles hold and
+  play records do not. That is part of the last three rows, not of the first two.
 
 The score of today's bots is still open. It takes games at timescale 1:
 
@@ -1612,10 +1643,11 @@ count, and each row of the mean says:
   distance, spins and the first shot.
 
 The rows "watched by" are there only for maps whose people include spectators'
-recordings, and get no verdict, as nobody knows yet how much they vary. They need games
-at `--timescale 1`: others are scored too, but the report warns that they are not
-comparable with people. The weapon's kick alone gives 0.54 in "watched by turning",
-which the report says as well.
+recordings, and get no verdict: they say how far bots are from that server's regular
+players, and other people score as high in movement as bots do, or higher. Compare them
+only between games of about equal length. They need games at `--timescale 1`: others are
+scored too, but the report warns that they are not comparable with people. The weapon's
+kick alone gives 0.52 in "watched by turning", which the report says as well.
 
 Only `ok` meets the design's limit. `unclear` does not pass: it asks for more games.
 

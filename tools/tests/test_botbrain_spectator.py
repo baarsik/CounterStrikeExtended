@@ -393,6 +393,14 @@ class FileTest(SpectatorTest):
             self.assertAlmostEqual(self.score(self.compare(gaps=gaps)), 0.5, delta=0.03)
             self.assertGreater(self.score(self.compare(0.9, gaps)), 0.6)
 
+    def test_two_recordings_of_a_game_train_as_long_as_the_detector(self):
+        # Fewer steps miss uneven timing.
+        path = Way(constant(250.0), constant(45.0), constant(45.0), end=60.0)
+        rows = self.from_play(path.play(clock(PLAY_STEPS, 0.5, 60.0)))
+        with mock.patch.object(detect, 'fit_and_score', return_value=(np.zeros(1), np.ones(1))) as fit:
+            spectator.told_apart(rows, rows)
+        self.assertEqual([call.args[-1] for call in fit.call_args_list], [3000] * 3)
+
     def test_command_shows_which_way_the_rows_differ(self):
         def mean(text):
             return float(text.split("HLTV's rows less")[1].split('speed')[1].split()[0])
@@ -784,6 +792,18 @@ class WatchedTest(SpectatorTest):
         other.write_bytes(b'')
         self.refused(other.name)
 
+    def test_never_writes_over_the_given_list(self):
+        self.add(201, lives=1)
+        self.add(202, lives=1)
+        before = self.list.read_bytes()
+        link = self.folder / 'link.json'
+        link.symlink_to(self.list)
+        for out in (self.list, self.folder / 'watched' / '..' / 'people.json', link):
+            status, _, errors = self.make(out)
+            self.assertEqual(status, 1)
+            self.assertIn('is the given list', errors)
+            self.assertEqual(self.list.read_bytes(), before)
+
     def test_refuses_a_recording_given_twice(self):
         self.add(201, lives=1)
         self.add(16, lives=1)
@@ -844,6 +864,18 @@ class WatchedTest(SpectatorTest):
         self.assertAlmostEqual(scores['movement'], 0.5, delta=0.05)
         self.assertGreater(scores['turning'], 0.9)
 
+    def test_trains_for_fewer_steps_than_the_detector(self):
+        # At the detector's own number the network knows a game's few lives by heart.
+        rng = np.random.default_rng(1)
+        watched = spectator.Watched([self.seen(rng) for _ in range(2)])
+        with mock.patch.object(detect, 'fit_and_score', return_value=(np.zeros(1), np.ones(1))) as fit:
+            spectator.score_game(watched, self.seen(rng))
+            self.assertEqual([call.args[-1] for call in fit.call_args_list], [300] * 3)
+            fit.reset_mock()
+            spectator.score_game(watched, self.seen(rng), steps=7)
+        self.assertEqual([call.args[-1] for call in fit.call_args_list], [7] * 3)
+        self.assertEqual(detect.STEPS, 3000)
+
     def test_scores_play_records_against_recordings(self):
         for number in (201, 202, 203):
             self.add(number, lives=4, seconds=30.0)
@@ -853,7 +885,7 @@ class WatchedTest(SpectatorTest):
         game = self.write('game.bbplay', play_bytes(path.play(clock(PLAY_STEPS, 1.0, 60.0)), b'DE_Test'))
         elsewhere = self.write('elsewhere.bbplay', play_bytes(path.play(clock(PLAY_STEPS, 1.0, 60.0)), b'de_other'))
         lines, warnings = [], []
-        with mock.patch.object(detect, 'STEPS', 5):
+        with mock.patch.object(spectator, 'STEPS', 5):
             result = spectator.score_games(detect.read_people(self.out), [elsewhere, game], log=lines.append,
                                            warn=warnings.append)
             alone = spectator.score_game(spectator.load_watched(detect.read_people(self.out), 'de_test'),
