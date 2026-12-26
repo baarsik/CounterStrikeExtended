@@ -1250,9 +1250,6 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         track.ducking = false;
     };
 
-    // Callouts come this late, and for as long a bot's own sighting is better than a hit: it
-    // fires on where it just saw the enemy.
-    constexpr float CalloutSeconds = 0.5f;
     // Nearer than this the middle of the attacker's area can lie in quite another direction.
     constexpr float NearHitDistance = 300.0f;
 
@@ -1269,7 +1266,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         }
 
         Track &track = m_tracks[static_cast<std::size_t>(player.entity_index)];
-        if (track.team == enemyTeam && track.seen && !track.heard && time - track.seenTime <= CalloutSeconds) {
+        if (track.team == enemyTeam && track.seen && !track.heard && time - track.seenTime <= WallbangSeconds) {
             continue;
         }
 
@@ -1281,6 +1278,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
     // Players hear where their teammates see enemies, or hear them fire, by
     // the name of the place and a moment late; bots that knew only what they
     // saw themselves ignored their teammates' fights and deaths.
+    constexpr float CalloutSeconds = 0.5f;
     for (std::size_t index = 0; callouts != nullptr && index < callouts->size(); index++) {
         Callout callout = (*callouts)[index];
         if (callout.entity <= 0 || callout.entity >= TrackCount

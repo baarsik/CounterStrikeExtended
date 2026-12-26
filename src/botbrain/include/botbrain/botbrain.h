@@ -319,7 +319,7 @@ void bb_bot_forget(bb_bot *bot);
 // next decision it takes that enemy to have been heard then, where it stands if that is
 // nearer than 300 units and otherwise in the middle of its area, and notices it no sooner
 // for that. No other bot learns of it. It changes nothing for a bot with a
-// bb_skill::reaction of 0, about an enemy that the bot itself saw within the last half
+// bb_skill::reaction of 0, about an enemy that the bot itself saw within the last
 // second or sees and has noticed at the next decision, and before a bot's first decision
 // of a life. An entity that is no live enemy in the next decision's snapshot is ignored,
 // so is a null bot.

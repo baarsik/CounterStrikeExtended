@@ -282,6 +282,10 @@ bool BulletReaches(const World &world, const Vec3 &from, const Vec3 &to, int wea
 // crosshair at target.
 void AimTowards(const bb_player_state &player, const Vec3 &target, float &yaw, float &pitch);
 
+// For how long a bot fires at where it last saw an enemy. So long a hit by that enemy does
+// not replace what the bot saw.
+constexpr float WallbangSeconds = 1.0f;
+
 // Turns snapshots into features for one bot. It remembers what it saw: the
 // enemies it saw recently and the positions it estimates velocities from, so
 // one Observer must see every decision of one life, in order.

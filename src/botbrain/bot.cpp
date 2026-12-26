@@ -411,7 +411,6 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // reach, it starts to fire through the wall more often than the
         // model, which learned little of it, would. Not blinded, nor when it lost
         // it to smoke.
-        constexpr float WallbangSeconds = 1.0f;
         constexpr float WallbangAimDegrees = 2.5f;
         constexpr float WallbangFireOnset = 4.0f;
         const bool wallbang = lost && lostAge <= WallbangSeconds

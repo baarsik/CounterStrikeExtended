@@ -2561,11 +2561,10 @@ a bot with a `reaction` knows that enemy as one its team heard fire: in the midd
 not where it stands. Only nearer than 300 units, where that middle can lie in quite another
 direction, it knows where the enemy stands. It notices the enemy no sooner for it, and so does
 not fire sooner either, and its teammates learn nothing. For an enemy that the bot saw itself
-within the last half second, and at a `reaction` of 0, the call does nothing: a bot that is
-blinded in a fight, or whose enemy steps into cover, goes on firing that long at where it saw
-it. Later a hit is news, and the bot stops firing there, also through a wall. The server makes
-the call for shots and the knife, but not for grenades and the bomb, which do not show who
-threw or planted them.
+within the last second, and at a `reaction` of 0, the call does nothing: a bot that is blinded
+in a fight, or whose enemy steps into cover, goes on firing at where it saw it as if not hit.
+The server makes the call for shots and the knife, but not for grenades and the bomb, which do
+not show who threw or planted them.
 
 The library is not told of steps: an enemy that comes up behind a bot with a `reaction` without
 a shot stays unknown to its policy, unless a teammate calls it out. At 0 the policy sees such an

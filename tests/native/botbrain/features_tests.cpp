@@ -4637,29 +4637,36 @@ void TestHurtHoldsFire() {
     }
 }
 
-// A bot that loses the enemy it fights, blinded or as it steps into cover, goes on firing for half
-// a second, whether that enemy hits it or not.
+// A bot that loses the enemy it fights goes on firing, blinded for half a second and after one
+// in cover for a second, whether that enemy hits it or not. So it does when the enemy hides and
+// comes back hitting it, while it has yet to notice it again.
 void TestHurtFiresOn() {
-    constexpr int RecentSight = 16;
-    const auto fires = [](const std::vector<bb_player_state> &lost, bool hit) {
+    constexpr int BlindedFire = 16;
+    constexpr int CoverFire = 32;
+    constexpr int Decisions = 40;
+    constexpr int HiddenDecisions = 19;    // 0.6 s
+    const auto fires = [](const std::vector<bb_player_state> &lost, int lostDecisions, bool hit) {
         Shooter shooter(Reaction);
         CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+        const std::vector<bb_player_state> back = SceneWith(EnemyInView);
         int fired = 0;
-        for (int decision = 0; decision < RecentSight; decision++) {
-            if (hit) {
+        for (int decision = 0; decision < Decisions; decision++) {
+            const bool isBack = decision >= lostDecisions;
+            if (hit && (isBack || lostDecisions == Decisions)) {
                 bb_bot_hurt(shooter.bot, EnemyEntity);
             }
 
-            fired += shooter.Fires(lost) ? 1 : 0;
+            fired += shooter.Fires(isBack ? back : lost) ? 1 : 0;
         }
 
         return fired;
     };
     std::vector<bb_player_state> blinded = SceneWith(EnemyInView);
     blinded[0].flags |= BB_PLAYER_BLIND;
-    for (const std::vector<bb_player_state> &lost : { blinded, SceneWith(EnemyHidden) }) {
-        CHECK(fires(lost, false) == RecentSight);
-        CHECK(fires(lost, true) == RecentSight);
+    for (const bool hit : { false, true }) {
+        CHECK(fires(blinded, Decisions, hit) == BlindedFire);
+        CHECK(fires(SceneWith(EnemyHidden), Decisions, hit) == CoverFire);
+        CHECK(fires(SceneWith(EnemyHidden), HiddenDecisions, hit) == Decisions);
     }
 }
 
@@ -4709,8 +4716,8 @@ void TestHurtKnows() {
     CHECK(hurt.See(SceneWith(EnemyInView)) == unhurt.See(SceneWith(EnemyInView)));
     CHECK(KnowsJust(hurt.Known(), true, false, hurt.time, EnemyInView));
 
-    // For half a second out of sight what the bot saw itself is better than a hit, then a hit is news.
-    constexpr int RecentSight = 16;
+    // For a second out of sight what the bot saw itself is better than a hit, then a hit is news.
+    constexpr int RecentSight = 32;
     const float noticed = hurt.time;
     for (int decision = 0; decision < RecentSight; decision++) {
         hurt.observer.Hurt(EnemyEntity);
