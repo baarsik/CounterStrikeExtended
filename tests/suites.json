@@ -522,7 +522,8 @@
     },
     "windows": {
       "define": {
-        "CSE_GPU_SDL_RUNTIME": "{sdl_runtime}"
+        "CSE_GPU_SDL_RUNTIME": "{sdl_runtime}",
+        "CSE_GPU_TEST_DRIVERS": "warp"
       }
     }
   },
@@ -1782,6 +1783,11 @@
     "env": {
       "SDL_VIDEO_DRIVER": null,
       "SDL_VIDEODRIVER": null
+    },
+    "windows": {
+      "exclude_tests": {
+        "vgui-backdrop-real-gl": "Compares exact pixels and object rules with the display driver, and virtual machines have different ones."
+      }
     }
   },
   "native/vgui_font_services": {
