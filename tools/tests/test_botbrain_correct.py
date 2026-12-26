@@ -1,5 +1,6 @@
 """Check the correction of finished models on made-up ones, also as the server reads them."""
 from contextlib import redirect_stderr, redirect_stdout
+import errno
 import io
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import botbrain_correct as correction
@@ -203,6 +205,28 @@ class CorrectTest(unittest.TestCase):
         self.output.unlink()
         self.run_tool()
         self.assertEqual(self.model.read_bytes(), before)
+
+    def test_a_write_that_fails_leaves_no_file(self):
+        for failure in (OSError(errno.ENOSPC, 'No space left on device'), KeyboardInterrupt()):
+            class FullDisk(io.FileIO):
+                def write(self, data):
+                    super().write(data[:len(data) // 2])
+                    raise failure
+
+            with mock.patch.object(correction, 'open', FullDisk, create=True), redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises((SystemExit, KeyboardInterrupt)) as raised:
+                    correction.main([str(self.model), str(self.output)])
+            if isinstance(failure, OSError):
+                self.assertNotEqual(raised.exception.code, 0)
+                self.assertIn('No space left', errors.getvalue())
+            self.assertFalse(self.output.exists())
+        # A file that was there before is not what failed.
+        self.output.write_bytes(b'mine')
+        self.fail_tool(self.model, self.output)
+        self.assertEqual(self.output.read_bytes(), b'mine')
+        self.output.unlink()
+        self.run_tool()
 
     def test_broken_models_write_nothing(self):
         self.model.write_bytes(self.model.read_bytes()[:-4])

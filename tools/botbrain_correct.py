@@ -91,8 +91,13 @@ def main(argv=None):
                      + ('it ignores unknown weapons already' if args.ignore else
                         'its flags were corrected already or belong to slots whose rifle is ignored'))
     try:
-        with open(args.output, 'xb') as stream:
-            stream.write(data)
+        stream = open(args.output, 'xb')
+        try:
+            with stream:
+                stream.write(data)
+        except BaseException:
+            Path(args.output).unlink()  # Half a model.
+            raise
     except OSError as error:
         parser.error(str(error))
     for result, flags in outcome.items():

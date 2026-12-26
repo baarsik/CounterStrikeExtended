@@ -2286,6 +2286,15 @@ python3 tools/botbrain_train.py --balance-maps --same-map de_cpl_mill=de_clan1_m
   map under one name. `--same-map` joins two other names of one map; it may be
   repeated, and a name that no training or validation file has is an error.
 
+Three runs were compared by the loss without the previous decision, on 155
+held-out matches and on 15 of de_cpl_strike, which none was trained on. Against
+the old maps alone, all maps (480 h for 451) cost nothing on the shipped maps
+(-0.14 to 0.00 %) and gained 0.8 % +- 0.3 on de_cpl_strike, part of it perhaps
+practice without a threat map, which that map lacks. Weighing small maps more
+did not help: on de_cpl_strike 0.6 % +- 0.3 worse than all maps as they are.
+This is one seed; a second is running.
+Second seed: shipped maps _open_, de_cpl_strike _open_.
+
 A non-finite loss stops training with an error. Features that never change in
 training get scale 0, so values the training set never showed cannot push a
 model around.
@@ -2305,8 +2314,8 @@ The flags `weapon0` of the other players, "weapon not known", are ignored by nam
 however often they are set, and the trainer prints their training rows. In
 recordings they mark some enemies in plain sight, about 4,400 rows of 480 hours
 for the first enemy. In games they mark enemies that a teammate called out: the
-first enemy in 19 % of a bot's decisions, one of the others in 9 %. What a model
-learns from the one is noise for the other.
+first enemy in about 18 % of a bot's decisions, one of the others in about 7 %.
+What a model learns from the one is noise for the other.
 
 Ignoring the flag is not enough: a model has learned that every enemy it remembers
 has some weapon, and none at all is new to it. So always correct a trained model
