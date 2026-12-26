@@ -80,11 +80,14 @@ constexpr int kNoBuffers = ENOBUFS;
 constexpr int kConnectionRefused = ECONNREFUSED;
 constexpr int kConnectionReset = ECONNRESET;
 #endif
-#if defined(__APPLE__) && !defined(CSE_NETWORK_NON_APPLE_CONTROL)
-constexpr bool kAppleReachability = true;
+// Every error a lost connection, a sleeping computer, a network change or a firewall gives a datagram.
+constexpr int kOutageErrors[] = {
+#if defined(_WIN32)
+    WSAENETDOWN, WSAENETUNREACH, WSAENETRESET, WSAEHOSTDOWN, WSAEHOSTUNREACH, WSAETIMEDOUT, WSAEACCES,
 #else
-constexpr bool kAppleReachability = false;
+    ENETDOWN, ENETUNREACH, ENETRESET, EHOSTDOWN, EHOSTUNREACH, ETIMEDOUT, EACCES, EPERM,
 #endif
+};
 
 netadr_t Destination() {
     netadr_t destination{};
@@ -122,10 +125,6 @@ void RequireFatal(int error, const char* description) {
 }
 
 void Reachability(int error) {
-    if (!kAppleReachability) {
-        RequireFatal(error, "non-Apple reachability remains fatal");
-        return;
-    }
     ResetSend(error);
     Send();
     Require(io.sendCalls == 1 && api.diagnostics.size() == 1 && api.debugDiagnosticCalls == 0,
@@ -134,8 +133,8 @@ void Reachability(int error) {
         "visible reachability diagnostic identifies the failed destination");
     Require(api.diagnostics[0].find(std::to_string(error)) != std::string::npos,
         "reachability diagnostic identifies numeric errno");
-    Require(api.diagnostics[0].find(std::strerror(error)) != std::string::npos,
-        "reachability diagnostic retains native error text despite diagnostic errno clobber");
+    Require(api.diagnostics[0].find(NET_ErrorString(error)) != std::string::npos,
+        "reachability diagnostic retains native error text");
     io.forceSend = false;
     Send();
     Require(io.sendCalls == 2 && io.sent.size() == 2 && io.sent[1] == std::vector<byte>(std::begin(kRequest), std::end(kRequest)),
@@ -144,10 +143,6 @@ void Reachability(int error) {
 }
 
 void Diagnostics() {
-    if (!kAppleReachability) {
-        RequireFatal(kHostUnreachable, "non-Apple diagnostic control retains fatal behavior");
-        return;
-    }
     ResetSend(kHostUnreachable);
     fixtureClock = 0;
     Send();
@@ -166,6 +161,7 @@ void Diagnostics() {
 }
 
 void Errors() {
+    constexpr double kPastDiagnosticInterval = 2.0;
     RequireFatal(kBadDescriptor, "invalid socket must remain fatal");
     RequireFatal(kInvalidArgument, "invalid argument must remain fatal");
     for (int error : {kWouldBlock, kConnectionRefused, kConnectionReset}) {
@@ -184,15 +180,18 @@ void Errors() {
     Send(broadcast);
     Require(api.diagnostics.empty() && io.sentAddress.sin_addr.s_addr == INADDR_BROADCAST,
         "broadcast address-unavailable remains silently ignored");
-    for (int error : {kHostUnreachable, kNetworkUnreachable}) {
+    for (int error : kOutageErrors) {
         ResetSend(error);
-        bool fatal = false;
-        try {
-            Send(broadcast);
-        } catch (const std::runtime_error&) {
-            fatal = true;
-        }
-        Require(fatal && io.sendCalls == 1, "broadcast unreachable errors retain their original fatal behavior");
+        fixtureClock += kPastDiagnosticInterval;
+        Send();
+        Send();
+        Require(io.sendCalls == 2 && api.diagnostics.size() == 1, "a network outage reports once and does not end the game");
+        ResetSend(error);
+        fixtureClock += kPastDiagnosticInterval;
+        Send(broadcast);
+        Require(io.sendCalls == 1 && api.diagnostics.size() == 1
+            && api.diagnostics[0].find("broadcast") != std::string::npos,
+            "a network outage does not end the game during a local server search");
     }
     for (int error : {kHostUnreachable, kNetworkUnreachable, kBadDescriptor, kInvalidArgument}) {
         ResetSend(error);
@@ -273,8 +272,7 @@ void Tick(double time) {
 }
 
 void Resend(int error, bool laterSuccess) {
-    // Non-Apple controls exercise the same retained retry owner with its existing ignored errno.
-    StartResend(kAppleReachability ? error : kWouldBlock);
+    StartResend(error);
     Tick(0);
     Require(cls.state == ca_connecting && cls.connect_retry == 1 && io.sendCalls == 1,
         "failed first challenge remains in the existing connecting state");
@@ -410,6 +408,6 @@ int main(int argc, const char** argv) {
         std::fprintf(stderr, "FAILED: unexpected actual Sys_Error: %s\n", failure.what());
         return EXIT_FAILURE;
     }
-    std::printf("actual_send_owner_passed=1 apple_reachability=%d\n", kAppleReachability);
+    std::puts("actual_send_owner_passed=1");
     return EXIT_SUCCESS;
 }

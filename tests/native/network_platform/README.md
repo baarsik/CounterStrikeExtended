@@ -37,23 +37,19 @@ asserts their distinct connection-state and disconnection results. These returni
 seams avoid a fixture-only unreachable-code diagnostic in optimized MSVC builds.
 Normal disconnect is observed after the real resend owner resets its state.
 
-The complete Mac suite has 28 tests. Apple unicast `EHOSTUNREACH`/`ENETUNREACH`
-return without immediate retry, report numeric errno/native text/destination on
-the visible console at most once per second, and permit a later successful send
-with identical bytes. Persistent failure and a later successful send without a
-reply both stop at the existing four attempts and normal 24-second timeout at
-default settings. Lower/upper resend clamps, connected-state stop, programming
-errors, dedicated diagnostics, broadcast success/error behavior, closed sockets,
-real loopback storage, split bytes/failure and FakeIP delegation are preserved.
-The broadcast reachability errors retain their original fatal behavior; the
-repair is scoped to the actual unicast startup failure.
+The complete Mac suite has 18 tests. On every platform, the errors of a network
+outage (network or host down or unreachable, reset, timed out, or refused by a
+firewall) return without immediate retry, report the error number, its text and
+the destination on the visible console at most once per second, and permit a later
+successful send with identical bytes. Broadcasts behave the same. Persistent
+failure and a later successful send without a reply both stop at the existing four
+attempts and normal 24-second timeout at default settings. Lower/upper resend
+clamps, connected-state stop, programming errors, dedicated diagnostics, broadcast
+success, closed sockets, real loopback storage, split bytes/failure and FakeIP
+delegation are preserved. Errors that mean a programming mistake, such as an
+invalid socket, stay fatal.
 
-Ten additional Mac controls temporarily deselect `__APPLE__` only while including
-the exact extracted transport owner, after the real Darwin SDK headers have been
-loaded. They prove unchanged non-Apple branch selection/behavior in this fixture;
-they are not a Linux compiler/runtime claim. Windows runs the send scenarios
-under both retained socket policies and continues to expect unreachable errors
-to be fatal. Fresh Windows execution remains a separate controller-owned gate.
+Windows runs the same send scenarios under both retained socket policies.
 No test initializes Steam, opens a UDP socket, changes network permissions or
 proves OS delivery/LaunchServices acceptance.
 

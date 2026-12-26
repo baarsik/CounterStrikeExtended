@@ -76,6 +76,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/interface.cpp"
   "${CSE_SDK_DIR}/engine/ipratelimit.cpp"
   "${CSE_SDK_DIR}/engine/ipratelimitWrapper.cpp"
+  "${CSE_SDK_DIR}/engine/key_binding_commands.h"
   "${CSE_SDK_DIR}/engine/keys.cpp"
   "${CSE_SDK_DIR}/engine/KeyValues.cpp"
   "${CSE_SDK_DIR}/engine/LoadBlob.cpp"

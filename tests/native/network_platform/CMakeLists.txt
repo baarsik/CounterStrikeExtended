@@ -84,12 +84,3 @@ if(NOT WIN32)
     network_target(network_loopback_probe loopback_probe.cpp POSIX)
     # Deliberately no CTest entry: socket execution requires explicit fixture authorization.
 endif()
-
-if(APPLE)
-    network_target(network_send_non_apple send_tests.cpp POSIX)
-    target_compile_definitions(network_send_non_apple PRIVATE CSE_NETWORK_NON_APPLE_CONTROL=1)
-    foreach(scenario host-unreachable network-unreachable errors packet resend-host resend-network exhaust-host exhaust-network resend-timing resend-unexpected-paths)
-        add_test(NAME send_${scenario}_non_apple COMMAND network_send_non_apple ${scenario})
-        set_tests_properties(send_${scenario}_non_apple PROPERTIES TIMEOUT 10)
-    endforeach()
-endif()
