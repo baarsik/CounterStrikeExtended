@@ -15,6 +15,7 @@ holds what the others need: input paths, commands, or the reason why one cannot 
 import argparse
 import contextlib
 import json
+import math
 import os
 import platform as host_platform
 import re
@@ -474,9 +475,14 @@ def remove(path):
         path.unlink()
 
 
+def parallel_suites(settings, processors):
+    # A fuzzer uses one processor for most of its time, a suite as many as it has compile jobs.
+    return processors if settings.fuzz else math.ceil(processors / settings.jobs)
+
+
 def run_suites(suites, settings, report=lambda result: None):
     results = []
-    with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // settings.jobs)) as pool:
+    with ThreadPoolExecutor(max_workers=parallel_suites(settings, os.cpu_count() or 1)) as pool:
         for future in as_completed([pool.submit(run_suite, settings, suite) for suite in suites]):
             results.append(future.result())
             report(results[-1])

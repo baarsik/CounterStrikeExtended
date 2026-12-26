@@ -113,6 +113,13 @@ class SuiteListTests(unittest.TestCase):
         result = self.run_all({'native/tool': {'commands': [['{python}', '{suite}/run.py']], 'timeout': 1}})
         self.assertIn('1 seconds', result['native/tool'].detail)
 
+    def test_every_processor_is_used(self):
+        settings = runner.Settings(root=self.root, platform='macos', architecture='arm64', output=self.root,
+                                   build=self.root, jobs=2)
+        self.assertEqual([runner.parallel_suites(settings, count) for count in (1, 3, 4)], [1, 2, 2])
+        settings.fuzz = 60
+        self.assertEqual(runner.parallel_suites(settings, 3), 3)
+
     def test_commands_get_their_own_player_directory(self):
         self.script('native/tool', 'import os\nassert os.path.isdir(os.environ["CSE_USER_DATA_DIR"])\n'
                                    'assert "SDL_AUDIO_DRIVER" not in os.environ\n')
