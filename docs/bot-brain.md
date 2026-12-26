@@ -2531,8 +2531,14 @@ the old maps alone, all maps (480 h for 451) cost nothing on the shipped maps
 (-0.14 to 0.00 %) and gained 0.8 % +- 0.3 on de_cpl_strike, part of it perhaps
 practice without a threat map, which that map lacks. Weighing small maps more
 did not help: on de_cpl_strike 0.6 % +- 0.3 worse than all maps as they are.
-This is one seed; a second is running.
-Second seed: shipped maps _open_, de_cpl_strike _open_.
+
+The first two runs were trained again with a second seed. On de_cpl_strike, the
+map neither saw, more maps helped again: by 0.6 % +- 0.4, and by 0.7 % +- 0.3 over
+both seeds. That is more than the seeds of one run differ (0.2 % at most), but
+under the 1 % set beforehand as a difference that counts. On the shipped maps they
+cost nothing with the second seed either, -0.10 to -0.02 %. That leaves out one
+recording of de_dust2, with which that map is 1.2 % +- 2.5 worse: about a second of
+it, five enemies crouch-jumping close by, gives losses of up to 10,000 a row.
 
 A non-finite loss stops training with an error. Features that never change in
 training get scale 0, so values the training set never showed cannot push a
