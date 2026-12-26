@@ -1481,16 +1481,21 @@ For ZBot's own play run with `--set bot_brain=0`, and report with `--zbot` in pl
 `--people`. The table then has only plants, defusals, kills and rounds won, a game is
 refused only when it is unfinished or shorter than asked, and a row is `worse` when it
 changed by more than its spread either way. ZBot plays at its easiest then, as the tool
-leaves `bot_difficulty` at 0.
+leaves `bot_difficulty` at 0; `--set bot_brain=0 bot_difficulty=3` has it play at Expert.
 
 #### The baseline
 
 Today's learned bot, measured in December 2026. Changes to the bots are compared with
 run A. Run B is the same again, with nothing changed, and shows how well a measurement
-repeats. ZBot played on the same server folder with `bot_brain 0`, at its easiest:
-`bot_difficulty` was at its default, 0, for every set, so that all bots had profiles named
-Easy or Fair. The tool records it only when `--set` names it, and a report then says that
-the sets differ: `bot_difficulty 3 against not set`. Leave it at 0 to compare with these.
+repeats. ZBot played two sets on the same server folder with `bot_brain 0`:
+
+- **at its easiest**, `bot_difficulty 0`, the default. Runs A and B had it too, so in all
+  three sets every bot had a profile named Easy or Fair;
+- **at Expert**, `bot_difficulty 3`, with profiles named Expert or Elite.
+
+The tool records `bot_difficulty` only when `--set` names it, and a report then says that
+the sets differ: `bot_difficulty 3 against not set`. Leave it at 0 to compare learned bots
+with runs A and B.
 
 The learned bot's policy does not read `bot_difficulty`, but the bot is not independent
 of it. The setting picks its ZBot profile, which names the [weapon](#weapons) it prefers
@@ -1500,9 +1505,9 @@ fights or when it last saw one. How much this matters was not measured.
 | Setup | |
 |---|---|
 | Commit | `533bae23` for the game module and the tool, `0702881d` for the engine |
-| Settings | the tool's own: ten bots, `bot_brain 2`, 3 s of freeze time, rounds of 2 minutes, no submachine guns, shotguns or machine guns, `-timescale 4`; `bot_difficulty` 0, its default |
-| Games | 20 minutes each; 7 on each of de_dust2, de_inferno, de_nuke and de_train, 20 on cs_italy (ZBot 7) |
-| Folders | `baseline-a`, `baseline-b` and `zbot` in `~/BotBrainData/measure` |
+| Settings | the tool's own: ten bots, `bot_brain 2`, 3 s of freeze time, rounds of 2 minutes, no submachine guns, shotguns or machine guns, `-timescale 4`; `bot_difficulty` 0, its default, but 3 for ZBot at Expert |
+| Games | 20 minutes each; 7 on each of de_dust2, de_inferno, de_nuke and de_train, 20 on cs_italy (ZBot 7 in either set) |
+| Folders | `baseline-a`, `baseline-b`, `zbot` (at its easiest) and `zbot-expert` in `~/BotBrainData/measure` |
 | `dlls/mp.dylib` | `34a063079844e62ff728728477f1b1118692d7920bcffa3d4445d1dd3016b7d5` |
 | `botbrain/policy.bbmodel` | `d7c48bd78883cfcbd4d20ee7d60106acfc5cd9d3aad3cb922f1c1470f3e5480a` |
 | `botbrain/coordinator.bbteam` | `d2ebfcab70a8c36a29c7920404b230c7a8437a1ac4bccabcfcef179f1354cd68` |
@@ -1518,34 +1523,35 @@ cs_italy ships without a `.nav`. ZBot's own analysis made this one, which is kep
 
 Means over the maps, the hostages' rows over cs_italy alone:
 
-| Row | Run A | Run B | B less A | ZBot at its easiest |
-|---|---|---|---|---|
-| Told by movement | 0.696 ± 0.006 | 0.700 ± 0.006 | +0.005 ± 0.008 | |
-| Told by turning | 0.771 ± 0.005 | 0.768 ± 0.004 | -0.003 ± 0.006 | |
-| Told by everything | 0.826 ± 0.006 | 0.823 ± 0.006 | -0.003 ± 0.008 | |
-| Bombs planted a round | 0.375 ± 0.038 | 0.339 ± 0.052 | -0.037 ± 0.064 | 0.703 ± 0.049 |
-| Bombs defused a plant | 0.306 ± 0.074 | 0.392 ± 0.081 | +0.086 ± 0.109 | 0.256 ± 0.064 |
-| Rounds out of time | 3.5 ± 1.7 % | 3.6 ± 1.6 % | +0.1 ± 2.4 % | |
-| Hostages touched a round | 0.611 ± 0.141 | 0.588 ± 0.129 | -0.023 ± 0.191 | |
-| Hostages rescued a round | 0.164 ± 0.086 | 0.165 ± 0.071 | +0.000 ± 0.112 | |
-| Seconds stuck a bot-minute | 3.22 ± 0.23 | 3.31 ± 0.27 | +0.10 ± 0.36 | |
-| Kills by CTs a round | 3.38 ± 0.16 | 3.47 ± 0.17 | +0.09 ± 0.23 | 2.84 ± 0.28 |
-| Kills by terrorists a round | 3.17 ± 0.17 | 3.04 ± 0.18 | -0.13 ± 0.24 | 3.61 ± 0.24 |
-| Rounds won by CTs | 52.6 ± 5.1 % | 53.1 ± 5.1 % | +0.5 ± 7.2 % | 36.7 ± 7.6 % |
-| Rounds won by terrorists | 45.6 ± 5.1 % | 43.1 ± 5.0 % | -2.5 ± 7.1 % | 58.9 ± 8.0 % |
-| Server CPU, ms a game second | 64.3 ± 1.0 | | | |
-| Time standing | 22.3 ± 0.5 % | 22.3 ± 0.6 % | +0.0 ± 0.8 % | |
-| Units walked a living minute | 7925 ± 79 | 7930 ± 96 | +5 ± 124 | |
-| Spins a bot-hour | 2.66 ± 0.89 | 2.36 ± 0.54 | -0.30 ± 1.04 | |
-| First sight to first shot, s | 0.127 ± 0.006 | 0.116 ± 0.007 | -0.011 ± 0.009 | |
+| Row | Run A | Run B | B less A | ZBot at its easiest | ZBot at Expert |
+|---|---|---|---|---|---|
+| Told by movement | 0.696 ± 0.006 | 0.700 ± 0.006 | +0.005 ± 0.008 | | |
+| Told by turning | 0.771 ± 0.005 | 0.768 ± 0.004 | -0.003 ± 0.006 | | |
+| Told by everything | 0.826 ± 0.006 | 0.823 ± 0.006 | -0.003 ± 0.008 | | |
+| Bombs planted a round | 0.375 ± 0.038 | 0.339 ± 0.052 | -0.037 ± 0.064 | 0.703 ± 0.049 | 0.672 ± 0.054 |
+| Bombs defused a plant | 0.306 ± 0.074 | 0.392 ± 0.081 | +0.086 ± 0.109 | 0.256 ± 0.064 | 0.107 ± 0.048 |
+| Rounds out of time | 3.5 ± 1.7 % | 3.6 ± 1.6 % | +0.1 ± 2.4 % | | |
+| Hostages touched a round | 0.611 ± 0.141 | 0.588 ± 0.129 | -0.023 ± 0.191 | | |
+| Hostages rescued a round | 0.164 ± 0.086 | 0.165 ± 0.071 | +0.000 ± 0.112 | | |
+| Seconds stuck a bot-minute | 3.22 ± 0.23 | 3.31 ± 0.27 | +0.10 ± 0.36 | | |
+| Kills by CTs a round | 3.38 ± 0.16 | 3.47 ± 0.17 | +0.09 ± 0.23 | 2.84 ± 0.28 | 2.92 ± 0.21 |
+| Kills by terrorists a round | 3.17 ± 0.17 | 3.04 ± 0.18 | -0.13 ± 0.24 | 3.61 ± 0.24 | 4.06 ± 0.16 |
+| Rounds won by CTs | 52.6 ± 5.1 % | 53.1 ± 5.1 % | +0.5 ± 7.2 % | 36.7 ± 7.6 % | 27.5 ± 7.3 % |
+| Rounds won by terrorists | 45.6 ± 5.1 % | 43.1 ± 5.0 % | -2.5 ± 7.1 % | 58.9 ± 8.0 % | 69.5 ± 7.2 % |
+| Server CPU, ms a game second | 64.3 ± 1.0 | | | | |
+| Time standing | 22.3 ± 0.5 % | 22.3 ± 0.6 % | +0.0 ± 0.8 % | | |
+| Units walked a living minute | 7925 ± 79 | 7930 ± 96 | +5 ± 124 | | |
+| Spins a bot-hour | 2.66 ± 0.89 | 2.36 ± 0.54 | -0.30 ± 1.04 | | |
+| First sight to first shot, s | 0.127 ± 0.006 | 0.116 ± 0.007 | -0.011 ± 0.009 | | |
 
 The detector's rows cover de_dust2, de_inferno and de_nuke, as there are no people of
 de_train in the list. Movement alone scores 0.679, 0.718 and 0.689 there in run A, turning
 0.805, 0.806 and 0.702.
 
 For ZBot the report prints only plants, defusals, kills and rounds won, although its logs
-tell more. Counted from those of its seven games on cs_italy in the same way, ZBot at its
-easiest touched 2.48 ± 0.31 hostages a round and rescued 0.126 ± 0.181.
+tell more. Counted in the same way from those of its seven games on cs_italy in each set,
+ZBot touched 2.48 ± 0.31 hostages a round and rescued 0.126 ± 0.181 at its easiest, and
+touched 1.66 ± 0.26 and rescued 0.058 ± 0.080 at Expert.
 
 How to read it:
 
@@ -1562,11 +1568,16 @@ How to read it:
   and made it 12 per cent dearer. It depends on the machine and its load, so the table's
   verdict on it counts for nothing by itself: to judge a change, let the old and the new
   build play alternately on an otherwise idle machine.
+- **Not how strong bots are:** in every set both teams have the same bots. Kills and rounds
+  won show how the sides balance, so more of them for one side do not mean better bots, and
+  nothing here says how hard a level is for a person to beat.
 
 Where today's bot is weak:
 
-- It plants 0.375 bombs a round, about half as often as ZBot at its easiest with 0.703.
-- It touches 0.611 hostages a round, about a quarter of the 2.48 of ZBot at its easiest.
+- It plants 0.375 ± 0.038 bombs a round, little more than half as many as ZBot at either
+  setting: 0.703 ± 0.049 at its easiest and 0.672 ± 0.054 at Expert.
+- It touches 0.611 ± 0.141 hostages a round, ZBot 2.48 ± 0.31 at its easiest and
+  1.66 ± 0.26 at Expert. Rescues show no such gap.
 - It is stuck for 3.2 s of every minute it lives.
 - It covers about 4 per cent less ground than its speed says, at every timescale tried
   (1 and 4): its command clock runs slow, as the game drops the fraction of a millisecond
