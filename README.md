@@ -162,6 +162,12 @@ description.
 - Movement no longer freezes when high FPS and latency fill the prediction
   history. Landing slowdown, steep-ramp steps, crosshair recovery and scripted
   cameras no longer depend on frame rate ([#47](https://github.com/baarsik/CounterStrikeExtended/pull/47)).
+- Movement commands no longer wait for the next packet at common frame rates
+  ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
+- Slow mouse movement turns the view equally far to the left and to the right
+  ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
+- The legs of a player who turns on the spot stop where the server poses them,
+  at any frame rate ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
 - Players restricted by ReGameDLL plugins are no longer predicted into duck,
   jump or ladder movement and snapped back ([#63](https://github.com/baarsik/CounterStrikeExtended/pull/63)).
 - Zero-duration screen fades hold at full alpha, and interpolation handles short

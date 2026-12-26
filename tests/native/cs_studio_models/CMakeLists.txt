@@ -42,6 +42,6 @@ endif()
 enable_testing()
 foreach(scenario IN ITEMS valid full-size bone-count bone-name controller-count controller-reference motion-bone
         parent sequence-group group-file no-sequences frame-rate previous-sequence attachment-bone attachment-count
-        weapon-attachments weapon-missing weapon-type player-type)
+        weapon-attachments weapon-missing weapon-type player-type standing-turn)
     add_test(NAME cs-studio-models-${scenario} COMMAND cs_studio_models ${scenario})
 endforeach()
