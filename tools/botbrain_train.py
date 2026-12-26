@@ -62,6 +62,14 @@ OUTPUT_COUNT = OUTPUT_BUTTONS + BUTTON_COUNT
 # learned anything. The floor keeps rarely changing ones bounded at runtime.
 CONSTANT_FEATURE_STD = 1e-6
 MIN_FEATURE_STD = 0.1
+# A flag, a feature that is only ever 0 or 1, is ignored as well when it is set
+# in fewer training rows or recordings than this. Its weights would follow a
+# few moments of one or two players while its scale is the full one: a pistol
+# held in about 130 rows of two recordings got weights that raised the loss of
+# another recording from 2.9 to 70, and a bot that picked it up would have acted
+# at random. 1000 rows are half a minute of play.
+RARE_FLAG_ROWS = 1000
+RARE_FLAG_FILES = 3
 # Fewer files than this cannot be split by file without starving one side.
 MIN_FILES_FOR_FILE_SPLIT = 5
 # Samples are read in contiguous blocks, and shuffled within a buffer of
@@ -74,6 +82,34 @@ SHUFFLE_BLOCKS = 32
 MAX_MAP_RATE = 4.0
 SECONDS_PER_HOUR = 3600.0
 LOSS_PARTS = ('yaw', 'pitch', 'keys', 'flags')
+
+
+def feature_names():
+    """The features' names in order, as FeatureName in src/botbrain/features.cpp gives them."""
+    def group(prefix, names):
+        return [f'{prefix}.{name}' for name in names.split()]
+
+    way = 'known distance way_fwd way_left way_up goal_fwd goal_left goal_up'
+    names = group('self', 'vel_fwd vel_left vel_up speed on_ground ducking on_ladder in_water health armor '
+                          'team_t team_ct')
+    names += [f'self.weapon{weapon}' for weapon in range(31)]
+    names += group('self', 'clip clip_unknown pitch yaw_sin yaw_cos punch_pitch punch_yaw map_x map_y map_z')
+    names += group('round', 'bomb_planted time_left')
+    names += group('previous', 'known gap yaw_rate pitch_rate forward side walk attack attack2 jump duck reload use '
+                               'hold_forward hold_side hold_attack hold_duck hold_turn')
+    names += [f'ray.{height}{ray}' for height in ('eye', 'waist') for ray in range(16)]
+    names += ['ray.ground', 'ray.ceiling', *(f'ray.drop{ray}' for ray in range(8)), 'nav.on_area']
+    for goal in range(4):
+        names += group(f'goal{goal}', way)
+    names += group('intent', 'in_region ' + way)
+    for slot in [f'enemy{index}' for index in range(5)] + [f'mate{index}' for index in range(4)]:
+        names += group(slot, 'present visible in_view age fwd left up distance aim_yaw aim_pitch fine_yaw fine_pitch '
+                             'vel_fwd vel_left vel_up facing_cos facing_sin ducking')
+        names += [f'{slot}.weapon{category}' for category in range(10)]
+    names.append('threat.rate')
+    for place in range(3):
+        names += group(f'threat{place}', 'share aim_yaw aim_pitch fine_yaw fine_pitch distance height in_sight')
+    return names
 
 
 def sample_dtype(feature_count):
@@ -407,18 +443,49 @@ class Standardizer:
         self.scale = scale.astype(np.float32)
 
     @classmethod
-    def fit(cls, files, blocks):
+    def fit(cls, files, blocks, log=print):
+        """The mean and spread of the features over the blocks. Features that
+        never change and rare flags get scale 0, which ignores them; their names
+        are logged. A model that is trained further keeps the scales it has."""
         total = np.zeros(FEATURE_COUNT, np.float64)
         squares = np.zeros(FEATURE_COUNT, np.float64)
         count = 0
+        # Batches come in the blocks' order, so a row's place tells its file.
+        ends = np.cumsum([stop - start for _, start, stop in blocks])
+        owners = np.array([index for index, _, _ in blocks])
+        flags = np.arange(FEATURE_COUNT)
+        rows = np.zeros(FEATURE_COUNT, np.int64)
+        holders = np.zeros((len(files), FEATURE_COUNT), bool)
         for features, _ in batches(files, blocks, BLOCK_ROWS):
             values = features.astype(np.float64)
             total += values.sum(axis=0)
             squares += (values * values).sum(axis=0)
+            candidates = values[:, flags]
+            is_set = candidates == 1.0
+            still = (is_set | (candidates == 0.0)).all(axis=0)
+            flags, is_set = flags[still], is_set[:, still]
+            rows[flags] += is_set.sum(axis=0)
+            owner = owners[np.searchsorted(ends, np.arange(count, count + len(values)), side='right')]
+            for index in np.unique(owner):
+                holders[index, flags] |= is_set[owner == index].any(axis=0)
             count += len(values)
         mean = total / count
         std = np.sqrt(np.maximum(squares / count - mean * mean, 0.0))
-        return cls(mean, np.where(std < CONSTANT_FEATURE_STD, 0.0, 1.0 / np.maximum(std, MIN_FEATURE_STD)))
+        scale = np.where(std < CONSTANT_FEATURE_STD, 0.0, 1.0 / np.maximum(std, MIN_FEATURE_STD))
+
+        recordings = holders.sum(axis=0)
+        never = flags[rows[flags] == 0]
+        rare = flags[(rows[flags] > 0) & ((rows[flags] < RARE_FLAG_ROWS) | (recordings[flags] < RARE_FLAG_FILES))]
+        scale[rare] = 0.0
+        names = feature_names()
+        if len(never):
+            log(f'always 0 in training, so ignored: {", ".join(names[feature] for feature in never)}')
+        if len(rare):
+            log(f'flags ignored, set in fewer than {RARE_FLAG_ROWS} training rows '
+                f'or {RARE_FLAG_FILES} training recordings:')
+        for feature in rare:
+            log(f'  {names[feature]}: {rows[feature]} rows, {recordings[feature]} recordings')
+        return cls(mean, scale)
 
     def __call__(self, features):
         return (features.astype(np.float32) - self.mean) * self.scale
@@ -482,7 +549,7 @@ def train(files, hidden, epochs, batch, learning_rate, validation, previous_drop
     log(f'{train_count} training and {block_rows(held_blocks)} validation samples from {len(files)} file(s)')
     draws = balance_blocks(files, train_blocks, same_maps, log) if balance_maps else None
 
-    standardize = Standardizer.fit(files, train_blocks)
+    standardize = Standardizer.fit(files, train_blocks, log)
     network = Network([FEATURE_COUNT, *hidden, OUTPUT_COUNT], rng)
     prior = prior_network(files, train_blocks, rng)
     network.biases[-1] = prior.biases[0].copy()

@@ -2034,6 +2034,11 @@ Known gaps between demos and the server:
   see.
 - The bomb counts as planted until the next round in demos, also after a
   defuse; a demo started after a plant does not know of it.
+- In demos of network protocols 45 and 46 `round.bomb_planted` is almost always
+  0: their `BombDrop` message has no byte that tells a plant from a dropped
+  bomb. Every plant also comes as a text and a radio message, which the
+  converter does not read yet. Setting the flag to 0 where the bomb was down
+  raised the shipped policy's loss by 0.1 per cent.
 - For what a bot sees, doors are always closed and breakables intact, also
   after one broke, and sounds are not observed but for the gunfire a team notes.
 - A dead recorder who watches another player through that player's eyes is sent
@@ -2281,8 +2286,19 @@ python3 tools/botbrain_train.py --balance-maps --same-map de_cpl_mill=de_clan1_m
   repeated, and a name that no training or validation file has is an error.
 
 A non-finite loss stops training with an error. Features that never change in
-training get no weight at all, so values the training set never showed cannot
-push a model around. Samples stream from the memory-mapped files in shuffled
+training get scale 0, so values the training set never showed cannot push a
+model around.
+
+So does a rare flag: a feature that is only ever 0 or 1 and is set in fewer than
+1,000 training rows or in fewer than 3 training recordings. The trainer prints
+the names of the flags it ignores. A few rows teach a flag nothing, but its
+weights grow all the same: a pistol held in about 130 rows of two recordings
+raised the loss of a test recording that shows it from 2.9 to 70. A model from
+fewer than three recordings therefore knows no flags at all. The scales are part
+of the model, and `tools/botbrain_rl.py` keeps those of the policy it starts
+from, so self-play does not bring an ignored flag back.
+
+Samples stream from the memory-mapped files in shuffled
 blocks, so memory use stays bounded whatever the corpus size; one epoch over a
 million samples takes a few seconds with Accelerate's BLAS on an Apple
 M-series machine.
@@ -2295,6 +2311,36 @@ default 256 × 256 hidden layers on an Apple M-series core.
 
 The trainer mirrors the feature layout constants it uses from `features.h`
 for one feature version and refuses files of any other.
+
+### Comparing models
+
+`tools/botbrain_compare.py` compares models by their losses on recordings that
+none of them was trained on:
+
+```sh
+python3 tools/botbrain_compare.py --models old.bbmodel new.bbmodel --matches split.tsv \
+    --leave-out 3ace3e13 --table losses.tsv -- valid/ test/
+```
+
+Recordings differ much more from each other than models do, so it compares
+recording by recording. For every model after the first it prints, by map and
+over all, how many per cent its loss lies above the first model's, without and
+with the previous decision, and the 95 per cent range of that. Read the numbers
+without the previous decision; a difference is real when its whole range lies on
+one side of 0.
+
+- Recordings of one match err together, so the range is taken over matches.
+  `--matches` names a tab-separated table with the columns `sha1`, the
+  recording's file name, and `match`. Without it each recording counts as a
+  match of its own.
+- The range covers the choice of recordings, not the chance in training: two
+  runs that differ only in `--seed` can differ by more. Train both models once
+  more with another seed when a small difference matters.
+- A map with a few matches has a wide range, or none (`?`) with a single one.
+- `--leave-out` adds a second set of numbers without the recordings named. The
+  recordings with the highest losses are listed at the end: one of them can
+  decide a map.
+- `--table` writes the losses of every recording.
 
 ### Learning from play
 

@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -49,6 +50,21 @@ def rule_samples(rng, count, episode=0):
     samples['buttons'] = np.where(features[:, 2] > 1.0, 1, 0)
     samples['episode'] = episode
     return samples
+
+
+def set_rows(samples, feature, count):
+    """Makes a feature of the samples a flag that is 1 in the first count rows only."""
+    samples['features'][:, feature] = np.arange(len(samples)) < count
+
+
+def flag_files(directory, counts, feature=300, samples=600):
+    """Opened files whose feature is a flag, set in counts[i] rows of file i."""
+    rng = np.random.default_rng(13)
+    for index, count in enumerate(counts):
+        rows = rule_samples(rng, samples)
+        set_rows(rows, feature, count)
+        Path(directory, f'{index}.bbtrain').write_bytes(training_bytes(rows))
+    return trainer.open_files([directory], log=lambda message: None)
 
 
 ROW_DIGIT = 1024  # Half precision holds every whole number up to 2048.
@@ -165,6 +181,94 @@ class TrainerTest(unittest.TestCase):
             path = Path(directory, 'policy.bbmodel')
             trainer.write_model(path, network, standardize, files[0])
             self.assertFalse(Path(directory, 'policy.bbmodel.partial').exists())
+
+    def fit(self, counts, **options):
+        """The scale of a flag set in counts[i] rows of file i, and what the fit prints."""
+        with tempfile.TemporaryDirectory() as directory:
+            files = flag_files(directory, counts, **options)
+            messages = []
+            standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(len(files))),
+                                                   messages.append)
+        return standardize.scale[300], messages
+
+    def test_rare_flags_are_ignored(self):
+        self.assertEqual((trainer.RARE_FLAG_ROWS, trainer.RARE_FLAG_FILES), (1000, 3))
+        name = trainer.feature_names()[300]
+        scale, messages = self.fit([333, 333, 333, 0])
+        self.assertEqual(scale, 0.0)
+        self.assertEqual(messages, ['flags ignored, set in fewer than 1000 training rows or 3 training recordings:',
+                                    f'  {name}: 999 rows, 3 recordings'])
+        scale, messages = self.fit([334, 333, 333, 0])
+        self.assertGreater(scale, 0.0)
+        self.assertEqual(messages, [])
+
+    def test_flags_of_few_recordings_are_ignored(self):
+        scale, messages = self.fit([600, 599, 0, 0])
+        self.assertEqual(scale, 0.0)
+        self.assertRegex(messages[-1], r': 1199 rows, 2 recordings$')
+        # Rows are counted by recording wherever the blocks and the batches of the fit end.
+        with mock.patch.object(trainer, 'BLOCK_ROWS', 64), mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 3):
+            self.assertRegex(self.fit([500, 499, 0, 0])[1][-1], r': 999 rows, 2 recordings$')
+            self.assertGreater(self.fit([599, 599, 1, 0])[0], 0.0)
+
+    def test_only_training_recordings_count_for_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = flag_files(directory, [500, 500, 500])
+            fitted = trainer.Standardizer.fit(files, trainer.file_blocks(files, [0, 1]), lambda message: None)
+            self.assertEqual(fitted.scale[300], 0.0)
+            messages = []
+            _, standardize, _ = trainer.train(
+                files, hidden=[4], epochs=1, batch=256, learning_rate=1e-3, validation=0.2, previous_dropout=0.3,
+                patience=1, seed=0, log=messages.append, held_files={2})
+            self.assertEqual(standardize.scale[300], 0.0)
+            self.assertTrue(any('1000 rows, 2 recordings' in message for message in messages), messages)
+
+    def test_rare_numbers_are_not_flags(self):
+        for value in (0.5, 2.0, -1.0):
+            with tempfile.TemporaryDirectory() as directory:
+                files = flag_files(directory, [2, 0, 0, 0])
+                samples = np.array(files[0].samples)
+                samples['features'][1, 300] = value
+                Path(directory, '0.bbtrain').write_bytes(training_bytes(samples))
+                files = trainer.open_files([directory], log=lambda message: None)
+                standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(4)), self.fail)
+                self.assertGreater(standardize.scale[300], 0.0, value)
+
+    def test_flags_never_set_are_named(self):
+        scale, messages = self.fit([0, 0, 0])
+        self.assertEqual(scale, 0.0)
+        self.assertEqual(messages, [f'always 0 in training, so ignored: {trainer.feature_names()[300]}'])
+
+    def test_exported_model_ignores_rare_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            flag_files(directory, [0, 40, 40, 40, 0, 0])
+            output = Path(directory, 'policy.bbmodel')
+            messages = io.StringIO()
+            with redirect_stdout(messages):
+                self.assertEqual(trainer.main(['--output', str(output), '--epochs', '2', '--hidden', '8',
+                                               '--', str(directory)]), 0)
+            self.assertIn(trainer.feature_names()[300], messages.getvalue())
+            network, standardize = trainer.read_model(output)
+            features = np.array(trainer.TrainingFile(Path(directory, '0.bbtrain')).samples['features'][:32])
+            unset = network.forward(standardize(features))[-1]
+            features[:, 300] = 1
+            np.testing.assert_array_equal(network.forward(standardize(features))[-1], unset)
+            features[:, 0] += 1
+            self.assertFalse(np.array_equal(network.forward(standardize(features))[-1], unset))
+
+    def test_feature_names_follow_the_server(self):
+        names = trainer.feature_names()
+        self.assertEqual((len(names), len(set(names))), (trainer.FEATURE_COUNT, trainer.FEATURE_COUNT))
+        self.assertEqual(names[trainer.PREVIOUS_ACTION_OFFSET], 'previous.known')
+        self.assertEqual(names[trainer.PREVIOUS_ACTION_OFFSET + trainer.PREVIOUS_ACTION_FEATURES], 'ray.eye0')
+        source = Path(__file__).resolve().parents[2] / 'src/botbrain/features.cpp'
+        function = source.read_text(encoding='utf-8').split('const char *FeatureName(int index) {')[1].split('\n}\n')[0]
+        lists = [re.findall(r'"(\w+)"', part)
+                 for part in re.findall(r'const char \*name\s*:\s*\{(.*?)\}', function, re.S)]
+        self.assertGreater(len(lists), 5)
+        ends = [name.split('.')[1] for name in names]
+        for words in lists:
+            self.assertTrue(any(ends[start:start + len(words)] == words for start in range(len(ends))), words)
 
     def test_learning_rate_halves_only_after_checks_keep_failing(self):
         rng = np.random.default_rng(11)

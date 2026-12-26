@@ -244,6 +244,8 @@ class FineTunerTest(unittest.TestCase):
         records['reward'] = rng.standard_normal(64) * 0.1
         network = trainer.Network([trainer.FEATURE_COUNT, 8, trainer.OUTPUT_COUNT], rng)
         standardize = trainer.Standardizer(np.zeros(trainer.FEATURE_COUNT), np.ones(trainer.FEATURE_COUNT))
+        # A flag too rare in the recordings the policy began with stays ignored, however often bots set it.
+        standardize.scale[300] = 0.0
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             (folder / 'r.bbroll').write_bytes(rollout_bytes(records))
@@ -253,7 +255,9 @@ class FineTunerTest(unittest.TestCase):
                          '--value-hidden', '8', '--fresh-value-epochs', '1', '--policy-rate', '1e-3']
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(rl.main(arguments), 0)
-                updated, _ = trainer.read_model(folder / 'n.bbmodel')
+                updated, kept = trainer.read_model(folder / 'n.bbmodel')
+                np.testing.assert_array_equal(kept.scale, standardize.scale)
+                np.testing.assert_array_equal(kept.mean, standardize.mean)
                 self.assertFalse(np.array_equal(updated.weights[0], network.weights[0]))
                 value, kl_weight, style = rl.load_state(folder / 's.npz')
                 self.assertEqual(value.weights[-1].shape, (1, 8))
