@@ -4,6 +4,7 @@
 // in cse.patch; everything else about the library stays behind this file.
 
 class CBaseEntity;
+class CBasePlayer;
 class CBot;
 class CCSBot;
 struct usercmd_s;
@@ -34,6 +35,12 @@ void BotBrain_MapLearned();
 // Whether bots take ZBot's profiles as at bot_difficulty 0: the learned bot was measured
 // with those, and a bbot's level is in its skill.
 bool BotBrain_EasiestProfiles();
+
+// Whether the player is a bbot. It says nothing that a person hears or sees and does not
+// listen to the radio, whatever bot_chatter says; bbots still tell each other what they know.
+bool BotBrain_Silent(CBasePlayer *player);
+// The same for code that knows the class only by its name.
+bool BotBrain_Silent(CCSBot *bot);
 
 // Lets the brain replace the command ZBot built for this bot. The command and
 // its duration stay unchanged while ZBot plays with bot_brain off or the brain fails.

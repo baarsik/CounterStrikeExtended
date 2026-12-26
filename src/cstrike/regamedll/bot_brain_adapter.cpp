@@ -3524,6 +3524,15 @@ bool BotBrain_EasiestProfiles() {
     return PlaysBbot();
 }
 
+bool BotBrain_Silent(CBasePlayer *player) {
+    // Bbots that leave for ZBots stay silent for the frame they still have.
+    return player != nullptr && player->IsBot() && (PlaysBbot() || BotsLeave());
+}
+
+bool BotBrain_Silent(CCSBot *bot) {
+    return BotBrain_Silent(static_cast<CBasePlayer *>(bot));
+}
+
 void BotBrain_ServerDeactivate() {
     for (BrainSlot &slot : g_slots) {
         ReleaseSlot(slot);

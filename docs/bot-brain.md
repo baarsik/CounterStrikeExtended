@@ -676,7 +676,10 @@ adds these calls to ReGameDLL:
 | `CCSBotManager::ServerActivate` | `BotBrain_ServerActivate` creates the map's world and loads the model |
 | `CCSBotManager::MonitorBotCVars` | `BotBrain_Frame`, every 0.3 s before the game counts its bots, follows `bot_type`, reads the map again once it was learned and removes bbots that cannot play |
 | `CCSBotManager::MaintainBotQuota`, `BotAddCommand` | `BotBrain_BotMayJoin` tells whether a bot may join, and why not; `BotBrain_EasiestProfiles` has a bbot join with ZBot's profiles for `bot_difficulty 0` |
-| `CCSBotManager::RestartRound` | `BotBrain_RoundRestart` tells whether the bots are of the wrong type now, and `BotBrain_KickBots` removes them |
+| `CCSBotManager::RestartRound` | `BotBrain_RoundRestart` tells whether the bots are of the wrong type now, and `BotBrain_KickBots` removes them. Before that every bot ends what it is saying, so that no speaker icon stays |
+| `CBasePlayer::Radio`, `CCSBot::StartVoiceFeedback`, `EndVoiceFeedback` | `BotBrain_Silent` ends them at once for a bbot |
+| `CCSBot::OnEvent`, `BotChatterInterface::GetVerbosity` | `BotBrain_Silent` keeps a radio command from a bbot and `bot_chatter` from what bbots tell each other |
+| `CHalfLifeMultiplay::OnRoundFreezeEnd`, `CBotManager::OnEvent` | `BotBrain_Silent` leaves "Go go go" to a player who is no bbot, and keeps the tutor from explaining a radio message of a bbot |
 | `CCSBotManager::AnalysisCompleted`, `CCSBot::StartLearnProcess` | `BotBrain_MapLearned` hears that a bot has learned the map, or could not begin |
 | `CCSBotManager::ServerDeactivate` | `BotBrain_ServerDeactivate` destroys every brain, the world and the model |
 | `CBot::ExecuteCommand` | `BotBrain_ExecuteCommand` may replace ZBot's command |
@@ -844,6 +847,13 @@ leaves, and none learns that map again before it is loaded anew.
 `bot_stop`, `bot_zombie` and `bot_freeze` hold bbots where they are: they press nothing and
 look where they looked. They join with ZBot's profiles for the lowest difficulty at every
 `bot_difficulty`, since the learned bot was measured with those.
+
+Bbots are silent: whatever `bot_chatter` says, no radio message, no voice, no text and no
+speaker icon of theirs reaches a player, "Fire in the hole!" included. They still tell each
+other what ZBots say aloud, for example that a site is clear. They do not listen to the radio
+either: no order given there changes what they do. What the game itself says stays, such as
+"The bomb has been planted" and, where a person is on the team, "Go go go" at the start of
+a round.
 
 While ZBot plays, the `bot_brain` server cvar selects what sends its commands; for a bbot
 it means nothing. Mode `2` has no skill and does not obey `bot_stop`:
