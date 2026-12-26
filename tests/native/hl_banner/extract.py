@@ -1,9 +1,23 @@
-"""Extract the production banner loader and its helper, without changing them."""
+"""Extract the production banner and voice icon loaders, without changing them."""
 from pathlib import Path
 import sys
 
-source = Path(sys.argv[1]).read_text(encoding='latin1').replace('\r\n', '\n')
-start = source.index('void CImageLabel::LoadImage(')
-helper = source.rfind('namespace {\n// VGUI1 bitmaps', 0, start)
-end = source.index('\n}\n', start) + 3
-Path(sys.argv[2]).write_text(source[helper if helper >= 0 else start:end], encoding='latin1')
+
+def read(path):
+    return Path(path).read_text(encoding='latin1').replace('\r\n', '\n')
+
+
+def function(source, signature):
+    start = source.index(signature)
+    return source[start:source.index('\n}\n', start) + 3]
+
+
+banner = read(sys.argv[1])
+voice = read(sys.argv[2])
+output = Path(sys.argv[3])
+(output / 'banner.inc').write_text(function(banner, 'void CImageLabel::LoadImage('), encoding='latin1')
+# Reference sources can lack the helpers.
+signatures = ['static void LoadIcon(', 'int CVoiceStatus::VidInit()', 'void CVoiceStatus::FreeBitmaps()',
+              'void CVoiceStatus::ClearPanelImages()']
+parts = [function(voice, signature) for signature in signatures if signature in voice]
+(output / 'voice.inc').write_text('\n'.join(parts), encoding='latin1')

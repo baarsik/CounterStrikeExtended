@@ -329,7 +329,48 @@ struct CCreateCommandComboMenu {
     }
 };
 
+int g_characterWidth = 1;
+
+struct CHudVGUI2Print {
+    int m_hudfont = 1;
+
+    int DrawVGUI2String(wchar_t* text, int x, int y, float r, float g, float b);
+    void GetStringSize(wchar_t* text, int* width, int* height) {
+        *width = static_cast<int>(std::wcslen(text)) * g_characterWidth;
+        *height = 10;
+    }
+};
+
+constexpr int CHAT_LINE_CHARACTERS = 256;
+
+struct SayTextLine {
+    wchar_t text[CHAT_LINE_CHARACTERS] = {};
+
+    wchar_t* GetText() {
+        return text;
+    }
+    void Colorize() {
+    }
+    int GetSource() {
+        return 0;
+    }
+    void SetSource(int) {
+    }
+};
+
+// The chat cases start with free lines.
+int ScrollTextUp() {
+    std::abort();
+}
+
+struct CHudSayText {
+    int line_height = 0;
+
+    void EnsureTextFitsInOneLineAndWrapIfHaveTo(int line);
+};
+
 struct CHud {
+    CHudVGUI2Print m_VGUI2Print;
     void MsgFunc_HostagePos(const char*, int size, void* buffer);
     void MsgFunc_HostageK(const char*, int size, void* buffer);
     int MsgFunc_HLTV(const char*, int size, void* buffer);
@@ -372,16 +413,6 @@ struct CHudSpectator {
     float m_cameraAngles[3];
 
     void FindPlayer(const char* name);
-};
-
-struct CHudVGUI2Print {
-    int m_hudfont = 1;
-
-    int DrawVGUI2String(wchar_t* text, int x, int y, float r, float g, float b);
-    void GetStringSize(wchar_t* text, int* width, int* height) {
-        *width = static_cast<int>(std::wcslen(text));
-        *height = 10;
-    }
 };
 
 constexpr int SCOREBOARD_TEAMS = 5;
@@ -652,6 +683,40 @@ void TestWrappedText() {
     CHECK(gEngfuncs.drawn == 2 * (8 + 1023));
 }
 
+// Every character of a chat message must appear, in order, on lines that fit the screen.
+void CheckChatLines(const std::wstring& message, int expectedLines) {
+    for (SayTextLine& line : g_sayTextLine) {
+        line = SayTextLine();
+    }
+    std::wcscpy(g_sayTextLine[0].text, message.c_str());
+    CHudSayText().EnsureTextFitsInOneLineAndWrapIfHaveTo(0);
+    std::wstring shown;
+    int lines = 0;
+    for (; lines < MAX_LINES && g_sayTextLine[lines].text[0]; ++lines) {
+        const std::wstring text = g_sayTextLine[lines].text;
+        CHECK(static_cast<int>(text.size()) * g_characterWidth <= MAX_LINE_WIDTH);
+        shown += text;
+    }
+    CHECK(lines == expectedLines);
+    const auto withoutSpaces = [](std::wstring text) {
+        text.erase(std::remove(text.begin(), text.end(), L' '), text.end());
+        return text;
+    };
+    CHECK(withoutSpaces(shown) == withoutSpaces(message));
+}
+
+void TestChatLines() {
+    g_characterWidth = 8;
+    std::wstring word;
+    for (int index = 0; index < 120; ++index) {
+        word += static_cast<wchar_t>(L'a' + index % 26);
+    }
+    CheckChatLines(L"player: hello", 1);
+    CheckChatLines(L"player: " + word.substr(0, 60) + L" " + word.substr(0, 40), 2);
+    CheckChatLines(word, 2);
+    CheckChatLines(L"player: " + word, 3);
+}
+
 void CheckBuyCommand(const std::string& name, void (CHud::*send)()) {
     const std::string prefix = name + " \"";
     g_file = "m4a1 ak47\nprimammo\n";
@@ -737,6 +802,7 @@ int main(int argc, char** argv) {
         {"sprite-rect", TestSpriteRect},
         {"tracers", TestTracers},
         {"wrapped-text", TestWrappedText},
+        {"chat-lines", TestChatLines},
         {"autobuy", [] { CheckBuyCommand("cl_setautobuy", &CHud::SendAutoBuyString); }},
         {"rebuy", [] { CheckBuyCommand("cl_setrebuy", &CHud::SendRebuyString); }},
         {"command-menu", TestCommandMenu},

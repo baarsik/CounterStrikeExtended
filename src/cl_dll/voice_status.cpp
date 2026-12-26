@@ -26,6 +26,7 @@
 #include "VGUI_ActionSignal.h"
 #include "VGUI_Scheme.h"
 #include "VGUI_TextImage.h"
+#include "vgui_bitmap_pixels.h"
 #include "vgui_loadtga.h"
 #include "vgui_helpers.h"
 #include "VGUI_MouseCode.h"
@@ -251,45 +252,35 @@ int CVoiceStatus::Init(
 }
 
 
+// Every map loads the icons again. They keep their bitmaps and textures and only take the new pixels.
+static void LoadIcon(BitmapTGA*& icon, BitmapTGA* loaded, int alpha) {
+    ReplaceBitmap(icon, loaded);
+    if (icon) {
+        icon->setColor(Color(255, 255, 255, alpha));
+    }
+}
+
 int CVoiceStatus::VidInit()
 {
-	FreeBitmaps();
+    // Give just a tiny bit of translucency so software draws correctly.
+    constexpr int ICON_ALPHA = 1;
+    constexpr int TALKING_ICON_ALPHA = 135;
 
+    ClearPanelImages();
 
-	if( m_pLocalBitmap = vgui_LoadTGA("gfx/vgui/icntlk_pl.tga") )
-	{
-		m_pLocalBitmap->setColor(Color(255,255,255,135));
-	}
-
-	if( m_pAckBitmap = vgui_LoadTGA("gfx/vgui/icntlk_sv.tga") )
-	{
-		m_pAckBitmap->setColor(Color(255,255,255,135));	// Give just a tiny bit of translucency so software draws correctly.
-	}
+    LoadIcon(m_pLocalBitmap, vgui_LoadTGA("gfx/vgui/icntlk_pl.tga"), TALKING_ICON_ALPHA);
+    LoadIcon(m_pAckBitmap, vgui_LoadTGA("gfx/vgui/icntlk_sv.tga"), TALKING_ICON_ALPHA);
 
 	m_pLocalLabel->setImage( m_pLocalBitmap );
 	m_pLocalLabel->setVisible( false );
 
-
-	if( m_pSpeakerLabelIcon = vgui_LoadTGANoInvertAlpha("gfx/vgui/speaker4.tga" ) )
-		m_pSpeakerLabelIcon->setColor( Color(255,255,255,1) );		// Give just a tiny bit of translucency so software draws correctly.
-
-	if (m_pScoreboardNeverSpoken = vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker1.tga"))
-		m_pScoreboardNeverSpoken->setColor(Color(255,255,255,1));	// Give just a tiny bit of translucency so software draws correctly.
-
-	if(m_pScoreboardNotSpeaking = vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker2.tga"))
-		m_pScoreboardNotSpeaking->setColor(Color(255,255,255,1));	// Give just a tiny bit of translucency so software draws correctly.
-	
-	if(m_pScoreboardSpeaking = vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker3.tga"))
-		m_pScoreboardSpeaking->setColor(Color(255,255,255,1));	// Give just a tiny bit of translucency so software draws correctly.
-	
-	if(m_pScoreboardSpeaking2 = vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker4.tga"))
-		m_pScoreboardSpeaking2->setColor(Color(255,255,255,1));	// Give just a tiny bit of translucency so software draws correctly.
-	
-	if(m_pScoreboardSquelch  = vgui_LoadTGA("gfx/vgui/icntlk_squelch.tga"))
-		m_pScoreboardSquelch->setColor(Color(255,255,255,1));	// Give just a tiny bit of translucency so software draws correctly.
-
-	if(m_pScoreboardBanned = vgui_LoadTGA("gfx/vgui/640_voiceblocked.tga"))
-		m_pScoreboardBanned->setColor(Color(255,255,255,1));	// Give just a tiny bit of translucency so software draws correctly.
+    LoadIcon(m_pSpeakerLabelIcon, vgui_LoadTGANoInvertAlpha("gfx/vgui/speaker4.tga"), ICON_ALPHA);
+    LoadIcon(m_pScoreboardNeverSpoken, vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker1.tga"), ICON_ALPHA);
+    LoadIcon(m_pScoreboardNotSpeaking, vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker2.tga"), ICON_ALPHA);
+    LoadIcon(m_pScoreboardSpeaking, vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker3.tga"), ICON_ALPHA);
+    LoadIcon(m_pScoreboardSpeaking2, vgui_LoadTGANoInvertAlpha("gfx/vgui/640_speaker4.tga"), ICON_ALPHA);
+    LoadIcon(m_pScoreboardSquelch, vgui_LoadTGA("gfx/vgui/icntlk_squelch.tga"), ICON_ALPHA);
+    LoadIcon(m_pScoreboardBanned, vgui_LoadTGA("gfx/vgui/640_voiceblocked.tga"), ICON_ALPHA);
 
 	// Figure out the voice head model height.
 	m_VoiceHeadModelHeight = 45;
@@ -839,35 +830,20 @@ void CVoiceStatus::RepositionLabels()
 
 void CVoiceStatus::FreeBitmaps()
 {
-	// Delete all the images we have loaded.
-	delete m_pLocalBitmap;
-	m_pLocalBitmap = NULL;
+    DestroyBitmap(m_pLocalBitmap);
+    DestroyBitmap(m_pAckBitmap);
+    DestroyBitmap(m_pSpeakerLabelIcon);
+    DestroyBitmap(m_pScoreboardNeverSpoken);
+    DestroyBitmap(m_pScoreboardNotSpeaking);
+    DestroyBitmap(m_pScoreboardSpeaking);
+    DestroyBitmap(m_pScoreboardSpeaking2);
+    DestroyBitmap(m_pScoreboardSquelch);
+    DestroyBitmap(m_pScoreboardBanned);
+    ClearPanelImages();
+}
 
-	delete m_pAckBitmap;
-	m_pAckBitmap = NULL;
-
-	delete m_pSpeakerLabelIcon;
-	m_pSpeakerLabelIcon = NULL;
-
-	delete m_pScoreboardNeverSpoken;
-	m_pScoreboardNeverSpoken = NULL;
-
-	delete m_pScoreboardNotSpeaking;
-	m_pScoreboardNotSpeaking = NULL;
-
-	delete m_pScoreboardSpeaking;
-	m_pScoreboardSpeaking = NULL;
-
-	delete m_pScoreboardSpeaking2;
-	m_pScoreboardSpeaking2 = NULL;
-
-	delete m_pScoreboardSquelch;
-	m_pScoreboardSquelch = NULL;
-
-	delete m_pScoreboardBanned;
-	m_pScoreboardBanned = NULL;
-
-	// Clear references to the images in panels.
+void CVoiceStatus::ClearPanelImages()
+{
 	for(int i=0; i < VOICE_MAX_PLAYERS; i++)
 	{
 		if (m_pBanButtons[i])

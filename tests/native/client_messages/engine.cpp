@@ -246,8 +246,10 @@ qboolean HPAK_GetDataPointer( const char*, resource_t*, byte**, int* ) {
 void HPAK_CheckSize( const char* ) {}
 
 // Models, sound and drawing.
+model_t* fixture::model = nullptr;
+
 model_t* CL_GetModelByIndex( int ) {
-    return nullptr;
+    return fixture::model;
 }
 
 qboolean Mod_ValidateCRC( const char*, CRC32_t ) {

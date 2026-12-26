@@ -96,8 +96,8 @@ void CL_AddStateToEntlist( physent_t* pe, entity_state_t* state )
 	model_t* model;
 
 	pe->info = state->number;
-	if ( CL_IsPlayerIndex( state->number ) )
-		pe->player = state->number;
+    // The entries are reused, so a player can have been here before.
+    pe->player = CL_IsPlayerIndex( state->number ) ? state->number : 0;
 
 	VectorCopy( state->origin, pe->origin );
 	VectorCopy( state->angles, pe->angles );

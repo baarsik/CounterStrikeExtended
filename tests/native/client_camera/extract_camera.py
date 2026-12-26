@@ -23,8 +23,8 @@ for game, relative in [('hl', 'cl_dll'), ('cs', 'cstrike/cl_dll')]:
     blocks = [constants, state]
     for name in ['SDL_GetCursorPos', 'SDL_SetCursorPos', 'MoveToward', 'CAM_ToThirdPerson',
                  'CAM_ToFirstPerson', 'CAM_Think', 'CAM_ClearStates', 'CAM_StartMouseMove', 'CAM_EndMouseMove',
-                 'CAM_StartDistance', 'CAM_EndDistance']:
-        pattern = r'^(?:extern "C" )?(?:void|float)\s+(?:(?:CL_DLLEXPORT|EXPORT)\s+)?' \
+                 'CAM_StartDistance', 'CAM_EndDistance', 'CL_IsThirdPerson']:
+        pattern = r'^(?:extern "C" )?(?:void|float|int)\s+(?:(?:CL_DLLEXPORT|EXPORT)\s+)?' \
             + name + r'\s*\([^;]*?\)\s*\{'
         match = re.search(pattern, text, re.M)
         assert match, name

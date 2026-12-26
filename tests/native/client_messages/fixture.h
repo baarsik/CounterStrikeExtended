@@ -85,4 +85,5 @@ extern int registrations;
 extern int packets;
 extern int movePlayer;
 extern int moveHull;
+extern model_t* model;
 }
