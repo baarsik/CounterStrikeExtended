@@ -316,12 +316,13 @@ void bb_recorder_destroy(bb_recorder *recorder);
 // and did before no longer applies, and a recorded bot's episode ends.
 void bb_bot_forget(bb_bot *bot);
 // Tells the bot that a shot or a stab of the enemy with this entity index hurt it. At its
-// next decision it takes that enemy to have been heard then, in the middle of the
-// area where it stands, and notices it no sooner for that. No other bot learns of it. It
-// changes nothing for a bot with a bb_skill::reaction of 0, about an enemy that the bot
-// had noticed at its latest decision or sees and has noticed at the next, and before a
-// bot's first decision of a life. An entity that is no live enemy in the next
-// decision's snapshot is ignored, so is a null bot.
+// next decision it takes that enemy to have been heard then, where it stands if that is
+// nearer than 300 units and otherwise in the middle of its area, and notices it no sooner
+// for that. No other bot learns of it. It changes nothing for a bot with a
+// bb_skill::reaction of 0, about an enemy that the bot itself saw within the last half
+// second or sees and has noticed at the next decision, and before a bot's first decision
+// of a life. An entity that is no live enemy in the next decision's snapshot is ignored,
+// so is a null bot.
 void bb_bot_hurt(bb_bot *bot, int entity_index);
 // Credits reward to the decision a recorded bot holds: what came of it, such
 // as damage dealt or taken. Ignored for bots without a recorder and before
@@ -356,9 +357,10 @@ typedef struct bb_known_enemy {
     int pending;          // in sight now, but not yet long enough; never with a reaction of 0
     float noticed_time;   // when it last was noticed, a snapshot's time; below 0 when never
     // Where the bot last knew it, a player's origin: where it saw it, or the middle of the
-    // area where a teammate saw it, the team heard it or it hurt the bot. All zero for one it
-    // never knew. That an enemy is pending does not move it: also after the 5 seconds below it
-    // is still the old place, unless the team hears the enemy fire or it hurts the bot.
+    // area where a teammate saw it, the team heard it or it hurt the bot, though one that hurt
+    // it from nearer than 300 units is where it stood. All zero for one it never knew. That an
+    // enemy is pending does not move it: also after the 5 seconds below it is still the old
+    // place, unless the team hears the enemy fire or it hurts the bot.
     bb_vec3 position;
 } bb_known_enemy;
 

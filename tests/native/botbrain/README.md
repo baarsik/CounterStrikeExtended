@@ -171,9 +171,11 @@ reach the bot only where the enemy was heard, and that its gunfire does not make
 it sooner or later; that a route told of the same pending enemies before every lookout still
 moves on to its next place; and that such a bot playing with its team notices at the same
 decision as alone. It checks that a bot with a reaction turns to an enemy that hurts it from behind,
-silenced or out of hearing, knows it in the middle of its area and notices it no sooner, that no
-teammate learns of it, and that the call changes nothing for a bot without a reaction, a dead
-one or an entity that is no live enemy. It checks
+silenced, out of hearing or right behind it, knows it in the middle of its area, or where it stands
+if that is near, and neither notices it nor fires sooner; that one that just lost sight of the enemy
+it fights goes on firing when hit; that no teammate learns of a hit, and that the call
+changes nothing for a bot without a reaction, a dead one or an entity that is no live
+enemy. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages

@@ -869,8 +869,9 @@ loaded again: bbots stay out, and ZBots play without objectives.
 `bot_stop`, `bot_zombie` and `bot_freeze` hold bbots where they are: they press nothing and
 look where they looked. They join with ZBot's profiles for the lowest difficulty at every
 `bot_difficulty`, since the learned bot was measured with those. Where none of these is free, a
-bbot takes one for the next difficulty that has any. Its skill is that of `bot_difficulty` all
-the same.
+bbot takes one for the next difficulty that has any. Its [skill](#skill) is that of
+`bot_difficulty` all the same, but with such a profile its shots with a sniper rifle come sooner
+and some of what ZBot decides for it differs.
 
 Bbots are silent: whatever `bot_chatter` says, no radio message, no voice, no text and no
 speaker icon of theirs reaches a player, "Fire in the hole!" included. They still tell each
@@ -2557,13 +2558,18 @@ team heard the enemy fire; about any other it does, at once.
 A person who is shot turns round, also when the gun is silenced or too far away to hear.
 With `bb_bot_hurt` the game tells the library which enemy hurt a bot. From its next decision on
 a bot with a `reaction` knows that enemy as one its team heard fire: in the middle of its area,
-not where it stands. It notices the enemy no sooner for it, and its teammates learn nothing.
-For an enemy it has noticed, and at a `reaction` of 0, the call does nothing. The server makes
-it for shots and the knife, but not for grenades and the bomb, which do not show who threw or
-planted them.
+not where it stands. Only nearer than 300 units, where that middle can lie in quite another
+direction, it knows where the enemy stands. It notices the enemy no sooner for it, and so does
+not fire sooner either, and its teammates learn nothing. For an enemy that the bot saw itself
+within the last half second, and at a `reaction` of 0, the call does nothing: a bot that is
+blinded in a fight, or whose enemy steps into cover, goes on firing that long at where it saw
+it. Later a hit is news, and the bot stops firing there, also through a wall. The server makes
+the call for shots and the knife, but not for grenades and the bomb, which do not show who
+threw or planted them.
 
-A bot with a `reaction` does not hear steps: an enemy that comes up behind it without a shot stays
-unknown to it. At 0 the bot sees such an enemy as the model learned it, also behind its back.
+The library is not told of steps: an enemy that comes up behind a bot with a `reaction` without
+a shot stays unknown to its policy, unless a teammate calls it out. At 0 the policy sees such an
+enemy as the model learned it, also behind the bot's back. ZBot hears steps as before.
 
 `bb_bot_known_enemies` lists the enemies a bot has pending or knows, as of its latest
 decision (`bb_known_enemy`): whether each is noticed or pending now, when it last was

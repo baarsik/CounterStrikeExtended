@@ -353,7 +353,7 @@ private:
     // What the observer knows about one player slot.
     struct Track {
         bool seen = false;           // the position below is a sighting
-        bool heard = false;          // ... a teammate's, or a hit's, at the middle of its area
+        bool heard = false;          // ... a teammate's, or a hit's, mostly at the middle of its area
         float seenTime = 0.0f;
         Vec3 origin;
         Vec3 velocity;

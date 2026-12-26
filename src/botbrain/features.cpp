@@ -1236,7 +1236,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
     }
 
     const int enemyTeam = self.team == BB_TEAM_TERRORIST ? BB_TEAM_CT : BB_TEAM_TERRORIST;
-    const auto hear = [&](Track &track, const Vec3 &feet, float heardTime) {
+    const auto hear = [&](Track &track, const Vec3 &place, float heardTime) {
         if (track.team != enemyTeam) {
             track = Track {};
             track.team = enemyTeam;
@@ -1245,10 +1245,16 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         track.seen = true;
         track.heard = true;
         track.seenTime = heardTime;
-        track.origin = NamedPlace(world, feet) + Vec3(0.0f, 0.0f, StandingHalfHeight);
+        track.origin = place + Vec3(0.0f, 0.0f, StandingHalfHeight);
         track.velocity = Vec3();
         track.ducking = false;
     };
+
+    // Callouts come this late, and for as long a bot's own sighting is better than a hit: it
+    // fires on where it just saw the enemy.
+    constexpr float CalloutSeconds = 0.5f;
+    // Nearer than this the middle of the attacker's area can lie in quite another direction.
+    constexpr float NearHitDistance = 300.0f;
 
     // A person who is shot in the back turns round, also when the gun is silenced or far
     // away. A bot without a reaction sees through the back of its head and needs no telling.
@@ -1262,13 +1268,19 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             continue;
         }
 
-        hear(m_tracks[static_cast<std::size_t>(player.entity_index)], FeetPosition(player), time);
+        Track &track = m_tracks[static_cast<std::size_t>(player.entity_index)];
+        if (track.team == enemyTeam && track.seen && !track.heard && time - track.seenTime <= CalloutSeconds) {
+            continue;
+        }
+
+        const Vec3 feet = FeetPosition(player);
+        const bool isNear = Length(feet - FeetPosition(self)) < NearHitDistance;
+        hear(track, isNear ? feet : NamedPlace(world, feet), time);
     }
 
     // Players hear where their teammates see enemies, or hear them fire, by
     // the name of the place and a moment late; bots that knew only what they
     // saw themselves ignored their teammates' fights and deaths.
-    constexpr float CalloutSeconds = 0.5f;
     for (std::size_t index = 0; callouts != nullptr && index < callouts->size(); index++) {
         Callout callout = (*callouts)[index];
         if (callout.entity <= 0 || callout.entity >= TrackCount
@@ -1289,7 +1301,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             continue;
         }
 
-        hear(track, callout.position, heard);
+        hear(track, NamedPlace(world, callout.position), heard);
     }
 
     // Enemies seen recently but not visible now stay where they were seen.

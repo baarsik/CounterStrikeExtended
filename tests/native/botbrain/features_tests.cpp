@@ -4503,23 +4503,30 @@ void TestReactionInTeam() {
     CHECK(together.DecisionsHeld(players) == ReactionDecisions);
 }
 
-// Where a bot takes an enemy to stand that hurt it from there, a player's origin.
+// Where the bot of these scenes takes an enemy to stand that hurt it from there, a player's
+// origin: there if it is near, and otherwise in the middle of its area.
 bb_vec3 HurtFrom(const World &world, const bb_vec3 &origin) {
+    constexpr float NearUnits = 300.0f;
+    if (std::hypot(origin.x - SelfX, origin.y) < NearUnits) {
+        return origin;
+    }
+
     const Vec3 middle = NamedPlace(world, FeetOf(origin));
     return { middle.x, middle.y, middle.z + StandingHalfHeight };
 }
 
 constexpr int HurtBots = 20;
 
+const std::vector<TestArea> HurtCorners = {
+    { 1, -500.0f, -500.0f, -300.0f, -400.0f, 0.0f, {} },
+    { 2, -500.0f, 400.0f, -300.0f, 500.0f, 0.0f, {} },
+    { 3, 400.0f, 250.0f, 500.0f, 400.0f, 0.0f, {} },
+};
+
 // Of the HurtBots that stand with their backs to an enemy in clear line, how many turn to
 // it within 2.6 s while it hits them every 0.4 s. Told, they learn of every hit.
 int TurnedWhenHurt(const bb_model *model, const bb_skill &skill, const bb_vec3 &place, const bb_vec3 &enemy, bool fires,
-    bool told) {
-    const std::vector<TestArea> corners = {
-        { 1, -500.0f, -500.0f, -300.0f, -400.0f, 0.0f, {} },
-        { 2, -500.0f, 400.0f, -300.0f, 500.0f, 0.0f, {} },
-        { 3, 400.0f, 250.0f, 500.0f, 400.0f, 0.0f, {} },
-    };
+    bool told, const std::vector<TestArea> &areas = HurtCorners) {
     constexpr int DecisionsPerHit = 13;
     constexpr int Decisions = 83;
     constexpr int DecisionsPerUpdate = 3;
@@ -4528,7 +4535,7 @@ int TurnedWhenHurt(const bb_model *model, const bb_skill &skill, const bb_vec3 &
     constexpr float DegreesPerRadian = 57.2957795f;
     constexpr float Start = 10.0f;
     constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
-    bb_world *world = CreateRoom({}, corners);
+    bb_world *world = CreateRoom({}, areas);
     const float toEnemy = std::atan2(enemy.y - place.y, enemy.x - place.x) * DegreesPerRadian;
     int turned = 0;
     for (int seed = 0; seed < HurtBots; seed++) {
@@ -4572,17 +4579,18 @@ int TurnedWhenHurt(const bb_model *model, const bb_skill &skill, const bb_vec3 &
     return turned;
 }
 
+constexpr bb_skill LowerLevels[] = { { 0.08f, 0.14f, 0.25f }, { 0.17f, 0.2f, 0.5f }, { 0.3f, 0.3f, 0.75f } };
+
 // A bot of every level below the best turns round when it is shot in the back, though
 // neither it nor its team hears the shot: a silenced gun, or one more than 1250 units away.
 void TestHurtTurns() {
-    constexpr bb_skill Levels[] = { { 0.08f, 0.14f, 0.25f }, { 0.17f, 0.2f, 0.5f }, { 0.3f, 0.3f, 0.75f } };
     constexpr bb_vec3 Corner = { -480.0f, -480.0f, PlayerZ };
     constexpr bb_vec3 Along = { -480.0f, 480.0f, PlayerZ };      // 960 units
     constexpr bb_vec3 Across = { 490.0f, 340.0f, PlayerZ };      // 1270 units
     const std::vector<std::uint8_t> modelFile = FastTurnModel();
     bb_model *model = nullptr;
     CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
-    for (const bb_skill &level : Levels) {
+    for (const bb_skill &level : LowerLevels) {
         for (const bool far : { false, true }) {
             const bb_vec3 &enemy = far ? Across : Along;
             CHECK(TurnedWhenHurt(model, level, Corner, enemy, far, false) < HurtBots / 2);
@@ -4593,13 +4601,78 @@ void TestHurtTurns() {
     bb_model_destroy(model);
 }
 
-// What a hurt bot knows: the enemy in the middle of its area, as if heard now. That
+// It turns to one that stabs it too, though the middle of the area they stand in lies the other way.
+void TestHurtFromNear() {
+    const std::vector<TestArea> strip = { { 1, -500.0f, -500.0f, -300.0f, 500.0f, 0.0f, {} } };
+    constexpr bb_vec3 Place = { -450.0f, -300.0f, PlayerZ };
+    const std::vector<std::uint8_t> modelFile = FastTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    for (const bb_skill &level : LowerLevels) {
+        for (const float distance : { 36.0f, 50.0f, 64.0f }) {
+            const bb_vec3 enemy = { Place.x, Place.y - distance, PlayerZ };
+            CHECK(TurnedWhenHurt(model, level, Place, enemy, false, false, strip) < HurtBots / 2);
+            CHECK(TurnedWhenHurt(model, level, Place, enemy, false, true, strip) == HurtBots);
+        }
+    }
+
+    bb_model_destroy(model);
+}
+
+// A hit does not make a bot fire at an enemy it has not noticed, however near, nor sooner at one in view.
+void TestHurtHoldsFire() {
+    constexpr bb_vec3 NearBehind = { SelfX - 50.0f, 0.0f, PlayerZ };
+    constexpr bb_vec3 NearInView = { SelfX + 35.0f, 35.0f, PlayerZ };
+    constexpr int Decisions = 64;
+    Shooter shooter(Reaction);
+    for (int decision = 0; decision < Decisions; decision++) {
+        CHECK(!shooter.Fires(SceneWith(NearBehind)));
+        bb_bot_hurt(shooter.bot, EnemyEntity);
+    }
+
+    CHECK(KnowsJust(shooter.Known(), false, false, -1.0f, NearBehind));
+    for (int decision = 0; decision <= ReactionDecisions; decision++) {
+        CHECK(shooter.Fires(SceneWith(NearInView)) == (decision == ReactionDecisions));
+        bb_bot_hurt(shooter.bot, EnemyEntity);
+    }
+}
+
+// A bot that loses the enemy it fights, blinded or as it steps into cover, goes on firing for half
+// a second, whether that enemy hits it or not.
+void TestHurtFiresOn() {
+    constexpr int RecentSight = 16;
+    const auto fires = [](const std::vector<bb_player_state> &lost, bool hit) {
+        Shooter shooter(Reaction);
+        CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+        int fired = 0;
+        for (int decision = 0; decision < RecentSight; decision++) {
+            if (hit) {
+                bb_bot_hurt(shooter.bot, EnemyEntity);
+            }
+
+            fired += shooter.Fires(lost) ? 1 : 0;
+        }
+
+        return fired;
+    };
+    std::vector<bb_player_state> blinded = SceneWith(EnemyInView);
+    blinded[0].flags |= BB_PLAYER_BLIND;
+    for (const std::vector<bb_player_state> &lost : { blinded, SceneWith(EnemyHidden) }) {
+        CHECK(fires(lost, false) == RecentSight);
+        CHECK(fires(lost, true) == RecentSight);
+    }
+}
+
+// What a hurt bot knows: the enemy where HurtFrom has it, as if heard now. That
 // makes it notice the enemy no sooner, and changes nothing about one it has noticed.
 void TestHurtKnows() {
     World world("room");
     CHECK(LoadRoom(world));
     constexpr float Never = -1.0f;
-    for (const bb_vec3 &place : { EnemyBehind, EnemyHidden, EnemyInView }) {
+    constexpr bb_vec3 JustNear = { SelfX, -299.0f, PlayerZ };
+    constexpr bb_vec3 JustFar = { SelfX, -301.0f, PlayerZ };
+    CHECK(!SamePlace(HurtFrom(world, JustFar), JustFar));
+    for (const bb_vec3 &place : { EnemyBehind, EnemyHidden, EnemyInView, JustNear, JustFar }) {
         Watcher watcher(world, Reaction);
         watcher.See(SceneWith(place));
         watcher.observer.Hurt(EnemyEntity);
@@ -4636,12 +4709,23 @@ void TestHurtKnows() {
     CHECK(hurt.See(SceneWith(EnemyInView)) == unhurt.See(SceneWith(EnemyInView)));
     CHECK(KnowsJust(hurt.Known(), true, false, hurt.time, EnemyInView));
 
-    // A hit after the bot last saw it is newer than that.
+    // For half a second out of sight what the bot saw itself is better than a hit, then a hit is news.
+    constexpr int RecentSight = 16;
     const float noticed = hurt.time;
-    hurt.See(SceneWith(EnemyHidden));
+    for (int decision = 0; decision < RecentSight; decision++) {
+        hurt.observer.Hurt(EnemyEntity);
+        CHECK(hurt.See(SceneWith(EnemyHidden)) == unhurt.See(SceneWith(EnemyHidden)));
+        CHECK(KnowsJust(hurt.Known(), false, false, noticed, EnemyInView));
+    }
+
     hurt.observer.Hurt(EnemyEntity);
     hurt.See(SceneWith(EnemyHidden));
     CHECK(KnowsJust(hurt.Known(), false, false, noticed, HurtFrom(world, EnemyHidden)));
+
+    // A place it only heard gives way to a hit at once.
+    hurt.observer.Hurt(EnemyEntity);
+    hurt.See(SceneWith(EnemyBehind));
+    CHECK(KnowsJust(hurt.Known(), false, false, noticed, HurtFrom(world, EnemyBehind)));
 }
 
 // Two enemies that hit the bot between two decisions are both known.
@@ -5500,6 +5584,9 @@ int main(int argc, char **argv) {
     TestLookoutToldAgain();
     TestReactionInTeam();
     TestHurtTurns();
+    TestHurtFromNear();
+    TestHurtHoldsFire();
+    TestHurtFiresOn();
     TestHurtKnows();
     TestHurtByTwo();
     TestHurtAtTheBest(directory);

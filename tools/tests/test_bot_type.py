@@ -647,7 +647,46 @@ int main() {
 '''
 
 
+# What the adapter makes of a map and its .nav, by whether the library reads the two, reads the map alone, and
+# whether there is a .nav.
+MAP_FACTS = r'''
+#include <cstdio>
+
+enum { BB_OK, BB_INVALID_MAP_DATA };
+struct GameFile { int size; int Data() const { return 0; } int Size() const { return size; } };
+
+bool g_mapReads = false;
+int bb_map_check(int, int) { return g_mapReads ? BB_OK : BB_INVALID_MAP_DATA; }
+
+int main() {
+    bool g_worldHasMap = false;
+    for (int facts = 0; facts < 8; facts++) {
+        const GameFile bsp { 1 };
+        const GameFile nav { facts & 1 };
+        g_mapReads = (facts & 2) != 0;
+        g_worldHasMap = (facts & 4) != 0;
+        bool g_onlyNavMissing = false;
+        bool g_navMisfit = false;
+        @FACTS@
+        std::printf("%d %d %d %d %d\n", g_worldHasMap, g_mapReads, facts & 1, g_onlyNavMissing, g_navMisfit);
+    }
+}
+'''
+
+
 class BotTypeTests(unittest.TestCase):
+    def test_what_is_wrong_with_a_map(self):
+        read = function((GAME_SIDE / 'bot_brain_adapter.cpp').read_text(encoding='utf-8'), 'void ReadMap()')
+        facts = read[read.index('g_worldHasMap = '):]
+        facts = facts[facts.index(';') + 1:facts.index('if (')]
+        output = run_probe(self, MAP_FACTS.replace('@FACTS@', facts))
+        rows = [tuple(map(int, line.split())) for line in output.splitlines()]
+        self.assertEqual(len(rows), 8)
+        for has_map, reads, nav, missing, misfit in rows:
+            with self.subTest(has_map=has_map, reads=reads, nav=nav):
+                self.assertEqual(missing, int(not has_map and reads and not nav))
+                self.assertEqual(misfit, int(not has_map and reads and nav))
+
     def test_the_adapter_in_a_small_game(self):
         run_probe(self, GAME + adapter_part() + LEAVING + '\n#line 1 "test"\n' + TESTS, GAME_SIDE / 'bbot_type.cpp',
                   include=GAME_SIDE)
