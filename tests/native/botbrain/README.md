@@ -233,6 +233,12 @@ rules turn a bot within a second. It checks a half turn from rest, turns chained
 and back, that a second later and after a death or a new map nothing of it counts, and more
 commands than a server runs.
 
+`command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for
+the part of a millisecond that the game drops from each command of a learned bot. It checks
+that 10,000 commands 5 to 30 ms apart, on maps that run for up to 60 hours, last as long as the
+time that passes, to within 1 ms, that none gets more than 1 ms more, and that a gap or a clock
+that goes back starts it again.
+
 `fire_line_tests` compiles `src/cstrike/regamedll/bot_brain_fire.cpp`, which tells whether
 an attack may hit a hostage. It checks shots at one, past one on each side, near and far,
 over one's head and with the back to one, one that stands before or behind the player hit

@@ -900,6 +900,17 @@ every 1/32 s on a clock of its own and moves the view by its decision's
 rates in between; it had decided every 36 ms (a median), and now every
 31.4 ms.
 
+The game rounds the time of each command down to whole milliseconds
+(`CBot::ThrottledMsec`). With a command about every 10.5 ms a learned bot's movement,
+gravity, reloads and automatic fire ran 4.0 to 4.4 per cent slow. The adapter now keeps the
+part of a millisecond that is lost and adds it to the bot's next commands
+(`bot_brain_clock.*`), so that together they last as long as the time that passes, to within
+1 ms. That holds for commands of up to 50 ms: the engine runs a longer one as two halves
+(`SV_RunCmd`) and drops an odd millisecond. The adapter starts again from 0 after a death,
+a teleport or a gap, on a new map, for a frozen bot and for another brain. ZBot's own
+commands are as they were. Measurements of learned bots made before this are not
+comparable with later ones.
+
 A learned bot owns its view: the adapter keeps the angles of its last command
 and gives them to the policy, so ZBot's look updates between commands are
 discarded, and writes them to `pev->v_angle` so the player model, the movement
@@ -1528,9 +1539,10 @@ analysis runs at a time; a killed one leaves that folder behind.
 | Turn onto an enemy | the mean speed over the last of those turns, from 10 to 2° off |
 
 Rounds are the `Round_Start` lines. Rows from the play record leave out a game's first
-10 s, as the detector does. Learned bots cover about 4 per cent less ground than their
-speed says, at `-timescale` 1 as well as 4, as the game counts a command's time in whole
-milliseconds: the units walked, a mean speed, do not show it. Compare games of one
+10 s, as the detector does. Learned bots covered about 4 per cent less ground than their
+speed said, at `-timescale` 1 as well as 4, until the adapter
+[made up for the time](#in-the-counter-strike-server) that the game rounds off their
+commands: the units walked, a mean speed, did not show it. Compare games of one
 timescale all the same.
 
 Every row is shown for each map and as the mean over the maps. The mean of all rows
@@ -1758,9 +1770,11 @@ Where today's bot is weak:
 - It touches 0.611 ± 0.141 hostages a round, ZBot 2.48 ± 0.31 at its easiest and
   1.66 ± 0.26 at Expert. Rescues show no such gap.
 - It is stuck for 3.2 s of every minute it lives.
-- It covers about 4 per cent less ground than its speed says, at every timescale tried
-  (1 and 4): its command clock runs slow, as the game drops the fraction of a millisecond
-  of each command (`CBot::ThrottledMsec`).
+- It covered about 4 per cent less ground than its speed said, at every timescale tried
+  (1 and 4): its command clock ran slow, as the game drops the fraction of a millisecond
+  of each command (`CBot::ThrottledMsec`). The adapter now
+  [makes up for it](#in-the-counter-strike-server), so runs A and B have to be played again
+  before a later bot is compared with them.
 - On de_dust2 and de_inferno its turning gives it away more than its movement: 0.805
   against 0.679 and 0.806 against 0.718. On de_nuke both are about alike, 0.702 and 0.689.
 
@@ -2875,15 +2889,16 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has seven tests of the game side, `weapon_choice_tests`,
-  `fire_line_tests`, `turn_limit_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
+  the fixture has eight tests of the game side, `weapon_choice_tests`,
+  `fire_line_tests`, `turn_limit_tests`, `command_clock_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
   `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
-  `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
+  `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
   `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
-  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bbot_type.*`, `bbot_skill.*`,
-  `bbot_sight.*`, the tests `test_bot_type.py`, `test_bbot_silence.py`, `test_bbot_sight.py` and
+  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_clock.*`,
+  `bbot_type.*`, `bbot_skill.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
+  `test_bbot_silence.py`, `test_bbot_sight.py` and
   `test_bbot_hurt.py` in `tools/tests`, the hooks in
   `cse.patch` (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`,
   `BotBrain_OnEvent`, `BotBrain_Frame`, `BotBrain_BotMayJoin`, `BotBrain_RoundRestart`, `BotBrain_KickBots`,

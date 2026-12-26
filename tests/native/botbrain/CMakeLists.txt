@@ -37,6 +37,8 @@ add_executable(weapon_choice_tests weapon_choice_tests.cpp
 add_executable(fire_line_tests fire_line_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bot_brain_fire.cpp")
 # How far rules may turn their view.
 add_executable(turn_limit_tests turn_limit_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bot_brain_turn.cpp")
+# How long their commands last.
+add_executable(command_clock_tests command_clock_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bot_brain_clock.cpp")
 # The log of learned bots: the server's part, without the server, and what reads it.
 add_executable(bot_watch_tests bot_watch_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bot_brain_watch.cpp"
   ${CSE_NAVTOOL_SOURCES} ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
@@ -52,7 +54,7 @@ add_executable(nav_bench nav_bench.cpp ${CSE_BOTBRAIN_SOURCES})
 
 foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_tests demo_parser_tests features_tests
     play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests fire_line_tests turn_limit_tests
-    bot_watch_tests bot_type_tests skill_tests sight_tests nav_bench)
+    bot_watch_tests bot_type_tests skill_tests sight_tests command_clock_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
   target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
@@ -95,6 +97,7 @@ add_test(NAME way_audit COMMAND way_audit_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME weapon_choice COMMAND weapon_choice_tests)
 add_test(NAME fire_line COMMAND fire_line_tests)
 add_test(NAME turn_limit COMMAND turn_limit_tests)
+add_test(NAME command_clock COMMAND command_clock_tests)
 add_test(NAME bot_watch COMMAND bot_watch_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME bot_type COMMAND bot_type_tests)
 add_test(NAME skill COMMAND skill_tests)

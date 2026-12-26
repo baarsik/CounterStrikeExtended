@@ -14,6 +14,7 @@
 #include "bbot_skill.h"
 #include "bbot_type.h"
 #include "bot_brain_adapter.h"
+#include "bot_brain_clock.h"
 #include "bot_brain_fire.h"
 #include "bot_brain_grenades.h"
 #include "bot_brain_nav.h"
@@ -25,6 +26,7 @@
 namespace {
 
 using cse::bbot::BotType;
+using cse::botbrain_clock::CarryMsec;
 using cse::botbrain_fire::Attack;
 using cse::botbrain_fire::MayHit;
 using cse::botbrain_fire::Reach;
@@ -271,6 +273,8 @@ struct BrainSlot {
     // When the brain's next command is due, on its own clock.
     bool hasCommandClock = false;
     float nextCommandTime = 0.0f;
+    // The part of a millisecond that the learned bot's commands so far fell short of the time.
+    double msecCarry = 0.0;
     // For the log alone, which nothing here goes by: the clock of the rule that
     // moves on a bot that stands, who chose where the bot is sent, where that is, a
     // feet position, and whether there is no way there.
@@ -3748,6 +3752,7 @@ void StandStill(BrainSlot &slot, CBot *bot, usercmd_t &cmd) {
     slot.blocked = false;
     slot.stalled = false;
     slot.zbotMoves = false;
+    slot.msecCarry = 0.0;
     HoldStallClock(slot);
     // ZBot's look updates turned it, and the player model follows it.
     bot->pev->v_angle = cmd.viewangles;
@@ -3816,10 +3821,12 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         // The policy turns from where it last looked; a new life or a teleport
         // starts from the view the game gave the bot.
         const Vector &origin = bot->pev->origin;
+        const float elapsed = gpGlobals->time - slot.positionTime;
         if (WasMoved(slot, origin)) {
             // Training episodes end where the player was teleported, so the
             // bot keeps nothing it saw or did before either.
             ForgetView(slot);
+            slot.msecCarry = 0.0;
             slot.leadMissed = false;
             slot.ledInVain = false;
             bb_bot_forget(brain);
@@ -3849,6 +3856,13 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             slot.plantTime = -1.0f;
         } else if (slot.hasView) {
             players[self].view_angles = ToVec3(slot.view);
+        }
+
+        // The game gives a frozen bot no time.
+        if (!bot->IsAlive() || (bot->pev->flags & FL_FROZEN) != 0) {
+            slot.msecCarry = 0.0;
+        } else {
+            msec = CarryMsec(elapsed, msec, slot.msecCarry);
         }
     }
 

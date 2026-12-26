@@ -48,7 +48,8 @@ bool BotBrain_Silent(CBasePlayer *player);
 bool BotBrain_Silent(CCSBot *bot);
 
 // Lets the brain replace the command ZBot built for this bot. The command and
-// its duration stay unchanged while ZBot plays with bot_brain off or the brain fails.
+// its duration stay unchanged while ZBot plays with bot_brain off or the brain fails, but
+// a learned bot's may last 1 ms longer, to make up for what the game rounds off.
 void BotBrain_ExecuteCommand(CBot *bot, usercmd_s &cmd, unsigned char &msec);
 
 // Whether the bot runs the learned policy and sends its commands on the
