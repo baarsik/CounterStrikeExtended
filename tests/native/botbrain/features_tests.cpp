@@ -16,6 +16,7 @@
 #include "demo/snapshot_file.h"
 #include "demo/threat_builder.h"
 #include "demo/training_set.h"
+#include "bot.h"
 #include "features.h"
 #include "half.h"
 #include "lookcost.h"
@@ -1968,6 +1969,103 @@ std::vector<std::uint8_t> EvenTurnModel() {
     const auto turns = file.end() - static_cast<std::ptrdiff_t>((OutputCount - OutputYaw) * sizeof(float));
     std::fill(turns, turns + static_cast<std::ptrdiff_t>(2 * RateBinCount * sizeof(float)), std::uint8_t { 0 });
     return file;
+}
+
+// Between two decisions the view's speed goes evenly from the last one's rate to the new one's.
+void TestTurnGlide() {
+    constexpr float Slow = 100.0f;
+    constexpr float Fast = 300.0f;
+    constexpr float Pitch = -40.0f;
+    constexpr int Parts = 4;
+    constexpr float Part = DecisionSeconds / static_cast<float>(Parts);
+    TurnGlide glide;
+    // Nothing to glide from: the first decision turns at its own rate at once.
+    glide.Start({ Slow, 0.0f }, true);
+    CHECK(Near(glide.Advance(DecisionSeconds).yaw, Slow));
+    // A step's mean speed lies midway between both rates, however many commands it has.
+    glide.Start({ Fast, Pitch }, true);
+    float last = Slow;
+    float turned = 0.0f;
+    for (int part = 0; part < Parts; part++) {
+        const TurnRates rates = glide.Advance(Part);
+        CHECK(rates.yaw > last && rates.yaw < Fast);
+        last = rates.yaw;
+        turned += rates.yaw * Part;
+    }
+
+    CHECK(Near(turned, 0.5f * (Slow + Fast) * DecisionSeconds));
+    // Past the step the view keeps the decision's rate, and a command may span the end.
+    CHECK(Near(glide.Advance(Part).yaw, Fast));
+    CHECK(Near(glide.Advance(Part).pitch, Pitch));
+    glide.Start({ Slow, Pitch }, true);
+    CHECK(Near(glide.Advance(2.0f * DecisionSeconds).yaw, 0.25f * Fast + 0.75f * Slow));
+    // A decision that comes early goes on from the speed the view has by then.
+    glide.Start({ Fast, Pitch }, true);
+    glide.Advance(0.5f * DecisionSeconds);
+    glide.Start({ 0.0f, Pitch }, true);
+    CHECK(Near(glide.Advance(DecisionSeconds).yaw, 0.25f * (Slow + Fast)));
+    // Without gliding, and after a reset, a decision's rate counts at once.
+    glide.Start({ Slow, Pitch }, false);
+    CHECK(Near(glide.Advance(Part).yaw, Slow));
+    glide.Reset();
+    glide.Start({ Fast, Pitch }, true);
+    CHECK(Near(glide.Advance(Part).yaw, Fast));
+}
+
+// How many commands between decisions turn a bot at another speed than the command before.
+int SpeedChangesBetweenDecisions(bool enemyInSight, bool viewReplaced) {
+    constexpr float Start = 10.0f;
+    constexpr float CommandSeconds = 0.01f;
+    constexpr int Commands = 400;
+    constexpr float SameSpeed = 1.0f;
+    const std::vector<std::uint8_t> modelFile = EvenTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    bb_world *world = CreateRoom();
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = model;
+    desc.seed = 1;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    std::vector<bb_player_state> players = {
+        Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND),
+    };
+    if (enemyInSight) {
+        players.push_back(Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+    }
+
+    int changes = 0;
+    float lastSpeed = 0.0f;
+    for (int index = 0; index < Commands; index++) {
+        bb_snapshot snapshot = Snapshot(Start + static_cast<float>(index) * CommandSeconds, players);
+        snapshot.fallback.msec = 10;
+        bb_command command {};
+        const std::uint32_t before = bb_bot_decisions(bot);
+        CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        const float speed =
+            std::remainder(command.view_angles.y - players[0].view_angles.y, 360.0f) / CommandSeconds;
+        const bool decided = bb_bot_decisions(bot) != before;
+        changes += !decided && std::fabs(speed - lastSpeed) > SameSpeed ? 1 : 0;
+        lastSpeed = speed;
+        if (viewReplaced) {
+            bb_bot_overrule(bot, BB_PART_VIEW);
+        }
+    }
+
+    bb_bot_destroy(bot);
+    bb_world_destroy(world);
+    bb_model_destroy(model);
+    return changes;
+}
+
+// With no enemy in sight a bot's view glides from one decision's speed to the next one's. In a
+// fight, and after the host turned the view itself, each decision's own speed counts at once.
+void TestGlidingView() {
+    constexpr int Many = 100;
+    CHECK(SpeedChangesBetweenDecisions(false, false) > Many);
+    CHECK(SpeedChangesBetweenDecisions(true, false) == 0);
+    CHECK(SpeedChangesBetweenDecisions(false, true) == 0);
 }
 
 // The constant model but for its yaw: like the shipped policy it turns toward the first enemy,
@@ -5539,6 +5637,8 @@ int main(int argc, char **argv) {
     TestLayout();
     TestRateBins();
     TestActions();
+    TestTurnGlide();
+    TestGlidingView();
     TestHalf();
     TestObserver();
     TestSmokeClouds();

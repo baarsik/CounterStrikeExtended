@@ -107,6 +107,40 @@ Bot::~Bot() {
     FinishRecord(false);
 }
 
+void TurnGlide::Start(const TurnRates &rates, bool glides) {
+    if (glides && m_known) {
+        const float share = std::min(m_elapsed / DecisionSeconds, 1.0f);
+        m_from.yaw += (m_to.yaw - m_from.yaw) * share;
+        m_from.pitch += (m_to.pitch - m_from.pitch) * share;
+    } else {
+        m_from = rates;
+    }
+
+    m_to = rates;
+    m_elapsed = 0.0f;
+    m_known = true;
+}
+
+TurnRates TurnGlide::Advance(float seconds) {
+    if (seconds <= 0.0f) {
+        return m_to;
+    }
+
+    // How far the speed has gone towards m_to, summed over the time since the decision.
+    const auto gone = [](float elapsed) {
+        return elapsed < DecisionSeconds ? 0.5f * elapsed * elapsed / DecisionSeconds
+                                         : elapsed - 0.5f * DecisionSeconds;
+    };
+    const float share = (gone(m_elapsed + seconds) - gone(m_elapsed)) / seconds;
+    m_elapsed += seconds;
+    return { m_from.yaw + (m_to.yaw - m_from.yaw) * share, m_from.pitch + (m_to.pitch - m_from.pitch) * share };
+}
+
+void TurnGlide::Reset() {
+    m_from = m_to;
+    m_known = false;
+}
+
 void Bot::Reward(float reward) {
     if (m_recording && std::isfinite(reward)) {
         m_record.reward += reward;
@@ -116,6 +150,10 @@ void Bot::Reward(float reward) {
 void Bot::Overrule(std::uint32_t parts) {
     if (m_recording) {
         m_record.overruled = static_cast<std::uint8_t>(m_record.overruled | parts);
+    }
+
+    if ((parts & BB_PART_VIEW) != 0) {
+        m_glide.Reset();
     }
 }
 
@@ -137,6 +175,7 @@ void Bot::Forget() {
     FinishRecord(true);
     m_observer.Reset();
     m_action = Action();
+    m_glide = TurnGlide();
     m_hasDecision = false;
     m_decisionTime = 0.0f;
     m_turns.fill(0.0f);
@@ -539,6 +578,10 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             && snapshot.time - m_decisionTime < 2.0f * DecisionSeconds;
         m_decisionTime = onClock ? m_decisionTime + DecisionSeconds : snapshot.time;
         m_hasDecision = true;
+        // With no enemy in sight a player's turning speed rises and falls evenly;
+        // bots', new at every decision, jumped half as much again. In a fight it
+        // jumped no more than players', and a glide would only hold up the aim.
+        m_glide.Start({ m_action.yawRate, m_action.pitchRate }, !SeesEnemy(m_features));
         m_decisions++;
     } else if ((self.flags & BB_PLAYER_ALIVE) == 0) {
         Forget();
@@ -558,7 +601,11 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
 
     m_hasCommandTime = true;
     m_commandTime = snapshot.time;
-    bb_command command = CommandFor(m_action, self.view_angles, seconds);
+    Action held = m_action;
+    const TurnRates rates = m_glide.Advance(seconds);
+    held.yawRate = rates.yaw;
+    held.pitchRate = rates.pitch;
+    bb_command command = CommandFor(held, self.view_angles, seconds);
     command.msec = snapshot.fallback.msec;
     return command;
 }

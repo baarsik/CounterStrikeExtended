@@ -328,9 +328,9 @@ void bb_bot_hurt(bb_bot *bot, int entity_index);
 // as damage dealt or taken. Ignored for bots without a recorder and before
 // a bot's first decision of a life.
 void bb_bot_reward(bb_bot *bot, float reward);
-// Tells a recorded bot's recorder that the host replaced parts (bb_part
-// bits) of the commands of the decision the bot holds, so nothing is learned
-// about those parts from it.
+// Tells a bot that the host replaced parts (bb_part bits) of the commands of the
+// decision it holds. Its recorder learns nothing about those parts from it, and
+// after BB_PART_VIEW the bot's next turn does not go on from its own last speed.
 void bb_bot_overrule(bb_bot *bot, uint32_t parts);
 
 // How many decisions the bot's learned policy has made since the bot was created: a

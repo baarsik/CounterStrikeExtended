@@ -13,6 +13,33 @@ namespace cse::botbrain {
 
 class World;
 
+// How fast the view turns, in degrees per second.
+struct TurnRates {
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+};
+
+// The view's speed between two decisions. A hand does not change its speed at
+// once: over a gliding decision the speed goes evenly from the one the view had
+// to the one the decision drew, and then stays there.
+class TurnGlide {
+public:
+    // Begins a decision that drew these rates. One that does not glide, and the
+    // first after Reset, turns at them at once.
+    void Start(const TurnRates &rates, bool glides);
+    // The mean rates over the decision's next seconds.
+    TurnRates Advance(float seconds);
+    // Forgets the speed the view had, as when something else turned it. The
+    // decision under way goes on at its own rates.
+    void Reset();
+
+private:
+    TurnRates m_from;
+    TurnRates m_to;
+    float m_elapsed = 0.0f;
+    bool m_known = false;
+};
+
 class Bot {
 public:
     // model is required for BB_POLICY_LEARNED and ignored otherwise;
@@ -73,7 +100,7 @@ public:
     // Credits reward to the decision the bot holds, for its recorder.
     void Reward(float reward);
     // Notes bb_part bits of the decision the bot holds that the host
-    // replaced, for its recorder.
+    // replaced, for its recorder and for how its view turns on.
     void Overrule(std::uint32_t parts);
     // Drops what the bot saw and decided, as after a death; a recorded
     // episode ends with the decision the bot holds.
@@ -101,6 +128,7 @@ private:
     Features m_features {};
     Outputs m_outputs {};
     Action m_action;
+    TurnGlide m_glide;
     bool m_hasDecision = false;
     float m_decisionTime = 0.0f;
     std::uint32_t m_decisions = 0;
