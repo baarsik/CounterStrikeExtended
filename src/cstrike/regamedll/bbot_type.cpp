@@ -104,6 +104,10 @@ std::string WhyNoBot(const JoinInput &input, const std::string &model, const std
     }
 
     const std::string file = "maps/" + map;
+    if (input.misfit) {
+        return start + file + ".nav does not fit the map; delete it to have it learned anew";
+    }
+
     const std::string what = input.nav ? file + ".bsp or its .nav cannot be read" : file + ".nav could not be made";
     return start + what + "; bot_type zbot lets ZBot join";
 }

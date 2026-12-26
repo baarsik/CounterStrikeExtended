@@ -833,6 +833,18 @@ hurrying), 22 of 43.
 | `bbot_skill_easy`, `bbot_skill_normal`, `bbot_skill_hard`, `bbot_skill_expert` | see [Skill](#skill) | How good a bbot is at `bot_difficulty` 0, 1, 2 and 3 |
 | `bot_difficulty_t` | *(empty)* | The difficulty of terrorist bbots, where `bot_difficulty` then counts for the other team only. For matches of two levels |
 
+How to choose:
+
+- In New Game, the list "Bot type" on the server page. It offers bbot only where the game folder has
+  `botbrain/policy.bbmodel`.
+- On a dedicated server, `bot_enable 1` in `game_init.cfg` and the other settings, such as `bot_type`,
+  `bot_difficulty` and `bot_quota`, in `server.cfg`. The game registers those only after `game_init.cfg`,
+  so in that file or on the command line they are lost.
+- `listenserver.cfg` runs after the settings of New Game, so a `bot_type` there wins over the list.
+
+`bot_difficulty` is 0, Easy, unless it is set. At 3, Expert, a bbot plays like the learned bot of
+`bot_brain 2`.
+
 All bots in the game are of one type. While there are some, a new `bot_type` counts from
 the next round: they all leave, and bots of the other type fill `bot_quota` again. Where no
 round starts, as with bots on one team only or `round_infinite`, `sv_restart 1` starts one. In a
@@ -848,14 +860,17 @@ time. Another `bot_brain_model` is tried at once, but a file replaced under the 
 read only when a map starts or the setting names another file. Where
 only the `.nav` is missing, one bot joins and learns the map, and the others follow when it is
 done. If that yields no file that can be read, as in a folder that cannot be written, the bot
-leaves, and no bbot learns that map again before it is loaded anew. Where somebody kicks the
-bot while it samples the map, the next one starts afresh. Kicked later, while it works out
-hiding spots, it leaves the map without a `.nav` until the map is loaded again: bbots stay out,
-and ZBots play without objectives.
+leaves, and no bbot learns that map again before it is loaded anew. A `.nav` that does not fit
+the map, as one made for another version of it, is never replaced: the console says to delete
+it. Where somebody kicks the bot while it samples the map, the next one starts afresh. Kicked
+later, while it works out hiding spots, it leaves the map without a `.nav` until the map is
+loaded again: bbots stay out, and ZBots play without objectives.
 
 `bot_stop`, `bot_zombie` and `bot_freeze` hold bbots where they are: they press nothing and
 look where they looked. They join with ZBot's profiles for the lowest difficulty at every
-`bot_difficulty`, since the learned bot was measured with those.
+`bot_difficulty`, since the learned bot was measured with those. Where none of these is free, a
+bbot takes one for the next difficulty that has any. Its skill is that of `bot_difficulty` all
+the same.
 
 Bbots are silent: whatever `bot_chatter` says, no radio message, no voice, no text and no
 speaker icon of theirs reaches a player, "Fire in the hole!" included. They still tell each
@@ -2539,6 +2554,17 @@ ever pending. Teammates are always seen as before. What a teammate
 [calls out](#coordinator) about a pending enemy does not reach the bot, unless the
 team heard the enemy fire; about any other it does, at once.
 
+A person who is shot turns round, also when the gun is silenced or too far away to hear.
+With `bb_bot_hurt` the game tells the library which enemy hurt a bot. From its next decision on
+a bot with a `reaction` knows that enemy as one its team heard fire: in the middle of its area,
+not where it stands. It notices the enemy no sooner for it, and its teammates learn nothing.
+For an enemy it has noticed, and at a `reaction` of 0, the call does nothing. The server makes
+it for shots and the knife, but not for grenades and the bomb, which do not show who threw or
+planted them.
+
+A bot with a `reaction` does not hear steps: an enemy that comes up behind it without a shot stays
+unknown to it. At 0 the bot sees such an enemy as the model learned it, also behind its back.
+
 `bb_bot_known_enemies` lists the enemies a bot has pending or knows, as of its latest
 decision (`bb_known_enemy`): whether each is noticed or pending now, when it last was
 noticed, and where the bot last knew it. For one it never knew it gives no place. The
@@ -2607,9 +2633,9 @@ On a server only [bbots](#zbot-or-bbot) have a skill. It comes from the line of 
 lie above or below the other three. Which way a bot goes depends on its id, so it stays the
 same while the bot is in the game. The words may come in any order, and one left out keeps
 its default. A line with a mistake counts as a whole for nothing: the defaults apply, and the
-console names the setting and the mistake once. Settings count from a bot's next spawn on.
-Expert is the learned bot as it is, without a skill. While `bot_brain_rollout` records, all
-bots play like that.
+console names the setting and the mistake once, when a bbot of that level spawns. Settings
+count from a bot's next spawn on. Expert is the learned bot as it is, without a skill. While
+`bot_brain_rollout` records, all bots play like that.
 
 ### Training
 
@@ -2852,7 +2878,8 @@ through `botbrain/botbrain.h`, a C interface. To move it:
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
   `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bbot_type.*`, `bbot_skill.*`,
-  `bbot_sight.*`, the tests `tools/tests/test_bot_type.py` and `test_bbot_silence.py`, the hooks in
+  `bbot_sight.*`, the tests `test_bot_type.py`, `test_bbot_silence.py`, `test_bbot_sight.py` and
+  `test_bbot_hurt.py` in `tools/tests`, the hooks in
   `cse.patch` (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`,
   `BotBrain_OnEvent`, `BotBrain_Frame`, `BotBrain_BotMayJoin`, `BotBrain_RoundRestart`, `BotBrain_KickBots`,
   `BotBrain_MapLearned`, `BotBrain_LearnerLeft`, `BotBrain_EasiestProfiles`, `BotBrain_Silent`,

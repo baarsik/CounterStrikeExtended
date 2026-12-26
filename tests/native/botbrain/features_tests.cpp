@@ -382,9 +382,9 @@ bool LoadRoom(World &world) {
 }
 
 // The same over the C interface.
-bb_world *CreateRoom(const std::vector<std::uint8_t> &threats = {}) {
+bb_world *CreateRoom(const std::vector<std::uint8_t> &threats = {}, const std::vector<TestArea> &areas = TestAreas) {
     const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
-    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    const std::vector<std::uint8_t> nav = NavFile(areas, static_cast<std::uint32_t>(bsp.size()));
     bb_world_desc desc {};
     desc.map_name = "room";
     desc.bsp_data = bsp.data();
@@ -4444,33 +4444,34 @@ struct TeamGame {
         bb_coordinator_destroy(team);
     }
 
+    // One decision of both. Returns whether the bot fires.
+    bool Decide(const std::vector<bb_player_state> &players) {
+        constexpr int DecisionsPerUpdate = 3;
+        if (decisions % DecisionsPerUpdate == 0) {
+            std::uint32_t noticed = 0;
+            for (const bb_known_enemy &enemy : shooter.Known()) {
+                noticed |= enemy.noticed != 0 ? BitOf(enemy.entity_index) : 0u;
+            }
+
+            bb_coordinator_set_noticed(team, players[0].entity_index, noticed);
+            Tell(team, players, shooter.time);
+        }
+
+        decisions++;
+        const bool fires = shooter.Fires(players);
+        bb_snapshot snapshot = Snapshot(shooter.time, players);
+        snapshot.self = static_cast<std::uint32_t>(MatePlace);
+        snapshot.team = team;
+        bb_command command {};
+        CHECK(bb_bot_think(mate, &snapshot, &command) == BB_OK);
+        return fires;
+    }
+
     // How many decisions the bot holds its fire at the enemy of players.
     int DecisionsHeld(const std::vector<bb_player_state> &players) {
         constexpr int Limit = 64;
-        constexpr int DecisionsPerUpdate = 3;
         int held = 0;
-        while (held < Limit) {
-            if (decisions % DecisionsPerUpdate == 0) {
-                std::uint32_t noticed = 0;
-                for (const bb_known_enemy &enemy : shooter.Known()) {
-                    noticed |= enemy.noticed != 0 ? BitOf(enemy.entity_index) : 0u;
-                }
-
-                bb_coordinator_set_noticed(team, players[0].entity_index, noticed);
-                Tell(team, players, shooter.time);
-            }
-
-            decisions++;
-            const bool fires = shooter.Fires(players);
-            bb_snapshot snapshot = Snapshot(shooter.time, players);
-            snapshot.self = static_cast<std::uint32_t>(MatePlace);
-            snapshot.team = team;
-            bb_command command {};
-            CHECK(bb_bot_think(mate, &snapshot, &command) == BB_OK);
-            if (fires) {
-                break;
-            }
-
+        while (held < Limit && !Decide(players)) {
             held++;
         }
 
@@ -4500,6 +4501,278 @@ void TestReactionInTeam() {
     TeamGame together(Reaction);
     std::vector<bb_player_state> players = SceneWith(EnemyInView);
     CHECK(together.DecisionsHeld(players) == ReactionDecisions);
+}
+
+// Where a bot takes an enemy to stand that hurt it from there, a player's origin.
+bb_vec3 HurtFrom(const World &world, const bb_vec3 &origin) {
+    const Vec3 middle = NamedPlace(world, FeetOf(origin));
+    return { middle.x, middle.y, middle.z + StandingHalfHeight };
+}
+
+constexpr int HurtBots = 20;
+
+// Of the HurtBots that stand with their backs to an enemy in clear line, how many turn to
+// it within 2.6 s while it hits them every 0.4 s. Told, they learn of every hit.
+int TurnedWhenHurt(const bb_model *model, const bb_skill &skill, const bb_vec3 &place, const bb_vec3 &enemy, bool fires,
+    bool told) {
+    const std::vector<TestArea> corners = {
+        { 1, -500.0f, -500.0f, -300.0f, -400.0f, 0.0f, {} },
+        { 2, -500.0f, 400.0f, -300.0f, 500.0f, 0.0f, {} },
+        { 3, 400.0f, 250.0f, 500.0f, 400.0f, 0.0f, {} },
+    };
+    constexpr int DecisionsPerHit = 13;
+    constexpr int Decisions = 83;
+    constexpr int DecisionsPerUpdate = 3;
+    constexpr float FacingDegrees = 30.0f;
+    constexpr float HalfTurn = 180.0f;
+    constexpr float DegreesPerRadian = 57.2957795f;
+    constexpr float Start = 10.0f;
+    constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+    bb_world *world = CreateRoom({}, corners);
+    const float toEnemy = std::atan2(enemy.y - place.y, enemy.x - place.x) * DegreesPerRadian;
+    int turned = 0;
+    for (int seed = 0; seed < HurtBots; seed++) {
+        bb_coordinator *team = CreateTeam(world);
+        bb_bot_desc desc {};
+        desc.policy = BB_POLICY_LEARNED;
+        desc.model = model;
+        desc.seed = static_cast<std::uint32_t>(seed);
+        desc.skill = skill;
+        bb_bot *bot = nullptr;
+        CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+        std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, place.x, place.y, Alive),
+            Player(EnemyEntity, BB_TEAM_CT, enemy.x, enemy.y, Alive | (fires ? BB_PLAYER_FIRING : 0u)) };
+        players[0].view_angles.y = toEnemy + HalfTurn;
+        Tell(team, players, Start - DecisionSeconds, TimerFrozen);
+        bool faced = false;
+        for (int decision = 0; !faced && decision <= Decisions; decision++) {
+            const float time = Start + static_cast<float>(decision) * DecisionSeconds;
+            if (decision % DecisionsPerUpdate == 0) {
+                bb_coordinator_set_noticed(team, SelfEntity, 0);
+                Tell(team, players, time);
+            }
+
+            bb_snapshot snapshot = Snapshot(time, players);
+            snapshot.team = team;
+            bb_command command {};
+            CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+            players[0].view_angles = command.view_angles;
+            faced = std::fabs(std::remainder(command.view_angles.y - toEnemy, 2.0f * HalfTurn)) < FacingDegrees;
+            if (told && decision % DecisionsPerHit == 0) {
+                bb_bot_hurt(bot, EnemyEntity);
+            }
+        }
+
+        turned += faced ? 1 : 0;
+        bb_bot_destroy(bot);
+        bb_coordinator_destroy(team);
+    }
+
+    bb_world_destroy(world);
+    return turned;
+}
+
+// A bot of every level below the best turns round when it is shot in the back, though
+// neither it nor its team hears the shot: a silenced gun, or one more than 1250 units away.
+void TestHurtTurns() {
+    constexpr bb_skill Levels[] = { { 0.08f, 0.14f, 0.25f }, { 0.17f, 0.2f, 0.5f }, { 0.3f, 0.3f, 0.75f } };
+    constexpr bb_vec3 Corner = { -480.0f, -480.0f, PlayerZ };
+    constexpr bb_vec3 Along = { -480.0f, 480.0f, PlayerZ };      // 960 units
+    constexpr bb_vec3 Across = { 490.0f, 340.0f, PlayerZ };      // 1270 units
+    const std::vector<std::uint8_t> modelFile = FastTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    for (const bb_skill &level : Levels) {
+        for (const bool far : { false, true }) {
+            const bb_vec3 &enemy = far ? Across : Along;
+            CHECK(TurnedWhenHurt(model, level, Corner, enemy, far, false) < HurtBots / 2);
+            CHECK(TurnedWhenHurt(model, level, Corner, enemy, far, true) == HurtBots);
+        }
+    }
+
+    bb_model_destroy(model);
+}
+
+// What a hurt bot knows: the enemy in the middle of its area, as if heard now. That
+// makes it notice the enemy no sooner, and changes nothing about one it has noticed.
+void TestHurtKnows() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float Never = -1.0f;
+    for (const bb_vec3 &place : { EnemyBehind, EnemyHidden, EnemyInView }) {
+        Watcher watcher(world, Reaction);
+        watcher.See(SceneWith(place));
+        watcher.observer.Hurt(EnemyEntity);
+        const bool pending = SamePlace(place, EnemyInView);
+        CHECK(watcher.Known().size() == (pending ? 1u : 0u));
+        watcher.See(SceneWith(place));
+        CHECK(KnowsEnemy(watcher.features) && !SeesEnemy(watcher.features));
+        CHECK(Feature(watcher.features, "enemy0.age") == 0.0f);
+        CHECK(KnowsJust(watcher.Known(), false, pending, Never, HurtFrom(world, place)));
+        CHECK(!watcher.observer.SawEnemyWithin(watcher.time, 1.0f));
+        const int spent = pending ? 2 : 0;
+        CHECK(watcher.DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions - spent);
+    }
+
+    // Hit at every decision it notices the enemy no later either.
+    Watcher often(world, Reaction);
+    for (int decision = 0; decision <= ReactionDecisions; decision++) {
+        CHECK(SeesEnemy(often.See(SceneWith(EnemyInView))) == (decision == ReactionDecisions));
+        often.observer.Hurt(EnemyEntity);
+    }
+
+    // One it has noticed stays where the bot saw it, also when it is gone at the next decision.
+    Watcher hurt(world, Reaction);
+    Watcher unhurt(world, Reaction);
+    for (Watcher *each : { &hurt, &unhurt }) {
+        CHECK(each->DecisionsUnseen(SceneWith(EnemyInView)) == ReactionDecisions);
+    }
+
+    hurt.observer.Hurt(EnemyEntity);
+    CHECK(hurt.See(SceneWith(EnemyHidden)) == unhurt.See(SceneWith(EnemyHidden)));
+
+    // Out of sight it was hurt by it, but sees it again at the next decision: the newer counts.
+    hurt.observer.Hurt(EnemyEntity);
+    CHECK(hurt.See(SceneWith(EnemyInView)) == unhurt.See(SceneWith(EnemyInView)));
+    CHECK(KnowsJust(hurt.Known(), true, false, hurt.time, EnemyInView));
+
+    // A hit after the bot last saw it is newer than that.
+    const float noticed = hurt.time;
+    hurt.See(SceneWith(EnemyHidden));
+    hurt.observer.Hurt(EnemyEntity);
+    hurt.See(SceneWith(EnemyHidden));
+    CHECK(KnowsJust(hurt.Known(), false, false, noticed, HurtFrom(world, EnemyHidden)));
+}
+
+// Two enemies that hit the bot between two decisions are both known.
+void TestHurtByTwo() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int Last = 32;
+    std::vector<bb_player_state> players = SceneWith(EnemyBehind);
+    players.push_back(SceneWith(EnemyHidden, Last).back());
+    Watcher watcher(world, Reaction);
+    watcher.See(players);
+    watcher.observer.Hurt(Last);
+    watcher.observer.Hurt(EnemyEntity);
+    watcher.See(players);
+    const std::vector<bb_known_enemy> known = watcher.Known();
+    CHECK(known.size() == 2 && known[0].entity_index == EnemyEntity && known[1].entity_index == Last);
+}
+
+// Without a reaction a bot plays the same to the last bit, hurt or not.
+void TestHurtAtTheBest(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = EvenTurnModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    const std::string path = directory + "/features_hurt.bbroll";
+    const auto leave = [](bb_bot *) {
+    };
+    const auto hurt = [](bb_bot *bot) {
+        bb_bot_hurt(bot, EnemyEntity);
+    };
+    for (const bb_skill &skill : { bb_skill {}, bb_skill { 0.0f, FightSeconds, 0.0f } }) {
+        CHECK(PlaySkilled(model, path, skill, hurt) == PlaySkilled(model, path, skill, leave));
+    }
+
+    constexpr bb_skill Slow = { Reaction, 0.0f, 0.0f };
+    CHECK(!(PlaySkilled(model, path, Slow, hurt) == PlaySkilled(model, path, Slow, leave)));
+    bb_model_destroy(model);
+}
+
+// A teammate of a hurt bot learns nothing of it, nor does their coordinator.
+void TestHurtInTeam() {
+    TeamGame game(Reaction);
+    const std::vector<bb_player_state> players = SceneAlone(EnemyBehind);
+    constexpr int Decisions = 32;
+    for (int decision = 0; decision < Decisions; decision++) {
+        bb_bot_hurt(game.shooter.bot, EnemyEntity);
+        game.Decide(players);
+        CHECK(game.shooter.Known().size() == (decision == 0 ? 0u : 1u));
+        CHECK(!game.MateKnows());
+    }
+
+    // Whoever joins the team hears nothing either.
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = game.shooter.model;
+    desc.skill.reaction = Reaction;
+    bb_bot *joined = nullptr;
+    CHECK(bb_bot_create(game.shooter.world, &desc, &joined) == BB_OK);
+    bb_snapshot snapshot = Snapshot(game.shooter.time, players);
+    snapshot.team = game.team;
+    bb_command command {};
+    CHECK(bb_bot_think(joined, &snapshot, &command) == BB_OK);
+    CHECK(bb_bot_known_enemies(joined, nullptr, 0) == 0);
+    bb_bot_destroy(joined);
+}
+
+// Whoever cannot have hurt the bot, and a bot that is dead or has not decided yet.
+void TestHurtByNobody() {
+    constexpr int Absent = 5;
+    constexpr int MateEntity = 9;
+    constexpr int PastLast = 33;
+    const std::vector<bb_player_state> players = SceneWith(EnemyBehind);
+    Shooter shooter(Reaction);
+    shooter.Fires(players);
+    for (const int entity : { std::numeric_limits<int>::min(), -1, 0, SelfEntity, MateEntity, Absent, 32, PastLast,
+             std::numeric_limits<int>::max() }) {
+        bb_bot_hurt(shooter.bot, entity);
+        shooter.Fires(players);
+        CHECK(shooter.Known().empty());
+    }
+
+    // An enemy that is dead, or gone, at the next decision; it is not kept for a later one.
+    std::vector<bb_player_state> dead = players;
+    dead.back().flags = 0;
+    for (const std::vector<bb_player_state> &next : { dead, SceneWithout() }) {
+        bb_bot_hurt(shooter.bot, EnemyEntity);
+        shooter.Fires(next);
+        CHECK(shooter.Known().empty());
+        shooter.Fires(players);
+        CHECK(shooter.Known().empty());
+    }
+
+    // A snapshot that is no numbers is refused, and the hit counts at the next one.
+    std::vector<bb_player_state> broken = players;
+    broken.back().origin.x = std::numeric_limits<float>::quiet_NaN();
+    bb_bot_hurt(shooter.bot, EnemyEntity);
+    const bb_snapshot refused = Snapshot(shooter.time + DecisionSeconds, broken);
+    bb_command command {};
+    CHECK(bb_bot_think(shooter.bot, &refused, &command) == BB_INVALID_ARGUMENT);
+    CHECK(shooter.Known().empty());
+    shooter.Fires(players);
+    CHECK(shooter.Known().size() == 1);
+
+    // Nothing of it is left in the next life, nor after the bot was put elsewhere.
+    std::vector<bb_player_state> selfDead = players;
+    selfDead[0].flags = 0;
+    bb_bot_hurt(shooter.bot, EnemyEntity);
+    shooter.Fires(selfDead);
+    bb_bot_hurt(shooter.bot, EnemyEntity);
+    shooter.Fires(players);
+    CHECK(shooter.Known().empty());
+    bb_bot_hurt(shooter.bot, EnemyEntity);
+    bb_bot_forget(shooter.bot);
+    bb_bot_hurt(shooter.bot, EnemyEntity);
+    shooter.Fires(players);
+    CHECK(shooter.Known().empty());
+
+    // A new bot, one that follows the host, and none.
+    Shooter fresh(Reaction);
+    bb_bot_hurt(fresh.bot, EnemyEntity);
+    fresh.Fires(players);
+    CHECK(fresh.Known().empty());
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_PASSTHROUGH;
+    bb_bot *follower = nullptr;
+    CHECK(bb_bot_create(shooter.world, &desc, &follower) == BB_OK);
+    bb_bot_hurt(follower, EnemyEntity);
+    const bb_snapshot snapshot = Snapshot(shooter.time, players);
+    CHECK(bb_bot_think(follower, &snapshot, &command) == BB_OK);
+    CHECK(bb_bot_known_enemies(follower, nullptr, 0) == 0);
+    bb_bot_destroy(follower);
+    bb_bot_hurt(nullptr, EnemyEntity);
 }
 
 // Whom the counter-terrorists rotate for goes by the newer of where an enemy was seen and
@@ -5226,6 +5499,12 @@ int main(int argc, char **argv) {
     TestLookoutPending();
     TestLookoutToldAgain();
     TestReactionInTeam();
+    TestHurtTurns();
+    TestHurtKnows();
+    TestHurtByTwo();
+    TestHurtAtTheBest(directory);
+    TestHurtInTeam();
+    TestHurtByNobody();
     TestRotateKinds();
     TestTeam();
     TestReplay(directory);

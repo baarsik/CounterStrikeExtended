@@ -94,9 +94,10 @@ std::vector<std::string> g_console;
 std::vector<std::string> g_chat;
 std::vector<std::string> g_commands;
 
-// The map: whether it has a .nav, a bot finds ground to start from, the file can be written, and what is left over of
-// learning that nobody finished, on which another learner would build.
+// The map: whether it has a .nav, one made for this version of it, a bot finds ground to start from, the file can be
+// written, and what is left over of learning that nobody finished, on which another learner would build.
 bool g_hasNav = true;
+bool g_navFits = true;
 bool g_hasGround = true;
 bool g_canWrite = true;
 int g_nodes = 0;
@@ -143,10 +144,12 @@ std::string g_modelPath;
 std::string g_modelTPath;
 bool g_worldHasMap = false;
 extern bool g_onlyNavMissing;
+extern bool g_navMisfit;
 
 void ReadMap() {
-    g_worldHasMap = g_hasNav;
+    g_worldHasMap = g_hasNav && g_navFits;
     g_onlyNavMissing = !g_hasNav;
+    g_navMisfit = g_hasNav && !g_navFits;
 }
 
 void LoadModel() {
@@ -449,6 +452,17 @@ void TestLearnerKickedByHand() {
     CHECK(!g_areasLost && UTIL_BotsInGame() == Quota);
 }
 
+// With a .nav of another version of the map nobody joins or learns, and what is said tells the remedy.
+void TestNavOfAnotherVersion() {
+    g_hasNav = true;
+    g_navFits = false;
+    StartMap("bbot");
+    Frames(Long);
+    CHECK(UTIL_BotsInGame() == 0 && g_begun == 0 && cv_bot_quota.value == Quota && g_console.size() == 1);
+    CHECK(!g_console.empty() && g_console[0].find(".nav does not fit the map; delete it") != std::string::npos);
+    g_navFits = true;
+}
+
 // Each time bbot is chosen the console says why no bot joins, once.
 void TestToldAtEachChoice() {
     g_hasNav = true;
@@ -546,6 +560,7 @@ int main() {
     TestMapNobodyCanLearn();
     TestSecondLearner();
     TestLearnerKickedByHand();
+    TestNavOfAnotherVersion();
     TestToldAtEachChoice();
     TestHostIsTold();
     TestKicksThatWait();
@@ -589,6 +604,49 @@ def adapter_part():
     return '\n\n'.join(['using cse::bbot::BotType;', known, *(function(source, name) for name in FUNCTIONS)])
 
 
+# Which profile a new bot takes, by the difficulties a server's BotProfile.db has free ones of.
+PROFILES = r'''
+#include <cstdio>
+
+enum BotDifficultyType { BOT_EASY, BOT_NORMAL, BOT_HARD, BOT_EXPERT, NUM_DIFFICULTY_LEVELS };
+struct BotProfile { BotDifficultyType difficulty; };
+struct Profiles {
+    const BotProfile *GetRandomProfile(BotDifficultyType difficulty, int) const {
+        return (free & (1 << difficulty)) != 0 ? &all[difficulty] : nullptr;
+    }
+
+    BotProfile all[NUM_DIFFICULTY_LEVELS] = { { BOT_EASY }, { BOT_NORMAL }, { BOT_HARD }, { BOT_EXPERT } };
+    int free = 0;
+} g_profiles;
+
+Profiles *TheBotProfiles = &g_profiles;
+bool g_bbot = false;
+BotDifficultyType g_difficulty = BOT_EASY;
+
+bool BotBrain_EasiestProfiles() { return g_bbot; }
+BotDifficultyType GetDifficultyLevel() { return g_difficulty; }
+
+int Taken() {
+    const int team = 0;
+    const BotProfile *profile = nullptr;
+    @TAKE@
+    return profile != nullptr ? profile->difficulty : -1;
+}
+
+int main() {
+    for (g_profiles.free = 0; g_profiles.free < 1 << NUM_DIFFICULTY_LEVELS; g_profiles.free++) {
+        for (int difficulty = BOT_EASY; difficulty < NUM_DIFFICULTY_LEVELS; difficulty++) {
+            g_difficulty = static_cast<BotDifficultyType>(difficulty);
+            g_bbot = false;
+            const int zbot = Taken();
+            g_bbot = true;
+            std::printf("%d %d %d %d\n", g_profiles.free, difficulty, zbot, Taken());
+        }
+    }
+}
+'''
+
+
 class BotTypeTests(unittest.TestCase):
     def test_the_adapter_in_a_small_game(self):
         run_probe(self, GAME + adapter_part() + LEAVING + '\n#line 1 "test"\n' + TESTS, GAME_SIDE / 'bbot_type.cpp',
@@ -607,6 +665,18 @@ class PatchedGameTests(unittest.TestCase):
         self.assertEqual([name for name, _ in uses], ['dlls/bot/cs_bot_manager.cpp', 'dlls/bot/states/cs_bot_buy.cpp'])
         self.assertIn('BotBrain_EasiestProfiles() ? BOT_EASY : GetDifficultyLevel()', uses[0][1])
         self.assertIn('!BotBrain_EasiestProfiles() && TheCSBots()->GetDifficultyLevel() >= BOT_HARD', uses[1][1])
+
+    def test_a_bbot_takes_the_easiest_profile_that_is_free(self):
+        add = function(self.sources['dlls/bot/cs_bot_manager.cpp'], 'bool CCSBotManager::BotAddCommand(')
+        take = add[add.index('profile = TheBotProfiles->GetRandomProfile('):]
+        output = run_probe(self, PROFILES.replace('@TAKE@', take[:take.index('if (!profile)')]))
+        rows = [tuple(map(int, line.split())) for line in output.splitlines()]
+        self.assertEqual(len(rows), 16 * 4)
+        for free, difficulty, zbot, bbot in rows:
+            with self.subTest(free=free, difficulty=difficulty):
+                levels = [level for level in range(4) if free & 1 << level]
+                self.assertEqual(bbot, levels[0] if levels else -1)
+                self.assertEqual(zbot, difficulty if difficulty in levels else -1)
 
     def test_the_game_tells_when_a_learner_leaves(self):
         leave = body(self.sources['dlls/bot/cs_bot_init.cpp'], 'void CCSBot::Disconnect()')

@@ -498,6 +498,12 @@ void bb_bot_forget(bb_bot *bot) {
     }
 }
 
+void bb_bot_hurt(bb_bot *bot, int entity_index) {
+    if (bot != nullptr) {
+        bot->bot.Hurt(entity_index);
+    }
+}
+
 void bb_bot_reward(bb_bot *bot, float reward) {
     if (bot != nullptr) {
         bot->bot.Reward(reward);

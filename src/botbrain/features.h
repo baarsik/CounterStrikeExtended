@@ -305,6 +305,9 @@ public:
         m_reaction = seconds;
     }
 
+    // A shot or a stab of this player hurt the bot since the last observation; see bb_bot_hurt.
+    void Hurt(int entity);
+
     // The enemies in sight at the last observation that the bot has not
     // noticed yet, bit entity - 1.
     std::uint32_t Pending() const {
@@ -350,7 +353,7 @@ private:
     // What the observer knows about one player slot.
     struct Track {
         bool seen = false;           // the position below is a sighting
-        bool heard = false;          // ... a teammate's, at the middle of its area
+        bool heard = false;          // ... a teammate's, or a hit's, at the middle of its area
         float seenTime = 0.0f;
         Vec3 origin;
         Vec3 velocity;
@@ -394,6 +397,8 @@ private:
     // bit entity - 1.
     std::uint32_t m_noticed = 0;
     std::uint32_t m_pending = 0;
+    // Who hurt the bot since the last observation, bit entity - 1.
+    std::uint32_t m_hurtBy = 0;
     int m_team = 0;
     // Per HoldChannel: the state the previous decision held and since when.
     bool m_hasHold = false;

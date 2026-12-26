@@ -478,7 +478,7 @@ index e68a77a..1a39924 100644
  	}
  
 diff --git a/regamedll/dlls/bot/cs_bot_manager.cpp b/regamedll/dlls/bot/cs_bot_manager.cpp
-index 16ad768..dc2d055 100644
+index 16ad768..8d95f77 100644
 --- a/regamedll/dlls/bot/cs_bot_manager.cpp
 +++ b/regamedll/dlls/bot/cs_bot_manager.cpp
 @@ -27,6 +27,7 @@
@@ -559,16 +559,21 @@ index 16ad768..dc2d055 100644
  	// dont allow bots to join if the Navigation Area is being generated
  	if (m_isLearningMap)
  		return false;
-@@ -815,7 +844,7 @@ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
+@@ -815,7 +844,12 @@ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
  		}
  
  		// try to add a bot by name
 -		profile = TheBotProfiles->GetRandomProfile(GetDifficultyLevel(), team);
 +		profile = TheBotProfiles->GetRandomProfile(BotBrain_EasiestProfiles() ? BOT_EASY : GetDifficultyLevel(), team);	// CSE: bbot's difficulty is in its skill
++
++		// CSE: where no easy one is free, a bbot takes one of the next difficulty that has any
++		for (int level = BOT_NORMAL; !profile && level < NUM_DIFFICULTY_LEVELS && BotBrain_EasiestProfiles(); level++)
++			profile = TheBotProfiles->GetRandomProfile(static_cast<BotDifficultyType>(level), team);
++
  		if (!profile)
  		{
  			CONSOLE_ECHO("All bot profiles at this difficulty level are in use.\n");
-@@ -897,6 +926,10 @@ void CCSBotManager::MaintainBotQuota()
+@@ -897,6 +931,10 @@ void CCSBotManager::MaintainBotQuota()
  	if (!IS_DEDICATED_SERVER() && totalHumansInGame == 0)
  		return;
  
@@ -579,7 +584,7 @@ index 16ad768..dc2d055 100644
  	int desiredBotCount = int(cv_bot_quota.value);
  	int occupiedBotSlots = UTIL_BotsInGame();
  
-@@ -1119,6 +1152,7 @@ void CCSBotManager::MonitorBotCVars()
+@@ -1119,6 +1157,7 @@ void CCSBotManager::MonitorBotCVars()
  		if (cv_bot_show_danger.value != 0.0f)
  			DrawDanger();
  
@@ -587,7 +592,7 @@ index 16ad768..dc2d055 100644
  		MaintainBotQuota();
  		m_flNextCVarCheck = gpGlobals->time + 0.3f;
  	}
-@@ -1572,6 +1606,9 @@ void CCSBotManager::AnalysisCompleted()
+@@ -1572,6 +1611,9 @@ void CCSBotManager::AnalysisCompleted()
  		// Initiate a game restart in 3 seconds
  		CVAR_SET_FLOAT("sv_restart", 3);
  	}
@@ -597,7 +602,7 @@ index 16ad768..dc2d055 100644
  }
  
  bool CCSBotManager::AddBot(const BotProfile *profile, BotProfileTeamType team)
-@@ -1730,6 +1767,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
+@@ -1730,6 +1772,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
  
  void CCSBotManager::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOther)
  {

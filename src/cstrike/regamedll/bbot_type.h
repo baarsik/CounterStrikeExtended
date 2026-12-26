@@ -48,6 +48,8 @@ struct JoinInput {
     bool learned;
     // The bots in the game.
     int bots;
+    // The map can be read, but not with its .nav, as when that is of another version of it.
+    bool misfit = false;
 };
 
 // bbot never turns into ZBot: what it lacks keeps it out. One bot at most learns a

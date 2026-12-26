@@ -226,6 +226,20 @@ void TestReasons() {
     const std::string unreadable = WhyNoBot({ BotType::Bbot, true, false, true, false, 0 }, model, "de_dust");
     CHECK(Has(unreadable, "maps/de_dust.bsp or its .nav cannot be read") && Has(unreadable, "bot_type zbot"));
 
+    // One made for another version of the map: that the bot learns the map anew helps.
+    JoinInput other { BotType::Bbot, true, false, true, false, 0, true };
+    const std::string misfit = WhyNoBot(other, model, "de_dust");
+    CHECK(MayJoin(other) == Join::No);
+    CHECK(Has(misfit, "maps/de_dust.nav does not fit the map; delete it to have it learned anew"));
+    CHECK(!Has(misfit, "cannot be read"));
+    // Also with a long name.
+    CHECK(WhyNoBot(other, model, std::string(24, 'x')).size() <= 127);
+    other.model = false;
+    CHECK(WhyNoBot(other, model, "de_dust") == noModel);
+    other.model = true;
+    other.map = true;
+    CHECK(WhyNoBot(other, model, "de_dust").empty());
+
     // A chat line holds 127 letters.
     constexpr std::size_t MaxChat = 127;
     CHECK(noModel.size() <= MaxChat && notMade.size() <= MaxChat && unreadable.size() <= MaxChat);

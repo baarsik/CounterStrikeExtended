@@ -2,23 +2,15 @@
 
 Compiles two pieces of ReGameDLL as the build patches it, a knife fight and a grenade in hand,
 with a bot that writes down what it is told to do."""
-import io
 from pathlib import Path
-import re
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_bbot_silence import SUBMODULE, patched_sources  # noqa: E402
 from test_zbot_build import function  # noqa: E402
-
-SUBMODULE = ROOT / 'src/external/regamedll'
-PATCH = ROOT / 'src/cstrike/regamedll/cse.patch'
-ATTACK = 'regamedll/dlls/bot/states/cs_bot_attack.cpp'
-UPDATE = 'regamedll/dlls/bot/cs_bot_update.cpp'
 
 PROBE = r'''
 #include <cmath>
@@ -118,14 +110,9 @@ class BbotSightTests(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory(prefix='cse-bbot-sight-')
         cls.addClassCleanup(cls.directory.cleanup)
         folder = Path(cls.directory.name)
-        archive = subprocess.run(['git', '-C', str(SUBMODULE), 'archive', 'HEAD', ATTACK, UPDATE],
-                                 capture_output=True, check=True).stdout
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            tar.extractall(folder)
-        subprocess.run(['git', 'apply', '--ignore-space-change', '--whitespace=nowarn', '--include=' + ATTACK,
-                        '--include=' + UPDATE, str(PATCH)], cwd=folder, capture_output=True, check=True)
-        attack, update = (re.sub(r'//[^\n]*', '', (folder / name).read_text(encoding='latin-1'))
-                          for name in (ATTACK, UPDATE))
+        sources = patched_sources()
+        attack = sources['dlls/bot/states/cs_bot_attack.cpp']
+        update = sources['dlls/bot/cs_bot_update.cpp']
         fight = function(attack, 'void AttackState::OnUpdate(CCSBot *me)')
         threat = function(update, 'if (threat)')
         source = PROBE.replace('@KNIFE@', function(fight, 'if (me->IsUsingKnife())'))

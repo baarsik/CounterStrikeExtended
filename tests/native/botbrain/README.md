@@ -170,7 +170,10 @@ nothing for another; that a callout about a pending enemy, and its place in a ro
 reach the bot only where the enemy was heard, and that its gunfire does not make the bot notice
 it sooner or later; that a route told of the same pending enemies before every lookout still
 moves on to its next place; and that such a bot playing with its team notices at the same
-decision as alone. It checks
+decision as alone. It checks that a bot with a reaction turns to an enemy that hurts it from behind,
+silenced or out of hearing, knows it in the middle of its area and notices it no sooner, that no
+teammate learns of it, and that the call changes nothing for a bot without a reaction, a dead
+one or an entity that is no live enemy. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages
@@ -242,7 +245,8 @@ are told to leave once, and that a type changed and changed back within a round 
 nothing. It goes through every case of a missing model, map or `.nav`, with and without bots:
 only where the `.nav` alone is missing one bot may join, to learn the map, and not again after
 that. Every refusal that lasts must have a reason that names what is missing and fits into a
-chat line, and nothing else may have one.
+chat line, and nothing else may have one. For a `.nav` that does not fit the map the reason
+says to delete it.
 
 `skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
 how good learned bots are at each difficulty, without GameDLL code. It checks the four

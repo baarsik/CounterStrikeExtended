@@ -242,9 +242,11 @@ README's experimental table.
 supported platform. It enables ZBot commands, cvars, navigation and the
 Counter-Strike create-server controls without requiring the Condition Zero game.
 Set `-DCSE_ENABLE_ZBOT=OFF` when configuring to disable those features and omit
-their resource staging. Shared bot/navigation code remains compiled for existing
-game DLL references. As with other build options, files from a previous enabled
-build are not deleted automatically.
+their resource staging. That also leaves out bbot, the learned bot, with its
+settings, its models and its row in the create-server page. Shared
+bot/navigation code remains compiled for existing game DLL references. As with
+other build options, files from a previous enabled build are not deleted
+automatically.
 
 Building `cs_server` or `gameui` stages the bot profiles, chatter database, all
 referenced English voice recordings, create-server layouts and a `de_dust2` nav

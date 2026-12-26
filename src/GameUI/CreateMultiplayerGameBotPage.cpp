@@ -168,7 +168,7 @@ void CCreateMultiplayerGameBotPage::UpdateKeys( KeyValues* botKeys )
 }
 
 void CCreateMultiplayerGameBotPage::SetBotType(bool bbot) {
-    // bbot never goes rogue and never talks, and its policy has not learned these weapons.
+    // Going rogue and chatter are ZBot's, and the policy has not learned these weapons.
     constexpr const char* ZBotOnlyControls[] = {
         "BotAllowRogueCheck", "BotChatterCombo", "BotChatterLabel", "BotAllowShotgunsCheck",
         "BotAllowSubmachineGunsCheck", "BotAllowMachineGunsCheck", "BotAllowShieldCheck"

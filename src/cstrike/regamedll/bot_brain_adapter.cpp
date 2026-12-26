@@ -318,6 +318,8 @@ cse::bbot::TypeLatch g_type;
 std::optional<std::string> g_typeText;
 // The map has no .nav, and that alone keeps the library from reading it.
 bool g_onlyNavMissing = false;
+// The map has a .nav, and the library could read the map only without it.
+bool g_navMisfit = false;
 // Learning this map has ended, well or not, and whether the map is still to be read again.
 bool g_learned = false;
 bool g_readAgain = false;
@@ -2492,6 +2494,22 @@ bool IsLearnedBot(CBasePlayer *player) {
         && g_slots[index].mode == BotBrainLearned;
 }
 
+// Tells a learned bot that an enemy's shot or knife hurt it. Of those the inflictor is the
+// attacker himself; of a grenade or the bomb it is what blew up, which does not show who
+// threw or planted it.
+void TellHurt(CBasePlayer *victim, CBasePlayer *attacker) {
+    if (victim == nullptr || attacker == nullptr || !IsLearnedBot(victim) || !victim->IsAlive() || !attacker->IsAlive()
+        || attacker->m_iTeam == victim->m_iTeam || victim->pev->dmg_inflictor != attacker->edict()) {
+        return;
+    }
+
+    // Until the bot's first command its slot may hold the brain of one that left.
+    const BrainSlot &slot = g_slots[victim->entindex()];
+    if (slot.botId == static_cast<CBot *>(victim)->GetID()) {
+        bb_bot_hurt(slot.brain, attacker->entindex());
+    }
+}
+
 // Credits reward to the decision a recorded learned bot holds.
 void Reward(CBasePlayer *player, float reward) {
     if (player != nullptr && IsLearnedBot(player)) {
@@ -2562,6 +2580,11 @@ void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other) {
     // Other events can pass what is not an entity.
     const bool hurt = event == EVENT_PLAYER_TOOK_DAMAGE || event == EVENT_PLAYER_DIED;
     CBasePlayer *victim = hurt ? PlayerOf(entity) : nullptr;
+    CBasePlayer *attacker = hurt ? PlayerOf(other) : nullptr;
+    if (event == EVENT_PLAYER_TOOK_DAMAGE) {
+        TellHurt(victim, attacker);
+    }
+
     if (event == EVENT_PLAYER_DIED && victim != nullptr && IsLearnedBot(victim)) {
         BotBrainNav_Died(victim);
     }
@@ -2577,7 +2600,6 @@ void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other) {
         return;
     }
 
-    CBasePlayer *attacker = hurt ? PlayerOf(other) : nullptr;
     const bool byOther = victim != nullptr && attacker != nullptr && attacker != victim;
     const float attackerFactor = byOther && attacker->m_iTeam == victim->m_iTeam ? TeammateFactor : 1.0f;
     switch (event) {
@@ -3394,7 +3416,9 @@ void ReadMap() {
     }
 
     g_worldHasMap = g_world != nullptr && desc.bsp_data != nullptr;
-    g_onlyNavMissing = nav.Size() == 0 && bb_map_check(bsp.Data(), bsp.Size()) == BB_OK;
+    const bool onlyNav = !g_worldHasMap && bb_map_check(bsp.Data(), bsp.Size()) == BB_OK;
+    g_onlyNavMissing = onlyNav && nav.Size() == 0;
+    g_navMisfit = onlyNav && nav.Size() != 0;
     if (desc.threat_data != nullptr && bb_world_has_threats(g_world) == 0) {
         CONSOLE_ECHO("bot_brain: maps/%s.bbthreat was built for another version of the map\n", mapName.c_str());
     }
@@ -3474,7 +3498,8 @@ void EndLearning() {
 }
 
 cse::bbot::JoinInput JoinFacts() {
-    return { g_type.Current(), g_model != nullptr, g_worldHasMap, !g_onlyNavMissing, g_learned, UTIL_BotsInGame() };
+    return { g_type.Current(), g_model != nullptr, g_worldHasMap, !g_onlyNavMissing, g_learned, UTIL_BotsInGame(),
+        g_navMisfit };
 }
 
 // Why bbot cannot play this map, or nothing.
@@ -3635,6 +3660,7 @@ void BotBrain_ServerDeactivate() {
     g_world = nullptr;
     g_worldHasMap = false;
     g_onlyNavMissing = false;
+    g_navMisfit = false;
     bb_model_destroy(g_model);
     g_model = nullptr;
     g_modelPath.clear();
@@ -3852,6 +3878,11 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     }
 
     if (HeldBySettings()) {
+        // One that dies while held ends its life here, as it does in bb_bot_think.
+        if (!bot->IsAlive()) {
+            bb_bot_forget(brain);
+        }
+
         StandStill(slot, bot, cmd);
         return;
     }

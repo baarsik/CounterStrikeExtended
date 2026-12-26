@@ -122,7 +122,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | --- | --- | --- | --- |
 | ReGameDLL as the Counter-Strike game DLL | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
 | ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
-| Learned bot, bbot, that moves, aims and fights like players while ZBot keeps game decisions, at four difficulties | Server | Off | `bot_type bbot`, [Bot brain](docs/bot-brain.md#zbot-or-bbot) |
+| Learned bot, bbot, that moves, aims and fights like players while ZBot keeps game decisions, at four difficulties | Server | Off | "Bot type" in New Game, `bot_type bbot`, [Bot brain](docs/bot-brain.md#zbot-or-bbot) |
 
 ### Experimental
 

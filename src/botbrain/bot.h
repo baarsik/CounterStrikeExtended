@@ -65,6 +65,11 @@ public:
     bb_result Think(const bb_snapshot &snapshot, bb_command &command, const std::vector<Callout> *callouts = nullptr,
         float roundStart = -1.0f);
 
+    // As bb_bot_hurt.
+    void Hurt(int entity) {
+        m_observer.Hurt(entity);
+    }
+
     // Credits reward to the decision the bot holds, for its recorder.
     void Reward(float reward);
     // Notes bb_part bits of the decision the bot holds that the host
