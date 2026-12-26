@@ -5,7 +5,7 @@
 #include <functional>
 #include <string>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 
 constexpr char GameDataFolder[] = "GameData";
 
@@ -25,7 +25,7 @@ enum class ImportResult {
 
 struct ImportRequest {
     std::filesystem::path source;
-    std::filesystem::path userData;
+    std::filesystem::path storage;
     std::string sourceType;
     std::string buildId;
     std::string appVersion;
@@ -34,10 +34,10 @@ struct ImportRequest {
 // Total size of the files an import would copy, or 0 when the source is unreadable.
 std::uint64_t ImportSize(const std::filesystem::path& source);
 
-// Copies the game data into <userData>/GameData. The source is only read, and
+// Copies the game data into <storage>/GameData. The source is only read, and
 // earlier game data stays in place unless the whole import succeeds. keepGoing
 // is called on the calling thread; returning false cancels.
 ImportResult ImportGameData(const ImportRequest& request,
     const std::function<bool(const ImportProgress&)>& keepGoing, std::string& error);
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

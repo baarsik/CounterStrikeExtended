@@ -3,7 +3,7 @@
 
 #include <random>
 
-using namespace cse::macos_app;
+using namespace cse::game_app;
 namespace fs = std::filesystem;
 
 namespace {
@@ -12,6 +12,15 @@ void WriteManifest(const fs::path& library, const std::string& flags, const std:
     WriteFile(library / "steamapps/appmanifest_10.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"10\"\n\t\"StateFlags\"\t\t\""
         + flags + "\"\n\t\"installdir\"\t\t\"" + directory + "\"\n\t\"buildid\"\t\t\"12934623\"\n"
         "\t\"InstalledDepots\"\n\t{\n\t\t\"11\"\n\t\t{\n\t\t\t\"size\"\t\t\"1\"\n\t\t}\n\t}\n}\n");
+}
+
+// Steam writes paths in UTF-8 and escapes backslashes.
+std::string SteamText(const fs::path& path) {
+    std::string text;
+    for (const char character : path.u8string()) {
+        text.append(character == '\\' ? 2 : 1, character);
+    }
+    return text;
 }
 
 void WriteLibraries(const fs::path& steam, const std::string& body) {
@@ -48,11 +57,11 @@ void TestLibraries(const fs::path& root) {
     WriteGameFolder(external / "steamapps/common/Half-Life");
     WriteManifest(external, "4", "Half-Life");
     WriteManifest(steam, "1026", "Half-Life");
-    WriteLibraries(steam, "\"0\"\n{\n\"path\" \"" + steam.string() + "\"\n}\n// comment\n\"1\"\n{\n\"path\" \""
-        + external.string() + "\"\n\"apps\"\n{\n\"10\" \"1\"\n}\n}\n");
+    WriteLibraries(steam, "\"0\"\n{\n\"path\" \"" + SteamText(steam) + "\"\n}\n// comment\n\"1\"\n{\n\"path\" \""
+        + SteamText(external) + "\"\n\"apps\"\n{\n\"10\" \"1\"\n}\n}\n");
     Require(FindSteamCopy(steam).root == external / "steamapps/common/Half-Life",
         "an installed copy in another library wins over a download");
-    WriteLibraries(steam, "\"1\" \"" + external.string() + "\"\n");
+    WriteLibraries(steam, "\"1\" \"" + SteamText(external) + "\"\n");
     Require(StateOf(steam) == CopyState::Installed, "older library list format");
     WriteLibraries(steam, "\"1\"\n{\n\"path\" \"../Volumes\"\n}\n");
     Require(StateOf(steam) == CopyState::Downloading, "relative library is ignored");
@@ -65,7 +74,8 @@ void TestUntrustedInput(const fs::path& root) {
     WriteGameFolder(steam / "steamapps/common");
     WriteGameFolder(steam / "steamapps/outside");
     WriteGameFolder(steam / "steamapps/common/a/b");
-    for (const char* name : {"..", ".", "", "../outside", "/tmp", "a/b", "a\\\\b"}) {
+    for (const char* name : {"..", ".", "", "../outside", "/tmp", "a/b", "a\\\\b", "C:", "Half-Life:a",
+             "Half-Life.", "Half-Life "}) {
         WriteManifest(steam, "4", name);
         Require(StateOf(steam) == CopyState::NotInstalled, "install directory cannot leave the library");
     }

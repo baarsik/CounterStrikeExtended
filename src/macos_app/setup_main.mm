@@ -6,7 +6,6 @@
 
 #include "../common/game_data_directory.h"
 
-#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,59 +13,9 @@
 #include <string>
 #include <vector>
 
-using namespace cse::macos_app;
+using namespace cse::game_app;
 
 namespace {
-
-// The launch checks of the entry program, for repeated use by the window.
-class LaunchState {
-public:
-    LaunchState(AppPaths paths, std::vector<std::string> arguments)
-        : paths_(std::move(paths)), arguments_(std::move(arguments)) {}
-
-    SetupSnapshot Check(bool full) {
-        SetupSnapshot snapshot;
-        snapshot.problem = CheckLaunch({
-            [this] { return Intact(); },
-            [this, full] { return Steam(full); },
-            IsSteamInstalled,
-            [this] { return CheckGameData(paths_.gameData); },
-        }, cse::game_data::Directory() != nullptr);
-        snapshot.copy = FindSteamCopy(SteamDirectory());
-        if (snapshot.copy.state == CopyState::Installed) {
-            snapshot.importBytes = ImportSize(snapshot.copy.root);
-        }
-        return snapshot;
-    }
-
-    const AppPaths& Paths() const {
-        return paths_;
-    }
-
-private:
-    bool Intact() {
-        if (!intact_) {
-            intact_ = IsAppIntact(paths_.bundle);
-        }
-        return intact_;
-    }
-
-    // While connected, Steam treats Counter-Strike as running and may hold back
-    // its download, so a confirmed license is not asked for again.
-    SteamStatus Steam(bool full) {
-        if (full || !licensed_) {
-            const SteamStatus status = QuerySteamSeparately(paths_.entry, arguments_);
-            licensed_ = status == SteamStatus::Ready;
-            return status;
-        }
-        return SteamStatus::Ready;
-    }
-
-    AppPaths paths_;
-    std::vector<std::string> arguments_;
-    std::atomic<bool> intact_{false};
-    std::atomic<bool> licensed_{false};
-};
 
 NSURL* ChooseFolder() {
     NSOpenPanel* panel = [NSOpenPanel openPanel];
@@ -142,23 +91,29 @@ int main(int argc, char** argv) {
             [arguments addObject:[NSFileManager.defaultManager
                 stringWithFileSystemRepresentation:argv[index] length:std::strlen(argv[index])]];
         }
-        const auto launch = std::make_shared<LaunchState>(paths, std::vector<std::string>(argv + 1, argv + argc));
+        const std::vector<std::string> values(argv + 1, argv + argc);
+        const auto launch = std::make_shared<LaunchState>(LaunchProbes{
+            [paths] { return IsAppIntact(paths.bundle); },
+            [paths, values] { return QuerySteamSeparately(paths.entry, values); },
+            IsSteamInstalled,
+            [paths] { return CheckGameData(paths.gameData); },
+        }, SteamDirectory, cse::game_data::Directory() != nullptr);
         NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
         const std::string appVersion = version ? version.UTF8String : "";
 
         SetupServices services;
-        services.check = [launch](bool full) { return launch->Check(full); };
-        services.import = [launch, appVersion](const SteamCopy& copy, const std::string& sourceType,
+        services.check = [launch](bool full) { return launch->Snapshot(launch->FindProblem(full)); };
+        services.import = [paths, appVersion](const SteamCopy& copy, const std::string& sourceType,
                               const std::function<bool(const ImportProgress&)>& keepGoing, std::string& problem) {
-            return ImportGameData({copy.root, launch->Paths().userData, sourceType, copy.buildId, appVersion},
+            return ImportGameData({copy.root, paths.userData, sourceType, copy.buildId, appVersion},
                 keepGoing, problem);
         };
         services.open = [](NSString* address) {
             [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:address]];
         };
         services.chooseFolder = ChooseFolder;
-        services.launchGame = [launch, arguments](void (^finished)(NSError*)) {
-            LaunchGame(launch->Paths(), arguments, finished);
+        services.launchGame = [paths, arguments](void (^finished)(NSError*)) {
+            LaunchGame(paths, arguments, finished);
         };
         services.quit = [] { [NSApp terminate:nil]; };
 

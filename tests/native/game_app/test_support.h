@@ -34,9 +34,9 @@ inline void WriteGameFolder(const std::filesystem::path& root) {
     }
 }
 
-// Paths with spaces and non-ASCII characters are ordinary on a Mac.
+// Paths with spaces and non-ASCII characters are ordinary.
 inline std::filesystem::path PrepareRoot(const char* argument) {
-    const auto root = std::filesystem::path(argument) / "Gra ż 1";
+    const auto root = std::filesystem::path(argument) / std::filesystem::u8path("Gra ż 1");
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
     return root;

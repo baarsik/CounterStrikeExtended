@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <string>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 
 enum class CopyState {
     SteamMissing,
@@ -25,4 +25,4 @@ SteamCopy FindSteamCopy(const std::filesystem::path& steamRoot);
 // Reports whether a folder holds the files the game cannot start without.
 bool IsGameFolder(const std::filesystem::path& root);
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import package_macos  # noqa: E402
+import package_runtime  # noqa: E402
 
 MACHO = bytes.fromhex('cffaedfe0c000001')
 KNOWN = {hashlib.sha256(contents).digest() for contents in (b'staged', MACHO)}
@@ -67,10 +68,10 @@ class PackageMacosTests(unittest.TestCase):
         self.refuse('valve_russian/titles.txt')
 
     def test_patched_delta_table_is_accepted_only_from_this_build(self):
-        table = self.root / 'build' / package_macos.DELTA_TABLE
+        table = self.root / 'build' / package_runtime.DELTA_TABLE
         table.parent.mkdir(parents=True)
         table.write_bytes(b'patched table')
-        with mock.patch.object(package_macos, 'run', return_value=''):
+        with mock.patch.object(package_runtime, 'run', return_value=''):
             known = package_macos.known_contents(self.root / 'build', 'Release')
         self.write('cstrike/delta.lst', b'patched table')
         self.assertIn(Path('cstrike/delta.lst'), package_macos.check_runtime(self.runtime, KNOWN | known))

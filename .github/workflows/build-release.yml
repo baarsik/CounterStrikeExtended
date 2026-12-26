@@ -140,6 +140,34 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  windows-game:
+    name: Windows game
+    needs: check
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Build
+        shell: pwsh
+        run: python tools/build.py -- "-DCSE_VERSION=$env:RELEASE_VERSION"
+
+      # The runner image comes with Inno Setup 6.
+      - name: Package
+        shell: pwsh
+        run: python tools/package_windows.py --output build/installer --installer
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Counter-Strike-Extended-Setup
+          path: build/installer/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
   module:
     name: AMXX module (${{ matrix.platform }})
     needs: check
@@ -205,7 +233,7 @@ jobs:
 
   release:
     name: Draft release
-    needs: [game, module]
+    needs: [game, windows-game, module]
     if: needs.game.outputs.signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -222,6 +250,7 @@ jobs:
         run: |
           mkdir release
           mv packages/Counter-Strike-Extended/Counter-Strike-Extended.dmg release/
+          mv packages/Counter-Strike-Extended-Setup/Counter-Strike-Extended-Setup.exe release/
           for module in module-csextended-win32 module-csextended-linux32; do
             (cd "packages/$module" && zip -qr9 "$GITHUB_WORKSPACE/release/$module.zip" .)
           done
@@ -232,8 +261,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          files=(release/Counter-Strike-Extended.dmg release/module-csextended-win32.zip
-            release/module-csextended-linux32.zip)
+          files=(release/Counter-Strike-Extended.dmg release/Counter-Strike-Extended-Setup.exe
+            release/module-csextended-win32.zip release/module-csextended-linux32.zip)
           draft="$(gh release list --limit 1000 --json tagName,isDraft \
             --jq '.[] | select(.tagName == env.RELEASE_VERSION) | .isDraft')"
           case "$draft" in

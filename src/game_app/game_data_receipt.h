@@ -5,10 +5,14 @@
 #include <string>
 #include <vector>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 
 constexpr int ReceiptSchema = 1;
+#if defined(_WIN32)
+constexpr char ReceiptName[] = "receipt.txt";
+#else
 constexpr char ReceiptName[] = "receipt.json";
+#endif
 
 struct ReceiptFile {
     std::string path;
@@ -38,4 +42,4 @@ bool WriteReceipt(const std::filesystem::path& gameData, const Receipt& receipt,
 // is gone or its size or modification time differs from the import.
 GameDataState CheckGameData(const std::filesystem::path& gameData);
 
-} // namespace cse::macos_app
+} // namespace cse::game_app

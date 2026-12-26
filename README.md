@@ -114,7 +114,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | MP3 music through libmpg123 in place of Miles | Client | Always | — |
 | Output device and microphone choice; a chosen device that disconnects falls back to the system default and comes back when it reconnects | Client | System default | Options → Audio → Output device, Options → Voice → Microphone, `snd_device`, `voice_device` |
 | High-quality mixer: filtered resampling of 8, 16 and 44.1 kHz sounds and a peak limiter instead of hard clipping, with the original timbre of 11 and 22 kHz sounds; switches live | Client | High | Options → Audio → Mixer quality, `snd_mixquality` |
-| Player files kept in `~/Library/Application Support` instead of the app bundle | macOS | Always | — |
+| Player files kept in `~/Library/Application Support` or `%LOCALAPPDATA%` instead of the app | macOS app, Windows app | Always | — |
 
 ### Server and bots
 
@@ -401,9 +401,11 @@ missing, and configures and builds the matching preset. On Linux, use the
 `runtime-linux-x64-release` preset below; it builds the dedicated server only.
 
 On macOS, `python3 tools/package_macos.py --output build/app` then creates
-`Counter-Strike Extended.app`. The app contains no Valve game files: on first launch it
-imports them from your Steam copy of Counter-Strike. It needs Steam to be running with an
-account that owns the game ([details](docs/building.md#macos-app)).
+`Counter-Strike Extended.app`. On Windows, `py tools\package_windows.py --output build\app --installer`
+creates the app and its installer. The apps contain no Valve game files: on first launch they
+import them from your Steam copy of Counter-Strike, on whichever drive it is installed. They need
+Steam to be running with an account that owns the game ([macOS](docs/building.md#macos-app),
+[Windows](docs/building.md#windows-app)).
 
 ### CMake presets
 

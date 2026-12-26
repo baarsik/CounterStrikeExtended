@@ -96,7 +96,7 @@ foreach(directory IN LISTS children)
     continue()
   endif()
   get_filename_component(target "${directory}" NAME)
-  if(target MATCHES "^(csextended|macos_app)$")
+  if(target MATCHES "^(csextended|macos_app|windows_app)$")
     # The isolated AMXX package and the programs of the macOS app bundle are not
     # game-relative runtime targets.
     continue()

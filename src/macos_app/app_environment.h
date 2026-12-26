@@ -1,12 +1,12 @@
 #pragma once
 
-#include "launch_checks.h"
-#include "steam_library.h"
+#include "../game_app/launch_checks.h"
+#include "../game_app/steam_library.h"
 
 #include <filesystem>
 #include <string>
 
-namespace cse::macos_app {
+namespace cse::game_app {
 
 // Set by the setup window when it reopens the app, so a still held Option key
 // does not open the window again.
@@ -38,4 +38,4 @@ std::filesystem::path SteamDirectory();
 // Reports whether the Option key is down. Needs no permission.
 bool IsOptionKeyDown();
 
-} // namespace cse::macos_app
+} // namespace cse::game_app
