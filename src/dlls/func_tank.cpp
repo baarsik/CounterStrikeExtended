@@ -389,6 +389,11 @@ void CFuncTank :: StopControl()
 
 	m_pController->m_iHideHUD &= ~HIDEHUD_WEAPONS;
 
+    // Another player's use can end the control, so the gunner must not keep using the gun.
+    if ( (CBaseEntity *)m_pController->m_pTank == this ) {
+        m_pController->m_pTank = NULL;
+    }
+
 	pev->nextthink = 0;
 	m_pController = NULL;
 
@@ -399,7 +404,9 @@ void CFuncTank :: StopControl()
 // Called each frame by the player's ItemPostFrame
 void CFuncTank :: ControllerPostFrame( void )
 {
-	ASSERT(m_pController != NULL);
+    if ( !m_pController ) {
+        return;
+    }
 
 	if ( gpGlobals->time < m_flNextAttack )
 		return;
@@ -428,8 +435,9 @@ void CFuncTank :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE u
 	if ( pev->spawnflags & SF_TANK_CANCONTROL )
 	{  // player controlled turret
 
-		if ( pActivator->Classify() != CLASS_PLAYER )
-			return;
+        if ( !pActivator || pActivator->Classify() != CLASS_PLAYER ) {
+            return;
+        }
 
 		if ( value == 2 && useType == USE_SET )
 		{
@@ -437,8 +445,10 @@ void CFuncTank :: Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE u
 		}
 		else if ( !m_pController && useType != USE_OFF )
 		{
-			((CBasePlayer*)pActivator)->m_pTank = this;
-			StartControl( (CBasePlayer*)pActivator );
+            CBasePlayer *pPlayer = (CBasePlayer *)pActivator;
+            if ( StartControl( pPlayer ) ) {
+                pPlayer->m_pTank = this;
+            }
 		}
 		else
 		{

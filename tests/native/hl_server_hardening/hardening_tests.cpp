@@ -55,6 +55,7 @@ extern "C" void monster_scientist_dead(entvars_t *pev);
 extern "C" void func_door(entvars_t *pev);
 extern "C" void func_tank(entvars_t *pev);
 extern "C" void multi_manager(entvars_t *pev);
+extern "C" void multisource(entvars_t *pev);
 extern "C" void trigger_changelevel(entvars_t *pev);
 extern "C" void trigger_relay(entvars_t *pev);
 extern "C" void info_landmark(entvars_t *pev);
@@ -1079,6 +1080,93 @@ void TestDistantLink() {
     WorldGraph.InitGraph();
 }
 
+// Mounted guns, driven by the players' real frames.
+
+constexpr int GunEntity = MaxPlayers + 1;
+constexpr int PlayerControlFlag = 0x20; // SF_TANK_CANCONTROL
+constexpr float PastGunCooldown = 2.0f; // an unset fire rate gives one shot per second
+const Vector AwayFromGun(1000.0f, 0.0f, 0.0f);
+
+CBaseEntity *CreateMountedGun(const char *master = nullptr) {
+    entvars_t *vars = CreateEntity(GunEntity, "func_tank");
+    func_tank(vars);
+    vars->spawnflags = PlayerControlFlag;
+    if (master) {
+        SetKey(vars, "master", master);
+    }
+    CBaseEntity *gun = CBaseEntity::Instance(vars);
+    gun->Spawn();
+    return gun;
+}
+
+// Without a drawn weapon, as after leaving the gun with an empty one.
+CBasePlayer *CreateGunner(int index) {
+    CBasePlayer *player = CreatePlayer(index, "gunner", "gordon");
+    player->pev->health = 100.0f;
+    player->pev->button = IN_ATTACK;
+    return player;
+}
+
+void PressUse(CBaseEntity *gun, CBasePlayer *player) {
+    gun->Use(player, player, USE_SET, 1.0f);
+}
+
+bool Controls(CBasePlayer *player, CBaseEntity *gun) {
+    return static_cast<CBaseEntity *>(player->m_pTank) == gun && (player->m_iHideHUD & HIDEHUD_WEAPONS) != 0;
+}
+
+bool IsFree(CBasePlayer *player) {
+    return static_cast<CBaseEntity *>(player->m_pTank) == nullptr && (player->m_iHideHUD & HIDEHUD_WEAPONS) == 0;
+}
+
+void TestTankEjectedGunner() {
+    CBaseEntity *gun = CreateMountedGun();
+    CBasePlayer *gunner = CreateGunner(1);
+    CBasePlayer *other = CreateGunner(2);
+    PressUse(gun, gunner);
+    gunner->PostThink();
+    CHECK(Controls(gunner, gun));
+
+    // Another player's use takes the gunner off the gun, whose next frame still holds the attack button.
+    PressUse(gun, other);
+    Globals.time += PastGunCooldown;
+    gunner->PostThink();
+    CHECK(IsFree(gunner));
+    CHECK(IsFree(other));
+
+    // The gun works for the next player, and the former gunner walking away does not release it.
+    PressUse(gun, other);
+    gunner->pev->origin = AwayFromGun;
+    gunner->PostThink();
+    other->PostThink();
+    CHECK(IsFree(gunner));
+    CHECK(Controls(other, gun));
+
+    other->pev->origin = AwayFromGun;
+    other->PostThink();
+    CHECK(IsFree(other));
+}
+
+void TestTankLocked() {
+    entvars_t *master = CreateEntity(GunEntity + 1, "multisource");
+    multisource(master);
+    master->targetname = AllocString("lock");
+    CBaseEntity::Instance(master)->Spawn();
+    CBaseEntity *gun = CreateMountedGun("lock");
+    CBasePlayer *player = CreateGunner(1);
+    PressUse(gun, player);
+    player->PostThink();
+    CHECK(IsFree(player));
+}
+
+void TestTankNoActivator() {
+    CBaseEntity *gun = CreateMountedGun();
+    gun->Use(nullptr, nullptr, USE_TOGGLE, 0.0f);
+    CBasePlayer *player = CreateGunner(1);
+    PressUse(gun, player);
+    CHECK(Controls(player, gun));
+}
+
 struct TestCase {
     const char *name;
     void (*run)();
@@ -1101,6 +1189,9 @@ constexpr TestCase Tests[] = {
     {"sentence-groups", TestSentenceGroups},
     {"dead-pose", TestDeadPose},
     {"tank-spread", TestTankSpread},
+    {"tank-ejected-gunner", TestTankEjectedGunner},
+    {"tank-locked", TestTankLocked},
+    {"tank-no-activator", TestTankNoActivator},
     {"transition-entities", TestTransitionEntities},
     {"saved-multi-manager", TestSavedMultiManager},
     {"saved-changelevel", TestSavedChangeLevel},
