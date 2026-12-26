@@ -18,6 +18,10 @@ intermission suppression, pitch/strafe/noclip/drift, five-button ordering, HL se
 High-address guarded caller buffers are required on 64-bit runs. Exact arithmetic checks use chosen representable values;
 there is no epsilon-based claim of cross-hardware transcendental equivalence.
 
+`view_angle_tests.cpp` runs the complete `CL_AdjustAngles` of each game's `input.cpp`, which touches the view on every
+frame after the mouse has moved it. Mouse movement far smaller than one network angle step must turn the view equally
+far to the left and to the right.
+
 Configure and run from the repository root, pointing to the pinned SDK include directory:
 
 ```sh
