@@ -35,3 +35,6 @@ int			Voice_AssignChannel( int entity );
 int			Voice_GetChannel( int entity );
 int			Voice_AddIncomingData( int channel, const char* data, int bytes, int sequence );
 void		Voice_NotifyFreeChannel( int channel );
+
+//! Keeps voice that is already playing on the view entity when the view moves to another entity.
+void VoiceSE_MoveViewEntity(int previousEntity, int entity);

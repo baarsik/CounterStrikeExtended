@@ -89,6 +89,23 @@ void VoiceSE_EndChannel( int iChannel )
 	S_StopSound( cl.viewentity, iChannel + CHAN_NETWORKVOICE_BASE );
 }
 
+// Voice plays on the view entity, which keeps it at full volume and is how VoiceSE_EndChannel finds it. Voice that is
+// already playing has to follow when the server moves the view to another entity.
+void VoiceSE_MoveViewEntity(int previousEntity, int entity) {
+    for (int index = 0; index < total_channels; ++index) {
+        channel_t& channel = channels[index];
+        if (!channel.sfx || channel.entnum != previousEntity) {
+            continue;
+        }
+        for (const VoiceSE_SFX& voice : g_VoiceSE_SFX) {
+            if (channel.sfx == &voice.m_SFX) {
+                channel.entnum = entity;
+                break;
+            }
+        }
+    }
+}
+
 extern "C" void VoiceSE_NotifyFreeChannel( int iChannel )
 {
 #if defined( _WIN32 )

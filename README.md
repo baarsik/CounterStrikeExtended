@@ -159,6 +159,8 @@ description.
   [#82](https://github.com/baarsik/CounterStrikeExtended/pull/82)).
 - `+jump; wait` scroll binds no longer merge into consecutive jump commands at
   high frame rates ([#82](https://github.com/baarsik/CounterStrikeExtended/pull/82)).
+- Releasing a key bound to several button commands, such as `+jump;+duck`,
+  releases all of them ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
 - Movement no longer freezes when high FPS and latency fill the prediction
   history. Landing slowdown, steep-ramp steps, crosshair recovery and scripted
   cameras no longer depend on frame rate ([#47](https://github.com/baarsik/CounterStrikeExtended/pull/47)).
@@ -191,6 +193,10 @@ description.
 - Streamed WAV caches survive eviction, failed sounds no longer stop the mixer,
   and empty VOX sentences are rejected
   ([#40](https://github.com/baarsik/CounterStrikeExtended/pull/40)).
+- Models with masked textures, such as plants and trees, stay visible when a
+  server fades them below half opacity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
+- Voice chat keeps its volume and stops correctly when the server moves the view
+  to another entity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
 
 </details>
 
@@ -199,6 +205,8 @@ description.
 
 - Split packets are reassembled in order, late fragments are kept, and
   decompression is bounded ([#59](https://github.com/baarsik/CounterStrikeExtended/pull/59)).
+- Losing the network no longer closes the game with a fatal error. The client
+  retries and times out as usual ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
 - HTTP downloads no longer leave the loading dialog stuck, leak failed requests,
   keep partial files or save HTML error pages as resources. Paths with spaces and
   paths longer than 128 bytes download correctly

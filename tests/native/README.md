@@ -59,9 +59,10 @@ window and network probes are separate authorized actions, not implied by a buil
 | ABI and module lifetime | [module loading](module_loading/), [game ABI](abi/), [launcher](launcher_bootstrap/README.md) |
 | Save/demo/navigation/archive data | [save callbacks](callbacks/), [canonical archive](save_archive/), [demo](demo/), [navigation](navigation/), [HPAK](hpak_records/README.md) |
 | HLTV decompression | [bzip2 selector rejection and round trips](hltv_bzip2/README.md) |
-| Audio and voice | [sound](sound/), [WAV loading](wav_loading/README.md), [sound mixing](sound_mixing/README.md), [spoken sentences](spoken_sentences/README.md), [sequence files](sequence_parsing/README.md), [WAD loading](wad_loading/README.md), [A3D module/device ABI](a3d_module/README.md), [selected output/coexistence](a3d_live/README.md), [capture](voice_capture/README.md), [mixer](voice_mixer/README.md), [caller wiring](voice_capture_wiring/README.md) |
+| Audio and voice | [sound](sound/), [WAV loading](wav_loading/README.md), [sound mixing](sound_mixing/README.md), [spoken sentences](spoken_sentences/README.md), [sequence files](sequence_parsing/README.md), [WAD loading](wad_loading/README.md), [A3D module/device ABI](a3d_module/README.md), [selected output/coexistence](a3d_live/README.md), [capture](voice_capture/README.md), [mixer](voice_mixer/README.md), [voice and the view entity](voice_view_entity/README.md), [caller wiring](voice_capture_wiring/README.md) |
 | Steam and browser | [Steam](steam/), [service lifetime](steam_service/), [server](steam_server/README.md), [CEF](cef_host/README.md) |
 | Bots | [bot brain interface and demo reading](botbrain/README.md) |
+| Key bindings | [button commands of a binding](key_bindings/README.md) |
 | Networked movement | [smoothed player interpolation](entity_interpolation/README.md) |
 | Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [CS client messages](cs_client_messages/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
 | Built Apple Silicon client | [actual-library UI, font and module-load checks](mac_client/README.md) |

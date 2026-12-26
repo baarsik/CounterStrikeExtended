@@ -33,7 +33,7 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     source = args.source.read_text(encoding='cp1252')
-    names = ['SockadrToNetadr', 'NET_QueuePacket', 'NET_GetPacket', 'NET_StartThread',
+    names = ['SockadrToNetadr', 'NET_IsOutageError', 'NET_QueuePacket', 'NET_GetPacket', 'NET_StartThread',
              'NET_StopThread', 'NET_Config', 'NET_Shutdown', 'NET_AllocMsg', 'NET_FreeMsg',
              'NET_AllocateQueues', 'NET_FlushQueues']
     worker_names = ['NET_WorkerSockets', 'NET_WorkerQueuePacket']

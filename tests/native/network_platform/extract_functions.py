@@ -30,7 +30,7 @@ def run(args):
     (args.output / 'actual_posix_helpers.h').write_text('#if !defined(_WIN32)\n' + '\n\n'.join(extract(text, name) for name in selected) + '\n#endif\n')
     for filename, names in [('actual_open.h', ['NET_ErrorString', 'NET_StringToSockaddr', 'NET_IPSocket']),
                             ('actual_transport.h', ['SockadrToNetadr', 'NET_AdrToString', 'NET_StringToAdr',
-                             'NET_SendLong', 'NET_SendPacket', 'NET_SendToImpl', 'NET_Sleep', 'NET_Sleep_Timeout'])]:
+                             'NET_SendLong', 'NET_IsOutageError', 'NET_SendPacket', 'NET_SendToImpl', 'NET_Sleep', 'NET_Sleep_Timeout'])]:
         bodies = []
         for name in names:
             body = extract(text, name)
