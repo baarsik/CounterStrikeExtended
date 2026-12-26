@@ -76,6 +76,7 @@ struct HostEndGame : std::runtime_error {
 };
 
 extern std::vector<std::string> sounds;
+extern vec3_t soundOrigin;
 extern std::vector<std::string> requests;
 extern std::vector<int> fragments;
 extern std::vector<std::string> gameDirectories;

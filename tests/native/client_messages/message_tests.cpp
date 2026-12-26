@@ -393,6 +393,30 @@ void Sounds() {
     Require( fixture::sounds
             == std::vector<std::string>{ "!HG_ALERT0", "!", "!", "!#3", "!", "!HG_ALERT0", "!", "!#3" },
         "sentence numbers" );
+
+    // The server leaves out coordinates that are zero.
+    ChannelSound( 0, 5 );
+    Require( fixture::soundOrigin[0] == 0 && fixture::soundOrigin[1] == 0 && fixture::soundOrigin[2] == 0,
+        "left out sound coordinates" );
+}
+
+// A text that did not change replaces a longer one in a reused frame.
+void KeptText() {
+    delta_description_t field = Field( DT_STRING, "physinfo", offsetof( clientdata_t, physinfo ), 1 );
+    delta_t description{};
+    description.fieldCount = 1;
+    description.pdd = &field;
+    clientdata_t from{};
+    std::strcpy( from.physinfo, "new" );
+    clientdata_t to{};
+    std::strcpy( to.physinfo, "older text" );
+    Begin();
+    Bits( 0, 3 ); // no changed fields
+    Finish();
+    MSG_StartBitReading( &net_message );
+    DELTA_ParseDelta(
+        reinterpret_cast<byte*>( &from ), reinterpret_cast<byte*>( &to ), &description, sizeof( clientdata_t ) );
+    Require( !std::strcmp( to.physinfo, "new" ), "kept text" );
 }
 
 void Userinfo() {
@@ -800,7 +824,8 @@ int main( int argc, char** argv ) {
     } tests[] = { { "entity-count", EntityCount }, { "entity-numbers", EntityNumbers },
         { "entity-offset", EntityOffset }, { "entity-truncated", EntityTruncated },
         { "missing-descriptions", MissingDescriptions }, { "usercmd-description", UsercmdDescription },
-        { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
+        { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "kept-text", KeptText },
+        { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
         { "light-style", LightStyle }, { "server-info", ServerInfo }, { "extra-info", ExtraInfo },
         { "events", Events }, { "resource-batch", ResourceBatch }, { "startup-sequence", StartupSequence },
         { "consistency", Consistency }, { "player-hulls", PlayerHulls }, { "player-index", PlayerIndex },
