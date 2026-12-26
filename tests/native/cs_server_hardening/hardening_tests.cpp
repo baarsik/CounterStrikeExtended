@@ -360,6 +360,10 @@ struct SaveBuffer {
     ENTITYTABLE table[1] = {};
     SAVERESTOREDATA state = {};
 
+    // Visual Studio 2026 leaves the vectors empty when it inlines this into a loop.
+#ifdef _MSC_VER
+    __declspec(noinline)
+#endif
     SaveBuffer() {
         state.pBaseData = data.data();
         state.pCurrentData = data.data();
