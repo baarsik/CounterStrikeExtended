@@ -1816,6 +1816,14 @@
       "exclude": "Tests a 64-bit clock type that Windows does not have."
     }
   },
+  "native/webm": {
+    "windows": {
+      "define": {
+        "CSE_WEBM_SDL3_IMPLIB": "{sdl_library}",
+        "CSE_WEBM_SDL3_RUNTIME": "{sdl_runtime}"
+      }
+    }
+  },
   "native/webp_ui": {
     "commands": [
       [
@@ -1875,6 +1883,11 @@
     ],
     "windows": {
       "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/zero_malloc": {
+    "windows": {
+      "exclude": "Tests the Mac and Linux code; Windows has its own."
     }
   },
   "sdl3": {
