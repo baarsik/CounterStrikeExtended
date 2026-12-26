@@ -1,9 +1,10 @@
 #pragma once
 
-// Every text of the setup window, in one place so translations can follow.
+// The states of the setup window and their texts.
 
 #include "launch_checks.h"
 #include "steam_library.h"
+#include "translation.h"
 
 namespace cse::game_app {
 
@@ -37,56 +38,51 @@ struct SetupText {
 };
 
 inline SetupText TextFor(SetupState state) {
+#if defined(__APPLE__)
+    constexpr TextId NotInstalledMessage = TextId::NotInstalledMessageMac;
+#else
+    constexpr TextId NotInstalledMessage = TextId::NotInstalledMessageWindows;
+#endif
     switch (state) {
         case SetupState::Checking:
-            return {"Checking Steam", "This usually takes a moment.", "", ""};
+            return {Translate(TextId::CheckingTitle), Translate(TextId::CheckingMessage),
+                "", ""};
         case SetupState::Found:
-            return {"Counter-Strike was found in Steam",
-                "Its game files will be copied for this app. Your Steam copy will not change.", "Import and Play",
-                "Choose Folder…"};
+            return {Translate(TextId::FoundTitle), Translate(TextId::FoundMessage),
+                Translate(TextId::ImportAndPlay), Translate(TextId::ChooseFolder)};
         case SetupState::ImportAgain:
-            return {"Import the game files again?",
-                "This replaces the imported game files with the current ones from Steam. Your settings and downloads "
-                "stay as they are.", "Import Again", "Play"};
+            return {Translate(TextId::ImportAgainTitle), Translate(TextId::ImportAgainMessage),
+                Translate(TextId::ImportAgain), Translate(TextId::Play)};
         case SetupState::Repair:
-            return {"Some game files are missing or changed",
-                "They will be copied from Steam again. Your settings and downloads stay as they are.",
-                "Repair and Play", "Choose Folder…"};
+            return {Translate(TextId::RepairTitle), Translate(TextId::RepairMessage),
+                Translate(TextId::RepairAndPlay), Translate(TextId::ChooseFolder)};
         case SetupState::NotInstalled:
-#if defined(__APPLE__)
-            return {"Install Counter-Strike in Steam",
-                "This window continues when it is ready. Steam may warn that the game does not run on this Mac. "
-                "Install it anyway: only its game files are needed.", "Open in Steam", "Choose Folder…"};
-#else
-            return {"Install Counter-Strike in Steam",
-                "This window continues when it is ready. You can install it on any drive.", "Open in Steam",
-                "Choose Folder…"};
-#endif
+            return {Translate(TextId::NotInstalledTitle), Translate(NotInstalledMessage),
+                Translate(TextId::OpenInSteam), Translate(TextId::ChooseFolder)};
         case SetupState::Downloading:
-            return {"Steam is downloading Counter-Strike", "This window continues when the download is finished.", "",
-                "Choose Folder…"};
+            return {Translate(TextId::DownloadingTitle), Translate(TextId::DownloadingMessage),
+                "", Translate(TextId::ChooseFolder)};
         case SetupState::NoSteam:
-            return {"Steam is not installed", "Counter-Strike Extended needs Steam and a copy of Counter-Strike.",
-                "Get Steam", ""};
+            return {Translate(TextId::NoSteamTitle), Translate(TextId::NoSteamMessage),
+                Translate(TextId::GetSteam), ""};
         case SetupState::SteamNotRunning:
-            return {"Steam is not running",
-                "Counter-Strike Extended needs Steam to be open and signed in. The game starts when Steam is ready.",
-                "Open Steam", ""};
+            return {Translate(TextId::SteamNotRunningTitle), Translate(TextId::SteamNotRunningMessage),
+                Translate(TextId::OpenSteam), ""};
         case SetupState::SteamNotReady:
-            return {"Steam is not ready",
-                "Sign in to Steam with an account that owns Counter-Strike. The game starts when Steam is ready.",
-                "Open Steam", "Try Again"};
+            return {Translate(TextId::SteamNotReadyTitle), Translate(TextId::SteamNotReadyMessage),
+                Translate(TextId::OpenSteam), Translate(TextId::TryAgain)};
         case SetupState::NotOwned:
-            return {"This Steam account does not own the game",
-                "Counter-Strike Extended needs Counter-Strike in your Steam library. Half-Life is also needed to play "
-                "Half-Life.", "View in Steam Store", "Try Again"};
+            return {Translate(TextId::NotOwnedTitle), Translate(TextId::NotOwnedMessage),
+                Translate(TextId::ViewInStore), Translate(TextId::TryAgain)};
         case SetupState::AppDamaged:
-            return {"This copy of Counter-Strike Extended is damaged", "Download it again. Your settings are safe.",
-                "Open Download Page", "Quit"};
+            return {Translate(TextId::AppDamagedTitle), Translate(TextId::AppDamagedMessage),
+                Translate(TextId::OpenDownloadPage), Translate(TextId::Quit)};
         case SetupState::Importing:
-            return {"Copying game files", "The game starts when this is finished.", "Cancel", ""};
+            return {Translate(TextId::ImportingTitle), Translate(TextId::ImportingMessage),
+                Translate(TextId::Cancel), ""};
         case SetupState::Failed:
-            return {"The game files could not be imported", "", "Try Again", "Choose Folder…"};
+            return {Translate(TextId::FailedTitle), "",
+                Translate(TextId::TryAgain), Translate(TextId::ChooseFolder)};
     }
     return {"", "", "", ""};
 }

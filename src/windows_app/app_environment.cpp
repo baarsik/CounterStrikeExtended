@@ -3,6 +3,7 @@
 #include "../common/user_data_directory.h"
 #include "../game_app/game_data_import.h"
 #include "../game_app/import_platform.h"
+#include "../game_app/translation.h"
 #include "file_list.h"
 #include "windows_text.h"
 
@@ -39,7 +40,7 @@ bool ResolveUserData(std::filesystem::path& directory, std::string& error) {
         std::error_code problem;
         directory = std::filesystem::absolute(inherited, problem);
         if (problem) {
-            error = "Unable to resolve the player's folder: " + platform::Describe(problem);
+            error = Translate(TextId::PlayerFolderNotResolved, {platform::Describe(problem)});
         }
         return !problem;
     }
@@ -48,7 +49,7 @@ bool ResolveUserData(std::filesystem::path& directory, std::string& error) {
     if (SUCCEEDED(result)) {
         directory = std::filesystem::path(folder) / UserDataFolder;
     } else {
-        error = "Unable to locate the AppData folder: " + SystemMessage(static_cast<unsigned long>(result));
+        error = Translate(TextId::AppDataNotLocated, {SystemMessage(static_cast<unsigned long>(result))});
     }
     CoTaskMemFree(folder);
     return SUCCEEDED(result);
@@ -72,7 +73,7 @@ bool ResolveAppPaths(AppPaths& paths, std::string& error) {
     std::wstring executable(PathCapacity, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, executable.data(), PathCapacity);
     if (length == 0 || length >= PathCapacity) {
-        error = "Unable to locate the application.";
+        error = Translate(TextId::AppNotLocated);
         return false;
     }
     executable.resize(length);
@@ -121,6 +122,24 @@ bool IsAppIntact(const std::filesystem::path& root) {
 
 bool IsSteamInstalled() {
     return !SteamDirectory().empty();
+}
+
+std::vector<std::string> PreferredLocales() {
+    ULONG count = 0;
+    ULONG length = 0;
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &length)) {
+        return {};
+    }
+    std::wstring names(length, L'\0');
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, names.data(), &length)) {
+        return {};
+    }
+    // Each name ends with a null character, and an empty name ends the list.
+    std::vector<std::string> locales;
+    for (const wchar_t* name = names.c_str(); *name != L'\0'; name += std::wcslen(name) + 1) {
+        locales.push_back(Utf8(name));
+    }
+    return locales;
 }
 
 std::filesystem::path SteamDirectory() {

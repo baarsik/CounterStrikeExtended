@@ -14,6 +14,19 @@
 	<string>org.counterstrikeextended.cstrike</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>it</string>
+		<string>es</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+		<string>ko</string>
+		<string>ru</string>
+		<string>pl</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>Counter-Strike Extended</string>
 	<key>CFBundlePackageType</key>

@@ -98,4 +98,19 @@ bool IsOptionKeyDown() {
     return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & kCGEventFlagMaskAlternate) != 0;
 }
 
+std::vector<std::string> PreferredLocales() {
+    std::vector<std::string> locales;
+    const CoreFoundationOwner<CFArrayRef> languages(CFLocaleCopyPreferredLanguages());
+    const CFIndex count = languages.Get() ? CFArrayGetCount(languages.Get()) : 0;
+    for (CFIndex index = 0; index < count; ++index) {
+        constexpr CFIndex Capacity = 64;
+        char name[Capacity];
+        const auto language = static_cast<CFStringRef>(CFArrayGetValueAtIndex(languages.Get(), index));
+        if (CFStringGetCString(language, name, Capacity, kCFStringEncodingUTF8)) {
+            locales.push_back(name);
+        }
+    }
+    return locales;
+}
+
 } // namespace cse::game_app

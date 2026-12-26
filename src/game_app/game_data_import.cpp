@@ -5,6 +5,7 @@
 #include "game_data_receipt.h"
 #include "import_platform.h"
 #include "steam_library.h"
+#include "translation.h"
 
 #include <algorithm>
 #include <atomic>
@@ -86,7 +87,7 @@ bool ListFiles(const std::filesystem::path& source, std::vector<SourceFile>& fil
             }
         }
         if (problem) {
-            error = "Unable to read " + (source / directory).u8string() + ": " + platform::Describe(problem);
+            error = Translate(TextId::UnableToRead, {(source / directory).u8string(), platform::Describe(problem)});
             return false;
         }
     }
@@ -139,25 +140,25 @@ public:
         const auto source = std::filesystem::weakly_canonical(request_.source, problem);
         const auto storage = std::filesystem::weakly_canonical(request_.storage, problem);
         if (problem || !IsGameFolder(source)) {
-            error_ = "The folder does not contain Counter-Strike's game files.";
+            error_ = Translate(TextId::SourceNotGame);
             return ImportResult::SourceInvalid;
         }
         const auto relative = source.lexically_relative(storage);
         if (!relative.empty() && *relative.begin() != "..") {
-            error_ = "The folder belongs to Counter-Strike Extended. Choose the original game folder.";
+            error_ = Translate(TextId::SourceIsOwn);
             return ImportResult::SourceInvalid;
         }
         std::filesystem::create_directories(storage, problem);
         const platform::FileLock lock(storage / LockName);
         if (!lock.Held()) {
-            error_ = lock.Busy() ? "Another import is already running."
-                                 : "Unable to write to " + storage.u8string() + ": " + platform::Describe(lock.Problem());
+            error_ = lock.Busy() ? Translate(TextId::ImportBusy)
+                                 : Translate(TextId::UnableToWrite,
+                                       {storage.u8string(), platform::Describe(lock.Problem())});
             return lock.Busy() ? ImportResult::Busy : ImportResult::Failed;
         }
         const auto destination = storage / GameDataFolder;
         if (!IsReplaceable(destination)) {
-            error_ = "The folder " + destination.u8string() + " has files that Counter-Strike Extended did not import. "
-                "Move them to another place.";
+            error_ = Translate(TextId::ForeignGameData, {destination.u8string()});
             return ImportResult::Failed;
         }
         RemoveLeftovers(storage);
@@ -189,7 +190,7 @@ private:
         if (problem || space.available >= needed) {
             return true;
         }
-        error_ = "The import needs " + platform::FormatSize(needed) + " of free disk space.";
+        error_ = Translate(TextId::SpaceRequired, {platform::FormatSize(needed)});
         return false;
     }
 
@@ -206,7 +207,7 @@ private:
                 problem = platform::CopyFileWithTime(source / path, destination);
             }
             if (problem) {
-                error_ = "Unable to copy " + file.path + ": " + platform::Describe(problem);
+                error_ = Translate(TextId::UnableToCopy, {file.path, platform::Describe(problem)});
                 return problem == std::errc::no_space_on_device ? ImportResult::NoSpace : ImportResult::Failed;
             }
             progress_.doneBytes += file.size;
@@ -217,7 +218,7 @@ private:
             return verified;
         }
         if (!IsGameFolder(temporary)) {
-            error_ = "The copied game files are incomplete.";
+            error_ = Translate(TextId::CopyIncomplete);
             return ImportResult::Failed;
         }
         receipt.sourcePath = source.u8string();
@@ -275,7 +276,7 @@ private:
             worker.join();
         }
         if (failed < files_.size()) {
-            error_ = "The copy of " + files_[failed].path + " does not match the original.";
+            error_ = Translate(TextId::CopyDiffers, {files_[failed].path});
             return ImportResult::Failed;
         }
         progress_.doneBytes = progress_.totalBytes;
@@ -286,7 +287,7 @@ private:
         const std::filesystem::path& previous) {
         const std::error_code problem = platform::ReplaceDirectory(temporary, destination, previous);
         if (problem) {
-            error_ = "Unable to save the imported game files: " + platform::Describe(problem);
+            error_ = Translate(TextId::UnableToSave, {platform::Describe(problem)});
             return ImportResult::Failed;
         }
         RemoveTree(previous);

@@ -201,6 +201,16 @@ replaces `runtime/`, so keep own maps and models in [user data](#user-data). Uni
 the imported game files and keeps user data. The installer and the programs are not signed, so
 Windows SmartScreen warns about a downloaded installer; **More info > Run anyway** starts it.
 
+The installer offers the ten languages of the game and suggests the one of Windows. The game starts in
+the language of the installer, whether or not the player changed it. An update suggests the language of
+the previous installation; if the player leaves it, a language selected in the game since then stays.
+Inno Setup 6 does not come with Chinese, so [copies of its translations](../src/deploy/windows/languages/UPSTREAM.md)
+are in the repository.
+
+The window that imports the game files, on Windows and macOS, uses the language saved in the game, else the
+first system language that the game has, else English. Its texts are in `src/game_app/translations/` and those
+of the installer in `src/deploy/windows/installer_text.iss`. A new text needs a line in every language.
+
 The browser's sandboxed processes need permission to read `runtime/`. The build grants it to its own
 output and the installer to the installed folder.
 

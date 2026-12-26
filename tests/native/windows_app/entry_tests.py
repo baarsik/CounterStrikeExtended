@@ -5,6 +5,7 @@ import ctypes
 from ctypes import wintypes
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,13 +17,15 @@ import package_windows  # noqa: E402
 # The Steam check ends after 10 seconds. The rest is room for a busy computer.
 LIMIT = 20
 WM_CLOSE = 0x10
-# The buttons identify the state of the setup window.
-FOUND_NO_DATA = {'Import and Play', 'Open in Steam', 'Choose Folder…'}
-DAMAGED = {'Open Download Page', 'Quit'}
-NOT_OWNED = {'View in Steam Store', 'Try Again'}
-NOT_READY = {'Open Steam', 'Try Again'}
-CLOSED = {'Open Steam', 'Get Steam'}
-IMPORT_AGAIN = {'Import Again', 'Play'}
+# The buttons identify the state of the setup window. These are their names in the translations.
+FOUND_NO_DATA = {'ImportAndPlay', 'OpenInSteam', 'ChooseFolder'}
+DAMAGED = {'OpenDownloadPage', 'Quit'}
+NOT_OWNED = {'ViewInStore', 'TryAgain'}
+NOT_READY = {'OpenSteam', 'TryAgain'}
+CLOSED = {'OpenSteam', 'GetSteam'}
+IMPORT_AGAIN = {'ImportAgain', 'Play'}
+BUTTONS = FOUND_NO_DATA | DAMAGED | NOT_OWNED | NOT_READY | CLOSED | IMPORT_AGAIN | {'Cancel'}
+TRANSLATIONS = Path(__file__).resolve().parents[3] / 'src/game_app/translations'
 
 user32 = ctypes.WinDLL('user32')
 ENUMERATE = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -33,6 +36,26 @@ user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
+
+
+def button_names():
+    """The names of the buttons by their texts, for every language."""
+    languages = []
+    for path in sorted(TRANSLATIONS.glob('*.inc')):
+        texts = re.findall(r'^CSE_TEXT\((\w+), "(.*)"\)$', path.read_text(encoding='utf-8'), re.MULTILINE)
+        languages.append({text: name for name, text in texts if name in BUTTONS})
+    return languages
+
+
+LANGUAGES = button_names()
+
+
+def named(buttons):
+    """The program uses the language of Windows or of the game, so its texts can be in any language."""
+    for names in LANGUAGES:
+        if buttons <= names.keys():
+            return {names[button] for button in buttons}
+    return buttons
 
 
 def text_of(window, function):
@@ -61,7 +84,7 @@ def window_of(process):
     user32.EnumWindows(ENUMERATE(add_window), 0)
     for window in windows:
         user32.EnumChildWindows(window, ENUMERATE(add_button), 0)
-    return (windows[0] if windows else None), buttons - {''}
+    return (windows[0] if windows else None), named(buttons - {''})
 
 
 def create_app(app, options):
@@ -154,7 +177,9 @@ def main():
             print(f"{'PASS' if passed else 'FAIL'}: {name}: {output} ({seconds:.1f} s)")
     # The code page may lack these letters. The game then gets the short name, or the player an explanation.
     output, _ = launch('foreign', 'owns-both', bundle=foreign)
-    passed = output == {'OK'} or (isinstance(output, list) and output[-1] == '10' and '?' not in output[0])
+    # Windows names the only button of the explanation.
+    explained = isinstance(output, set) and len(output) == 1 and not output & BUTTONS
+    passed = explained or (isinstance(output, list) and output[-1] == '10' and '?' not in output[0])
     failures += not passed
     print(f"{'PASS' if passed else 'FAIL'}: folder with other letters: {output}")
     raise SystemExit(failures != 0)

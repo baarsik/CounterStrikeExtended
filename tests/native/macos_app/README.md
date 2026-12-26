@@ -15,7 +15,8 @@ ctest --test-dir build/macos-app --output-on-failure
 Everything runs on generated folders. Steam is not contacted and nothing outside
 the build directory changes, except that `no_space.sh` mounts a small disk image
 and detaches it again. The window test writes a picture of every state, light and
-dark, to `fixtures/window/pictures` in the build directory.
+dark, to `fixtures/window/pictures` in the build directory, and of every state in every
+language to its `languages` folder.
 
 `game_data_tests import <Half-Life folder> <empty folder>` times a real import. It
 only reads the first folder.

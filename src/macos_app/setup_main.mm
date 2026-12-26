@@ -5,6 +5,7 @@
 #include "app_environment.h"
 
 #include "../common/game_data_directory.h"
+#include "../common/interface_language_preference.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -21,8 +22,8 @@ NSURL* ChooseFolder() {
     NSOpenPanel* panel = [NSOpenPanel openPanel];
     panel.canChooseDirectories = YES;
     panel.canChooseFiles = NO;
-    panel.message = @"Choose the Half-Life folder that contains the “cstrike” and “valve” folders.";
-    panel.prompt = @"Import";
+    panel.message = @(Translate(TextId::ChooseFolderMessage));
+    panel.prompt = @(Translate(TextId::Import));
     return [panel runModal] == NSModalResponseOK ? panel.URL : nil;
 }
 
@@ -86,6 +87,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return EXIT_FAILURE;
         }
+        UseLanguage(ChooseLanguage(cse::interface_language::ReadSavedPreference(), PreferredLocales()));
         NSMutableArray<NSString*>* arguments = [NSMutableArray array];
         for (int index = 1; index < argc; ++index) {
             [arguments addObject:[NSFileManager.defaultManager
@@ -122,7 +124,7 @@ int main(int argc, char** argv) {
         NSMenu* menu = [[NSMenu alloc] init];
         NSMenuItem* applicationItem = [menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
         applicationItem.submenu = [[NSMenu alloc] init];
-        [applicationItem.submenu addItemWithTitle:@"Quit Counter-Strike Extended"
+        [applicationItem.submenu addItemWithTitle:@(Translate(TextId::QuitApp))
                                            action:@selector(terminate:)
                                     keyEquivalent:@"q"];
         application.mainMenu = menu;

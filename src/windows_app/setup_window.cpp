@@ -260,8 +260,8 @@ std::wstring SetupWindow::ImportDetail(const SetupSnapshot& snapshot) const {
     if (snapshot.importBytes == 0 || !ConcernsGameData(snapshot.problem)) {
         return {};
     }
-    return L"From: " + snapshot.copy.root.wstring() + L"\nTo: " + services_.destination.wstring()
-        + L"\n\nNeeds up to " + Wide(platform::FormatSize(snapshot.importBytes)) + L" of disk space.";
+    return Wide(Translate(TextId::ImportPlaces, {snapshot.copy.root.u8string(), services_.destination.u8string()})
+        + "\n\n" + Translate(TextId::SpaceNeeded, {platform::FormatSize(snapshot.importBytes)}));
 }
 
 void SetupWindow::Show(SetupState state, const std::wstring& detail) {
@@ -303,10 +303,13 @@ void SetupWindow::PreparePage(SetupState state, const std::wstring& detail) {
     if (!secondary_.empty()) {
         buttons_[count++] = {SecondaryButton, secondary_.c_str()};
     }
+    if (count == 0) {
+        // The dialog would add OK. Its own Cancel is in the language of Windows.
+        primary_ = Wide(Translate(TextId::Cancel));
+        buttons_[count++] = {IDCANCEL, primary_.c_str()};
+    }
     page_.cButtons = count;
     page_.pButtons = buttons_;
-    // Without any button the dialog would add OK.
-    page_.dwCommonButtons = count == 0 ? TDCBF_CANCEL_BUTTON : 0;
     page_.pfCallback = Callback;
     page_.lpCallbackData = reinterpret_cast<LONG_PTR>(this);
 }

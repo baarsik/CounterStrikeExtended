@@ -1,6 +1,8 @@
 import argparse
 import hashlib
+import json
 from pathlib import Path
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -36,6 +38,16 @@ class PackageMacosTests(unittest.TestCase):
     def refuse(self, text):
         with self.assertRaisesRegex(package_macos.PackagingError, text):
             package_macos.check_runtime(self.runtime, KNOWN)
+
+    def test_app_has_the_languages_of_the_game(self):
+        # macOS shows the parts of its own dialogs in these.
+        locales = {'english': 'en', 'french': 'fr', 'german': 'de', 'italian': 'it', 'spanish': 'es',
+                   'schinese': 'zh-Hans', 'tchinese': 'zh-Hant', 'koreana': 'ko', 'russian': 'ru', 'polish': 'pl'}
+        deploy = Path(package_macos.__file__).resolve().parents[1] / 'src/deploy'
+        languages = json.loads((deploy / 'localization/manifest.json').read_text(encoding='utf-8'))['languages']
+        info = plistlib.loads((deploy / 'macos/Info.plist.in').read_bytes())
+        self.assertCountEqual(languages, locales)
+        self.assertCountEqual(info['CFBundleLocalizations'], [locales[language] for language in languages])
 
     def test_complete_build_is_accepted(self):
         self.assertIn(Path('cstrike/sound/radio/bot/affirmative.wav'), package_macos.check_runtime(self.runtime, KNOWN))

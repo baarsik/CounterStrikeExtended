@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace cse::game_app {
 
@@ -37,5 +38,8 @@ std::filesystem::path SteamDirectory();
 
 // Reports whether the Option key is down. Needs no permission.
 bool IsOptionKeyDown();
+
+// The player's languages in the order set in the system, such as "pl-PL".
+std::vector<std::string> PreferredLocales();
 
 } // namespace cse::game_app
