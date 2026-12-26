@@ -1896,7 +1896,6 @@ bool Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     const bool blueShift = Q_strcasecmp(com_gamedir, "bshift") == 0;
     if (const char* error = BrushModelLoading::Check(buffer, fileBytes, blueShift)) {
         Sys_Error("Mod_LoadBrushModel: %s in %s", error, mod->name);
-        return true;
     }
     int i;
     int j;
@@ -2006,7 +2005,6 @@ bool Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
 
         if (bm->visleafs < 0 || bm->visleafs >= mod_known_info[mod - mod_known].visibility.leafCount) {
             Sys_Error("Mod_LoadBrushModel: invalid visible leaf count in %s", mod->name);
-            return true;
         }
         mod->numleafs = bm->visleafs;
 
