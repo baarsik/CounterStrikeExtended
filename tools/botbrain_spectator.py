@@ -79,8 +79,8 @@ LEAST_SHARE = 0.95
 # So many rows of any player, 1.5 s, may be missing whatever their share: the ends of
 # a life cost up to 5, a gap about 6, and who has few rows soon loses 5 per cent.
 SPARE_ROWS = 30
-# Seconds in common that a score needs: in a game shorter than this a copy 4.5 per
-# cent slower was told apart with no more than 0.53.
+# Seconds in common that a score needs: in games of three to four minutes a copy 4.5
+# per cent slower was told apart with 0.547 to 0.577, no more than about the limit.
 LEAST_SECONDS = 300.0
 
 MOVEMENT = ['velForward', 'velLeft', 'velUp', 'speed', 'ducking']

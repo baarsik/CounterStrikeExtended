@@ -523,7 +523,7 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(self.row(text, f'watched by {name}'), [value, '+-', '0.115', value, '+-', '0.115', '-'])
         self.assertEqual(self.row(text, 'told by movement')[::3], ['0.800', '0.800', '0.800'])
         self.assertEqual(self.watched_seeds, [['de_dust2-0', 'de_dust2-1', 'de_dust2-2']])
-        self.assertRegex(text, r'watched by turning: .*kick.* 0\.52')
+        self.assertRegex(text, r"watched by turning: the people's angles hold the kick .* the bots' do not.* 0\.52")
         self.assertNotIn('timescale', text)
 
     def test_a_list_without_spectators_recordings_changes_nothing(self):
@@ -538,7 +538,7 @@ class ReportTest(unittest.TestCase):
         self.add_set(self.old, 'de_dust2', (0.7, 0.8, 0.9))
         self.assertNotIn('watched', self.compare()[1])
 
-    def test_spectators_rows_at_another_timescale_are_no_measure(self):
+    def test_warns_of_spectators_rows_at_another_timescale(self):
         self.write_people('a' * 64, watched=('de_dust2',))
         self.add_set(self.games, 'de_dust2', (0.7, 0.8), timescale=1.0)
         self.add(self.games, 'de_dust2-2', score=0.9, timescale=4.0)
@@ -547,7 +547,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(status, 0)
         # They are scored all the same.
         self.assertEqual(self.row(text, 'watched by movement')[0], '0.600')
-        self.assertRegex(text, r'warning: .*"watched by" .*not comparable with people: .*timescale 4')
+        self.assertRegex(text, r'warning: the rows "watched by" .*timescale 4, people play at 1: .*scored alike')
         self.assertNotIn('timescale 2', text)
 
     def test_against_does_not_judge_spectators_rows(self):

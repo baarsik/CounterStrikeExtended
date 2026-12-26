@@ -127,7 +127,7 @@ ROUNDING = 1e-9
 STEADY_SHARE = 1.0 / 3.0
 # Below this share of the baseline, rare events are worse whatever the spread.
 FALLEN_SHARE = 0.5
-# The only speed of a server at which bots cover the ground that their speed says, as people do.
+# The timescale at which people play. A report names the others in the rows "watched by".
 PEOPLES_TIMESCALE = 1.0
 # The people of this map all play at the game's own speed, those of the others do not.
 STOCK_MAP = 'de_dust2'
@@ -592,12 +592,13 @@ def watched_notes(report, against):
         games = [game for game in each['games'] if WATCHED_ROWS['movement'] in game['values']] if each else []
         timescales = {game['setup']['timescale'] for game in games} - {PEOPLES_TIMESCALE}
         if games and not lines:
-            lines.append("watched by turning: HLTV's angles hold the kick of the weapon and play records do not, which "
-                         'alone gives 0.52')
+            lines.append("watched by turning: the people's angles hold the kick of the weapon and the bots' do not, "
+                         'which alone gives 0.52')
         if timescales:
-            lines.append(f'{label}warning: the rows "watched by" are not comparable with people: games at timescale '
+            lines.append(f'{label}warning: the rows "watched by" hold games at timescale '
                          + ' and '.join(f'{timescale:g}' for timescale in sorted(timescales))
-                         + ', where bots cover less ground than their speed says')
+                         + ', people play at 1: whole games of de_dust2 scored alike at 4 and 1, others were not '
+                         'compared')
     return lines
 
 

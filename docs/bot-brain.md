@@ -1405,15 +1405,39 @@ saw in the same matches, cut to HLTV's spacing, were told apart with 0.52 for mo
 
 What still differs between a play record and HLTV:
 
-- HLTV's angles hold the kick of the weapon, a play record's do not. That alone was
-  told with 0.54 for turning; movement does not notice.
-- A server at `-timescale 4` moves bots about 4.5 per cent less far than their speed
-  says. Here speeds come from places, so such bots look slow, which alone was told with
-  0.59 for movement. Compare bots with people from games at timescale 1.
+- HLTV's angles of people hold the kick of the weapon, a play record's do not. That
+  alone was told with 0.54 for turning after 3000 steps; movement does not notice. Its
+  angles of bots hold no kick. The server adds it to a player's angles unless his
+  `fixangle` is set. Every spawn sets that, and only the next message to the player
+  clears it, but bots get no messages. In the game below, with the trigger held and the
+  view still, HLTV's pitch was within 0.02 degrees of the command's in nine rows of ten.
+- Bots cover about 4 per cent less ground than their speed says, as the game rounds the
+  time of a command down to whole milliseconds: 0.960 of it at timescale 1 and 0.956 at
+  timescale 4, people 0.998. Here speeds come from places, so bots look as slow as they
+  are. In people's play a copy 4.5 per cent slower was told with 0.58 to 0.59 for movement
+  after 3000 steps.
 
-To check the two forms against each other, record one game of bots both ways at
-timescale 1, with `bot_brain_play` and an `hltv` proxy whose `delay` is 0, as a delay
-shifts the times it writes. Then:
+The two forms agree on a real game recorded both ways, by the server and by an `hltv`
+proxy, with ten bots and ten minutes in common. They were told apart with 0.506 for
+movement, 0.501 for turning and 0.500 for everything. Each file held at least 99.9 per
+cent of every player's rows of the other, and the mean speed was 0.06 units/s lower in
+HLTV's. The game was one of bots, so it says nothing of people's delays and kick.
+
+To repeat it, let a copy of the [server folder](#measuring-bots) play 12 minutes at
+timescale 1. Start the proxy 45 s after the server and stop it after 600 s, before the
+server ends. Its `delay` must be 0, as a delay shifts the times it writes:
+
+```sh
+cp -R build/measure-server build/both-server
+python3 tools/botbrain_measure.py run --server build/both-server --out both \
+    --maps de_dust2 --games 1 --minutes 12 --timescale 1 --ports 27300 &
+sleep 45
+(cd build/both-server && (sleep 600; echo stoprecording; sleep 3; echo quit) |
+    ./hltv -port 27305 +delay 0 +connect 127.0.0.1:27300 +record both)
+```
+
+The proxy leaves `both-<date>-de_dust2.dem` in the copy's `cstrike`, the server
+`both/de_dust2-0.bbplay`. Then, with these as `game.dem` and `game.bbplay`:
 
 ```sh
 build/demo2snap/demo2snap game.dem game.bbsnap
@@ -1423,8 +1447,8 @@ python3 tools/botbrain_spectator.py game.bbplay game.bbsnap
 This compares the rows of the same player at the same time. It prints:
 
 - how long both files recorded. Only this time counts, so one may begin later. With less
-  than five minutes it warns: in a short game a copy 4.5 per cent slower was told with
-  no more than 0.53;
+  than five minutes it warns: in games of three to four minutes a copy 4.5 per cent
+  slower was told with 0.547 to 0.577, no more than about the limit;
 - which share of each file's rows the other holds, and the lowest of any player, by his
   slot. Rows that one file lacks are not scored, so nothing else would show that HLTV
   lost, say, everyone who crouched. Under 95 per cent the files are refused, whether of
@@ -1440,10 +1464,10 @@ A run of rows ends for both files where it ends in either, so that no moment tra
 detector in one and is scored in the other.
 
 The network trains for the detector's 3000 steps here, not for the 300 of the next
-section. With 115 minutes alive and HLTV's delays that told a copy 4.5 per cent slower
-with 0.59, and a sound one with 0.52 to 0.53. After 300 steps uneven timing goes nearly
-unnoticed: with speeds over 0.05 s the first row of the table above falls from 0.82 to
-0.54.
+section. In simulated copies with HLTV's delays and 115 minutes alive that told one 4.5
+per cent slower with 0.59, and a sound one with 0.52 to 0.53. After 300 steps uneven
+timing goes nearly unnoticed: with speeds over 0.05 s the first row of the table above
+falls from 0.82 to 0.54.
 
 #### Players of a public server
 
@@ -1508,11 +1532,20 @@ scored against them:
 |---|---|---|---|---|
 | five recordings against the other 23, eight choices | 97 | 0.49 (0.46-0.52) | 0.49 (0.47-0.51) | 0.49 (0.47-0.55) |
 | the same, cut to a short game | 34 | 0.48 (0.45-0.52) | 0.51 (0.48-0.55) | 0.50 (0.45-0.57) |
-| bots, one short game **at timescale 4**, four seeds | 31 | 0.65 (0.64-0.66) | 0.64 (0.64-0.65) | 0.69 (0.68-0.71) |
+| bots, one short game at timescale 4, four seeds | 31 | 0.65 (0.64-0.66) | 0.64 (0.64-0.65) | 0.69 (0.68-0.71) |
+| **bots, whole games at timescale 1, four games** | 121-127 | 0.72 (0.71-0.73) | 0.71 (0.70-0.73) | 0.78 (0.77-0.80) |
+| bots, whole games at timescale 4, twelve games | 115-130 | 0.72 (0.70-0.75) | 0.72 (0.71-0.73) | 0.78 (0.76-0.80) |
 | five public players' own recordings, five choices | 49-91 | 0.73 (0.63-0.78) | 0.61 (0.54-0.65) | 0.73 (0.67-0.78) |
+| nine public players' own recordings, four choices | 98-149 | 0.73 (0.68-0.79) | 0.58 (0.56-0.60) | 0.71 (0.68-0.76) |
 | five professionals' own recordings, five choices | 62-77 | 0.70 (0.63-0.75) | 0.60 (0.58-0.63) | 0.70 (0.63-0.73) |
+| nine professionals' own recordings, four choices | 143-165 | 0.69 (0.67-0.71) | 0.60 (0.59-0.61) | 0.69 (0.67-0.70) |
 
 Each cell is the mean and, in brackets, the lowest and highest score.
+
+**What it says of today's bots**, in whole games of December 2026. In movement they are
+about as far from this server's regular players as other people are. In turning they are
+clearly further away than any people here. The held-out recordings of the server score
+0.49 in both.
 
 **Reading a score.**
 
@@ -1528,16 +1561,18 @@ Each cell is the mean and, in brackets, the lowest and highest score.
   orders, one game's movement score varied by 0.02 with 31 minutes alive and by 0.01 with
   120 (two standard deviations). More games do not make that smaller. It cancels only
   between sets scored with one list.
-- The game of bots above is no measure of them: at timescale 4 they cover less ground
-  than their speed says, which counts against them in movement. With its speeds
-  multiplied by what is missing, 1/0.957, the same game got 0.62, 0.64 and 0.68.
-- Other people's own recordings score as high in movement as bots of equal minutes alive
-  do, or higher. They crouch more often than this server's players, among other things.
-  They are shown to say how far people differ from people.
-- In turning, 0.52 comes from the kick of the weapon alone, which HLTV's angles hold and
-  play records do not. That is part of the last three rows, not of the first two.
+- For whole games on de_dust2 the timescale hardly matters: 1 and 4 gave the same scores.
+  Other maps and timescales were not compared.
+- Bots cover 4 per cent less ground than their speed says, at either timescale. With
+  their speeds multiplied by what is missing, the games at timescale 1 got 0.69 for
+  movement instead of 0.72, so the lost ground is a small part of the difference.
+- Other people's own recordings crouch more often than this server's players, among other
+  things. They are shown to say how far people differ from people.
+- In turning, 0.52 comes from the kick of the weapon alone, which HLTV's angles of people
+  hold and play records do not. It is part of every row but the first two. Recording bots
+  through HLTV would not remove it, as their angles hold no kick there either.
 
-The score of today's bots is still open. It takes games at timescale 1:
+The games at timescale 1 were made and scored with:
 
 ```sh
 python3 tools/botbrain_measure.py run --server build/measure-server --out ~/BotBrainData/measure/watched \
@@ -1621,9 +1656,10 @@ analysis runs at a time; a killed one leaves that folder behind.
 | First sight to first shot | the median time from an enemy coming into view, after 0.5 s without one, to the first attack while one stays in view; a mean over games |
 
 Rounds are the `Round_Start` lines. Rows from the play record leave out a game's first
-10 s, as the detector does. A server at `-timescale 4` moves bots about 4 per cent
-less far than their speed says, as it counts a command's time in whole milliseconds:
-compare games of one timescale.
+10 s, as the detector does. Bots cover about 4 per cent less ground than their speed
+says, at timescale 1 as at 4, as the game rounds a command's time down to whole
+milliseconds. The units walked come from the speed and do not show it. Compare games of
+one timescale all the same.
 
 Every row is shown for each map and as the mean over the maps. The mean of all rows
 but the hostages' leaves `cs_` maps out when there are others, and defusals are pooled
@@ -1644,10 +1680,11 @@ count, and each row of the mean says:
 
 The rows "watched by" are there only for maps whose people include spectators'
 recordings, and get no verdict: they say how far bots are from that server's regular
-players, and other people score as high in movement as bots do, or higher. Compare them
-only between games of about equal length. They need games at `--timescale 1`: others are
-scored too, but the report warns that they are not comparable with people. The weapon's
-kick alone gives 0.52 in "watched by turning", which the report says as well.
+players. In movement other people score about as high as bots do, so a high score there
+does not show that bots move unlike people. Compare them only between games of about
+equal minutes alive. For games at another timescale than 1 the report warns, although
+whole games on de_dust2 scored alike at 1 and 4. The people's kick of the weapon alone
+gives 0.52 in "watched by turning", which the report says as well.
 
 Only `ok` meets the design's limit. `unclear` does not pass: it asks for more games.
 
