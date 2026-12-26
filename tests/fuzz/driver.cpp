@@ -31,8 +31,8 @@ constexpr const char* FailedInput = "failed-input.bin";
 constexpr std::size_t MaximumBytes = 1 << 16;
 constexpr unsigned MaximumChanges = 4;
 // Counts, sizes and offsets at the limits of their types find most missing range checks.
-constexpr std::int32_t EdgeValues[] = {0, 1, -1, 2, 4, 16, 64, 127, 128, 255, 256, 1024, 4096, 32767, 32768, 65535, 65536,
-    0x01000000, 0x10000000, 0x40000000, INT32_MAX, INT32_MIN, INT32_MIN + 1, INT32_MAX - 1};
+constexpr std::int32_t EdgeValues[] = {0, 1, -1, 2, 4, 16, 64, 127, 128, 255, 256, 1024, 4096, 32767, 32768, 65535,
+    65536, 0x01000000, 0x10000000, 0x40000000, INT32_MAX, INT32_MIN, INT32_MIN + 1, INT32_MAX - 1};
 
 const Bytes* currentInput = nullptr;
 

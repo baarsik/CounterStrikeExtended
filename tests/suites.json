@@ -12,6 +12,27 @@
       ]
     ]
   },
+  "fuzz/demo_player": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "fuzz/hltv_streams": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "fuzz/net_fragments": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
   "localization": {
     "macos": {
       "exclude": "Tests Windows code and builds only with MSVC."

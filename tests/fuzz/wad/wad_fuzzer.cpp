@@ -58,7 +58,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             int dimensions[2];
             const byte* picture = static_cast<const byte*>(W_GetLumpNum(wad, lump));
             std::memcpy(dimensions, picture, sizeof(dimensions));
-            const std::size_t pixels = static_cast<std::size_t>(dimensions[0]) * static_cast<std::size_t>(dimensions[1]);
+            const std::size_t pixels =
+                static_cast<std::size_t>(dimensions[0]) * static_cast<std::size_t>(dimensions[1]);
             const byte* start = picture + offsetof(qpic_t, data);
             readBytes = readBytes + start[0] + start[pixels + PaletteBytes - 1];
         }
