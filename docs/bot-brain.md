@@ -1251,7 +1251,13 @@ policy chose. A person's rows stop while a match is paused, when the server's
 clock stands still. [`play_record.h`](../src/botbrain/play_record.h) has the
 columns. Changing the value starts another file and emptying it ends the
 recording; neither touches how bots play. A server stopped without shutting
-down can leave the last row cut short.
+down can leave the last row cut short. A bot that copies a player with `bot_mimic`
+is not recorded meanwhile.
+
+A file of 128 bytes is only the header, without rows: no learned bot walked while
+it was open, because none played, all copied a player, or the map or the value
+changed too soon. `botbrain_detect.py` leaves it out as too short to score, and
+[`botbrain_measure.py report`](#measuring-bots) leaves out its game; both name it.
 
 ### Telling bots from people
 
@@ -1390,11 +1396,14 @@ the tool; `--set cvar=value` changes them, and `--minutes`, `--games`, `--maps` 
 game leaves `<map>-<n>.log`, `<map>-<n>.bbplay` and, last, `<map>-<n>.json` with its
 settings, the commit of the checkout the tool is in (`+` when files were changed) and
 of the engine, checksums of `hlds` and all libraries beside it, the game modules,
-models and map files, the processor time and the game's seconds. The commit says
-nothing about when the server folder was made; the checksums do. The same command goes
-on where an earlier one stopped, plays unfinished games anew, and with a higher
-`--games` adds some. It refuses a folder with games of another setup, and begins no
-more games once any of these files in the server folder changes.
+models and map files, `game_init.cfg` and `BotProfile.db`, the processor time and the
+game's seconds. The commit says nothing about when the server folder was made; the
+checksums do. The same command goes on where an earlier one stopped, plays unfinished
+games anew, and with a higher `--games` adds some. It refuses a folder with games of
+another setup, and begins no more games once any of these files in the server folder
+changes. Games made before the tool looked at `game_init.cfg` and `BotProfile.db` lack
+their checksums: that counts as unknown, not as another setup, both here and in a
+report.
 
 **Reporting.** `report` names the games that do not count and why: one that is not
 finished or shorter than asked, whose log shows no learned bots, or fewer than 30
@@ -2387,7 +2396,8 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   it.
 - Take `tests/native/botbrain` (the fixture, its C-header check and
   `nav_bench`), `tools/demo2snap`, `tools/navtool` and `tools/botbrain_*.py`
-  with their tests (`tools/tests/test_botbrain_*.py`). The fixture, which also
+  with their tests (`tools/tests/test_botbrain_*.py`, and `tools/tests/fake_hlds.py`,
+  the made-up server that those of `botbrain_measure.py` start). The fixture, which also
   compiles `navtool`'s sources, and both tools find the library through
   `CSE_ROOT` and `Sources.cmake`, and include
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those

@@ -67,6 +67,9 @@ OWN_SETTINGS = ('log', 'mp_logecho', 'mp_timelimit', 'bot_brain_nav_log', 'bot_b
 # Minutes of the time limit beyond a game's length: mp_timeleft tells the
 # game's time while there is a limit, which must not end the game.
 SPARE_MINUTES = 60
+# Files of the game folder that say how bots play, by their settings and profiles. Games from before the tool took their
+# checksums lack them, which says nothing of whether they were others.
+LATER_FILES = ('game_init.cfg', 'BotProfile.db')
 
 # Steam's start-up races with servers that start together, and can leave one
 # that never loads its map.
@@ -757,14 +760,24 @@ def commit_of(repository):
     return commit + ('+' if changes else '')
 
 
+def differing_files(files, game_files):
+    """The names whose checksums in the server folder and in a finished game differ, also those that one of them lacks.
+
+    Not LATER_FILES that the game lacks: its run may not have looked.
+    """
+    return [name for name in sorted({*files, *game_files}) if files.get(name) != game_files.get(name)
+            and (name in game_files or name not in LATER_FILES)]
+
+
 def played_files(game_folder, map_name):
-    """The checksums of what decides how bots play: the server, the game's modules, the models and the map's files.
+    """The checksums of what decides how bots play: the server, the game's modules, the models, the map's files and
+    LATER_FILES.
 
     Of the server's own folder these are hlds and every library, a client's too.
     """
     checksums = {}
     for folder, patterns in ((game_folder.parent, ('hlds', '*.dylib', '*.so', '*.so.*')),
-                             (game_folder, ('dlls/*', 'botbrain/*', f'maps/{map_name}.*'))):
+                             (game_folder, ('dlls/*', 'botbrain/*', f'maps/{map_name}.*', *LATER_FILES))):
         paths = {path for pattern in patterns for path in folder.glob(pattern) if path.is_file()}
         checksums.update({path.relative_to(folder).as_posix(): checksum_of(path) for path in sorted(paths)})
     return checksums
@@ -864,7 +877,7 @@ class Run:
             files = self.files.get(game['map']) or played_files(self.game_folder, game['map'])
             ours = {'minutes': self.minutes, 'timescale': self.timescale, 'settings': self.settings}
             differs = [key for key, value in ours.items() if game[key] != value]
-            differs += [key for key in sorted({*files, *game['files']}) if files.get(key) != game['files'].get(key)]
+            differs += differing_files(files, game['files'])
             if differs:
                 raise ValueError(f'{self.out} holds games of another setup: {name} differs in {", ".join(differs)}')
         self.games = [(name, number) for name, number in self.games if f'{name}-{number}' not in finished]
