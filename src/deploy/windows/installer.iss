@@ -134,16 +134,16 @@ begin
     Result := SuppressibleMsgBox('Close {#AppName} before you uninstall it.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
 
-{ The import writes these, so the uninstaller does not know them. The player's settings stay. }
+{ The import writes these, so the uninstaller does not know them. They go first, because it removes
+  only empty folders. The player's settings stay. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Folder: String;
 begin
-  if CurUninstallStep = usPostUninstall then begin
+  if CurUninstallStep = usUninstall then begin
     Folder := ExpandConstant('{app}\');
     if FileExists(Folder + 'GameData\receipt.txt') then
       DelTree(Folder + 'GameData', True, True, True);
     DeleteFile(Folder + 'GameData.lock');
-    RemoveDir(Folder);
   end;
 end;
