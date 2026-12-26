@@ -176,6 +176,14 @@ def main(argv=None):
                 writer.writerow([name, places[index], matches[index], samples[index],
                                  *(f'{value:.6f}' for value in losses[:, index].reshape(-1))])
 
+    broken = ~np.isfinite(losses).all(axis=2)
+    if broken.any():
+        print('no comparison: these losses are not finite', file=sys.stderr)
+        for index in np.flatnonzero(broken.any(axis=0)):
+            models_of = ', '.join(f'model {number + 1}' for number in np.flatnonzero(broken[:, index]))
+            print(f'  {names[index]}: {models_of}', file=sys.stderr)
+        return 1
+
     everything = range(len(files))
     kept = [index for index in everything if names[index] not in left_out]
     touched = {places[index] for index in everything if names[index] in left_out}

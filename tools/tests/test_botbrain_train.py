@@ -67,6 +67,7 @@ def flag_files(directory, counts, feature=300, samples=600):
     return trainer.open_files([directory], log=lambda message: None)
 
 
+UNKNOWN_WEAPONS_LINE = r'^ignored in every training set, .*: enemy0\.weapon0 \d+, .*mate3\.weapon0 \d+$'
 ROW_DIGIT = 1024  # Half precision holds every whole number up to 2048.
 
 
@@ -189,6 +190,7 @@ class TrainerTest(unittest.TestCase):
             messages = []
             standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(len(files))),
                                                    messages.append)
+        self.assertRegex(messages.pop(0), UNKNOWN_WEAPONS_LINE)
         return standardize.scale[300], messages
 
     def test_rare_flags_are_ignored(self):
@@ -231,13 +233,41 @@ class TrainerTest(unittest.TestCase):
                 samples['features'][1, 300] = value
                 Path(directory, '0.bbtrain').write_bytes(training_bytes(samples))
                 files = trainer.open_files([directory], log=lambda message: None)
-                standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(4)), self.fail)
+                messages = []
+                standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(4)), messages.append)
                 self.assertGreater(standardize.scale[300], 0.0, value)
+                self.assertEqual(len(messages), 1, messages)
 
     def test_flags_never_set_are_named(self):
         scale, messages = self.fit([0, 0, 0])
         self.assertEqual(scale, 0.0)
         self.assertEqual(messages, [f'always 0 in training, so ignored: {trainer.feature_names()[300]}'])
+
+    def test_unknown_weapons_are_ignored_however_often_they_are_set(self):
+        names = trainer.feature_names()
+        unknown = [f'enemy{slot}.weapon0' for slot in range(5)] + [f'mate{slot}.weapon0' for slot in range(4)]
+        # Their neighbours, and the player's own empty hands, count as any flag does.
+        known = ['enemy0.ducking', 'enemy0.weapon1', 'enemy4.weapon5', 'mate0.weapon1', 'self.weapon0']
+        rng = np.random.default_rng(13)
+        # Often, too rarely for any flag, and never: they are named once, and in one place.
+        for count in (500, 5, 0):
+            with tempfile.TemporaryDirectory() as directory:
+                for index in range(4):
+                    samples = rule_samples(rng, 600)
+                    for name in unknown:
+                        set_rows(samples, names.index(name), count)
+                    for name in known:
+                        set_rows(samples, names.index(name), 500)
+                    Path(directory, f'{index}.bbtrain').write_bytes(training_bytes(samples))
+                files = trainer.open_files([directory], log=lambda message: None)
+                messages = []
+                standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(4)), messages.append)
+            scale = dict(zip(names, standardize.scale))
+            self.assertEqual({name: scale[name] for name in unknown}, dict.fromkeys(unknown, 0.0))
+            for name in known:
+                self.assertGreater(scale[name], 0.0, name)
+            self.assertEqual(len(messages), 1, messages)
+            self.assertIn(', '.join(f'{name} {4 * count}' for name in unknown), messages[0])
 
     def test_exported_model_ignores_rare_flags(self):
         with tempfile.TemporaryDirectory() as directory:

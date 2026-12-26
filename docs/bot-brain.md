@@ -1667,9 +1667,10 @@ and in view when it is also within 50° horizontally and 40° vertically of the
 view direction. Enemies last seen in view are remembered where they were seen
 for 5 seconds, and dead players are forgotten. A bot also remembers enemies
 its team [calls out](#coordinator), at the middle of the navigation area
-named and half a second old, unless it saw them itself since; demos carry no
-callouts, but players act on them, and these features show such an enemy as
-they show one the player saw. Velocities of others are
+named and half a second old, unless it saw them itself since. No recording
+shows such an enemy, since demos carry no callouts: it stands still and upright,
+and when the bot has not seen it before, its weapon is not known (`weapon0`), which
+[models have to be kept from acting on](#unknown-weapons). Velocities of others are
 estimated from their observed positions on both sides, because the server
 does not send them. The enemy the player fights comes first while visible
 and for half a second after it last was: the enemy in view nearest the
@@ -2296,7 +2297,50 @@ weights grow all the same: a pistol held in about 130 rows of two recordings
 raised the loss of a test recording that shows it from 2.9 to 70. A model from
 fewer than three recordings therefore knows no flags at all. The scales are part
 of the model, and `tools/botbrain_rl.py` keeps those of the policy it starts
-from, so self-play does not bring an ignored flag back.
+from, so self-play does not bring a rare flag back.
+
+#### Unknown weapons
+
+The flags `weapon0` of the other players, "weapon not known", are ignored by name,
+however often they are set, and the trainer prints their training rows. In
+recordings they mark some enemies in plain sight, about 4,400 rows of 480 hours
+for the first enemy. In games they mark enemies that a teammate called out: the
+first enemy in 19 % of a bot's decisions, one of the others in 9 %. What a model
+learns from the one is noise for the other.
+
+Ignoring the flag is not enough: a model has learned that every enemy it remembers
+has some weapon, and none at all is new to it. So always correct a trained model
+with `tools/botbrain_correct.py` before it plays or starts self-play:
+
+```sh
+python3 tools/botbrain_correct.py policy.bbmodel corrected.bbmodel
+```
+
+It writes a new file and never changes the one it reads. The corrected model takes a
+player whose weapon is not known for one with a rifle, whether training ignored the
+flag or, before it did so by name, learned from it. Decisions without the flag do not
+change. A slot whose rifle is ignored as a rare flag is left ignored, which the tool
+says, and a model that was corrected already is refused. `--ignore` ignores the flags
+instead.
+
+Self-play takes the corrected weights as a start only: the flag has weights of its own,
+which then learn from bots' play apart from the rifle's. Two things have to be right:
+
+- Correct the model of `--reference` as well. An uncorrected one pulls the policy back
+  to what it made of the flag: over a sample of self-play, a corrected policy began at
+  a KL of 1.5 per decision from its uncorrected self, where 0.05 is the target.
+- Begin with a new state file. The value network in an old one reads the features by
+  the scales of the policy it was trained with, and the correction changes those.
+
+This is the mean loss without the previous decision on 32,446 held-out rows with a
+remembered enemy out of sight, before and after `weapon0` replaces the weapon of the
+first enemy, or of all such enemies, for a model that learned from the flags and for
+the one that self-play made of it:
+
+| Model | Known | First as it was | ignored | rifle | All as they were | ignored | rifle |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Trained | 5.65 | 6.09 | 5.84 | 5.64 | 10.30 | 5.91 | 5.67 |
+| Tuned | 6.14 | 6.44 | 6.17 | 6.15 | 11.14 | 6.23 | 6.19 |
 
 Samples stream from the memory-mapped files in shuffled
 blocks, so memory use stays bounded whatever the corpus size; one epoch over a
@@ -2341,6 +2385,8 @@ one side of 0.
   recordings with the highest losses are listed at the end: one of them can
   decide a map.
 - `--table` writes the losses of every recording.
+- When a loss is not finite, it names the recordings and models after writing the
+  table, compares nothing and ends with an error.
 
 ### Learning from play
 
@@ -2414,7 +2460,8 @@ python3 tools/botbrain_rl_loop.py --server <hlds directory> --config eval.cfg \
 ```
 
 Arguments after `--` go to `tools/botbrain_rl.py`; with `--humans` the loop
-compares with the demos of its `--maps`.
+compares with the demos of its `--maps`. The model to start from, and the one of
+`--reference` when it is another, have to be [corrected](#unknown-weapons) first.
 
 At `-timescale 4` a server reached about 98 frames a second, 41 ms of game
 time each, rather than players' 10 ms; at 2 with `sys_ticrate 200` it kept

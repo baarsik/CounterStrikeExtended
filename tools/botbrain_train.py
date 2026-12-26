@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import math
 from pathlib import Path
+import re
 import struct
 import sys
 import time
@@ -70,6 +71,11 @@ MIN_FEATURE_STD = 0.1
 # at random. 1000 rows are half a minute of play.
 RARE_FLAG_ROWS = 1000
 RARE_FLAG_FILES = 3
+# "Weapon not known" of the other players is ignored however often it is set. In
+# recordings it marks a few enemies in plain sight, in some thousand rows; in
+# games it marks enemies out of sight that a teammate called out, which no
+# recording shows. What is learned from the one is noise for the other.
+UNKNOWN_WEAPON_FLAG = re.compile(r'(enemy|mate)\d+\.weapon0')
 # Fewer files than this cannot be split by file without starving one side.
 MIN_FILES_FOR_FILE_SPLIT = 5
 # Samples are read in contiguous blocks, and shuffled within a buffer of
@@ -110,6 +116,11 @@ def feature_names():
     for place in range(3):
         names += group(f'threat{place}', 'share aim_yaw aim_pitch fine_yaw fine_pitch distance height in_sight')
     return names
+
+
+def unknown_weapon_flags():
+    """The features that say that the weapon of another player is not known."""
+    return np.array([index for index, name in enumerate(feature_names()) if UNKNOWN_WEAPON_FLAG.fullmatch(name)])
 
 
 def sample_dtype(feature_count):
@@ -445,8 +456,9 @@ class Standardizer:
     @classmethod
     def fit(cls, files, blocks, log=print):
         """The mean and spread of the features over the blocks. Features that
-        never change and rare flags get scale 0, which ignores them; their names
-        are logged. A model that is trained further keeps the scales it has."""
+        never change, rare flags and the flags of unknown weapons get scale 0,
+        which ignores them; their names are logged. A model that is trained
+        further keeps the scales it has."""
         total = np.zeros(FEATURE_COUNT, np.float64)
         squares = np.zeros(FEATURE_COUNT, np.float64)
         count = 0
@@ -473,11 +485,16 @@ class Standardizer:
         std = np.sqrt(np.maximum(squares / count - mean * mean, 0.0))
         scale = np.where(std < CONSTANT_FEATURE_STD, 0.0, 1.0 / np.maximum(std, MIN_FEATURE_STD))
 
+        names = feature_names()
+        unknown = unknown_weapon_flags()
+        scale[unknown] = 0.0
+        log('ignored in every training set, with their training rows: '
+            + ', '.join(f'{names[feature]} {rows[feature]}' for feature in unknown))
+        flags = np.setdiff1d(flags, unknown)
         recordings = holders.sum(axis=0)
         never = flags[rows[flags] == 0]
         rare = flags[(rows[flags] > 0) & ((rows[flags] < RARE_FLAG_ROWS) | (recordings[flags] < RARE_FLAG_FILES))]
         scale[rare] = 0.0
-        names = feature_names()
         if len(never):
             log(f'always 0 in training, so ignored: {", ".join(names[feature] for feature in never)}')
         if len(rare):

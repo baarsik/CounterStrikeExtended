@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -159,6 +160,44 @@ class CompareTest(unittest.TestCase):
             highest[name] = max(float(without_first), float(without_second))
         worst = text.split('highest losses')[1].splitlines()[2:]
         self.assertEqual([line.split()[0] for line in worst], sorted(highest, key=highest.get, reverse=True)[:2])
+
+    def test_losses_that_are_not_finite_end_with_an_error(self):
+        broken = self.recordings / 'ab03.bbtrain'
+        samples = np.array(trainer.TrainingFile(broken).samples)
+        samples['features'][7, 0] = np.nan
+        broken.write_bytes(training_bytes(samples, map_name='de_one'))
+        # A bias past the largest number breaks every recording, of the second model only.
+        network, standardize = trainer.read_model(self.models[1])
+        network.biases[-1][trainer.OUTPUT_YAW] = np.inf
+        overflowing = self.folder / 'overflowing.bbmodel'
+        trainer.write_model(overflowing, network, standardize, trainer.TrainingFile(broken))
+        table = self.folder / 'losses.tsv'
+        for models, expected in ((self.models, {'ab03': 'model 1, model 2'}),
+                                 ([self.models[0], overflowing],
+                                  {name: 'model 1, model 2' if name == 'ab03' else 'model 2'
+                                   for name, _, _, _ in self.made})):
+            table.unlink(missing_ok=True)
+            messages, errors = io.StringIO(), io.StringIO()
+            with redirect_stdout(messages), redirect_stderr(errors), np.errstate(all='ignore'):
+                code = compare.main(['--models', *map(str, models), '--table', str(table), '--worst', '1', '--',
+                                     str(self.recordings)])
+            self.assertEqual(code, 1)
+            named = dict(re.findall(r'^  (\w+): (.*)$', errors.getvalue(), re.M))
+            self.assertEqual(named, expected)
+            # The table shows them all, and no numbers follow that a broken loss went into.
+            self.assertEqual(len(table.read_text().splitlines()), 1 + len(self.made))
+            self.assertIn('nan', table.read_text())
+            self.assertNotIn('against model 1', messages.getvalue())
+
+    def test_one_infinite_loss_is_enough(self):
+        for mode in (compare.WITH, compare.WITHOUT):
+            losses = np.ones((2, len(self.made), len(compare.MODES)))
+            losses[1, 3, mode] = np.inf
+            errors = io.StringIO()
+            with mock.patch.object(compare, 'score', return_value=losses), redirect_stderr(errors), \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(compare.main(['--models', *map(str, self.models), '--', str(self.recordings)]), 1)
+            self.assertRegex(errors.getvalue(), r'\n  bb04: model 2\n$')
 
     def test_matches_are_needed_or_told(self):
         self.matches.write_text('sha1\tmatch\naa01\tm1\n')
