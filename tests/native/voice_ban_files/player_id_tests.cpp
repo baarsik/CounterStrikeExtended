@@ -76,9 +76,9 @@ int main() {
     Require(bans.GetPlayerBan(Player(1).bytes), "the muted player is muted");
     Require(!bans.GetPlayerBan(Player(2).bytes), "muting a player muted another one with the same address");
 
-    // The mute follows the player to another slot, address and session.
+    // The mute follows the player to another slot and session.
     cl.players[0] = {};
-    SetPlayer(3, SHARED_KEY + 1, FIRST_STEAM_ID);
+    SetPlayer(3, SHARED_KEY, FIRST_STEAM_ID);
     Require(bans.GetPlayerBan(Player(3).bytes), "the mute was lost when the player reconnected");
     bans.SetPlayerBan(Player(3).bytes, false);
     Require(!bans.GetPlayerBan(Player(3).bytes), "the player could not be unmuted");
@@ -104,11 +104,15 @@ int main() {
     Require(sharedIds.GetPlayerBan(Player(1).bytes), "a player with a shared Steam ID can't be muted");
     Require(!sharedIds.GetPlayerBan(Player(2).bytes) && !sharedIds.GetPlayerBan(Player(3).bytes),
         "muting a player muted another one with the same Steam ID");
-    // A slot that a player left does not count.
-    const Identity muted = Player(3);
-    cl.players[0] = {};
-    cl.players[0].m_nSteamID = FIRST_STEAM_ID + 1;
-    Require(std::memcmp(muted.bytes, Player(3).bytes, sizeof(muted.bytes)) == 0, "an empty slot changed an identity");
+    // The mute stays when the others leave and come back.
+    const player_info_t other = cl.players[1];
+    cl.players[1] = {};
+    Require(sharedIds.GetPlayerBan(Player(1).bytes), "the mute was lost when a player with the same Steam ID left");
+    sharedIds.SetPlayerBan(Player(1).bytes, false);
+    sharedIds.SetPlayerBan(Player(1).bytes, true);
+    cl.players[1] = other;
+    Require(sharedIds.GetPlayerBan(Player(1).bytes), "the mute was lost when a player with the same Steam ID joined");
+    Require(!sharedIds.GetPlayerBan(Player(2).bytes), "a player with the same Steam ID joined muted");
 
     char output[16]{};
     cl.players[3] = {};

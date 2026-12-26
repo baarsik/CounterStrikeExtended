@@ -260,18 +260,6 @@ void PlayerInfo_SetValueForKey( const char* key, const char* value )
 	}
 }
 
-// Returns 0 when another player has the same Steam ID: some servers give one placeholder to every player without Steam.
-static std::uint64_t CL_GetDistinctSteamID( const player_info_t* player )
-{
-    for ( int index = 0; index < cl.maxclients; ++index ) {
-        const player_info_t* other = &cl.players[index];
-        if ( other != player && other->userinfo[0] && other->m_nSteamID == player->m_nSteamID ) {
-            return 0;
-        }
-    }
-    return player->m_nSteamID;
-}
-
 qboolean GetPlayerUniqueID( int playerNum, char* playerID )
 {
 	player_info_t* player;
@@ -286,7 +274,7 @@ qboolean GetPlayerUniqueID( int playerNum, char* playerID )
 	if ( !player->userinfo[0] || !player->name[0] )
 		return FALSE;
 
-    cse::WritePlayerUniqueId( CL_GetDistinctSteamID( player ), player->hashedcdkey, playerID );
+    cse::WritePlayerUniqueId( player->m_nSteamID, player->hashedcdkey, playerID );
 	return TRUE;
 }
 
