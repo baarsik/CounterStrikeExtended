@@ -56,6 +56,9 @@ Name: "{autoprograms}\{#AppName}\Import Game Files Again"; Filename: "{app}\{#Ap
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppProgram}"; Tasks: desktopicon
 
 [Run]
+; The browser's sandboxed processes must be able to read their files. The build grants this to its
+; own output folder only. The identifier stands for all restricted application packages.
+Filename: "{sys}\icacls.exe"; Parameters: """{app}\runtime"" /grant *S-1-15-2-2:(OI)(CI)(RX)"; Flags: runhidden
 Filename: "{app}\{#AppProgram}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -81,12 +84,28 @@ begin
   end;
 end;
 
+function IsSpecialToGame(Value: Integer): Boolean;
+begin
+  Result := ((Value >= Ord('A')) and (Value <= Ord('Z'))) or (Value = Ord('\')) or (Value = Ord('/'));
+end;
+
+{ The game makes paths lowercase and looks for separators byte by byte, so no other letter may contain
+  such a byte. src/common/windows_path_text.h has the same check. }
 function InCodePage(Text: String): Boolean;
 var
   Converted: AnsiString;
+  Index: Integer;
+  Balance: Integer;
 begin
   Converted := Text;
-  Result := String(Converted) = Text;
+  Balance := 0;
+  for Index := 1 to Length(Text) do
+    if IsSpecialToGame(Ord(Text[Index])) then
+      Balance := Balance + 1;
+  for Index := 1 to Length(Converted) do
+    if IsSpecialToGame(Ord(Converted[Index])) then
+      Balance := Balance - 1;
+  Result := (String(Converted) = Text) and (Balance = 0);
 end;
 
 { The game opens files through the ANSI functions of Windows. A folder whose name has other letters

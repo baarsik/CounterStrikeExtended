@@ -5,12 +5,22 @@
 // The engine opens files through the ANSI functions, so a folder such as
 // "C:\Users\Łukasz" is out of its reach when the system's code page lacks a
 // character. The short (8.3) name of the same folder is then used instead.
+//
+// The engine also makes paths lowercase and looks for separators byte by byte, which
+// breaks characters whose second byte has the value of a capital letter or a backslash,
+// as many have in code page 932. Such paths need the short name too.
 
+#include <algorithm>
 #include <string>
 #include <windows.h>
 
 namespace cse {
 namespace windows_path {
+
+// Whether the engine changes this value or takes it for a separator.
+constexpr bool IsSpecialToEngine(unsigned value) {
+    return (value >= 'A' && value <= 'Z') || value == '\\' || value == '/';
+}
 
 // Converts without replacing characters. Returns false when the code page lacks one.
 inline bool ConvertExactly(const std::wstring& text, UINT codePage, std::string& converted) {
@@ -40,11 +50,26 @@ inline std::wstring FromCodePage(const std::string& text, UINT codePage) {
     return wide;
 }
 
-// The path for the ANSI functions, or an empty string when an existing path has
-// neither an exact spelling nor a short name.
+// Whether no special byte is a part of another character.
+inline bool IsSafeByByte(const std::wstring& text, const std::string& converted) {
+    const auto characters = std::count_if(text.begin(), text.end(), [](wchar_t character) {
+        return IsSpecialToEngine(character);
+    });
+    const auto bytes = std::count_if(converted.begin(), converted.end(), [](char byte) {
+        return IsSpecialToEngine(static_cast<unsigned char>(byte));
+    });
+    return characters == bytes;
+}
+
+inline bool ConvertForEngine(const std::wstring& path, UINT codePage, std::string& converted) {
+    return ConvertExactly(path, codePage, converted) && IsSafeByByte(path, converted);
+}
+
+// The path for the engine, or an empty string when an existing path has neither a
+// usable spelling nor a short name.
 inline std::string AnsiPath(const std::wstring& path) {
     std::string converted;
-    if (ConvertExactly(path, CP_ACP, converted)) {
+    if (ConvertForEngine(path, CP_ACP, converted)) {
         return converted;
     }
     const DWORD capacity = GetShortPathNameW(path.c_str(), nullptr, 0);
@@ -57,7 +82,7 @@ inline std::string AnsiPath(const std::wstring& path) {
         return std::string();
     }
     shortPath.resize(length);
-    return ConvertExactly(shortPath, CP_ACP, converted) ? converted : std::string();
+    return ConvertForEngine(shortPath, CP_ACP, converted) ? converted : std::string();
 }
 
 } // namespace windows_path

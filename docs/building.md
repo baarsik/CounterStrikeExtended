@@ -191,14 +191,18 @@ It accepts the same files as [the macOS script](#macos-app) and never replaces a
 The MSVC libraries come from the compiler that made the build; `--compiler-libraries` names
 another folder.
 
-The installer needs no administrator. It suggests `%LOCALAPPDATA%\Programs`, and any folder on
-any drive can be chosen, except one that already has other files, or one whose name the game cannot
-use: it opens files through the ANSI functions, so letters outside the system's code page need a
-short (8.3) name, which Windows often does not create on other drives. The imported game files go into
-the same folder, so they are on the drive the player chose. An update replaces `runtime/`, so keep
-own maps and models in [user data](#user-data). Uninstalling removes the imported game files and
-keeps user data. The installer and the programs are not signed, so Windows SmartScreen warns about
-a downloaded installer; **More info > Run anyway** starts it.
+The installer needs no administrator. It suggests `%LOCALAPPDATA%\Programs`, and any folder on any
+drive can be chosen, except one that already has other files, or one whose name the game cannot use:
+it opens files through the ANSI functions, so letters outside the system's code page need a short
+(8.3) name, which Windows often does not create on other drives. So do letters whose bytes in the
+code page include one of a capital letter or a backslash, as in many Japanese and Chinese names. The
+imported game files go into the same folder, so they are on the drive the player chose. An update
+replaces `runtime/`, so keep own maps and models in [user data](#user-data). Uninstalling removes
+the imported game files and keeps user data. The installer and the programs are not signed, so
+Windows SmartScreen warns about a downloaded installer; **More info > Run anyway** starts it.
+
+The browser's sandboxed processes need permission to read `runtime/`. The build grants it to its own
+output and the installer to the installed folder.
 
 ## Build release action
 

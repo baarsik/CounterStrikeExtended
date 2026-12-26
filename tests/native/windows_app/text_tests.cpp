@@ -94,6 +94,14 @@ void TestAnsiPath(const fs::path& root) {
     constexpr UINT Japanese = 932;
     Require(cse::windows_path::ConvertExactly(L"C:\\\u30b2\\x", Japanese, converted) && converted.size() == 7
         && cse::windows_path::FromCodePage(converted, Japanese) == L"C:\\\u30b2\\x", "two bytes per letter");
+    // The second bytes have the values of a bracket and of no ASCII character.
+    Require(cse::windows_path::ConvertForEngine(L"C:\\\u30fc\u30e0\\Games", Japanese, converted), "harmless bytes");
+    // The second bytes have the values of a backslash and of a capital A.
+    for (const wchar_t* unsafe : {L"C:\\\u30bd\\x", L"C:\\\u30a2\\x"}) {
+        Require(cse::windows_path::ConvertExactly(unsafe, Japanese, converted)
+            && !cse::windows_path::ConvertForEngine(unsafe, Japanese, converted), "a special second byte");
+        Require(cse::windows_path::ConvertForEngine(unsafe, CP_UTF8, converted), "UTF-8 has no such bytes");
+    }
     Require(cse::windows_path::FromCodePage(u8"\u30b2 \u0142", CP_UTF8) == L"\u30b2 \u0142"
         && cse::windows_path::FromCodePage("", CP_ACP).empty(), "UTF-8 back to UTF-16");
     const auto folder = root / L"\u30b2\u30fc\u30e0";
