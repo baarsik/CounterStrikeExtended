@@ -11,8 +11,9 @@ sys.dont_write_bytecode = True
 from extract import function  # noqa: E402
 
 GROUPS = [
-    ('common.cpp', ['Q_strcmp', 'Q_strlen', 'Q_strcpy', 'Q_strncmp', 'Q_strncpy', 'Q_strcasecmp', 'Q_strstr', 'Q_atoi',
-                    'Q_atof', 'COM_FileExtension', 'COM_StripExtension', 'COM_DefaultExtension',
+    ('common.cpp', ['Q_CompareIgnoreCase', 'Q_strcmp', 'Q_strlen', 'Q_strcpy', 'Q_strncmp', 'Q_strncpy',
+                    'Q_strcasecmp', 'Q_strstr', 'Q_atoi', 'Q_atof', 'COM_FileExtension', 'COM_StripExtension',
+                    'COM_DefaultExtension',
                     'COM_HasFileExtension', 'COM_AddExtension', 'COM_FileBase_s', 'COM_FileBase',
                     'COM_NormalizeAngles']),
     ('mathlib.cpp', ['VectorMA']),

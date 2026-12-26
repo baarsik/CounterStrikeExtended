@@ -22,8 +22,8 @@ extract_functions(server_loader.inc model.cpp Mod_FillInCRCInfo ${loader})
 extract_functions(strings.inc common.cpp
     "line:^static constexpr .* (STRING_NOT_EQUAL|CASE_INSENSITIVE_COMPARE_LIMIT|MEMORY_WORD_[A-Z_]+) ="
     "line:^(char com_token|qboolean com_ignorecolons|static qboolean s_com_token_unget)"
-    Q_memset Q_memcpy Q_strcpy Q_strncpy Q_strcat Q_strlen Q_strcmp Q_strncmp Q_strcasecmp Q_strncasecmp Q_strnicmp
-    Q_stricmp Q_strstr COM_FileBase_s COM_Parse)
+    Q_CompareIgnoreCase Q_memset Q_memcpy Q_strcpy Q_strncpy Q_strcat Q_strlen Q_strcmp Q_strncmp Q_strcasecmp
+    Q_strncasecmp Q_strnicmp Q_stricmp Q_strstr COM_FileBase_s COM_Parse)
 extract_functions(server_hulls.inc world.cpp SV_FindTouchedLeafs SV_HullPointContents SV_RecursiveHullCheck)
 extract_functions(server_visibility.inc sv_main.cpp SV_ModelLeafIndex SV_PointLeafnum SV_AddToFatPVS SV_FatPVS
     SV_AddToFatPAS SV_FatPAS SV_CheckVisibility)

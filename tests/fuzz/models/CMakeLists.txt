@@ -8,8 +8,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${e
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/strings.inc"
     "${engine}/common.cpp"
     "line:^static constexpr .* (STRING_NOT_EQUAL|CASE_INSENSITIVE_COMPARE_LIMIT|MEMORY_WORD_[A-Z_]+) ="
-    Q_memset Q_memcpy Q_strcpy Q_strncpy Q_strlen Q_strcmp Q_strncmp Q_strcasecmp Q_strncasecmp Q_strnicmp Q_atoi
-    Q_memcmp Q_strstr COMMAND_ERROR_IS_FATAL ANY)
+    Q_CompareIgnoreCase Q_memset Q_memcpy Q_strcpy Q_strncpy Q_strlen Q_strcmp Q_strncmp Q_strcasecmp Q_strncasecmp
+    Q_strnicmp Q_atoi Q_memcmp Q_strstr COMMAND_ERROR_IS_FATAL ANY)
 
 # The client draws a model, and the dedicated server only traces against it.
 foreach(program IN ITEMS client server)

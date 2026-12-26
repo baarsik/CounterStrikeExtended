@@ -35,13 +35,13 @@ constexpr int DemoMessageBytes = 512;
 
 byte messageBuffer[MessageBytes];
 
-struct OpenFile {
+struct OpenedFile {
     std::string name;
     std::size_t position;
 };
 
-OpenFile* Opened(FileHandle_t file) {
-    return static_cast<OpenFile*>(file);
+OpenedFile* Opened(FileHandle_t file) {
+    return static_cast<OpenedFile*>(file);
 }
 
 int KeepLong(int value) {
@@ -108,7 +108,7 @@ FileHandle_t FS_OpenPathID(const char* name, const char* options, const char*) {
     } else if (found == stand_in::files.end()) {
         return nullptr;
     }
-    return new OpenFile{name, 0};
+    return new OpenedFile{name, 0};
 }
 
 FileHandle_t FS_Open(const char* name, const char* options) {
@@ -120,7 +120,7 @@ void FS_Close(FileHandle_t file) {
 }
 
 int FS_Read(void* output, int size, int, FileHandle_t file) {
-    OpenFile& opened = *Opened(file);
+    OpenedFile& opened = *Opened(file);
     const std::vector<std::uint8_t>& bytes = stand_in::files[opened.name];
     if (size <= 0 || opened.position >= bytes.size()) {
         return 0;
@@ -132,7 +132,7 @@ int FS_Read(void* output, int size, int, FileHandle_t file) {
 }
 
 int FS_Write(const void* input, int size, int, FileHandle_t file) {
-    OpenFile& opened = *Opened(file);
+    OpenedFile& opened = *Opened(file);
     if (size <= 0) {
         return 0;
     }
@@ -161,7 +161,7 @@ int FS_FPrintf(FileHandle_t file, const char* format, ...) {
 
 // As fseek: a place before the start is refused, one after the end is not.
 void FS_Seek(FileHandle_t file, int position, FileSystemSeek_t start) {
-    OpenFile& opened = *Opened(file);
+    OpenedFile& opened = *Opened(file);
     long long place = position;
     if (start == FILESYSTEM_SEEK_CURRENT) {
         place += static_cast<long long>(opened.position);

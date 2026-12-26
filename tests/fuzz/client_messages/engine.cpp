@@ -406,8 +406,9 @@ int FileSystem_SetGameDirectory(const char*, const char* gameDirectory) {
     return 1;
 }
 
-void FileSystem_AddFallbackGameDir(const char* directory) {
+int FileSystem_AddFallbackGameDir(const char* directory) {
     ReadText(directory);
+    return 1;
 }
 
 std::string FileSystem_GetInterfaceLanguage() {

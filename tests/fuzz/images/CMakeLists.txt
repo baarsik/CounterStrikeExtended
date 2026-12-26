@@ -19,8 +19,23 @@ set(library "${vgui}/BitmapTGA.cpp" "${vgui}/Bitmap.cpp" "${vgui}/DataInputStrea
     "${vgui}/Color.cpp" "${vgui}/common/fileimage.cpp" "${vgui}/common/vfontdata.cpp" vgui_application.cpp)
 # The library has its own copy of the headers that the client uses.
 set_source_files_properties(${library} PROPERTIES INCLUDE_DIRECTORIES "${vgui}/include")
-cse_add_fuzzer(images_fuzzer 16000 images_fuzzer.cpp client_pictures.cpp ${library}
-    "${source}/common/image_codec.cpp" "${source}/game_shared/vgui_loadtga.cpp")
+set(client client_pictures.cpp "${source}/game_shared/vgui_loadtga.cpp")
+if(MSVC)
+    # An exported class needs all its virtual functions, and those need the rest of the library. A copy of the
+    # first header without the export comes before each file, and the include guard then skips the original.
+    foreach(user IN ITEMS library client)
+        set(header "${source}/utils/vgui/include/VGUI.h")
+        if(user STREQUAL "library")
+            set(header "${vgui}/include/VGUI.h")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
+        file(READ "${header}" text)
+        string(REGEX REPLACE "__declspec\\( *dll(export|import) *\\)" "" text "${text}")
+        file(WRITE "${generated}/${user}_vgui.h" "${text}")
+        set_property(SOURCE ${${user}} APPEND PROPERTY COMPILE_OPTIONS "/FI${generated}/${user}_vgui.h")
+    endforeach()
+endif()
+cse_add_fuzzer(images_fuzzer 16000 images_fuzzer.cpp ${client} ${library} "${source}/common/image_codec.cpp")
 target_include_directories(images_fuzzer PRIVATE "${generated}" "${source}/engine" "${source}/common"
     "${source}/public" "${source}/pm_shared" "${source}/cl_dll" "${source}/game_shared"
     "${source}/utils/vgui/include" "${vgui}/common")

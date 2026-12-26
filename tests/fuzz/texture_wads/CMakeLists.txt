@@ -7,8 +7,8 @@ set(extract "${CMAKE_CURRENT_LIST_DIR}/../maps/extract_functions.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${engine}/common.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/strings.inc"
     "${engine}/common.cpp" "line:^static constexpr .* (STRING_NOT_EQUAL|CASE_INSENSITIVE_COMPARE_LIMIT) ="
-    Q_strcpy Q_strncpy Q_strcat Q_strlen Q_strcmp Q_strncmp Q_strncasecmp Q_strcasecmp Q_strstr COM_FileBase_s
-    COMMAND_ERROR_IS_FATAL ANY)
+    Q_CompareIgnoreCase Q_strcpy Q_strncpy Q_strcat Q_strlen Q_strcmp Q_strncmp Q_strncasecmp Q_strcasecmp Q_strstr
+    COM_FileBase_s COMMAND_ERROR_IS_FATAL ANY)
 
 cse_add_fuzzer(texture_wads_fuzzer 800000 texture_wads_fuzzer.cpp)
 target_include_directories(texture_wads_fuzzer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${engine}"

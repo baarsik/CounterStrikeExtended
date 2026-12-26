@@ -1,4 +1,5 @@
 // Stand-ins for the network, files, Steam, movement and game library around the message handlers of the server.
+#include "cse_assert.h"
 #include "logo.h"
 #include "server_state.h"
 
@@ -321,7 +322,9 @@ int FileSystem_SetGameDirectory(const char*, const char*) {
     return 1;
 }
 
-void FileSystem_AddFallbackGameDir(const char*) {}
+int FileSystem_AddFallbackGameDir(const char*) {
+    return 1;
+}
 
 std::string FileSystem_GetInterfaceLanguage() {
     return "english";

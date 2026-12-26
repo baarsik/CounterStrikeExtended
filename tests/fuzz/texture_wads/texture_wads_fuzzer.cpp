@@ -16,7 +16,7 @@
 namespace {
 constexpr int WadFiles = 2;
 
-struct OpenFile {
+struct OpenedFile {
     const std::vector<byte>* bytes;
     std::size_t position;
 };
@@ -82,24 +82,24 @@ FileHandle_t FS_Open(const char* name, const char*) {
         return FileHandle_t();
     }
     ++openFiles;
-    return reinterpret_cast<FileHandle_t>(new OpenFile{&wads[openedFiles++ % WadFiles], 0});
+    return reinterpret_cast<FileHandle_t>(new OpenedFile{&wads[openedFiles++ % WadFiles], 0});
 }
 
 void FS_Close(FileHandle_t file) {
     --openFiles;
-    delete reinterpret_cast<OpenFile*>(file);
+    delete reinterpret_cast<OpenedFile*>(file);
 }
 
 unsigned int FS_Size(FileHandle_t file) {
-    return static_cast<unsigned int>(reinterpret_cast<OpenFile*>(file)->bytes->size());
+    return static_cast<unsigned int>(reinterpret_cast<OpenedFile*>(file)->bytes->size());
 }
 
 void FS_Seek(FileHandle_t file, int position, FileSystemSeek_t) {
-    reinterpret_cast<OpenFile*>(file)->position = static_cast<std::size_t>(position);
+    reinterpret_cast<OpenedFile*>(file)->position = static_cast<std::size_t>(position);
 }
 
 int FS_Read(void* output, int size, int count, FileHandle_t handle) {
-    OpenFile* file = reinterpret_cast<OpenFile*>(handle);
+    OpenedFile* file = reinterpret_cast<OpenedFile*>(handle);
     const std::size_t left = file->bytes->size() - std::min(file->position, file->bytes->size());
     const std::size_t bytes = std::min(static_cast<std::size_t>(size) * count, left);
     if (bytes > 0) {
