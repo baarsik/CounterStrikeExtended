@@ -20,9 +20,10 @@ GROUPS = [
                      'SV_CreateCustomizationList', 'SV_Customization', 'SV_RegisterResources', 'SV_UploadComplete',
                      'SV_RequestMissingResourcesFromClients']),
     ('sv_main.cpp', [
-        'SV_ValidClientMulticast', 'RegUserMsg', 'SV_FullClientUpdate', 'SV_SendReliableDatagram?',
-        'SV_ReserveReliableDatagram?', 'SV_BroadcastClientUpdate?', 'SV_UpdateToReliableMessages',
-        'SV_SendClientMessages', 'SV_WriteSpawn', 'SV_Spawn_f', 'SV_BeginFileDownload_f',
+        'SV_ValidClientMulticast', 'RegUserMsg', 'SV_IsSteamAccount?', 'SV_HashPlayerIdentity?',
+        'SV_FullClientUpdate', 'SV_SendReliableDatagram?', 'SV_ReserveReliableDatagram?',
+        'SV_BroadcastClientUpdate?', 'SV_UpdateToReliableMessages', 'SV_SendClientMessages',
+        'SV_WriteSpawn', 'SV_Spawn_f', 'SV_BeginFileDownload_f',
         'SV_FlushRedirect', 'SV_AddFailedRcon', 'SV_CheckRconFailure', 'SV_CheckChallenge', 'SV_Rcon_Validate',
         'SV_Rcon', 'SV_AddResource', 'SV_CreateResourceList', 'SV_CreateGenericResources', 'SV_RejectConnection',
         'SV_ReplaceUnsafeNameCharacters?', 'SV_FinishTruncatedName?', 'SV_CheckForDuplicateNames',

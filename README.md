@@ -202,7 +202,8 @@ description.
   to another entity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
 - Muting a player no longer mutes others who share the same local network
   address, on servers that send Steam IDs. Mutes saved for those players by older
-  versions have to be set again ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+  versions have to be set again. The server also tells these players apart for
+  original clients ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 
 </details>
 

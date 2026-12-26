@@ -24,6 +24,7 @@
 #include "unicode_strtools.h"
 #include "world.h"
 
+#include <array>
 #include <cfenv>
 #include <climits>
 #include <cmath>

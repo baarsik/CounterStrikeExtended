@@ -15,6 +15,7 @@ void SV_CreateGenericResources();
 void SV_RequestMissingResourcesFromClients();
 void SV_BroadcastCommand( const char* format, ... );
 void SV_SendClientMessages();
+void SV_FullClientUpdate( client_t* client, sizebuf_t* sb );
 int SV_CheckForDuplicateNames( char* userinfo, qboolean reconnecting, int excluded );
 qboolean SV_CheckRconFailure( netadr_t* address );
 qboolean SV_ValidClientMulticast( client_t* client, int soundLeaf, int destination );
@@ -490,6 +491,83 @@ void TestConnect( const std::string& mode )
     Require( !client.hasusrmsgs && !client.m_bSentNewResponse && !client.uploaddoneregistering,
         "a new session started with the progress of the old one" );
     Require( !std::strcmp( client.name, "joining" ), "a valid name changed" );
+}
+
+using PlayerHash = std::array<byte, MD5_DIGEST_BYTES>;
+
+PlayerHash Digest( const void* bytes, unsigned int size )
+{
+    MD5Context_t context;
+    PlayerHash digest;
+    MD5Init( &context );
+    MD5Update( &context, static_cast<const byte*>( bytes ), size );
+    MD5Final( digest.data(), &context );
+    return digest;
+}
+
+// Returns the hash that other players get, by which original clients mute a player.
+PlayerHash SentHash( client_t& client )
+{
+    constexpr int HEADER_BYTES = 6; // message type, client index and user id
+    byte buffer[1024];
+    sizebuf_t message = {};
+    message.data = buffer;
+    message.maxsize = sizeof( buffer );
+    SV_FullClientUpdate( &client, &message );
+    const int infoBytes = static_cast<int>( std::strlen( client.userinfo ) ) + 1;
+    Require( message.cursize == HEADER_BYTES + infoBytes + MD5_DIGEST_BYTES, "the size of the player update changed" );
+    PlayerHash hash;
+    std::memcpy( hash.data(), buffer + HEADER_BYTES + infoBytes, hash.size() );
+    return hash;
+}
+
+void TestPlayerHash()
+{
+    constexpr int STEAM_ID_TYPE = 1;
+    constexpr int HLTV_ID_TYPE = 3;
+    constexpr uint64 INDIVIDUAL_ACCOUNT = 0x0110000100000000ull;
+    constexpr uint64 ANONYMOUS_ACCOUNT = 0x01A0000100000000ull; // a new one for every connection
+    constexpr uint64 LAN_PLACEHOLDER = 1;
+    constexpr unsigned int FIRST_ADDRESS = 0x0100000A;
+    constexpr unsigned int SECOND_ADDRESS = 0x0200000A;
+    const auto identify = []( client_t& client, int type, uint64 steamId, unsigned int address, const char* key ) {
+        client.network_userid.idtype = type;
+        client.network_userid.m_SteamID = steamId;
+        client.network_userid.clientip = address;
+        std::memset( client.hashedcdkey, 0, sizeof( client.hashedcdkey ) );
+        std::strcpy( client.hashedcdkey, key );
+    };
+    const char* const sharedKey = "0123456789abcdef0123456789abcdef";
+    const char* const otherKey = "fedcba9876543210fedcba9876543210";
+    client_t& first = clients[0];
+    client_t& second = clients[1];
+
+    // Players in one household share an address, and many players send the same key.
+    identify( first, STEAM_ID_TYPE, INDIVIDUAL_ACCOUNT + 1000, FIRST_ADDRESS, sharedKey );
+    identify( second, STEAM_ID_TYPE, INDIVIDUAL_ACCOUNT + 1001, FIRST_ADDRESS, sharedKey );
+    const PlayerHash account = SentHash( first );
+    Require( account != SentHash( second ), "two Steam accounts have the same hash" );
+    identify( second, STEAM_ID_TYPE, INDIVIDUAL_ACCOUNT + 1000, SECOND_ADDRESS, otherKey );
+    Require( account == SentHash( second ), "the hash of a Steam account changed with its address or key" );
+
+    // Without an account the address counts, and not the key that the player sends.
+    const std::pair<int, uint64> withoutAccount[] = { { STEAM_ID_TYPE, 0 }, { STEAM_ID_TYPE, LAN_PLACEHOLDER },
+        { STEAM_ID_TYPE, ANONYMOUS_ACCOUNT + 5 }, { HLTV_ID_TYPE, ANONYMOUS_ACCOUNT + 6 } };
+    identify( first, STEAM_ID_TYPE, 0, FIRST_ADDRESS, sharedKey );
+    const PlayerHash address = SentHash( first );
+    Require( address != account, "a player without a Steam account has the hash of an account" );
+    for ( const auto& [type, steamId] : withoutAccount ) {
+        identify( second, type, steamId, FIRST_ADDRESS, otherKey );
+        Require( address == SentHash( second ), "the hash of a player without a Steam account changed" );
+        identify( second, type, steamId, SECOND_ADDRESS, sharedKey );
+        Require( address != SentHash( second ), "players with different addresses have the same hash" );
+    }
+    // Everyone gets the hash, and there are few enough addresses to try them all.
+    Require( address != Digest( &FIRST_ADDRESS, sizeof( FIRST_ADDRESS ) ), "the hash gives the address away" );
+
+    // A bot can take the slot of a player who left.
+    first.fakeclient = 1;
+    Require( address != SentHash( first ), "a bot has the hash of the player who had its slot" );
 }
 
 void TestSpawn()
@@ -1018,7 +1096,8 @@ int main( int argumentCount, char** arguments )
     const std::pair<const char*, void ( * )()> cases[] = { { "voice", TestVoice },
         { "reply-overflow", TestReplyOverflow }, { "empty-move", TestEmptyMove }, { "rcon", TestRcon },
         { "rcon-failures", TestRconFailures },
-        { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "names", TestNames },
+        { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "player-hash", TestPlayerHash },
+        { "names", TestNames },
         { "resource-lists", TestResourceLists }, { "generic-resources", TestGenericResources },
         { "broadcast-command", TestBroadcastCommand }, { "filter", TestFilter },
         { "reliable-datagram", TestReliableDatagram }, { "user-messages", TestUserMessages },

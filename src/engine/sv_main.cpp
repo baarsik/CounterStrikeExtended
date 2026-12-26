@@ -48,6 +48,7 @@
 #include "../pm_shared/pm_movevars.h"
 #include "eiface.h"
 
+#include <array>
 #include <cctype>
 #include <cfenv>
 #include <climits>
@@ -1881,6 +1882,42 @@ void SV_SendRes_f()
 	Netchan_FragSend( &host_client->netchan );
 }
 
+// HLTV proxies and bots have an ID for one connection, and players that Steam has not verified can have a placeholder.
+static bool SV_IsSteamAccount( uint64 steamId )
+{
+    constexpr int ACCOUNT_TYPE_SHIFT = 52;
+    constexpr uint64 ACCOUNT_TYPE_MASK = 0xF;
+    constexpr uint64 INDIVIDUAL_ACCOUNT_TYPE = 1; // k_EAccountTypeIndividual
+    return static_cast<unsigned int>( steamId ) != 0
+        && ( steamId >> ACCOUNT_TYPE_SHIFT & ACCOUNT_TYPE_MASK ) == INDIVIDUAL_ACCOUNT_TYPE;
+}
+
+// Hashes the identity by which other players mute the client. Original clients keep nothing else of a muted player.
+//
+// The hash used to cover the key that the client sends, which since Steam is made from its local network address. Many
+// players behind home routers share that one.
+static void SV_HashPlayerIdentity( const client_t* client, byte ( &digest )[MD5_DIGEST_BYTES] )
+{
+    MD5Context_t context;
+    MD5Init( &context );
+    const uint64 steamId = client->network_userid.m_SteamID;
+    if ( SV_IsSteamAccount( steamId ) ) {
+        MD5Update( &context, reinterpret_cast<const byte*>( &steamId ), sizeof( steamId ) );
+    } else {
+        // Players without an account have no ID that outlasts the connection. The secret keeps the others from finding
+        // the address by hashing every possible one, and lasts as long as the server runs.
+        static const std::array<unsigned int, 4> secret = [] {
+            std::random_device random;
+            return std::array<unsigned int, 4>{ random(), random(), random(), random() };
+        }();
+        // The slot of a bot can still hold the address of a player who left.
+        const unsigned int address = client->fakeclient ? 0 : client->network_userid.clientip;
+        MD5Update( &context, reinterpret_cast<const byte*>( secret.data() ), sizeof( secret ) );
+        MD5Update( &context, reinterpret_cast<const byte*>( &address ), sizeof( address ) );
+    }
+    MD5Final( digest, &context );
+}
+
 /*
 ===================
 SV_FullClientUpdate
@@ -1899,7 +1936,6 @@ void SV_FullClientUpdate( client_t* client, sizebuf_t* sb )
 {
 	// Send the userinfo string
 	char info[MAX_INFO_STRING];
-	MD5Context_t ctx;
 	byte digest[MD5_DIGEST_BYTES];
 
 	Q_strncpy( info, client->userinfo, sizeof( info ) - 1 );
@@ -1916,10 +1952,7 @@ void SV_FullClientUpdate( client_t* client, sizebuf_t* sb )
 	MSG_WriteLong( sb, client->userid );
 	MSG_WriteString( sb, info );
 
-	MD5Init( &ctx );
-	MD5Update( &ctx, (byte*)client->hashedcdkey, sizeof( client->hashedcdkey ) );
-	MD5Final( digest, &ctx );
-
+    SV_HashPlayerIdentity( client, digest );
 	MSG_WriteBuf( sb, sizeof( digest ), digest );
 }
 
