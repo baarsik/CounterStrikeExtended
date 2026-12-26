@@ -215,9 +215,15 @@ NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ bots (\d+) lived ([\d.]+) s .*
 NAV_STUCK = re.compile(NAV_LINE + r'stuck \S+ \([^)]*\) (?:standing|pushing) ([\d.]+) s .*?\bstay (\d+)\b')
 NAV_UNSTUCK = re.compile(NAV_LINE + r'unstuck \S+ \([^)]*\) stay (\d+) after ([\d.]+) s\b')
 NAV_FULL = re.compile(NAV_LINE + 'log full$')
-# What a bbot plays with, told when it joins and when that changes, and a skill line that the game did not take.
-NAV_SKILL = re.compile(NAV_LINE + r'skill \S+ \d+ team (ct|t) (reaction \S+ settle \S+ preaim-cut \S+)$')
+# The number of a bbot, its side and its skill, told when it joins and when it spawns with another, and a skill line
+# that the game did not take.
+NAV_SKILL = re.compile(NAV_LINE + r'skill \S+ (\d+) team (ct|t) (reaction \S+ settle \S+ preaim-cut \S+)$')
 SKILL_REFUSED = re.compile(f'(?:{TIME})?' + r'(bbot_skill_\w+: .*; the built-in values apply)$')
+# The log names those who come and go by a count of all who ever joined, not by the number above.
+BOT_ENTERED = re.compile(TIME + r'".*<(\d+)><BOT><[^<>]*>" entered the game$')
+BOT_LEFT = re.compile(TIME + r'".*<(\d+)><BOT><[^<>]*>" disconnected$')
+# A bbot's settle is never below 0.1; learned bots without a skill, which ZBot drives, show this.
+NO_SETTLE = ' settle 0 '
 EVENTS = {
     'Planted_The_Bomb': 'planted',
     'Defused_The_Bomb': 'defused',
@@ -236,13 +242,22 @@ def read_log(text):
     counts['full'] = False
     # How many bots played in each round that a line tells of.
     counts['bots'] = []
+    # What bbots of each side played with: what they had at the lines that tell of rounds. As it joins, a bbot shows
+    # the skill of another level until it spawns, and it spawns for a round before the line of the last one comes.
     counts['skills'] = {side: set() for side in SIDES.values()}
     counts['refused'] = []
+    # The latest side and skill of each bbot, by its number; the number that the line before told of; and those of
+    # the bots that joined, as the log counts them.
+    latest, told, numbers = {}, None, {}
     # The seconds told so far of each stay that has not ended.
     stays = {}
     for line in text.split('\n'):
         line = line.rstrip('\r')
+        # A bbot's skill comes right before the line that it entered.
+        joining, told = told, None
         if match := NAV_ROUND.match(line):
+            for side, skill in latest.values():
+                counts['skills'][side].add(skill)
             counts['bots'].append(int(match[1]))
             counts['lived'] += float(match[2])
             counts['decisions'] += int(match[3])
@@ -255,7 +270,12 @@ def read_log(text):
         elif NAV_FULL.match(line):
             counts['full'] = True
         elif match := NAV_SKILL.match(line):
-            counts['skills'][match[1]].add(match[2])
+            told = match[1]
+            latest[told] = (match[2], match[3])
+        elif match := BOT_ENTERED.match(line):
+            numbers[match[1]] = joining
+        elif match := BOT_LEFT.match(line):
+            latest.pop(numbers.pop(match[1], None), None)
         elif match := SKILL_REFUSED.match(line):
             counts['refused'].append(match[1])
         elif ROUND_START.fullmatch(line):
@@ -345,10 +365,12 @@ def first_within(times, yaw, pitch, degrees):
     if math.hypot(yaw[0], pitch[0]) <= degrees:
         return float(times[0])
     aside, up = turned(np.diff(yaw)), np.diff(pitch)
+    # Where the way leads round behind the back, it ends at the next row's angle a full turn on.
+    yaw = yaw[:-1] + 360.0 * np.round((np.diff(yaw) - aside) / 360.0)
     # Where the way crosses the circle: a share of it at which square * share^2 + 2 * along * share + outside is 0.
     square = aside ** 2 + up ** 2
-    along = yaw[:-1] * aside + pitch[:-1] * up
-    outside = yaw[:-1] ** 2 + pitch[:-1] ** 2 - degrees ** 2
+    along = yaw * aside + pitch[:-1] * up
+    outside = yaw ** 2 + pitch[:-1] ** 2 - degrees ** 2
     root = along ** 2 - square * outside
     meets = (along < 0.0) & (root >= 0.0)
     shares = np.full(len(aside), np.inf)
@@ -485,9 +507,12 @@ def check_bbots(counts):
     """ValueError if bbots did not play as asked: a game module may not know them, or not take a skill line."""
     if counts['refused']:
         raise ValueError(f'a skill was refused: {counts["refused"][0]}')
-    without = [name for side, name in SIDE_NAMES.items() if not counts['skills'][side]]
-    if without:
-        raise ValueError(f'its log tells no skill of its {" and ".join(without)}: they were no bbots')
+    skills = {name: counts['skills'][side] for side, name in SIDE_NAMES.items()}
+    for what, sides in (('no skill', [name for name, shown in skills.items() if not shown]),
+                        ('settle 0', [name for name, shown in skills.items()
+                                      if any(NO_SETTLE in skill for skill in shown)])):
+        if sides:
+            raise ValueError(f'its log tells {what} of its {" and ".join(sides)}: they were no bbots')
 
 
 def read_game_file(folder, name):
@@ -905,8 +930,10 @@ def differing_parts(games):
                **game['setup']['files']} for game in games]
     differs = []
     for key in dict.fromkeys(key for setup in setups for key in setup if key not in LEVEL_SETTINGS):
-        values = {str(setup.get(key, NOT_SET)) for setup in setups}
-        if key in LATER_FILES or key.startswith(MAP_FILES):
+        # The files of a map are in the games on it alone.
+        values = {str(setup.get(key, NOT_SET)) for game, setup in zip(games, setups)
+                  if not key.startswith(MAP_FILES) or key.startswith(f'{MAP_FILES}{game["map"]}.')}
+        if key in LATER_FILES:
             values.discard(NOT_SET)
         if len(values) > 1:
             differs.append(key)

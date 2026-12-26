@@ -1483,8 +1483,11 @@ server does not tell when it fails to write a record, so the record must begin a
 within 30 s of the game and hold at least 80 % of the seconds that the log says bots
 lived; whole ones hold 96 to 99 %. It must also hold as many bots as the `round` lines
 tell of. Of games with `bot_type bbot` those do not count whose log tells no
-[skill](#skill) for one of the sides, as with a game module that knows no bbots, or says
-that a skill line was refused and the built-in values apply. A map without people gets every row but the detector's. The report goes to
+[skill](#skill) for one of the sides, or `settle 0`, as with a game module that knows no bbots
+or with learned bots that ZBot drives, or says that a skill line was refused and the built-in
+values apply. What counts is the skill that each bot has at the log's `round` lines: with
+`bot_difficulty_t` a terrorist joins with the other side's and has its own once it spawns.
+A map without people gets every row but the detector's. The report goes to
 `report.json` in the folder of games, which `--against` reads of the other folder;
 nothing else there changes. Keep every `.bbplay`: when the people change, both folders
 have to be reported on again, and `--against` refuses reports with other people. While
@@ -1630,10 +1633,10 @@ line, does not count. It refuses sets
 
 - in which the levels did not change sides;
 - in which any other setting or file differs between any two games. The commit may differ, a
-  map's files are compared between the games of that map, and a game without the checksum of
-  `game_init.cfg` or `BotProfile.db` passes;
-- in which bots of both levels had the same skill by the log, as when the game module does not
-  know `bot_difficulty_t`. With `vary` too, a bot varies alike in every game.
+  map's files are compared between the games of that map, and only `game_init.cfg` and
+  `BotProfile.db` may have no checksum in some games;
+- in which bots of both levels played with the same skill by the log, as when the game module
+  does not know `bot_difficulty_t`. With `vary` too, a bot varies alike in every game.
 
 It does not check that the skill in the log is the one that the lines ask for.
 

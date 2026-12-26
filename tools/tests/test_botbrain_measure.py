@@ -77,6 +77,22 @@ L 12/25/2026 - 20:09:50: World triggered "Round_Draw" (CT "2") (T "2")
 bot_brain: round de_dust2 2 bots 9 lived 100.0 s game 53.6 s frames 3547 longest 0.049 s decisions 3100 throws 3
 '''
 
+# The first bots of a real game with bot_difficulty 1 and bot_difficulty_t 0: a terrorist joins with the CTs' level.
+JOINING = '''L 12/26/2026 - 05:59:29: "Shawn<1><BOT><>" joined team "TERRORIST"
+bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 6f8b1049
+bot_brain: skill de_dust2 1 team t reaction 0.17 settle 0.2 preaim-cut 0.5
+L 12/26/2026 - 05:59:29: "Shawn<1><BOT><>" entered the game
+bot_brain: skill de_dust2 1 team t reaction 0.3 settle 0.3 preaim-cut 0.75
+L 12/26/2026 - 05:59:29: "Shawn<1><BOT><TERRORIST>" triggered "Spawned_With_The_Bomb"
+L 12/26/2026 - 05:59:29: "Harold<2><BOT><>" joined team "CT"
+bot_brain: skill de_dust2 2 team ct reaction 0.17 settle 0.2 preaim-cut 0.5
+L 12/26/2026 - 05:59:29: "Harold<2><BOT><>" entered the game
+L 12/26/2026 - 05:59:29: World triggered "Game_Commencing"
+'''
+PLAYED = ('bot_brain: round de_dust2 1 bots 10 lived 19.0 s game 3.0 s frames 222 longest 0.121 s decisions 601 '
+          'throws 0 blinded 0 noway 0.0 s stays 0\n')
+STARTED = 'L 12/26/2026 - 05:59:30: World triggered "Round_Start"\n'
+
 
 def run_tool(*arguments):
     output, errors = io.StringIO(), io.StringIO()
@@ -109,17 +125,55 @@ class LogTest(unittest.TestCase):
     def test_a_full_log_is_told(self):
         self.assertTrue(measure.read_log(EXAMPLE + 'bot_brain: log full\n')['full'])
 
-    def test_what_bbots_play_is_read(self):
-        # Before the first round and after, with a stamp and without.
-        lines = [f'bot_brain: skill de_dust2 1 team ct {SKILLS[0]}', f'bot_brain: skill de_dust2 2 team t {SKILLS[3]}',
-                 REFUSED, STAMP + f'bot_brain: skill de_dust2 11 team t {SKILLS[1]}',
-                 STAMP + f'"A<1><BOT><CT>" say "{REFUSED}"', EXAMPLE,
-                 f'bot_brain: skill de_dust2 3 team ct {SKILLS[0]}']
-        for end in ('\n', '\r\n'):
-            counts = measure.read_log('\n'.join(lines).replace('\n', end))
-            self.assertEqual(counts['skills'], {'ct': {SKILLS[0]}, 't': {SKILLS[1], SKILLS[3]}})
-            self.assertEqual(counts['refused'], [REFUSED])
-            self.assertEqual(counts['kills_ct'], 1)
+    def skills(self, *parts):
+        """What CTs and terrorists play with by a log of these parts."""
+        text = ''.join(parts)
+        skills = measure.read_log(text)['skills']
+        self.assertEqual(measure.read_log(text.replace('\n', '\r\n'))['skills'], skills)
+        return skills['ct'], skills['t']
+
+    @staticmethod
+    def told(number, side, skill):
+        return f'bot_brain: skill de_dust2 {number} team {side} {skill}\n'
+
+    def test_what_bbots_play_with_is_what_they_have_as_a_round_is_played(self):
+        self.assertEqual(self.skills(JOINING, PLAYED, STARTED), ({SKILLS[1]}, {SKILLS[0]}))
+        # A server may put its time before each line.
+        self.assertEqual(self.skills(JOINING.replace('bot_brain: ', STAMP + 'bot_brain: '), PLAYED, STARTED),
+                         ({SKILLS[1]}, {SKILLS[0]}))
+        self.assertEqual(self.skills(JOINING), (set(), set()))
+
+    def test_a_level_changed_in_mid_game_counts_too(self):
+        # As the bots spawn, and only then does the line of the round before come.
+        change = self.told(1, 't', SKILLS[3])
+        self.assertEqual(self.skills(JOINING, PLAYED, STARTED, change, PLAYED, STARTED),
+                         ({SKILLS[1]}, {SKILLS[0], SKILLS[3]}))
+        # Another side is no other bot: it has not both.
+        moved = self.told(1, 'ct', SKILLS[1])
+        self.assertEqual(self.skills(JOINING, moved, PLAYED), ({SKILLS[1]}, set()))
+
+    def test_bots_that_leave(self):
+        left = STAMP + '"Shawn<1><BOT><TERRORIST>" disconnected\n'
+        joined = JOINING.replace('Shawn<1>', 'Opie<11>')
+        # Another takes his number, and has another level than he.
+        other = joined.replace(SKILLS[0], SKILLS[3])
+        self.assertEqual(self.skills(JOINING, left, other, PLAYED), ({SKILLS[1]}, {SKILLS[3]}))
+        self.assertEqual(self.skills(JOINING, PLAYED, left, other, PLAYED), ({SKILLS[1]}, {SKILLS[0], SKILLS[3]}))
+        # He joins in the middle of a round, so without a level of his own yet, and leaves before the next. The
+        # server counts those who join, not his place.
+        third = (f'{self.told(3, "t", SKILLS[1])}{STAMP}"Opie<11><BOT><>" entered the game\n')
+        gone = left.replace('Shawn<1>', 'Opie<11>')
+        self.assertEqual(self.skills(JOINING, PLAYED, third, gone, PLAYED), ({SKILLS[1]}, {SKILLS[0]}))
+        self.assertEqual(self.skills(JOINING, PLAYED, third, PLAYED, gone), ({SKILLS[1]}, {SKILLS[0], SKILLS[1]}))
+        # A bot whose joining told no skill takes nobody's with it.
+        silent = self.told(1, 't', SKILLS[3]) + STAMP + 'World triggered "Round_End"\n' + STAMP
+        self.assertEqual(self.skills(JOINING, silent, '"Opie<11><BOT><>" entered the game\n', gone, PLAYED),
+                         ({SKILLS[1]}, {SKILLS[3]}))
+
+    def test_refused_skills_are_read(self):
+        text = '\n'.join([REFUSED, STAMP + REFUSED, STAMP + f'"A<1><BOT><CT>" say "{REFUSED}"', EXAMPLE])
+        for each in (text, text.replace('\n', '\r\n')):
+            self.assertEqual(measure.read_log(each)['refused'], [REFUSED, REFUSED])
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')
@@ -299,6 +353,12 @@ class PlayRecordTest(unittest.TestCase):
 
     def test_a_view_that_passes_him_behind_its_back_was_not_on_him(self):
         self.assert_aimed(1.0, None, self.turn([44, 100, 170, -170, -100, -44, -30]))
+
+    def test_a_view_that_comes_round_behind_its_back_reaches_him(self):
+        # The shorter way from 179 to -5 is 176 degrees through 180, the last 5 of them within 10 of him.
+        for side in (1.0, -1.0):
+            rows = self.turn(side * np.array([40.0, 90.0, 179.0, -5.0, 0.0, 0.0]))
+            self.assert_aimed(3.6 * SPACING, 8.0 / ((3.6 - 2.0 - 171.0 / 176.0) * SPACING), rows)
 
     def test_a_view_is_not_on_him_once_he_is_lost(self):
         # The policy goes on knowing where he is.
@@ -544,9 +604,9 @@ class ReportTest(unittest.TestCase):
             skills = [[SKILLS[int(settings[key])] if settings.get(key) in ('0', '1', '2', '3') else SKILLS[-1]]
                       for key in ('bot_difficulty', 'bot_difficulty_t' if 'bot_difficulty_t' in settings
                                   else 'bot_difficulty')]
-        for side, shown in zip(('ct', 't'), skills or ()):
-            lines += [f'bot_brain: skill {map_name} {number} team {side} {skill}'
-                      for number, skill in enumerate(shown, 1)]
+        shown = [(side, skill) for side, of_side in zip(('ct', 't'), skills or ()) for skill in of_side]
+        lines += [f'bot_brain: skill {map_name} {number} team {side} {skill}'
+                  for number, (side, skill) in enumerate(shown, 1)]
         for index in range(40):
             lines.append(STAMP + 'World triggered "Round_Start"')
             lines += [STAMP + '"A<1><BOT><CT>" killed "B<2><BOT><TERRORIST>" with "usp"'] * kills[0]
@@ -703,13 +763,20 @@ class ReportTest(unittest.TestCase):
         self.add(self.games, 'de_dust2-4', settings=bbot, console=[REFUSED])
         # As the game takes it.
         self.add(self.games, 'de_dust2-5', settings={**bbot, 'bot_type': 'BBOT'}, skills=[[], []])
+        # What a real server tells of learned bots that ZBot drives.
+        driven = 'reaction 0 settle 0 preaim-cut 0'
+        self.add(self.games, 'de_dust2-6', settings=bbot, skills=[[driven], [driven]])
+        self.add(self.games, 'de_dust2-7', settings=bbot, skills=[SKILLS[:1], [SKILLS[0], driven]])
+        self.add(self.games, 'de_dust2-8', settings={**bbot, 'bot_difficulty': '3'})
         status, text, errors = self.report(self.games)
         self.assertEqual(status, 0, errors)
-        self.assertEqual(self.row(text, 'games'), ['1', '1'])
+        self.assertEqual(self.row(text, 'games'), ['2', '2'])
         for number, why in ((1, 'no skill of its CTs and terrorists: they were no bbots'),
                             (2, 'no skill of its terrorists: they were no bbots'),
                             (3, 'no skill of its CTs: they were no bbots'), (4, REFUSED),
-                            (5, 'no skill of its CTs and terrorists: they were no bbots')):
+                            (5, 'no skill of its CTs and terrorists: they were no bbots'),
+                            (6, 'settle 0 of its CTs and terrorists: they were no bbots'),
+                            (7, 'settle 0 of its terrorists: they were no bbots')):
             self.assertRegex(text, f'left out: de_dust2-{number}: .*' + re.escape(why) + r'\n')
 
     def test_other_bots_need_no_skill(self):
@@ -1021,6 +1088,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn(f'left out: old/de_dust2-0: a skill was refused: {REFUSED}\n', text)
         self.assertRegex(text, 'left out: old/de_dust2-1: .*no skill of its terrorists')
 
+    def test_share_counts_no_skill_of_a_bot_that_only_joins(self):
+        joining = {'console': JOINING.splitlines(), 'skills': [[], []]}
+        self.add_levels(self.old, 'de_dust2', [(4, 1)] * 3, options=joining)
+        self.add_levels(self.games, 'de_dust2', [(3, 2)] * 3, level=0, level_t=1)
+        status, text, errors = run_tool('share', self.old, self.games)
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.row(text, 'kills of level 0')[0], '40.0%')
+
     def test_share_needs_levels_that_played_differently(self):
         # A game module that does not know bot_difficulty_t gives both sides the level of bot_difficulty.
         self.add_levels(self.old, 'de_dust2', [(4, 1)], options={'skills': [SKILLS[1:2]] * 2})
@@ -1048,8 +1123,8 @@ class ReportTest(unittest.TestCase):
             change_game(game)
             path.write_text(json.dumps(game))
 
-        # Games from before the tool looked at these files lack them, and a map's files are in its own games alone.
-        for name in (*measure.LATER_FILES, 'maps/de_dust2.bsp'):
+        # Games from before the tool looked at these files lack them. A map's files are in its own games alone.
+        for name in measure.LATER_FILES:
             with self.subTest(name + ' unknown'):
                 change(self.old, lambda game: game['files'].pop(name))
                 status, _, errors = run_tool('share', self.old, self.games)
@@ -1060,6 +1135,8 @@ class ReportTest(unittest.TestCase):
                 ('mp_roundtime', lambda game: game['settings'].update(mp_roundtime='3')),
                 ('minutes', lambda game: game.update(minutes=19.0)),
                 ('maps/de_dust2.bsp', lambda game: game['files'].update({'maps/de_dust2.bsp': 'e' * 64})),
+                ('maps/de_dust2.bsp', lambda game: game['files'].pop('maps/de_dust2.bsp')),
+                ('maps/de_dust2.txt', lambda game: game['files'].update({'maps/de_dust2.txt': 'e' * 64})),
                 ('BotProfile.db', lambda game: game['files'].update({'BotProfile.db': 'e' * 64}))):
             for folder in (self.old, self.games):
                 with self.subTest(name, folder=folder.name):
