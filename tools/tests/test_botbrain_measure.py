@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -24,7 +25,12 @@ from test_botbrain_detect import SPACING, play_bytes, play_rows  # noqa: E402
 
 np = measure.np
 FAKE_SERVER = Path(__file__).resolve().parent / 'fake_hlds.py'
+FEATURES_SOURCE = Path(__file__).resolve().parents[2] / 'src' / 'botbrain' / 'features.cpp'
 STAMP = 'L 12/25/2026 - 20:08:31: '
+# What a server tells of bbots at each bot_difficulty.
+SKILLS = ('reaction 0.3 settle 0.3 preaim-cut 0.75', 'reaction 0.17 settle 0.2 preaim-cut 0.5',
+          'reaction 0.08 settle 0.14 preaim-cut 0.25', 'reaction 0 settle 0.1 preaim-cut 0')
+REFUSED = 'bbot_skill_easy: reaction must be a number from 0 to 1, not "5"; the built-in values apply'
 ROWS = {row.key: row for row in measure.ROWS}
 # Limits that a busy machine keeps, and those for fake servers that never do what is waited for.
 PATIENT_SECONDS = 20.0
@@ -85,7 +91,7 @@ class LogTest(unittest.TestCase):
         expected = {
             'rounds': 4, 'planted': 2, 'defused': 1, 'touched': 2, 'rescued': 1, 'out_of_time': 2, 'kills_ct': 1,
             'kills_t': 1, 'won_ct': 2, 'won_t': 2, 'lived': 400.0, 'decisions': 12700, 'stuck': 13.5, 'full': False,
-            'bots': [10, 9],
+            'bots': [10, 9], 'skills': {'ct': set(), 't': set()}, 'refused': [],
         }
         self.assertEqual(measure.read_log(EXAMPLE), expected)
         self.assertEqual(measure.read_log(EXAMPLE.replace('\n', '\r\n')), expected)
@@ -102,6 +108,18 @@ class LogTest(unittest.TestCase):
 
     def test_a_full_log_is_told(self):
         self.assertTrue(measure.read_log(EXAMPLE + 'bot_brain: log full\n')['full'])
+
+    def test_what_bbots_play_is_read(self):
+        # Before the first round and after, with a stamp and without.
+        lines = [f'bot_brain: skill de_dust2 1 team ct {SKILLS[0]}', f'bot_brain: skill de_dust2 2 team t {SKILLS[3]}',
+                 REFUSED, STAMP + f'bot_brain: skill de_dust2 11 team t {SKILLS[1]}',
+                 STAMP + f'"A<1><BOT><CT>" say "{REFUSED}"', EXAMPLE,
+                 f'bot_brain: skill de_dust2 3 team ct {SKILLS[0]}']
+        for end in ('\n', '\r\n'):
+            counts = measure.read_log('\n'.join(lines).replace('\n', end))
+            self.assertEqual(counts['skills'], {'ct': {SKILLS[0]}, 't': {SKILLS[1], SKILLS[3]}})
+            self.assertEqual(counts['refused'], [REFUSED])
+            self.assertEqual(counts['kills_ct'], 1)
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')
@@ -206,6 +224,185 @@ class PlayRecordTest(unittest.TestCase):
         lives = [self.sight(12, 40, attack) for attack in (2, 4, 30)]
         self.assertAlmostEqual(self.value('first_shot', *lives)[0], 4 * SPACING, places=4)
 
+    def test_enemies_lost_before_a_shot(self):
+        shot, late = self.sight(12, 20, 10), self.sight(12, 40, 20)
+        soon, later = self.sight(12, 5, None), self.sight(12, 20, None)
+        shot_later = self.sight(12, 5, 10, [(0, 20)])
+        for name, expected, lives in (
+                ('none lost', 15 * SPACING, (shot, late)),
+                ('one lost sooner', 10 * SPACING, (shot, soon)),
+                ('one lost later', 10 * SPACING + 0.5 * (1.0 - 10 * SPACING), (shot, later)),
+                ('shot after he is gone', 10 * SPACING, (shot, shot_later)),
+                ('none shot at', 1.0, (soon,)),
+                ('at once', 0.0, (self.sight(12, 20, 0),)),
+                ('no more than a second', 1.0, (self.sight(12, 60, 50),)),
+                ('no first sight', None, (self.sight(11, 20, 10), self.sight(0, 20, 10)))):
+            with self.subTest(name):
+                seconds, count = self.value('shot_or_lost', *[rows.copy() for rows in lives])
+                self.assertEqual(count, expected is not None)
+                self.assertAlmostEqual(seconds, expected or 0.0, places=4)
+        # Five rows with him in view say that no shot came for four times their spacing.
+        (seconds, ended), = measure.first_shots(self.sight(12, 5, None, [(0, 20)]))
+        self.assertAlmostEqual(seconds, 4 * SPACING, places=4)
+        self.assertFalse(ended)
+        # The other row leaves them out.
+        self.assertAlmostEqual(self.value('first_shot', shot, later)[0], 10 * SPACING, places=4)
+
+    def turn(self, yaws, pitches=None, distances=1000.0, unseen=12, after=20):
+        """Rows without an enemy, then with one so far off the crosshair, who stands still, and then without again.
+
+        distances is one for all rows or one for each.
+        """
+        yaws = np.asarray(yaws, np.float64)
+        rows = self.rows((unseen + len(yaws) + after) * SPACING)
+        seen = slice(unseen, unseen + len(yaws))
+        rows['enemyVisible'][seen] = rows['enemyInView'][seen] = 1.0
+        rows['enemyYaw'][seen] = yaws / 180.0
+        rows['enemyPitch'][seen] = 0.0 if pitches is None else np.asarray(pitches) / 90.0
+        rows['enemyDistance'][seen] = np.asarray(distances) / 1024.0
+        # What the view turns brings him that much nearer to the crosshair.
+        rows['yawRate'][unseen:unseen + len(yaws) - 1] = -np.diff(yaws) / SPACING
+        return rows
+
+    def assert_aimed(self, seconds, rate, *lives):
+        """The time to within 2 degrees and the turn rate, None where no turn counts."""
+        for key, expected in (('aimed', seconds), ('turn_rate', rate)):
+            number, units = self.value(key, *lives)
+            self.assertEqual(units > 0.0, expected is not None, key)
+            if expected is not None:
+                self.assertAlmostEqual(number / units, expected, places=2 if key == 'aimed' else 0, msg=key)
+
+    def test_turn_onto_an_enemy(self):
+        # From 10 to 0 degrees in a row: within 2 after 0.8 of it.
+        self.assert_aimed(2.8 * SPACING, 8.0 / (0.8 * SPACING), self.turn([30, 20, 10, 0, 0]))
+        self.assert_aimed(2.8 * SPACING, 8.0 / (0.8 * SPACING), self.turn([-30, -20, -10, 0, 0]))
+        # At 10 degrees after 1.5 rows, at 2 after 4.5.
+        self.assert_aimed(4.5 * SPACING, 8.0 / (3.0 * SPACING), self.turn([25, 15, 5, 4, 3, 1, 1]))
+
+    def test_up_and_down_counts_as_much(self):
+        self.assert_aimed(2.8 * SPACING, 8.0 / (0.8 * SPACING), self.turn([0] * 5, [30, 20, 10, 0, 0]))
+        # 2.1 degrees off, 1.5 each way, until the last row.
+        rows = self.turn([24, 1.5, 1.5, 0], [18, 1.5, 1.5, 0])
+        self.assertGreater(self.value('aimed', rows)[0], 2.0 * SPACING)
+
+    def test_a_view_that_swings_past_him_between_rows_was_on_him(self):
+        # At 10 degrees after 1 2/3 rows, at 2 after 2 1/3.
+        self.assert_aimed(7.0 / 3.0 * SPACING, 8.0 / (2.0 / 3.0 * SPACING), self.turn([30, 18, 6, -6, -14, -14]))
+        # Past both between the same two rows.
+        self.assert_aimed(28.0 / 60.0 * SPACING, 8.0 / (8.0 / 60.0 * SPACING), self.turn([30, -30, -30]))
+        # A degree below him, so within 2 when sqrt(3) to his side.
+        below = self.turn([30, 12, -12, -12], [1, 1, 1, 1])
+        self.assertAlmostEqual(self.value('aimed', below)[0], (1.0 + (12.0 - math.sqrt(3.0)) / 24.0) * SPACING,
+                               places=4)
+        # Three degrees below him.
+        self.assert_aimed(1.0, 8.0, self.turn([30, 12, -12, -12], [3, 3, 3, 3]))
+
+    def test_a_view_that_passes_him_behind_its_back_was_not_on_him(self):
+        self.assert_aimed(1.0, None, self.turn([44, 100, 170, -170, -100, -44, -30]))
+
+    def test_a_view_is_not_on_him_once_he_is_lost(self):
+        # The policy goes on knowing where he is.
+        rows = self.turn([30, 18, 6, -6, -14, -14])
+        rows['enemyVisible'][15:] = rows['enemyInView'][15:] = 0.0
+        self.assertAlmostEqual(self.value('aimed', rows)[0], 1.0)
+
+    def test_reaction_delays_the_aim_and_leaves_the_turn_rate(self):
+        self.assert_aimed(12.8 * SPACING, 8.0 / (0.8 * SPACING), self.turn([30] * 10 + [30, 20, 10, 0, 0]))
+
+    def test_a_slow_approach_lowers_the_turn_rate(self):
+        self.assert_aimed(5.5 * SPACING, 8.0 / (3.5 * SPACING), self.turn([30, 20, 10, 8, 6, 4, 0, 0]))
+
+    def test_only_turns_from_10_to_45_degrees_count(self):
+        for start, counts in ((9.9, False), (10.1, True), (44.9, True), (45.1, False)):
+            with self.subTest(start):
+                self.assertEqual(self.value('aimed', self.turn([start, 0, 0]))[1], int(counts))
+        # As with the first shot, only after half a second without one.
+        self.assert_aimed(None, None, self.turn([30, 20, 10, 0, 0], unseen=11))
+        self.assert_aimed(None, None, self.turn([30, 20, 10, 0, 0], unseen=0))
+
+    def test_a_turn_never_ended_counts_for_a_second(self):
+        self.assert_aimed(1.0, None, self.turn([30] * 40))
+        self.assert_aimed(1.0, 8.0, self.turn([30, 10] + [5] * 40))
+
+    def test_an_enemy_out_of_sight_ends_the_turn(self):
+        rows = self.turn([30, 20, 10, 5, 0, 0])
+        quick = self.turn([30, 20, 10, 0, 0])
+        for name, row in (('before', 14), ('at once', 13)):
+            with self.subTest(name):
+                lost = rows.copy()
+                lost['enemyVisible'][row:] = lost['enemyInView'][row:] = 0.0
+                # It says nothing of how long he takes that has not begun by then.
+                self.assert_aimed(2.8 * SPACING, 8.0 / (0.8 * SPACING), quick.copy(), lost)
+        # The policy still knows where he is: that is not on him.
+        self.assertGreater(self.value('aimed', lost)[0], 0.99)
+
+    def test_an_enemy_in_sight_beside_the_view_is_still_followed(self):
+        rows = self.turn([44, 60, 30, 10, 0, 0])
+        rows['enemyInView'][13] = 0.0
+        self.assert_aimed(3.8 * SPACING, 8.0 / (0.8 * SPACING), rows)
+
+    def test_another_enemy_is_not_the_first(self):
+        # The next one stands where the bot looks as the first dies.
+        near = self.turn([30, 30, 0, 0, 0], distances=[1000, 1000, 1000, 1000, 1000])
+        near['yawRate'] = 0.0
+        # The view does turn by as much, but he is not as far away.
+        far = self.turn([30, 20, 0, 0, 0], distances=[1000, 1000, 1500, 1500, 1500])
+        for name, rows in (('to the side', near), ('further away', far)):
+            with self.subTest(name):
+                self.assertAlmostEqual(self.value('aimed', rows)[0], 1.0)
+
+    def test_an_enemy_who_runs_is_the_same(self):
+        # At 640 units a second, he and the bot each at 320, a row brings him 27.5 units further.
+        side = math.degrees(640.0 * SPACING / 1000.0)
+        rows = self.turn([30, 20, 10, 0, 0])
+        rows['yawRate'][12:16] += side / SPACING
+        self.assertAlmostEqual(self.value('aimed', rows)[0], 2.8 * SPACING, places=3)
+        rows = self.turn([30, 20, 10, 0, 0], distances=1000.0 + 640.0 * SPACING * np.arange(5))
+        self.assertAlmostEqual(self.value('aimed', rows)[0], 2.8 * SPACING, places=3)
+
+    def test_losing_enemies_early_does_not_make_a_slow_bot_fast(self):
+        slow = [30] * 6 + [20, 10, 8, 6, 4, 0, 0]
+        fast = [30, 20, 10, 5, 0, 0]
+        whole = [self.turn(angles) for angles in (slow, slow, fast)]
+        # Half of the slow turns more, all lost before they end.
+        lost = [self.turn(slow[:count]) for count in (2, 4, 7, 9, 11)]
+        for key, sign in (('aimed', 1.0), ('turn_rate', -1.0)):
+            with self.subTest(key):
+                number, units = self.value(key, *[rows.copy() for rows in whole])
+                censored, censored_units = self.value(key, *[rows.copy() for rows in whole + lost])
+                self.assertGreaterEqual(sign * censored / censored_units, sign * number / units - 1e-6)
+
+    def test_scales_are_those_of_the_features(self):
+        source = FEATURES_SOURCE.read_text(encoding='utf-8')
+        for name, value in (('AimYawScale', measure.YAW_SCALE), ('AimPitchScale', measure.PITCH_SCALE),
+                            ('DistanceScale', measure.DISTANCE_SCALE)):
+            found = re.search(rf'constexpr float {name} = ([\d.]+)f;', source)
+            self.assertEqual(float(found[1]), value, name)
+
+
+class MeanSecondsTest(unittest.TestCase):
+    def test_without_losses_it_is_the_mean(self):
+        self.assertAlmostEqual(measure.mean_seconds([(0.2, True), (0.4, True), (0.6, True)]), 0.4)
+        self.assertAlmostEqual(measure.mean_seconds([(0.6, True), (0.2, True), (0.2, True)]), 1.0 / 3.0)
+
+    def test_longer_ones_count_for_a_second(self):
+        self.assertAlmostEqual(measure.mean_seconds([(0.5, True), (3.0, True)]), 0.75)
+        self.assertAlmostEqual(measure.mean_seconds([(0.5, True), (3.0, False)]), 0.75)
+        self.assertAlmostEqual(measure.mean_seconds([(1.0, True)]), 1.0)
+
+    def test_one_lost_counts_as_long_as_it_was_followed(self):
+        # Of four one ends at 0.2, one is lost at 0.3, and of the two left one ends at 0.4 and one at 0.8:
+        # all until 0.2, 3/4 until 0.4, 3/8 until 0.8.
+        turns = [(0.2, True), (0.3, False), (0.4, True), (0.8, True)]
+        self.assertAlmostEqual(measure.mean_seconds(turns), 0.2 + 0.75 * 0.2 + 0.375 * 0.4)
+
+    def test_one_lost_as_another_ends_was_followed_until_then(self):
+        self.assertAlmostEqual(measure.mean_seconds([(0.4, False), (0.4, True)]), 0.4 + 0.5 * 0.6)
+
+    def test_the_last_ones_lost_count_as_slow(self):
+        self.assertAlmostEqual(measure.mean_seconds([(0.2, True), (0.4, False)]), 0.2 + 0.5 * 0.8)
+        self.assertAlmostEqual(measure.mean_seconds([(0.1, False)]), 1.0)
+
 
 class SpreadTest(unittest.TestCase):
     def test_one_map_as_navtool_counts(self):
@@ -287,7 +484,8 @@ class VerdictTest(unittest.TestCase):
         self.check('rescued', 0.14, 0.14, 'ok')
 
     def test_without_a_limit_a_change_is_unclear(self):
-        for key in ('kills_ct', 'kills_t', 'won_ct', 'won_t', 'standing', 'walked', 'spins', 'first_shot'):
+        for key in ('kills_ct', 'kills_t', 'won_ct', 'won_t', 'standing', 'walked', 'spins', 'first_shot',
+                    'shot_or_lost', 'aimed', 'turn_rate'):
             self.check(key, 0.85, 0.80, 'ok')
             self.check(key, 0.86, 0.80, 'unclear')
             self.check(key, 0.74, 0.80, 'unclear')
@@ -332,18 +530,27 @@ class ReportTest(unittest.TestCase):
 
     def add(self, folder, name, planted=10, seconds=SECONDS, rate=31.9, learned=True, recorded=SECONDS, share=1.0,
             minutes=20.0, record=True, commit='1' * 40, settings=(), cpu=120.0, score=None, bots=2, told=None,
-            missing=(), files=()):
-        """A game of 40 rounds, each won by CTs with 3 kills to 2.
+            missing=(), files=(), kills=(3, 2), skills=None, console=()):
+        """A game of 40 rounds, each won by CTs, with so many kills by them and by terrorists.
 
-        Its log tells of rounds with the numbers of bots in told, and its record lacks the entities in missing.
+        Its log tells of rounds with the numbers of bots in told, and its record lacks the entities in missing. skills
+        are those that CTs and terrorists show, for bbots as their settings have it, and console begins the log.
         """
         folder.mkdir(exist_ok=True)
         map_name = name.rpartition('-')[0]
-        lines = []
+        lines = list(console)
+        settings = dict(settings)
+        if skills is None and settings.get('bot_type') == 'bbot':
+            skills = [[SKILLS[int(settings[key])] if settings.get(key) in ('0', '1', '2', '3') else SKILLS[-1]]
+                      for key in ('bot_difficulty', 'bot_difficulty_t' if 'bot_difficulty_t' in settings
+                                  else 'bot_difficulty')]
+        for side, shown in zip(('ct', 't'), skills or ()):
+            lines += [f'bot_brain: skill {map_name} {number} team {side} {skill}'
+                      for number, skill in enumerate(shown, 1)]
         for index in range(40):
             lines.append(STAMP + 'World triggered "Round_Start"')
-            lines += [STAMP + '"A<1><BOT><CT>" killed "B<2><BOT><TERRORIST>" with "usp"'] * 3
-            lines += [STAMP + '"B<2><BOT><TERRORIST>" killed "A<1><BOT><CT>" with "ak47"'] * 2
+            lines += [STAMP + '"A<1><BOT><CT>" killed "B<2><BOT><TERRORIST>" with "usp"'] * kills[0]
+            lines += [STAMP + '"B<2><BOT><TERRORIST>" killed "A<1><BOT><CT>" with "ak47"'] * kills[1]
             if index < planted:
                 lines.append(STAMP + '"B<2><BOT><TERRORIST>" triggered "Planted_The_Bomb"')
             lines.append(STAMP + 'Team "CT" triggered "CTs_Win" (CT "1") (T "0")')
@@ -364,7 +571,7 @@ class ReportTest(unittest.TestCase):
             (folder / f'{name}.bbplay').write_bytes(play_bytes(rows, map_name.encode()))
         (folder / f'{name}.json').write_text(json.dumps({
             'version': 1, 'map': map_name, 'minutes': minutes, 'timescale': 4.0, 'commit': commit,
-            'engine_commit': 'abc', 'settings': {'bot_quota': str(bots), **dict(settings)},
+            'engine_commit': 'abc', 'settings': {'bot_quota': str(bots), **settings},
             'files': {'dlls/mp.dylib': 'f' * 64, **dict(files)}, 'cpu_seconds': cpu, 'game_seconds': seconds}))
         if score is not None:
             self.scores[(folder / f'{name}.bbplay').stat().st_ino] = score
@@ -406,7 +613,9 @@ class ReportTest(unittest.TestCase):
                              ('kills by terrorists a round', '2.00'), ('rounds won by CTs', '100.0%'),
                              ('rounds won by terrorists', '0.0%'), ('server CPU, ms a game second', '100.0'),
                              ('time standing', '100.0%'), ('units walked a living minute', '0'),
-                             ('spins a bot-hour', '0.00'), ('first sight to first shot, s', '-')):
+                             ('spins a bot-hour', '0.00'), ('first sight to first shot, s', '-'),
+                             ('first shot, lost ones too, s', '-'),
+                             ('first sight to within 2 deg, s', '-'), ('turn onto an enemy, deg/s', '-')):
             self.assertEqual(self.row(text, label)[0], value, label)
         # Twice a deviation of 0.1 over the root of three.
         self.assertEqual(self.row(text, 'told by movement')[:3], ['0.700', '+-', '0.115'])
@@ -484,6 +693,30 @@ class ReportTest(unittest.TestCase):
                           ('de_dust2-2', '1 of 2 bots played'), ('de_dust2-3', '2 of 3 bots played')):
             self.assertRegex(text, f'left out: {name}: .*{why}')
         self.assertEqual(self.row(text, 'games'), ['2', '2'])
+
+    def test_bbots_must_have_played_as_asked(self):
+        bbot = {'bot_type': 'bbot', 'bot_difficulty': '0'}
+        self.add(self.games, 'de_dust2-0', settings=bbot)
+        self.add(self.games, 'de_dust2-1', settings=bbot, skills=[[], []])
+        self.add(self.games, 'de_dust2-2', settings=bbot, skills=[SKILLS[:1], []])
+        self.add(self.games, 'de_dust2-3', settings=bbot, skills=[[], SKILLS[:1]])
+        self.add(self.games, 'de_dust2-4', settings=bbot, console=[REFUSED])
+        # As the game takes it.
+        self.add(self.games, 'de_dust2-5', settings={**bbot, 'bot_type': 'BBOT'}, skills=[[], []])
+        status, text, errors = self.report(self.games)
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.row(text, 'games'), ['1', '1'])
+        for number, why in ((1, 'no skill of its CTs and terrorists: they were no bbots'),
+                            (2, 'no skill of its terrorists: they were no bbots'),
+                            (3, 'no skill of its CTs: they were no bbots'), (4, REFUSED),
+                            (5, 'no skill of its CTs and terrorists: they were no bbots')):
+            self.assertRegex(text, f'left out: de_dust2-{number}: .*' + re.escape(why) + r'\n')
+
+    def test_other_bots_need_no_skill(self):
+        for number, settings in enumerate(({}, {'bot_type': 'zbot'}, {'bot_difficulty': '0'})):
+            self.add(self.games, f'de_dust2-{number}', settings=settings)
+        _, text, _ = self.report(self.games)
+        self.assertEqual(self.row(text, 'games'), ['3', '3'])
 
     def test_no_game_that_counts_is_an_error(self):
         self.add(self.games, 'de_dust2-0', rate=20.0)
@@ -597,6 +830,17 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('other games by now', errors)
 
+    def test_against_a_report_of_an_older_version_is_refused(self):
+        # It lacks rows that were added since.
+        self.add_set(self.games, 'de_dust2', (0.6,))
+        self.add_set(self.old, 'de_dust2', (0.6,))
+        self.report(self.old)
+        path = self.old / 'report.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), 'version': 1}))
+        status, _, errors = self.report(self.games, '--against', self.old)
+        self.assertEqual(status, 1)
+        self.assertIn('version 1, this tool reads 2: report on it again', errors)
+
     def test_against_a_report_from_before_a_run_went_on(self):
         self.add_set(self.games, 'de_dust2', (0.6,))
         self.add_set(self.old, 'de_dust2', (0.6,))
@@ -687,6 +931,147 @@ class ReportTest(unittest.TestCase):
         status, _, errors = self.report(self.games, '--zbot', '--against', self.old, people=False)
         self.assertEqual(status, 1)
         self.assertIn('without --zbot', errors)
+
+    def add_levels(self, folder, map_name, kills, level=1, level_t=0, options=(), **settings):
+        """Games of bbots, CTs of one level and terrorists of another; kills are those of each game's add."""
+        for number, each in enumerate(kills):
+            self.add(folder, f'{map_name}-{number}', kills=each, **dict(options), settings={
+                'bot_type': 'bbot', 'bot_difficulty': str(level), 'bot_difficulty_t': str(level_t), **settings})
+
+    def refused_share(self):
+        status, text, errors = run_tool('share', self.old, self.games)
+        self.assertEqual((status, text), (1, ''))
+        return errors
+
+    def test_share_of_two_levels_that_change_sides(self):
+        # CTs have the better side: the lower level kills 1 of 5 as terrorists and 3 of 5 as CTs.
+        self.add_levels(self.old, 'de_dust2', [(4, 1)] * 3)
+        # A later commit of the checkout that the tool is in is no other setup.
+        self.add_levels(self.games, 'de_dust2', [(3, 2)] * 3, level=0, level_t=1,
+                        options={'commit': '2' * 40})
+        for folders in ((self.old, self.games), (self.games, self.old)):
+            status, text, errors = run_tool('share', *folders)
+            self.assertEqual(status, 0, errors)
+            self.assertIn('bot_difficulty 0 against 1', text)
+            self.assertEqual(self.row(text, 'games'), ['6', '6'])
+            self.assertEqual(self.row(text, 'kills of level 0'), ['40.0%', '+-', '0.0'] * 2)
+            self.assertEqual(self.row(text, '  as terrorists'), ['20.0%', '+-', '0.0'] * 2)
+            self.assertEqual(self.row(text, '  as CTs'), ['60.0%', '+-', '0.0'] * 2)
+
+    def test_share_is_of_all_kills_with_a_range_from_the_spread_between_games(self):
+        # 40 rounds each: 40, 80 and 120 of 200 kills as terrorists, 80 of 160 in every game as CTs.
+        self.add_levels(self.old, 'de_dust2', [(4, 1), (3, 2), (2, 3)])
+        self.add_levels(self.games, 'de_dust2', [(2, 2)] * 3, level=0, level_t=1)
+        _, text, _ = run_tool('share', self.old, self.games)
+        # Not the mean of both runs' shares, 45 %. The three differ by 40 kills from one to the next.
+        self.assertEqual(self.row(text, 'kills of level 0')[:3],
+                         [f'{100.0 * 480 / 1080:.1f}%', '+-', f'{100.0 * 2.0 * math.sqrt(3 * 40.0 ** 2) / 1080:.1f}'])
+
+    def test_share_takes_as_many_games_of_each_side(self):
+        self.add_levels(self.old, 'de_dust2', [(4, 1)] * 5)
+        self.add_levels(self.games, 'de_dust2', [(3, 2)] * 3, level=0, level_t=1)
+        # One that does not count, and a map that only one run has.
+        self.add(self.old, 'de_dust2-0', rate=20.0, settings={
+            'bot_type': 'bbot', 'bot_difficulty': '1', 'bot_difficulty_t': '0'})
+        self.add_levels(self.old, 'de_nuke', [(1, 1)])
+        status, text, errors = run_tool('share', self.old, self.games)
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.row(text, 'games'), ['6', '6'])
+        self.assertEqual(self.row(text, 'kills of level 0')[0], '40.0%')
+        self.assertRegex(text, 'left out: old/de_dust2-0: .*20.0 decisions')
+        self.assertIn('not counted: old/de_dust2-4', text)
+        self.assertIn('not counted: old/de_nuke-0', text)
+
+    def test_share_needs_two_runs_that_differ_in_the_sides_alone(self):
+        self.add_levels(self.old, 'de_dust2', [(4, 1)])
+        for name, options, why in (
+                ('the same sides', {}, 'did not change sides'),
+                ('other levels', {'level': 0, 'level_t': 2}, 'did not change sides'),
+                ('one level', {'level': 1, 'level_t': 1}, 'did not change sides'),
+                ('another skill', {'level': 0, 'level_t': 1, 'bbot_skill_easy': 'reaction 0.4'}, 'bbot_skill_easy'),
+                ('no level for terrorists', {'level': 0, 'level_t': ''}, 'bot_difficulty_t'),
+                ('no whole number', {'level': '0.5', 'level_t': 1}, 'bot_difficulty '),
+                ('ZBot', {'level': 0, 'level_t': 1, 'bot_type': 'zbot'}, 'bot_type bbot')):
+            with self.subTest(name):
+                shutil.rmtree(self.games, ignore_errors=True)
+                self.add_levels(self.games, 'de_dust2', [(3, 2)], **options)
+                status, text, errors = run_tool('share', self.old, self.games)
+                self.assertEqual((status, text), (1, ''))
+                self.assertIn(why, errors)
+        shutil.rmtree(self.games)
+        self.add_levels(self.games, 'de_dust2', [(3, 2)], level=1, level_t=1)
+        status, _, errors = run_tool('share', self.games, self.games)
+        self.assertEqual(status, 1)
+        self.assertIn('one level alone', errors)
+        self.add(self.games, 'de_dust2-0', files={'dlls/mp.dylib': 'e' * 64}, settings={
+            'bot_type': 'bbot', 'bot_difficulty': '0', 'bot_difficulty_t': '1'})
+        status, _, errors = run_tool('share', self.old, self.games)
+        self.assertEqual(status, 1)
+        self.assertIn('dlls/mp.dylib', errors)
+
+    def test_share_leaves_out_games_not_played_as_asked(self):
+        self.add_levels(self.old, 'de_dust2', [(4, 1)] * 3)
+        self.add_levels(self.games, 'de_dust2', [(3, 2)] * 3, level=0, level_t=1)
+        levels = {'bot_type': 'bbot', 'bot_difficulty': '1', 'bot_difficulty_t': '0'}
+        self.add(self.old, 'de_dust2-0', settings=levels, console=[REFUSED])
+        self.add(self.old, 'de_dust2-1', settings=levels, skills=[SKILLS[1:2], []])
+        status, text, errors = run_tool('share', self.old, self.games)
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.row(text, 'games'), ['2', '2'])
+        self.assertIn(f'left out: old/de_dust2-0: a skill was refused: {REFUSED}\n', text)
+        self.assertRegex(text, 'left out: old/de_dust2-1: .*no skill of its terrorists')
+
+    def test_share_needs_levels_that_played_differently(self):
+        # A game module that does not know bot_difficulty_t gives both sides the level of bot_difficulty.
+        self.add_levels(self.old, 'de_dust2', [(4, 1)], options={'skills': [SKILLS[1:2]] * 2})
+        self.add_levels(self.games, 'de_dust2', [(3, 2)], level=0, level_t=1, options={'skills': [SKILLS[:1]] * 2})
+        self.assertIn('both levels played with ' + SKILLS[1], self.refused_share())
+        # With vary the two sides of one game never show the same, as each bot is another.
+        bots = [f'reaction 0.{number} settle 0.3 preaim-cut 0.75' for number in range(1, 5)]
+        self.add_levels(self.old, 'de_dust2', [(4, 1)], options={'skills': [bots[:2], bots[2:]]})
+        self.add_levels(self.games, 'de_dust2', [(3, 2)], level=0, level_t=1,
+                        options={'skills': [bots[1:3], [bots[0], bots[3]]]})
+        self.assertIn('both levels played with ' + bots[1], self.refused_share())
+
+    def test_share_compares_every_game(self):
+        def files(map_name):
+            return {f'maps/{map_name}.bsp': map_name[-1] * 64, 'game_init.cfg': 'b' * 64, 'BotProfile.db': 'c' * 64}
+
+        def change(folder, change_game):
+            for each, level in ((self.old, 1), (self.games, 0)):
+                shutil.rmtree(each, ignore_errors=True)
+                for map_name, count in (('de_dust2', 3), ('de_nuke', 1)):
+                    self.add_levels(each, map_name, [(3, 2)] * count, level=level, level_t=1 - level,
+                                    options={'files': files(map_name)}, bbot_skill_easy='reaction 0.3')
+            path = folder / 'de_dust2-1.json'
+            game = json.loads(path.read_text())
+            change_game(game)
+            path.write_text(json.dumps(game))
+
+        # Games from before the tool looked at these files lack them, and a map's files are in its own games alone.
+        for name in (*measure.LATER_FILES, 'maps/de_dust2.bsp'):
+            with self.subTest(name + ' unknown'):
+                change(self.old, lambda game: game['files'].pop(name))
+                status, _, errors = run_tool('share', self.old, self.games)
+                self.assertEqual(status, 0, errors)
+        for name, change_game in (
+                ('bbot_skill_easy', lambda game: game['settings'].pop('bbot_skill_easy')),
+                ('dlls/mp.dylib', lambda game: game['files'].pop('dlls/mp.dylib')),
+                ('mp_roundtime', lambda game: game['settings'].update(mp_roundtime='3')),
+                ('minutes', lambda game: game.update(minutes=19.0)),
+                ('maps/de_dust2.bsp', lambda game: game['files'].update({'maps/de_dust2.bsp': 'e' * 64})),
+                ('BotProfile.db', lambda game: game['files'].update({'BotProfile.db': 'e' * 64}))):
+            for folder in (self.old, self.games):
+                with self.subTest(name, folder=folder.name):
+                    change(folder, change_game)
+                    self.assertIn(name, self.refused_share())
+
+    def test_share_needs_a_map_that_both_have(self):
+        self.add_levels(self.old, 'de_dust2', [(4, 1)])
+        self.add_levels(self.games, 'de_nuke', [(3, 2)], level=0, level_t=1)
+        status, _, errors = run_tool('share', self.old, self.games)
+        self.assertEqual(status, 1)
+        self.assertIn('no map in common', errors)
 
 
 @unittest.skipIf(os.name == 'nt', 'dedicated servers are run on macOS and Linux')

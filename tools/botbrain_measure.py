@@ -4,13 +4,15 @@ r"""Measure how human bots look and how well they play, over games on local dedi
     python3 tools/botbrain_measure.py run --server build/measure-server --out ~/BotBrainData/measure/new
     python3 tools/botbrain_measure.py report ~/BotBrainData/measure/new --against ~/BotBrainData/measure/old \
         --people people.json
+    python3 tools/botbrain_measure.py share ~/BotBrainData/measure/easy-t ~/BotBrainData/measure/easy-ct
 
 The first form plays --games games on each map, up to four at a time, and
 leaves <map>-<n>.log, .bbplay and .json of each. It goes on where an earlier
 one stopped. The second prints one table of them and writes report.json into
-the folder, which --against reads of the other one. docs/bot-brain.md tells
-how to make the server folder and what the rows mean. Needs macOS or Linux;
-report needs numpy too.
+the folder, which --against reads of the other one. The third prints the share
+of the kills that the lower of two levels had over two sets of games in which
+they changed sides. docs/bot-brain.md tells how to make the server folder and
+what the rows mean. Needs macOS or Linux; report and share need numpy too.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -39,6 +41,7 @@ np = detect.np
 # The four maps that a bot must play well, and one for the hostages.
 MAPS = ['de_dust2', 'de_inferno', 'de_nuke', 'de_train', 'cs_italy']
 BOMB_MAPS = 'de_'
+MAP_FILES = 'maps/'
 HOSTAGE_MAPS = 'cs_'
 # The only ports that evaluation servers may have, and so the most of them.
 PORTS = range(27300, 27304)
@@ -93,7 +96,7 @@ GAME_VERSION = 1
 SETUP_KEYS = ('minutes', 'timescale', 'settings', 'commit', 'engine_commit', 'files')
 GAME_KEYS = ('map', *SETUP_KEYS, 'cpu_seconds', 'game_seconds')
 GAME_NAME = re.compile(r'(?P<map>.+)-(?P<number>\d+)')
-REPORT_VERSION = 1
+REPORT_VERSION = 2
 REPORT_FILE = 'report.json'
 PART = '.part'
 NOT_FINISHED = 'not finished'
@@ -113,6 +116,21 @@ SPIN_DEGREES = 360.0
 SPIN_SECONDS = 1.0
 UNSEEN_SECONDS = 0.5
 ATTACK_BIT = 1
+
+# How a play record scales an enemy's place, mirrored from src/botbrain/features.cpp.
+YAW_SCALE = 180.0
+PITCH_SCALE = 90.0
+DISTANCE_SCALE = 1024.0
+# A turn onto an enemy counts when he comes into view so far off the crosshair, in degrees: nearer is hardly a turn,
+# and from further off the bots' rule for turning onto enemies does not act. It ends ON_ENEMY_DEGREES off.
+LEAST_TURN_DEGREES = 10.0
+MOST_TURN_DEGREES = 45.0
+ON_ENEMY_DEGREES = 2.0
+# No turn and no wait for a shot counts for longer, as few are followed for so long.
+LONGEST_SECONDS = 1.0
+# The enemy of the next row is another one if this one had to pass the bot faster, in units a second. Two who run
+# come to 640, and between 600 and 1000 lie only 33 of 66,000 rows of real games.
+SAME_ENEMY_SPEED = 800.0
 SECONDS_PER_MINUTE = 60.0
 SECONDS_PER_HOUR = 3600.0
 
@@ -176,6 +194,9 @@ ROWS = [
     Row('walked', 'units walked a living minute', 0),
     Row('spins', 'spins a bot-hour', 2),
     Row('first_shot', 'first sight to first shot, s', 3),
+    Row('shot_or_lost', 'first shot, lost ones too, s', 3),
+    Row('aimed', 'first sight to within 2 deg, s', 3),
+    Row('turn_rate', 'turn onto an enemy, deg/s', 1),
 ]
 DETECTOR_ROWS = tuple(detect.GROUPS)
 
@@ -194,6 +215,9 @@ NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ bots (\d+) lived ([\d.]+) s .*
 NAV_STUCK = re.compile(NAV_LINE + r'stuck \S+ \([^)]*\) (?:standing|pushing) ([\d.]+) s .*?\bstay (\d+)\b')
 NAV_UNSTUCK = re.compile(NAV_LINE + r'unstuck \S+ \([^)]*\) stay (\d+) after ([\d.]+) s\b')
 NAV_FULL = re.compile(NAV_LINE + 'log full$')
+# What a bbot plays with, told when it joins and when that changes, and a skill line that the game did not take.
+NAV_SKILL = re.compile(NAV_LINE + r'skill \S+ \d+ team (ct|t) (reaction \S+ settle \S+ preaim-cut \S+)$')
+SKILL_REFUSED = re.compile(f'(?:{TIME})?' + r'(bbot_skill_\w+: .*; the built-in values apply)$')
 EVENTS = {
     'Planted_The_Bomb': 'planted',
     'Defused_The_Bomb': 'defused',
@@ -202,6 +226,7 @@ EVENTS = {
 }
 OUT_OF_TIME = ('Target_Saved', 'Hostages_Not_Rescued')
 SIDES = {'CT': 'ct', 'TERRORIST': 't'}
+SIDE_NAMES = {'ct': 'CTs', 't': 'terrorists'}
 
 
 def read_log(text):
@@ -211,6 +236,8 @@ def read_log(text):
     counts['full'] = False
     # How many bots played in each round that a line tells of.
     counts['bots'] = []
+    counts['skills'] = {side: set() for side in SIDES.values()}
+    counts['refused'] = []
     # The seconds told so far of each stay that has not ended.
     stays = {}
     for line in text.split('\n'):
@@ -227,6 +254,10 @@ def read_log(text):
                 counts['stuck'] += max(float(match[2]) - stays.pop(match[1]), 0.0)
         elif NAV_FULL.match(line):
             counts['full'] = True
+        elif match := NAV_SKILL.match(line):
+            counts['skills'][match[1]].add(match[2])
+        elif match := SKILL_REFUSED.match(line):
+            counts['refused'].append(match[1])
         elif ROUND_START.fullmatch(line):
             counts['rounds'] += 1
         elif not counts['rounds']:
@@ -267,25 +298,118 @@ def spins(run):
     return count
 
 
-def first_shots(run):
-    """The seconds from each first sight of an enemy in a run of rows to the first attack, if he stays in view so long.
+def first_sights(run):
+    """The first row of each first sight of an enemy in a run of rows, and the row after which he is in view no more.
 
     A first sight is the first row with an enemy in view after UNSEEN_SECONDS without one.
     """
     times = run['time'].astype(np.float64)
     in_view = run['enemyInView'] > 0.0
-    attacks = (run['buttons'].astype(np.int64) & ATTACK_BIT) != 0
     changes = np.flatnonzero(np.diff(in_view)) + 1
-    seconds = []
     # From one change to the next.
     for index, begin in enumerate(changes):
         unseen_from = changes[index - 1] if index else 0
         if in_view[begin] and times[begin] - times[unseen_from] >= UNSEEN_SECONDS:
-            end = changes[index + 1] if index + 1 < len(changes) else len(run)
-            shots = np.flatnonzero(attacks[begin:end])
-            if len(shots):
-                seconds.append(float(times[begin + shots[0]] - times[begin]))
-    return seconds
+            yield begin, changes[index + 1] if index + 1 < len(changes) else len(run)
+
+
+class Followed(NamedTuple):
+    """For how many seconds something was followed, and whether until it ended: until a shot, or a turn's end."""
+
+    seconds: float
+    ended: bool
+
+
+def first_shots(run):
+    """The wait from each first sight of an enemy in a run of rows for an attack, for as long as he stays in view."""
+    times = run['time'].astype(np.float64)
+    attacks = (run['buttons'].astype(np.int64) & ATTACK_BIT) != 0
+    waits = []
+    for begin, end in first_sights(run):
+        shots = np.flatnonzero(attacks[begin:end])
+        last = begin + shots[0] if len(shots) else end - 1
+        waits.append(Followed(float(times[last] - times[begin]), len(shots) > 0))
+    return waits
+
+
+def turned(degrees):
+    """The shorter way round."""
+    return np.remainder(degrees + 180.0, 360.0) - 180.0
+
+
+def first_within(times, yaw, pitch, degrees):
+    """When an enemy first was within so many degrees of the crosshair, None if never.
+
+    From one row to the next he goes straight and evenly, so he may be there between two that are both further off.
+    """
+    if math.hypot(yaw[0], pitch[0]) <= degrees:
+        return float(times[0])
+    aside, up = turned(np.diff(yaw)), np.diff(pitch)
+    # Where the way crosses the circle: a share of it at which square * share^2 + 2 * along * share + outside is 0.
+    square = aside ** 2 + up ** 2
+    along = yaw[:-1] * aside + pitch[:-1] * up
+    outside = yaw[:-1] ** 2 + pitch[:-1] ** 2 - degrees ** 2
+    root = along ** 2 - square * outside
+    meets = (along < 0.0) & (root >= 0.0)
+    shares = np.full(len(aside), np.inf)
+    shares[meets] = (-along[meets] - np.sqrt(root[meets])) / square[meets]
+    crossed = np.flatnonzero(shares <= 1.0 + ROUNDING)
+    if not len(crossed):
+        return None
+    row = crossed[0]
+    return float(times[row] + shares[row] * (times[row + 1] - times[row]))
+
+
+def turns_onto_enemies(run):
+    """The turns onto enemies in a run of rows: from first sight, and from LEAST_TURN_DEGREES off where one came so far.
+
+    A turn is followed while the bot has a clear line to the enemy, also outside its view, until his head is within
+    ON_ENEMY_DEGREES of the crosshair. When he dies or goes behind something, or the bot dies, before that, it is not
+    known how long it would have taken: it has not ended.
+    """
+    times = run['time'].astype(np.float64)
+    yaw = run['enemyYaw'].astype(np.float64) * YAW_SCALE
+    pitch = run['enemyPitch'].astype(np.float64) * PITCH_SCALE
+    distance = run['enemyDistance'].astype(np.float64) * DISTANCE_SCALE
+    off = np.hypot(yaw, pitch)
+    # How far he went as the bot sees it, from each row to the next: the record does not name him, and when he dies
+    # it goes on with another in sight.
+    seconds = np.diff(times)
+    aside = turned(np.diff(yaw) + run['yawRate'][:-1] * seconds)
+    way = np.hypot(np.diff(distance), np.radians(aside) * np.minimum(distance[:-1], distance[1:]))
+    lost = np.append((run['enemyVisible'][1:] <= 0.0) | (way > SAME_ENEMY_SPEED * seconds), True)
+    whole, last_part = [], []
+    for begin, _ in first_sights(run):
+        if not LEAST_TURN_DEGREES <= off[begin] <= MOST_TURN_DEGREES:
+            continue
+        followed = slice(begin, begin + int(np.argmax(lost[begin:])) + 1)
+        near, on_enemy = (first_within(times[followed], yaw[followed], pitch[followed], degrees)
+                          for degrees in (LEAST_TURN_DEGREES, ON_ENEMY_DEGREES))
+        ended = on_enemy is not None
+        stop = on_enemy if ended else float(times[followed][-1])
+        whole.append(Followed(stop - float(times[begin]), ended))
+        if near is not None:
+            last_part.append(Followed(stop - near, ended))
+    return whole, last_part
+
+
+def mean_seconds(followed):
+    """The mean time until the end of what was followed, none counting for more than LONGEST_SECONDS.
+
+    One that was lost counts among those under way for as long as it was followed, and after that is taken to have
+    gone on as they did (Kaplan and Meier's estimate). Leaving it out would let those count that were quick
+    enough to end, and a slow bot look fast.
+    """
+    under_way, share, mean, last = len(followed), 1.0, 0.0, 0.0
+    for seconds, ended in sorted(followed, key=lambda each: (each[0], not each[1])):
+        if seconds > LONGEST_SECONDS:
+            break
+        if ended:
+            mean += share * (seconds - last)
+            share *= 1.0 - 1.0 / under_way
+            last = seconds
+        under_way -= 1
+    return mean + share * (LONGEST_SECONDS - last)
 
 
 def play_values(rows):
@@ -293,12 +417,21 @@ def play_values(rows):
     rows = detect.after_start(rows)
     alive = len(rows) * detect.PLAY_SPACING
     runs = detect.runs(rows)
-    shots = [seconds for run in runs for seconds in first_shots(run)]
+    waits = [wait for run in runs for wait in first_shots(run)]
+    shots = [wait.seconds for wait in waits if wait.ended]
+    whole, last_part = [], []
+    for run in runs:
+        of_run, last_part_of_run = turns_onto_enemies(run)
+        whole += of_run
+        last_part += last_part_of_run
     return {
         'standing': (int((rows['speed'] < STANDING_SPEED).sum()), len(rows)),
         'walked': (float(rows['speed'].astype(np.float64).sum()) * detect.PLAY_SPACING, alive / SECONDS_PER_MINUTE),
         'spins': (sum(map(spins, runs)), alive / SECONDS_PER_HOUR),
         'first_shot': (statistics.median(shots), 1) if shots else (0.0, 0),
+        'shot_or_lost': (mean_seconds(waits), 1) if waits else (0.0, 0),
+        'aimed': (mean_seconds(whole), 1) if whole else (0.0, 0),
+        'turn_rate': (LEAST_TURN_DEGREES - ON_ENEMY_DEGREES, mean_seconds(last_part)) if last_part else (0.0, 0),
     }
 
 
@@ -343,6 +476,20 @@ def check_record(path, map_name, counts, game_seconds):
     return rows
 
 
+def plays_bbots(game):
+    """Whether bbots were asked for, in any case, as the game takes it."""
+    return game['settings'].get('bot_type', '').lower() == 'bbot'
+
+
+def check_bbots(counts):
+    """ValueError if bbots did not play as asked: a game module may not know them, or not take a skill line."""
+    if counts['refused']:
+        raise ValueError(f'a skill was refused: {counts["refused"][0]}')
+    without = [name for side, name in SIDE_NAMES.items() if not counts['skills'][side]]
+    if without:
+        raise ValueError(f'its log tells no skill of its {" and ".join(without)}: they were no bbots')
+
+
 def read_game_file(folder, name):
     """What run wrote of a finished game."""
     try:
@@ -366,6 +513,9 @@ def read_game(folder, name, zbot):
     counts = read_log((folder / f'{name}.log').read_text(encoding='utf-8', errors='replace'))
     if not counts['rounds']:
         raise ValueError('no round began')
+    bbots = plays_bbots(game)
+    if bbots:
+        check_bbots(counts)
     values = log_values(counts, game)
     if not zbot:
         if not counts['lived']:
@@ -382,7 +532,8 @@ def read_game(folder, name, zbot):
         values.update(play_values(check_record(folder / f'{name}.bbplay', map_name, counts, played)))
     rows = [row for row in ROWS if row.key in values and map_name.startswith(row.maps) and (row.zbot or not zbot)]
     return {'name': name, 'map': map_name, 'setup': {key: game[key] for key in SETUP_KEYS},
-            'values': {row.key: list(values[row.key]) for row in rows}}
+            'values': {row.key: list(values[row.key]) for row in rows},
+            **({'skills': {side: sorted(shown) for side, shown in counts['skills'].items()}} if bbots else {})}
 
 
 def game_names(folder):
@@ -655,8 +806,8 @@ def read_report(folder, zbot):
     return report
 
 
-def make_report(folder, people, zbot, log):
-    """Reads and scores every game of a folder; what cannot count is named in the report instead."""
+def read_games(folder, zbot, log):
+    """The games of a folder that count, and why the others do not."""
     finished, unfinished = game_names(folder)
     left_out = [{'game': name, 'why': NOT_FINISHED} for name in unfinished]
     games = []
@@ -669,7 +820,12 @@ def make_report(folder, people, zbot, log):
         log(f'{left["game"]}: left out: {left["why"]}')
     if not games:
         raise ValueError(f'{folder}: no game that counts')
+    return games, left_out
 
+
+def make_report(folder, people, zbot, log):
+    """Reads and scores every game of a folder; what cannot count is named in the report instead."""
+    games, left_out = read_games(folder, zbot, log)
     unscored = []
     if not zbot:
         scored = {}
@@ -719,6 +875,113 @@ def report_command(arguments, log):
     write_json(folder / REPORT_FILE, report)
     print(comparison_text(report, against) if against else table_text(report))
     print('\n'.join(notes(report, against)))
+
+
+# Two levels against each other
+
+
+# Which level the CTs play, and which the terrorists.
+LEVEL_SETTINGS = ('bot_difficulty', 'bot_difficulty_t')
+LEVEL_SIDES = ('kills_ct', 'kills_t')
+
+
+def levels_of(game):
+    """The levels of a game's CTs and terrorists. ValueError unless its settings say both."""
+    settings = game['setup']['settings']
+    if not plays_bbots(game['setup']):
+        raise ValueError(f'{game["name"]} was not played with bot_type bbot: only bbots have a level for each side')
+    for setting in LEVEL_SETTINGS:
+        if not re.fullmatch('[0-3]', settings.get(setting, '')):
+            raise ValueError(f'{game["name"]} was not played with {setting} at 0, 1, 2 or 3')
+    return tuple(int(settings[setting]) for setting in LEVEL_SETTINGS)
+
+
+def differing_parts(games):
+    """The names of the settings and files that were not the same in all these games, but for the levels.
+
+    The commits are those of the tool and the engine: the files' checksums tell what played.
+    """
+    setups = [{**{key: game['setup'][key] for key in ('minutes', 'timescale')}, **game['setup']['settings'],
+               **game['setup']['files']} for game in games]
+    differs = []
+    for key in dict.fromkeys(key for setup in setups for key in setup if key not in LEVEL_SETTINGS):
+        values = {str(setup.get(key, NOT_SET)) for setup in setups}
+        if key in LATER_FILES or key.startswith(MAP_FILES):
+            values.discard(NOT_SET)
+        if len(values) > 1:
+            differs.append(key)
+    return differs
+
+
+def levels_that_changed_sides(first, second):
+    """The levels of the CTs and terrorists of the first games. ValueError unless they changed sides in the second
+    games, nothing else changed, and the bots played differently."""
+    levels = {levels_of(game) for game in first}
+    if len(levels) > 1 or {levels_of(game)[::-1] for game in second} != levels:
+        raise ValueError('the levels did not change sides from the one folder to the other')
+    only, = levels
+    if only[0] == only[1]:
+        raise ValueError('one level alone played on both sides')
+    differs = differing_parts(first + second)
+    if differs:
+        raise ValueError(f'the games differ in more than the sides of the levels: {", ".join(differs)}')
+    # What the bots of each level had by the log. A bot has the same variation in every game, so where both sides
+    # play one level, what a bot shows on one side in one game it shows on the other in another.
+    played = {level: set() for level in only}
+    for game in first + second:
+        for level, side in zip(levels_of(game), SIDE_NAMES):
+            played[level].update(game['skills'][side])
+    both = sorted(set.intersection(*played.values()))
+    if both:
+        raise ValueError(f'the levels are not those asked for: both levels played with {both[0]}')
+    return only
+
+
+def share_command(arguments, log):
+    """Prints the share of all kills that the lower of two levels had in two sets of games, changing sides."""
+    folders = [Path(folder) for folder in arguments.folders]
+    sets, lines = [], []
+    for folder in folders:
+        if not folder.is_dir():
+            raise ValueError(f'{folder}: no such folder')
+        games, left_out = read_games(folder, False, log)
+        lines += [f'left out: {folder.name}/{left["game"]}: {left["why"]}' for left in left_out]
+        maps = {}
+        for game in games:
+            maps.setdefault(game['map'], []).append(game)
+        sets.append(maps)
+    names = map_order(set(sets[0]) & set(sets[1]))
+    if not names:
+        raise ValueError('the two sets have no map in common')
+    for name in map_order({*sets[0], *sets[1]}):
+        # With more games on one side, the better side of a map would count for the level that had it.
+        count = min(len(maps.get(name, [])) for maps in sets)
+        for folder, maps in zip(folders, sets):
+            lines += [f'not counted: {folder.name}/{game["name"]}: the other folder has fewer games of its map'
+                      for game in maps.get(name, [])[count:]]
+            maps[name] = maps.get(name, [])[:count]
+    levels = levels_that_changed_sides(*([game for name in names for game in maps[name]] for maps in sets))
+    lower, higher = sorted(levels)
+    # The lower level's side in the first folder is the higher one's in the second.
+    lower_sides = [LEVEL_SIDES[levels.index(level)] for level in (lower, higher)]
+    # The (kills of the lower level, all kills) of each game, by its side and map.
+    kills = {side: {name: [(game['values'][side][0], sum(game['values'][each][0] for each in LEVEL_SIDES))
+                           for game in maps[name]] for name in names}
+             for side, maps in zip(lower_sides, sets)}
+
+    print(f'bot_difficulty {lower} against {higher}, changing sides')
+    counts = [2 * len(sets[0][name]) for name in names]
+    print(f'{"":{LABEL_WIDTH}}' + ''.join(f'{text:>{CELL_WIDTH}}' for text in ['all maps', *names]))
+    print(f'{"games":{LABEL_WIDTH}}' + ''.join(f'{count:>{CELL_WIDTH}}' for count in [sum(counts), *counts]))
+    for label, sides in ((f'kills of level {lower}', LEVEL_SIDES), ('  as terrorists', ('kills_t',)),
+                         ('  as CTs', ('kills_ct',))):
+        row = Row('share', label, 1, 100.0, '%')
+        cells = [shown(row, ratio([kills[side][name] for side in sides for name in each]))
+                 for each in (names, *([name] for name in names))]
+        print(f'{label:{LABEL_WIDTH}}' + ''.join(f'{cell:>{CELL_WIDTH}}' for cell in cells))
+    lines.append(f'+-: two standard errors, from the spread between games; ? with fewer than {LEAST_GAMES} of a side '
+                 'on a map')
+    print('\n' + '\n'.join(lines))
 
 
 # Playing games
@@ -1116,8 +1379,11 @@ def main(argv=None):
     report.add_argument('--against', help='folder of games to compare with, which has a report')
     report.add_argument('--people', help='the people of each map (people.json)')
     report.add_argument('--zbot', action='store_true', help='games of ZBot: only what a server\'s own log tells')
+    share = commands.add_parser('share', help='print the share of kills of the lower of two levels')
+    share.add_argument('folders', nargs=2, metavar='folder',
+                       help='folder of games; in the other one the levels play on the other sides')
     arguments = parser.parse_args(argv)
-    if np is None and arguments.command == 'report':
+    if np is None and arguments.command != 'run':
         print('error: numpy is not installed', file=sys.stderr)
         return 1
 
@@ -1125,7 +1391,7 @@ def main(argv=None):
         print(f'{time.strftime("%H:%M:%S")} {message}', file=sys.stderr, flush=True)
 
     try:
-        (run_command if arguments.command == 'run' else report_command)(arguments, log)
+        {'run': run_command, 'report': report_command, 'share': share_command}[arguments.command](arguments, log)
     except KeyboardInterrupt:
         print('stopped', file=sys.stderr)
         return 1

@@ -1482,7 +1482,9 @@ played in any round after the first, and one whose play record does not cover it
 server does not tell when it fails to write a record, so the record must begin and end
 within 30 s of the game and hold at least 80 % of the seconds that the log says bots
 lived; whole ones hold 96 to 99 %. It must also hold as many bots as the `round` lines
-tell of. A map without people gets every row but the detector's. The report goes to
+tell of. Of games with `bot_type bbot` those do not count whose log tells no
+[skill](#skill) for one of the sides, as with a game module that knows no bbots, or says
+that a skill line was refused and the built-in values apply. A map without people gets every row but the detector's. The report goes to
 `report.json` in the folder of games, which `--against` reads of the other folder;
 nothing else there changes. Keep every `.bbplay`: when the people change, both folders
 have to be reported on again, and `--against` refuses reports with other people. While
@@ -1502,6 +1504,9 @@ analysis runs at a time; a killed one leaves that folder behind.
 | Units walked a living minute | the mean speed over the ground |
 | Spins a bot-hour | turns of 360 degrees or more one way within 1 s |
 | First sight to first shot | the median time from an enemy coming into view, after 0.5 s without one, to the first attack while one stays in view; a mean over games |
+| First shot, lost ones too | the mean time from the same first sight to the first attack, counting also enemies who leave the view before one, [as for turns](#turns-onto-enemies) |
+| First sight to within 2 deg | the mean time from the same first sight until his head is within 2° of the crosshair, [for turns of 10 to 45°](#turns-onto-enemies) |
+| Turn onto an enemy | the mean speed over the last of those turns, from 10 to 2° off |
 
 Rounds are the `Round_Start` lines. Rows from the play record leave out a game's first
 10 s, as the detector does. Learned bots cover about 4 per cent less ground than their
@@ -1524,11 +1529,11 @@ count, and each row of the mean says:
   its limit by no more than chance could make it; the spread of hostage touches
   is over a third of the baseline's touches, so more games are needed; or a row without a
   limit changed by more than its spread. Those rows are kills, rounds won, standing,
-  distance, spins and the first shot.
+  distance, spins, the two of the first shot and the two of turns onto enemies.
 
 Only `ok` meets the design's limit. `unclear` does not pass: it asks for more games.
 
-The table judges 18 rows at two standard errors, so in each report about one passes its
+The table judges 21 rows at two standard errors, so in each report about one passes its
 spread by chance and may say `unclear` or `worse` for nothing.
 Read the detector's rows against the baseline, not against 0.5: one person alone
 scores as high as today's bots do. The scores of de_dust2 stand beside the mean,
@@ -1539,6 +1544,101 @@ For ZBot's own play run with `--set bot_brain=0`, and report with `--zbot` in pl
 refused only when it is unfinished or shorter than asked, and a row is `worse` when it
 changed by more than its spread either way. ZBot plays at its easiest then, as the tool
 leaves `bot_difficulty` at 0; `--set bot_brain=0 bot_difficulty=3` has it play at Expert.
+
+A report made before a row was added lacks it, and `--against` refuses it: report on that
+folder again. The games themselves stay as they are, and so do the other rows.
+
+#### Turns onto enemies
+
+Two rows tell how quickly a bot brings its crosshair onto an enemy. They are there for the
+[skill](#skill) of bbots: from Expert to Easy the time must rise and the rate fall. The
+time holds `reaction` and `settle`. The rate is mostly `settle`, but a long reaction lowers
+it too: by a tenth in the made-up fights below, by a quarter or more where enemies are soon
+lost. To see what `settle` does, compare with the same skill line at `settle 0.1`.
+
+- **Which turns count:** those onto an enemy who comes into view after 0.5 s without one, as
+  for the first shot, 10 to 45° off the crosshair, up and down included. Nearer is hardly a
+  turn, and from further off `settle` does not act. A game on a bomb map has about 130. The
+  angle is to his head, where the policy aims.
+- **When a turn ends:** at 2° off. From one row of the record to the next, 43 ms later, the
+  view is taken to go straight and evenly, so a turn ends between two rows if the view
+  comes within 2° there, also when it swings past him and both rows lie further off. The
+  10° at which the rate begins are found in the same way.
+- **Turns that are not finished:** nearly four in ten. The enemy goes behind something or dies, the
+  bot dies, or another enemy takes his place in the record, which does not name him: that is
+  one who would have had to pass the bot at more than 800 units/s. Such a turn counts as
+  under way for as long as it was followed, and from then on is taken to go on as those did
+  that were still followed (Kaplan and Meier's estimate). Left out, it would make a slow bot
+  look fast, since only its quick turns would remain.
+- **The mean** counts no turn for more than 1 s, as few are followed for so long. A median
+  would not do: at Easy fewer than half the turns may end.
+- **The rate** is 8° over the mean time from 10 to 2° off, with turns not finished and long
+  ones counted in the same way. All turns start at the same angle that way, and the reaction
+  is over when most get there. A turn that never came within 10° does not count.
+
+The angle at first sight matters little: in run A of the [baseline](#the-baseline) turns from
+10 to 20° took 0.33 s, those from 30 to 45° 0.40 s, and to the left and to the right 0.37 s.
+In made-up fights with that baseline's policy, in an empty room without a game, the levels'
+[built-in lines](#skill) gave the following, once with enemies who stayed in sight and once with
+enemies who were lost at random, after 0.4 s on average:
+
+| Level | To within 2°, s | the same, enemies soon lost | Turn, degrees/s | the same, enemies soon lost |
+|---|---|---|---|---|
+| Expert | 0.31 | 0.31 | 45.2 | 45.8 |
+| Hard | 0.47 | 0.47 | 35.9 | 36.3 |
+| Normal | 0.67 | 0.67 | 27.0 | 26.4 |
+| Easy | 0.89 | 0.90 | 17.8 | 18.4 |
+| `reaction 0.3` alone | 0.70 | 0.72 | 39.6 | 32.9 |
+| `settle 0.3` alone | 0.60 | 0.63 | 19.8 | 19.8 |
+
+The first shot has two rows. "First sight to first shot" leaves out the enemies who leave the
+view before one, a third of all in run A, so there a slow bot looks faster than it is. "First
+shot, lost ones too" has the same first sights and counts those as turns that are not
+finished, for as long as the enemy stays in view, and no wait for more than 1 s. Judge levels
+by this one. It is a mean with a limit, the other a median, so the two are not to be compared
+with each other: the same bots have 0.284 s in the one and 0.127 s in the other. In the made-up
+fights, with enemies who stayed and with enemies soon lost, in seconds:
+
+| Level | Lost ones too | the same, enemies soon lost | First sight to first shot | the same, enemies soon lost |
+|---|---|---|---|---|
+| Expert | 0.19 | 0.20 | 0.17 | 0.17 |
+| Hard | 0.29 | 0.30 | 0.30 | 0.25 |
+| Normal | 0.41 | 0.44 | 0.39 | 0.39 |
+| Easy | 0.57 | 0.59 | 0.55 | 0.47 |
+
+#### Two levels against each other
+
+`bot_difficulty_t` gives the terrorists [another level](#zbot-or-bbot). As one side of a map is
+better than the other, the levels play two sets of games and change sides in the second:
+
+```sh
+python3 tools/botbrain_measure.py run --server build/measure-server --games 4 \
+    --maps de_dust2 de_inferno de_nuke de_train --out ~/BotBrainData/measure/easy-t \
+    --set bot_type=bbot bot_difficulty=1 bot_difficulty_t=0
+python3 tools/botbrain_measure.py run --server build/measure-server --games 4 \
+    --maps de_dust2 de_inferno de_nuke de_train --out ~/BotBrainData/measure/easy-ct \
+    --set bot_type=bbot bot_difficulty=0 bot_difficulty_t=1
+python3 tools/botbrain_measure.py share ~/BotBrainData/measure/easy-t ~/BotBrainData/measure/easy-ct
+```
+
+`share` prints the lower level's kills in both sets over all kills in both, for all maps and
+for each, with two standard errors from the spread between games, and its share on each side.
+It takes the levels from the settings the games were played with, so the order of the folders
+does not matter. It counts the games that `report` would, on each map equally many of each
+side, and names the others: one whose log tells no skill for a side, or of a refused skill
+line, does not count. It refuses sets
+
+- in which the levels did not change sides;
+- in which any other setting or file differs between any two games. The commit may differ, a
+  map's files are compared between the games of that map, and a game without the checksum of
+  `game_init.cfg` or `BotProfile.db` passes;
+- in which bots of both levels had the same skill by the log, as when the game module does not
+  know `bot_difficulty_t`. With `vary` too, a bot varies alike in every game.
+
+It does not check that the skill in the log is the one that the lines ask for.
+
+Four games a side on each of four maps tell the share to within about 2 points, one game to
+within about 4.5: so much did it vary in the baseline's games, where both sides were alike.
 
 #### The baseline
 
@@ -1600,6 +1700,9 @@ Means over the maps, the hostages' rows over cs_italy alone:
 | Units walked a living minute | 7925 ± 79 | 7930 ± 96 | +5 ± 124 | | |
 | Spins a bot-hour | 2.66 ± 0.89 | 2.36 ± 0.54 | -0.30 ± 1.04 | | |
 | First sight to first shot, s | 0.127 ± 0.006 | 0.116 ± 0.007 | -0.011 ± 0.009 | | |
+| First shot, lost ones too, s | 0.284 ± 0.013 | 0.267 ± 0.012 | -0.017 ± 0.018 | | |
+| First sight to within 2 deg, s | 0.367 ± 0.014 | 0.358 ± 0.019 | -0.009 ± 0.024 | | |
+| Turn onto an enemy, deg/s | 40.1 ± 2.0 | 40.9 ± 2.3 | +0.8 ± 3.1 | | |
 
 The detector's rows cover de_dust2, de_inferno and de_nuke, as there are no people of
 de_train in the list. Movement alone scores 0.679, 0.718 and 0.689 there in run A, turning
