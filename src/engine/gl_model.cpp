@@ -1698,6 +1698,8 @@ bool Mod_LoadTextures(lump_t* l) {
     }
 
     if (!l->filelen) {
+        // The model may take the place of a map that had textures.
+        loadmodel->numtextures = 0;
         loadmodel->textures = NULL;
         return true;
     }

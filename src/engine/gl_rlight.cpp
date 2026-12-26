@@ -4,6 +4,7 @@
 #include "gl_model.h"
 #include "mathlib.h"
 #include "render.h"
+#include "../common/legacy_float_to_int.h"
 
 #include <cmath>
 
@@ -296,19 +297,17 @@ colorVec RecursiveLightPoint( mnode_t* node, vec_t* start, vec_t* end )
 
 		tex = surf->texinfo;
 
-		s = (int)( DotProduct( mid, tex->vecs[0] ) + tex->vecs[0][3] );
-		if ( s < surf->texturemins[0] )
+		// A projection too large for an integer is outside every face, and so is one far past the end of this face.
+		s = CseLegacyTruncateFloatToInt( DotProduct( mid, tex->vecs[0] ) + tex->vecs[0][3] );
+		if ( s < surf->texturemins[0] || s > surf->texturemins[0] + surf->extents[0] )
 			continue;
 
-		t = (int)( DotProduct( mid, tex->vecs[1] ) + tex->vecs[1][3] );
-		if ( t < surf->texturemins[1] )
+		t = CseLegacyTruncateFloatToInt( DotProduct( mid, tex->vecs[1] ) + tex->vecs[1][3] );
+		if ( t < surf->texturemins[1] || t > surf->texturemins[1] + surf->extents[1] )
 			continue;
 
 		ds = s - surf->texturemins[0];
 		dt = t - surf->texturemins[1];
-
-		if ( ds > surf->extents[0] || dt > surf->extents[1] )
-			continue;
 
 		if ( !surf->samples )
 			return c;

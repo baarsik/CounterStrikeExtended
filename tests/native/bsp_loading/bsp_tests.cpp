@@ -9,6 +9,7 @@
 #include "brush_model_loading.h"
 #include "loader_fixture.h"
 #include "fat_fixture.h"
+#include "player_trace_fixture.h"
 #endif
 // The dedicated engine has no renderer, so only the hardware loader traces light.
 #if !defined(BSP_LOADING_BASELINE) && !defined(CSE_DEDICATED_ENGINE)
@@ -272,6 +273,32 @@ static void MissingAnimationFrames() {
     }
 }
 
+// A plane this steep puts both ends of a move at an infinite distance, which leaves no place where the move meets it.
+// The move must still end.
+static void EndlessPlaneStopsMove() {
+    constexpr float Steep = 1.0e38f;
+    Fixture fixture = Triangle();
+    auto plane = fixture.Get<dplane_t>(LUMP_PLANES);
+    plane.normal[0] = Steep;
+    plane.normal[1] = Steep;
+    plane.normal[2] = Steep;
+    plane.type = PLANE_ANYZ;
+    fixture.Set(LUMP_PLANES, plane);
+    dclipnode_t clip{};
+    clip.children[0] = CONTENTS_SOLID;
+    clip.children[1] = CONTENTS_EMPTY;
+    // A hull of a single node blocks nothing.
+    fixture.Lump<dclipnode_t>(LUMP_CLIPNODES, {clip, clip});
+    assert(Accepted(fixture));
+    hull_t& hull = loadmodel->hulls[1];
+    vec3_t start{-64.0f, -64.0f, -64.0f};
+    vec3_t end{64.0f, 64.0f, 64.0f};
+    pmtrace_t trace{};
+    trace.fraction = 1.0f;
+    trace.allsolid = TRUE;
+    assert(!PM_RecursiveHullCheck(&hull, hull.firstclipnode, 0.0f, 1.0f, start, end, &trace));
+}
+
 // A standalone .bsp model must keep its first submodel and leave the map's "*N" inline models alone.
 static void InlineModelOwnership() {
     Fixture fixture = Triangle();
@@ -486,6 +513,44 @@ static void UnstyledLightSpans() {
 }
 
 #if !defined(BSP_LOADING_BASELINE) && !defined(CSE_DEDICATED_ENGINE)
+// The loader keeps the count of textures and the textures themselves together, also when the model takes the place of a
+// map that had textures: the start of a map walks that many.
+static void NoTexturesAfterAnotherMap() {
+    constexpr int TexturesOfTheOtherMap = 5;
+    Fixture fixture = Triangle();
+    fixture.Lump<byte>(LUMP_TEXTURES, {});
+    std::memset(mod_known, 0, sizeof(mod_known));
+    loadmodel = &mod_known[0];
+    loadmodel->numtextures = TexturesOfTheOtherMap;
+    assert(Mod_LoadBrushModel(loadmodel, fixture.bytes.data(), static_cast<int>(fixture.bytes.size())));
+    assert(!mod_known[0].textures);
+    assert(mod_known[0].numtextures == 0);
+}
+
+// A face can lie on a line where a huge texture vector is still zero. A trace that meets its plane beside that line has
+// no light sample there.
+static void HugeTextureVectorHasNoLightBesideFace() {
+    constexpr float HugeScale = 1.0e12f;
+    // The largest float below the end of the integers.
+    constexpr float LargestWholeNumber = 2147483520.0f;
+    constexpr float TextureOffset = -1024.0f;
+    for (const float scale : {HugeScale, LargestWholeNumber}) {
+        Fixture fixture = Triangle();
+        fixture.Lump<dvertex_t>(LUMP_VERTEXES, {{{0, 0, 0}}, {{0, 8, 0}}, {{0, 16, 0}}});
+        auto texture = fixture.Get<texinfo_t>(LUMP_TEXINFO);
+        texture.vecs[0][0] = scale;
+        texture.vecs[0][3] = TextureOffset;
+        fixture.Set(LUMP_TEXINFO, texture);
+        assert(Accepted(fixture));
+        cl.worldmodel = loadmodel;
+        vec3_t start{1.0f, 8.0f, 16.0f};
+        vec3_t end{1.0f, 8.0f, -16.0f};
+        const colorVec color = RecursiveLightPoint(loadmodel->nodes, start, end);
+        assert(color.r == 0 && color.g == 0 && color.b == 0);
+    }
+    cl.worldmodel = nullptr;
+}
+
 static void UnstyledFaceBlocksLightTrace() {
     constexpr byte NoLightStyles = 255;
     constexpr int NormalLightScale = 256;
@@ -567,11 +632,14 @@ int main(int argc, char** argv) {
     UnstyledLightSpans();
 #if !defined(BSP_LOADING_BASELINE)
     TreeDepth();
+    EndlessPlaneStopsMove();
     InlineModelOwnership();
     UnusableWads();
     MissingAnimationFrames();
 #if !defined(CSE_DEDICATED_ENGINE)
     UnusableWadsReturnToMenu();
+    NoTexturesAfterAnotherMap();
+    HugeTextureVectorHasNoLightBesideFace();
     UnstyledFaceBlocksLightTrace();
 #endif
     model_t model{};

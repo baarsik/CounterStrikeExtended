@@ -326,6 +326,20 @@ const TestCase kCases[] = {
             fixture.At<short>(fixture.skin) = 30000;
         });
     }},
+    {"repair inside the textures", [] {
+        // The size of a texture is checked before the repairs. A body part in its place has the model offset where the
+        // texture has its height, and the repair of that offset would let the upload read far behind the file.
+        StudioFixture fixture;
+        fixture.Header().bodypartindex = fixture.texture;
+        Rejected(fixture);
+    }},
+    {"triangles inside the textures", [] {
+        // The loader replaces the pixel offset by the number of the texture, which would be another triangle command.
+        StudioFixture fixture;
+        fixture.At<mstudiomesh_t>(fixture.mesh).triindex =
+            fixture.texture + static_cast<int>(offsetof(mstudiotexture_t, index)) + 2;
+        Rejected(fixture);
+    }},
     {"repairs that undo each other", [] {
         // The body part table lies on the bone names, so a repaired base would end a name again.
         StudioFixture fixture;
@@ -341,6 +355,17 @@ const TestCase kCases[] = {
         fixture.Header().name[60] = STUDIO_X;
         Repaired(fixture);
         assert(LoadedAt<mstudioseqdesc_t>(Loaded().seqindex).numframes == 0);
+    }},
+    {"no sequences and a group file", [] {
+        // The readers use the first sequence even though the model does not count it.
+        StudioFixture fixture;
+        fixture.Header().numseq = 0;
+        mstudioseqdesc_t& sequence = fixture.At<mstudioseqdesc_t>(fixture.sequence);
+        sequence.seqgroup = 1;
+        sequence.animindex = 1 << 20;
+        files["fixture01.mdl"] = fixture.bytes;
+        Repaired(fixture);
+        assert(LoadedAt<mstudioseqdesc_t>(Loaded().seqindex).seqgroup == 0);
     }},
     {"sequence group file", [] {
         StudioFixture fixture;
@@ -392,6 +417,17 @@ const TestCase kCases[] = {
         files["fixture01.mdl"].resize(80);
         LoadAndExercise(fixture.bytes);
         assert(LoadedAt<mstudioseqdesc_t>(Loaded().seqindex).seqgroup == 0);
+    }},
+    {"bounds of an endless sequence", [] {
+        // The size of a model comes from the unchecked file, and a server can ask a client for it.
+        StudioFixture fixture;
+        vec3_t mins;
+        vec3_t maxs;
+        assert(R_StudioComputeBounds(fixture.bytes.data(), static_cast<int>(fixture.bytes.size()), mins, maxs));
+        mstudioseqdesc_t& sequence = fixture.At<mstudioseqdesc_t>(fixture.sequence);
+        sequence.numframes = INT_MAX;
+        fixture.At<mstudioanim_t>(fixture.animation).offset[0] = 0;
+        assert(!R_StudioComputeBounds(fixture.bytes.data(), static_cast<int>(fixture.bytes.size()), mins, maxs));
     }},
     {"trace frame", [] {
         StudioFixture fixture;

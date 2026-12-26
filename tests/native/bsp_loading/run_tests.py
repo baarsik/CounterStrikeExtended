@@ -19,7 +19,7 @@ entries = json.loads((options.build / 'compile_commands.json').read_text())
 
 
 def function(text, name):
-    match = re.search(r'(?m)^(?:\[\[noreturn\]\] )?(?:static )?(?:void|int|bool|byte\*|colorVec) ' + name +
+    match = re.search(r'(?m)^(?:\[\[noreturn\]\] )?(?:static )?(?:void|int|bool|qboolean|byte\*|colorVec) ' + name +
                       r'\([^)]*\)\s*\{', text)
     masked = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
                     lambda item: ' ' * len(item.group()), text)
@@ -45,6 +45,9 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('dedicated', 'model.cpp')]:
         (output / 'reject_textures.inc').write_text(function(owner, 'Mod_RejectTextures'))
         light_owner = (root / 'src/engine/gl_rlight.cpp').read_text()
         (output / 'light_trace.inc').write_text(function(light_owner, 'RecursiveLightPoint'))
+    movement = (root / 'src/engine/pmovetst.cpp').read_text()
+    trace_functions = ['PM_HullPointContents', 'PM_RecursiveHullCheck']
+    (output / 'player_trace.inc').write_text('\n\n'.join(function(movement, name) for name in trace_functions))
     server = (root / 'src/engine/sv_main.cpp').read_text()
     fat_functions = ['SV_FatPVS', 'SV_FatPAS']
     (output / 'fat_visibility.inc').write_text('\n\n'.join(function(server, name) for name in fat_functions))

@@ -169,11 +169,23 @@ private:
             count <= (bytes - offset) / static_cast<std::int64_t>(elementBytes);
     }
 
+    // The loader checks the size of each texture before this class runs and stores the number of each texture after it.
+    // A table in the same place would change the size with a repair, or be changed by the number.
+    void Touch(std::int64_t offset, std::int64_t bytes) const {
+        const std::int64_t textures = header_.textureindex;
+        const std::int64_t end = textures + header_.numtextures * static_cast<std::int64_t>(sizeof(mstudiotexture_t));
+        if (textures != 0 && header_.numtextures > 0 && offset < end && offset + bytes > textures) {
+            overlapsTextures_ = true;
+        }
+    }
+
     // Copies, because nothing in the format guarantees alignment. The caller has checked the range.
     template<class T>
     T Load(std::int64_t offset, std::int64_t index = 0) const {
+        const std::int64_t position = offset + index * static_cast<std::int64_t>(sizeof(T));
+        Touch(position, sizeof(T));
         T value;
-        std::memcpy(&value, data_ + offset + index * static_cast<std::int64_t>(sizeof(T)), sizeof(T));
+        std::memcpy(&value, data_ + position, sizeof(T));
         return value;
     }
 
@@ -220,8 +232,10 @@ private:
     bool Pass() {
         steps_ = 0;
         header_ = Load<studiohdr_t>(0);
+        overlapsTextures_ = false;
         const bool valid = HeaderName() && Controllers() && Bones() &&
-            Hitboxes() && Attachments() && SequenceGroups() && Sequences() && Transitions() && Textures() && Bodies();
+            Hitboxes() && Attachments() && SequenceGroups() && Sequences() && Transitions() && Textures() && Bodies() &&
+            (!overlapsTextures_ || Reject("table inside the textures"));
         if (valid && repairing_) {
             std::memcpy(header_.name, data_ + offsetof(studiohdr_t, name), sizeof(header_.name));
             Store(0, 0, header_);
@@ -260,6 +274,11 @@ private:
 
     // Terminates a fixed-size string in the file.
     bool Text(std::int64_t offset, std::size_t bytes) {
+        Touch(offset, static_cast<std::int64_t>(bytes));
+        return Terminate(offset, bytes);
+    }
+
+    bool Terminate(std::int64_t offset, std::size_t bytes) {
         if (std::memchr(data_ + offset, '\0', bytes)) {
             return true;
         }
@@ -462,13 +481,17 @@ private:
         if (InFile(length_, header_.seqindex, 1, sizeof(mstudioseqdesc_t))) {
             const char* reason = reason_;
             const bool repairing = repairing_;
+            const bool overlapsTextures = overlapsTextures_;
             repairing_ = false;
-            const bool usable = Sequence(header_.seqindex);
+            // No sequence that is counted refers to a group file, so nothing checks the file this one would play from.
+            const bool usable = Sequence(header_.seqindex) &&
+                (header_.numbones == 0 || Load<mstudioseqdesc_t>(header_.seqindex).seqgroup == 0);
             repairing_ = repairing;
             if (usable) {
                 return true;
             }
             failed_ = false;
+            overlapsTextures_ = overlapsTextures;
             reason_ = reason;
         }
         if (!Repair("no usable sequence")) {
@@ -590,6 +613,9 @@ private:
             if (!Spend(1) || !InFile(bytes, offset, kSpanHeaderValues, sizeof(mstudioanimvalue_t))) {
                 return false;
             }
+            if (data == data_) {
+                Touch(offset, sizeof(mstudioanimvalue_t));
+            }
             mstudioanimvalue_t span;
             std::memcpy(&span, data + offset, sizeof(span));
             const int valid = span.num.valid;
@@ -653,7 +679,7 @@ private:
         }
         for (int i = 0; i < header_.numtextures; ++i) {
             const std::int64_t offset = header_.textureindex + i * static_cast<std::int64_t>(sizeof(mstudiotexture_t));
-            if (!Text(offset + static_cast<std::int64_t>(offsetof(mstudiotexture_t, name)),
+            if (!Terminate(offset + static_cast<std::int64_t>(offsetof(mstudiotexture_t, name)),
                 sizeof(mstudiotexture_t::name))) {
                 return false;
             }
@@ -764,6 +790,7 @@ private:
     }
 
     bool BoneBytes(int offset, int count) {
+        Touch(offset, count);
         for (int i = 0; i < count; ++i) {
             if (IsTransformBone(data_[static_cast<std::int64_t>(offset) + i])) {
                 continue;
@@ -877,6 +904,7 @@ private:
     bool needsTail_ = false;
     bool groupsChanged_ = false;
     bool texturesUsable_ = true;
+    mutable bool overlapsTextures_ = false;
 };
 
 } // namespace studio
