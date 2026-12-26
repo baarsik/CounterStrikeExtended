@@ -13,6 +13,7 @@
 #include <utility>
 #if defined(CSE_SHORTCUT_LIFECYCLE_TEST)
 #include "VGui1NativeRuntime.h"
+#include "native_gameui_retirement.h"
 #include <pthread.h>
 #endif
 namespace cse {
@@ -41,6 +42,9 @@ cvar_t m_rawinput{};
 bool s_bCursorVisible = false;
 unsigned mouseCode = 0;
 cse::FractionalMotion s_wheelMotion;
+#if defined(CSE_SHORTCUT_LIFECYCLE_TEST)
+constexpr int DLL_INACTIVE = 0;
+#endif
 constexpr int DLL_ACTIVE = 1;
 constexpr int kEngineActive = 1;
 int VGuiWrap2_IsGameUIVisible() {
@@ -173,13 +177,17 @@ struct Engine {
     int GetQuitting() {
         return quitting;
     }
+    // Records what Sys_InitGame has started, also when host initialization then fails.
     bool Load(bool, char *, char *) {
+        m_nDLLState = DLL_ACTIVE;
+        cse::nativeGameInit.sysInitialized = true;
+        cse::nativeGameInit.memoryAllocated = true;
+        cse::nativeGameInit.hostAttempted = true;
+        cse::nativeGameInit.clientMouseActivated = engineLoadSuccess;
         return engineLoadSuccess;
     }
-    void Unload() {
-        CHECK(!shortcuts);
-        ++engineUnloads;
-    }
+    bool TryUnload();
+    int m_nDLLState = DLL_INACTIVE;
     void Frame() {
         ++gameFrames;
     }
