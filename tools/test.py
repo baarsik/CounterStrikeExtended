@@ -351,7 +351,8 @@ def suite_environment(settings, suite, inputs, work):
     if settings.platform == "windows":
         # Windows looks for the game's DLLs, such as SDL, beside the test program and then here.
         runtime = settings.build / "runtime" / settings.configuration
-        environment["PATH"] = os.pathsep.join([str(runtime), environment.get("PATH", "")])
+        path = next((name for name in environment if name.upper() == "PATH"), "PATH")
+        environment[path] = os.pathsep.join([str(runtime), environment.get(path, "")])
     for name, value in suite.env.items():
         if value is None:
             environment.pop(name, None)
