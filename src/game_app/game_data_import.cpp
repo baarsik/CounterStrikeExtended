@@ -107,6 +107,13 @@ void RemoveTree(const std::filesystem::path& path) {
     std::filesystem::remove_all(path, ignored);
 }
 
+// An import replaces only what an earlier import created.
+bool IsReplaceable(const std::filesystem::path& gameData) {
+    std::error_code problem;
+    return !std::filesystem::exists(gameData, problem) || std::filesystem::exists(gameData / ReceiptName, problem)
+        || std::filesystem::is_empty(gameData, problem);
+}
+
 void RemoveLeftovers(const std::filesystem::path& storage) {
     std::error_code problem;
     std::vector<std::filesystem::path> leftovers;
@@ -147,6 +154,12 @@ public:
                                  : "Unable to write to " + storage.u8string() + ": " + platform::Describe(lock.Problem());
             return lock.Busy() ? ImportResult::Busy : ImportResult::Failed;
         }
+        const auto destination = storage / GameDataFolder;
+        if (!IsReplaceable(destination)) {
+            error_ = "The folder " + destination.u8string() + " has files that Counter-Strike Extended did not import. "
+                "Move them to another place.";
+            return ImportResult::Failed;
+        }
         RemoveLeftovers(storage);
         if (!ListFiles(source, files_, error_)) {
             return ImportResult::Failed;
@@ -159,7 +172,7 @@ public:
         const auto temporary = storage / (TemporaryPrefix + identifier);
         ImportResult result = Fill(source, temporary);
         if (result == ImportResult::Done) {
-            result = Publish(temporary, storage / GameDataFolder, storage / (PreviousPrefix + identifier));
+            result = Publish(temporary, destination, storage / (PreviousPrefix + identifier));
         }
         RemoveTree(temporary);
         return result;

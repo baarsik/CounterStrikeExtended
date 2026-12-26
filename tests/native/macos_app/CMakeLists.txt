@@ -35,8 +35,10 @@ add_test(NAME macos-app-game-data COMMAND game_data_tests "${CMAKE_CURRENT_BINAR
 add_test(NAME macos-app-no-space COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/no_space.sh"
   "$<TARGET_FILE:game_data_tests>" "${CMAKE_CURRENT_BINARY_DIR}/fixtures/space")
 add_executable(launch_checks_tests "${common_tests}/launch_checks_tests.cpp" "${shared}/launch_checks.cpp"
-  "${shared}/steam_status.cpp")
-add_test(NAME macos-app-launch-checks COMMAND launch_checks_tests)
+  "${shared}/steam_status.cpp" "${shared}/game_data_import.cpp" "${shared}/steam_library.cpp"
+  "${app}/game_data_receipt.mm" "${app}/import_platform.mm")
+target_link_libraries(launch_checks_tests PRIVATE "-framework Foundation")
+add_test(NAME macos-app-launch-checks COMMAND launch_checks_tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures/launch")
 add_executable(setup_window_tests setup_window_tests.mm "${app}/setup_window.mm" "${shared}/game_data_import.cpp"
   "${app}/game_data_receipt.mm" "${app}/import_platform.mm" "${shared}/steam_library.cpp")
 target_link_libraries(setup_window_tests PRIVATE "-framework AppKit")

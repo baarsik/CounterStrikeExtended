@@ -32,11 +32,7 @@ int Fail(const std::wstring& message) {
 
 // The game reads paths through the ANSI functions. Empty when it cannot use this one.
 std::wstring GamePath(const std::filesystem::path& path) {
-    const std::string text = cse::windows_path::AnsiPath(path.wstring());
-    std::wstring wide(text.size(), L'\0');
-    const int length = static_cast<int>(text.size());
-    MultiByteToWideChar(CP_ACP, 0, text.data(), length, wide.data(), length);
-    return wide;
+    return cse::windows_path::FromCodePage(cse::windows_path::AnsiPath(path.wstring()), CP_ACP);
 }
 
 void OpenAddress(const char* address) {
@@ -154,9 +150,14 @@ int Run(const AppPaths& paths) {
         [paths, line] { return QuerySteamSeparately(paths.entry, line.arguments); },
         IsSteamInstalled,
         [paths] { return CheckGameData(paths.gameData); },
-    }, SteamDirectory(), cse::game_data::Directory() != nullptr);
+    }, SteamDirectory, cse::game_data::Directory() != nullptr);
+    const bool importAgain = line.option == ImportAgainOption;
     SetupServices services;
-    services.check = [launch](bool full) { return launch->Snapshot(launch->FindProblem(full)); };
+    services.check = [launch, importAgain](bool full) {
+        const Problem problem = launch->FindProblem(full);
+        // An ordinary launch does not wait for the drive with the Steam copy.
+        return problem == Problem::None && !importAgain ? SetupSnapshot{} : launch->Snapshot(problem);
+    };
     services.import = [paths](const SteamCopy& copy, const std::string& sourceType,
                           const std::function<bool(const ImportProgress&)>& keepGoing, std::string& problem) {
         return ImportGameData({copy.root, paths.root, sourceType, copy.buildId, AppVersion(paths.root)}, keepGoing,
@@ -165,7 +166,7 @@ int Run(const AppPaths& paths) {
     services.open = OpenAddress;
     services.chooseFolder = ChooseFolder;
     services.destination = paths.gameData;
-    if (!SetupWindow(services, line.option == ImportAgainOption).Run()) {
+    if (!SetupWindow(services, importAgain).Run()) {
         return EXIT_SUCCESS;
     }
     return StartGame(folders, line.arguments, line.tail);

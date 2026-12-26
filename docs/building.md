@@ -192,7 +192,7 @@ The MSVC libraries come from the compiler that made the build; `--compiler-libra
 another folder.
 
 The installer needs no administrator. It suggests `%LOCALAPPDATA%\Programs`, and any folder on
-any drive can be chosen, except one that holds the original game, or one whose name the game cannot
+any drive can be chosen, except one that already has other files, or one whose name the game cannot
 use: it opens files through the ANSI functions, so letters outside the system's code page need a
 short (8.3) name, which Windows often does not create on other drives. The imported game files go into
 the same folder, so they are on the drive the player chose. An update replaces `runtime/`, so keep

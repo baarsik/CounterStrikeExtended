@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
             [paths, values] { return QuerySteamSeparately(paths.entry, values); },
             IsSteamInstalled,
             [paths] { return CheckGameData(paths.gameData); },
-        }, SteamDirectory(), cse::game_data::Directory() != nullptr);
+        }, SteamDirectory, cse::game_data::Directory() != nullptr);
         NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
         const std::string appVersion = version ? version.UTF8String : "";
 

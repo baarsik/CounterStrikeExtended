@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <utility>
 
 namespace cse::game_app {
@@ -21,7 +22,8 @@ struct SetupSnapshot {
 // The launch checks, for repeated use while a window is open.
 class LaunchState {
 public:
-    LaunchState(LaunchProbes probes, std::filesystem::path steamDirectory, bool gameDataPreset)
+    // The Steam directory is asked for each time, because Steam can be installed while the window is open.
+    LaunchState(LaunchProbes probes, std::function<std::filesystem::path()> steamDirectory, bool gameDataPreset)
         : probes_(std::move(probes)), steamDirectory_(std::move(steamDirectory)), gameDataPreset_(gameDataPreset) {}
 
     // A full check also asks Steam again when it already confirmed the license.
@@ -38,7 +40,7 @@ public:
     SetupSnapshot Snapshot(Problem problem) const {
         SetupSnapshot snapshot;
         snapshot.problem = problem;
-        snapshot.copy = FindSteamCopy(steamDirectory_);
+        snapshot.copy = FindSteamCopy(steamDirectory_());
         if (snapshot.copy.state == CopyState::Installed) {
             snapshot.importBytes = ImportSize(snapshot.copy.root);
         }
@@ -65,7 +67,7 @@ private:
     }
 
     LaunchProbes probes_;
-    std::filesystem::path steamDirectory_;
+    std::function<std::filesystem::path()> steamDirectory_;
     bool gameDataPreset_;
     std::atomic<bool> intact_{false};
     std::atomic<bool> licensed_{false};

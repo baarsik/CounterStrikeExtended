@@ -31,6 +31,15 @@ inline bool ConvertExactly(const std::wstring& text, UINT codePage, std::string&
     return WideCharToMultiByte(codePage, flags, text.c_str(), length, &converted[0], bytes, nullptr, nullptr) == bytes;
 }
 
+inline std::wstring FromCodePage(const std::string& text, UINT codePage) {
+    const int bytes = static_cast<int>(text.size());
+    // One byte is never more than one UTF-16 unit, but a character can take several bytes.
+    std::wstring wide(text.size(), L'\0');
+    const int length = text.empty() ? 0 : MultiByteToWideChar(codePage, 0, text.c_str(), bytes, &wide[0], bytes);
+    wide.resize(static_cast<std::size_t>(length));
+    return wide;
+}
+
 // The path for the ANSI functions, or an empty string when an existing path has
 // neither an exact spelling nor a short name.
 inline std::string AnsiPath(const std::wstring& path) {

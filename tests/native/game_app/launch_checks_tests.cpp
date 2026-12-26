@@ -1,4 +1,5 @@
 #include "launch_checks.h"
+#include "launch_state.h"
 #include "test_support.h"
 
 using namespace cse::game_app;
@@ -65,9 +66,24 @@ void TestGames() {
     Require(RequiredApps("valve") == halfLife, "Half-Life needs both licenses");
 }
 
+// Steam and the game can be installed while the window is open.
+void TestLaterInstallation(const std::filesystem::path& root) {
+    std::filesystem::path steam;
+    LaunchState state({[] { return true; }, [] { return SteamStatus::Ready; }, [&] { return !steam.empty(); },
+        [] { return GameDataState::Missing; }}, [&] { return steam; }, false);
+    Require(state.Snapshot(state.FindProblem(true)).copy.state == CopyState::SteamMissing, "no Steam yet");
+    steam = root;
+    WriteGameFolder(root / "steamapps/common/Half-Life");
+    WriteFile(root / "steamapps/appmanifest_10.acf",
+        "\"AppState\"\n{\n\"StateFlags\" \"4\"\n\"installdir\" \"Half-Life\"\n}\n");
+    const SetupSnapshot snapshot = state.Snapshot(state.FindProblem(true));
+    Require(snapshot.copy.state == CopyState::Installed && snapshot.importBytes > 0, "Steam installed later");
+}
+
 } // namespace
 
-int main() {
+int main(int, char** argv) {
+    TestLaterInstallation(PrepareRoot(argv[1]));
     TestProblems();
     TestOrder();
     TestGames();

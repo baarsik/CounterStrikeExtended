@@ -91,6 +91,11 @@ void TestAnsiPath(const fs::path& root) {
     std::string converted;
     Require(!cse::windows_path::ConvertExactly(L"\u30b2\u30fc\u30e0", 1252, converted), "missing letters are noticed");
     Require(cse::windows_path::ConvertExactly(L"\u30b2", CP_UTF8, converted) && converted == u8"\u30b2", "UTF-8");
+    constexpr UINT Japanese = 932;
+    Require(cse::windows_path::ConvertExactly(L"C:\\\u30b2\\x", Japanese, converted) && converted.size() == 7
+        && cse::windows_path::FromCodePage(converted, Japanese) == L"C:\\\u30b2\\x", "two bytes per letter");
+    Require(cse::windows_path::FromCodePage(u8"\u30b2 \u0142", CP_UTF8) == L"\u30b2 \u0142"
+        && cse::windows_path::FromCodePage("", CP_ACP).empty(), "UTF-8 back to UTF-16");
     const auto folder = root / L"\u30b2\u30fc\u30e0";
     fs::create_directories(folder);
     const std::string path = cse::windows_path::AnsiPath(folder.wstring());

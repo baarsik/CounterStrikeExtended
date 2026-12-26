@@ -142,6 +142,10 @@ void TestInterruptions(const fs::path& root) {
     }
     Require(CheckGameData(fixture.gameData) == GameDataState::Valid && fixture.Leftovers() == 0,
         "failures keep earlier data");
+    fs::remove(fixture.gameData / ReceiptName);
+    Require(fixture.Import() == ImportResult::Failed && fs::exists(fixture.gameData / "cstrike/cstrike.wad"),
+        "files of others are never replaced");
+    std::printf("files of others: %s\n", fixture.error.c_str());
     fixture.source = fixture.gameData;
     Require(fixture.Import() == ImportResult::SourceInvalid, "imported data is not a source");
 }

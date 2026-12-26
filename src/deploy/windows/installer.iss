@@ -30,6 +30,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
+; NextButtonClick checks an existing folder.
+DirExistsWarning=no
 ; Room for the files that the first start copies from Steam.
 ExtraDiskSpaceRequired=943718400
 RestartApplications=no
@@ -62,10 +64,21 @@ begin
   Result := FileExists(AddBackslash(Folder) + 'files.txt') and FileExists(AddBackslash(Folder) + '{#AppProgram}');
 end;
 
-function HoldsOriginalGame(Folder: String): Boolean;
+function IsEmptyFolder(Folder: String): Boolean;
+var
+  Entry: TFindRec;
 begin
-  Folder := AddBackslash(Folder);
-  Result := FileExists(Folder + 'hl.exe') or DirExists(Folder + 'valve') or DirExists(Folder + 'cstrike');
+  Result := True;
+  if FindFirst(AddBackslash(Folder) + '*', Entry) then begin
+    try
+      repeat
+        if (Entry.Name <> '.') and (Entry.Name <> '..') then
+          Result := False;
+      until not Result or not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
 end;
 
 function InCodePage(Text: String): Boolean;
@@ -94,9 +107,10 @@ var
 begin
   Problem := '';
   if CurPageID = wpSelectDir then begin
-    if HoldsOriginalGame(WizardDirValue) then
-      Problem := 'This folder holds a copy of Half-Life or Counter-Strike. Choose another folder. ' +
-        '{#AppName} copies what it needs from Steam and leaves the original as it is.'
+    { Updates and the uninstaller delete what is in the folder. }
+    if not IsEmptyFolder(WizardDirValue) and not HoldsThisApp(WizardDirValue) then
+      Problem := 'This folder already has other files. Choose a new or empty folder. ' +
+        '{#AppName} copies what it needs from Steam and leaves the original game as it is.'
     else if not IsUsableByGame(WizardDirValue) then
       Problem := 'The game cannot run from this folder, because Windows does not support some letters of its name ' +
         'in older programs. Choose a folder with another name, such as C:\Games.';
@@ -144,6 +158,9 @@ begin
     Folder := ExpandConstant('{app}\');
     if FileExists(Folder + 'GameData\receipt.txt') then
       DelTree(Folder + 'GameData', True, True, True);
+    { Left by an import that was interrupted. }
+    DelTree(Folder + 'GameData.importing-*', False, True, True);
+    DelTree(Folder + 'GameData.previous-*', False, True, True);
     DeleteFile(Folder + 'GameData.lock');
   end;
 end;
