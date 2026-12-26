@@ -170,6 +170,9 @@ description.
   ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
 - The legs of a player who turns on the spot stop where the server poses them,
   at any frame rate ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
+- Faking packet loss no longer moves a player faster than normal on our server.
+  Movement lost to real packet loss is still made up for
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 - Players restricted by ReGameDLL plugins are no longer predicted into duck,
   jump or ladder movement and snapped back ([#63](https://github.com/baarsik/CounterStrikeExtended/pull/63)).
 - Zero-duration screen fades hold at full alpha, and interpolation handles short
@@ -197,6 +200,10 @@ description.
   server fades them below half opacity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
 - Voice chat keeps its volume and stops correctly when the server moves the view
   to another entity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
+- Muting a player no longer mutes others who share the same local network
+  address, on servers that send Steam IDs. Mutes saved for those players by older
+  versions have to be set again. The server also tells these players apart for
+  original clients ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 
 </details>
 
@@ -207,6 +214,15 @@ description.
   decompression is bounded ([#59](https://github.com/baarsik/CounterStrikeExtended/pull/59)).
 - Losing the network no longer closes the game with a fatal error. The client
   retries and times out as usual ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
+- The server sends updates at the `cl_updaterate` that a player asks for. The rate
+  used to drop to little more than half, depending on the server's tick rate
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+- A missing or damaged WAD file no longer closes the game. It returns to the menu
+  and names the file, and a damaged download is removed so that connecting again
+  downloads it. WAD files with several dots in their names load
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+- A missing model that a server requires no longer crashes the client
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 - HTTP downloads no longer leave the loading dialog stuck, leak failed requests,
   keep partial files or save HTML error pages as resources. Paths with spaces and
   paths longer than 128 bytes download correctly

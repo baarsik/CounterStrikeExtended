@@ -494,6 +494,56 @@ void Draw_MiptexTexture(cachewad_t* wad, byte* data) {
 
 #include "wads.inc"
 
+// What the lightmaps are built from and into.
+static int builtSurfaces;
+static int lightmap_textures[MAX_LIGHTMAPS] = {1};
+static qboolean lightmap_modified[MAX_LIGHTMAPS];
+static byte lightmaps[4 * MAX_LIGHTMAPS * BLOCK_WIDTH * BLOCK_HEIGHT];
+static int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+static int lightmap_bytes;
+static int lightmap_used;
+static qboolean wasUsingShaders;
+static mvertex_t* r_pcurrentvertbase;
+int gl_lightmap_format;
+int gl_texsort = 1;
+int r_framecount;
+model_t* currentmodel;
+// No lightmap block is filled here, so nothing is uploaded.
+void(APIENTRY* qglPixelStorei)(GLenum, GLint);
+void(APIENTRY* qglTexParameterf)(GLenum, GLenum, GLfloat);
+void(APIENTRY* qglTexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+#if !defined(TEXTURE1_SGIS)
+#define TEXTURE0_SGIS 0
+#define TEXTURE1_SGIS 1
+#endif
+
+namespace lightmap_build {
+namespace cse {
+namespace render {
+void ClearBackendSurfaceMeshes() {}
+}
+}
+void R_LoadShaders() {}
+qboolean R_UsingShaders() {
+    return 0;
+}
+GLuint GL_GenTexture() {
+    return 1;
+}
+void GL_SelectTexture(GLenum) {}
+model_t* CL_GetModelByIndex(int index) {
+    return cl.model_precache[index];
+}
+// As in the engine, whether a surface has light depends on the world.
+void GL_CreateSurfaceLightmap(msurface_t*) {
+    assert(cl.worldmodel);
+    ++builtSurfaces;
+}
+void BuildSurfaceDisplayList(msurface_t*) {}
+
+#include "lightmaps.inc"
+}
+
 namespace {
 
 constexpr int kTextureWidth = 16;
@@ -681,6 +731,27 @@ void SamePolygons() {
 }
 #endif
 
+// A connection that ends while models still load has a map in its precache, but no world yet.
+void LightmapsWithoutWorld() {
+    mtexinfo_t info{};
+    msurface_t surface{};
+    surface.texinfo = &info;
+    model_t map{};
+    std::strcpy(map.name, "maps/test.bsp");
+    map.surfaces = &surface;
+    map.numsurfaces = 1;
+    cl.model_precache[1] = &map;
+    builtSurfaces = 0;
+    cl.worldmodel = nullptr;
+    lightmap_build::GL_BuildLightmaps();
+    assert(builtSurfaces == 0);
+    cl.worldmodel = &map;
+    lightmap_build::GL_BuildLightmaps();
+    assert(builtSurfaces == 1);
+    cl.worldmodel = nullptr;
+    cl.model_precache[1] = nullptr;
+}
+
 struct TestCase {
     const char* name;
     void (*run)();
@@ -710,6 +781,7 @@ const TestCase kCases[] = {
     {"decal lump", DecalWadLump},
     {"decal directory", DecalWadDirectory},
     {"too many decal names", TooManyDecalNames},
+    {"lightmaps without a world", LightmapsWithoutWorld},
 #if defined(SURFACE_LIMITS_COMPARE)
     {"same polygons", SamePolygons},
 #endif

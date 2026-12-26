@@ -1530,7 +1530,9 @@ void Mod_LoadTextures(lump_t* l) {
         miptex_t* in = &input;
         if (r_wadtextures.value || !LittleLong(in->offsets[0])) {
             if (!wads_parsed) {
-                TEX_InitFromWad(wadpath);
+                if (!TEX_InitFromWad(wadpath)) {
+                    Sys_Error("Mod_LoadTextures: %s", TEX_GetError());
+                }
                 TEX_AddAnimatingTextures();
             }
 
@@ -1543,7 +1545,8 @@ void Mod_LoadTextures(lump_t* l) {
             wads_parsed = TRUE;
             if (wadBytes < 0 || !BrushModelLoading::Miptex(wadtexdata, static_cast<std::size_t>(wadBytes)) ||
                 !ModelLoading::Read<miptex_t>(wadtexdata).offsets[0]) {
-                Sys_Error("Mod_LoadTextures: invalid WAD texture in %s", loadmodel->name);
+                TEX_RejectLump(in->name);
+                Sys_Error("Mod_LoadTextures: %s", TEX_GetError());
                 return;
             }
             textureData = wadtexdata;
