@@ -3988,6 +3988,14 @@ void TestCalloutOut() {
     masked.memory.ClearNoticed(NobodyEntity);
     CHECK(calledOut(masked, true, false) == BitOf(EnemyEntity));
     CHECK(calledOut(masked, false, true) == BitOf(OtherEnemy));
+    // Nor what is said of those next to it in the game's list.
+    for (const int neighbour : { mateEntity - 1, mateEntity + 1 }) {
+        masked.memory.SetNoticed(neighbour, 0);
+        CHECK(calledOut(masked, false, true) == BitOf(OtherEnemy));
+        masked.memory.ClearNoticed(neighbour);
+        CHECK(calledOut(masked, false, true) == BitOf(OtherEnemy));
+    }
+
     masked.memory.ClearNoticed(mateEntity);
     CHECK(calledOut(masked, true, false) == BitOf(EnemyEntity));
     CHECK(calledOut(masked, false, true) == Both);
@@ -4207,6 +4215,24 @@ void TestCalloutHeard() {
         }
     }
 
+    // Heard in a short break of sight, it goes on where it was: noticed at once, or after
+    // the rest of the reaction, of which the first decision of each spell uses up nothing.
+    constexpr int ShortBreak = 12;    // 0.4 s
+    constexpr int Left = ReactionDecisions - (GlimpseDecisions - 1);
+    for (const bool wasNoticed : { false, true }) {
+        Watcher broken(world, Reaction);
+        const int seen = wasNoticed ? ReactionDecisions + 1 : GlimpseDecisions;
+        broken.DecisionsUnseen(SceneWith(EnemyInView), seen);
+        CHECK(SeesEnemy(broken.features) == wasNoticed);
+        for (int decision = 0; decision < ShortBreak; decision++) {
+            const std::vector<Callout> shot = { Heard(EnemyHidden, broken.time + broken.step) };
+            CHECK(!SeesEnemy(broken.See(SceneWith(EnemyHidden), &shot)));
+            CHECK(KnowsEnemy(broken.features));
+        }
+
+        CHECK(broken.DecisionsUnseen(SceneWith(EnemyInView)) == (wasNoticed ? 0 : Left));
+    }
+
     // Heard before the bot last saw it, it is where the bot saw it.
     Watcher watcher(world, Reaction);
     const float early = watcher.time;
@@ -4347,12 +4373,14 @@ void TestLookoutToldAgain() {
     constexpr float LookSeconds = 0.1f;
     constexpr float CheckSeconds = 3.0f;
     constexpr std::uint32_t One = BitOf(EnemyEntity);
-    constexpr std::uint32_t Two = One | BitOf(EnemyEntity + 1);
+    constexpr std::uint32_t Next = BitOf(EnemyEntity + 1);
+    constexpr std::uint32_t Two = One | Next;
     const struct {
         std::uint32_t before;
         std::uint32_t after;
         bool ends;
-    } Cases[] = { { 0, 0, false }, { One, One, false }, { Two, One, false }, { 0, One, true }, { One, Two, true } };
+    } Cases[] = { { 0, 0, false }, { One, One, false }, { Two, One, false }, { 0, One, true }, { One, Two, true },
+        { One, Next, true }, { Next, One, true } };
     for (const auto &told : Cases) {
         bb_route *route = nullptr;
         CHECK(bb_route_create(world, &route) == BB_OK);

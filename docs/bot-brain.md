@@ -674,17 +674,17 @@ adds these calls to ReGameDLL:
 | --- | --- |
 | `Bot_RegisterCVars` | `BotBrain_RegisterCVars` |
 | `CCSBotManager::ServerActivate` | `BotBrain_ServerActivate` creates the map's world and loads the model |
-| `CCSBotManager::MonitorBotCVars` | `BotBrain_Frame`, every 0.3 s before the game counts its bots, follows `bot_type`, reads the map again once it was learned and removes bbots that cannot play |
+| `CCSBotManager::MonitorBotCVars` | `BotBrain_Frame`, every 0.3 s before the game counts its bots, follows `bot_type`, reads the map again once it was learned, removes bbots that cannot play and, once no bot is left, ends the game's wait for one that learned the map |
 | `CCSBotManager::MaintainBotQuota`, `BotAddCommand` | `BotBrain_BotMayJoin` tells whether a bot may join, and why not; `BotBrain_EasiestProfiles` has a bbot join with ZBot's profiles for `bot_difficulty 0` |
-| `CCSBotManager::RestartRound` | `BotBrain_RoundRestart` tells whether the bots are of the wrong type now, and `BotBrain_KickBots` removes them. Before that every bot ends what it is saying, so that no speaker icon stays |
+| `CCSBotManager::RestartRound` | `BotBrain_RoundRestart` tells whether the bots are of the wrong type now, and `BotBrain_KickBots` removes them. Before that every bot ends what it is saying, so that no speaker icon stays. A bot that learns the map is left to finish |
 | `CBasePlayer::Radio`, `CCSBot::StartVoiceFeedback`, `EndVoiceFeedback` | `BotBrain_Silent` ends them at once for a bbot |
 | `CCSBot::OnEvent`, `BotChatterInterface::GetVerbosity` | `BotBrain_Silent` keeps a radio command from a bbot and `bot_chatter` from what bbots tell each other |
-| `CHalfLifeMultiplay::OnRoundFreezeEnd`, `CBotManager::OnEvent` | `BotBrain_Silent` leaves "Go go go" to a player who is no bbot, and keeps the tutor from explaining a radio message of a bbot |
+| `CHalfLifeMultiplay::OnRoundFreezeEnd`, `CBotManager::OnEvent` | `BotBrain_Silent` leaves "Go go go" to a player who is no bbot, after a bbot to one who lives, and keeps the tutor from explaining a radio message of a bbot |
 | `CCSBotManager::AnalysisCompleted`, `CCSBot::StartLearnProcess` | `BotBrain_MapLearned` hears that a bot has learned the map, or could not begin |
 | `CCSBotManager::ServerDeactivate` | `BotBrain_ServerDeactivate` destroys every brain, the world and the model |
 | `CBot::ExecuteCommand` | `BotBrain_ExecuteCommand` may replace ZBot's command |
 | `CBot::BotThink` | `BotBrain_SetsCommandRate` and `BotBrain_CommandDue` send learned bots' commands every 10 ms |
-| `BuyState::OnUpdate` | `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`, `BotBrain_PrimaryToBuy` and `BotBrain_PistolToBuy` choose the guns learned bots buy (see [Weapons](#weapons)) |
+| `BuyState::OnUpdate` | `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`, `BotBrain_PrimaryToBuy` and `BotBrain_PistolToBuy` choose the guns learned bots buy (see [Weapons](#weapons)). Where ZBot chooses, `BotBrain_EasiestProfiles` keeps `bot_difficulty` from a bbot's choice |
 | `CCSBot::OnTouchingWeapon` | `BotBrain_LimitsWeapons` and `BotBrain_TakesDropped` tell whether a learned bot swaps its primary for one on the ground |
 | `CCSBot::Update`, `CCSBot::FindMostDangerousThreat`, `CCSBot::Attack`, `AttackState::OnUpdate`, `HideState::OnUpdate` | `BotBrain_Overlooks` keeps ZBot from taking in an enemy that a bbot has not noticed (see [Skill](#skill)) |
 | `CBotManager::GetSmokeClouds` | new: tells the adapter where smoke hides players now |
@@ -833,17 +833,22 @@ hurrying), 22 of 43.
 | `bot_difficulty_t` | *(empty)* | The difficulty of terrorist bbots, where `bot_difficulty` then counts for the other team only. For matches of two levels |
 
 All bots in the game are of one type. While there are some, a new `bot_type` counts from
-the next round: they all leave, and bots of the other type fill `bot_quota` again. In a game
-without bots it counts at once, so `bot_type bbot; bot_add` adds a bbot. Career matches are
+the next round: they all leave, and bots of the other type fill `bot_quota` again. Where no
+round starts, as with bots on one team only or `round_infinite`, `sv_restart 1` starts one. In a
+game without bots a new type counts at once, so `bot_type bbot; bot_add` adds a bbot. While a
+bot learns the map the type stays as it is, until the first round after. Career matches are
 always ZBot's.
 
 A bbot needs the model of `bot_brain_model`, the map and its `.nav`, and never plays as ZBot
 instead. Where something is missing no bot joins, `bot_quota` stays as it is, and the console
-says once a map what is missing; on a listen server the host reads it in the chat too.
-Whoever types `bot_add` is told each time. Another `bot_brain_model` is tried at once. Where
+says what is missing, once a map and again each time the type changes to bbot; on a listen
+server the host reads it in the chat too, once in the game. Whoever types `bot_add` is told each
+time. Another `bot_brain_model` is tried at once, but a file replaced under the same name is
+read only when a map starts or the setting names another file. Where
 only the `.nav` is missing, one bot joins and learns the map, and the others follow when it is
 done. If that yields no file that can be read, as in a folder that cannot be written, the bot
-leaves, and none learns that map again before it is loaded anew.
+leaves, and no bbot learns that map again before it is loaded anew. Where somebody kicks the
+bot while it samples the map, the next one starts afresh.
 
 `bot_stop`, `bot_zombie` and `bot_freeze` hold bbots where they are: they press nothing and
 look where they looked. They join with ZBot's profiles for the lowest difficulty at every
@@ -2597,21 +2602,25 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   it.
 - Take `tests/native/botbrain` (the fixture, its C-header check and
   `nav_bench`), `tools/demo2snap`, `tools/navtool` and `tools/botbrain_*.py`
-  with their tests (`tools/tests/test_botbrain_*.py`). The fixture, which also
+  with their tests (`tools/tests/test_botbrain_*.py`, and `fake_hlds.py` beside them, the
+  server that `test_botbrain_measure.py` runs). The fixture, which also
   compiles `navtool`'s sources, and both tools find the library through
   `CSE_ROOT` and `Sources.cmake`, and include
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has four tests of the game side, `weapon_choice_tests`,
-  `fire_line_tests`, `turn_limit_tests` and `bot_watch_tests`, which compile
-  `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp` and
-  `bot_brain_watch.cpp` of `src/cstrike/regamedll`: leave them out with their lines in
-  the fixture's `CMakeLists.txt`.
+  the fixture has seven tests of the game side, `weapon_choice_tests`,
+  `fire_line_tests`, `turn_limit_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
+  `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
+  `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
+  `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
-  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, their hooks in `cse.patch`
-  (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`, `BotBrain_OnEvent`,
+  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bbot_type.*`, `bbot_skill.*`,
+  `bbot_sight.*`, the tests `tools/tests/test_bot_type.py` and `test_bbot_silence.py`, the hooks in
+  `cse.patch` (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`,
+  `BotBrain_OnEvent`, `BotBrain_Frame`, `BotBrain_BotMayJoin`, `BotBrain_RoundRestart`, `BotBrain_KickBots`,
+  `BotBrain_MapLearned`, `BotBrain_EasiestProfiles`, `BotBrain_Silent`,
   `BotBrain_CommandDue`, `BotBrain_SetsCommandRate`,
   `BotBrain_ExecuteCommand`, `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`,
   `BotBrain_PrimaryToBuy`, `BotBrain_PistolToBuy`, `BotBrain_TakesDropped`, `BotBrain_Overlooks`,

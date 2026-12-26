@@ -14,16 +14,17 @@ void BotBrain_ServerActivate();
 void BotBrain_ServerDeactivate();
 
 // Which bot plays, ZBot or bbot (bot_type), and whether it can. Every 0.3 s, before the
-// game counts its bots: follows the settings, reads the map again once it was learned, and
-// kicks bbots whose model or map is missing.
+// game counts its bots: follows the settings, reads the map again once it was learned,
+// kicks bbots whose model or map is missing, and in a game without bots ends the wait for
+// one that learned the map.
 void BotBrain_Frame();
 
 // Whether a bot may join, asked before the game counts bots or adds one; it says why not,
-// once a map, or each time to somebody who adds a bot by hand.
+// once a map and each time bbot is chosen, or always to somebody who adds a bot by hand.
 bool BotBrain_BotMayJoin(bool byHand = false);
 
 // Whether the bots in the game must go as a round starts, for bot_type says another
-// type than theirs. Then BotBrain_KickBots.
+// type than theirs; not while one learns the map. Then BotBrain_KickBots.
 bool BotBrain_RoundRestart();
 
 // Kicks every bot and leaves bot_quota alone. They are gone in the next frame.

@@ -471,7 +471,7 @@ index e68a77a..1a39924 100644
  	}
  
 diff --git a/regamedll/dlls/bot/cs_bot_manager.cpp b/regamedll/dlls/bot/cs_bot_manager.cpp
-index 16ad768..503ee46 100644
+index 16ad768..dc2d055 100644
 --- a/regamedll/dlls/bot/cs_bot_manager.cpp
 +++ b/regamedll/dlls/bot/cs_bot_manager.cpp
 @@ -27,6 +27,7 @@
@@ -500,7 +500,7 @@ index 16ad768..503ee46 100644
  	// make sure default voice bank is first
  	TheBotProfiles->FindVoiceBankIndex("BotChatter.db");
  
-@@ -116,6 +121,22 @@ void CCSBotManager::RestartRound()
+@@ -116,6 +121,24 @@ void CCSBotManager::RestartRound()
  	// extend
  	CBotManager::RestartRound();
  
@@ -511,7 +511,9 @@ index 16ad768..503ee46 100644
 +		CBasePlayer *pPlayer = UTIL_PlayerByIndex(i);
 +
 +		if (UTIL_IsValidPlayer(pPlayer) && pPlayer->IsBot())
++		{
 +			static_cast<CCSBot *>(pPlayer)->EndVoiceFeedback(NO_FORCE);
++		}
 +	}
 +
 +	// CSE: bot_type changed, so bots of the other type refill bot_quota
@@ -523,7 +525,7 @@ index 16ad768..503ee46 100644
  	SetLooseBomb(nullptr);
  	m_isBombPlanted = false;
  	m_earliestBombPlantTimestamp = gpGlobals->time + RANDOM_FLOAT(10.0f, 30.0f);
-@@ -237,6 +258,7 @@ void CCSBotManager::ServerActivate()
+@@ -237,6 +260,7 @@ void CCSBotManager::ServerActivate()
  	m_gameScenario = SCENARIO_DEATHMATCH;
  
  	LoadNavigationMap();
@@ -531,7 +533,7 @@ index 16ad768..503ee46 100644
  	RestartRound();
  
  	m_isLearningMap = false;
-@@ -314,6 +336,7 @@ void CCSBotManager::AddServerCommands()
+@@ -314,6 +338,7 @@ void CCSBotManager::AddServerCommands()
  void CCSBotManager::ServerDeactivate()
  {
  	m_bServerActive = false;
@@ -539,7 +541,7 @@ index 16ad768..503ee46 100644
  }
  
  void CCSBotManager::ClientDisconnect(CBasePlayer *pPlayer)
-@@ -788,6 +811,10 @@ BOOL CCSBotManager::ClientCommand(CBasePlayer *pPlayer, const char *pcmd)
+@@ -788,6 +813,10 @@ BOOL CCSBotManager::ClientCommand(CBasePlayer *pPlayer, const char *pcmd)
  // Process the "bot_add" console command
  bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
  {
@@ -550,7 +552,7 @@ index 16ad768..503ee46 100644
  	// dont allow bots to join if the Navigation Area is being generated
  	if (m_isLearningMap)
  		return false;
-@@ -815,7 +842,7 @@ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
+@@ -815,7 +844,7 @@ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
  		}
  
  		// try to add a bot by name
@@ -559,7 +561,7 @@ index 16ad768..503ee46 100644
  		if (!profile)
  		{
  			CONSOLE_ECHO("All bot profiles at this difficulty level are in use.\n");
-@@ -897,6 +924,10 @@ void CCSBotManager::MaintainBotQuota()
+@@ -897,6 +926,10 @@ void CCSBotManager::MaintainBotQuota()
  	if (!IS_DEDICATED_SERVER() && totalHumansInGame == 0)
  		return;
  
@@ -570,7 +572,7 @@ index 16ad768..503ee46 100644
  	int desiredBotCount = int(cv_bot_quota.value);
  	int occupiedBotSlots = UTIL_BotsInGame();
  
-@@ -1119,6 +1150,7 @@ void CCSBotManager::MonitorBotCVars()
+@@ -1119,6 +1152,7 @@ void CCSBotManager::MonitorBotCVars()
  		if (cv_bot_show_danger.value != 0.0f)
  			DrawDanger();
  
@@ -578,7 +580,7 @@ index 16ad768..503ee46 100644
  		MaintainBotQuota();
  		m_flNextCVarCheck = gpGlobals->time + 0.3f;
  	}
-@@ -1572,6 +1604,9 @@ void CCSBotManager::AnalysisCompleted()
+@@ -1572,6 +1606,9 @@ void CCSBotManager::AnalysisCompleted()
  		// Initiate a game restart in 3 seconds
  		CVAR_SET_FLOAT("sv_restart", 3);
  	}
@@ -588,7 +590,7 @@ index 16ad768..503ee46 100644
  }
  
  bool CCSBotManager::AddBot(const BotProfile *profile, BotProfileTeamType team)
-@@ -1730,6 +1765,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
+@@ -1730,6 +1767,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
  
  void CCSBotManager::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOther)
  {
@@ -598,14 +600,14 @@ index 16ad768..503ee46 100644
  	{
  	case EVENT_BOMB_PLANTED:
 diff --git a/regamedll/dlls/bot/cs_bot_manager.h b/regamedll/dlls/bot/cs_bot_manager.h
-index 6f3b0e6..a0729ef 100644
+index 6f3b0e6..4956132 100644
 --- a/regamedll/dlls/bot/cs_bot_manager.h
 +++ b/regamedll/dlls/bot/cs_bot_manager.h
 @@ -62,6 +62,7 @@ public:
  	void OnDestroyNavDataNotify(NavNotifyDestroyType navNotifyType, void *dead);
  	bool IsLearningMap() const { return m_isLearningMap; }
  	void SetLearningMapFlag() { m_isLearningMap = true; }
-+	void ClearLearningMapFlag() { m_isLearningMap = false; }				// CSE: the learner was kicked
++	void ClearLearningMapFlag() { m_isLearningMap = false; }				// CSE: the learner has left
  	bool IsAnalysisRequested() const { return m_isAnalysisRequested; }
  	void RequestAnalysis() { m_isAnalysisRequested = true; }
  	void AckAnalysisRequest() { m_isAnalysisRequested = false; }
@@ -825,7 +827,7 @@ index 23f7220..9f49076 100644
  	}
  
 diff --git a/regamedll/dlls/bot/states/cs_bot_buy.cpp b/regamedll/dlls/bot/states/cs_bot_buy.cpp
-index c34351f..dcb7094 100644
+index c34351f..b546889 100644
 --- a/regamedll/dlls/bot/states/cs_bot_buy.cpp
 +++ b/regamedll/dlls/bot/states/cs_bot_buy.cpp
 @@ -27,6 +27,7 @@
@@ -883,7 +885,17 @@ index c34351f..dcb7094 100644
  		{
  			if (m_buyShield)
  			{
-@@ -450,7 +462,8 @@ void BuyState::OnUpdate(CCSBot *me)
+@@ -413,7 +425,8 @@ void BuyState::OnUpdate(CCSBot *me)
+ 					int which;
+ 
+ 					// on hard difficulty levels, bots try to buy preferred weapons on the first pass
+-					if (m_retries == 0 && TheCSBots()->GetDifficultyLevel() >= BOT_HARD)
++					// CSE: but a bbot's difficulty is in its skill
++					if (m_retries == 0 && !BotBrain_EasiestProfiles() && TheCSBots()->GetDifficultyLevel() >= BOT_HARD)
+ 					{
+ 						// count up available preferred weapons
+ 						int prefCount = 0;
+@@ -450,7 +463,8 @@ void BuyState::OnUpdate(CCSBot *me)
  		}
  
  		// If we now have a weapon, or have tried for too long, we're done
@@ -893,7 +905,7 @@ index c34351f..dcb7094 100644
  		{
  			// primary ammo
  			if (me->m_bHasPrimary)
-@@ -470,6 +483,11 @@ void BuyState::OnUpdate(CCSBot *me)
+@@ -470,6 +484,11 @@ void BuyState::OnUpdate(CCSBot *me)
  			{
  				if (m_buyPistol)
  				{
@@ -1398,7 +1410,7 @@ index 5aae984..1685763 100644
  	float m_flDelay;
  	int m_iCount;
 diff --git a/regamedll/dlls/multiplay_gamerules.cpp b/regamedll/dlls/multiplay_gamerules.cpp
-index 3c7176e..b1865d9 100644
+index 3c7176e..bdb7153 100644
 --- a/regamedll/dlls/multiplay_gamerules.cpp
 +++ b/regamedll/dlls/multiplay_gamerules.cpp
 @@ -1,4 +1,14 @@
@@ -1462,23 +1474,40 @@ index 3c7176e..b1865d9 100644
  	}
  #endif
  
-@@ -2844,12 +2855,13 @@ void EXT_FUNC CHalfLifeMultiplay::OnRoundFreezeEnd()
+@@ -2825,6 +2836,17 @@ void EXT_FUNC CHalfLifeMultiplay::OnRoundFreezeEnd()
+ 	bool bCTPlayed = false;
+ 	bool bTPlayed = false;
+ 
++	// CSE: a silent bot does not say it, but the next of its team who speaks and lives. Without
++	// silent bots it is the first of the team, dead or not, as ever.
++	bool bCTSilent = false;
++	bool bTSilent = false;
++	const auto speaks = [](CBasePlayer *plr, bool &silentBefore)
++	{
++		const bool silent = BotBrain_Silent(plr);
++		silentBefore = silentBefore || silent;
++		return !silent && (plr->IsAlive() || !silentBefore);
++	};
++
+ 	if (TheCareerTasks)
+ 	{
+ 		TheCareerTasks->HandleEvent(EVENT_ROUND_START);
+@@ -2844,12 +2866,12 @@ void EXT_FUNC CHalfLifeMultiplay::OnRoundFreezeEnd()
  
  		if (plr->m_iJoiningState == JOINED)
  		{
 -			if (plr->m_iTeam == CT && !bCTPlayed)
-+			// CSE: a silent bot does not say it, so the first who speaks does
-+			if (plr->m_iTeam == CT && !bCTPlayed && !BotBrain_Silent(plr))
++			if (plr->m_iTeam == CT && !bCTPlayed && speaks(plr, bCTSilent))
  			{
  				plr->Radio(CT_sentence);
  				bCTPlayed = true;
  			}
 -			else if (plr->m_iTeam == TERRORIST && !bTPlayed)
-+			else if (plr->m_iTeam == TERRORIST && !bTPlayed && !BotBrain_Silent(plr))
++			else if (plr->m_iTeam == TERRORIST && !bTPlayed && speaks(plr, bTSilent))
  			{
  				plr->Radio(T_sentence);
  				bTPlayed = true;
-@@ -4692,7 +4704,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+@@ -4692,7 +4714,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
  				break;
  			}
  
@@ -1487,7 +1516,7 @@ index 3c7176e..b1865d9 100644
  			{
  				s++;
  				// skip oversized key chars till the slash or EOL
-@@ -4704,7 +4716,10 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+@@ -4704,7 +4726,10 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
  		}
  
  		*c = '\0';
@@ -1499,7 +1528,7 @@ index 3c7176e..b1865d9 100644
  
  		// Copy a value
  		c = value;
-@@ -4718,7 +4733,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+@@ -4718,7 +4743,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
  				break;
  			}
  
@@ -1508,7 +1537,7 @@ index 3c7176e..b1865d9 100644
  			{
  				s++;
  				// skip oversized value chars till the slash or EOL
-@@ -4815,13 +4830,16 @@ void CHalfLifeMultiplay::DisplayMaps(CBasePlayer *pPlayer, int iVote)
+@@ -4815,13 +4840,16 @@ void CHalfLifeMultiplay::DisplayMaps(CBasePlayer *pPlayer, int iVote)
  
  		if (pPlayer)
  		{

@@ -321,11 +321,14 @@ bool g_onlyNavMissing = false;
 // Learning this map has ended, well or not, and whether the map is still to be read again.
 bool g_learned = false;
 bool g_readAgain = false;
-// Where it was already said on this map why no bbot joins.
+// The game says that a bot learns the map, but none is at work: it found no place to
+// start from, or it was kicked.
+bool g_nobodyLearns = false;
+// Where it was already said why no bbot joins, since the map started or bbot was chosen.
 bool g_toldConsole = false;
 bool g_toldHost = false;
-// When BotBrain_KickBots last ran: in that frame its bots are still there.
-float g_kickTime = -1.0f;
+// BotBrain_KickBots ran and its bots may still be there.
+bool g_botsLeave = false;
 // A bbot's skill as of its last spawn, by entity index. Not in its BrainSlot: brains are
 // made after the spawn and again in mid-life.
 struct KeptSkill {
@@ -437,9 +440,11 @@ void LogSkill(CBot *bot, const bb_skill &skill) {
     BotBrainNav_Print(line);
 }
 
-// Whether BotBrain_KickBots ran in this frame. Its bots leave before the next one.
+// Whether bots that BotBrain_KickBots kicked are still there. They leave before the next
+// frame, or later where a "wait" holds back the host's commands. Nobody joins meanwhile.
 bool BotsLeave() {
-    return g_kickTime == gpGlobals->time;
+    g_botsLeave = g_botsLeave && UTIL_BotsInGame() > 0;
+    return g_botsLeave;
 }
 
 // A bbot spawned: what the settings say now is its skill until it spawns again.
@@ -3419,11 +3424,22 @@ BotType WantedType() {
     return career ? BotType::ZBot : wanted;
 }
 
+// Where the type was another one before and is bbot now, it is said anew why no bot joins:
+// otherwise all bots would vanish without a word the second time.
+void TellAgainAfter(BotType before) {
+    if (before != BotType::Bbot && PlaysBbot()) {
+        g_toldConsole = false;
+        g_toldHost = false;
+    }
+}
+
 // Brings the type of an empty game, the map and bbot's models up to date.
 void CatchUp() {
     const BotType wanted = WantedType();
     if (UTIL_BotsInGame() == 0) {
+        const BotType before = g_type.Current();
         g_type.Idle(wanted);
+        TellAgainAfter(before);
     }
 
     if (g_readAgain) {
@@ -3436,10 +3452,25 @@ void CatchUp() {
     }
 }
 
-// Whether a bot is at work on the map's .nav. The game goes on saying so when that ended
-// before it began, for want of a place to start.
+// Whether a bot is at work on the map's .nav, the first one or, where that failed, a
+// ZBot after it.
 bool LearnsMap() {
-    return !g_learned && TheCSBots() != nullptr && TheCSBots()->IsLearningMap();
+    return !g_nobodyLearns && TheCSBots() != nullptr && TheCSBots()->IsLearningMap();
+}
+
+// With no bot in the game nobody learns the map, whatever the game says, which would let no
+// bot join before the next map. What a learner left behind goes, or the next one would take
+// it for its own work and stop there. Areas stay: hostages may know them.
+void EndLearning() {
+    g_nobodyLearns = false;
+    if (TheCSBots() == nullptr || !TheCSBots()->IsLearningMap()) {
+        return;
+    }
+
+    TheCSBots()->ClearLearningMapFlag();
+    if (TheNavAreaList.empty()) {
+        DestroyNavigationMap();
+    }
 }
 
 cse::bbot::JoinInput JoinFacts() {
@@ -3451,8 +3482,8 @@ std::string WhyNot() {
     return cse::bbot::WhyNoBot(JoinFacts(), g_modelPath, STRING(gpGlobals->mapname));
 }
 
-// Says so in the console, and to the host of a listen server in the chat, once a map
-// each. The host has to be past the team menu, which hides the chat.
+// Says so in the console, and to the host of a listen server in the chat, once each. The
+// host has to be in the game: the menus before that cover the chat, and its lines go by.
 void TellWhyNot(const std::string &reason) {
     constexpr int HostIndex = 1;
     if (!g_toldConsole) {
@@ -3461,7 +3492,7 @@ void TellWhyNot(const std::string &reason) {
     }
 
     CBasePlayer *host = IS_DEDICATED_SERVER() || g_toldHost ? nullptr : UTIL_PlayerByIndex(HostIndex);
-    if (host != nullptr && UTIL_IsValidPlayer(host) && !host->IsBot() && host->m_iTeam != UNASSIGNED) {
+    if (host != nullptr && UTIL_IsValidPlayer(host) && !host->IsBot() && host->m_iJoiningState == JOINED) {
         g_toldHost = true;
         ClientPrint(host->pev, HUD_PRINTTALK, "%s\n", reason.c_str());
     }
@@ -3472,16 +3503,21 @@ void TellWhyNot(const std::string &reason) {
 void BotBrain_ServerActivate() {
     g_learned = false;
     g_readAgain = false;
+    g_nobodyLearns = false;
     g_toldConsole = false;
     g_toldHost = false;
-    g_kickTime = -1.0f;
+    g_botsLeave = false;
     ReadMap();
 }
 
 void BotBrain_Frame() {
     CatchUp();
-    if (!PlaysBbot() || UTIL_BotsInGame() == 0 || BotsLeave() || LearnsMap()
-        || (g_model != nullptr && g_worldHasMap)) {
+    if (UTIL_BotsInGame() == 0) {
+        EndLearning();
+        return;
+    }
+
+    if (!PlaysBbot() || BotsLeave() || LearnsMap() || (g_model != nullptr && g_worldHasMap)) {
         return;
     }
 
@@ -3495,7 +3531,7 @@ void BotBrain_Frame() {
 bool BotBrain_BotMayJoin(bool byHand) {
     CatchUp();
     // Those just kicked are still counted.
-    if (BotsLeave() && UTIL_BotsInGame() > 0) {
+    if (BotsLeave()) {
         return false;
     }
 
@@ -3516,12 +3552,15 @@ bool BotBrain_BotMayJoin(bool byHand) {
 }
 
 bool BotBrain_RoundRestart() {
-    // The game would wait for ever for a learner that left.
+    // Its work would be lost.
     if (LearnsMap()) {
         return false;
     }
 
-    return g_type.RoundStart(WantedType(), UTIL_BotsInGame() > 0);
+    const BotType before = g_type.Current();
+    const bool leave = g_type.RoundStart(WantedType(), UTIL_BotsInGame() > 0);
+    TellAgainAfter(before);
+    return leave;
 }
 
 void BotBrain_KickBots() {
@@ -3538,17 +3577,20 @@ void BotBrain_KickBots() {
         SERVER_COMMAND(command);
     }
 
-    // One that learned the map goes too, and the game must not wait for it.
+    // The round that starts spawns them once more: where the map has no .nav they would
+    // begin to learn it. BotBrain_Frame takes this back when they are gone.
     if (TheCSBots() != nullptr) {
-        TheCSBots()->ClearLearningMapFlag();
+        TheCSBots()->SetLearningMapFlag();
     }
 
-    g_kickTime = gpGlobals->time;
+    g_nobodyLearns = true;
+    g_botsLeave = true;
 }
 
 void BotBrain_MapLearned() {
     g_learned = true;
     g_readAgain = true;
+    g_nobodyLearns = TheCSBots() != nullptr && TheCSBots()->IsLearningMap();
 }
 
 bool BotBrain_EasiestProfiles() {
@@ -3556,7 +3598,7 @@ bool BotBrain_EasiestProfiles() {
 }
 
 bool BotBrain_Silent(CBasePlayer *player) {
-    // Bbots that leave for ZBots stay silent for the frame they still have.
+    // Bbots that leave for ZBots stay silent for as long as they are still there.
     return player != nullptr && player->IsBot() && (PlaysBbot() || BotsLeave());
 }
 

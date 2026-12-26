@@ -36,23 +36,136 @@ def body(source, signature):
     return words(function(source, signature).split('{', 1)[1])
 
 
+def patched_sources():
+    """ReGameDLL's sources as the build patches them, without comments, by their names under regamedll/."""
+    archive = subprocess.run(['git', '-C', str(SUBMODULE), 'archive', 'HEAD', *FOLDERS],
+                             capture_output=True, check=True).stdout
+    sources = {}
+    with tempfile.TemporaryDirectory(prefix='cse-patched-game-') as directory:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(directory)
+        included = ['--include=' + folder + '/*' for folder in FOLDERS]
+        subprocess.run(['git', 'apply', '--ignore-space-change', '--whitespace=nowarn', *included, str(PATCH)],
+                       cwd=directory, capture_output=True, check=True)
+        for path in Path(directory).rglob('*'):
+            if path.suffix in ('.cpp', '.h'):
+                name = path.relative_to(Path(directory) / 'regamedll').as_posix()
+                sources[name] = without_comments(path.read_text(encoding='latin-1'))
+    return sources
+
+
+def run_probe(test, *sources, include=ROOT):
+    """Compiles C++ sources, given as text or as paths, and runs them; the test fails with what they print. Returns
+    their output."""
+    def run(*arguments):
+        result = subprocess.run(arguments, text=True, capture_output=True)
+        test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    with tempfile.TemporaryDirectory(prefix='cse-bot-probe-') as directory:
+        path = Path(directory)
+        files = []
+        for index, source in enumerate(sources):
+            if isinstance(source, str):
+                file = path / f'probe{index}.cpp'
+                file.write_text(source, encoding='utf-8')
+            else:
+                file = source
+            files.append(str(file))
+        if sys.platform == 'win32':
+            executable = path / 'probe.exe'
+            run('cl', '/nologo', '/EHsc', '/std:c++17', '/I' + str(include), *files, '/Fe:' + str(executable),
+                '/Fo:' + str(path) + '\\')
+        else:
+            executable = path / 'probe'
+            run('c++', '-std=c++17', '-I', str(include), *files, '-o', str(executable))
+        return run(str(executable))
+
+
+# The players of a team as "Go go go" finds them, in their order: a person or ZBot (p), one that is dead (d) or has not
+# joined yet (n), and a silent bot, alive (b) or dead (x).
+GO_GO_GO = r'''
+#define REGAMEDLL_FIXES
+
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+
+enum { UNASSIGNED, TERRORIST, CT, SPECTATOR };
+enum { JOINED, PICKINGTEAM };
+
+struct CBasePlayer {
+    void Radio(const char *) { spoke++; }
+    bool IsAlive() const { return std::strchr("dx", kind) == nullptr; }
+    void ResetMaxSpeed() { free++; }
+    void SyncRoundTimer() {}
+
+    char kind = 'n';
+    int m_iTeam = UNASSIGNED;
+    int m_iJoiningState = PICKINGTEAM;
+    bool m_bCanShoot = false;
+    int spoke = 0;
+    int free = 0;
+};
+
+struct Globals {
+    int maxClients;
+};
+
+Globals g_globals;
+Globals *gpGlobals = &g_globals;
+CBasePlayer *g_players;
+
+CBasePlayer *UTIL_PlayerByIndex(int index) { return &g_players[index]; }
+bool UTIL_IsValidPlayer(const CBasePlayer *player) { return player != nullptr; }
+bool BotBrain_Silent(const CBasePlayer *player) { return std::strchr("bx", player->kind) != nullptr; }
+
+void RoundBegins() {
+    const char *CT_sentence = "";
+    const char *T_sentence = "";
+    LOOP
+}
+
+int main() {
+    const char *const Teams[] = { TEAMS };
+    for (const char *terrorists : Teams) {
+        for (const char *others : Teams) {
+            CBasePlayer players[33];
+            int count = 0;
+            for (const int team : { TERRORIST, CT }) {
+                for (const char *kind = team == TERRORIST ? terrorists : others; *kind != 0; kind++) {
+                    CBasePlayer &player = players[++count];
+                    player.kind = *kind;
+                    player.m_iTeam = team;
+                    player.m_iJoiningState = *kind == 'n' ? PICKINGTEAM : JOINED;
+                }
+            }
+
+            g_players = players;
+            g_globals.maxClients = count;
+            RoundBegins();
+            std::printf("%s,%s,", terrorists, others);
+            for (int index = 1; index <= count; index++) {
+                std::printf("%d", players[index].spoke);
+                if (players[index].free != (players[index].kind == 'n' ? 0 : 1)) {
+                    return 1;
+                }
+            }
+
+            std::printf("\n");
+        }
+    }
+
+    return 0;
+}
+'''
+
+
 @unittest.skipUnless((SUBMODULE / 'regamedll').is_dir(), 'needs the ReGameDLL submodule')
 class BbotSilenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        archive = subprocess.run(['git', '-C', str(SUBMODULE), 'archive', 'HEAD', *FOLDERS],
-                                 capture_output=True, check=True).stdout
-        cls.sources = {}
-        with tempfile.TemporaryDirectory(prefix='cse-bbot-silence-') as directory:
-            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-                tar.extractall(directory)
-            included = ['--include=' + folder + '/*' for folder in FOLDERS]
-            subprocess.run(['git', 'apply', '--ignore-space-change', '--whitespace=nowarn', *included, str(PATCH)],
-                           cwd=directory, capture_output=True, check=True)
-            for path in Path(directory).rglob('*'):
-                if path.suffix in ('.cpp', '.h'):
-                    name = path.relative_to(Path(directory) / 'regamedll').as_posix()
-                    cls.sources[name] = without_comments(path.read_text(encoding='latin-1'))
+        cls.sources = patched_sources()
 
     def lines_with(self, pattern, folders=''):
         """(file, line) of every line that matches, in files whose names begin with one of the folders."""
@@ -101,8 +214,11 @@ class BbotSilenceTests(unittest.TestCase):
 
     def test_round_restart_ends_speech_before_the_type_changes(self):
         restart = body(self.sources['dlls/bot/cs_bot_manager.cpp'], 'void CCSBotManager::RestartRound()')
+        # A person is no CCSBot.
         self.assertRegex(restart, r'for \(int i = 1; i <= gpGlobals->maxClients; i\+\+\) \{ '
-                                  r'[^}]*EndVoiceFeedback\(NO_FORCE\);')
+                                  r'CBasePlayer \*pPlayer = UTIL_PlayerByIndex\(i\); '
+                                  r'if \(UTIL_IsValidPlayer\(pPlayer\) && pPlayer->IsBot\(\)\) \{ '
+                                  r'static_cast<CCSBot \*>\(pPlayer\)->EndVoiceFeedback\(NO_FORCE\); \} \}')
         self.assertLess(restart.index('EndVoiceFeedback(NO_FORCE)'), restart.index('BotBrain_RoundRestart()'))
         self.assertLess(restart.index('BotBrain_RoundRestart()'), restart.index('BotBrain_KickBots()'))
 
@@ -114,13 +230,29 @@ class BbotSilenceTests(unittest.TestCase):
         self.assertEqual(uses, ['dlls/bot/cs_bot_chatter.h', 'dlls/bot/cs_bot_init.cpp'])
 
     def test_go_go_go_is_said_through_somebody_who_speaks(self):
-        rules = words(self.sources['dlls/multiplay_gamerules.cpp'])
-        for team, sentence in (('CT', 'CT_sentence'), ('TERRORIST', 'T_sentence')):
-            with self.subTest(team=team):
-                condition = re.search(r'if \(([^{}]*)\) \{ plr->Radio\(' + sentence + r'\);', rules)
-                self.assertIsNotNone(condition)
-                self.assertIn('plr->m_iTeam == ' + team, condition.group(1))
-                self.assertIn('!BotBrain_Silent(plr)', condition.group(1))
+        # Who says it, by place in the team; None: nobody, as far as the players hear it.
+        expected = {
+            # Without silent bots the game's own choice, though a dead person's radio stays silent.
+            'p': 0, 'pp': 0, 'dp': 0, 'np': 1, 'ddp': 0, 'n': None,
+            # With them the first that speaks, and after a silent one the first that lives.
+            'b': None, 'bb': None, 'bp': 1, 'pb': 0, 'bbp': 2, 'bdp': 2, 'xdp': 2, 'bdd': None, 'xp': 1,
+            'bnp': 2, 'dbp': 0, 'bdbp': 3,
+        }
+        loop = function(self.sources['dlls/multiplay_gamerules.cpp'],
+                        'void EXT_FUNC CHalfLifeMultiplay::OnRoundFreezeEnd()')
+        loop = loop[loop.index('bool bCTPlayed = false;'):loop.index('if (TheBots)')]
+        loop = re.sub(r'if \(TheCareerTasks\)\s*\{[^}]*\}', '', loop)
+        teams = ', '.join('"' + team + '"' for team in expected)
+        output = run_probe(self, GO_GO_GO.replace('LOOP', loop).replace('TEAMS', teams))
+        rows = [line.split(',') for line in output.splitlines()]
+        self.assertEqual(len(rows), len(expected) ** 2)
+        for terrorists, others, spoke in rows:
+            with self.subTest(terrorists=terrorists, others=others):
+                wanted = ['0'] * (len(terrorists) + len(others))
+                for start, team in ((0, terrorists), (len(terrorists), others)):
+                    if expected[team] is not None:
+                        wanted[start + expected[team]] = '1'
+                self.assertEqual(spoke, ''.join(wanted))
 
     def test_the_tutor_does_not_explain_what_nobody_heard(self):
         event = body(self.sources['game_shared/bot/bot_manager.cpp'], 'void CBotManager::__API_HOOK(OnEvent)(')

@@ -65,7 +65,9 @@ another with a wall moved, the events, the freeze period, new rounds, pushes and
 state of breakables through the C interface, with the map's CRC and the names of the
 moves, which clouds of smoke a world and which hostages a coordinator refuses, replaces and
 clears, and that a route
-rests a tired player before a jump and refuses stamina that is no number.
+rests a tired player before a jump and refuses stamina that is no number. A map is
+checked without its navigation mesh and without making a world: a whole one passes, and one cut
+short, an empty one and what is no map are refused.
 
 `ladder_turn_tests` checks who may climb a ladder when, as requests and replies,
 and leads several simulated players that block each other's way over ladders: from
