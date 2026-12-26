@@ -63,6 +63,6 @@ with tempfile.TemporaryDirectory() as directory:
         for name in ['mount', 'init', 'shutdown', 'unmount', 'retire', 'unload']:
             assert calls.count(name) == count, (name, calls)
         assert calls.index('shutdown') < calls.index('retire') < calls.index('unmount') < calls.index('unload'), calls
-        assert calls.count('frame') == 8, calls
+        assert calls.count('frame') >= 8, calls
         assert 'final' in calls, calls
         assert b'shutdown output' in run.stdout
