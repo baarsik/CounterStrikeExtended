@@ -33,6 +33,10 @@ void BotBrain_KickBots();
 // Learning the map has ended, whether or not it came to a .nav.
 void BotBrain_MapLearned();
 
+// The bot that learned the map left in the middle of it. The game goes on waiting for it,
+// but a new bot_type does not.
+void BotBrain_LearnerLeft();
+
 // Whether bots take ZBot's profiles as at bot_difficulty 0: the learned bot was measured
 // with those, and a bbot's level is in its skill.
 bool BotBrain_EasiestProfiles();

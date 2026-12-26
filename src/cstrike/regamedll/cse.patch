@@ -431,7 +431,7 @@ index 70411c8..0bf95b2 100644
  		// TODO: Distinguish between radio commands and responses
  		if (event != EVENT_RADIO_AFFIRMATIVE && event != EVENT_RADIO_NEGATIVE && event != EVENT_RADIO_REPORTING_IN)
 diff --git a/regamedll/dlls/bot/cs_bot_init.cpp b/regamedll/dlls/bot/cs_bot_init.cpp
-index 2db6b02..09d8a16 100644
+index 2db6b02..4137d88 100644
 --- a/regamedll/dlls/bot/cs_bot_init.cpp
 +++ b/regamedll/dlls/bot/cs_bot_init.cpp
 @@ -27,6 +27,7 @@
@@ -450,6 +450,13 @@ index 2db6b02..09d8a16 100644
  	CVAR_REGISTER(&cv_bot_traceview);
  	CVAR_REGISTER(&cv_bot_stop);
  	CVAR_REGISTER(&cv_bot_show_nav);
+@@ -366,5 +368,6 @@ void CCSBot::Disconnect()
+ 	if (m_processMode != PROCESS_NORMAL)
+ 	{
+ 		hideProgressMeter();
++		BotBrain_LearnerLeft();
+ 	}
+ }
 diff --git a/regamedll/dlls/bot/cs_bot_learn.cpp b/regamedll/dlls/bot/cs_bot_learn.cpp
 index e68a77a..1a39924 100644
 --- a/regamedll/dlls/bot/cs_bot_learn.cpp

@@ -142,7 +142,7 @@ bb_model *g_model = nullptr;
 std::string g_modelPath;
 std::string g_modelTPath;
 bool g_worldHasMap = false;
-bool g_onlyNavMissing = false;
+extern bool g_onlyNavMissing;
 
 void ReadMap() {
     g_worldHasMap = g_hasNav;
@@ -217,6 +217,17 @@ void Learn(CCSBot &bot) {
     BotBrain_MapLearned();
 }
 
+// The bot at work on the map, if any.
+const CCSBot *Learner() {
+    for (int index = 1; index <= MaxClients; index++) {
+        if (g_here[index] && g_players[index].learns) {
+            return &g_players[index];
+        }
+    }
+
+    return nullptr;
+}
+
 void Join() {
     for (int index = 2; index <= MaxClients; index++) {
         if (!g_here[index]) {
@@ -234,7 +245,7 @@ void Join() {
 void Kick(const std::string &command) {
     for (int index = 1; index <= MaxClients; index++) {
         if (g_here[index] && command == "kick \"" + g_players[index].vars.netname + "\"\n") {
-            g_here[index] = false;
+            Leave(index);
         }
     }
 }
@@ -402,6 +413,32 @@ void TestLearnerKickedByHand() {
         CHECK(g_console.empty());
     }
 
+    // Only the learner goes, at any moment of its work, and others stay: the game waits on, but the type still changes.
+    for (int moment = 1; moment < LearnFrames; moment++) {
+        g_hasNav = false;
+        StartMap("zbot");
+        g_canWrite = false;
+        Frames(Long);
+        Frame(true);
+        Frames(moment);
+        const CCSBot *learner = Learner();
+        CHECK(UTIL_BotsInGame() == Quota && learner != nullptr);
+        if (learner == nullptr) {
+            continue;
+        }
+
+        g_commands.push_back("kick \"" + learner->vars.netname + "\"\n");
+        Frames(3);
+        CHECK(UTIL_BotsInGame() == Quota - 1 && Learner() == nullptr && !PlaysBbot());
+
+        ChangeType("bbot");
+        Frames(Long);
+        CHECK(UTIL_BotsInGame() == 0 && PlaysBbot() && !g_manager.IsLearningMap() && g_console.size() == 1);
+        ChangeType("zbot");
+        Frames(Long);
+        CHECK(UTIL_BotsInGame() == Quota && !PlaysBbot() && !g_spoilt && !g_areasLost);
+    }
+
     // The areas are there already: those stay, and ZBots play with them.
     g_hasNav = false;
     StartMap("zbot");
@@ -516,31 +553,45 @@ int main() {
 }
 '''
 
-BY_HAND = r'''
+LEAVING = r'''
+void Leave(int index) {
+    if (g_players[index].learns) {
+        BotBrain_LearnerLeft();
+    }
+
+    g_here[index] = false;
+}
+
 void BotsGoByHand() {
     for (int index = 1; index <= MaxClients; index++) {
-        g_here[index] = g_here[index] && !g_players[index].bot;
+        if (g_here[index] && g_players[index].bot) {
+            Leave(index);
+        }
     }
 }
 '''
 
 
+# The adapter's functions on which bot plays, in an order that compiles.
+FUNCTIONS = ('bool PlaysBbot()', 'bool BotsLeave()', 'void LoadRenamedModels()', 'BotType WantedType()',
+             'void TellAgainAfter(', 'void CatchUp()', 'bool LearnsMap()', 'void EndLearning()',
+             'cse::bbot::JoinInput JoinFacts()', 'std::string WhyNot()', 'void TellWhyNot(',
+             'void BotBrain_ServerActivate()', 'void BotBrain_Frame()', 'bool BotBrain_BotMayJoin(',
+             'bool BotBrain_RoundRestart()', 'void BotBrain_KickBots()', 'void BotBrain_MapLearned()',
+             'void BotBrain_LearnerLeft()', 'bool BotBrain_EasiestProfiles()', 'bool BotBrain_Silent(CBasePlayer *',
+             'bool BotBrain_Silent(CCSBot *')
+
+
 def adapter_part():
     """The adapter's globals and functions on which bot plays, as they are."""
     source = (GAME_SIDE / 'bot_brain_adapter.cpp').read_text(encoding='utf-8')
-    known = source[source.index('// The type of the bots in the game'):source.index("// A bbot's skill as of")]
-    helpers = [function(source, signature) for signature in
-               ('bool PlaysBbot()', 'bool BotsLeave()', 'void LoadRenamedModels()')]
-    start = source.index('// The type bot_type asks for.')
-    choice = source[start:source.index('void BotBrain_ServerDeactivate()', start)]
-    # The block closes the adapter's unnamed namespace.
-    return '\n'.join(['using cse::bbot::BotType;', known.replace('bool g_onlyNavMissing = false;', ''),
-                      'namespace {', *helpers, choice])
+    known = source[source.index('cse::bbot::TypeLatch g_type;'):source.index('struct KeptSkill {')]
+    return '\n\n'.join(['using cse::bbot::BotType;', known, *(function(source, name) for name in FUNCTIONS)])
 
 
 class BotTypeTests(unittest.TestCase):
     def test_the_adapter_in_a_small_game(self):
-        run_probe(self, GAME + adapter_part() + BY_HAND + '\n#line 1 "test"\n' + TESTS, GAME_SIDE / 'bbot_type.cpp',
+        run_probe(self, GAME + adapter_part() + LEAVING + '\n#line 1 "test"\n' + TESTS, GAME_SIDE / 'bbot_type.cpp',
                   include=GAME_SIDE)
 
 
@@ -556,6 +607,10 @@ class PatchedGameTests(unittest.TestCase):
         self.assertEqual([name for name, _ in uses], ['dlls/bot/cs_bot_manager.cpp', 'dlls/bot/states/cs_bot_buy.cpp'])
         self.assertIn('BotBrain_EasiestProfiles() ? BOT_EASY : GetDifficultyLevel()', uses[0][1])
         self.assertIn('!BotBrain_EasiestProfiles() && TheCSBots()->GetDifficultyLevel() >= BOT_HARD', uses[1][1])
+
+    def test_the_game_tells_when_a_learner_leaves(self):
+        leave = body(self.sources['dlls/bot/cs_bot_init.cpp'], 'void CCSBot::Disconnect()')
+        self.assertRegex(leave, r'if \(m_processMode != PROCESS_NORMAL\) \{[^}]*BotBrain_LearnerLeft\(\); \}')
 
     def test_the_game_asks_before_it_counts_bots(self):
         monitor = body(self.sources['dlls/bot/cs_bot_manager.cpp'], 'void CCSBotManager::MonitorBotCVars()')

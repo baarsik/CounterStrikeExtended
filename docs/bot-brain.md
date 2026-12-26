@@ -681,6 +681,7 @@ adds these calls to ReGameDLL:
 | `CCSBot::OnEvent`, `BotChatterInterface::GetVerbosity` | `BotBrain_Silent` keeps a radio command from a bbot and `bot_chatter` from what bbots tell each other |
 | `CHalfLifeMultiplay::OnRoundFreezeEnd`, `CBotManager::OnEvent` | `BotBrain_Silent` leaves "Go go go" to a player who is no bbot, after a bbot to one who lives, and keeps the tutor from explaining a radio message of a bbot |
 | `CCSBotManager::AnalysisCompleted`, `CCSBot::StartLearnProcess` | `BotBrain_MapLearned` hears that a bot has learned the map, or could not begin |
+| `CCSBot::Disconnect` | `BotBrain_LearnerLeft` hears that a bot left while it learned the map |
 | `CCSBotManager::ServerDeactivate` | `BotBrain_ServerDeactivate` destroys every brain, the world and the model |
 | `CBot::ExecuteCommand` | `BotBrain_ExecuteCommand` may replace ZBot's command |
 | `CBot::BotThink` | `BotBrain_SetsCommandRate` and `BotBrain_CommandDue` send learned bots' commands every 10 ms |
@@ -848,7 +849,9 @@ read only when a map starts or the setting names another file. Where
 only the `.nav` is missing, one bot joins and learns the map, and the others follow when it is
 done. If that yields no file that can be read, as in a folder that cannot be written, the bot
 leaves, and no bbot learns that map again before it is loaded anew. Where somebody kicks the
-bot while it samples the map, the next one starts afresh.
+bot while it samples the map, the next one starts afresh. Kicked later, while it works out
+hiding spots, it leaves the map without a `.nav` until the map is loaded again: bbots stay out,
+and ZBots play without objectives.
 
 `bot_stop`, `bot_zombie` and `bot_freeze` hold bbots where they are: they press nothing and
 look where they looked. They join with ZBot's profiles for the lowest difficulty at every
@@ -2620,7 +2623,7 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `bbot_sight.*`, the tests `tools/tests/test_bot_type.py` and `test_bbot_silence.py`, the hooks in
   `cse.patch` (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`,
   `BotBrain_OnEvent`, `BotBrain_Frame`, `BotBrain_BotMayJoin`, `BotBrain_RoundRestart`, `BotBrain_KickBots`,
-  `BotBrain_MapLearned`, `BotBrain_EasiestProfiles`, `BotBrain_Silent`,
+  `BotBrain_MapLearned`, `BotBrain_LearnerLeft`, `BotBrain_EasiestProfiles`, `BotBrain_Silent`,
   `BotBrain_CommandDue`, `BotBrain_SetsCommandRate`,
   `BotBrain_ExecuteCommand`, `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`,
   `BotBrain_PrimaryToBuy`, `BotBrain_PistolToBuy`, `BotBrain_TakesDropped`, `BotBrain_Overlooks`,

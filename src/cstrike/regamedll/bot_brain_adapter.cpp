@@ -322,7 +322,7 @@ bool g_onlyNavMissing = false;
 bool g_learned = false;
 bool g_readAgain = false;
 // The game says that a bot learns the map, but none is at work: it found no place to
-// start from, or it was kicked.
+// start from, or it left.
 bool g_nobodyLearns = false;
 // Where it was already said why no bbot joins, since the map started or bbot was chosen.
 bool g_toldConsole = false;
@@ -3590,6 +3590,10 @@ void BotBrain_KickBots() {
 void BotBrain_MapLearned() {
     g_learned = true;
     g_readAgain = true;
+    BotBrain_LearnerLeft();
+}
+
+void BotBrain_LearnerLeft() {
     g_nobodyLearns = TheCSBots() != nullptr && TheCSBots()->IsLearningMap();
 }
 
