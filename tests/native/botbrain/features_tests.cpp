@@ -1790,7 +1790,7 @@ void TestLearnedBot(const std::string &directory) {
 template <typename Hide>
 std::vector<bool> Attacks(bb_world *world, const bb_model *model, int decisions, int seen, Hide hide) {
     constexpr float Start = 1.0f;
-    constexpr float EnemyYaw = 45.0f;
+    constexpr float FirstEnemyYaw = 45.0f;
     constexpr std::uint32_t Alive = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
     bb_bot_desc desc {};
     desc.policy = BB_POLICY_LEARNED;
@@ -1805,7 +1805,7 @@ std::vector<bool> Attacks(bb_world *world, const bb_model *model, int decisions,
             hide(players);
         }
 
-        players[0].view_angles.y = EnemyYaw;
+        players[0].view_angles.y = FirstEnemyYaw;
         const bb_snapshot snapshot = Snapshot(Start + static_cast<float>(decision) * DecisionSeconds, players);
         bb_command command {};
         CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
@@ -3040,7 +3040,6 @@ bool SamePlace(const bb_vec3 &left, const bb_vec3 &right) {
 // what stands in a clear line, wherever the bot looks, as they always have; with one on whom it
 // has noticed, and a pending enemy leaves no trace in what it sees or draws.
 void TestReactionOdds(const std::string &directory) {
-    constexpr float ServerOnset = 0.6f;
     constexpr float LooseAimFireOnset = 0.45f;
     constexpr float QuietPitchMove = 0.85f;
     constexpr float QuietFastPitch = 0.6f;

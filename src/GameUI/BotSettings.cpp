@@ -38,7 +38,7 @@ bool IsNumber(const std::string* value) {
         return false;
     }
     char* end = nullptr;
-    std::strtol(value->c_str(), &end, DecimalBase);
+    static_cast<void>(std::strtol(value->c_str(), &end, DecimalBase));
     return end != value->c_str();
 }
 

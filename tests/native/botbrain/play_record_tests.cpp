@@ -505,10 +505,10 @@ void TestTimer(const World &world) {
 }
 
 void TestEpisodes(const World &world) {
-    constexpr int StepsBetween = 80;
+    static constexpr int StepsBetween = 80;
     // Less than a teleport's margin makes up for, and more than the longest gap.
-    constexpr int StepBack = 3;
-    constexpr int Gap = 30;
+    static constexpr int StepBack = 3;
+    static constexpr int Gap = 30;
     // What ends the first episode; each gives no row of its own.
     const std::function<void(Play &)> events[] = {
         // Death.
