@@ -50,7 +50,7 @@ jobs:
     name: macOS game
     needs: check
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 180
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
     steps:
@@ -162,7 +162,7 @@ jobs:
     name: Windows game
     needs: check
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,7 +209,7 @@ jobs:
     name: Memory checks
     needs: check
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
