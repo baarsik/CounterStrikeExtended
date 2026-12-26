@@ -43,9 +43,10 @@ def start_server(server, port, config, game_map, timescale, max_players, output)
                             stderr=subprocess.STDOUT)
 
 
-def stop_servers(processes):
-    for process in processes:
-        if process.poll() is None:
+def stop_servers(processes, asked):
+    """Ends the servers. Those in asked got their signal before: a second one could cut off their rollouts."""
+    for index, process in enumerate(processes):
+        if index not in asked and process.poll() is None:
             process.send_signal(signal.SIGTERM)
     deadline = time.time() + STOP_SECONDS
     for process in processes:
@@ -70,8 +71,12 @@ def play(args, iteration, model, folder, log):
     base = (game / args.config).read_text()
     processes = []
     outputs = []
+    ends = []
+    asked = set()
     try:
         for index in range(args.servers):
+            if index > 0 and args.start_pause > 0.0:
+                time.sleep(args.start_pause)
             port = args.base_port + index
             config = f'rl-{port}.cfg'
             (game / config).write_text(base + f'\nbot_brain_model {model_name}\n'
@@ -80,12 +85,19 @@ def play(args, iteration, model, folder, log):
             output = open(folder / f's{index}.out', 'wb')
             outputs.append(output)
             processes.append(start_server(server, port, config, game_map, args.timescale, args.max_players, output))
-        time.sleep(args.seconds)
-        exited = [index for index, process in enumerate(processes) if process.poll() is not None]
+            ends.append(time.monotonic() + args.seconds)
+        exited = []
+        for index, process in enumerate(processes):
+            time.sleep(max(ends[index] - time.monotonic(), 0.0))
+            if process.poll() is not None:
+                exited.append(index)
+                continue
+            asked.add(index)
+            process.send_signal(signal.SIGTERM)
         if exited:
             log(f'servers {exited} exited early; see their .out files')
     finally:
-        stop_servers(processes)
+        stop_servers(processes, asked)
         for output in outputs:
             output.close()
         (game / model_name).unlink(missing_ok=True)
@@ -106,6 +118,8 @@ def main(argv=None):
     parser.add_argument('--base-port', type=int, default=27100)
     parser.add_argument('--maps', nargs='+', default=['de_dust2'])
     parser.add_argument('--seconds', type=float, default=180.0, help='real seconds of play per iteration')
+    parser.add_argument('--start-pause', type=float, default=0.0,
+                        help='real seconds between the starts of two servers; each still plays --seconds')
     parser.add_argument('--timescale', type=float, default=2.0)
     parser.add_argument('--max-players', type=int, default=12)
     parser.add_argument('--keep-rollouts', type=int, default=2, help='iterations whose rollouts are kept on disk')
@@ -113,6 +127,9 @@ def main(argv=None):
                         help='after --, arguments for tools/botbrain_rl.py such as --policy-rate or --humans, '
                              'whose demos are those of --maps unless --human-maps is given')
     args = parser.parse_args(argv)
+    # False for NaN too.
+    if not (args.start_pause >= 0.0 and args.start_pause * (args.servers - 1) < args.seconds):
+        parser.error('--start-pause must not be negative, and all pauses together must be shorter than --seconds')
     extra = args.trainer[1:] if args.trainer[:1] == ['--'] else args.trainer
 
     work = Path(args.work).resolve()
