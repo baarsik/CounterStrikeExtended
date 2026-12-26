@@ -6,6 +6,7 @@
     python3 tools/test.py native/demo tools    run only these suites
     python3 tools/test.py --without-build      leave out the suites that need the built game
     python3 tools/test.py --sanitize           run the CMake suites with address and undefined-behavior checks
+    python3 tools/test.py --fuzz 60            search for new failures in each parser of untrusted data for 60 seconds
 
 Each folder below tests/ with a CMake project is a suite and runs without being listed. tests/suites.json
 holds what the others need: input paths, commands, or the reason why one cannot run. See docs/testing.md.
@@ -17,6 +18,7 @@ import json
 import os
 import platform as host_platform
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -40,6 +42,11 @@ SUITE_TIMEOUT = 900  # seconds for each configure, build, test run or command of
 CASE_TIMEOUT = 300  # seconds for one CTest case without a limit of its own
 CASE_SENSITIVE_IMAGE_SIZE = "64m"
 DETAIL_LINES = 40
+SUITE_FOLDERS = ("native", "fuzz")  # folders below tests/ that hold one suite in each of their own folders
+FUZZ_CASE_TIMEOUT = 10  # seconds for one input; a parser that takes longer hangs the game
+FUZZ_MEMORY_LIMIT = 2048  # megabytes
+FUZZ_EXTRA_TIME = 120  # seconds for a fuzzer to load its inputs and to report
+KEPT_FOLDERS = ("build", "corpus")
 RECORDED_RESULTS = "windows-results.tar.xz"
 
 ENTRY_KEYS = {
@@ -101,9 +108,11 @@ class Settings:
     configuration: str = "Release"
     sanitize: bool = False
     without_build: bool = False
+    fuzz: int = 0  # seconds for each fuzz target
     jobs: int = 2
     environment: dict = field(default_factory=lambda: dict(os.environ))
     case_sensitive: Path = None
+    fuzzing_compiler: Path = None
 
 
 def has_project(cmake_file):
@@ -113,9 +122,10 @@ def has_project(cmake_file):
 
 def find_folders(root):
     tests = root / "tests"
-    folders = [path for path in tests.iterdir() if path.name != "native"]
-    if (tests / "native").is_dir():
-        folders += (tests / "native").iterdir()
+    folders = [path for path in tests.iterdir() if path.name not in SUITE_FOLDERS]
+    for name in SUITE_FOLDERS:
+        if (tests / name).is_dir():
+            folders += (tests / name).iterdir()
     names = {path.relative_to(tests).as_posix(): False for path in folders
              if path.is_dir() and any(item.name != "__pycache__" for item in path.iterdir())}
     for cmake_file in tests.rglob("CMakeLists.txt"):
@@ -333,6 +343,46 @@ def run_cmake_suite(settings, suite, inputs, work, run):
     return len(cases) - len(suite.exclude_tests)
 
 
+def find_fuzzing_compiler():
+    """A Clang with libFuzzer, which Apple's does not include."""
+    candidates = [os.environ.get("CXX"), "/opt/homebrew/opt/llvm/bin/clang++", "/usr/local/opt/llvm/bin/clang++"]
+    for path in filter(None, candidates):
+        found = shutil.which(path)
+        if not found:
+            continue
+        runtime = subprocess.run([found, "-print-runtime-dir"], capture_output=True, text=True).stdout.strip()
+        if runtime and any(Path(runtime).glob("libclang_rt.fuzzer*")):
+            return Path(found)
+    raise ListError("--fuzz needs a Clang with libFuzzer; run 'brew install llvm', or set CXX to one")
+
+
+def run_fuzzer(settings, suite, inputs, work, run):
+    compiler = settings.fuzzing_compiler
+    build = work / "build"
+    corpus = work / "corpus"
+    corpus.mkdir(exist_ok=True)
+    run(["cmake", "-S", suite.directory, "-B", build, "-G", "Ninja", *configure_arguments(settings, suite, inputs),
+         "-DCSE_FUZZ_ENGINE=ON", f"-DCMAKE_CXX_COMPILER={compiler}",
+         f"-DCMAKE_C_COMPILER={compiler.with_name(compiler.name.replace('++', ''))}"])
+    run(["cmake", "--build", build, "--parallel", settings.jobs])
+    fuzzers = sorted(path for path in (build / "fuzzers").iterdir() if path.is_file())
+    for fuzzer in fuzzers:
+        failure = work / f"{fuzzer.stem}-failure-"
+        try:
+            run([fuzzer, f"-max_total_time={settings.fuzz}", f"-timeout={FUZZ_CASE_TIMEOUT}",
+                 f"-rss_limit_mb={FUZZ_MEMORY_LIMIT}", f"-artifact_prefix={failure}", "-print_final_stats=1",
+                 corpus, suite.directory / "inputs"])
+        except SuiteFailure as error:
+            inputs_found = sorted(work.glob(f"{failure.name}*"))
+            for path in inputs_found:
+                # The next search starts with it, and so fails until the parser is fixed.
+                shutil.copy(path, corpus)
+            saved = ", ".join(str(path) for path in inputs_found) or "none"
+            raise SuiteFailure(f"found a failure. Input: {saved}\nFix the parser and keep the input in "
+                               f"{suite.directory.relative_to(settings.root) / 'inputs'}.\n{error}") from None
+    return len(fuzzers)
+
+
 def suite_environment(settings, suite, inputs, work):
     player = work / "player"
     player.mkdir()
@@ -371,14 +421,17 @@ def run_suite(settings, suite):
         return result("excluded", suite.exclude)
     if settings.sanitize and not suite.cmake:
         return result("excluded", "Has no CMake project to build with memory checks.")
+    if settings.fuzz and suite.define.get("CMAKE_BUILD_TYPE") is None:
+        # An optimized program tries many more inputs.
+        suite.define["CMAKE_BUILD_TYPE"] = "Release"
     if settings.without_build and placeholders(suite) & set(build_inputs(settings)):
         return result("needs build")
     work = settings.output / suite.name.replace("/", "-")
     work.parent.mkdir(parents=True, exist_ok=True)
     if work.exists():
-        # The last run's build folder makes this run fast; everything else starts empty.
+        # The last run's build folder makes this run fast, and its fuzzing inputs save a search. The rest starts empty.
         for path in work.iterdir():
-            if path.name != "build":
+            if path.name not in KEPT_FOLDERS:
                 remove(path)
     work.mkdir(exist_ok=True)
     log = work / "log.txt"
@@ -386,9 +439,13 @@ def run_suite(settings, suite):
         inputs = resolve_inputs(settings, suite, work)
         environment = suite_environment(settings, suite, inputs, work)
 
-        def run(command):
-            return execute(command, log, environment, suite.timeout, work)
+        timeout = max(suite.timeout, settings.fuzz + FUZZ_EXTRA_TIME) if settings.fuzz else suite.timeout
 
+        def run(command):
+            return execute(command, log, environment, timeout, work)
+
+        if settings.fuzz:
+            return result("passed", tests=run_fuzzer(settings, suite, inputs, work, run))
         tests = run_cmake_suite(settings, suite, inputs, work, run) if suite.cmake else 0
         if not settings.sanitize:
             for command in suite.commands:
@@ -497,6 +554,8 @@ def parse_arguments():
     parser.add_argument("--list", action="store_true", help="list the suites and the reasons for exclusions")
     parser.add_argument("--sanitize", action="store_true",
                         help="build the CMake suites with address and undefined-behavior checks")
+    parser.add_argument("--fuzz", type=int, default=0, metavar="SECONDS",
+                        help="search for new failures in each fuzz target for this long")
     parser.add_argument("--without-build", action="store_true", help="leave out suites that need the built game")
     parser.add_argument("--build-dir", type=Path, help="build directory of the game (default: that of tools/build.py)")
     parser.add_argument("--output", type=Path, help="folder for test builds and logs (default: build/tests)")
@@ -511,16 +570,18 @@ def create_settings(arguments):
     platform = next((name for name, system in PLATFORMS.items() if system == host_platform.system()), None)
     if platform is None:
         raise ListError(f"tests do not run on {host_platform.system()}")
-    if platform == "windows" and arguments.sanitize:
-        raise ListError("--sanitize needs Clang or GCC; run it on macOS")
+    if platform == "windows" and (arguments.sanitize or arguments.fuzz):
+        raise ListError("--sanitize and --fuzz need Clang or GCC; run it on macOS")
     architecture = build.DEFAULT_ARCHITECTURE.get(host_platform.system(), "x64")
     game = arguments.build_dir
     if game is None:
         game = build.preset_binary_directory(build.select_preset(host_platform.system(), None, "Release")[1])
     environment = build.msvc_environment(architecture) if platform == "windows" else dict(os.environ)
-    output = arguments.output or ROOT / "build/tests" / ("sanitize" if arguments.sanitize else "release")
+    mode = "fuzz" if arguments.fuzz else "sanitize" if arguments.sanitize else "release"
+    output = arguments.output or ROOT / "build/tests" / mode
     return Settings(root=ROOT, platform=platform, architecture=architecture, output=output.resolve(),
-                    build=game.resolve(), sanitize=arguments.sanitize,
+                    build=game.resolve(), sanitize=arguments.sanitize or arguments.fuzz > 0,
+                    fuzz=arguments.fuzz, fuzzing_compiler=find_fuzzing_compiler() if arguments.fuzz else None,
                     without_build=arguments.without_build, jobs=arguments.jobs, environment=environment)
 
 
@@ -529,6 +590,8 @@ def main():
     settings = create_settings(arguments)
     suites = select_suites(load_suites(ROOT, ROOT / "tests/suites.json", settings.platform,
                                        settings.sanitize), arguments.suites)
+    if settings.fuzz:
+        suites = [suite for suite in suites if suite.name.startswith("fuzz/")]
     if arguments.list:
         for suite in suites:
             print(f"{suite.name}: excluded, {suite.exclude}" if suite.exclude else suite.name)

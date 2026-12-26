@@ -1,0 +1,60 @@
+name: Fuzzing
+
+# Searches the parsers of network and file data for inputs that crash them. A failed run blocks releases.
+on:
+  schedule:
+    - cron: '20 1 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each parser
+        default: '600'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzzing-${{ github.ref }}
+
+jobs:
+  fuzz:
+    name: Search
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      SECONDS_PER_PARSER: ${{ inputs.seconds || '600' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      # The inputs of earlier runs, including those that failed, so that a failure stays until it is fixed.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/tests/fuzz/*/corpus
+          key: fuzz-inputs-${{ github.run_id }}
+          restore-keys: fuzz-inputs-
+
+      - name: Install a Clang with libFuzzer
+        run: brew install llvm
+
+      - name: Search
+        run: python3 tools/test.py --fuzz "$SECONDS_PER_PARSER"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: build/tests/fuzz/*/corpus
+          key: fuzz-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload failures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures
+          path: |
+            build/tests/fuzz/*/*-failure-*
+            build/tests/fuzz/*/log.txt
+          if-no-files-found: ignore

@@ -18,6 +18,7 @@ in `build/tests/release/<suite>/`.
 | `tools/test.py --list` | List the suites, with the reasons for those that are excluded |
 | `tools/test.py --without-build` | Leave out the suites that need the built game |
 | `tools/test.py --sanitize` | Build the CMake suites with address and undefined-behavior checks (macOS) |
+| `tools/test.py --fuzz 60` | Search every fuzz target for new failures, 60 seconds each (macOS, `brew install llvm`) |
 | `tools/test.py --build-dir <folder>` | Test another build of the game |
 
 Suites run with dummy SDL video and sound drivers and with empty folders for the player's settings, so they do not
@@ -28,7 +29,31 @@ touch your own. A suite that needs the real video driver keeps its windows hidde
 | Where | What runs |
 | --- | --- |
 | Pull requests (`tests.yml`) | The suites that do not need the built game, on macOS and Windows, and on macOS with memory checks |
+| Every night (`fuzz.yml`) | A search with every fuzz target |
 | [Build release](building.md#build-release-action) | Every suite on the finished macOS and Windows builds, and the memory checks. A failure blocks the release |
+
+## Fuzz targets
+
+`tests/fuzz/` feeds changed and damaged data to the code that reads what a server, a player or a downloaded file
+supplies. Each folder there is a suite with one or more programs and the folder `inputs/`, which holds small valid files
+and every input that once caused a failure. A normal test run tries the saved inputs and then a fixed number of changed
+copies, the same ones every time.
+
+`--fuzz` uses Clang's libFuzzer, which looks for inputs that reach new code. The **Fuzzing** action (`fuzz.yml`) does
+this every night. What it finds blocks releases until the action succeeds on `main` again:
+
+1. Download `fuzz-failures` from the failed run, or take the file that a local search names.
+2. Copy the input to `inputs/` of that target under a name that says what is wrong with it. Now `tools/test.py` fails.
+3. Fix the parser, commit both and run the Fuzzing action on `main`.
+
+For a new target, copy `tests/fuzz/wad/`. It compiles the production source, resets all state for each input and then
+uses the result as the game does. Refusing an input is fine; reading or writing outside a buffer, undefined behavior, a
+leak or taking longer than 10 seconds is not.
+
+## String calls without a size limit
+
+`tools/unsafe_string_calls.py` counts calls such as `strcpy` and `sprintf` in each source file and compares them with
+`tools/unsafe_string_calls.json`. A test fails when a file gains one. After removing some, run it with `--update`.
 
 ## Adding a suite
 

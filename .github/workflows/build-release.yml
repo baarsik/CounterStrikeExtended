@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Two runs for one version would replace each other's files in the draft.
 concurrency:
@@ -43,6 +44,20 @@ jobs:
             --jq 'any(.[]; .ref == "refs/tags/" + env.RELEASE_VERSION)')"
           if [[ "$released" != false ]]; then
             echo "::error::The tag $RELEASE_VERSION already exists. Choose a new version."
+            exit 1
+          fi
+
+      - name: Check the last fuzzing run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Empty before the first run. A cancelled run says nothing, so it does not count.
+          last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fuzz.yml/runs?branch=main&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] | select(. != null)
+              | .conclusion + " " + .html_url')"
+          if [[ -n "$last" && "$last" != success* ]]; then
+            echo "::error::Fuzzing found a failure: ${last#* }. Fix it, then run the Fuzzing action on main."
             exit 1
           fi
 

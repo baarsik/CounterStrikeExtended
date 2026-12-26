@@ -119,6 +119,32 @@ class SuiteListTests(unittest.TestCase):
         entries = {'native/tool': {'commands': [['{python}', '{suite}/run.py']], 'env': {'SDL_AUDIO_DRIVER': None}}}
         self.assertEqual(self.run_all(entries)['native/tool'].state, 'passed')
 
+    def fuzz(self, program):
+        """Run a stand-in for a fuzzer, which gets the options of libFuzzer and its two input folders."""
+        self.suite('fuzz/probe', 'cmake_minimum_required(VERSION 3.25)\nproject(Probe NONE)\n'
+                   'file(COPY "${CMAKE_SOURCE_DIR}/probe" DESTINATION "${CMAKE_BINARY_DIR}/fuzzers")\n')
+        path = self.root / 'tests/fuzz/probe/probe'
+        path.write_text(f'#!{sys.executable}\nimport pathlib, sys\n'
+                        'options = dict(text[1:].split("=") for text in sys.argv[1:-2])\n'
+                        'corpus = pathlib.Path(sys.argv[-2])\n' + program)
+        path.chmod(0o755)
+        (path.parent / 'inputs').mkdir()
+        return self.run_all({}, fuzz=7, fuzzing_compiler=Path('clang++'))['fuzz/probe']
+
+    @unittest.skipIf(sys.platform == 'win32', '--fuzz does not run on Windows')
+    def test_a_fuzzer_gets_its_time_and_both_input_folders(self):
+        result = self.fuzz('assert options["max_total_time"] == "7"\n'
+                           'assert corpus.is_dir() and sys.argv[-1].endswith("fuzz/probe/inputs")\n')
+        self.assertEqual((result.state, result.tests), ('passed', 1), result.detail)
+
+    @unittest.skipIf(sys.platform == 'win32', '--fuzz does not run on Windows')
+    def test_an_input_that_fails_is_named_and_kept_for_the_next_search(self):
+        result = self.fuzz('pathlib.Path(options["artifact_prefix"] + "crash-1").write_text("bad")\nsys.exit(77)\n')
+        self.assertEqual(result.state, 'failed')
+        self.assertIn('probe-failure-crash-1', result.detail)
+        kept = [path.read_text() for path in self.root.glob('out/**/corpus/*')]
+        self.assertEqual(kept, ['bad'])
+
 
 class RepositoryListTests(unittest.TestCase):
     def test_every_suite_of_the_repository_is_listed(self):
