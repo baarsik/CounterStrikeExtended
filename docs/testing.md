@@ -57,4 +57,4 @@ Values can name inputs in braces: `{root}`, `{suite}`, `{work}` (an empty folder
 `{metal_compiler}` and `{metal_linker}`.
 
 A missing input is a failure, not a skipped test. Exclude a suite only when it cannot run without a person, real
-devices, Steam or files that the repository may not contain.
+devices, Steam or files that the repository may not contain, or when its code is not part of that platform's game.
