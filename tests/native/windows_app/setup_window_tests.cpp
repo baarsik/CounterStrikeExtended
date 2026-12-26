@@ -1,5 +1,7 @@
 #include "setup_window.h"
 #include "test_support.h"
+#include "translation.h"
+#include "windows_text.h"
 
 #include <mutex>
 #include <thread>
@@ -205,6 +207,51 @@ void TestStates(const fs::path& root, const fs::path& pictures) {
     }
 }
 
+BOOL CALLBACK FindText(HWND window, LPARAM text) {
+    // Longer than the text of any button.
+    constexpr int CaptionCapacity = 256;
+    wchar_t caption[CaptionCapacity];
+    GetWindowTextW(window, caption, CaptionCapacity);
+    auto& wanted = *reinterpret_cast<std::wstring*>(text);
+    if (wanted == caption) {
+        wanted.clear();
+    }
+    return TRUE;
+}
+
+bool HasButton(HWND window, TextId text) {
+    std::wstring wanted = Wide(Translate(text));
+    EnumChildWindows(window, FindText, reinterpret_cast<LPARAM>(&wanted));
+    return wanted.empty();
+}
+
+// The pictures are for review.
+void TestLanguage(const char* language, const fs::path& root, const fs::path& pictures) {
+    Require(UseLanguage(language), language);
+    World world;
+    world.Set(Problem::GameDataMissing, CopyState::Installed, root / "Half-Life");
+    Session session(world, false);
+    session.Await(SetupState::Found, language);
+    Picture(session.Handle(), pictures / "found.bmp");
+    Require(HasButton(session.Handle(), TextId::ImportAndPlay)
+        && HasButton(session.Handle(), TextId::ChooseFolder), language);
+    world.holdCheck = true;
+    world.folder = root;
+    session.Click(SecondaryButton);
+    session.Await(SetupState::Importing, language);
+    world.holdCheck = false;
+    session.Await(SetupState::Failed, language);
+    world.holdCheck = true;
+    session.Click(PrimaryButton);
+    session.Await(SetupState::Checking, language);
+    Require(HasButton(session.Handle(), TextId::Cancel), "Cancel is in the language of the window");
+    Picture(session.Handle(), pictures / "checking.bmp");
+    world.holdCheck = false;
+    session.Await(SetupState::Found, language);
+    session.Click(IDCANCEL);
+    session.AwaitEnd(false, "closing the window does not start the game");
+}
+
 void TestImport(const fs::path& root, const fs::path& pictures) {
     World world;
     world.storage = root / "App";
@@ -303,14 +350,16 @@ void TestCloseDuringImport(const fs::path& root) {
 } // namespace
 
 int main(int, char** argv) {
-    const bool states = std::string(argv[2]) == "states";
+    const std::string part = argv[2];
     const auto root = PrepareRoot(argv[1]);
     const auto pictures = fs::path(argv[1]) / "pictures";
     fs::create_directories(pictures);
     WriteGameFolder(root / "Half-Life");
-    if (states) {
+    if (part == "states") {
         TestNoWindow();
         TestStates(root, pictures);
+    } else if (part != "behavior") {
+        TestLanguage(part.c_str(), root, pictures);
     } else {
         TestImport(root, pictures);
         TestLicenseLost(root);

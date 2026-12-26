@@ -29,10 +29,13 @@ enable_testing()
 add_library(checks STATIC "${app}/app_environment.cpp" "${app}/command_line.cpp" "${app}/file_list.cpp"
   "${app}/game_data_receipt.cpp" "${app}/import_platform.cpp" "${app}/steam_process.cpp" "${app}/windows_text.cpp"
   "${shared}/game_data_import.cpp" "${shared}/launch_checks.cpp" "${shared}/steam_library.cpp"
-  "${shared}/steam_status.cpp")
+  "${shared}/steam_status.cpp" "${shared}/translation.cpp"
+  "${CSE_SDK_DIR}/common/interface_language_preference.cpp")
 link_libraries(checks)
 add_executable(steam_library_tests "${common_tests}/steam_library_tests.cpp")
 add_test(NAME windows-app-steam-library COMMAND steam_library_tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures/library")
+add_executable(translation_tests "${common_tests}/translation_tests.cpp")
+add_test(NAME windows-app-translations COMMAND translation_tests)
 add_executable(launch_checks_tests "${common_tests}/launch_checks_tests.cpp")
 add_test(NAME windows-app-launch-checks COMMAND launch_checks_tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures/launch")
 add_executable(text_tests text_tests.cpp)
@@ -41,10 +44,18 @@ add_executable(game_data_tests game_data_tests.cpp)
 add_test(NAME windows-app-game-data COMMAND game_data_tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures/data")
 add_executable(setup_window_tests setup_window_tests.cpp "${app}/setup_window.cpp" "${generated}/app.rc")
 target_link_options(setup_window_tests PRIVATE /MANIFEST:NO)
-# Both write pictures of the window to a pictures folder for review.
+# All write pictures of the window to a pictures folder for review.
 foreach(part states behavior)
   add_test(NAME windows-app-setup-${part} COMMAND setup_window_tests "${CMAKE_CURRENT_BINARY_DIR}/fixtures/${part}"
     ${part})
+endforeach()
+file(READ "${localization}/manifest.json" manifest)
+string(JSON last LENGTH "${manifest}" languages)
+math(EXPR last "${last} - 1")
+foreach(index RANGE ${last})
+  string(JSON language MEMBER "${manifest}" languages ${index})
+  add_test(NAME windows-app-setup-${language} COMMAND setup_window_tests
+    "${CMAKE_CURRENT_BINARY_DIR}/fixtures/languages/${language}" ${language})
 endforeach()
 add_executable(entry_program WIN32 "${app}/main.cpp" "${app}/setup_window.cpp" "${generated}/app.rc")
 target_link_options(entry_program PRIVATE /MANIFEST:NO)

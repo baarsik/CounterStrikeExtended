@@ -1,6 +1,8 @@
 import argparse
 import hashlib
+import json
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -124,6 +126,25 @@ class PackageWindowsTests(unittest.TestCase):
         self.assertEqual(package_windows.file_version('202601.15'), '2026.1.15.0')
         self.assertEqual(package_windows.file_version('devbuild'), '0.0.0.0')
         self.assertEqual(package_windows.file_version(''), '0.0.0.0')
+
+    def test_installer_has_the_languages_of_the_game(self):
+        script = package_windows.INSTALLER_SCRIPT.read_text(encoding='utf-8-sig')
+        text = package_windows.INSTALLER_SCRIPT.with_name('installer_text.iss').read_text(encoding='utf-8-sig')
+        manifest = package_windows.ROOT / 'src/deploy/localization/manifest.json'
+        languages = json.loads(manifest.read_text(encoding='utf-8'))['languages']
+        # The installer saves the name of its language as the game's language.
+        self.assertCountEqual(re.findall(r'^Name: "(\w+)"; MessagesFile:', script, re.MULTILINE), languages)
+        messages = {language: {} for language in languages}
+        for language, name, value in re.findall(r'^(\w+)\.(\w+)=(.+)$', text, re.MULTILINE):
+            self.assertNotIn(name, messages[language])
+            messages[language][name] = value
+        used = set(re.findall(r"CustomMessage\('(\w+)'\)", script)) | set(re.findall(r'\{cm:(Cse\w+)', script))
+        self.assertTrue(used)
+        for language, values in messages.items():
+            with self.subTest(language):
+                self.assertEqual(set(values), used)
+                for name, value in values.items():
+                    self.assertEqual(value.count('{#AppName}'), messages['english'][name].count('{#AppName}'))
 
     def test_nothing_is_replaced(self):
         output = self.root / 'out'

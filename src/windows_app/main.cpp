@@ -8,6 +8,7 @@
 #include "windows_text.h"
 
 #include "../common/game_data_directory.h"
+#include "../common/interface_language_preference.h"
 #include "../common/windows_path_text.h"
 
 #include <cstdlib>
@@ -43,8 +44,8 @@ std::filesystem::path ChosenFolder(IFileOpenDialog* dialog, HWND owner) {
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    dialog->SetTitle(L"Choose the Half-Life folder that contains the \"cstrike\" and \"valve\" folders");
-    dialog->SetOkButtonLabel(L"Import");
+    dialog->SetTitle(Wide(Translate(TextId::ChooseFolderMessage)).c_str());
+    dialog->SetOkButtonLabel(Wide(Translate(TextId::Import)).c_str());
     IShellItem* item = nullptr;
     if (FAILED(dialog->Show(owner)) || FAILED(dialog->GetResult(&item))) {
         return {};
@@ -80,21 +81,18 @@ bool FindGameFolders(const AppPaths& paths, GameFolders& folders) {
     std::error_code problem;
     std::filesystem::create_directories(paths.userData, problem);
     if (problem) {
-        Fail(L"The folder for your settings could not be created:\n" + paths.userData.wstring() + L"\n\n"
-            + Wide(SystemMessage(static_cast<unsigned long>(problem.value()))));
+        Fail(Wide(Translate(TextId::SettingsFolderNotCreated,
+            {paths.userData.u8string(), SystemMessage(static_cast<unsigned long>(problem.value()))})));
         return false;
     }
     folders.root = GamePath(paths.root);
     folders.userData = GamePath(paths.userData);
     if (folders.root.empty()) {
-        Fail(L"The game cannot run from this folder, because Windows does not support some letters of its name in "
-            L"older programs:\n" + paths.root.wstring() + L"\n\nInstall Counter-Strike Extended in a folder with "
-            L"another name, such as C:\\Games.");
+        Fail(Wide(Translate(TextId::AppFolderUnusable, {paths.root.u8string()})));
         return false;
     }
     if (folders.userData.empty()) {
-        Fail(L"The game cannot keep your settings in this folder, because Windows does not support some letters of "
-            L"its name in older programs:\n" + paths.userData.wstring());
+        Fail(Wide(Translate(TextId::SettingsFolderUnusable, {paths.userData.u8string()})));
         return false;
     }
     return true;
@@ -122,7 +120,8 @@ int StartGame(const GameFolders& folders, const std::vector<std::string>& argume
     // The game expects its own folder as the working directory.
     if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, runtime.c_str(),
             &startup, &process)) {
-        return Fail(L"The game could not be started.\n\n" + Wide(SystemMessage(GetLastError())));
+        const std::string problem = SystemMessage(GetLastError());
+        return Fail(Wide(Translate(TextId::NotStartedTitle) + ("\n\n" + problem)));
     }
     AllowSetForegroundWindow(process.dwProcessId);
     CloseHandle(process.hThread);
@@ -175,6 +174,7 @@ int Run(const AppPaths& paths) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    UseLanguage(ChooseLanguage(cse::interface_language::ReadSavedPreference(), PreferredLocales()));
     AppPaths paths;
     std::string error;
     if (!ResolveAppPaths(paths, error)) {

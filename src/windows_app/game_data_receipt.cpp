@@ -1,6 +1,7 @@
 #include "../game_app/game_data_receipt.h"
 
 #include "../game_app/import_platform.h"
+#include "../game_app/translation.h"
 #include "file_list.h"
 
 #include <algorithm>
@@ -30,7 +31,7 @@ bool WriteReceipt(const std::filesystem::path& gameData, const Receipt& receipt,
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
     output.close();
     if (!output) {
-        error = "Unable to write the list of imported game files.";
+        error = Translate(TextId::ReceiptNotWritten);
         return false;
     }
     return true;

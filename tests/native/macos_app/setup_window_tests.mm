@@ -1,6 +1,9 @@
 #import "setup_window.h"
 
 #include "test_support.h"
+#include "translation.h"
+
+#include "../../../src/common/interface_language_catalogue.h"
 
 #include <atomic>
 #include <memory>
@@ -134,6 +137,35 @@ void TestTexts(const fs::path& pictures) {
     }
 }
 
+// Longer texts and buttons must fit too. The pictures are for review.
+void TestLanguages(const fs::path& root, const fs::path& pictures) {
+    World world;
+    for (const auto& language : cse::interface_language::BundledLanguages) {
+        Require(UseLanguage(language.id), language.id);
+        CSESetupWindow* setup = [[CSESetupWindow alloc] initWithServices:world.Services() importAgain:NO];
+        Require([setup.titleLabel.stringValue isEqualToString:@(Translate(TextId::CheckingTitle))], language.id);
+        for (int state = 0; state <= static_cast<int>(SetupState::Failed); ++state) {
+            [setup showState:static_cast<SetupState>(state) detail:nil];
+            NSView* content = setup.window.contentView;
+            for (NSControl* control in @[ setup.titleLabel, setup.messageLabel, setup.primaryButton,
+                     setup.secondaryButton ]) {
+                const NSRect frame = [control convertRect:control.bounds toView:content];
+                Require(control.hidden || (NSContainsRect(content.bounds, frame)
+                    && NSWidth(frame) + 1 >= control.intrinsicContentSize.width), language.id);
+            }
+            Snapshot(setup, NSAppearanceNameAqua,
+                pictures / (std::string(language.id) + "-" + std::to_string(state) + ".png"));
+        }
+    }
+    UseLanguage("polish");
+    std::string problem;
+    const auto keepGoing = [](const ImportProgress&) { return true; };
+    Require(ImportGameData({root / "nothing", root / "Player0", "folder", "", ""}, keepGoing, problem)
+            == ImportResult::SourceInvalid && problem == Translate(TextId::SourceNotGame),
+        "import problems are translated");
+    UseLanguage("english");
+}
+
 void TestStateMapping() {
     using Copy = CopyState;
     Require(StateFor(Problem::GameDataMissing, Copy::Installed) == SetupState::Found, "found");
@@ -252,6 +284,8 @@ int main(int, char** argv) {
         const auto pictures = fs::path(argv[1]) / "pictures";
         fs::create_directories(pictures);
         TestTexts(pictures);
+        fs::create_directories(pictures / "languages");
+        TestLanguages(root, pictures / "languages");
         TestStateMapping();
         TestImport(root);
         TestLicenseLost(root);

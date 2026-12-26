@@ -16,8 +16,8 @@ ctest --test-dir build/windows-app --output-on-failure -j7
 ```
 
 Everything runs on generated folders in the build directory. Steam is not contacted.
-The window tests write pictures of the states to `fixtures/states/pictures` and
-`fixtures/behavior/pictures`.
+The window tests write pictures to a `pictures` folder in `fixtures/states`, `fixtures/behavior`
+and `fixtures/languages/<language>`.
 
 `game_data_tests import <Half-Life folder> <empty folder>` times a real import and only
 reads the first folder. `game_data_tests check <app folder>` times the check of an

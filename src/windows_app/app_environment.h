@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace cse::game_app {
 
@@ -27,5 +28,8 @@ bool IsSteamInstalled();
 
 // The folder of the Steam client, or an empty path without one.
 std::filesystem::path SteamDirectory();
+
+// The player's languages in the order set in the system, such as "pl-PL".
+std::vector<std::string> PreferredLocales();
 
 } // namespace cse::game_app

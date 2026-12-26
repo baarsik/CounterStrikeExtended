@@ -1,5 +1,7 @@
 #import "setup_window.h"
 
+#include "../game_app/import_platform.h"
+
 #include <atomic>
 #include <memory>
 
@@ -70,7 +72,7 @@ NSTextField* WrappingLabel(NSFont* font, NSColor* color) {
     _progress = [[NSProgressIndicator alloc] init];
     _progress.minValue = 0;
     _progress.maxValue = 1;
-    _progress.accessibilityLabel = @"Import progress";
+    _progress.accessibilityLabel = @(Translate(TextId::ImportProgressLabel));
 
     NSStackView* text = [NSStackView stackViewWithViews:@[ _titleLabel, _messageLabel, _progress, _detailLabel ]];
     text.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -196,9 +198,7 @@ NSTextField* WrappingLabel(NSFont* font, NSColor* color) {
     if (state != _state) {
         NSString* detail = nil;
         if (snapshot.importBytes > 0 && ConcernsGameData(snapshot.problem)) {
-            NSString* size = [NSByteCountFormatter stringFromByteCount:static_cast<long long>(snapshot.importBytes)
-                                                            countStyle:NSByteCountFormatterCountStyleFile];
-            detail = [NSString stringWithFormat:@"Needs up to %@ of disk space.", size];
+            detail = @(Translate(TextId::SpaceNeeded, {platform::FormatSize(snapshot.importBytes)}).c_str());
         }
         [self showState:state detail:detail];
     }
@@ -212,7 +212,7 @@ NSTextField* WrappingLabel(NSFont* font, NSColor* color) {
         if (error) {
             self->_launching = NO;
             [self showState:SetupState::Failed detail:error.localizedDescription];
-            self->_titleLabel.stringValue = @"The game could not be started";
+            self->_titleLabel.stringValue = @(Translate(TextId::NotStartedTitle));
             [self present];
         } else {
             self->_services.quit();

@@ -2,6 +2,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../../GameApp.cmake")
 target_sources(cse_macos_app_checks PRIVATE
   ${CSE_GAME_APP_SOURCES}
+  "${CSE_SDK_DIR}/common/mac_settings_store.cpp"
   "${CSE_SDK_DIR}/macos_app/app_environment.cpp"
   "${CSE_SDK_DIR}/macos_app/game_data_receipt.mm"
   "${CSE_SDK_DIR}/macos_app/import_platform.mm"

@@ -3,10 +3,14 @@
 
 #define AppName "Counter-Strike Extended"
 #define AppProgram "Counter-Strike Extended.exe"
+#define AppIdentifier "{665C5E7C-18A2-4216-8C24-F7F7B8ABDE77}"
+; Where the game keeps its language. src/common/interface_language_preference.cpp reads it.
+#define LanguageKey "Software\CounterStrikeExtended\Interface"
+#define LanguageValue "Language"
 #define ProjectAddress "https://github.com/baarsik/CounterStrikeExtended"
 
 [Setup]
-AppId={{665C5E7C-18A2-4216-8C24-F7F7B8ABDE77}
+AppId={{#AppIdentifier}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppName}
@@ -37,7 +41,19 @@ ExtraDiskSpaceRequired=943718400
 RestartApplications=no
 
 [Languages]
+; The names are the game's own names for its languages.
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "schinese"; MessagesFile: "languages\ChineseSimplified.isl"
+Name: "tchinese"; MessagesFile: "languages\ChineseTraditional.isl"
+Name: "koreana"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
+
+#include "installer_text.iss"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -52,8 +68,12 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\{#AppProgram}"
-Name: "{autoprograms}\{#AppName}\Import Game Files Again"; Filename: "{app}\{#AppProgram}"; Parameters: "--cse-import-again"
+Name: "{autoprograms}\{#AppName}\{cm:CseImportAgain}"; Filename: "{app}\{#AppProgram}"; Parameters: "--cse-import-again"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppProgram}"; Tasks: desktopicon
+
+[Registry]
+; The game starts in the language of the installer. Uninstalling keeps this, like the player's other settings.
+Root: HKCU; Subkey: "{#LanguageKey}"; ValueType: string; ValueName: "{#LanguageValue}"; ValueData: "{language}"; Check: SetsLanguage
 
 [Run]
 ; The browser's sandboxed processes must be able to read their files. The build grants this to its
@@ -62,6 +82,46 @@ Filename: "{sys}\icacls.exe"; Parameters: """{app}\runtime"" /grant *S-1-15-2-2:
 Filename: "{app}\{#AppProgram}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  KeepsLanguage: Boolean;
+
+{ An update suggests the language of the previous installation. If the player leaves it, a language that
+  was selected in the game since then stays. }
+function InitializeSetup: Boolean;
+var
+  Previous: String;
+begin
+  KeepsLanguage := RegValueExists(HKCU, '{#LanguageKey}', '{#LanguageValue}') and
+    RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppIdentifier}_is1',
+      'Inno Setup: Language', Previous) and (Previous = ActiveLanguage);
+  Result := True;
+end;
+
+function SetsLanguage: Boolean;
+begin
+  Result := not KeepsLanguage;
+end;
+
+{ An update in another language names the shortcuts differently. The old ones go last, so that they stay
+  when the player cancels the update. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Folder: String;
+  Entry: TFindRec;
+begin
+  Folder := ExpandConstant('{autoprograms}\{#AppName}\');
+  if (CurStep = ssPostInstall) and FindFirst(Folder + '*.lnk', Entry) then begin
+    try
+      repeat
+        if (Entry.Name <> '{#AppName}.lnk') and (Entry.Name <> CustomMessage('CseImportAgain') + '.lnk') then
+          DeleteFile(Folder + Entry.Name);
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+end;
+
 function HoldsThisApp(Folder: String): Boolean;
 begin
   Result := FileExists(AddBackslash(Folder) + 'files.txt') and FileExists(AddBackslash(Folder) + '{#AppProgram}');
@@ -128,11 +188,9 @@ begin
   if CurPageID = wpSelectDir then begin
     { Updates and the uninstaller delete what is in the folder. }
     if not IsEmptyFolder(WizardDirValue) and not HoldsThisApp(WizardDirValue) then
-      Problem := 'This folder already has other files. Choose a new or empty folder. ' +
-        '{#AppName} copies what it needs from Steam and leaves the original game as it is.'
+      Problem := CustomMessage('CseFolderNotEmpty')
     else if not IsUsableByGame(WizardDirValue) then
-      Problem := 'The game cannot run from this folder, because Windows does not support some letters of its name ' +
-        'in older programs. Choose a folder with another name, such as C:\Games.';
+      Problem := CustomMessage('CseFolderUnusable');
   end;
   Result := Problem = '';
   if not Result then
@@ -164,7 +222,7 @@ function InitializeUninstall: Boolean;
 begin
   Result := True;
   while Result and IsGameRunning do
-    Result := SuppressibleMsgBox('Close {#AppName} before you uninstall it.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+    Result := SuppressibleMsgBox(CustomMessage('CseCloseGame'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
 
 { The import writes these, so the uninstaller does not know them. They go first, because it removes
