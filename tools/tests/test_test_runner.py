@@ -113,6 +113,23 @@ class SuiteListTests(unittest.TestCase):
         result = self.run_all({'native/tool': {'commands': [['{python}', '{suite}/run.py']], 'timeout': 1}})
         self.assertIn('1 seconds', result['native/tool'].detail)
 
+    def test_asserts_stay_in_a_release_build(self):
+        self.suite('native/one', '''cmake_minimum_required(VERSION 3.25)
+project(Probe CXX)
+enable_testing()
+add_executable(probe probe.cpp)
+add_test(NAME probe COMMAND probe)
+''')
+        (self.root / 'tests/native/one/probe.cpp').write_text('#include <cassert>\nint main() { assert(false); }\n')
+        result = self.run_all({}, environment=runner.create_settings(runner.parse_arguments([])).environment)
+        self.assertEqual(result['native/one'].state, 'failed')
+        self.assertNotIn('cmake failed', result['native/one'].detail)
+
+    def test_the_configuration_is_that_of_the_game(self):
+        self.assertEqual(runner.build_configuration(self.root), 'Release')
+        (self.root / 'CMakeCache.txt').write_text('A:STRING=1\nCMAKE_BUILD_TYPE:STRING=Debug\nB:STRING=2\n')
+        self.assertEqual(runner.build_configuration(self.root), 'Debug')
+
     def test_every_processor_is_used(self):
         settings = runner.Settings(root=self.root, platform='macos', architecture='arm64', output=self.root,
                                    build=self.root, jobs=2)

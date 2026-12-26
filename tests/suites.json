@@ -131,6 +131,16 @@
       }
     }
   },
+  "native/browser_wire": {
+    "define": {
+      "CSE_BROWSER_SDL_PROVIDER": "{sdl_runtime}"
+    },
+    "windows": {
+      "define": {
+        "CSE_BROWSER_SDL_IMPORT_ARCHIVE": "{sdl_library}"
+      }
+    }
+  },
   "native/bsp_loading": {
     "commands": [
       [
@@ -452,7 +462,29 @@
     "define": {
       "CSE_FILESYSTEM_CASE_ROOT": "{case_sensitive}"
     },
-    "reloads_modules": true
+    "reloads_modules": true,
+    "macos": {
+      "define": {
+        "CSE_FILESYSTEM_LEAK_CHECKS": "ON"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_FILESYSTEM_LEAK_CHECKS": "OFF"
+      }
+    }
+  },
+  "native/filesystem_abi": {
+    "macos": {
+      "define": {
+        "CSE_FS_ACTUAL_MODULE": "{runtime}/filesystem_stdio.dylib"
+      }
+    },
+    "windows": {
+      "define": {
+        "CSE_FS_ACTUAL_MODULE": "{runtime}/FileSystem_Stdio.dll"
+      }
+    }
   },
   "native/filesystem_platform": {
     "define": {
@@ -1221,7 +1253,17 @@
     }
   },
   "native/particle_memory": {
-    "reloads_modules": true
+    "reloads_modules": true,
+    "macos": {
+      "define": {
+        "CSE_PARTICLE_MEMORY_LEAK_CHECKS": "ON"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_PARTICLE_MEMORY_LEAK_CHECKS": "OFF"
+      }
+    }
   },
   "native/process_stats": {
     "windows": {
@@ -1287,6 +1329,15 @@
   "native/server_browser": {
     "define": {
       "CSE_SDL3_LIBRARY": "{sdl_library}"
+    }
+  },
+  "native/server_browser_ui": {
+    "define": {
+      "CSE_BROWSER_UI_CONNECTION_TESTS": "ON",
+      "CSE_BROWSER_UI_DETAILS_TESTS": "ON",
+      "CSE_BROWSER_UI_MODEL_RETIREMENT_TESTS": "ON",
+      "CSE_BROWSER_UI_PRESENTATION_TESTS": "ON",
+      "CSE_BROWSER_UI_SECONDARY_ACTION_TESTS": "ON"
     }
   },
   "native/slowhacking_filter": {
@@ -1848,6 +1899,16 @@
       "define": {
         "CSE_WEBM_SDL3_IMPLIB": "{sdl_library}",
         "CSE_WEBM_SDL3_RUNTIME": "{sdl_runtime}"
+      }
+    },
+    "macos": {
+      "define": {
+        "CSE_WEBM_LEAK_CHECKS": "ON"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_WEBM_LEAK_CHECKS": "OFF"
       }
     }
   },

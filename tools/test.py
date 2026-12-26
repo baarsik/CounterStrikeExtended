@@ -43,6 +43,7 @@ SUITE_TIMEOUT = 900  # seconds for each configure, build, test run or command of
 CASE_TIMEOUT = 300  # seconds for one CTest case without a limit of its own
 CASE_SENSITIVE_IMAGE_SIZE = "64m"
 DETAIL_LINES = 40
+LANGUAGES = ("C", "CXX", "OBJC", "OBJCXX")
 SUITE_FOLDERS = ("native", "fuzz")  # folders below tests/ that hold one suite in each of their own folders
 FUZZ_CASE_TIMEOUT = 10  # seconds for one input; a parser that takes longer hangs the game
 FUZZ_MEMORY_LIMIT = 2048  # megabytes
@@ -181,6 +182,14 @@ def built_library(settings, *names):
     raise SuiteFailure(f"{' or '.join(names)} is missing below {settings.build}; run tools/build.py")
 
 
+def build_configuration(directory):
+    """Release or Debug, as the game in this folder was built."""
+    cache = directory / "CMakeCache.txt"
+    text = cache.read_text(errors="replace") if cache.is_file() else ""
+    match = re.search(r"^CMAKE_BUILD_TYPE:\w+=(\w+)$", text, re.MULTILINE)
+    return match[1] if match else "Release"
+
+
 def cached_path(settings, variable):
     """A tool that the game build found, such as Apple's separately installed Metal compiler."""
     cache = (settings.build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
@@ -311,12 +320,15 @@ def configure_arguments(settings, suite, inputs):
         "CSE_SDL_INCLUDE": (settings.root / "src/external/SDL3/include").as_posix(),
         "Python3_EXECUTABLE": Path(sys.executable).as_posix(),
     }
+    # CMake's own flags for a release define NDEBUG, which removes every check that is an assert.
+    optimization = "/O2 /Ob2" if settings.platform == "windows" else "-O3"
+    values.update({f"CMAKE_{language}_FLAGS_RELEASE": optimization for language in LANGUAGES})
     if settings.platform == "macos":
         values["CMAKE_OSX_ARCHITECTURES"] = settings.architecture
         values["CMAKE_OSX_DEPLOYMENT_TARGET"] = MACOS_DEPLOYMENT_TARGET
     if settings.sanitize:
         flags = SANITIZER_FLAGS + (RELOAD_FLAGS if suite.reloads_modules else "")
-        values.update({f"CMAKE_{language}_FLAGS": flags for language in ("C", "CXX", "OBJC", "OBJCXX")})
+        values.update({f"CMAKE_{language}_FLAGS": flags for language in LANGUAGES})
         values.update({f"CMAKE_{kind}_LINKER_FLAGS": SANITIZERS for kind in ("EXE", "SHARED", "MODULE")})
     values.update({name: substitute(value, inputs) for name, value in suite.define.items()})
     return [f"-D{name}={value}" for name, value in values.items()]
@@ -542,7 +554,7 @@ def summary_lines(results):
             yield f"FAILED {result.name}: {result.detail.splitlines()[0]}"
 
 
-def parse_arguments():
+def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("suites", nargs="*", help="suites or folders of suites (default: all)")
@@ -555,7 +567,7 @@ def parse_arguments():
     parser.add_argument("--build-dir", type=Path, help="build directory of the game (default: that of tools/build.py)")
     parser.add_argument("--output", type=Path, help="folder for test builds and logs (default: build/tests)")
     parser.add_argument("--jobs", type=int, default=2, help="compile jobs per suite (default: 2)")
-    return parser.parse_args()
+    return parser.parse_args(arguments)
 
 
 def create_settings(arguments):
@@ -572,10 +584,12 @@ def create_settings(arguments):
     if game is None:
         game = build.preset_binary_directory(build.select_preset(host_platform.system(), None, "Release")[1])
     environment = build.msvc_environment(architecture) if platform == "windows" else dict(os.environ)
-    mode = "fuzz" if arguments.fuzz else "sanitize" if arguments.sanitize else "release"
+    configuration = build_configuration(game)
+    mode = "fuzz" if arguments.fuzz else "sanitize" if arguments.sanitize else configuration.lower()
     output = arguments.output or ROOT / "build/tests" / mode
     return Settings(root=ROOT, platform=platform, architecture=architecture, output=output.resolve(),
-                    build=game.resolve(), sanitize=arguments.sanitize or arguments.fuzz > 0,
+                    build=game.resolve(), configuration=configuration,
+                    sanitize=arguments.sanitize or arguments.fuzz > 0,
                     fuzz=arguments.fuzz, fuzzing_compiler=find_fuzzing_compiler() if arguments.fuzz else None,
                     without_build=arguments.without_build, jobs=arguments.jobs, environment=environment)
 
