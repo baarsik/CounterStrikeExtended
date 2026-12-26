@@ -1385,7 +1385,8 @@ judged by it, against a baseline. It runs on macOS and Linux.
    ```
 
    If the row of touches still says `unclear`, give both sets more games with a higher
-   `--games`, and report on both again.
+   `--games`, and report on both again. A set takes more games only from the server
+   folder it was made with, as another has other checksums: keep that folder, or a copy.
 
 3. Report on the baseline once, then on the new games against it:
 
@@ -1446,9 +1447,10 @@ analysis runs at a time; a killed one leaves that folder behind.
 | First sight to first shot | the median time from an enemy coming into view, after 0.5 s without one, to the first attack while one stays in view; a mean over games |
 
 Rounds are the `Round_Start` lines. Rows from the play record leave out a game's first
-10 s, as the detector does. A server at `-timescale 4` moves bots about 4 per cent
-less far than their speed says, as it counts a command's time in whole milliseconds:
-compare games of one timescale.
+10 s, as the detector does. Learned bots cover about 4 per cent less ground than their
+speed says, at `-timescale` 1 as well as 4, as the game counts a command's time in whole
+milliseconds: the units walked, a mean speed, do not show it. Compare games of one
+timescale all the same.
 
 Every row is shown for each map and as the mean over the maps. The mean of all rows
 but the hostages' leaves `cs_` maps out when there are others, and defusals are pooled
@@ -1487,7 +1489,8 @@ Today's learned bot, measured in December 2026. Changes to the bots are compared
 run A. Run B is the same again, with nothing changed, and shows how well a measurement
 repeats. ZBot played on the same server folder with `bot_brain 0`, at its easiest:
 `bot_difficulty` was at its default, 0, for every set, so that all bots had profiles named
-Easy or Fair. The tool neither sets nor records it: leave it at 0.
+Easy or Fair. The tool records it only when `--set` names it, and a report then says that
+the sets differ: `bot_difficulty 3 against not set`. Leave it at 0 to compare with these.
 
 The learned bot's policy does not read `bot_difficulty`, but the bot is not independent
 of it. The setting picks its ZBot profile, which names the [weapon](#weapons) it prefers
@@ -1565,8 +1568,9 @@ Where today's bot is weak:
 - It plants 0.375 bombs a round, about half as often as ZBot at its easiest with 0.703.
 - It touches 0.611 hostages a round, about a quarter of the 2.48 of ZBot at its easiest.
 - It is stuck for 3.2 s of every minute it lives.
-- Its command clock runs about 4 per cent slow, as the game drops the fraction of a
-  millisecond of each command (`CBot::ThrottledMsec`).
+- It covers about 4 per cent less ground than its speed says, at every timescale tried
+  (1 and 4): its command clock runs slow, as the game drops the fraction of a millisecond
+  of each command (`CBot::ThrottledMsec`).
 - On de_dust2 and de_inferno its turning gives it away more than its movement: 0.805
   against 0.679 and 0.806 against 0.718. On de_nuke both are about alike, 0.702 and 0.689.
 

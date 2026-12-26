@@ -97,6 +97,7 @@ REPORT_VERSION = 1
 REPORT_FILE = 'report.json'
 PART = '.part'
 NOT_FINISHED = 'not finished'
+NOT_SET = 'not set'
 CHECKSUM_DIGITS = 12
 
 # A bot decides 32 times a second; bots of a slower server react late. As navtool summary has it.
@@ -587,9 +588,12 @@ def notes(report, against=None):
                   for key, values in setup_values(each).items() if len(values) > 1]
     if against is not None:
         first, second = setup_values(report), setup_values(against)
-        lines += [f'the sets differ: {key} ' + ' against '.join(' and '.join(sorted(each[key]))
+        # A checksum that only one set has is of another map, or of a file that the other's tool did not look at.
+        settings = {name for each in (report, against) for game in each['games'] for name in game['setup']['settings']}
+        lines += [f'the sets differ: {key} ' + ' against '.join(' and '.join(sorted(each.get(key, {NOT_SET})))
                                                                 for each in (first, second))
-                  for key in first if key in second and first[key] != second[key]]
+                  for key in {**first, **second} if first.get(key) != second.get(key)
+                  and (key in settings or (key in first and key in second))]
         for label, those, others in (('these', report, against), ('those against them', against, report)):
             only = {game['map'] for game in those['games']} - {game['map'] for game in others['games']}
             lines += [f'not compared: only {label} have {name}' for name in map_order(only)]

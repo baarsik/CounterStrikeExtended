@@ -628,6 +628,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn(f'the sets differ: commit {"2" * 40} against {"1" * 40}', text)
         self.assertNotIn('differ: minutes', text)
 
+    def test_names_a_setting_that_only_one_set_has(self):
+        self.add(self.old, 'de_dust2-0', settings={'bot_skill': '10'})
+        self.add(self.games, 'de_dust2-0', settings={'bot_difficulty': '3'})
+        _, text, _ = self.compare()
+        self.assertEqual([line for line in text.split('\n') if line.startswith('the sets differ')],
+                         ['the sets differ: bot_difficulty 3 against not set',
+                          'the sets differ: bot_skill not set against 10'])
+
     def test_a_checksum_that_one_set_lacks_is_no_difference(self):
         first, second = {'game_init.cfg': 'a' * 64}, {'game_init.cfg': 'b' * 64}
         for these, those, differs in ((first, {}, False), ({}, first, False), (first, second, True)):
@@ -787,7 +795,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual((game['map'], game['minutes'], game['timescale']), ('cs_italy', 1.0, 4.0))
         self.assertGreaterEqual(game['game_seconds'], 60.0)
         # The server's clock, not what is left of its time limit.
-        self.assertLess(game['game_seconds'], 1800.0)
+        self.assertLess(game['game_seconds'], 1000.0)
         self.assertGreater(game['cpu_seconds'], 0.0)
         self.assertLess(game['cpu_seconds'], 5.0)
         self.assertEqual(game['engine_commit'], '0123456789')
@@ -1011,18 +1019,25 @@ class RunTest(unittest.TestCase):
         # A shell starts background programs with it ignored.
         self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
         interrupted = []
+        returned = threading.Event()
 
         def interrupt():
-            self.wait_for(lambda: len(self.starts()) == len(self.ports))
-            interrupted.append(time.monotonic())
-            # As Ctrl+C does, which only the main thread learns of.
-            _thread.interrupt_main()
+            self.wait_for(lambda: returned.is_set() or len(self.starts()) == len(self.ports))
+            # A run that ended by itself must not have the interrupt reach what follows it.
+            if not returned.is_set():
+                interrupted.append(time.monotonic())
+                # As Ctrl+C does, which only the main thread learns of.
+                _thread.interrupt_main()
 
         interrupter = threading.Thread(target=interrupt)
         interrupter.start()
         self.addCleanup(interrupter.join)
-        with mock.patch.dict(os.environ, FAKE_HLDS_SPEED='1'):
-            status, _, errors = self.play('--games', 5)
+        try:
+            with mock.patch.dict(os.environ, FAKE_HLDS_SPEED='1'):
+                status, _, errors = self.play('--games', 5)
+        finally:
+            returned.set()
+        self.assertTrue(interrupted, errors)
         self.assertEqual(status, 1)
         self.assertIn('stopped', errors)
         self.assertNotIn('stood still', errors)
