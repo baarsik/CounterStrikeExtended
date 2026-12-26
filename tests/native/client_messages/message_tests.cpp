@@ -670,6 +670,24 @@ void PlayerIndex() {
     }
 }
 
+// Every movement step fills the same collision entries again, so an entity can follow a player in one.
+void EntityHulls() {
+    Connect();
+    static model_t model;
+    static physent_t entry;
+    fixture::model = &model;
+    entity_state_t state{};
+    state.solid = SOLID_BSP;
+    for ( const int number : { 1, CLIENTS } ) {
+        state.number = number;
+        CL_AddStateToEntlist( &entry, &state );
+        Require( entry.info == number && entry.player == number, "player entry" );
+        state.number = CLIENTS + 1;
+        CL_AddStateToEntlist( &entry, &state );
+        Require( entry.info == CLIENTS + 1 && entry.player == 0, "an entity does not stay a player" );
+    }
+}
+
 void TextMessage() {
     Receive( "", 0 );
     CL_ParseTextMessage();
@@ -722,6 +740,30 @@ void ParseFile() {
     }
 }
 
+// Config files that do not fit the command buffer are executed one line at a time.
+void ParseLine() {
+    const std::string russian = "say \"\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82\"";
+    const std::string text = russian + "\r\n\r\nbind x kill\n";
+    const char* rest = COM_ParseLine( text.c_str() );
+    Require( com_token == russian, "a line keeps its UTF-8 text" );
+    Require( rest && !std::strcmp( rest, "bind x kill\n" ), "the next line follows" );
+    rest = COM_ParseLine( rest );
+    Require( !std::strcmp( com_token, "bind x kill" ) && !rest, "last line" );
+    COM_ParseLine( rest );
+    Require( !com_token[0], "nothing follows the last line" );
+
+    // A line longer than a token continues in the next one without losing a character.
+    const std::string filler( COM_TOKEN_SIZE - 1, 'x' );
+    const std::string split = filler + "\xD0\x9F tail";
+    rest = COM_ParseLine( split.c_str() );
+    Require( com_token == filler && rest && !std::strcmp( rest, "\xD0\x9F tail" ), "a cut line keeps its text" );
+
+    // Sanitizers see a read past the end of an empty file.
+    auto* empty = static_cast<char*>( std::calloc( 1, 1 ) );
+    Require( !COM_ParseLine( empty ) && !com_token[0], "empty file" );
+    std::free( empty );
+}
+
 void StartupTimings() {
     constexpr int CONNECTIONS = 100;
     for ( int index = 0; index < CONNECTIONS; ++index ) {
@@ -762,8 +804,10 @@ int main( int argc, char** argv ) {
         { "light-style", LightStyle }, { "server-info", ServerInfo }, { "extra-info", ExtraInfo },
         { "events", Events }, { "resource-batch", ResourceBatch }, { "startup-sequence", StartupSequence },
         { "consistency", Consistency }, { "player-hulls", PlayerHulls }, { "player-index", PlayerIndex },
+        { "entity-hulls", EntityHulls },
         { "text-message", TextMessage }, { "demo-title", DemoTitle }, { "demo-copy", DemoCopy },
-        { "parse-file", ParseFile }, { "startup-timings", StartupTimings }, { "command-flags", CommandFlags } };
+        { "parse-file", ParseFile }, { "parse-line", ParseLine }, { "startup-timings", StartupTimings },
+        { "command-flags", CommandFlags } };
     if ( argc != 2 ) {
         Fail( "expected a case name" );
     }

@@ -17,6 +17,7 @@ add_custom_command(OUTPUT "${bodies}"
         "${client}/hud_msg.cpp"
         "${client}/hud_spectator.cpp"
         "${client}/hud_vgui2print.cpp"
+        "${client}/saytext.cpp"
         "${CSE_ROOT}/src/cstrike/vgui2/game_controls/CreateCommandMenu.cpp"
     VERBATIM)
 add_executable(cs_client_messages message_tests.cpp "${bodies}" "${CSE_ROOT}/src/cstrike/common/parsemsg.cpp")
@@ -30,7 +31,7 @@ if(CSE_CLIENT_MESSAGES_SANITIZERS AND NOT MSVC)
 endif()
 enable_testing()
 foreach(scenario IN ITEMS float hostages ammo hltv corpse weapon-sprites follow map-entity sprite-rect tracers
-        wrapped-text autobuy rebuy command-menu command-menu-custom command-menu-map team-score)
+        wrapped-text chat-lines autobuy rebuy command-menu command-menu-custom command-menu-map team-score)
     add_test(NAME cs-client-messages-${scenario} COMMAND cs_client_messages ${scenario})
     # A parser that does not stop at the end of its input runs forever.
     set_tests_properties(cs-client-messages-${scenario} PROPERTIES TIMEOUT 10)

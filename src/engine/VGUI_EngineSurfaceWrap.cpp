@@ -145,7 +145,7 @@ static void CheckModState(vgui::App *app, vgui::SurfaceBase *surface) {
     report(SDL_KMOD_LSHIFT, vgui::KEY_LSHIFT);
     report(SDL_KMOD_LALT, vgui::KEY_LALT);
     report(SDL_KMOD_LCTRL, vgui::KEY_LCONTROL);
-    report(SDL_KMOD_RSHIFT, vgui::KEY_LSHIFT);
+    report(SDL_KMOD_RSHIFT, vgui::KEY_RSHIFT);
     report(SDL_KMOD_RALT, vgui::KEY_RALT);
     report(SDL_KMOD_RCTRL, vgui::KEY_RCONTROL);
     report(SDL_KMOD_CAPS, vgui::KEY_CAPSLOCK);

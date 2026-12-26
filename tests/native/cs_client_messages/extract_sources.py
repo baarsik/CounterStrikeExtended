@@ -36,6 +36,7 @@ messages = read('cl_dll/hud_msg.cpp')
 ammo = read('cl_dll/ammo.cpp')
 spectator = read('cl_dll/hud_spectator.cpp')
 events = read('cl_dll/ev_hldm.cpp')
+chat = read('cl_dll/saytext.cpp')
 menu = read('vgui2/game_controls/CreateCommandMenu.cpp')
 rectangles = [member(header, 'wrect_t& GetSpriteRect(')]
 rectangles += [member(header, f'int GetSprite{side}(') for side in ('Width', 'Height')]
@@ -59,6 +60,10 @@ bodies = [
     *tracer_counter,
     block(read('cl_dll/hud_vgui2print.cpp'), 'int CHudVGUI2Print::DrawVGUI2String( wchar_t* text'),
     block(read('cl_dll/VGUI/counterstrikeviewport.cpp'), 'int CounterStrikeViewport::MsgFunc_TeamScore('),
+    *(line for line in chat.splitlines() if line.startswith(('#define MAX_LINES', '#define MAX_CHARS_PER_LINE',
+                                                            '#define LINE_START', '#define MAX_LINE_WIDTH'))),
+    'SayTextLine g_sayTextLine[MAX_LINES + 1];',
+    block(chat, 'void CHudSayText::EnsureTextFitsInOneLineAndWrapIfHaveTo('),
     block(menu, 'Menu* CCreateCommandComboMenu::CreateCommandMenu('),
 ]
 output.write_text('\n\n'.join(bodies) + '\n', encoding='latin1')

@@ -60,7 +60,8 @@ endif()
 enable_testing()
 foreach(case entity-count entity-numbers entity-offset entity-truncated missing-descriptions usercmd-description
         cs-delta-table sounds userinfo pings director light-style server-info extra-info events resource-batch
-        startup-sequence consistency player-hulls player-index text-message demo-title demo-copy parse-file startup-timings command-flags)
+        startup-sequence consistency player-hulls player-index entity-hulls text-message demo-title demo-copy
+        parse-file parse-line startup-timings command-flags)
     add_test(NAME ${case} COMMAND client_messages_tests ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 20)
 endforeach()

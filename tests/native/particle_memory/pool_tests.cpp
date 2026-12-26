@@ -5,6 +5,7 @@
 #include "native_particle_phase.h"
 #include "../../../src/cstrike/cl_dll/tri.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -214,6 +215,57 @@ void TestProcessing(IParticleMan_Active& manager) {
     Require(g_pParticleMan == &manager, "setup binds the particle manager before the first update");
 }
 
+int waterChecks = 0;
+
+int WaterContents(float*, int*) {
+    ++waterChecks;
+    return CONTENTS_WATER;
+}
+
+void FlatAngleVectors(const float*, float* forward, float* right, float* up) {
+    for (float* direction : {forward, right, up}) {
+        std::fill(direction, direction + 3, 0.0f);
+    }
+}
+
+// A rain drop looks for water; the splash it leaves only plays its frames once.
+void TestFlags() {
+    constexpr int frames = 4;
+    constexpr int framesPerSecond = 10;
+    constexpr float created = 1;
+    constexpr float afterLastFrame = created + 0.65f;
+    constexpr float lifetimeEnd = 5;
+    gEngfuncs.PM_PointContents = WaterContents;
+    gEngfuncs.pfnAngleVectors = FlatAngleVectors;
+    const auto create = [&](int flag) {
+        CBaseParticle* particle = new CBaseParticle;
+        Require(particle != nullptr, "allocate a particle");
+        clientTime = created;
+        particle->InitializeSprite(Vector(0, 0, 0), Vector(0, 0, 0), nullptr, 1, 255);
+        particle->m_iNumFrames = frames;
+        particle->m_iFramerate = framesPerSecond;
+        particle->m_flDieTime = lifetimeEnd;
+        particle->SetCollisionFlags(flag);
+        return particle;
+    };
+    CBaseParticle* splash = create(TRI_ANIMATEDIE);
+    splash->Think(created);
+    Require(waterChecks == 0 && splash->m_flDieTime == lifetimeEnd, "a splash in water plays its frames");
+    splash->Think(afterLastFrame);
+    Require(waterChecks == 0 && splash->m_flDieTime == afterLastFrame, "a splash ends after its last frame");
+
+    CBaseParticle* drop = create(TRI_WATERTRACE);
+    drop->Think(afterLastFrame);
+    Require(waterChecks == 1 && drop->m_flDieTime == lifetimeEnd, "a drop looks for water and repeats its frames");
+
+    const int flags[] = {TRI_COLLIDEWORLD, TRI_COLLIDEALL, TRI_COLLIDEKILL, TRI_SPIRAL, TRI_ANIMATEDIE, TRI_WATERTRACE};
+    int combined = 0;
+    for (const int flag : flags) {
+        Require((flag & (flag - 1)) == 0 && (combined & flag) == 0, "every collision flag is a bit of its own");
+        combined |= flag;
+    }
+}
+
 void TestPhase() {
     using cse::particle_memory::SpiralAddressPhase;
     Require(SpiralAddressPhase(0) == 0 && SpiralAddressPhase(INT32_MAX) == INT32_MAX,
@@ -263,6 +315,8 @@ int main(int argc, char** argv) {
                     "module lifetime owns an active block at process exit");
                 std::puts("Actual particle pool exit-active passed");
                 return EXIT_SUCCESS;
+            } else if (std::strcmp(argv[1], "flags") == 0) {
+                TestFlags();
             } else if (std::strcmp(argv[1], "processing") == 0) {
                 TestProcessing(manager);
             } else {

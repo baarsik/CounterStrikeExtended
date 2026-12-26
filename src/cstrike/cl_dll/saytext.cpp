@@ -566,7 +566,7 @@ void CHudSayText::EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
                 g_sayTextLine[next].Colorize();
 			}
 		}
-		else if ( wcslen( output ) - 2 - wcslen( lastBreak ) <= MAX_CHARS_PER_LINE - 1 )
+		else
 		{
             wcsncat( output, L" ", MAX_CHARS_PER_LINE - outputLength - 1 );
             wcsncat( output, lastBreak, MAX_CHARS_PER_LINE - wcslen( output ) - 1 );
