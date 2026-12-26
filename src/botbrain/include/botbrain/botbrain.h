@@ -372,6 +372,8 @@ bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out
 // file, from which bots are told from people; path is created or replaced, and
 // its layout is in play_record.h. They need a world with map data and change
 // nothing of how bots play. Destroy every play record before its world.
+// BB_INVALID_ARGUMENT for null arguments and a path that cannot be written,
+// BB_INVALID_MAP_DATA for a world without map data, BB_OUT_OF_MEMORY.
 bb_result bb_play_record_create(bb_world *world, const char *path, bb_play_record **out_record);
 void bb_play_record_destroy(bb_play_record *record);
 // Adds the command the game ran for snapshot.self, after every rule of the

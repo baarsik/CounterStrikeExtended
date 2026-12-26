@@ -5,6 +5,7 @@ import io
 import json
 import math
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import botbrain_detect as detect
 
 np = detect.np
+PLAY_RECORD_HEADER = Path(__file__).resolve().parents[2] / 'src' / 'botbrain' / 'play_record.h'
 # As play_record.h has it, not as the tool does.
 COLUMNS = ('time entity episode x y z velForward velLeft velUp speed onGround ducking pitch yawRate pitchRate forward '
            'side walk buttons enemyVisible enemyInView enemyYaw enemyPitch enemyFineYaw enemyFinePitch enemyDistance '
@@ -83,6 +85,20 @@ def run_tool(*arguments):
     with redirect_stdout(output), redirect_stderr(errors):
         status = detect.main([str(argument) for argument in arguments])
     return status, output.getvalue(), errors.getvalue()
+
+
+class PlayColumnsTest(unittest.TestCase):
+    def test_columns_are_the_fields_of_the_header(self):
+        """In their order: a file names no columns, so two that change places would be read as each other."""
+        header = PLAY_RECORD_HEADER.read_text(encoding='utf-8')
+        body = re.search(r'^struct PlayRow \{\n(.*?)^\};', header, re.M | re.S)[1]
+        declarations = [each.strip() for each in re.sub('//.*', '', body).split(';')]
+        self.assertEqual(declarations.pop(), '')
+        fields = []
+        for declaration in declarations:
+            self.assertRegex(declaration, r'^float \w+ = 0\.0f$')
+            fields.append(declaration.split()[1])
+        self.assertEqual(fields, detect.PLAY_COLUMNS)
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')

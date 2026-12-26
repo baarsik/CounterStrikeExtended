@@ -196,7 +196,7 @@ void bb_world_destroy(bb_world *world) {
         return;
     }
 
-    assert(world->liveBots == 0 && "destroy every bot before its world");
+    assert(world->liveBots == 0 && "destroy every bot, play record, coordinator and route before its world");
     delete world;
 }
 

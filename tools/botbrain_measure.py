@@ -67,6 +67,9 @@ OWN_SETTINGS = ('log', 'mp_logecho', 'mp_timelimit', 'bot_brain_nav_log', 'bot_b
 # Minutes of the time limit beyond a game's length: mp_timeleft tells the
 # game's time while there is a limit, which must not end the game.
 SPARE_MINUTES = 60
+# Files of the game folder that say how bots play, by their settings and profiles. Games from before the tool took their
+# checksums lack them, which says nothing of whether they were others.
+LATER_FILES = ('game_init.cfg', 'BotProfile.db')
 
 # Steam's start-up races with servers that start together, and can leave one
 # that never loads its map.
@@ -94,6 +97,7 @@ REPORT_VERSION = 1
 REPORT_FILE = 'report.json'
 PART = '.part'
 NOT_FINISHED = 'not finished'
+NOT_SET = 'not set'
 CHECKSUM_DIGITS = 12
 
 # A bot decides 32 times a second; bots of a slower server react late. As navtool summary has it.
@@ -584,9 +588,12 @@ def notes(report, against=None):
                   for key, values in setup_values(each).items() if len(values) > 1]
     if against is not None:
         first, second = setup_values(report), setup_values(against)
-        lines += [f'the sets differ: {key} ' + ' against '.join(' and '.join(sorted(each[key]))
+        # A checksum that only one set has is of another map, or of a file that the other's tool did not look at.
+        settings = {name for each in (report, against) for game in each['games'] for name in game['setup']['settings']}
+        lines += [f'the sets differ: {key} ' + ' against '.join(' and '.join(sorted(each.get(key, {NOT_SET})))
                                                                 for each in (first, second))
-                  for key in first if key in second and first[key] != second[key]]
+                  for key in {**first, **second} if first.get(key) != second.get(key)
+                  and (key in settings or (key in first and key in second))]
         for label, those, others in (('these', report, against), ('those against them', against, report)):
             only = {game['map'] for game in those['games']} - {game['map'] for game in others['games']}
             lines += [f'not compared: only {label} have {name}' for name in map_order(only)]
@@ -757,14 +764,24 @@ def commit_of(repository):
     return commit + ('+' if changes else '')
 
 
+def differing_files(files, game_files):
+    """The names whose checksums in the server folder and in a finished game differ, also those that one of them lacks.
+
+    Not LATER_FILES that the game lacks: its run may not have looked.
+    """
+    return [name for name in sorted({*files, *game_files}) if files.get(name) != game_files.get(name)
+            and (name in game_files or name not in LATER_FILES)]
+
+
 def played_files(game_folder, map_name):
-    """The checksums of what decides how bots play: the server, the game's modules, the models and the map's files.
+    """The checksums of what decides how bots play: the server, the game's modules, the models, the map's files and
+    LATER_FILES.
 
     Of the server's own folder these are hlds and every library, a client's too.
     """
     checksums = {}
     for folder, patterns in ((game_folder.parent, ('hlds', '*.dylib', '*.so', '*.so.*')),
-                             (game_folder, ('dlls/*', 'botbrain/*', f'maps/{map_name}.*'))):
+                             (game_folder, ('dlls/*', 'botbrain/*', f'maps/{map_name}.*', *LATER_FILES))):
         paths = {path for pattern in patterns for path in folder.glob(pattern) if path.is_file()}
         checksums.update({path.relative_to(folder).as_posix(): checksum_of(path) for path in sorted(paths)})
     return checksums
@@ -864,7 +881,7 @@ class Run:
             files = self.files.get(game['map']) or played_files(self.game_folder, game['map'])
             ours = {'minutes': self.minutes, 'timescale': self.timescale, 'settings': self.settings}
             differs = [key for key, value in ours.items() if game[key] != value]
-            differs += [key for key in sorted({*files, *game['files']}) if files.get(key) != game['files'].get(key)]
+            differs += differing_files(files, game['files'])
             if differs:
                 raise ValueError(f'{self.out} holds games of another setup: {name} differs in {", ".join(differs)}')
         self.games = [(name, number) for name, number in self.games if f'{name}-{number}' not in finished]
