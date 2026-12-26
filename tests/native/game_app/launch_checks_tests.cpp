@@ -71,7 +71,12 @@ int main() {
     TestProblems();
     TestOrder();
     TestGames();
-    Require(QuerySteam("/nonexistent/libsteam_api.dylib", {10}) == SteamStatus::Unavailable, "missing Steam library");
-    Require(QuerySteam("/usr/lib/libz.1.dylib", {10}) == SteamStatus::Unavailable, "library without the Steam API");
+#if defined(_WIN32)
+    constexpr char OtherLibrary[] = "C:\\Windows\\System32\\version.dll";
+#else
+    constexpr char OtherLibrary[] = "/usr/lib/libz.1.dylib";
+#endif
+    Require(QuerySteam("/nonexistent/steam_api", {10}) == SteamStatus::Unavailable, "missing Steam library");
+    Require(QuerySteam(OtherLibrary, {10}) == SteamStatus::Unavailable, "library without the Steam API");
     std::puts("PASS: launch checks");
 }

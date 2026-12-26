@@ -2,8 +2,8 @@
 
 // Optional read-only root for the original game data.
 //
-// The macOS app ships without maps, models, sounds and textures, and sets
-// CSE_GAME_DATA_DIR to the copy it imported from the player's Steam
+// The macOS and Windows apps ship without maps, models, sounds and textures, and
+// set CSE_GAME_DATA_DIR to the copy they imported from the player's Steam
 // installation. Every runtime directory then gets a read-only counterpart
 // searched after it. When the variable is unset, which is the default
 // everywhere else, game data is expected in the runtime directory as before.
