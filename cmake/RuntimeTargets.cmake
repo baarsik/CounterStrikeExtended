@@ -96,12 +96,13 @@ endfunction()
 # The owning CMake target supplies the explicit inventory, independently of optional distribution materials.
 function(cse_runtime_assets target relative)
   set(destination "${CSE_OUTPUT_DIRECTORY}/${relative}")
-  add_custom_target(${target}_runtime_assets
+  string(MAKE_C_IDENTIFIER "${target}_${relative}_runtime_assets" assets)
+  add_custom_target(${assets}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${destination}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${ARGN} "${destination}"
     DEPENDS ${ARGN}
-    VERBATIM COMMENT "Stage required ${target} runtime resources")
-  add_dependencies(${target} ${target}_runtime_assets)
+    VERBATIM COMMENT "Stage required ${target} runtime resources in ${relative}")
+  add_dependencies(${target} ${assets})
 endfunction()
 
 function(cse_native_module_alias target name)

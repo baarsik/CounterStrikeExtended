@@ -115,6 +115,14 @@ for game, relative in [('hl', 'src/cl_dll/inputw32.cpp'),
             bodies.append(record('mouse-warning-pop', text[context:context + len('#pragma warning( pop )')], context))
     (out / (game + '_functions.inc')).write_text('\n'.join(bodies))
     assert path.read_bytes() == data, 'production changed during extraction'
+    # The keyboard owner turns the view on every frame, after the mouse has moved it.
+    keyboard_relative = relative.replace('inputw32.cpp', 'input.cpp')
+    keyboard = (root / keyboard_relative).read_text('latin1')
+    keyboard_bodies = []
+    for name in ['CL_KeyState', 'CL_AdjustAngles']:
+        body, begin = complete_function(keyboard, name)
+        keyboard_bodies.append(f'#line {keyboard.count(chr(10), 0, begin) + 1} "{keyboard_relative}"\n{body}\n')
+    (out / (game + '_view_angles.inc')).write_text('\n'.join(keyboard_bodies))
 (out / 'actual_bodies.json').write_text(json.dumps(receipts, indent=2) + '\n')
 
 # Execute the complete retained event-loop mouse branch with real game consumers.

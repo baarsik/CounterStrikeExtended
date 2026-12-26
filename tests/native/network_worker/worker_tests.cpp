@@ -271,6 +271,26 @@ static void SendPacket(SOCKET sender, const sockaddr_in& destination, const std:
         reinterpret_cast<const sockaddr*>(&destination), sizeof(destination)) == length, "could not send UDP packet");
 }
 
+// A sent datagram can reach its socket a moment after sendto returns, as on macOS. Loopback keeps the order of
+// datagrams, so once a last one has arrived, all earlier ones are in their sockets.
+static void WaitForDelivery(SOCKET sender) {
+    constexpr auto kDeliveryDeadline = std::chrono::seconds(2);
+    sockaddr_in fenceAddress;
+    SOCKET fence = OpenSocket(fenceAddress);
+    SendPacket(sender, fenceAddress, { 0 });
+    const auto deadline = std::chrono::steady_clock::now() + kDeliveryDeadline;
+    char received = 0;
+    bool delivered = false;
+    while (!delivered && std::chrono::steady_clock::now() < deadline) {
+        delivered = recv(fence, &received, sizeof(received), 0) == sizeof(received);
+        if (!delivered) {
+            std::this_thread::yield();
+        }
+    }
+    CloseSocket(fence);
+    Require(delivered, "loopback did not deliver the fence datagram");
+}
+
 static void WaitForPackets(std::size_t count) {
     constexpr auto kReceiveDeadline = std::chrono::seconds(2);
     const auto deadline = std::chrono::steady_clock::now() + kReceiveDeadline;
@@ -324,6 +344,8 @@ static void TestSourceDrainOrderAndBytes(bool sleepForever) {
     for (const auto& packet : packets) {
         SendPacket(sender, destinations[packet[4]], packet);
     }
+    // The worker drains a source that is empty for now later than the others, so every packet has to be there first.
+    WaitForDelivery(sender);
     NET_StartThread();
     WaitForPackets(packets.size());
     NET_StopThread();

@@ -2,11 +2,12 @@
 
 // Optional writable root for configuration, downloads, saves and logs.
 //
-// The native macOS client launcher sets CSE_USER_DATA_DIR to
-// ~/Library/Application Support/CounterStrikeExtended (or the Debug variant) so
-// the signed application bundle stays read-only. Every module reads the same
-// variable. When it is unset, which is the default on Windows and for dedicated
-// servers, all writes stay next to the runtime exactly as before.
+// The macOS client launcher sets CSE_USER_DATA_DIR to
+// ~/Library/Application Support/CounterStrikeExtended (or the Debug variant), and
+// the Windows app to %LOCALAPPDATA%\CounterStrikeExtended, so the installed app
+// stays read-only. Every module reads the same variable. When it is unset, which
+// is the default for hl.exe without the app and for dedicated servers, all writes
+// stay next to the runtime exactly as before.
 
 #include <cctype>
 #include <cerrno>

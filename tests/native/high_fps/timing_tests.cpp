@@ -1,4 +1,5 @@
 #include "client_command_history.h"
+#include "command_send_schedule.h"
 #include "crosshair_recovery.h"
 #include "fixed_movement_commands.h"
 #include "frame_limiter.h"
@@ -338,6 +339,92 @@ void TestScrollJumpWait() {
     }
 }
 
+struct CommandTraffic {
+    int commands = 0;
+    int packets = 0;
+};
+
+// Runs the client's frame loop: commands fall due every 10 ms, the last one due in a frame may leave in a packet, and
+// a command that has to wait shares the next packet. Every other frame is longer and the ones between are shorter.
+CommandTraffic SimulateCommandTraffic(double framesPerSecond, double frameJitter, double uptime,
+    float packetsPerSecond) {
+    constexpr double simulatedSeconds = 60.0;
+    cse::FixedMovementClock clock;
+    CommandTraffic traffic;
+    double now = uptime;
+    double nextPacket = now;
+    bool longFrame = true;
+    while (now < uptime + simulatedSeconds) {
+        const double frame = (1.0 + (longFrame ? frameJitter : -frameJitter)) / framesPerSecond;
+        longFrame = !longFrame;
+        now += frame;
+        const int due = clock.Advance(frame);
+        traffic.commands += due;
+        if (due > 0 && now >= nextPacket) {
+            nextPacket = cse::NextCommandSendTime(nextPacket, now, packetsPerSecond);
+            ++traffic.packets;
+        }
+    }
+    return traffic;
+}
+
+void TestCommandsLeaveOnTime() {
+    constexpr float defaultCommandRate = 101.0f;
+    constexpr double frameJitter = 0.02;
+    // The schedule may need a few packets to settle after connecting.
+    constexpr int settlingCommands = 5;
+    for (double framesPerSecond : {100.0, 144.0, 165.0, 240.0, 360.0, 500.0, 1000.0}) {
+        for (double uptime : {60.0, 3600.0, 14400.0, 86400.0}) {
+            const CommandTraffic traffic =
+                SimulateCommandTraffic(framesPerSecond, frameJitter, uptime, defaultCommandRate);
+            if (traffic.commands - traffic.packets > settlingCommands) {
+                std::fprintf(stderr, "%.0f FPS, %.0f s uptime: %d of %d commands waited for a later packet\n",
+                    framesPerSecond, uptime, traffic.commands - traffic.packets, traffic.commands);
+                Require(false, "cl_cmdrate 101 should send every 100 Hz command in its own packet");
+            }
+        }
+    }
+}
+
+void TestLowCommandRateIsKept() {
+    constexpr double simulatedSeconds = 60.0;
+    constexpr double tolerance = 0.02;
+    for (double framesPerSecond : {100.0, 144.0, 360.0}) {
+        for (float commandRate : {30.0f, 60.0f}) {
+            const CommandTraffic traffic = SimulateCommandTraffic(framesPerSecond, 0.0, 60.0, commandRate);
+            const double sent = traffic.packets / simulatedSeconds;
+            Require(sent <= commandRate * (1.0 + tolerance), "packets must not exceed cl_cmdrate");
+            Require(sent >= commandRate * (1.0 - tolerance), "packets should reach cl_cmdrate on average");
+        }
+    }
+}
+
+void TestStallDoesNotBurst() {
+    constexpr float commandRate = 50.0f;
+    constexpr double interval = 1.0 / commandRate;
+    constexpr double scheduled = 100.0;
+    constexpr double stalledUntil = 105.0;
+    const double first = cse::NextCommandSendTime(scheduled, stalledUntil, commandRate);
+    const double second = cse::NextCommandSendTime(first, first, commandRate);
+    Require(first >= stalledUntil, "a stall should not leave packets due in the past");
+    Require(second >= stalledUntil + interval * 0.999, "a stall should allow at most one early packet");
+    Require(cse::NextCommandSendTime(scheduled, stalledUntil, 0.0f) == stalledUntil, "no rate should mean no wait");
+}
+
+void TestUnthrottledSendsDoNotRunAhead() {
+    // A local game sends every command, whatever the schedule says.
+    constexpr float commandRate = 30.0f;
+    constexpr double interval = 1.0 / commandRate;
+    constexpr int commands = 1000;
+    double now = 100.0;
+    double nextPacket = now;
+    for (int command = 0; command < commands; ++command) {
+        now += cse::FixedMovementCommandSeconds;
+        nextPacket = cse::NextCommandSendTime(nextPacket, now, commandRate);
+    }
+    Require(nextPacket <= now + interval * 1.001, "the next packet should be due within one interval");
+}
+
 void TestFixedMovementView() {
     constexpr double previous = 1.00;
     constexpr double newest = 1.01;
@@ -387,6 +474,10 @@ void TestFrameLimiter() {
 int main() {
     TestPredictionHistory();
     TestFixedMovementClock();
+    TestCommandsLeaveOnTime();
+    TestLowCommandRateIsKept();
+    TestStallDoesNotBurst();
+    TestUnthrottledSendsDoNotRunAhead();
     TestFrameLimiter();
     TestFixedMovementInput();
     TestFixedMovementView();

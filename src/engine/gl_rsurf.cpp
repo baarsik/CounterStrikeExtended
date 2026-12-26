@@ -1866,7 +1866,8 @@ void GL_BuildLightmaps()
 	lightmap_bytes = 4;
 	lightmap_used = GL_RGBA;
 
-	for ( j = 1; j < MAX_CLIENT_MODELS; j++ )
+    // Without a world there is nothing to light: a connection can end while its models still load.
+	for ( j = 1; cl.worldmodel && j < MAX_CLIENT_MODELS; j++ )
 	{
 		m = cl.model_precache[j];
 		if ( !m )

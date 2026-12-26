@@ -8,6 +8,7 @@
 #include "common.h"
 #include "cvar.h"
 #include "gl_model.h"
+#include "player_unique_id.h"
 #include "vgui_int.h"
 #include "info.h"
 #include "cmd.h"
@@ -273,7 +274,7 @@ qboolean GetPlayerUniqueID( int playerNum, char* playerID )
 	if ( !player->userinfo[0] || !player->name[0] )
 		return FALSE;
 
-	Q_memcpy( playerID, player->hashedcdkey, sizeof( player->hashedcdkey ) );
+    cse::WritePlayerUniqueId( player->m_nSteamID, player->hashedcdkey, playerID );
 	return TRUE;
 }
 

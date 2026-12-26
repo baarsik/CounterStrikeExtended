@@ -9,7 +9,7 @@ TOKENS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|
 
 # Definition order follows the calls. A name with "?" is a helper that older reference sources do not have.
 GROUPS = [
-    ('common.cpp', ['MSG_ReadBits_0', 'MSG_ReadWord', 'MSG_SkipString', 'COM_UngetToken', 'COM_Parse',
+    ('common.cpp', ['MSG_ReadBits_0', 'MSG_ReadWord', 'MSG_SkipString', 'COM_UngetToken', 'COM_Parse', 'COM_ParseLine',
                     'COM_EntsForPlayerSlots']),
     ('cl_main.cpp', ['CL_ReallocateDynamicData', 'AddStartupTiming', 'CL_AddToResourceList',
                      'CL_RemoveFromResourceList', 'CL_MoveToOnHandList']),
@@ -23,7 +23,8 @@ GROUPS = [
                         'CL_QueueEvent']),
     ('cl_ents.cpp', ['CL_IsPlayerIndex', 'CL_SetPacketFlag', 'CL_ClearPacket', 'CL_ParseDeltaHeader',
                      'CL_FlushEntityPacket', 'CL_ReservePacketEntity?', 'CL_ParsePacketEntities',
-                     'CL_ParseClientdata', 'CL_SetUpPlayerPrediction', 'CL_SetSolidPlayers']),
+                     'CL_ParseClientdata', 'CL_AddStateToEntlist', 'CL_SetUpPlayerPrediction',
+                     'CL_SetSolidPlayers']),
     ('cl_pred.cpp', ['CL_RunUsercmd']),
     ('cl_tent.cpp', ['CL_ParseTextMessage']),
     ('cl_demo.cpp', ['CL_DemoCopyFileChunk']),

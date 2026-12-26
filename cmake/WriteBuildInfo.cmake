@@ -1,6 +1,7 @@
-# Build step: writes the commit and build date that the version command prints.
-# CSE_ROOT is the source tree and OUTPUT the header. The header keeps its time
-# stamp while its contents stay the same, so it does not cause needless rebuilds.
+# Build step: writes the version, commit and build date that the version command prints.
+# CSE_ROOT is the source tree, OUTPUT the header and VERSION the release version.
+# The header keeps its time stamp while its contents stay the same, so it does not
+# cause needless rebuilds.
 cmake_minimum_required(VERSION 3.25)
 set(commit "")
 # A source archive has no .git; do not report the commit of an enclosing repository.
@@ -19,6 +20,7 @@ string(TIMESTAMP date "%Y-%m-%d" UTC)
 file(CONFIGURE OUTPUT "${OUTPUT}" CONTENT [=[
 #pragma once
 
+#define CSE_BUILD_VERSION "@VERSION@"
 #define CSE_BUILD_COMMIT "@commit@"
 #define CSE_BUILD_DATE "@date@"
 ]=] @ONLY)

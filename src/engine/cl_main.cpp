@@ -9,6 +9,7 @@
 #include "image_consistency.h"
 #include "regamedll_movement.h"
 #include "server_status_probe.h"
+#include "command_send_schedule.h"
 #include "fixed_movement_commands.h"
 #include "pm_defs.h"
 #include "common.h"
@@ -1533,7 +1534,7 @@ static void CL_ConnectClient()
 	cl.delta_sequence = -1;
 	// We don't have a backed up cmd history yet
 	cls.lastoutgoingcommand = -1;
-	cls.nextcmdtime = (float)realtime;
+	cls.nextcmdtime = realtime;
 }
 
 static void CL_Listen( char* address )
@@ -2711,10 +2712,7 @@ static void CL_SendMoveCommand( const usercmd_t* fixedCommand, double simulation
 
 	if ( send )
 	{
-		if ( cmdrate > 0.0f )
-			cls.nextcmdtime = (float)( realtime + 1.0f / cmdrate );
-		else
-			cls.nextcmdtime = (float)realtime;
+		cls.nextcmdtime = cse::NextCommandSendTime( cls.nextcmdtime, realtime, cmdrate );
 
 		if ( cls.lastoutgoingcommand == -1 )
 			cls.lastoutgoingcommand = cls.netchan.outgoing_sequence;
@@ -3521,7 +3519,7 @@ void CL_Listen_0()
 	cls.connect_time = realtime;
 	cls.state = ca_connecting;
 	cls.demonum = -1;
-	cls.nextcmdtime = (float)realtime;
+	cls.nextcmdtime = realtime;
 	cls.lastoutgoingcommand = -1;
 }
 

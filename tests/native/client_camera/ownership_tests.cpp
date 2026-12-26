@@ -52,7 +52,17 @@ int Query(int *x, int *y, int *centerX, int *centerY) {
     return 1;
 }
 
+struct cl_entity_t {
+    int index;
+};
+static cl_entity_t *localPlayer = nullptr;
+static int g_iUser1 = 0;
+static int g_iUser2 = 0;
+
 struct Engine {
+    cl_entity_t *GetLocalPlayer() {
+        return localPlayer;
+    }
     int (*pfnGetClientMousePositionAndCenter)(int *, int *, int *, int *) = Query;
     void GetMousePosition(int *x, int *y) {
         ++services.oldQueries;
@@ -182,6 +192,28 @@ static void Reset() {
 #endif
 }
 
+// A reconnect removes the local player before the spectator state.
+static void CheckThirdPerson() {
+    constexpr int PlayerIndex = 3;
+    cl_entity_t player = {PlayerIndex};
+    cam_thirdperson = 0;
+    g_iUser1 = 1;
+    g_iUser2 = PlayerIndex;
+    localPlayer = nullptr;
+    CHECK(!CL_IsThirdPerson());
+    localPlayer = &player;
+    CHECK(CL_IsThirdPerson());
+    g_iUser2 = PlayerIndex + 1;
+    CHECK(!CL_IsThirdPerson());
+    g_iUser1 = 0;
+    g_iUser2 = PlayerIndex;
+    CHECK(!CL_IsThirdPerson());
+    cam_thirdperson = 1;
+    CHECK(CL_IsThirdPerson());
+    localPlayer = nullptr;
+    g_iUser2 = 0;
+}
+
 int main() {
     if (sizeof(void *) <= sizeof(std::uint32_t)) {
         std::puts("Native camera requires a 64-bit fixture process");
@@ -301,6 +333,7 @@ int main() {
     CAM_StartMouseMove();
     CAM_Think();
     CHECK(idealYaw.value == minYaw.value);
+    CheckThirdPerson();
     std::printf("Native camera ownership game=%s checks=%d\n", CSE_CAMERA_CS ? "CS" : "HL", checks);
     return 0;
 }

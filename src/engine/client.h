@@ -168,7 +168,7 @@ typedef struct client_static_s
 	char userinfo[MAX_INFO_STRING];
 
 	// When can we send the next command packet?
-	float nextcmdtime;
+	double nextcmdtime;
 	// Sequence number of last outgoing command
 	int lastoutgoingcommand;
 

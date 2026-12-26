@@ -29,9 +29,10 @@ class BuildInfoTests(unittest.TestCase):
         self.git('commit', '--quiet', '--message', 'one')
         return self.git('rev-parse', 'HEAD')
 
-    def write(self, epoch=EPOCH):
-        subprocess.run(['cmake', f'-DCSE_ROOT={self.source}', f'-DOUTPUT={self.header}', '-P', str(SCRIPT)],
-                       check=True, capture_output=True, env={**os.environ, 'SOURCE_DATE_EPOCH': epoch})
+    def write(self, epoch=EPOCH, version='202612.2'):
+        subprocess.run(['cmake', f'-DCSE_ROOT={self.source}', f'-DOUTPUT={self.header}', f'-DVERSION={version}',
+                        '-P', str(SCRIPT)], check=True, capture_output=True,
+                       env={**os.environ, 'SOURCE_DATE_EPOCH': epoch})
         return self.header.read_text()
 
     def test_commit_and_date(self):
@@ -41,6 +42,11 @@ class BuildInfoTests(unittest.TestCase):
         header = self.write()
         self.assertIn(f'"{revision[:10]}"', header)
         self.assertIn('"2026-12-24"', header)
+
+    def test_version_follows_the_configured_value(self):
+        self.commit()
+        self.assertIn('#define CSE_BUILD_VERSION "202612.2"', self.write())
+        self.assertIn('#define CSE_BUILD_VERSION "devbuild"', self.write(version='devbuild'))
 
     def test_local_changes_are_marked(self):
         revision = self.commit()

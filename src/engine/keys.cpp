@@ -18,6 +18,7 @@
 #include "cmd.h"
 #include "conprint.h"
 #include "filesystem.h"
+#include "key_binding_commands.h"
 #include "sys.h"
 #include "unicode_strtools.h"
 #include "vgui_int.h"
@@ -755,7 +756,6 @@ Should NOT be called during an interrupt!
 void Key_Event(int key, qboolean down) {
     int shift;
     char *kb;
-    char cmd[1024];
 
     if (key < 0 || key >= KEY_BINDING_COUNT) {
         return;
@@ -828,17 +828,13 @@ void Key_Event(int key, qboolean down) {
     if (!down) {
         kb = keybindings[key];
         if (kb && kb[0] == '+') {
-            _snprintf(cmd, sizeof(cmd), "-%s %i\n", kb + 1, key);
-            cmd[sizeof(cmd) - 1] = 0;
-            Cbuf_AddText(cmd);
+            Cbuf_AddText(cse::ButtonBindingCommands(kb, key, false).c_str());
         }
 
         if (keyshift[key] != key) {
             kb = keybindings[keyshift[key]];
             if (kb && kb[0] == '+') {
-                _snprintf(cmd, sizeof(cmd), "-%s %i\n", kb + 1, key);
-                cmd[sizeof(cmd) - 1] = 0;
-                Cbuf_AddText(cmd);
+                Cbuf_AddText(cse::ButtonBindingCommands(kb, key, false).c_str());
             }
         }
         return;
@@ -871,9 +867,7 @@ void Key_Event(int key, qboolean down) {
 
         if (kb[0] == '+') {
             // button commands add keynum as a parm
-            _snprintf(cmd, sizeof(cmd), "%s %i\n", kb, key);
-            cmd[sizeof(cmd) - 1] = 0;
-            Cbuf_AddText(cmd);
+            Cbuf_AddText(cse::ButtonBindingCommands(kb, key, true).c_str());
         } else if (!Key_BindingIsToggleConsole(kb) || !keydown[K_SHIFT] || con_shifttoggleconsole.value) {
             Cbuf_AddText(kb);
             Cbuf_AddText("\n");

@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.25)
+project(CseVgui1ModifierKeys LANGUAGES CXX)
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(surface "${CSE_ROOT}/src/engine/VGUI_EngineSurfaceWrap.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract.py "${surface}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
+    "${surface}" "${CMAKE_CURRENT_BINARY_DIR}/modifiers.inc" COMMAND_ERROR_IS_FATAL ANY)
+
+add_executable(vgui1_modifier_keys modifier_tests.cpp)
+target_compile_features(vgui1_modifier_keys PRIVATE cxx_std_17)
+target_compile_definitions(vgui1_modifier_keys PRIVATE SDL_STATIC_LIB=1)
+target_include_directories(vgui1_modifier_keys PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CSE_ROOT}/src/utils/vgui/include" "${CSE_ROOT}/src/external/SDL3/include")
+if(MSVC)
+    target_compile_options(vgui1_modifier_keys PRIVATE /W4 /WX /EHsc)
+else()
+    target_compile_options(vgui1_modifier_keys PRIVATE -Wall -Wextra -Werror)
+endif()
+enable_testing()
+add_test(NAME vgui1-modifier-keys COMMAND vgui1_modifier_keys)

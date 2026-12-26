@@ -190,8 +190,14 @@ void COM_AddDefaultDir( char* directory ) {
 }
 
 // Files. The demo functions work on ordinary files.
-byte* COM_LoadFile( char*, int, int* ) {
-    return nullptr;
+byte* COM_LoadFile( char* name, int, int* ) {
+    const auto file = fixture::files.find( name );
+    if ( file == fixture::files.end() ) {
+        return nullptr;
+    }
+    byte* text = static_cast<byte*>( std::calloc( file->second.size() + 1, 1 ) );
+    std::copy( file->second.begin(), file->second.end(), text );
+    return text;
 }
 
 int FS_FileExists( const char* name ) {
@@ -240,8 +246,10 @@ qboolean HPAK_GetDataPointer( const char*, resource_t*, byte**, int* ) {
 void HPAK_CheckSize( const char* ) {}
 
 // Models, sound and drawing.
+model_t* fixture::model = nullptr;
+
 model_t* CL_GetModelByIndex( int ) {
-    return nullptr;
+    return fixture::model;
 }
 
 qboolean Mod_ValidateCRC( const char*, CRC32_t ) {

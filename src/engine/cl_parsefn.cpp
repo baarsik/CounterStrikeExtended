@@ -462,6 +462,7 @@ void CL_Parse_SetView()
         Con_DPrintf("CL_Parse_SetView: invalid entity %i\n", entity);
         return;
     }
+    VoiceSE_MoveViewEntity(cl.viewentity, entity);
     cl.viewentity = entity;
 }
 

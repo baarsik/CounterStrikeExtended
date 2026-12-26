@@ -8,7 +8,7 @@ checks each field offset for 32-bit and 64-bit pointer storage. These queues
 contain native pointers; their struct bytes are never sent as protocol records.
 
 The fixtures use real nonblocking loopback UDP sockets. They verify source
-0/1/2 drain order, FIFO bytes and sender address, pool exhaustion and heap
+0/1/2 drain order once all packets have arrived, FIFO bytes and sender address, pool exhaustion and heap
 ownership, packet-size boundaries, stop/flush during an in-flight packet,
 idle wake/join with both sleep preferences, 64 restart cycles, stop during a continuously busy
 drain, failed creation followed by restart, socket replacement and shutdown.

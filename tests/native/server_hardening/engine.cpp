@@ -3,6 +3,7 @@
 
 #include "filter.h"
 #include "checked_native_index.h"
+#include "command_send_schedule.h"
 #include "pm_defs.h"
 #include "decals.h"
 #include "hashpak.h"
@@ -75,6 +76,9 @@ cvar_t sv_minrate = { "sv_minrate", "0" };
 cvar_t sv_maxrate = { "sv_maxrate", "0" };
 cvar_t sv_voiceenable = { "sv_voiceenable", "1", 0, 1.0f };
 cvar_t pausable = { "pausable", "1", 0, 1.0f };
+cvar_t host_limitlocal = { "host_limitlocal", "0" };
+cvar_t sv_failuretime = { "sv_failuretime", "0.5", 0, 0.5f };
+cvar_t clockwindow = { "clockwindow", "0.5", 0, 0.5f };
 
 namespace fixture {
 std::string console;
@@ -95,6 +99,8 @@ int customizations;
 int infoChanges;
 int newCommands;
 int leaf;
+int updates;
+int commandMilliseconds;
 bool steamAccepts = true;
 bool logoQueued = true;
 
@@ -317,11 +323,14 @@ void MSG_ReadUsercmd( usercmd_t* command, usercmd_t* previous )
 {
     *command = *previous;
     command->viewangles[0] = static_cast<float>( MSG_ReadByte() );
+    command->msec = static_cast<byte>( fixture::commandMilliseconds );
 }
 
 void SV_RunCmd( usercmd_t* command, int )
 {
+    constexpr double MILLISECONDS_PER_SECOND = 1000.0;
     fixture::moves.push_back( *command );
+    host_client->cmdtime += command->msec / MILLISECONDS_PER_SECOND;
 }
 
 qboolean COM_CreateCustomization(
@@ -428,6 +437,9 @@ void RemoveStatusLog() {}
 void ReleaseEntityDLLFields( edict_t* ) {}
 void InitEntityDLLFields( edict_t* ) {}
 void SV_WriteClientdataToMessage( client_t*, sizebuf_t* ) {}
+void SV_WriteEntitiesToClient( client_t*, sizebuf_t* ) {}
+qboolean Netchan_CanPacket( netchan_t* ) { return TRUE; }
+void Netchan_Transmit( netchan_t*, int, byte* ) { ++fixture::updates; }
 char* Host_SaveGameDirectory() { return const_cast<char*>( "SAVE/" ); }
 void SV_CheckUpdateRate( double* ) {}
 void SV_CountPlayers( int* count ) { *count = 0; }
@@ -483,9 +495,27 @@ void Q_strcat( char* output, const char* text ) { std::strcat( output, text ); }
 void PF_WriteString_I( const char* text ) { fixture::said = text; }
 void CL_NoteStatusCommand() {}
 qboolean HPAK_ResourceForHash( const char*, byte*, resource_t* ) { return TRUE; }
-void MD5Init( MD5Context_t* ) {}
-void MD5Update( MD5Context_t*, const byte*, unsigned int ) {}
-void MD5Final( byte* digest, MD5Context_t* ) { std::memset( digest, 0, MD5_DIGEST_BYTES ); }
+
+// Not MD5, but every byte changes the digest.
+void MD5Init( MD5Context_t* context )
+{
+    constexpr unsigned int FNV_OFFSET = 2166136261u;
+    for ( unsigned int index = 0; index < MD5_DIGEST_BYTES / sizeof( unsigned int ); ++index ) {
+        context->buf[index] = FNV_OFFSET + index;
+    }
+}
+
+void MD5Update( MD5Context_t* context, const byte* bytes, unsigned int size )
+{
+    constexpr unsigned int FNV_PRIME = 16777619u;
+    for ( unsigned int offset = 0; offset < size; ++offset ) {
+        for ( unsigned int index = 0; index < MD5_DIGEST_BYTES / sizeof( unsigned int ); ++index ) {
+            context->buf[index] = ( context->buf[index] ^ bytes[offset] ) * FNV_PRIME;
+        }
+    }
+}
+
+void MD5Final( byte* digest, MD5Context_t* context ) { std::memcpy( digest, context->buf, MD5_DIGEST_BYTES ); }
 char* MD5_Print( byte* ) { return const_cast<char*>( "" ); }
 int32 RandomLong( int32 low, int32 ) { return low; }
 

@@ -35,6 +35,15 @@ valid saved choice or launch override, the existing Steam language remains the
 default. The same startup resolution controls localized game paths, client UI
 and the dedicated GUI. No Steam preference is changed.
 
+The Windows installer saves its own language as this choice. The Steam language is therefore the default only
+for a copy that was not installed with it, and on macOS.
+
+The installer and the window that imports the game files have their own texts. A new language also needs:
+
+- a file in `src/game_app/translations/` and its entry in `src/game_app/translation.cpp`;
+- an entry in `[Languages]` of `src/deploy/windows/installer.iss` and its texts in `installer_text.iss`;
+- its locale in `CFBundleLocalizations` of `src/deploy/macos/Info.plist.in`.
+
 The CSE setting is stored under
 `HKEY_CURRENT_USER\Software\CounterStrikeExtended\Interface\Language` on Windows.
 macOS stores the same key in the existing `org.counterstrikeextended.settings`

@@ -57,9 +57,11 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('software', 'model.cpp')]:
         # The fixture model stands for the current map, which owns the "*N" inline model names
         # (bsp_loading covers standalone models that must not publish them).
         owner_flag = 'const bool ownsInlineModels = true;\n' if 'ownsInlineModels' in loop else ''
-        parts.append('static void LoadInlineModels(model_t* mod) {\n' +
+        # The hardware loader reports whether the map's textures loaded.
+        result, ending = ('bool', 'return true;\n') if 'return true;' in loop else ('void', '')
+        parts.append(f'static {result} LoadInlineModels(model_t* mod) {{\n' +
                      ('int i; int j; dmodel_t* bm; char name[10];\n' if mode == 'hardware' else '') +
-                     owner_flag + loop + '\n}')
+                     owner_flag + loop + '\n' + ending + '}')
     (output / 'owner.inc').write_text('\n\n'.join(parts))
     entry = next(e for e in entries if e['file'].endswith('/' + source))
     command = shlex.split(entry['command'])

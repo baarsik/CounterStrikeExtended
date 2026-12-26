@@ -11,9 +11,12 @@
 #include "conprint.h"
 #include "crc.h"
 #include "draw.h"
+#include "filesystem.h"
+#include "host.h"
 #include "mem.h"
 #include "server.h"
 #include "sys.h"
+#include "textures.h"
 #include "zone.h"
 #include "engine_studio.h"
 #include "model_loading.h"
@@ -170,10 +173,6 @@ extern cvar_t r_wadtextures;
 extern int gl_filter_min;
 extern qboolean gSpriteMipMap;
 
-qboolean TEX_InitFromWad( char* path );
-void TEX_AddAnimatingTextures();
-int TEX_LoadLump( char* name, byte* dest, int destSize );
-void TEX_CleanupWadInfo();
 void DT_LoadDetailTexture( char* diffuseName, int diffuseId );
 
 model_t* Mod_FindName( qboolean trackCRC, const char* name )
@@ -315,6 +314,29 @@ model_t* Mod_ForName( const char* name, qboolean crash, qboolean trackCRC )
 	mod = Mod_FindName( trackCRC, name );
 
 	return Mod_LoadModel( mod, crash, trackCRC );
+}
+
+// Leaves for the menu when the textures of a map can't be used. A damaged WAD that a server sent is removed first, so
+// that connecting again downloads it: a file that exists is never requested.
+[[noreturn]] static void Mod_RejectTextures()
+{
+    constexpr const char* DOWNLOAD_PATH_ID = "GAMEDOWNLOAD";
+    const char* wad = TEX_GetDamagedWad();
+    const char* advice = "";
+    if ( wad[0] ) {
+        // A map that starts on this computer has no server to download from.
+        const bool remoteServer = cls.state >= ca_connected && !cls.demoplayback
+            && cls.netchan.remote_address.type != NA_LOOPBACK;
+        advice = " Replace or delete the file and try again.";
+        if ( remoteServer ) {
+            FS_RemoveFile( wad, DOWNLOAD_PATH_ID );
+            if ( !FS_FileExists( wad ) ) {
+                advice = " The file was removed. Connect again to download it.";
+            }
+        }
+    }
+    COM_ExplainDisconnection( TRUE, "%s.%s", TEX_GetError(), advice );
+    Host_Error( "Disconnected" );
 }
 
 /*
@@ -470,7 +492,16 @@ model_t* Mod_LoadModel( model_t* mod, qboolean crash, qboolean trackCRC )
 
 	default:
 		DT_LoadDetailMapFile( loadname );
-		Mod_LoadBrushModel( mod, buf, length );
+        if ( !Mod_LoadBrushModel( mod, buf, length ) )
+        {
+            if ( file )
+            {
+                FS_ReleaseReadBuffer( file, buf );
+                FS_Close( file );
+            }
+            mod->needload = NL_NEEDS_LOADED;
+            Mod_RejectTextures();
+        }
 		break;
 	}
 
@@ -1636,9 +1667,11 @@ static void Mod_MakeHull0()
 /*
 =================
 Mod_LoadTextures
+
+Returns false when the textures of the map can't be used, which TEX_GetError explains.
 =================
 */
-void Mod_LoadTextures(lump_t* l) {
+bool Mod_LoadTextures(lump_t* l) {
     int i;
     int j;
     int num;
@@ -1666,7 +1699,7 @@ void Mod_LoadTextures(lump_t* l) {
 
     if (!l->filelen) {
         loadmodel->textures = NULL;
-        return;
+        return true;
     }
 
     textureLump = mod_base + l->fileofs;
@@ -1688,7 +1721,10 @@ void Mod_LoadTextures(lump_t* l) {
 
         if (r_wadtextures.value || !LittleLong(mt->offsets[0])) {
             if (!wads_parsed) {
-                TEX_InitFromWad(wadpath);
+                if (!TEX_InitFromWad(wadpath)) {
+                    TEX_CleanupWadInfo();
+                    return false;
+                }
                 TEX_AddAnimatingTextures();
                 wads_parsed = TRUE;
             }
@@ -1700,8 +1736,9 @@ void Mod_LoadTextures(lump_t* l) {
 
             if (wadBytes < 0 || !BrushModelLoading::Miptex(wadtexdata, static_cast<std::size_t>(wadBytes)) ||
                 !ModelLoading::Read<miptex_t>(wadtexdata).offsets[0]) {
-                Sys_Error("Mod_LoadTextures: invalid WAD texture in %s", loadmodel->name);
-                return;
+                TEX_RejectLump(mt->name);
+                TEX_CleanupWadInfo();
+                return false;
             }
             textureData = wadtexdata;
             input = ModelLoading::Read<miptex_t>(textureData);
@@ -1802,7 +1839,7 @@ void Mod_LoadTextures(lump_t* l) {
                     altmax = num + 1;
                 }
             } else {
-                Sys_Error("Bad animating texture %s", tx->name);
+                return TEX_Fail("The map has a bad animated texture: %s", tx->name);
             }
         }
 
@@ -1810,7 +1847,7 @@ void Mod_LoadTextures(lump_t* l) {
         for (j = 0; j < max; j++) {
             tx2 = anims[j];
             if (!tx2) {
-                Sys_Error("Missing frame %i of %s", j, tx->name);
+                return TEX_Fail("Frame %i of the animated texture %s is missing", j, tx->name);
             }
             tx2->anim_total = max;
             tx2->anim_min = j;
@@ -1824,7 +1861,7 @@ void Mod_LoadTextures(lump_t* l) {
         for (j = 0; j < altmax; j++) {
             tx2 = altanims[j];
             if (!tx2) {
-                Sys_Error("Missing frame %i of %s", j, tx->name);
+                return TEX_Fail("Frame %i of the animated texture %s is missing", j, tx->name);
             }
             tx2->anim_total = altmax;
             tx2->anim_min = j;
@@ -1837,6 +1874,7 @@ void Mod_LoadTextures(lump_t* l) {
     }
 
     Con_DPrintf("Texture load: %6.1fms\n", (Sys_FloatTime() - starttime) * 1000.0);
+    return true;
 }
 
 // Only the current map owns the global "*1".."*N" inline model names. A standalone .bsp model loaded after it, such
@@ -1848,15 +1886,17 @@ static bool Mod_OwnsInlineModels(const model_t* mod) {
 /*
 =================
 Mod_LoadBrushModel
+
+Returns false when the textures of the map can't be used, which TEX_GetError explains.
 =================
 */
-void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
+bool Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     CM_InvalidatePAS(mod);
     mod_known_info[mod - mod_known].visibility = {};
     const bool blueShift = Q_strcasecmp(com_gamedir, "bshift") == 0;
     if (const char* error = BrushModelLoading::Check(buffer, fileBytes, blueShift)) {
         Sys_Error("Mod_LoadBrushModel: %s in %s", error, mod->name);
-        return;
+        return true;
     }
     int i;
     int j;
@@ -1877,7 +1917,7 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
                                      mod->name, i, BSPVERSION);
             CL_Disconnect();
         }
-        return;
+        return true;
     }
 
     // swap all the lumps
@@ -1897,7 +1937,11 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     bshift = !_stricmp(com_gamedir, "bshift");
 
     Mod_LoadEntities(&header->lumps[bshift ? LUMP_PLANES : LUMP_ENTITIES]);
-    Mod_LoadTextures(&header->lumps[LUMP_TEXTURES]);
+    if (!Mod_LoadTextures(&header->lumps[LUMP_TEXTURES])) {
+        // The cleanup of the disconnect walks the surfaces of every model.
+        mod->numsurfaces = 0;
+        return false;
+    }
     Mod_LoadLighting(&header->lumps[LUMP_LIGHTING]);
     Mod_LoadPlanes(&header->lumps[bshift ? LUMP_ENTITIES : LUMP_PLANES]);
     Mod_LoadTexinfo(&header->lumps[LUMP_TEXINFO]);
@@ -1962,7 +2006,7 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
 
         if (bm->visleafs < 0 || bm->visleafs >= mod_known_info[mod - mod_known].visibility.leafCount) {
             Sys_Error("Mod_LoadBrushModel: invalid visible leaf count in %s", mod->name);
-            return;
+            return true;
         }
         mod->numleafs = bm->visleafs;
 
@@ -1980,6 +2024,7 @@ void Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
             mod = loadmodel;
         }
     }
+    return true;
 }
 
 void Mod_FillInCRCInfo( qboolean trackCRC, int modelNumber )

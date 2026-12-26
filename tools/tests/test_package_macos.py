@@ -1,6 +1,8 @@
 import argparse
 import hashlib
+import json
 from pathlib import Path
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -8,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import package_macos  # noqa: E402
+import package_runtime  # noqa: E402
 
 MACHO = bytes.fromhex('cffaedfe0c000001')
 KNOWN = {hashlib.sha256(contents).digest() for contents in (b'staged', MACHO)}
@@ -35,6 +38,16 @@ class PackageMacosTests(unittest.TestCase):
     def refuse(self, text):
         with self.assertRaisesRegex(package_macos.PackagingError, text):
             package_macos.check_runtime(self.runtime, KNOWN)
+
+    def test_app_has_the_languages_of_the_game(self):
+        # macOS shows the parts of its own dialogs in these.
+        locales = {'english': 'en', 'french': 'fr', 'german': 'de', 'italian': 'it', 'spanish': 'es',
+                   'schinese': 'zh-Hans', 'tchinese': 'zh-Hant', 'koreana': 'ko', 'russian': 'ru', 'polish': 'pl'}
+        deploy = Path(package_macos.__file__).resolve().parents[1] / 'src/deploy'
+        languages = json.loads((deploy / 'localization/manifest.json').read_text(encoding='utf-8'))['languages']
+        info = plistlib.loads((deploy / 'macos/Info.plist.in').read_bytes())
+        self.assertCountEqual(languages, locales)
+        self.assertCountEqual(info['CFBundleLocalizations'], [locales[language] for language in languages])
 
     def test_complete_build_is_accepted(self):
         self.assertIn(Path('cstrike/sound/radio/bot/affirmative.wav'), package_macos.check_runtime(self.runtime, KNOWN))
@@ -65,6 +78,18 @@ class PackageMacosTests(unittest.TestCase):
     def test_replaced_staged_file_is_refused(self):
         self.write('valve_russian/titles.txt', b'stock')
         self.refuse('valve_russian/titles.txt')
+
+    def test_patched_delta_table_is_accepted_only_from_this_build(self):
+        table = self.root / 'build' / package_runtime.DELTA_TABLE
+        table.parent.mkdir(parents=True)
+        table.write_bytes(b'patched table')
+        with mock.patch.object(package_runtime, 'run', return_value=''):
+            known = package_macos.known_contents(self.root / 'build', 'Release')
+        self.write('cstrike/delta.lst', b'patched table')
+        self.assertIn(Path('cstrike/delta.lst'), package_macos.check_runtime(self.runtime, KNOWN | known))
+        self.write('cstrike/delta.lst', b'stock table')
+        with self.assertRaisesRegex(package_macos.PackagingError, 'cstrike/delta.lst'):
+            package_macos.check_runtime(self.runtime, KNOWN | known)
 
     def test_unknown_module_is_refused(self):
         for name in ('chromehtml.dylib', 'cstrike/dlls/other.dylib'):
@@ -143,6 +168,22 @@ class PackageMacosTests(unittest.TestCase):
             with self.assertRaisesRegex(package_macos.PackagingError, 'already exists'):
                 package_macos.package(options)
             assemble.assert_not_called()
+
+    def test_existing_disk_image_is_never_replaced(self):
+        output = self.root / 'out'
+        output.mkdir()
+        (output / 'Counter-Strike-Extended.dmg').touch()
+        options = argparse.Namespace(build_dir=self.root, output=output, config='Release', identity=None,
+                                     notary_profile=None, dmg=True)
+        with mock.patch.object(package_macos, 'assemble') as assemble:
+            with self.assertRaisesRegex(package_macos.PackagingError, 'already exists'):
+                package_macos.package(options)
+            assemble.assert_not_called()
+
+    def test_app_version_is_numeric(self):
+        self.assertEqual(package_macos.bundle_version({'CSE_VERSION': '202612.2'}), '202612.2')
+        self.assertEqual(package_macos.bundle_version({'CSE_VERSION': 'devbuild'}), '0.0')
+        self.assertEqual(package_macos.bundle_version({}), '0.0')
 
 
 if __name__ == '__main__':

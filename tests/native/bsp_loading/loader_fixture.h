@@ -9,6 +9,9 @@
 
 #include <memory>
 #include <cassert>
+#include <cstdarg>
+#include <cstdio>
+#include <string>
 #include <stdexcept>
 
 model_t mod_known[MAX_KNOWN_MODELS];
@@ -80,7 +83,15 @@ void Sys_Error(const char*, ...) {
 
 void CM_InvalidatePAS(const model_t*) {}
 void CL_Disconnect() {}
-void COM_ExplainDisconnection(qboolean, const char*, ...) {}
+static std::string disconnectReason;
+void COM_ExplainDisconnection(qboolean, const char* format, ...) {
+    char text[1024];
+    va_list values;
+    va_start(values, format);
+    std::vsnprintf(text, sizeof(text), format, values);
+    va_end(values);
+    disconnectReason = text;
+}
 
 char com_token[COM_TOKEN_SIZE];
 const char* COM_Parse(const char* input) {
@@ -101,13 +112,27 @@ double Sys_FloatTime() {
     return 0;
 }
 void Mod_AdInit() {}
+// The WADs of the map: whether they open, and what loading one of their textures returns.
+static bool wadsOpen = true;
+static int wadTextureBytes;
+static int wadCleanups;
 qboolean TEX_InitFromWad(char*) {
-    return FALSE;
+    return wadsOpen;
 }
 void TEX_AddAnimatingTextures() {}
-void TEX_CleanupWadInfo() {}
-int TEX_LoadLump(char*, byte*, int) {
-    return 0;
+void TEX_CleanupWadInfo() {
+    ++wadCleanups;
+}
+int TEX_LoadLump(char*, byte* output, int bytes) {
+    std::memset(output, 0xff, static_cast<std::size_t>(bytes));
+    return wadTextureBytes;
+}
+void TEX_RejectLump(const char*) {}
+qboolean TEX_Fail(const char*, ...) {
+    return FALSE;
+}
+const char* TEX_GetError() {
+    return "test.wad is damaged";
 }
 void R_InitSky() {}
 

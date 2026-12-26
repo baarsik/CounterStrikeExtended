@@ -83,7 +83,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Green and white phosphor night vision styles | CS client | Classic | Options → Interface, `cl_nvgstyle` |
 | Whole-number HUD scaling for 1440p and 4K: sprites and numbers grow 2× or 3× with nearest sampling, while HUD text keeps its size to match the chat window and menus; the crosshair, sniper scope and radar stay in screen pixels, and the killfeed sizes its icons to its text | CS client | Automatic | `hud_scale` |
 | Smoked Tactical Glass UI style across VGUI windows, menus and the killfeed | All games | Smoked | Options → Interface, `vgui_style`, [VGUI styles](docs/vgui-styles.md) |
-| Live language switching; ten bundled languages including Russian and Polish | All games | Steam language | Options → Interface |
+| Live language switching; ten bundled languages including Russian and Polish | All games | Steam language; the installer's language on Windows | Options → Interface |
 | Five-digit health and armor (up to 99999) | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
 | Server-provided VGUI2 forms from XAML layouts | CS client | Automatic | Server support via [AMXX module](#amx-mod-x-module) |
 | Scoreboard avatars for non-friends and detection of bots disguised as players | CS client | On | `cl_verifyplayers` |
@@ -114,13 +114,14 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | MP3 music through libmpg123 in place of Miles | Client | Always | — |
 | Output device and microphone choice; a chosen device that disconnects falls back to the system default and comes back when it reconnects | Client | System default | Options → Audio → Output device, Options → Voice → Microphone, `snd_device`, `voice_device` |
 | High-quality mixer: filtered resampling of 8, 16 and 44.1 kHz sounds and a peak limiter instead of hard clipping, with the original timbre of 11 and 22 kHz sounds; switches live | Client | High | Options → Audio → Mixer quality, `snd_mixquality` |
-| Player files kept in `~/Library/Application Support` instead of the app bundle | macOS | Always | — |
+| Player files kept in `~/Library/Application Support` or `%LOCALAPPDATA%` instead of the app | macOS app, Windows app | Always | — |
 
 ### Server and bots
 
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
 | ReGameDLL as the Counter-Strike game DLL | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
+| Delta table with exact weapon attack timers, for fewer mispredicted shots | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
 | ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
 | Learned bot, bbot, that moves, aims and fights like players while ZBot keeps game decisions, at four difficulties | Server | Off | "Bot type" in New Game, `bot_type bbot`, [Bot brain](docs/bot-brain.md#zbot-or-bbot) |
 
@@ -158,9 +159,20 @@ description.
   [#82](https://github.com/baarsik/CounterStrikeExtended/pull/82)).
 - `+jump; wait` scroll binds no longer merge into consecutive jump commands at
   high frame rates ([#82](https://github.com/baarsik/CounterStrikeExtended/pull/82)).
+- Releasing a key bound to several button commands, such as `+jump;+duck`,
+  releases all of them ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
 - Movement no longer freezes when high FPS and latency fill the prediction
   history. Landing slowdown, steep-ramp steps, crosshair recovery and scripted
   cameras no longer depend on frame rate ([#47](https://github.com/baarsik/CounterStrikeExtended/pull/47)).
+- Movement commands no longer wait for the next packet at common frame rates
+  ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
+- Slow mouse movement turns the view equally far to the left and to the right
+  ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
+- The legs of a player who turns on the spot stop where the server poses them,
+  at any frame rate ([#147](https://github.com/baarsik/CounterStrikeExtended/pull/147)).
+- Faking packet loss no longer moves a player faster than normal on our server.
+  Movement lost to real packet loss is still made up for
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 - Players restricted by ReGameDLL plugins are no longer predicted into duck,
   jump or ladder movement and snapped back ([#63](https://github.com/baarsik/CounterStrikeExtended/pull/63)).
 - Zero-duration screen fades hold at full alpha, and interpolation handles short
@@ -184,6 +196,14 @@ description.
 - Streamed WAV caches survive eviction, failed sounds no longer stop the mixer,
   and empty VOX sentences are rejected
   ([#40](https://github.com/baarsik/CounterStrikeExtended/pull/40)).
+- Models with masked textures, such as plants and trees, stay visible when a
+  server fades them below half opacity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
+- Voice chat keeps its volume and stops correctly when the server moves the view
+  to another entity ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
+- Muting a player no longer mutes others who share the same local network
+  address, on servers that send Steam IDs. Mutes saved for those players by older
+  versions have to be set again. The server also tells these players apart for
+  original clients ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 
 </details>
 
@@ -192,6 +212,17 @@ description.
 
 - Split packets are reassembled in order, late fragments are kept, and
   decompression is bounded ([#59](https://github.com/baarsik/CounterStrikeExtended/pull/59)).
+- Losing the network no longer closes the game with a fatal error. The client
+  retries and times out as usual ([#148](https://github.com/baarsik/CounterStrikeExtended/pull/148)).
+- The server sends updates at the `cl_updaterate` that a player asks for. The rate
+  used to drop to little more than half, depending on the server's tick rate
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+- A missing or damaged WAD file no longer closes the game. It returns to the menu
+  and names the file, and a damaged download is removed so that connecting again
+  downloads it. WAD files with several dots in their names load
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+- A missing model that a server requires no longer crashes the client
+  ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 - HTTP downloads no longer leave the loading dialog stuck, leak failed requests,
   keep partial files or save HTML error pages as resources. Paths with spaces and
   paths longer than 128 bytes download correctly
@@ -404,9 +435,11 @@ missing, and configures and builds the matching preset. On Linux, use the
 `runtime-linux-x64-release` preset below; it builds the dedicated server only.
 
 On macOS, `python3 tools/package_macos.py --output build/app` then creates
-`Counter-Strike Extended.app`. The app contains no Valve game files: on first launch it
-imports them from your Steam copy of Counter-Strike. It needs Steam to be running with an
-account that owns the game ([details](docs/building.md#macos-app)).
+`Counter-Strike Extended.app`. On Windows, `py tools\package_windows.py --output build\app --installer`
+creates the app and its installer. The apps contain no Valve game files: on first launch they
+import them from your Steam copy of Counter-Strike, on whichever drive it is installed. They need
+Steam to be running with an account that owns the game ([macOS](docs/building.md#macos-app),
+[Windows](docs/building.md#windows-app)).
 
 ### CMake presets
 

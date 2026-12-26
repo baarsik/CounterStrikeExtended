@@ -60,6 +60,19 @@ value = text[begin:text.rindex('#endif')]
 (out / 'shutdown_phases.inc').write_text(value)
 pins.append(dict(source='src/engine/sys_dll2.cpp', name='shutdown-phases',
                  sha256=hashlib.sha256(value.encode()).hexdigest()))
+value, _ = body(text.index('bool cse::TryShutdownNativeGame()'))
+(out / 'game_retirement.inc').write_text(value)
+text = (root / 'src/engine/sys_engine.cpp').read_text()
+state = [line for line in text.splitlines()
+         if line.startswith(('std::thread::id nativeGameUI', 'size_t nativeGameUI', 'bool nativeGameUI'))]
+assert len(state) == 3
+methods = ['bool cse::InitializeNativeGameUIHost()', 'bool cse::NativeGameUIIsMainThread()',
+           'bool cse::NativeGameUIIsRetirementSafePoint()', 'bool cse::EnterNativeGameUIRetirement()',
+           'void cse::LeaveNativeGameUIRetirement()']
+value = '\n\n'.join(['namespace {'] + state + ['}'] + [body(text.index(method))[0] for method in methods])
+(out / 'retirement_guard.inc').write_text(value + '\n')
+value, _ = body(text.index('bool CEngine::TryUnload()'))
+(out / 'engine_unload.inc').write_text(value)
 (out / 'lifecycle-pins.json').write_text(json.dumps(pins, indent=2) + '\n')
 
 text = (root / 'src/launcher/native/MacRuntimeSession.cpp').read_text()
@@ -74,7 +87,7 @@ begin = text.index('            bool skipped = false;')
 end = text.index('            Sys_Sleep(1);', begin) + len('            Sys_Sleep(1);')
 (out / 'webm_dispatch.inc').write_text(text[begin:end])
 
-source_files = ['src/engine/sys_sdlwind.cpp', 'src/engine/sys_dll2.cpp',
+source_files = ['src/engine/sys_sdlwind.cpp', 'src/engine/sys_dll2.cpp', 'src/engine/sys_engine.cpp',
                 'src/engine/snd_dma.cpp', 'src/engine/webm_video.cpp',
                 'src/launcher/native/MacRuntimeSession.cpp']
 (out / 'source-pins.json').write_text(json.dumps({relative: hashlib.sha256((root / relative).read_bytes()).hexdigest()

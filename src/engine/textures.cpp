@@ -1,3 +1,4 @@
+#include "textures.h"
 #include "wad.h"
 #include "bspfile.h"
 #include "common.h"
@@ -8,6 +9,7 @@
 
 #include <cctype>
 #include <climits>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +29,13 @@ char miptex[MAX_MAP_TEXTURES][TEX_MAX_MIPTEX_NAME];
 
 FileHandle_t texfiles[TEX_MAX_WADS];
 int nTexFiles;
+
+constexpr int WAD_NAME_BYTES = 260;
+constexpr int WAD_ERROR_BYTES = 512;
+static char s_wadNames[TEX_MAX_WADS][WAD_NAME_BYTES];
+static int s_lastLumpWad;
+static char s_wadError[WAD_ERROR_BYTES];
+static char s_damagedWad[WAD_NAME_BYTES];
 texlumpinfo_t* lumpinfo;
 int nTexLumps;
 
@@ -66,10 +75,36 @@ int lump_sorter( const void* lump1, const void* lump2 )
 	return 0;
 }
 
-void SafeRead( FileHandle_t f, void* buffer, int count )
+qboolean TEX_Fail( const char* format, ... )
 {
-	if ( FS_Read( buffer, count, 1, f ) != count )
-		Sys_Error( "File read failure" );
+    va_list values;
+    va_start( values, format );
+    vsnprintf( s_wadError, sizeof( s_wadError ), format, values );
+    va_end( values );
+    s_damagedWad[0] = 0;
+    return false;
+}
+
+static qboolean TEX_FailDamaged( int wad )
+{
+    TEX_Fail( "%s is damaged", s_wadNames[wad] );
+    snprintf( s_damagedWad, sizeof( s_damagedWad ), "%s", s_wadNames[wad] );
+    return false;
+}
+
+const char* TEX_GetError()
+{
+    return s_wadError;
+}
+
+const char* TEX_GetDamagedWad()
+{
+    return s_damagedWad;
+}
+
+static bool ReadAll( FileHandle_t f, void* buffer, int count )
+{
+    return FS_Read( buffer, count, 1, f ) == count;
 }
 
 void ForwardSlashes( char* pname )
@@ -96,7 +131,7 @@ qboolean TEX_InitFromWad( char* path )
 	FileHandle_t texfile;
 	texlumpinfo_t* lump;
 	char wadName[260];
-	char wadPath[260];
+	char wadPath[WAD_NAME_BYTES];
 
 	Q_strncpy( szTmpPath, path, sizeof( szTmpPath ) - 2 );
 	szTmpPath[sizeof( szTmpPath ) - 2] = 0;
@@ -111,30 +146,39 @@ qboolean TEX_InitFromWad( char* path )
 		ForwardSlashes( pszWadFile );
 
 		if ( !COM_FileBase_s( pszWadFile, wadName, sizeof( wadName ) ) )
-			Sys_Error( "TEX_InitFromWad: Invalid path length: %s", pszWadFile );
+			return TEX_Fail( "The map has an invalid WAD file name: %s", pszWadFile );
 
-		snprintf( wadPath, 256, "%s", wadName );
-		COM_DefaultExtension( wadPath, ".wad" );
+        // The name can have more dots, and without the extension it could be any other file of the player.
+        const int pathBytes = snprintf( wadPath, sizeof( wadPath ), "%s.wad", wadName );
+        if ( pathBytes < 0 || pathBytes >= static_cast<int>( sizeof( wadPath ) ) )
+        {
+            return TEX_Fail( "The map has an invalid WAD file name: %s", pszWadFile );
+        }
 
 		if ( Q_strstr( wadName, "pldecal" ) || Q_strstr( wadName, "tempdecal" ) )
 			continue;
 
         if ( nTexFiles >= TEX_MAX_WADS )
         {
-            Sys_Error( "TEX_InitFromWad: too many WAD files" );
+            return TEX_Fail( "The map uses more than %d WAD files", TEX_MAX_WADS );
         }
 		texfiles[nTexFiles] = FS_Open( wadPath, "rb" );
 		if ( !texfiles[nTexFiles] )
-			Sys_Error( "WARNING: couldn't open %s\n", wadPath );
+			return TEX_Fail( "Couldn't open %s, which the map needs", wadPath );
 
 		texfile = texfiles[nTexFiles];
+        const int wad = nTexFiles;
+        snprintf( s_wadNames[wad], sizeof( s_wadNames[wad] ), "%s", wadPath );
 		nTexFiles++;
 
 		Con_DPrintf( "Using WAD File: %s\n", wadPath );
 
-		SafeRead( texfile, &wadinfo, sizeof( wadinfo ) );
+        if ( !ReadAll( texfile, &wadinfo, sizeof( wadinfo ) ) )
+        {
+            return TEX_FailDamaged( wad );
+        }
 		if ( Q_strncmp( wadinfo.identification, "WAD2", 4 ) && Q_strncmp( wadinfo.identification, "WAD3", 4 ) )
-			Sys_Error( "TEX_InitFromWad: %s isn't a wadfile", wadPath );
+			return TEX_FailDamaged( wad );
 
 		wadinfo.numlumps = LittleLong( wadinfo.numlumps );
 		wadinfo.infotableofs = LittleLong( wadinfo.infotableofs );
@@ -144,7 +188,7 @@ qboolean TEX_InitFromWad( char* path )
              || static_cast<std::size_t>( wadinfo.numlumps ) > ( fileSize - wadinfo.infotableofs ) / sizeof( lumpinfo_t )
              || wadinfo.numlumps > INT_MAX - nTexLumps )
         {
-            Sys_Error( "TEX_InitFromWad: invalid lump directory in %s", wadPath );
+            return TEX_FailDamaged( wad );
         }
         if ( wadinfo.numlumps == 0 )
         {
@@ -156,14 +200,17 @@ qboolean TEX_InitFromWad( char* path )
             lumpinfo, sizeof( texlumpinfo_t ) * ( static_cast<std::size_t>( wadinfo.numlumps ) + nTexLumps ) );
         if ( !expanded )
         {
-            Sys_Error( "TEX_InitFromWad: could not allocate the lump directory for %s", wadPath );
+            return TEX_Fail( "Not enough memory to open %s", wadPath );
         }
         lumpinfo = expanded;
 
 		for ( i = 0; i < wadinfo.numlumps; i++ )
 		{
 			lump = &lumpinfo[nTexLumps];
-			SafeRead( texfile, lump, sizeof( lumpinfo_t ) );
+            if ( !ReadAll( texfile, lump, sizeof( lumpinfo_t ) ) )
+            {
+                return TEX_FailDamaged( wad );
+            }
 			CleanupName( lump->lump.name, lump->lump.name );
 
 			lump->lump.filepos = LittleLong( lump->lump.filepos );
@@ -176,7 +223,7 @@ qboolean TEX_InitFromWad( char* path )
                 Con_DPrintf( "TEX_InitFromWad: skipping lump outside file in %s\n", wadPath );
                 continue;
             }
-			lump->iTexFile = nTexFiles - 1;
+			lump->iTexFile = wad;
 
 			nTexLumps++;
 		}
@@ -221,12 +268,22 @@ int TEX_LoadLump( char* name, byte* dest, int destSize )
 		return 0;
 	}
 
-	if ( found->lump.disksize > destSize )
-		Sys_Error( "TEX_LoadLump: texture lump \"%s\" too large to load", name );
-
+    s_lastLumpWad = found->iTexFile;
 	FS_Seek( texfiles[found->iTexFile], found->lump.filepos, FILESYSTEM_SEEK_HEAD );
-	SafeRead( texfiles[found->iTexFile], dest, found->lump.disksize );
+    if ( found->lump.disksize > destSize
+         || !ReadAll( texfiles[found->iTexFile], dest, found->lump.disksize ) )
+    {
+        TEX_RejectLump( name );
+        return -1;
+    }
 	return found->lump.disksize;
+}
+
+void TEX_RejectLump( const char* name )
+{
+    TEX_FailDamaged( s_lastLumpWad );
+    snprintf( s_wadError, sizeof( s_wadError ), "The texture %.*s in %s is damaged", WAD_LUMP_NAME_BYTES, name,
+        s_wadNames[s_lastLumpWad] );
 }
 
 //==========================================================================

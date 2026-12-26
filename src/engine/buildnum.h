@@ -10,6 +10,9 @@ constexpr char PROJECT_URL[] = "https://github.com/baarsik/CounterStrikeExtended
 
 int		build_number();
 
+// The release version, or "devbuild" for a build made outside the release workflow.
+const char* build_version();
+
 // The commit this engine was built from, with "-dirty" when it had local changes.
 const char* build_commit();
 

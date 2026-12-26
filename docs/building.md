@@ -168,10 +168,73 @@ whose contents match a file tracked by the repository or a generated translation
 anything else, such as Steam's game files or files left by running the game from the build
 output, so add new assets to git first. It never replaces an existing app.
 
-### Build Installer action
+## Windows app
 
-The manual **Build Installer** action builds the disk image on GitHub and attaches it to the
-run. With these repository secrets it signs and notarizes the app and the image:
+`tools/package_windows.py` turns a Windows Release build into the folder
+`Counter-Strike Extended`, and with `--installer` also into
+`Counter-Strike-Extended-Setup.exe`, which needs [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```bat
+py tools\package_windows.py --output build\app --installer
+```
+
+```text
+Counter-Strike Extended/
+  Counter-Strike Extended.exe   checks everything and starts runtime/hl.exe
+  files.txt                     size and SHA-256 of every other file
+  runtime/                      the build output and the MSVC libraries it needs
+  licenses/
+  GameData/                     created by the first start
+```
+
+It accepts the same files as [the macOS script](#macos-app) and never replaces an existing app.
+The MSVC libraries come from the compiler that made the build; `--compiler-libraries` names
+another folder.
+
+The installer needs no administrator. It suggests `%LOCALAPPDATA%\Programs`, and any folder on any
+drive can be chosen, except one that already has other files, or one whose name the game cannot use:
+it opens files through the ANSI functions, so letters outside the system's code page need a short
+(8.3) name, which Windows often does not create on other drives. So do letters whose bytes in the
+code page include one of a capital letter or a backslash, as in many Japanese and Chinese names. The
+imported game files go into the same folder, so they are on the drive the player chose. An update
+replaces `runtime/`, so keep own maps and models in [user data](#user-data). Uninstalling removes
+the imported game files and keeps user data. The installer and the programs are not signed, so
+Windows SmartScreen warns about a downloaded installer; **More info > Run anyway** starts it.
+
+The installer offers the ten languages of the game and suggests the one of Windows. The game starts in
+the language of the installer, whether or not the player changed it. An update suggests the language of
+the previous installation; if the player leaves it, a language selected in the game since then stays.
+Inno Setup 6 does not come with Chinese, so [copies of its translations](../src/deploy/windows/languages/UPSTREAM.md)
+are in the repository.
+
+The window that imports the game files, on Windows and macOS, uses the language saved in the game, else the
+first system language that the game has, else English. Its texts are in `src/game_app/translations/` and those
+of the installer in `src/deploy/windows/installer_text.iss`. A new text needs a line in every language.
+
+The browser's sandboxed processes need permission to read `runtime/`. The build grants it to its own
+output and the installer to the installed folder.
+
+## Build release action
+
+The manual **Build release** action builds the game for macOS and Windows and the
+[AMXX module](extended-stats.md) for Windows and Linux from one commit. Enter the version as
+`YYYYMM.N`, for example `202612.2`. The console `version` command, both apps and
+`amxx modules` report it; other builds report `devbuild`, or `0.0` in the Mac app's `Info.plist`.
+To set a version in a local build, configure with `-DCSE_VERSION=202612.2`.
+
+When every build succeeds, the action drafts a GitHub release with that version as its title and
+tag, and these files:
+
+- `Counter-Strike-Extended.dmg`
+- `Counter-Strike-Extended-Setup.exe`
+- `module-csextended-win32.zip`
+- `module-csextended-linux32.zip`
+
+Write the notes and publish the draft yourself. Running the action again for the same version
+replaces the draft's files and commit and keeps its notes. It refuses a version whose tag
+already exists.
+
+With these repository secrets the action signs and notarizes the Mac app and the disk image:
 
 | Secret | Value |
 | --- | --- |
@@ -181,28 +244,37 @@ run. With these repository secrets it signs and notarizes the app and the image:
 | `APPLE_API_KEY_ID` | ID of that key |
 | `APPLE_API_ISSUER_ID` | Issuer ID shown above the list of team keys |
 
-Without any of them the artifact is named `Counter-Strike-Extended-unsigned`, and macOS warns
-about the app when it is opened. The action fails when only some are set.
+Without any of them the action drafts no release. The disk image stays on the run as
+`Counter-Strike-Extended-unsigned`, and macOS warns about the app when it is opened. The action
+fails when only some are set.
 
-### Launch checks
+## Launch checks
 
-The app starts `CSEGameEntry`, which checks in this order that:
+`CSEGameEntry` on macOS and `Counter-Strike Extended.exe` on Windows check in this order that:
 
-1. the app's signature and files are intact;
+1. the app's files are intact, by its signature on macOS and by `files.txt` on Windows;
 2. Steam is running and signed in;
 3. the account owns Counter-Strike, and Half-Life when started with `-game valve`;
 4. the imported game data matches its receipt (file list, sizes and dates).
 
-When all pass, it replaces itself with `runtime/hl`. Otherwise it shows `CSEGameSetup`, a
-window that explains the problem, imports or repairs the game data, and starts the game
-when everything is ready. The Steam check runs in a separate process that ends after
-10 seconds, because Steam's library can hang while Steam starts. Holding Option while the app opens offers another import.
-Arguments after `open -a "Counter-Strike Extended" --args` are passed to the game. A
+When all pass, the game starts. Otherwise a window explains the problem, imports or repairs the
+game data, and starts the game when everything is ready. The Steam check runs in a separate
+process that ends after 10 seconds, because Steam's library can hang while Steam starts. A
 `CSE_GAME_DATA_DIR` set by the caller skips the game data check.
 
-Any change inside a packaged app breaks its seal, and the app then reports that it is
-damaged. This includes files that `hlds` or `hltv` write when run from inside the app, so run
-servers from a separate copy. While developing, run `Contents/Resources/runtime/hl` directly or package again.
+The import looks for Counter-Strike in every Steam library that `steamapps/libraryfolders.vdf`
+lists, so the game can be in any folder on any drive. **Choose Folder** imports from another
+Half-Life folder. Steam's files are only read.
+
+| | macOS | Windows |
+| --- | --- | --- |
+| Import again | Hold Option while the app opens | **Import Game Files Again** in the Start menu, or the argument `--cse-import-again` |
+| Pass arguments to the game | `open -a "Counter-Strike Extended" --args ...` | Add them after the program's path, for example in a shortcut |
+
+Any change to a file of a packaged app makes it report that it is damaged; on Windows, added files
+do not matter. `hlds` and `hltv` write into the app when they are run from inside it, so run
+servers from a separate copy. While developing, run the `hl` program in `runtime` directly or
+package again.
 
 ## Presets and outputs
 
@@ -274,6 +346,19 @@ The build applies the [CSE patch](../src/cstrike/regamedll/cse.patch) to a
 build-directory copy and stages `cstrike/dlls/mp.dll` on Windows or
 `cstrike/dlls/mp.dylib` with a `cs.dylib` alias on macOS.
 Use `game version` at the server console to identify the ReGameDLL build.
+
+The target also stages ReGameDLL's `delta.lst` as `cstrike/delta.lst`. A server loads
+this table to encode what it sends and gives it to every client that connects, so clients
+need no matching file and joining other servers is not affected. Compared with the stock
+table it keeps weapon attack timers exact, sends the player's own position in finer steps
+and raises the limits for health, coordinates, `body` and `effects`. The CSE patch keeps
+the second `eflags` bit of Valve's table. Half-Life keeps its stock file.
+
+Copying a Windows or dedicated server build over a game folder replaces the
+`cstrike/delta.lst` there. Server owners who changed that file should keep their copy and
+merge the differences. On macOS the staged file takes precedence over the one imported
+from Steam; put a customized copy in `cstrike/` of the
+[user data directory](#user-data).
 
 The macOS portability changes in the CSE patch come from the
 [Xash3D FWGS port at `2959452`](https://github.com/Vladislav4KZ/ReGameDLL_CS/commit/29594522d2426af66cf18f9e5a0f4b3aee21bd95).
@@ -370,16 +455,17 @@ macOS preserves the game directories with native executables and `.dylib`
 modules. GameUI and particleman stay under `valve/cl_dlls/`; Counter-Strike
 resolves them through its fallback search paths.
 
-### macOS user data
+### User data
 
-The macOS client keeps the runtime directory read-only, so a signed app bundle
-stays sealed. The launcher sets `CSE_USER_DATA_DIR` to
-`~/Library/Application Support/CounterStrikeExtended` (`CounterStrikeExtended Debug`
-for Debug builds), and every file the game writes goes there instead:
+The macOS client and the [Windows app](#windows-app) keep the runtime directory
+read-only, so the app stays intact. The macOS launcher sets `CSE_USER_DATA_DIR` to
+`~/Library/Application Support/CounterStrikeExtended`, and the Windows app to
+`%LOCALAPPDATA%\CounterStrikeExtended` (`CounterStrikeExtended Debug` for Debug builds).
+Every file the game writes goes there instead:
 
 ```text
-~/Library/Application Support/CounterStrikeExtended/
-  hl.conf
+CounterStrikeExtended/
+  hl.conf                   macOS only; Windows uses the registry
   platform/config/          GameUI dialog settings
   errorlogs/
   cstrike/                  config.cfg, voice_ban.dt, sprays, demos, saves, bot nav files
@@ -393,14 +479,14 @@ player's files override the shipped ones and editing a shipped file saves a copy
 Native modules are never loaded from user data. With a user data directory the
 Steam app ID is passed through the `SteamAppId` environment variable instead of
 `steam_appid.txt`. A `CSE_USER_DATA_DIR` set by the caller takes precedence.
-Windows, the dedicated server and HLTV do not set the variable and keep writing
-beside the runtime.
+On Windows, `hl.exe` started without the app, the dedicated server and HLTV do not
+set the variable and keep writing beside the runtime.
 
-### macOS game data
+### Game data
 
-The app bundle holds no Valve maps, models or sounds. They are imported from the
-player's own Steam copy into `GameData/` in the user data directory, and
-`CSE_GAME_DATA_DIR` names that directory. The engine mounts its game folders
+The apps hold no Valve maps, models or sounds. They are imported from the
+player's own Steam copy into `GameData/`, which is in the user data directory on
+macOS and in the app's folder on Windows, and `CSE_GAME_DATA_DIR` names that directory. The engine mounts its game folders
 read-only behind the matching runtime folders, so a file is looked up in user data,
 then the app, then the imported data. Native modules are never loaded from it. Without
 the variable nothing changes. To run a build output directly with the files of a Steam copy:
@@ -410,6 +496,8 @@ cd build/runtime-macos-arm64-release/runtime/Release
 CSE_GAME_DATA_DIR="$HOME/Library/Application Support/Steam/steamapps/common/Half-Life" \
   SteamAppId=10 ./hl -game cstrike
 ```
+
+In a Windows Command Prompt, use `set` for both variables and start `hl.exe -game cstrike`.
 
 `hlds` accepts the same variable.
 

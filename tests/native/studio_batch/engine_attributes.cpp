@@ -310,6 +310,24 @@ int main(int argc, char** argv) {
         Check(fixtureUsesMetal ? studioDrawVertices.empty() : studioNativeVertices.empty(),
             "only the selected renderer needs a vertex staging vector");
     }
+    // Whatever the entity's opacity, a masked texture's solid texels stay and its cut-out texels go.
+    constexpr float SolidTexel = 0.75f;
+    constexpr float CutOutTexel = 0.25f;
+    for (const float opacity : {1.0f, 0.5f, 100.0f / 255.0f, 1.0f / 255.0f}) {
+        r_blend = opacity;
+        studioNativeVertices.clear();
+        fixtureUsesMetal = true;
+        Check(R_StudioDrawIndexedMesh(gl, mesh, normals, 0.5f, 0.25f, false, false, false), "a faded mesh draws");
+        const float vertexAlpha = studioNativeVertices.front().color[3];
+        const float cutoff = R_StudioMaskedAlphaCutoff(false);
+        Check(vertexAlpha * SolidTexel > cutoff, "a faded masked mesh keeps its solid texels");
+        Check(!(vertexAlpha * CutOutTexel > cutoff), "a faded masked mesh keeps its holes");
+    }
+    r_blend = 1.0f;
+    Equal(R_StudioMaskedAlphaCutoff(false), 0.5f, "an opaque masked mesh keeps the original cutoff");
+    r_blend = 0.25f;
+    Equal(R_StudioMaskedAlphaCutoff(true), 0.5f, "the glow shell, whose alpha is not faded, keeps the original cutoff");
+
     const int previousDraws = draws;
     const int previousMutations = mutations;
     // The terminator remains in allocated memory but outside resident geometry.

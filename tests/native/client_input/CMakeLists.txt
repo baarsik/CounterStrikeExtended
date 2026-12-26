@@ -9,7 +9,9 @@ if(NOT EXISTS "${CSE_SDL_INCLUDE}/SDL3/SDL.h")
     message(FATAL_ERROR "Provide the pinned SDL3.4.20 include directory")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract_input.py
+    "${CSE_INPUT_SOURCE_ROOT}/src/cl_dll/input.cpp"
     "${CSE_INPUT_SOURCE_ROOT}/src/cl_dll/inputw32.cpp"
+    "${CSE_INPUT_SOURCE_ROOT}/src/cstrike/cl_dll/input.cpp"
     "${CSE_INPUT_SOURCE_ROOT}/src/cstrike/cl_dll/inputw32.cpp"
     "${CSE_INPUT_SOURCE_ROOT}/src/engine/sys_sdlwind.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract_input.py"
@@ -50,4 +52,11 @@ foreach(game IN ITEMS hl cs)
     endif()
     add_test(NAME actual-${game}-input COMMAND ${game}_input_tests)
     set_tests_properties(actual-${game}-input PROPERTIES TIMEOUT 15)
+    # Turning the view: the complete CL_AdjustAngles of each game.
+    add_executable(${game}_view_angle_tests view_angle_tests.cpp)
+    target_include_directories(${game}_view_angle_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+        "${CSE_ROOT}/src/common" "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/cl_dll")
+    target_compile_features(${game}_view_angle_tests PRIVATE cxx_std_17)
+    target_compile_definitions(${game}_view_angle_tests PRIVATE CSE_GAME_CS=$<STREQUAL:${game},cs>)
+    add_test(NAME actual-${game}-view-angles COMMAND ${game}_view_angle_tests)
 endforeach()

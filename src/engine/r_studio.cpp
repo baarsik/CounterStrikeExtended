@@ -3617,6 +3617,14 @@ void R_ResetStudioMeshBatch() {
 
 extern cvar_t r_studio_batch;
 
+// The alpha that a masked texture's pixels have to exceed. The vertices of a faded entity carry its r_blend, which
+// scales the texture's alpha, so a fixed cutoff hides the whole mesh below half opacity. Only the glow shell, which is
+// forced chrome, is drawn without r_blend in its alpha.
+static float R_StudioMaskedAlphaCutoff(bool forcedChrome) {
+    constexpr float OpaqueCutoff = 0.5f;
+    return forcedChrome ? OpaqueCutoff : OpaqueCutoff * r_blend;
+}
+
 void R_GLStudioDrawPoints() {
     int i;
     int j;
@@ -3755,9 +3763,11 @@ void R_GLStudioDrawPoints() {
             flags &= ~( STUDIO_NF_FLATSHADE | STUDIO_NF_CHROME );
         }
 
+        forcedChrome = ( flags & STUDIO_NF_CHROME ) && ( g_ForcedFaceFlags & STUDIO_NF_CHROME );
+
         if ( flags & STUDIO_NF_MASKED ) {
             qglEnable( GL_ALPHA_TEST );
-            qglAlphaFunc( GL_GREATER, 0.5f );
+            qglAlphaFunc( GL_GREATER, R_StudioMaskedAlphaCutoff( forcedChrome != 0 ) );
             qglDepthMask( GL_TRUE );
         }
 
@@ -3783,8 +3793,6 @@ void R_GLStudioDrawPoints() {
             s = (float)( s * ( 1.0 / 1024 ) );
             t = (float)( t * ( 1.0 / 1024 ) );
         }
-
-        forcedChrome = ( flags & STUDIO_NF_CHROME ) && ( g_ForcedFaceFlags & STUDIO_NF_CHROME );
 
         if (!indexedAllowed || !R_StudioDrawIndexedMesh(batchGL, *pmesh, pstudionorms, s, t,
             (flags & STUDIO_NF_CHROME) != 0, forcedChrome != 0, flipped != 0)) {

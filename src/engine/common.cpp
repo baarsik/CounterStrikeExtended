@@ -832,28 +832,29 @@ const char* COM_ParseLine( const char* data )
 	}
 
 	com_token[0] = '\0';
-	if ( !data )
-		return nullptr;
+    if ( !data || !*data ) {
+        return nullptr;
+    }
 
 	int length = 0;
-	int character = static_cast<signed char>( *data );
+	int character = static_cast<unsigned char>( *data );
 	do
 	{
 		++data;
 		com_token[length++] = static_cast<char>( character );
-		character = static_cast<signed char>( *data );
+		character = static_cast<unsigned char>( *data );
 	} while ( character >= ' ' && length < COM_TOKEN_SIZE - 1 );
 
 	com_token[length] = '\0';
 	if ( !character )
 		return nullptr;
 
-	character = static_cast<signed char>( *data );
+	character = static_cast<unsigned char>( *data );
 	while ( character < ' ' )
 	{
 		if ( !character )
 			return nullptr;
-		character = static_cast<signed char>( *++data );
+		character = static_cast<unsigned char>( *++data );
 	}
 	return data;
 }

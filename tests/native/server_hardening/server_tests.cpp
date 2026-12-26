@@ -14,6 +14,8 @@ void SV_CreateResourceList();
 void SV_CreateGenericResources();
 void SV_RequestMissingResourcesFromClients();
 void SV_BroadcastCommand( const char* format, ... );
+void SV_SendClientMessages();
+void SV_FullClientUpdate( client_t* client, sizebuf_t* sb );
 int SV_CheckForDuplicateNames( char* userinfo, qboolean reconnecting, int excluded );
 qboolean SV_CheckRconFailure( netadr_t* address );
 qboolean SV_ValidClientMulticast( client_t* client, int soundLeaf, int destination );
@@ -35,6 +37,7 @@ void BeginTestMessage( int destination, int type, int bytes );
 extern char* keybindings[256];
 extern int net_drop;
 extern double realtime;
+extern double host_frametime;
 
 namespace {
 constexpr int PLAYER_COUNT = 3;
@@ -195,6 +198,185 @@ void TestEmptyMove()
         "a move without commands stored uninitialized memory" );
 }
 
+// Runs server ticks and returns how many updates one player got.
+int UpdatesInTicks( int ticks, double tickSeconds )
+{
+    host_frametime = tickSeconds;
+    fixture::updates = 0;
+    for ( int tick = 0; tick < ticks; ++tick ) {
+        realtime += tickSeconds;
+        clients[0].netchan.last_received = static_cast<float>( realtime );
+        SV_SendClientMessages();
+    }
+    return fixture::updates;
+}
+
+void KeepOnePlayer( double updatesPerSecond )
+{
+    clients[1].active = clients[1].connected = clients[1].spawned = 0;
+    clients[2].active = clients[2].connected = clients[2].spawned = 0;
+    clients[0].next_messageinterval = 1.0 / updatesPerSecond;
+    clients[0].next_messagetime = realtime + clients[0].next_messageinterval;
+}
+
+void TestUpdateRate()
+{
+    constexpr int SECONDS = 20;
+    constexpr double TOLERANCE = 0.02;
+    for ( int ticksPerSecond : { 100, 128, 300, 1000 } ) {
+        for ( double asked : { 20.0, 60.0, 101.0 } ) {
+            KeepOnePlayer( asked );
+            const double sent = UpdatesInTicks( SECONDS * ticksPerSecond, 1.0 / ticksPerSecond )
+                / static_cast<double>( SECONDS );
+            const double possible = std::fmin( asked, ticksPerSecond );
+            if ( sent < possible * ( 1.0 - TOLERANCE ) || sent > asked * ( 1.0 + TOLERANCE ) ) {
+                std::fprintf(
+                    stderr, "%d ticks, cl_updaterate %.0f: %.1f updates a second\n", ticksPerSecond, asked, sent );
+                Require( false, "a player should get the update rate it asked for" );
+            }
+        }
+    }
+}
+
+void TestUpdateRateAfterStall()
+{
+    constexpr double STALL_SECONDS = 5.0;
+    constexpr double TICK_SECONDS = 0.001;
+    constexpr double UPDATES_PER_SECOND = 20.0;
+    constexpr int TICKS = 50; // one update interval
+    KeepOnePlayer( UPDATES_PER_SECOND );
+    realtime += STALL_SECONDS;
+    Require( UpdatesInTicks( TICKS, TICK_SECONDS ) <= 2,
+        "a server stall should not be followed by a burst of updates" );
+}
+
+// The command time a player used, and the time that passed since it connected.
+void SetClock( double connectedSeconds, double usedSeconds )
+{
+    host_client->connecttime = realtime - connectedSeconds;
+    host_client->cmdtime = usedSeconds;
+}
+
+// Delivers a move with one new command after skipped sequence numbers.
+void ReceiveMove( int skipped, int backups )
+{
+    constexpr int MOVE_HEADER_BYTES = 3;
+    const int payload = MOVE_HEADER_BYTES + backups + 1;
+    std::string message( 1, static_cast<char>( clc_move ) );
+    AppendNumber( &message, payload, 1 );
+    AppendNumber( &message, 0, 2 ); // checksum and packet loss
+    AppendNumber( &message, backups, 1 );
+    AppendNumber( &message, 1, 1 );
+    message.append( backups + 1, '\0' );
+    net_drop = skipped;
+    fixture::moves.clear();
+    Receive( message );
+    SV_ExecuteClientMessage( &clients[0] );
+}
+
+void SetCommandLength( int milliseconds )
+{
+    fixture::commandMilliseconds = milliseconds;
+    clients[0].lastcmd.msec = static_cast<byte>( milliseconds );
+}
+
+void TestLostMoves()
+{
+    constexpr double CONNECTED_SECONDS = 30.0;
+    constexpr double TIME_TOLERANCE = 0.0001;
+    SetCommandLength( 10 );
+    for ( int lost : { 1, 5, 23 } ) {
+        for ( int backups : { 0, 2 } ) {
+            // The lost commands are the time that the player is behind by.
+            SetClock( CONNECTED_SECONDS, CONNECTED_SECONDS - ( lost + 1 ) * 0.01 );
+            ReceiveMove( lost, backups );
+            Require( static_cast<int>( fixture::moves.size() ) == lost + 1, "a lost move was not made up for" );
+            // Packets that arrive early put the player ahead of the server.
+            SetClock( CONNECTED_SECONDS, CONNECTED_SECONDS + 0.2 );
+            ReceiveMove( lost, backups );
+            Require( static_cast<int>( fixture::moves.size() ) == lost + 1,
+                "jitter kept a lost move from being made up for" );
+            const double timeBase = sv.time + host_frametime - ( lost + 1 ) * 0.01;
+            Require( std::fabs( timeBase - clients[0].svtimebase ) < TIME_TOLERANCE,
+                "the time base does not match the replayed moves" );
+        }
+    }
+}
+
+// Plays for a while with sequence numbers that were skipped on purpose, and returns the time that was moved.
+double SkipMoves( int skipped, int backups, int commandMilliseconds, double seconds )
+{
+    constexpr double PACKET_SECONDS = 0.01;
+    constexpr double TIME_TOLERANCE = 0.0001;
+    double moved = 0.0;
+    SetCommandLength( commandMilliseconds );
+    SetClock( 0.001, 0.0 );
+    for ( double elapsed = 0.0; elapsed < seconds; elapsed += PACKET_SECONDS ) {
+        realtime += PACKET_SECONDS;
+        ReceiveMove( skipped, backups );
+        double packetMoved = 0.0;
+        for ( const usercmd_t& command : fixture::moves ) {
+            packetMoved += command.msec / 1000.0;
+        }
+        Require( std::fabs( sv.time + host_frametime - packetMoved - clients[0].svtimebase ) < TIME_TOLERANCE,
+            "the time base does not match the replayed moves" );
+        moved += packetMoved;
+    }
+    return moved;
+}
+
+void RequireNoSpeedup( int backups )
+{
+    constexpr double SECONDS = 10.0;
+    constexpr double ALLOWED_LEAD = 0.55; // clockwindow and a few commands
+    for ( int skipped : { 5, 20, 23 } ) {
+        const double moved = SkipMoves( skipped, backups, 10, SECONDS );
+        if ( moved > SECONDS + ALLOWED_LEAD ) {
+            std::fprintf( stderr, "%d skipped: moved %.1f s in %.0f s\n", skipped, moved, SECONDS );
+            Require( false, "skipped sequence numbers moved the player faster than time" );
+        }
+    }
+    constexpr int LONGEST_COMMAND = 255;
+    SetCommandLength( LONGEST_COMMAND );
+    SetClock( SECONDS, SECONDS );
+    ReceiveMove( 15, backups );
+    Require( fixture::moves.size() <= 3, "one packet teleported the player" );
+}
+
+void TestSkippedMoves()
+{
+    RequireNoSpeedup( 0 );
+}
+
+void TestSkippedMovesWithBackups()
+{
+    constexpr int BACKUPS = 20;
+    RequireNoSpeedup( BACKUPS );
+}
+
+void TestLongGap()
+{
+    constexpr double CONNECTED_SECONDS = 30.0;
+    constexpr int REPLAY_LIMIT = 24;
+    SetCommandLength( 10 );
+    for ( int skipped : { REPLAY_LIMIT, 1000 } ) {
+        SetClock( CONNECTED_SECONDS, CONNECTED_SECONDS );
+        ReceiveMove( skipped, 0 );
+        Require( fixture::moves.size() == 1, "a gap too long to replay was replayed" );
+    }
+}
+
+void TestSinglePlayerMoves()
+{
+    // Nothing keeps these clocks in single player.
+    constexpr int LOST = 5;
+    SetCommandLength( 10 );
+    clients[0].connecttime = 0.0;
+    clients[0].cmdtime = realtime * 2.0;
+    ReceiveMove( LOST, 0 );
+    Require( fixture::moves.size() == LOST + 1, "a move was limited without a clock" );
+}
+
 void Rcon( const std::string& text, const std::vector<std::string>& arguments, const netadr_t& address )
 {
     net_from = address;
@@ -309,6 +491,83 @@ void TestConnect( const std::string& mode )
     Require( !client.hasusrmsgs && !client.m_bSentNewResponse && !client.uploaddoneregistering,
         "a new session started with the progress of the old one" );
     Require( !std::strcmp( client.name, "joining" ), "a valid name changed" );
+}
+
+using PlayerHash = std::array<byte, MD5_DIGEST_BYTES>;
+
+PlayerHash Digest( const void* bytes, unsigned int size )
+{
+    MD5Context_t context;
+    PlayerHash digest;
+    MD5Init( &context );
+    MD5Update( &context, static_cast<const byte*>( bytes ), size );
+    MD5Final( digest.data(), &context );
+    return digest;
+}
+
+// Returns the hash that other players get, by which original clients mute a player.
+PlayerHash SentHash( client_t& client )
+{
+    constexpr int HEADER_BYTES = 6; // message type, client index and user id
+    byte buffer[1024];
+    sizebuf_t message = {};
+    message.data = buffer;
+    message.maxsize = sizeof( buffer );
+    SV_FullClientUpdate( &client, &message );
+    const int infoBytes = static_cast<int>( std::strlen( client.userinfo ) ) + 1;
+    Require( message.cursize == HEADER_BYTES + infoBytes + MD5_DIGEST_BYTES, "the size of the player update changed" );
+    PlayerHash hash;
+    std::memcpy( hash.data(), buffer + HEADER_BYTES + infoBytes, hash.size() );
+    return hash;
+}
+
+void TestPlayerHash()
+{
+    constexpr int STEAM_ID_TYPE = 1;
+    constexpr int HLTV_ID_TYPE = 3;
+    constexpr uint64 INDIVIDUAL_ACCOUNT = 0x0110000100000000ull;
+    constexpr uint64 ANONYMOUS_ACCOUNT = 0x01A0000100000000ull; // a new one for every connection
+    constexpr uint64 LAN_PLACEHOLDER = 1;
+    constexpr unsigned int FIRST_ADDRESS = 0x0100000A;
+    constexpr unsigned int SECOND_ADDRESS = 0x0200000A;
+    const auto identify = []( client_t& client, int type, uint64 steamId, unsigned int address, const char* key ) {
+        client.network_userid.idtype = type;
+        client.network_userid.m_SteamID = steamId;
+        client.network_userid.clientip = address;
+        std::memset( client.hashedcdkey, 0, sizeof( client.hashedcdkey ) );
+        std::strcpy( client.hashedcdkey, key );
+    };
+    const char* const sharedKey = "0123456789abcdef0123456789abcdef";
+    const char* const otherKey = "fedcba9876543210fedcba9876543210";
+    client_t& first = clients[0];
+    client_t& second = clients[1];
+
+    // Players in one household share an address, and many players send the same key.
+    identify( first, STEAM_ID_TYPE, INDIVIDUAL_ACCOUNT + 1000, FIRST_ADDRESS, sharedKey );
+    identify( second, STEAM_ID_TYPE, INDIVIDUAL_ACCOUNT + 1001, FIRST_ADDRESS, sharedKey );
+    const PlayerHash account = SentHash( first );
+    Require( account != SentHash( second ), "two Steam accounts have the same hash" );
+    identify( second, STEAM_ID_TYPE, INDIVIDUAL_ACCOUNT + 1000, SECOND_ADDRESS, otherKey );
+    Require( account == SentHash( second ), "the hash of a Steam account changed with its address or key" );
+
+    // Without an account the address counts, and not the key that the player sends.
+    const std::pair<int, uint64> withoutAccount[] = { { STEAM_ID_TYPE, 0 }, { STEAM_ID_TYPE, LAN_PLACEHOLDER },
+        { STEAM_ID_TYPE, ANONYMOUS_ACCOUNT + 5 }, { HLTV_ID_TYPE, ANONYMOUS_ACCOUNT + 6 } };
+    identify( first, STEAM_ID_TYPE, 0, FIRST_ADDRESS, sharedKey );
+    const PlayerHash address = SentHash( first );
+    Require( address != account, "a player without a Steam account has the hash of an account" );
+    for ( const auto& [type, steamId] : withoutAccount ) {
+        identify( second, type, steamId, FIRST_ADDRESS, otherKey );
+        Require( address == SentHash( second ), "the hash of a player without a Steam account changed" );
+        identify( second, type, steamId, SECOND_ADDRESS, sharedKey );
+        Require( address != SentHash( second ), "players with different addresses have the same hash" );
+    }
+    // Everyone gets the hash, and there are few enough addresses to try them all.
+    Require( address != Digest( &FIRST_ADDRESS, sizeof( FIRST_ADDRESS ) ), "the hash gives the address away" );
+
+    // A bot can take the slot of a player who left.
+    first.fakeclient = 1;
+    Require( address != SentHash( first ), "a bot has the hash of the player who had its slot" );
 }
 
 void TestSpawn()
@@ -837,7 +1096,8 @@ int main( int argumentCount, char** arguments )
     const std::pair<const char*, void ( * )()> cases[] = { { "voice", TestVoice },
         { "reply-overflow", TestReplyOverflow }, { "empty-move", TestEmptyMove }, { "rcon", TestRcon },
         { "rcon-failures", TestRconFailures },
-        { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "names", TestNames },
+        { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "player-hash", TestPlayerHash },
+        { "names", TestNames },
         { "resource-lists", TestResourceLists }, { "generic-resources", TestGenericResources },
         { "broadcast-command", TestBroadcastCommand }, { "filter", TestFilter },
         { "reliable-datagram", TestReliableDatagram }, { "user-messages", TestUserMessages },
@@ -847,7 +1107,11 @@ int main( int argumentCount, char** arguments )
         { "logo-download", TestLogoDownload },
         { "command-flags", TestCommandFlags }, { "full-datagram", TestFullBroadcast },
         { "full-spectator-datagram", TestFullSpectatorDatagram }, { "ambient-sound", TestAmbientSound },
-        { "set-view", TestSetView }, { "spawn-view", TestSpawnView } };
+        { "set-view", TestSetView }, { "spawn-view", TestSpawnView },
+        { "update-rate", TestUpdateRate }, { "update-rate-stall", TestUpdateRateAfterStall },
+        { "lost-moves", TestLostMoves }, { "skipped-moves", TestSkippedMoves },
+        { "skipped-moves-with-backups", TestSkippedMovesWithBackups }, { "long-gap", TestLongGap },
+        { "single-player-moves", TestSinglePlayerMoves } };
     if ( name.rfind( "connect", 0 ) == 0 ) {
         TestConnect( name );
         return EXIT_SUCCESS;

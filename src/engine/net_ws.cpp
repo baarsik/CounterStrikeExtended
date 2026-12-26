@@ -406,6 +406,34 @@ int NET_SendLong( netsrc_t source, SOCKET socket, const char* data, int length, 
 	return static_cast<int>( sent );
 }
 
+// The network is gone for now: the connection dropped, the computer changed networks or woke up, or a firewall refused
+// the packet. None of these may end the game.
+static bool NET_IsOutageError(int error) {
+    switch (error) {
+#if defined(_WIN32)
+    case WSAENETDOWN:
+    case WSAENETUNREACH:
+    case WSAENETRESET:
+    case WSAEHOSTDOWN:
+    case WSAEHOSTUNREACH:
+    case WSAETIMEDOUT:
+    case WSAEACCES:
+#else
+    case ENETDOWN:
+    case ENETUNREACH:
+    case ENETRESET:
+    case EHOSTDOWN:
+    case EHOSTUNREACH:
+    case ETIMEDOUT:
+    case EACCES:
+    case EPERM:
+#endif
+        return true;
+    default:
+        return false;
+    }
+}
+
 void NET_SendPacket( netsrc_t source, int length, void* data, netadr_t destination )
 {
 	if ( destination.type == NA_LOOPBACK )
@@ -444,51 +472,47 @@ void NET_SendPacket( netsrc_t source, int length, void* data, netadr_t destinati
 			 reinterpret_cast<sockaddr*>( &address ), sizeof( address ) )
 		 != -1 )
 		return;
-	int error = errno;
-	if ( error == EAGAIN || error == ECONNREFUSED || error == ECONNRESET
-		 || ( error == EADDRNOTAVAIL && destination.type == NA_BROADCAST ) )
-		return;
-	if ( cls.state == ca_dedicated )
-		Con_Printf( "NET_SendPacket ERROR: %s\n", strerror( error ) );
-	else
-	{
-#if defined(__APPLE__)
-        if (destination.type == NA_IP && (error == EHOSTUNREACH || error == ENETUNREACH)) {
-            // Native reachability can change after a local-network policy decision.
-            // Leave retry/timeout ownership with the caller and bound repeated diagnostics.
-            constexpr double kReachabilityWarningIntervalSeconds = 1.0;
-            static double nextReachabilityWarningTime = 0.0;
-            const double now = Sys_FloatTime();
-            if (now >= nextReachabilityWarningTime) {
-                nextReachabilityWarningTime = now + kReachabilityWarningIntervalSeconds;
-                Con_Printf("NET_SendPacket: send to %s failed (%d: %s); waiting for normal retry/timeout\n",
-                    NET_AdrToString(destination), error, strerror(error));
-            }
-            return;
-        }
-#endif
-		if ( error != EADDRNOTAVAIL && error != ENOBUFS )
-			Sys_Error( "NET_SendPacket ERROR: %s\n", strerror( error ) );
-		Con_DPrintf( "NET_SendPacket Warning: %s : %s\n", strerror( error ), NET_AdrToString( destination ) );
-	}
+    const int error = errno;
+    if (error == EAGAIN || error == ECONNREFUSED || error == ECONNRESET ||
+        (error == EADDRNOTAVAIL && destination.type == NA_BROADCAST)) {
+        return;
+    }
+    const bool warningOnly = error == EADDRNOTAVAIL || error == ENOBUFS;
+    const char* description = strerror(error);
 #else
 	if ( NET_SendLong( source, socket, static_cast<const char*>( data ), length, 0,
 			 reinterpret_cast<sockaddr*>( &address ), sizeof( address ) )
 		 != SOCKET_ERROR )
 		return;
-	int error = WSAGetLastError();
-	if ( error == WSAEWOULDBLOCK || error == WSAECONNREFUSED || error == WSAECONNRESET
-		 || ( error == WSAEADDRNOTAVAIL && destination.type == NA_BROADCAST ) )
-		return;
-	if ( cls.state == ca_dedicated ) // let dedicated servers continue after errors
-		Con_Printf( "NET_SendPacket ERROR: %s\n", NET_ErrorString( error ) );
-	else
-	{
-		if ( error != WSAEADDRNOTAVAIL && error != WSAENOBUFS )
-			Sys_Error( "NET_SendPacket ERROR: %s\n", NET_ErrorString( error ) );
-		Con_DPrintf( "NET_SendPacket Warning: %s : %s\n", NET_ErrorString( error ), NET_AdrToString( destination ) );
-	}
+    const int error = WSAGetLastError();
+    if (error == WSAEWOULDBLOCK || error == WSAECONNREFUSED || error == WSAECONNRESET ||
+        (error == WSAEADDRNOTAVAIL && destination.type == NA_BROADCAST)) {
+        return;
+    }
+    const bool warningOnly = error == WSAEADDRNOTAVAIL || error == WSAENOBUFS;
+    const char* description = NET_ErrorString(error);
 #endif
+    // Dedicated servers continue after every error.
+    if (cls.state == ca_dedicated) {
+        Con_Printf("NET_SendPacket ERROR: %s\n", description);
+        return;
+    }
+    if (NET_IsOutageError(error)) {
+        // The caller retries or times out as usual. A connected client sends many packets a second, so report rarely.
+        constexpr double kOutageReportIntervalSeconds = 1.0;
+        static double nextOutageReportTime = 0.0;
+        const double now = Sys_FloatTime();
+        if (now >= nextOutageReportTime) {
+            nextOutageReportTime = now + kOutageReportIntervalSeconds;
+            Con_Printf("NET_SendPacket: send to %s failed (%d: %s); waiting for normal retry/timeout\n",
+                destination.type == NA_BROADCAST ? "broadcast" : NET_AdrToString(destination), error, description);
+        }
+        return;
+    }
+    if (!warningOnly) {
+        Sys_Error("NET_SendPacket ERROR: %s\n", description);
+    }
+    Con_DPrintf("NET_SendPacket Warning: %s : %s\n", description, NET_AdrToString(destination));
 }
 
 constexpr int MAX_RECEIVE_PACKET_BYTES = 6010;
@@ -802,6 +826,10 @@ qboolean NET_QueuePacket(netsrc_t source) {
                     const char* description = strerror(error);
 #endif
                     if (cls.state != ca_dedicated) {
+                        if (NET_IsOutageError(error)) {
+                            Con_DPrintf("NET_QueuePacket: %s\n", description);
+                            continue;
+                        }
                         Sys_Error("NET_QueuePacket: %s", description);
                     }
                     Con_Printf("NET_QueuePacket: %s\n", description);

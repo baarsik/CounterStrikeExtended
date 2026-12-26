@@ -13,6 +13,7 @@
 // The dedicated engine has no renderer, so only the hardware loader traces light.
 #if !defined(BSP_LOADING_BASELINE) && !defined(CSE_DEDICATED_ENGINE)
 #include "light_trace_fixture.h"
+#include "reject_textures_fixture.h"
 #endif
 
 #include <cassert>
@@ -211,6 +212,66 @@ static void ReviewRegressions() {
 }
 
 #if !defined(BSP_LOADING_BASELINE)
+// A map whose texture WADs can't be used ends the dedicated server. The client gives up on the map instead, and leaves
+// no surfaces behind for the cleanup that follows to walk.
+static void UnusableWads() {
+    constexpr int StaleSurfaces = 5;
+    constexpr int UnreadableTexture = -1;
+    const Fixture fixture = EmbeddedTexture();
+    r_wadtextures.value = 1.0f;
+    for (const bool open : {false, true}) {
+        for (const int textureBytes : {UnreadableTexture, static_cast<int>(sizeof(miptex_t))}) {
+            wadsOpen = open;
+            wadTextureBytes = textureBytes;
+            wadCleanups = 0;
+            std::memset(mod_known, 0, sizeof(mod_known));
+            loadmodel = &mod_known[0];
+            loadmodel->numsurfaces = StaleSurfaces;
+            auto bytes = fixture.bytes;
+            bool ended = false;
+            try {
+                Mod_LoadBrushModel(loadmodel, bytes.data(), static_cast<int>(bytes.size()));
+            } catch (const std::runtime_error&) {
+                ended = true;
+            }
+#if defined(CSE_DEDICATED_ENGINE)
+            assert(ended);
+#else
+            assert(!ended);
+            assert(mod_known[0].numsurfaces == 0);
+            assert(wadCleanups == 1);
+#endif
+        }
+    }
+    r_wadtextures.value = 0.0f;
+    wadsOpen = true;
+    wadTextureBytes = 0;
+}
+
+// A texture is animated when its name starts with '+' and a frame number, and it needs every frame from 0 on.
+static void MissingAnimationFrames() {
+    for (const char* name : {"+1brick", "+Bbrick", "+?brick"}) {
+        Fixture fixture = EmbeddedTexture();
+        const int textureOffset = fixture.header.lumps[LUMP_TEXTURES].fileofs + 2 * sizeof(int);
+        auto texture = Read<miptex_t>(fixture.bytes, textureOffset);
+        std::strcpy(texture.name, name);
+        Put(fixture.bytes, textureOffset, texture);
+        std::memset(mod_known, 0, sizeof(mod_known));
+        loadmodel = &mod_known[0];
+        bool ended = false;
+        try {
+            Mod_LoadBrushModel(loadmodel, fixture.bytes.data(), static_cast<int>(fixture.bytes.size()));
+        } catch (const std::runtime_error&) {
+            ended = true;
+        }
+#if defined(CSE_DEDICATED_ENGINE)
+        assert(ended);
+#else
+        assert(!ended && mod_known[0].numsurfaces == 0);
+#endif
+    }
+}
+
 // A standalone .bsp model must keep its first submodel and leave the map's "*N" inline models alone.
 static void InlineModelOwnership() {
     Fixture fixture = Triangle();
@@ -507,7 +568,10 @@ int main(int argc, char** argv) {
 #if !defined(BSP_LOADING_BASELINE)
     TreeDepth();
     InlineModelOwnership();
+    UnusableWads();
+    MissingAnimationFrames();
 #if !defined(CSE_DEDICATED_ENGINE)
+    UnusableWadsReturnToMenu();
     UnstyledFaceBlocksLightTrace();
 #endif
     model_t model{};

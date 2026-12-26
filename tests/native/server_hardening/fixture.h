@@ -24,6 +24,7 @@
 #include "unicode_strtools.h"
 #include "world.h"
 
+#include <array>
 #include <cfenv>
 #include <climits>
 #include <cmath>
@@ -57,6 +58,8 @@ extern int customizations;
 extern int infoChanges;
 extern int newCommands;
 extern int leaf;
+extern int updates;
+extern int commandMilliseconds;
 extern bool steamAccepts;
 extern bool logoQueued;
 

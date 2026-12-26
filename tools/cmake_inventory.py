@@ -175,7 +175,8 @@ def _query(root, configuration, target_os, architecture, diagnostics, signature)
                 'name': output, 'directory': relative}, 'sources': sources,
                 'link_options': [value for value in properties['LINK_OPTIONS'].split(';') if value],
                 'link_libraries': [value for value in properties['LINK_LIBRARIES'].split(';') if value],
-                'runtime_resources': [{'source': source, 'destination': destination}
+                'runtime_resources': [{'source': _original_include(source, staged_root, original_root),
+                                       'destination': destination}
                                       for source, destination in zip(resource_sources, resource_destinations) if source],
                 'properties': properties}
             if staged_root:

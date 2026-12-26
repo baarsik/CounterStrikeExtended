@@ -16,7 +16,7 @@
 
 namespace {
 
-using namespace cse::macos_app;
+using namespace cse::game_app;
 
 constexpr char CounterStrikeAppText[] = "10";
 // Finder used to pass a process serial number to opened applications.

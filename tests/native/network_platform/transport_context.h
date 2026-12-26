@@ -102,15 +102,7 @@ inline int FixtureSelect(int count, fd_set* read, fd_set* write, fd_set* error, 
 #if defined(_WIN32)
 #define WSAGetLastError() fixtureSocketError
 #endif
-// Select only the production owner branch after loading the real host SDK headers.
-#if defined(CSE_NETWORK_NON_APPLE_CONTROL)
-#pragma push_macro("__APPLE__")
-#undef __APPLE__
-#endif
 #include "actual_transport.h"
-#if defined(CSE_NETWORK_NON_APPLE_CONTROL)
-#pragma pop_macro("__APPLE__")
-#endif
 #if defined(_WIN32)
 #undef WSAGetLastError
 #endif

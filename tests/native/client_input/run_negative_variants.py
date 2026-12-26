@@ -29,6 +29,8 @@ for name, game, original, replacement, expected in variants:
     source = case / 'source'
     for candidate, relative in [('hl', 'src/cl_dll/inputw32.cpp'),
                                 ('cs', 'src/cstrike/cl_dll/inputw32.cpp'),
+                                ('hl-keyboard', 'src/cl_dll/input.cpp'),
+                                ('cs-keyboard', 'src/cstrike/cl_dll/input.cpp'),
                                 ('engine', 'src/engine/sys_sdlwind.cpp')]:
         path = root / relative
         data = path.read_bytes()

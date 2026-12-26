@@ -15,6 +15,7 @@ extern "C"
 #include "cvardef.h"
 #include "usercmd.h"
 #include "const.h"
+#include "view_yaw.h"
 #include "camera.h"
 #include "in_defs.h"
 #include "view.h"
@@ -30,9 +31,6 @@ extern int g_iAlive;
 
 extern int g_weaponselect;
 extern cl_enginefunc_t gEngfuncs;
-
-// Defined in pm_math.c
-extern "C" float anglemod( float a );
 
 void IN_Init (void);
 void IN_Move ( float frametime, usercmd_t *cmd);
@@ -589,7 +587,7 @@ void CL_AdjustAngles ( float frametime, float *viewangles )
 	{
 		viewangles[YAW] -= speed*cl_yawspeed->value*CL_KeyState (&in_right);
 		viewangles[YAW] += speed*cl_yawspeed->value*CL_KeyState (&in_left);
-		viewangles[YAW] = anglemod(viewangles[YAW]);
+		viewangles[YAW] = cse::WrapYaw(viewangles[YAW]);
 	}
 	if (in_klook.state & 1)
 	{

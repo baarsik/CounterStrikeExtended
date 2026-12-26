@@ -20,8 +20,8 @@ endif()
 
 execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${submodule}" rev-parse HEAD
   OUTPUT_VARIABLE regamedll_commit OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-if(NOT regamedll_commit STREQUAL "1f16a7f25c14225931f8df1abc51f68d18ded839")
-  message(FATAL_ERROR "The CSE adapter requires ReGameDLL commit 1f16a7f25c14225931f8df1abc51f68d18ded839")
+if(NOT regamedll_commit STREQUAL "856e0d2361cf1f07bc004ad1c7f9aa3871030d33")
+  message(FATAL_ERROR "The CSE adapter requires ReGameDLL commit 856e0d2361cf1f07bc004ad1c7f9aa3871030d33")
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ReGameDLLContract.cmake")

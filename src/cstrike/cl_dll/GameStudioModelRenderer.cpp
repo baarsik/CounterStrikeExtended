@@ -16,6 +16,7 @@
 #include "studio_util.h"
 #include "StudioModelRenderer.h"
 #include "GameStudioModelRenderer.h"
+#include "goldsrc_frame_timing.h"
 #include "../../cl_dll/Exports.h"
 #include "pm_defs.h"
 #include "pm_shared.h"
@@ -326,6 +327,22 @@ void CGameStudioModelRenderer::StudioProcessGait( entity_state_t* player )
 		m_pPlayerInfo->gaitframe += sequence->numframes;
 }
 
+// The server turns the legs of a standing player once per movement command and stops when a step gets too short.
+// Frames are not commands, so the client stops at the same turning speed instead: the hitboxes then match the drawn
+// legs at any frame rate. Returns that speed in degrees per second.
+static float SlowestStandingTurn()
+{
+    // Valve's server code drops the fraction of a step, so it stops below one degree. ReGameDLL compares the exact
+    // step.
+    constexpr double originalShortestStep = 1.0;
+    constexpr double reGameDLLShortestStep = 0.1;
+    // ReGameDLL has put its movement version in the server info since 2024. Older versions cannot be told from Valve's.
+    const char* movementVersion = gEngfuncs.ServerInfo_ValueForKey( "pmove" );
+    const bool reGameDLL = movementVersion && movementVersion[0] != '\0';
+    const double shortestStep = reGameDLL ? reGameDLLShortestStep : originalShortestStep;
+    return static_cast<float>( shortestStep * CseReferenceFramesPerSecond );
+}
+
 void CGameStudioModelRenderer::StudioEstimateGait( entity_state_t* player )
 {
 	float dt = m_clTime - m_clOldTime;
@@ -376,12 +393,9 @@ void CGameStudioModelRenderer::StudioEstimateGait( entity_state_t* player )
 			m_pCurrentEntity->baseline.fuser1 = 0.05f;
 		if ( yaw < -90 || yaw > 90 )
 			m_pCurrentEntity->baseline.fuser1 = 3.5f;
-		if ( dt < 0.25 )
-			difference *= dt * m_pCurrentEntity->baseline.fuser1;
-		else
-			difference *= dt;
-		if ( abs( (int)difference ) < 0.1 )
-			difference = 0;
+        const float slowestTurn = SlowestStandingTurn();
+        const float degreesPerSecond = dt < 0.25 ? difference * m_pCurrentEntity->baseline.fuser1 : difference;
+        difference = fabs( degreesPerSecond ) < slowestTurn ? 0.0f : degreesPerSecond * dt;
 		m_pPlayerInfo->gaityaw += difference;
 		m_pPlayerInfo->gaityaw -= (int)(m_pPlayerInfo->gaityaw / 360) * 360;
 		m_flGaitMovement = 0;

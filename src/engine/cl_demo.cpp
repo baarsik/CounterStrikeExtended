@@ -856,7 +856,7 @@ void CL_PlayDemo_f( void )
 
 	cls.demoframecount = 0;
 	cls.lastoutgoingcommand = -1;
-	cls.nextcmdtime = (float)realtime;
+	cls.nextcmdtime = realtime;
 
 	DispatchDirectUserMsg( "InitHUD", 0, NULL );
 }
@@ -2388,7 +2388,7 @@ void CL_ViewDemo_f( void )
 	NET_ClearLagData( true, false );
 
 	cls.lastoutgoingcommand = -1;
-	cls.nextcmdtime = (float)realtime;
+	cls.nextcmdtime = realtime;
 
 	DispatchDirectUserMsg( "InitHUD", 0, NULL );
 }

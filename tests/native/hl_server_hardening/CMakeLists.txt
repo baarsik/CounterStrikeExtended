@@ -41,7 +41,8 @@ endif()
 enable_testing()
 foreach(case
     say-text hud-text show-message server-text team-names team-list team-limit chat-lines spectate logo
-    global-names saved-globals map-cycle sentence-groups dead-pose tank-spread transition-entities
+    global-names saved-globals map-cycle sentence-groups dead-pose tank-spread
+    tank-ejected-gunner tank-locked tank-no-activator transition-entities
     saved-multi-manager saved-changelevel studio-sequences studio-transitions studio-body
     crowded-node one-way-link door-link distant-link)
   add_test(NAME hl-server-${case} COMMAND hl_server_hardening_tests ${case})

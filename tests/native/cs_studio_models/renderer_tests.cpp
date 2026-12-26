@@ -162,6 +162,7 @@ model_t g_weapon;
 player_info_t g_info;
 entity_state_t g_playerState;
 cvar_t g_zero = {"zero", "0", 0, 0};
+const char* g_movementVersion = "";
 
 class Renderer : public CGameStudioModelRenderer {
 public:
@@ -179,6 +180,26 @@ public:
         Load(model);
         StudioSetupBones();
         StudioSaveBones();
+    }
+
+    // Draws frames of a standing player who faces yaw while the legs start at zero. Returns how far the legs lag.
+    float StandAndTurn(float yaw, double framesPerSecond, double seconds) {
+        g_info = {};
+        g_playerState = {};
+        g_entity.angles[YAW] = yaw;
+        g_entity.baseline.fuser1 = 0.0f;
+        m_pCurrentEntity = &g_entity;
+        m_pPlayerInfo = &g_info;
+        m_fGaitEstimation = 1;
+        m_clTime = 1.0;
+        const int frames = static_cast<int>(framesPerSecond * seconds);
+        for (int frame = 1; frame <= frames; ++frame) {
+            m_nFrameCount = frame;
+            m_clOldTime = m_clTime;
+            m_clTime += 1.0 / framesPerSecond;
+            StudioEstimateGait(&g_playerState);
+        }
+        return yaw - g_info.gaityaw;
     }
 
     const char* CachedName(int bone) const {
@@ -403,6 +424,51 @@ void PlayerType() {
     REQUIRE(g_submissions == 0);
 }
 
+// The server poses the hitboxes of a standing player once per movement command: every 10 ms, the legs turn towards the
+// view until a step is shorter than shortestStep degrees.
+float ServerLegLag(float yaw, double seconds, float shortestStep) {
+    constexpr float kCommandSeconds = 0.01f;
+    constexpr float kFastTurn = 3.5f;
+    constexpr float kSlowTurn = 0.05f;
+    float lag = yaw;
+    float speed = 0.0f;
+    for (int command = 0; command < static_cast<int>(seconds / kCommandSeconds); ++command) {
+        if (lag > 90.0f) {
+            speed = kFastTurn;
+        } else if (lag < 5.0f) {
+            speed = kSlowTurn;
+        }
+        const float step = lag * kCommandSeconds * speed;
+        lag -= step < shortestStep ? 0.0f : step;
+    }
+    return lag;
+}
+
+void RequireLegsFollowServer(float shortestStep) {
+    constexpr double kSeconds = 2.0;
+    constexpr float kTolerance = 1.0f;
+    for (float yaw : {95.0f, 120.0f, 170.0f}) {
+        const float server = ServerLegLag(yaw, kSeconds, shortestStep);
+        for (double framesPerSecond : {60.0, 100.0, 144.0, 240.0, 360.0, 1000.0}) {
+            const float drawn = g_renderer.StandAndTurn(yaw, framesPerSecond, kSeconds);
+            if (std::abs(drawn - server) > kTolerance) {
+                std::fprintf(stderr, "turned %.0f at %.0f FPS: legs lag %.1f degrees, on the server %.1f\n",
+                    yaw, framesPerSecond, drawn, server);
+                Require(false, "a standing player's legs should turn as far as on the server");
+            }
+        }
+    }
+}
+
+void StandingTurn() {
+    constexpr float kOriginalShortestStep = 1.0f;
+    constexpr float kReGameDLLShortestStep = 0.1f;
+    g_movementVersion = "";
+    RequireLegsFollowServer(kOriginalShortestStep);
+    g_movementVersion = "1.0";
+    RequireLegsFollowServer(kReGameDLLShortestStep);
+}
+
 long Zero() {
     return 0;
 }
@@ -519,6 +585,9 @@ void InstallEngine() {
     gEngfuncs.GetMaxClients = [] {
         return static_cast<int>(MAX_PLAYERS);
     };
+    gEngfuncs.ServerInfo_ValueForKey = [](const char* key) {
+        return std::strcmp(key, "pmove") == 0 ? g_movementVersion : "";
+    };
     gEngfuncs.pTriAPI = &triangles;
     gEngfuncs.pfnGetCvarPointer = [](const char*) {
         return &g_zero;
@@ -556,6 +625,7 @@ int main(int argc, char** argv) {
         {"weapon-missing", WeaponMissing},
         {"weapon-type", WeaponType},
         {"player-type", PlayerType},
+        {"standing-turn", StandingTurn},
     };
     const auto scenario = argc == 2 ? scenarios.find(argv[1]) : scenarios.end();
     if (scenario == scenarios.end()) {

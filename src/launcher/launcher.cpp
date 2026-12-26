@@ -22,6 +22,7 @@
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <windows.h>
+#include "../common/windows_path_text.h"
 #include <assert.h>
 #include <ctype.h>
 #include <direct.h>
@@ -379,29 +380,24 @@ void ApplyGameDirectory( char* executablePath )
 char* UTIL_GetBaseDir()
 {
 #if defined(_WIN32)
-	char executablePath[LAUNCHER_PATH_LENGTH];
-	executablePath[0] = '\0';
-	szBaseDir[0] = '\0';
+    szBaseDir[0] = '\0';
 
-	if ( GetModuleFileNameA( NULL, executablePath, sizeof( executablePath ) ) != 0 )
-	{
-		GetLongPathNameA( executablePath, szBaseDir, sizeof( szBaseDir ) );
+    // The ANSI variants replace letters that the system's code page lacks.
+    wchar_t executablePath[LAUNCHER_PATH_LENGTH];
+    const DWORD pathLength = GetModuleFileNameW( NULL, executablePath, LAUNCHER_PATH_LENGTH );
+    if ( pathLength == 0 || pathLength >= LAUNCHER_PATH_LENGTH ) {
+        return szBaseDir;
+    }
 
-		char* lastSeparator = strrchr( szBaseDir, LAUNCHER_PATH_SEPARATOR );
-		if ( *lastSeparator != '\0' )
-		{
-			lastSeparator[1] = '\0';
-		}
+    wchar_t longPath[LAUNCHER_PATH_LENGTH];
+    const DWORD longLength = GetLongPathNameW( executablePath, longPath, LAUNCHER_PATH_LENGTH );
+    std::wstring directory( longLength > 0 && longLength < LAUNCHER_PATH_LENGTH ? longPath : executablePath );
+    directory.erase( directory.find_last_of( L"\\/" ) );
 
-		const int length = (int)strlen( szBaseDir );
-		if ( length > 0 )
-		{
-			if ( szBaseDir[length - 1] == '\\' || szBaseDir[length - 1] == '/' )
-			{
-				szBaseDir[length - 1] = '\0';
-			}
-		}
-	}
+    const std::string baseDirectory = cse::windows_path::AnsiPath( directory );
+    if ( baseDirectory.size() < sizeof( szBaseDir ) ) {
+        strcpy( szBaseDir, baseDirectory.c_str() );
+    }
 #endif
 	return szBaseDir;
 }

@@ -14,6 +14,7 @@ extern "C"
 #include "cvardef.h"
 #include "usercmd.h"
 #include "const.h"
+#include "view_yaw.h"
 #include "../../cl_dll/in_defs.h"
 #include <string.h>
 #include <ctype.h>
@@ -25,9 +26,6 @@ extern "C"
 
 extern int g_weaponselect;
 extern cl_enginefunc_t gEngfuncs;
-
-// Defined in pm_math.c
-extern "C" float anglemod( float a );
 
 void IN_Init (void);
 void IN_Move ( float frametime, usercmd_t *cmd);
@@ -743,7 +741,7 @@ void CL_AdjustAngles ( float frametime, float *viewangles )
 			yawSpeed = 250.0f;
 		viewangles[YAW] -= speed * yawSpeed * CL_KeyState( &in_right );
 		viewangles[YAW] += speed * yawSpeed * CL_KeyState( &in_left );
-		viewangles[YAW] = anglemod(viewangles[YAW]);
+		viewangles[YAW] = cse::WrapYaw(viewangles[YAW]);
 	}
 	float pitchSpeed = cl_pitchspeed->value > 50.0f ? cl_pitchspeed->value : 50.0f;
 	if ( pitchSpeed > 250.0f )
