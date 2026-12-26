@@ -7,6 +7,7 @@
 #include "../common/legacy_double_to_int.h"
 #include "../common/legacy_float_to_int.h"
 #include "sv_main.h"
+#include "command_send_schedule.h"
 #include "sound.h"
 #include "keys.h"
 #include "../common/dll_state.h"
@@ -3476,7 +3477,8 @@ void SV_SendClientMessages()
 		}
 
 		host_client->send_message = 0;
-		host_client->next_messagetime = host_frametime + realtime + host_client->next_messageinterval;
+		host_client->next_messagetime = cse::NextSendTime(
+			host_client->next_messagetime, host_frametime + realtime, host_client->next_messageinterval );
 		client_t* client = host_client;
 		if ( client->active && client->spawned && client->fully_connected )
 		{

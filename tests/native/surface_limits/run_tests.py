@@ -73,6 +73,7 @@ revision = options.source_revision
 (output / 'decal_pool.inc').write_text(bodies('gl_rsurf.cpp', ['R_AddDecalSurface', 'R_DecalAlloc', 'R_DecalCreate'],
                                               revision))
 (output / 'lights.inc').write_text(bodies('gl_rlight.cpp', ['R_MarkLights'], revision))
+(output / 'lightmaps.inc').write_text(bodies('gl_rsurf.cpp', ['GL_BuildLightmaps'], revision))
 (output / 'sprite_texture.inc').write_text(bodies('r_triangle.cpp', ['R_TriangleSpriteTexture'], revision))
 (output / 'tracer.inc').write_text(between('r_part.cpp', 'color24 gTracerColors[', '};', revision) + '};\n' +
                                    bodies('r_part.cpp', ['R_UserTracerParticle'], revision))

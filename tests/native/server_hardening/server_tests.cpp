@@ -14,6 +14,7 @@ void SV_CreateResourceList();
 void SV_CreateGenericResources();
 void SV_RequestMissingResourcesFromClients();
 void SV_BroadcastCommand( const char* format, ... );
+void SV_SendClientMessages();
 int SV_CheckForDuplicateNames( char* userinfo, qboolean reconnecting, int excluded );
 qboolean SV_CheckRconFailure( netadr_t* address );
 qboolean SV_ValidClientMulticast( client_t* client, int soundLeaf, int destination );
@@ -35,6 +36,7 @@ void BeginTestMessage( int destination, int type, int bytes );
 extern char* keybindings[256];
 extern int net_drop;
 extern double realtime;
+extern double host_frametime;
 
 namespace {
 constexpr int PLAYER_COUNT = 3;
@@ -193,6 +195,185 @@ void TestEmptyMove()
         "a move without commands used uninitialized memory" );
     Require( clients[0].lastcmd.msec == 0 && clients[0].lastcmd.forwardmove == 0.0f,
         "a move without commands stored uninitialized memory" );
+}
+
+// Runs server ticks and returns how many updates one player got.
+int UpdatesInTicks( int ticks, double tickSeconds )
+{
+    host_frametime = tickSeconds;
+    fixture::updates = 0;
+    for ( int tick = 0; tick < ticks; ++tick ) {
+        realtime += tickSeconds;
+        clients[0].netchan.last_received = static_cast<float>( realtime );
+        SV_SendClientMessages();
+    }
+    return fixture::updates;
+}
+
+void KeepOnePlayer( double updatesPerSecond )
+{
+    clients[1].active = clients[1].connected = clients[1].spawned = 0;
+    clients[2].active = clients[2].connected = clients[2].spawned = 0;
+    clients[0].next_messageinterval = 1.0 / updatesPerSecond;
+    clients[0].next_messagetime = realtime + clients[0].next_messageinterval;
+}
+
+void TestUpdateRate()
+{
+    constexpr int SECONDS = 20;
+    constexpr double TOLERANCE = 0.02;
+    for ( int ticksPerSecond : { 100, 128, 300, 1000 } ) {
+        for ( double asked : { 20.0, 60.0, 101.0 } ) {
+            KeepOnePlayer( asked );
+            const double sent = UpdatesInTicks( SECONDS * ticksPerSecond, 1.0 / ticksPerSecond )
+                / static_cast<double>( SECONDS );
+            const double possible = std::fmin( asked, ticksPerSecond );
+            if ( sent < possible * ( 1.0 - TOLERANCE ) || sent > asked * ( 1.0 + TOLERANCE ) ) {
+                std::fprintf(
+                    stderr, "%d ticks, cl_updaterate %.0f: %.1f updates a second\n", ticksPerSecond, asked, sent );
+                Require( false, "a player should get the update rate it asked for" );
+            }
+        }
+    }
+}
+
+void TestUpdateRateAfterStall()
+{
+    constexpr double STALL_SECONDS = 5.0;
+    constexpr double TICK_SECONDS = 0.001;
+    constexpr double UPDATES_PER_SECOND = 20.0;
+    constexpr int TICKS = 50; // one update interval
+    KeepOnePlayer( UPDATES_PER_SECOND );
+    realtime += STALL_SECONDS;
+    Require( UpdatesInTicks( TICKS, TICK_SECONDS ) <= 2,
+        "a server stall should not be followed by a burst of updates" );
+}
+
+// The command time a player used, and the time that passed since it connected.
+void SetClock( double connectedSeconds, double usedSeconds )
+{
+    host_client->connecttime = realtime - connectedSeconds;
+    host_client->cmdtime = usedSeconds;
+}
+
+// Delivers a move with one new command after skipped sequence numbers.
+void ReceiveMove( int skipped, int backups )
+{
+    constexpr int MOVE_HEADER_BYTES = 3;
+    const int payload = MOVE_HEADER_BYTES + backups + 1;
+    std::string message( 1, static_cast<char>( clc_move ) );
+    AppendNumber( &message, payload, 1 );
+    AppendNumber( &message, 0, 2 ); // checksum and packet loss
+    AppendNumber( &message, backups, 1 );
+    AppendNumber( &message, 1, 1 );
+    message.append( backups + 1, '\0' );
+    net_drop = skipped;
+    fixture::moves.clear();
+    Receive( message );
+    SV_ExecuteClientMessage( &clients[0] );
+}
+
+void SetCommandLength( int milliseconds )
+{
+    fixture::commandMilliseconds = milliseconds;
+    clients[0].lastcmd.msec = static_cast<byte>( milliseconds );
+}
+
+void TestLostMoves()
+{
+    constexpr double CONNECTED_SECONDS = 30.0;
+    constexpr double TIME_TOLERANCE = 0.0001;
+    SetCommandLength( 10 );
+    for ( int lost : { 1, 5, 23 } ) {
+        for ( int backups : { 0, 2 } ) {
+            // The lost commands are the time that the player is behind by.
+            SetClock( CONNECTED_SECONDS, CONNECTED_SECONDS - ( lost + 1 ) * 0.01 );
+            ReceiveMove( lost, backups );
+            Require( static_cast<int>( fixture::moves.size() ) == lost + 1, "a lost move was not made up for" );
+            // Packets that arrive early put the player ahead of the server.
+            SetClock( CONNECTED_SECONDS, CONNECTED_SECONDS + 0.2 );
+            ReceiveMove( lost, backups );
+            Require( static_cast<int>( fixture::moves.size() ) == lost + 1,
+                "jitter kept a lost move from being made up for" );
+            const double timeBase = sv.time + host_frametime - ( lost + 1 ) * 0.01;
+            Require( std::fabs( timeBase - clients[0].svtimebase ) < TIME_TOLERANCE,
+                "the time base does not match the replayed moves" );
+        }
+    }
+}
+
+// Plays for a while with sequence numbers that were skipped on purpose, and returns the time that was moved.
+double SkipMoves( int skipped, int backups, int commandMilliseconds, double seconds )
+{
+    constexpr double PACKET_SECONDS = 0.01;
+    constexpr double TIME_TOLERANCE = 0.0001;
+    double moved = 0.0;
+    SetCommandLength( commandMilliseconds );
+    SetClock( 0.001, 0.0 );
+    for ( double elapsed = 0.0; elapsed < seconds; elapsed += PACKET_SECONDS ) {
+        realtime += PACKET_SECONDS;
+        ReceiveMove( skipped, backups );
+        double packetMoved = 0.0;
+        for ( const usercmd_t& command : fixture::moves ) {
+            packetMoved += command.msec / 1000.0;
+        }
+        Require( std::fabs( sv.time + host_frametime - packetMoved - clients[0].svtimebase ) < TIME_TOLERANCE,
+            "the time base does not match the replayed moves" );
+        moved += packetMoved;
+    }
+    return moved;
+}
+
+void RequireNoSpeedup( int backups )
+{
+    constexpr double SECONDS = 10.0;
+    constexpr double ALLOWED_LEAD = 0.55; // clockwindow and a few commands
+    for ( int skipped : { 5, 20, 23 } ) {
+        const double moved = SkipMoves( skipped, backups, 10, SECONDS );
+        if ( moved > SECONDS + ALLOWED_LEAD ) {
+            std::fprintf( stderr, "%d skipped: moved %.1f s in %.0f s\n", skipped, moved, SECONDS );
+            Require( false, "skipped sequence numbers moved the player faster than time" );
+        }
+    }
+    constexpr int LONGEST_COMMAND = 255;
+    SetCommandLength( LONGEST_COMMAND );
+    SetClock( SECONDS, SECONDS );
+    ReceiveMove( 15, backups );
+    Require( fixture::moves.size() <= 3, "one packet teleported the player" );
+}
+
+void TestSkippedMoves()
+{
+    RequireNoSpeedup( 0 );
+}
+
+void TestSkippedMovesWithBackups()
+{
+    constexpr int BACKUPS = 20;
+    RequireNoSpeedup( BACKUPS );
+}
+
+void TestLongGap()
+{
+    constexpr double CONNECTED_SECONDS = 30.0;
+    constexpr int REPLAY_LIMIT = 24;
+    SetCommandLength( 10 );
+    for ( int skipped : { REPLAY_LIMIT, 1000 } ) {
+        SetClock( CONNECTED_SECONDS, CONNECTED_SECONDS );
+        ReceiveMove( skipped, 0 );
+        Require( fixture::moves.size() == 1, "a gap too long to replay was replayed" );
+    }
+}
+
+void TestSinglePlayerMoves()
+{
+    // Nothing keeps these clocks in single player.
+    constexpr int LOST = 5;
+    SetCommandLength( 10 );
+    clients[0].connecttime = 0.0;
+    clients[0].cmdtime = realtime * 2.0;
+    ReceiveMove( LOST, 0 );
+    Require( fixture::moves.size() == LOST + 1, "a move was limited without a clock" );
 }
 
 void Rcon( const std::string& text, const std::vector<std::string>& arguments, const netadr_t& address )
@@ -847,7 +1028,11 @@ int main( int argumentCount, char** arguments )
         { "logo-download", TestLogoDownload },
         { "command-flags", TestCommandFlags }, { "full-datagram", TestFullBroadcast },
         { "full-spectator-datagram", TestFullSpectatorDatagram }, { "ambient-sound", TestAmbientSound },
-        { "set-view", TestSetView }, { "spawn-view", TestSpawnView } };
+        { "set-view", TestSetView }, { "spawn-view", TestSpawnView },
+        { "update-rate", TestUpdateRate }, { "update-rate-stall", TestUpdateRateAfterStall },
+        { "lost-moves", TestLostMoves }, { "skipped-moves", TestSkippedMoves },
+        { "skipped-moves-with-backups", TestSkippedMovesWithBackups }, { "long-gap", TestLongGap },
+        { "single-player-moves", TestSinglePlayerMoves } };
     if ( name.rfind( "connect", 0 ) == 0 ) {
         TestConnect( name );
         return EXIT_SUCCESS;

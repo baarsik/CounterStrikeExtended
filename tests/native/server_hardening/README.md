@@ -6,7 +6,8 @@ and valid input. It covers voice, move and resource-list messages, `connect`,
 `spawn`, `pause`, `status` and rcon, player names, challenges, address filters,
 message registration, reliable broadcasts, full broadcast and spectator datagrams, ambient sounds, camera
 changes before a client connects and the view it gets when it spawns, resource tables, light styles and hulls
-without clip nodes. It also checks the flags of the registered server commands
+without clip nodes. It also covers the rate of the updates that a player gets, and the moves that are replayed after
+real and faked packet loss. It also checks the flags of the registered server commands
 and the values written to the configuration file.
 
 Network, Steam, file and game library services are small stand-ins in `engine.cpp`.

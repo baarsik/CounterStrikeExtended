@@ -57,6 +57,8 @@ extern int customizations;
 extern int infoChanges;
 extern int newCommands;
 extern int leaf;
+extern int updates;
+extern int commandMilliseconds;
 extern bool steamAccepts;
 extern bool logoQueued;
 

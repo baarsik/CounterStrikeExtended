@@ -6,6 +6,10 @@ ban managers and their own headers. They exercise the four-byte legacy version,
 new readers also check incomplete headers. All files live under CMake-authored,
 marker-checked directories. No microphone, sound, network or game runs.
 
+`voice_player_ids` mutes players through the engine's own `GetPlayerUniqueID`: players who share the identity that the
+server sends must be told apart by their Steam IDs, and players without a Steam account of their own keep the old
+identity.
+
 `CSE_BAN_SANITIZERS=ON` enables ASan/UBSan. `CSE_BAN_REFERENCE_ROOT` can point to
 preserved `hl.cpp`/`cs.cpp` owners; only complete valid files execute on those
 readers, never malformed legacy reads. Their one native-width compile warning is

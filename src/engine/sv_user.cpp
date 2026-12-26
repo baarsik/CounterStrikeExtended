@@ -214,6 +214,7 @@ void SV_ParseConsistencyResponse( client_t* )
 qboolean g_balreadymoved;
 edict_t* sv_player;
 extern int net_drop;
+extern cvar_t clockwindow;
 void SV_RunCmd( usercmd_t* command, int randomSeed );
 
 typedef struct clc_func_s
@@ -542,6 +543,35 @@ void SV_EstablishTimeBase( client_t* client, usercmd_t* commands, int dropped, i
 	client->svtimebase = sv.time + host_frametime - commandTime;
 }
 
+// Returns how many of the dropped commands may be replayed, newest first. A lost command stands for time that has
+// passed for the player, so replays may lead the server's clock by no more than clockwindow, as SV_CheckCmdTimes
+// allows. Otherwise a client could skip sequence numbers on purpose and move once for each of them.
+static int SV_LimitDroppedCommands(
+    const client_t* client, const usercmd_t* commands, int dropped, int numBackup, int numCommands )
+{
+    constexpr double MILLISECONDS_PER_SECOND = 1000.0;
+    // Single player keeps no command clock, and SV_CheckCmdTimes has not started this one yet.
+    if ( client->connecttime == 0.0 ) {
+        return dropped;
+    }
+
+    double remaining = realtime - client->connecttime + clockwindow.value - client->cmdtime;
+    for ( int index = 0; index < numCommands; ++index ) {
+        remaining -= commands[index].msec / MILLISECONDS_PER_SECOND;
+    }
+
+    int allowed = 0;
+    while ( allowed < dropped ) {
+        const usercmd_t& replayed = allowed < numBackup ? commands[numCommands + allowed] : client->lastcmd;
+        remaining -= replayed.msec / MILLISECONDS_PER_SECOND;
+        if ( remaining < 0.0 ) {
+            break;
+        }
+        ++allowed;
+    }
+    return allowed;
+}
+
 void SV_ParseMove( client_t* sender )
 {
 	constexpr int CMD_BACKUP = 64;
@@ -635,6 +665,9 @@ void SV_ParseMove( client_t* sender )
 	}
 	sv_player->v.button = commands[0].buttons;
 	sv_player->v.light_level = commands[0].lightlevel;
+    if ( net_drop > 0 && net_drop < MAX_DROPPED_COMMANDS ) {
+        net_drop = SV_LimitDroppedCommands( host_client, commands, net_drop, numBackup, numCommands );
+    }
 	SV_EstablishTimeBase( host_client, commands, net_drop, numBackup, numCommands );
 	if ( net_drop < MAX_DROPPED_COMMANDS )
 	{
