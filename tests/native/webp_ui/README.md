@@ -9,7 +9,7 @@ python3 tests/native/webp_ui/run.py
 python3 tests/native/webp_ui/run.py --sanitize
 ```
 
-The runner uses `build/webp-codec-debug` headers and static archive. It never falls
+The runner uses `build/webp-codec-debug` headers and static archive, or those of `--webp-build`. It never falls
 back to a host-installed WebP. `--webp-library` can select another pinned archive.
 
 The 2×2 lossless fixture has distinct colors and alpha on both rows, including

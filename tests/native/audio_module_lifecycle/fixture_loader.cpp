@@ -5,7 +5,9 @@
 #include <cstring>
 
 int main(int argc, char** argv) {
-    if (argc != 8 || !SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy") || SDL_GetVersion() != SDL_VERSION) {
+    // The override also holds where the environment already names an audio driver; a plain hint is refused there.
+    if (argc != 8 || !SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE)
+        || SDL_GetVersion() != SDL_VERSION) {
         return 2;
     }
     const bool externalReference = std::strcmp(argv[7], "external") == 0;

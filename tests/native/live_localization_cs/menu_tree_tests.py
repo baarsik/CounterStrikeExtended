@@ -1,7 +1,8 @@
 from pathlib import Path
 import subprocess
+import sys
 root=Path(__file__).resolve().parents[3]
-out=root/'build/live-localization/cs-menu-tree-tests';out.mkdir(parents=True,exist_ok=True)
+out=Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'cs-menu-tree-tests';out.mkdir(parents=True,exist_ok=True)
 s=(root/'src/cstrike/vgui2/game_controls/CreateCommandMenu.cpp').read_text(encoding='latin1')
 a=s.index('void RefreshCommandMenuText(');b=s.index('{',a)+1;d=1;e=b
 while d:

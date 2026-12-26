@@ -10,6 +10,7 @@ import subprocess
 parser = argparse.ArgumentParser()
 parser.add_argument('--repo', type=Path, required=True)
 parser.add_argument('--art', type=Path, required=True)
+parser.add_argument('--database', type=Path, help='One compile_commands.json instead of the recorded release and debug ones')
 args = parser.parse_args()
 repo = args.repo.resolve()
 art = args.art.resolve()
@@ -48,12 +49,11 @@ for mode, flags in [('Release', ['-O2', '-DNDEBUG']), ('Debug', ['-O0', '-g', '-
     assert b'clock_gettime' not in symbols and b'ReadMonotonicCounter' not in symbols
     print('PASS', mode, 'pure component cases + independent integer nanosecond oracle; real reader absent')
 
-# Replay actual owning System.cpp flags for unselected new reader object only.
-# This does not claim the still-Windows System.cpp compiles or that the reader ran.
+# Replay the actual owning flags of the reader for its object only. This does not claim that the reader ran.
 for mode in ['release', 'debug']:
-    database = art.parent / ('macos-runtime-policy-' + mode) / 'compile_commands.json'
+    database = args.database or art.parent / ('macos-runtime-policy-' + mode) / 'compile_commands.json'
     rows = json.loads(database.read_text())
-    entry = next(row for row in rows if row['file'].endswith('/vgui2/src/System.cpp'))
+    entry = next(row for row in rows if row['file'].endswith('/vgui2/src/NativeSystemClock.cpp'))
     original = shlex.split(entry['command'])
     translated = []
     skip = False
@@ -65,6 +65,8 @@ for mode in ['release', 'debug']:
             skip = True
         elif token not in ['-c', entry['file']]:
             translated.append(token)
+    if args.database and mode == 'debug':
+        translated += ['-O0', '-g']
     command = translated + ['-MD', '-MF', str(out / (mode + '-reader.d')), '-c',
         str(source / 'NativeSystemClock.cpp'), '-o', str(out / (mode + '-reader.o'))]
     run(command, mode + '-actual-profile-reader-compile', Path(entry['directory']))

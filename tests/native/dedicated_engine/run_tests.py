@@ -21,8 +21,8 @@ args = [a for a in args if a not in ('-DNDEBUG', '-fno-exceptions')]
 args += ['-fexceptions', '-Wl,-dead_strip']
 sdl = next((build / 'dependencies/SDL3/lib').rglob('libSDL3.0.dylib'))
 args += ['-Wl,-rpath,' + str(sdl.parent)]
-out = build.parent / 'tests'
-out.mkdir(exist_ok=True)
+out = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else build / 'dedicated-engine-tests'
+out.mkdir(parents=True, exist_ok=True)
 def run(command, env=None):
     print(shlex.join(map(str, command)), flush=True)
     subprocess.run(list(map(str, command)), check=True, cwd=root, env=env)
@@ -42,7 +42,7 @@ source = (root / 'src/engine/host.cpp').read_text()
 owned = source[:source.index('\nqboolean Host_FilterTime')]
 fixture = out / 'host_shutdown_actual.cpp'
 fixture.write_text(owned + '\n' + (root / 'tests/native/dedicated_engine/host_shutdown_fixture.cpp').read_text())
-run(args + ['-Wno-unused-variable', fixture, '-o', out / 'host_shutdown_test'])
+run(args + ['-Wno-unused-variable', '-Wno-unused-function', fixture, '-o', out / 'host_shutdown_test'])
 run([out / 'host_shutdown_test'])
 print('PASS native Host_Shutdown ordering, reentry, and staged GameUI/VGUI completion', flush=True)
 video_forbidden = dict(os.environ, DYLD_INSERT_LIBRARIES=str(out / 'forbid_video.dylib'))

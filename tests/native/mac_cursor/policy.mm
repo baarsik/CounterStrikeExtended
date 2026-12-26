@@ -215,12 +215,16 @@ int main(int argc, char** argv) {
     @autoreleasepool {
         Require(SDL_SetHintWithPriority(SDL_HINT_MAC_PRESS_AND_HOLD, "1", SDL_HINT_OVERRIDE),
                 "seed accent-picker policy to catch missing override");
+        // Every case checks AppKit, also where the environment names a windowless driver for the other suites.
+        Require(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "cocoa", SDL_HINT_OVERRIDE), "select Cocoa");
         const bool imageFixture = argc == 2 && std::strcmp(argv[1], "--cursor-image") == 0;
         if (argc == 2 && !imageFixture) {
             void* engine = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
             Require(engine != nullptr, "load actual engine and its global UI constructor");
             Require(!SDL_GetHintBoolean(SDL_HINT_MAC_PRESS_AND_HOLD, true),
                     "engine load configures key repeat before any Run/video-mode entry");
+            // This case needs neither a window nor focus.
+            Require(SDL_SetHintWithPriority(SDL_HINT_MAC_BACKGROUND_APP, "1", SDL_HINT_OVERRIDE), "stay in background");
             Require(SDL_Init(SDL_INIT_VIDEO), "initialize Cocoa with the engine's keyboard policy");
             Require([[NSApp class] respondsToSelector:@selector(registerUserDefaults)], "actual SDL application");
             [[NSApp class] registerUserDefaults];

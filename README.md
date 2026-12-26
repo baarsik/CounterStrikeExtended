@@ -487,6 +487,7 @@ messages.
 | Topic | Document |
 | --- | --- |
 | Build options, dependencies and output layout | [docs/building.md](docs/building.md) |
+| Running and adding tests | [docs/testing.md](docs/testing.md) |
 | Runtime targets and source scope | [docs/project-scope.md](docs/project-scope.md) |
 | Maintaining CMake targets and source inventories | [docs/build-system.md](docs/build-system.md) |
 | Raised engine limits and compatibility | [docs/engine-limits.md](docs/engine-limits.md) |

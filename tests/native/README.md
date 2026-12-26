@@ -1,5 +1,8 @@
 # Native component fixtures
 
+`python3 tools/test.py` runs all of these fixtures with their inputs; see
+[testing](../../docs/testing.md). The commands here run one of them by hand.
+
 Subdirectories are independent CMake projects. Where present, their README
 describes production bodies, controlled dependencies, covered inputs and
 coverage limits. The options below cover the simpler projects that have no

@@ -1,9 +1,12 @@
 """The actual shared and CS radio images reserve and paint the same scaled bounds."""
+import argparse
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
-OUTPUT = ROOT / 'build/zbot-layout/radio-images'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--output', type=Path, default=ROOT / 'build/zbot-layout/radio-images')
+OUTPUT = parser.parse_args().output.resolve()
 OUTPUT.mkdir(parents=True, exist_ok=True)
 
 HARNESS = r'''
@@ -11,11 +14,36 @@ HARNESS = r'''
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "vgui_smoked_glass.h"
 
 void Require(bool condition, const char* message) {
     if (!condition) { std::fprintf(stderr, "%s\n", message); std::exit(1); }
 }
 struct Color { Color(int, int, int, int) {} Color() = default; };
+// The two styles of the controls: the game's bitmaps, or circles drawn in screen-scaled pixels.
+bool smokedGlass = false;
+namespace cse::ui {
+bool ControlsSmokedGlass() { return smokedGlass; }
+}
+namespace vgui2::smoked {
+int scale = 1;
+int circleX = 0;
+int circleY = 0;
+int circleSide = 0;
+float PixelScale() { return static_cast<float>(scale); }
+int Pixels(int value) { return value * scale; }
+Color ColorOf(cse::ui::Rgba color) { return Color(color.r, color.g, color.b, color.a); }
+void Circle(int x, int y, int side, Color, float = 0.0f) {
+    // The outer circle comes first or is repeated; the dot of a selected button lies inside it.
+    if (side >= circleSide) {
+        circleX = x;
+        circleY = y;
+        circleSide = side;
+    }
+    Require(x >= circleX && y >= circleY && x + side <= circleX + circleSide && y + side <= circleY + circleSide,
+            "every circle must lie inside the outer one");
+}
+}
 namespace vgui2 {
 struct IScheme {};
 struct IImage {
@@ -59,6 +87,9 @@ struct RadioButton {
     int GetProportionalScaledValue(int value) { return value * scale; }
     Color GetSchemeColor(const char*, Color fallback, IScheme*) { return fallback; }
     bool IsSelected() { return selected; }
+    bool IsEnabled() { return true; }
+    bool IsArmed() { return false; }
+    bool HasFocus() { return false; }
 };
 }
 '''
@@ -86,6 +117,24 @@ int main() {
             Require(bitmap.width == 21 && bitmap.height == 21, "shared bitmap size must be restored after paint");
         }
     }
+    smokedGlass = true;
+    for (int scale : {1, 2, 3}) {
+        vgui2::smoked::scale = scale;
+        image.ApplySchemeSettings(nullptr, true);
+        for (bool selected : {false, true}) {
+            button.selected = selected;
+            vgui2::smoked::circleSide = 0;
+            image.SetPos(7, 11);
+            image.Paint();
+            int width = 0;
+            int height = 0;
+            image.GetSize(width, height);
+            Require(width > vgui2::smoked::circleSide, "radio layout must reserve the drawn circle and text gap");
+            Require(height == vgui2::smoked::circleSide, "radio layout must reserve the drawn circle's height");
+            Require(vgui2::smoked::circleX == 7 && vgui2::smoked::circleY == 11,
+                    "radio circle must use the centered position assigned by Label");
+        }
+    }
 }
 '''
 
@@ -97,6 +146,7 @@ for owner in ('shared', 'cs'):
     probe = OUTPUT / (owner + '.cpp')
     probe.write_text(HARNESS + body + CASES)
     executable = OUTPUT / owner
-    subprocess.run(['c++', '-std=c++17', '-fsanitize=address,undefined', str(probe), '-o', str(executable)], check=True)
+    subprocess.run(['c++', '-std=c++17', '-fsanitize=address,undefined', '-I' + str(ROOT / 'src/public'),
+                    str(probe), '-o', str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
     print(owner + ': radio image scaled layout and paint position passed')

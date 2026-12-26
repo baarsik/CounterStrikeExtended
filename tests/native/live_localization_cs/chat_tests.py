@@ -1,7 +1,8 @@
 from pathlib import Path
 import subprocess
+import sys
 root=Path(__file__).resolve().parents[3]
-out=root/'build/live-localization/cs-chat-tests';out.mkdir(parents=True,exist_ok=True)
+out=Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'cs-chat-tests';out.mkdir(parents=True,exist_ok=True)
 def function(s,signature):
  a=s.index(signature);b=s.index('{',a)+1;d=1;e=b
  while d:

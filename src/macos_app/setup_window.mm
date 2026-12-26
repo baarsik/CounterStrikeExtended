@@ -315,8 +315,11 @@ NSTextField* WrappingLabel(NSFont* font, NSColor* color) {
                 if (now - shown >= DisplayInterval && progress.totalBytes > 0) {
                     shown = now;
                     const double fraction = static_cast<double>(progress.doneBytes) / progress.totalBytes;
+                    // The update can run after this import has ended. A copy keeps it from reading weakSelf, which this
+                    // lambda only refers to, from the import's freed block.
+                    __weak CSESetupWindow* window = weakSelf;
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        [weakSelf showProgress:fraction];
+                        [window showProgress:fraction];
                     });
                 }
                 return !*cancelled;

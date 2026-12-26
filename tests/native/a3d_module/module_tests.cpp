@@ -18,6 +18,9 @@ namespace {
 constexpr auto expected = cse::a3d_abi::Describe<IA3dSource202, IA3dGeomTarget, IA3dListenerTarget>();
 constexpr IID unknownIid{0x12345678, 0x1234, 0x5678, {1, 2, 3, 4, 5, 6, 7, 8}};
 constexpr DWORD kDirectFeature = 0x08;
+constexpr DWORD kOcclusionsFeature = 0x40;
+// The software path renders the direct path and occlusions, whatever subset the caller requests.
+constexpr DWORD kSupportedFeatures = kDirectFeature | kOcclusionsFeature;
 constexpr DWORD kBufferBytes = 4096;
 constexpr DWORD kSampleRate = 22050;
 using GetFactory = HRESULT (*)(REFCLSID, REFIID, void**);
@@ -128,7 +131,7 @@ IDirectSound* Provider(Module& module) {
     auto* device = Query<IA3dNativeDeviceV1>(sound, IID_IA3dNativeDeviceV1);
     DWORD features = UINT32_MAX;
     CHECK(device->InitializeDevice(nullptr, kDirectFeature, 1, &features) == S_OK);
-    CHECK(features == kDirectFeature);
+    CHECK(features == kSupportedFeatures);
     device->Release();
     return sound;
 }

@@ -9,7 +9,7 @@ import shlex
 import shutil
 import subprocess
 
-from source_probes import ENGINE_CALL, DEDICATED_CALLS, FACTORY_CALLS, windows_args
+from source_probes import ENGINE_CALL, DEDICATED_CALLS, DEDICATED_HOST, FACTORY_CALLS, windows_args
 
 
 def main():
@@ -27,14 +27,14 @@ def main():
     database = json.loads(options.database.read_text())
     bindings = options.bindings.read_text()
     if options.fault == 'reorder':
-        original = '\tvirtual int Shutdown() = 0;\n\tvirtual bool RunFrame() = 0;'
-        replacement = '\tvirtual bool RunFrame() = 0;\n\tvirtual int Shutdown() = 0;'
+        original = '    virtual int Shutdown() = 0;\n    virtual bool RunFrame() = 0;'
+        replacement = '    virtual bool RunFrame() = 0;\n    virtual int Shutdown() = 0;'
         assert bindings.count(original) == 2
         bindings = bindings.replace(original, replacement)
     elif options.fault == 'insert':
-        original = 'class IDedicatedServerAPI : public IBaseInterface\n{\npublic:\n'
+        original = 'class IDedicatedServerAPI : public IBaseInterface {\npublic:\n'
         assert bindings.count(original) == 2
-        bindings = bindings.replace(original, original + '\tvirtual void ReservedForNegativeControl() = 0;\n')
+        bindings = bindings.replace(original, original + '    virtual void ReservedForNegativeControl() = 0;\n')
     bound = options.output / 'actual_declarations.h'
     bound.write_text(bindings)
     contexts = [
@@ -43,7 +43,7 @@ def main():
          'DescribeEngine<IEngineAPI, IDedicatedServerAPI, IDedicatedExports, CreateInterfaceFn>()'),
         ('launcher', 'launcher', '/launcher/launcher.cpp', 'using namespace LauncherCaller;\n', ENGINE_CALL,
          'DescribeLauncher<IEngineAPI, CreateInterfaceFn>()'),
-        ('dedicated', 'hlds', '/dedicated/sys_ded.cpp',
+        ('dedicated', 'hlds', DEDICATED_HOST,
          'using namespace DedicatedCaller;\nusing namespace DedicatedExportsCaller;\n', DEDICATED_CALLS,
          'DescribeDedicatedHost<IDedicatedServerAPI, IDedicatedExports, CreateInterfaceFn>()')]
     rows = []
@@ -58,9 +58,9 @@ def main():
             'dedicated': ['DedicatedCaller', 'DedicatedExportsCaller']}[label]
         context_bindings = bindings[:bindings.index('namespace ')]
         for namespace in selected_namespaces:
-            match = re.search(r'namespace ' + namespace + r' \{\n.*?\n\}(?=\n|$)', bindings, re.S)
-            assert match, namespace
-            context_bindings += match.group(0) + '\n'
+            matches = re.findall(r'namespace ' + namespace + r' \{\n.*?\n\}(?=\n|$)', bindings, re.S)
+            assert matches, namespace
+            context_bindings += '\n'.join(matches) + '\n'
         assert context_bindings.count('{') == context_bindings.count('}'), label
         context_header = options.output / (label + '-bindings.h')
         context_header.write_text(context_bindings)

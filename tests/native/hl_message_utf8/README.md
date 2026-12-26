@@ -4,7 +4,7 @@ This macOS fixture extracts the complete current `CHudMessage` scan, colour,
 positioning and `Draw` bodies. Only the HUD environment and external glyph draw
 callback are controlled. It loads the retained source-built `hw.dylib`, `vgui2`
 and filesystem modules, gives the existing VGUI scheme service the **engine's**
-`VGUI_Surface026`, and loads an actual retained `TrackerScheme.res`. Glyph widths,
+`VGUI_Surface026`, and loads a `TrackerScheme.res`. Glyph widths,
 height and Cyrillic/Polish glyph coverage come from that engine-owned font manager.
 It does not initialize another controls system or open a game window.
 
@@ -14,6 +14,8 @@ python3 tests/native/hl_message_utf8/run.py \
   --runtime build/runtime-macos-arm64-release/runtime/Release \
   --resources /path/to/retained/valve --sanitize --font-mode both
 ```
+
+Without `--resources` it uses the scheme in `resources/`, which has only the two credits fonts, at the same heights.
 
 `both` tests the retained `UseScaledCreditsFont=1` setting and a fixture copy with
 that setting changed to zero, selecting `Legacy_CreditsFont`. Every other scheme

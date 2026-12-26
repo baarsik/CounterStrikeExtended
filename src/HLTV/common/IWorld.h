@@ -88,7 +88,8 @@ struct frame_s
 };
 typedef frame_s frame_t;
 
-typedef enum
+// The type comes from the network, so it can hold numbers without a name here.
+typedef enum : int
 {
 	t_sound,
 	t_skin,

@@ -37,7 +37,7 @@ def main():
          'vgui2/src/public/vgui/IVGui.h', 'vgui2::IVGui', 'RunFrame()'),
         ('ivgui-engine', 'hw_engine', '/engine/vgui2/BaseUI_Interface.cpp',
          'engine/vgui/IVGui.h', 'vgui2::IVGui', 'RunFrame()'),
-        ('surface-provider', 'vgui2', '/vgui2/src/Surface.cpp',
+        ('surface-provider', 'vgui2', '/vgui2/src/SurfaceSDL.cpp',
          'vgui2/src/public/vgui/ISurface.h', 'vgui2::ISurface', 'Shutdown()'),
         ('surface-engine', 'hw_engine', '/engine/vgui2/BaseUI_Interface.cpp',
          'engine/vgui/ISurface.h', 'vgui2::ISurface', 'Shutdown()')]

@@ -4,9 +4,10 @@ import importlib.util
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[3]
-out = root / 'build/live-localization/cs-format-tests'
+out = Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'cs-format-tests'
 out.mkdir(parents=True, exist_ok=True)
 spec = importlib.util.spec_from_file_location('extract', root / 'tests/native/network_platform/extract_functions.py')
 extract = importlib.util.module_from_spec(spec)

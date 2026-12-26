@@ -3,9 +3,10 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[3]
-out = Path(os.environ.get('CSE_SPECTATOR_EVIDENCE', root / 'build/live-localization-menu-crash/spectator-owner'))
+out = Path(os.environ.get('CSE_SPECTATOR_EVIDENCE', Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'spectator-owner'))
 out.mkdir(parents=True, exist_ok=True)
 source_path = Path(os.environ.get('CSE_SPECTATOR_SOURCE', root / 'src/cstrike/vgui2/game_controls/SpectatorGUI.cpp'))
 source = source_path.read_text(encoding='cp1252')

@@ -1,7 +1,7 @@
 # Pure actual engine font-atlas methods
 
 This fixture uses complete checked-in EngineSurfaceWrap, SurfaceBase, Font and IEngineSurface declarations. A lexical
-extractor pins/copies the exact production FontInfoVGUI/state and nine atlas/draw/forwarding methods. The whole actual
+extractor copies the exact production FontInfoVGUI/state and nine atlas/draw/forwarding methods. The whole actual
 Font.cpp (getTextSize/getId/getPlat) compiles unchanged. It does not compile or execute the whole engine TU at runtime.
 Separate owning-TU compilation checks do not execute it.
 
@@ -15,14 +15,15 @@ storage; production constructors, Dar/cache allocation lifetime and shutdown are
 Modes: --admission safely counts glyph calls without drawing unwritten UVs; --width draws only printable WiA;
 --core checks all256 admission BEFORE any high-byte UV use, ABC/measurement/endpen, exact power-of-two UVs, full upload
 pixels/padding, row/page boundaries, zero width, 511/512 edges, bearings, unsigned draw bytes, null/zero/negative lengths,
-NUL/C-string distinctions, cache reuse, distinct miss IDs and explicitly simulated stale generation rebuilding.
-Four initialized atlas pages are the maximum core domain. --capacity-diagnostic exits78 after the fourth upload before
-entering uninitialized bind slot4; it does not read a bad slot or run deliberate out-of-bounds code.
+NUL/C-string distinctions, cache reuse, distinct miss IDs and explicitly simulated stale generation rebuilding. It also
+draws UTF-8 text: each character beyond the 256 atlas glyphs gets one texture of its own for each platform font.
+--capacity fills all eight pages: packing stops there, and the glyphs left over are not drawn but still move the pen.
+CTest runs all four modes.
 
-Inherited behavior remains explicit: distinct fonts with cache-hit ID-1 collide under ID-only keys; invalidate is
-empty; only four of eight bind slots are initialized; page8 exhaustion aliases storage in the final slot calculation.
-The collision is a diagnostic, not desired font identity behavior. No eight-page/exhaustion safety is claimed. A test
-counter increment is not an actual renderer/context-loss event or lease implementation.
+macOS draws text through the native atlas, so the extractor resolves `defined(__APPLE__)` to false and the fixture
+checks the Windows and Linux branch on every platform. Fonts that reuse a cached platform all report ID -1; the atlas
+key therefore includes the platform, and the fixture checks that such fonts share an atlas only when they share it.
+Invalidate remains empty. A test counter increment is not an actual renderer/context-loss event or lease implementation.
 
 Initial source REDs are256 expected vs95 C-locale admissions and WiA width21 measured vs50 drawn. The approved production
 patch changes only three selector directives: native64 follows existing Windows B-width/all-byte behavior; older32POSIX

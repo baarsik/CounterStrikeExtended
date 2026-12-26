@@ -2,8 +2,9 @@
 """Exercise scoreboard column budgeting from its production owner with controlled screen metrics."""
 from pathlib import Path
 import subprocess
+import sys
 root = Path(__file__).resolve().parents[3]
-out = root / 'build/smoked-game-layouts-20261115/native'
+out = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/cs-game-layout'
 out.mkdir(parents=True, exist_ok=True)
 def function(source, signature):
     start = source.index(signature)

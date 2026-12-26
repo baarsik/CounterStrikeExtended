@@ -19,7 +19,8 @@ The app-local policy uses Apple's
 The keyboard case loads the actual engine before `Run` and checks its earliest
 global UI constructor overrides SDL3.4's press-and-hold accent-picker default.
 The real SDL registration method verifies the app-local default. No persistent
-macOS preference is changed. Actual AppKit KVO exercises recursive policy calls.
+macOS preference is changed. This case opens no window and stays in the background.
+Actual AppKit KVO exercises recursive policy calls.
 
 The shown-window image case runs serially and deliberately replaces SDL's
 invisible image with an arrow. Refresh must restore it in raw and nonraw

@@ -11,7 +11,15 @@ not calculated with the candidate planner. The original Mac complete-function
 fixture first exposed 15 dedicated-policy disagreements, wrong sysconf names, and
 the SW Windows-type dependency. Negative/overflowing legacy shifts are never run.
 
-Run from the repository root, using an explicit reference packet:
+The checks that need no measured Windows rows run without the packet; the mutation controls work with either:
+
+```sh
+python3 tests/native/engine_memory/run_mac_matrix.py --art build/engine-memory/mac
+python3 tests/native/engine_memory/run_mutations.py --art build/engine-memory/mutations \
+  --stage build/engine-memory/mac/source
+```
+
+Run the full comparison from the repository root, using an explicit reference packet:
 
 ```sh
 python3 tests/native/engine_memory/run_mac_matrix.py \

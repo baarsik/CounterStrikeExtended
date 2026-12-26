@@ -12,7 +12,11 @@ Run the resulting `vgui_tests` executable with these arguments:
 vgui-image filesystem-image generated-resources output-directory language platform-directory official-valve-directory
 ```
 
-The official, read-only Valve resources must still contain their visible
+`tests/native/live_localization_vgui/platform` and `tests/native/options_voice/valve` stand for the last two
+directories: a small scheme and resources that hold only the retired credits. An installed Half-Life's `platform`
+and `valve` directories work too and check the game's own resources.
+
+These resources must contain their visible
 `MilesVoiceLabel` with `#GameUI_Miles_Voice` and `MilesAudioLabel` with
 `#GameUI_Miles_Audio`. The fixture checks that both controls are retired by the
 actual pages, including repeated resource loads and scheme reapplication.

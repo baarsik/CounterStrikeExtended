@@ -1,7 +1,8 @@
 from pathlib import Path
 import subprocess
+import sys
 root=Path(__file__).resolve().parents[3]
-out=root/'build/live-localization/cs-text-tests'
+out=Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'cs-text-tests'
 out.mkdir(parents=True,exist_ok=True)
 def function(s,signature):
  start=s.index(signature); opening=s.index('{',start);end=opening+1;depth=1

@@ -9,11 +9,12 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path)
+parser.add_argument('--output', type=Path, help='folder for the test programs (default: inside the build)')
 parser.add_argument('--baseline', action='store_true')
 parser.add_argument('--assets', type=Path)
 options = parser.parse_args()
-output = options.build.resolve() / 'bsp-loading-tests'
-output.mkdir(exist_ok=True)
+output = (options.output or options.build / 'bsp-loading-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 entries = json.loads((options.build / 'compile_commands.json').read_text())
 
 
@@ -47,7 +48,7 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('dedicated', 'model.cpp')]:
     server = (root / 'src/engine/sv_main.cpp').read_text()
     fat_functions = ['SV_FatPVS', 'SV_FatPAS']
     (output / 'fat_visibility.inc').write_text('\n\n'.join(function(server, name) for name in fat_functions))
-    entry = next(e for e in entries if e['file'].endswith('/' + source))
+    entry = next(e for e in entries if e['file'].endswith('/src/engine/' + source))
     command = shlex.split(entry['command'])
     command = command[:command.index('-o')]
     while '-include' in command:

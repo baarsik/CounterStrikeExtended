@@ -11,6 +11,7 @@
 #include "fixture_sdl.h"
 #include "SDL_hints_c.h"
 #include "SDL_hashtable.h"
+#include "sdl3_native_mouse_bridge.h"
 
 static FixtureCounts counts;
 static int unexpectedCalls;
@@ -156,6 +157,36 @@ bool SDL_FindObject(void *object, SDL_ObjectType type) {
 
 SDL_Window *SDL_GetKeyboardFocus(void) {
     return keyboardFocus;
+}
+
+bool SDLCALL SDL_IsMainThread(void) {
+    return true;
+}
+
+SDL_Window *SDLCALL SDL_GetWindowFromID(SDL_WindowID id) {
+    for (int index = 0; index < 2; ++index) {
+        if (alive[index] && windows[index].id == id) {
+            return &windows[index];
+        }
+    }
+    return NULL;
+}
+
+SDL_PropertiesID SDLCALL SDL_GetWindowProperties(SDL_Window *window) {
+    return window->id;
+}
+
+void *SDLCALL SDL_GetPointerProperty(SDL_PropertiesID properties, const char *name, void *defaultValue) {
+    SDL_Window *window = strcmp(name, FixtureNativeWindowProperty) == 0 ? SDL_GetWindowFromID(properties) : NULL;
+    return window ? window : defaultValue; /* The window stands for its own native handle. */
+}
+
+/* The provider's bridge reports the same SDK state after its thread and dispatch checks. */
+uint32_t CSE_SDL_NATIVE_MOUSE_CALL CseSdl_QueryMouseModeV1(uint32_t contractVersion) {
+    if (contractVersion != CSE_SDL_MOUSE_MODE_CONTRACT_V1) {
+        return CseSdlMouseModeContractMismatch;
+    }
+    return SDL_GetRelativeMouseMode() ? CseSdlMouseModeRelative : CseSdlMouseModeAbsolute;
 }
 
 SDL_VideoDevice *SDL_GetVideoDevice(void) {

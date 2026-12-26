@@ -28,7 +28,9 @@ if 'std::string FileSystem_ResolveInterfaceLanguage(' in fs:
 if 'std::string FileSystem_GetInterfaceLanguage(' in fs:
     parts.append(block(fs, 'std::string FileSystem_GetInterfaceLanguage('))
 parts.extend(block(fs, signature) for signature in
-             ('int FileSystem_SetGameDirectory(', 'int FileSystem_AddFallbackGameDir('))
+             ('bool RuntimeWritable(', 'void MountUserData(', 'void MountGameData(', 'void AddReadOnlyRuntimePath(',
+              'void AddRuntimeSearchPath(', 'void AddDownloadSearchPath(',
+              'int FileSystem_SetGameDirectory(', 'int FileSystem_AddFallbackGameDir('))
 (out / 'filesystem.inc').write_text('\n\n'.join(parts) + '\n')
 init = block(ui, 'void BaseUISurface::Init(')
 start = init.index('SetEmbeddedPanel(')

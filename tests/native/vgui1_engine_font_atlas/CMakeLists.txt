@@ -39,3 +39,8 @@ if(CSE_ATLAS_SANITIZERS AND NOT MSVC)
         -fno-omit-frame-pointer)
     target_link_options(atlas_methods PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
 endif()
+
+enable_testing()
+foreach(mode admission width core capacity)
+    add_test(NAME font-atlas-${mode} COMMAND atlas_methods --${mode})
+endforeach()

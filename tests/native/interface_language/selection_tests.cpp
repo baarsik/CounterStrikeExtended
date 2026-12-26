@@ -7,7 +7,9 @@
 #include <strings.h>
 #include <utility>
 #include <vector>
+#include "game_data_directory.h"
 #include "interface_language.h"
+#include "user_data_directory.h"
 
 std::string savedPreference;
 namespace cse {
@@ -64,6 +66,7 @@ void COM_FixSlashes(char* path) {
         }
     }
 }
+void Con_Printf(const char*, ...) {}
 #define Q_strncpy std::strncpy
 #define Q_strstr std::strstr
 #define _stricmp strcasecmp
@@ -201,6 +204,9 @@ void CheckSelection(const std::vector<std::string>& arguments, const char* steam
     }
 }
 int main() {
+    // The expected search paths are those of a runtime directory without separate user or game data.
+    unsetenv(cse::user_data::EnvironmentVariable);
+    unsetenv(cse::game_data::EnvironmentVariable);
     CheckSelection({"game"}, "german", "russian", "russian");
     CheckSelection({"game"}, "german", "polish", "PoLiSh");
     CheckSelection({"game", "-language", "english"}, "german", "english", "russian");

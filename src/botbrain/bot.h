@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 #include "botbrain/botbrain.h"
@@ -116,7 +117,7 @@ private:
     float m_commandTime = 0.0f;
 };
 
-bool IsSupportedPolicy(bb_policy policy);
+bool IsSupportedPolicy(std::underlying_type_t<bb_policy> policy);
 bool IsValidSnapshot(const bb_snapshot &snapshot);
 bool IsValidCommand(const bb_command &command);
 

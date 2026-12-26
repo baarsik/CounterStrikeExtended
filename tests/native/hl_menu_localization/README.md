@@ -49,6 +49,9 @@ python3 tests/native/hl_menu_localization/bitmap_fit.py \
   --bitmap '/path/to/Half-Life/valve/gfx/vgui/fonts/640_CommandMenu Text.tga'
 ```
 
+`tools/test.py` builds that fixture itself and runs `font_fit.py`. The bitmap check needs the font files of an
+installed Half-Life.
+
 The first compiles actual VGUI1 `Font::getTextSize` with the real native Arial
 face at the retained 640 scheme's 14px/weight0 setting. The second links actual
 Font/platform/font-service owners from the provider fixture and loads the actual

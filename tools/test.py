@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""Run every test of this repository that applies to this machine.
+
+    python3 tools/build.py                     build the game first; some tests load it
+    python3 tools/test.py                      run every suite
+    python3 tools/test.py native/demo tools    run only these suites
+    python3 tools/test.py --without-build      leave out the suites that need the built game
+    python3 tools/test.py --sanitize           run the CMake suites with address and undefined-behavior checks
+
+Each folder below tests/ with a CMake project is a suite and runs without being listed. tests/suites.json
+holds what the others need: input paths, commands, or the reason why one cannot run. See docs/testing.md.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import platform as host_platform
+import re
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORMS = {"macos": "Darwin", "windows": "Windows"}
+MACOS_DEPLOYMENT_TARGET = "14.0"
+THIRD_PARTY = {("macos", "arm64"): "cse-arm64-macos", ("windows", "x64"): "x64-windows-static-md"}
+SANITIZERS = "-fsanitize=address,undefined"
+# The original code reads packed network and file data in place, which every supported processor allows.
+SANITIZER_FLAGS = f"-O1 {SANITIZERS} -fno-sanitize=alignment -fno-sanitize-recover=all -fno-omit-frame-pointer"
+# macOS keeps the address checks of global variables after a module is unloaded and fails when it is loaded again.
+RELOAD_FLAGS = " -mllvm -asan-globals=0"
+SUITE_TIMEOUT = 900  # seconds for each configure, build, test run or command of a suite
+CASE_TIMEOUT = 300  # seconds for one CTest case without a limit of its own
+CASE_SENSITIVE_IMAGE_SIZE = "64m"
+DETAIL_LINES = 40
+RECORDED_RESULTS = "windows-results.tar.xz"
+
+ENTRY_KEYS = {
+    "define": dict,         # CMake cache values
+    "commands": list,       # commands to run after the CMake tests, or instead of them
+    "env": dict,            # environment changes; null removes a variable
+    "exclude": str,         # why the suite cannot run
+    "exclude_tests": dict,  # CTest case -> why it cannot run
+    "part_of": str,         # the suite that builds these sources
+    "build_only": str,      # why a CMake suite registers no CTest cases
+    "reloads_modules": bool,  # loads a module again after unloading it
+    "directory": str,       # folder of a suite outside tests/
+    "timeout": int,
+}
+REASONS = ("exclude", "build_only")
+OVERLAYS = (*PLATFORMS, "sanitize")  # entries within an entry, for one platform or for --sanitize
+
+
+class ListError(Exception):
+    pass
+
+
+class SuiteFailure(Exception):
+    pass
+
+
+@dataclass
+class Suite:
+    name: str
+    directory: Path
+    cmake: bool
+    define: dict = field(default_factory=dict)
+    commands: list = field(default_factory=list)
+    env: dict = field(default_factory=dict)
+    exclude: str = ""
+    exclude_tests: dict = field(default_factory=dict)
+    part_of: str = ""
+    build_only: str = ""
+    reloads_modules: bool = False
+    timeout: int = SUITE_TIMEOUT
+
+
+@dataclass
+class Result:
+    name: str
+    state: str  # passed, failed, excluded or needs build
+    detail: str = ""
+    tests: int = 0
+    seconds: float = 0
+
+
+@dataclass
+class Settings:
+    root: Path
+    platform: str
+    architecture: str
+    output: Path
+    build: Path
+    configuration: str = "Release"
+    sanitize: bool = False
+    without_build: bool = False
+    jobs: int = 2
+    environment: dict = field(default_factory=lambda: dict(os.environ))
+    case_sensitive: Path = None
+
+
+def has_project(cmake_file):
+    # A CMakeLists.txt without project() belongs to the folder above it.
+    return re.search(r"(?mi)^\s*project\s*\(", cmake_file.read_text(encoding="utf-8")) is not None
+
+
+def find_folders(root):
+    tests = root / "tests"
+    folders = [path for path in tests.iterdir() if path.name != "native"]
+    if (tests / "native").is_dir():
+        folders += (tests / "native").iterdir()
+    names = {path.relative_to(tests).as_posix(): False for path in folders
+             if path.is_dir() and any(item.name != "__pycache__" for item in path.iterdir())}
+    for cmake_file in tests.rglob("CMakeLists.txt"):
+        if has_project(cmake_file):
+            names[cmake_file.parent.relative_to(tests).as_posix()] = True
+    return names
+
+
+def check_entry(name, entry):
+    for key, value in entry.items():
+        if key in OVERLAYS:
+            check_entry(f"{name} ({key})", value)
+        elif key not in ENTRY_KEYS:
+            raise ListError(f"{name}: unknown key '{key}'")
+        elif not isinstance(value, ENTRY_KEYS[key]):
+            raise ListError(f"{name}: '{key}' must be a {ENTRY_KEYS[key].__name__}")
+    reasons = [entry[key] for key in REASONS if key in entry] + list(entry.get("exclude_tests", {}).values())
+    if any(not reason.strip() for reason in reasons):
+        raise ListError(f"{name}: write the reason")
+
+
+def load_suites(root, list_file, platform, sanitize=False):
+    entries = json.loads(list_file.read_text(encoding="utf-8"))
+    folders = find_folders(root)
+    suites = []
+    for name in sorted(set(folders) | set(entries)):
+        entry = entries.get(name, {})
+        check_entry(name, entry)
+        directory = root / entry["directory"] if "directory" in entry else root / "tests" / name
+        if not directory.is_dir() or (name not in folders and "directory" not in entry):
+            raise ListError(f"{name}: listed in {list_file.name}, but the suite does not exist")
+        values = {key: value for key, value in entry.items() if key not in OVERLAYS and key != "directory"}
+        for overlay in (platform, "sanitize") if sanitize else (platform,):
+            for key, value in entry.get(overlay, {}).items():
+                values[key] = {**values.get(key, {}), **value} if isinstance(value, dict) else value
+        suite = Suite(name=name, directory=directory, cmake=folders.get(name, False), **values)
+        if suite.part_of and suite.part_of not in folders:
+            raise ListError(f"{name}: '{suite.part_of}' does not exist")
+        if not (suite.cmake or suite.commands or suite.exclude or suite.part_of):
+            raise ListError(f"{name}: no CMake project; add its commands or the reason to exclude it "
+                            f"to {list_file.name}")
+        suites.append(suite)
+    return [suite for suite in suites if not suite.part_of]
+
+
+def built_library(settings, *names):
+    runtime = settings.build / "runtime" / settings.configuration
+    for name in names:
+        for path in (runtime / name, *sorted(settings.build.glob(f"lib/{settings.configuration}/**/{name}"))):
+            if path.is_file():
+                return path
+    raise SuiteFailure(f"{' or '.join(names)} is missing below {settings.build}; run tools/build.py")
+
+
+def cached_path(settings, variable):
+    """A tool that the game build found, such as Apple's separately installed Metal compiler."""
+    cache = (settings.build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    match = re.search(rf"^{variable}:\w+=(.+)$", cache, re.MULTILINE)
+    if not match:
+        raise StopIteration
+    return Path(match.group(1))
+
+
+def build_inputs(settings):
+    """Paths that exist only after tools/build.py, by placeholder name."""
+    windows = settings.platform == "windows"
+    sdl = settings.build / "dependencies/SDL3"
+    return {
+        "build": lambda: settings.build,
+        "database": lambda: settings.build / "compile_commands.json",
+        "runtime": lambda: settings.build / "runtime" / settings.configuration,
+        "sdl_library": lambda: built_library(settings, "SDL3.lib" if windows else "libSDL3.0.dylib"),
+        "sdl_runtime": lambda: built_library(settings, "SDL3.dll" if windows else "libSDL3.0.dylib"),
+        "sdl_source": lambda: next(sdl.glob("source/SDL3-*")),
+        "metal_compiler": lambda: cached_path(settings, "CSE_METAL_COMPILER"),
+        "metal_linker": lambda: cached_path(settings, "CSE_METAL_LINKER"),
+        "sdl_config": lambda: next(sdl.glob("upstream/include-config-*/build_config")),
+    }
+
+
+def tree_inputs(settings, suite, work):
+    return {
+        "root": settings.root,
+        "suite": suite.directory,
+        "work": work,
+        "python": sys.executable,
+        "third_party": third_party(settings),
+        "case_sensitive": settings.case_sensitive or "",
+    }
+
+
+def recorded_results(suite, work):
+    """Unpack the Windows results that a suite compares its own with."""
+    archive = suite.directory / RECORDED_RESULTS
+    if not archive.is_file():
+        raise SuiteFailure(f"{archive} is missing")
+    target = work / "recorded"
+    with tarfile.open(archive) as files:
+        files.extractall(target, filter="data")
+    return target
+
+
+def third_party(settings):
+    name = THIRD_PARTY.get((settings.platform, settings.architecture), "unsupported")
+    return settings.root / "src/external/installed" / name
+
+
+def placeholders(suite):
+    texts = [*suite.define.values(), *(value for value in suite.env.values() if value is not None),
+             *(part for command in suite.commands for part in command)]
+    return {name for text in texts for name in re.findall(r"\{(\w+)\}", str(text))}
+
+
+def resolve_inputs(settings, suite, work):
+    inputs = tree_inputs(settings, suite, work)
+    built = build_inputs(settings)
+    for name in placeholders(suite):
+        if name in inputs:
+            continue
+        if name == "recorded":
+            inputs[name] = recorded_results(suite, work)
+            continue
+        if name not in built:
+            raise SuiteFailure(f"unknown input {{{name}}} in the suite list")
+        if not (settings.build / "compile_commands.json").is_file():
+            raise SuiteFailure(f"needs the built game, and {settings.build} has none. Run tools/build.py first, "
+                               "or leave these suites out with --without-build")
+        try:
+            inputs[name] = built[name]()
+        except StopIteration:
+            raise SuiteFailure(f"{{{name}}} was not found below {settings.build}") from None
+    return {name: Path(value).as_posix() if isinstance(value, Path) else value for name, value in inputs.items()}
+
+
+def substitute(text, inputs):
+    return re.sub(r"\{(\w+)\}", lambda match: str(inputs[match.group(1)]), str(text))
+
+
+def stop(process):
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.wait()
+
+
+def execute(command, log, environment, timeout, cwd):
+    """Run one command, add its output to the suite's log and return that output."""
+    command = [str(part) for part in command]
+    with log.open("a", encoding="utf-8", errors="replace") as stream:
+        stream.write(f"\n$ {subprocess.list2cmdline(command)}\n")
+        stream.flush()
+        start = stream.tell()
+        # A process group of its own lets a timeout stop compilers and tests below the command, too.
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                                   env=environment, cwd=cwd, start_new_session=os.name != "nt")
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop(process)
+            raise SuiteFailure(f"{Path(command[0]).name} did not finish in {timeout} seconds") from None
+        except BaseException:
+            stop(process)
+            raise
+    with log.open("rb") as stream:
+        stream.seek(start)
+        output = stream.read().decode("utf-8", errors="replace")
+    if code != 0:
+        raise SuiteFailure(f"{Path(command[0]).name} failed with exit code {code}\n"
+                           + "\n".join(output.strip().splitlines()[-DETAIL_LINES:]))
+    return output
+
+
+def configure_arguments(settings, suite, inputs):
+    values = {
+        "CMAKE_BUILD_TYPE": "Debug" if settings.sanitize else settings.configuration,
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CSE_TARGET_ARCH": settings.architecture,
+        "CSE_NATIVE_THIRD_PARTY_PREFIX": third_party(settings).as_posix(),
+        "CSE_FREETYPE_PREFIX": third_party(settings).as_posix(),
+        "CSE_SDL_INCLUDE": (settings.root / "src/external/SDL3/include").as_posix(),
+        "Python3_EXECUTABLE": Path(sys.executable).as_posix(),
+    }
+    if settings.platform == "macos":
+        values["CMAKE_OSX_ARCHITECTURES"] = settings.architecture
+        values["CMAKE_OSX_DEPLOYMENT_TARGET"] = MACOS_DEPLOYMENT_TARGET
+    if settings.sanitize:
+        flags = SANITIZER_FLAGS + (RELOAD_FLAGS if suite.reloads_modules else "")
+        values.update({f"CMAKE_{language}_FLAGS": flags for language in ("C", "CXX", "OBJC", "OBJCXX")})
+        values.update({f"CMAKE_{kind}_LINKER_FLAGS": SANITIZERS for kind in ("EXE", "SHARED", "MODULE")})
+    values.update({name: substitute(value, inputs) for name, value in suite.define.items()})
+    return [f"-D{name}={value}" for name, value in values.items()]
+
+
+def run_cmake_suite(settings, suite, inputs, work, run):
+    build = work / "build"
+    run(["cmake", "-S", suite.directory, "-B", build, "-G", "Ninja", *configure_arguments(settings, suite, inputs)])
+    run(["cmake", "--build", build, "--parallel", settings.jobs])
+    listing = json.loads(run(["ctest", "--test-dir", build, "--show-only=json-v1"]))
+    cases = [case["name"] for case in listing["tests"]]
+    unknown = sorted(set(suite.exclude_tests) - set(cases))
+    if unknown:
+        raise SuiteFailure(f"excluded cases do not exist: {', '.join(unknown)}")
+    if not cases:
+        if suite.build_only or suite.commands:
+            return 0
+        raise SuiteFailure("registers no tests")
+    if suite.build_only:
+        raise SuiteFailure("is listed as build_only, but registers tests")
+    command = ["ctest", "--test-dir", build, "--output-on-failure", "--no-tests=error", "--timeout", CASE_TIMEOUT]
+    if suite.exclude_tests:
+        command += ["--exclude-regex", "^(" + "|".join(re.escape(name) for name in suite.exclude_tests) + ")$"]
+    run(command)
+    return len(cases) - len(suite.exclude_tests)
+
+
+def suite_environment(settings, suite, inputs, work):
+    player = work / "player"
+    player.mkdir()
+    environment = dict(settings.environment)
+    environment.update({
+        # Keeps the player's own settings out of reach, and tests away from screens and sound devices.
+        "CSE_USER_DATA_DIR": str(player), "CSE_PREFERENCES_DIR": str(player),
+        "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy",
+        "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy",
+        # A suite that needs the real video driver must not take the keyboard from the person at this Mac.
+        "SDL_MAC_BACKGROUND_APP": "1",
+        "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1",
+        # Some suites build with sanitizers on their own. Without this, undefined behavior would only be printed.
+        "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1",
+    })
+    for name, value in suite.env.items():
+        if value is None:
+            environment.pop(name, None)
+        else:
+            environment[name] = substitute(value, inputs)
+    return environment
+
+
+def run_suite(settings, suite):
+    start = time.monotonic()
+
+    def result(state, detail="", tests=0):
+        return Result(suite.name, state, detail, tests, time.monotonic() - start)
+
+    if suite.exclude:
+        return result("excluded", suite.exclude)
+    if settings.sanitize and not suite.cmake:
+        return result("excluded", "Has no CMake project to build with memory checks.")
+    if settings.without_build and placeholders(suite) & set(build_inputs(settings)):
+        return result("needs build")
+    work = settings.output / suite.name.replace("/", "-")
+    work.parent.mkdir(parents=True, exist_ok=True)
+    if work.exists():
+        # The last run's build folder makes this run fast; everything else starts empty.
+        for path in work.iterdir():
+            if path.name != "build":
+                remove(path)
+    work.mkdir(exist_ok=True)
+    log = work / "log.txt"
+    try:
+        inputs = resolve_inputs(settings, suite, work)
+        environment = suite_environment(settings, suite, inputs, work)
+
+        def run(command):
+            return execute(command, log, environment, suite.timeout, work)
+
+        tests = run_cmake_suite(settings, suite, inputs, work, run) if suite.cmake else 0
+        if not settings.sanitize:
+            for command in suite.commands:
+                run([substitute(part, inputs) for part in command])
+                tests += 1
+        return result("passed", tests=tests)
+    except SuiteFailure as failure:
+        return result("failed", str(failure))
+
+
+def remove(path):
+    if path.is_dir() and not path.is_symlink():
+        for item in path.iterdir():
+            remove(item)
+        path.rmdir()
+    else:
+        path.unlink()
+
+
+def run_suites(suites, settings, report=lambda result: None):
+    results = []
+    with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // settings.jobs)) as pool:
+        for future in as_completed([pool.submit(run_suite, settings, suite) for suite in suites]):
+            results.append(future.result())
+            report(results[-1])
+    return sorted(results, key=lambda result: result.name)
+
+
+@contextlib.contextmanager
+def case_sensitive_directory(settings, suites):
+    """A folder on a case-sensitive volume, for the suites that ask for one."""
+    if not any("case_sensitive" in placeholders(suite) and not suite.exclude for suite in suites):
+        yield None
+        return
+    if settings.platform != "macos":
+        directory = settings.output / "case-sensitive"
+        directory.mkdir(parents=True, exist_ok=True)
+        yield directory
+        return
+    with tempfile.TemporaryDirectory() as temporary:
+        image = Path(temporary) / "volume.dmg"
+        volume = Path(temporary) / "volume"
+        subprocess.run(["hdiutil", "create", "-quiet", "-size", CASE_SENSITIVE_IMAGE_SIZE, "-fs",
+                        "Case-sensitive APFS", "-volname", "CSE tests", image], check=True)
+        subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", volume, image], check=True)
+        try:
+            yield volume
+        finally:
+            subprocess.run(["hdiutil", "detach", "-quiet", "-force", volume], check=True)
+
+
+def select_suites(suites, names):
+    if not names:
+        return suites
+    known = {suite.name for suite in suites}
+    selected = {name for wanted in names for name in known
+                if name == wanted.strip("/") or name.startswith(wanted.strip("/") + "/")}
+    unknown = [wanted for wanted in names
+               if not any(name == wanted.strip("/") or name.startswith(wanted.strip("/") + "/") for name in known)]
+    if unknown:
+        raise ListError(f"no such suite: {', '.join(unknown)}")
+    return [suite for suite in suites if suite.name in selected]
+
+
+def print_result(result):
+    if result.state in ("passed", "failed"):
+        print(f"{result.state.upper():7}{result.name}  ({result.tests} tests, {result.seconds:.0f} s)", flush=True)
+    if result.state == "failed":
+        print("\n".join("       " + line for line in result.detail.splitlines()), flush=True)
+
+
+def summary_lines(results):
+    states = [result.state for result in results]
+    yield (f"{states.count('passed')} suites passed with {sum(result.tests for result in results)} tests, "
+           f"{states.count('failed')} failed, {states.count('excluded')} excluded, "
+           f"{states.count('needs build')} left out because they need the built game")
+    for result in results:
+        if result.state == "failed":
+            yield f"FAILED {result.name}: {result.detail.splitlines()[0]}"
+
+
+def write_github_summary(results):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.writelines(f"- {line}\n" for line in summary_lines(results))
+        stream.write("\n<details><summary>Excluded suites</summary>\n\n")
+        stream.writelines(f"- `{result.name}`: {result.detail}\n" for result in results if result.state == "excluded")
+        stream.write("\n</details>\n")
+
+
+def parse_arguments():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("suites", nargs="*", help="suites or folders of suites (default: all)")
+    parser.add_argument("--list", action="store_true", help="list the suites and the reasons for exclusions")
+    parser.add_argument("--sanitize", action="store_true",
+                        help="build the CMake suites with address and undefined-behavior checks")
+    parser.add_argument("--without-build", action="store_true", help="leave out suites that need the built game")
+    parser.add_argument("--build-dir", type=Path, help="build directory of the game (default: that of tools/build.py)")
+    parser.add_argument("--output", type=Path, help="folder for test builds and logs (default: build/tests)")
+    parser.add_argument("--jobs", type=int, default=2, help="compile jobs per suite (default: 2)")
+    return parser.parse_args()
+
+
+def create_settings(arguments):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import build
+
+    platform = next((name for name, system in PLATFORMS.items() if system == host_platform.system()), None)
+    if platform is None:
+        raise ListError(f"tests do not run on {host_platform.system()}")
+    if platform == "windows" and arguments.sanitize:
+        raise ListError("--sanitize needs Clang or GCC; run it on macOS")
+    architecture = build.DEFAULT_ARCHITECTURE.get(host_platform.system(), "x64")
+    game = arguments.build_dir
+    if game is None:
+        game = build.preset_binary_directory(build.select_preset(host_platform.system(), None, "Release")[1])
+    environment = build.msvc_environment(architecture) if platform == "windows" else dict(os.environ)
+    output = arguments.output or ROOT / "build/tests" / ("sanitize" if arguments.sanitize else "release")
+    return Settings(root=ROOT, platform=platform, architecture=architecture, output=output.resolve(),
+                    build=game.resolve(), sanitize=arguments.sanitize,
+                    without_build=arguments.without_build, jobs=arguments.jobs, environment=environment)
+
+
+def main():
+    arguments = parse_arguments()
+    settings = create_settings(arguments)
+    suites = select_suites(load_suites(ROOT, ROOT / "tests/suites.json", settings.platform,
+                                       settings.sanitize), arguments.suites)
+    if arguments.list:
+        for suite in suites:
+            print(f"{suite.name}: excluded, {suite.exclude}" if suite.exclude else suite.name)
+        return 0
+    with case_sensitive_directory(settings, suites) as settings.case_sensitive:
+        results = run_suites(suites, settings, print_result)
+    print()
+    print("\n".join(summary_lines(results)))
+    print(f"Logs: {settings.output}")
+    write_github_summary(results)
+    return 1 if any(result.state == "failed" for result in results) else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ListError as error:
+        print(f"[test] error: {error}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

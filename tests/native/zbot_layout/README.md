@@ -3,7 +3,8 @@
 `radio_image_tests.py` compiles the actual shared and CS `RadioImage` owners with
 controlled bitmap/scale inputs under ASan/UBSan. It reproduces late parenting at
 1x, 2x and 3x: marker bounds must reserve the rendered icon plus a text gap, paint
-at the position assigned by Label, and restore the shared bitmap dimensions.
+at the position assigned by Label, and restore the shared bitmap dimensions. The drawn circles
+of the Smoked Glass style must keep the same rules.
 
 `layout_tests.cpp` uses the real shared VGUI controls, resource parser, schemes
 and fonts to apply both bundled ZBot page layouts. It checks translated label

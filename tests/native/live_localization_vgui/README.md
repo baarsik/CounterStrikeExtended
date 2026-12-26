@@ -13,8 +13,11 @@ python3 tests/native/live_localization_vgui/run_provider.py \
   --evidence build/live-localization/provider-actual-final \
   --vgui build/runtime-macos-arm64-release/runtime/Release/vgui2.dylib \
   --filesystem build/runtime-macos-arm64-release/runtime/Release/filesystem_stdio.dylib \
-  --platform src/deploy/platform --sanitizers
+  --platform tests/native/live_localization_vgui/platform --sanitizers
 ```
+
+`platform` holds a small scheme that stands for the game's own `TrackerScheme.res`; an installed Half-Life's
+`platform` directory works too.
 
 The helper recompiles only this driver with its retained owning compile command
 and relinks the admitted fixture objects. `--sanitizers` instruments the driver;

@@ -15,9 +15,10 @@ def main():
     root = pathlib.Path(__file__).resolve().parents[3]
     output = arguments.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    compiler = pathlib.Path("/Library/Developer/CommandLineTools/usr/bin/clang++")
+    compiler = pathlib.Path(subprocess.check_output(["/usr/bin/xcrun", "--find", "clang++"], text=True).strip())
+    sdk = subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     common = [str(compiler), "-std=c++14", "-arch", "arm64", "-mmacosx-version-min=14.0",
-              "-isysroot", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+              "-isysroot", sdk,
               "-fexceptions", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src/vgui2/src")]
     objc = ["-fobjc-arc", "-fobjc-exceptions", "-fobjc-arc-exceptions"]
     rows = []

@@ -18,6 +18,7 @@ constexpr HeapBudgets NativeBudgets{268435456, 83886080, 1073741824};
 constexpr HeapBudgets NativeBudgets = LegacyBudgets;
 #endif
 
+#if !defined(CSE_WITHOUT_HEAP_REFERENCE)
 inline int ExpectedRequestedBytes(const Case& item, const HeapBudgets& budgets) {
     int configured = item.initial;
     for (std::size_t index = 1; index < item.arguments.size(); ++index) {
@@ -48,3 +49,4 @@ inline int ExpectedRequestedBytes(const Case& item, const HeapBudgets& budgets) 
     }
     return half < budgets.automatic ? half : budgets.automatic;
 }
+#endif
