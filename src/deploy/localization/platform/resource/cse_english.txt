@@ -133,6 +133,7 @@
         "Game_radio_location" "%s1 @ %s2 (RADIO): %s3"
         "CSE_Chat_Say" "Say:"
         "CSE_Chat_SayTeam" "Say (team):"
+        "CSE_Bot_Type" "Bot type"
         "CSEInterface_ChatWindow" "Chat window with history"
         "CSEInterface_KillfeedRows" "Killfeed rows"
         "CSEInterface_KillfeedTime" "Killfeed time"

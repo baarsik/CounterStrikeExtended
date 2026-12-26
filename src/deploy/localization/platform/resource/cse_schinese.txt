@@ -133,6 +133,7 @@
         "Game_radio_location" "%s1 @ %s2（对讲机）：%s3"
         "CSE_Chat_Say" "说："
         "CSE_Chat_SayTeam" "说（队伍）："
+        "CSE_Bot_Type" "机器人类型"
         "CSEInterface_ChatWindow" "带历史记录的聊天窗口"
         "CSEInterface_KillfeedRows" "击杀信息行数"
         "CSEInterface_KillfeedTime" "击杀信息时间"

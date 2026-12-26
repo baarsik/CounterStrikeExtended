@@ -132,6 +132,7 @@
         "Game_radio_location" "%s1 @ %s2 (РАДИО): %s3"
         "CSE_Chat_Say" "Сказать:"
         "CSE_Chat_SayTeam" "Сказать (команде):"
+        "CSE_Bot_Type" "Тип ботов"
         "CSEInterface_ChatWindow" "Окно чата с историей"
         "CSEInterface_KillfeedRows" "Строк в ленте убийств"
         "CSEInterface_KillfeedTime" "Время ленты убийств"

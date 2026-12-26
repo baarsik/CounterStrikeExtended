@@ -133,6 +133,7 @@
         "Game_radio_location" "%s1 @ %s2 (RADIO): %s3"
         "CSE_Chat_Say" "Dire :"
         "CSE_Chat_SayTeam" "Dire (équipe) :"
+        "CSE_Bot_Type" "Type de bot"
         "CSEInterface_ChatWindow" "Fenêtre de discussion avec historique"
         "CSEInterface_KillfeedRows" "Lignes des éliminations"
         "CSEInterface_KillfeedTime" "Durée des éliminations"
