@@ -73,28 +73,42 @@ std::filesystem::path ChooseFolder(HWND owner) {
     return folder;
 }
 
-int StartGame(const AppPaths& paths, const std::vector<std::string>& arguments, const wchar_t* tail) {
+// Folders in a spelling that the game can use.
+struct GameFolders {
+    std::wstring root;
+    std::wstring userData;
+};
+
+// Explains the problem and returns false when the game cannot use one of the folders.
+bool FindGameFolders(const AppPaths& paths, GameFolders& folders) {
     std::error_code problem;
     std::filesystem::create_directories(paths.userData, problem);
     if (problem) {
-        return Fail(L"The folder for your settings could not be created:\n" + paths.userData.wstring() + L"\n\n"
+        Fail(L"The folder for your settings could not be created:\n" + paths.userData.wstring() + L"\n\n"
             + Wide(SystemMessage(static_cast<unsigned long>(problem.value()))));
+        return false;
     }
-    const std::wstring runtime = GamePath(paths.runtime);
-    const std::wstring userData = GamePath(paths.userData);
-    const bool gameDataPreset = cse::game_data::Directory() != nullptr;
-    const std::wstring gameData = gameDataPreset ? std::wstring() : GamePath(paths.gameData);
-    for (const auto& [path, usable] : {std::pair(paths.runtime, !runtime.empty()),
-             std::pair(paths.userData, !userData.empty()),
-             std::pair(paths.gameData, gameDataPreset || !gameData.empty())}) {
-        if (!usable) {
-            return Fail(L"The game cannot use this folder, because its name has letters that Windows does not support "
-                L"in older programs:\n" + path.wstring() + L"\n\nInstall Counter-Strike Extended in a folder with "
-                L"another name, such as C:\\Games.");
-        }
+    folders.root = GamePath(paths.root);
+    folders.userData = GamePath(paths.userData);
+    if (folders.root.empty()) {
+        Fail(L"The game cannot run from this folder, because Windows does not support some letters of its name in "
+            L"older programs:\n" + paths.root.wstring() + L"\n\nInstall Counter-Strike Extended in a folder with "
+            L"another name, such as C:\\Games.");
+        return false;
     }
-    SetEnvironmentVariableW(Wide(cse::user_data::EnvironmentVariable).c_str(), userData.c_str());
-    if (!gameDataPreset) {
+    if (folders.userData.empty()) {
+        Fail(L"The game cannot keep your settings in this folder, because Windows does not support some letters of "
+            L"its name in older programs:\n" + paths.userData.wstring());
+        return false;
+    }
+    return true;
+}
+
+int StartGame(const GameFolders& folders, const std::vector<std::string>& arguments, const wchar_t* tail) {
+    const std::wstring runtime = folders.root + L"\\runtime";
+    SetEnvironmentVariableW(Wide(cse::user_data::EnvironmentVariable).c_str(), folders.userData.c_str());
+    if (cse::game_data::Directory() == nullptr) {
+        const std::wstring gameData = folders.root + L'\\' + Wide(GameDataFolder);
         SetEnvironmentVariableW(Wide(cse::game_data::EnvironmentVariable).c_str(), gameData.c_str());
     }
     const std::wstring program = runtime + L"\\hl.exe";
@@ -130,6 +144,11 @@ int Run(const AppPaths& paths) {
         return static_cast<int>(QuerySteam(paths.steamLibrary, RequiredApps(SelectedGame(line.arguments))));
     }
 
+    // First, so that nothing is copied to a folder that the game cannot use.
+    GameFolders folders;
+    if (!FindGameFolders(paths, folders)) {
+        return EXIT_FAILURE;
+    }
     const auto launch = std::make_shared<LaunchState>(LaunchProbes{
         [paths] { return IsAppIntact(paths.root); },
         [paths, line] { return QuerySteamSeparately(paths.entry, line.arguments); },
@@ -149,7 +168,7 @@ int Run(const AppPaths& paths) {
     if (!SetupWindow(services, line.option == ImportAgainOption).Run()) {
         return EXIT_SUCCESS;
     }
-    return StartGame(paths, line.arguments, line.tail);
+    return StartGame(folders, line.arguments, line.tail);
 }
 
 } // namespace

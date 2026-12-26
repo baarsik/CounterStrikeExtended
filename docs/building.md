@@ -192,7 +192,9 @@ The MSVC libraries come from the compiler that made the build; `--compiler-libra
 another folder.
 
 The installer needs no administrator. It suggests `%LOCALAPPDATA%\Programs`, and any folder on
-any drive can be chosen, except one that holds the original game. The imported game files go into
+any drive can be chosen, except one that holds the original game, or one whose name the game cannot
+use: it opens files through the ANSI functions, so letters outside the system's code page need a
+short (8.3) name, which Windows often does not create on other drives. The imported game files go into
 the same folder, so they are on the drive the player chose. An update replaces `runtime/`, so keep
 own maps and models in [user data](#user-data). Uninstalling removes the imported game files and
 keeps user data. The installer and the programs are not signed, so Windows SmartScreen warns about
@@ -340,7 +342,7 @@ Copying a Windows or dedicated server build over a game folder replaces the
 `cstrike/delta.lst` there. Server owners who changed that file should keep their copy and
 merge the differences. On macOS the staged file takes precedence over the one imported
 from Steam; put a customized copy in `cstrike/` of the
-[user data directory](#macos-user-data).
+[user data directory](#user-data).
 
 The macOS portability changes in the CSE patch come from the
 [Xash3D FWGS port at `2959452`](https://github.com/Vladislav4KZ/ReGameDLL_CS/commit/29594522d2426af66cf18f9e5a0f4b3aee21bd95).

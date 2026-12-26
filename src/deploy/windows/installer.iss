@@ -68,31 +68,63 @@ begin
   Result := FileExists(Folder + 'hl.exe') or DirExists(Folder + 'valve') or DirExists(Folder + 'cstrike');
 end;
 
-function NextButtonClick(CurPageID: Integer): Boolean;
+function InCodePage(Text: String): Boolean;
+var
+  Converted: AnsiString;
 begin
-  Result := True;
-  if (CurPageID = wpSelectDir) and HoldsOriginalGame(WizardDirValue) then begin
-    SuppressibleMsgBox('This folder holds a copy of Half-Life or Counter-Strike. Choose another folder. ' +
-      '{#AppName} copies what it needs from Steam and leaves the original as it is.', mbError, MB_OK, IDOK);
-    Result := False;
-  end;
+  Converted := Text;
+  Result := String(Converted) = Text;
 end;
 
-function IsGameRunning: Boolean;
+{ The game opens files through the ANSI functions of Windows. A folder whose name has other letters
+  works by its short name, which Windows creates for the system drive but not always for others. }
+function IsUsableByGame(Folder: String): Boolean;
 var
-  Engine: String;
+  Existing: String;
+begin
+  Existing := Folder;
+  while not DirExists(Existing) and (ExtractFileDir(Existing) <> Existing) do
+    Existing := ExtractFileDir(Existing);
+  Result := InCodePage(Copy(Folder, Length(Existing) + 1, Length(Folder))) and InCodePage(GetShortName(Existing));
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Problem: String;
+begin
+  Problem := '';
+  if CurPageID = wpSelectDir then begin
+    if HoldsOriginalGame(WizardDirValue) then
+      Problem := 'This folder holds a copy of Half-Life or Counter-Strike. Choose another folder. ' +
+        '{#AppName} copies what it needs from Steam and leaves the original as it is.'
+    else if not IsUsableByGame(WizardDirValue) then
+      Problem := 'The game cannot run from this folder, because Windows does not support some letters of its name ' +
+        'in older programs. Choose a folder with another name, such as C:\Games.';
+  end;
+  Result := Problem = '';
+  if not Result then
+    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+end;
+
+{ Windows lets nobody write to a program or module that is running. }
+function IsInUse(Name: String): Boolean;
+var
   Stream: TFileStream;
 begin
   Result := False;
-  Engine := ExpandConstant('{app}\runtime\hw.dll');
-  if FileExists(Engine) then begin
+  if FileExists(Name) then begin
     try
-      Stream := TFileStream.Create(Engine, fmOpenReadWrite);
+      Stream := TFileStream.Create(Name, fmOpenReadWrite);
       Stream.Free;
     except
       Result := True;
     end;
   end;
+end;
+
+function IsGameRunning: Boolean;
+begin
+  Result := IsInUse(ExpandConstant('{app}\{#AppProgram}')) or IsInUse(ExpandConstant('{app}\runtime\hw.dll'));
 end;
 
 function InitializeUninstall: Boolean;
