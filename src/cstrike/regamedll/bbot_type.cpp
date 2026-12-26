@@ -23,6 +23,19 @@ bool IsWord(const char *text, const char *word) {
     return *word == '\0' && *text == '\0';
 }
 
+// The start of what somebody typed: printable ASCII, for it goes to a console.
+std::string Shown(const std::string &text) {
+    constexpr std::size_t MaxLength = 48;
+    constexpr char FirstPrintable = ' ';
+    constexpr char LastPrintable = '~';
+    std::string shown = text.substr(0, MaxLength);
+    for (char &letter : shown) {
+        letter = letter >= FirstPrintable && letter <= LastPrintable ? letter : '?';
+    }
+
+    return "\"" + shown + "\"";
+}
+
 } // namespace
 
 bool ParseBotType(const char *text, BotType &type) {
@@ -37,6 +50,10 @@ bool ParseBotType(const char *text, BotType &type) {
     }
 
     return IsWord(text, ZBotWord);
+}
+
+std::string UnknownTypeText(const char *text) {
+    return "bot_type " + Shown(text != nullptr ? text : "") + " is neither zbot nor bbot: ZBot plays";
 }
 
 BotType TypeLatch::Current() const {
@@ -70,6 +87,25 @@ Join MayJoin(const JoinInput &input) {
     // it is, so a second learner would come and go for ever.
     const bool mayLearn = !input.nav && !input.learned && input.bots == 0;
     return mayLearn ? Join::ToLearn : Join::No;
+}
+
+std::string WhyNoBot(const JoinInput &input, const std::string &model, const std::string &map) {
+    const std::string start = "bot_type bbot: no bot joins, for ";
+    if (input.type == BotType::ZBot) {
+        return "";
+    }
+
+    if (!input.model) {
+        return start + "bot_brain_model " + Shown(model) + " cannot be read";
+    }
+
+    if (input.map || (!input.nav && !input.learned)) {
+        return "";
+    }
+
+    const std::string file = "maps/" + map;
+    const std::string what = input.nav ? file + ".bsp or its .nav cannot be read" : file + ".nav could not be made";
+    return start + what + "; bot_type zbot lets ZBot join";
 }
 
 } // namespace cse::bbot

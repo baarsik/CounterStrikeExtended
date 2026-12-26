@@ -44,6 +44,15 @@ constexpr Word Words[] = {
     { "vary", &SkillLine::vary, VaryRange },
 };
 
+// A built-in value: whole hundredths, below 10. Not printf, which goes by the locale.
+std::string Hundredths(float value) {
+    constexpr int PerUnit = 100;
+    constexpr int PerTenth = 10;
+    const int hundredths = static_cast<int>(value * static_cast<float>(PerUnit) + 0.5f);
+    return std::to_string(hundredths / PerUnit) + "." + std::to_string(hundredths % PerUnit / PerTenth)
+        + std::to_string(hundredths % PerTenth);
+}
+
 int ClampLevel(int level) {
     return std::clamp(level, 0, LevelCount - 1);
 }
@@ -175,6 +184,18 @@ float Varied(float value, float vary, float factor, const Range &range) {
 
 SkillLine BuiltInSkill(int level) {
     return BuiltInLines[ClampLevel(level)];
+}
+
+std::string BuiltInText(int level) {
+    const SkillLine line = BuiltInSkill(level);
+    std::string text;
+    for (const Word &word : Words) {
+        text += text.empty() ? "" : " ";
+        text += word.name;
+        text += " " + Hundredths(line.*word.value);
+    }
+
+    return text;
 }
 
 bool ParseSkillLine(const char *text, int level, SkillLine &line, std::string &error) {

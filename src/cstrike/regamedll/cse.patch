@@ -401,8 +401,28 @@ index 2db6b02..09d8a16 100644
  	CVAR_REGISTER(&cv_bot_traceview);
  	CVAR_REGISTER(&cv_bot_stop);
  	CVAR_REGISTER(&cv_bot_show_nav);
+diff --git a/regamedll/dlls/bot/cs_bot_learn.cpp b/regamedll/dlls/bot/cs_bot_learn.cpp
+index e68a77a..1a39924 100644
+--- a/regamedll/dlls/bot/cs_bot_learn.cpp
++++ b/regamedll/dlls/bot/cs_bot_learn.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ const float updateTimesliceDuration = 0.5f;
+ 
+@@ -182,6 +183,7 @@ void CCSBot::StartLearnProcess()
+ 	{
+ 		CONSOLE_ECHO("ERROR: Start position invalid\n\n");
+ 		m_processMode = PROCESS_NORMAL;
++		BotBrain_MapLearned();
+ 		return;
+ 	}
+ 
 diff --git a/regamedll/dlls/bot/cs_bot_manager.cpp b/regamedll/dlls/bot/cs_bot_manager.cpp
-index 16ad768..b269d01 100644
+index 16ad768..5be816b 100644
 --- a/regamedll/dlls/bot/cs_bot_manager.cpp
 +++ b/regamedll/dlls/bot/cs_bot_manager.cpp
 @@ -27,6 +27,7 @@
@@ -431,7 +451,20 @@ index 16ad768..b269d01 100644
  	// make sure default voice bank is first
  	TheBotProfiles->FindVoiceBankIndex("BotChatter.db");
  
-@@ -237,6 +242,7 @@ void CCSBotManager::ServerActivate()
+@@ -116,6 +121,12 @@ void CCSBotManager::RestartRound()
+ 	// extend
+ 	CBotManager::RestartRound();
+ 
++	// CSE: bot_type changed, so bots of the other type refill bot_quota
++	if (BotBrain_RoundRestart())
++	{
++		BotBrain_KickBots();
++	}
++
+ 	SetLooseBomb(nullptr);
+ 	m_isBombPlanted = false;
+ 	m_earliestBombPlantTimestamp = gpGlobals->time + RANDOM_FLOAT(10.0f, 30.0f);
+@@ -237,6 +248,7 @@ void CCSBotManager::ServerActivate()
  	m_gameScenario = SCENARIO_DEATHMATCH;
  
  	LoadNavigationMap();
@@ -439,7 +472,7 @@ index 16ad768..b269d01 100644
  	RestartRound();
  
  	m_isLearningMap = false;
-@@ -314,6 +320,7 @@ void CCSBotManager::AddServerCommands()
+@@ -314,6 +326,7 @@ void CCSBotManager::AddServerCommands()
  void CCSBotManager::ServerDeactivate()
  {
  	m_bServerActive = false;
@@ -447,7 +480,56 @@ index 16ad768..b269d01 100644
  }
  
  void CCSBotManager::ClientDisconnect(CBasePlayer *pPlayer)
-@@ -1730,6 +1737,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
+@@ -788,6 +801,10 @@ BOOL CCSBotManager::ClientCommand(CBasePlayer *pPlayer, const char *pcmd)
+ // Process the "bot_add" console command
+ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
+ {
++	// CSE: bbot joins only where it can play
++	if (!BotBrain_BotMayJoin(isFromConsole))
++		return false;
++
+ 	// dont allow bots to join if the Navigation Area is being generated
+ 	if (m_isLearningMap)
+ 		return false;
+@@ -815,7 +832,7 @@ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
+ 		}
+ 
+ 		// try to add a bot by name
+-		profile = TheBotProfiles->GetRandomProfile(GetDifficultyLevel(), team);
++		profile = TheBotProfiles->GetRandomProfile(BotBrain_EasiestProfiles() ? BOT_EASY : GetDifficultyLevel(), team);	// CSE: bbot's difficulty is in its skill
+ 		if (!profile)
+ 		{
+ 			CONSOLE_ECHO("All bot profiles at this difficulty level are in use.\n");
+@@ -897,6 +914,10 @@ void CCSBotManager::MaintainBotQuota()
+ 	if (!IS_DEDICATED_SERVER() && totalHumansInGame == 0)
+ 		return;
+ 
++	// CSE: a bot that cannot join must not cost bot_quota
++	if (!BotBrain_BotMayJoin())
++		return;
++
+ 	int desiredBotCount = int(cv_bot_quota.value);
+ 	int occupiedBotSlots = UTIL_BotsInGame();
+ 
+@@ -1119,6 +1140,7 @@ void CCSBotManager::MonitorBotCVars()
+ 		if (cv_bot_show_danger.value != 0.0f)
+ 			DrawDanger();
+ 
++		BotBrain_Frame();
+ 		MaintainBotQuota();
+ 		m_flNextCVarCheck = gpGlobals->time + 0.3f;
+ 	}
+@@ -1572,6 +1594,9 @@ void CCSBotManager::AnalysisCompleted()
+ 		// Initiate a game restart in 3 seconds
+ 		CVAR_SET_FLOAT("sv_restart", 3);
+ 	}
++
++	// CSE: bbot reads the map again, or stays out when there is still no .nav
++	BotBrain_MapLearned();
+ }
+ 
+ bool CCSBotManager::AddBot(const BotProfile *profile, BotProfileTeamType team)
+@@ -1730,6 +1755,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
  
  void CCSBotManager::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOther)
  {
@@ -456,6 +538,18 @@ index 16ad768..b269d01 100644
  	switch (event)
  	{
  	case EVENT_BOMB_PLANTED:
+diff --git a/regamedll/dlls/bot/cs_bot_manager.h b/regamedll/dlls/bot/cs_bot_manager.h
+index 6f3b0e6..a0729ef 100644
+--- a/regamedll/dlls/bot/cs_bot_manager.h
++++ b/regamedll/dlls/bot/cs_bot_manager.h
+@@ -62,6 +62,7 @@ public:
+ 	void OnDestroyNavDataNotify(NavNotifyDestroyType navNotifyType, void *dead);
+ 	bool IsLearningMap() const { return m_isLearningMap; }
+ 	void SetLearningMapFlag() { m_isLearningMap = true; }
++	void ClearLearningMapFlag() { m_isLearningMap = false; }				// CSE: the learner was kicked
+ 	bool IsAnalysisRequested() const { return m_isAnalysisRequested; }
+ 	void RequestAnalysis() { m_isAnalysisRequested = true; }
+ 	void AckAnalysisRequest() { m_isAnalysisRequested = false; }
 diff --git a/regamedll/dlls/bot/cs_bot_update.cpp b/regamedll/dlls/bot/cs_bot_update.cpp
 index de75bf6..30bd589 100644
 --- a/regamedll/dlls/bot/cs_bot_update.cpp

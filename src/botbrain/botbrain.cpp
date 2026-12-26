@@ -200,6 +200,21 @@ void bb_world_destroy(bb_world *world) {
     delete world;
 }
 
+bb_result bb_map_check(const uint8_t *bsp_data, uint32_t bsp_size) {
+    if (bsp_data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([bsp_data, bsp_size]() {
+        cse::botbrain::Bsp bsp;
+        std::uint32_t crc = 0;
+        std::string error;
+        const bool reads = bsp.Load(bsp_data, bsp_size, error)
+            && cse::botbrain::MapCrc(bsp_data, bsp_size, crc, error);
+        return reads ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
 int bb_world_ways(const bb_world *world) {
     return world != nullptr && world->world.HasGraph() ? static_cast<int>(world->world.Graph().Ways().size()) : 0;
 }

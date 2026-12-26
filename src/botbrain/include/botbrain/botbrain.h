@@ -201,6 +201,9 @@ typedef enum bb_part {
 // Worlds own per-map knowledge. Destroy every bot of a world before the world.
 bb_result bb_world_create(const bb_world_desc *desc, bb_world **out_world);
 void bb_world_destroy(bb_world *world);
+// Whether bb_world_create could read this map (.bsp) if it were given a navigation mesh
+// for it: BB_OK, or BB_INVALID_MAP_DATA. BB_INVALID_ARGUMENT for null data.
+bb_result bb_map_check(const uint8_t *bsp_data, uint32_t bsp_size);
 const char *bb_world_map_name(const bb_world *world);
 // The map's CRC as demos record it; 0 without map data or for a null world.
 uint32_t bb_world_map_crc(const bb_world *world);

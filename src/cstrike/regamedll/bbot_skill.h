@@ -26,6 +26,9 @@ struct SkillLine {
 
 SkillLine BuiltInSkill(int level);
 
+// The same as a skill line, the default text of the level's setting.
+std::string BuiltInText(int level);
+
 // Reads a level's line: the words above in any order, each with a number of digits and
 // a point, whatever the locale. A word left out, or no text at all, keeps its built-in
 // value. False when anything in it is wrong: line is then the whole built-in one, and

@@ -3958,6 +3958,40 @@ void TestCalloutOut() {
     cleared.memory.ClearNoticed(SelfEntity);
     CHECK(cleared.CallsOut(open));
 
+    // Each spotter has a mask of its own: neither what is said of another nor clearing
+    // another, or a place that nobody has, changes it.
+    constexpr int NobodyEntity = 32;
+    constexpr int OtherEnemy = EnemyEntity + 1;
+    constexpr float FacingAway = 180.0f;
+    const auto calledOut = [&](Team &told, bool selfLooks, bool mateLooks) {
+        std::vector<bb_player_state> players = SceneWith(EnemyInView);
+        players.push_back(SceneWith(EnemyAcross, OtherEnemy).back());
+        players[0].view_angles.y = selfLooks ? players[0].view_angles.y : FacingAway;
+        players[MatePlace].view_angles.y = mateLooks ? players[MatePlace].view_angles.y : FacingAway;
+        told.Update(players);
+        std::uint32_t enemies = 0;
+        for (const Callout &callout : told.Known()) {
+            enemies |= callout.time == told.time ? BitOf(callout.entity) : 0u;
+        }
+
+        return enemies;
+    };
+    constexpr std::uint32_t Both = BitOf(EnemyEntity) | BitOf(OtherEnemy);
+    const int mateEntity = open[MatePlace].entity_index;
+    Team masked(world);
+    CHECK(calledOut(masked, true, false) == Both && calledOut(masked, false, true) == Both);
+    masked.memory.SetNoticed(SelfEntity, BitOf(EnemyEntity));
+    masked.memory.SetNoticed(mateEntity, BitOf(OtherEnemy));
+    CHECK(calledOut(masked, true, false) == BitOf(EnemyEntity));
+    CHECK(calledOut(masked, false, true) == BitOf(OtherEnemy));
+    CHECK(calledOut(masked, true, true) == Both);
+    masked.memory.ClearNoticed(NobodyEntity);
+    CHECK(calledOut(masked, true, false) == BitOf(EnemyEntity));
+    CHECK(calledOut(masked, false, true) == BitOf(OtherEnemy));
+    masked.memory.ClearNoticed(mateEntity);
+    CHECK(calledOut(masked, true, false) == BitOf(EnemyEntity));
+    CHECK(calledOut(masked, false, true) == Both);
+
     // What was said before the round began, or before time went back, still holds.
     // Outside a round nothing is called out, noticed or not.
     Team waiting(world);
@@ -4159,6 +4193,20 @@ void TestCalloutHeard() {
         CHECK(!pending.observer.SawEnemyWithin(pending.time, 1.0f));
     }
 
+    // One that fires all along is noticed when it would be without a sound.
+    for (const bool alsoSeen : { false, true }) {
+        Watcher loud(world, Reaction);
+        std::vector<bb_player_state> players = SceneWith(EnemyInView);
+        players.back().flags |= BB_PLAYER_FIRING;
+        for (int decision = 0; decision <= ReactionDecisions; decision++) {
+            const float now = loud.time + loud.step;
+            const std::vector<Callout> shot = {
+                alsoSeen ? SeenAndHeard(EnemyInView, now, EnemyInView, now) : Heard(EnemyInView, now) };
+            CHECK(SeesEnemy(loud.See(players, &shot)) == (decision == ReactionDecisions));
+            CHECK(KnowsEnemy(loud.features));
+        }
+    }
+
     // Heard before the bot last saw it, it is where the bot saw it.
     Watcher watcher(world, Reaction);
     const float early = watcher.time;
@@ -4274,6 +4322,76 @@ void TestLookoutPending() {
     bb_route_destroy(other);
     bb_coordinator_destroy(team);
     bb_world_destroy(world);
+}
+
+// Telling a route before every lookout of the same pending enemies leaves its look alone,
+// and a new one among them ends it.
+void TestLookoutToldAgain() {
+    World room("room");
+    CHECK(LoadRoom(room));
+    const Vec3 first(-200.0f, 250.0f, 53.0f);
+    const Vec3 second(-200.0f, -200.0f, 53.0f);
+    std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    cells[0].rate = 4.0f;
+    cells[0].places[0].share = 0.75f;
+    cells[0].places[0].point = first;
+    cells[0].places[1].share = 0.25f;
+    cells[0].places[1].point = second;
+    bb_world *world = CreateRoom(ThreatMap::Serialize(room.MapCrc(), 1, cells));
+    CHECK(bb_world_has_threats(world) == 1);
+    const std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -300.0f, 0.0f,
+        BB_PLAYER_ALIVE) };
+    // A place looked at for 3 s is checked. Nobody has the second and third entity.
+    constexpr int Lookouts = 40;
+    constexpr int ChangeAt = 25;
+    constexpr float LookSeconds = 0.1f;
+    constexpr float CheckSeconds = 3.0f;
+    constexpr std::uint32_t One = BitOf(EnemyEntity);
+    constexpr std::uint32_t Two = One | BitOf(EnemyEntity + 1);
+    const struct {
+        std::uint32_t before;
+        std::uint32_t after;
+        bool ends;
+    } Cases[] = { { 0, 0, false }, { One, One, false }, { Two, One, false }, { 0, One, true }, { One, Two, true } };
+    for (const auto &told : Cases) {
+        bb_route *route = nullptr;
+        CHECK(bb_route_create(world, &route) == BB_OK);
+        for (int look = 0; look < Lookouts; look++) {
+            bb_route_set_pending(route, look < ChangeAt ? told.before : told.after);
+            bb_vec3 point {};
+            CHECK(bb_route_lookout(route, players.data(), 1, 0, nullptr, 1.0f + static_cast<float>(look) * LookSeconds,
+                      &point) != 0);
+            // Not at the very moment, for the times are sums.
+            const float looked = static_cast<float>(look) * LookSeconds;
+            if (std::fabs(looked - CheckSeconds) > 0.5f * LookSeconds) {
+                const bool movesOn = looked > CheckSeconds && !told.ends;
+                CHECK(Length(ToVec3(point) - (movesOn ? second : first)) < 1.0f);
+            }
+        }
+
+        bb_route_destroy(route);
+    }
+
+    bb_world_destroy(world);
+
+    // A pending enemy does not hide another that is listed after it, and what was heard of
+    // it long ago says nothing, however lately it was seen.
+    constexpr float Now = 20.0f;
+    constexpr float LongAgo = Now - 15.0f;
+    LookoutInput input;
+    input.team = BB_TEAM_TERRORIST;
+    input.time = Now;
+    input.eye = Vec3(SelfX, 0.0f, 53.0f);
+    input.pending = One;
+    input.callouts = { Seen(EnemyInView, Now), Seen(EnemyAcross, Now, EnemyEntity + 1) };
+    Vec3 point;
+    Lookout other;
+    CHECK(other.Update(room, input, point) && Length2D(point - FeetOf(EnemyAcross)) < 1.0f);
+    input.callouts = { SeenAndHeard(EnemyInView, Now, EnemyInView, LongAgo) };
+    Lookout stale;
+    CHECK(!stale.Update(room, input, point));
+    input.pending = 0;
+    CHECK(stale.Update(room, input, point) && Length2D(point - FeetOf(EnemyInView)) < 1.0f);
 }
 
 // A bot and its team as a server runs them: every third decision the coordinator hears
@@ -5079,6 +5197,7 @@ int main(int argc, char **argv) {
     TestCalloutIn();
     TestCalloutHeard();
     TestLookoutPending();
+    TestLookoutToldAgain();
     TestReactionInTeam();
     TestRotateKinds();
     TestTeam();

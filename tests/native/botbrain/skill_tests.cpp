@@ -16,6 +16,7 @@ namespace {
 
 using namespace botbrain_fixture;
 using cse::bbot::BuiltInSkill;
+using cse::bbot::BuiltInText;
 using cse::bbot::DrawFactors;
 using cse::bbot::LevelCount;
 using cse::bbot::LevelFor;
@@ -266,6 +267,7 @@ void TestMessages() {
     CHECK(Refuses("vary " + std::string(5000, '1'), "vary"));
     CHECK(Refuses("fo\x01o\x1B[31m\x7F", "fo"));
     CHECK(Refuses("reaction \x02" "0.3\r", "reaction"));
+    CHECK(Refuses("\x01" "reaction 0.3", "?reaction"));
     CHECK(Refuses("r\xC3\xA9" "action 0.3", "action"));
     // The message says what is allowed.
     CHECK(Refuses("reaction 1.5", "0 to 1"));
@@ -273,6 +275,20 @@ void TestMessages() {
     CHECK(Refuses("preaim 1.5", "0 to 1"));
     CHECK(Refuses("vary 1.5", "0 to 0.5"));
     CHECK(Refuses("vary 1.5", "1.5"));
+}
+
+// The settings' default texts say what the levels are, to the last bit.
+void TestBuiltInTexts() {
+    CHECK(BuiltInText(Easy) == "reaction 0.30 settle 0.30 preaim 0.25 vary 0.20");
+    CHECK(BuiltInText(Expert) == "reaction 0.00 settle 0.10 preaim 1.00 vary 0.00");
+    CHECK(BuiltInText(LevelCount) == BuiltInText(Expert) && BuiltInText(-1) == BuiltInText(Easy));
+    for (int level = 0; level < LevelCount; level++) {
+        // Read as another level's line, so that no word may be missing.
+        SkillLine line {};
+        std::string error;
+        CHECK(ParseSkillLine(BuiltInText(level).c_str(), LevelCount - 1 - level, line, error));
+        CHECK(Same(line, BuiltInSkill(level)) && error.empty());
+    }
 }
 
 struct FactorRow {
@@ -501,6 +517,7 @@ int main() {
     TestNumbers();
     TestLocale();
     TestMessages();
+    TestBuiltInTexts();
     TestFactors();
     TestSkillOf();
     TestLibraryTakesIt();

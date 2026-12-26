@@ -122,7 +122,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | --- | --- | --- | --- |
 | ReGameDLL as the Counter-Strike game DLL | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
 | ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
-| Learned bot brain that moves, aims and fights like players while ZBot keeps game decisions | Server | Off | `bot_brain 2`, [Bot brain](docs/bot-brain.md) |
+| Learned bot, bbot, that moves, aims and fights like players while ZBot keeps game decisions, at four difficulties | Server | Off | `bot_type bbot`, [Bot brain](docs/bot-brain.md#zbot-or-bbot) |
 
 ### Experimental
 
@@ -320,7 +320,10 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 
 | Cvar | Default | Description |
 | --- | --- | --- |
-| `bot_brain` | `0` | Bot control: `0` ZBot only, `1` pass-through policy, `2` learned policy. |
+| `bot_type` | `zbot` | Which bot plays: `zbot` or `bbot`, the learned bot. It changes at the next round. See [ZBot or bbot](docs/bot-brain.md#zbot-or-bbot). |
+| `bbot_skill_easy`, `bbot_skill_normal`, `bbot_skill_hard`, `bbot_skill_expert` | *(built in)* | How good bbots are at each `bot_difficulty`. See [Skill](docs/bot-brain.md#skill). |
+| `bot_difficulty_t` | *(empty)* | Separate difficulty for terrorist bbots, for matches of two levels. |
+| `bot_brain` | `0` | Who controls the bots of `bot_type zbot`: `0` ZBot only, `1` pass-through policy, `2` learned policy. |
 | `bot_brain_model` | `botbrain/policy.bbmodel` | Policy model, relative to the game directory. |
 | `bot_brain_model_t` | *(empty)* | Separate model for terrorist bots, for policy-versus-policy matches. |
 | `bot_brain_team` | `1` | Let the team coordinator model lead learned bots; `0` leaves team play to ZBot. |

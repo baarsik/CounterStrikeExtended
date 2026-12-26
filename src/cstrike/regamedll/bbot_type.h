@@ -3,6 +3,8 @@
 // Which bot plays, ZBot or bbot, when that changes and who may join. No engine
 // headers; the caller knows the settings, the map and the bots in the game.
 
+#include <string>
+
 namespace cse::bbot {
 
 enum class BotType { ZBot, Bbot };
@@ -10,6 +12,9 @@ enum class BotType { ZBot, Bbot };
 // What bot_type says: "zbot" or "bbot", letter case ignored. Anything else, also no
 // text, gives ZBot and false.
 bool ParseBotType(const char *text, BotType &type);
+
+// One line for the console about a text ParseBotType does not know.
+std::string UnknownTypeText(const char *text);
 
 // The type of the bots in the game. It follows the type wanted at once while no bot
 // is there, and otherwise only when a round starts.
@@ -48,5 +53,10 @@ struct JoinInput {
 // bbot never turns into ZBot: what it lacks keeps it out. One bot at most learns a
 // map, and only once.
 Join MayJoin(const JoinInput &input);
+
+// One line for the console and the chat that says what bbot lacks for good on this map,
+// and which setting helps; model is what bot_brain_model says, map the map's name. No
+// text when nothing is missing or the map may still be learned.
+std::string WhyNoBot(const JoinInput &input, const std::string &model, const std::string &map);
 
 } // namespace cse::bbot

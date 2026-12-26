@@ -257,6 +257,18 @@ bb_world *CreateWorld(const std::vector<std::uint8_t> &map) {
     return world;
 }
 
+// Whether a map could be used once it has a navigation mesh.
+void TestMapCheck() {
+    const std::vector<std::uint8_t> map = BoxMap();
+    const std::uint32_t size = static_cast<std::uint32_t>(map.size());
+    CHECK(bb_map_check(map.data(), size) == BB_OK);
+    CHECK(bb_map_check(map.data(), size / 2) == BB_INVALID_MAP_DATA);
+    const std::uint8_t garbage[] = { 1, 2, 3, 4 };
+    CHECK(bb_map_check(garbage, sizeof(garbage)) == BB_INVALID_MAP_DATA);
+    CHECK(bb_map_check(map.data(), 0) == BB_INVALID_MAP_DATA);
+    CHECK(bb_map_check(nullptr, size) == BB_INVALID_ARGUMENT);
+}
+
 void TestWorldMapCrc() {
     CHECK(bb_world_map_crc(nullptr) == 0);
     bb_world_desc desc {};
@@ -1315,6 +1327,7 @@ int main() {
     TestBotLifetime();
     TestPassThrough();
     TestRejectedInput();
+    TestMapCheck();
     TestWorldMapCrc();
     TestRouteMoveNames();
     TestRouteOverInterface();

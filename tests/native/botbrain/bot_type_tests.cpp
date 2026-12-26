@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <initializer_list>
+#include <string>
 
 #include "cstrike/regamedll/bbot_type.h"
 
@@ -13,6 +14,8 @@ using cse::bbot::JoinInput;
 using cse::bbot::MayJoin;
 using cse::bbot::ParseBotType;
 using cse::bbot::TypeLatch;
+using cse::bbot::UnknownTypeText;
+using cse::bbot::WhyNoBot;
 
 int g_failures = 0;
 
@@ -196,6 +199,48 @@ void TestNoSecondLearning() {
     CHECK(MayJoin(input) == Join::No);
 }
 
+bool Has(const std::string &text, const char *part) {
+    return text.find(part) != std::string::npos;
+}
+
+// Every refusal that lasts has a reason, and nothing else has.
+void TestReasons() {
+    const std::string model = "botbrain/policy.bbmodel";
+    for (const JoinRow &row : BbotRows) {
+        JoinInput input { BotType::Bbot, row.model, row.map, row.nav, row.learned, 0 };
+        const std::string reason = WhyNoBot(input, model, "de_dust");
+        CHECK(reason.empty() == (row.emptyGame != Join::No));
+        // A bot in the game, as when kicked ones have not left, is no reason.
+        input.bots = 1;
+        CHECK(WhyNoBot(input, model, "de_dust") == reason);
+        input.type = BotType::ZBot;
+        CHECK(WhyNoBot(input, model, "de_dust").empty());
+    }
+
+    // The model comes first; without it a map that reads would not help.
+    const std::string noModel = WhyNoBot({ BotType::Bbot, false, false, false, true, 0 }, model, "de_dust");
+    CHECK(Has(noModel, "bot_brain_model \"botbrain/policy.bbmodel\"") && !Has(noModel, "de_dust"));
+    const std::string notMade = WhyNoBot({ BotType::Bbot, true, false, false, true, 0 }, model, "de_dust");
+    CHECK(Has(notMade, "maps/de_dust.nav could not be made") && Has(notMade, "bot_type zbot"));
+    CHECK(!Has(notMade, "bot_brain_model"));
+    const std::string unreadable = WhyNoBot({ BotType::Bbot, true, false, true, false, 0 }, model, "de_dust");
+    CHECK(Has(unreadable, "maps/de_dust.bsp or its .nav cannot be read") && Has(unreadable, "bot_type zbot"));
+
+    // A chat line holds 127 letters.
+    constexpr std::size_t MaxChat = 127;
+    CHECK(noModel.size() <= MaxChat && notMade.size() <= MaxChat && unreadable.size() <= MaxChat);
+    const std::string odd = WhyNoBot({ BotType::Bbot, false, true, true, false, 0 }, std::string(999, 'a'), "x");
+    CHECK(odd.size() <= MaxChat);
+    CHECK(Has(WhyNoBot({ BotType::Bbot, false, true, true, false, 0 }, "a\nb\x1B", "x"), "\"a?b?\""));
+}
+
+void TestUnknownType() {
+    CHECK(UnknownTypeText("foo") == "bot_type \"foo\" is neither zbot nor bbot: ZBot plays");
+    CHECK(Has(UnknownTypeText(""), "\"\"") && Has(UnknownTypeText(nullptr), "\"\""));
+    CHECK(Has(UnknownTypeText("a\nb"), "\"a?b\""));
+    CHECK(UnknownTypeText(std::string(999, 'a').c_str()).size() < 100);
+}
+
 } // namespace
 
 int main() {
@@ -207,6 +252,8 @@ int main() {
     TestBbotJoin();
     TestZBotJoin();
     TestNoSecondLearning();
+    TestReasons();
+    TestUnknownType();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d checks failed\n", g_failures);
         return 1;

@@ -12,8 +12,31 @@ void BotBrain_RegisterCVars();
 void BotBrain_ServerActivate();
 void BotBrain_ServerDeactivate();
 
+// Which bot plays, ZBot or bbot (bot_type), and whether it can. Every 0.3 s, before the
+// game counts its bots: follows the settings, reads the map again once it was learned, and
+// kicks bbots whose model or map is missing.
+void BotBrain_Frame();
+
+// Whether a bot may join, asked before the game counts bots or adds one; it says why not,
+// once a map, or each time to somebody who adds a bot by hand.
+bool BotBrain_BotMayJoin(bool byHand = false);
+
+// Whether the bots in the game must go as a round starts, for bot_type says another
+// type than theirs. Then BotBrain_KickBots.
+bool BotBrain_RoundRestart();
+
+// Kicks every bot and leaves bot_quota alone. They are gone in the next frame.
+void BotBrain_KickBots();
+
+// Learning the map has ended, whether or not it came to a .nav.
+void BotBrain_MapLearned();
+
+// Whether bots take ZBot's profiles as at bot_difficulty 0: the learned bot was measured
+// with those, and a bbot's level is in its skill.
+bool BotBrain_EasiestProfiles();
+
 // Lets the brain replace the command ZBot built for this bot. The command and
-// its duration stay unchanged while bot_brain is off or the brain fails.
+// its duration stay unchanged while ZBot plays with bot_brain off or the brain fails.
 void BotBrain_ExecuteCommand(CBot *bot, usercmd_s &cmd, unsigned char &msec);
 
 // Whether the bot runs the learned policy and sends its commands on the
@@ -24,8 +47,9 @@ bool BotBrain_SetsCommandRate(CBot *bot);
 // client sends them, or each frame when frames take longer.
 bool BotBrain_CommandDue(CBot *bot);
 
-// Hears the game events ZBot hears (GameEventType), to reward learned bots
-// for what came of their decisions while bot_brain_rollout records them.
+// Hears the game events ZBot hears (GameEventType), to give bbots their skill as they
+// spawn, and to reward learned bots for what came of their decisions while
+// bot_brain_rollout records them.
 void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other);
 
 // Whether the bot may buy only weapons the learned policy was trained with

@@ -163,9 +163,12 @@ over breaks; that an enemy behind the bot uses up none and that one that died or
 again, as is everyone once the bot died; what its rules add to the odds of every decision, seeing
 or not; what a reaction changed while the bot plays does; and what the bot tells of the enemies
 it knows. It checks that a team hears of an enemy from a bot told to notice late only once it
-has noticed, and from everybody else at once; that a callout about a pending enemy, and its
-place in a route's lookout, reach the bot only where the enemy was heard; and that such a bot
-playing with its team notices at the same decision as alone. It checks
+has noticed, and from everybody else at once, and that what is told of one bot changes
+nothing for another; that a callout about a pending enemy, and its place in a route's lookout,
+reach the bot only where the enemy was heard, and that its gunfire does not make the bot notice
+it sooner or later; that a route told of the same pending enemies before every lookout still
+moves on to its next place; and that such a bot playing with its team notices at the same
+decision as alone. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages
@@ -230,9 +233,19 @@ first, and that it holds back whatever a slash with a knife would hit. For every
 it checks a hostage right behind that player: in danger from the rounds that go through
 the player, up to the distance at which they no longer do, unless they hit a shield.
 
+`bot_type_tests` compiles `src/cstrike/regamedll/bbot_type.cpp`, which tells which bot plays
+and whether one may join, without GameDLL code. It checks how the setting is read, that a
+new type counts at once in a game without bots and at a round's start in one with bots, who
+are told to leave once, and that a type changed and changed back within a round changes
+nothing. It goes through every case of a missing model, map or `.nav`, with and without bots:
+only where the `.nav` alone is missing one bot may join, to learn the map, and not again after
+that. Every refusal that lasts must have a reason that names what is missing and fits into a
+chat line, and nothing else may have one.
+
 `skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
 how good learned bots are at each difficulty, without GameDLL code. It checks the four
-built-in lines, words in any order and left out, and that a wrong word or number refuses the
+built-in lines, that the settings' default texts say the same to the last bit, words in any
+order and left out, and that a wrong word or number refuses the
 whole line with a short, plain message that names it, whatever the line holds and also where the
 locale has a decimal comma. The factors that make single bots differ must be the same on
 every platform. Expert must give a reaction of 0, a settle time of 0.1 s and no pre-aim cut to

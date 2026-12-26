@@ -433,7 +433,8 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 model f823dd5d model-t 0 temperature 1 onset 0.6 pace 1 team 1 nav 1 lookout 1 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model f823dd5d model-t 0 temperature 1 onset 0.6 pace 1 team 1 nav 1 lookout 1 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0
+bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
 bot_brain: blocked de_nuke (632 -1144 -415) -> (648 -1144 -415) strikes 2 for 40 s by func_door
@@ -457,8 +458,11 @@ should pass over keys it does not know.
   rest of that `graph`. Ground that only a learned way leads to counts there too.
 - `settings` follows it, and comes again at a new round when one has changed: the
   `bot_brain` cvars that change what bots do, without that prefix, and checksums of the
-  models' files, `0` for none. A new such cvar belongs in the table of
-  `BrainSettings` in the adapter.
+  models' files, `0` for none. `type` is the [type](#zbot-or-bbot) of the bots in the
+  game and `brain` how they play, which is always `2` for `bbot`, whatever `bot_brain`
+  says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
+- `skill` is the [skill](#skill) of a learned bot, named by its entity index, as its brain
+  is made and when it changes.
 - `failed` and `landed` give a move's takeoff and landing as feet positions, its
   name (`bb_route_move_name`), for a failure the cause (`time`: it did not land
   in time, or fell short; `waited`: a teammate stood in the line of fire, or the
@@ -670,13 +674,17 @@ adds these calls to ReGameDLL:
 | --- | --- |
 | `Bot_RegisterCVars` | `BotBrain_RegisterCVars` |
 | `CCSBotManager::ServerActivate` | `BotBrain_ServerActivate` creates the map's world and loads the model |
+| `CCSBotManager::MonitorBotCVars` | `BotBrain_Frame`, every 0.3 s before the game counts its bots, follows `bot_type`, reads the map again once it was learned and removes bbots that cannot play |
+| `CCSBotManager::MaintainBotQuota`, `BotAddCommand` | `BotBrain_BotMayJoin` tells whether a bot may join, and why not; `BotBrain_EasiestProfiles` has a bbot join with ZBot's profiles for `bot_difficulty 0` |
+| `CCSBotManager::RestartRound` | `BotBrain_RoundRestart` tells whether the bots are of the wrong type now, and `BotBrain_KickBots` removes them |
+| `CCSBotManager::AnalysisCompleted`, `CCSBot::StartLearnProcess` | `BotBrain_MapLearned` hears that a bot has learned the map, or could not begin |
 | `CCSBotManager::ServerDeactivate` | `BotBrain_ServerDeactivate` destroys every brain, the world and the model |
 | `CBot::ExecuteCommand` | `BotBrain_ExecuteCommand` may replace ZBot's command |
 | `CBot::BotThink` | `BotBrain_SetsCommandRate` and `BotBrain_CommandDue` send learned bots' commands every 10 ms |
 | `BuyState::OnUpdate` | `BotBrain_LimitsWeapons`, `BotBrain_WantsPrimary`, `BotBrain_PrimaryToBuy` and `BotBrain_PistolToBuy` choose the guns learned bots buy (see [Weapons](#weapons)) |
 | `CCSBot::OnTouchingWeapon` | `BotBrain_LimitsWeapons` and `BotBrain_TakesDropped` tell whether a learned bot swaps its primary for one on the ground |
 | `CBotManager::GetSmokeClouds` | new: tells the adapter where smoke hides players now |
-| `CCSBotManager::OnEvent` | `BotBrain_OnEvent` credits rewards to recorded bots, begins a round for the navigation when there is no freeze period, and logs learned bots that were crushed |
+| `CCSBotManager::OnEvent` | `BotBrain_OnEvent` gives bbots their skill as they spawn, credits rewards to recorded bots, begins a round for the navigation when there is no freeze period, and logs learned bots that were crushed |
 
 ZBot still handles joining and buying, except for which guns learned bots buy
 (see [Weapons](#weapons)), and team play when there is no
@@ -699,8 +707,9 @@ threats. The same goes for the [learned ways](#learned-ways) of
 loads the model named by the
 `bot_brain_model` cvar (default `botbrain/policy.bbmodel`, relative to the game
 directory, which builds stage from `src/deploy/zbot/cstrike/botbrain`), and loads it again whenever the cvar changes, restarting every
-bot's brain: a server config runs after the map has started. Run
-`bot_nav_analyze` once on maps without a `.nav`. When `bot_brain_model_t`
+bot's brain: a server config runs after the map has started. With `bot_type bbot`
+the first bot on a map without a `.nav` makes one, as ZBot does; for ZBot's learned bots run
+`bot_nav_analyze` once there. When `bot_brain_model_t`
 names a model too, terrorist bots play that one instead, so two policies can
 play each other.
 
@@ -809,7 +818,35 @@ terrorists won 22 of 28 rounds of learned bots on de_dust2, nearly all by
 killing every counter-terrorist; with it (and the lookout, and in 27 of them
 hurrying), 22 of 43.
 
-The `bot_brain` server cvar selects the mode:
+#### ZBot or bbot
+
+`bot_type` says which bot plays:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `bot_type` | `zbot` | `zbot` or `bbot`, the learned bot with a skill. Any other text counts as `zbot`, and the console says so once |
+| `bbot_skill_easy`, `bbot_skill_normal`, `bbot_skill_hard`, `bbot_skill_expert` | see [Skill](#skill) | How good a bbot is at `bot_difficulty` 0, 1, 2 and 3 |
+| `bot_difficulty_t` | *(empty)* | The difficulty of terrorist bbots, where `bot_difficulty` then counts for the other team only. For matches of two levels |
+
+All bots in the game are of one type. While there are some, a new `bot_type` counts from
+the next round: they all leave, and bots of the other type fill `bot_quota` again. In a game
+without bots it counts at once, so `bot_type bbot; bot_add` adds a bbot. Career matches are
+always ZBot's.
+
+A bbot needs the model of `bot_brain_model`, the map and its `.nav`, and never plays as ZBot
+instead. Where something is missing no bot joins, `bot_quota` stays as it is, and the console
+says once a map what is missing; on a listen server the host reads it in the chat too.
+Whoever types `bot_add` is told each time. Another `bot_brain_model` is tried at once. Where
+only the `.nav` is missing, one bot joins and learns the map, and the others follow when it is
+done. If that yields no file that can be read, as in a folder that cannot be written, the bot
+leaves, and none learns that map again before it is loaded anew.
+
+`bot_stop`, `bot_zombie` and `bot_freeze` hold bbots where they are: they press nothing and
+look where they looked. They join with ZBot's profiles for the lowest difficulty at every
+`bot_difficulty`, since the learned bot was measured with those.
+
+While ZBot plays, the `bot_brain` server cvar selects what sends its commands; for a bbot
+it means nothing. Mode `2` has no skill and does not obey `bot_stop`:
 
 | Value | Behaviour |
 | --- | --- |
@@ -1538,7 +1575,7 @@ cannot tell that it holds one. A learned bot
 `bot_brain_any_weapon` (default `0`) set to `1` gives learned bots ZBot's choice
 back, which all `bot_allow_*` settings then narrow: for a server that allows
 only shotguns, say, where learned bots otherwise have pistols, or for a model
-trained with other weapons. It and `bot_brain` act at once, on what a bot buys
+trained with other weapons. It and, while ZBot plays, `bot_brain` act at once, on what a bot buys
 next; weapons in hand stay. Where the policy cannot run, for want of a model for
 the bot's team or of map data, and for ZBot's own bots nothing is limited.
 
@@ -2274,13 +2311,35 @@ hardly later, after 0.22 s rather than 0.19 at 0.3. The policy can be so sure of
 turn that the rule hardly slows it: with the enemy as far to the right it took 0.19 s at
 0.1 and 0.25 s at both 0.3 and 1. From about 0.4 on the last degrees are a slow creep.
 
-The factors for an enemy in sight and one just lost do not change with skill, nor does
-what a route's lookout picks. `bb_bot_set_skill` changes the skill of a bot from its
+The factors for an enemy in sight and one just lost do not change with skill. What a
+route's lookout picks changes with `reaction` alone: it leaves out where the team saw a
+pending enemy, and takes one the team heard fire to be in the middle of the area there.
+In the server a bot with a `reaction` begins to turn to such a place only on a command
+that carries a new decision, since an enemy that stepped out after the last one is not
+known to be pending yet. `bb_bot_set_skill` changes the skill of a bot from its
 next decision on. The bot keeps what it saw, its random generator and its timers, and
 `bb_bot_forget` leaves its skill. An enemy it has noticed stays noticed when `reaction`
 grows, and a pending one is noticed as soon as its time in sight reaches a shorter one.
 Both `bb_bot_create` and `bb_bot_set_skill` refuse a value out of range or not finite
 with `BB_INVALID_ARGUMENT`; the bot then keeps the skill it had.
+
+On a server only [bbots](#zbot-or-bbot) have a skill. It comes from the line of their
+`bot_difficulty`:
+
+| Setting | Default |
+| --- | --- |
+| `bbot_skill_easy` | `reaction 0.30 settle 0.30 preaim 0.25 vary 0.20` |
+| `bbot_skill_normal` | `reaction 0.17 settle 0.20 preaim 0.50 vary 0.20` |
+| `bbot_skill_hard` | `reaction 0.08 settle 0.14 preaim 0.75 vary 0.20` |
+| `bbot_skill_expert` | `reaction 0.00 settle 0.10 preaim 1.00 vary 0.00` |
+
+`preaim` is 1 less `preaim_cut`, and `vary` (0 to 0.5) is the share by which single bots
+lie above or below the other three. Which way a bot goes depends on its id, so it stays the
+same while the bot is in the game. The words may come in any order, and one left out keeps
+its default. A line with a mistake counts as a whole for nothing: the defaults apply, and the
+console names the setting and the mistake once. Settings count from a bot's next spawn on.
+Expert is the learned bot as it is, without a skill. While `bot_brain_rollout` records, all
+bots play like that.
 
 ### Training
 

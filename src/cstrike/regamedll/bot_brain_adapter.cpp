@@ -5,10 +5,13 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <optional>
 #include <string>
 
 #include <botbrain/botbrain.h>
 
+#include "bbot_skill.h"
+#include "bbot_type.h"
 #include "bot_brain_adapter.h"
 #include "bot_brain_fire.h"
 #include "bot_brain_grenades.h"
@@ -20,6 +23,7 @@
 
 namespace {
 
+using cse::bbot::BotType;
 using cse::botbrain_fire::Attack;
 using cse::botbrain_fire::MayHit;
 using cse::botbrain_fire::Reach;
@@ -31,7 +35,8 @@ using cse::botbrain_watch::StallReset;
 using cse::botbrain_watch::StallRule;
 
 // bot_brain 0 leaves bots to ZBot; 1 sends their commands through the
-// pass-through policy; 2 runs the learned policy of bot_brain_model.
+// pass-through policy; 2 runs the learned policy of bot_brain_model. It counts
+// while ZBot plays (bot_type); bbot always runs the learned policy.
 constexpr int BotBrainOff = 0;
 constexpr int BotBrainPassThrough = 1;
 constexpr int BotBrainLearned = 2;
@@ -40,7 +45,28 @@ constexpr int BotBrainLearned = 2;
 constexpr float MaxTravelSpeed = 2000.0f;
 constexpr float TeleportMargin = 64.0f;
 
-// cvar_t takes writable strings.
+// Which bot plays: zbot or bbot, the learned bot with a skill. cvar_t takes writable
+// strings.
+char g_botTypeCVarName[] = "bot_type";
+char g_botTypeCVarDefault[] = "zbot";
+cvar_t cv_bot_type = { g_botTypeCVarName, g_botTypeCVarDefault, FCVAR_SERVER, 0.0f, nullptr };
+// How good a bbot is at each bot_difficulty, a skill line (bbot_skill.h) each. Their
+// default texts are written as they are registered.
+char g_skillEasyCVarName[] = "bbot_skill_easy";
+char g_skillNormalCVarName[] = "bbot_skill_normal";
+char g_skillHardCVarName[] = "bbot_skill_hard";
+char g_skillExpertCVarName[] = "bbot_skill_expert";
+std::array<cvar_t, cse::bbot::LevelCount> g_skillCVars { {
+    { g_skillEasyCVarName, nullptr, 0, 0.0f, nullptr },
+    { g_skillNormalCVarName, nullptr, 0, 0.0f, nullptr },
+    { g_skillHardCVarName, nullptr, 0, 0.0f, nullptr },
+    { g_skillExpertCVarName, nullptr, 0, 0.0f, nullptr },
+} };
+// The difficulty of terrorist bbots instead, when not empty: two levels play each other.
+char g_botDifficultyTCVarName[] = "bot_difficulty_t";
+char g_botDifficultyTCVarDefault[] = "";
+cvar_t cv_bot_difficulty_t = { g_botDifficultyTCVarName, g_botDifficultyTCVarDefault, 0, 0.0f, nullptr };
+
 char g_botBrainCVarName[] = "bot_brain";
 char g_botBrainCVarDefault[] = "0";
 cvar_t cv_bot_brain = { g_botBrainCVarName, g_botBrainCVarDefault, 0, 0.0f, nullptr };
@@ -172,6 +198,9 @@ struct BrainSlot {
     bool watching = false;
     Vector watchPoint;
     bool lookedOut = false;
+    // Whether it may begin such a turn. A bot with a reaction may only on a new
+    // decision: an enemy that stepped out since then is not known to be pending yet.
+    bool mayStartWatch = true;
     // What turned the view of late, for the rules that turn it.
     cse::botbrain_turn::TurnLimit turnLimit;
     // When the bot began to wait for its team before a retake, or -1, and
@@ -283,6 +312,28 @@ bb_play_record *g_playRecord = nullptr;
 // files this server has written.
 std::string g_playPrefix;
 int g_playFiles = 0;
+// The type of the bots in the game, and the last bot_type looked at.
+cse::bbot::TypeLatch g_type;
+std::optional<std::string> g_typeText;
+// The map has no .nav, and that alone keeps the library from reading it.
+bool g_onlyNavMissing = false;
+// Learning this map has ended, well or not, and whether the map is still to be read again.
+bool g_learned = false;
+bool g_readAgain = false;
+// Where it was already said on this map why no bbot joins.
+bool g_toldConsole = false;
+bool g_toldHost = false;
+// When BotBrain_KickBots last ran: in that frame its bots are still there.
+float g_kickTime = -1.0f;
+// A bbot's skill as of its last spawn, by entity index. Not in its BrainSlot: brains are
+// made after the spawn and again in mid-life.
+struct KeptSkill {
+    bool known = false;
+    unsigned int botId = 0;
+    bb_skill skill {};
+};
+std::array<KeptSkill, MAX_CLIENTS + 1> g_skills {};
+cse::bbot::SkillReports g_skillReports;
 // The primaries each bot tried to buy since it spawned, by entity index: a bit
 // for each index into LearnedPrimaries.
 std::array<uint32_t, MAX_CLIENTS + 1> g_triedPrimaries {};
@@ -320,6 +371,98 @@ bb_vec3 ToVec3(const Vector &value) {
     return { value.x, value.y, value.z };
 }
 
+const char *CVarString(const cvar_t &cvar) {
+    return cvar.string != nullptr ? cvar.string : "";
+}
+
+bool PlaysBbot() {
+    return g_type.Current() == BotType::Bbot;
+}
+
+// Who decides what the bots in the game do: BotBrainOff, BotBrainPassThrough or
+// BotBrainLearned, or another value of bot_brain, which does nothing.
+int BrainMode() {
+    return PlaysBbot() ? BotBrainLearned : static_cast<int>(cv_bot_brain.value);
+}
+
+// Works out a bbot's skill from the settings as they are now. A wrong line is told once.
+bb_skill SkillFromSettings(CBot *bot) {
+    const int level = cse::bbot::LevelFor(
+        bot->m_iTeam == TERRORIST, CCSBotManager::GetDifficultyLevel(), CVarString(cv_bot_difficulty_t));
+    const cvar_t &setting = g_skillCVars[static_cast<size_t>(level)];
+    const char *text = CVarString(setting);
+    cse::bbot::SkillLine line {};
+    std::string error;
+    // Asked for good lines too, so that one put right and broken again is told again.
+    const bool fresh = g_skillReports.Fresh(level, text);
+    if (!cse::bbot::ParseSkillLine(text, level, line, error) && fresh) {
+        CONSOLE_ECHO("%s: %s; the built-in values apply\n", setting.name, error.c_str());
+    }
+
+    return cse::bbot::SkillOf(line, cse::bbot::DrawFactors(bot->GetID()));
+}
+
+// The skill the bot plays with: that of its last spawn for a bbot, and none, which is
+// the policy as it is, for ZBot's learned bots and while decisions are recorded.
+bb_skill SkillFor(CBot *bot) {
+    if (!PlaysBbot() || g_recorder != nullptr) {
+        return {};
+    }
+
+    const int index = bot->entindex();
+    if (index <= 0 || index >= static_cast<int>(g_skills.size())) {
+        return {};
+    }
+
+    KeptSkill &kept = g_skills[static_cast<size_t>(index)];
+    if (!kept.known || kept.botId != bot->GetID()) {
+        kept = { true, bot->GetID(), SkillFromSettings(bot) };
+    }
+
+    return kept.skill;
+}
+
+void LogSkill(CBot *bot, const bb_skill &skill) {
+    if (!BotBrainNav_Logs()) {
+        return;
+    }
+
+    constexpr std::size_t MaxLineLength = 192;
+    char line[MaxLineLength];
+    std::snprintf(line, sizeof(line), "skill %s %d team %s reaction %.3g settle %.3g preaim-cut %.3g",
+        STRING(gpGlobals->mapname), bot->entindex(), bot->m_iTeam == TERRORIST ? "t" : "ct",
+        static_cast<double>(skill.reaction), static_cast<double>(skill.settle),
+        static_cast<double>(skill.preaim_cut));
+    BotBrainNav_Print(line);
+}
+
+// Whether BotBrain_KickBots ran in this frame. Its bots leave before the next one.
+bool BotsLeave() {
+    return g_kickTime == gpGlobals->time;
+}
+
+// A bbot spawned: what the settings say now is its skill until it spawns again.
+void KeepSkill(CBot *bot) {
+    const int index = bot->entindex();
+    if (!PlaysBbot() || BotsLeave() || index <= 0 || index >= static_cast<int>(g_skills.size())) {
+        return;
+    }
+
+    const bb_skill before = SkillFor(bot);
+    g_skills[static_cast<size_t>(index)] = { true, bot->GetID(), SkillFromSettings(bot) };
+    const bb_skill skill = SkillFor(bot);
+    BrainSlot &slot = g_slots[static_cast<size_t>(index)];
+    if (slot.brain == nullptr || slot.botId != bot->GetID() || bb_bot_set_skill(slot.brain, &skill) != BB_OK) {
+        return;
+    }
+
+    slot.reaction = skill.reaction;
+    if (skill.reaction != before.reaction || skill.settle != before.settle
+        || skill.preaim_cut != before.preaim_cut) {
+        LogSkill(bot, skill);
+    }
+}
+
 // Ends what the bot does about the hostages.
 void ForgetErrand(BrainSlot &slot) {
     slot.errand = BB_HOSTAGE_ROLE_NONE;
@@ -339,8 +482,9 @@ void ReleaseSlot(BrainSlot &slot) {
 
 // Returns the brain of the bot in this slot, recreating it when another bot
 // took the slot or the mode, model, temperature or onset changed since the
-// last command.
-bb_bot *SlotBrain(BrainSlot &slot, unsigned int botId, int mode, const bb_model *model) {
+// last command. A new one gets the skill kept for the bot.
+bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
+    const unsigned int botId = bot->GetID();
     const float temperature = std::isfinite(cv_bot_brain_temperature.value)
         ? std::max(MinTemperature, cv_bot_brain_temperature.value) : DefaultTemperature;
     const float onset =
@@ -359,10 +503,14 @@ bb_bot *SlotBrain(BrainSlot &slot, unsigned int botId, int mode, const bb_model 
     desc.temperature = temperature;
     desc.onset = onset;
     desc.recorder = g_recorder;
+    if (mode == BotBrainLearned) {
+        desc.skill = SkillFor(bot);
+    }
 
     bb_bot *brain = nullptr;
     if (bb_bot_create(g_world, &desc, &brain) != BB_OK) {
-        if (g_reportedMode != mode) {
+        // Why bbot does not play is told once, by TellWhyNot.
+        if (g_reportedMode != mode && !PlaysBbot()) {
             g_reportedMode = mode;
             CONSOLE_ECHO("bot_brain %d: no %s; bots keep their own commands\n", mode,
                 model == nullptr ? "model (bot_brain_model)" : "map data (maps/<map>.bsp and .nav)");
@@ -378,6 +526,10 @@ bb_bot *SlotBrain(BrainSlot &slot, unsigned int botId, int mode, const bb_model 
     slot.temperature = temperature;
     slot.onset = onset;
     slot.reaction = desc.skill.reaction;
+    if (mode == BotBrainLearned) {
+        LogSkill(bot, desc.skill);
+    }
+
     return brain;
 }
 
@@ -688,6 +840,10 @@ uint32_t WatchAngles(BrainSlot &slot, CCSBot *bot, const bb_player_state *player
     constexpr float WallDistance = 250.0f;
     const Vector eye = bot->pev->origin + bot->pev->view_ofs;
     if (!slot.watching) {
+        if (!slot.mayStartWatch) {
+            return 0;
+        }
+
         UTIL_MakeVectors(slot.view);
         TraceResult trace;
         UTIL_TraceLine(eye, eye + gpGlobals->v_forward * WallDistance, ignore_monsters, bot->edict(), &trace);
@@ -2143,10 +2299,6 @@ void ApplyBrainCommand(const bb_command &command, usercmd_t &cmd, byte &msec) {
     msec = command.msec;
 }
 
-const char *CVarString(const cvar_t &cvar) {
-    return cvar.string != nullptr ? cvar.string : "";
-}
-
 // The model a game path names, or null, and in id a checksum of its file.
 bb_model *ReadModel(const std::string &path, uint32_t &id) {
     id = 0;
@@ -2184,15 +2336,27 @@ void LoadModel() {
     g_modelT = ReadModel(g_modelTPath, g_modelTId);
 }
 
+// Loads the models again when one of their settings names another file.
+void LoadRenamedModels() {
+    if (g_modelPath != CVarString(cv_bot_brain_model) || g_modelTPath != CVarString(cv_bot_brain_model_t)) {
+        LoadModel();
+        // What was told may not be so any more, or be so again for another file.
+        g_toldConsole = false;
+        g_toldHost = false;
+    }
+}
+
 // The settings a game's log names, by the cvars that hold them: those that change
-// what learned bots do.
+// what learned bots do. The bots in the game may be of another type than bot_type says,
+// which is told too.
 cse::botbrain_watch::LogPairs BrainSettings() {
     constexpr struct {
         const char *key;
         const char *cvar;
     } Settings[] = {
         { "log", "bot_brain_nav_log" },
-        { "brain", "bot_brain" },
+        { "brain", nullptr },
+        { "type", nullptr },
         { "model", nullptr },
         { "model-t", nullptr },
         { "temperature", "bot_brain_temperature" },
@@ -2213,10 +2377,15 @@ cse::botbrain_watch::LogPairs BrainSettings() {
     cse::botbrain_watch::LogPairs settings;
     for (const auto &setting : Settings) {
         char value[MaxValueLength];
-        if (setting.cvar != nullptr) {
+        const std::string key = setting.key;
+        if (key == "brain") {
+            std::snprintf(value, sizeof(value), "%d", BrainMode());
+        } else if (key == "type") {
+            std::snprintf(value, sizeof(value), "%s", PlaysBbot() ? "bbot" : "zbot");
+        } else if (setting.cvar != nullptr) {
             std::snprintf(value, sizeof(value), "%g", static_cast<double>(CVAR_GET_FLOAT(setting.cvar)));
         } else {
-            const uint32_t id = std::string(setting.key) == "model" ? g_modelId : g_modelTId;
+            const uint32_t id = key == "model" ? g_modelId : g_modelTId;
             std::snprintf(value, sizeof(value), id != 0 ? "%08x" : "%x", static_cast<unsigned int>(id));
         }
 
@@ -2365,6 +2534,13 @@ void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other) {
     CBasePlayer *victim = hurt ? PlayerOf(entity) : nullptr;
     if (event == EVENT_PLAYER_DIED && victim != nullptr && IsLearnedBot(victim)) {
         BotBrainNav_Died(victim);
+    }
+
+    if (event == EVENT_PLAYER_SPAWNED) {
+        CBasePlayer *spawned = PlayerOf(entity);
+        if (spawned != nullptr && spawned->IsBot()) {
+            KeepSkill(static_cast<CBot *>(spawned));
+        }
     }
 
     if (g_recorder == nullptr) {
@@ -2774,14 +2950,14 @@ uint32_t NoticedEnemies(CBot *bot, const BrainSlot &slot) {
 
 // Tells the coordinators whom each bot with a reaction calls out: only enemies it
 // has noticed, where the coordinators' own test finds what anybody could see. The
-// test alone goes for everybody else: people, bots without a reaction, and who
-// comes into a slot that such a bot had.
+// test alone goes for everybody else: people and bots without a reaction. A bot that
+// has just joined has its skill before it has a brain, and has noticed nobody.
 void TellNoticed() {
     for (int index = 1; index <= gpGlobals->maxClients; index++) {
         CBasePlayer *player = UTIL_PlayerByIndex(index);
         const BrainSlot &slot = g_slots[static_cast<size_t>(index)];
         const bool slow = UTIL_IsValidPlayer(player) && player->IsBot() && player->IsAlive()
-            && slot.mode == BotBrainLearned && slot.reaction > 0.0f;
+            && SkillFor(static_cast<CBot *>(player)).reaction > 0.0f;
         const uint32_t noticed = slow ? NoticedEnemies(static_cast<CBot *>(player), slot) : 0;
         for (bb_coordinator *coordinator : g_coordinators) {
             if (slow) {
@@ -3065,7 +3241,7 @@ weapons::PrimaryNeed DescribeNeed(CCSBot *bot) {
 bool BotBrain_LimitsWeapons(CCSBot *bot) {
     // Where the policy cannot run, bots keep ZBot's commands and its weapons. Each
     // team may have a model of its own, so one can lack it where the other plays.
-    return static_cast<int>(cv_bot_brain.value) == BotBrainLearned && cv_bot_brain_any_weapon.value == 0.0f
+    return BrainMode() == BotBrainLearned && cv_bot_brain_any_weapon.value == 0.0f
         && g_worldHasMap && ModelOf(bot->m_iTeam) != nullptr;
 }
 
@@ -3109,6 +3285,16 @@ bool BotBrain_TakesDropped(CCSBot *bot, int heldWeaponId, int droppedWeaponId) {
 }
 
 void BotBrain_RegisterCVars() {
+    // The engine copies the texts as it registers them.
+    static std::array<std::string, cse::bbot::LevelCount> skillTexts;
+    for (size_t level = 0; level < g_skillCVars.size(); level++) {
+        skillTexts[level] = cse::bbot::BuiltInText(static_cast<int>(level));
+        g_skillCVars[level].string = skillTexts[level].data();
+        CVAR_REGISTER(&g_skillCVars[level]);
+    }
+
+    CVAR_REGISTER(&cv_bot_type);
+    CVAR_REGISTER(&cv_bot_difficulty_t);
     CVAR_REGISTER(&cv_bot_brain);
     CVAR_REGISTER(&cv_bot_brain_model);
     CVAR_REGISTER(&cv_bot_brain_model_t);
@@ -3125,7 +3311,11 @@ void BotBrain_RegisterCVars() {
     BotBrainSenses_RegisterCVars();
 }
 
-void BotBrain_ServerActivate() {
+namespace {
+
+// Reads the map, its models and what goes with it, for a game that starts or once a
+// .nav was made. What was learned and told of the map stays as it is.
+void ReadMap() {
     BotBrain_ServerDeactivate();
     BotBrainGrenades_Reset();
 
@@ -3168,6 +3358,7 @@ void BotBrain_ServerActivate() {
     }
 
     g_worldHasMap = g_world != nullptr && desc.bsp_data != nullptr;
+    g_onlyNavMissing = nav.Size() == 0 && bb_map_check(bsp.Data(), bsp.Size()) == BB_OK;
     if (desc.threat_data != nullptr && bb_world_has_threats(g_world) == 0) {
         CONSOLE_ECHO("bot_brain: maps/%s.bbthreat was built for another version of the map\n", mapName.c_str());
     }
@@ -3182,6 +3373,155 @@ void BotBrain_ServerActivate() {
     LoadModel();
     OpenRecorder();
     OpenPlayRecord();
+}
+
+// The type bot_type asks for. A career match is ZBot's.
+BotType WantedType() {
+    const std::string text = CVarString(cv_bot_type);
+    BotType wanted = BotType::ZBot;
+    if (!cse::bbot::ParseBotType(text.c_str(), wanted) && text != g_typeText) {
+        CONSOLE_ECHO("%s\n", cse::bbot::UnknownTypeText(text.c_str()).c_str());
+    }
+
+    g_typeText = text;
+    const bool career = CSGameRules() != nullptr && CSGameRules()->IsCareer();
+    return career ? BotType::ZBot : wanted;
+}
+
+// Brings the type of an empty game, the map and bbot's models up to date.
+void CatchUp() {
+    const BotType wanted = WantedType();
+    if (UTIL_BotsInGame() == 0) {
+        g_type.Idle(wanted);
+    }
+
+    if (g_readAgain) {
+        g_readAgain = false;
+        ReadMap();
+    }
+
+    if (PlaysBbot()) {
+        LoadRenamedModels();
+    }
+}
+
+// Whether a bot is at work on the map's .nav. The game goes on saying so when that ended
+// before it began, for want of a place to start.
+bool LearnsMap() {
+    return !g_learned && TheCSBots() != nullptr && TheCSBots()->IsLearningMap();
+}
+
+cse::bbot::JoinInput JoinFacts() {
+    return { g_type.Current(), g_model != nullptr, g_worldHasMap, !g_onlyNavMissing, g_learned, UTIL_BotsInGame() };
+}
+
+// Why bbot cannot play this map, or nothing.
+std::string WhyNot() {
+    return cse::bbot::WhyNoBot(JoinFacts(), g_modelPath, STRING(gpGlobals->mapname));
+}
+
+// Says so in the console, and to the host of a listen server in the chat, once a map
+// each. The host has to be past the team menu, which hides the chat.
+void TellWhyNot(const std::string &reason) {
+    constexpr int HostIndex = 1;
+    if (!g_toldConsole) {
+        g_toldConsole = true;
+        CONSOLE_ECHO("%s\n", reason.c_str());
+    }
+
+    CBasePlayer *host = IS_DEDICATED_SERVER() || g_toldHost ? nullptr : UTIL_PlayerByIndex(HostIndex);
+    if (host != nullptr && UTIL_IsValidPlayer(host) && !host->IsBot() && host->m_iTeam != UNASSIGNED) {
+        g_toldHost = true;
+        ClientPrint(host->pev, HUD_PRINTTALK, "%s\n", reason.c_str());
+    }
+}
+
+} // namespace
+
+void BotBrain_ServerActivate() {
+    g_learned = false;
+    g_readAgain = false;
+    g_toldConsole = false;
+    g_toldHost = false;
+    g_kickTime = -1.0f;
+    ReadMap();
+}
+
+void BotBrain_Frame() {
+    CatchUp();
+    if (!PlaysBbot() || UTIL_BotsInGame() == 0 || BotsLeave() || LearnsMap()
+        || (g_model != nullptr && g_worldHasMap)) {
+        return;
+    }
+
+    // bbot does not turn into ZBot. The learner goes too when its work came to nothing,
+    // and no other one comes.
+    g_learned = true;
+    BotBrain_KickBots();
+    TellWhyNot(WhyNot());
+}
+
+bool BotBrain_BotMayJoin(bool byHand) {
+    CatchUp();
+    // Those just kicked are still counted.
+    if (BotsLeave() && UTIL_BotsInGame() > 0) {
+        return false;
+    }
+
+    if (cse::bbot::MayJoin(JoinFacts()) != cse::bbot::Join::No) {
+        return true;
+    }
+
+    const std::string reason = WhyNot();
+    if (byHand && reason.empty()) {
+        CONSOLE_ECHO("bot_type bbot: no bot joins while one learns the map\n");
+    } else if (!reason.empty() && (byHand || cv_bot_quota.value > 0.0f)) {
+        // Whoever asks gets an answer each time.
+        g_toldConsole = g_toldConsole && !byHand;
+        TellWhyNot(reason);
+    }
+
+    return false;
+}
+
+bool BotBrain_RoundRestart() {
+    // The game would wait for ever for a learner that left.
+    if (LearnsMap()) {
+        return false;
+    }
+
+    return g_type.RoundStart(WantedType(), UTIL_BotsInGame() > 0);
+}
+
+void BotBrain_KickBots() {
+    for (int index = 1; index <= gpGlobals->maxClients; index++) {
+        CBasePlayer *player = UTIL_PlayerByIndex(index);
+        if (!UTIL_IsValidPlayer(player) || !player->IsBot() || FStrEq(STRING(player->pev->netname), "")) {
+            continue;
+        }
+
+        // Not bot_kick, which takes the bots off bot_quota.
+        constexpr std::size_t MaxCommandLength = 128;
+        char command[MaxCommandLength];
+        std::snprintf(command, sizeof(command), "kick \"%s\"\n", STRING(player->pev->netname));
+        SERVER_COMMAND(command);
+    }
+
+    // One that learned the map goes too, and the game must not wait for it.
+    if (TheCSBots() != nullptr) {
+        TheCSBots()->ClearLearningMapFlag();
+    }
+
+    g_kickTime = gpGlobals->time;
+}
+
+void BotBrain_MapLearned() {
+    g_learned = true;
+    g_readAgain = true;
+}
+
+bool BotBrain_EasiestProfiles() {
+    return PlaysBbot();
 }
 
 void BotBrain_ServerDeactivate() {
@@ -3208,6 +3548,7 @@ void BotBrain_ServerDeactivate() {
     bb_world_destroy(g_world);
     g_world = nullptr;
     g_worldHasMap = false;
+    g_onlyNavMissing = false;
     bb_model_destroy(g_model);
     g_model = nullptr;
     g_modelPath.clear();
@@ -3225,7 +3566,7 @@ void BotBrain_ServerDeactivate() {
 // where a player's client sends a command every 10 ms, and its decisions,
 // due every DecisionSeconds, came every 40 ms rather than every 31.25.
 bool BotBrain_SetsCommandRate(CBot *bot) {
-    if (static_cast<int>(cv_bot_brain.value) != BotBrainLearned || g_world == nullptr) {
+    if (BrainMode() != BotBrainLearned || g_world == nullptr) {
         return false;
     }
 
@@ -3269,8 +3610,41 @@ bool BotBrain_CommandDue(CBot *bot) {
     return true;
 }
 
+namespace {
+
+// Whether bot_stop, bot_zombie or bot_freeze keeps the bots where they are. ZBot obeys them
+// by itself, which does not stop its learned bots.
+bool HeldBySettings() {
+    return PlaysBbot() && (cv_bot_stop.value != 0.0f || cv_bot_zombie.value != 0.0f || cv_bot_freeze.value != 0.0f);
+}
+
+// Has the bot press nothing and look where it looked.
+void StandStill(BrainSlot &slot, CBot *bot, usercmd_t &cmd) {
+    if (slot.hasView) {
+        cmd.viewangles = slot.view;
+    }
+
+    cmd.forwardmove = 0.0f;
+    cmd.sidemove = 0.0f;
+    cmd.upmove = 0.0f;
+    cmd.buttons = 0;
+    cmd.impulse = 0;
+    slot.view = cmd.viewangles;
+    slot.hasView = bot->IsAlive();
+    slot.watching = false;
+    // The rules for a bot that stands start afresh once it may move.
+    slot.blocked = false;
+    slot.stalled = false;
+    slot.zbotMoves = false;
+    HoldStallClock(slot);
+    // ZBot's look updates turned it, and the player model follows it.
+    bot->pev->v_angle = cmd.viewangles;
+}
+
+} // namespace
+
 void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
-    const int mode = static_cast<int>(cv_bot_brain.value);
+    const int mode = BrainMode();
     if ((mode != BotBrainPassThrough && mode != BotBrainLearned) || g_world == nullptr) {
         return;
     }
@@ -3280,10 +3654,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         return;
     }
 
-    if (g_modelPath != CVarString(cv_bot_brain_model) || g_modelTPath != CVarString(cv_bot_brain_model_t)) {
-        LoadModel();
-    }
-
+    LoadRenamedModels();
     if (g_rolloutPrefix != CVarString(cv_bot_brain_rollout)) {
         OpenRecorder();
     }
@@ -3293,8 +3664,13 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     }
 
     BrainSlot &slot = g_slots[botIndex];
-    bb_bot *brain = SlotBrain(slot, bot->GetID(), mode, ModelOf(bot->m_iTeam));
+    bb_bot *brain = SlotBrain(slot, bot, mode, ModelOf(bot->m_iTeam));
     if (brain == nullptr) {
+        // It learns the map or is about to be kicked, and is no ZBot meanwhile.
+        if (PlaysBbot()) {
+            StandStill(slot, bot, cmd);
+        }
+
         return;
     }
 
@@ -3389,6 +3765,11 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         BotBrainNav_Update(g_world, players.data(), playerCount);
     }
 
+    if (HeldBySettings()) {
+        StandStill(slot, bot, cmd);
+        return;
+    }
+
     if (learned && bot->IsAlive()) {
         // Every Counter-Strike bot is a CCSBot.
         CCSBot *csBot = static_cast<CCSBot *>(bot);
@@ -3429,6 +3810,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         return;
     }
 
+    slot.mayStartWatch = slot.reaction <= 0.0f || bb_bot_decisions(brain) != decisions;
     const usercmd_t zbotCommand = cmd;
     const byte zbotMsec = msec;
     ApplyBrainCommand(command, cmd, msec);
