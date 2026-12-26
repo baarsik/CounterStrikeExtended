@@ -692,6 +692,7 @@ static void ResampleSfxFiltered(sfx_t *sfx, sfxcache_t *sc, const cse::sound::Re
                                 int inwidth, const byte *data, int datasize) {
     constexpr int UnsignedPcmBias = 128;
     constexpr int NarrowPcmShift = 8;
+    constexpr int NarrowPcmScale = 1 << NarrowPcmShift;
     constexpr int NarrowPcmRounding = 1 << (NarrowPcmShift - 1);
     const int outcount = ResampledSampleCount(sc->length, sc->loopstart, plan.stepScale);
     if (outcount < 0) {
@@ -713,7 +714,7 @@ static void ResampleSfxFiltered(sfx_t *sfx, sfxcache_t *sc, const cse::sound::Re
             std::memcpy(&wide, data + static_cast<std::size_t>(index) * PcmWideBytes, sizeof(wide));
             input[index] = static_cast<float>(LittleShort(wide));
         } else {
-            input[index] = static_cast<float>((static_cast<int>(data[index]) - UnsignedPcmBias) << NarrowPcmShift);
+            input[index] = static_cast<float>((static_cast<int>(data[index]) - UnsignedPcmBias) * NarrowPcmScale);
         }
     }
 

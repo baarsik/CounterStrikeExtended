@@ -302,7 +302,9 @@ inline int ChannelEndFor(int time, int pos, int length, int cacheRate, int mixRa
     if (mixRate <= 0 || cacheRate <= mixRate) {
         return time + length - pos;
     }
-    const long long remaining = static_cast<long long>((std::max)(length - pos, 0)) * mixRate / cacheRate;
+    long long remaining = static_cast<long long>((std::max)(length - pos, 0)) * mixRate / cacheRate;
+    // A loop of the last sample alone is shorter than a tick, and an end that is not later restarts it forever too.
+    remaining = (std::max)(remaining, 1LL);
     return ChannelEndAt(time + static_cast<int>(remaining), cacheRate, length, mixRate);
 }
 
