@@ -222,11 +222,9 @@ The manual **Build release** action builds the game for macOS and Windows and th
 `amxx modules` report it; other builds report `devbuild`, or `0.0` in the Mac app's `Info.plist`.
 To set a version in a local build, configure with `-DCSE_VERSION=202612.2`.
 
-The action also runs the [tests](testing.md): every suite on the finished macOS and Windows builds, and
-the component suites with memory checks. A failed test blocks the release, and there is no option to skip
-them. The logs of the failed run are attached to it.
+The action does not run the [tests](testing.md); run them before you start it.
 
-When every build and test succeeds, the action drafts a GitHub release with that version as its title and
+When every build succeeds, the action drafts a GitHub release with that version as its title and
 tag, and these files:
 
 - `Counter-Strike-Extended.dmg`

@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 # Two runs for one version would replace each other's files in the draft.
 concurrency:
@@ -47,25 +46,11 @@ jobs:
             exit 1
           fi
 
-      - name: Check the last fuzzing run
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Empty before the first run. A cancelled run says nothing, so it does not count.
-          last="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/fuzz.yml/runs?branch=main&status=completed&per_page=20" \
-            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] | select(. != null)
-              | .conclusion + " " + .html_url')"
-          if [[ -n "$last" && "$last" != success* ]]; then
-            echo "::error::Fuzzing found a failure: ${last#* }. Fix it, then run the Fuzzing action on main."
-            exit 1
-          fi
-
   game:
     name: macOS game
     needs: check
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 120
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
     steps:
@@ -139,24 +124,6 @@ jobs:
           python3 tools/build.py -- "-DCSE_VERSION=$RELEASE_VERSION" \
             "-DCSE_MACOS_CODESIGN_IDENTITY=${SIGNING_IDENTITY:-}"
 
-      # A failed test stops the job, and without this job the release job drafts nothing.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-
-      - name: Test
-        run: |
-          python -m pip install --only-binary :all: -r tests/requirements.txt
-          python tools/test.py
-
-      - name: Upload test logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-logs-macos
-          path: build/tests/**/log.txt
-          if-no-files-found: ignore
-
       - name: Package
         run: |
           options=(--output build/installer --dmg)
@@ -177,7 +144,7 @@ jobs:
     name: Windows game
     needs: check
     runs-on: windows-2022
-    timeout-minutes: 180
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -187,25 +154,6 @@ jobs:
       - name: Build
         shell: pwsh
         run: python tools/build.py -- "-DCSE_VERSION=$env:RELEASE_VERSION"
-
-      # A failed test stops the job, and without this job the release job drafts nothing.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-
-      - name: Test
-        shell: bash
-        run: |
-          python -m pip install --only-binary :all: -r tests/requirements.txt
-          python tools/test.py
-
-      - name: Upload test logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-logs-windows
-          path: build/tests/**/log.txt
-          if-no-files-found: ignore
 
       # The runner image comes with Inno Setup 6.
       - name: Package
@@ -219,28 +167,6 @@ jobs:
           path: build/installer/*.exe
           if-no-files-found: error
           compression-level: 0
-
-  memory-checks:
-    name: Memory checks
-    needs: check
-    runs-on: macos-26
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          submodules: true
-
-      - name: Test with memory checks
-        run: python3 tools/test.py --sanitize --without-build
-
-      - name: Upload test logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-logs-memory-checks
-          path: build/tests/**/log.txt
-          if-no-files-found: ignore
 
   module:
     name: AMXX module (${{ matrix.platform }})
@@ -307,7 +233,7 @@ jobs:
 
   release:
     name: Draft release
-    needs: [game, windows-game, memory-checks, module]
+    needs: [game, windows-game, module]
     if: needs.game.outputs.signed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

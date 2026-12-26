@@ -542,17 +542,6 @@ def summary_lines(results):
             yield f"FAILED {result.name}: {result.detail.splitlines()[0]}"
 
 
-def write_github_summary(results):
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not path:
-        return
-    with open(path, "a", encoding="utf-8") as stream:
-        stream.writelines(f"- {line}\n" for line in summary_lines(results))
-        stream.write("\n<details><summary>Excluded suites</summary>\n\n")
-        stream.writelines(f"- `{result.name}`: {result.detail}\n" for result in results if result.state == "excluded")
-        stream.write("\n</details>\n")
-
-
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -608,7 +597,6 @@ def main():
     print()
     print("\n".join(summary_lines(results)))
     print(f"Logs: {settings.output}")
-    write_github_summary(results)
     return 1 if any(result.state == "failed" for result in results) else 0
 
 

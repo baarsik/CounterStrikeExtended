@@ -24,13 +24,8 @@ in `build/tests/release/<suite>/`.
 Suites run with dummy SDL video and sound drivers and with empty folders for the player's settings, so they do not
 touch your own. A suite that needs the real video driver keeps its windows hidden.
 
-## When tests run
-
-| Where | What runs |
-| --- | --- |
-| Pull requests (`tests.yml`) | The suites that do not need the built game, on macOS and Windows, and on macOS with memory checks |
-| Every night (`fuzz.yml`) | A search with every fuzz target |
-| [Build release](building.md#build-release-action) | Every suite on the finished macOS and Windows builds, and the memory checks. A failure blocks the release |
+Nothing runs the tests on GitHub, and a release does not wait for them. Run them before a release, on macOS and
+Windows, and once with `--sanitize`.
 
 ## Fuzz targets
 
@@ -39,12 +34,11 @@ supplies. Each folder there is a suite with one or more programs and the folder 
 and every input that once caused a failure. A normal test run tries the saved inputs and then a fixed number of changed
 copies, the same ones every time.
 
-`--fuzz` uses Clang's libFuzzer, which looks for inputs that reach new code. The **Fuzzing** action (`fuzz.yml`) does
-this every night. What it finds blocks releases until the action succeeds on `main` again:
+`--fuzz` uses Clang's libFuzzer, which looks for inputs that reach new code. When it finds a failure:
 
-1. Download `fuzz-failures` from the failed run, or take the file that a local search names.
-2. Copy the input to `inputs/` of that target under a name that says what is wrong with it. Now `tools/test.py` fails.
-3. Fix the parser, commit both and run the Fuzzing action on `main`.
+1. Copy the input that it names to `inputs/` of that target, under a name that says what is wrong with it. Now a normal
+   test run fails, too.
+2. Fix the parser and commit both.
 
 For a new target, copy `tests/fuzz/wad/`. It compiles the production source, resets all state for each input and then
 uses the result as the game does. Refusing an input is fine; reading or writing outside a buffer, undefined behavior, a

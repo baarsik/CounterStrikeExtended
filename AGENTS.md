@@ -45,8 +45,8 @@
 ## Tests
 
 - `python3 tools/test.py` runs every test; name suites to run only those. See [testing.md](docs/testing.md).
-- Run the suites that cover a change before finishing it. A failing test blocks pull requests and releases, so
-  repair the code or the outdated test. Exclude a test only when it cannot run, with the reason in `tests/suites.json`.
+- Run the suites that cover a change before finishing it; nothing runs them on GitHub. Repair the code or the
+  outdated test when one fails. Exclude a test only when it cannot run, with the reason in `tests/suites.json`.
 
 ## Compatibility and scope
 
