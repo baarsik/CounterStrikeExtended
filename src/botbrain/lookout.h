@@ -62,6 +62,11 @@ struct ThreatWatchInput {
     float maxDegrees = 180.0f;
 };
 
+// Whether an enemy of team's could be standing with its head at head, seconds
+// after the round's fighting started, having run there from its spawn. True
+// where that cannot be told: before the start, or without a spawn or a way.
+bool EnemyCanHaveReached(const World &world, int team, const Vec3 &head, float seconds);
+
 // The threat place of the bot's area to watch, as players do: the one
 // nearest its crosshair, a place in its line of sight counting as nearer,
 // among those an enemy could be at and within maxDegrees of the crosshair.

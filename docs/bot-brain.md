@@ -817,8 +817,8 @@ notes where a player of its team fires and where one dies, and for 4 s sends
 the two nearest of its bots within 1200 units (and 250 units of height) that
 are not fighting themselves there, each to the nearest place it is wanted,
 and none already within 200 units (`bb_coordinator_support`). The adapter
-leads a bot sent there before the coordinator's plan, its lookout on the
-enemy its team called; ZBot keeps its way to the region. Before it,
+leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
+its lookout on the enemy its team called; ZBot keeps its way to the region. Before it,
 terrorists won 22 of 28 rounds of learned bots on de_dust2, nearly all by
 killing every counter-terrorist; with it (and the lookout, and in 27 of them
 hurrying), 22 of 43.
@@ -987,8 +987,13 @@ The adapter keeps some of ZBot's judgement over the policy:
   - once a round, after 5 s with no enemy in sight where enemies show up
     once a minute or more, ahead at a threat place holding a quarter or
     more of the first sightings there, 350 to 1300 units away, that no
-    teammate threw at in the last 15 s: a flash bursting at its heads'
-    height, as above, or else an explosive at their bodies'.
+    teammate threw at in the last 15 s and an enemy can have run to from
+    its spawn by then (260 units/s, less 2 s of slack, as for the places a bot
+    [looks at](#learned-policy)): a flash bursting at its heads'
+    height, as above, or else an explosive at their bodies'. Without that last
+    condition, 61 per cent of such plans came in a round's first 10 s, and in 64
+    per cent of the throws the nearest enemy was over 1500 units from where
+    the grenade burst.
 
   The throw is the view whose flight, simulated with the game's throw speed,
   gravity, bounces and hops along the floor, bursts nearest the spot: a sweep
@@ -1137,7 +1142,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   bot runs in, the adapter tells the world where all players are. While a bot waits
   for its turn its route has it, before the policy, the bomb's fetcher and planned
   throws: it stands at its place, steps around teammates on the way there, looks
-  around with the lookout and does not hurry. A bot that plants, defuses or runs
+  around (with the lookout if that is on) and does not hurry. A bot that plants, defuses or runs
   from the bomb waits for nobody. One that ZBot runs outright does not ask for a
   turn.
 - **Lifts.** With `bot_brain_nav_ride 1` learned bots take the lifts of cs_siege's
@@ -1157,7 +1162,15 @@ The adapter keeps some of ZBot's judgement over the policy:
   across its edge for a moment.
 - **Angles.** Players moving through places nobody has cleared keep their
   crosshair where enemies would show up; the policy, left to itself, looked
-  at walls. With `bot_brain_lookout 1` (the default) a bot that has seen no
+  at walls. A rule turned it from them, until self-play had taught it better:
+  now the rule makes the view twitch, one way and back several times
+  within a second. Counting swings over 5° on foot with no enemy near, bots changed
+  direction four times or more within a second 9.3 times in ten minutes with the rule and 3.8
+  without (public players 3.9, professionals 1.8; de_dust2 and de_inferno), mostly since
+  the rule cut into a turn of the policy's or turned back its own. Without it bots
+  looked no farther from enemies they first saw: over 90° off in 3.7 per cent of 672
+  sights rather than 7.1 of 550. So `bot_brain_lookout` is 0 by default.
+  With `bot_brain_lookout 1` a bot that has seen no
   enemy for a second, is not blinded, does not fight, climb or throw, has no knife out and
   looks at a wall within 250 units turns toward the point its route's lookout
   (`bb_route_lookout`) picks, from where it last looked, at eight times the
@@ -1441,6 +1454,25 @@ for movement and 0.61 to 0.86 for everything. Bots that all play by one policy
 are probably like one person in this, so a score in that range does not show by
 itself that they move unlike people. Compare scores with each other, on one
 list.
+
+#### What gives them away
+
+The detector tells how well bots can be told from people, not by what, and
+hardly notices some habits that a spectator sees at once.
+`tools/botbrain_tells.py` counts those in the same play records: a view that
+swings back and forth several times within a second, movement keys let go and
+pressed again at once, standing by when an enemy was last seen, walking
+backwards, how far off the crosshair enemies come into sight, and firing at
+long range:
+
+```sh
+python3 tools/botbrain_tells.py --people people.json ~/BotBrainData/measure/new ~/BotBrainData/measure/old
+```
+
+Each folder of games is a column beside the professional and the public players
+of the same maps, with the range that eight in ten people lie in. A few people
+turn their view restlessly all the time, so their mean of `view bursts` is far
+above most of them: look at the range as well.
 
 ### Measuring bots
 
@@ -2048,7 +2080,8 @@ Each frame record is followed by its player records.
 
 [`features.h`](../src/botbrain/features.h) defines what a learned policy sees
 and does; training data and live bots use the same code. A bot decides every
-`DecisionSeconds` (1/32 s) and holds its decision in between.
+`DecisionSeconds` (1/32 s) and holds its decision in between, but for the glide of
+its [turns](#learned-policy).
 
 An `Observer` turns a snapshot into 434 features, each rounded to half
 precision, in this order:
@@ -2161,7 +2194,7 @@ each place an f32 share (0 for an empty place) and the f32 x, y and z of its
 point. Files for another map CRC or area count, of the wrong size, or holding
 shares outside 0 to 1 or values that are not finite are refused.
 
-An **action** is a yaw and pitch rate (degrees per second) held until the next
+An **action** is a yaw and pitch rate (degrees per second) for the time until the next
 decision, the forward and side keys (back, none, forward), walk, and six
 buttons (attack, attack2, jump, duck, reload, use). For training, rates are
 classified into 37 bins whose edges grow from 2 to 2400 °/s; `CommandFor`
@@ -2615,10 +2648,16 @@ it continues the walks it started, and a bot shown only the walks it carried
 out seldom started one. Simulated on recordings of de_dust2 bots, they walked
 14 per cent of their moving time (players 16).
 Until the next decision
-every command turns the view by the rates over the server time since the bot's
+every command turns the view over the server time since the bot's
 last command (the fallback command's `msec` for the first one, which is
 rounded down to whole milliseconds), from the view angles in the snapshot, and
-holds the keys and buttons. Movement keys are sent as move values and as key
+holds the keys and buttons. With an enemy in sight it turns at the decision's rates. With none
+its speed goes evenly from the one the view had to those rates within `DecisionSeconds` and
+then stays there (`TurnGlide`): a view whose speed jumps at every decision looks rough. How far
+the speed jumped from one step to the next within a turn on foot fell from 0.17 of the turn's speed to 0.16
+(0.12 for one player recorded at 180 frames a second), and turns over 30° made in one sweep rose from 75 to 80
+per cent (82). A bot's first decision, one after the host turned the view itself
+(`bb_bot_overrule` with `BB_PART_VIEW`) and one after a pause have no speed to go from. Movement keys are sent as move values and as key
 bits, since ladders, trains and pushables read only the bits; the bits follow the
 values when a route, ZBot or a step around a teammate changes the movement. Dead bots and bots off the teams run the fallback command and
 start afresh when they live again. Each bot draws from its own generator,
@@ -2847,7 +2886,8 @@ Equal files say nothing about:
   executes, bomb and hostage roles, retakes;
 - what the replay never calls: `bb_world_new_round`, `bb_world_set_players`,
   `bb_world_set_brushes`, `bb_route_push` and `bb_route_rest_lookout`, and with them
-  turns on ladders, breakables, lifts and blocked ways. It loads no learned ways,
+  turns on ladders, breakables, lifts and blocked ways; nor `bb_bot_overrule`, after which
+  a view the host turned does not glide on. It loads no learned ways,
   and asks for a lookout point in every frame, where a server asks seldom;
 - the bot's own view: a server shows the bot the view its last command left it
   with, the replay the recorder's;

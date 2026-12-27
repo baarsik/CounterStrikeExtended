@@ -501,7 +501,9 @@ bool PlanForHiddenEnemy(CCSBot *bot, GrenadeSlot &slot) {
 // bots held one 0.5 per cent of the time away from fights, against players'
 // 10. A bot that has seen no enemy for a while throws once a round at the
 // likeliest place enemies are first seen from where it stands, a flash if
-// it has one, unless a teammate threw there lately.
+// it has one, unless a teammate threw there lately or no enemy can have run
+// there yet: before that was asked, three throws in five came within 10 s of
+// the round's start, mostly with the nearest enemy over 1500 units from them.
 bool PlanEntry(CCSBot *bot, GrenadeSlot &slot, const bb_world *world) {
     // First sightings per minute where the bot stands: players began to
     // hold such grenades where the median was 1.4.
@@ -537,6 +539,12 @@ bool PlanEntry(CCSBot *bot, GrenadeSlot &slot, const bb_world *world) {
         const float distance = (heads - eye).Length();
         if (distance < NearestThrow || distance > FarthestThrow
             || RecentlyNear(g_targets[team], heads, EntrySharedSeconds, SharedTargetDistance)) {
+            continue;
+        }
+
+        // Where enemies show up over a whole round, none may be yet. The bot
+        // asks again, so it may still throw there later in the round.
+        if (bb_world_enemy_can_reach(world, brainTeam, point, gpGlobals->time - roundStart) == 0) {
             continue;
         }
 

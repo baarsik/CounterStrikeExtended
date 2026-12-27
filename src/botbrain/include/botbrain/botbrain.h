@@ -289,6 +289,12 @@ float bb_world_threat_rate(const bb_world *world, int team, bb_vec3 position);
 // without threats for the world's map.
 int bb_world_threat_place(const bb_world *world, int team, bb_vec3 position, int slot, bb_vec3 *out_point,
     float *out_share);
+// Whether an enemy of team's can have run from its spawn to where its head
+// would be at position, round_seconds after the freeze time ended: 0 when none
+// can be there yet, 1 when one can or when that is unknown. The way is measured
+// from position to the spawn: where the way out drops down a ledge the way
+// back is longer, and the answer comes some seconds late (3 on de_nuke).
+int bb_world_enemy_can_reach(const bb_world *world, int team, bb_vec3 position, float round_seconds);
 
 // Models are learned policies, independent of maps. Destroy every bot that
 // uses a model before the model.

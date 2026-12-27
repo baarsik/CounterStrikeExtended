@@ -278,6 +278,15 @@ int bb_world_threat_place(const bb_world *world, int team, bb_vec3 position, int
     return 1;
 }
 
+int bb_world_enemy_can_reach(const bb_world *world, int team, bb_vec3 position, float round_seconds) {
+    const cse::botbrain::Vec3 head = cse::botbrain::ToVec3(position);
+    if (world == nullptr || !std::isfinite(head.x) || !std::isfinite(head.y) || !std::isfinite(head.z)) {
+        return 1;
+    }
+
+    return cse::botbrain::EnemyCanHaveReached(world->world, team, head, round_seconds) ? 1 : 0;
+}
+
 const char *bb_world_map_name(const bb_world *world) {
     if (world == nullptr) {
         return "";

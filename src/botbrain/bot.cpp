@@ -581,7 +581,8 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // With no enemy in sight a player's turning speed rises and falls evenly;
         // bots', new at every decision, jumped half as much again. In a fight it
         // jumped no more than players', and a glide would only hold up the aim.
-        m_glide.Start({ m_action.yawRate, m_action.pitchRate }, !SeesEnemy(m_features));
+        // The view stood still while the bot was asked for no decision.
+        m_glide.Start({ m_action.yawRate, m_action.pitchRate }, onClock && !SeesEnemy(m_features));
         m_decisions++;
     } else if ((self.flags & BB_PLAYER_ALIVE) == 0) {
         Forget();

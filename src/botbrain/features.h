@@ -75,7 +75,8 @@ int RateBin(float rate);
 // The rate range of a bin, for drawing a rate from it.
 void RateBinRange(int bin, float &low, float &high);
 
-// One decision: view rates held until the next decision, the movement keys
+// One decision: the view rates the view comes to by the next decision, at once
+// or gliding (TurnGlide) from those it had, the movement keys
 // and buttons held meanwhile.
 struct Action {
     float yawRate = 0.0f;     // degrees per second, positive to the left

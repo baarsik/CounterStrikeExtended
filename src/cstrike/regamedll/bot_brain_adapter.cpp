@@ -122,7 +122,7 @@ cvar_t cv_bot_brain_nav = { g_botBrainNavCVarName, g_botBrainNavCVarDefault, 0, 
 // the angle their route's lookout picks (bot_brain_nav routes only); 0 leaves
 // their look to the policy.
 char g_botBrainLookoutCVarName[] = "bot_brain_lookout";
-char g_botBrainLookoutCVarDefault[] = "1";
+char g_botBrainLookoutCVarDefault[] = "0";
 cvar_t cv_bot_brain_lookout = { g_botBrainLookoutCVarName, g_botBrainLookoutCVarDefault, 0, 0.0f, nullptr };
 
 // Whether learned bots buy whatever ZBot does; 0 keeps them to the weapons the
@@ -1575,7 +1575,7 @@ uint32_t LookUpFromLadder(BrainSlot &slot, const CCSBot *bot, float seconds, use
 }
 
 // Leads a bot its route has: it looks where the route has it look, or else
-// around, and moves as the route does. It is not stuck where it stands for that.
+// around with bot_brain_lookout, and moves as the route does. It is not stuck where it stands for that.
 // Returns the parts of the command replaced.
 uint32_t HoldToRoute(BrainSlot &slot, CCSBot *bot, const bb_player_state *players, uint32_t count, uint32_t self,
     const bb_coordinator *team, float seconds, usercmd_t &cmd) {

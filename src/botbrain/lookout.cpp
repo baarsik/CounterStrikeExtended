@@ -128,6 +128,17 @@ bool AppearancePoint(const World &world, const Vec3 &eye, const Vec3 &feet, cons
     return Length(point - eye) > 1.0f;
 }
 
+bool EnemyCanHaveReached(const World &world, int team, const Vec3 &head, float seconds) {
+    const Goal &spawn = world.GoalAt(team == BB_TEAM_TERRORIST ? GoalCounterTerroristSpawn : GoalTerroristSpawn);
+    if (!(seconds >= 0.0f) || !spawn.present || spawn.paths.Empty()) {
+        return true;
+    }
+
+    const int area = world.AreaFor(head - Vec3(0.0f, 0.0f, StandingEyeHeight));
+    const float reach = area >= 0 ? spawn.paths.Distance(area) : 0.0f;
+    return !std::isfinite(reach) || seconds + ReachSlackSeconds >= reach / FastestRunSpeed;
+}
+
 bool ThreatToWatch(const World &world, const ThreatWatchInput &input, float minShare, Vec3 &point) {
     // A place in sight exposes the bot now, one around a corner once it
     // comes into sight: players hold their crosshair on the second as often
@@ -145,10 +156,7 @@ bool ThreatToWatch(const World &world, const ThreatWatchInput &input, float minS
         return false;
     }
 
-    const int enemySpawn = input.team == BB_TEAM_TERRORIST ? GoalCounterTerroristSpawn : GoalTerroristSpawn;
-    const Goal &spawn = world.GoalAt(enemySpawn);
-    const bool timed = input.roundStart >= 0.0f && input.time >= input.roundStart && spawn.present
-        && !spawn.paths.Empty();
+    const bool timed = input.roundStart >= 0.0f;
     const float elapsed = input.time - input.roundStart;
     const float speed = Length2D(velocity);
     const Vec3 heading = speed > 0.0f ? Vec3(velocity.x / speed, velocity.y / speed, 0.0f) : Vec3();
@@ -167,12 +175,8 @@ bool ThreatToWatch(const World &world, const ThreatWatchInput &input, float minS
             continue;
         }
 
-        if (timed) {
-            const int area = world.AreaFor(head - Vec3(0.0f, 0.0f, StandingEyeHeight));
-            const float reach = area >= 0 ? spawn.paths.Distance(area) : 0.0f;
-            if (std::isfinite(reach) && elapsed + ReachSlackSeconds < reach / FastestRunSpeed) {
-                continue;
-            }
+        if (timed && !EnemyCanHaveReached(world, input.team, head, elapsed)) {
+            continue;
         }
 
         const bool covered = std::any_of(input.teammateEyes.begin(), input.teammateEyes.end(), [&](const Vec3 &mate) {

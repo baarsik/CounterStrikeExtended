@@ -882,7 +882,38 @@ void TestThreatFiles() {
               &placeShare) == 0);
     CHECK(bb_world_threat_place(threatened, BB_TEAM_CT, players[0].origin, 0, &placePoint, &placeShare) == 0);
     CHECK(bb_world_threat_place(nullptr, BB_TEAM_TERRORIST, players[0].origin, 0, &placePoint, &placeShare) == 0);
+
+    // The terrorists spawn in the west: as a round starts none can be at heads
+    // in the east, though one can in the corridor, and none can say who can be
+    // where without a clock, a world or a place.
+    constexpr float RoundUnderWay = 10.0f;
+    const bb_vec3 east = { 400.0f, 80.0f, 53.0f };
+    const bb_vec3 corridor = { 0.0f, 250.0f, 53.0f };
+    const bb_vec3 nowhere = { std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f };
+    CHECK(bb_world_enemy_can_reach(threatened, BB_TEAM_CT, east, 0.0f) == 0);
+    CHECK(bb_world_enemy_can_reach(threatened, BB_TEAM_CT, east, RoundUnderWay) == 1);
+    CHECK(bb_world_enemy_can_reach(threatened, BB_TEAM_CT, corridor, 0.0f) == 1);
+    CHECK(bb_world_enemy_can_reach(threatened, BB_TEAM_CT, east, -1.0f) == 1);
+    CHECK(bb_world_enemy_can_reach(threatened, BB_TEAM_CT, nowhere, 0.0f) == 1);
+    CHECK(bb_world_enemy_can_reach(nullptr, BB_TEAM_CT, east, 0.0f) == 1);
     bb_world_destroy(threatened);
+
+    // With the terrorists' spawn in the east only the counter-terrorists, from
+    // the west, need time to be there.
+    const std::vector<std::uint8_t> apart =
+        RoomMap(NodeLinks::Tree, "{\n\"classname\" \"info_player_deathmatch\"\n\"origin\" \"400 50 36\"\n}\n");
+    const std::vector<std::uint8_t> apartNav = NavFile(TestAreas, static_cast<std::uint32_t>(apart.size()));
+    bb_world_desc apartDesc {};
+    apartDesc.map_name = "room";
+    apartDesc.bsp_data = apart.data();
+    apartDesc.bsp_size = static_cast<std::uint32_t>(apart.size());
+    apartDesc.nav_data = apartNav.data();
+    apartDesc.nav_size = static_cast<std::uint32_t>(apartNav.size());
+    bb_world *opposed = nullptr;
+    CHECK(bb_world_create(&apartDesc, &opposed) == BB_OK);
+    CHECK(bb_world_enemy_can_reach(opposed, BB_TEAM_CT, east, 0.0f) == 1);
+    CHECK(bb_world_enemy_can_reach(opposed, BB_TEAM_TERRORIST, east, 0.0f) == 0);
+    bb_world_destroy(opposed);
 }
 
 // A lookout checks the visible place where enemies show up, not the one the
@@ -2012,12 +2043,19 @@ void TestTurnGlide() {
     CHECK(Near(glide.Advance(Part).yaw, Fast));
 }
 
+enum class GlideCase { Quiet, EnemyInSight, ViewReplaced, MovementReplaced, Forgotten, Paused };
+
 // How many commands between decisions turn a bot at another speed than the command before.
-int SpeedChangesBetweenDecisions(bool enemyInSight, bool viewReplaced) {
+int SpeedChangesBetweenDecisions(GlideCase kind) {
     constexpr float Start = 10.0f;
     constexpr float CommandSeconds = 0.01f;
     constexpr int Commands = 400;
     constexpr float SameSpeed = 1.0f;
+    // A paused bot is asked for the commands of one decision at a time, and one
+    // that is made to forget keeps no decision for longer.
+    constexpr int CommandsAtATime = 3;
+    constexpr float PauseSeconds = 0.1f;
+    const bool paused = kind == GlideCase::Paused;
     const std::vector<std::uint8_t> modelFile = EvenTurnModel();
     bb_model *model = nullptr;
     CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
@@ -2031,25 +2069,31 @@ int SpeedChangesBetweenDecisions(bool enemyInSight, bool viewReplaced) {
     std::vector<bb_player_state> players = {
         Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND),
     };
-    if (enemyInSight) {
+    if (kind == GlideCase::EnemyInSight) {
         players.push_back(Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
     }
 
     int changes = 0;
     float lastSpeed = 0.0f;
     for (int index = 0; index < Commands; index++) {
-        bb_snapshot snapshot = Snapshot(Start + static_cast<float>(index) * CommandSeconds, players);
+        const float pauses = paused ? static_cast<float>(index / CommandsAtATime) * PauseSeconds : 0.0f;
+        bb_snapshot snapshot = Snapshot(Start + static_cast<float>(index) * CommandSeconds + pauses, players);
         snapshot.fallback.msec = 10;
         bb_command command {};
         const std::uint32_t before = bb_bot_decisions(bot);
         CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
         const float speed =
             std::remainder(command.view_angles.y - players[0].view_angles.y, 360.0f) / CommandSeconds;
-        const bool decided = bb_bot_decisions(bot) != before;
+        // The first command after a pause spans it.
+        const bool decided = bb_bot_decisions(bot) != before || (paused && index % CommandsAtATime < 2);
         changes += !decided && std::fabs(speed - lastSpeed) > SameSpeed ? 1 : 0;
         lastSpeed = speed;
-        if (viewReplaced) {
+        if (kind == GlideCase::ViewReplaced) {
             bb_bot_overrule(bot, BB_PART_VIEW);
+        } else if (kind == GlideCase::MovementReplaced) {
+            bb_bot_overrule(bot, BB_PART_MOVE);
+        } else if (kind == GlideCase::Forgotten && index % CommandsAtATime == CommandsAtATime - 1) {
+            bb_bot_forget(bot);
         }
     }
 
@@ -2060,12 +2104,16 @@ int SpeedChangesBetweenDecisions(bool enemyInSight, bool viewReplaced) {
 }
 
 // With no enemy in sight a bot's view glides from one decision's speed to the next one's. In a
-// fight, and after the host turned the view itself, each decision's own speed counts at once.
+// fight, after the host turned the view itself, as it starts afresh and after a pause, in which
+// the view stood still, each decision's own speed counts at once.
 void TestGlidingView() {
     constexpr int Many = 100;
-    CHECK(SpeedChangesBetweenDecisions(false, false) > Many);
-    CHECK(SpeedChangesBetweenDecisions(true, false) == 0);
-    CHECK(SpeedChangesBetweenDecisions(false, true) == 0);
+    CHECK(SpeedChangesBetweenDecisions(GlideCase::Quiet) > Many);
+    CHECK(SpeedChangesBetweenDecisions(GlideCase::EnemyInSight) == 0);
+    CHECK(SpeedChangesBetweenDecisions(GlideCase::MovementReplaced) > Many);
+    CHECK(SpeedChangesBetweenDecisions(GlideCase::ViewReplaced) == 0);
+    CHECK(SpeedChangesBetweenDecisions(GlideCase::Forgotten) == 0);
+    CHECK(SpeedChangesBetweenDecisions(GlideCase::Paused) == 0);
 }
 
 // The constant model but for its yaw: like the shipped policy it turns toward the first enemy,
