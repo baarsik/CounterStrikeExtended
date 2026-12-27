@@ -20,6 +20,8 @@ DECISIONS, PLACE_DECISIONS, SECONDS, HIDDEN = 40, 24, 1.0 / 32.0, 8
 INTENT_OFFSET = intent.INTENT_KNOWN - 1
 # Unlike a file of version 1 in every setting, so that leaving any out shows.
 SETTINGS = intent.Settings(temperature=0.6, spread=0.4, expect=2.5, near_yaw=4.0, near_pitch=6.0, pull=9.0, draws=5)
+# The chance that an enemy comes from which on the second network counts in full, in files that tell it.
+SURE = 1.0
 # The parabola of a turn's time, then the edges between the tenths of turns about it.
 LAW = (0.02, 0.25, -3.0, *(0.1 * (edge - 4) for edge in range(9)))
 # Those that go to one place: with enough draws and pull to get there, and away from it again.
@@ -55,8 +57,9 @@ class Random:
                          for _ in range(count)])
 
 
-def made_up_file(random, version):
-    """As MadeUpFile in intent_tests.cpp."""
+def made_up_file(random, version, chance=False, mapless=False):
+    """As MadeUpFile in intent_tests.cpp; with a chance the second network tells how likely an enemy comes at all, and
+    mapless it has none of the sights of version 4."""
     def values(count, scale, middle=0.0):
         return ((random.random(count).astype(np.float32) - np.float32(0.5)) * np.float32(scale)
                 + np.float32(middle)).astype('<f4')
@@ -65,7 +68,9 @@ def made_up_file(random, version):
                                       intent.TURN_BINS)
     data += np.array(LAW, '<f4').tobytes()
     if version > 1:
-        data += np.array([getattr(SETTINGS, name) for name in intent.FILE_SETTINGS], '<f4').tobytes()
+        names = intent.FILE_SETTINGS if version >= intent.SURE_VERSION else intent.OLD_FILE_SETTINGS
+        settings = SETTINGS._replace(sure=SURE if chance else 0.0)
+        data += np.array([getattr(settings, name) for name in names], '<f4').tobytes()
 
     def network(inputs, outputs, stays_short=0.0):
         made = values(inputs, 0.2).tobytes() + values(inputs, 1.0, 1.0).tobytes()
@@ -77,13 +82,16 @@ def made_up_file(random, version):
         bias[-1] += np.float32(stays_short)
         return made + bias.tobytes()
 
-    for _ in range(2):
-        data += network(intent.INPUTS, intent.OUTPUTS, 3.0)
+    # Where the chance is asked for, an enemy comes only now and then, so that it shows.
+    for stays_short in (3.0, 0.0 if chance else 3.0):
+        data += network(intent.INPUTS, intent.OUTPUTS, stays_short)
     if version > 2:
         data += network(hands.INPUTS, hands.BINS) + network(hands.INPUTS + hands.BINS, hands.BINS)
-    if version > 3:
-        data += struct.pack('<6f', *SIGHT_SETTINGS) + network(intent.INPUTS + sights.INPUTS, sights.BINS)
-        data += struct.pack('<2I', 1, ROOM_CRC)
+    if version > 3 and mapless:
+        data += struct.pack('<I', 0)
+    elif version > 3:
+        data += struct.pack('<I6f', 1, *SIGHT_SETTINGS) + network(intent.INPUTS + sights.INPUTS, sights.BINS)
+        data += struct.pack('<I', ROOM_CRC)
         for _ in range(sights.TEAMS):
             data += struct.pack('<I', SIGHT_POINTS)
             for _ in range(SIGHT_POINTS):
@@ -118,12 +126,12 @@ def sight_place(step):
     return step % 2, origin, origin + (0.0, 0.0, 17.0), velocity
 
 
-def read_sights():
+def read_sights(chance=False):
     """The made-up file with sights, what tells them, and the random numbers after it."""
     random = Random(1)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'table.bbintent'
-        path.write_bytes(made_up_file(random, 4))
+        path.write_bytes(made_up_file(random, 4, chance))
         read = intent.read_intent(path)
     return read, sights.Seer(read.watch.maps[0], Room), random
 
@@ -143,9 +151,9 @@ def told_sights():
     return rows
 
 
-def decide_with_sights():
+def decide_with_sights(chance=False):
     """The looks of the made-up file with sights on that way."""
-    read, seer, random = read_sights()
+    read, seer, random = read_sights(chance)
     base = random.random(intent.bt.FEATURE_COUNT)
     known = [seer.tell(*sight_place(step)) for step in range(DECISIONS)]
     return go(read.looker, read.expecter, read.settings, DECISIONS, lambda step: made_up_features(base, step),
@@ -189,12 +197,12 @@ def go(looker, expecter, settings, decisions, features_at, watch=None, known=Non
     return rows, outputs
 
 
-def decide(version):
+def decide(version, chance=False, mapless=False):
     """The looks of a made-up file of this version, and the outputs at the last decision."""
     random = Random(1)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'table.bbintent'
-        path.write_bytes(made_up_file(random, version))
+        path.write_bytes(made_up_file(random, version, chance, mapless))
         looker, expecter, settings, *_ = intent.read_intent(path)
     base = random.random(intent.bt.FEATURE_COUNT)
     return go(looker, expecter, settings, DECISIONS, lambda step: made_up_features(base, step))
@@ -256,6 +264,8 @@ def main():
     for name, version in (('WantedFirstLooks', 1), ('WantedLooks', 2)):
         rows, outputs = decide(version)
         print_looks(name, rows)
+    print('// The same where enemies count by the chance that one comes, from a file without sights.')
+    print_looks('WantedChanceLooks', decide(intent.SURE_VERSION, True, True)[0])
     print('// The same where an enemy is certain to come out at the second enemy out of sight, in a bare direction, and')
     print('// at the first threat place, whose height is not that of the pitch bins.')
     anywhere, at_threat = {intent.OUTPUTS - 1: NEVER}, {22: CERTAIN, intent.OUTPUTS - 1: OFTEN}
@@ -268,6 +278,8 @@ def main():
     print_looks('WantedSights', told_sights())
     print('// The looks of a file with sights on a way through that map, as the others.')
     print_looks('WantedSightLooks', decide_with_sights())
+    print('// The same where enemies count by the chance that one comes.')
+    print_looks('WantedChanceSightLooks', decide_with_sights(True))
     print('// Sums of the yaw and the pitch rates that a hand draws, some draws to a row.')
     print_looks('WantedHandRates', hand_rates())
     for name, values in zip(('LookOutputs', 'EnemyOutputs'), outputs):

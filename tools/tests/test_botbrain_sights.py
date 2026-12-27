@@ -18,7 +18,8 @@ import botbrain_hand as hands  # noqa: E402
 import botbrain_intent as intent  # noqa: E402
 import botbrain_sights as sights  # noqa: E402
 from test_botbrain_angles import bsp_bytes  # noqa: E402
-from test_botbrain_intent import alternating_view, write_game, write_recording  # noqa: E402
+from test_botbrain_intent import AT_ONCE, GAP, NEVER, Fixed, alternating_view, look_outputs  # noqa: E402
+from test_botbrain_intent import write_game, write_recording  # noqa: E402
 from test_botbrain_train import training_bytes  # noqa: E402
 
 np = trainer.np
@@ -219,6 +220,60 @@ class SightsTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I', path.read_bytes(), 8), (3,))
         with self.assertRaises(ValueError):
             intent.write_intent(path, written._replace(hand=None))
+        with self.assertRaises(ValueError):
+            intent.write_intent(path, written._replace(watch=written.watch._replace(maps=[])))
+
+    def test_a_file_may_hold_sights_or_the_chance_of_an_enemy_or_both(self):
+        path = self.directory / 'looks.bbintent'
+        written = self.intent(True)
+        cases = (written.watch, 0.0, 4), (written.watch, 0.25, 4), (None, 0.25, 4), (None, 0.0, 3)
+        for watch, sure, version in cases:
+            settings = written.settings._replace(sure=sure)
+            intent.write_intent(path, written._replace(watch=watch, settings=settings))
+            data, read = path.read_bytes(), intent.read_intent(path)
+            self.assertEqual(struct.unpack_from('<I', data, 8), (version,))
+            self.assertEqual(read.settings.sure, sure)
+            self.assertEqual(read.watch and read.watch.use, watch and watch.use)
+            np.testing.assert_array_equal(read.hand.parts[1][0].biases[-1], written.hand.parts[1][0].biases[-1])
+            # Files of the two versions do not pass for each other.
+            path.write_bytes(data[:8] + struct.pack('<I', 7 - version) + data[12:])
+            with self.assertRaises(ValueError):
+                intent.read_intent(path)
+        handless = written._replace(watch=None, hand=None, settings=written.settings._replace(sure=0.25))
+        with self.assertRaises(ValueError):
+            intent.write_intent(path, handless)
+
+    def test_sights_count_little_while_hardly_any_enemy_comes(self):
+        write_recording(self.directory / 'still.bbtrain', np.zeros(200))
+        tracks = intent.Tracks([trainer.TrainingFile(self.directory / 'still.bbtrain')], 1, np.random.default_rng(1))
+        nothing = np.zeros((1, tracks.length, sights.BINS))
+        tracks.sights = sights.Known(np.zeros((1, tracks.length, sights.INPUTS)), nothing, nothing)
+        # An enemy is certain to come into sight 90 to 95 degrees to the left, if one does.
+        certain = np.zeros(sights.BINS)
+        certain[54] = 40.0
+        watch = intent.Watch(Fixed(certain), lambda inputs: inputs, [], intent.SightUse(patience=0.0, reach=0.0))
+        view = np.zeros(1), np.zeros(1)
+
+        def left(log_rate, logit, tries):
+            """How many looks are left within a decision, and how many of those go there."""
+            looks = intent.Looks(tracks, Fixed(look_outputs(log_rate)), Fixed(look_outputs(logit)),
+                                 intent.Settings(sure=0.1), 0.0, np.random.default_rng(1), watch)
+            count = there = 0
+            for _ in range(tries):
+                looks.elapsed[:], looks.target[:], looks.past[:], looks.followed[:] = 9.0, 0.0, np.nan, -1
+                looks.advance(0, tracks.features[:, 0], looks.rows(0, *view), *view)
+                if looks.elapsed[0] < 1.0:
+                    count += 1
+                    there += 90.0 <= looks.target[0, 0] <= 95.0
+            return count / tries, there / max(count, 1)
+
+        # The chance that one comes: even, a tenth of what counts in full, and none.
+        hardly = np.log(0.01 / 0.99)
+        self.assertAlmostEqual(left(NEVER, 0.0, 800)[0], 1.0 - np.exp(-48.0 * GAP), delta=0.05)
+        self.assertAlmostEqual(left(NEVER, hardly, 800)[0], 1.0 - np.exp(-4.8 * GAP), delta=0.05)
+        self.assertEqual(left(NEVER, -30.0, 800)[0], 0.0)
+        self.assertGreater(left(AT_ONCE, 0.0, 100)[1], 0.9)
+        self.assertLess(left(AT_ONCE, -30.0, 200)[1], 0.1)
 
     def write_people(self, count, bsp, enemy=40.0, first=0, name='room'):
         """Recordings of people on a map, who each meet an enemy in this direction."""
@@ -348,6 +403,15 @@ class SightsTest(unittest.TestCase):
         before = intent.read_intent(model)
         for weights, same in zip(before.looker.network.weights, read.looker.network.weights):
             np.testing.assert_array_equal(weights, same)
+        # The chance of an enemy can be learned for a file with sights, which keeps them.
+        calm = self.directory / 'calm.bbintent'
+        with redirect_stdout(io.StringIO()):
+            intent.main(['chance', '--model', str(output), '--output', str(calm), '--sure', '0.25', '--professionals',
+                         str(self.directory)])
+        after = intent.read_intent(calm)
+        self.assertEqual((after.settings.sure, after.watch.use), (0.25, read.watch.use))
+        np.testing.assert_array_equal(after.watch.network.weights[0], read.watch.network.weights[0])
+        np.testing.assert_array_equal(after.watch.maps[0].counts[0], known.counts[0])
 
 
 if __name__ == '__main__':

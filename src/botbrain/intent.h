@@ -18,15 +18,17 @@ namespace cse::botbrain {
 // anew and so has no look that lasts. A file of looks ("BBINTENT", version 4,
 // from tools/botbrain_intent.py) holds two networks that learned: one from people
 // when a look is left, where the next one goes and how long the turn there
-// takes, the other where an enemy will come into sight; and the HandModel that turns the
-// view there. For the maps it holds a SightMap of, a third network says where an enemy
-// will come into sight, told that map's sights. What follows must do as the class Looks of
-// that tool; docs/bot-brain.md has the layout.
+// takes, the other where an enemy will come into sight and how likely one does at all;
+// and the HandModel that turns the view there. For the maps it holds a SightMap of, a third
+// network says where an enemy will come into sight, told that map's sights. What follows must
+// do as the class Looks of that tool; docs/bot-brain.md has the layout.
 constexpr std::uint32_t IntentFileVersion = 4;
-// Files of version 1, without a LookUse, and those without a hand or sights are read too and give the looks they gave.
+// Files of version 1, without a LookUse, and those without a hand, or without the chance that an enemy comes into
+// sight and sights, are read too and give the looks they gave.
 constexpr std::uint32_t FirstIntentFileVersion = 1;
 constexpr std::uint32_t FirstUseFileVersion = 2;
 constexpr std::uint32_t FirstHandFileVersion = 3;
+constexpr std::uint32_t FirstChanceFileVersion = 4;
 constexpr std::uint32_t FirstSightFileVersion = 4;
 
 // What a look may go to besides a bare direction.
@@ -47,7 +49,9 @@ static_assert(LookEnemy - LookThreat == ThreatPlaceCount);
 // Output layout: logits of where the next look goes (bins of yaw around the
 // view, then every candidate in each of the LookKindCount ways to look at
 // one), of its pitch and of how the turn's time compares to the usual, and the
-// logarithm of the chance a second that the look is left.
+// logarithm of the chance a second that the look is left. In its place the
+// network of enemies gives the logit of the chance that one comes into sight
+// within 3 s; where LookUse::sure is 0 it means nothing there.
 constexpr int LookYawBinCount = 36;
 constexpr int LookKindCount = 3;
 constexpr int LookPlaceCount = LookYawBinCount + LookKindCount * LookCandidateCount;
@@ -56,6 +60,7 @@ constexpr int LookTurnBinCount = 10;
 constexpr int IntentOutputPitch = LookPlaceCount;
 constexpr int IntentOutputTurn = IntentOutputPitch + LookPitchBinCount;
 constexpr int IntentOutputLeave = IntentOutputTurn + LookTurnBinCount;
+constexpr int IntentOutputChance = IntentOutputLeave;
 constexpr int IntentOutputCount = IntentOutputLeave + 1;
 
 // Input layout: the features, the time held in three forms, how long the two
@@ -123,8 +128,16 @@ struct LookUse {
     float pull = 0.0f;
     // One of so many looks is taken.
     int draws = 8;
+    // The chance that an enemy comes into sight at all from which on it counts
+    // in full where, both in where to look and in when to leave; below it in
+    // proportion. 0: always in full. Where was learned from the last seconds
+    // before first sights: before a round, when no enemy comes, bots looked back
+    // and forth between likely places 120 times in 10 minutes, people 28 to 73.
+    float sure = 0.0f;
 };
-constexpr int LookUseCount = 7;
+constexpr int LookUseCount = 8;
+// Files before FirstChanceFileVersion end with the draws.
+constexpr int FirstLookUseCount = 7;
 
 // How looks are drawn on a map whose sights the file holds, six f32 in this order.
 struct SightUse {
@@ -185,7 +198,7 @@ public:
         const LookSettings &settings, Random &random, LookState &state, const Sights *sights = nullptr) const;
 
 private:
-    // Reads what files have from FirstSightFileVersion on; null or what is wrong.
+    // Reads what files have from FirstSightFileVersion on, if only that they know no map; null or what is wrong.
     const char *ReadSights(ValueReader &reader);
     // The chance that an enemy comes into sight in each direction from a view with this yaw, adding up to 1.
     std::array<float, SightBinCount> ExpectSights(const std::array<float, IntentInputCount> &inputs,

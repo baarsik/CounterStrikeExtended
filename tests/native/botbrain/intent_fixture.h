@@ -83,6 +83,10 @@ inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const Inte
             static_cast<float>(use.draws) });
     }
 
+    if (version >= FirstChanceFileVersion) {
+        putFloats({ use.sure });
+    }
+
     const auto putNetwork = [&](const IntentNetwork &network) {
         putFloats(network.mean);
         putFloats(network.scale);
@@ -107,10 +111,14 @@ inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const Inte
         return file;
     }
 
+    putU32(static_cast<std::uint32_t>(sights.maps.size()));
+    if (sights.maps.empty()) {
+        return file;
+    }
+
     const SightUse &with = sights.use;
     putFloats({ with.share, with.patience, with.reach, with.expect, with.pull, static_cast<float>(with.draws) });
     putNetwork(sights.watcher);
-    putU32(static_cast<std::uint32_t>(sights.maps.size()));
     for (const IntentMapSights &map : sights.maps) {
         putU32(map.crc);
         for (const IntentTeamSights &team : map.teams) {

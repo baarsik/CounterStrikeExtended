@@ -158,9 +158,13 @@ decisions of looks that go by it. A step that is about to open a hidden place tu
 is drawn elsewhere once it has lasted a while, and less to what is far off; and a map that the file does not know
 gives the looks of the file without sights. A step into a wall must tell nothing of what is behind it, or only what half
 of the step opens, and over a low wall the same spot must tell a standing player more than one that ducks, whichever
-asks first. A map with a weight below 0 or with a point more than fits is refused. `features_tests` lets a bot on such a
-map look where its file says enemies come into sight. It also walks one toward a corner, with looks that turn the view
-and with looks that rein the policy in: its view must be on a place as that opens to its eye, over a wall that its
+asks first. A map with a weight below 0 or with a point more than fits is refused, as is a file of more than 256 maps.
+Two more tables of the same kind have a file that tells how likely an enemy comes, one without sights and one with; the
+less likely, the fewer looks go where one is expected and the weaker its pull, with sights and without. A file of
+version 4 may hold either or both; one that leaves out the number of its maps, or of version 3 that calls itself 4, is
+refused. `features_tests` lets a bot on a map with sights look where its file says enemies come into sight, and
+elsewhere once it has walked to where they come from there. It also walks one toward a corner, with looks that turn the
+view and with looks that rein the policy in: its view must be on a place as that opens to its eye, over a wall that its
 middle does not see over.
 `features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the

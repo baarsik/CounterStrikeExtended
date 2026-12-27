@@ -268,9 +268,9 @@ class IntentTest(unittest.TestCase):
         header, law = 40, 4 * (3 + intent.TURN_BINS - 1)
         uses = header + law
         path.write_bytes(data[:8] + struct.pack('<I', 1) + data[12:uses]
-                         + data[uses + 4 * len(intent.FILE_SETTINGS):])
+                         + data[uses + 4 * len(intent.OLD_FILE_SETTINGS):])
         check(intent.read_intent(path), intent.FIRST_SETTINGS)
-        for index, name in enumerate(intent.FILE_SETTINGS):
+        for index, name in enumerate(intent.OLD_FILE_SETTINGS):
             for bad in (-1.0, 1e6, float('nan')):
                 path.write_bytes(data[:uses + 4 * index] + struct.pack('<f', bad) + data[uses + 4 * index + 4:])
                 with self.assertRaises(ValueError, msg=name):
@@ -307,6 +307,132 @@ class IntentTest(unittest.TestCase):
             path.write_bytes(damaged)
             with self.assertRaises(ValueError):
                 intent.read_intent(path)
+        # With a chance from which on enemies count in full it is of the version that has a place for it.
+        settings = intent.Settings(sure=0.25)
+        intent.write_intent(path, intent.Intent(*models, settings, hand))
+        self.assertEqual(intent.read_intent(path).settings._replace(temperature=0.7), settings)
+        data = path.read_bytes()
+        self.assertEqual(struct.unpack_from('<I', data, 8), (4,))
+        at = 40 + 4 * (3 + intent.TURN_BINS - 1) + 4 * len(intent.OLD_FILE_SETTINGS)
+        for bad in (-0.1, 1.1, float('nan')):
+            path.write_bytes(data[:at] + struct.pack('<f', bad) + data[at + 4:])
+            with self.assertRaises(ValueError):
+                intent.read_intent(path)
+
+    def test_an_enemy_who_hardly_comes_counts_little(self):
+        tracks = self.still_track()
+        shares = []
+        # The chance that one comes: even, a tenth of what counts in full, and none.
+        for logit in (0.0, np.log(0.01 / 0.99), -30.0):
+            expected = look_outputs(logit, 27)
+            looks = intent.Looks(tracks, Fixed(look_outputs(NEVER)), Fixed(expected), intent.Settings(sure=0.1), 0.0,
+                                 np.random.default_rng(1))
+            count, there = 0, 0
+            for _ in range(4000):
+                looks.elapsed[:], looks.target[:], looks.past[:] = 9.0, 0.0, np.nan
+                looks.followed[:] = -1
+                looks.advance(0, None, looks.rows(0, np.zeros(1), np.zeros(1)), np.zeros(1), np.zeros(1))
+                count += looks.elapsed[0] < 1.0
+            looks.looker = Fixed(look_outputs(AT_ONCE))
+            for _ in range(500):
+                looks.elapsed[:], looks.target[:], looks.past[:] = 9.0, 0.0, np.nan
+                looks.followed[:] = -1
+                looks.advance(0, None, looks.rows(0, np.zeros(1), np.zeros(1)), np.zeros(1), np.zeros(1))
+                there += 90.0 <= looks.target[0, 0] <= 100.0
+            shares.append((count / 4000, there / 500))
+        (sure, sure_there), (hardly, _), (never, never_there) = shares
+        self.assertAlmostEqual(sure, 1.0 - np.exp(-12.0 * GAP), delta=0.03)
+        self.assertAlmostEqual(hardly, 1.0 - np.exp(-1.2 * GAP), delta=0.015)
+        self.assertEqual(never, 0.0)
+        # Nor does it say where to look: that is one of 36 bins or so again.
+        self.assertGreater(sure_there, 0.4)
+        self.assertLess(never_there, 0.1)
+
+    def test_how_likely_an_enemy_comes_is_learned_beside_where(self):
+        rng = np.random.default_rng(4)
+        near, far = self.directory / 'near.bbtrain', self.directory / 'far.bbtrain'
+        # Whoever sees threat places meets an enemy within 3 s, whoever sees none never does.
+        yaw = np.zeros(120)
+        write_recording(near, yaw, sight_from=70, places=PLACE_YAWS)
+        write_recording(far, yaw)
+        files = [trainer.TrainingFile(path) for path in (near, far)]
+        features, rows = intent.chance_rows(files, 1.0, rng)
+        with_enemy = rows['file'] == 0
+        self.assertTrue(rows['leaves'][with_enemy].all())
+        self.assertFalse(rows['leaves'][~with_enemy].any())
+        self.assertEqual(features[:, intent.SLOTS[0] + 1].max(), 0.0)
+        # The last 3 s of a life in which none came tell nothing, nor does what follows a sight that lasts to its end.
+        self.assertEqual(with_enemy.sum(), 70)
+        self.assertAlmostEqual((~with_enemy).sum(), 120 - intent.EXPECT_SECONDS / GAP, delta=2)
+        law = intent.TurnLaw.fit(self.rows(300, rng))
+        network = trainer.Network([intent.INPUTS, 8, intent.OUTPUTS], rng)
+        model = intent.LookModel(network, trainer.Standardizer(np.zeros(intent.INPUTS, np.float32),
+                                                               np.ones(intent.INPUTS, np.float32)), law)
+        before = model.outputs(features, rows)
+        with mock.patch.object(intent, 'CHANCE_SHARES', (1.0, 1.0, 1.0)):
+            intent.learn_chance(model, files * 400, [], [], rng, log=lambda *_: None)
+        after = model.outputs(features, rows)
+        np.testing.assert_allclose(after[:, :-1], before[:, :-1], atol=1e-5)
+        chances = intent.sigmoid(after[:, -1])
+        self.assertGreater(chances[with_enemy].min(), 0.75)
+        self.assertLess(chances[~with_enemy].max(), 0.25)
+
+    def test_the_next_enemy_to_come_counts(self):
+        path = self.directory / 'twice.bbtrain'
+        write_recording(path, np.zeros(250), sight_from=0)
+        samples = np.array(trainer.TrainingFile(path).samples)
+        # Out of sight before the first sight and between the two.
+        samples['features'][np.r_[0:20, 25:200], intent.SLOTS[0] + 1] = 0.0
+        path.write_bytes(training_bytes(samples))
+        _, rows = intent.chance_rows([trainer.TrainingFile(path)], 1.0, np.random.default_rng(1))
+        soon = int(intent.EXPECT_SECONDS / GAP)
+        self.assertEqual(len(rows), 20 + 175)
+        self.assertTrue(rows['leaves'][:20].all())
+        self.assertFalse(rows['leaves'][20:-soon - 1].any())
+        self.assertTrue(rows['leaves'][-soon + 1:].all())
+
+    def test_every_group_teaches_the_chance_alike(self):
+        meets, waits = self.directory / 'meets.bbtrain', self.directory / 'waits.bbtrain'
+        # Views that tell nothing apart, before an enemy comes and where none does.
+        write_recording(meets, np.zeros(60), sight_from=50)
+        write_recording(waits, np.zeros(125))
+        meets, waits = ([trainer.TrainingFile(path)] for path in (meets, waits))
+        rng = np.random.default_rng(5)
+        law = intent.TurnLaw.fit(self.rows(300, rng))
+        # An enemy comes in one of three groups, whichever it is and though the others have ten times the decisions.
+        for groups in ((meets * 20, waits * 200, waits * 200), (waits * 200, meets * 20, waits * 200),
+                       (waits * 200, waits * 200, meets * 20)):
+            model = intent.LookModel(trainer.Network([intent.INPUTS, 8, intent.OUTPUTS], rng),
+                                     trainer.Standardizer(np.zeros(intent.INPUTS), np.ones(intent.INPUTS)), law)
+            with mock.patch.object(intent, 'CHANCE_SHARES', (1.0, 1.0, 1.0)):
+                intent.learn_chance(model, *groups, rng, log=lambda *_: None)
+            chance = intent.sigmoid(model.outputs(*intent.chance_rows(waits, 1.0, rng))[:, -1])
+            np.testing.assert_allclose(chance, 1.0 / 3.0, atol=0.03)
+
+    def test_the_chance_takes_the_place_of_what_was_said_there(self):
+        rng = np.random.default_rng(6)
+        network, chance = (trainer.Network([10, *hidden], rng) for hidden in ((8, 6, 4), (5, 3, 1)))
+        for one in (network, chance):
+            one.biases = [rng.standard_normal(len(bias)).astype(np.float32) for bias in one.biases]
+        inputs = rng.standard_normal((20, 10)).astype(np.float32)
+        said, own, comes = (one.forward(inputs)[-1] for one in (intent.say_chance(network, chance), network, chance))
+        np.testing.assert_allclose(said, np.concatenate([own[:, :-1], comes], axis=1), atol=1e-5)
+
+    def test_an_enemy_who_hardly_comes_holds_no_look(self):
+        tracks, view = self.still_track(), (np.zeros(1), np.zeros(1))
+        rate = 25.0
+        # An enemy is expected where the view is, which makes leaving four times rarer. The chance that one comes: even,
+        # half of what counts in full, and none.
+        for logit, slower in ((0.0, 0.25), (np.log(0.05 / 0.95), 0.5), (-30.0, 1.0)):
+            looks = intent.Looks(tracks, Fixed(look_outputs(np.log(rate))), Fixed(look_outputs(logit, 18)),
+                                 intent.Settings(expect=0.0, pull=0.0, sure=0.1), 0.0, None)
+            leaves = -np.expm1(-rate * slower * GAP)
+            for drawn, left in ((leaves - 0.01, True), (leaves + 0.01, False)):
+                looks.rng = SimpleNamespace(random=lambda count, drawn=drawn: np.full(count, drawn))
+                looks.elapsed[:] = 9.0
+                with mock.patch.object(looks, '_go') as go:
+                    looks.advance(0, None, looks.rows(0, *view), *view)
+                self.assertEqual(go.called, left, (logit, drawn))
 
     def test_a_hand_turns_the_view_of_a_replay_to_the_looks(self):
         class Steady:
@@ -965,7 +1091,8 @@ class IntentTest(unittest.TestCase):
                             trainer.Standardizer(np.zeros(trainer.FEATURE_COUNT), np.ones(trainer.FEATURE_COUNT)), file)
         output = io.StringIO()
         with redirect_stdout(output):
-            with mock.patch.object(intent, 'fit_leaving', wraps=intent.fit_leaving) as leavings:
+            with (mock.patch.object(intent, 'fit_leaving', wraps=intent.fit_leaving) as leavings,
+                  mock.patch.object(intent, 'learn_chance', wraps=intent.learn_chance) as chances):
                 intent.main(['train', '--output', str(model), '--professionals', str(self.directory), '--rounds', '1',
                              '--bots', str(self.directory),
                              '--hidden', '8', '--epochs', '1', '--tracks', '5', '--hand-steps', '20'])
@@ -974,6 +1101,12 @@ class IntentTest(unittest.TestCase):
             (again_from, groups), _ = leavings.call_args
             self.assertEqual((leavings.call_count, len(groups)), (1, 1))
             for weights, same in zip(again_from.network.weights, learned.looker.network.weights):
+                np.testing.assert_array_equal(weights, same)
+            # The network of enemies that is written was taught how likely one comes, by all recordings.
+            self.assertEqual(chances.call_count, 1)
+            (taught, *files), _ = chances.call_args
+            self.assertEqual([len(group) for group in files[:3]], [3, 0, 3])
+            for weights, same in zip(taught.network.weights, learned.expecter.network.weights):
                 np.testing.assert_array_equal(weights, same)
             before, after = intent.fit_leaving(again_from, groups)
             self.assertAlmostEqual(before, after, places=5)
@@ -991,6 +1124,18 @@ class IntentTest(unittest.TestCase):
                              str(self.directory / '1.bbtrain'), str(self.directory / '2.bbtrain')])
             self.assertEqual([(len(call.args[0]), call.args[1], call.args[2]) for call in reads.call_args_list],
                              [(1, 0.0, intent.STAY_SHARES[0]), (2, 1.0, intent.STAY_SHARES[1])])
+            # The chance that an enemy comes can be learned for a file from before.
+            settings = learned.settings._replace(sure=0.0)
+            old, sure = self.directory / 'old.bbintent', self.directory / 'sure.bbintent'
+            intent.write_intent(old, learned._replace(settings=settings))
+            intent.main(['chance', '--model', str(old), '--output', str(sure), '--professionals', str(self.directory),
+                         '--sure', '0.25'])
+            self.assertEqual(intent.read_intent(sure).settings, settings._replace(sure=0.25))
+            with self.assertRaises(SystemExit), mock.patch('sys.stderr', io.StringIO()):
+                intent.main(['chance', '--model', str(sure), '--output', str(old), '--public', str(self.directory)])
+            # Without it a file cannot be asked for it.
+            with self.assertRaises(SystemExit), mock.patch('sys.stderr', io.StringIO()):
+                intent.main(['replay', '--model', str(old), '--sure', '0.1', str(self.directory)])
             intent.main(['labels', str(self.directory)])
             intent.main(['evaluate', '--model', str(model), str(self.directory)])
             with mock.patch.object(intent, 'replay', wraps=intent.replay) as replays:
@@ -1020,7 +1165,8 @@ class IntentTest(unittest.TestCase):
         shown = [(call.kwargs.get('looks'), call.kwargs.get('rein')) for call in replays.call_args_list]
         settings = intent.read_intent(model).settings
         self.assertAlmostEqual(settings.temperature, intent.Settings().temperature, places=6)
-        self.assertEqual(settings._replace(temperature=0.7), intent.Settings())
+        self.assertAlmostEqual(settings.sure, intent.SURE, places=6)
+        self.assertEqual(settings._replace(temperature=0.7, sure=0.0), intent.Settings())
         three = [(intent.Looks, settings), (intent.PersonLooks, settings),
                  (intent.Looks, intent.RANDOM_LOOKS)]
         self.assertEqual([looks and (type(looks), looks.settings) for looks, _ in shown], [*three, None, None, *three])

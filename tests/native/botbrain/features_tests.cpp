@@ -4675,6 +4675,45 @@ void TestBotKnowsWhereEnemiesComeIntoSight() {
     }
 }
 
+// What a bot knows of where enemies come into sight is that of where it is: as it walks on, with its looks never broken
+// off, it looks where they came into sight from there.
+void TestBotKnowsSightsOfWhereItWalks() {
+    constexpr std::uint8_t Often = 200;
+    constexpr float CellWidth = 96.0f;
+    // Farther from the first place than the cells beside its own, which count as well.
+    constexpr float OtherX = -150.0f;
+    constexpr std::array<int, 2> Bins = { 55, 20 };
+    constexpr int Commands = 200;
+    LookStage stage;
+    IntentMapSights map;
+    map.crc = bb_world_map_crc(stage.world);
+    IntentTeamSights &known = map.teams[0];
+    known.counts.assign(Bins.size() * SightSources * SightBinCount, 0);
+    for (std::size_t place = 0; place < Bins.size(); place++) {
+        const float x = place == 0 ? SelfX : OtherX;
+        known.cells.insert(known.cells.end(), { static_cast<int>(std::floor(x / CellWidth)), 0, 0 });
+        known.counts[place * SightSources * SightBinCount + static_cast<std::size_t>(Bins[place])] = Often;
+    }
+
+    stage.looks = CreateSightLooks({ SightPeople }, map);
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    for (const int bin : Bins) {
+        const float yaw = (static_cast<float>(bin) + 0.5f) * SightBinDegrees - 180.0f;
+        int there = 0;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            CHECK(bot.Looks());
+            there += std::fabs(bot.players[0].view_angles.y - yaw) < 2.0f * SightBinDegrees ? 1 : 0;
+        }
+
+        CHECK(there > Commands / 2);
+        while (bot.players[0].origin.x < OtherX) {
+            bot.Command();
+            bot.players[0].origin.x += RunSpeed * bot.commandSeconds;
+        }
+    }
+}
+
 // A room with a wall along the west side of the pillar that a standing player's eye sees over and its middle does not.
 bb_world *CreateLowWallRoom() {
     constexpr float LowWallTop = 42.0f;
@@ -7788,6 +7827,7 @@ int main(int argc, char **argv) {
     TestHandLooksAhead();
     TestHandIsToldTheSide();
     TestBotKnowsWhereEnemiesComeIntoSight();
+    TestBotKnowsSightsOfWhereItWalks();
     TestBotLooksWhereItsStepOpens();
     TestHandLeavesTurning();
     TestHandIsToldTheSize();

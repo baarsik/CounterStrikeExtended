@@ -4373,9 +4373,48 @@ to stand far less, not more, so trials on recorded play do not show the drift of
 
 ##### Results in games
 
-None yet: all of the above is replay and recorded play, where view and enemies do not react.
-To compare here, policy 20 against the start: standing in sight and after it, deaths in the
-5 s after a sight, movement toward the last seen enemy, side keys pressed again, and kills.
+Four sets of 12 games of 20 minutes, three on each of de_dust2, de_inferno, de_nuke and de_train, five bots against
+five at Expert:
+
+- **Start**: the policy fitted above, without looks;
+- **Looks**: the same with [looks](#looks) and the hand that brakes;
+- **Trained with looks**: policy 20 of a run from that start [with looks on](#self-play-with-looks-on);
+- **With sights**: that policy, whose looks also know
+  [where enemies come into sight](#where-enemies-come-into-sight), but not yet how likely one comes at all.
+
+The rows are those of the [report](#measuring-bots) and of the [tells](#what-gives-them-away), with two standard errors.
+The detector's three and the three of likely places are without de_train, where the list has no people:
+
+| | Start | Looks | Trained with looks | With sights | Professionals | Public players |
+| --- | --- | --- | --- | --- | --- | --- |
+| Told by movement | 0.676 ± 0.012 | 0.680 ± 0.008 | 0.690 ± 0.005 | 0.675 ± 0.008 | | |
+| Told by turning | 0.801 ± 0.007 | 0.741 ± 0.008 | 0.740 ± 0.008 | 0.740 ± 0.004 | | |
+| Told by everything | 0.827 ± 0.007 | 0.845 ± 0.006 | 0.851 ± 0.009 | 0.839 ± 0.007 | | |
+| `first sight, median`, degrees | 9.4 ± 2.1 | 9.2 ± 3.5 | 9.3 ± 2.7 | 5.6 ± 1.1 | 3.5 ± 0.6 | 3.6 ± 0.6 |
+| `first sight, over 45 deg`, % | 18.0 ± 2.4 | 18.5 ± 5.2 | 19.2 ± 4.3 | 14.2 ± 2.9 | 9.7 ± 2.1 | 7.7 ± 1.9 |
+| `likely places checked`, % | 63.9 ± 2.8 | 67.8 ± 2.2 | 69.2 ± 2.4 | 76.6 ± 2.5 | 75.2 ± 5.7 | 76.5 ± 3.6 |
+| `likely place, off as it opens`, degrees | 24.3 ± 1.3 | 25.2 ± 1.2 | 25.9 ± 2.2 | 15.8 ± 0.5 | 17.9 ± 3.1 | 17.0 ± 3.8 |
+| `backing into unchecked places`, % | 3.08 ± 0.23 | 3.36 ± 0.20 | 3.15 ± 0.15 | 2.42 ± 0.22 | 1.94 ± 0.38 | 1.44 ± 0.34 |
+| `go-stop-go`, a minute | 35.9 ± 1.0 | 38.6 ± 1.4 | 33.8 ± 1.8 | 34.6 ± 1.3 | 32.0 ± 3.6 | 21.2 ± 2.6 |
+| `view back and forth`, a minute | 11.7 ± 0.6 | 9.9 ± 0.8 | 9.4 ± 0.5 | 10.3 ± 1.0 | 9.6 ± 1.1 | 16.3 ± 3.3 |
+| `standing, enemy in sight`, % | 36.8 ± 3.5 | 36.8 ± 4.3 | 39.1 ± 3.9 | 40.9 ± 4.2 | 29.9 ± 2.8 | 29.3 ± 2.5 |
+| `standing, enemy just gone`, % | 29.0 ± 2.9 | 28.5 ± 3.2 | 28.3 ± 3.0 | 26.9 ± 3.2 | 19.6 ± 1.3 | 17.2 ± 2.2 |
+| Spins a bot-hour | 0.73 ± 0.53 | 1.14 ± 0.74 | 0.08 ± 0.11 | 0.08 ± 0.11 | | |
+
+- **The fit had bots stand less after a sight, as in the replay.** The policy before it stood 35.8 ± 3.8 % of the 5 s
+  after one, in 12 games with the same settings. With an enemy in sight it was 41.1 ± 4.0 %, so that gain is within the
+  spread.
+- **Training with looks on made the policy stronger**: with looks on both sides it won 62.5 % of 285 rounds against its
+  start. Forward and back are let go and pressed again about as often as by professionals. The detector tells it no less
+  easily.
+- **Standing with an enemy in sight got no better** by training or by sights. With sights bots do it a third
+  more than people.
+- **Replays of recorded play overstated what training does to the keys.** Forward still held 1.7 s after a turn rose
+  from 56 to 62 % there, but in games only from 48.9 ± 2.1 to 50.8 ± 1.9 %, which is within the spread. People have 63.
+- Looks lower what turning gives away and raise what everything does. With sights everything told bots 0.012 ± 0.011
+  less than the same policy without; for the rest see [sights in games](#where-enemies-come-into-sight).
+- Most spins were on de_nuke. The two sets with hardly any also had the new [view on ladders](#the-view-on-ladders), so
+  this need not come from the training.
 
 #### Looks
 
@@ -4388,7 +4427,8 @@ experiment `bot_brain_looks`.
 python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/ --bots self-play/
 python3 tools/botbrain_intent.py leaving --model old.bbintent --output left.bbintent --professionals train/ --public public/
 python3 tools/botbrain_intent.py hand --model left.bbintent --output turned.bbintent train/
-python3 tools/botbrain_intent.py sights --model turned.bbintent --output looks.bbintent --maps cstrike/maps --people train/ public/ --bots self-play/ --checksums split.tsv
+python3 tools/botbrain_intent.py sights --model turned.bbintent --output sighted.bbintent --maps cstrike/maps --people train/ public/ --bots self-play/ --checksums split.tsv
+python3 tools/botbrain_intent.py chance --model sighted.bbintent --output looks.bbintent --professionals train/ --public public/ --bots self-play/
 python3 tools/botbrain_intent.py evaluate --model looks.bbintent valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 0.1 -- valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent --maps cstrike/maps self-play/
@@ -4410,6 +4450,8 @@ python3 tools/botbrain_intent.py replay --model looks.bbintent --maps cstrike/ma
   the likeliest bin than of the view, the look is left sooner: at 12 times the difference a second.
 - On maps that the file knows a third network says that instead of the second: see
   [Where enemies come into sight](#where-enemies-come-into-sight).
+- The second also tells [how likely an enemy comes at all](#how-likely-an-enemy-comes-at-all). While hardly any
+  does, as before a round, neither network has much say.
 - The [hand](#the-hand) turns the view to a look and holds it there. `train` learns it from
   the same professionals (from public players if there are none); `hand` puts one into a file of looks learned
   before, whose networks stay as they are.
@@ -4559,6 +4601,9 @@ Looks go by it like this (`SightUse`; the file holds these settings):
   two fifths more turns of over 60 degrees than with the looks before, and turning gave them away by 0.02 more, with
   first sights no nearer.
 
+Where the file also tells [how likely an enemy comes at all](#how-likely-an-enemy-comes-at-all), that weighs the first
+two: the part of the draws and the pull.
+
 What a place lets see is found by rays through the map and remembered. A look with sights takes about 65 microseconds of
 a decision in place of 27, most of it the network: for 10 bots about 1.2 % of one core more. That holds once the places
 of a map are remembered. **In the first game on a map** every new place of an eye costs up to 768 rays: asking what it
@@ -4624,8 +4669,7 @@ two runs (24 games on six maps each, 41 hours of bots with two seeds and 20 as r
   after a first version, without it, had been judged on the two runs of the table: it had turning give bots away by 0.02
   more there, and only that was taken from them.
 - The file learned last is judged in the next table.
-- **None of this has been seen in games.** A replay keeps the recorded way: it cannot tell what a nearer crosshair wins
-  or how bots' keys fit the view.
+- A replay keeps the recorded way: it cannot tell what a nearer crosshair wins or how bots' keys fit the view.
 
 The file learned last, from recordings of the right versions only, on the 24 games of iteration 19 of a third run, whose
 iteration 18 it learned from (six maps, 59 hours with three seeds and 20 as recorded, when the looks before reined the
@@ -4652,7 +4696,89 @@ the first table, so compare them only within this one:
   small maps in it was 0.3 ± 0.4 degrees nearer than the first on de_train, so much of that is chance in learning.
 - **Bots turn all the way round within 2 s more often while they stand**, 38 times in 59 hours rather than 14. By turns
   within 1 s, which the first table counts, there are next to none. People on their own ways do it 0.28 times an hour,
-  moving or not. The view also goes there and back more. The detector does not notice either; watch for both in games.
+  moving or not. A second replay by other code did not show it: 0.09 ± 0.09 an hour more. The view also goes there and
+  back more. The detector does not notice either.
+
+**In games** the last file did what the replays promised. Two sets of 12 games with the same policy differ in the file of
+looks, and stand with all their rows [under the keys](#results-in-games):
+
+- The crosshair was 3.7 ± 2.9 degrees nearer at first sight in the median, most of the way to people's. The share
+  of sights over 45 degrees off came about half the way.
+- Likely places were checked as often as by people, and as one opened the crosshair was as near to it as theirs, 10
+  degrees nearer than before. Bots backed into unchecked places less, but still more than people.
+- The view went back and forth 0.9 ± 1.1 times a minute more, which is within the spread, and spins stayed as rare. The
+  full turns within 2 s were not counted there.
+
+##### How likely an enemy comes at all
+
+The network of enemies and the one of sights learned from the last 3 s before first sights alone. So they always name a
+place, also before a round, when no enemy can come, and the pull of that place had bots search the map with their eyes
+while they waited: with the looks before sights the view turned back 120 times in 10 minutes there on de_dust2 and
+de_inferno, where professionals do it 28 times and public players 73. The network of looks alone, which saw many waits,
+was calm.
+
+The network of enemies has one output that said nothing. It now tells the chance that an enemy comes into sight at all
+within 3 s, learned from decisions with no enemy in sight of professionals, public players and bots alike, the time
+before a round among them: 0.0001 to 0.0003 there in the median, and 0.04 to 0.07 in a round. **Below a chance of 1 %
+(`sure` in the file) all that says where an enemy comes counts less, in proportion**: the pull of both networks, their
+odds in the choice among draws, how much later a look at a likely place is left, and with sights the part of the draws
+that go where an enemy is expected. What people look at stays, so the view does not freeze.
+
+`train` learns this by itself; `chance` gives it to a file learned before (about a minute), with or without sights, and
+changes nothing else in it. Without sights that network is asked anyway. With them it is one network more: 51 to 52
+microseconds of a decision in place of 42 in the replay, which is 0.3 % of one core for 10 bots.
+
+The server's own code on the 24 games of the last table (59 hours with three new seeds, so the columns that are in both
+tables differ a little), and what the chance adds to sights. "Waits" are those before a round, their first 10 s:
+
+| | Recorded | Looks before | Sights | Sights and chance | What the chance adds |
+| --- | --- | --- | --- | --- | --- |
+| View turned back in waits, in 10 min, de_dust2 and de_inferno | 119 | 120 | 42 | 45 | +2 ± 3 |
+| Looks left in waits, a second | 0.71 | 0.72 | 0.61 | 0.51 | -0.11 ± 0.02 |
+| View still in waits, % of the time | 54 | 54 | 58 | 64 | +6.0 ± 0.8 |
+| Rests over 2 s in waits, % of resting | 9 | 10 | 8 | 14 | +6.6 ± 1.0 |
+| First sight on de_dust2 and de_inferno, to the side, median degrees | 5.4 | 5.1 | 4.0 | 4.1 | +0.09 ± 0.07 |
+| First sight on the four other maps, to the side, median degrees | 12.7 | 12.7 | 8.1 | 8.3 | +0.2 ± 0.2 |
+| First sight over 45 degrees, % | 17.7 | 17.1 | 12.7 | 12.7 | -0.1 ± 0.2 |
+| Likely places checked as they open, as the scorecard counts, % | 70.1 | 68.8 | 79.1 | 78.7 | -0.5 ± 1.0 |
+| View there and back by over 15 degrees, a minute | 9.9 | 8.5 | 10.3 | 9.7 | -0.6 ± 0.2 |
+| Time in rests over 2 s, % of resting | 28.4 | 31.2 | 32.3 | 32.4 | +0.1 ± 0.3 |
+| Full turns within 2 s off ladders, standing, an hour | 0.26 | 0.17 | 0.79 | 0.99 | +0.20 ± 0.12 |
+| of them before a round, a count | 1 | 1 | 0 | 11 | +11 ± 3 |
+| Full turns within 2 s off ladders, moving, an hour | 0.51 | 0.27 | 0.43 | 0.53 | +0.10 ± 0.11 |
+| Told from people by turning | 0.707 | 0.736 | 0.735 | 0.731 | -0.004 ± 0.004 |
+| Told from people by turning and the way walked | 0.756 | 0.796 | 0.796 | 0.792 | -0.004 ± 0.003 |
+
+Longer waits too, turned back in 10 minutes on de_dust2 and de_inferno, in the tool's own replay (up to 500 waits of
+each, their first 10 s, three seeds, from recordings that neither the sights nor the chance were learned from):
+
+| Waits of | Recorded | Looks before | Sights | Sights and chance |
+| --- | --- | --- | --- | --- |
+| Bots with looks | 100 ± 13 | 111 ± 8 | 51 ± 5 | 53 ± 8 |
+| Bots without looks | 55 ± 4 | 107 ± 9 | 46 ± 4 | 45 ± 3 |
+| Professionals | 22 ± 4 | 106 ± 16 | 126 ± 13 | 42 ± 5 |
+
+A second replay, written apart from the tool's, of professionals' waits in 60 other recordings that nothing was learned
+from agrees. On de_dust2 and de_inferno the view turned back in 10 minutes 29 ± 4 times as recorded, 114 with the looks
+before, 117 with sights and 47 with sights and the chance.
+
+- **Sights alone calm short waits**, perhaps as their pull sets in slowly (`patience`): bots' waits in self-play last
+  3 s. In the waits of professionals, 10 s in the median, the view with sights turned back no less than before, and
+  there the chance is what helps. It is also all there is on maps that the file does not know: 34 ± 5 instead of 75 ±
+  18 in professionals' waits on such maps.
+- **In rounds it changes little**, though the chance is below 1 % at a quarter of the decisions there with no enemy in
+  sight, which count 0.82 on average. First sights are 0.1 to 0.2 degrees farther off, near the spread. On de_nuke it
+  was 1.1 ± 0.4, but 0.2 ± 0.5 with other seeds on the same games, so whether anything is lost there is uncertain.
+- **It does not take back the full turns that sights brought, it adds some.** In rounds, standing, there are 47 in 59
+  hours with it and 46 without. Before a round there are 11 rather than none, nearly all of them three looks the same
+  way, most by more than 130 degrees, begun within 2 s of the start. That is 2.6 an hour of waiting, not above people's:
+  professionals make between about 1 and 4 there, as counts on different recordings gave 1.1 ± 0.6 and 4.1 ± 1.5, each
+  from few turns, and public players 2.4 ± 1.9. The chance does this without sights too: given to the looks before, it
+  raised full turns from 0.17 to 0.53 an hour standing and from 0.27 to 0.72 moving.
+- The hand still rests too little: people rest over 2 s for 57 to 61 % of their resting in waits. It learned nothing
+  from the time before the first step. Taught from that too, it came to 28 % instead of 14, but the view turned back a
+  little more, by 4 ± 1 in 10 minutes on all maps, and full turns became no fewer. So it stays as it is.
+- **The chance has not been seen in games.**
 
 ##### The hand
 
@@ -4845,8 +4971,9 @@ and 0.2 s in the slowest:
 | Slowest before, now | 1.7, 1.9 | 1.7, 1.7 | 2.1, 2.2 | 1.6, 1.6 |
 | Fastest turn up or down before, now | 12000, 350 | 12000, 350 | 6000, 350 | 6000, 350 |
 
-- These are simulated climbs. **No games have been played with it yet**: they have to show as many ladder moves landed
-  in `bot_brain: moves` as before, no more `turned-back` and `too-long`, and hardly any jumps by the count above. The
+- These are simulated climbs. In 12 [games](#results-in-games) with looks, 24.5 hours of bots, there was no jump by the
+  count above, where 12 games before had 232, and by `bot_brain: moves` as many climbs landed, 99 % on de_nuke and 95 on
+  de_train. The
   hatch at the top of de_nuke's ladder needs a look of its own, as the route and the policy's view alternate there.
 - On de_inferno none of the simulated climbs landed, before or now, though people climb that ladder.
 - When six bots want one ladder from both ends, all of them are over it in 13.1 to 13.6 s, before in 13.0 to 13.5 s
@@ -4856,7 +4983,8 @@ and 0.2 s in the slowest:
 
 ##### Self-play with looks on
 
-No run has trained with looks yet. It needs
+One run of 20 iterations has trained with looks so far; [its games](#results-in-games) stand with those of the keys. Such a
+run needs
 
 - `bot_brain_looks 2` in the configuration of the training servers and the file as `botbrain/looks.bbintent`. The view
   is marked there as not the policy's (`overruled`), so only keys, fire and buttons learn from the time that looks
@@ -4996,21 +5124,24 @@ to 0.017, but are no features.
 
 A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (4), feature version, inputs,
 outputs, candidates, yaw, pitch and turn bins, 3 f32 of the parabola of a turn's log seconds
-over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, 7 f32 of how looks
+over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, 8 f32 of how looks
 are drawn (temperature, part of the usual miss, power of the second network, degrees to
-either side and up and down that count for it, pull a second, number of draws), then for both
+either side and up and down that count for it, pull a second, number of draws, chance of an enemy
+from which on [where one comes counts in full](#how-likely-an-enemy-comes-at-all)), then for both
 networks mean and scale of the inputs, a u32 count of layers and the layers as in a
 `.bbmodel` file. The hand's two networks follow in the same form: 36 inputs, then these and the 37 bins of the yaw
-rate, each with 37 outputs. Then come the sights: 6 f32 of how looks are drawn by them (part of the draws that go
-where the third network expects an enemy, patience, reach, and power, pull and number of draws in place of those
-above), that network in the same form, with the 365 inputs of the map after
-those of the other two and 72 outputs, and a u32 count of maps. Each map is a u32 CRC of the `.bsp` file as `.bbthreat`
-files have it, then for terrorists and for counter-terrorists a u32 count of points, their 4 f32 (place and weight), a
-u32 count of cells and for each 3 i32, its place over 96, 96 and 80 units rounded down, and 2 × 72 u8, how often an
-enemy came into sight from it in each direction of 5 degrees from -180, in people's games and in bots'. Version 3 ends
-before the sights; the tool writes a file without them so. Version 2 ends before the hand, and its looks turn the view
-without one; the tool writes
-a file without a hand as version 2. Version 1 also lacks the 7 f32 and is read as 0.7, 1, 1, 10, 1000, 0 and 8, which
+rate, each with 37 outputs. Version 3 ends there. Version 4 goes on with a u32 count of maps with sights, and with 0 it
+ends there. Else 6 f32 of how looks are drawn by sights follow (part of the draws that go where the third network
+expects an enemy, patience, reach, and power, pull and number of draws in place of those above), then that network in
+the same form, with the 365 inputs of the map after those of the other two and 72 outputs, then the maps. Each map is a
+u32 CRC of the `.bsp` file as `.bbthreat` files have it, then for terrorists and for counter-terrorists a u32 count of
+points, their 4 f32 (place and weight), a u32 count of cells and for each 3 i32, its place over 96, 96 and 80 units
+rounded down, and 2 × 72 u8, how often an enemy came into sight from it in each direction of 5 degrees from -180, in
+people's games and in bots'. A file of version 4 may have the chance without sights or sights without the chance (0);
+the tool writes a file with neither as version 3. Files of versions before 4 also lack the f32 of the chance, and their
+second network always counts in full. Version 2 ends before the hand, and its looks turn the view without one; the tool
+writes a file without a hand as version 2, and refuses to write one with sights or a chance. Version 1 also lacks the
+other f32 of how looks are drawn and is read as 0.7, 1, 1, 10, 1000, 0 and 8, which
 gives the same looks as before. A game or tool refuses files of versions later than its own.
 
 #### Rollout file

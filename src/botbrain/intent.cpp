@@ -460,20 +460,27 @@ float TurnDone(float share) {
 
 constexpr float MaxDraws = 64.0f;
 
+// How much where an enemy comes into sight counts, by how likely one does at all.
+float CountOfEnemies(const IntentOutputs &enemies, float sure) {
+    const float chance = 1.0f / (1.0f + std::exp(-enemies[IntentOutputChance]));
+    return std::min(chance / sure, 1.0f);
+}
+
 // Fills use from a file's values; false if looks cannot be drawn so.
 bool ReadUse(const std::array<float, LookUseCount> &values, LookUse &use) {
     constexpr struct {
         float least;
         float most;
     } Ranges[LookUseCount] = { { 0.01f, 100.0f }, { 0.0f, 10.0f }, { 0.0f, 10.0f }, { 0.1f, 180.0f },
-        { 0.1f, 1000.0f }, { 0.0f, 100.0f }, { 1.0f, MaxDraws } };
+        { 0.1f, 1000.0f }, { 0.0f, 100.0f }, { 1.0f, MaxDraws }, { 0.0f, 1.0f } };
     for (std::size_t index = 0; index < values.size(); index++) {
         if (values[index] < Ranges[index].least || values[index] > Ranges[index].most) {
             return false;
         }
     }
 
-    use = { values[0], values[1], values[2], values[3], values[4], values[5], static_cast<int>(values[6]) };
+    use = { values[0], values[1], values[2], values[3], values[4], values[5], static_cast<int>(values[6]),
+        values[7] };
     return static_cast<float>(use.draws) == values[6];
 }
 
@@ -541,8 +548,9 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
     }
 
     std::array<float, LookUseCount> use {};
+    const std::size_t useCount = version >= FirstChanceFileVersion ? LookUseCount : FirstLookUseCount;
     if (version >= FirstUseFileVersion
-        && (!reader.Floats(use.data(), use.size()) || !ReadUse(use, loaded.m_use))) {
+        && (!reader.Floats(use.data(), useCount) || !ReadUse(use, loaded.m_use))) {
         error = "truncated or impossible settings of looks";
         return false;
     }
@@ -575,6 +583,15 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
 
 const char *IntentModel::ReadSights(ValueReader &reader) {
     constexpr std::uint32_t MostMaps = 256;
+    const std::uint32_t maps = reader.U32();
+    if (reader.Short() || maps > MostMaps) {
+        return "truncated or too many maps of sights";
+    }
+
+    if (maps == 0) {
+        return nullptr;
+    }
+
     std::array<float, SightUseCount> use {};
     if (!reader.Floats(use.data(), use.size()) || !ReadUse(use, m_sightUse)) {
         return "truncated or impossible settings of sights";
@@ -582,11 +599,6 @@ const char *IntentModel::ReadSights(ValueReader &reader) {
 
     const char *wrong = m_watcher.Read(reader, static_cast<std::uint32_t>(IntentInputCount + SightInputCount),
         static_cast<std::uint32_t>(SightBinCount));
-    const std::uint32_t maps = reader.U32();
-    if (wrong == nullptr && (reader.Short() || maps > MostMaps)) {
-        return "truncated or too many maps of sights";
-    }
-
     for (std::uint32_t map = 0; wrong == nullptr && map < maps; map++) {
         m_sightMaps.emplace_back();
         wrong = m_sightMaps.back().Read(reader);
@@ -681,33 +693,40 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
             odds /= total;
         }
     };
-    // With sights the larger network says where, and only when it matters.
+    // With sights the larger network says where, and only when it matters. It always names a place too: how likely an
+    // enemy comes at all the other says for both.
+    const bool asksChance = m_use.sure > 0.0f;
     SightShares sighted {};
-    if (sights == nullptr) {
+    if (sights == nullptr || (ready && asksChance)) {
         expect();
-    } else if (ready) {
+    }
+
+    if (sights != nullptr && ready) {
         sighted = ExpectSights(inputs, *sights, view.yaw);
     }
 
+    const float counts = ready && asksChance ? CountOfEnemies(enemies, m_use.sure) : 1.0f;
     float rate = 0.0f;
     if (ready) {
         const float here = sights != nullptr ? SightsNear(sighted, 0.0f, ViewDegrees)
                                              : ShareNear(expected, candidates, 0.0f, ViewDegrees);
         const float elsewhere = std::max(LeastElsewhere, 1.0f - here) / (1.0f - LeastElsewhere);
+        const float factor = std::clamp(elsewhere, LeastFactor, MostFactor);
+        // Not every library's power of 1 is the number to the last bit, and files without a chance play as before.
         rate = std::exp(std::clamp(looks[IntentOutputLeave], MinLogRate, MaxLogRate))
-            * std::clamp(elsewhere, LeastFactor, MostFactor);
+            * (counts < 1.0f ? std::pow(factor, counts) : factor);
         if (sights != nullptr) {
             const float better = BetterElsewhere(sighted, here, m_sightUse.reach);
-            rate += m_sightUse.pull * better * SetIn(state.age, m_sightUse.patience);
+            rate += m_sightUse.pull * counts * better * SetIn(state.age, m_sightUse.patience);
         } else if (m_use.pull > 0.0f) {
-            rate += m_use.pull * BetterElsewhere(expected, candidates, here);
+            rate += m_use.pull * counts * BetterElsewhere(expected, candidates, here);
         }
     }
 
     LookStep step;
     step.left = random.Uniform() < -std::expm1(-rate * seconds) && ready;
     if (step.left) {
-        if (sights != nullptr) {
+        if (sights != nullptr && !asksChance) {
             expect();
         }
 
@@ -726,12 +745,13 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
                 near *= Reached(look.yaw, m_sightUse.reach);
             }
 
-            return std::pow(std::max(near, LeastWorth), sights != nullptr ? m_sightUse.expect : m_use.expect);
+            const float expect = sights != nullptr ? m_sightUse.expect : m_use.expect;
+            return std::pow(std::max(near, LeastWorth), expect * counts);
         };
         const auto drawNext = [&]() {
             NextLook look = DrawLook(odds, pitches, candidates, m_use.spread, random);
             if (sights != nullptr) {
-                GoToSight(sighted, *sights, m_sightUse.share, view.yaw, random, look);
+                GoToSight(sighted, *sights, m_sightUse.share * counts, view.yaw, random, look);
             }
 
             return look;

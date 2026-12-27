@@ -5,7 +5,8 @@ A policy that draws every decision anew has looks with no purpose that lasts.
 This cuts people's views in demos (.bbtrain) into looks and the turns between
 them, and trains two small networks: one tells when a look is left, where the
 next one goes and how long the turn takes; the other tells where an enemy will
-come into sight, from wherever the view is, and learns from bots' games too.
+come into sight, from wherever the view is, and how likely one comes at all, and
+learns from bots' games too.
 A third part, the hand of botbrain_hand.py, turns the view to a look and holds
 it there as people do. On maps whose sights botbrain_sights.py learned, another
 network that is told those says where an enemy will come into sight.
@@ -20,6 +21,8 @@ in games (.bbroll).
     python3 tools/botbrain_intent.py hand --model old.bbintent --output looks.bbintent demos/train
     python3 tools/botbrain_intent.py sights --model old.bbintent --output looks.bbintent --maps cstrike/maps \\
         --people demos/train --bots self-play/
+    python3 tools/botbrain_intent.py chance --model old.bbintent --output looks.bbintent --professionals demos/train \\
+        --public demos/public --bots self-play/
     python3 tools/botbrain_intent.py evaluate --model looks.bbintent demos/valid
     python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 -- demos/valid
 
@@ -421,6 +424,37 @@ def sight_rows(files, each, rng):
     return np.concatenate(kept_features), np.concatenate(kept_rows)
 
 
+def chance_rows(files, keep, rng):
+    """Features and ROWs of a share keep of the decisions with no enemy in sight. A row's 'leaves' is 1 if one comes
+    into sight within EXPECT_SECONDS. The time before a round is among them, when none does."""
+    kept_features, kept_rows = [], []
+    for number, file in enumerate(files):
+        samples = file.samples
+        for life in split_lives(samples):
+            part = samples[life[0]:life[-1] + 1]
+            in_sight = (part['features'][:, SLOTS[:ENEMIES] + 1] > 0.0).any(axis=1)
+            times = part['time'].astype(np.float64)
+            sights = np.append(times[in_sight], np.inf)
+            coming = sights[np.searchsorted(np.flatnonzero(in_sight), np.arange(len(part)))] - times
+            # Nobody knows what would have come after the end of a life.
+            known = (coming <= EXPECT_SECONDS) | (times + EXPECT_SECONDS <= times[-1])
+            chosen = np.flatnonzero(~in_sight & known & (rng.random(len(part)) < keep))
+            if not len(chosen):
+                continue
+            features = np.array(part['features'][chosen])
+            yaw, pitch = views(features)
+            row = np.zeros(len(chosen), ROW)
+            yaws, row['pitches'], row['distances'], row['present'] = find_candidates(features, yaw, pitch)
+            row['yaws'] = wrap(yaws - yaw[:, None])
+            row['view_pitch'], row['file'], row['gap'] = pitch, number, bt.DECISION_SECONDS
+            row['leaves'], row['stays'] = coming[chosen] <= EXPECT_SECONDS, 1.0
+            kept_features.append(features)
+            kept_rows.append(row)
+    if not kept_rows:
+        raise SystemExit('No quiet time in these recordings')
+    return np.concatenate(kept_features), np.concatenate(kept_rows)
+
+
 def network_inputs(features, rows):
     """The features without the decision before, which would tell that the view turns, then the looks so far and the
     candidates."""
@@ -703,6 +737,78 @@ def fit_leaving(model, groups, steps=12, batch=65536):
     return before, now
 
 
+def sigmoid(logits):
+    return 1.0 / (1.0 + np.exp(-np.asarray(logits, np.float64)))
+
+
+class ChanceTraining(NamedTuple):
+    hidden: int = 64
+    epochs: int = 8
+    batch: int = 512
+    learning_rate: float = 1e-3
+    dropout: float = 0.1
+
+
+def fit_chance(standardize, layers, groups, rng, training=ChanceTraining()):
+    """A network of so many layers that tells from inputs standardized so the chance that an enemy comes into sight
+    within EXPECT_SECONDS, as a logit. groups are pairs of chance_rows(), which all count alike."""
+    inputs = np.concatenate([standardize(network_inputs(*group)) for group in groups])
+    comes = np.concatenate([rows['leaves'] for _, rows in groups])
+    weights = np.concatenate([np.full(len(rows), len(inputs) / len(groups) / len(rows), np.float32)
+                              for _, rows in groups])
+    network = bt.Network([inputs.shape[1], *[training.hidden] * (layers - 1), 1], rng)
+    optimizer = rl.Adam(network.parameters(), training.learning_rate)
+    batches = max(1, len(inputs) // training.batch)
+    steps, step, warm_up = training.epochs * batches, 0, 200
+    for _ in range(training.epochs):
+        for chosen in np.array_split(rng.permutation(len(inputs)), batches):
+            step += 1
+            cooling = 0.5 * (1.0 + np.cos(np.pi * step / steps)) + 0.02
+            optimizer.rate = training.learning_rate * min(1.0, step / warm_up) * cooling
+            kept = rng.random((len(chosen), inputs.shape[1]), np.float32) >= training.dropout
+            activations = network.forward(inputs[chosen] * kept)
+            off = (sigmoid(activations[-1][:, 0]) - comes[chosen]) * weights[chosen] / len(chosen)
+            optimizer.update(network.backward(activations, off[:, None].astype(np.float32)), 1.0)
+    return network
+
+
+def say_chance(network, chance):
+    """The network with another of as many layers beside it, which gives its last output; all others stay as they
+    are."""
+    joined = bt.Network([], None)
+    last = len(network.weights) - 1
+    for layer, parts in enumerate(zip(network.weights, chance.weights)):
+        own, added = parts
+        # Both are told the same, then each goes on from its own.
+        columns = own.shape[1] + (added.shape[1] if layer else 0)
+        rows = len(own) + (len(added) if layer < last else 0)
+        weights = np.zeros((rows, columns), np.float32)
+        weights[:len(own), :own.shape[1]] = own
+        bias = np.zeros(rows, np.float32)
+        bias[:len(own)] = network.biases[layer]
+        weights[-len(added):] = 0.0
+        weights[-len(added):, -added.shape[1]:] = added
+        bias[-len(added):] = chance.biases[layer]
+        joined.weights.append(weights)
+        joined.biases.append(bias)
+    return joined
+
+
+# Shares of quiet decisions read to learn that chance: professionals, public players and bots.
+CHANCE_SHARES = (0.05, 0.1, 0.05)
+
+
+def learn_chance(expecter, professionals, public, bots, rng, log=print):
+    """Teaches the network of expected enemies how likely one comes into sight at all. It learned where from the last
+    seconds before first sights alone, so of the time before a round it says something but knows nothing. Its other
+    outputs stay as they are."""
+    groups = [chance_rows(files, share, rng)
+              for files, share in zip((professionals, public, bots), CHANCE_SHARES) if files]
+    chance = fit_chance(expecter.standardize, len(expecter.network.weights), groups, rng)
+    expecter.network = say_chance(expecter.network, chance)
+    log(f'{sum(len(rows) for _, rows in groups)} decisions with no enemy in sight learned')
+
+
 # The logit of what a network must not say.
 NEVER_LOGIT = -30.0
 
@@ -851,11 +957,24 @@ class Settings(NamedTuple):
     # How much sooner, a second, a look is left for a place where an enemy is certain rather than out of the question.
     pull: float = 12.0
     draws: int = 32
+    # The chance that an enemy comes into sight at all within EXPECT_SECONDS from which on the second network counts in
+    # full; below it, in proportion. 0: always in full, as with files before version 4 and before learn_chance().
+    sure: float = 0.0
+
+
+# What files that learned the chance get. In a round enemies are likelier than this nine times in ten, before one hardly
+# ever. With 0.03 and more the median first sight was 0.4 degrees farther off on bots' ways.
+SURE = 0.01
 
 
 # What files of version 1 were used with.
 FIRST_SETTINGS = Settings(spread=1.0, expect=1.0, near_yaw=10.0, near_pitch=ANY_HEIGHT, pull=0.0, draws=8)
-FILE_SETTINGS = ('temperature', 'spread', 'expect', 'near_yaw', 'near_pitch', 'pull', 'draws')
+FILE_SETTINGS = ('temperature', 'spread', 'expect', 'near_yaw', 'near_pitch', 'pull', 'draws', 'sure')
+# Files of versions 2 and 3 end with the draws.
+OLD_FILE_SETTINGS = FILE_SETTINGS[:-1]
+# Those that a replay can be given.
+REPLAY_SETTINGS = tuple(name for name in FILE_SETTINGS if name != 'draws')
+SURE_VERSION = 4
 
 
 def draw_classes(logits, rng):
@@ -984,9 +1103,12 @@ class Looks:
         where, heights, speeds, leave = split_outputs(self.looker.outputs(features, rows).astype(np.float64))
         rate = np.exp(np.clip(leave[:, 0], *LEAVING_BOUNDS))
         expected = expected_heights = None
+        counts = np.ones(len(rows))
         if self.expecter is not None and (settings.expect or settings.expect_leaving):
             outputs = self.expecter.outputs(features, rows)
             expected, expected_heights = component_shares(outputs, rows), softmax(split_outputs(outputs)[1])
+            if settings.sure:
+                counts = np.minimum(sigmoid(outputs[:, -1]) / settings.sure, 1.0)
             here = (expected * mass_around(rows, np.zeros(len(rows)), self.EXPECT_DEGREES)).sum(axis=1)
             sighted = None
             if self.watch is not None:
@@ -994,18 +1116,18 @@ class Looks:
                 sighted = self.watch.shares(network_inputs(features, rows), known, yaw)
                 here = sights_near(sighted, np.zeros(len(rows)), self.EXPECT_DEGREES)
             elsewhere = np.maximum(self.LEAST_ELSEWHERE, 1.0 - here) / (1.0 - self.LEAST_ELSEWHERE)
-            rate = rate * np.clip(elsewhere ** settings.expect_leaving, 0.1, 3.0)
+            rate = rate * np.clip(elsewhere ** settings.expect_leaving, 0.1, 3.0) ** counts
             if settings.pull:
-                rate += settings.pull * (self._better_elsewhere(rows, expected) if sighted is None
-                                         else self._drawn_elsewhere(sighted, here))
+                rate += settings.pull * counts * (self._better_elsewhere(rows, expected) if sighted is None
+                                                  else self._drawn_elsewhere(sighted, here))
         off = np.hypot(wrap(self.target[:, 0] - yaw), self.target[:, 1] - pitch)
         ready = (self.elapsed >= self.duration) & ((off < self.ARRIVED_DEGREES)
                                                    | (self.elapsed > self.duration + self.LATEST_SECONDS))
         going = np.flatnonzero(ready & (rng.random(len(rows)) < -np.expm1(-rate * gap)))
         if len(going):
             self._go(going, step, rows[going], where[going] / settings.temperature, heights[going], speeds[going],
-                     None if expected is None else (expected[going], expected_heights[going]), yaw, pitch,
-                     None if expected is None or sighted is None
+                     None if expected is None else (expected[going], expected_heights[going], counts[going]), yaw,
+                     pitch, None if expected is None or sighted is None
                      else (sighted[going], sights.Known(*(value[going] for value in known))))
         done = progress((self.elapsed + gap) / self.duration)[:, None]
         wanted = self.start + (self.target - self.start) * done
@@ -1034,13 +1156,14 @@ class Looks:
         better = np.maximum(np.max(near, axis=0) - here, 0.0)
         return better * -np.expm1(-self.age / use.patience) if use.patience else better
 
-    def _draw(self, rows, where, heights, yaw, sighted):
-        """A drawn look; with sights a share of them go where those expect an enemy, at the height of enemies there."""
+    def _draw(self, rows, where, heights, yaw, sighted, counts):
+        """A drawn look; with sights a share of them go where those expect an enemy, at the height of enemies there, and
+        less than that where an enemy hardly comes."""
         side, height, candidate = draw_direction(where, heights, rows, self.rng, self.settings.spread)
         if sighted is None:
             return side, height, candidate
         shares, known = sighted
-        goes = self.rng.random(len(rows)) < self.watch.use.share
+        goes = self.rng.random(len(rows)) < self.watch.use.share * counts
         sums = np.cumsum(shares, axis=1)
         chosen = (self.rng.random(len(rows))[:, None] * sums[:, -1:] > sums).sum(axis=1).clip(0, sights.BINS - 1)
         there = wrap(-180.0 + (chosen + self.rng.random(len(rows))) * sights.BIN_DEGREES)
@@ -1050,7 +1173,8 @@ class Looks:
 
     def _go(self, going, step, rows, where, heights, speeds, expected, yaw, pitch, sighted=None):
         rng, settings = self.rng, self.settings
-        side, height, candidate = self._draw(rows, where, heights, yaw[going], sighted)
+        counts = 1.0 if expected is None else expected[2]
+        side, height, candidate = self._draw(rows, where, heights, yaw[going], sighted, counts)
         if expected is not None and settings.expect:
             def worth(side, height):
                 around = expected[0] * mass_around(rows, side, settings.near_yaw)
@@ -1060,11 +1184,11 @@ class Looks:
                     any_height = around.sum(axis=1)
                     near = np.where(any_height > 0.0, near / np.maximum(any_height, 1e-30), 0.0)
                     near = near * sights_near(sighted[0], side, settings.near_yaw) * self.watch.use.reached(side)
-                return np.maximum(near, 1e-3) ** settings.expect
+                return np.maximum(near, 1e-3) ** (settings.expect * counts)
             # One of several draws, by what each is worth.
             total = worth(side, height)
             for _ in range(settings.draws - 1):
-                other = self._draw(rows, where, heights, yaw[going], sighted)
+                other = self._draw(rows, where, heights, yaw[going], sighted, counts)
                 value = worth(*other[:2])
                 total += value
                 take = rng.random(len(going)) * total < value
@@ -1378,7 +1502,7 @@ class Intent(NamedTuple):
     settings: Settings
     # How the view turns to looks and rests there; files of versions before 3 have none, and it goes by progress().
     hand: hands.HandModel = None
-    # Files of versions before 4 have none.
+    # Files of versions before 4 have none, and later ones need not.
     watch: Watch = None
 
 
@@ -1393,27 +1517,32 @@ def write_network(stream, network, standardize):
 
 def write_intent(path, intent):
     """Magic, version, sizes, the turn law, the FILE_SETTINGS, then the networks of looks, of expected enemies and of
-    the hand's yaw and pitch rates, then the Watch: its settings, its network and its maps. Without a Watch the
-    file is of version 3, without a hand of version 2."""
+    the hand's yaw and pitch rates, then the number of maps of the Watch and, if there are any, its settings, its
+    network and its maps. Without a hand the file is of version 2; with one but without a Watch and with a second
+    network that always counts in full it is of version 3. Both leave out what they do not hold."""
     path = Path(path)
     partial = path.with_name(path.name + '.partial')
     looker, expecter, settings, hand, watch = intent
-    if watch and not hand:
-        raise ValueError('looks with sights need a hand')
-    version = 4 if watch else 3 if hand else 2
+    if (watch or settings.sure) and not hand:
+        raise ValueError('looks with sights or the chance of an enemy need a hand')
+    if watch and not watch.maps:
+        raise ValueError('sights of no map')
+    version = 2 if not hand else 4 if watch or settings.sure else 3
+    names = FILE_SETTINGS if version >= SURE_VERSION else OLD_FILE_SETTINGS
     with open(partial, 'wb') as stream:
         stream.write(MAGIC + struct.pack('<8I', version, bt.FEATURE_VERSION, INPUTS, OUTPUTS, CANDIDATE_COUNT, YAW_BINS,
                                          PITCH_BINS, TURN_BINS))
         stream.write(np.concatenate([looker.law.curve, looker.law.edges]).astype('<f4').tobytes())
-        stream.write(np.array([getattr(settings, name) for name in FILE_SETTINGS], '<f4').tobytes())
+        stream.write(np.array([getattr(settings, name) for name in names], '<f4').tobytes())
         for model in (looker, expecter):
             write_network(stream, model.network, model.standardize)
         for network, standardize in hand.parts if hand else ():
             write_network(stream, network, standardize)
+        if version > 3:
+            stream.write(struct.pack('<I', len(watch.maps) if watch else 0))
         if watch:
             stream.write(struct.pack(f'<{len(watch.use)}f', *watch.use))
             write_network(stream, watch.network, watch.standardize)
-            stream.write(struct.pack('<I', len(watch.maps)))
             for known in watch.maps:
                 sights.write_map(stream, known)
     partial.replace(path)
@@ -1458,7 +1587,8 @@ def read_intent(path):
     law = TurnLaw(curve, take(TURN_BINS - 1).astype(np.float64))
     settings = FIRST_SETTINGS
     if version > 1:
-        settings = Settings()._replace(**dict(zip(FILE_SETTINGS, map(float, take(len(FILE_SETTINGS))))))
+        names = FILE_SETTINGS if version >= SURE_VERSION else OLD_FILE_SETTINGS
+        settings = Settings()._replace(**dict(zip(names, map(float, take(len(names))))))
         check_settings(settings, path)
         settings = settings._replace(draws=int(settings.draws))
     looker, expecter = (LookModel(*take_network(INPUTS, OUTPUTS), law) for _ in range(2))
@@ -1467,16 +1597,16 @@ def read_intent(path):
         hand = hands.HandModel(take_network(hands.INPUTS, hands.BINS),
                                take_network(hands.INPUTS + hands.BINS, hands.BINS))
     watch = None
-    if version > 3:
+    count = take(1, '<u4')[0] if version > 3 else 0
+    if count > MOST_MAPS:
+        raise ValueError(f'{path}: {count} maps')
+    if count:
         *use, draws = map(float, take(len(SightUse._fields)))
         use = SightUse(*use, draws=int(draws))
         if draws != use.draws:
             raise ValueError(f'{path}: a broken number of draws')
         check_sight_use(use, path)
         network = take_network(INPUTS + sights.INPUTS, sights.BINS)
-        (count,) = take(1, '<u4')
-        if count > MOST_MAPS:
-            raise ValueError(f'{path}: {count} maps')
         try:
             maps = [sights.read_map(take) for _ in range(count)]
         except ValueError as problem:
@@ -1491,7 +1621,7 @@ def check_settings(settings, path):
     """Refuses what bots refuse."""
     good = (0.01 <= settings.temperature <= 100.0 and 0.0 <= settings.spread <= 10.0 and 0.0 <= settings.expect <= 10.0
             and 0.1 <= settings.near_yaw <= 180.0 and 0.1 <= settings.near_pitch <= ANY_HEIGHT
-            and 0.0 <= settings.pull <= 100.0 and settings.draws in range(1, 65))
+            and 0.0 <= settings.pull <= 100.0 and settings.draws in range(1, 65) and 0.0 <= settings.sure <= 1.0)
     if not good:
         raise ValueError(f'{path}: settings out of range')
 
@@ -1545,6 +1675,8 @@ def train(professionals, public, bots, rounds, training, tracks_each, seed, log=
     # There are far fewer first sights than looks.
     expecter = fit(*balanced(before), law, training._replace(epochs=training.epochs + 1, dropout=0.15), rng, True)
     log(f'{sum(len(rows) for _, rows, _ in before)} decisions before first sights learned')
+    del before
+    learn_chance(expecter, professionals, public, bots, rng, log)
     return looker, expecter
 
 
@@ -1849,6 +1981,16 @@ def main(argv=None):
     leaving.add_argument('--public', nargs='+', default=[])
     leaving.add_argument('--recordings', type=int, default=330, help='at most so many of each (default %(default)s)')
     leaving.add_argument('--seed', type=int, default=1)
+    chance = commands.add_parser('chance', help='learn how likely an enemy comes into sight, for looks learned before')
+    chance.add_argument('--model', required=True, help='the file of looks; all the rest of it stays')
+    chance.add_argument('--output', required=True)
+    chance.add_argument('--professionals', nargs='+', default=[])
+    chance.add_argument('--public', nargs='+', default=[])
+    chance.add_argument('--bots', nargs='+', default=[], help='.bbroll files or folders')
+    chance.add_argument('--recordings', type=int, default=200, help='at most so many of each (default %(default)s)')
+    chance.add_argument('--sure', type=float, default=SURE,
+                        help='the chance from which on the second network counts in full (default %(default)s)')
+    chance.add_argument('--seed', type=int, default=1)
     for command in (learn, learn_hand):
         command.add_argument('--hand-steps', type=int, default=hands.HandTraining().steps,
                              help='trainings of a hand on a batch (default %(default)s)')
@@ -1884,7 +2026,7 @@ def main(argv=None):
     play.add_argument('--maps', help='folder with the .bsp files: looks go by the sights that the file holds of them, '
                       'and recordings on other maps are left out; without it the file\'s sights are not used')
     play.add_argument('--tracks', type=int, default=450)
-    for name in FILE_SETTINGS[:-1]:
+    for name in REPLAY_SETTINGS:
         play.add_argument('--' + name.replace('_', '-'), type=float, help='instead of what the file says')
     play.add_argument('--seed', type=int, default=1)
     args = parser.parse_args(argv)
@@ -1940,6 +2082,22 @@ def main(argv=None):
               f'{time.time() - started:.0f} s')
         return 0
 
+    if args.command == 'chance':
+        started = time.time()
+        intent, rng = read_intent(args.model), np.random.default_rng(args.seed)
+        if intent.settings.sure or intent.hand is None:
+            parser.error('the looks need a hand, and no chance learned before')
+        intent = intent._replace(settings=intent.settings._replace(sure=args.sure))
+        check_settings(intent.settings, 'options')
+        chosen = [choose(paths, rng) for paths in (args.professionals, args.public)]
+        bots = open_recordings(args.bots)
+        if not any((*chosen, bots)):
+            parser.error('no recordings')
+        learn_chance(intent.expecter, *chosen, bots, rng)
+        write_intent(args.output, intent)
+        print(f'{args.output} written after {time.time() - started:.0f} s')
+        return 0
+
     if args.command == 'train':
         rng = np.random.default_rng(args.seed)
         chosen = [choose(paths, rng) for paths in (args.professionals, args.public)]
@@ -1950,7 +2108,7 @@ def main(argv=None):
                        args.tracks, args.seed)
         # Professionals' hands, as the looks are theirs unless a bot plays in the public style.
         hand = train_hand(chosen[0] or chosen[1], args.seed, hands.HandTraining(steps=args.hand_steps))
-        write_intent(args.output, Intent(*models, Settings(), hand))
+        write_intent(args.output, Intent(*models, Settings(sure=SURE), hand))
         print(f'{args.output} written after {time.time() - started:.0f} s')
         return 0
 
@@ -1968,7 +2126,9 @@ def main(argv=None):
         return 0
     if any(not 0.0 < rein <= 1.0 for rein in args.rein):
         parser.error('a rein is above 0 and at most 1')
-    given = {name: getattr(args, name) for name in FILE_SETTINGS[:-1] if getattr(args, name) is not None}
+    given = {name: getattr(args, name) for name in REPLAY_SETTINGS if getattr(args, name) is not None}
+    if given.get('sure') and not settings.sure:
+        parser.error('the file has not learned the chance of an enemy')
     settings = settings._replace(**given)
     check_settings(settings, 'options')
     known = {}
