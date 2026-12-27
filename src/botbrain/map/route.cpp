@@ -71,10 +71,40 @@ constexpr float LostSeconds = 1.0f;
 // Feet that moved faster than this, beyond a margin, were put there.
 constexpr float MaxTravelSpeed = 2000.0f;
 constexpr float TeleportMargin = 64.0f;
-// Looking this far up at a ladder climbs it, this far down away from it climbs
-// down: what the forward key pushes into the ladder's face becomes speed up,
-// what it pushes away from it speed down.
+// The forward key alone climbs a ladder for who looks this far up at it, and down
+// it for who looks this far down away from it: what it pushes into the ladder's
+// face becomes speed up, what it pushes away from it speed down. The route wants
+// to move as that would.
 constexpr float LadderPitch = 60.0f;
+// The view on a ladder is not what steers: bots look up at it or down away from it,
+// level out where they get off, and press the keys that take them their way from
+// there. The median pitch of people, over the rows of 150 recordings a map in which
+// they are on a ladder, is -38 on de_nuke, -8 on de_train and -11 on de_inferno going
+// up, and 62, 55 and 43 going down.
+constexpr float LookUpPitch = -45.0f;
+constexpr float LookDownPitch = 60.0f;
+// From this far below or above the landing on the view levels out. People begin
+// 0.2 s before they get off; as early, the climb through de_nuke's hatch took a
+// bot 0.15 s longer.
+constexpr float LookOffHeight = 30.0f;
+// How fast it turns, in degrees a second for each degree still to go, and the
+// slowest and fastest turns, as the host turns bots elsewhere. In nine of ten
+// climbs people never turned up or down faster than 354 degrees a second, and to
+// the sides no faster than 731.
+constexpr float LookGain = 8.0f;
+constexpr float LeastLookRate = 20.0f;
+constexpr float MostPitchRate = 350.0f;
+constexpr float MostYawRate = 540.0f;
+// The game climbs at this speed for each key (MAX_CLIMB_SPEED). Looking LadderPitch
+// up or down adds this share to it.
+constexpr float LadderKeySpeed = 200.0f;
+constexpr float LadderShare = 0.37f;
+// A key to the side is pressed for the climb's line when that is further off than
+// half of this many commands take the bot, so that it does not go to and fro.
+constexpr float StepsToLine = 3.0f;
+constexpr float LeastLineSeconds = 0.01f;
+// The longest time between two updates that the view turns for.
+constexpr float MostLookSeconds = 0.1f;
 // A climber gets off at least this far above its landing going up, so that the
 // floor's edge does not stop it, as nobody steps up from a ladder; going down
 // between that floor and this far above it, which is more than it climbs between
@@ -450,13 +480,14 @@ Climb FaceLadder(const LadderShape &ladder, const Vec3 &takeoff, const Vec3 &lan
     return climb;
 }
 
-// Whether a player at feet touches a ladder's box, standing or ducked.
-bool Touches(const LadderShape &ladder, const Vec3 &feet) {
-    constexpr float Slack = 1.0f;
-    const float side = HullHalfWidth + Slack;
+// Whether a player at feet touches a ladder's box, standing or ducked, or is no
+// more than slack from it.
+constexpr float TouchSlack = 1.0f;
+bool Touches(const LadderShape &ladder, const Vec3 &feet, float slack = TouchSlack) {
+    const float side = HullHalfWidth + slack;
     return feet.x >= ladder.mins.x - side && feet.x <= ladder.maxs.x + side && feet.y >= ladder.mins.y - side
-        && feet.y <= ladder.maxs.y + side && feet.z >= ladder.mins.z - 2.0f * StandingHalfHeight - Slack
-        && feet.z <= ladder.maxs.z + Slack;
+        && feet.y <= ladder.maxs.y + side && feet.z >= ladder.mins.z - 2.0f * StandingHalfHeight - slack
+        && feet.z <= ladder.maxs.z + slack;
 }
 
 // The side of a ladder's box that a player at feet is on, as the engine sees it:
@@ -467,6 +498,95 @@ Vec3 SideOf(const LadderShape &ladder, const Vec3 &feet) {
     const float shareX = std::fabs(x) * (ladder.maxs.y - ladder.mins.y);
     const float shareY = std::fabs(y) * (ladder.maxs.x - ladder.mins.x);
     return shareX >= shareY ? Vec3(x < 0.0f ? -1.0f : 1.0f, 0.0f, 0.0f) : Vec3(0.0f, y < 0.0f ? -1.0f : 1.0f, 0.0f);
+}
+
+// The face of the ladder's box that the game has a player with its middle at
+// place climb: SideOf, or the top or bottom when the line goes in there. Zero
+// from inside the box.
+Vec3 FaceOf(const LadderShape &ladder, const Vec3 &place) {
+    const Vec3 middle = (ladder.mins + ladder.maxs) * 0.5f;
+    Vec3 face;
+    float enters = 0.0f;
+    for (int axis = 0; axis < 3; axis++) {
+        const float half = (ladder.maxs[axis] - ladder.mins[axis]) * 0.5f;
+        const float offset = place[axis] - middle[axis];
+        const float fraction = std::fabs(offset) > half ? 1.0f - half / std::fabs(offset) : 0.0f;
+        if (fraction > enters) {
+            enters = fraction;
+            const float side = offset < 0.0f ? -1.0f : 1.0f;
+            face = Vec3(axis == 0 ? side : 0.0f, axis == 1 ? side : 0.0f, axis == 2 ? side : 0.0f);
+        }
+    }
+
+    return face;
+}
+
+// How a push on a ladder moves a player, by the game's PM_LadderMove, both as
+// shares of the climbing speed: what goes into the face becomes speed up, what
+// goes away from it speed down, and with ground below it also takes the player off.
+Vec3 LadderVelocity(const Vec3 &push, const Vec3 &face, bool onGround) {
+    const float away = Dot(push, face);
+    Vec3 velocity = push - face * away;
+    velocity.z -= face.z == 0.0f ? away : 0.0f;
+    return onGround && away > 0.0f ? velocity + face : velocity;
+}
+
+// The unit vector a view of these angles (degrees) looks along.
+Vec3 ViewAlong(float pitch, float yaw) {
+    const float tilt = pitch / DegreesPerRadian;
+    const float turn = yaw / DegreesPerRadian;
+    return Vec3(std::cos(tilt) * std::cos(turn), std::cos(tilt) * std::sin(turn), -std::sin(tilt));
+}
+
+float WrapDegrees(float degrees) {
+    constexpr float FullTurn = 360.0f;
+    return std::remainder(degrees, FullTurn);
+}
+
+// Which way (degrees) a player that looks pitch and yaw has to press its movement
+// keys on a ladder to go most nearly as wanted. They are bits there, so there are
+// eight ways. held is the way pressed last, of these, or less than 0: nobody
+// changes keys for hardly anything.
+float KeysAlong(const Vec3 &wanted, float pitch, float yaw, const Vec3 &face, bool onGround, int &held) {
+    constexpr int Ways = 8;
+    constexpr float WayDegrees = 45.0f;
+    constexpr float HeldBonus = 0.2f;
+    // What is a pressed key of a way: more than nothing.
+    constexpr float Held = 0.1f;
+    // Two keys at once climb at up to twice the climbing speed: too fast to get off
+    // where it has to. The forward key alone reaches 1.41 of it.
+    constexpr float MostClimbShare = 1.45f;
+    constexpr float HurryCost = 100.0f;
+    const Vec3 ahead = ViewAlong(pitch, yaw);
+    const Vec3 left = ViewAlong(0.0f, yaw + 2.0f * WayDegrees);
+    int best = 0;
+    float least = std::numeric_limits<float>::infinity();
+    for (int way = 0; way < Ways; way++) {
+        const float turn = WayDegrees * static_cast<float>(way);
+        const Vec3 share = ViewAlong(0.0f, turn);
+        const auto key = [](float value) {
+            return std::fabs(value) > Held ? std::copysign(1.0f, value) : 0.0f;
+        };
+        const Vec3 velocity = LadderVelocity(ahead * key(share.x) + left * key(share.y), face, onGround);
+        const Vec3 off = velocity - wanted;
+        const float hurry = std::max(0.0f, std::fabs(velocity.z) - MostClimbShare);
+        const float error = Dot(off, off) + hurry * hurry * HurryCost - (way == held ? HeldBonus : 0.0f);
+        if (error < least) {
+            least = error;
+            best = way;
+        }
+    }
+
+    held = best;
+    return WrapDegrees(yaw + WayDegrees * static_cast<float>(best));
+}
+
+// Turns an angle (degrees) toward another for some seconds, quickly at first and
+// easing in.
+float EaseToward(float from, float to, float mostRate, float seconds) {
+    const float error = WrapDegrees(to - from);
+    const float rate = std::clamp(std::fabs(error) * LookGain, LeastLookRate, mostRate);
+    return from + std::copysign(std::min(std::fabs(error), rate * seconds), error);
 }
 
 // Whether a player standing at feet gets straight to a place of the same height.
@@ -740,10 +860,23 @@ bool Hangs(const RouteInput &input) {
     return input.onLadder && !input.onGround;
 }
 
+// The middle of the bot's hull.
+Vec3 MiddleOf(const RouteInput &input) {
+    return input.feet + Vec3(0.0f, 0.0f, input.ducked ? DuckingHalfHeight : StandingHalfHeight);
+}
+
+// The ladder a player at feet touches, or null.
+const LadderShape *LadderAt(const NavGraph &graph, const Vec3 &feet) {
+    const auto &ladders = graph.Ladders();
+    const auto touched = std::find_if(
+        ladders.begin(), ladders.end(), [&feet](const LadderShape &ladder) { return Touches(ladder, feet); });
+    return touched != ladders.end() ? &*touched : nullptr;
+}
+
 // The bot as a hop's steering sees it.
 PlayerMoveState PlayerOf(const RouteInput &input) {
     PlayerMoveState player;
-    player.origin = input.feet + Vec3(0.0f, 0.0f, input.ducked ? DuckingHalfHeight : StandingHalfHeight);
+    player.origin = MiddleOf(input);
     player.velocity = input.velocity;
     player.onGround = input.onGround;
     player.ducked = input.ducked;
@@ -935,6 +1068,8 @@ void Route::Begin(float time) {
     m_climbed = false;
     m_climbLine = NoClimbLine;
     m_climbDucks = false;
+    m_looksOn = false;
+    m_ladderKeys = -1;
     m_climbTo = m_points[m_next].point;
     m_jumpedOff = false;
     m_turnsBack = false;
@@ -1694,9 +1829,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         output.duck = CrouchOnly(graph, m_points[m_next].key.area);
         if (input.onLadder && !input.onGround) {
             // Nobody falls past a ladder: down it instead.
-            output.aims = true;
-            output.yaw = output.moveYaw;
-            output.pitch = LadderPitch;
+            SlideDown(graph, input, landing, output);
             output.duck = false;
         }
 
@@ -2372,12 +2505,13 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
     const bool level = above >= lowest && ((climb.up && !(m_climbDucks && lowLanding)) || above <= lead + LevelDown);
     // It may have gone down through a hatch beside its landing.
     const bool rises = above < lowest;
-    // The view turns with the movement, so the forward key alone moves the bot.
-    const auto head = [&output, &input](const Vec3 &direction, float pitch) {
+    // Where the forward key alone would move a bot that looked there. On the
+    // ladder it looks elsewhere, and presses what comes nearest to that.
+    const Vec3 face = FaceOf(ladder, MiddleOf(input));
+    Vec3 wanted;
+    const auto head = [&output, &input, &face, &wanted](const Vec3 &direction, float pitch) {
         output.moveYaw = YawTo(Vec3(), direction);
-        output.aims = input.onLadder;
-        output.yaw = output.moveYaw;
-        output.pitch = pitch;
+        wanted = LadderVelocity(ViewAlong(pitch, output.moveYaw), face, input.onGround);
     };
     const auto toward = [&head, &input](const Vec3 &place) {
         head(place - input.feet, 0.0f);
@@ -2392,12 +2526,33 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
     const auto asideOf = [&] {
         return m_climbLine != NoClimbLine ? m_climbLine - Dot(input.feet - climb.middle, climb.across) : 0.0f;
     };
+    // It looks the same way when it has to turn back: people press back then.
+    if (!m_looksOn && input.onLadder) {
+        m_looksOn = true;
+        m_looksUp = climb.up;
+    }
+
+    float lookYaw = YawTo(Vec3(), climb.out * ((m_looksOn ? m_looksUp : climb.up) ? -1.0f : 1.0f));
     // Up or down, drifting sideways to that line: hatches are not always in the
     // ladder's middle.
-    const auto climbOn = [&](bool up) {
-        const float aside = asideOf();
-        const Vec3 onward = climb.out * (up ? -GapLineLead : GapLineLead);
-        head(onward + climb.across * aside, up ? -LadderPitch : LadderPitch);
+    const auto climbOn = [&](bool up, float aside) {
+        const Vec3 onward = climb.out * (up ? -GapLineLead : GapLineLead) + climb.across * aside;
+        head(onward, up ? -LadderPitch : LadderPitch);
+        // As fast as it may to the line, by a key to the side while it is far off,
+        // and by where it looks for the rest.
+        const bool onClimbFace = Dot(face, climb.out) > 0.0f;
+        if (hangs && onClimbFace) {
+            const float step = LadderKeySpeed * StepsToLine * std::max(m_sinceUpdate, LeastLineSeconds);
+            wanted = climb.across * std::clamp(aside / step, -1.0f, 1.0f);
+            lookYaw = YawTo(Vec3(), up == m_looksUp ? onward : onward * -1.0f);
+        } else if (hangs && face.z == 0.0f) {
+            // Round a corner of the ladder, going on along the face it is on.
+            lookYaw = YawTo(Vec3(), m_looksUp ? face * -1.0f : face);
+        }
+
+        if (hangs && face.z == 0.0f) {
+            wanted.z = up ? 1.0f + LadderShare : -1.0f - LadderShare;
+        }
     };
     const auto before = [&climb](float distance) {
         return climb.middle + climb.out * (climb.halfDepth + distance);
@@ -2435,10 +2590,10 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
         // Up and over the top to the side it climbs down on.
         toward(before(OverEdge));
     } else if (hangs && !level) {
-        climbOn(rises);
+        climbOn(rises, asideOf());
     } else if (hangs) {
         if (lowers) {
-            climbOn(false);
+            climbOn(false, 0.0f);
         } else if (slides) {
             head(climb.across * along, 0.0f);
         } else if (jumps) {
@@ -2447,12 +2602,12 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
             m_jumpedOff = true;
         } else if (climb.up && outward < -BehindDistance) {
             // Over the top to a landing behind the ladder.
-            climbOn(true);
+            climbOn(true, asideOf());
         } else if (nearLanding && std::fabs(along) > LineReached) {
             // Off its side.
             head(climb.across * along, 0.0f);
         } else {
-            climbOn(false);
+            climbOn(false, asideOf());
         }
     } else if (onTheWay && std::fabs(asideOf()) > LineReached) {
         head(climb.across * asideOf(), 0.0f);
@@ -2462,7 +2617,6 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
         const float aside =
             std::clamp(Dot(input.feet - climb.middle, climb.across), -climb.halfWidth, climb.halfWidth);
         glide(before(MountInset) + climb.across * aside, LadderPitch);
-        output.aims = true;
     } else if (flies) {
         glide(landing, 0.0f);
     } else if (level) {
@@ -2496,6 +2650,55 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
         // With no ground under its middle it does not get away from the face.
         output.jump = inFront && input.onLadder && input.onGround && IsOverEdge(input.feet, map);
     }
+
+    if (!input.onLadder && !falls) {
+        return;
+    }
+
+    const bool looksUp = m_looksOn ? m_looksUp : climb.up;
+    const float lookPitch = std::fabs(above) <= LookOffHeight ? 0.0f : (looksUp ? LookUpPitch : LookDownPitch);
+    LookOnLadder(input, output, lookPitch, lookYaw);
+
+    // Where it has come to touch the ladder the next command moves it by its keys.
+    if (input.onLadder || Touches(ladder, input.feet, 0.0f)) {
+        output.moveYaw = KeysAlong(wanted, output.pitch, output.yaw, face, input.onGround, m_ladderKeys);
+    }
+}
+
+void Route::SlideDown(const NavGraph &graph, const RouteInput &input, const Vec3 &landing, RouteOutput &output) {
+    const LadderShape *ladder = LadderAt(graph, input.feet);
+    const Vec3 face = ladder != nullptr ? FaceOf(*ladder, MiddleOf(input)) : Vec3();
+    const bool knowsFace = ladder != nullptr && face.z == 0.0f && Length2D(face) > 0.0f;
+    // One way for the whole slide: the landing lies nearly below, now on this side
+    // and now on that.
+    if (!m_looksOn) {
+        m_looksOn = true;
+        m_looksUp = false;
+        m_slideYaw = knowsFace ? YawTo(Vec3(), face) : output.moveYaw;
+    }
+
+    LookOnLadder(input, output, LookDownPitch, m_slideYaw);
+    if (!knowsFace) {
+        output.moveYaw = m_slideYaw;
+        return;
+    }
+
+    const Vec3 across(-face.y, face.x, 0.0f);
+    const float step = LadderKeySpeed * StepsToLine * std::max(m_sinceUpdate, LeastLineSeconds);
+    Vec3 wanted = across * std::clamp(Dot(landing - input.feet, across) / step, -1.0f, 1.0f);
+    wanted.z = -1.0f - LadderShare;
+    output.moveYaw = KeysAlong(wanted, output.pitch, output.yaw, face, input.onGround, m_ladderKeys);
+}
+
+void Route::LookOnLadder(const RouteInput &input, RouteOutput &output, float pitch, float yaw) const {
+    // Looking half down at the face, or half up away from it, no key moves a player
+    // up or down: it turns round with a level view. A little more than a quarter
+    // turn, which a view along the face would cross to and fro.
+    constexpr float HalfRound = 100.0f;
+    const bool turnsRound = std::fabs(WrapDegrees(yaw - input.yaw)) > HalfRound;
+    output.aims = true;
+    output.pitch = EaseToward(input.pitch, turnsRound ? 0.0f : pitch, MostPitchRate, m_sinceUpdate);
+    output.yaw = WrapDegrees(EaseToward(input.yaw, yaw, MostYawRate, m_sinceUpdate));
 }
 
 bool Route::LeadsOver(const NavGraph &graph, int ladder) const {
@@ -2782,8 +2985,8 @@ void Route::JumpOff(const NavGraph &graph, const RouteInput &input, NavLive &liv
     output.jump = true;
     output.moveYaw = YawTo(Vec3(), away);
     output.moveSpeed = input.movement.maxSpeed;
-    output.aims = true;
-    output.yaw = output.moveYaw;
+    // The jump leads off the face wherever it looks.
+    LookOnLadder(input, output, 0.0f, input.yaw);
 }
 
 void Route::LeaveLadder(const NavGraph &graph, const RouteInput &input, const Bsp *map, RouteOutput &output) {
@@ -3036,6 +3239,12 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
     }
 
     m_hasLive = live != nullptr;
+    // The server updates a route again at the same time when it gave no way: the view
+    // turns, and the keys lead, in that update as in the one before.
+    if (input.time != m_updatedAt) {
+        m_sinceUpdate = std::clamp(elapsed, 0.0f, MostLookSeconds);
+    }
+
     m_updatedAt = input.time;
     m_lastFeet = m_feet;
     m_feet = input.feet;

@@ -290,17 +290,21 @@ takes its jumps away, for a second or more. The view stays the policy's.
 - **Climbing.** On a ladder the game reads the movement keys as bits, turned by
   the view and its pitch: what pushes into the ladder's face becomes speed up,
   what pushes away from it speed down, and nothing but a jump moves a player away
-  from the face. The route therefore holds only the forward key and turns the
-  view: 60 degrees up at the ladder or down away from it, which climbs at 273
-  units a second. On the way it drifts sideways to where the landing lies, or to
-  where a hatch lets it through, and ducks only below a ceiling, as a ducked
+  from the face. The route looks 45 degrees up at the ladder on the way up and 60
+  down away from it on the way down, chosen once a climb, and presses those of the
+  eight ways of keys that take the bot most nearly its way from there, at about
+  273 units a second. It turns the view from where the bot looks, by at most 350
+  degrees a second up and down and 540 to the sides, and level again within 30
+  units of the landing; a bot that has to turn back presses back
+  ([why](#the-view-on-ladders)). On the way it goes sideways to where the landing
+  lies, or to where a hatch lets it through, and ducks only below a ceiling, as a ducked
   player climbs at a third of the speed and does not get off the ground at the
   foot; into a crouch-only place it stays ducked until it stands there. At the
   height of its landing it moves along the face, goes over the top,
   lowers itself onto the floor or jumps off, whichever leads there; a jump leaves
   the face at 270 units a second, so in the air the bot brakes for a narrow
-  ledge. On the way down it slows before the edge and looks down at the ladder as
-  it steps off: with a level view the first touch throws a player up. A bot that
+  ledge. On the way down it slows before the edge and begins to look down as it
+  steps off. A bot that
   comes to a ladder round a corner goes by the takeoff. At the foot of a ladder a
   climb has not failed, the bot goes up again, unless it is cut off from the
   ladder there: then it fails at once. After a climb the route moves the bot on
@@ -391,8 +395,8 @@ player that breaks things, with the models it breaks. On de_nuke the vents
 join the bomb sites behind grates: the way between them is 4,023 units long
 around them and 1,741 through two of them. The line `ladders:` counts the ladder
 links a simulated player that never drops instead gets up and down from their
-takeoffs, and from places around those, moved by the game's rules for ladders. The
-lines `plans:` give how long
+takeoffs, and from places around those, moved by the game's rules for ladders, and
+how fast that turned the view. The lines `plans:` give how long
 planning those paths takes, alone, with up to 128 delays on links along them,
 and `breaking`. `one walk blocked:` closes each walk of the paths between the
 goals, both ways, for 20 s for a player that comes to the area before it: how
@@ -4637,8 +4641,9 @@ de_inferno, de_nuke and de_train. That hand had not learned to brake:
 | Spins an hour of a bot | 1.00 ± 0.25 | 4.09 ± 0.73 |
 
 **The spins were the hand's.** A spin is 360 degrees one way within a second. Off ladders there were 0.04 an hour
-without looks and 3.1 with the hand; on ladders, where the view flips, about 1 an hour in both, which is another fault
-and still there. Running on 15 to 30 degrees past an end at 600 to 1000 degrees a second, that hand went on by another
+without looks and 3.1 with the hand; on ladders about 1 an hour in both, which was
+[the route's fault](#the-view-on-ladders). Running on 15 to 30 degrees past an end at 600 to 1000 degrees a second,
+that hand went on by another
 320 to 340 degrees to the right.
 
 The hand learned anew, in the server's own code on self-play recordings that served for no choice of it (24 games on
@@ -4668,6 +4673,55 @@ six maps of each of two runs, 40 hours of bots with two seeds and 20 as recorded
   together told bots by 0.731 with the hand and 0.690 without looks, and 1.7 s after a turn bots with the hand still
   held forward in 50 % of cases and people in 65 %. The policy learned its keys with turns of its own. They can only
   come to fit the hand's by [self-play with looks on](#self-play-with-looks-on).
+
+##### The view on ladders
+
+On ladders the view jumped between 60 degrees up, level and 60 down, and to the sides by up to 180. The route did it,
+not the policy, the looks or ZBot: it held only the forward key and steered by the view, so each part of a climb
+(getting on, up, along the face to the landing, onto the floor, off) set another view within one command. Jumps faster
+than 1500 degrees a second up or down, in about 25 hours of bots each:
+
+| An hour of a bot | de_nuke | de_train | de_inferno | de_dust2 |
+| --- | --- | --- | --- | --- |
+| Without looks, first games | 22.1 | 4.1 | 0.2 | 0 |
+| Without looks, second games | 19.7 | 5.2 | 0.3 | 0 |
+| Looks and hand | 28.8 | 3.6 | 1.2 | 0 |
+
+A spin needs 360 degrees within a second, so the count of spins showed about a tenth of them. The play records have a
+row every 43 ms, which hides how fast a jump was: in the simulator it took one command.
+
+People, in 150 recordings a map, look like this on ladders (medians of the rows):
+
+| | de_nuke | de_train | de_inferno |
+| --- | --- | --- | --- |
+| Climbs up, down | 985, 302 | 1159, 411 | 99, 39 |
+| Pitch going up (less than 0 is up) | -38 | -8 | -11 |
+| Yaw from straight at the face going up | 45 | 29 | 92 |
+| Pitch going down | 62 | 55 | 43 |
+| Going down, looking more than 67 degrees away from the face, % | 93 | 87 | 76 |
+
+The fastest they turned up or down in a climb was 180 degrees a second in the median going up and 215 going down, 354
+and 358 in nine of ten climbs and never over 963; to the sides 293 and 473, and 731 and 811 in nine of ten.
+
+The route now looks one way for a whole climb and steers by the keys. `nav_bench` on 13 maps gets the same number of
+climbs to their landings as before, from the takeoffs and from around them, in the same time within 0.1 s in the mean
+and 0.2 s in the slowest:
+
+| | de_nuke | de_train | de_survivor | de_prodigy |
+| --- | --- | --- | --- | --- |
+| Climbs that landed, of those tried, before and now | 30 of 30 | 163 of 163 | 97 of 97 | 60 of 64 |
+| Mean seconds before, now | 1.0, 1.0 | 1.1, 1.1 | 1.0, 1.0 | 1.3, 1.3 |
+| Slowest before, now | 1.7, 1.9 | 1.7, 1.7 | 2.1, 2.2 | 1.6, 1.6 |
+| Fastest turn up or down before, now | 12000, 350 | 12000, 350 | 6000, 350 | 6000, 350 |
+
+- These are simulated climbs. **No games have been played with it yet**: they have to show as many ladder moves landed
+  in `bot_brain: moves` as before, no more `turned-back` and `too-long`, and hardly any jumps by the count above. The
+  hatch at the top of de_nuke's ladder needs a look of its own, as the route and the policy's view alternate there.
+- On de_inferno none of the simulated climbs landed, before or now, though people climb that ladder.
+- When six bots want one ladder from both ends, all of them are over it in 13.1 to 13.6 s, before in 13.0 to 13.5 s
+  (29 starts each). The last of them waits nearly the 10 s after which it goes another way.
+- People begin to look up 0.3 s before they get on, and on de_nuke mostly climb with two keys, which is faster. Bots do
+  neither.
 
 ##### Self-play with looks on
 

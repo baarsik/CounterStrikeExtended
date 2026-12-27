@@ -630,8 +630,8 @@ public:
             input.eye.z = input.feet.z - InFloor;
         }
 
-        input.pitch = pitch;
-        input.yaw = yaw;
+        input.pitch = view.pitch;
+        input.yaw = view.yaw;
         input.knife = knife;
         input.entity = entity;
         input.team = team;
@@ -659,8 +659,8 @@ public:
         }
 
         time += params.frameSeconds;
-        m_onLadder =
-            ClimbStep(map, m_ladders, output.aims ? output.pitch : 0.0f, keys, params.frameSeconds, state, mask);
+        view.Follow(output, params.frameSeconds);
+        m_onLadder = ClimbStep(map, m_ladders, view, keys, params.frameSeconds, state, mask);
         if (!m_onLadder) {
             PlayerMover(map, params, mask, Extra()).Step(state, keys);
         }
@@ -678,9 +678,9 @@ public:
         const float most = TurnSpeed * params.frameSeconds;
         const float wantedYaw = std::atan2(toward.y, toward.x) * DegreesPerRadian;
         const float wantedPitch = -std::atan2(toward.z, Length2D(toward)) * DegreesPerRadian;
-        const float turn = std::remainder(wantedYaw - yaw, 2.0f * HalfTurn);
-        yaw += std::max(-most, std::min(turn, most));
-        pitch += std::max(-most, std::min(wantedPitch - pitch, most));
+        const float turn = std::remainder(wantedYaw - view.yaw, 2.0f * HalfTurn);
+        view.yaw += std::max(-most, std::min(turn, most));
+        view.pitch += std::max(-most, std::min(wantedPitch - view.pitch, most));
     }
 
     void Frame() {
@@ -712,8 +712,7 @@ public:
     // What the player collides with: Broken once its breakables are gone.
     TraceMask mask = TraceMask::Movement;
     // Its view, and whether it holds a knife.
-    float pitch = 0.0f;
-    float yaw = 0.0f;
+    ClimberView view;
     bool knife = false;
     // Its eye is in the floor, so it sees nothing.
     bool blind = false;
@@ -2109,6 +2108,67 @@ void TestClimbsDownSafely() {
     }
 }
 
+// In nine of ten climbs people never turned up or down faster than this on a ladder,
+// and to the sides faster than 731 degrees a second.
+constexpr float MostLadderPitchRate = 354.0f;
+constexpr float MostLadderYawRate = 600.0f;
+
+// Whether the route turned the player's view, and no faster than that.
+bool TurnsCalmly(const Walker &walker) {
+    return walker.view.fastestPitch + walker.view.fastestYaw > 0.0f
+        && walker.view.fastestPitch <= MostLadderPitchRate && walker.view.fastestYaw <= MostLadderYawRate;
+}
+
+// Whichever way it looked before, a player is not turned faster on a ladder than
+// people turn there, looks up or down once and level again, and gets where it goes:
+// its keys take it its way from every view. The keys it holds do not flicker.
+void TestLooksOnLadder() {
+    constexpr float MostSeconds = 2.5f;
+    constexpr int MostTurns = 3;
+    constexpr int MostKeyChanges = 16;
+    constexpr float LeastTurn = 0.01f;
+    const Vec3 foot(100.0f, 0.0f, 0.0f);
+    const Vec3 top(280.0f, 0.0f, LadderBoxTop);
+    for (const float frameSeconds : { 0.01f, 0.03f }) {
+        for (const bool up : { true, false }) {
+            for (const float pitch : { -30.0f, 0.0f, 30.0f }) {
+                for (const float yaw : { 0.0f, 45.0f, 90.0f, 135.0f, 180.0f, 270.0f }) {
+                    Walker walker(LadderMap(), up ? foot : top);
+                    walker.params.frameSeconds = frameSeconds;
+                    walker.params.maxSafeFallSpeed = 150.0f;
+                    walker.view.pitch = pitch;
+                    walker.view.yaw = yaw;
+                    walker.route.SetGoal(up ? top : foot);
+                    int turns = 0;
+                    int keyChanges = 0;
+                    float side = 0.0f;
+                    float keys = 0.0f;
+                    const float end = walker.time + 2.0f * MostSeconds;
+                    while (walker.time < end && walker.events.empty()) {
+                        const float before = walker.view.pitch;
+                        walker.Frame();
+                        const float turn = walker.view.pitch - before;
+                        if (std::fabs(turn) > LeastTurn && turn * side <= 0.0f) {
+                            turns++;
+                            side = turn;
+                        }
+
+                        const float held = std::round(std::remainder(walker.output.moveYaw - walker.view.yaw, 360.0f));
+                        keyChanges += walker.output.aims && held != keys ? 1 : 0;
+                        keys = held;
+                    }
+
+                    CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+                    CHECK(!walker.events.empty() && walker.events[0].seconds <= MostSeconds);
+                    CHECK(TurnsCalmly(walker));
+                    CHECK(turns <= MostTurns);
+                    CHECK(keyChanges <= MostKeyChanges);
+                }
+            }
+        }
+    }
+}
+
 // Nor does the friction near the edge hold a player that stands there, where the
 // ladder ends just below the floor and does not touch it yet.
 void TestClimbsDownFromEdge() {
@@ -2257,7 +2317,7 @@ void TestLeavesLadder() {
         Walker walker(LadderMap(), up ? WestStart : LadderGoal);
         const Climbed climbed = Climb(walker, up ? LadderGoal : Vec3(-100.0f, 0.0f, 0.0f));
         CHECK(climbed.landed);
-        walker.pitch = up ? -60.0f : 60.0f;
+        walker.view.pitch = up ? -60.0f : 60.0f;
         const float start = walker.time;
         bool looked = false;
         for (walker.Update(); walker.output.looks; walker.Update()) {
@@ -2265,7 +2325,8 @@ void TestLeavesLadder() {
             CHECK(!walker.output.aims);
             const Vec3 way = walker.output.look - walker.input.eye;
             const float wanted = -std::atan2(way.z, Length2D(way)) * DegreesPerRadian;
-            walker.pitch += (wanted - walker.pitch) * std::min(walker.params.frameSeconds / TurnSeconds, 1.0f);
+            walker.view.pitch +=
+                (wanted - walker.view.pitch) * std::min(walker.params.frameSeconds / TurnSeconds, 1.0f);
             // Only what the route itself does.
             walker.output.hasPath = false;
             walker.Move();
@@ -2275,7 +2336,7 @@ void TestLeavesLadder() {
         }
 
         CHECK(looked && walker.time <= start + MostSeconds);
-        CHECK(std::fabs(walker.pitch) <= LevelDegrees);
+        CHECK(std::fabs(walker.view.pitch) <= LevelDegrees);
         CHECK(Length2D(walker.Feet() - climbed.exit) >= ClearDistance);
     }
 }
@@ -2290,7 +2351,7 @@ void TestHangsWithoutKeys() {
     MoveInput keys;
     keys.yaw = walker.output.moveYaw;
     for (int frame = 0; frame < Frames; frame++) {
-        CHECK(ClimbStep(walker.map, ladders, walker.output.pitch, keys, walker.params.frameSeconds, walker.state));
+        CHECK(ClimbStep(walker.map, ladders, walker.view, keys, walker.params.frameSeconds, walker.state));
     }
 
     CHECK(SamePoint(walker.state.origin, before));
@@ -2309,34 +2370,66 @@ void TestDropPastLadder() {
     constexpr float WallWest = 200.03f;
     const std::vector<TestBox> boxes = { { WallWest, -100.0f, 350.0f, RoomHalfWidth, WallTop },
         { 100.0f, -100.0f, 156.0f, RoomHalfWidth, WallTop }, { 156.0f, 24.0f, 200.0f, RoomHalfWidth, Ledge } };
-    Walker walker(BoxesMap(boxes, { ladder }), Vec3(182.0f, 40.0f, Ledge));
-    // The graph knows no ladder, so that the route drops.
-    const std::vector<std::uint8_t> file = BoxesMap(boxes);
-    Bsp bare;
-    std::string error;
-    CHECK(bare.Load(file.data(), file.size(), error));
-    walker.graph.Build(bare, NavBuildParams());
-    walker.route.SetGoal(Vec3(182.0f, -20.0f, 0.0f));
-    const float start = walker.time;
-    while (walker.time < start + 2.0f * MostSeconds && walker.events.empty()) {
-        walker.Frame();
+    // The graph knows no ladder, or one that nothing leads up or down, so that the
+    // route drops.
+    constexpr float HighFoot = 80.0f;
+    const TestBrush highLadder { { 196.0f, -40.0f, HighFoot }, { 200.0f, 60.0f, Ledge }, "func_ladder", "" };
+    for (const bool known : { false, true }) {
+        Walker walker(BoxesMap(boxes, { ladder }), Vec3(182.0f, 40.0f, Ledge));
+        const std::vector<std::uint8_t> file = known ? BoxesMap(boxes, { highLadder }) : BoxesMap(boxes);
+        Bsp bare;
+        std::string error;
+        CHECK(bare.Load(file.data(), file.size(), error));
+        walker.graph.Build(bare, NavBuildParams());
+        CHECK(walker.graph.Ladders().size() == (known ? 1u : 0u));
+        walker.route.SetGoal(Vec3(182.0f, -20.0f, 0.0f));
+        const float start = walker.time;
+        while (walker.time < start + 2.0f * MostSeconds && walker.events.empty()) {
+            walker.Frame();
+        }
+
+        CHECK(walker.events.size() == 1);
+        if (!walker.events.empty()) {
+            CHECK(walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+            CHECK(walker.events[0].move == static_cast<int>(NavMove::Drop));
+            CHECK(walker.events[0].seconds <= MostSeconds);
+        }
+    }
+}
+
+// Whether the route is updated again at the same time: as the server does when the
+// first update gives no way, for another place or for none.
+enum class Again { No, Elsewhere, Nowhere };
+
+void UpdateAgain(Walker &walker, Again again, const Vec3 &goal) {
+    constexpr Vec3 Elsewhere(-100.0f, 0.0f, 0.0f);
+    if (again == Again::No || walker.output.hasPath) {
+        return;
     }
 
-    CHECK(walker.events.size() == 1);
-    if (!walker.events.empty()) {
-        CHECK(walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
-        CHECK(walker.events[0].move == static_cast<int>(NavMove::Drop));
-        CHECK(walker.events[0].seconds <= MostSeconds);
+    const RouteOutput first = walker.output;
+    if (again == Again::Elsewhere) {
+        walker.route.SetGoal(Elsewhere);
+    } else {
+        walker.route.Clear();
     }
+
+    walker.Update();
+    if (!walker.output.hasPath && !walker.output.steering && !walker.output.looks) {
+        walker.output = first;
+    }
+
+    walker.route.SetGoal(goal);
 }
 
 // Until the player, led by its route alone, has got off the ladder it hangs on
 // and stands; whether it does within seconds.
-bool GetsOff(Walker &walker, float seconds) {
+bool GetsOff(Walker &walker, float seconds, Again again = Again::No, const Vec3 &goal = LadderGoal) {
     const float end = walker.time + seconds;
     bool led = false;
     while (walker.time < end) {
         walker.Update();
+        UpdateAgain(walker, again, goal);
         led = led || walker.output.aims;
         if (led && !walker.output.aims && walker.state.onGround) {
             return true;
@@ -2420,6 +2513,79 @@ void TestCaughtOnLadder() {
         }
 
         CHECK(walker.At(LadderGoal));
+    }
+}
+
+// Places a player on the ladder of LadderMap this high, with a view of its own.
+void HangAt(Walker &walker, float height, float pitch, float yaw) {
+    constexpr float BesideX = 182.0f;
+    walker.Place(Vec3(BesideX, 0.0f, height));
+    walker.state.onGround = false;
+    walker.Move();
+    CHECK(walker.OnLadder());
+    walker.view = ClimberView();
+    walker.view.pitch = pitch;
+    walker.view.yaw = yaw;
+    walker.route.SetGoal(LadderGoal);
+}
+
+// Whichever way it looks, a player caught on a ladder gets off it as fast when its
+// route is updated twice at the same time as when it is updated once, and its view
+// turns no faster than people's.
+void TestCaughtUpdatedTwice() {
+    constexpr float MostSeconds = 3.0f;
+    for (const float frameSeconds : { 0.01f, 0.03f }) {
+        for (const float height : { 70.0f, 110.0f }) {
+            for (const float pitch : { -45.0f, 0.0f, 45.0f }) {
+                for (const float yaw : { 0.0f, 60.0f, 90.0f, 180.0f }) {
+                    float once = 0.0f;
+                    for (const Again again : { Again::No, Again::Elsewhere, Again::Nowhere }) {
+                        Walker walker(LadderMap(), WestStart);
+                        walker.params.frameSeconds = frameSeconds;
+                        HangAt(walker, height, pitch, yaw);
+                        const float start = walker.time;
+                        CHECK(GetsOff(walker, MostSeconds, again));
+                        const float seconds = walker.time - start;
+                        once = again == Again::No ? seconds : once;
+                        CHECK(seconds <= once + 1.5f * frameSeconds);
+                        CHECK(TurnsCalmly(walker));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Looking half down at the ladder's face no key takes a player down, nor half up away
+// from it up: it levels its view while it turns round, and is slow for a moment only.
+void TestTurnsRoundOnLadder() {
+    constexpr float MostSeconds = 3.0f;
+    constexpr float ShortFrame = 0.01f;
+    // Half a climber's speed. Without levelling it is slower for 0.14 to 0.16 s, with it
+    // for 0.09 s at most.
+    constexpr float SlowSpeed = 150.0f;
+    constexpr float MostSlowSeconds = 0.115f;
+    constexpr float FacesAway = 180.0f;
+    for (const bool up : { true, false }) {
+        for (const float tilt : { 30.0f, 37.0f, 45.0f }) {
+            Walker walker(LadderMap(), WestStart);
+            walker.params.frameSeconds = ShortFrame;
+            // Nearer to the top, looking up away from the ladder, or nearer to the foot,
+            // looking down at it.
+            HangAt(walker, up ? 110.0f : 70.0f, up ? -tilt : tilt, up ? FacesAway : 0.0f);
+            const float end = walker.time + MostSeconds;
+            float slow = 0.0f;
+            while (walker.time < end && !walker.state.onGround) {
+                walker.Update();
+                walker.output.hasPath = false;
+                walker.Move();
+                const bool crawls = std::fabs(walker.state.velocity.z) < SlowSpeed;
+                slow += walker.output.aims && walker.OnLadder() && crawls ? ShortFrame : 0.0f;
+            }
+
+            CHECK(walker.state.onGround);
+            CHECK(slow <= MostSlowSeconds);
+        }
     }
 }
 
@@ -3257,7 +3423,7 @@ public:
         }
 
         flags = BB_MOVEMENT_BREAKS;
-        yaw = 90.0f;
+        view.yaw = 90.0f;
         route.SetGoal(goal);
     }
 
@@ -8158,6 +8324,7 @@ int main() {
     TestLadderLimits();
     TestClimbing();
     TestHangsStill();
+    TestLooksOnLadder();
     TestClimbsDownSafely();
     TestClimbsDownFromEdge();
     TestClimbsRoundCorner();
@@ -8169,6 +8336,8 @@ int main() {
     TestCaughtOverEdge();
     TestCaughtBelowVent();
     TestCaughtOnLadder();
+    TestCaughtUpdatedTwice();
+    TestTurnsRoundOnLadder();
     TestStuckOnLadder();
     TestClimbWithoutGoal();
     TestJumpWithoutGoal();

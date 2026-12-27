@@ -660,7 +660,9 @@ typedef enum bb_route_flags {
     // although the destination was taken away, and while the bot only gets off a ladder it was caught on:
     // update the route also then, and do as it asks.
     BB_ROUTE_STEER = 1u << 1,
-    // Climbing a ladder, the route also aims the view: view_angles.
+    // Climbing a ladder, the route also aims the view: view_angles, from the bot's
+    // view as fast as people turn there. Set it before the keys: on the
+    // ladder move_yaw is a multiple of 45 degrees from it, as keys are bits there.
     BB_ROUTE_AIM = 1u << 2,
     // Turn the view, at a player's pace, toward look: to where the bot breaks
     // something, to a lift or its button, or level again after a climb, then also

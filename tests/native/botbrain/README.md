@@ -22,8 +22,12 @@ way is quicker, and a climb that goes on when its goal is taken away.
 `ladder_climber.h` moves a player on ladders by the game's rules. With it the
 checks lead a player up and down ladders whose landing is over the top, beside
 the ladder, in front of it, half way up, under a low ceiling or just off the
-face, at 10 and 50 ms a frame, and one that was caught on a ladder off it. From
-places around the takeoff, standing and running, nothing throws it up or lets it
+face, at 10 and 50 ms a frame, and one that was caught on a ladder off it. Ladders
+read its keys as bits, relative to its view, and whichever way it looked before,
+its view turns no faster than people's on ladders and its keys do not flicker. One
+that was caught gets off as fast when its route is updated twice at the same time, as
+the server does when the first update gives no way, and is slow for no more than a
+moment where it has to turn round. From places around the takeoff, standing and running, nothing throws it up or lets it
 fall on the way down, a corner does not hold it and a narrow ledge does, and of two
 places as near to a ladder every platform takes the same; it fails at
 once where it is cut off from the ladder, and leaves the exit with a level view. They
@@ -74,7 +78,8 @@ and leads several simulated players that block each other's way over ladders: fr
 both ends at once, among people who camp on the ladder, climb against them or
 come and go at random, to another ladder where that is quicker, and in fights;
 off a ladder at a floor half way up, past its hole; and through a doorway and
-round a corner before one. Nobody waits on the lift beside a ladder. A bot in a
+round a corner before one. One that has to turn back goes on looking the same way, and
+one that jumps off turns its view no faster than people do. Nobody waits on the lift beside a ladder. A bot in a
 fight beside a free ladder must not count that as waiting, nor keep its turn while others wait, and four in line at one end
 must all come to a stand.
 Nobody may wait longer than 10 s or stay on a ladder longer than a climb and the
