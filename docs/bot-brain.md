@@ -3440,14 +3440,15 @@ counts hardly changed what turning the view back was paid.
 A policy whose chances to start and stop were fitted with `--rates` has little
 left to learn from them. After 3 and 10 iterations of such a run bots pressed
 forward again 10.5 to 10.7 times a minute, players 10; the counts raised the AUC
-by only 0.012 and 0.015, and paid bots for pressing it again (+0.015 to
-+0.08) instead of charging them. Those bots did turn the view back more often,
-44 to 46 times a minute against 32 (professionals) and 39 (public servers), but
-the counts charged only 0.01 to 0.02 for it where a single decision paid 0.01. So
+by only 0.012 and 0.015, and paid bots for pressing it again (+0.015 to +0.08)
+instead of charging them. Those bots did turn the view back more often, 44 to 46
+times a minute against 32 (professionals) and 39 (public servers), but the
+counts charged only 0.01 to 0.02 for it where a single decision paid 0.01. So
 measure on rollouts of the policy at hand first, with several seeds, and use the
 counts only if its keys change clearly more often than players' and pressing
-again is then clearly charged. The trainer logs the changes a minute of both. No policy has been trained with the counts yet. By estimate they
-take a few seconds and 0.5 GB more an iteration.
+again is then clearly charged. The trainer logs the changes a minute of both. No
+policy has been trained with the counts yet. By estimate they take a few seconds
+and 0.5 GB more an iteration.
 
 `tools/botbrain_rl_loop.py` runs the iterations by self-play: it starts
 `--servers` dedicated servers (16) on a copy of a server directory, at
@@ -3569,6 +3570,127 @@ the recorded offsets, so its rollouts are to be played with the rules on startin
 stopping left out (`bot_brain_odds_off 15`). The fit takes about 25 s. The KL to the
 reference that sets the penalty is still that of the policy epochs. `--epochs 0` leaves
 out everything but this fit, and the state file stays as it is.
+
+#### Looks
+
+`tools/botbrain_intent.py` learns from demos what the policy cannot hold on to, as it
+draws every decision anew: a look that lasts. It needs only `.bbtrain` files and plays no
+game; the server does not use it yet.
+
+```sh
+python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/
+python3 tools/botbrain_intent.py evaluate --model looks.bbintent valid/
+python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 0.1 -- valid/
+```
+
+- A **look** is a view that stays within 5 degrees both ways for 0.3 s or more. Looks less
+  than 5 degrees and 0.2 s apart are one. Time with an enemy in sight is left out.
+- One network tells when a look is left (a chance a second, so that demos and bots, which
+  decide at other intervals, agree), where the next one goes and how long the turn takes
+  against the usual time for its angle. Where it goes is a mixture of 36 bins of 10 degrees
+  around the view and of candidates: the threat places, remembered enemies, the way, the
+  goal, the direction of movement, the two looks before and the nearest teammate.
+- A second one tells where an enemy will come into sight within 3 s. Of 8 looks drawn from
+  the first, one is taken by the second's odds, and a look at a likely place is left later.
+- After learning from people's own views, the looks steer the view along recorded ways, and
+  the first network learns at the views it came to where the person looked (`--rounds`).
+- The **replay** turns the recorded features to each replayed view. Rays and drops are read
+  between their neighbours, the rest is exact. It plays the threat, lost and spin rules, but
+  cannot tell whether an enemy can have reached a place or a teammate covers it, and leaves
+  out the corner rule.
+- **`--rein`** is the factor on the odds of a turn that goes away from where the look ends,
+  or toward it but more than 3 degrees past it, by the next decision. Each bin of the
+  policy's turns counts by its slowest. A turn away is free as long as the view stays within
+  4 degrees of the look. Holding still and turning toward it are always free.
+- Two controls stand beside the learned looks, turning the view alone and with each rein. The
+  **person's** own looks are about the most that any could give at first sight. **Random**
+  ones are left by the first network alone and go to any of the 36 bins and the candidates
+  alike: what a rein gives with them comes from holding a goal, not from choosing it.
+
+The way in a replay is the recorded person's. People turn to an angle as they step out to
+it: a second before an enemy came into sight they looked 17 to 20 degrees from him, then 3.
+A replayed view cannot know of that step, so compare replays with each other and
+not with people, and judge first sights in games.
+
+The model was trained on 328 recordings of professionals and 100 of public players in 2
+minutes and 5.7 GB. It was judged on 115 and 45 others, with threat maps that hold no match
+used here. The policy is the one the self-play of 2026-12-27 started from. The looks'
+temperature and the weight of the second network were chosen on these judged recordings,
+among about ten settings. The tables are over seeds 1 to 4 together, 1800 ways to an enemy
+in sight and as many or nearly as many others, some drawn more than once. The spread is over
+recordings; other random draws alone move the median first sight of a rein by up to 2
+degrees:
+
+| Professionals | Rests over 2 s, % of resting | Swings back within 1 s, a min | Twitch bursts, a min | First sight, median degrees | First sight over 45 degrees, % |
+| --- | --- | --- | --- | --- | --- |
+| People | 31.3 ± 1.7 | 7.0 ± 0.4 | 0.34 ± 0.05 | 3.2 ± 0.2 | 9.9 ± 1.0 |
+| Policy, its rules | 26.2 ± 1.6 | 5.8 ± 0.2 | 0.24 ± 0.02 | 17.8 ± 1.2 | 28.7 ± 1.3 |
+| Policy, no rules | 27.4 ± 1.6 | 7.7 ± 0.2 | 0.35 ± 0.03 | 19.5 ± 1.1 | 30.0 ± 1.4 |
+| Looks alone | 38.8 ± 1.2 | 3.7 ± 0.1 | 0.10 ± 0.01 | 20.8 ± 1.8 | 32.7 ± 1.6 |
+| Random looks alone | 21.2 ± 1.3 | 5.8 ± 0.1 | 0.05 ± 0.01 | 71.9 ± 2.1 | 64.8 ± 1.1 |
+| Rein 0.3 | 32.5 ± 1.2 | 4.7 ± 0.1 | 0.19 ± 0.02 | 18.1 ± 1.1 | 28.3 ± 1.4 |
+| Rein 0.3, person's looks | 33.1 ± 1.2 | 4.3 ± 0.2 | 0.15 ± 0.01 | 13.0 ± 0.8 | 21.7 ± 1.2 |
+| Rein 0.3, random looks | 33.3 ± 1.1 | 4.2 ± 0.2 | 0.13 ± 0.01 | 24.0 ± 1.6 | 34.6 ± 1.4 |
+| Rein 0.1 | 35.0 ± 1.1 | 3.2 ± 0.1 | 0.21 ± 0.02 | 19.7 ± 1.4 | 30.8 ± 1.4 |
+
+| Public players | Rests over 2 s, % of resting | Swings back within 1 s, a min | Twitch bursts, a min | First sight, median degrees | First sight over 45 degrees, % |
+| --- | --- | --- | --- | --- | --- |
+| People | 30.8 ± 6.0 | 7.3 ± 0.8 | 0.55 ± 0.10 | 3.5 ± 0.5 | 10.3 ± 3.3 |
+| Policy, its rules | 20.5 ± 2.0 | 5.0 ± 0.2 | 0.21 ± 0.02 | 17.3 ± 1.5 | 25.3 ± 1.9 |
+| Policy, no rules | 22.4 ± 1.9 | 7.0 ± 0.3 | 0.28 ± 0.02 | 20.8 ± 1.4 | 28.4 ± 1.7 |
+| Looks alone | 32.8 ± 1.8 | 4.8 ± 0.2 | 0.11 ± 0.02 | 18.1 ± 1.5 | 27.2 ± 2.0 |
+| Random looks alone | 14.2 ± 1.2 | 6.2 ± 0.1 | 0.07 ± 0.02 | 73.1 ± 1.7 | 66.3 ± 0.8 |
+| Rein 0.3 | 29.8 ± 1.8 | 4.1 ± 0.2 | 0.14 ± 0.02 | 18.2 ± 1.5 | 26.1 ± 2.2 |
+| Rein 0.3, person's looks | 29.7 ± 1.8 | 3.8 ± 0.2 | 0.11 ± 0.01 | 13.3 ± 1.1 | 20.3 ± 1.7 |
+| Rein 0.3, random looks | 31.3 ± 1.8 | 3.5 ± 0.2 | 0.11 ± 0.01 | 24.5 ± 2.1 | 33.3 ± 1.8 |
+| Rein 0.1 | 32.3 ± 1.7 | 2.5 ± 0.2 | 0.12 ± 0.01 | 19.3 ± 1.8 | 27.1 ± 1.9 |
+
+A twitch burst is five or more changes of the turning direction within a second, each turn
+of a degree or more. Differences below are over the same recordings, for professionals and
+for public players:
+
+- **Rests and swings under a rein come from holding any goal.** With rein 0.3 a policy rests
+  about as long as people, but it does so with random looks too, so these figures say nothing
+  about where the looks go. Without a policy they do: random looks alone rest far less.
+- **Learned looks beat random ones at first sight**: with rein 0.3 the median is 5.9 ± 1.2
+  and 6.4 ± 1.2 degrees nearer.
+- **They gain nothing over today's rules there**: 0.3 ± 0.7 and 0.9 ± 0.9 degrees farther
+  with rein 0.3. The rein itself loses much of what looks could give: the person's own reach
+  4 degrees when they turn the view alone, but only 13 with rein 0.3.
+- **A tighter rein gains nothing at first sight either**: 1.9 ± 1.0 and 2.0 ± 1.2 degrees
+  farther than today's rules with 0.1. It has fewer swings than people by half or more.
+- **Learned looks alone have half the bursts** of today's policy, 0.13 ± 0.02 and
+  0.10 ± 0.03 a minute fewer. That comes from the smooth turn, as random looks have fewer
+  still. First sights are 3.1 ± 1.3 and 0.8 ± 1.0 degrees farther. With rein 0.3 there are
+  0.05 ± 0.03 and 0.06 ± 0.02 bursts a minute fewer than today.
+- Today's policy has no more bursts in the replay than people have, so by this count there
+  is no fault here to mend, and only games can show whether bots look calmer. In their own
+  games, with 31 ms between decisions rather than 43, the bots had 0.30 ± 0.04 a minute in
+  the tenth iteration of that self-play. Those of the run before, after 39 iterations, had
+  1.01 ± 0.12.
+
+Rests here are cut short, as a way is at most 460 decisions long and its first 2 s are left
+out. Compare them only within these tables, not with other tools' figures.
+
+**Which model for which use:** one trained on its own views too (the default), for both. One
+trained on people's views alone (`--rounds 0`) predicts the next look better, but with a
+rein it has 0.3 swings a minute more, no nearer first sights and for public players 0.04 ±
+0.02 more bursts. Turning the view alone, its looks go still: for professionals 49 % of
+resting in rests over 2 s and 0.9 swings a minute (seed 1).
+
+The loss of the next look over the 36 bins on the held-out recordings is 2.45 for
+professionals and 2.41 for public players without own views, 2.62 and 2.57 with them.
+Candidates lower it by 0.03 and the threat places among them by another 0.02 (± 0.004).
+Whether an enemy can have reached a place, whether a teammate covers it, whether it is in
+sight, how long ago it was looked at, and the corner an enemy is behind added no more
+than 0.005 together; the threat places 300 and 600 units on along the way added 0.005
+to 0.017, but are no features.
+
+A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (1), feature version, inputs,
+outputs, candidates, yaw, pitch and turn bins, 3 f32 of the parabola of a turn's log seconds
+over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, then for both
+networks mean and scale of the inputs, a u32 count of layers and the layers as in a
+`.bbmodel` file.
 
 #### Rollout file
 
