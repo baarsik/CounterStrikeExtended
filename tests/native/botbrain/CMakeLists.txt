@@ -19,6 +19,7 @@ add_executable(ladder_turn_tests ladder_turn_tests.cpp ${CSE_BOTBRAIN_SOURCES})
 # on the library sources.
 add_executable(demo_container_tests demo_container_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(demo_parser_tests demo_parser_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
+add_executable(grenade_set_tests grenade_set_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(features_tests features_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # What bots and people did, as a spectator would see it.
 add_executable(play_record_tests play_record_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
@@ -52,9 +53,10 @@ add_executable(sight_tests sight_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbo
 # Not a test: generates navigation for real maps given on the command line.
 add_executable(nav_bench nav_bench.cpp ${CSE_BOTBRAIN_SOURCES})
 
-foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_tests demo_parser_tests features_tests
-    play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests fire_line_tests turn_limit_tests
-    bot_watch_tests bot_type_tests skill_tests sight_tests command_clock_tests nav_bench)
+foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_tests demo_parser_tests
+    grenade_set_tests features_tests play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
+    fire_line_tests turn_limit_tests bot_watch_tests bot_type_tests skill_tests sight_tests
+    command_clock_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
   target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
@@ -90,6 +92,7 @@ add_test(NAME map COMMAND map_tests)
 add_test(NAME ladder_turns COMMAND ladder_turn_tests)
 add_test(NAME demo_container COMMAND demo_container_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME demo_parser COMMAND demo_parser_tests)
+add_test(NAME grenade_set COMMAND grenade_set_tests)
 add_test(NAME features COMMAND features_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME play_record COMMAND play_record_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME nav_tool COMMAND nav_tool_tests "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/tools/navtool/viewer.html")

@@ -134,10 +134,12 @@ constexpr std::size_t WeaponModelField = 5;
 constexpr std::size_t UseHullField = 6;
 
 // Server message numbers used below.
+constexpr std::uint8_t SvcSound = 6;
 constexpr std::uint8_t SvcTime = 7;
 constexpr std::uint8_t SvcServerInfo = 11;
 constexpr std::uint8_t SvcDeltaDescription = 14;
 constexpr std::uint8_t SvcClientData = 15;
+constexpr std::uint8_t SvcTempEntity = 23;
 constexpr std::uint8_t SvcNewUserMsg = 39;
 constexpr std::uint8_t SvcPacketEntities = 40;
 constexpr std::uint8_t SvcDeltaPacketEntities = 41;
@@ -882,6 +884,158 @@ void TestCommandPairing() {
     CHECK(!pairing.PopReady(true, frame));
 }
 
+// Declares a user message of variable size.
+void PutUserMessage(std::vector<std::uint8_t> &out, std::uint8_t number, const char *name) {
+    constexpr std::size_t NameBytes = 16;
+    out.push_back(SvcNewUserMsg);
+    out.push_back(number);
+    out.push_back(VariableSize);
+    char bytes[NameBytes] {};
+    std::strcpy(bytes, name);
+    out.insert(out.end(), bytes, bytes + NameBytes);
+}
+
+void PutSoundResource(BitWriter &bits, const char *name, std::uint32_t index) {
+    constexpr std::uint32_t SoundResource = 0;
+    bits.Bits(SoundResource, ResourceTypeBits);
+    bits.String(name);
+    bits.Bits(index, ResourceIndexBits);
+    bits.Bits(0, ResourceSizeBits);
+    bits.Bits(0, ResourceFlagBits);
+    bits.Bit(false);
+}
+
+// A sound of an entity at x, with no volume, attenuation or pitch sent.
+void PutSound(std::vector<std::uint8_t> &out, int entity, std::uint32_t sound, int x) {
+    constexpr int FlagBits = 9;
+    constexpr int ChannelBits = 3;
+    constexpr int SoundIndexBits = 8;
+    out.push_back(SvcSound);
+    BitWriter bits;
+    bits.Bits(0, FlagBits);
+    bits.Bits(0, ChannelBits);
+    bits.Bits(static_cast<std::uint32_t>(entity), EntityNumberBits);
+    bits.Bits(sound, SoundIndexBits);
+    bits.Bit(true);
+    bits.Bit(false);
+    bits.Bit(false);
+    // A coordinate: whether it has an integer and a fraction, its sign, the integer.
+    bits.Bit(true);
+    bits.Bit(false);
+    bits.Bit(x < 0);
+    bits.Bits(static_cast<std::uint32_t>((x < 0 ? -x : x)), CoordIntegerBits);
+    bits.FlushTo(out);
+}
+
+void PutExplosion(std::vector<std::uint8_t> &out, int x, std::uint8_t scale) {
+    constexpr std::uint8_t TempEntityExplosion = 3;
+    constexpr int CoordScale = 8;
+    out.push_back(SvcTempEntity);
+    out.push_back(TempEntityExplosion);
+    const int sent = x * CoordScale;
+    out.push_back(static_cast<std::uint8_t>(sent));
+    out.push_back(static_cast<std::uint8_t>(sent >> 8));
+    // Height, depth and sprite.
+    out.insert(out.end(), 6, 0);
+    out.push_back(scale);
+    // Frame rate and flags.
+    out.insert(out.end(), 2, 0);
+}
+
+// What the recorder carries, and what sounds, radio calls and explosions say of grenades.
+void TestGrenadeSignals() {
+    constexpr std::uint8_t WeaponListMessage = 70;
+    constexpr std::uint8_t AmmoXMessage = 71;
+    constexpr std::uint8_t SendAudioMessage = 72;
+    constexpr std::uint8_t FlashAmmo = 11;
+    constexpr std::uint8_t RifleAmmo = 2;
+    constexpr std::uint8_t FlashWeapon = 25;
+    constexpr std::uint32_t FlashSound = 3;
+    constexpr std::uint32_t BounceSound = 4;
+    constexpr std::uint32_t StepSound = 5;
+    constexpr int GrenadeEntity = 77;
+    constexpr int Thrower = 4;
+    constexpr int BurstX = 640;
+    constexpr int BounceX = -96;
+    constexpr int ExplosionX = -200;
+    constexpr std::uint8_t GrenadeScale = 25;
+    constexpr std::uint8_t BombScale = 150;
+    constexpr std::uint32_t Sounds = 3;
+
+    MessageParser parser;
+    std::string error;
+    CHECK(parser.Parse(MessageFrame(FrameType::Startup, 1, StartupMessage()), error));
+
+    std::vector<std::uint8_t> message;
+    message.push_back(SvcResourceList);
+    BitWriter resources;
+    resources.Bits(Sounds, ResourceCountBits);
+    PutSoundResource(resources, "weapons/flashbang-2.wav", FlashSound);
+    PutSoundResource(resources, "weapons/he_bounce-1.wav", BounceSound);
+    PutSoundResource(resources, "player/pl_step1.wav", StepSound);
+    resources.Bit(false);
+    resources.FlushTo(message);
+    PutUserMessage(message, WeaponListMessage, "WeaponList");
+    PutUserMessage(message, AmmoXMessage, "AmmoX");
+    PutUserMessage(message, SendAudioMessage, "SendAudio");
+
+    std::vector<std::uint8_t> weapon;
+    PutString(weapon, "weapon_flashbang");
+    // Ammunition and its limit, no second one, slot, position, weapon, flags.
+    const std::uint8_t entry[] = { FlashAmmo, 2, 255, 255, 3, 2, FlashWeapon, 24 };
+    weapon.insert(weapon.end(), entry, entry + sizeof(entry));
+    message.push_back(WeaponListMessage);
+    message.push_back(static_cast<std::uint8_t>(weapon.size()));
+    message.insert(message.end(), weapon.begin(), weapon.end());
+    const std::uint8_t ammunition[] = { AmmoXMessage, 2, FlashAmmo, 2, AmmoXMessage, 2, RifleAmmo, 90 };
+    message.insert(message.end(), ammunition, ammunition + sizeof(ammunition));
+
+    const std::string call = "%!MRAD_FIREINHOLE";
+    const std::string other = "%!MRAD_GO";
+    for (const std::string &audio : { call, other }) {
+        // Sender, sentence, pitch.
+        message.push_back(SendAudioMessage);
+        message.push_back(static_cast<std::uint8_t>(1 + audio.size() + 1 + 2));
+        message.push_back(Thrower);
+        PutString(message, audio);
+        message.push_back(100);
+        message.push_back(0);
+    }
+
+    PutSound(message, GrenadeEntity, FlashSound, BurstX);
+    PutSound(message, GrenadeEntity, BounceSound, BounceX);
+    PutSound(message, GrenadeEntity, StepSound, BounceX);
+    PutExplosion(message, ExplosionX, GrenadeScale);
+    PutExplosion(message, ExplosionX, BombScale);
+    CHECK(parser.Parse(MessageFrame(FrameType::Startup, 2, message), error));
+    CHECK(error.empty());
+
+    CHECK(GrenadeSlotOf(FlashWeapon) == 1);
+    CHECK(GrenadeSlotOf(28) == -1);
+    CHECK(parser.Game().grenades[0] == 0);
+    CHECK(parser.Game().grenades[1] == 2);
+    CHECK(parser.Game().grenades[2] == 0);
+
+    const std::vector<GrenadeSignal> &signals = parser.GrenadeSignals();
+    CHECK(signals.size() == 4);
+    if (signals.size() == 4) {
+        CHECK(signals[0].kind == GrenadeSignalKind::Called && signals[0].entity == Thrower);
+        CHECK(signals[1].kind == GrenadeSignalKind::Burst && signals[1].entity == GrenadeEntity);
+        CHECK(signals[1].weaponId == FlashWeapon && Near(signals[1].origin.x, BurstX));
+        CHECK(signals[2].kind == GrenadeSignalKind::Bounced && Near(signals[2].origin.x, BounceX));
+        CHECK(signals[3].kind == GrenadeSignalKind::Burst && signals[3].weaponId == 4);
+        CHECK(signals[3].entity == 0 && Near(signals[3].origin.x, ExplosionX));
+    }
+
+    // Each message has its own signals; the count stays.
+    std::vector<std::uint8_t> next;
+    next.push_back(SvcTime);
+    PutF32(next, 1.0f);
+    CHECK(parser.Parse(MessageFrame(FrameType::Startup, 3, next), error));
+    CHECK(parser.GrenadeSignals().empty());
+    CHECK(parser.Game().grenades[1] == 2);
+}
+
 } // namespace
 
 void TestFixedRateDetector() {
@@ -933,6 +1087,7 @@ int main() {
     TestDelta();
     TestWeaponModels();
     TestMessagesToSnapshot();
+    TestGrenadeSignals();
     TestLegacyVoiceAndWeapons(false);
     TestLegacyVoiceAndWeapons(true);
     TestWatchingRecorder();

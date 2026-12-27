@@ -2521,6 +2521,85 @@ turns an action back into a command with the move values a bot sends.
 Any change to what the observer computes or to the action encoding must raise
 `FeatureVersion`.
 
+### Grenades
+
+`demo2snap --grenades` writes what a demo tells of grenades to a file of its own, so
+that snapshots and training samples stay as they are:
+
+```sh
+build/demo2snap/demo2snap --grenades match.dem match.bbnades
+```
+
+| What | Source |
+| --- | --- |
+| Carried | `AmmoX` of the ammunition `WeaponList` names for the three grenades, for the recorder only; nothing from the moment it dies. HLTV shows no one's. |
+| Throw | The grenade's entity appears within 150 units of its owner; the owner's place, velocity and view are the throw's. The radio call "Fire in the hole!" (`SendAudio`) reaches the thrower's team, also for throws out of sight. |
+| Kind | The entity's model, or the sound or explosion it ends with; for a throw of the recorder's own known only from its call, the one carried count that falls within 0.25 s. |
+| Burst | The sounds `flashbang-` and `sg_explode`, and for an explosive the first of its two explosion sprites (scale 25; the bomb's are larger), matched with the grenade nearest to it. |
+
+A burst that was not heard is where an explosive or a flash was last seen as its fuse ran
+out. A throw that was not seen has the time of its call, or of its burst less the fuse of
+1.5 s (1.6 s from the message that first shows the grenade), and its place is where the
+grenade was first met. A throw known only from its call has no place: 84 of the 2241
+own throws from public servers below, nearly all in 5 recordings.
+
+How complete that is, over 537 recordings of de_dust2, de_inferno, de_nuke and de_train:
+
+| | Players' own, professionals | Players' own, public servers | HLTV, professionals |
+| --- | --- | --- | --- |
+| Recordings | 240 | 137 | 160 |
+| Recorder's throws, or all of HLTV's | 6231 | 2241 | 25850 |
+| of them seen leaving the hand | 98 % | 95 % | 98 % |
+| of them with a burst | 97 % | 94 % | 99 % |
+| Teammates' throws called | 30055 | | |
+| of them with a burst | 77 % | | |
+
+A recorder who lost a grenade without a throw had nearly always just died: 169 of 174
+times in 120 of the players' own recordings. The enemy's throws show in a player's own
+recording only where he saw or heard them.
+
+`tools/botbrain_grenades.py` measures the throws of HLTV's recordings: throws in a minute
+lived, the shares of the kinds, and the share of explosives and flashes that were wasted,
+with no living enemy within 1000 units of the burst either as they went off or 6 s
+later:
+
+```sh
+python3 tools/botbrain_grenades.py match.bbsnap    # with match.bbnades beside it
+```
+
+| | Recordings | Throws a minute | Explosive / flash / smoke | Wasted |
+| --- | --- | --- | --- | --- |
+| Professionals, HLTV | 32 | 1.07 ± 0.07 | 35 / 53 / 12 % | 0.13 ± 0.02 |
+| of them on de_dust2 | 8 | 0.96 ± 0.05 | 38 / 52 / 10 % | 0.21 ± 0.02 |
+| A public server, HLTV, de_dust2 | 31 | 0.75 ± 0.03 | 45 / 44 / 12 % | 0.19 ± 0.01 |
+
+The learned bots' rollouts hold no grenades, so the tool cannot measure them.
+
+A grenade file ("BBNADES", version 1) is little-endian: a 104-byte header, then the
+throws in order of time, then what the recorder carried. A file of another version or
+size is refused.
+
+| Header offset | Type | Field |
+| --- | --- | --- |
+| 0 | char[8] | `BBNADES\0` |
+| 8 | u32 | Version, 1 |
+| 12 | u32 | Header bytes, 104 |
+| 16 | char[64] | Map name |
+| 80 | i32 | Network protocol |
+| 84 | i32 | Recorder's entity, 0 for HLTV and spectators |
+| 88 | u32 | Map CRC |
+| 92 | u32 | Number of throws |
+| 96 | u32 | Number of carry records |
+| 100 | u32 | 0 |
+
+A throw has 80 bytes: f32 server times of the throw and the burst (0 when unknown); i32
+weapon id, thrower's entity and team (0 when unknown); u32 flags (1 seen leaving the hand,
+2 burst known, 4 burst taken from where it was last seen, 8 called, 16 the recorder's,
+32 bomb planted); f32 time remaining on the round's clock; u32 entity of the grenade;
+f32[3] thrower's origin, velocity and view angles, and the burst. A carry record has
+16 bytes: the f32 server time from which it holds, and i32 numbers of explosives, flashes
+and smokes.
+
 ### Learned ways
 
 The generator tries jumps in a few directions from places 16 units apart. People

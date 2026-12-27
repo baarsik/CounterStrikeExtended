@@ -36,6 +36,7 @@ set(CSE_BOTBRAIN_DEMO_SOURCES
   "${CSE_SDK_DIR}/botbrain/demo/bit_reader.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/delta.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/demo_file.cpp"
+  "${CSE_SDK_DIR}/botbrain/demo/grenade_set.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/map_files.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/message_parser.cpp"
   "${CSE_SDK_DIR}/botbrain/demo/play_set.cpp"

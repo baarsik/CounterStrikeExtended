@@ -46,22 +46,6 @@ constexpr WeaponModel WeaponModels[] = {
     { "flashbang", 25 }, { "deagle", 26 }, { "sg552", 27 }, { "ak47", 28 }, { "knife", 29 }, { "p90", 30 },
 };
 
-bb_team TeamFromName(const std::string &name) {
-    if (name == "TERRORIST") {
-        return BB_TEAM_TERRORIST;
-    }
-
-    if (name == "CT") {
-        return BB_TEAM_CT;
-    }
-
-    if (name == "SPECTATOR") {
-        return BB_TEAM_SPECTATOR;
-    }
-
-    return BB_TEAM_UNASSIGNED;
-}
-
 bb_vec3 ReadVector(const DeltaView &view, const char *prefix) {
     const std::string base(prefix);
     bb_vec3 value {};
@@ -111,6 +95,22 @@ bool SameMapName(const std::string &left, const std::string &right) {
 }
 
 } // namespace
+
+bb_team TeamFromName(const std::string &name) {
+    if (name == "TERRORIST") {
+        return BB_TEAM_TERRORIST;
+    }
+
+    if (name == "CT") {
+        return BB_TEAM_CT;
+    }
+
+    if (name == "SPECTATOR") {
+        return BB_TEAM_SPECTATOR;
+    }
+
+    return BB_TEAM_UNASSIGNED;
+}
 
 int WeaponIdForModel(const std::string &model) {
     const std::size_t slash = model.find_last_of('/');

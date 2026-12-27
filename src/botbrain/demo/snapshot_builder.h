@@ -17,6 +17,9 @@ namespace cse::botbrain::demo {
 // "models/p_ak47.mdl" or "models/shield/p_shield_usp.mdl"; 0 if unknown.
 int WeaponIdForModel(const std::string &model);
 
+// The team a TeamInfo message names.
+bb_team TeamFromName(const std::string &name);
+
 struct ConversionStats {
     std::uint64_t frames = 0;
     std::uint64_t messages = 0;

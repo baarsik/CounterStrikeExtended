@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "botbrain/botbrain.h"
 #include "delta.h"
 #include "demo_file.h"
 
@@ -57,6 +58,28 @@ struct GameMessages {
     bool bombPlanted = false;
     std::array<std::string, MaxPlayers + 1> teams;      // by entity index
     std::array<int, MaxPlayers + 1> scoreAttributes {}; // ScoreAttrib flags by entity index
+    // Grenades the recording player carries, by GrenadeSlotOf(weapon id).
+    std::array<int, 3> grenades {};
+};
+
+// Slot of a grenade's weapon id in GameMessages::grenades: explosive, flash,
+// smoke; -1 for other weapons.
+int GrenadeSlotOf(int weaponId);
+
+// What one server message told of grenades besides their entities, which only
+// reach a client that could see them. Sounds carry the grenade's entity and
+// reach farther.
+enum class GrenadeSignalKind : std::uint8_t {
+    Bounced,    // entity hit something; weaponId is the explosive's, or 0 for a flash or a smoke
+    Burst,      // entity went off; an explosive's burst names no entity (0)
+    Called,     // the thrower entity's "Fire in the hole!", which only its team hears
+};
+
+struct GrenadeSignal {
+    GrenadeSignalKind kind = GrenadeSignalKind::Bounced;
+    int entity = 0;
+    int weaponId = 0;
+    bb_vec3 origin {};
 };
 
 // ScoreAttrib flag bits sent by the game.
@@ -128,6 +151,11 @@ public:
         return m_game;
     }
 
+    // What the last parsed message told of grenades, in order.
+    const std::vector<GrenadeSignal> &GrenadeSignals() const {
+        return m_grenadeSignals;
+    }
+
 private:
     // Network protocol of the Steam engine and of every server message layout
     // the parser reads unless noted.
@@ -169,6 +197,10 @@ private:
     std::map<std::string, DeltaDescription> m_descriptions;
     std::map<int, UserMessage> m_userMessages;
     std::vector<std::string> m_models;
+    std::vector<std::string> m_sounds;
+    // Slot in GameMessages::grenades by ammunition type, from WeaponList.
+    std::map<int, int> m_grenadeAmmo;
+    std::vector<GrenadeSignal> m_grenadeSignals;
     std::map<int, DeltaState> m_baselines;
     std::vector<DeltaState> m_instancedBaselines;
     std::array<PacketFrame, FrameHistory> m_frames;

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "demo/demo_file.h"
+#include "demo/grenade_set.h"
 #include "demo/map_files.h"
 #include "demo/play_set.h"
 #include "demo/replay.h"
@@ -36,6 +37,8 @@ void PrintUsage() {
     std::fprintf(stderr,
         "usage: demo2snap <demo.dem> <output.bbsnap>\n"
         "       demo2snap --dump <file.bbsnap> [frame limit]\n"
+        "       demo2snap --grenades <demo.dem> <output.bbnades>\n"
+        "         (every throw the demo tells of, and what grenades the recorder carried)\n"
         "       demo2snap --train [--interp <seconds>] <file.bbsnap> <maps directory> <output.bbtrain>\n"
         "         (the maps directory holds <map>.bsp and <map>.nav; --interp is the recorder's\n"
         "         ex_interp, 0.1 by default)\n"
@@ -288,6 +291,41 @@ int Convert(const char *demoPath, const char *outputPath) {
     return ExitSuccess;
 }
 
+int Grenades(const char *demoPath, const char *outputPath) {
+    std::string error;
+    DemoReader reader;
+    GrenadeFile grenades;
+    if (!reader.Open(demoPath, error) || !ReadGrenades(reader, grenades, error)) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        return ExitFailure;
+    }
+
+    const std::vector<std::uint8_t> bytes = SerializeGrenades(grenades);
+    std::FILE *file = std::fopen(outputPath, "wb");
+    if (file == nullptr) {
+        std::fprintf(stderr, "demo2snap: cannot create %s\n", outputPath);
+        return ExitFailure;
+    }
+
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    if (std::fclose(file) != 0 || !written) {
+        std::remove(outputPath);
+        std::fprintf(stderr, "demo2snap: cannot write %s\n", outputPath);
+        return ExitFailure;
+    }
+
+    const auto count = [&grenades](std::uint32_t flag) {
+        return static_cast<unsigned long long>(std::count_if(grenades.throws.begin(), grenades.throws.end(),
+            [flag](const GrenadeThrow &thrown) {
+                return (thrown.flags & flag) != 0;
+            }));
+    };
+    std::printf("%s: map %s, %llu throws, %llu seen thrown, %llu with a burst, %llu by the recorder\n", demoPath,
+        grenades.mapName.c_str(), static_cast<unsigned long long>(grenades.throws.size()),
+        count(GrenadeThrowSeen), count(GrenadeBurstKnown), count(GrenadeByRecorder));
+    return ExitSuccess;
+}
+
 void PrintVec3(const char *name, const bb_vec3 &value) {
     std::printf(" %s=(%.2f %.2f %.2f)", name, value.x, value.y, value.z);
 }
@@ -441,6 +479,16 @@ int main(int argc, char **argv) {
 
         const unsigned long limit = argc == DumpWithLimitArguments ? std::strtoul(argv[3], nullptr, DecimalBase) : 0;
         return Dump(argv[2], limit);
+    }
+
+    constexpr int GrenadesArguments = 4;
+    if (argc >= 2 && std::strcmp(argv[1], "--grenades") == 0) {
+        if (argc != GrenadesArguments) {
+            PrintUsage();
+            return ExitUsage;
+        }
+
+        return Grenades(argv[2], argv[3]);
     }
 
     constexpr int EvaluateMinimumArguments = 4;
