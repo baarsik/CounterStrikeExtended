@@ -3431,6 +3431,102 @@ time each, rather than players' 10 ms; at 2 with `sys_ticrate 200` it kept
 M-series machine and recorded about 2.4 million decisions in 180 s; an
 iteration of training over them took about 75 s.
 
+#### Chances to start and stop
+
+A policy draws every decision anew, 32 times a second, so a small error in a chance
+shows as a bot that fidgets. In the bots' own situations a policy after 20 iterations of
+self-play on six maps ("round 20") started to turn, strafe or let go of forward 1.5 to 2
+times as often as people, with no enemy about, and opened fire over three times as often
+at an enemy beyond 900 units. `tools/botbrain_rates.py` moves these chances to people's
+by training, where rules on the odds did it before.
+
+`table` reads from demos how often people leave what they do, by situation: quiet, quiet
+with a wall within 80 units ahead, an enemy known, one out of sight for less than 2 s,
+one in sight. An enemy that a teammate called out counts as known, not as just out of
+sight: one whose weapon is not known, or that stands still and was last heard of half a
+second ago or more, as every callout does. Demos have no callouts, but the same is asked
+of people's enemies, which moves 7 % of what was just out of sight for them (0.25 % of
+all their decisions). In four files of the bots' it moves nearly half, most of it
+callouts, and what is left there the bots had all seen themselves. Turning, forward and
+side are read by what is held and for how long, the pitch by its speed and whether the
+view turned. Fire is read with an enemy in sight, by distance, by aim error and by
+whether the bot fires, fired less than a second ago or did neither: beyond 1,300 units
+and 1 to 5 degrees off, professionals fire again within a second about four times as
+readily as they open fire. People's decisions are 32 to 60 ms apart in demos, 44 on
+average. What one of them chose is what they did until the next, so its length is the
+gap that the next row tells, and a row whose next is missing is left out. The chance for
+one of the bots' (1/32 s) is that of the likeliest constant rate in each cell, which
+keeps the number of changes a second. A cell with fewer than 300 decisions is left out,
+and its odds stay as they are. With `--group`, professionals and players of public
+servers count by weight in every cell, however many recordings there are of each:
+
+```sh
+python3 tools/botbrain_rates.py table --output rates.npz --recordings 1500 \
+    --group pros 1 demos/train --group public 1 demos/public
+python3 tools/botbrain_rates.py fit --rates rates.npz --policy policy.bbmodel --output fitted.bbmodel \
+    --humans demos/train --ignore-offsets -- rl/run1/iter-39
+```
+
+`fit` finds for each cell what to add to the log-odds of a change so that the mean
+chance over the bots' decisions in it is people's, by a factor of at most `--limit` (6),
+and trains the network toward those odds. Only parts that were the policy's count. The
+odds are those the bots drew from, with the recorded offsets, so the network learns only
+what the rules leave to do. For play with the rules on starting and stopping left out
+([`bot_brain_odds_off 15`](#zbot-or-bbot), the first four), that is as it should be:
+what other rules added still counts. For play recorded with rules that will be off,
+`--ignore-offsets` judges the network alone; it leaves out every rule's offsets. `merge`
+and `show` take both kinds of rollouts the same way. Decisions with an enemy in sight
+are drawn first, since bots have few of them.
+
+Three in ten decisions of every batch (`--held-share`) are people's, to keep the network
+good in their situations. There it is held to its old odds, moved a quarter of the way
+(`--held-correction`) to people's chances in the same cells. Old odds alone are too high
+for a bot: a policy learned what people do in 44 ms and is asked every 31 ms. With 0.43
+of a batch held to them, a merged network started to turn 3.63 times a second in quiet,
+where professionals did 3.29, and to strafe 1.89 times rather than 1.66. With a fifth,
+moved all the way and without those in sight of an enemy drawn first, it came to 3.27
+and 1.71, but its loss on held-out people rose by 2.1 % for the forward key. Part of
+that rise is only the 44 ms that the loss is measured over. The defaults keep every
+part's loss within 1 %. The correction supposes that the rules on starting and stopping
+are off: were they on and their offsets counted, people's decisions, which have no
+offsets, would ask the network to do the rules' work as well.
+
+`merge` trains one network to the yaw and pitch of `--view` and the keys, walk and
+buttons of `--keys`, both corrected. Both must standardize their features alike. `show`
+only prints the table. The one below is a second, on four games that no fit saw. They
+were played by the last policy of that run, after 39 iterations, with the rules on. Each
+column is what its network alone would do in the situations of that play, not in those
+its own play would lead to. "Merged" has the view of round 20 and the keys of the demo
+policy, once by the chances of professionals alone and once by those of professionals
+and players of public servers, half and half:
+
+| | Round 20 | Demo policy | Merged, professionals | Professionals there | Merged, both | Both there |
+| --- | --- | --- | --- | --- | --- | --- |
+| Start turning, quiet | 4.89 | 4.34 | 3.46 | 3.29 | 3.79 | 3.67 |
+| Let go of forward, quiet | 1.08 | 0.85 | 0.69 | 0.66 | 0.72 | 0.68 |
+| Start strafing, quiet | 3.28 | 2.64 | 1.81 | 1.66 | 1.95 | 1.80 |
+| Start turning, enemy just gone | 6.41 | 5.91 | 5.26 | 5.78 | 5.41 | 5.87 |
+| Let go of forward, enemy in sight | 6.18 | 2.27 | 2.14 | 2.16 | 2.17 | 2.16 |
+| Open fire beyond 900 units | 2.83 | 1.45 | 0.90 | 0.83 | 0.91 | 0.83 |
+| Fire again within a second there | 12.35 | 6.43 | 3.55 | 3.63 | 3.57 | 3.63 |
+
+On 116 recordings of held-out professionals, the loss of the merged networks was that of
+round 20 for the view, or 0.1 to 0.4 % less, and that of the demo policy for the keys
+and buttons to within 1 %: 0.7 % more for forward, 0.5 to 0.6 % for side and 0.9 % for
+fire. Round 20 fitted alone still lets go of forward 3.69 times a second with an enemy
+in sight. The shares of the time that the table ends with are those the chances lead to
+if the situation lasts. This is all recorded play: how these networks do in games is not
+measured here.
+
+`tools/botbrain_rl.py --rates rates.npz` fits the policy of every iteration after the
+policy epochs, on up to 700,000 of the iteration's decisions, with `--humans` as the
+people it is held on. `--human-weights 1 1` has the style reward draw as many decisions
+from the first path of `--humans` as from the second, however many each holds. It counts
+the recorded offsets, so its rollouts are to be played with the rules on starting and
+stopping left out (`bot_brain_odds_off 15`). The fit takes about 25 s. The KL to the
+reference that sets the penalty is still that of the policy epochs. `--epochs 0` leaves
+out everything but this fit, and the state file stays as it is.
+
 #### Rollout file
 
 A rollout file (`bb_recorder_create`) is little-endian: a 64-byte header,

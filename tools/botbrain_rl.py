@@ -13,6 +13,8 @@ playing like the players they learned from while they learn to win fights.
 With --humans, a discriminator learns to tell the bots' play from players'
 in demos, from what a spectator sees of it, and its verdict joins the reward,
 so bots keep to the states players are seen in as well as their choices.
+With --rates, the policy's chances to start, stop and turn back are moved to
+people's after that (tools/botbrain_rates.py).
 
     python3 tools/botbrain_rl.py --policy current.bbmodel --reference demos.bbmodel \\
         --state state.npz --output next.bbmodel rollouts/
@@ -101,7 +103,8 @@ HISTORY_COLUMNS = np.array([*range(HISTORY_MOTION_FEATURES),
 HISTORY_VISIBLE_COLUMNS = np.array([*range(HISTORY_MOTION_FEATURES),
                                     *(bt.PREVIOUS_ACTION_OFFSET + index for index in PREVIOUS_VISIBLE)]) \
     if np is not None else None
-HISTORY_TURNS = np.arange(HISTORY_MOTION_FEATURES, HISTORY_MOTION_FEATURES + HISTORY_TURN_RATES)
+HISTORY_TURNS = np.arange(HISTORY_MOTION_FEATURES, HISTORY_MOTION_FEATURES + HISTORY_TURN_RATES) \
+    if np is not None else None
 # And, seeing only what a spectator does, how sharply the body's motion
 # changes: players hold a pace, bots moved by rule stopped and started, the
 # speed of their 2 s of play twice as spread as players'.
@@ -121,10 +124,7 @@ def rollout_dtype():
     ])
 
 
-def read_rollout(path):
-    """The records of one rollout file; a record cut short by a server that
-    was stopped is dropped."""
-    data = Path(path).read_bytes()
+def check_rollout_header(path, data):
     if len(data) < ROLLOUT_HEADER_BYTES or data[:8] != ROLLOUT_MAGIC:
         raise ValueError(f'{path}: not a rollout file')
     version, header_bytes, feature_version, feature_count, output_count, record_bytes = struct.unpack_from(
@@ -134,8 +134,26 @@ def read_rollout(path):
             or feature_count != bt.FEATURE_COUNT or output_count != bt.OUTPUT_COUNT
             or record_bytes != dtype.itemsize):
         raise ValueError(f'{path}: rollout of another version or other features')
-    count = (len(data) - ROLLOUT_HEADER_BYTES) // record_bytes
+
+
+def read_rollout(path):
+    """The records of one rollout file; a record cut short by a server that
+    was stopped is dropped."""
+    data = Path(path).read_bytes()
+    check_rollout_header(path, data)
+    dtype = rollout_dtype()
+    count = (len(data) - ROLLOUT_HEADER_BYTES) // dtype.itemsize
     return np.frombuffer(data, dtype, count, ROLLOUT_HEADER_BYTES).copy()
+
+
+def map_rollout(path):
+    """The same records mapped from disk, for a reader that wants few of them."""
+    with open(path, 'rb') as stream:
+        check_rollout_header(path, stream.read(ROLLOUT_HEADER_BYTES))
+    dtype = rollout_dtype()
+    count = (Path(path).stat().st_size - ROLLOUT_HEADER_BYTES) // dtype.itemsize
+    return (np.memmap(path, dtype=dtype, mode='r', offset=ROLLOUT_HEADER_BYTES, shape=(count,)) if count
+            else np.zeros(0, dtype))
 
 
 def read_rollouts(paths, log=print):
@@ -456,16 +474,23 @@ def style_rows(features, key, time, seconds, visible=False):
     return np.concatenate(rows, axis=1)
 
 
-def human_style_rows(paths, maps, count, rng, seconds=0.0, visible=False):
+def human_style_rows(paths, maps, count, rng, seconds=0.0, visible=False, weights=None):
     """Discriminator inputs (style_rows) of count decisions drawn evenly from
-    the demos of the given maps (all maps when none are given). With a
-    history, each drawn decision comes with the play before it."""
-    files = [bt.TrainingFile(path) for path in bt.expand_paths(paths)]
-    files = [file for file in files if file.count and (not maps or file.map_name in maps)]
-    if not files:
-        raise ValueError('no demo decisions on the maps played')
-    sizes = np.array([file.count for file in files], np.float64)
-    draws = rng.multinomial(count, sizes / sizes.sum())
+    the demos of the given maps (all maps when none are given). With weights,
+    one for each path, as many come from each as its weight says, however
+    many decisions it holds. With a history, each drawn decision comes with
+    the play before it."""
+    files, shares = [], []
+    for paths_of, weight in zip([[path] for path in paths] if weights else [paths], weights or [1.0]):
+        found = [bt.TrainingFile(path) for path in bt.expand_paths(paths_of)]
+        found = [file for file in found if file.count and (not maps or file.map_name in maps)]
+        if not found:
+            raise ValueError('no demo decisions on the maps played')
+        sizes = np.array([file.count for file in found], np.float64)
+        files += found
+        shares.append(sizes * (weight / sizes.sum()))
+    shares = np.concatenate(shares)
+    draws = rng.multinomial(count, shares / shares.sum())
     parts = []
     for file, drawn in zip(files, draws):
         if not drawn:
@@ -497,7 +522,8 @@ def style_rewards(style, records, key, args, rng, log):
     seconds = getattr(args, 'style_seconds', 0.0)
     visible = getattr(args, 'style_visible', False)
     bot_rows = style_rows(records['features'], key, records['time'].astype(np.float64), seconds, visible)
-    human_rows = human_style_rows(args.humans, args.human_maps, args.style_samples, rng, seconds, visible)
+    human_rows = human_style_rows(args.humans, args.human_maps, args.style_samples, rng, seconds, visible,
+                                  getattr(args, 'human_weights', None))
     if style is not None and style.network.weights[0].shape[1] != bot_rows.shape[1]:
         log(f'style: the saved discriminator reads {style.network.weights[0].shape[1]} inputs, not '
             f'{bot_rows.shape[1]}; starting a new one')
@@ -654,6 +680,9 @@ def main(argv=None):
                         help='KL to the reference per decision that the weight adapts toward')
     parser.add_argument('--max-norm', type=float, default=1.0, help='gradient norm clip')
     parser.add_argument('--humans', nargs='+', help='.bbtrain demos or directories of them, for the style reward')
+    parser.add_argument('--human-weights', nargs='+', type=float, metavar='WEIGHT',
+                        help='how much each path of --humans counts for the style reward; by default each decision '
+                             'counts alike')
     parser.add_argument('--human-maps', nargs='+', help='maps whose demos the style reward compares with')
     parser.add_argument('--style-weight', type=float, default=0.002,
                         help='reward per decision for each unit of the discriminator\'s logit')
@@ -666,33 +695,63 @@ def main(argv=None):
                         help='seconds of play before each decision that the discriminator also sees; 0 for none')
     parser.add_argument('--style-visible', action='store_true',
                         help='show the discriminator only what a spectator sees: no keys, but how motion changes')
+    parser.add_argument('--rates', help='people\'s chances (tools/botbrain_rates.py table) to move the policy\'s to '
+                                        'after the policy epochs; --humans then also hold it in their situations')
+    parser.add_argument('--rate-epochs', type=int, default=3)
+    parser.add_argument('--rate-rate', type=float, default=2e-4, help='learning rate of the rate epochs')
+    parser.add_argument('--rate-limit', type=float, default=6.0,
+                        help='factor by which the odds of a change against going on may move in an iteration')
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if np is None:
         parser.error('numpy is required')
+    if args.human_weights and (len(args.human_weights) != len(args.humans or ())
+                               or not all(0.0 < weight < float('inf') for weight in args.human_weights)):
+        parser.error('--human-weights needs a positive number for each path of --humans')
+    if args.rates and not args.humans:
+        parser.error('--rates needs --humans, whose situations hold the policy')
+    if args.rates and (args.rate_epochs < 1 or not args.rate_rate > 0.0 or not args.rate_limit > 1.0):
+        parser.error('--rate-epochs and --rate-rate must be positive and --rate-limit above 1')
+    if args.epochs < 1 and not args.rates:
+        parser.error('--epochs 0 leaves nothing to train without --rates')
 
+    # Read before the minutes of training that a wrong file would waste.
+    fitter = rates = None
+    if args.rates:
+        import botbrain_rates as fitter  # It imports this module.
+        rates = fitter.Rates.load(args.rates)
     started = time.time()
     records, key = read_rollouts(expand_rollout_paths(args.inputs))
     describe_play(records, key, print)
     policy, standardize = bt.read_model(args.policy)
     reference, reference_standardize = bt.read_model(args.reference)
     state = Path(args.state)
-    style = None
-    if state.exists():
-        value, kl_weight, style = load_state(state)
-        args.value_warmup = 0
-    else:
-        value = value_network(args.value_hidden, np.random.default_rng(args.seed))
-        kl_weight = args.kl_weight
-        args.value_warmup = args.fresh_value_epochs
-    rewards = records['reward'].astype(np.float64)
-    if args.humans:
-        style, paid = style_rewards(style, records, key, args, np.random.default_rng(args.seed + 1), print)
-        rewards = rewards + paid
-    kl_weight = train_iteration(records, key, policy, standardize, reference, reference_standardize, value,
-                                kl_weight, args, rewards=rewards)
+    # Without policy epochs nothing pays or judges the play: the state stays as it is.
+    learning = args.epochs > 0
+    if learning:
+        style = None
+        if state.exists():
+            value, kl_weight, style = load_state(state)
+            args.value_warmup = 0
+        else:
+            value = value_network(args.value_hidden, np.random.default_rng(args.seed))
+            kl_weight = args.kl_weight
+            args.value_warmup = args.fresh_value_epochs
+        rewards = records['reward'].astype(np.float64)
+        if args.humans:
+            style, paid = style_rewards(style, records, key, args, np.random.default_rng(args.seed + 1), print)
+            rewards = rewards + paid
+        kl_weight = train_iteration(records, key, policy, standardize, reference, reference_standardize, value,
+                                    kl_weight, args, rewards=rewards)
+    if rates is not None:
+        training = fitter.FIT._replace(epochs=args.rate_epochs, rate=args.rate_rate, limit=args.rate_limit)
+        fit_started = time.time()
+        fitter.fit_records(policy, standardize, records, rates, args.humans, args.human_maps, training,
+                           np.random.default_rng(args.seed + 2), print)
+        print(f'rates fitted in {time.time() - fit_started:.0f} s')
     bt.write_model(args.output, policy, standardize, model_reference())
-    save_state(state, value, kl_weight, style)
+    if learning:
+        save_state(state, value, kl_weight, style)
     print(f'wrote {args.output} ({time.time() - started:.0f} s)')
     return 0
 

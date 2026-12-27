@@ -1,0 +1,663 @@
+"""Check the tables of people's chances and the training that moves a policy to them, on synthetic play."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import botbrain_rates as rates  # noqa: E402
+import botbrain_rl as rl  # noqa: E402
+import botbrain_train as trainer  # noqa: E402
+from test_botbrain_rl import rollout_bytes  # noqa: E402
+from test_botbrain_train import training_bytes  # noqa: E402
+
+np = trainer.np
+
+PREVIOUS = trainer.PREVIOUS_ACTION_OFFSET
+BOT_GAP = trainer.DECISION_SECONDS
+DEMO_GAP = 0.043
+TURN_BIN = 5
+TURN_RATE = 40.0
+PLACE = 0  # a feature that tells the bots' situations from people's
+OPEN_GROUND = 0.5  # the eye ray ahead, in units of 1024
+
+
+def feature_rows(count, gap=BOT_GAP, yaw=0.0, pitch=0.0, forward=0, side=0, attack=0, hold=0.3):
+    """Features of decisions with nobody about, by what the decision before held; every value one or an array."""
+    rows = np.zeros((count, trainer.FEATURE_COUNT), np.float16)
+    for column, value in ((rates.PREVIOUS_KNOWN, 1.0), (rates.PREVIOUS_GAP, np.asarray(gap) / BOT_GAP),
+                          (rates.PREVIOUS_YAW, np.asarray(yaw) / rates.RATE_DEGREES),
+                          (rates.PREVIOUS_PITCH, np.asarray(pitch) / rates.RATE_DEGREES),
+                          (rates.PREVIOUS_FORWARD, forward), (rates.PREVIOUS_SIDE, side),
+                          (rates.PREVIOUS_ATTACK, attack), (rates.HOLD_FORWARD, hold), (rates.HOLD_SIDE, hold),
+                          (rates.HOLD_ATTACK, hold), (rates.HOLD_TURN, hold)):
+        rows[:, PREVIOUS + column] = value
+    rows[:, rl.GEOMETRY_OFFSET] = OPEN_GROUND
+    return rows
+
+
+def put_enemy(rows, slot=0, visible=1.0, age=0.0, distance=1000.0, aim=0.0, weapon_unknown=0.0,
+              velocity=0.3):
+    base = rl.PLAYER_OFFSET + slot * rl.PLAYER_SLOT_FEATURES
+    for column, value in ((0, 1.0), (rates.SLOT_VISIBLE, visible), (rates.SLOT_AGE, age / rates.MEMORY_SECONDS),
+                          (rates.SLOT_DISTANCE, distance / rates.DISTANCE_UNITS),
+                          (rates.SLOT_AIM_YAW, aim / rates.AIM_YAW_DEGREES),
+                          (rates.SLOT_WEAPON_UNKNOWN, weapon_unknown), (rates.SLOT_VELOCITY.start, velocity)):
+        rows[:, base + column] = value
+    return rows
+
+
+def people(rng, count, gap, start, back, stop, turn=None):
+    """Decisions of people who hold their view still or turn, half and half each way: from rest they start to turn
+    with the chance start in each 1/32 s, and turning they turn back or stop with the chances back and stop. gap is
+    how long each decision lasts, up to the next, whose features tell it."""
+    turn = rng.choice([-1, 0, 0, 1], count) if turn is None else turn
+    gap = np.broadcast_to(gap, count)
+    samples = np.zeros(count, trainer.sample_dtype(trainer.FEATURE_COUNT))
+    samples['features'] = feature_rows(count, np.append(BOT_GAP, gap[:-1]), yaw=turn * TURN_RATE)
+    leaving = np.where(turn == 0, start, back + stop)
+    leaves = rng.random(count) < 1.0 - (1.0 - leaving) ** (gap / BOT_GAP)
+    backwards = rng.random(count) < back / (back + stop)
+    left = np.where(turn == 0, rng.choice([-1, 1], count), np.where(backwards, -turn, 0))
+    samples['yaw_bin'] = trainer.RATE_ZERO_BIN + TURN_BIN * np.where(leaves, left, turn)
+    samples['pitch_bin'] = trainer.RATE_ZERO_BIN
+    samples['forward'] = samples['side'] = 1
+    samples['episode'] = 1
+    samples['time'] = np.cumsum(gap) - gap
+    return samples
+
+
+def cell(channel, *place):
+    return int(np.ravel_multi_index(place, rates.CHANNELS[channel].shape))
+
+
+def hold_bin(seconds=0.3):
+    return int(np.digitize(seconds, rates.HOLD_EDGES))
+
+
+def empty_rates(**cells):
+    """A table without any cell but those given, as channel=[(cell, chances), ...]."""
+    chances = {name: np.full((rates.cell_count(name), len(channel.classes)), np.nan)
+               for name, channel in rates.CHANNELS.items()}
+    for name, filled in cells.items():
+        for index, values in filled:
+            chances[name][index] = values
+    rows = {name: np.zeros((1, rates.cell_count(name)), np.int64) for name in rates.CHANNELS}
+    return rates.Rates(chances, rows, {'groups': np.array(['people']), 'weights': np.ones(1),
+                                       'shares': np.full((1, 2), 0.5)})
+
+
+def bot_records(features):
+    records = np.zeros(len(features), rl.rollout_dtype())
+    records['features'] = features
+    records['temperature'] = 1.0
+    records['yaw_bin'] = records['pitch_bin'] = trainer.RATE_ZERO_BIN
+    records['forward'] = records['side'] = 1
+    return records
+
+
+def small_network(rng, hidden=16):
+    """A policy that mostly keeps still and lets go of its keys whatever it sees."""
+    network = trainer.Network([trainer.FEATURE_COUNT, hidden, trainer.OUTPUT_COUNT], rng)
+    bias = network.biases[-1]
+    bias[trainer.OUTPUT_YAW + trainer.RATE_ZERO_BIN] = bias[trainer.OUTPUT_PITCH + trainer.RATE_ZERO_BIN] = 5.0
+    bias[trainer.OUTPUT_FORWARD + 1] = bias[trainer.OUTPUT_SIDE + 1] = 2.0
+    bias[trainer.OUTPUT_WALK:] = -3.0
+    return network
+
+
+def plain_standardizer():
+    return trainer.Standardizer(np.zeros(trainer.FEATURE_COUNT), np.ones(trainer.FEATURE_COUNT))
+
+
+def mean_chance(channel, values, play, rows):
+    return rates.class_chances(channel, values, play.cells.turns_right)[rows].mean(axis=0)
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class LayoutTest(unittest.TestCase):
+    def test_features_are_the_ones_named(self):
+        names = trainer.feature_names()
+        for column, name in ((PREVIOUS + rates.PREVIOUS_KNOWN, 'previous.known'),
+                             (PREVIOUS + rates.PREVIOUS_GAP, 'previous.gap'),
+                             (PREVIOUS + rates.PREVIOUS_YAW, 'previous.yaw_rate'),
+                             (PREVIOUS + rates.PREVIOUS_PITCH, 'previous.pitch_rate'),
+                             (PREVIOUS + rates.PREVIOUS_FORWARD, 'previous.forward'),
+                             (PREVIOUS + rates.PREVIOUS_SIDE, 'previous.side'),
+                             (PREVIOUS + rates.PREVIOUS_ATTACK, 'previous.attack'),
+                             (PREVIOUS + rates.HOLD_FORWARD, 'previous.hold_forward'),
+                             (PREVIOUS + rates.HOLD_SIDE, 'previous.hold_side'),
+                             (PREVIOUS + rates.HOLD_ATTACK, 'previous.hold_attack'),
+                             (PREVIOUS + rates.HOLD_TURN, 'previous.hold_turn'), (rl.GEOMETRY_OFFSET, 'ray.eye0')):
+            self.assertEqual(names[column], name)
+        for slot in range(rates.ENEMY_SLOTS):
+            base = rl.PLAYER_OFFSET + slot * rl.PLAYER_SLOT_FEATURES
+            for column, name in ((0, 'present'), (rates.SLOT_VISIBLE, 'visible'), (rates.SLOT_AGE, 'age'),
+                                 (rates.SLOT_DISTANCE, 'distance'), (rates.SLOT_AIM_YAW, 'aim_yaw'),
+                                 (rates.SLOT_AIM_PITCH, 'aim_pitch'), (rates.SLOT_WEAPON_UNKNOWN, 'weapon0'),
+                                 *zip(range(trainer.FEATURE_COUNT)[rates.SLOT_VELOCITY],
+                                      ('vel_fwd', 'vel_left', 'vel_up'))):
+                self.assertEqual(names[base + column], f'enemy{slot}.{name}')
+
+    def test_classes_cover_each_head_once(self):
+        for name, start, size in (('yaw', trainer.OUTPUT_YAW, trainer.RATE_BIN_COUNT),
+                                  ('pitch', trainer.OUTPUT_PITCH, trainer.RATE_BIN_COUNT),
+                                  ('forward', trainer.OUTPUT_FORWARD, trainer.MOVE_CLASS_COUNT),
+                                  ('side', trainer.OUTPUT_SIDE, trainer.MOVE_CLASS_COUNT)):
+            covered = [output for columns in rates.CHANNELS[name].columns
+                       for output in range(trainer.OUTPUT_COUNT)[columns]]
+            self.assertEqual(covered, list(range(start, start + size)))
+        fast = rates.CHANNELS['pitch'].columns[-1].start - trainer.OUTPUT_PITCH - trainer.RATE_ZERO_BIN
+        self.assertEqual(trainer.RATE_EDGES[fast - 1], rates.FAST_RATE)
+
+    def test_situations(self):
+        rows = feature_rows(8)
+        rows[1:, rl.GEOMETRY_OFFSET] = 79.0 / rates.DISTANCE_UNITS
+        put_enemy(rows[2:3], visible=0.0, age=3.0)
+        put_enemy(rows[3:4], slot=2, visible=0.0, age=1.0)
+        # Called out by a teammate a moment ago, not seen.
+        put_enemy(rows[4:5], visible=0.0, age=1.0, weapon_unknown=1.0)
+        put_enemy(rows[5:6], slot=1)
+        put_enemy(rows[5:6], visible=0.0, age=1.0)
+        rows[6, PREVIOUS + rates.PREVIOUS_KNOWN] = 0.0
+        rows[7, PREVIOUS + rates.PREVIOUS_GAP] = 3.9
+        cells = rates.find_cells(rows)
+        self.assertEqual(list(cells.situation[:6]),
+                         [rates.QUIET, rates.WALL, rates.KNOWN, rates.GONE, rates.KNOWN, rates.SIGHT])
+        self.assertEqual(list(cells.known), [True] * 6 + [False] * 2)
+        self.assertEqual(list(cells.index['yaw'][6:]), [-1, -1])
+        self.assertEqual(list(cells.index['fire'] >= 0), [False] * 5 + [True] + [False] * 2)
+
+    def test_callouts_are_known_not_just_gone(self):
+        """A teammate's callout leaves the weapon the bot saw earlier, but the enemy stands still and is half a second
+        old or more."""
+        rows = feature_rows(5)
+        put_enemy(rows[0:1], visible=0.0, age=1.0, velocity=0.0)
+        put_enemy(rows[1:2], visible=0.0, age=0.5, velocity=0.0)
+        # Seen a moment ago, standing still; and seen a while ago, moving in any direction.
+        put_enemy(rows[2:3], visible=0.0, age=0.4, velocity=0.0)
+        put_enemy(rows[3:4], visible=0.0, age=1.0, velocity=0.0)
+        rows[3, rl.PLAYER_OFFSET + rates.SLOT_VELOCITY.start + 1] = -0.1
+        # A callout beside an enemy that is just gone changes nothing.
+        put_enemy(rows[4:5], visible=0.0, age=1.0, velocity=0.0)
+        put_enemy(rows[4:5], slot=1, visible=0.0, age=1.5)
+        self.assertEqual(list(rates.find_cells(rows).situation),
+                         [rates.KNOWN, rates.KNOWN, rates.GONE, rates.GONE, rates.GONE])
+
+    def test_states_holds_and_fire(self):
+        rows = feature_rows(3, yaw=np.array([0.0, 40.0, -40.0]), pitch=np.array([-200.0, 30.0, 0.0]),
+                            forward=np.array([1, 0, -1]), attack=np.array([0, 1, 1]), hold=np.array([0.05, 1.5, 4.0]))
+        put_enemy(rows, distance=1000.0, aim=np.array([0.5, 3.0, 20.0]))
+        cells = rates.find_cells(rows)
+        sight = rates.SIGHT
+        self.assertEqual(list(cells.index['yaw']), [cell('yaw', sight, 0, 0), cell('yaw', sight, 1, 4),
+                                                    cell('yaw', sight, 1, 6)])
+        self.assertEqual(list(cells.turns_right), [False, False, True])
+        self.assertEqual(list(cells.index['pitch']), [cell('pitch', sight, 0, 0), cell('pitch', sight, 3, 1),
+                                                      cell('pitch', sight, 2, 1)])
+        self.assertEqual(list(cells.index['forward']), [cell('forward', sight, 2, 0), cell('forward', sight, 1, 4),
+                                                        cell('forward', sight, 0, 6)])
+        self.assertEqual(list(cells.index['fire']), [cell('fire', rates.AGAIN, 2, 0), cell('fire', rates.FIRING, 2, 1),
+                                                     cell('fire', rates.FIRING, 2, 2)])
+        self.assertTrue(rates.far_cells(cells.index['fire']).all())
+
+    def test_a_first_shot_is_apart_from_firing_on(self):
+        rows = put_enemy(feature_rows(4, attack=np.array([0, 0, 0, 1]), hold=np.array([0.9, 1.0, 4.0, 4.0])))
+        self.assertEqual(list(rates.find_cells(rows).index['fire']),
+                         [cell('fire', state, 2, 0) for state in (rates.AGAIN, rates.FIRST, rates.FIRST, rates.FIRING)])
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class TableTest(unittest.TestCase):
+    START, BACK, STOP = 0.08, 0.03, 0.12
+
+    def table(self, groups, recordings=10, rows=20000, maps=None):
+        with tempfile.TemporaryDirectory() as directory:
+            given = []
+            for number, (name, weight, samples) in enumerate(groups):
+                path = Path(directory, f'g{number}.bbtrain')
+                path.write_bytes(training_bytes(samples))
+                given.append((name, weight, [str(path)]))
+            return rates.build_table(given, maps, recordings, rows, 0, log=lambda _: None)
+
+    def check(self, table, start, back, stop):
+        quiet = table.chances['yaw'][cell('yaw', rates.QUIET, 0, hold_bin())]
+        np.testing.assert_allclose(quiet, [start / 2, 1.0 - start, start / 2], atol=0.007)
+        turning = table.chances['yaw'][cell('yaw', rates.QUIET, 1, hold_bin())]
+        np.testing.assert_allclose(turning, [back, stop, 1.0 - back - stop], atol=0.012)
+
+    def test_known_chances_come_back_whatever_the_spacing(self):
+        rng = np.random.default_rng(1)
+        uneven = rng.choice([0.032, 0.043, 0.06], 20000)
+        for gap in (BOT_GAP, DEMO_GAP, uneven):
+            table = self.table([('all', 1.0, people(rng, 20000, gap, self.START, self.BACK, self.STOP))])
+            self.check(table, self.START, self.BACK, self.STOP)
+            self.assertAlmostEqual(float(table.facts['spacing'][0]), float(np.mean(gap)), places=3)
+
+    def test_the_time_of_a_choice_is_that_up_to_the_next_decision(self):
+        """People here rest for long decisions and turn for short ones, so the gap before each is the other kind's."""
+        rng = np.random.default_rng(17)
+        turn = np.tile([0, 1, 0, -1], 5000)
+        gap = np.where(turn == 0, 0.06, 0.032)
+        table = self.table([('all', 1.0, people(rng, 20000, gap, self.START, self.BACK, self.STOP, turn))])
+        self.check(table, self.START, self.BACK, self.STOP)
+
+    def test_decisions_without_the_one_that_followed_do_not_count(self):
+        gap = np.array([0.03, 0.04, 0.05, 0.06, 0.05, 0.04, 0.03, 0.05])
+        samples = people(np.random.default_rng(18), 8, gap, 0.1, 0.1, 0.1)
+        samples['episode'][3:] = 2  # the third row's next is of another life
+        samples['time'][6:] += 0.05  # a decision is missing after the sixth
+        samples['features'][5, PREVIOUS + rates.PREVIOUS_KNOWN] = 0.0  # what the fifth lasted is not told
+        gaps = rates.own_gaps(samples, rates.find_cells(samples['features']))
+        np.testing.assert_allclose(gaps, [0.03, 0.04, 0.0, 0.06, 0.0, 0.0, 0.03, 0.0], atol=1e-4)
+        # Late in a recording times are rounded to 8 ms.
+        samples['time'] += 100_000.0
+        np.testing.assert_allclose(rates.own_gaps(samples, rates.find_cells(samples['features'])), gaps)
+
+    def test_leaving_chance_of_uneven_decisions(self):
+        rng = np.random.default_rng(2)
+        spacing = rng.uniform(0.5, 3.0, 200_000)
+        for chance in (0.002, 0.1, 0.6):
+            leaves = rng.random(len(spacing)) < 1.0 - (1.0 - chance) ** spacing
+            self.assertAlmostEqual(rates.leaving_chance(leaves, spacing) / chance, 1.0,
+                                   delta=0.15 if chance < 0.01 else 0.02)
+        self.assertEqual(rates.leaving_chance(np.zeros(5, bool), np.ones(5)), 0.0)
+        self.assertEqual(rates.leaving_chance(np.ones(5, bool), np.ones(5)), 1.0)
+
+    def test_groups_count_by_weight_not_by_rows(self):
+        rng = np.random.default_rng(3)
+        many = people(rng, 20000, DEMO_GAP, 0.04, 0.02, 0.10)
+        few = people(rng, 16000, BOT_GAP, 0.12, 0.06, 0.20)
+        # Only the second group ever knew of an enemy: there it counts alone.
+        put_enemy(few['features'][:4000], visible=0.0, age=3.0)
+        table = self.table([('many', 1.0, many), ('few', 3.0, few)])
+        self.check(table, 0.25 * 0.04 + 0.75 * 0.12, 0.25 * 0.02 + 0.75 * 0.06, 0.25 * 0.10 + 0.75 * 0.20)
+        known = cell('yaw', rates.KNOWN, 0, hold_bin())
+        self.assertEqual(table.rows['yaw'][0, known], 0)
+        self.assertAlmostEqual(table.chances['yaw'][known, 1], 1.0 - 0.12, delta=0.03)
+        self.assertEqual(table.rows['yaw'].sum(axis=1).tolist(), [19999, 15999])
+
+    def test_few_rows_make_no_cell_and_names_stay_out(self):
+        rng = np.random.default_rng(4)
+        samples = people(rng, 2000, DEMO_GAP, 0.1, 0.1, 0.1)
+        put_enemy(samples['features'][:rates.MIN_PEOPLE_ROWS - 1])
+        table = self.table([('all', 1.0, samples)])
+        for name in rates.CHANNELS:
+            rows = table.rows[name][0]
+            np.testing.assert_array_equal(np.isnan(table.chances[name]).any(axis=1), rows < rates.MIN_PEOPLE_ROWS)
+        self.assertGreater(table.rows['fire'].sum(), 0)
+        self.assertEqual(table.facts['recording_rows'].tolist(), [2000])
+        self.assertRegex(str(table.facts['recordings'][0]), '^[0-9a-f]{16}$')
+
+    def test_maps_are_chosen_whatever_their_spelling(self):
+        samples = people(np.random.default_rng(5), 1000, DEMO_GAP, 0.1, 0.1, 0.1)
+        self.table([('all', 1.0, samples)], maps=['ROOM'])
+        with self.assertRaises(ValueError):
+            self.table([('all', 1.0, samples)], maps=['elsewhere'])
+
+    def test_a_table_survives_its_file_and_others_are_refused(self):
+        table = self.table([('all', 1.0, people(np.random.default_rng(6), 2000, DEMO_GAP, 0.1, 0.1, 0.1))])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, 'r.npz')
+            table.save(path)
+            loaded = rates.Rates.load(path)
+            for name in rates.CHANNELS:
+                np.testing.assert_array_equal(loaded.chances[name], table.chances[name])
+                np.testing.assert_array_equal(loaded.rows[name], table.rows[name])
+            with np.load(path) as data:
+                arrays = dict(data)
+            np.savez(path, **{**arrays, 'hold_edges': arrays['hold_edges'] * 2.0})
+            with self.assertRaises(ValueError):
+                rates.Rates.load(path)
+            np.savez(path, **{**arrays, 'version': np.int64(rates.TABLE_VERSION + 1)})
+            with self.assertRaises(ValueError):
+                rates.Rates.load(path)
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class CorrectionTest(unittest.TestCase):
+    def test_reaches_the_mean_over_unlike_rows(self):
+        rng = np.random.default_rng(7)
+        masses = np.exp(rng.standard_normal((5000, 3)) * 2.0 + [0.0, 3.0, 0.0])
+        target = np.array([0.02, 0.9, 0.08])
+        correction = rates.solve_correction(masses, target, 1, 1000.0)
+        odds = masses * np.exp(correction)
+        np.testing.assert_allclose((odds / odds.sum(axis=1, keepdims=True)).mean(axis=0), target, atol=1e-4)
+        self.assertEqual(correction[1], 0.0)
+
+    def test_stops_at_the_limit_and_still_reaches_the_rest(self):
+        masses = np.tile([0.3, 0.4, 0.3], (100, 1))
+        limit = 6.0
+        # The first class would have to fall by a factor of 300 against the second.
+        target = np.array([0.001, 0.599, 0.4])
+        correction = rates.solve_correction(masses, target, 1, limit)
+        self.assertAlmostEqual(correction[0], -np.log(limit))
+        odds = masses[0] * np.exp(correction)
+        self.assertAlmostEqual(odds[2] / odds.sum(), target[2], places=3)
+        never = rates.solve_correction(masses, np.array([0.0, 1.0, 0.0]), 1, limit)
+        np.testing.assert_allclose(never, [-np.log(limit), 0.0, -np.log(limit)])
+
+    def test_cells_people_lack_or_bots_seldom_enter_are_left_alone(self):
+        rng = np.random.default_rng(8)
+        features = feature_rows(1000, hold=np.repeat([0.3, 1.5, 3.0], [500, 450, 50]))
+        target = [0.05, 0.9, 0.05]
+        table = empty_rates(yaw=[(cell('yaw', rates.QUIET, 0, hold_bin(hold)), target) for hold in (0.3, 3.0)])
+        play = rates.Play(bot_records(features))
+        values = rng.standard_normal((1000, trainer.OUTPUT_COUNT)).astype(np.float32)
+        added = rates.corrections(values, play, table, 1000.0, log=lambda _: None)
+        self.assertTrue(added[:500, trainer.OUTPUT_YAW:trainer.OUTPUT_PITCH].any())
+        self.assertFalse(added[500:].any())
+        self.assertFalse(added[:, trainer.OUTPUT_PITCH:].any())
+        np.testing.assert_allclose(mean_chance('yaw', values + added, play, slice(500)), target, atol=1e-3)
+
+    def test_against_and_with_follow_the_turn(self):
+        rng = np.random.default_rng(9)
+        turn = np.repeat([1.0, -1.0], 400)
+        table = empty_rates(yaw=[(cell('yaw', rates.QUIET, 1, hold_bin()), [0.02, 0.08, 0.9])])
+        play = rates.Play(bot_records(feature_rows(800, yaw=turn * TURN_RATE)))
+        values = rng.standard_normal((800, trainer.OUTPUT_COUNT)).astype(np.float32)
+        values += rates.corrections(values, play, table, 1000.0, log=lambda _: None)
+        chance = np.exp(rl.log_softmax(values[:, :trainer.RATE_BIN_COUNT].astype(np.float64)))
+        left = chance[:, trainer.RATE_ZERO_BIN + 1:].sum(axis=1)
+        self.assertAlmostEqual(np.where(turn > 0, left, 1.0 - left - chance[:, trainer.RATE_ZERO_BIN]).mean(), 0.9,
+                               places=3)
+
+    def test_fire_moves_the_button(self):
+        features = put_enemy(feature_rows(600, attack=np.repeat([0, 1], 300)))
+        table = empty_rates(fire=[(cell('fire', rates.AGAIN, 2, 0), [0.95, 0.05]),
+                                  (cell('fire', rates.FIRING, 2, 0), [0.2, 0.8])])
+        play = rates.Play(bot_records(features))
+        values = np.zeros((600, trainer.OUTPUT_COUNT), np.float32)
+        added = rates.corrections(values, play, table, 100.0, log=lambda _: None)
+        attack = trainer.OUTPUT_BUTTONS + rl.BUTTON_ATTACK
+        chance = rl.sigmoid(added[:, attack])
+        np.testing.assert_allclose([chance[:300].mean(), chance[300:].mean()], [0.05, 0.8], atol=1e-3)
+        self.assertFalse(np.delete(added, attack, axis=1).any())
+
+    def test_overruled_decisions_do_not_count(self):
+        records = bot_records(feature_rows(1000))
+        records['overruled'][500:] = rl.PART_VIEW
+        table = empty_rates(yaw=[(cell('yaw', rates.QUIET, 0, hold_bin()), [0.05, 0.9, 0.05])])
+        play = rates.Play(records)
+        values = np.zeros((1000, trainer.OUTPUT_COUNT), np.float32)
+        # Were these to count, the mean chance to rest would be far higher.
+        values[500:, trainer.RATE_ZERO_BIN] = 20.0
+        added = rates.corrections(values, play, table, 1000.0, log=lambda _: None)
+        self.assertFalse(added[500:].any())
+        np.testing.assert_allclose(mean_chance('yaw', values + added, play, slice(500)), [0.05, 0.9, 0.05], atol=1e-3)
+        _, gradient = rates.distance_to(values, values + 1.0 + added[::-1], play.mask)
+        self.assertFalse(gradient[500:, :trainer.OUTPUT_FORWARD].any())
+        held = bot_records(put_enemy(feature_rows(10)))
+        held['flags'] = rl.FLAG_FIRE_HELD
+        self.assertFalse(rates.Play(held).mask['fire'].any())
+
+    def test_odds_are_those_drawn_from(self):
+        """The recorded offsets and the temperature count, unless the offsets are of rules now off."""
+        records = bot_records(feature_rows(400))
+        records['offsets'][:, trainer.RATE_ZERO_BIN] = 1.5
+        records['temperature'] = 0.5
+        network, standardize = small_network(np.random.default_rng(10)), plain_standardizer()
+        logits = network.forward(standardize(records['features']))[-1]
+        heads = rl.Heads(logits.astype(np.float64), records['offsets'], records['temperature'].astype(np.float64))
+        values = rates.Play(records).values(rates.forward_with(network, standardize))
+        np.testing.assert_allclose(values, heads.values, rtol=1e-5, atol=1e-5)
+        alone = rates.Play(records, ignore_offsets=True).values(rates.forward_with(network, standardize))
+        np.testing.assert_allclose(values[:, trainer.RATE_ZERO_BIN] - alone[:, trainer.RATE_ZERO_BIN], 3.0, rtol=1e-5)
+
+    def test_gradient_matches_finite_differences(self):
+        rng = np.random.default_rng(11)
+        values, target = rng.standard_normal((2, 4, trainer.OUTPUT_COUNT))
+        mask = {part: rng.integers(0, 2, 4).astype(np.float64) for part in rl.GROUPS}
+        for weights in (None, mask):
+            _, gradient = rates.distance_to(values, target, weights)
+            step = 1e-6
+            for column in (0, trainer.OUTPUT_PITCH + 3, trainer.OUTPUT_FORWARD, trainer.OUTPUT_SIDE + 2,
+                           *range(trainer.OUTPUT_WALK, trainer.OUTPUT_COUNT)):
+                moved = values.copy()
+                moved[2, column] += step
+                back = values.copy()
+                back[2, column] -= step
+                numeric = (rates.distance_to(moved, target, weights)[0]
+                           - rates.distance_to(back, target, weights)[0]) / (2.0 * step)
+                self.assertAlmostEqual(gradient[2, column], numeric, places=5)
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class FitTest(unittest.TestCase):
+    TARGET = (0.06, 0.88, 0.06)
+    LONG = (0.01, 0.98, 0.01)
+
+    def setUp(self):
+        self.rng = np.random.default_rng(12)
+        self.network, self.standardize = small_network(self.rng), plain_standardizer()
+        self.features = feature_rows(6000, hold=np.tile([0.3, 1.5], 3000))
+        self.features[:, PLACE] = 1.0
+        self.held = feature_rows(3000, hold=np.tile([0.3, 1.5], 1500))
+        self.held[:, PLACE] = -1.0
+        self.table = empty_rates(yaw=[(cell('yaw', rates.QUIET, 0, hold_bin(0.3)), self.TARGET),
+                                      (cell('yaw', rates.QUIET, 0, hold_bin(1.5)), self.LONG)])
+        self.training = rates.Training(epochs=40, rate=1e-2, limit=20.0, held_share=0.333, held_correction=0.0)
+
+    def fit(self, records, **options):
+        play = rates.Play(records, **options)
+        rates.fit(self.network, self.standardize, play, self.table, self.held, self.training, self.rng,
+                  log=lambda _: None)
+        return play, play.values(rates.forward_with(self.network, self.standardize))
+
+    def test_moves_the_chances_and_leaves_the_rest(self):
+        forward = rates.forward_with(self.network, self.standardize)
+        old, old_held = forward(self.features), forward(self.held)
+        play, values = self.fit(bot_records(self.features))
+        for first, target in ((0, self.TARGET), (1, self.LONG)):
+            rows = slice(first, None, 2)
+            np.testing.assert_allclose(mean_chance('yaw', values, play, rows), target, atol=0.006)
+            self.assertGreater(abs(mean_chance('yaw', old, play, rows)[1] - target[1]), 0.03)
+        everyone = rates.Play(bot_records(self.held))
+        np.testing.assert_allclose(mean_chance('yaw', forward(self.held), everyone, slice(None)),
+                                   mean_chance('yaw', old_held, everyone, slice(None)), atol=0.01)
+        # What the table says nothing of stays, in the bots' situations as well.
+        for name in ('forward', 'side'):
+            np.testing.assert_allclose(mean_chance(name, values, play, slice(None)),
+                                       mean_chance(name, old, play, slice(None)), atol=0.01)
+
+    def test_people_are_held_to_their_own_chances_as_far_as_asked(self):
+        """In people's situations as well the mean chance becomes theirs, whatever it takes there."""
+        forward = rates.forward_with(self.network, self.standardize)
+        everyone = rates.Play(bot_records(self.held))
+        rows = slice(0, None, 2)
+        start = mean_chance('yaw', forward(self.held), everyone, rows)
+        self.assertGreater(abs(start[1] - self.TARGET[1]), 0.03)
+        weights, biases = [[value.copy() for value in values] for values in (self.network.weights, self.network.biases)]
+        after = []
+        for share in (0.0, 0.5, 1.0):
+            for values, old in ((self.network.weights, weights), (self.network.biases, biases)):
+                for value, first in zip(values, old):
+                    value[...] = first
+            self.training = self.training._replace(held_correction=share)
+            self.fit(bot_records(self.features))
+            after.append(mean_chance('yaw', forward(self.held), everyone, rows)[1])
+        self.assertAlmostEqual(after[0], start[1], delta=0.03)
+        self.assertAlmostEqual(after[2], self.TARGET[1], delta=0.01)
+        self.assertGreater(abs(after[1] - after[0]), 0.01)
+        self.assertGreater(abs(after[1] - after[2]), 0.01)
+
+    def test_overruled_decisions_do_not_train(self):
+        """The rules' decisions look like the bots' own here, and their odds would hold the network back."""
+        records = bot_records(self.features)
+        records['overruled'][3000:] = rl.PART_VIEW
+        play, values = self.fit(records)
+        for first, target in ((0, self.TARGET), (1, self.LONG)):
+            np.testing.assert_allclose(mean_chance('yaw', values, play, slice(first, 3000, 2)), target, atol=0.01)
+
+    def test_the_odds_drawn_reach_the_target_not_the_network(self):
+        records = bot_records(self.features)
+        records['offsets'][:, trainer.RATE_ZERO_BIN] = -2.0
+        records['temperature'] = 0.8
+        self.training = self.training._replace(epochs=80)
+        play, values = self.fit(records)
+        np.testing.assert_allclose(mean_chance('yaw', values, play, slice(0, None, 2)), self.TARGET, atol=0.01)
+        alone = rates.forward_with(self.network, self.standardize)(self.features)
+        self.assertGreater(mean_chance('yaw', alone, play, slice(0, None, 2))[1], self.TARGET[1] + 0.02)
+
+    def test_rows_with_an_enemy_in_sight_come_first(self):
+        records = bot_records(feature_rows(1000))
+        put_enemy(records['features'][:100], slot=3)
+        rows = rates.choose_rows(records['features'], 300, self.rng)
+        self.assertEqual((len(rows), len(np.unique(rows)), (rows < 100).sum()), (300, 300, 100))
+        self.assertEqual((rates.choose_rows(records['features'], 100, self.rng) < 100).sum(), 50)
+        put_enemy(records['features'][:900], slot=3)
+        self.assertEqual((rates.choose_rows(records['features'], 500, self.rng) < 900).sum(), 400)
+        self.assertEqual(len(rates.choose_rows(records['features'], 5000, self.rng)), 1000)
+
+    def test_people_with_an_enemy_in_sight_hold_first(self):
+        samples = np.zeros(6000, trainer.sample_dtype(trainer.FEATURE_COUNT))
+        put_enemy(samples['features'][::20], slot=2)
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'a.bbtrain').write_bytes(training_bytes(samples))
+            held = rates.held_people([directory], None, self.rng, rows=1000)
+        visible = held[:, rl.PLAYER_OFFSET + 2 * rl.PLAYER_SLOT_FEATURES + rates.SLOT_VISIBLE] > 0
+        # Of three times as many read, one in twenty sees somebody.
+        self.assertEqual((len(held), int(visible.sum())), (1000, 150))
+
+    def test_report_gives_chances_a_second_and_shares(self):
+        features = put_enemy(feature_rows(800, attack=np.tile([0, 1], 400), forward=np.repeat([0, 1], 400)))
+        # A fifth of those who do not fire have not for a while.
+        features[::10, PREVIOUS + rates.HOLD_ATTACK] = 2.0
+        place = (rates.SIGHT, 1, hold_bin())
+        self.table = empty_rates(
+            fire=[(cell('fire', rates.FIRST, 2, 0), [0.98, 0.02]), (cell('fire', rates.AGAIN, 2, 0), [0.88, 0.12]),
+                  (cell('fire', rates.FIRING, 2, 0), [0.3, 0.7])],
+            side=[(cell('side', *place), [0.0, 1.0, 0.0])],
+            forward=[(cell('forward', *place), [0.0, 0.95, 0.05]),
+                     (cell('forward', rates.SIGHT, 2, hold_bin()), [0.02, 0.18, 0.8])])
+        lines = []
+        play = rates.Play(bot_records(features))
+        results = rates.report([('policy', np.zeros((800, trainer.OUTPUT_COUNT), np.float32))], play, self.table,
+                               lines.append)
+        table, shares = results['people']
+        labels = [measure.label for measure in rates.MEASURES]
+        self.assertAlmostEqual(table[labels.index('let go of forward'), rates.SIGHT], 0.18 * 32)
+        self.assertAlmostEqual(table[labels.index('forward to back'), rates.SIGHT], 0.02 * 32)
+        self.assertTrue(np.isnan(table[:, rates.QUIET]).all())
+        # In balance as much time begins as ends: 0.05 leave, 0.18 enter; 0.1 enter, 0.3 leave.
+        np.testing.assert_allclose(shares, [0.02 * 32, 0.12 * 32, 0.18 / 0.23, 0.25])
+        np.testing.assert_allclose(results['policy'][1], [0.5 * 32, 0.5 * 32, 1 / 9, 0.5])
+        self.assertTrue(all(len(line) < 140 for line in lines))
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        folder = self.folder = Path(self.directory.name)
+        rng = np.random.default_rng(13)
+        samples = people(rng, 3000, DEMO_GAP, 0.05, 0.02, 0.1)
+        samples['features'][:, PLACE] = -1.0
+        (folder / 'a.bbtrain').write_bytes(training_bytes(samples))
+        (folder / 'b.bbtrain').write_bytes(training_bytes(people(rng, 3000, BOT_GAP, 0.1, 0.04, 0.2)))
+        played = bot_records(feature_rows(3000, yaw=np.tile([0.0, 40.0], 1500)))
+        played['features'][:, PLACE] = 1.0
+        (folder / 'r.bbroll').write_bytes(rollout_bytes(played))
+        self.networks = {}
+        for name in ('view', 'keys', 'other'):
+            standardize = plain_standardizer()
+            if name == 'other':
+                standardize.scale[300] = 0.0
+            self.networks[name] = small_network(rng)
+            self.networks[name].biases[-1] += rng.standard_normal(trainer.OUTPUT_COUNT).astype(np.float32)
+            trainer.write_model(folder / f'{name}.bbmodel', self.networks[name], standardize, rl.model_reference())
+
+    def run_main(self, *arguments):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(rates.main([str(argument) for argument in arguments]), 0)
+        return output.getvalue()
+
+    def refuse(self, *arguments):
+        errors = io.StringIO()
+        with redirect_stderr(errors), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            rates.main([str(argument) for argument in arguments])
+        return errors.getvalue()
+
+    def test_table_fit_show_and_merge(self):
+        folder = self.folder
+        table = folder / 'rates.npz'
+        self.run_main('table', '--output', table, '--group', 'pros', 1, folder / 'a.bbtrain',
+                      '--group', 'public', 1, folder / 'b.bbtrain')
+        loaded = rates.Rates.load(table)
+        self.assertEqual(loaded.facts['groups'].tolist(), ['pros', 'public'])
+        common = ('--rates', table, '--humans', folder / 'a.bbtrain', '--held-correction', 0, '--epochs', 2)
+        text = self.run_main('fit', *common, '--policy', folder / 'view.bbmodel', '--output', folder / 'fit.bbmodel',
+                             '--', folder / 'r.bbroll')
+        self.assertIn('start turning', text)
+        fitted, _ = trainer.read_model(folder / 'fit.bbmodel')
+        self.assertFalse(np.array_equal(fitted.weights[0], self.networks['view'].weights[0]))
+        self.assertIn('policy', self.run_main('show', '--rates', table, '--policy', folder / 'fit.bbmodel',
+                                              folder / 'r.bbroll'))
+
+        self.run_main('merge', *common[:-1], 60, '--rate', 1e-2, '--view', folder / 'view.bbmodel', '--keys',
+                      folder / 'keys.bbmodel', '--output', folder / 'merged.bbmodel', '--', folder / 'r.bbroll')
+        merged, standardize = trainer.read_model(folder / 'merged.bbmodel')
+        held = trainer.TrainingFile(folder / 'a.bbtrain').samples['features']
+        everyone = rates.Play(bot_records(held))
+        chances = {name: {channel: rates.class_chances(channel, everyone.values(
+            rates.forward_with(network, standardize)), everyone.cells.turns_right) for channel in rates.CHANNELS}
+                   for name, network in {**self.networks, 'merged': merged}.items()}
+
+        def apart(first, second, channel):
+            return np.abs(chances[first][channel] - chances[second][channel]).mean()
+
+        for channel, teacher, other in (('yaw', 'view', 'keys'), ('pitch', 'view', 'keys'), ('forward', 'keys', 'view'),
+                                        ('side', 'keys', 'view'), ('fire', 'keys', 'view')):
+            self.assertLess(apart('merged', teacher, channel), 0.3 * apart(teacher, other, channel), channel)
+
+        self.assertIn('standardize', self.refuse('merge', *common, '--view', folder / 'view.bbmodel', '--keys',
+                                                 folder / 'other.bbmodel', '--output', folder / 'x.bbmodel', '--',
+                                                 folder / 'r.bbroll'))
+        self.assertFalse((folder / 'x.bbmodel').exists())
+
+    def test_offsets_count_unless_ignored(self):
+        """Rollouts of rules still on tell odds with the rules' share, which --ignore-offsets takes away: then all is
+        as if there had been none."""
+        folder = self.folder
+        table = folder / 'rates.npz'
+        self.run_main('table', '--output', table, folder / 'a.bbtrain')
+        records = rl.read_rollout(folder / 'r.bbroll')
+        records['offsets'][:, trainer.RATE_ZERO_BIN] = 2.0
+        (folder / 'ruled.bbroll').write_bytes(rollout_bytes(records))
+        policy = ('--policy', folder / 'view.bbmodel')
+        shown, models = {}, {}
+        for name, rollout, options in (('none', 'r', ()), ('counted', 'ruled', ()),
+                                       ('ignored', 'ruled', ('--ignore-offsets',))):
+            shown[name] = self.run_main('show', '--rates', table, *policy, *options, folder / f'{rollout}.bbroll')
+            for command, start in (('fit', policy), ('merge', ('--view', folder / 'view.bbmodel', '--keys',
+                                                               folder / 'keys.bbmodel'))):
+                self.run_main(command, '--rates', table, *options, *start, '--epochs', 1, '--output',
+                              folder / 'x.bbmodel', '--humans', folder / 'a.bbtrain', '--',
+                              folder / f'{rollout}.bbroll')
+                models[command, name] = (folder / 'x.bbmodel').read_bytes()
+        self.assertEqual(shown['none'], shown['ignored'])
+        self.assertNotEqual(shown['none'], shown['counted'])
+        for command in ('fit', 'merge'):
+            self.assertEqual(models[command, 'none'], models[command, 'ignored'])
+            self.assertNotEqual(models[command, 'none'], models[command, 'counted'])
+
+    def test_wrong_held_corrections_are_refused(self):
+        for value in ('-0.1', '1.1', 'nan'):
+            self.assertIn('--held-correction', self.refuse(
+                'fit', '--rates', self.folder / 'none.npz', '--policy', self.folder / 'view.bbmodel', '--output',
+                self.folder / 'x.bbmodel', '--humans', self.folder, f'--held-correction={value}', '--', self.folder))
+
+    def test_wrong_groups_are_refused(self):
+        folder = self.folder
+        for arguments in (('--group', 'pros', 1, folder, '--', folder), (), ('--group', 'pros', 'many', folder),
+                          ('--group', 'pros', 0, folder), ('--group', 'pros', 1)):
+            self.assertIn('error', self.refuse('table', '--output', folder / 'x.npz', *arguments))
+
+
+if __name__ == '__main__':
+    unittest.main()
