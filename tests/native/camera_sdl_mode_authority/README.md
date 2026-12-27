@@ -2,7 +2,7 @@
 
 This is a controlled source/component gate. It builds no SDL provider and executes no SDL_Init/provider/video initialization, physical input, window, game, UI or network service. It does execute the actual pinned SDL mouse PreInit/state/mode/warp/motion bodies against typed fake surrounding services. No production sampler or cursor-ownership implementation is supplied; production readiness remains false.
 
-`extract_sources.py` requires the pinned SDL3.4.20 source hashes and imports42 complete SDL bodies unchanged. The complete unmodified `SDL_Mouse` and `SDL_Window` declarations are included from the vendor private headers. A byte-identical vendor minimal configuration supplies header feature macros; no dummy driver or SDK provider target is compiled or linked. This fixture configuration is not the frozen provider's linked-PDB layout. C11 bodies and C++14 consumers compare complete type sizes and eight relevant real member offsets as a fixture consistency check, without inventing a shadow SDL object or claiming original-image addresses.
+`extract_sources.py` requires the pinned SDL3.4.22 source hashes and imports42 complete SDL bodies unchanged. The complete unmodified `SDL_Mouse` and `SDL_Window` declarations are included from the vendor private headers. A byte-identical vendor minimal configuration supplies header feature macros; no dummy driver or SDK provider target is compiled or linked. This fixture configuration is not the frozen provider's linked-PDB layout. C11 bodies and C++14 consumers compare complete type sizes and eight relevant real member offsets as a fixture consistency check, without inventing a shadow SDL object or claiming original-image addresses.
 
 The actual current `ApplyCursorVisibility`, the engine's complete `native_mouse_window.cpp`, both engine UI owners' complete request/commit blocks, complete HL/CS camera methods and common camera helper are exercised. Camera tests reuse existing controlled caller scaffolding with documented SDK query/warp seams; they are not engine/client ABI or full IN/worker proofs. The two UI blocks use typed pump/drain/game seams, with calls counted. Internal SDL dynapi names follow the real vendor header mapping; the fixture calls the imported implementations and does not initialize a dynamic provider dispatcher.
 
@@ -24,7 +24,7 @@ Supply an existing pinned source tree, reused read-only:
 
 ```sh
 python3 tests/native/camera_sdl_mode_authority/run_component.py \
-  --repo "$PWD" --sdl-source /absolute/path/SDL3-3.4.20 \
+  --repo "$PWD" --sdl-source /absolute/path/SDL3-3.4.22 \
   --build build/camera-mode-release --config Release \
   --evidence /absolute/new/evidence-directory
 ```

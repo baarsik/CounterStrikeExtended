@@ -44,7 +44,7 @@ void SDLCALL Observe(void *context, const SDL_AudioSpec *format, float *buffer, 
 } // namespace
 
 int main() {
-    CHECK(SDL_GetVersion() == SDL_VERSIONNUM(3, 4, 20));
+    CHECK(SDL_GetVersion() == SDL_VERSIONNUM(3, 4, 22));
     CHECK(SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"));
     CHECK(SDL_SetHint(SDL_HINT_AUDIO_FREQUENCY, "22050"));
     CHECK(SDL_SetHint(SDL_HINT_AUDIO_CHANNELS, "2"));

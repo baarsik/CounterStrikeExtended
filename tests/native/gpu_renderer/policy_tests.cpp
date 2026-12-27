@@ -181,9 +181,9 @@ int CountShown(PresentRateLimit& limit, double start, double seconds, double dra
     int shown = 0;
     for (int frame = 0; frame < frames; ++frame) {
         const double jitter = frame % 2 == 0 ? jitterSeconds : -jitterSeconds;
-        const double seconds = start + frame / drawnRate + jitter;
-        if (limit.IsDue(seconds, refreshRate)) {
-            limit.CountShown(seconds, refreshRate);
+        const double now = start + frame / drawnRate + jitter;
+        if (limit.IsDue(now, refreshRate)) {
+            limit.CountShown(now, refreshRate);
             ++shown;
         }
     }

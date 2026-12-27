@@ -2547,8 +2547,7 @@ bool GpuSession::DescribePresentation(bool vsync, bool preserveAspect, Presentat
 }
 
 bool GpuSession::NeedsPresentMode(const PresentationRequest& request) const {
-    // A minimized window has an empty client area. Direct3D 12 would size a new swapchain for that area, and SDL
-    // reports no size change on restore that would replace it.
+    // A new mode replaces the swapchain. Vulkan cannot create one for a minimized window, whose surface is empty.
     return request.windowCanPresent && impl_->requestedVsync != request.vsync;
 }
 

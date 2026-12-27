@@ -541,7 +541,7 @@ redistributed; other components retain their own requirements.
 
 ## Bundled media dependencies
 
-SDL3 3.4.20 headers are bundled and hash-checked. Runtime builds compile the
+SDL3 3.4.22 headers are bundled and hash-checked. Runtime builds compile the
 pinned SDL3 source and stage the shared library in the runtime root. See [SDL3 provenance](../src/external/SDL3/UPSTREAM.md).
 
 ### Source-built MP3 decoder

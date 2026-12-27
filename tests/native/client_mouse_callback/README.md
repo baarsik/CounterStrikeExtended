@@ -17,7 +17,7 @@ separately covers the arithmetic corpus. The client ABI suite checks both actual
 client initialization copies, cross-module high-address output calls and refusal
 of equal-storage prototype changes before function exchange.
 
-Configure with `CSE_SDL_INCLUDE` pointing to pinned SDL3.4.20 headers, then build
+Configure with `CSE_SDL_INCLUDE` pointing to pinned SDL3.4.22 headers, then build
 and run CTest. Use separate Release/Debug directories and
 `CSE_MOUSE_CALLBACK_SANITIZERS=ON` for the sanitizer profile. All are standalone
 fixtures. `run_negative_variants.py FROZEN_SOURCE NEW_OUTPUT` checks five private

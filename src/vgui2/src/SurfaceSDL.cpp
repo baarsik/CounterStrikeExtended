@@ -1145,7 +1145,7 @@ void CSDLSurface::ReconcileSize(VPANEL panel, bool nativeEvent) {
             return;
         }
         window = Window(panel);
-        // SDL 3.4.20 documents this finite completion boundary; Cocoa can wait up
+        // SDL 3.4.22 documents this finite completion boundary; Cocoa can wait up
         // to 2.5 seconds during a native transition. Never synchronize unchanged
         // requests or infer completion from requested-size equality.
         const bool synchronized = submitted && SDL_SyncWindow(window->Window());

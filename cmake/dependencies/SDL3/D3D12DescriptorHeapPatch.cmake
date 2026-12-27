@@ -1,4 +1,4 @@
-# Four repairs of the pinned SDL 3.4.20 Direct3D 12 backend: descriptor heaps, failed swapchains, resizes
+# Four repairs of the pinned SDL 3.4.22 Direct3D 12 backend: descriptor heaps, failed swapchains, resizes
 # from another thread and failures on another thread.
 #
 # Descriptor heaps. The backend copies the sampler and view tables of a draw into two
@@ -22,15 +22,14 @@
 # Resizes from another thread. The event watch requests a resize on the main thread while another
 # thread acquires. The acquire cleared the request after resizing, so it lost a request that came in
 # between. Make the flag atomic and clear it before resizing, and set it again when the resize fails.
-# DXGI cannot give a minimized or empty window a useful size, and restoring the window need not send
-# another size event. Keep the request then, and return no texture, which callers treat as a skipped frame.
+# SDL itself gives the swapchain of a minimized window that window's last size, so it needs no repair here.
 # Releasing a window freed its data before it removed the event watch, which uses them. Remove the watch first.
 #
 # Failures on another thread. A submission whose command list cannot be closed, and a wait whose fence
 # event cannot be set, returned with the submission lock held. The next submission or wait on any other
 # thread then never returned, so a broken driver made the engine hang instead of reporting the error.
 # Release the lock first.
-set(d3d12_backend "${source_root}/SDL3-3.4.20/src/gpu/d3d12/SDL_gpu_d3d12.c")
+set(d3d12_backend "${source_root}/SDL3-3.4.22/src/gpu/d3d12/SDL_gpu_d3d12.c")
 file(READ "${d3d12_backend}" d3d12_source)
 set(d3d12_changed OFF)
 
@@ -143,11 +142,13 @@ static bool D3D12_INTERNAL_ResizeSwapchain(
     }
 
     // Resize the swapchain
+    int width, height;
+    SDL_GetWindowSizeInPixels(windowData->window, &width, &height);
     HRESULT res = IDXGISwapChain_ResizeBuffers(
         windowData->swapchain,
         0, // Keep buffer count the same
-        0, // use client window width
-        0, // use client window height
+        (UINT)width,
+        (UINT)height,
         DXGI_FORMAT_UNKNOWN, // Keep the old format
         renderer->supportsTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
     CHECK_D3D12_ERROR_AND_RETURN("Could not resize swapchain buffers", false);
@@ -220,11 +221,13 @@ static bool D3D12_INTERNAL_ResizeSwapchain(
     windowData->swapchainTextureCount = 0;
 
     // Resize the swapchain
+    int width, height;
+    SDL_GetWindowSizeInPixels(windowData->window, &width, &height);
     HRESULT res = IDXGISwapChain_ResizeBuffers(
         windowData->swapchain,
         0, // Keep buffer count the same
-        0, // use client window width
-        0, // use client window height
+        (UINT)width,
+        (UINT)height,
         DXGI_FORMAT_UNKNOWN, // Keep the old format
         renderer->supportsTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
     CHECK_D3D12_ERROR_AND_RETURN("Could not resize swapchain buffers", false);
@@ -284,13 +287,13 @@ set(count_before [=[
     // Min swapchain image count is 2
     windowData->swapchainTextureCount = SDL_clamp(renderer->allowedFramesInFlight, 2, 3);
 
-    // Initialize the swapchain buffer descriptor
+    // Use the window size rather than the client area, which is empty while minimized
 ]=])
 set(count_after [=[
     // Min swapchain image count is 2
     const Uint32 textureCount = SDL_clamp(renderer->allowedFramesInFlight, 2, 3);
 
-    // Initialize the swapchain buffer descriptor
+    // Use the window size rather than the client area, which is empty while minimized
 ]=])
 set(buffers_before [=[
     swapchainDesc.BufferCount = windowData->swapchainTextureCount;
@@ -355,25 +358,6 @@ set(xbox_after [=[
 
     return true;
 ]=])
-set(helper_before [=[
-static bool D3D12_INTERNAL_AcquireSwapchainTexture(
-]=])
-set(helper_after [=[
-// CSE: a minimized or empty window has no client size to give the swapchain.
-static bool CSE_D3D12_WindowIsEmpty(SDL_Window *window)
-{
-#if defined(_WIN32) && !(defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES))
-    HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-    RECT client;
-    return IsIconic(hwnd) || !GetClientRect(hwnd, &client) || IsRectEmpty(&client);
-#else
-    (void)window;
-    return false;
-#endif
-}
-
-static bool D3D12_INTERNAL_AcquireSwapchainTexture(
-]=])
 set(acquire_before [=[
     if (windowData->needsSwapchainRecreate) {
         if (!D3D12_INTERNAL_ResizeSwapchain(renderer, windowData)) {
@@ -383,20 +367,11 @@ set(acquire_before [=[
 ]=])
 set(acquire_after [=[
     if (SDL_GetAtomicInt(&windowData->needsSwapchainRecreate)) {
-        if (CSE_D3D12_WindowIsEmpty(window)) {
-            // CSE: not an error; the request stays set until the window has a size again.
-            return true;
-        }
-        // CSE: cleared before the resize reads the client size, so that a later request is kept.
+        // CSE: cleared before the resize reads the window size, so that a later request is kept.
         SDL_SetAtomicInt(&windowData->needsSwapchainRecreate, 0);
         if (!D3D12_INTERNAL_ResizeSwapchain(renderer, windowData)) {
             SDL_SetAtomicInt(&windowData->needsSwapchainRecreate, 1);
             return false;
-        }
-        if (CSE_D3D12_WindowIsEmpty(window)) {
-            // CSE: minimized while resizing, so the new size may be meaningless.
-            SDL_SetAtomicInt(&windowData->needsSwapchainRecreate, 1);
-            return true;
         }
     }
 ]=])
@@ -478,7 +453,7 @@ set(fences_after [=[
         events[i] = fence->event;
 ]=])
 
-foreach(part IN ITEMS bind teardown count buffers textures flag watch xbox helper acquire release unwatch
+foreach(part IN ITEMS bind teardown count buffers textures flag watch xbox acquire release unwatch
     close idle fences)
   string(FIND "${d3d12_source}" "${${part}_after}" after_offset)
   if(after_offset EQUAL -1)

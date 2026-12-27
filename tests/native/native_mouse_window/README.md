@@ -6,7 +6,7 @@ window or game. Windows declarations/default bindings come from the real Windows
 /default thunks compile against the real SDK. AppKit executions use NSObject tokens plus typed injected
 services; they never construct NSApplication, NSWindow or NSView.
 
-The native64 sampler uses the required SDL3.4.20+CSE scalar mode bridge. Absolute reads use checked native
+The native64 sampler uses the required SDL3.4.22+CSE scalar mode bridge. Absolute reads use checked native
 window position; relative reads require the owned SDL mouse-focus window and retain non-consuming cached
 SDL position/recenter semantics. A single outer logical extent feeds platform validation and unchanged
 float/truncation then double-aspect/truncation. Failed reads commit no outputs. Bind caches borrowed
@@ -27,7 +27,7 @@ configuration. The engine adapter is pure C++; the tests still inject the AppKit
 
 ```sh
 python3 tests/native/native_mouse_window/run_component.py \
-  --repo "$PWD" --sdl-include /absolute/pinned/SDL3-3.4.20/include \
+  --repo "$PWD" --sdl-include /absolute/pinned/SDL3-3.4.22/include \
   --sdl-config /absolute/provider/upstream/include-config-release/build_config \
   --build /absolute/owned/build --evidence /absolute/new/receipt --config Release
 ```
@@ -49,7 +49,7 @@ On native macOS the single owner now requests relative camera capture for dc_non
 custom dc_user stays absolute with the OS cursor hidden. UI/console/MOTD visibility transitions, fresh binding intent,
 no-change owner fences, focus boundary routing and stale transaction cancellation remain explicit controls.
 The raw-off path keeps pinned Cocoa's NSEvent deltas and system acceleration; no cvar or scale hint is forced.
-Pinned SDL 3.4.20 also uses NSEvent for raw-on; this change does not claim GCMouse/unaccelerated qualification.
+Pinned SDL 3.4.22 also uses NSEvent for raw-on; this change does not claim GCMouse/unaccelerated qualification.
 
 `extract_cocoa_delta.py` verifies the pinned Cocoa source hash and imports its complete mouse-event dispatcher unchanged.
 Its NSEvent/NSWindow and SDL state/send boundaries are doubles, proving that queued delivered deltas survive independently

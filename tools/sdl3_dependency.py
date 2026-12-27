@@ -5,8 +5,8 @@ import argparse
 import hashlib
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '3.4.20'
-MANIFEST_SHA256 = '927f50872c176581e4ac4142e960b41aa19fe4d4254d62b2d9ca2928c0fd2dd9'
+VERSION = '3.4.22'
+MANIFEST_SHA256 = '742090c47f21a6dc6d92c6df7aabcd84cc729d0f4670008fe69b72119930c118'
 
 
 def payload_hashes(root):

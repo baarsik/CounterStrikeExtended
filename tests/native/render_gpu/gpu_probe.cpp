@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
         "actual offline shader containers");
     const auto expected = Read(argv[2], kSide * kSide * 3);
     Check(expected.size() == kSide * kSide * 3, "frozen GL RGB byte count");
-    Check(SDL_GetVersion() == SDL_VERSION, "matching pinned SDL3.4.20");
+    Check(SDL_GetVersion() == SDL_VERSION, "matching pinned SDL3.4.22");
     SDL_SetLogOutputFunction(Log, nullptr);
     SDL_SetLogPriorities(SDL_LOG_PRIORITY_VERBOSE);
     std::puts("stage=initialize-SDL-video");

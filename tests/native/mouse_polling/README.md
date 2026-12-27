@@ -43,7 +43,7 @@ ThreadSanitizer run covers the generic owned-thread core. Windows controls cover
 actual native Windows body and DLL gates apply to x64/ARM64 only. Every CPU also runs the generic core and the retained
 non-Windows body fixture. Four real Win32 owning-TU preprocessing comparisons require identical selected tokens.
 
-Example component commands (the SDL path supplies pinned 3.4.20 headers only):
+Example component commands (the SDL path supplies pinned 3.4.22 headers only):
 
 ```
 cmake -S tests/native/mouse_polling -B build/mouse-polling -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSE_SDL_INCLUDE=<include>

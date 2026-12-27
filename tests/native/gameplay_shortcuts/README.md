@@ -17,7 +17,7 @@ Configure with pinned SDL public headers and its retained generated build config
 ```sh
 cmake -S tests/native/gameplay_shortcuts -B <fresh-build> -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-  -DCSE_SDL_INCLUDE=<retained-cache>/dependencies/SDL3/source/SDL3-3.4.20/include \
+  -DCSE_SDL_INCLUDE=<retained-cache>/dependencies/SDL3/source/SDL3-3.4.22/include \
   -DCSE_SDL_CONFIG=<retained-cache>/dependencies/SDL3/upstream/include-config-release/build_config
 cmake --build <fresh-build> --parallel 2
 ctest --test-dir <fresh-build> --output-on-failure

@@ -15,7 +15,7 @@ Configure with the qualified SDL cache, then build with at most two compilers:
 ```sh
 cmake -S tests/native/system_capture -B /absolute/fresh/fixture -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-  -DCSE_SDL_INCLUDE=/absolute/qualified/SDL3-3.4.20/include \
+  -DCSE_SDL_INCLUDE=/absolute/qualified/SDL3-3.4.22/include \
   -DCSE_SDL_CONFIG=/absolute/qualified/include-config-release/build_config
 cmake --build /absolute/fresh/fixture --parallel 2
 ctest --test-dir /absolute/fresh/fixture --output-on-failure

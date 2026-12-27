@@ -1,7 +1,7 @@
 # Native SDL mouse-mode bridge
 
-The native64 source provider is SDL3.4.20+CSE mouse-query V1. The upstream archive remains
-`f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f`, with no vendor source,
+The native64 source provider is SDL3.4.22+CSE mouse-query V1. The upstream archive remains
+`60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427`, with no vendor source,
 version, feature-default or dynapi changes. One owned C translation unit adds one scalar C export.
 Its building-provider visibility macro is local to that source. The shared header exposes no
 SDL objects, layouts, callbacks, allocations or pointers. Win32's prebuilt/default provider is unchanged.
@@ -32,7 +32,7 @@ behavioral RED. The old source/initial fixture failures remain separately archiv
 
 ```sh
 python3 tests/native/sdl_mouse_bridge/run_controlled.py \
-  --repo "$PWD" --sdl-source /absolute/pinned/SDL3-3.4.20 \
+  --repo "$PWD" --sdl-source /absolute/pinned/SDL3-3.4.22 \
   --build /absolute/new/build --evidence /absolute/new/receipt --config Release
 ```
 

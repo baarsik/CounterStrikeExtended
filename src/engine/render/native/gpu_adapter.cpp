@@ -228,7 +228,7 @@ GpuStatus RenderGpuOffscreen(SDL_GPUDevice* device, const GpuOfflineShaders& sha
     std::array<Uint32, kTextureUnits> offsets{};
     std::array<Uint32, kTextureUnits> pitches{};
     std::uint64_t uploadBytes = vertexBytes;
-    // SDL 3.4.20's Metal upload uses destination width instead of pixels_per_row.
+    // SDL 3.4.22's Metal upload uses destination width instead of pixels_per_row.
     // Its RGBA8 path accepts tight rows; retain D3D12's padded transfer alignment.
     const bool tightUploadRows = std::strcmp(SDL_GetGPUDeviceDriver(device), "metal") == 0;
     for (std::size_t unit = 0; unit < kTextureUnits; ++unit) {
