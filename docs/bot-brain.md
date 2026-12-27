@@ -1014,6 +1014,49 @@ The adapter keeps some of ZBot's judgement over the policy:
   to 170°, and ZBot put a grenade it had not chosen away at once while it
   hunted (`cse.patch` lets it keep one the adapter planned). ZBot takes a
   grenade out in the early part of the round; a learned bot puts it away.
+
+  Three settings, all 0 by default, change or watch this:
+  - `bot_brain_grenade_presence 1` with `maps/<map>.bbpresence`
+    ([presence](#presence)): the throws ahead and the smokes also need an enemy likely
+    near. In half or more of people's games a living enemy was within 1000 units of the
+    place at the time the grenade goes off, 3.35 s after the plan, or the bot's team saw
+    an enemy within 1000 units of it in the last 10 s. A refused place is asked for again
+    0.5 s later and counts neither as the round's throw nor as thrown at. Throws at an
+    enemy in cover stay as they are.
+  - `bot_brain_grenade_places 1` with `maps/<map>.bbnadeplaces`
+    ([people's places](#peoples-grenade-places)): where the bot would consider the
+    round's throw ahead, it first tries up to four places people of its team threw at from
+    within 250 units and 10 s of the round, the most used first, with the kind they
+    used. It starts from up to four views people threw with, then turns and tilts the
+    best of them, four flights at a command, for a burst within 150 units of theirs. The
+    throw ahead's conditions hold, but for the rate of first sightings; a smoke need not
+    be where an enemy can have run to. Presence, when on, decides here too. If no place
+    gives a throw, the throw ahead above follows.
+  - `bot_brain_grenade_log 1` writes the [log](#grenade-log).
+
+  With either of the first two on, three faults go too. A throw given up is none: the
+  place is free for the team again, and the bot plans its next throw 3 s later.
+  A bot that finds no throw near its planned burst any more looks in turn for any that
+  would have done for the plan. And a bot that runs across its throw aims beside the
+  place by what its own speed adds to the grenade's; before, it mostly found no throw.
+  Without the map's file a setting changes only that; a file for another map CRC is
+  refused with a line in the console.
+
+  Replaying these rules over 1982 minutes of bots' recorded moves on de_dust2,
+  de_inferno, de_nuke and de_train, every bot with all four grenades in each life, gave:
+
+  | Settings | Throws a minute | Wasted | Throws given up |
+  | --- | --- | --- | --- |
+  | both 0 | 0.87 ± 0.03 | 0.44 ± 0.04 | 54 % |
+  | the faults' repair alone | 1.32 ± 0.06 | 0.42 ± 0.03 | 47 % |
+  | presence | 1.05 ± 0.05 | 0.27 ± 0.02 | 49 % |
+  | people's places | 1.35 ± 0.08 | 0.43 ± 0.03 | 46 % |
+  | presence and places | 1.17 ± 0.04 | 0.29 ± 0.02 | 52 % |
+
+  In that replay a smoke given up could begin again at once. With the wait of 3 s for
+  every sort, presence gives 1.02 throws and 0.28 wasted, both together 1.15 and 0.30.
+  The bots move as recorded, whatever they throw, and real ones have grenades in
+  about half of their lives only, so only the differences count.
 - **Knife.** Players hold their knife about half the time where enemies
   seldom show up (under one first sighting in two minutes there), one time in
   ten where they show up four or more times a minute and almost never once
@@ -2521,6 +2564,74 @@ turns an action back into a command with the move values a bot sends.
 Any change to what the observer computes or to the action encoding must raise
 `FeatureVersion`.
 
+### Presence
+
+Threats tell where enemies are first seen, not whether one is there at a given time.
+A presence file tells how often a living enemy was within 1000 units of each navigation
+area in each 5 s of the round, from recordings that show every player:
+
+```sh
+build/demo2snap/demo2snap --presence maps/ maps/de_dust2.bbpresence hltv/*.bbsnap
+```
+
+Players' own recordings and those of other map versions are skipped, and at least 20 are
+needed. A round counts from the end of its freeze time until one team is out. The server
+reads the file from `maps/`.
+
+A presence file ("BBPRESEN", version 1) is little-endian: a 64-byte header with the magic
+(0), the version (8), the map CRC (12), the number of navigation areas (16), the bins per
+area (20, 21 of them) and the number of recordings (24), as u32, then one cell per area for
+terrorists and then for counter-terrorists. A cell has a byte per bin, the share times 255; the
+last bin holds everything from 100 s on. Files of another CRC, area count or size are
+refused.
+
+### People's grenade places
+
+```sh
+build/demo2snap/demo2snap --places maps/ maps/de_dust2.bbnadeplaces one.bbsnap one.bbnades \
+    two.bbsnap two.bbnades --public three.bbsnap three.bbnades
+```
+
+gathers people's throws from pairs of a recording's snapshot file and its `.bbnades` file
+([grenades](#grenades)): those whose throw and burst are known, with the round's clock read
+from the snapshots. It needs 100 of them. Most recordings are professionals', so each throw
+from a public server weighs as many times more as there are more throws of professionals, at
+most 12 times: a mix of half and half where there is one public throw to twelve.
+
+A file ("BBNPLACE", version 1) is little-endian: a 64-byte header with the magic (0), the
+version (8), the map CRC (12), the number of throws (16) and of recordings (20), as u32,
+then 20 bytes a throw: i16[3] thrower's origin, i16[3] burst, i16 pitch and yaw in
+hundredths of a degree, u8 seconds into the round, u8 flags (bits 0 and 1 the kind: 0
+explosive, 1 flash, 2 smoke; 4 a counter-terrorist's, 8 bomb planted, 16 on a public
+server), and u16 the number of its recording. Bursts within 300 units of each other are one
+place; it takes three throws from two recordings to count.
+
+### Grenade log
+
+With `bot_brain_grenade_log 1` the server log tells of learned bots' grenades. Every line
+starts with `bot_brain: grenade`; `<plan>` is `hidden` (at an enemy in cover), `smoke`,
+`entry` (ahead) or `people` (a place of people's), times are seconds into the round, and -1
+stands for no living enemy:
+
+- `burst <map> <plan> <kind> <T|CT> at <time> from <x y z> to <x y z> enemy <units> least
+  <units> later <units> mates <n> self <0|1>`: the nearest living enemy's distance as it went
+  off, the least within the next 6 s and the one after 6 s; for a flash, the teammates it went
+  off in sight of, within 1500 units and 60° of their view, and whether the thrower was one;
+- `given-up <map> <plan> <kind> <T|CT> at <time> after <seconds> pin <0|1> reason <reason>`:
+  a throw begun and not made: `blocked` (no flight from where it was by then), `enemy`,
+  `too-long`, `ladder`, `bomb`, `died` or `round-over`;
+- `refused <map> <plan> <T|CT> at <time> reason <reason>`: a plan not made, the first of its
+  sort in a life: `none-carried`, `bomb-carrier`, `done` (once a round), `quiet` (enemy seen in
+  the last 5 s), `contested` (nobody to smoke for), `rate`, `place` (nothing known here),
+  `distance`, `sight`, `shared` (a teammate's), `reach` (no enemy can be there yet), `presence`
+  or `no-flight`;
+- `life <map> <T|CT> lived <seconds> money <n> bought <n n n> carried <n n n> threw <n n n>
+  asked <n> refused <plan>/<reason>:<n>,...`: a whole life, explosives, flashes and smokes in
+  that order, the money before buying, and how often each reason stood in the way.
+
+`tools/botbrain_grenades.py --log server.log` turns logs into the measures of the next
+section and a table of the reasons.
+
 ### Grenades
 
 `demo2snap --grenades` writes what a demo tells of grenades to a file of its own, so
@@ -2565,6 +2676,7 @@ later:
 
 ```sh
 python3 tools/botbrain_grenades.py match.bbsnap    # with match.bbnades beside it
+python3 tools/botbrain_grenades.py --log server.log # learned bots, with bot_brain_grenade_log 1
 ```
 
 | | Recordings | Throws a minute | Explosive / flash / smoke | Wasted |
@@ -2573,7 +2685,7 @@ python3 tools/botbrain_grenades.py match.bbsnap    # with match.bbnades beside i
 | of them on de_dust2 | 8 | 0.96 ± 0.05 | 38 / 52 / 10 % | 0.21 ± 0.02 |
 | A public server, HLTV, de_dust2 | 31 | 0.75 ± 0.03 | 45 / 44 / 12 % | 0.19 ± 0.01 |
 
-The learned bots' rollouts hold no grenades, so the tool cannot measure them.
+The learned bots' rollouts hold no grenades: only a server's [log](#grenade-log) tells of theirs.
 
 A grenade file ("BBNADES", version 1) is little-endian: a 104-byte header, then the
 throws in order of time, then what the recorder carried. A file of another version or
@@ -3818,13 +3930,16 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has eight tests of the game side, `weapon_choice_tests`,
+  the fixture has nine tests of the game side, `grenade_rules_tests` (with `fake_game`, a
+  stand-in for the little of the game that `bot_brain_grenades.cpp` and
+  `bot_brain_grenade_log.cpp` need), `weapon_choice_tests`,
   `fire_line_tests`, `turn_limit_tests`, `command_clock_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
   `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
   `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
   `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
-  `bot_brain_grenades.*`, `bot_brain_nav.*`, `bot_brain_senses.*`, `bot_brain_watch.*`,
+  `bot_brain_grenades.*`, `bot_brain_grenade_log.*`, `bot_brain_nav.*`, `bot_brain_senses.*`,
+  `bot_brain_watch.*`,
   `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_clock.*`,
   `bbot_type.*`, `bbot_skill.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
   `test_bbot_silence.py`, `test_bbot_sight.py` and

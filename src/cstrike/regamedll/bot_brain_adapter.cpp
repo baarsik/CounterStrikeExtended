@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include <botbrain/botbrain.h>
 
@@ -2487,6 +2488,8 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         { "ladders", "bot_brain_nav_ladders" },
         { "ways", "bot_brain_nav_ways" },
         { "ride", "bot_brain_nav_ride" },
+        { "nade-presence", "bot_brain_grenade_presence" },
+        { "nade-places", "bot_brain_grenade_places" },
     };
     constexpr std::size_t MaxValueLength = 32;
     cse::botbrain_watch::LogPairs settings;
@@ -2739,6 +2742,7 @@ void BotBrain_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other) {
         BotBrainNav_Died(victim);
     }
 
+    BotBrainGrenades_OnEvent(event, entity, other);
     if (event == EVENT_PLAYER_SPAWNED) {
         CBasePlayer *spawned = PlayerOf(entity);
         if (spawned != nullptr && spawned->IsBot()) {
@@ -3520,15 +3524,34 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_any_weapon);
     BotBrainNav_RegisterCVars();
     BotBrainSenses_RegisterCVars();
+    BotBrainGrenades_RegisterCVars();
 }
 
 namespace {
+
+// What bots know of grenades from recordings of the map. A file that does not
+// fit it is refused, and the bots play as without it.
+void LoadGrenadeTables(const std::string &mapName) {
+    if (!g_worldHasMap) {
+        return;
+    }
+
+    using LoadTable = bb_result (*)(bb_world *, const uint8_t *, uint32_t);
+    const std::pair<const char *, LoadTable> tables[] = { { ".bbpresence", bb_world_load_presence },
+        { ".bbnadeplaces", bb_world_load_nade_places } };
+    for (const auto &[extension, load] : tables) {
+        const std::string path = "maps/" + mapName + extension;
+        const GameFile file(path);
+        if (file.Size() != 0 && load(g_world, file.Data(), file.Size()) != BB_OK) {
+            CONSOLE_ECHO("bot_brain: %s is broken or was built for another version of the map\n", path.c_str());
+        }
+    }
+}
 
 // Reads the map, its models and what goes with it, for a game that starts or once a
 // .nav was made. What was learned and told of the map stays as it is.
 void ReadMap() {
     BotBrain_ServerDeactivate();
-    BotBrainGrenades_Reset();
 
     const std::string mapName = STRING(gpGlobals->mapname);
     const GameFile bsp("maps/" + mapName + ".bsp");
@@ -3580,6 +3603,7 @@ void ReadMap() {
         CONSOLE_ECHO("bot_brain: maps/%s.bbways was built for another version of the map\n", mapName.c_str());
     }
 
+    LoadGrenadeTables(mapName);
     BotBrainNav_Start(g_world, BrainSettings);
     BotBrainSenses_Reset();
     LoadCoordinators(mapName);
@@ -3809,6 +3833,7 @@ void BotBrain_ServerDeactivate() {
     g_liveSince = -1.0f;
     BotBrainNav_Stop();
     BotBrainSenses_Reset();
+    BotBrainGrenades_Reset();
     bb_world_destroy(g_world);
     g_world = nullptr;
     g_worldHasMap = false;
@@ -3838,6 +3863,7 @@ bool BotBrain_SetsCommandRate(CBot *bot) {
     // The game asks for every bot in every frame, also for the dead and in frames that
     // no bot sends a command in.
     BotBrainNav_Frame();
+    BotBrainGrenades_Frame();
     if (!bot->IsAlive()) {
         return false;
     }
@@ -4203,7 +4229,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         const bool climbs =
             !zbotRuns && (csBot->IsOnLadder() || (slot.routeResult.flags & BB_ROUTE_AIM) != 0);
         if ((!held && !talks) || BotBrainGrenades_Throwing(csBot)) {
-            BotBrainGrenades_Update(csBot, g_world, climbs);
+            BotBrainGrenades_Update(csBot, g_world, SharedKnowledgeOf(csBot->m_iTeam), climbs);
         }
 
         // A grenade that has just left the hand ends its throw first.

@@ -8,13 +8,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "demo/demo_file.h"
 #include "demo/grenade_set.h"
 #include "demo/map_files.h"
+#include "demo/nade_places_builder.h"
 #include "demo/play_set.h"
+#include "demo/presence_builder.h"
 #include "demo/replay.h"
 #include "demo/snapshot_builder.h"
 #include "demo/snapshot_file.h"
@@ -53,7 +56,13 @@ void PrintUsage() {
         "         (coordinator samples from a recording that shows every player)\n"
         "       demo2snap --threats <maps directory> <output.bbthreat> <file.bbsnap>...\n"
         "         (where recordings of one map first saw enemies; --train reads <map>.bbthreat\n"
-        "         from the maps directory when it is there)\n");
+        "         from the maps directory when it is there)\n"
+        "       demo2snap --presence <maps directory> <output.bbpresence> <file.bbsnap>...\n"
+        "         (how often enemies are near each place over a round, from recordings of one map that\n"
+        "         show every player)\n"
+        "       demo2snap --places <maps directory> <output.bbnadeplaces> <pairs> [--public <pairs>]\n"
+        "         (where people threw grenades on one map; a pair is a <file.bbsnap> and a <file.bbnades>\n"
+        "         made from the same demo, those after --public of players on public servers)\n");
 }
 
 int Train(const char *snapshotPath, const char *mapsDirectory, const char *outputPath, float interpSeconds) {
@@ -195,6 +204,132 @@ int Team(const char *snapshotPath, const char *mapsDirectory, const char *output
     std::printf("%s: map %s, %llu frames, %u rounds, %llu samples\n", snapshotPath, mapName.c_str(),
         static_cast<unsigned long long>(stats.frames), stats.rounds, static_cast<unsigned long long>(stats.samples));
     return ExitSuccess;
+}
+
+// Whether a recording is of the world's map; without a CRC the name must do.
+bool OnMap(const SnapshotFileHeader &header, const cse::botbrain::World &world) {
+    const bool sameName = std::equal(header.mapName.begin(), header.mapName.end(), world.MapName().begin(),
+        world.MapName().end(), [](unsigned char left, unsigned char right) {
+            return std::tolower(left) == std::tolower(right);
+        });
+    return sameName && (header.mapCrc == 0 || header.mapCrc == world.MapCrc());
+}
+
+int WriteTable(const char *outputPath, const std::vector<std::uint8_t> &bytes) {
+    std::FILE *file = std::fopen(outputPath, "wb");
+    if (file == nullptr) {
+        std::fprintf(stderr, "demo2snap: cannot create %s\n", outputPath);
+        return ExitFailure;
+    }
+
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    if (std::fclose(file) != 0 || !written) {
+        std::remove(outputPath);
+        std::fprintf(stderr, "demo2snap: cannot write %s\n", outputPath);
+        return ExitFailure;
+    }
+
+    return ExitSuccess;
+}
+
+// Calls add with a reader of each recording of the first one's map, every step
+// paths, and its place among the paths; files that cannot be read or are of
+// another map are named and skipped. False when the map cannot be loaded.
+template <typename Add>
+bool ReadRecordings(cse::botbrain::World &world, const char *mapsDirectory, char **paths, int count, int step,
+    Add add) {
+    std::string error;
+    // Every table this reads for is one of its own; none needs the threats.
+    constexpr bool WithThreats = false;
+    SnapshotReader first;
+    if (!first.Open(paths[0], error) || !LoadWorld(mapsDirectory, first.Header().mapCrc, world, error, WithThreats)) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        return false;
+    }
+
+    for (int index = 0; index + step <= count; index += step) {
+        SnapshotReader reader;
+        error.clear();
+        if (!reader.Open(paths[index], error)) {
+            std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        } else if (!OnMap(reader.Header(), world)) {
+            std::fprintf(stderr, "demo2snap: %s: recorded on another map, skipped\n", paths[index]);
+        } else if (!add(reader, index, error)) {
+            std::fprintf(stderr, "demo2snap: %s: %s\n", paths[index], error.c_str());
+        }
+    }
+
+    return true;
+}
+
+std::string MapNameOf(const char *snapshotPath) {
+    std::string error;
+    SnapshotReader reader;
+    return reader.Open(snapshotPath, error) ? reader.Header().mapName : std::string();
+}
+
+int Presence(const char *mapsDirectory, const char *outputPath, char **snapshotPaths, int count) {
+    cse::botbrain::World world(MapNameOf(snapshotPaths[0]));
+    std::unique_ptr<PresenceBuilder> builder;
+    const auto add = [&](SnapshotReader &reader, int, std::string &error) {
+        if (builder == nullptr) {
+            builder = std::make_unique<PresenceBuilder>(world);
+        }
+
+        return builder->Add(reader, error);
+    };
+    if (!ReadRecordings(world, mapsDirectory, snapshotPaths, count, 1, add)) {
+        return ExitFailure;
+    }
+
+    const PresenceStats stats = builder != nullptr ? builder->Stats() : PresenceStats();
+    if (stats.recordings < MinPresenceRecordings) {
+        std::fprintf(stderr, "demo2snap: %s: %u recordings, presence needs at least %u\n", world.MapName().c_str(),
+            stats.recordings, MinPresenceRecordings);
+        return ExitFailure;
+    }
+
+    const int result = WriteTable(outputPath, builder->Finish());
+    if (result == ExitSuccess) {
+        std::printf("%s: map %s, %u recordings, %u rounds, %llu samples\n", outputPath, world.MapName().c_str(),
+            stats.recordings, stats.rounds, static_cast<unsigned long long>(stats.samples));
+    }
+
+    return result;
+}
+
+// The first professional of count paths are of professionals' games.
+int Places(const char *mapsDirectory, const char *outputPath, char **paths, int count, int professional) {
+    constexpr int PairPaths = 2;
+    cse::botbrain::World world(MapNameOf(paths[0]));
+    NadePlacesBuilder builder;
+    const auto add = [&](SnapshotReader &reader, int index, std::string &error) {
+        std::vector<std::uint8_t> bytes;
+        GrenadeFile grenades;
+        return ReadWholeFile(paths[index + 1], bytes, error) && ParseGrenades(bytes, grenades, error)
+            && builder.Add(reader, grenades, index < professional, error);
+    };
+    if (!ReadRecordings(world, mapsDirectory, paths, count, PairPaths, add)) {
+        return ExitFailure;
+    }
+
+    const std::size_t throws = builder.Throws().size();
+    if (throws < MinPlacesThrows) {
+        std::fprintf(stderr, "demo2snap: %s: %llu throws, places need at least %llu\n", world.MapName().c_str(),
+            static_cast<unsigned long long>(throws), static_cast<unsigned long long>(MinPlacesThrows));
+        return ExitFailure;
+    }
+
+    const int result = WriteTable(outputPath, builder.Finish(world.MapCrc()));
+    if (result == ExitSuccess) {
+        const auto others = std::count_if(builder.Throws().begin(), builder.Throws().end(),
+            [](const cse::botbrain::PersonThrow &thrown) { return !thrown.professional; });
+        std::printf("%s: map %s, %u recordings with throws, %u without, %llu throws, %llu on public servers\n",
+            outputPath, world.MapName().c_str(), builder.Stats().recordings, builder.Stats().empty,
+            static_cast<unsigned long long>(throws), static_cast<unsigned long long>(others));
+    }
+
+    return result;
 }
 
 int Threats(const char *mapsDirectory, const char *outputPath, char **snapshotPaths, int count) {
@@ -509,6 +644,34 @@ int main(int argc, char **argv) {
         }
 
         return Threats(argv[2], argv[3], argv + 4, argc - 4);
+    }
+
+    constexpr int PresenceMinimumArguments = 5;
+    if (argc >= 2 && std::strcmp(argv[1], "--presence") == 0) {
+        if (argc < PresenceMinimumArguments) {
+            PrintUsage();
+            return ExitUsage;
+        }
+
+        return Presence(argv[2], argv[3], argv + 4, argc - 4);
+    }
+
+    constexpr int PlacesMinimumArguments = 6;
+    if (argc >= 2 && std::strcmp(argv[1], "--places") == 0) {
+        std::vector<char *> paths(argv + std::min(argc, 4), argv + argc);
+        const auto marker = std::find_if(paths.begin(), paths.end(),
+            [](const char *path) { return std::strcmp(path, "--public") == 0; });
+        const int professional = static_cast<int>(marker - paths.begin());
+        if (marker != paths.end()) {
+            paths.erase(marker);
+        }
+
+        if (argc < PlacesMinimumArguments || paths.size() < 2 || paths.size() % 2 != 0 || professional % 2 != 0) {
+            PrintUsage();
+            return ExitUsage;
+        }
+
+        return Places(argv[2], argv[3], paths.data(), static_cast<int>(paths.size()), professional);
     }
 
     constexpr int TeamArguments = 5;

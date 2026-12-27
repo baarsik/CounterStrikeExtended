@@ -119,6 +119,42 @@ class GrenadesTest(unittest.TestCase):
                 self.assertEqual(grenades.main([str(path)]), 1)
             self.assertIn(why, err.getvalue())
 
+    def test_log(self):
+        def burst(plan, kind, enemy, later, mates=0, own=0):
+            return (f'bot_brain: grenade burst de_test {plan} {kind} T at 31.0 from 1 -2 3 to 4 5 -6 enemy {enemy} '
+                    f'least {enemy} later {later} mates {mates} self {own}\n')
+        first = self.folder / 'first.log'
+        first.write_text(
+            'L 12/27/2026 - 05:00:00: something else\n'
+            + burst('entry', 'explosive', 1200, 900) + burst('entry', 'flash', 1200, -1, mates=1)
+            + burst('hidden', 'flash', 1001, 1001, own=1) + burst('people', 'explosive', -1, -1)
+            + burst('smoke', 'smoke', 3000, 3000)
+            + 'bot_brain: grenade given-up de_test entry flash CT at 12.5 after 1.8 pin 1 reason blocked\n'
+            'bot_brain: grenade refused de_test entry CT at 14.0 reason presence\n'
+            'bot_brain: grenade life de_test T lived 90.0 money 700 bought 1 2 0 carried 1 2 1 threw 2 2 1 asked 100 '
+            'refused entry/rate:40,smoke/none-carried:3\n'
+            'bot_brain: grenade life de_test CT lived 30.0 money 0 bought 0 0 0 carried 0 0 0 threw 0 0 0 asked 60 '
+            'refused -\n')
+        maps, why = grenades.read_logs([first])
+        self.assertEqual(maps, {'de_test': [{'minutes': 2.0, 'judged': 3, 'wasted': 2,
+                                             'explosive': 2, 'flash': 2, 'smoke': 1}]})
+        self.assertEqual(grenades.row_of(maps['de_test'])['throws a minute'], 2.5)
+        for name, count in (('lives', 2), ('lives with a grenade', 1), ('bought', 3), ('carried', 4), ('asked', 160),
+                            ('refused entry/rate', 40), ('refused smoke/none-carried', 3), ('thrown entry', 2),
+                            ('given up entry/blocked', 1), ('flashes', 2), ('flashes teammates saw', 1),
+                            ('flashes the thrower saw', 1)):
+            self.assertEqual(why[name], count, name)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(grenades.main(['--log', str(first)]), 0)
+        self.assertIn('de_test: 1 recordings, 2 minutes lived', out.getvalue())
+        self.assertIn('6 throws begun, 1 given up', out.getvalue())
+        self.assertRegex(out.getvalue(), r'entry/rate +40 0\.25')
+        empty = self.folder / 'empty.log'
+        empty.write_text('nothing\n')
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(grenades.main(['--log', str(empty)]), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

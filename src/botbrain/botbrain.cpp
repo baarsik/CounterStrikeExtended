@@ -8,6 +8,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <vector>
 
 #include "bot.h"
 #include "lookout.h"
@@ -285,6 +286,79 @@ int bb_world_enemy_can_reach(const bb_world *world, int team, bb_vec3 position, 
     }
 
     return cse::botbrain::EnemyCanHaveReached(world->world, team, head, round_seconds) ? 1 : 0;
+}
+
+bb_result bb_world_load_presence(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadPresence(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+int bb_world_enemy_share(const bb_world *world, int team, bb_vec3 point, float round_seconds, float *out_share) {
+    if (world == nullptr || !world->world.Presence().Loaded() || !Finite(point) || out_share == nullptr) {
+        return 0;
+    }
+
+    const float share =
+        world->world.Presence().ShareFor(team, world->world.AreaFor(cse::botbrain::ToVec3(point)), round_seconds);
+    if (share < 0.0f) {
+        return 0;
+    }
+
+    *out_share = share;
+    return 1;
+}
+
+bb_result bb_world_load_nade_places(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadNadePlaces(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float round_seconds, int planted,
+    bb_nade_place *out_places, int capacity) {
+    static_assert(BB_NADE_VIEWS == cse::botbrain::NadePlaceViews, "the header counts the views a place keeps");
+    if (world == nullptr || !world->world.PeoplesNades().Loaded() || out_places == nullptr || capacity <= 0) {
+        return 0;
+    }
+
+    int found = 0;
+    Guarded([&]() {
+        cse::botbrain::NadeQuery query;
+        query.team = team;
+        query.origin = cse::botbrain::ToVec3(origin);
+        query.roundSeconds = round_seconds;
+        query.planted = planted != 0;
+        std::vector<cse::botbrain::NadePlace> places;
+        world->world.PeoplesNades().Find(query, static_cast<std::size_t>(capacity), places);
+        for (const cse::botbrain::NadePlace &place : places) {
+            bb_nade_place &out = out_places[found];
+            out = {};
+            out.weapon_id = place.weaponId;
+            out.burst = cse::botbrain::ToBbVec3(place.burst);
+            out.throws = place.throws;
+            out.view_count = place.viewCount;
+            for (int index = 0; index < place.viewCount; index++) {
+                const cse::botbrain::NadeView &view = place.views[static_cast<std::size_t>(index)];
+                out.views[index] = { view.pitch, view.yaw, 0.0f };
+            }
+
+            found++;
+        }
+
+        return BB_OK;
+    });
+    return found;
 }
 
 const char *bb_world_map_name(const bb_world *world) {
@@ -690,6 +764,16 @@ void bb_coordinator_clear_noticed(bb_coordinator *coordinator, int spotter) {
     if (coordinator != nullptr) {
         coordinator->coordinator.ClearNoticed(spotter);
     }
+}
+
+int bb_coordinator_saw_enemy(const bb_coordinator *coordinator, bb_vec3 point, float reach, float seconds,
+    float time) {
+    if (coordinator == nullptr || !Finite(point)) {
+        return 0;
+    }
+
+    const cse::botbrain::Vec3 place = cse::botbrain::ToVec3(point);
+    return coordinator->coordinator.Memory().SawEnemyNear(place, reach, seconds, time) ? 1 : 0;
 }
 
 int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_point) {

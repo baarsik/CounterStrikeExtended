@@ -313,6 +313,35 @@ int bb_world_threat_place(const bb_world *world, int team, bb_vec3 position, int
 // from position to the spawn: where the way out drops down a ledge the way
 // back is longer, and the answer comes some seconds late (3 on de_nuke).
 int bb_world_enemy_can_reach(const bb_world *world, int team, bb_vec3 position, float round_seconds);
+// Gives the world how often enemies are near each place over a round (a .bbpresence
+// file built for the same map and mesh). BB_INVALID_ARGUMENT for null arguments;
+// BB_INVALID_MAP_DATA for a file that is broken or does not fit, which leaves
+// the world without any.
+bb_result bb_world_load_presence(bb_world *world, const uint8_t *data, uint32_t size);
+// How often a living enemy of team's was within 1000 units of point in the
+// recordings, round_seconds after the freeze time ended, as a share from 0 to 1 in
+// out_share. Returns 0, leaving it alone, when the world was not given that.
+int bb_world_enemy_share(const bb_world *world, int team, bb_vec3 point, float round_seconds, float *out_share);
+
+// Gives the world where people throw grenades (a .bbnadeplaces file recorded on
+// the same map); as bb_world_load_presence.
+bb_result bb_world_load_nade_places(bb_world *world, const uint8_t *data, uint32_t size);
+#define BB_NADE_VIEWS 4
+// A place people threw one kind of grenade at.
+typedef struct bb_nade_place {
+    int32_t weapon_id;       // of an explosive, a flash or a smoke
+    bb_vec3 burst;           // where the throw in the middle of the others went off
+    int32_t throws;          // how many went there
+    int32_t view_count;
+    // The views of those thrown nearest to the asker, the nearest first; z is 0.
+    bb_vec3 views[BB_NADE_VIEWS];
+} bb_nade_place;
+// The places people of team threw at from within 250 units of origin (a player's)
+// and 10 s of round_seconds after the freeze time ended, with the bomb down or not
+// as planted says, the most often used first, in out_places. Returns how many
+// there are, at most capacity; 0 when the world was not given any.
+int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float round_seconds, int planted,
+    bb_nade_place *out_places, int capacity);
 
 // Models are learned policies, independent of maps. Destroy every bot that
 // uses a model before the model.
@@ -441,6 +470,9 @@ void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *p
 // rounds. Enemies it hears fire are called out all the same. Ignored for a null
 // coordinator and a spotter that is no player's entity index (1 to 32).
 void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies);
+// Whether a player of the team saw a live enemy within reach units of point, this
+// round and in the last seconds before time; 0 for a null coordinator.
+int bb_coordinator_saw_enemy(const bb_coordinator *coordinator, bb_vec3 point, float reach, float seconds, float time);
 // The player at spotter is judged as everybody else again, by the coordinator's test alone.
 void bb_coordinator_clear_noticed(bb_coordinator *coordinator, int spotter);
 // The region the bot with entity_index is sent to (for a player without

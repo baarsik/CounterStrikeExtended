@@ -20,6 +20,8 @@ add_executable(ladder_turn_tests ladder_turn_tests.cpp ${CSE_BOTBRAIN_SOURCES})
 add_executable(demo_container_tests demo_container_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(demo_parser_tests demo_parser_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(grenade_set_tests grenade_set_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
+# What bots know of grenades from recordings.
+add_executable(grenade_tables_tests grenade_tables_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(features_tests features_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # What bots and people did, as a spectator would see it.
 add_executable(play_record_tests play_record_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
@@ -50,13 +52,18 @@ add_executable(bot_type_tests bot_type_tests.cpp "${CSE_SDK_DIR}/cstrike/regamed
 add_executable(skill_tests skill_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_skill.cpp" ${CSE_BOTBRAIN_SOURCES})
 # Which enemies ZBot overlooks under a bot that has not noticed them.
 add_executable(sight_tests sight_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_sight.cpp")
+# When and where learned bots throw grenades: the server's rules, with a stand-in for the game.
+add_executable(grenade_rules_tests grenade_rules_tests.cpp fake_game/fake_game.cpp
+  "${CSE_SDK_DIR}/cstrike/regamedll/bot_brain_grenades.cpp"
+  "${CSE_SDK_DIR}/cstrike/regamedll/bot_brain_grenade_log.cpp" ${CSE_BOTBRAIN_SOURCES})
+target_include_directories(grenade_rules_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_game")
 # Not a test: generates navigation for real maps given on the command line.
 add_executable(nav_bench nav_bench.cpp ${CSE_BOTBRAIN_SOURCES})
 
 foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_tests demo_parser_tests
-    grenade_set_tests features_tests play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
+    grenade_set_tests grenade_tables_tests features_tests play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
     fire_line_tests turn_limit_tests bot_watch_tests bot_type_tests skill_tests sight_tests
-    command_clock_tests nav_bench)
+    command_clock_tests grenade_rules_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
   target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
@@ -93,6 +100,7 @@ add_test(NAME ladder_turns COMMAND ladder_turn_tests)
 add_test(NAME demo_container COMMAND demo_container_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME demo_parser COMMAND demo_parser_tests)
 add_test(NAME grenade_set COMMAND grenade_set_tests)
+add_test(NAME grenade_tables COMMAND grenade_tables_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME features COMMAND features_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME play_record COMMAND play_record_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME nav_tool COMMAND nav_tool_tests "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/tools/navtool/viewer.html")
@@ -105,6 +113,7 @@ add_test(NAME bot_watch COMMAND bot_watch_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME bot_type COMMAND bot_type_tests)
 add_test(NAME skill COMMAND skill_tests)
 add_test(NAME sight COMMAND sight_tests)
+add_test(NAME grenade_rules COMMAND grenade_rules_tests)
 # The logic of the viewer's page, without a browser.
 find_program(CSE_NODE_EXECUTABLE NAMES node nodejs)
 if(CSE_NODE_EXECUTABLE)

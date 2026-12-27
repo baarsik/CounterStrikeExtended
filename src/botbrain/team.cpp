@@ -392,6 +392,16 @@ void TeamMemory::Callouts(std::vector<Callout> &callouts) const {
     }
 }
 
+bool TeamMemory::SawEnemyNear(const Vec3 &point, float reach, float seconds, float time) const {
+    if (!m_live) {
+        return false;
+    }
+
+    return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Sighting &seen) {
+        return seen.known && time - seen.time <= seconds && Length(seen.position - point) <= reach;
+    });
+}
+
 void TeamMemory::Describe(const World &world, const bb_player_state *players, std::uint32_t count, std::uint32_t self,
     const int *assigned, float time, float *global, float *regionFeatures) const {
     const int regions = world.RegionCount();

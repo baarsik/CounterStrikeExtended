@@ -37,7 +37,8 @@ target_sources(cs_server PRIVATE ${sources} "${CSE_REGAMEDLL_INTEGRATION}/game_m
   "${CSE_REGAMEDLL_INTEGRATION}/bbot_type.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_adapter.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_clock.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_fire.cpp"
-  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenades.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_nav.cpp"
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenade_log.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_grenades.cpp"
+  "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_nav.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_senses.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_turn.cpp"
   "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_watch.cpp" "${CSE_REGAMEDLL_INTEGRATION}/bot_brain_weapons.cpp")
 if(NOT TARGET botbrain)

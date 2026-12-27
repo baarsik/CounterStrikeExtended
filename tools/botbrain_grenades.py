@@ -4,14 +4,19 @@
     build/demo2snap/demo2snap match.dem match.bbsnap
     build/demo2snap/demo2snap --grenades match.dem match.bbnades
     python3 tools/botbrain_grenades.py match.bbsnap [...]
+    python3 tools/botbrain_grenades.py --log server.log [...]
 
 Each snapshot file needs its grenades beside it, under the same name with
 .bbnades. Both have to come from HLTV's or a spectator's demo: a player's own
-shows neither every throw nor where the enemies were. docs/bot-brain.md
-describes the files and what people's recordings give.
+shows neither every throw nor where the enemies were. --log measures learned
+bots in the same way from the logs of servers run with bot_brain_grenade_log 1,
+and lists why they did not throw. docs/bot-brain.md describes the files, the
+log and what people's recordings give.
 """
 import argparse
+from collections import Counter
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -120,6 +125,86 @@ def measure_files(paths):
     return maps
 
 
+# The lines of bot_brain_grenade_log, as src/cstrike/regamedll/bot_brain_grenade_log.cpp writes them. -1 stands for a
+# distance to no living enemy.
+_NUMBER = r'(-?\d+(?:\.\d+)?)'
+_KIND = '|'.join(KINDS)
+BURST_LINE = re.compile(rf'bot_brain: grenade burst (\S+) ([\w-]+) ({_KIND}) (?:T|CT) at {_NUMBER} from .*? '
+                        rf'enemy {_NUMBER} least {_NUMBER} later {_NUMBER} mates (\d+) self ([01])\s*$')
+GIVEN_UP_LINE = re.compile(rf'bot_brain: grenade given-up (\S+) ([\w-]+) (?:{_KIND}) (?:T|CT) at {_NUMBER} '
+                           rf'after {_NUMBER} pin [01] reason ([\w-]+)\s*$')
+LIFE_LINE = re.compile(rf'bot_brain: grenade life (\S+) (?:T|CT) lived {_NUMBER} money (\d+) bought (\d+) (\d+) (\d+) '
+                       r'carried (\d+) (\d+) (\d+) threw (\d+) (\d+) (\d+) asked (\d+) refused (\S+)\s*$')
+REFUSED = re.compile(r'([\w-]+/[\w-]+):(\d+)')
+
+
+def read_log(path):
+    """Of one server log, by map: the counts row_of() takes, and what else tells why bots throw as much as they do."""
+    maps = {}
+    for line in Path(path).read_text(errors='replace').splitlines():
+        burst, given_up, life = BURST_LINE.search(line), GIVEN_UP_LINE.search(line), LIFE_LINE.search(line)
+        found = burst or given_up or life
+        if not found:
+            continue
+        counts, why = maps.setdefault(found[1].lower(), (
+            {'minutes': 0.0, 'judged': 0, 'wasted': 0, **dict.fromkeys(KINDS, 0)}, Counter()))
+        if burst:
+            enemy, later = float(burst[5]), float(burst[7])
+            why[f'thrown {burst[2]}'] += 1
+            why['flashes'] += burst[3] == 'flash'
+            why['flashes teammates saw'] += burst[3] == 'flash' and int(burst[8]) > 0
+            why['flashes the thrower saw'] += burst[3] == 'flash' and burst[9] == '1'
+            if burst[3] != 'smoke' and enemy >= 0.0:
+                counts['judged'] += 1
+                counts['wasted'] += enemy > NEAR and not 0.0 <= later <= NEAR
+        elif given_up:
+            why[f'given up {given_up[2]}/{given_up[5]}'] += 1
+        else:
+            counts['minutes'] += float(life[2]) / spectator.SECONDS_PER_MINUTE
+            numbers = [int(life[index]) for index in range(3, 14)]
+            bought, carried, threw = numbers[1:4], numbers[4:7], numbers[7:10]
+            for name, thrown in zip(KINDS, threw):
+                counts[name] += thrown
+            why['lives'] += 1
+            why['lives with a grenade'] += any(carried)
+            why['bought'] += sum(bought)
+            why['carried'] += sum(carried)
+            why['asked'] += numbers[10]
+            why.update({f'refused {name}': int(count) for name, count in REFUSED.findall(life[14])})
+    return maps
+
+
+def read_logs(paths):
+    """The counts of each log by map, as measure_files() has them, and all logs' reasons together."""
+    maps, reasons = {}, Counter()
+    for path in paths:
+        for map_name, (counts, why) in read_log(path).items():
+            maps.setdefault(map_name, []).append(counts)
+            reasons.update(why)
+    return maps, reasons
+
+
+def reasons_table(why):
+    """The lines that tell why bots threw no more."""
+    lives, thrown = why['lives'], sum(count for name, count in why.items() if name.startswith('thrown '))
+    given_up = sum(count for name, count in why.items() if name.startswith('given up '))
+    lines = [f"{lives} lives, {why['lives with a grenade'] / lives if lives else np.nan:.2f} of them with a grenade; "
+             f"{why['bought'] / lives if lives else np.nan:.2f} bought and "
+             f"{why['carried'] / lives if lives else np.nan:.2f} carried in a life",
+             f"{why['flashes']} flashes, {why['flashes teammates saw']} of them seen by a teammate, "
+             f"{why['flashes the thrower saw']} by the thrower",
+             f'{thrown + given_up} throws begun, {given_up} given up']
+    for title, start, whole in (('thrown', 'thrown ', thrown + given_up),
+                                ('given up', 'given up ', thrown + given_up),
+                                ('refused, of the times bots were asked', 'refused ', why['asked'])):
+        rows = sorted(((count, name[len(start):]) for name, count in why.items() if name.startswith(start)),
+                      reverse=True)
+        if rows:
+            lines.append(f'{title}:')
+            lines += [f'  {name:<24} {count:>8} {count / whole if whole else np.nan:.2f}' for count, name in rows]
+    return lines
+
+
 def row_of(games):
     """What the counts of some recordings come to: throws a minute, shares of the kinds, share wasted."""
     total = {name: sum(game[name] for game in games) for name in games[0]}
@@ -156,10 +241,17 @@ def table(maps):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('snapshots', nargs='+', help='.bbsnap files with their .bbnades beside them')
+    parser.add_argument('files', nargs='+', help='.bbsnap files with their .bbnades beside them, or server logs')
+    parser.add_argument('--log', action='store_true', help='the files are logs of servers with bot_brain_grenade_log 1')
     arguments = parser.parse_args(argv)
     try:
-        print('\n'.join(table(measure_files(arguments.snapshots))))
+        if arguments.log:
+            maps, reasons = read_logs(arguments.files)
+            if not maps:
+                raise ValueError('no grenades in the logs: were the servers run with bot_brain_grenade_log 1?')
+            print('\n'.join(table(maps) + reasons_table(reasons)))
+        else:
+            print('\n'.join(table(measure_files(arguments.files))))
     except (OSError, ValueError) as error:
         print(f'botbrain_grenades: {error}', file=sys.stderr)
         return 1

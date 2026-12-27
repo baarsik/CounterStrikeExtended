@@ -130,6 +130,10 @@ public:
     // it was seen.
     void Callouts(std::vector<Callout> &callouts) const;
 
+    // Whether a player of the team saw a live enemy within reach of point, this
+    // round and in the last seconds before time. Hearing one does not count.
+    bool SawEnemyNear(const Vec3 &point, float reach, float seconds, float time) const;
+
 private:
     struct Sighting {
         bool known = false;
