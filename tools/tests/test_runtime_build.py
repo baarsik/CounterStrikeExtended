@@ -113,6 +113,10 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/decoder.txt" CONTENT "$<TARGET_FILE:
             self.run_cmake('--build', build, '--target', 'consumer', '--parallel', '2')
             decoder = Path((build / 'decoder.txt').read_text())
             self.assertEqual(decoder.parent, output)
+            # The installers list this name, and an update must replace the previous file.
+            name = {'win32': 'mpg123.dll', 'darwin': 'libmpg123.dylib'}.get(sys.platform, 'libmpg123.so')
+            self.assertEqual(decoder.name, name)
+            self.assertFalse(decoder.is_symlink())
             self.assertTrue(decoder.is_file())
             self.assertFalse((output / 'licenses').exists())
             self.assertFalse(list(output.rglob('*.bz2')))
@@ -121,7 +125,7 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/decoder.txt" CONTENT "$<TARGET_FILE:
             self.assertTrue(decoder.is_file())
             self.run_cmake('-S', source, '-B', build, '-DCSE_STAGE_DISTRIBUTION_MATERIALS=ON')
             self.run_cmake('--build', build, '--target', 'consumer', '--parallel', '2')
-            for name in ['COPYING', 'AUTHORS', 'UPSTREAM.md', 'mpg123-1.33.7.tar.bz2']:
+            for name in ['COPYING', 'AUTHORS', 'UPSTREAM.md', 'mpg123-1.34.1.tar.bz2']:
                 self.assertEqual((output / 'licenses/mpg123' / name).read_bytes(),
                                  (ROOT / 'src/external/mpg123' / name).read_bytes())
 

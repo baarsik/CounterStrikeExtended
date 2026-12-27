@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 set(archive "${CSE_SDK_DIR}/external/libwebp-source/libwebp-1.6.0.tar.gz")
 file(SHA256 "${archive}" archive_hash)
 if(NOT archive_hash STREQUAL "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564")

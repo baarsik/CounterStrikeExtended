@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 
 if(NOT IS_DIRECTORY "${CSE_RADAR_SOURCE}/cstrike" OR NOT CSE_RADAR_OUTPUT)
   message(FATAL_ERROR "Radar staging requires a resource source and runtime output directory")

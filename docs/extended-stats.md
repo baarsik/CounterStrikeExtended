@@ -7,7 +7,7 @@ Condition Zero servers. Half-Life is outside this extension's scope.
 
 ## Build and install
 
-Use CMake 3.25+, Ninja and an x86 MSVC environment on Windows:
+Use CMake 3.27+, Ninja and an x86 MSVC environment on Windows:
 
 ```sh
 cmake --preset amxx-win32-release

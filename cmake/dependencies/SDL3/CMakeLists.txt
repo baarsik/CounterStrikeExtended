@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 include("${CMAKE_CURRENT_LIST_DIR}/../../RuntimeTargets.cmake")
 set(archive "${CSE_SDK_DIR}/external/SDL3-source/SDL3-3.4.20.tar.gz")
 file(SHA256 "${archive}" archive_hash)

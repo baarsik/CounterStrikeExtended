@@ -81,7 +81,7 @@ def main():
     module = runtime / 'a3dapi.dylib'
     sdl = runtime / 'libSDL3.0.dylib'
     mpg = runtime / 'libmpg123.dylib'
-    track = graph / 'dependencies/mpg123/source/mpg123-1.33.7/src/tests/sweep.mp3'
+    track = graph / 'dependencies/mpg123/source/mpg123-1.34.1/src/tests/sweep.mp3'
     selected = args.select_device_name is not None or args.select_first_enumerated
     mode = ('--root-authorized-live-selected' if args.root_authorized_live_selected else
             '--root-authorized-live-default' if args.root_authorized_live_default else '--dummy')

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 # Metadata inspection only: use the host compiler to evaluate production CMake
 # selections. External providers are symbolic; this project is never built.
 set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CMAKE_CURRENT_LIST_DIR}/../MSVCDefaults.cmake")

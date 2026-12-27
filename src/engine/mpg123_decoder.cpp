@@ -14,7 +14,7 @@ bool Mpg123Decoder::Open(const char *filename) {
     if (!filename || !filename[0]) {
         return false;
     }
-    // mpg123 1.33.7 requires no global init/exit; handles own decoder resources.
+    // mpg123 1.34.1 requires no global init/exit; handles own decoder resources.
     // Start ARM64 with the reference C decoder. Upstream's automatic NEON
     // selection produces different signed-16 PCM; enable it only after parity.
 #if defined(__aarch64__) || defined(_M_ARM64)
