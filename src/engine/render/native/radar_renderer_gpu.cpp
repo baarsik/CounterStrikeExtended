@@ -1,12 +1,20 @@
 #include "radar_renderer_gpu_internal.h"
 namespace cse {
 namespace render {
-RadarRendererGpu::RadarRendererGpu(GpuSession& session, std::uint64_t epoch) : impl_(new Impl(session, epoch)) {}
-RadarRendererGpu::~RadarRendererGpu() = default;
+RadarRendererGpu::RadarRendererGpu(GpuSession& session, std::uint64_t epoch, RenderThread* thread) :
+    impl_(new Impl(session)), front_(new Front(session, *impl_, epoch, thread)) {}
+
+RadarRendererGpu::~RadarRendererGpu() {
+    if (front_->Threaded()) {
+        // Queued work uses both halves.
+        front_->thread->Drain();
+    }
+}
+
 void RadarRendererGpu::SetTextureSource(const TextureStore* textures, const LegacyState* state, PaletteProvider palettes) {
-    impl_->textureSource = textures;
-    impl_->sourceState = state;
-    impl_->paletteSource = palettes;
+    front_->textureSource = textures;
+    front_->sourceState = state;
+    front_->paletteSource = palettes;
 }
 
 CseRadarResult RadarRendererGpu::DrawMaskRing(const CseRadarMaskRingDraw& draw, const RasterState& raster) {
@@ -15,7 +23,7 @@ CseRadarResult RadarRendererGpu::DrawMaskRing(const CseRadarMaskRingDraw& draw, 
         !std::isfinite(draw.innerRadius) || draw.innerRadius < 0 || draw.innerRadius > draw.outer.radius) {
         return CSE_RADAR_INVALID_ARGUMENT;
     }
-    if (draw.rendererEpoch != impl_->epoch) {
+    if (draw.rendererEpoch != front_->epoch) {
         return CSE_RADAR_STALE_EPOCH;
     }
     Uniforms uniforms;
@@ -27,8 +35,10 @@ CseRadarResult RadarRendererGpu::DrawMaskRing(const CseRadarMaskRingDraw& draw, 
     uniforms.effects[2] = draw.innerRadius;
     constexpr float kMaskPadding = 2;
     const float radius = draw.outer.radius + kMaskPadding;
-    return impl_->Draw(Quad(draw.outer.center[0] - radius, draw.outer.center[1] - radius, radius * 2, radius * 2),
-        draw.hud, uniforms, CSE_RADAR_BLEND_STRAIGHT, raster, nullptr, 1);
+    auto quad = Quad(draw.outer.center[0] - radius, draw.outer.center[1] - radius, radius * 2, radius * 2);
+    return front_->Draw([&gpu = *impl_, quad = std::move(quad), hud = draw.hud, uniforms, raster]() {
+        return gpu.Draw(quad, hud, uniforms, CSE_RADAR_BLEND_STRAIGHT, raster, nullptr, 1);
+    });
 }
 
 CseRadarResult RadarRendererGpu::DrawMapTexture(const CseRadarMapTextureDraw& draw, const RasterState& raster) {
@@ -45,11 +55,11 @@ CseRadarResult RadarRendererGpu::DrawMapTexture(const CseRadarMapTextureDraw& dr
             draw.mask.feather || draw.gamma || draw.fade.amount || draw.fade.rgb[0] || draw.fade.rgb[1] || draw.fade.rgb[2])) {
         return CSE_RADAR_INVALID_ARGUMENT;
     }
-    if (draw.rendererEpoch != impl_->epoch) {
+    if (draw.rendererEpoch != front_->epoch) {
         return CSE_RADAR_STALE_EPOCH;
     }
-    Impl::Texture* texture = nullptr;
-    auto status = impl_->Resolve(draw.texture, texture);
+    Front::Texture* texture = nullptr;
+    auto status = front_->Resolve(draw.texture, texture);
     if (status != CSE_RADAR_OK) {
         return status;
     }
@@ -105,8 +115,11 @@ CseRadarResult RadarRendererGpu::DrawMapTexture(const CseRadarMapTextureDraw& dr
     uniforms.effectMode[0] = static_cast<float>(draw.mode);
     uniforms.effects[1] = draw.gamma;
     uniforms.effects[3] = static_cast<float>(draw.alphaAa);
-    return impl_->Draw(vertices, draw.hud, uniforms,
-        generated ? CSE_RADAR_BLEND_PREMULTIPLIED : CSE_RADAR_BLEND_STRAIGHT, raster, texture, 1);
+    const unsigned blend = generated ? CSE_RADAR_BLEND_PREMULTIPLIED : CSE_RADAR_BLEND_STRAIGHT;
+    return front_->Draw([&gpu = *impl_, vertices = std::move(vertices), hud = draw.hud, uniforms, blend, raster,
+        use = Front::Use(draw.texture.serial, texture)]() {
+        return gpu.Draw(vertices, hud, uniforms, blend, raster, gpu.Find(use), 1);
+    });
 }
 
 CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& build, CseRadarTexture& image) {
@@ -119,7 +132,7 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         build.passCount > kMaximumVertexBytes / sizeof(CseRadarMapPass)) {
         return CSE_RADAR_INVALID_ARGUMENT;
     }
-    if (build.rendererEpoch != impl_->epoch) {
+    if (build.rendererEpoch != front_->epoch) {
         return CSE_RADAR_STALE_EPOCH;
     }
     for (unsigned index = 0; index < build.vertexCount; ++index) {
@@ -134,7 +147,8 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
             return CSE_RADAR_INVALID_ARGUMENT;
         }
     }
-    std::vector<std::array<Impl::Texture*, 2>> materials;
+    std::vector<std::array<std::uint64_t, 2>> materials;
+    std::map<std::uint64_t, TextureUse> uses;
     // Where each draw starts in the expanded vertices, followed by their total.
     std::vector<Uint32> firstVertices{0};
     firstVertices.reserve(std::size_t(build.drawCount) + 1);
@@ -150,20 +164,25 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
             return CSE_RADAR_INVALID_ARGUMENT;
         }
         firstVertices.push_back(firstVertices.back() + draw.indexCount);
-        std::array<Impl::Texture*, 2> textures{};
+        std::array<std::uint64_t, 2> material{};
         const CseRadarTexture handles[] = {draw.base, draw.lightmap};
         for (unsigned unit = 0; unit < 2; ++unit) {
             const bool enabled = (draw.textureFlags & (1u << unit)) != 0;
-            auto status = impl_->Resolve(handles[unit], textures[unit], !enabled);
+            Front::Texture* texture = nullptr;
+            const auto status = front_->Resolve(handles[unit], texture, !enabled);
             if (status != CSE_RADAR_OK) {
                 return status;
             }
-            if ((!enabled && textures[unit]) || (textures[unit] &&
-                (textures[unit]->owned || textures[unit]->role != TextureRole::World))) {
+            if (!texture) {
+                continue;
+            }
+            if (!enabled || texture->owned || texture->role != TextureRole::World) {
                 return CSE_RADAR_INVALID_TEXTURE;
             }
+            material[unit] = handles[unit].serial;
+            uses[material[unit]] = Front::Use(material[unit], texture);
         }
-        materials.push_back(textures);
+        materials.push_back(material);
     }
     for (unsigned index = 0; index < build.passCount; ++index) {
         const auto& pass = build.passes[index];
@@ -176,11 +195,42 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
             return CSE_RADAR_INVALID_ARGUMENT;
         }
     }
+    const auto serial = front_->nextTexture;
+    Front::Texture entry;
+    entry.owned = true;
+    const auto added = front_->textures.emplace(serial, std::move(entry)).first;
+    CseRadarResult status = CSE_RADAR_DEVICE_LOST;
+    const auto work = [&]() {
+        status = impl_->BuildMap(build, firstVertices, materials, uses, serial);
+    };
+    try {
+        // The caller needs the image or the reason for its absence, and its descriptor lives only during this call.
+        if (front_->Threaded()) {
+            front_->thread->Run(work);
+        } else {
+            work();
+        }
+    } catch (...) {
+        front_->textures.erase(added);
+        throw;
+    }
+    if (status != CSE_RADAR_OK) {
+        front_->textures.erase(added);
+        return status;
+    }
+    ++front_->nextTexture;
+    image = {front_->epoch, serial};
+    return CSE_RADAR_OK;
+}
+
+CseRadarResult RadarRendererGpu::Impl::BuildMap(const CseRadarMapImageBuild& build,
+    const std::vector<Uint32>& firstVertices, const std::vector<std::array<std::uint64_t, 2>>& materials,
+    const std::map<std::uint64_t, TextureUse>& uses, std::uint64_t serial) {
     // Keep temporary GPU objects exception-safe until the public image takes ownership.
     struct BuildTargets {
         Impl* owner;
-        Impl::Texture intermediate;
-        Impl::Texture final;
+        Texture intermediate;
+        Texture final;
         SDL_GPUTexture* depth = nullptr;
         SDL_GPUBuffer* geometry = nullptr;
         ~BuildTargets() {
@@ -193,16 +243,15 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
                 SDL_ReleaseGPUBuffer(owner->device, geometry);
             }
         }
-    } targets{impl_.get(), {}, {}, nullptr, nullptr};
+    } targets{this, {}, {}, nullptr, nullptr};
     auto& intermediate = targets.intermediate;
     auto& final = targets.final;
     auto*& depth = targets.depth;
-    intermediate.gpu = impl_->Target(CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE);
-    intermediate.sampler = impl_->LinearSampler();
-    depth = impl_->Target(CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE, true);
-    final.owned = true;
-    final.gpu = impl_->Target(CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE);
-    final.sampler = impl_->LinearSampler();
+    intermediate.gpu = Target(CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE);
+    intermediate.sampler = LinearSampler();
+    depth = Target(CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE, true);
+    final.gpu = Target(CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE);
+    final.sampler = LinearSampler();
     auto status = CseRadarResult(CSE_RADAR_OK);
     if (!intermediate.gpu || !intermediate.sampler || !depth || !final.gpu || !final.sampler) {
         status = CSE_RADAR_OUT_OF_MEMORY;
@@ -226,13 +275,13 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
             }
         }
         std::string error;
-        targets.geometry = impl_->session.CreateEffectMesh(vertices.data(), vertices.size() * sizeof(vertices[0]),
+        targets.geometry = session.CreateEffectMesh(vertices.data(), vertices.size() * sizeof(vertices[0]),
             error);
         if (!targets.geometry) {
             status = CSE_RADAR_OUT_OF_MEMORY;
         }
     }
-    GpuEffectAccess target{impl_->device, intermediate.gpu, nullptr,
+    GpuEffectAccess target{device, intermediate.gpu, nullptr,
         CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE, SDL_GPU_SAMPLECOUNT_1};
     RasterState raster;
     raster.viewport = {{0, 0, CSE_RADAR_MAP_IMAGE_SIZE, CSE_RADAR_MAP_IMAGE_SIZE}};
@@ -240,7 +289,7 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         const auto& pass = build.passes[index];
         const bool bottom = pass.depthOrder == CSE_RADAR_DEPTH_BOTTOMMOST;
         std::string error;
-        auto* command = impl_->session.Commands(error);
+        auto* command = session.Commands(error);
         if (!command) {
             status = CSE_RADAR_DEVICE_LOST;
             break;
@@ -262,7 +311,7 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
             break;
         }
         SDL_EndGPURenderPass(clear);
-        impl_->session.CountRenderPass();
+        session.CountRenderPass();
         Uniforms uniforms;
         // Generated UV (0,0) maps to minX,minY: physical top row stores world minY.
         uniforms.transform = {{2 / (pass.maxX - pass.minX), -2 / (pass.maxY - pass.minY),
@@ -271,20 +320,22 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         const auto endDraw = pass.firstDraw + pass.drawCount;
         for (auto drawIndex = pass.firstDraw; drawIndex < endDraw && status == CSE_RADAR_OK;) {
             const auto firstDraw = drawIndex;
-            const auto& textures = materials[firstDraw];
+            const auto& material = materials[firstDraw];
             // Neighboring draws with the same textures differ only in their vertices, which follow each other in the
             // buffer. One draw covers them and keeps the order of their triangles.
             do {
                 ++drawIndex;
-            } while (drawIndex < endDraw && materials[drawIndex] == textures);
+            } while (drawIndex < endDraw && materials[drawIndex] == material);
             const auto firstVertex = firstVertices[firstDraw];
             const auto vertexCount = firstVertices[drawIndex] - firstVertex;
             if (!vertexCount) {
                 continue;
             }
-            uniforms.effects[0] = textures[0] ? 1.0f : 0.0f;
-            uniforms.effects[1] = textures[1] ? 1.0f : 0.0f;
-            status = impl_->Draw(vertices, {1, 1}, uniforms, 0, raster, textures[0], kMeshEffect, &target, textures[1],
+            auto* base = material[0] ? Find(uses.at(material[0])) : nullptr;
+            auto* lightmap = material[1] ? Find(uses.at(material[1])) : nullptr;
+            uniforms.effects[0] = base ? 1.0f : 0.0f;
+            uniforms.effects[1] = lightmap ? 1.0f : 0.0f;
+            status = Draw(vertices, {1, 1}, uniforms, 0, raster, base, kMeshEffect, &target, lightmap,
                 depth, false, false, bottom, targets.geometry, nullptr, firstVertex, vertexCount);
         }
     }
@@ -293,31 +344,29 @@ CseRadarResult RadarRendererGpu::BuildMapImage(const CseRadarMapImageBuild& buil
         Uniforms tone;
         tone.transform = {{2, -2, -1, 1}};
         tone.effects[0] = build.tone == CSE_RADAR_TONE_TEXTURED ? 1.0f : 0.0f;
-        status = impl_->Draw(Quad(0, 0, 1, 1), {1, 1}, tone, 0, raster, &intermediate, 3, &target, nullptr,
+        status = Draw(Quad(0, 0, 1, 1), {1, 1}, tone, 0, raster, &intermediate, 3, &target, nullptr,
             nullptr, true);
     }
     if (status != CSE_RADAR_OK) {
         return status;
     }
-    const auto serial = impl_->nextTexture++;
-    impl_->textures.emplace(serial, std::move(final));
+    textures.emplace(serial, final);
     final.gpu = nullptr;
     final.sampler = nullptr;
-    image = {impl_->epoch, serial};
     return CSE_RADAR_OK;
 }
 
 CseRadarResult RadarRendererGpu::ReleaseImage(CseRadarTexture image) {
-    Impl::Texture* texture = nullptr;
-    const auto result = impl_->Resolve(image, texture, true);
+    Front::Texture* texture = nullptr;
+    const auto result = front_->Resolve(image, texture, true);
     if (result != CSE_RADAR_OK || !texture) {
         return result;
     }
     if (!texture->owned) {
         return CSE_RADAR_INVALID_TEXTURE;
     }
-    impl_->Release(*texture);
-    impl_->textures.erase(image.serial);
+    front_->Discard({image.serial});
+    front_->textures.erase(image.serial);
     return CSE_RADAR_OK;
 }
 
@@ -326,34 +375,34 @@ CseRadarTexture RadarRendererGpu::RegisterTexture(std::uint32_t identity, Textur
     if (!object || !identity) {
         return {};
     }
-    impl_->RetireBorrowedTextures();
-    for (auto& pair : impl_->textures) {
+    front_->RetireBorrowedTextures();
+    for (auto& pair : front_->textures) {
         auto& texture = pair.second;
         if (texture.identity == identity && texture.role == role) {
             if (texture.generation != object->generation) {
-                impl_->Release(texture);
-                impl_->textures.erase(pair.first);
+                front_->Discard({pair.first});
+                front_->textures.erase(pair.first);
                 break; // A new engine object receives a fresh service serial.
             }
             const bool samePalette = texture.palette == palette ||
                 (texture.palette && palette && *texture.palette == *palette);
             if (texture.object.lock() != object || !samePalette) {
-                impl_->Release(texture);
+                front_->Discard({pair.first});
                 texture.object = std::move(object);
                 texture.palette = std::move(palette);
             }
-            return {impl_->epoch, pair.first};
+            return {front_->epoch, pair.first};
         }
     }
-    Impl::Texture texture;
+    Front::Texture texture;
     texture.identity = identity;
     texture.role = role;
     texture.generation = object->generation;
     texture.object = std::move(object);
     texture.palette = std::move(palette);
-    const auto serial = impl_->nextTexture++;
-    impl_->textures.emplace(serial, std::move(texture));
-    return {impl_->epoch, serial};
+    const auto serial = front_->nextTexture++;
+    front_->textures.emplace(serial, std::move(texture));
+    return {front_->epoch, serial};
 }
 
 CseRadarResult RadarRendererGpu::DrawPrimitiveQuads(const CseRadarPrimitiveBatch& batch, const RasterState& raster) {
@@ -364,11 +413,11 @@ CseRadarResult RadarRendererGpu::DrawPrimitiveQuads(const CseRadarPrimitiveBatch
         batch.quadCount > kMaximumVertexBytes / (kQuadTriangles.size() * sizeof(CseRadarPrimitiveVertex))) {
         return CSE_RADAR_INVALID_ARGUMENT;
     }
-    if (batch.rendererEpoch != impl_->epoch) {
+    if (batch.rendererEpoch != front_->epoch) {
         return CSE_RADAR_STALE_EPOCH;
     }
-    Impl::Texture* atlas = nullptr;
-    const auto atlasStatus = impl_->Resolve(batch.atlas, atlas, true);
+    Front::Texture* atlas = nullptr;
+    const auto atlasStatus = front_->Resolve(batch.atlas, atlas, true);
     if (atlasStatus != CSE_RADAR_OK) {
         return atlasStatus;
     }
@@ -426,7 +475,10 @@ CseRadarResult RadarRendererGpu::DrawPrimitiveQuads(const CseRadarPrimitiveBatch
             vertices.push_back(batch.vertices[quad * kVerticesPerQuad + corner]);
         }
     }
-    return impl_->Draw(vertices, batch.hud, uniforms, batch.blend, raster, atlas);
+    return front_->Draw([&gpu = *impl_, vertices = std::move(vertices), hud = batch.hud, uniforms, blend = batch.blend,
+        raster, use = Front::Use(batch.atlas.serial, atlas)]() {
+        return gpu.Draw(vertices, hud, uniforms, blend, raster, gpu.Find(use));
+    });
 }
 }
 }

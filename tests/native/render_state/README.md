@@ -80,6 +80,9 @@ Readback uses the separate query component mapping from
 it does not replace the sampling expansion. The initial incorrect query
 expectation is retained as a RED receipt.
 
+`render-texture-threads` frees texture snapshots on a second thread while the
+first keeps uploading, then expects the exact number of stored bytes.
+
 ## Resource count comparison
 
 `operation_corpus.py` queries the owning `hw_engine` CMake target and records

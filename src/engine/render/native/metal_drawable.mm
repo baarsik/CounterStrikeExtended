@@ -39,17 +39,6 @@ int MetalDrawableCount(SDL_Window* window) {
     }
 }
 
-bool SetMetalDrawableCount(SDL_Window* window, int count) {
-    @autoreleasepool {
-        auto* layer = FindMetalDrawableLayer(window);
-        if (!layer) {
-            return false;
-        }
-        layer.maximumDrawableCount = static_cast<NSUInteger>(count);
-        return true;
-    }
-}
-
 bool QueryMetalWindowVisibility(SDL_Window* window, MetalWindowVisibility& visibility) {
     @autoreleasepool {
         auto* nativeWindow = FindNativeWindow(window);

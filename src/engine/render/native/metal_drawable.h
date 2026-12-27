@@ -14,14 +14,13 @@ struct MetalWindowVisibility {
 };
 
 int MetalDrawableCount(SDL_Window* window);
-bool SetMetalDrawableCount(SDL_Window* window, int count);
 bool QueryMetalWindowVisibility(SDL_Window* window, MetalWindowVisibility& visibility);
 
 // Supplies a window's drawables to SDL's Metal swapchain. While prefetching, a helper thread waits
 // in CAMetalLayer nextDrawable and keeps one drawable ready, so the render thread takes a drawable
 // only when one is available instead of waiting for the compositor. Otherwise SDL waits for the
-// layer's next drawable as usual. Every call except the constructor and destructor is made on the
-// thread that acquires swapchain textures.
+// layer's next drawable as usual. Create and destroy it on the window's thread, since it reads the
+// window's views. Every other call is made on the thread that acquires swapchain textures.
 class MetalDrawableSource {
 public:
     explicit MetalDrawableSource(SDL_Window* window);

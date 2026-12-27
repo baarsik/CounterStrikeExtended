@@ -1671,7 +1671,8 @@ bool StartGpuRenderer(GameWindow& target, cse::render::Backend backend, bool all
     cse::radar::AdvanceGraphicsGeneration();
     const unsigned samples = COM_CheckParm("-nomsaa") ? cse::render::kSingleSceneSample :
         cse::render::kDefaultSceneSamples;
-    if (!cse::render::InitializeBackend(backend, target.window, error, samples, allowSoftware)) {
+    const bool threaded = !COM_CheckParm("-norenderthread");
+    if (!cse::render::InitializeBackend(backend, target.window, error, samples, allowSoftware, threaded)) {
         return false;
     }
 #if !defined(__APPLE__)

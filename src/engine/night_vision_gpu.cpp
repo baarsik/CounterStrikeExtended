@@ -1,7 +1,6 @@
 #include "night_vision.h"
 #include "render/backend.h"
 #include "render/native/gpu_session.h"
-#include "render/native/gpu_effect_access.h"
 #include "render/native/radar_renderer_gpu.h"
 #include <cstdint>
 
@@ -22,8 +21,8 @@ GpuPass ApplyGpuNightVision(const Frame& frame, int x, int y, int width, int hei
         return GpuPass::Skipped;
     }
     // The engine's view size can briefly disagree with the scene target during a resize; skip those frames.
-    const auto scene = session->EffectAccess();
-    if (!scene.color || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+    const auto scene = session->Extent();
+    if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
         static_cast<std::uint64_t>(x) + static_cast<unsigned>(width) > scene.width ||
         static_cast<std::uint64_t>(y) + static_cast<unsigned>(height) > scene.height) {
         return GpuPass::Skipped;

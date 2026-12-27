@@ -136,10 +136,10 @@ CseRadarResult RadarRendererGpu::DrawRadarBackdrop(const CseRadarBackdropDraw& d
         (draw.shape != CSE_RADAR_SHAPE_CIRCLE && draw.shape != CSE_RADAR_SHAPE_SQUARE)) {
         return CSE_RADAR_INVALID_ARGUMENT;
     }
-    if (draw.rendererEpoch != impl_->epoch) {
+    if (draw.rendererEpoch != front_->epoch) {
         return CSE_RADAR_STALE_EPOCH;
     }
-    if (!impl_->session.EffectAccess().color) {
+    if (!front_->session.Extent().width) {
         return CSE_RADAR_NO_DRAW_TARGET;
     }
     constexpr int kMinimumCapture = 4;
@@ -164,49 +164,66 @@ CseRadarResult RadarRendererGpu::DrawRadarBackdrop(const CseRadarBackdropDraw& d
     if (width <= 0 || height <= 0) {
         return CSE_RADAR_UNAVAILABLE;
     }
-    if (!impl_->CaptureBlur(impl_->radarBlur, x, y, static_cast<unsigned>(width), static_cast<unsigned>(height), false)) {
-        return CSE_RADAR_DEVICE_LOST;
-    }
     Uniforms uniforms;
     uniforms.clip = {{draw.x + draw.extent * 0.5f, draw.y + draw.extent * 0.5f, draw.extent * 0.5f,
         draw.shape == CSE_RADAR_SHAPE_SQUARE ? 1.0f : 0.0f}};
     uniforms.color = {{draw.darken, draw.darken, draw.darken, draw.opacity}};
     CopyFade(uniforms, draw.fade);
     InheritAlpha(uniforms, raster);
-    return impl_->Draw(Quad(draw.x, draw.y, draw.extent, draw.extent), draw.hud, uniforms, 0, raster,
-        &impl_->radarBlur.filtered, 5);
+    return front_->Draw([&gpu = *impl_, x, y, width, height, quad = Quad(draw.x, draw.y, draw.extent, draw.extent),
+        hud = draw.hud, uniforms, raster]() -> CseRadarResult {
+        if (!gpu.CaptureBlur(gpu.radarBlur, x, y, static_cast<unsigned>(width), static_cast<unsigned>(height), false)) {
+            return CSE_RADAR_DEVICE_LOST;
+        }
+        return gpu.Draw(quad, hud, uniforms, 0, raster, &gpu.radarBlur.filtered, 5);
+    });
 }
 
 void RadarRendererGpu::BeginSmokedFrame() {
-    impl_->RetireBorrowedTextures();
-    impl_->smokedCaptured = false;
+    front_->RetireBorrowedTextures();
+    front_->smokedCaptured = false;
 }
 
 bool RadarRendererGpu::SmokedCaptureRequested() const {
-    return impl_->smokedRequested;
+    return front_->smokedRequested;
 }
 
 bool RadarRendererGpu::CaptureSmoked(int x, int y, int width, int height) {
-    const bool requested = impl_->smokedRequested;
-    impl_->smokedRequested = false;
-    impl_->smokedCaptured = false;
+    auto& front = *front_;
+    const bool requested = front.smokedRequested;
+    front.smokedRequested = false;
+    front.smokedCaptured = false;
     if (!requested || width <= 0 || height <= 0) {
         return false;
     }
-    impl_->smokedCaptured = impl_->CaptureBlur(impl_->smokedBlur, x, y, static_cast<unsigned>(width),
-        static_cast<unsigned>(height), true);
-    const auto access = impl_->session.EffectAccess();
-    impl_->capturedSceneWidth = access.width;
-    impl_->capturedSceneHeight = access.height;
-    return impl_->smokedCaptured;
+    const auto capture = [&front, &gpu = *impl_, x, y, width, height]() {
+        gpu.smokedCaptured = false;
+        gpu.smokedCaptured = gpu.CaptureBlur(gpu.smokedBlur, x, y, static_cast<unsigned>(width),
+            static_cast<unsigned>(height), true);
+        front.smokedCaptureFailed = !gpu.smokedCaptured;
+    };
+    if (front.Threaded()) {
+        if (!front.InsideScene(x, y, width, height)) {
+            return false;
+        }
+        front.thread->Post(capture);
+        front.smokedCaptured = true;
+    } else {
+        capture();
+        front.smokedCaptured = impl_->smokedCaptured;
+    }
+    front.capturedScene = front.session.Extent();
+    return front.smokedCaptured;
 }
 
 bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::BackdropRect& clip, int width, int height,
     const ui::BackdropStyle& style, float radius, const RasterState& raster, float ceiling,
     const ui::GlassMaterial* material) {
-    impl_->smokedRequested = true;
-    const auto access = impl_->session.EffectAccess();
-    if (!impl_->smokedCaptured || impl_->capturedSceneWidth != access.width || impl_->capturedSceneHeight != access.height ||
+    auto& front = *front_;
+    front.smokedRequested = true;
+    const auto scene = front.session.Extent();
+    if (!front.smokedCaptured || front.capturedScene.width != scene.width ||
+        front.capturedScene.height != scene.height ||
         panel.width <= 0 || panel.height <= 0 || width <= 0 || height <= 0) {
         return false;
     }
@@ -220,31 +237,12 @@ bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::Backd
     }
     // The visible rectangle is one quad; the outline, fade and material are uniforms, so a panel keeps its retained
     // quad across style and material changes.
-    const std::array<std::uint32_t, 10> key{{static_cast<std::uint32_t>(panel.x),
+    const PanelKey key{{static_cast<std::uint32_t>(panel.x),
         static_cast<std::uint32_t>(panel.y), static_cast<std::uint32_t>(panel.width),
         static_cast<std::uint32_t>(panel.height), static_cast<std::uint32_t>(clip.x),
         static_cast<std::uint32_t>(clip.y), static_cast<std::uint32_t>(clip.width),
         static_cast<std::uint32_t>(clip.height), static_cast<std::uint32_t>(width),
         static_cast<std::uint32_t>(height)}};
-    auto found = impl_->panels.find(key);
-    if (found == impl_->panels.end()) {
-        constexpr std::size_t kMaximumPanelCacheBytes = 8 * 1024 * 1024;
-        constexpr std::size_t kMaximumCachedPanels = 64;
-        if (impl_->panelBytes >= kMaximumPanelCacheBytes || impl_->panels.size() >= kMaximumCachedPanels) {
-            impl_->ClearPanels();
-        }
-        Impl::PanelMesh cached;
-        cached.vertices = Quad(float(left), float(top), float(right - left), float(bottom - top));
-        std::string error;
-        cached.gpu = impl_->session.CreateEffectMesh(cached.vertices.data(),
-            cached.vertices.size() * sizeof(cached.vertices[0]), error);
-        if (!cached.gpu) {
-            return false;
-        }
-        impl_->panelBytes += cached.vertices.size() * sizeof(cached.vertices[0]);
-        found = impl_->panels.emplace(key, std::move(cached)).first;
-    }
-    const auto& cached = found->second;
     Uniforms uniforms;
     uniforms.glassRect = {{float(panel.x), float(panel.y), float(panel.width), float(panel.height)}};
     uniforms.glassShape = {{std::isfinite(radius) && radius > 0 ? radius : 0.0f, ui::GlassCornerExponent,
@@ -258,12 +256,49 @@ bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::Backd
         uniforms.glassTone[3] = 1.0f;
         uniforms.glassFade[2] = material->rimWidth;
     }
+    auto draw = [&gpu = *impl_, key, quad = Quad(float(left), float(top), float(right - left), float(bottom - top)),
+        hud = CseRadarHudSpace{float(width), float(height)}, uniforms, raster]() {
+        return gpu.DrawPanel(key, quad, hud, uniforms, raster);
+    };
+    if (!front.Threaded()) {
+        return draw();
+    }
+    // After a failure the caller draws its fallback over the panel, until a panel has been drawn again.
+    const bool works = !front.smokedCaptureFailed && !front.smokedDrawFailed;
+    front.thread->Post([&front, &gpu = *impl_, draw = std::move(draw)]() {
+        if (gpu.smokedCaptured) {
+            front.smokedDrawFailed = !draw();
+        }
+    });
+    return works;
+}
+
+bool RadarRendererGpu::Impl::DrawPanel(const PanelKey& key, const std::vector<CseRadarPrimitiveVertex>& quad,
+    CseRadarHudSpace hud, const Uniforms& uniforms, const RasterState& raster) {
+    auto found = panels.find(key);
+    if (found == panels.end()) {
+        constexpr std::size_t kMaximumPanelCacheBytes = 8 * 1024 * 1024;
+        constexpr std::size_t kMaximumCachedPanels = 64;
+        if (panelBytes >= kMaximumPanelCacheBytes || panels.size() >= kMaximumCachedPanels) {
+            ClearPanels();
+        }
+        PanelMesh cached;
+        cached.vertices = quad;
+        std::string error;
+        cached.gpu = session.CreateEffectMesh(cached.vertices.data(),
+            cached.vertices.size() * sizeof(cached.vertices[0]), error);
+        if (!cached.gpu) {
+            return false;
+        }
+        panelBytes += cached.vertices.size() * sizeof(cached.vertices[0]);
+        found = panels.emplace(key, std::move(cached)).first;
+    }
+    const auto& cached = found->second;
     auto mapping = raster;
-    mapping.viewport = {{impl_->smokedBlur.originX, impl_->smokedBlur.originY,
-        static_cast<int>(impl_->smokedBlur.width), static_cast<int>(impl_->smokedBlur.height)}};
-    return impl_->Draw(cached.vertices, {float(width), float(height)}, uniforms, 0, mapping,
-        &impl_->smokedBlur.filtered, kGlassEffect, nullptr, &impl_->smokedBlur.coarse, nullptr, false, false, false,
-        cached.gpu) == CSE_RADAR_OK;
+    mapping.viewport = {{smokedBlur.originX, smokedBlur.originY,
+        static_cast<int>(smokedBlur.width), static_cast<int>(smokedBlur.height)}};
+    return Draw(cached.vertices, hud, uniforms, 0, mapping, &smokedBlur.filtered, kGlassEffect, nullptr,
+        &smokedBlur.coarse, nullptr, false, false, false, cached.gpu) == CSE_RADAR_OK;
 }
 
 }

@@ -99,6 +99,7 @@ Use the common configure/build/CTest pattern above with the project directory.
 | `entity_tools` | Engine-free [entity tools](../../docs/entity-tools.md) policy: selectors, patterns, class names, the `ent_fire` action table, value parsing, engine state rules, access, edict headroom and output budget; no running server |
 | `hl_server_hardening`, `cs_server_hardening` | The complete Half-Life and Counter-Strike servers with a recording engine that enforces the real message limits: client commands, long texts, map, navigation, sentence, model and saved-game values; `CSE_ENABLE_SANITIZERS` adds ASan/UBSan. The CS project stages the ReGameDLL submodule with the production patch |
 | `demo`, `navigation` | Explicit legacy records, bounds and round trips; no full game replay or navigation gameplay acceptance |
+| `render_thread` | Actual render thread without SDL or a GPU: order, waits, the queue limit, failures, restarts, nested and inline work, object lifetime and, on Windows, window messages during waits; `CSE_RENDER_THREAD_SANITIZER=thread` adds TSan and `CSE_RENDER_THREAD_SOURCE` selects a changed copy |
 | `module_loading` | `CSE_MODULE_SOURCE_ROOT` selects current/pinned SDK loader sources; actual owning/borrowed loads, factories and repeated leaf reloads |
 
 For macOS ASan module-loading checks, set `CSE_MODULE_SANITIZE_LEAF=OFF` while

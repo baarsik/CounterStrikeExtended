@@ -23,7 +23,7 @@ class SdlPresentationSurface final : public PresentationSurface {
 public:
     explicit SdlPresentationSurface(SDL_Window* window) : window_(window) {}
 
-    void Prepare(SDL_GPUDevice*, bool) override {}
+    void Prepare(bool) override {}
 
     bool AcquireWaits() const override {
         return true;

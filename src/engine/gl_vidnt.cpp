@@ -734,7 +734,9 @@ void GL_EndRendering()
                 s_fYMouseAspectAdjustment = static_cast<float>(sourceAspect / windowAspect);
             }
         }
-        cse::render::PresentBackendFrame(gl_vsync.value > 0 && !cse::headless::Enabled(), EnforceAspect());
+        // gl_lowlatency measures how long presentation takes.
+        cse::render::PresentBackendFrame(gl_vsync.value > 0 && !cse::headless::Enabled(), EnforceAspect(),
+            gl_lowlatency.value > 0);
     } else {
         VID_FlipScreen();
     }

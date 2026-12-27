@@ -146,11 +146,11 @@ TextureStore::TextureStore(std::size_t storageLimit, std::size_t namesLimit)
 }
 
 std::size_t TextureStore::StorageBytes() const {
-    return storage_->used;
+    return storage_->used.load(std::memory_order_relaxed);
 }
 
 std::shared_ptr<TextureImage> TextureStore::NewImage(std::size_t bytes, const std::uint8_t* initial) {
-    if (bytes > storage_->limit - storage_->used) {
+    if (bytes > storage_->limit - storage_->used.load(std::memory_order_relaxed)) {
         return nullptr;
     }
     auto storage = storage_;
@@ -167,10 +167,10 @@ std::shared_ptr<TextureImage> TextureStore::NewImage(std::size_t bytes, const st
     }
     // The shared owner needs a control block; inject before charging so an injected failure is uncharged.
     BeforeCaptureAllocation(CaptureAllocationSite::TextureImageStorage);
-    storage_->used += bytes;
+    storage_->used.fetch_add(bytes, std::memory_order_relaxed);
     return std::shared_ptr<TextureImage>(image.release(), [storage, bytes](TextureImage* value) {
         delete value;
-        storage->used -= bytes;
+        storage->used.fetch_sub(bytes, std::memory_order_relaxed);
     });
 }
 

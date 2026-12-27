@@ -12,6 +12,7 @@ namespace render {
 
 struct GpuEffectAccess;
 class RadarRendererGpu;
+class RenderThread;
 
 // Opt-in CPU/submission diagnostics; no GPU synchronization is introduced by collection.
 struct RenderFrameCounters {
@@ -79,6 +80,30 @@ struct PresentationStatus {
     bool nativeUnoccluded = false;
     // Consecutive attempted presentations for which the window supplied no swapchain image.
     std::uint64_t consecutiveDrawableMisses = 0;
+    // Time spent waiting for the swapchain image. Measured only while diagnostics are collected.
+    double drawableWaitMs = 0;
+};
+
+// What Present needs to know about the window. The window system answers only on the window's own thread, so that
+// thread describes the window and hands the answer to the thread that presents.
+struct PresentationRequest {
+    bool vsync = false;
+    bool preserveAspect = false;
+    // Whether a frame can reach the window now, judged from the values below.
+    bool windowCanPresent = false;
+    bool sdlNonpresenting = false;
+    bool nativeKnown = false;
+    bool nativeVisible = false;
+    bool nativeMinimized = false;
+    bool nativeUnoccluded = false;
+    int drawableWidth = 0;
+    int drawableHeight = 0;
+};
+
+// The size of the scene target, or zero without one.
+struct SceneExtent {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
 };
 
 enum class SceneOutput { Deferred, Resolved, ResolvedIfAvailable };
@@ -87,6 +112,8 @@ constexpr int kBaselineSystemRamMiB = 8 * 1024;
 // The most geometry and texture data that one submission uploads, and so the largest single upload.
 constexpr std::size_t kMaximumStreamingBytes = 128 * 1024 * 1024;
 
+// One thread at a time uses a session. The engine sets it up and shuts it down on the window's thread and may run
+// everything else on a render thread; a call marked "window's thread" stays on the window's thread even then.
 class GpuSession {
 public:
     GpuSession();
@@ -111,7 +138,15 @@ public:
     std::uint32_t SampleCount() const;
     bool Render(const FrameSnapshot& frame, std::string& error,
         SceneOutput output = SceneOutput::Deferred);
+    // Presents from the window's thread in one call.
     bool Present(bool vsync, bool preserveAspect, std::string& error);
+    // The same in steps, for a render thread. Window's thread; safe while the render thread works.
+    bool DescribePresentation(bool vsync, bool preserveAspect, PresentationRequest& request, std::string& error) const;
+    // Window's thread; safe while the render thread works. True when SelectPresentMode has something to change.
+    bool NeedsPresentMode(const PresentationRequest& request) const;
+    // Window's thread, while the render thread is idle: changing the mode can recreate the swapchain.
+    bool SelectPresentMode(const PresentationRequest& request, std::string& error);
+    bool Present(const PresentationRequest& request, std::string& error);
     bool ReadPixels(int x, int y, int width, int height, unsigned components, unsigned alignment,
         void* pixels, std::string& error);
     // Last drawable-sized final color, including aspect bars; independent of swapchain image lifetime.
@@ -143,6 +178,11 @@ public:
     const RenderFrameCounters& Diagnostics() const;
     const PresentationStatus& LastPresentation() const;
     GpuEffectAccess EffectAccess() const;
+    // Changes only in Resize and Shutdown, so the thread that waits for those can read it while other work runs.
+    SceneExtent Extent() const;
+    // The effects run their GPU work on this thread, or at once without one. Set while no work is queued.
+    void SetEffectThread(RenderThread* thread);
+    // Window's thread. The effects separate the part that runs there from their GPU work.
     RadarRendererGpu& RadarEffects(std::uint64_t epoch);
     void Shutdown();
 

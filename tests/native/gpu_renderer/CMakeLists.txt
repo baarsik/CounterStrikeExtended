@@ -125,9 +125,11 @@ add_library(gpu_session STATIC
   "${native}/gpu_session.cpp"
   "${native}/presentation_surface_sdl.cpp"
   "${native}/radar_renderer_gpu.cpp"
+  "${native}/radar_renderer_gpu_front.cpp"
   "${native}/radar_renderer_gpu_resources.cpp"
   "${native}/radar_renderer_gpu_blur.cpp"
   "${native}/radar_renderer_gpu_nightvision.cpp"
+  "${native}/render_thread.cpp"
   "${CSE_ROOT}/tests/native/headless/disabled.cpp")
 target_include_directories(gpu_session PUBLIC "${native}")
 # The night vision passes read the shared policy, which includes the public night vision interface.
@@ -175,8 +177,10 @@ target_include_directories(renderer_backend_tests PRIVATE "${native}/..")
 target_compile_definitions(renderer_backend_tests PRIVATE CSE_ENABLE_GPU_RENDERER=1
   "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>" "CSE_EXPECT_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
 cse_add_driver_test(renderer-backend-lifecycle COMMAND renderer_backend_tests)
+cse_add_driver_test(renderer-backend-inline-lifecycle COMMAND renderer_backend_tests inline)
 foreach(case startup large-precache ram-budget device-mode)
   cse_add_driver_test(renderer-backend-${case} COMMAND renderer_backend_tests ${case})
+  cse_add_driver_test(renderer-backend-inline-${case} COMMAND renderer_backend_tests ${case} inline)
 endforeach()
 
 # The engine's own window and renderer startup. It selects its renderers itself, so it runs once.

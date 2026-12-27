@@ -1,4 +1,5 @@
-# Two repairs of the pinned SDL 3.4.20 Direct3D 12 backend: descriptor heaps and failed swapchains.
+# Three repairs of the pinned SDL 3.4.20 Direct3D 12 backend: descriptor heaps, failed swapchains and
+# resizes from another thread.
 #
 # Descriptor heaps. The backend copies the sampler and view tables of a draw into two
 # shader-visible heaps of 2048 samplers and 65536 views, one table at a time. It replaces
@@ -17,6 +18,13 @@
 # creation sets it before it can fail. After a failure the window is still claimed, so releasing
 # it frees the same textures again and releases a null swapchain. The process then crashes where
 # the engine would have continued with another renderer. Count only the textures that exist.
+#
+# Resizes from another thread. The event watch requests a resize on the main thread while another
+# thread acquires. The acquire cleared the request after resizing, so it lost a request that came in
+# between. Make the flag atomic and clear it before resizing, and set it again when the resize fails.
+# DXGI cannot give a minimized or empty window a useful size, and restoring the window need not send
+# another size event. Keep the request then, and return no texture, which callers treat as a skipped frame.
+# Releasing a window freed its data before it removed the event watch, which uses them. Remove the watch first.
 set(d3d12_backend "${source_root}/SDL3-3.4.20/src/gpu/d3d12/SDL_gpu_d3d12.c")
 file(READ "${d3d12_backend}" d3d12_source)
 set(d3d12_changed OFF)
@@ -237,7 +245,6 @@ static bool D3D12_INTERNAL_ResizeSwapchain(
 
     windowData->width = swapchainDesc.Width;
     windowData->height = swapchainDesc.Height;
-    windowData->needsSwapchainRecreate = false;
     return true;
 }
 
@@ -317,7 +324,107 @@ set(textures_after [=[
 
 ]=])
 
-foreach(part IN ITEMS bind teardown count buffers textures)
+# The resize request: its declaration, the event watch, the Xbox resize and the acquire.
+set(flag_before [=[
+    bool needsSwapchainRecreate;
+} D3D12WindowData;
+]=])
+set(flag_after [=[
+    SDL_AtomicInt needsSwapchainRecreate; // CSE: the event watch sets it on the main thread
+} D3D12WindowData;
+]=])
+set(watch_before [=[
+        data->needsSwapchainRecreate = true;
+]=])
+set(watch_after [=[
+        SDL_SetAtomicInt(&data->needsSwapchainRecreate, 1);
+]=])
+set(xbox_before [=[
+        windowData->present_mode);
+
+    windowData->needsSwapchainRecreate = false;
+    return true;
+]=])
+set(xbox_after [=[
+        windowData->present_mode);
+
+    return true;
+]=])
+set(helper_before [=[
+static bool D3D12_INTERNAL_AcquireSwapchainTexture(
+]=])
+set(helper_after [=[
+// CSE: a minimized or empty window has no client size to give the swapchain.
+static bool CSE_D3D12_WindowIsEmpty(SDL_Window *window)
+{
+#if defined(_WIN32) && !(defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES))
+    HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    RECT client;
+    return IsIconic(hwnd) || !GetClientRect(hwnd, &client) || IsRectEmpty(&client);
+#else
+    (void)window;
+    return false;
+#endif
+}
+
+static bool D3D12_INTERNAL_AcquireSwapchainTexture(
+]=])
+set(acquire_before [=[
+    if (windowData->needsSwapchainRecreate) {
+        if (!D3D12_INTERNAL_ResizeSwapchain(renderer, windowData)) {
+            return false;
+        }
+    }
+]=])
+set(acquire_after [=[
+    if (SDL_GetAtomicInt(&windowData->needsSwapchainRecreate)) {
+        if (CSE_D3D12_WindowIsEmpty(window)) {
+            // CSE: not an error; the request stays set until the window has a size again.
+            return true;
+        }
+        // CSE: cleared before the resize reads the client size, so that a later request is kept.
+        SDL_SetAtomicInt(&windowData->needsSwapchainRecreate, 0);
+        if (!D3D12_INTERNAL_ResizeSwapchain(renderer, windowData)) {
+            SDL_SetAtomicInt(&windowData->needsSwapchainRecreate, 1);
+            return false;
+        }
+        if (CSE_D3D12_WindowIsEmpty(window)) {
+            // CSE: minimized while resizing, so the new size may be meaningless.
+            SDL_SetAtomicInt(&windowData->needsSwapchainRecreate, 1);
+            return true;
+        }
+    }
+]=])
+set(release_before [=[
+    if (windowData->refcount > 1) {
+        --windowData->refcount;
+        return;
+    }
+
+    D3D12_Wait(driverData);
+]=])
+set(release_after [=[
+    if (windowData->refcount > 1) {
+        --windowData->refcount;
+        return;
+    }
+
+    // CSE: first, since this waits for a running watch, which uses the window data on the main thread.
+    SDL_RemoveWindowEventWatch(SDL_WINDOW_EVENT_WATCH_NORMAL, D3D12_INTERNAL_OnWindowResize, window);
+
+    D3D12_Wait(driverData);
+]=])
+set(unwatch_before [=[
+    SDL_ClearProperty(SDL_GetWindowProperties(window), WINDOW_PROPERTY_DATA);
+    SDL_RemoveWindowEventWatch(SDL_WINDOW_EVENT_WATCH_NORMAL, D3D12_INTERNAL_OnWindowResize, window);
+}
+]=])
+set(unwatch_after [=[
+    SDL_ClearProperty(SDL_GetWindowProperties(window), WINDOW_PROPERTY_DATA);
+}
+]=])
+
+foreach(part IN ITEMS bind teardown count buffers textures flag watch xbox helper acquire release unwatch)
   string(FIND "${d3d12_source}" "${${part}_after}" after_offset)
   if(after_offset EQUAL -1)
     string(FIND "${d3d12_source}" "${${part}_before}" before_offset)

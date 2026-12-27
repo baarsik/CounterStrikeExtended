@@ -17,7 +17,9 @@ window supply its own drawables: when the window properties
 `cse.metal.drawable_source` and `cse.metal.drawable_source.userdata` are set,
 the backend takes a retained drawable, or null, from that function instead of
 calling `nextDrawable` itself. The engine uses it to take prefetched drawables
-without blocking when VSync is off.
+without blocking when VSync is off. The swapchain size that an acquire reports comes
+from the returned texture, because the main thread can resize the layer while another
+thread waits for a drawable.
 
 Windows provider builds apply the equally checked `D3D12DescriptorHeapPatch.cmake`
 change to SDL's extracted Direct3D 12 backend. Before a draw writes its descriptor
@@ -26,6 +28,14 @@ heaps it writes every table again. Upstream could write a sampler table past the
 of its heap and leave tables pointing into heaps that were no longer bound. Compute
 passes keep the upstream behavior. In the same patch, a failed swapchain creation no
 longer leaves released objects behind, which releasing the window would free again.
+A resize that the main thread reports while another thread acquires is no longer lost,
+and a minimized or empty window keeps its resize pending and returns no swapchain texture.
+
+They also apply `VulkanSwapchainPatch.cmake` to the Vulkan backend. The resize request
+and the new size are atomic and are taken before the swapchain is recreated, so a resize
+from the main thread is not lost there either. The request is set again when recreating
+fails or must be retried, because the old swapchain's data is already freed. Both backends
+remove their window event watch before they free the data that it uses.
 
 Each patch stops the configuration when the pinned code no longer matches it. The
 archive and headers remain byte-for-byte upstream. Shared provider builds use the target

@@ -528,9 +528,11 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/render/native/gpu_session.cpp"
     "${CSE_SDK_DIR}/engine/render/native/presentation_surface_sdl.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_front.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_resources.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/render_thread.cpp"
     "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
     "${CSE_SDK_DIR}/engine/vgui_background_blur_gpu.cpp")
   if(APPLE)

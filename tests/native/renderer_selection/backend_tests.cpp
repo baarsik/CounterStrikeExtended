@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -56,13 +57,16 @@ int createdDeviceDebugMode = -1;
 
 // Failures a driver can report after the renderer was chosen.
 enum class StartupFault { None, Device, Acquire, IgnoredWork };
-StartupFault startupFault = StartupFault::None;
+// Atomic because the render thread asks, too.
+std::atomic<StartupFault> startupFault{StartupFault::None};
+// Every case runs with the render thread and, given a last argument "inline", without it.
+bool threaded = true;
 
 bool StartBackend(SDL_Window* window, std::string& error) {
     // Virtual machines and SwiftShader have only software devices.
     constexpr bool kAllowSoftware = true;
     const bool started = cse::render::InitializeBackend(cse::render::fixture::TestBackend(), window, error,
-        cse::render::kDefaultSceneSamples, kAllowSoftware);
+        cse::render::kDefaultSceneSamples, kAllowSoftware, threaded);
     if (!started) {
         std::cerr << "not started: " << error << "\n";
     }
@@ -251,6 +255,10 @@ void LargeTexturePrecache() {
 int main(int argc, char** argv) {
     using namespace cse::render;
     std::string error;
+    if (argc > 1 && std::string(argv[argc - 1]) == "inline") {
+        threaded = false;
+        --argc;
+    }
     CHECK(SDL_Init(SDL_INIT_VIDEO));
     fixture::FailOnSdlAssertions();
     if (argc == 2 && std::string(argv[1]) == "startup") {
