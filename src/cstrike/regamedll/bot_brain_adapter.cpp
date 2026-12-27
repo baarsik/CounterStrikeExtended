@@ -226,6 +226,11 @@ struct BrainSlot {
     bool waitsForTeam = false;
     // When the bot last saw each player, by entity index, while recording.
     std::array<float, MAX_CLIENTS + 1> sawAt {};
+    // The last of forward (1) and back (-1) that the bot held, whether a rule
+    // pressed it, and when it last did, for LetGoFirst.
+    int heldKey = 0;
+    bool heldKeyRuled = false;
+    float heldKeyAt = 0.0f;
     // The bot stands still, pressing nothing, far from its goal since
     // stalledSince.
     bool stalled = false;
@@ -1737,6 +1742,34 @@ void SetMoveKeys(usercmd_t &cmd) {
     }
 
     cmd.buttons = static_cast<unsigned short>((cmd.buttons & ~KeyButtons) | keys);
+}
+
+// Players let go of forward for 0.1 to 0.3 s before they press back, and turn one
+// into the other straight away less than once in ten minutes. The policy's own keys do
+// so too, but rules that took the keys, gave them back or changed their mind did it 3 to
+// 4 times a minute, half of all such turns a bot made. Leaves the bot without either key
+// until the last one is let go for LetGoSeconds, when a rule pressed one of the two.
+// Returns the parts of the command replaced.
+uint32_t LetGoFirst(BrainSlot &slot, bool ruled, usercmd_t &cmd) {
+    constexpr float LetGoSeconds = 0.2f;
+    const bool forward = (cmd.buttons & IN_FORWARD) != 0;
+    const bool back = (cmd.buttons & IN_BACK) != 0;
+    if (forward == back) {
+        return 0;
+    }
+
+    const int key = forward ? 1 : -1;
+    const float since = gpGlobals->time - slot.heldKeyAt;
+    if (key == -slot.heldKey && since >= 0.0f && since < LetGoSeconds && (ruled || slot.heldKeyRuled)) {
+        cmd.forwardmove = 0.0f;
+        cmd.buttons = static_cast<unsigned short>(cmd.buttons & ~(IN_FORWARD | IN_BACK));
+        return BB_PART_MOVE;
+    }
+
+    slot.heldKey = key;
+    slot.heldKeyRuled = ruled;
+    slot.heldKeyAt = gpGlobals->time;
+    return 0;
 }
 
 // Gives cmd, which looks where the policy looks, ZBot's movement: its move
@@ -4133,8 +4166,16 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
 
         // After everything that turns or bends the movement.
-        if (!zbotRuns && (cmd.forwardmove != policyForward || cmd.sidemove != policySide)) {
+        const bool ruledKeys = cmd.forwardmove != policyForward || cmd.sidemove != policySide;
+        if (!zbotRuns && ruledKeys) {
             SetMoveKeys(cmd);
+        }
+
+        // Not where a moment's delay has the bot fall or miss a jump.
+        const bool exactKeys =
+            zbotRuns || steered || held || climbs || mover == BotMover::Edge || mover == BotMover::Route;
+        if (!exactKeys) {
+            overruled |= LetGoFirst(slot, ruledKeys, cmd);
         }
 
         RewardCrosshair(csBot, slot);

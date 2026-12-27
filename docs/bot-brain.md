@@ -1053,6 +1053,11 @@ The adapter keeps some of ZBot's judgement over the policy:
   way: the 13 that got stuck in another run on de_prodigy pressed keys more than
   45 degrees off it for most of that time, so what stopped them was not on their
   route.
+- **Turning back.** A player lets go of forward for 0.1 to 0.3 s before pressing back.
+  When a rule took a bot's keys, gave them back or changed its mind, forward could
+  become back at once, so the bot then holds neither key for 0.2 s. The policy's own
+  keys are left alone. In six games on de_dust2 and de_inferno such turns made while
+  running straight fell from 4.1 to 1.2 a minute for each bot.
 - **Stalled bots.** A bot that stands still, pressing nothing, for 2.5 s while
   its goal is more than 400 units away moves as a blocked bot does, for at
   least 1 s. A player
