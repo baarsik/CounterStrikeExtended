@@ -192,16 +192,9 @@ public:
     void Evaluate(const float *global, const float *regions, int count, float *logits) const;
 
 private:
-    struct Layer {
-        std::uint32_t inputs = 0;
-        std::uint32_t outputs = 0;
-        std::vector<float> weights;   // outputs rows of inputs values
-        std::vector<float> bias;
-    };
-
     std::vector<float> m_mean;
     std::vector<float> m_scale;
-    std::vector<Layer> m_layers;
+    std::vector<DenseLayer> m_layers;
 };
 
 // Sends the players of one team. Every TeamDecisionSeconds it goes through

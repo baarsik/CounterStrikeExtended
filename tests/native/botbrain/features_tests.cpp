@@ -1341,6 +1341,153 @@ void TestSeenPlayers() {
     CHECK(Near(show(1.0f + 8 * Step, -300.0f, true), -300.0f));
 }
 
+// Widths around the numbers of floats that vector registers hold, and those of
+// real networks.
+constexpr std::uint32_t LayerSizes[] = { 1, 15, 16, 17, 87, 434, 512 };
+
+// Values as weights and activations have them: about half are 0 where asked
+// for, a few of those negative.
+std::vector<float> RandomValues(Random &random, std::size_t count, bool zeros) {
+    constexpr float ZeroShare = 0.5f;
+    constexpr float NegativeZeroShare = 0.05f;
+    std::vector<float> values(count);
+    for (float &value : values) {
+        value = 2.0f * random.Uniform() - 1.0f;
+        const float kind = random.Uniform();
+        if (zeros && kind < ZeroShare) {
+            value = kind < NegativeZeroShare ? -0.0f : 0.0f;
+        }
+    }
+
+    return values;
+}
+
+bool SameBits(const std::vector<float> &left, const std::vector<float> &right) {
+    return left.size() == right.size() && std::memcmp(left.data(), right.data(), left.size() * sizeof(float)) == 0;
+}
+
+// A layer the plain way, one output at a time, with its weights in a model
+// file's order. A coordinator adds the inputs to the bias, a policy the bias
+// to the inputs.
+struct PlainLayer {
+    std::uint32_t inputs = 0;
+    std::uint32_t outputs = 0;
+    std::vector<float> rows;
+    std::vector<float> bias;
+
+    PlainLayer(Random &random, std::uint32_t inputCount, std::uint32_t outputCount)
+        : inputs(inputCount), outputs(outputCount),
+          rows(RandomValues(random, static_cast<std::size_t>(inputCount) * outputCount, false)),
+          bias(RandomValues(random, outputCount, false)) {
+    }
+
+    std::vector<float> Sums(const std::vector<float> &values, std::uint32_t first, std::vector<float> sums) const {
+        for (std::size_t output = 0; output < outputs; output++) {
+            for (std::size_t index = 0; index < values.size(); index++) {
+                sums[output] += rows[output * inputs + first + index] * values[index];
+            }
+        }
+
+        return sums;
+    }
+
+    void Append(std::vector<std::uint8_t> &file) const {
+        botbrain_fixture::PutS32(file, static_cast<std::int32_t>(inputs));
+        botbrain_fixture::PutS32(file, static_cast<std::int32_t>(outputs));
+        for (const float weight : rows) {
+            botbrain_fixture::PutF32(file, weight);
+        }
+
+        for (const float value : bias) {
+            botbrain_fixture::PutF32(file, value);
+        }
+    }
+};
+
+void Rectify(std::vector<float> &values) {
+    for (float &value : values) {
+        value = std::max(value, 0.0f);
+    }
+}
+
+// Layers give the plain sums to the last bit, so storing the weights by input
+// and adding four inputs at a time changes no decision, whatever the widths and
+// the compiler. The trainer's numpy adds in another order and differs by rounding.
+void TestDenseLayer() {
+    constexpr std::uint64_t Seed = 11;
+    Random random(Seed);
+    for (const std::uint32_t inputs : LayerSizes) {
+        for (const std::uint32_t outputs : LayerSizes) {
+            const PlainLayer plain(random, inputs, outputs);
+            DenseLayer layer;
+            layer.inputs = inputs;
+            layer.outputs = outputs;
+            layer.SetWeights(plain.rows);
+            // All inputs, and those from the middle on, as the coordinator
+            // adds a region's.
+            for (const std::uint32_t first : { 0u, inputs / 2 }) {
+                for (const bool zeros : { false, true }) {
+                    const std::vector<float> values = RandomValues(random, inputs - first, zeros);
+                    std::vector<float> sums = plain.bias;
+                    layer.AddInputs(first, inputs - first, values.data(), sums.data());
+                    CHECK(SameBits(sums, plain.Sums(values, first, plain.bias)));
+                }
+            }
+        }
+    }
+}
+
+void TestHiddenLayers() {
+    constexpr std::size_t LayerCountOffset = 36;
+    constexpr std::uint64_t Seed = 12;
+    constexpr std::uint32_t Layers = 2;
+    Random random(Seed);
+    for (const std::uint32_t width : LayerSizes) {
+        const PlainLayer hidden(random, FeatureCount, width);
+        const PlainLayer last(random, width, OutputCount);
+        const std::vector<float> mean = RandomValues(random, FeatureCount, false);
+        const std::vector<float> scale = RandomValues(random, FeatureCount, true);
+        std::vector<std::uint8_t> file = ConstantModel();
+        file.resize(ModelHeaderBytes);
+        std::memcpy(file.data() + LayerCountOffset, &Layers, sizeof(Layers));
+        for (const std::vector<float> &values : { mean, scale }) {
+            for (const float value : values) {
+                botbrain_fixture::PutF32(file, value);
+            }
+        }
+
+        hidden.Append(file);
+        last.Append(file);
+        Model model;
+        std::string error;
+        CHECK(model.Load(file.data(), file.size(), error));
+
+        const std::vector<float> seen = RandomValues(random, FeatureCount, true);
+        Features features {};
+        std::copy(seen.begin(), seen.end(), features.begin());
+        Outputs outputs {};
+        model.Evaluate(features, outputs);
+
+        std::vector<float> values(FeatureCount);
+        for (std::size_t index = 0; index < values.size(); index++) {
+            values[index] = (seen[index] - mean[index]) * scale[index];
+        }
+
+        for (const PlainLayer *layer : { &hidden, &last }) {
+            values = layer->Sums(values, 0, std::vector<float>(layer->outputs, 0.0f));
+            for (std::size_t index = 0; index < values.size(); index++) {
+                values[index] += layer->bias[index];
+            }
+
+            if (layer != &last) {
+                Rectify(values);
+            }
+        }
+
+        CHECK(SameBits(std::vector<float>(outputs.begin(), outputs.end()), values));
+    }
+}
+
 void TestModel() {
     Model model;
     std::string error;
@@ -3553,6 +3700,64 @@ std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatu
     return file;
 }
 
+// The coordinator's network too gives the plain sums to the last bit.
+void TestTeamHiddenLayers() {
+    constexpr std::size_t LayerCountOffset = 28;
+    constexpr std::uint64_t Seed = 13;
+    constexpr std::uint32_t Layers = 2;
+    constexpr int Regions = 3;
+    Random random(Seed);
+    for (const std::uint32_t width : LayerSizes) {
+        const PlainLayer hidden(random, TeamInputFeatures, width);
+        const PlainLayer last(random, width, 1);
+        const std::vector<float> mean = RandomValues(random, TeamInputFeatures, false);
+        const std::vector<float> scale = RandomValues(random, TeamInputFeatures, true);
+        std::vector<std::uint8_t> file = TeamModelFile();
+        file.resize(TeamModelHeaderBytes);
+        std::memcpy(file.data() + LayerCountOffset, &Layers, sizeof(Layers));
+        for (const std::vector<float> &values : { mean, scale }) {
+            for (const float value : values) {
+                botbrain_fixture::PutF32(file, value);
+            }
+        }
+
+        hidden.Append(file);
+        last.Append(file);
+        TeamModel model;
+        std::string error;
+        CHECK(model.Load(file.data(), file.size(), error));
+
+        const std::vector<float> global = RandomValues(random, TeamGlobalFeatures, true);
+        const std::vector<float> regions = RandomValues(random, static_cast<std::size_t>(Regions) * TeamRegionFeatures,
+            true);
+        std::vector<float> logits(Regions);
+        model.Evaluate(global.data(), regions.data(), Regions, logits.data());
+
+        std::vector<float> shared = hidden.bias;
+        for (std::size_t output = 0; output < shared.size(); output++) {
+            for (std::size_t input = 0; input < global.size(); input++) {
+                shared[output] += hidden.rows[output * TeamInputFeatures + input] * (global[input] - mean[input])
+                    * scale[input];
+            }
+        }
+
+        std::vector<float> expected;
+        for (std::size_t region = 0; region < logits.size(); region++) {
+            std::vector<float> values(TeamRegionFeatures);
+            for (std::size_t index = 0; index < values.size(); index++) {
+                const std::size_t input = TeamGlobalFeatures + index;
+                values[index] = (regions[region * TeamRegionFeatures + index] - mean[input]) * scale[input];
+            }
+
+            values = hidden.Sums(values, TeamGlobalFeatures, shared);
+            Rectify(values);
+            expected.push_back(last.Sums(values, 0, last.bias).front());
+        }
+
+        CHECK(SameBits(logits, expected));
+    }
+}
+
 void TestTeam() {
     World world("room");
     CHECK(LoadRoom(world));
@@ -5758,6 +5963,9 @@ int main(int argc, char **argv) {
     TestThreatToWatch();
     TestThreatBuilder(directory);
     TestSeenPlayers();
+    TestDenseLayer();
+    TestHiddenLayers();
+    TestTeamHiddenLayers();
     TestModel();
     TestLearnedBot(directory);
     TestDecisionCount();

@@ -136,7 +136,66 @@ float SampleRate(const float *logits, float temperature, Random &random, float p
     return previous * RateCarry + drawn * (1.0f - RateCarry);
 }
 
+// Adds four inputs' weights times their values to every output's sum, in the
+// order of the inputs. Values and not references, so that a compiler can tell
+// that writing the sums does not change them.
+void AddBatch(const float *row0, const float *row1, const float *row2, const float *row3, float factor0,
+    float factor1, float factor2, float factor3, std::size_t outputs, float *sums) {
+    for (std::size_t output = 0; output < outputs; output++) {
+        float sum = sums[output] + row0[output] * factor0;
+        sum += row1[output] * factor1;
+        sum += row2[output] * factor2;
+        sums[output] = sum + row3[output] * factor3;
+    }
+}
+
 } // namespace
+
+void DenseLayer::SetWeights(const std::vector<float> &rows) {
+    assert(rows.size() == static_cast<std::size_t>(inputs) * outputs);
+    weights.resize(rows.size());
+    for (std::size_t output = 0; output < outputs; output++) {
+        for (std::size_t input = 0; input < inputs; input++) {
+            weights[input * outputs + output] = rows[output * inputs + input];
+        }
+    }
+}
+
+void DenseLayer::AddInputs(std::uint32_t first, std::uint32_t count, const float *values, float *sums) const {
+    assert(first <= inputs && count <= inputs - first);
+    // Inputs added in one pass over the outputs, so that each sum is loaded and
+    // stored once for all of them. Four leave registers to spare on 32-bit x86,
+    // which has eight.
+    constexpr std::size_t BatchInputs = 4;
+    // Read before the loops over the outputs: a compiler that takes the sums
+    // for something that may overlap it could not vectorize them.
+    const std::size_t width = outputs;
+    std::array<const float *, BatchInputs> rows {};
+    std::array<float, BatchInputs> factors {};
+    std::size_t batched = 0;
+    for (std::uint32_t index = 0; index < count; index++) {
+        // Finite weights times 0 add nothing.
+        if (values[index] == 0.0f) {
+            continue;
+        }
+
+        rows[batched] = weights.data() + static_cast<std::size_t>(first + index) * width;
+        factors[batched] = values[index];
+        batched++;
+        if (batched == BatchInputs) {
+            AddBatch(rows[0], rows[1], rows[2], rows[3], factors[0], factors[1], factors[2], factors[3], width, sums);
+            batched = 0;
+        }
+    }
+
+    for (std::size_t index = 0; index < batched; index++) {
+        const float *row = rows[index];
+        const float factor = factors[index];
+        for (std::size_t output = 0; output < width; output++) {
+            sums[output] += row[output] * factor;
+        }
+    }
+}
 
 bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error) {
     m_mean.clear();
@@ -211,9 +270,10 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
     }
 
     std::uint32_t inputs = static_cast<std::uint32_t>(FeatureCount);
-    std::vector<Layer> layers(layerCount);
+    std::vector<DenseLayer> layers(layerCount);
+    std::vector<float> rows;
     for (std::uint32_t index = 0; index < layerCount; index++) {
-        Layer &layer = layers[index];
+        DenseLayer &layer = layers[index];
         if (!cursor.Has(2 * sizeof(std::uint32_t))) {
             error = "truncated model layer";
             return false;
@@ -229,12 +289,13 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
         }
 
         const std::size_t weights = static_cast<std::size_t>(layer.inputs) * layer.outputs;
-        if (!cursor.Has((weights + layer.outputs) * sizeof(float)) || !cursor.Floats(weights, layer.weights)
+        if (!cursor.Has((weights + layer.outputs) * sizeof(float)) || !cursor.Floats(weights, rows)
             || !cursor.Floats(layer.outputs, layer.bias)) {
             error = "truncated or non-finite model weights";
             return false;
         }
 
+        layer.SetWeights(rows);
         inputs = layer.outputs;
     }
 
@@ -263,17 +324,15 @@ void Model::Evaluate(const Features &features, Outputs &outputs) const {
     }
 
     for (std::size_t index = 0; index < m_layers.size(); index++) {
-        const Layer &layer = m_layers[index];
+        const DenseLayer &layer = m_layers[index];
         const bool hidden = index + 1 < m_layers.size();
-        for (std::uint32_t row = 0; row < layer.outputs; row++) {
-            const float *weights = layer.weights.data() + static_cast<std::size_t>(row) * layer.inputs;
-            float sum = 0.0f;
-            for (std::uint32_t column = 0; column < layer.inputs; column++) {
-                sum += weights[column] * current[column];
-            }
-
-            sum += layer.bias[row];
-            next[row] = hidden ? std::max(sum, 0.0f) : sum;
+        const std::size_t width = layer.outputs;
+        const float *bias = layer.bias.data();
+        std::fill(next, next + width, 0.0f);
+        layer.AddInputs(0, layer.inputs, current, next);
+        for (std::size_t output = 0; output < width; output++) {
+            const float sum = next[output] + bias[output];
+            next[output] = hidden ? std::max(sum, 0.0f) : sum;
         }
 
         std::swap(current, next);

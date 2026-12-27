@@ -3203,8 +3203,11 @@ M-series machine.
 The `--evaluate` modes of the trainer and of `demo2snap` report the same mean
 losses for the same files; matching numbers show the server evaluates the
 model the trainer built. The trainer skips duplicate and empty files there
-too, so compare them on distinct files. One decision costs about 10 µs to observe and 55 µs to evaluate with the
-default 256 × 256 hidden layers on an Apple M-series core.
+too, so compare them on distinct files. One decision costs about 10 µs to observe, and
+14 µs to evaluate with hidden layers of 512 × 512 on an Apple M-series core. The
+library adds up the inputs of a layer for all its outputs side by side, leaving
+out inputs of 0. Each output's sum still runs in the order of its inputs, so
+this changes no bit of a result; one output at a time took 193 µs.
 
 The trainer mirrors the feature layout constants it uses from `features.h`
 for one feature version and refuses files of any other.
