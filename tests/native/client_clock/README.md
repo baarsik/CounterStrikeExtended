@@ -22,6 +22,8 @@ The `client-clock-*` cases compile `src/engine/client_clock_policy.h`, which mov
 - `expiry`, `full-ring`, `bad-input`: old samples leave, a full ring replaces the oldest, and a server time that is not
   a number is ignored, also after a usable one in the same frame.
 - `statistics`: what `cl_clockstats` prints.
+- `server-speed`, `normal-speed`: the clock learns the speed of a server started with `-timescale` and then runs evenly
+  at it, from 0.25 to 4 times real time; two latency jumps or server stalls do not leave it at a wrong speed.
 - `network-simulation`: a minute on seven networks (60 to 1000 FPS, 20 or 100 updates per second, up to 3 ms average
   jitter and 10% loss) next to `ClassicClock`, a copy of the logic that `cl_smoothclock 0` selects. The clock must not
   step over 1 ms or run backwards, and its average offset must stay within 1 ms of the classic one. It prints both.

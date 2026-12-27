@@ -12,6 +12,6 @@ else()
   target_compile_options(client_clock_policy_tests PRIVATE -Wall -Wextra -Werror)
 endif()
 foreach(case first-packet reset constant converge outlier newest-only hold resync limits frame-rate expiry full-ring
-    drop-history bad-input statistics network-simulation)
+    drop-history bad-input statistics network-simulation server-speed normal-speed)
   add_test(NAME client-clock-${case} COMMAND client_clock_policy_tests ${case})
 endforeach()

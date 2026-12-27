@@ -6,6 +6,9 @@
 // follow single packets: it runs a little faster or slower until the median difference of the recent packets is gone.
 // It therefore never stops or runs backwards, except in a resync after a difference no speed change should bridge.
 //
+// A dedicated server started with -timescale runs its own clock faster or slower. The clock learns that speed when
+// resyncs repeat, and corrects itself around it.
+//
 // An offset is the clock minus the server time of a packet, taken when the packet is read. A positive offset means that
 // the clock is ahead.
 
@@ -26,10 +29,21 @@ constexpr std::size_t kFewestSamples = 3;
 constexpr double kOldestSampleSeconds = 0.5;
 // The offset shrinks to 1/e in this many seconds.
 constexpr double kCorrectionTimeConstant = 0.1;
-// The clock runs at most this much faster or slower than real time.
+// The clock runs at most this much faster or slower than the server's speed.
 constexpr double kMaximumCorrectionShare = 0.3;
 // A larger difference is a new situation, such as a server that stalled, and sets the clock at once.
 constexpr double kResyncSeconds = 0.1;
+// Resyncs at most this far apart may come from a server that runs at another speed.
+constexpr double kResyncSeriesSeconds = 10.0;
+// The speed is measured over at least this long, so that one change in latency does not look like another speed.
+constexpr double kShortestSpeedSeconds = 0.5;
+// The speeds that -timescale accepts.
+constexpr double kLowestServerSpeed = 0.1;
+constexpr double kHighestServerSpeed = 16.0;
+// Lasting corrections change a learned speed in this many seconds, which also undoes a wrong one.
+constexpr double kSpeedTimeConstant = 1.0;
+// A learned speed this close to real time is real time.
+constexpr double kNormalSpeedTolerance = 0.05;
 // One sample per frame with a packet. Servers send at most about 100 packets per second.
 constexpr std::size_t kSampleCapacity = 64;
 
@@ -58,20 +72,23 @@ public:
         }
         m_now += frameSeconds;
         Expire();
+        const double serverSeconds = m_serverSpeed * frameSeconds;
+        m_speed = m_serverSpeed - 1.0;
         if (m_count == 0) {
-            return frameSeconds;
+            return serverSeconds;
         }
 
         // The exponential form gives the same speed at any frame rate and cannot overshoot in a long frame.
-        const double limit = kMaximumCorrectionShare * frameSeconds;
+        const double limit = kMaximumCorrectionShare * serverSeconds;
         const double wanted = -Offset() * (1.0 - std::exp(-frameSeconds / kCorrectionTimeConstant));
         const double correction = (std::max)(-limit, (std::min)(limit, wanted));
         // The stored offsets were measured against the clock before this correction.
         for (std::size_t index = 0; index < m_count; ++index) {
             At(index).offset += correction;
         }
-        m_speed = correction / frameSeconds;
-        return frameSeconds + correction;
+        m_speed += correction / frameSeconds;
+        AdjustServerSpeed(correction);
+        return serverSeconds + correction;
     }
 
     // Records a packet. True when the caller has to set the clock to ServerTime() now, because this is the first frame
@@ -100,6 +117,7 @@ public:
             return false;
         }
         if (std::fabs(m_packetOffset) > kResyncSeconds) {
+            LearnServerSpeed();
             DropHistory();
             return true;
         }
@@ -134,9 +152,14 @@ public:
         return 0.5 * (offsets[upper - 1] + offsets[upper]);
     }
 
-    // The last correction as a share of the frame time; 0.01 is a clock that runs 1% fast.
+    // How much faster than real time the clock ran in the last frame; 0.01 is 1%.
     double Speed() const {
         return m_speed;
+    }
+
+    // The learned speed of the server's clock; 1 is real time.
+    double ServerSpeed() const {
+        return m_serverSpeed;
     }
 
     std::size_t SampleCount() const {
@@ -169,12 +192,52 @@ private:
         }
     }
 
+    // Called for each resync. A single one says nothing about the speed, but a server at another speed causes them
+    // again and again.
+    void LearnServerSpeed() {
+        const bool newSeries = !m_hasResync || m_now - m_lastResync > kResyncSeriesSeconds;
+        m_hasResync = true;
+        m_lastResync = m_now;
+        const double elapsed = m_now - m_seriesStart;
+        if (!newSeries && elapsed < kShortestSpeedSeconds) {
+            // A speed learned this recently that needs another resync is wrong.
+            m_serverSpeed = 1.0;
+            return;
+        }
+        if (!newSeries) {
+            const double speed = (m_serverTime - m_seriesServerTime) / elapsed;
+            // The corrections alone keep up with a speed this close to real time.
+            const bool normal = std::fabs(speed - 1.0) <= kMaximumCorrectionShare;
+            const bool possible = speed >= kLowestServerSpeed && speed <= kHighestServerSpeed;
+            m_serverSpeed = possible && !normal ? speed : 1.0;
+        }
+        m_seriesStart = m_now;
+        m_seriesServerTime = m_serverTime;
+    }
+
+    void AdjustServerSpeed(double correction) {
+        if (m_serverSpeed == 1.0) {
+            return;
+        }
+        const double speed = m_serverSpeed + correction / kSpeedTimeConstant;
+        m_serverSpeed = (std::max)(kLowestServerSpeed, (std::min)(kHighestServerSpeed, speed));
+        if (std::fabs(m_serverSpeed - 1.0) < kNormalSpeedTolerance) {
+            m_serverSpeed = 1.0;
+        }
+    }
+
     std::array<Sample, kSampleCapacity> m_samples{};
     std::size_t m_first = 0;
     std::size_t m_count = 0;
     // Sum of the frame times since the reset.
     double m_now = 0.0;
     double m_speed = 0.0;
+    double m_serverSpeed = 1.0;
+    // The resyncs that the server's speed is measured with.
+    double m_lastResync = 0.0;
+    double m_seriesStart = 0.0;
+    double m_seriesServerTime = 0.0;
+    bool m_hasResync = false;
     double m_serverTime = 0.0;
     double m_packetOffset = 0.0;
     bool m_hasPacket = false;

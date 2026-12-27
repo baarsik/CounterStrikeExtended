@@ -446,6 +446,71 @@ void TestNetworkSimulation() {
     }
 }
 
+// A server started with -timescale: its clock runs at another speed than the client's.
+void TestServerSpeed() {
+    constexpr double PacketSeconds = 0.01;
+    constexpr double JitterSeconds = 0.003;
+    constexpr double LearningSeconds = 15.0;
+    constexpr double LargestOffset = 0.05;
+    constexpr double MillisecondsPerSecond = 1000.0;
+    constexpr double Seconds = 40.0;
+    for (const double speed : {0.25, 0.5, 0.69, 0.8, 1.25, 1.31, 2.0, 4.0}) {
+        std::mt19937 generator(1);
+        Client client;
+        double now = 0.0;
+        double nextArrival = 0.0;
+        int packet = 0;
+        int learningResyncs = 0;
+        double offsets = 0.0;
+        int frames = 0;
+        while (now < Seconds) {
+            now += FrameSeconds;
+            std::vector<double> packets;
+            while (nextArrival <= now) {
+                packets.push_back(packet * PacketSeconds * speed);
+                ++packet;
+                nextArrival = std::max(nextArrival, packet * PacketSeconds + JitterSeconds * Random(generator));
+            }
+            const double before = client.time;
+            client.Frame(FrameSeconds, packets);
+            if (now < LearningSeconds) {
+                learningResyncs = client.resyncs;
+                continue;
+            }
+            // Even at the server's speed, and close to its time.
+            REQUIRE(client.resyncs == learningResyncs);
+            REQUIRE(Near(client.time - before, speed * FrameSeconds, 0.1 * speed * FrameSeconds));
+            offsets += client.time - now * speed;
+            ++frames;
+        }
+        std::printf("server speed %.2f: %d resyncs while learning, then %.1f ms ahead of the server\n", speed,
+            learningResyncs, MillisecondsPerSecond * offsets / frames);
+        // Speeds near real time are not learned, and the correction alone trails them a little.
+        REQUIRE(std::fabs(offsets / frames) < LargestOffset);
+    }
+}
+
+// Two jumps of the latency or two server stalls also cause resyncs. They must not leave the clock at a wrong speed.
+void TestNormalSpeed() {
+    constexpr double SettleSeconds = 5.0;
+    for (const double jump : {0.15, 0.4}) {
+        for (const double pause : {0.2, 0.6, 2.0, 6.0}) {
+            for (const double second : {jump, -jump}) {
+                Client client;
+                double now = 0.0;
+                while (now < 1.0 + pause + SettleSeconds) {
+                    now += FrameSeconds;
+                    const double shift = (now > 1.0 ? jump : 0.0) + (now > 1.0 + pause ? second : 0.0);
+                    client.Frame(FrameSeconds, {now - shift});
+                }
+                REQUIRE(client.policy.ServerSpeed() == 1.0);
+                REQUIRE(client.resyncs <= 3);
+                REQUIRE(Near(client.time, now - jump - second, 0.001));
+            }
+        }
+    }
+}
+
 struct Case {
     const char* name;
     void (*run)();
@@ -456,7 +521,7 @@ constexpr Case Cases[] = {
     {"outlier", TestOutlier}, {"newest-only", TestNewestOnly}, {"hold", TestHold}, {"resync", TestResync},
     {"limits", TestLimits}, {"frame-rate", TestFrameRate}, {"expiry", TestExpiry}, {"full-ring", TestFullRing},
     {"drop-history", TestDropHistory}, {"bad-input", TestBadInput}, {"statistics", TestStatistics},
-    {"network-simulation", TestNetworkSimulation},
+    {"network-simulation", TestNetworkSimulation}, {"server-speed", TestServerSpeed}, {"normal-speed", TestNormalSpeed},
 };
 } // namespace
 
