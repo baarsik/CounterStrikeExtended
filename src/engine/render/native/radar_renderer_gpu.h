@@ -9,11 +9,17 @@ namespace ui { struct BackdropRect; struct BackdropStyle; struct GlassMaterial; 
 namespace nightvision { struct Frame; }
 namespace render {
 class GpuSession;
+class RenderThread;
 
-// Engine-private effect owner. All calls run on the rendering thread after flushing the recorder.
+// Engine-private effect owner. Every call is made on the thread that records frames, after flushing the recorder. It
+// checks the arguments, resolves the textures and copies what the GPU work needs; that work then runs on the render
+// thread, in order with the flushed frames. Without a render thread it runs before the call returns.
+//
+// On a render thread, a call cannot report that its own GPU work failed. The next smoked panel or night vision call
+// reports it instead, and for the radar the next draw of any kind.
 class RadarRendererGpu {
 public:
-    RadarRendererGpu(GpuSession& session, std::uint64_t epoch);
+    RadarRendererGpu(GpuSession& session, std::uint64_t epoch, RenderThread* thread = nullptr);
     ~RadarRendererGpu();
     RadarRendererGpu(const RadarRendererGpu&) = delete;
     RadarRendererGpu& operator=(const RadarRendererGpu&) = delete;
@@ -40,8 +46,12 @@ public:
     CseRadarResult ReleaseImage(CseRadarTexture image);
     CseRadarResult DrawPrimitiveQuads(const CseRadarPrimitiveBatch& batch, const RasterState& raster);
 private:
+    // The GPU half.
     struct Impl;
+    // The recording thread's half: texture handles and what the next calls depend on.
+    struct Front;
     std::unique_ptr<Impl> impl_;
+    std::unique_ptr<Front> front_;
 };
 }
 }

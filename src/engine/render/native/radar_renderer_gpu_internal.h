@@ -4,11 +4,14 @@
 #include "gpu_session.h"
 #include "gpu_effect_access.h"
 #include "gpu_shader_catalog.h"
+#include "render_thread.h"
 #include "scene_draw.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <new>
 namespace cse {
 namespace render {
 namespace radar_gpu {
@@ -137,24 +140,32 @@ inline std::vector<CseRadarPrimitiveVertex> Quad(float x, float y, float width, 
 }
 }
 using namespace radar_gpu;
+
+// A texture for GPU work, holding the version that was current when the work was recorded. A zero serial is no texture.
+struct TextureUse {
+    std::uint64_t serial = 0;
+    // Owned images exist only on the GPU, so they have no source here.
+    bool owned = false;
+    std::uint32_t identity = 0;
+    RadarRendererGpu::TextureRole role = RadarRendererGpu::TextureRole::World;
+    std::shared_ptr<const TextureObject> object;
+    std::shared_ptr<const SharedPalette> palette;
+};
+
+using PanelKey = std::array<std::uint32_t, 10>;
+
 struct RadarRendererGpu::Impl {
     struct Texture {
-        bool owned = false;
         std::uint32_t identity = 0;
         TextureRole role = TextureRole::World;
         // Engine-owned snapshots must not remain charged to TextureStore after map retirement.
         std::weak_ptr<const TextureObject> object;
-        // Logical identity outlives an individual immutable source version.
-        std::uint64_t generation = 0;
         std::shared_ptr<const SharedPalette> palette;
         SDL_GPUTexture* gpu = nullptr;
         SDL_GPUSampler* sampler = nullptr;
     };
-    const TextureStore* textureSource = nullptr;
-    const LegacyState* sourceState = nullptr;
-    PaletteProvider paletteSource = nullptr;
+    // GPU copies by serial. A copy is discarded when its source changes, and its next use uploads it again.
     std::map<std::uint64_t, Texture> textures;
-    std::uint64_t nextTexture = 1;
     Texture white;
     struct Blur {
         Texture filtered;
@@ -175,13 +186,13 @@ struct RadarRendererGpu::Impl {
         std::vector<CseRadarPrimitiveVertex> vertices;
         SDL_GPUBuffer* gpu = nullptr;
     };
-    std::map<std::array<std::uint32_t, 10>, PanelMesh> panels;
+    std::map<PanelKey, PanelMesh> panels;
     std::size_t panelBytes = 0;
     void ClearPanels();
-    bool smokedRequested = false;
+    // Whether smokedBlur holds the last requested capture.
     bool smokedCaptured = false;
-    unsigned capturedSceneWidth = 0;
-    unsigned capturedSceneHeight = 0;
+    // Whether a panel failed since that capture. Render thread only.
+    bool panelFailed = false;
     // Night vision render targets, created on first use and again whenever the rectangle or scene size changes.
     struct NightVision {
         Texture scene;
@@ -201,20 +212,22 @@ struct RadarRendererGpu::Impl {
         unsigned sceneHeight = 0;
     } nightVision;
     GpuSession& session;
-    const std::uint64_t epoch;
     SDL_GPUDevice* device;
     SDL_GPUShader* vertex = nullptr;
     SDL_GPUShader* glassVertex = nullptr;
     std::array<SDL_GPUShader*, kEffectCount> fragments{};
     std::map<unsigned, SDL_GPUGraphicsPipeline*> pipelines;
 
-    Impl(GpuSession& owner, std::uint64_t generation);
+    explicit Impl(GpuSession& owner);
 
     ~Impl();
 
     void Release(Texture& texture);
 
-    void RetireBorrowedTextures();
+    void Discard(const std::vector<std::uint64_t>& serials);
+
+    // The GPU copy that a draw samples, or null for no texture. The use must live until the draw has run.
+    Texture* Find(const TextureUse& use);
 
     bool Upload(Texture& texture);
 
@@ -232,7 +245,16 @@ struct RadarRendererGpu::Impl {
 
     bool AllocateNightVision(unsigned width, unsigned height, unsigned sceneWidth, unsigned sceneHeight);
 
-    CseRadarResult Resolve(CseRadarTexture handle, Texture*& texture, bool allowNull = false);
+    bool DrawPanel(const PanelKey& key, const std::vector<CseRadarPrimitiveVertex>& quad, CseRadarHudSpace hud,
+        const Uniforms& uniforms, const RasterState& raster);
+
+    bool DrawNightVision(const nightvision::Frame& frame, int x, int y, unsigned width, unsigned height);
+
+    // Draws a checked build into a new image. A material holds the serials of a draw's base and lightmap; firstVertices
+    // says where each draw starts in the expanded vertices, followed by their total.
+    CseRadarResult BuildMap(const CseRadarMapImageBuild& build, const std::vector<Uint32>& firstVertices,
+        const std::vector<std::array<std::uint64_t, 2>>& materials, const std::map<std::uint64_t, TextureUse>& uses,
+        std::uint64_t serial);
 
     SDL_GPUTexture* Target(unsigned width, unsigned height, bool depth = false,
         SDL_GPUTextureFormat format = kEffectColorFormat);
@@ -251,6 +273,83 @@ struct RadarRendererGpu::Impl {
         SDL_GPUTexture* depthTarget = nullptr, bool clearColor = false, bool clearDepth = false, bool bottom = false,
         SDL_GPUBuffer* retainedVertices = nullptr, Texture* third = nullptr, Uint32 firstVertex = 0,
         Uint32 vertexCount = 0);
+};
+
+struct RadarRendererGpu::Front {
+    struct Texture {
+        bool owned = false;
+        std::uint32_t identity = 0;
+        TextureRole role = TextureRole::World;
+        // Engine-owned snapshots must not remain charged to TextureStore after map retirement.
+        std::weak_ptr<const TextureObject> object;
+        // Logical identity outlives an individual immutable source version.
+        std::uint64_t generation = 0;
+        std::shared_ptr<const SharedPalette> palette;
+    };
+    const TextureStore* textureSource = nullptr;
+    const LegacyState* sourceState = nullptr;
+    PaletteProvider paletteSource = nullptr;
+    std::map<std::uint64_t, Texture> textures;
+    std::uint64_t nextTexture = 1;
+    bool smokedRequested = false;
+    // On a render thread this expects the capture to succeed; smokedCaptureFailed corrects it later.
+    bool smokedCaptured = false;
+    SceneExtent capturedScene;
+    GpuSession& session;
+    Impl& gpu;
+    const std::uint64_t epoch;
+    RenderThread* const thread;
+
+    // Written by the render thread. The first failed draw that no call has reported yet.
+    std::atomic<CseRadarResult> drawResult{CSE_RADAR_OK};
+    // Whether the last capture failed, and whether a panel failed since the capture before it.
+    std::atomic<bool> smokedCaptureFailed{false};
+    std::atomic<bool> smokedDrawFailed{false};
+    std::atomic<bool> nightVisionFailed{false};
+
+    Front(GpuSession& owner, Impl& impl, std::uint64_t generation, RenderThread* renderThread);
+
+    // Whether GPU work runs later, on the render thread.
+    bool Threaded() const;
+
+    // Whether a rectangle in GL window coordinates lies inside the scene.
+    bool InsideScene(int x, int y, int width, int height) const;
+
+    CseRadarResult Resolve(CseRadarTexture handle, Texture*& texture, bool allowNull = false);
+
+    static TextureUse Use(std::uint64_t serial, const Texture* texture);
+
+    void RetireBorrowedTextures();
+
+    // Releases GPU copies after the work that was recorded before.
+    void Discard(std::vector<std::uint64_t> serials);
+
+    // Runs a draw that returns a CseRadarResult.
+    template<typename Work>
+    CseRadarResult Draw(Work work) {
+        const auto scene = session.Extent();
+        if (!scene.width || !scene.height) {
+            return CSE_RADAR_NO_DRAW_TARGET;
+        }
+        if (!Threaded()) {
+            return work();
+        }
+        // Taken before posting, so that the result does not depend on how soon the work runs.
+        const CseRadarResult earlier = drawResult.exchange(CSE_RADAR_OK);
+        thread->Post([this, work = std::move(work)]() {
+            CseRadarResult result = CSE_RADAR_DEVICE_LOST;
+            try {
+                result = work();
+            } catch (const std::bad_alloc&) {
+                result = CSE_RADAR_OUT_OF_MEMORY;
+            }
+            CseRadarResult unreported = CSE_RADAR_OK;
+            if (result != CSE_RADAR_OK) {
+                drawResult.compare_exchange_strong(unreported, result);
+            }
+        });
+        return earlier;
+    }
 };
 }
 }

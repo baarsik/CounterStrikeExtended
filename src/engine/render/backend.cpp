@@ -5,8 +5,11 @@
 #include <cstdio>
 #include <memory>
 #if defined(CSE_ENABLE_GPU_RENDERER)
+#include "../native_frame_timings.h"
 #include "native/gpu_device.h"
 #include "native/gpu_session.h"
+#include "native/render_thread.h"
+#include "native/snapshot_pool.h"
 #include "native/surface_mesh_cache.h"
 #endif
 
@@ -28,8 +31,84 @@ std::unique_ptr<GpuSession> session;
 FrameInfo info;
 unsigned sampleCount = 1;
 bool recording = false;
+// The first failure of recording or rendering. Only the recording thread uses it, except in work that it waits for.
 std::string failure;
 std::string deviceName;
+
+// The recording thread is the one that calls this backend; it also owns the window. After a frame is recorded, the
+// session's work goes through the render thread, which draws and presents in the recorded order. With the render
+// thread switched off, the same calls do the work at once.
+std::unique_ptr<RenderThread> renderThread;
+SnapshotPool snapshots;
+CompletedPresentations completedPresentations;
+PresentationStatus lastPresentation;
+// The last work of the previous frame.
+RenderThread::Ticket previousFrame = 0;
+// The last submitted part of the current frame.
+RenderThread::Ticket submittedWork = 0;
+
+// Leaves the session idle and usable from the calling thread.
+void StopRenderThread() {
+    if (!renderThread) {
+        return;
+    }
+    std::string reason;
+    if (renderThread->Started()) {
+        // A command buffer belongs to the thread that began it, so submit an open one there.
+        renderThread->Run([&reason]() {
+            session->Finish(reason);
+        });
+    }
+    // Nothing else reports a failure that arrives after the last frame.
+    if (failure.empty() && (renderThread->Failed(reason) || !reason.empty())) {
+        std::fprintf(stderr, "%s renderer: %s\n", BackendLabel(), reason.c_str());
+    }
+    // The effects refer to the thread.
+    session->SetEffectThread(nullptr);
+    renderThread.reset();
+    snapshots.Clear();
+    completedPresentations.Take();
+    lastPresentation = {};
+    previousFrame = 0;
+    submittedWork = 0;
+}
+
+// A fatal error exits without ShutdownBackend. This is destroyed before the session, which the thread uses.
+struct ExitGuard {
+    ~ExitGuard() {
+#ifdef _WIN32
+        // Windows has already ended the thread when the engine library's objects are destroyed. It cannot finish its
+        // work, and it may have held locks of the graphics driver, so leave everything to the end of the process.
+        renderThread.release();
+        session.release();
+#else
+        StopRenderThread();
+#endif
+    }
+} exitGuard;
+
+// False after a failure of recording or rendering, which the caller then reports.
+bool Healthy() {
+    return failure.empty() && !(renderThread && renderThread->Failed(failure));
+}
+
+// Runs session work whose result the caller needs. The work may write the failure.
+template<typename Work>
+bool RunAndWait(Work work) {
+    bool succeeded = false;
+    renderThread->Run([&succeeded, &work]() {
+        succeeded = work();
+    });
+    return Healthy() && succeeded;
+}
+
+// Waits so that at most one earlier frame is unfinished when the next one begins.
+void PaceFrame(RenderThread::Ticket frame) {
+    if (renderThread) {
+        renderThread->Wait(previousFrame);
+    }
+    previousFrame = frame;
+}
 
 bool EnsureRecording(void*) {
     if (!failure.empty() || !recorder) {
@@ -48,14 +127,14 @@ bool EnsureRecording(void*) {
 }
 
 bool Submit(SceneOutput output = SceneOutput::Deferred) {
-    if (!failure.empty()) {
+    if (!Healthy()) {
         return false;
     }
     if (!recording) {
         return true;
     }
-    FrameSnapshot frame;
-    if (recorder->Seal(frame) != Status::Ok) {
+    auto frame = snapshots.Take();
+    if (recorder->Seal(*frame) != Status::Ok) {
         failure = LegacyDispatchDiagnostic();
         if (failure.empty()) {
             failure = "Cannot seal native frame";
@@ -63,17 +142,41 @@ bool Submit(SceneOutput output = SceneOutput::Deferred) {
         return false;
     }
     recording = false;
-    const bool rendered = session->Render(frame, failure, output);
-    recorder->Recycle(std::move(frame));
-    return rendered;
+    if (!renderThread->Started()) {
+        const bool rendered = session->Render(*frame, failure, output);
+        recorder->Recycle(std::move(*frame));
+        return rendered;
+    }
+    submittedWork = renderThread->Post([frame, output]() {
+        std::string error;
+        if (!session->Render(*frame, error, output)) {
+            renderThread->Fail(error);
+        }
+        snapshots.Return(frame);
+    });
+    return true;
 }
 
 bool Finish(void*) {
-    return Submit() && session->Finish(failure);
+    return Submit() && RunAndWait([]() {
+        return session->Finish(failure);
+    });
 }
 
+// A frame that fills the capture quotas is submitted in parts. Waiting keeps at most one full part in memory besides
+// the one that is recorded next.
 bool Flush(void*) {
+    renderThread->Drain();
     return Submit();
+}
+
+// Submitted frames hold the texture versions that they draw, which count as texture storage until then.
+bool ReclaimTextures(void*) {
+    if (!renderThread->Started()) {
+        return false;
+    }
+    renderThread->Drain();
+    return true;
 }
 
 bool Read(void*, int x, int y, int width, int height, unsigned components, unsigned alignment, void* pixels) {
@@ -163,7 +266,9 @@ bool BeginFrame(int width, int height) {
     const auto frameHeight = static_cast<std::uint32_t>(height);
     if (info.width != frameWidth || info.height != frameHeight) {
         ++info.displayEpoch;
-        if (!session->Resize(frameWidth, frameHeight, sampleCount, failure)) {
+        if (!RunAndWait([frameWidth, frameHeight]() {
+            return session->Resize(frameWidth, frameHeight, sampleCount, failure);
+        })) {
             return false;
         }
         info.width = frameWidth;
@@ -176,11 +281,45 @@ bool BeginFrame(int width, int height) {
     return true;
 }
 
-bool PresentFrame(bool vsync, bool preserveAspect) {
-    if (!Submit(SceneOutput::Resolved) || !session->Present(vsync, preserveAspect, failure)) {
+// Reports the frames that were presented since the last call.
+void CollectPresentations() {
+    for (const auto& status : completedPresentations.Take()) {
+        lastPresentation = status;
+        ReportPresentation(status);
+        // The wait belongs to the frame that has just finished, which can be the one before the current frame.
+        cse_diagnostics::NativeFrameTimings().RecordDrawableWait(status.drawableWaitMs);
+    }
+}
+
+bool PresentFrame(bool vsync, bool preserveAspect, bool wait) {
+    PresentationRequest request;
+    if (!Submit(SceneOutput::Resolved) ||
+        !session->DescribePresentation(vsync, preserveAspect, request, failure)) {
         return false;
     }
-    ReportPresentation(session->LastPresentation());
+    if (session->NeedsPresentMode(request)) {
+        renderThread->Drain();
+        if (!Healthy() || !session->SelectPresentMode(request, failure)) {
+            return false;
+        }
+    }
+    const auto presented = renderThread->Post([request]() {
+        std::string error;
+        if (session->Present(request, error)) {
+            completedPresentations.Add(session->LastPresentation());
+        } else {
+            renderThread->Fail(error);
+        }
+    });
+    PaceFrame(presented);
+    if (wait || session->PacedByDisplay(request)) {
+        // The display paces these frames. Preparing the next one meanwhile would only make its input older.
+        renderThread->Wait(presented);
+    }
+    if (!Healthy()) {
+        return false;
+    }
+    CollectPresentations();
     sceneActive = false;
     return true;
 }
@@ -206,8 +345,10 @@ bool RenderProbeFrame() {
         return false;
     }
     std::array<unsigned char, kComponents> pixel{};
-    if (session->CapturePixels(ReadbackStage::SceneColor, 0, 0, 1, 1, kComponents, 1, pixel.data(), failure) !=
-        ReadbackResult::Success) {
+    if (!RunAndWait([&pixel]() {
+        return session->CapturePixels(ReadbackStage::SceneColor, 0, 0, 1, 1, static_cast<unsigned>(pixel.size()), 1,
+            pixel.data(), failure) == ReadbackResult::Success;
+    })) {
         return false;
     }
     if (pixel != std::array<unsigned char, kComponents>{{0, 0, 0, kOpaque}}) {
@@ -218,11 +359,10 @@ bool RenderProbeFrame() {
     // A hidden window skips the request on purpose and passes.
     constexpr unsigned kPresentAttempts = 3;
     for (unsigned attempt = 0; attempt < kPresentAttempts; ++attempt) {
-        if (!PresentFrame(false, true)) {
+        if (!PresentFrame(false, true, true)) {
             return false;
         }
-        const auto& presentation = session->LastPresentation();
-        if (!presentation.attempted || presentation.consecutiveDrawableMisses == 0) {
+        if (!lastPresentation.attempted || lastPresentation.consecutiveDrawableMisses == 0) {
             return true;
         }
     }
@@ -277,10 +417,11 @@ bool SubmitBackendSurface(const void* identity, const float* vertices, std::size
 #if defined(CSE_ENABLE_GPU_RENDERER)
     if (UsingGpu()) {
         try {
-            auto mesh = surfaceMeshes.Get(identity, vertices, count, stride, failure);
+            std::string error;
+            auto mesh = surfaceMeshes.Get(identity, vertices, count, stride, error);
             if (!mesh) {
-                if (!failure.empty()) {
-                    Sys_Error("%s surface: %s", BackendLabel(), failure.c_str());
+                if (!error.empty()) {
+                    Sys_Error("%s surface: %s", BackendLabel(), error.c_str());
                 }
                 return false;
             }
@@ -357,7 +498,8 @@ bool BackendSceneActive() {
     return UsingGpu() && sceneActive;
 }
 
-bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error, unsigned samples, bool allowSoftware) {
+bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error, unsigned samples, bool allowSoftware,
+    bool threaded) {
     ShutdownBackend();
     backendWindow = window;
     selected = backend;
@@ -376,6 +518,8 @@ bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error, 
     // Invalid legacy calls from engine, client or server-driven paths are ignored as OpenGL ignores them.
     recorder = std::make_unique<FrameRecorder>(limits, TextureCapture::SampledBindings, RejectionPolicy::IgnoreCall);
     session = std::make_unique<GpuSession>();
+    renderThread = std::make_unique<RenderThread>();
+    session->SetEffectThread(renderThread.get());
     failure.clear();
     recording = false;
     sampleCount = samples;
@@ -393,6 +537,7 @@ bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error, 
     bridge.finish = Finish;
     bridge.readPixels = Read;
     bridge.flush = Flush;
+    bridge.reclaimTextures = ReclaimTextures;
     if (!session->Initialize(backend, window, options, error) ||
         !session->Resize(info.width, info.height, sampleCount, error) ||
         !InstallNativeDispatch(recorder.get(), bridge, error)) {
@@ -400,12 +545,16 @@ bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error, 
         return false;
     }
     deviceName = session->DeviceName();
-    std::fprintf(stderr, "Renderer: %s (SDL_GPU %s) on %s; no OpenGL context\n", BackendLabel(),
-        session->Traits().driver, deviceName.empty() ? "an unnamed device" : deviceName.c_str());
+    // The game renders without the thread when it cannot start.
+    const bool started = threaded && renderThread->Start();
+    std::fprintf(stderr, "Renderer: %s (SDL_GPU %s) on %s, %s; no OpenGL context\n", BackendLabel(),
+        session->Traits().driver, deviceName.empty() ? "an unnamed device" : deviceName.c_str(),
+        started ? "with a render thread" : "without a render thread");
     return true;
 #else
     (void)samples;
     (void)allowSoftware;
+    (void)threaded;
     error = "This build has no SDL_GPU renderer";
     ShutdownBackend();
     selected = Backend::OpenGL;
@@ -459,14 +608,32 @@ void FlushBackend(bool resolveIfAvailable) {
 #endif
 }
 
-void PresentBackendFrame(bool vsync, bool preserveAspect) {
+void WaitForBackend() {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu() && renderThread) {
+        renderThread->Drain();
+    }
+#endif
+}
+
+void FlushBackendView() {
 #if defined(CSE_ENABLE_GPU_RENDERER)
     if (UsingGpu()) {
-        Require(PresentFrame(vsync, preserveAspect));
+        Require(Submit());
+        PaceFrame(submittedWork);
+    }
+#endif
+}
+
+void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        Require(PresentFrame(vsync, preserveAspect, wait));
     }
 #else
     (void)vsync;
     (void)preserveAspect;
+    (void)wait;
 #endif
 }
 
@@ -479,7 +646,13 @@ bool BackendReadPixels(bool presented, int x, int y, int width, int height, unsi
         }
         std::string error;
         const auto stage = presented ? ReadbackStage::PresentedColor : ReadbackStage::SceneColor;
-        const auto result = session->CapturePixels(stage, x, y, width, height, components, alignment, pixels, error);
+        auto result = ReadbackResult::CaptureFailed;
+        if (!renderThread->Run([&]() {
+            result = session->CapturePixels(stage, x, y, width, height, components, alignment, pixels, error);
+        })) {
+            // An earlier part of the frame failed. The next frame call reports it.
+            return false;
+        }
         if (result == ReadbackResult::FrameFailed) {
             failure = error;
         }
@@ -520,7 +693,11 @@ bool BackendPresentedSize(int& width, int& height) {
     width = 0;
     height = 0;
 #if defined(CSE_ENABLE_GPU_RENDERER)
-    return UsingGpu() && session && session->PresentedSize(width, height);
+    if (!UsingGpu() || !session) {
+        return false;
+    }
+    renderThread->Drain();
+    return session->PresentedSize(width, height);
 #else
     return false;
 #endif
@@ -548,6 +725,7 @@ void ShutdownBackend() {
     if (session) {
         // VGUI font retirement has already completed while dispatch/device were still alive.
         RemoveLegacyDispatch();
+        StopRenderThread();
         session->Shutdown();
         session.reset();
         recorder.reset();

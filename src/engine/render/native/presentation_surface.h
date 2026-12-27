@@ -16,12 +16,13 @@ struct SurfaceVisibility {
     bool unoccluded = false;
 };
 
-// Platform behavior around acquiring a window's swapchain images. Used only on the rendering thread.
+// Platform behavior around acquiring a window's swapchain images. Create it, destroy it and query the visibility on
+// the window's thread. The other calls belong to the thread that acquires.
 class PresentationSurface {
 public:
     virtual ~PresentationSurface() = default;
     // Called before each acquisition with the pacing in effect.
-    virtual void Prepare(SDL_GPUDevice* device, bool vsync) = 0;
+    virtual void Prepare(bool vsync) = 0;
     // False when a helper supplies images, so an image that is not ready is skipped instead of waited for.
     virtual bool AcquireWaits() const = 0;
     virtual SurfaceVisibility QueryVisibility() const = 0;

@@ -51,7 +51,8 @@ per-presentation counters and CPU timings. Difference consecutive rows for frame
 Counts include scene/effect draws, submissions, render/copy passes, scene resolves, uploaded
 bytes, blocking fence waits, visible-window drawable misses, unready prefetched drawables, sampled-texture patches and preparation/stream allocations/evictions. Cache/working byte columns are
 instantaneous submission sizes; other counters are cumulative. Timings measure CPU preparation, encoding, waiting and
-presentation, not GPU execution. Leave this variable unset for performance measurements.
+presentation, not GPU execution. In the game this work runs on the render thread, beside the main
+thread's own frame. Leave this variable unset for performance measurements.
 Debug groups identify legacy scene/HUD and radar/backdrop encoding. Diagnostics introduce
 no extra GPU synchronization.
 
@@ -149,7 +150,10 @@ OpenGL is checked separately in the game.
 | `<driver>-renderer-backend-ram-budget` | Runtime budget selection below, at and above 8 GiB of installed RAM, including unavailable RAM information |
 | `<driver>-renderer-backend-device-mode` | Actual SDL_GPU device creation enables validation only in Debug, independently of NDEBUG |
 | `<driver>-renderer-backend-startup` | Startup failures are reported and leave nothing behind, the first frame is drawn, read back and presented, and a later start works |
+| `<driver>-renderer-backend-pacing` | Drawing happens on the render thread, at most one earlier frame or view is unfinished when the caller goes on, and VSync or a requested wait covers the caller's own frame |
+| `<driver>-renderer-backend-inline-*` | The `renderer-backend` cases above without the render thread, as `-norenderthread` runs the game |
 | `renderer-window-startup` | The engine's own window and renderer startup: flags, saved choices, fallback order, messages and one remaining window |
+| `renderer-window-switches` | `-norenderthread` and `-nomsaa` reach the renderer; needs no device and shows no window |
 | `renderer-policy` | Rules that need no device: backend traits, samplers, depth bias, upload rows and the parity mode |
 | `renderer-selection` | Default/override/conflict policy, Metal-disabled and non-Apple behavior |
 | `radar-public-release` | Actual engine interface factory/table callback: null, half-null, stale and current-unavailable handles |
@@ -159,6 +163,13 @@ OpenGL is checked separately in the game.
 | `<driver>-lifetime-radar` | 96 register/upload/delete cycles without querying stale handles, exact source reclamation and balanced actual SDL GPU ownership |
 | `<driver>-lifetime-radar-records` | 96 abandoned identities with counted weak control blocks, proving stale registry records are erased at frame sweeps |
 | `<driver>-lifetime-queued-reuse` | Deleted/reused numeric name, distinct generations/service handles, independent old/new queued pixels and final source retirement |
+| `<driver>-effect-thread-sequence` | Eight mixed frames of scene segments, night vision, radar and Smoked panels, whose textures change right after they were drawn: the pixels and results of a render thread equal those without one at one and four samples, both while it works beside the recording and when it starts only after a whole frame is recorded |
+| `<driver>-effect-thread-texture-versions` | A sprite, glyph, palette or scene texture that is dropped, uploaded again or replaced right after a queued draw still draws its old contents, and its storage and GPU copy are released afterwards |
+| `<driver>-effect-thread-map-images` | Twelve cycles of building, drawing and releasing a map image before its draw has run, beside an image that stays, without a leaked GPU texture |
+| `<driver>-effect-thread-smoked` | What `CaptureSmoked`, `DrawSmoked` and `SmokedCaptureRequested` return with and without a render thread, for refused captures and for the frames around a smaller and a larger size |
+| `<driver>-effect-thread-failures` | A GPU allocation or pass that fails on the render thread is reported by the next call of its kind, once, and the effect then recovers; a failing map build reports itself and leaves no GPU texture behind |
+| `<driver>-effect-thread-teardown` | A new graphics generation, or taking the effects off the thread, waits for their queued work and releases their GPU textures; the same effects survive a stopped and restarted thread |
+| `d3d12-failure-shutdown`, `d3d12-warp-failure-shutdown` | When Direct3D 12 fails a submission or a wait on the render thread, the main thread can still shut the device down |
 | `<driver>-radar-gl-parity` | 95 actual GL/GPU full-image comparisons: all eleven primitives, player direction/offscreen transitions, clipping/fade, mask/ring alpha comparisons, gamma, generated premultiplied AA edges/color ties and both tone modes |
 | `<driver>-blur-oracle` | Actual 33-tap radar and five-tap Smoked filters versus independent double-precision separable convolution with RGBA8 intermediate quantization, plus the Smoked composite ceiling on a saturated scene |
 | `<driver>-glass-composite` | Smoked glass composite: anti-aliased corner arcs with crisp straight edges, the flat material for a null material, the flat ceiling clipping a two-tone scene while liquid exposure keeps its contrast under the ceiling, a bright warm scene keeping its hue where the flat ceiling turns it gray, a rim lit from the upper left, and red bent further than blue at the rim |
@@ -257,8 +268,10 @@ their baseline diagnostics. The Windows x64 runtime builds completely with Direc
 No dependency pins or public game/network/save/demo formats change.
 
 Controlled runtime timing is a bounded same-machine comparison. `CSE_FRAME_TIME_LOG`
-records frame intervals and CPU phases; `graphics_ms` is CPU time spent in the engine's
-graphics phase, not GPU execution time. It does not establish a general FPS improvement.
+records frame intervals and the phases of the main thread; `graphics_ms` is the time that thread
+spends in the engine's graphics phase. It includes waits for the render thread, but not GPU execution time
+([details](../../../docs/metal-benchmark.md#with-and-without-the-render-thread)).
+The measurements below predate the render thread. This comparison does not establish a general FPS improvement.
 Private captures, logs and machine-specific provider/asset paths remain under ignored `build/`.
 
 

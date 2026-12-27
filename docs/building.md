@@ -89,7 +89,22 @@ shader tools belong to the hardware engine, not dedicated-server or HLTV targets
 
 The renderer covers fixed-function world/studio drawing, palettes, screenshots, startup
 video, advanced radar, night vision and Original/Smoked UI. Default scene sampling is 4x MSAA;
-`-nomsaa` selects one sample. A client library that calls OpenGL directly instead of through
+`-nomsaa` selects one sample.
+
+GPU work runs on a render thread. The main thread runs the game, records what each frame draws
+and owns the window. The render thread uploads the data, encodes and submits the GPU commands,
+including those of the radar, night vision and Smoked UI effects, and presents the frame. The
+game is at most one frame ahead: after recording a frame, it waits until the one before is
+presented. With VSync or `gl_lowlatency` it waits for the frame it has just recorded.
+`-norenderthread` does all of this work on the main thread, and so does a game whose render
+thread cannot be started. OpenGL has no render thread. The startup line names the mode:
+
+```text
+Renderer: Metal (SDL_GPU metal) on Apple M5 Max, with a render thread; no OpenGL context
+Renderer: Metal (SDL_GPU metal) on Apple M5 Max, without a render thread; no OpenGL context
+```
+
+A client library that calls OpenGL directly instead of through
 the engine draws nothing with the SDL_GPU renderer and needs `-gl`. See the
 [renderer qualification fixtures](../tests/native/gpu_renderer/README.md) for reproducible
 checks, pixel tolerances and measured limits. These checks do not establish an FPS

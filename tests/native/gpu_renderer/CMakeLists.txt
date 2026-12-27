@@ -125,9 +125,11 @@ add_library(gpu_session STATIC
   "${native}/gpu_session.cpp"
   "${native}/presentation_surface_sdl.cpp"
   "${native}/radar_renderer_gpu.cpp"
+  "${native}/radar_renderer_gpu_front.cpp"
   "${native}/radar_renderer_gpu_resources.cpp"
   "${native}/radar_renderer_gpu_blur.cpp"
   "${native}/radar_renderer_gpu_nightvision.cpp"
+  "${native}/render_thread.cpp"
   "${CSE_ROOT}/tests/native/headless/disabled.cpp")
 target_include_directories(gpu_session PUBLIC "${native}")
 # The night vision passes read the shared policy, which includes the public night vision interface.
@@ -175,8 +177,10 @@ target_include_directories(renderer_backend_tests PRIVATE "${native}/..")
 target_compile_definitions(renderer_backend_tests PRIVATE CSE_ENABLE_GPU_RENDERER=1
   "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>" "CSE_EXPECT_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
 cse_add_driver_test(renderer-backend-lifecycle COMMAND renderer_backend_tests)
-foreach(case startup large-precache ram-budget device-mode)
+cse_add_driver_test(renderer-backend-inline-lifecycle COMMAND renderer_backend_tests inline)
+foreach(case startup pacing large-precache ram-budget device-mode)
   cse_add_driver_test(renderer-backend-${case} COMMAND renderer_backend_tests ${case})
+  cse_add_driver_test(renderer-backend-inline-${case} COMMAND renderer_backend_tests ${case} inline)
 endforeach()
 
 # The engine's own window and renderer startup. It selects its renderers itself, so it runs once.
@@ -200,6 +204,7 @@ if(APPLE)
 endif()
 add_test(NAME renderer-window-startup COMMAND renderer_window_tests)
 set_tests_properties(renderer-window-startup PROPERTIES TIMEOUT 300)
+add_test(NAME renderer-window-switches COMMAND renderer_window_tests switches)
 
 # Exercise the actual public table even without a live GPU backend.
 cse_add_fixture(radar_api_tests SOURCES api_tests.cpp "${CSE_ROOT}/src/engine/radar_renderer_api.cpp"
@@ -245,6 +250,15 @@ cse_add_fixture(gpu_lifetime_tests SOURCES lifetime_tests.cpp LIBRARIES gpu_sess
 foreach(case names session memory-pressure radar queued-reuse radar-records)
   cse_add_driver_test(lifetime-${case} COMMAND gpu_lifetime_tests ${case})
 endforeach()
+cse_add_fixture(gpu_effect_thread_tests SOURCES effect_thread_tests.cpp LIBRARIES gpu_session)
+target_include_directories(gpu_effect_thread_tests PRIVATE "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+foreach(case sequence texture-versions map-images smoked failures teardown)
+  cse_add_driver_test(effect-thread-${case} COMMAND gpu_effect_thread_tests ${case})
+endforeach()
+if(WIN32)
+  cse_add_fixture(gpu_d3d12_failure_tests SOURCES d3d12_failure_tests.cpp LIBRARIES gpu_session)
+  cse_add_driver_test(failure-shutdown COMMAND gpu_d3d12_failure_tests DRIVERS direct3d12 warp)
+endif()
 
 # OpenGL is the parity oracle for these.
 cse_add_fixture(radar_parity_tests SOURCES radar_parity_tests.cpp LIBRARIES gpu_session ${gl_library})

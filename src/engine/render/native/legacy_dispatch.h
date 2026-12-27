@@ -22,6 +22,9 @@ struct LegacyNativeBridge {
     // Optional: submits the open partial frame without synchronizing, like finish without the wait.
     // Native capture calls it at a frame boundary before a draw could exceed the per-frame quotas.
     bool (*flush)(void*) = nullptr;
+    // Optional: waits until submitted frames no longer hold replaced texture versions. False when none were waiting,
+    // so repeating an upload that exceeded the storage limit cannot help.
+    bool (*reclaimTextures)(void*) = nullptr;
     // Explicit native metadata, independent of driver extension/version strings.
     unsigned textureUnits = static_cast<unsigned>(kTextureUnits);
     unsigned maximumTextureSize = static_cast<unsigned>(kTextureDimension);

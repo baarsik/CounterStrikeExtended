@@ -488,7 +488,7 @@ void R_TimeRefresh_f()
 		r_refdef.viewangles[YAW] = (float)( i / 128.0 * 360.0 );
         R_RenderView();
         if (cse::render::UsingGpu()) {
-            cse::render::FlushBackend();
+            cse::render::FlushBackendView();
         }
     }
 

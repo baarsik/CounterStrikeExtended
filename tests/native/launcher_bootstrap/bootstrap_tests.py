@@ -40,7 +40,7 @@ def run(args):
             command += ['-metal', '-windowed', '-w', '800', '-h', '600']
             env['CSE_BOOTSTRAP_MENU_RENDERER'] = '@' + args.case.removeprefix('command-')
         if args.case.startswith('menu-'):
-            command = [str(executable), '-metal' if args.case == 'menu-metal-to-gl' else '-gl',
+            command = [str(executable), '-metal' if args.case == 'menu-metal-to-gl' else '-gl', '-norenderthread',
                        '-windowed', '-w', '800', '-h', '600']
             env['CSE_BOOTSTRAP_ACTIVE_METAL'] = '1' if args.case == 'menu-metal-to-gl' else '0'
             env['CSE_BOOTSTRAP_MENU_RENDERER'] = 'OpenGL' if args.case == 'menu-metal-to-gl' else 'Metal'
@@ -53,7 +53,8 @@ def run(args):
             command += ['-soft', '-software']
             env['CSE_BOOTSTRAP_RESTART_OPTIONS'] = '-gl'
         if args.case in ['restart-plain', 'restart-saved-renderer']:
-            command += ['-vulkan', '-fullscreen', '-w', '640', '-h', '480', '+connect', 'localhost']
+            command += ['-vulkan', '-norenderthread', '-fullscreen', '-w', '640', '-h', '480', '+connect',
+                        'localhost']
             # The second text is what Windows sends after a new renderer is chosen in the menu.
             env['CSE_BOOTSTRAP_RESTART_OPTIONS'] = '' if args.case == 'restart-plain' else '-savedrenderer -windowed'
         if args.case in ['restart-metal-to-gl', 'restart-gl-to-metal']:
@@ -123,11 +124,11 @@ def run(args):
                 assert '-gl' in commands[1], commands
                 assert '-soft' not in commands[1] and '-software' not in commands[1], commands
             if args.case == 'restart-plain':
-                for value in ['-vulkan', '-fullscreen', '-w 640', '-h 480']:
+                for value in ['-vulkan', '-norenderthread', '-fullscreen', '-w 640', '-h 480']:
                     assert value in commands[1], commands
                 assert '+connect' not in commands[1], commands
             if args.case == 'restart-saved-renderer':
-                for value in ['-savedrenderer', '-windowed', '-w 640', '-h 480']:
+                for value in ['-savedrenderer', '-norenderthread', '-windowed', '-w 640', '-h 480']:
                     assert value in commands[1], commands
                 assert '-vulkan' not in commands[1] and '-fullscreen' not in commands[1], commands
             if args.case == 'command-size-only':
@@ -140,8 +141,9 @@ def run(args):
                 assert '-metal' not in commands[1] and '-windowed' not in commands[1], commands
             if args.case.startswith('menu-'):
                 assert '-windowed' not in commands[1], commands
-                for updated in ['-fullscreen', '-w 1024', '-h 768']:
-                    assert updated in commands[1], commands
+                # The menu does not know -norenderthread, so the restart keeps it.
+                for value in ['-fullscreen', '-w 1024', '-h 768', '-norenderthread']:
+                    assert value in commands[1], commands
                 replacement = '-metal' if args.case == 'menu-gl-to-metal' else '-gl'
                 assert replacement in commands[1], commands
                 engines = [Path(row.split('\t', 1)[1]).name for row in events if row.startswith('engine\t')]

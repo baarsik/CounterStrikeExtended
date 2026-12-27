@@ -1,8 +1,7 @@
 #include "radar_renderer_gpu_internal.h"
 namespace cse {
 namespace render {
-RadarRendererGpu::Impl::Impl(GpuSession& owner, std::uint64_t generation) : session(owner), epoch(generation),
-    device(owner.EffectAccess().device) {}
+RadarRendererGpu::Impl::Impl(GpuSession& owner) : session(owner), device(owner.EffectAccess().device) {}
 
 RadarRendererGpu::Impl::~Impl() {
     ClearPanels();
@@ -184,67 +183,28 @@ bool RadarRendererGpu::Impl::Upload(Texture& texture) {
     return true;
 }
 
-CseRadarResult RadarRendererGpu::Impl::Resolve(CseRadarTexture handle, Texture*& texture, bool allowNull) {
-    texture = nullptr;
-    if (!handle.rendererEpoch && !handle.serial) {
-        return allowNull ? CSE_RADAR_OK : CSE_RADAR_INVALID_TEXTURE;
-    }
-    if (!handle.rendererEpoch || !handle.serial) {
-        return CSE_RADAR_INVALID_TEXTURE;
-    }
-    if (handle.rendererEpoch != epoch) {
-        return CSE_RADAR_STALE_EPOCH;
-    }
-    const auto found = textures.find(handle.serial);
-    if (found == textures.end()) {
-        return CSE_RADAR_INVALID_TEXTURE;
-    }
-    auto& resource = found->second;
-    if (!resource.owned && textureSource && sourceState) {
-        auto current = textureSource->Find(resource.identity & kMaximumGeneratedTextureName);
-        if (!current || current->generation != resource.generation) {
-            Release(resource);
+void RadarRendererGpu::Impl::Discard(const std::vector<std::uint64_t>& serials) {
+    for (const auto serial : serials) {
+        const auto found = textures.find(serial);
+        if (found != textures.end()) {
+            Release(found->second);
             textures.erase(found);
-            return CSE_RADAR_INVALID_TEXTURE;
-        }
-        auto palette = resource.palette;
-        if (paletteSource && !current->levels.empty() &&
-            current->levels.begin()->second->internal == InternalFormat::ColorIndex8) {
-            palette = paletteSource(resource.identity);
-        }
-        const bool samePalette = palette == resource.palette ||
-            (palette && resource.palette && *palette == *resource.palette);
-        if (current != resource.object.lock() || !samePalette) {
-            Release(resource);
-            resource.object = std::move(current);
-            resource.palette = std::move(palette);
         }
     }
-    if (!resource.owned && resource.object.expired()) {
-        Release(resource);
-        textures.erase(found);
-        return CSE_RADAR_INVALID_TEXTURE;
-    }
-    texture = &resource;
-    return CSE_RADAR_OK;
 }
 
-void RadarRendererGpu::Impl::RetireBorrowedTextures() {
-    // Never require a successful upload or a query of an abandoned client handle to reclaim map resources.
-    // Owned map images have an explicit ReleaseImage lifetime and are excluded from this sweep.
-    for (auto iterator = textures.begin(); iterator != textures.end();) {
-        const auto current = iterator++;
-        auto& resource = current->second;
-        if (resource.owned) {
-            continue;
-        }
-        const auto object = textureSource ? textureSource->Find(resource.identity & kMaximumGeneratedTextureName) :
-            resource.object.lock();
-        if (!object || object->generation != resource.generation) {
-            Release(resource);
-            textures.erase(current);
-        }
+RadarRendererGpu::Impl::Texture* RadarRendererGpu::Impl::Find(const TextureUse& use) {
+    if (!use.serial) {
+        return nullptr;
     }
+    auto& texture = textures[use.serial];
+    if (!use.owned) {
+        texture.identity = use.identity;
+        texture.role = use.role;
+        texture.object = use.object;
+        texture.palette = use.palette;
+    }
+    return &texture;
 }
 
 SDL_GPUTexture* RadarRendererGpu::Impl::Target(unsigned width, unsigned height, bool depth,
