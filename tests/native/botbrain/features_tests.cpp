@@ -3805,6 +3805,161 @@ void TestHandOnlySteers(const std::string &directory) {
     bb_looks_destroy(hand);
 }
 
+// What a rollout file says of each decision: what it was paid, and whether looks turned the view.
+struct PaidDecision {
+    float reward = 0.0f;
+    bool steered = false;
+};
+
+std::vector<PaidDecision> PaidDecisions(const std::string &path) {
+    constexpr std::size_t RewardOffset = 8;
+    constexpr std::size_t OverruledOffset = 23;
+    const std::vector<std::uint8_t> file = ReadFile(path);
+    std::remove(path.c_str());
+    std::vector<PaidDecision> decisions;
+    for (std::size_t record = RolloutHeaderBytes; record + RolloutRecordBytes <= file.size();
+         record += RolloutRecordBytes) {
+        decisions.push_back({ F32(file, record + RewardOffset), (file[record + OverruledOffset] & BB_PART_VIEW) != 0 });
+    }
+
+    return decisions;
+}
+
+// Learning from its play, a bot pays for how the policy turns its view, never for how looks do: that would be
+// charged to the keys, all that is learned of such a decision. A turn of the policy that goes on from one of
+// theirs counts from where the policy took over.
+void TestLooksAreNotCharged(const std::string &directory) {
+    constexpr float Often = 1.0f;
+    constexpr float LongTurn = 75.0f;
+    constexpr int MostCommands = 3000;
+    constexpr int LooksPauseCommands = 140;
+    // The policy turns by some 3 degrees in a decision, always to the left, and pays past 60.
+    constexpr std::size_t FreeDecisions = 15;
+    constexpr std::size_t ChargedDecisions = 40;
+    const std::string path = directory + "/features_charge.bbroll";
+    LookPlan plan;
+    plan.hand = true;
+    plan.rates = SteadyHand();
+    LookStage stage(ConstantModel());
+    stage.looks = CreateLooks(Often, plan);
+    {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, 1, path);
+        float turned = 0.0f;
+        for (int index = 0; index < MostCommands && turned < LongTurn; index++) {
+            bot.Command();
+            turned = bot.yawSpeed > 0.0f ? turned + bot.yawSpeed * LookingBot::CommandSeconds : 0.0f;
+        }
+
+        CHECK(turned >= LongTurn);
+        bb_bot_hurt(bot.bot, 0);
+        for (int index = 0; index < LooksPauseCommands; index++) {
+            bot.Command();
+        }
+    }
+
+    const std::vector<PaidDecision> decisions = PaidDecisions(path);
+    std::size_t steered = 0;
+    while (steered < decisions.size() && decisions[steered].steered) {
+        CHECK(decisions[steered].reward == 0.0f);
+        steered++;
+    }
+
+    CHECK(steered > 0 && decisions.size() > steered + ChargedDecisions);
+    for (std::size_t index = steered; index < decisions.size(); index++) {
+        const std::size_t own = index - steered;
+        CHECK(!decisions[index].steered);
+        CHECK(own >= FreeDecisions || decisions[index].reward == 0.0f);
+        CHECK(own < ChargedDecisions || decisions[index].reward < 0.0f);
+    }
+
+    // The same turns are the policy's to pay for where it steers itself.
+    {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_OFF, 1, path);
+        for (int index = 0; index < LooksPauseCommands; index++) {
+            bot.Command();
+        }
+    }
+
+    const std::vector<PaidDecision> own = PaidDecisions(path);
+    CHECK(own.size() > ChargedDecisions && own.back().reward < 0.0f && !own.back().steered);
+}
+
+// Knowing of an enemy behind the pillar and looking at the floor, a bot pays for it only once the policy has the view.
+void TestLooksPayNoHeight(const std::string &directory) {
+    // Behind the pillar the enemy counts as lost for 1.5 s and then as known.
+    constexpr int Seen = 10;
+    constexpr int Hidden = 200;
+    constexpr int Known = 40;
+    constexpr float FloorPitch = 60.0f;
+    const std::string path = directory + "/features_height.bbroll";
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever));
+    const auto play = [&](std::uint32_t mode) {
+        {
+            LookingBot bot(stage.world, stage.model, stage.looks, mode, 1, path);
+            bot.players.push_back(
+                Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+            for (int index = 0; index < Seen + Hidden + Known; index++) {
+                bot.players[1].origin.x = index < Seen ? EnemyX : -EnemyX;
+                bot.players[1].origin.y = index < Seen ? EnemyY : 0.0f;
+                if (index >= Seen + Hidden) {
+                    bot.players[0].view_angles.x = FloorPitch;
+                }
+
+                bot.Command();
+            }
+        }
+
+        return PaidDecisions(path);
+    };
+    const std::vector<PaidDecision> own = play(BB_LOOKS_OFF);
+    CHECK(!own.empty() && !own.back().steered && own.back().reward < 0.0f);
+    const std::vector<PaidDecision> steered = play(BB_LOOKS_STEER);
+    CHECK(!steered.empty() && steered.back().steered);
+    for (const PaidDecision &decision : steered) {
+        CHECK(!decision.steered || decision.reward == 0.0f);
+    }
+}
+
+// What the host pays for where the view was goes to the policy only where it turned it: not while looks steer, nor
+// in the first decision after, whose view is still theirs. Whatever else it pays always counts.
+void TestLooksAreNotPaidForTheView(const std::string &directory) {
+    constexpr float Often = 1.0f;
+    constexpr float Always = 1.0f;
+    constexpr float View = 4.0f;
+    constexpr int DecisionCommands = 4;
+    const std::string path = directory + "/features_paid.bbroll";
+    LookStage stage;
+    stage.looks = CreateLooks(Often);
+    for (const std::uint32_t mode : { BB_LOOKS_OFF, BB_LOOKS_REIN, BB_LOOKS_STEER }) {
+        {
+            LookingBot bot(stage.world, stage.model, stage.looks, mode, 1, path);
+            for (int index = 0; index < 6 * DecisionCommands; index++) {
+                if (index == 3 * DecisionCommands) {
+                    bb_bot_hurt(bot.bot, 0);
+                }
+
+                const std::uint32_t before = bb_bot_decisions(bot.bot);
+                bot.Command();
+                if (bb_bot_decisions(bot.bot) != before) {
+                    bb_bot_reward(bot.bot, Always);
+                    bb_bot_reward_view(bot.bot, View);
+                }
+            }
+        }
+
+        const std::vector<PaidDecision> decisions = PaidDecisions(path);
+        CHECK(decisions.size() > 5 && decisions.front().steered == (mode == BB_LOOKS_STEER));
+        CHECK(!decisions.back().steered);
+        for (std::size_t index = 0; index < decisions.size(); index++) {
+            const bool theirs = decisions[index].steered || (index > 0 && decisions[index - 1].steered);
+            CHECK(Near(decisions[index].reward, theirs ? Always : Always + View));
+        }
+    }
+
+    bb_bot_reward_view(nullptr, View);
+}
+
 // A hand's turn goes to the look at the rates drawn, to the degree and without a jump of the view's speed, and rests
 // there. After a fight, or once the host turned the view, it begins anew.
 void TestHandSteers() {
@@ -7513,6 +7668,9 @@ int main(int argc, char **argv) {
     TestLooksRange();
     TestLooksOff(directory);
     TestHandOnlySteers(directory);
+    TestLooksAreNotCharged(directory);
+    TestLooksPayNoHeight(directory);
+    TestLooksAreNotPaidForTheView(directory);
     TestHandSteers();
     TestHandIsTold();
     TestHandLooksAhead();

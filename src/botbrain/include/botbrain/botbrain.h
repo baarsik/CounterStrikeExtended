@@ -407,6 +407,10 @@ void bb_bot_hurt(bb_bot *bot, int entity_index);
 // as damage dealt or taken. Ignored for bots without a recorder and before
 // a bot's first decision of a life.
 void bb_bot_reward(bb_bot *bot, float reward);
+// The same for what the host pays for where the bot's view was, such as how far off an
+// enemy came into sight. Ignored while held looks turn the view (BB_LOOKS_STEER) and in the
+// first decision after: the policy did not turn it, and its keys would be paid for that.
+void bb_bot_reward_view(bb_bot *bot, float reward);
 // Tells a bot that the host replaced parts (bb_part bits) of the commands of the
 // decision it holds. Its recorder learns nothing about those parts from it, and
 // after BB_PART_VIEW the bot's next turn does not go on from its own last speed.

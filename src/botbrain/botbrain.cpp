@@ -652,6 +652,12 @@ void bb_bot_reward(bb_bot *bot, float reward) {
     }
 }
 
+void bb_bot_reward_view(bb_bot *bot, float reward) {
+    if (bot != nullptr) {
+        bot->bot.RewardView(reward);
+    }
+}
+
 void bb_bot_overrule(bb_bot *bot, uint32_t parts) {
     if (bot != nullptr) {
         bot->bot.Overrule(parts);

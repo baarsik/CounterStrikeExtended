@@ -186,6 +186,12 @@ void Bot::Reward(float reward) {
     }
 }
 
+void Bot::RewardView(float reward) {
+    if (!m_steered && !m_wasSteered) {
+        Reward(reward);
+    }
+}
+
 void Bot::Overrule(std::uint32_t parts) {
     if (m_recording) {
         m_record.overruled = static_cast<std::uint8_t>(m_record.overruled | parts);
@@ -222,6 +228,8 @@ void Bot::Forget() {
     m_turns.fill(0.0f);
     m_turnIndex = 0;
     m_sweep = 0.0f;
+    m_steered = false;
+    m_wasSteered = false;
     m_drawnWalk = false;
     m_drawnWalkTime = 0.0f;
     m_walking = false;
@@ -688,6 +696,13 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         const bool sameWay = step != 0.0f && m_sweep != 0.0f && (step > 0.0f) == (m_sweep > 0.0f);
         const float sweptBefore = sameWay ? std::fabs(m_sweep) : 0.0f;
         m_sweep = sameWay ? m_sweep + step : step;
+        // What the policy pays for a turn counts from where it took over.
+        if (steered) {
+            m_sweep = 0.0f;
+        }
+
+        m_wasSteered = m_steered;
+        m_steered = steered;
 
         // Players walk to keep their footsteps quiet, for seconds at a time.
         // The demos' walk labels, read from move speeds, flicker, and bots
@@ -773,7 +788,12 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
                 m_record.offsets[index] = draw.logits[index] - m_outputs[index];
             }
 
-            m_record.reward -= LookCost(m_features, IsGrenade(self.weapon_id), { sweptBefore, std::fabs(m_sweep) });
+            // Nor do its keys pay for where looks turned the view, or had just turned it.
+            if (!m_steered && !m_wasSteered) {
+                m_record.reward -=
+                    LookCost(m_features, IsGrenade(self.weapon_id), { sweptBefore, std::fabs(m_sweep) });
+            }
+
             m_recording = true;
         }
 

@@ -2709,7 +2709,8 @@ void Reward(CBasePlayer *player, float reward) {
 // nothing 15 degrees off and -CrosshairReward at 30 or more. Neutral at 45
 // degrees and worst at 90, it had bots look the other way less often than
 // players, but within 5 degrees of an enemy they had not known of only 23 per
-// cent of the time, public players 33 and professionals 42.
+// cent of the time, public players 33 and professionals 42. While held looks turn the
+// view it earns nothing for it: only its keys would learn from that.
 void RewardCrosshair(CCSBot *bot, BrainSlot &slot) {
     constexpr float CrosshairReward = 0.15f;
     constexpr float NeutralDegrees = 15.0f;
@@ -2741,7 +2742,7 @@ void RewardCrosshair(CCSBot *bot, BrainSlot &slot) {
         const Vector toward = (enemy->pev->origin + enemy->pev->view_ofs - eye).Normalize();
         const float cosine = std::clamp(static_cast<float>(DotProduct(toward, forward)), -1.0f, 1.0f);
         const float degrees = std::min(std::acos(cosine) * RadiansToDegrees, WorstDegrees);
-        bb_bot_reward(slot.brain, CrosshairReward * (1.0f - degrees / NeutralDegrees));
+        bb_bot_reward_view(slot.brain, CrosshairReward * (1.0f - degrees / NeutralDegrees));
     }
 }
 

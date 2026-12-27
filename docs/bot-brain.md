@@ -1485,7 +1485,8 @@ bot's brain. Besides kills, damage and rounds, a recorded bot earns for
 where it looks as an enemy comes into view after none was for a second:
 0.15 of a kill looking at the enemy's eyes, nothing 15 degrees off and
 -0.15 at 30 or more (`RewardCrosshair`). Players hold their crosshair
-where enemies appear; turning bots toward the lookout's angles by rule made
+where enemies appear; a view that [looks](#looks) turned earns nothing.
+Turning bots toward the lookout's angles by rule made
 their placement worse, so self-play learns it instead.
 When it was still nothing at 45 degrees and -0.15 at 90, resumed from the
 deployed policy for 22 iterations on four maps, bots
@@ -1578,7 +1579,8 @@ panned: the largest tenth of their turns swept 52 degrees, bots' 98 to 106.
 Rules that cut such turns short made bots look for enemies worse, so a
 recorded bot with no enemy known also pays 0.0015 of a kill for every
 degree a turn sweeps one way past 60 (`LookCost`), a turn lasting
-until a decision holds the view still or turns it back. Resumed from the
+until a decision holds the view still or turns it back. While
+[looks](#looks) steer the view nothing is charged. Resumed from the
 deployed policy for 20 iterations on four maps, the largest tenth of bots'
 quiet turns swept 52 to 55 degrees, the fastest turns fell from 3.5 to 1.3
 per cent of quiet decisions (players 1.6), first sights over 90 degrees off
@@ -4669,23 +4671,64 @@ six maps of each of two runs, 40 hours of bots with two seeds and 20 as recorded
 
 ##### Self-play with looks on
 
-No run has trained with looks yet. It would need
+No run has trained with looks yet. It needs
 
 - `bot_brain_looks 2` in the configuration of the training servers and the file as `botbrain/looks.bbintent`. The view
   is marked there as not the policy's (`overruled`), so only keys, fire and buttons learn from the time that looks
   steer; the view goes on learning in fights;
-- **no `LookCost` while looks steer.** Today a bot is charged for the sweeps and the height of its view whoever turned
-  it, so the keys would pay for the hand's turns. In `Bot::ThinkLearned` the charge has to depend on `steered`;
-- `--rate-parts keys`: the fit of the view's chances does not leave out what looks steered, so it would move the
-  policy's own turns by the hand's;
-- a discriminator that sees a few seconds, such as `--style-seconds 2`: one decision does not show what a bot does with
-  forward 1.7 s after a turn. Its means paid bots for letting go of forward in earlier trials (see above), so forward
-  has to be watched and `--rates` kept;
+- a server module that charges and pays the policy for its own view alone. While looks steer there is no `LookCost`,
+  and a turn counts from where the policy took over. `RewardCrosshair` is paid (`bb_bot_reward_view`) only if the
+  policy turned the view in this decision and the one before, and so is `LookCost`. With looks off nothing changes, to
+  the last bit;
+- `--rate-parts all`, the default. The fit leaves out the view of decisions that looks steered, in what it corrects,
+  in what it trains on and in what it prints, and takes their keys. With `keys` nothing would hold the view's chances
+  in fights to people's. Of a replay with looks steering, 90 % of the decisions were left out for the view, and 88 of
+  the yaw's cells were still corrected;
+- no `--style-seconds`, see below;
 - servers that keep up. With the hand they took 34.1 ms where they took 29.5, and below about 60 frames a second of game
   time turns run past their end.
 
-Look at forward 1.7 s after a turn, yaw rate with velocity, "everything" and spins against games of the same policy
-without looks, in games that served for no choice.
+The other terms stay as they are. Kills, damage, rounds, stalling and the costs of places do not ask who turned the
+view. The style reward judges the hand's turns together with the keys, which is what the keys are to learn. The KL to
+the reference counts the view everywhere, steered or not: nothing else holds it there. The trainer prints that KL apart
+for the view the policy turned, the view it did not, and keys and buttons. The view was 0.7 to 0.8 of it for policies 3
+to 20 of a run without looks. If looks keep the view from moving, the same `kl to reference` therefore stands for keys
+that went much farther, so watch the part of keys and buttons.
+
+**Forward after a turn needs no axis of its own in the table.** It was tried: the time since a turn of 40 degrees, up to
+0.5 s, 1.7 s and later, in the forward and side cells with no enemy about. The judge was a replay of recorded play with
+the hand's turns in place of the bots', fitted on one iteration and judged on the next. Forward let go a second, after
+five fits in a row:
+
+| Time since a turn | People's | Policy | Table as it is | With the axis |
+| --- | --- | --- | --- | --- |
+| Up to 0.5 s | 0.73 | 0.73 | 0.72 | 0.72 |
+| 0.5 to 1.7 s | 0.73 | 0.65 | 0.65 | 0.68 |
+| Later | 0.68 | 0.62 | 0.64 | 0.66 |
+| Forward held 1.7 s after a turn, the keys replayed | | 63.7 % | 66.1 % | 67.1 % |
+
+- In the same situation the policy already lets go about as often as people. The axis hardly moves it, and the last row's
+  difference between the tables is within the noise of about 770 turns.
+- Bots are in other situations than people. In games without looks an enemy was known after 28 % of their turns, and
+  after 1 to 3 % of people's, as far as recordings tell. With nobody known they held forward after 61 %, professionals
+  after 67 % and public players after 63 %; over all turns the bots did after 57 %.
+- The replay does not show the gap that games with the hand have (49 to 50 %), so it cannot rule out that an axis
+  would help there. Only games of a policy trained with looks can.
+- `--style-seconds 2` is no way either. On the steered replay the style reward paid for letting go of forward after a
+  turn, 0.05 to 0.07 from one decision and 0.08 to 0.15 with the two seconds, over three seeds, in units of the 0.14
+  that the advantage spread by in the run the play is from. On the play as it was recorded it charged for it or paid
+  nothing. Part of this may come from the replay, whose keys were pressed for another view.
+
+So the style reward may teach bots to let go more at first. `--rates` holds against it, and forward has to be watched.
+
+Look at forward 1.7 s after a turn, yaw rate with velocity, "everything" and spins, in games that served for no choice
+and against games of the policy the run started from, with looks and without. Games of the trained policy without looks
+are no measure: in quiet its own view hardly learns any more and moves away from people's, so they get worse by
+themselves. In five steps on play marked as steered it sped up 1.32 times a second (1.09 after the same play unmarked,
+people 1.08). For the same reason measure such a policy before playing it without looks.
+
+If the looks file is missing the server says so once and plays on without. `view: the policy's in ...` in the
+training log then stays near 0.93 of decisions, where steered play has about 0.1.
 
 ##### The first model in replays
 
@@ -4788,7 +4831,7 @@ then one record per decision, each bot's in the order it decided:
 | --- | --- | --- |
 | Episode | 4 | u32, one number per life of a bot in the file; a teleport (`bb_bot_forget`) starts another |
 | Time | 4 | f32 snapshot time |
-| Reward | 4 | f32 total of `bb_bot_reward` while the decision held |
+| Reward | 4 | f32 total of `bb_bot_reward` and `bb_bot_reward_view` while the decision held |
 | Temperature | 4 | f32 the bot's temperature |
 | Drawn | 6 | u8 yaw bin, pitch bin, forward class, side class, walk, button bits |
 | Flags | 1 | bit 0: the episode's last decision, the bot dead, off its team or teleported (a bot destroyed alive cuts its episode short without it); bit 1: the library held the fire drawn |

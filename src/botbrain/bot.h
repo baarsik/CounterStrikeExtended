@@ -128,6 +128,8 @@ public:
 
     // Credits reward to the decision the bot holds, for its recorder.
     void Reward(float reward);
+    // The same for where the view was, unless looks had turned it there.
+    void RewardView(float reward);
     // Notes bb_part bits of the decision the bot holds that the host
     // replaced, for its recorder and for how its view turns on.
     void Overrule(std::uint32_t parts);
@@ -175,9 +177,12 @@ private:
     static constexpr int TurnHistory = static_cast<int>(1.0f / DecisionSeconds);
     std::array<float, TurnHistory> m_turns {};
     int m_turnIndex = 0;
-    // Degrees the view has turned one way in its current turn, without a
-    // decision that held it still or turned it back.
+    // Degrees the policy has turned the view one way in its current turn, without
+    // a decision that held it still or turned it back.
     float m_sweep = 0.0f;
+    // Whether looks turn the view in the decision the bot holds, and in the one before.
+    bool m_steered = false;
+    bool m_wasSteered = false;
     // The model's odds of walking, smoothed over decisions, and whether the
     // bot walks.
     // The walk the model drew last, which it sees as its previous decision,

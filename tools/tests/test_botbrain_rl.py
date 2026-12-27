@@ -717,6 +717,36 @@ class FineTunerTest(unittest.TestCase):
                     rl.main([*arguments, '--rates', str(folder / 'rates.npz'), '--key-reference',
                              str(folder / 'keys.bbmodel'), *wrong, '--output', str(folder / 'x.bbmodel')])
 
+    def test_the_kl_is_told_apart_for_a_view_that_others_turned(self):
+        """Where looks steer, the policy's view stays near the reference's and hides how far its keys went."""
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            arguments = self.write_iteration(folder)
+            records = rl.read_rollout(folder / 'r.bbroll')
+            for steered in (0, len(records) // 3, len(records)):
+                records['overruled'] = rl.PART_MOVE
+                records['overruled'][:steered] |= rl.PART_VIEW
+                (folder / 'r.bbroll').write_bytes(rollout_bytes(records))
+                (folder / 's.npz').unlink(missing_ok=True)
+                text = self.run_main(arguments, folder / 'next.bbmodel')
+                whole = float(re.findall(r'kl to reference (\S+)', text)[-1])
+                (parts,) = re.findall(r'of it the view (\S+) where the policy turned it and (\S+) where it did not; '
+                                      r'keys and buttons (\S+)', text)
+                own, others, keys = map(float, parts)
+                share = steered / len(records)
+                self.assertGreater(keys, 0.0)
+                self.assertEqual((own > 0.0, others > 0.0), (share < 1.0, share > 0.0))
+                self.assertAlmostEqual((1.0 - share) * own + share * others + keys, whole, delta=2e-4)
+
+    def test_the_views_kl_leaves_keys_out(self):
+        rows, rng = 4, np.random.default_rng(1)
+        logits = rng.standard_normal((rows, trainer.OUTPUT_COUNT))
+        plain, still = rl.Heads(logits, 0.0, np.ones(rows)), logits.copy()
+        still[:, trainer.OUTPUT_FORWARD] += 2.0
+        self.assertTrue((rl.Heads(still, 0.0, np.ones(rows)).view_kl(plain) == 0.0).all())
+        still[:, trainer.OUTPUT_PITCH] += 2.0
+        self.assertTrue((rl.Heads(still, 0.0, np.ones(rows)).view_kl(plain) > 0.0).all())
+
     def test_rates_follow_the_policy_epochs_and_leave_their_kl_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

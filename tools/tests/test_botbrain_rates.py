@@ -847,6 +847,39 @@ class FitTest(unittest.TestCase):
         np.testing.assert_allclose(results['policy'][1], [np.nan, np.nan, 0.5 * 32, 0.5 * 32, 1 / 9, 0.5])
         self.assertTrue(all(len(line) < 140 for line in lines))
 
+    def test_a_view_that_looks_turned_is_neither_fitted_nor_reported(self):
+        """Looks mark the view of the decisions they steer as not the policy's. With all parts fitted, its own turns
+        count alone, in the corrections and in the report, while the keys of every decision count."""
+        steered = np.arange(1200) % 3 > 0
+        features = feature_rows(1200, forward=1)
+        records = bot_records(features)
+        records['overruled'][steered] = rl.PART_VIEW
+        values = np.zeros((1200, trainer.OUTPUT_COUNT), np.float32)
+        for head in (trainer.OUTPUT_YAW, trainer.OUTPUT_PITCH):
+            values[steered, head + trainer.RATE_ZERO_BIN] = 9.0
+        values[steered, trainer.OUTPUT_FORWARD + 1] = 2.0
+        table = empty_rates(yaw=[(cell('yaw', rates.QUIET, RESTING, hold_bin()), all_speeds(0.05, 0.9, 0.05))],
+                            pitch=[(cell('pitch', rates.QUIET, 2, 0), [0.0, 0.1, 0.8, 0.1, 0.0])],
+                            forward=[(key_cells('forward', rates.QUIET, 2, hold_bin(), 0), [0.0, 0.1, 0.9])])
+        play, own = rates.Play(records), rates.Play(records[~steered])
+        added = rates.corrections(values, play, table, 1000.0, log=lambda _: None)
+        self.assertFalse(added[steered, :trainer.OUTPUT_FORWARD].any())
+        alone = rates.corrections(values[~steered], own, table, 1000.0, log=lambda _: None)
+        np.testing.assert_array_equal(added[~steered, :trainer.OUTPUT_FORWARD], alone[:, :trainer.OUTPUT_FORWARD])
+        self.assertTrue(alone[:, trainer.OUTPUT_YAW:trainer.OUTPUT_FORWARD].any(axis=1).all())
+        self.assertTrue(added[:, trainer.OUTPUT_FORWARD:trainer.OUTPUT_SIDE].any(axis=1).all())
+        self.assertFalse(rates.training_weights(play)['view'][steered].any())
+
+        def told(play, values):
+            table_of, _, _ = rates.report([('policy', values)], play, table, lambda _: None)['policy']
+            return dict(zip((measure.label for measure in rates.MEASURES), table_of[:, rates.QUIET]))
+
+        both, mine = told(play, values), told(own, values[~steered])
+        for label in ('start turning', 'start pitching'):
+            self.assertAlmostEqual(both[label], mine[label])
+            self.assertGreater(both[label], 20.0)
+        self.assertGreater(both['let go of forward'], 1.3 * mine['let go of forward'])
+
     def test_report_tells_turns_and_keys_in_vain(self):
         yaw = np.repeat([0.0, 40.0, -200.0], 300)
         features = feature_rows(900, yaw=yaw, forward=1)

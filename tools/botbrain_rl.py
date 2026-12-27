@@ -318,6 +318,15 @@ class Heads:
         parts, gradient = self.kl_by_part(reference)
         return sum(parts.values()), gradient
 
+    def view_kl(self, reference):
+        """The part of kl that is the view's."""
+        total = np.zeros(len(self.values))
+        for _, start, size, group in self.CATEGORICAL:
+            if group == 'view':
+                own = log_softmax(self.values[:, start:start + size])
+                total += (np.exp(own) * (own - log_softmax(reference.values[:, start:start + size]))).sum(axis=1)
+        return total
+
     def penalty(self, reference, weight, held=None, key_weight=0.0):
         """The KL that the weight goes with, that of the movement keys of the
         decisions held, which goes with key_weight instead, and the gradient
@@ -742,6 +751,7 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
     for epoch in range(args.epochs):
         order = rng.permutation(len(records))
         sums = {'surrogate': 0.0, 'kl': 0.0, 'clipped': 0.0, 'keys': 0.0}
+        views = np.zeros(2)  # The view's KL where the policy turned it, and where a rule or looks did.
         for start in range(0, len(order), args.batch):
             index = np.sort(order[start:start + args.batch])
             batch = records[index]
@@ -774,6 +784,9 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
                                                     0.0 if fights is None else args.key_weight)
             sums['kl'] += float(kl.sum())
             sums['keys'] += float(key_kl.sum())
+            if epoch == args.epochs - 1:
+                view_kl = heads.view_kl(reference_heads)
+                views += view_kl[batch_mask['view']].sum(), view_kl[~batch_mask['view']].sum()
             gradient += kl_gradient
             gradient *= heads.scale / len(index)
             optimizer.update(policy.backward(activations, gradient.astype(np.float32)), args.max_norm)
@@ -784,6 +797,13 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
             log(f'  keys in fights: kl to the key reference {sums["keys"] / max(fights[0].sum(), 1):.4f} in '
                 f'{fights[0].mean():.3f} of decisions')
         mean_kl = sums['kl'] / count
+        if epoch == args.epochs - 1:
+            # What the weight goes by is all of it. Looks that steer keep the view from moving away, so the same KL then
+            # stands for keys that moved farther.
+            turned = mask['view'].sum()
+            own, others = views / np.maximum((turned, count - turned), 1)
+            log(f'  of it the view {own:.4f} where the policy turned it and {others:.4f} where it did not; keys and '
+                f'buttons {mean_kl - views.sum() / count:.4f}')
 
     fit_values(value, standardize, features, returns, args.value_epochs, args.batch, args.value_rate, rng, log)
 

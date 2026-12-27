@@ -965,10 +965,18 @@ class IntentTest(unittest.TestCase):
                             trainer.Standardizer(np.zeros(trainer.FEATURE_COUNT), np.ones(trainer.FEATURE_COUNT)), file)
         output = io.StringIO()
         with redirect_stdout(output):
-            intent.main(['train', '--output', str(model), '--professionals', str(self.directory), '--rounds', '1',
-                         '--bots', str(self.directory),
-                         '--hidden', '8', '--epochs', '1', '--tracks', '5', '--hand-steps', '20'])
+            with mock.patch.object(intent, 'fit_leaving', wraps=intent.fit_leaving) as leavings:
+                intent.main(['train', '--output', str(model), '--professionals', str(self.directory), '--rounds', '1',
+                             '--bots', str(self.directory),
+                             '--hidden', '8', '--epochs', '1', '--tracks', '5', '--hand-steps', '20'])
             learned = intent.read_intent(model)
+            # What is written are the looks whose leaving was learned again at the end, by people's own views alone.
+            (again_from, groups), _ = leavings.call_args
+            self.assertEqual((leavings.call_count, len(groups)), (1, 1))
+            for weights, same in zip(again_from.network.weights, learned.looker.network.weights):
+                np.testing.assert_array_equal(weights, same)
+            before, after = intent.fit_leaving(again_from, groups)
+            self.assertAlmostEqual(before, after, places=5)
             # All that docs/bot-brain.md says of the hand was measured with this height.
             self.assertEqual(learned.settings.near_pitch, 10.0)
             handed = self.directory / 'handed.bbintent'
@@ -976,6 +984,13 @@ class IntentTest(unittest.TestCase):
                          '--hand-steps', '20', '--seed', '2', str(self.directory)])
             again = self.directory / 'again.bbintent'
             intent.main(['leaving', '--model', str(model), '--output', str(again), '--public', str(self.directory)])
+            # Told apart by their style, as the network is told whose looks it is to draw.
+            with mock.patch.object(intent, 'look_rows', wraps=intent.look_rows) as reads:
+                intent.main(['leaving', '--model', str(model), '--output', str(self.directory / 'both.bbintent'),
+                             '--professionals', str(self.directory / '0.bbtrain'), '--public',
+                             str(self.directory / '1.bbtrain'), str(self.directory / '2.bbtrain')])
+            self.assertEqual([(len(call.args[0]), call.args[1], call.args[2]) for call in reads.call_args_list],
+                             [(1, 0.0, intent.STAY_SHARES[0]), (2, 1.0, intent.STAY_SHARES[1])])
             intent.main(['labels', str(self.directory)])
             intent.main(['evaluate', '--model', str(model), str(self.directory)])
             with mock.patch.object(intent, 'replay', wraps=intent.replay) as replays:

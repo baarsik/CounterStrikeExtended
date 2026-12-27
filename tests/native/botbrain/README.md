@@ -169,6 +169,7 @@ Made-up hands that turn by one thing they are told check what the bot tells a ha
 height, also when decisions come late, the size of a turn and the time left for it, its own last turn and how long
 it rested, and that a look left while the view turns goes to the right place. Once an enemy is in sight or the
 host turned the view, nothing is left of the hand's speed within the decision.
+A recorded bot is neither charged nor paid for a view that looks turned, and is as before for its own.
 It checks
 that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
 or less likely and by how much, that a bot whose model prefers fast turns, as the shipped policy
