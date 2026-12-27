@@ -60,8 +60,9 @@ void PrintStartupNotes();
 void ShutdownBackend();
 void BeginBackendFrame(int width, int height);
 // Returns once the previous frame is presented, so the game is never more than one frame ahead. With VSync, or to
-// wait on purpose, it returns once this frame is presented.
-void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait = false);
+// wait on purpose, it returns once this frame is presented. With limitToRefreshRate, a frame that comes sooner than the
+// display can show it may be drawn without reaching the window; leave it off for an image that must be seen.
+void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait = false, bool limitToRefreshRate = false);
 void FlushBackend(bool resolveIfAvailable = false);
 // Waits until everything that was flushed has been drawn.
 void WaitForBackend();

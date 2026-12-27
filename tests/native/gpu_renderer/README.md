@@ -87,6 +87,11 @@ drawable pool. With VSync on, presentation waits for the next drawable as before
 The session fixture checks that an uncapped window presents through the nonblocking
 acquisition, that helper requests the layer answers with no drawable count as drawable
 misses, and that VSync returns to the waiting one.
+Without VSync, the game loop's frames also ask for no drawable when they come sooner than the window's
+display can show them. Such a frame is drawn and retained, but counts neither as a drawable miss nor
+as an unready drawable. A frame that finds no drawable ready leaves its turn to the next one.
+`metal-session-present-limit` states that its hidden window can present, so it needs neither the
+screen nor the keyboard.
 `<driver>-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
 
 ## Running the fixtures
@@ -133,6 +138,7 @@ OpenGL is checked separately in the game.
 | `<driver>-session-device` | Actual render/readback, resident upload reuse, exact mesh/immediate color/scroll/detail/fog/blend/wire output, indexed offsets, adjacent draw coalescing with uniform/texture/scissor barriers and transparent order, texture versions, palette enable, incomplete textures, sampler min/mag, explicit four-tap border anisotropy, clears, viewport mapping, failure retirement, scene submission before drawable acquisition, subimage patches with pending and same-segment isolation, cache recency, allocation-failure recovery and the per-submission streaming chunk limit |
 | `<driver>-session-presentation` | Presentation through the real window: hidden and resized windows, retained images, VSync changes and submission order |
 | `metal-session-layer-presentation`, `metal-swapchain-missing-drawable` | CAMetalLayer drawables, prefetching and stale AppKit window state |
+| `metal-session-present-limit` | Without VSync, a frame that comes too soon for the display asks for no drawable and stays readable; a frame outside the limit is presented |
 | `renderer-shader-catalog`, `<driver>-shader-catalog` | Embedded shader code against the catalog, and creation of every shader on the device |
 | `renderer-memory-pressure-monitor` | The system memory-pressure notification of the current platform |
 | `<driver>-driver-nearest-anisotropy` | Nearest filters stay nearest with anisotropy 16 |
@@ -151,6 +157,7 @@ OpenGL is checked separately in the game.
 | `<driver>-renderer-backend-device-mode` | Actual SDL_GPU device creation enables validation only in Debug, independently of NDEBUG |
 | `<driver>-renderer-backend-startup` | Startup failures are reported and leave nothing behind, the first frame is drawn, read back and presented, and a later start works |
 | `<driver>-renderer-backend-pacing` | Drawing happens on the render thread, at most one earlier frame or view is unfinished when the caller goes on, and VSync or a requested wait covers the caller's own frame |
+| `<driver>-renderer-backend-present-limit` | Metal game frames keep to the display's refresh rate without being reported as paused, and other frames ignore it; other drivers have no limit |
 | `<driver>-renderer-backend-inline-*` | The `renderer-backend` cases above without the render thread, as `-norenderthread` runs the game |
 | `renderer-window-startup` | The engine's own window and renderer startup: flags, saved choices, fallback order, messages and one remaining window |
 | `renderer-window-switches` | `-norenderthread` and `-nomsaa` reach the renderer; needs no device and shows no window |

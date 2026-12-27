@@ -62,7 +62,7 @@ cvar_t scr_printspeed = { const_cast<char*>( "scr_printspeed" ), const_cast<char
 qboolean V_CheckGamma();
 void V_UpdatePalette();
 void GL_BeginRendering( int* x, int* y, int* width, int* height );
-void GL_EndRendering();
+void GL_EndRendering( bool limitToRefreshRate = false );
 void GL_Bind( int texture );
 void Con_DrawNotify();
 void Sbar_Draw();
@@ -295,7 +295,7 @@ void SCR_CalcRefdef()
 	scr_vrect = r_refdef.vrect;
 }
 
-void SCR_UpdateScreen()
+static void UpdateScreen( bool limitToRefreshRate )
 {
 	constexpr double LEVEL_CHANGE_TIMEOUT = 120.0;
 	constexpr int TILE_CLEAR_WIDTH = 320;
@@ -391,9 +391,22 @@ void SCR_UpdateScreen()
 	GLFinishHud();
 	if ( g_modfuncs.m_pfnFrameRender2 )
 		g_modfuncs.m_pfnFrameRender2();
-	GL_EndRendering();
+	GL_EndRendering( limitToRefreshRate );
 	g_LastScreenUpdateTime = static_cast<float>( currentTime );
 	recursionGuard = false;
+}
+
+// Draws an image that must be seen, such as a loading screen before a long wait.
+void SCR_UpdateScreen()
+{
+	UpdateScreen( false );
+}
+
+// Draws one of the game loop's frames. Without VSync, one that comes sooner than the display can show it may not be
+// shown.
+void SCR_UpdateGameFrame()
+{
+	UpdateScreen( true );
 }
 
 void SCR_SizeUp_f()

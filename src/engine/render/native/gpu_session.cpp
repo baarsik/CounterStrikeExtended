@@ -7,6 +7,7 @@
 #include "gpu_blit.h"
 #include "gpu_shader_catalog.h"
 #include "memory_pressure.h"
+#include "present_rate_limit.h"
 #include "presentation_surface.h"
 #include "render_thread.h"
 #include <SDL3/SDL.h>
@@ -410,6 +411,7 @@ struct GpuSession::Impl {
     bool requestedVsync = true;
     SDL_GPUPresentMode presentMode = SDL_GPU_PRESENTMODE_VSYNC;
     std::unique_ptr<PresentationSurface> surface;
+    PresentRateLimit presentRateLimit;
     // Helper-thread drawable misses already added to the cumulative drawable miss counter.
     std::uint64_t countedHelperMisses = 0;
     PresentationStatus presentation;
@@ -2537,6 +2539,7 @@ bool GpuSession::DescribePresentation(bool vsync, bool preserveAspect, Presentat
     const bool nativeCanPresent = visibility.known && visibility.visible && !visibility.minimized &&
         visibility.unoccluded;
     request.windowCanPresent = !request.sdlNonpresenting || nativeCanPresent;
+    request.refreshRate = state.surface->RefreshRateLimit();
     if (!SDL_GetWindowSizeInPixels(state.window, &request.drawableWidth, &request.drawableHeight)) {
         return DeviceFailure(error, "Query GPU drawable size");
     }
@@ -2568,6 +2571,7 @@ bool GpuSession::Present(const PresentationRequest& request, std::string& error)
     auto& presentation = state.presentation;
     presentation.attempted = false;
     presentation.zeroSizedDrawable = false;
+    presentation.rateLimited = false;
     presentation.drawableWaitMs = 0;
     presentation.sdlNonpresenting = request.sdlNonpresenting;
     presentation.nativeKnown = request.nativeKnown;
@@ -2689,7 +2693,10 @@ bool GpuSession::Present(const PresentationRequest& request, std::string& error)
         return false;
     }
     const auto previousDrawableWait = state.counters.drawableWaitMs;
-    if (windowCanPresent) {
+    const bool limitRate = windowCanPresent && request.limitToRefreshRate && !PacedByDisplay(request);
+    const double presentSeconds = std::chrono::duration<double>(Impl::Clock::now().time_since_epoch()).count();
+    presentation.rateLimited = limitRate && !state.presentRateLimit.IsDue(presentSeconds, request.refreshRate);
+    if (windowCanPresent && !presentation.rateLimited) {
         // This short command buffer owns only drawable work. It uses no stream slot or fence,
         // and queue order runs it after the scene submitted above.
         auto* command = SDL_AcquireGPUCommandBuffer(state.device);
@@ -2750,6 +2757,9 @@ bool GpuSession::Present(const PresentationRequest& request, std::string& error)
             }
         }
         if (swapchain) {
+            if (limitRate) {
+                state.presentRateLimit.CountShown(presentSeconds, request.refreshRate);
+            }
             SDL_GPUBlitInfo info{};
             info.source.texture = presentResolve ? state.color : state.presented;
             info.source.w = width;

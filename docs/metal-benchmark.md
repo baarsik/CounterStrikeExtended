@@ -113,6 +113,14 @@ drawable only when one is ready, so the value stays small. With the render threa
 The CPU timings in the `CSE_GPU_FRAME_STATS` file also come from the render thread and
 overlap the main thread's phases. Do not add them to the columns of the frame log.
 
+## Frames shown without VSync
+
+With VSync off, the game draws every frame but shows no more than the display's refresh rate; see
+[Graphics renderers](building.md#graphics-renderers). A frame that is not shown needs no drawable and
+no final copy to it. Builds without this limit do that work for every frame that finds a drawable
+ready, so their frame times are not directly comparable. Compare builds on the same display and
+refresh rate.
+
 ## Capped real-time runs
 
 `gg`, `timedemo` and `host_framerate` bypass `fps_max`, so a measurement of

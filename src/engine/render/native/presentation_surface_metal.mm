@@ -29,6 +29,13 @@ public:
         return visibility;
     }
 
+    float RefreshRateLimit() const override {
+        // When a window presents far more frames than its display shows, macOS delivers input to the application late.
+        // Wheel events took 10 to 60 ms and at worst more than 150 ms, instead of about 3 ms.
+        const auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
+        return mode ? mode->refresh_rate : 0.0f;
+    }
+
     std::uint64_t ConsecutiveMisses() const override {
         return source_.ConsecutiveMisses();
     }

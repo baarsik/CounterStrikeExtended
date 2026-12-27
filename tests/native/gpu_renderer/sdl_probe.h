@@ -36,6 +36,8 @@ struct PresentationProbe {
     bool mismatch = false;
     bool zeroWindowPixels = false;
     bool noSwapchainTexture = false;
+    // Model a prefetched drawable that is not ready yet.
+    bool prefetchNotReady = false;
     // Report the window hidden and occluded, as SDL does after a missed window notification.
     bool staleWindowFlags = false;
     unsigned allocationsUntilFailure = 0;

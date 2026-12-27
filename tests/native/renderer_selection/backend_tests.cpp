@@ -26,6 +26,7 @@
 
 namespace {
 std::string consoleText;
+std::string debugText;
 
 std::string FormatMessageText(const char* format, va_list arguments) {
     std::array<char, 1024> text{};
@@ -49,7 +50,11 @@ void Con_Printf(const char* format, ...) {
     va_end(arguments);
 }
 
-void Con_DPrintf(const char*, ...) {
+void Con_DPrintf(const char* format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    debugText += FormatMessageText(format, arguments);
+    va_end(arguments);
 }
 
 namespace {
@@ -65,6 +70,9 @@ std::atomic<StartupFault> startupFault{StartupFault::None};
 std::atomic<bool> slowPasses{false};
 std::atomic<unsigned> finishedPasses{0};
 std::atomic<std::thread::id> passThread;
+std::atomic<unsigned> prefetchedAcquisitions{0};
+// Reports the window presentable, whatever covers it, on a display so slow that every later frame comes too soon.
+bool slowDisplay = false;
 // Every case runs with the render thread and, given a last argument "inline", without it.
 bool threaded = true;
 
@@ -106,6 +114,7 @@ extern "C" bool SDLCALL SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuff
 
 extern "C" bool SDLCALL SDL_AcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* command, SDL_Window* window,
     SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
+    ++prefetchedAcquisitions;
     if (startupFault == StartupFault::Acquire) {
         return SDL_SetError("fixture swapchain failure");
     }
@@ -130,6 +139,25 @@ extern "C" void SDLCALL SDL_EndGPURenderPass(SDL_GPURenderPass* pass) {
     cse::render::fixture::Original<decltype(&SDL_EndGPURenderPass)>("SDL_EndGPURenderPass")(pass);
     passThread = std::this_thread::get_id();
     ++finishedPasses;
+}
+
+extern "C" SDL_WindowFlags SDLCALL SDL_GetWindowFlags(SDL_Window* window) {
+    const auto flags = cse::render::fixture::Original<decltype(&SDL_GetWindowFlags)>("SDL_GetWindowFlags")(window);
+    constexpr SDL_WindowFlags kNonpresenting = SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+    return slowDisplay ? flags & ~kNonpresenting : flags;
+}
+
+extern "C" const SDL_DisplayMode* SDLCALL SDL_GetCurrentDisplayMode(SDL_DisplayID display) {
+    const auto* mode = cse::render::fixture::Original<decltype(&SDL_GetCurrentDisplayMode)>(
+        "SDL_GetCurrentDisplayMode")(display);
+    if (!slowDisplay || !mode) {
+        return mode;
+    }
+    constexpr float kSlowRefreshRate = 0.01f;
+    static SDL_DisplayMode slowMode;
+    slowMode = *mode;
+    slowMode.refresh_rate = kSlowRefreshRate;
+    return &slowMode;
 }
 
 void CheckNoBackend() {
@@ -284,6 +312,43 @@ void Pacing() {
     slowPasses = false;
 }
 
+// Without VSync, Metal shows game frames no faster than the display does. Other frames always reach the window.
+void PresentLimit() {
+    using namespace cse::render;
+    constexpr int kFrameDimension = 32;
+    constexpr int kPixelPosition = 8;
+    constexpr unsigned kComponents = 4;
+    if (ActiveBackend() != Backend::Metal) {
+        return;
+    }
+    const auto present = [](float green, bool limitToRefreshRate) {
+        BeginBackendFrame(kFrameDimension, kFrameDimension);
+        CseRenderClearColor(0, green, 0, 1);
+        CseRenderClear(GL_COLOR_BUFFER_BIT);
+        const unsigned before = prefetchedAcquisitions;
+        PresentBackendFrame(false, false, true, limitToRefreshRate);
+        return prefetchedAcquisitions - before;
+    };
+    slowDisplay = true;
+    // Frames ask for a drawable until two were shown, by which the schedule can lag after a pause.
+    constexpr int kPresentations = 200;
+    constexpr Uint32 kPollMilliseconds = 10;
+    int requests = 0;
+    while (requests < kPresentations && present(0, true) == 1) {
+        ++requests;
+        SDL_Delay(kPollMilliseconds);
+    }
+    CHECK(requests >= 2 && requests < kPresentations);
+    CHECK(present(1, true) == 0);
+    // Screenshots still show the latest frame, and skipping one is not a pause.
+    std::array<unsigned char, kComponents> pixel{};
+    CHECK(BackendReadPixels(true, kPixelPosition, kPixelPosition, 1, 1, kComponents, 1, pixel.data()));
+    CHECK((pixel == std::array<unsigned char, kComponents>{{0, 255, 0, 255}}));
+    CHECK(debugText.find("paused") == std::string::npos);
+    CHECK(present(0, false) == 1);
+    slowDisplay = false;
+}
+
 void LargeTexturePrecache() {
     using namespace cse::render;
     constexpr GLsizei kPrecacheDimension = 1024;
@@ -380,6 +445,14 @@ int main(int argc, char** argv) {
         SDL_DestroyWindow(window);
         SDL_Quit();
         std::cout << "render thread use and frame pacing passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "present-limit") {
+        PresentLimit();
+        ShutdownBackend();
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        std::cout << "presentation limit passed\n";
         return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "large-precache") {

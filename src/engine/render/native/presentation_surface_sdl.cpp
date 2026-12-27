@@ -45,6 +45,10 @@ public:
         return visibility;
     }
 
+    float RefreshRateLimit() const override {
+        return 0.0f;
+    }
+
     std::uint64_t ConsecutiveMisses() const override {
         return 0;
     }

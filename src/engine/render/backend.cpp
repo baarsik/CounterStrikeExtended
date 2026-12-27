@@ -205,6 +205,10 @@ void ResetPresentationReports() {
 
 // Report changes in whether frames reach the window, so a frozen picture names its cause in the console.
 void ReportPresentation(const PresentationStatus& status) {
+    if (status.rateLimited) {
+        // The window can show frames; this one only came too soon.
+        return;
+    }
     // A single miss is normal while a window changes size or Space; a run of them is not.
     constexpr std::uint64_t kReportedDrawableMisses = 3;
     // SDL applies the window system's notifications at its next event pump, so the two briefly disagree
@@ -291,12 +295,13 @@ void CollectPresentations() {
     }
 }
 
-bool PresentFrame(bool vsync, bool preserveAspect, bool wait) {
+bool PresentFrame(bool vsync, bool preserveAspect, bool wait, bool limitToRefreshRate) {
     PresentationRequest request;
     if (!Submit(SceneOutput::Resolved) ||
         !session->DescribePresentation(vsync, preserveAspect, request, failure)) {
         return false;
     }
+    request.limitToRefreshRate = limitToRefreshRate;
     if (session->NeedsPresentMode(request)) {
         renderThread->Drain();
         if (!Healthy() || !session->SelectPresentMode(request, failure)) {
@@ -359,7 +364,7 @@ bool RenderProbeFrame() {
     // A hidden window skips the request on purpose and passes.
     constexpr unsigned kPresentAttempts = 3;
     for (unsigned attempt = 0; attempt < kPresentAttempts; ++attempt) {
-        if (!PresentFrame(false, true, true)) {
+        if (!PresentFrame(false, true, true, false)) {
             return false;
         }
         if (!lastPresentation.attempted || lastPresentation.consecutiveDrawableMisses == 0) {
@@ -625,12 +630,13 @@ void FlushBackendView() {
 #endif
 }
 
-void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait) {
+void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait, bool limitToRefreshRate) {
 #if defined(CSE_ENABLE_GPU_RENDERER)
     if (UsingGpu()) {
-        Require(PresentFrame(vsync, preserveAspect, wait));
+        Require(PresentFrame(vsync, preserveAspect, wait, limitToRefreshRate));
     }
 #else
+    (void)limitToRefreshRate;
     (void)vsync;
     (void)preserveAspect;
     (void)wait;
