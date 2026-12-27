@@ -2192,6 +2192,73 @@ void TestTurnGlide() {
     CHECK(Near(glide.Advance(Part).yaw, Fast));
 }
 
+// A decision of known mean rates turns the view by just as much, its speed going from the one it had to the one asked
+// for without a jump.
+void TestTurnGlideFollows() {
+    constexpr float Slow = 100.0f;
+    constexpr float Fast = 300.0f;
+    constexpr float Between = 150.0f;
+    constexpr int Parts = 100;
+    constexpr float Part = DecisionSeconds / static_cast<float>(Parts);
+    constexpr float LargestStep = 15.0f;
+    TurnGlide glide;
+    float last = 0.0f;
+    const auto turned = [&](const TurnRates &mean, const TurnRates &end) {
+        glide.Follow(mean, end);
+        float yaw = 0.0f;
+        for (int part = 0; part < Parts; part++) {
+            const TurnRates rates = glide.Advance(Part);
+            CHECK(std::fabs(rates.yaw - last) < LargestStep && rates.yaw >= 0.0f);
+            last = rates.yaw;
+            yaw += rates.yaw * Part;
+        }
+
+        return yaw / DecisionSeconds;
+    };
+    constexpr float Precision = 0.1f;
+    // From rest, faster, and to rest again.
+    CHECK(std::fabs(turned({ Slow, 0.0f }, { Between, 0.0f }) - Slow) < Precision);
+    CHECK(std::fabs(last - Between) < LargestStep && Near(glide.Speed().yaw, Between));
+    CHECK(std::fabs(turned({ Fast, 0.0f }, { Between, 0.0f }) - Fast) < Precision);
+    CHECK(std::fabs(turned({ Slow, 0.0f }, {}) - Slow) < Precision);
+    // One command for the whole decision turns by the mean, and none after it by more than the end's speed.
+    glide.Follow({ Slow, -Slow }, { Between, 0.0f });
+    CHECK(Near(glide.Advance(DecisionSeconds).pitch, -Slow));
+    CHECK(Near(glide.Advance(DecisionSeconds).yaw, Between));
+    // A decision that comes early and has the view rest does not turn it back.
+    glide.Reset();
+    glide.Follow({ Slow, 0.0f }, {});
+    last = glide.Advance(0.96f * DecisionSeconds).yaw;
+    glide.Follow({}, {});
+    for (int part = 0; part < Parts; part++) {
+        CHECK(glide.Advance(Part).yaw >= 0.0f);
+    }
+
+    // The policy's turns glide on from the speed within such a decision.
+    glide.Reset();
+    glide.Follow({ Slow, 0.0f }, {});
+    glide.Advance(0.5f * DecisionSeconds);
+    glide.Start({ 0.0f, 0.0f }, true);
+    CHECK(std::fabs(glide.Advance(Part).yaw - 1.5f * Slow) < LargestStep);
+    // What such a decision turned faster than evenly is over once the policy turns the view, or something else did.
+    glide.Reset();
+    glide.Follow({ Slow, -Slow }, {});
+    glide.Advance(Part);
+    glide.Start({ Fast, Fast }, false);
+    for (int part = 0; part < Parts; part++) {
+        const TurnRates rates = glide.Advance(Part);
+        CHECK(Near(rates.yaw, Fast) && Near(rates.pitch, Fast));
+    }
+
+    glide.Follow({ Slow, -Slow }, { Between, -Between });
+    glide.Advance(Part);
+    glide.Reset();
+    for (int part = 0; part < Parts; part++) {
+        const TurnRates rates = glide.Advance(Part);
+        CHECK(Near(rates.yaw, Between) && Near(rates.pitch, -Between));
+    }
+}
+
 enum class GlideCase { Quiet, EnemyInSight, ViewReplaced, MovementReplaced, Forgotten, Paused };
 
 // How many commands between decisions turn a bot at another speed than the command before.
@@ -3439,7 +3506,83 @@ struct LookPlan {
     float turnSeconds = LookTurnSeconds;
     // The input that has to be 1 for a look to be left, or NoInput.
     int leaveInput = NoInput;
+    // Whether the file has this hand.
+    bool hand = false;
+    IntentHand rates;
+    LookUse use;
 };
+
+constexpr int HandRateBin = RateZeroBin + 6;
+
+// The inputs that hold the tanh of the way over 8 and over 50 degrees.
+constexpr std::size_t MiddleWay = 1;
+constexpr std::size_t LongWay = 2;
+
+// How a SteadyHand turns, and the input of the way below which it rests.
+struct Steadiness {
+    int rateBin = HandRateBin;
+    std::size_t way = MiddleWay;
+    float restsWithin = 0.5f;
+};
+
+// A hand that turns to the side, up and down at the rates of a bin toward a look that is farther off than some
+// degrees, 4.4 unless told otherwise, and else holds still.
+IntentHand SteadyHand(const Steadiness &how = {}) {
+    constexpr float Steep = 4000.0f;
+    const int leftBin = how.rateBin;
+    const int rightBin = 2 * RateZeroBin - how.rateBin;
+    IntentHand hand;
+    for (std::size_t axis = 0; axis < hand.size(); axis++) {
+        const std::size_t inputs = static_cast<std::size_t>(HandInputCount) + axis * RateBinCount;
+        std::vector<float> odds(RateBinCount, -Steep);
+        odds[static_cast<std::size_t>(leftBin)] = 0.0f;
+        odds[static_cast<std::size_t>(rightBin)] = 0.0f;
+        odds[RateZeroBin] = Steep * how.restsWithin;
+        hand[axis] = ConstantNetwork(inputs, odds);
+        const std::size_t way = axis * HandWayScales + how.way;
+        hand[axis].layers[0].weights[static_cast<std::size_t>(leftBin) * inputs + way] = Steep;
+        hand[axis].layers[0].weights[static_cast<std::size_t>(rightBin) * inputs + way] = -Steep;
+    }
+
+    return hand;
+}
+
+constexpr float RunSpeed = 250.0f;
+
+// What a hand is told, as inputs of its networks.
+constexpr int HandLastYawInput = 2 * HandWayScales;
+constexpr int HandTurnsInput = 2 * HandWayScales + 2 * HandPastRates + 2;
+constexpr int HandUntilInput = HandTurnsInput + 1;
+constexpr int HandSizeInput = HandTurnsInput + 4;
+constexpr int HandSpeedInput = HandSizeInput + 1;
+constexpr int HandForwardInput = HandSpeedInput + 1;
+constexpr int HandLeftInput = HandForwardInput + 1;
+// The logarithm of 1 and the seconds without yaw.
+constexpr int HandYawRestInput = HandLeftInput + 4;
+constexpr int HandBusyInput = HandInputCount - 2 * HandBusySpans;
+
+// The size of a turn as a hand is told it.
+float ToldSize(float degrees) {
+    constexpr float SizeScale = 5.0f;
+    return std::log1p(degrees) / SizeScale;
+}
+
+enum class Turns { Above, Below };
+
+// A hand that turns to the left at the rates of a bin while this input is above, or below, some limit, and else
+// holds still.
+IntentHand TellingHand(int input, float limit, Turns turns = Turns::Above, int rateBin = HandRateBin) {
+    constexpr float Steep = 10000.0f;
+    const float slope = turns == Turns::Above ? Steep : -Steep;
+    std::vector<float> odds(RateBinCount, -10.0f * Steep);
+    odds[RateZeroBin] = 0.0f;
+    IntentHand hand;
+    hand[1] = ConstantNetwork(HandInputCount + RateBinCount, odds);
+    odds[static_cast<std::size_t>(rateBin)] = -slope * limit;
+    hand[0] = ConstantNetwork(HandInputCount, odds);
+    hand[0].layers[0].weights[static_cast<std::size_t>(rateBin * HandInputCount + input)] = slope;
+    return hand;
+}
 
 // Looks that all go as plan says, left by this chance a second (its logarithm).
 bb_looks *CreateLooks(float leave, const LookPlan &plan = {}) {
@@ -3457,7 +3600,8 @@ bb_looks *CreateLooks(float leave, const LookPlan &plan = {}) {
     IntentTurnLaw law(3 + LookTurnBinCount - 1, 0.0f);
     law[2] = std::log(plan.turnSeconds);
     const std::vector<std::uint8_t> file =
-        IntentFile(law, looker, ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f)));
+        IntentFile(law, looker, ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f)), plan.use,
+            plan.hand ? IntentFileVersion : FirstUseFileVersion, plan.rates);
     bb_looks *looks = nullptr;
     CHECK(bb_looks_create(file.data(), static_cast<std::uint32_t>(file.size()), &looks) == BB_OK);
     return looks;
@@ -3640,7 +3784,154 @@ void TestLooksOff(const std::string &directory) {
         CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_REIN, seed, path, 0, Always) == fights);
         CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_STEER, seed, path, 0, Always) == fights);
     }
+}
 
+// A hand turns the view only where looks steer it: otherwise bots play to the last bit as with a file without one.
+void TestHandOnlySteers(const std::string &directory) {
+    constexpr float Often = 1.0f;
+    LookPlan withHand;
+    withHand.hand = true;
+    withHand.rates = SteadyHand();
+    LookStage stage;
+    stage.looks = CreateLooks(Often);
+    bb_looks *hand = CreateLooks(Often, withHand);
+    const std::string path = directory + "/features_hand.bbroll";
+    for (const std::uint32_t mode : { BB_LOOKS_OFF, BB_LOOKS_REIN, BB_LOOKS_STEER }) {
+        const bool same = PlayWithLooks(stage, stage.looks, mode, 1, path, 200, 400)
+            == PlayWithLooks(stage, hand, mode, 1, path, 200, 400);
+        CHECK(same == (mode != BB_LOOKS_STEER));
+    }
+
+    bb_looks_destroy(hand);
+}
+
+// A hand's turn goes to the look at the rates drawn, to the degree and without a jump of the view's speed, and rests
+// there. After a fight, or once the host turned the view, it begins anew.
+void TestHandSteers() {
+    constexpr int Commands = 1500;
+    constexpr float LogRate = -1.0f;
+    // In a command of 10 ms: a single decision's turn goes from rest to one and a half times its rate in 16 ms.
+    constexpr float StepShare = 1.4f;
+    constexpr float RestsWithin = 6.0f;
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(HandRateBin, low, high);
+    LookPlan plan;
+    plan.hand = true;
+    plan.rates = SteadyHand();
+    LookStage stage;
+    stage.looks = CreateLooks(LogRate, plan);
+    for (const std::uint32_t seed : { 1u, 2u, 3u }) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        float last = 0.0f;
+        float turned = 0.0f;
+        int turns = 0;
+        int rests = 0;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            CHECK(bot.yawSpeed >= -0.1f && bot.yawSpeed <= 1.5f * high + 0.1f);
+            CHECK(std::fabs(bot.yawSpeed - last) <= StepShare * high);
+            turned += bot.yawSpeed * LookingBot::CommandSeconds;
+            const bool still = bot.yawSpeed == 0.0f && bot.pitchSpeed == 0.0f;
+            rests += still ? 1 : 0;
+            if (still && turned > 0.0f) {
+                // Looks are 90 to 100 degrees apart, from where the view rests.
+                const float together = std::ceil(turned / (100.0f + RestsWithin));
+                CHECK(turned > together * (90.0f - RestsWithin));
+                turned = 0.0f;
+                turns++;
+            }
+
+            last = bot.yawSpeed;
+        }
+
+        CHECK(turns >= 2 && rests > Commands / 4);
+        // The host's view is where the bot looks on from.
+        constexpr int SomeTurns = 1000;
+        for (int index = 0; index < SomeTurns && bot.yawSpeed < low; index++) {
+            bot.Command();
+        }
+
+        CHECK(bot.yawSpeed >= low);
+        bot.players[0].view_angles = {};
+        bb_bot_overrule(bot.bot, BB_PART_VIEW);
+        // The decision under way goes on, but not the turn it was part of.
+        constexpr int DecisionCommands = 4;
+        for (int index = 0; index < 3 * DecisionCommands; index++) {
+            bot.Command();
+            CHECK(index < DecisionCommands || (bot.yawSpeed == 0.0f && bot.pitchSpeed == 0.0f));
+        }
+    }
+}
+
+// A hand is told of the bot's speed, whether a turn should still go on, and how busy the hand was while the policy
+// turned the view, but not of an earlier life.
+void TestHandIsTold() {
+    constexpr int SomeCommands = 20;
+    const auto turnsIn = [](LookingBot &bot, int commands) {
+        int turning = 0;
+        for (int index = 0; index < commands; index++) {
+            bot.Command();
+            turning += bot.yawSpeed > 0.0f ? 1 : 0;
+        }
+
+        return turning;
+    };
+    LookPlan plan;
+    plan.hand = true;
+    constexpr struct {
+        int input;
+        bb_vec3 velocity;
+    } Moves[] = {
+        { HandSpeedInput, { -RunSpeed, 0.0f, 0.0f } },
+        { HandForwardInput, { RunSpeed, 0.0f, 0.0f } },
+        { HandLeftInput, { 0.0f, RunSpeed, 0.0f } },
+    };
+    for (const auto &move : Moves) {
+        constexpr float Moving = 0.5f;
+        plan.rates = TellingHand(move.input, Moving);
+        LookStage stage;
+        stage.looks = CreateLooks(static_cast<float>(LookLogRateNever), plan);
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+        CHECK(turnsIn(bot, SomeCommands) == 0);
+        bot.players[0].velocity = move.velocity;
+        CHECK(turnsIn(bot, SomeCommands) > 0);
+    }
+
+    {
+        constexpr float AtOnce = 4.0f;
+        constexpr int Slack = 8;
+        LookPlan once = plan;
+        once.rates = TellingHand(HandTurnsInput, 0.5f);
+        once.leaveInput = FeatureIndex("self.armor");
+        LookStage stage;
+        stage.looks = CreateLooks(AtOnce, once);
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+        CHECK(turnsIn(bot, SomeCommands) == 0);
+        bot.players[0].armor = FullArmor;
+        while (bot.yawSpeed == 0.0f && bot.commands < 50 * SomeCommands) {
+            bot.Command();
+        }
+
+        bot.players[0].armor = 0.0f;
+        const int turned = turnsIn(bot, 10 * SomeCommands);
+        CHECK(std::fabs(static_cast<float>(turned) * LookingBot::CommandSeconds - LookTurnSeconds)
+            <= static_cast<float>(Slack) * LookingBot::CommandSeconds);
+    }
+
+    constexpr float Busy = 0.2f;
+    constexpr int PauseCommands = 150;
+    plan.rates = TellingHand(HandBusyInput, Busy);
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever), plan);
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    CHECK(turnsIn(bot, SomeCommands) == 0);
+    bb_bot_hurt(bot.bot, 0);
+    turnsIn(bot, PauseCommands + SomeCommands);
+    CHECK(bot.Looks());
+    CHECK(turnsIn(bot, SomeCommands) == SomeCommands);
+    bb_bot_forget(bot.bot);
+    CHECK(turnsIn(bot, SomeCommands) == 0);
 }
 
 // The rein is in what a rollout records as added to the model's odds, and the rules that say where to
@@ -4063,8 +4354,6 @@ bb_looks *CreatePlaceLooks(LookCandidate candidate) {
     return CreateLooks(AtOnce, plan);
 }
 
-constexpr float RunSpeed = 250.0f;
-
 void Walk(LookingBot &bot) {
     bot.players[0].velocity.x = RunSpeed;
     bot.players[0].origin.x += RunSpeed * LookingBot::CommandSeconds;
@@ -4107,6 +4396,330 @@ void TestLooksFollow() {
         CHECK(std::fabs(offAfterTurn) < NearDegrees);
         CHECK(std::fabs(off() - offAfterTurn) < KeptDegrees);
     }
+}
+
+// A made-up look at the threat place of CreateBorderRoom(), hit exactly to the side, 45 degrees up or down.
+constexpr int HighestPitchBin = 0;
+constexpr int LowestPitchBin = LookPitchBinCount - 1;
+constexpr float SteepestLook = 45.0f;
+constexpr float HandPlaceDegrees = 70.0f;
+
+LookPlan HandPlacePlan(const IntentHand &rates, int pitchBin) {
+    LookPlan plan;
+    plan.place = LookYawBinCount + LookCandidateCount + LookThreat;
+    plan.pitchBin = pitchBin;
+    plan.leaveInput = FeatureIndex("self.armor");
+    plan.hand = true;
+    plan.rates = rates;
+    plan.use.spread = 0.0f;
+    return plan;
+}
+
+bb_world *CreateHandPlaceRoom() {
+    constexpr float Distance = 500.0f;
+    return CreateBorderRoom(Distance, HandPlaceDegrees, HandPlaceDegrees);
+}
+
+// Looks are left at once while a bot has armor.
+constexpr float LeavesAtOnce = 4.0f;
+// Where SteadyHand() stops: 8 times the inverse hyperbolic tangent of a half.
+constexpr float HandStopsWithin = 4.394f;
+
+// The hand draws a decision ahead from where the view will be then: it stops with the step that brings it within
+// some 4.4 degrees of the look, and not one step later, to the side as well as up and down. So it does when decisions
+// come late, at 10 commands a second: the view then turns on for longer than a decision.
+void TestHandLooksAhead() {
+    constexpr int Commands = 200;
+    constexpr float LateSeconds = 0.1f;
+    constexpr float Slack = 0.05f;
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(HandRateBin, low, high);
+    for (const int pitchBin : { HighestPitchBin, LowestPitchBin }) {
+        LookStage stage(EvenTurnModel(), CreateHandPlaceRoom());
+        stage.looks = CreateLooks(LeavesAtOnce, HandPlacePlan(SteadyHand(), pitchBin));
+        const float height = pitchBin == HighestPitchBin ? -SteepestLook : SteepestLook;
+        for (const float commandSeconds : { DecisionSeconds, LateSeconds }) {
+            for (std::uint32_t seed = 1; seed <= 20; seed++) {
+                LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+                bot.commandSeconds = commandSeconds;
+                bot.players[0].origin.x = BorderX;
+                bot.players[0].armor = FullArmor;
+                for (int index = 0; index < Commands; index++) {
+                    bot.Command();
+                    CHECK(bot.yawSpeed >= 0.0f && bot.pitchSpeed * height >= 0.0f);
+                    bot.players[0].armor = bot.yawSpeed != 0.0f ? 0.0f : bot.players[0].armor;
+                }
+
+                const float aside = HandPlaceDegrees - bot.players[0].view_angles.y;
+                const float above = std::fabs(height) - std::fabs(bot.players[0].view_angles.x);
+                for (const float off : { aside, above }) {
+                    CHECK(off <= HandStopsWithin + Slack && off >= HandStopsWithin - high * DecisionSeconds - Slack);
+                }
+            }
+        }
+    }
+}
+
+// A look that is left while the view turns goes to the place seen from the view as it is, not as it will be by the
+// next decision.
+void TestHandLeavesTurning() {
+    constexpr int Commands = 100;
+    constexpr int FastBin = RateZeroBin + 10;
+    constexpr float Slack = 0.05f;
+    // Turns fast while there is no turn to a look, which has a size of over 20 degrees, and then to the look.
+    constexpr float Restless = 5000.0f;
+    constexpr float Size = 20.0f;
+    IntentHand hand = SteadyHand();
+    hand[0].layers[0].bias[FastBin] = Restless;
+    hand[0].layers[0].weights[static_cast<std::size_t>(FastBin * HandInputCount + HandSizeInput)] =
+        -2.0f * Restless / ToldSize(Size);
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(HandRateBin, low, high);
+    LookStage stage(EvenTurnModel(), CreateHandPlaceRoom());
+    stage.looks = CreateLooks(LeavesAtOnce, HandPlacePlan(hand, LowestPitchBin));
+    for (std::uint32_t seed = 1; seed <= 20; seed++) {
+        constexpr int TurnsBefore = 3;
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        bot.commandSeconds = DecisionSeconds;
+        bot.players[0].origin.x = BorderX;
+        for (int index = 0; index < Commands; index++) {
+            const bool turnsFast = bot.yawSpeed > high + 1.0f;
+            CHECK(index == 0 || index > TurnsBefore || turnsFast);
+            bot.players[0].armor = index >= TurnsBefore && turnsFast ? FullArmor : 0.0f;
+            bot.Command();
+        }
+
+        const float off = HandPlaceDegrees - bot.players[0].view_angles.y;
+        CHECK(off <= HandStopsWithin + Slack && off >= HandStopsWithin - high * DecisionSeconds - Slack);
+    }
+}
+
+// A hand is told how large a turn is, aside and in height together, from where the view is as the turn begins,
+// and that stays as the view turns.
+void TestHandIsToldTheSize() {
+    constexpr int Before = 20;
+    constexpr int Leaving = 20;
+    constexpr int After = 100;
+    constexpr int AheadYawBin = LookYawBinCount / 2;
+    constexpr int LevelPitchBin = 7;
+    constexpr float FromYaw = 40.0f;
+    // Turns of 90 to 100 degrees aside, and of 45 down and up to 10 aside.
+    constexpr struct {
+        int yawBin;
+        int pitchBin;
+        float limit;
+        bool turns;
+    } Cases[] = {
+        { LeftYawBin, LevelPitchBin, 80.0f, true },
+        { LeftYawBin, LevelPitchBin, 110.0f, false },
+        { AheadYawBin, LowestPitchBin, 35.0f, true },
+        { AheadYawBin, LowestPitchBin, 55.0f, false },
+    };
+    for (const auto &test : Cases) {
+        LookPlan plan;
+        plan.place = test.yawBin;
+        plan.pitchBin = test.pitchBin;
+        plan.leaveInput = FeatureIndex("self.armor");
+        plan.hand = true;
+        plan.rates = TellingHand(HandSizeInput, ToldSize(test.limit));
+        LookStage stage;
+        stage.looks = CreateLooks(LeavesAtOnce, plan);
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+        bot.players[0].view_angles.y = FromYaw;
+        for (int index = 0; index < Before + Leaving + After; index++) {
+            bot.players[0].armor = index >= Before && index < Before + Leaving ? FullArmor : 0.0f;
+            bot.Command();
+            const bool turning = bot.yawSpeed > 0.0f;
+            CHECK(index >= Before || !turning);
+            CHECK(index < Before + Leaving || turning == test.turns);
+        }
+    }
+
+    // Of a look left while the view turns, the turn begins where the view will be when the hand can answer.
+    constexpr int FastBin = RateZeroBin + 10;
+    constexpr float Limit = 40.0f;
+    constexpr float Unsure = 0.1f;
+    constexpr int Few = 3;
+    LookStage stage(EvenTurnModel(), CreateHandPlaceRoom());
+    stage.looks = CreateLooks(LeavesAtOnce,
+        HandPlacePlan(TellingHand(HandSizeInput, ToldSize(Limit), Turns::Below, FastBin), LevelPitchBin));
+    int stopped = 0;
+    int crossed = 0;
+    for (std::uint32_t seed = 1; seed <= 60; seed++) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        bot.commandSeconds = DecisionSeconds;
+        bot.players[0].origin.x = BorderX;
+        const std::uint32_t commandsBefore = 2 + seed % 5;
+        for (std::uint32_t index = 0; index < commandsBefore; index++) {
+            bot.Command();
+        }
+
+        const float before = HandPlaceDegrees - bot.players[0].view_angles.y;
+        bot.players[0].armor = FullArmor;
+        bot.Command();
+        bot.players[0].armor = 0.0f;
+        const float size = HandPlaceDegrees - bot.players[0].view_angles.y;
+        bot.Command();
+        const bool turning = bot.yawSpeed > 0.0f;
+        CHECK(turning || size > Limit - Unsure);
+        stopped += turning ? 0 : 1;
+        crossed += before > Limit + Unsure && size < Limit - Unsure ? 1 : 0;
+    }
+
+    CHECK(stopped >= Few && crossed >= Few);
+}
+
+// A hand knows of its own turns, the one it is just carrying out included: how long it has rested, and its last rate.
+void TestHandKnowsItsTurns() {
+    constexpr int Rests = 11;
+    constexpr int Commands = 10 * (Rests + 1);
+    LookPlan plan;
+    plan.hand = true;
+    {
+        plan.rates = TellingHand(HandYawRestInput, std::log1p((static_cast<float>(Rests) - 0.5f) * DecisionSeconds));
+        LookStage stage;
+        stage.looks = CreateLooks(static_cast<float>(LookLogRateNever), plan);
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+        bot.commandSeconds = DecisionSeconds;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            CHECK((bot.yawSpeed > 0.0f) == (index % (Rests + 1) == Rests));
+        }
+    }
+
+    constexpr float SomeRate = 0.1f;
+    // The first command, of whole milliseconds, ends a little before its decision.
+    constexpr float LeftOver = 5.0f;
+    plan.rates = TellingHand(HandLastYawInput, SomeRate, Turns::Below);
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever), plan);
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    bot.commandSeconds = DecisionSeconds;
+    for (int index = 0; index < Commands; index++) {
+        bot.Command();
+        CHECK((bot.yawSpeed > LeftOver) == (index % 2 == 0));
+    }
+}
+
+// A hand is told of at most a second left for a turn, and the view it looks ahead to is no steeper than a view can be.
+void TestHandCaps() {
+    constexpr float LongTurn = 2.0f;
+    constexpr float SomeLeft = 0.75f;
+    constexpr float Slack = 0.08f;
+    constexpr int Seeds = 9;
+    // The seconds a hand turns that does so while the time left is over a limit.
+    const auto turnedFor = [](float limit, std::uint32_t seed) {
+        constexpr int Commands = 300;
+        LookPlan plan;
+        plan.hand = true;
+        plan.turnSeconds = LongTurn;
+        plan.leaveInput = FeatureIndex("self.armor");
+        plan.rates = TellingHand(HandUntilInput, limit);
+        LookStage stage;
+        stage.looks = CreateLooks(LeavesAtOnce, plan);
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        int turning = 0;
+        for (int index = 0; index < Commands; index++) {
+            constexpr int Leaving = 20;
+            bot.players[0].armor = index < Leaving ? FullArmor : 0.0f;
+            bot.Command();
+            turning += bot.yawSpeed > 0.0f ? 1 : 0;
+        }
+
+        return static_cast<float>(turning) * LookingBot::CommandSeconds;
+    };
+    std::array<float, Seeds> turned {};
+    for (int index = 0; index < Seeds; index++) {
+        constexpr float OverTheCap = 1.05f;
+        const auto seed = static_cast<std::uint32_t>(index + 1);
+        turned[static_cast<std::size_t>(index)] = turnedFor(SomeLeft, seed);
+        CHECK(turnedFor(OverTheCap, seed) == 0.0f);
+    }
+
+    // A tenth of the turns are quicker and a tenth slower than the plan says.
+    std::sort(turned.begin(), turned.end());
+    CHECK(std::fabs(turned[Seeds / 2] - (LongTurn - SomeLeft)) < Slack);
+
+    // It rests within 46 degrees of a look 45 down. From 2 up it goes 75 to 100 down in a decision, and the view stops
+    // at 89, 44 from the look.
+    constexpr int Commands = 30;
+    constexpr float RestsWithin = 46.0f;
+    constexpr float LongWayDegrees = 50.0f;
+    constexpr float FromPitch = -2.0f;
+    constexpr float SteepestView = 89.0f;
+    constexpr int Few = 3;
+    LookStage stage(EvenTurnModel(), CreateHandPlaceRoom());
+    const Steadiness sudden { RateBinCount - 1, LongWay, std::tanh(RestsWithin / LongWayDegrees) };
+    stage.looks = CreateLooks(LeavesAtOnce, HandPlacePlan(SteadyHand(sudden), LowestPitchBin));
+    int steepest = 0;
+    for (std::uint32_t seed = 1; seed <= 40; seed++) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        bot.commandSeconds = DecisionSeconds;
+        bot.players[0].origin.x = BorderX;
+        bot.players[0].view_angles.x = FromPitch;
+        for (int index = 0; index < Commands; index++) {
+            bot.players[0].armor = bot.players[0].view_angles.x == FromPitch ? FullArmor : 0.0f;
+            bot.Command();
+            CHECK(bot.pitchSpeed >= 0.0f);
+        }
+
+        steepest += bot.players[0].view_angles.x == SteepestView ? 1 : 0;
+    }
+
+    CHECK(steepest >= Few);
+}
+
+// Once an enemy is in sight, or the host turned the view, nothing is left of how the hand's speed rose and fell
+// within a decision: until the next decision the view turns evenly.
+void TestHandEndsEvenly() {
+    constexpr int HandCommands = 51;
+    constexpr int Commands = 60;
+    // Of the yaw: the pitch ends at straight up and down.
+    constexpr float SameSpeed = 1.0f;
+    LookPlan plan;
+    plan.hand = true;
+    // Turns always.
+    plan.rates = TellingHand(HandSizeInput, -1.0f);
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever), plan);
+    int compared = 0;
+    for (std::uint32_t seed = 1; seed <= 20; seed++) {
+        LookingBot fighter(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        LookingBot turned(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        for (std::uint32_t index = 0; index < HandCommands + seed % 3; index++) {
+            fighter.Command();
+            turned.Command();
+        }
+
+        CHECK(fighter.yawSpeed > 0.0f && fighter.Looks());
+        fighter.players.push_back(
+            Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+        for (int index = 0; index < Commands; index++) {
+            const std::uint32_t decisions = bb_bot_decisions(fighter.bot);
+            const bool fought = !fighter.Looks();
+            const float speed = fighter.yawSpeed;
+            fighter.Command();
+            CHECK(!fought || bb_bot_decisions(fighter.bot) != decisions
+                || std::fabs(fighter.yawSpeed - speed) < SameSpeed);
+        }
+
+        CHECK(!fighter.Looks());
+        bb_bot_overrule(turned.bot, BB_PART_VIEW);
+        const std::uint32_t decisions = bb_bot_decisions(turned.bot);
+        turned.Command();
+        const float speed = turned.yawSpeed;
+        while (bb_bot_decisions(turned.bot) == decisions) {
+            turned.Command();
+            if (bb_bot_decisions(turned.bot) == decisions) {
+                CHECK(std::fabs(turned.yawSpeed - speed) < SameSpeed);
+                compared++;
+            }
+        }
+    }
+
+    CHECK(compared > 0);
 }
 
 // A look where the bot runs stays there as the bot turns another way: a bot that runs where it looks would else
@@ -6795,6 +7408,7 @@ int main(int argc, char **argv) {
     TestRateBins();
     TestActions();
     TestTurnGlide();
+    TestTurnGlideFollows();
     TestGlidingView();
     TestHalf();
     TestObserver();
@@ -6845,6 +7459,15 @@ int main(int argc, char **argv) {
     TestRein();
     TestLooksRange();
     TestLooksOff(directory);
+    TestHandOnlySteers(directory);
+    TestHandSteers();
+    TestHandIsTold();
+    TestHandLooksAhead();
+    TestHandLeavesTurning();
+    TestHandIsToldTheSize();
+    TestHandKnowsItsTurns();
+    TestHandCaps();
+    TestHandEndsEvenly();
     TestLooksRein(directory);
     TestLooksGoal(directory);
     TestLooksPull();

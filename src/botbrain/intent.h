@@ -7,19 +7,23 @@
 #include <vector>
 
 #include "features.h"
+#include "hand.h"
 #include "model.h"
+#include "scaled_network.h"
 
 namespace cse::botbrain {
 
 // Held looks, an experiment that is off by default. A policy draws every turn
-// anew and so has no look that lasts. A file of looks ("BBINTENT", version 2,
+// anew and so has no look that lasts. A file of looks ("BBINTENT", version 3,
 // from tools/botbrain_intent.py) holds two networks that learned: one from people
 // when a look is left, where the next one goes and how long the turn there
-// takes, the other where an enemy will come into sight. What follows
-// must do as the class Looks of that tool; docs/bot-brain.md has the layout.
-constexpr std::uint32_t IntentFileVersion = 2;
-// Files of version 1, without a LookUse, are read too and give the looks they gave.
+// takes, the other where an enemy will come into sight; and the HandModel that turns the
+// view there. What follows must do as the class Looks of that tool; docs/bot-brain.md has the layout.
+constexpr std::uint32_t IntentFileVersion = 3;
+// Files of version 1, without a LookUse, and those without a hand are read too and give the looks they gave.
 constexpr std::uint32_t FirstIntentFileVersion = 1;
+constexpr std::uint32_t FirstUseFileVersion = 2;
+constexpr std::uint32_t FirstHandFileVersion = 3;
 
 // What a look may go to besides a bare direction.
 enum LookCandidate : int {
@@ -119,7 +123,7 @@ struct LookUse {
 constexpr int LookUseCount = 7;
 
 struct LookStep {
-    // Where the view should be at the next decision.
+    // Where the view should be at the next decision, without a hand.
     LookDirection view;
     // Whether the look before was left just now.
     bool left = false;
@@ -131,11 +135,16 @@ public:
     bool Load(const std::uint8_t *data, std::size_t size, std::string &error);
 
     bool Loaded() const {
-        return !m_looker.layers.empty();
+        return m_looker.Loaded();
     }
 
     const LookUse &Use() const {
         return m_use;
+    }
+
+    // The hand that turns the view to looks and holds it there, or null: then it goes as LookStep says.
+    const HandModel *Hand() const {
+        return m_hand.Loaded() ? &m_hand : nullptr;
     }
 
     // What both networks say of a bot with this view and look: where it looks
@@ -151,18 +160,11 @@ public:
         const LookSettings &settings, Random &random, LookState &state) const;
 
 private:
-    struct Network {
-        std::vector<float> mean;
-        std::vector<float> scale;
-        std::vector<DenseLayer> layers;
-    };
-
-    static void Run(const Network &network, const std::array<float, IntentInputCount> &inputs,
-        IntentOutputs &outputs);
     float TurnSeconds(int bin, float angle, float uniform) const;
 
-    Network m_looker;
-    Network m_expecter;
+    ScaledNetwork m_looker;
+    ScaledNetwork m_expecter;
+    HandModel m_hand;
     // The usual time of a turn, a parabola of its logarithm over the
     // logarithm of the angle, and the edges between the tenths of people's turns about it.
     std::array<float, 3> m_turnCurve {};

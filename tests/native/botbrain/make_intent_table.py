@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prints the table of intent_tests.cpp: what tools/botbrain_intent.py makes of the test's made-up networks and
-features with the test's random numbers. Run it again when the class Looks of that tool changes.
+features with the test's random numbers. Run it again when the class Looks of that tool or botbrain_hand.py changes.
 
     python3 tests/native/botbrain/make_intent_table.py > tests/native/botbrain/intent_table.h
 """
@@ -11,6 +11,7 @@ import tempfile
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
+import botbrain_hand as hands  # noqa: E402
 import botbrain_intent as intent  # noqa: E402
 
 np = intent.np
@@ -23,6 +24,8 @@ LAW = (0.02, 0.25, -3.0, *(0.1 * (edge - 4) for edge in range(9)))
 # Those that go to one place: with enough draws and pull to get there, and away from it again.
 PLACE_SETTINGS = SETTINGS._replace(pull=30.0, draws=32)
 CERTAIN, NEVER, OFTEN = 40.0, -12.0, 2.0
+# So many draws of a hand make a row of its table.
+HAND_DRAWS = 30
 
 
 class Random:
@@ -58,15 +61,21 @@ def made_up_file(random, version):
     data += np.array(LAW, '<f4').tobytes()
     if version > 1:
         data += np.array([getattr(SETTINGS, name) for name in intent.FILE_SETTINGS], '<f4').tobytes()
+
+    def network(inputs, outputs, stays_short=0.0):
+        made = values(inputs, 0.2).tobytes() + values(inputs, 1.0, 1.0).tobytes()
+        made += struct.pack('<3I', 2, inputs, HIDDEN)
+        made += values(inputs * HIDDEN, 0.2).tobytes() + values(HIDDEN, 1.0).tobytes()
+        made += struct.pack('<2I', HIDDEN, outputs)
+        made += values(HIDDEN * outputs, 2.0).tobytes()
+        bias = values(outputs, 2.0)
+        bias[-1] += np.float32(stays_short)
+        return made + bias.tobytes()
+
     for _ in range(2):
-        data += values(intent.INPUTS, 0.2).tobytes() + values(intent.INPUTS, 1.0, 1.0).tobytes()
-        data += struct.pack('<3I', 2, intent.INPUTS, HIDDEN)
-        data += values(intent.INPUTS * HIDDEN, 0.2).tobytes() + values(HIDDEN, 1.0).tobytes()
-        data += struct.pack('<2I', HIDDEN, intent.OUTPUTS)
-        data += values(HIDDEN * intent.OUTPUTS, 2.0).tobytes()
-        bias = values(intent.OUTPUTS, 2.0)
-        bias[-1] += np.float32(3.0)
-        data += bias.tobytes()
+        data += network(intent.INPUTS, intent.OUTPUTS, 3.0)
+    if version > 2:
+        data += network(hands.INPUTS, hands.BINS) + network(hands.INPUTS + hands.BINS, hands.BINS)
     return data
 
 
@@ -113,9 +122,30 @@ def decide(version):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'table.bbintent'
         path.write_bytes(made_up_file(random, version))
-        looker, expecter, settings = intent.read_intent(path)
+        looker, expecter, settings, _ = intent.read_intent(path)
     base = random.random(intent.bt.FEATURE_COUNT)
     return go(looker, expecter, settings, DECISIONS, lambda step: made_up_features(base, step))
+
+
+def hand_rates():
+    """As TestHandAsTheTool in intent_tests.cpp: what a made-up hand draws for turns that have nothing to do with
+    each other, remembering its own rates or, now and then, that something else held the view. Every row is the sum
+    of some draws, so that the table stays short but memories get as long as they last."""
+    random, draws = Random(1), Random(2)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'table.bbintent'
+        path.write_bytes(made_up_file(random, intent.FILE_VERSION))
+        hand = intent.read_intent(path).hand
+    memory, rows = hands.Hands(1), []
+    for _ in range(DECISIONS * HAND_DRAWS):
+        yaw, pitch, since, until, size, speed, forward, left, own = random.random(9)
+        turning = hands.Turning(np.array([[yaw - 0.5, pitch - 0.5]]) * 60.0, np.array([since]),
+                                np.array([max(until - 0.2, 0.0) * 2.0]), np.array([size * 60.0]),
+                                np.array([[speed, forward - 0.5, left - 0.5]]) * hands.SPEED_UNITS)
+        rates = hand.draw(hands.hand_inputs(memory, turning), draws)
+        memory.moved(rates if own < 0.8 else np.array([[1.0, -1.0]]))
+        rows.append(rates[0])
+    return np.reshape(rows, (DECISIONS, HAND_DRAWS, 2)).sum(axis=1)
 
 
 def constant(outputs):
@@ -150,7 +180,7 @@ def main():
     print('#pragma once\n\n// Made by make_intent_table.py; do not edit it.\n')
     print('// The view wanted, the look\'s target, the seconds since its turn began, those the turn takes and')
     print('// those the look and the one before were held, after each decision.')
-    for name, version in (('WantedFirstLooks', 1), ('WantedLooks', intent.FILE_VERSION)):
+    for name, version in (('WantedFirstLooks', 1), ('WantedLooks', 2)):
         rows, outputs = decide(version)
         print_looks(name, rows)
     print('// The same where an enemy is certain to come out at the second enemy out of sight, in a bare direction, and')
@@ -160,6 +190,8 @@ def main():
                                   ('WantedBareLooks', 27, anywhere),
                                   ('WantedHeightLooks', intent.YAW_BINS, at_threat)):
         print_looks(name, decide_place(expected, looks))
+    print('// Sums of the yaw and the pitch rates that a hand draws, some draws to a row.')
+    print_looks('WantedHandRates', hand_rates())
     for name, values in zip(('LookOutputs', 'EnemyOutputs'), outputs):
         print(f'// What the network of {"looks" if name == "LookOutputs" else "enemies"} says at the last decision.')
         print(f'constexpr float {name}[{len(values)}] = {{')

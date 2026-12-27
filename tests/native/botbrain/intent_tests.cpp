@@ -2,6 +2,7 @@
 // the same networks, features and random numbers intent_table.h holds, and that a broken
 // file of them is refused.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -12,6 +13,7 @@
 
 #include "features.h"
 #include "half.h"
+#include "hand.h"
 #include "intent.h"
 #include "intent_fixture.h"
 #include "intent_table.h"
@@ -69,21 +71,32 @@ std::vector<std::uint8_t> MadeUpFile(Random &random, std::uint32_t version = Int
 
         return list;
     };
-    std::array<IntentNetwork, 2> networks;
-    for (IntentNetwork &network : networks) {
-        network.mean = values(IntentInputCount, 0.2f);
-        network.scale = values(IntentInputCount, 1.0f, 1.0f);
-        IntentLayer hidden { IntentInputCount, Hidden, {}, {} };
-        hidden.weights = values(static_cast<std::size_t>(IntentInputCount) * Hidden, 0.2f);
+    const auto network = [&values](std::uint32_t inputs, std::uint32_t outputs) {
+        IntentNetwork made;
+        made.mean = values(inputs, 0.2f);
+        made.scale = values(inputs, 1.0f, 1.0f);
+        IntentLayer hidden { inputs, Hidden, {}, {} };
+        hidden.weights = values(static_cast<std::size_t>(inputs) * Hidden, 0.2f);
         hidden.bias = values(Hidden, 1.0f);
-        IntentLayer last { Hidden, IntentOutputCount, {}, {} };
-        last.weights = values(static_cast<std::size_t>(IntentOutputCount) * Hidden, 2.0f);
-        last.bias = values(IntentOutputCount, 2.0f);
-        last.bias.back() += StaysShort;
-        network.layers = { hidden, last };
+        IntentLayer last { Hidden, outputs, {}, {} };
+        last.weights = values(static_cast<std::size_t>(outputs) * Hidden, 2.0f);
+        last.bias = values(outputs, 2.0f);
+        made.layers = { hidden, last };
+        return made;
+    };
+    std::array<IntentNetwork, 2> looks;
+    for (IntentNetwork &made : looks) {
+        made = network(IntentInputCount, IntentOutputCount);
+        made.layers.back().bias.back() += StaysShort;
     }
 
-    return IntentFile(MadeUpLaw(), networks[0], networks[1], MadeUpUse(), version);
+    IntentHand hand;
+    if (version >= FirstHandFileVersion) {
+        hand[0] = network(HandInputCount, RateBinCount);
+        hand[1] = network(HandInputCount + RateBinCount, RateBinCount);
+    }
+
+    return IntentFile(MadeUpLaw(), looks[0], looks[1], MadeUpUse(), version, hand);
 }
 
 // As made_up_features in make_intent_table.py: a threat place, an enemy out of
@@ -153,7 +166,7 @@ void TestAsTheTool(std::uint32_t version, const float (&table)[Decisions][Values
     const std::vector<std::uint8_t> file = MadeUpFile(random, version);
     IntentModel model;
     std::string error;
-    CHECK(model.Load(file.data(), file.size(), error));
+    CHECK(model.Load(file.data(), file.size(), error) && model.Hand() == nullptr);
     if (!model.Loaded()) {
         return;
     }
@@ -169,7 +182,7 @@ void TestAsTheTool(std::uint32_t version, const float (&table)[Decisions][Values
     const int left = GoesAsTheTable(model, table, featuresAt, looks, enemies);
     constexpr int Several = 5;
     CHECK(left >= Several);
-    if (version != IntentFileVersion) {
+    if (version != FirstUseFileVersion) {
         return;
     }
 
@@ -398,7 +411,7 @@ void TestUse() {
     use.pull = 12.0f;
     use.draws = 32;
     IntentModel model;
-    CHECK(load(use, IntentFileVersion, model));
+    CHECK(load(use, FirstUseFileVersion, model));
     CHECK(model.Use().spread == use.spread && model.Use().pull == use.pull && model.Use().draws == use.draws);
     // A file of version 1 has no place for them.
     CHECK(load(use, FirstIntentFileVersion, model));
@@ -406,7 +419,7 @@ void TestUse() {
     const auto refused = [&](auto LookUse::*setting, auto value) {
         LookUse other;
         other.*setting = value;
-        return !load(other, IntentFileVersion, model) && !model.Loaded();
+        return !load(other, FirstUseFileVersion, model) && !model.Loaded();
     };
     CHECK(refused(&LookUse::temperature, 0.0f));
     CHECK(refused(&LookUse::spread, -0.1f));
@@ -565,6 +578,61 @@ void TestNarrowWindow() {
     CHECK(central > 150 && central < 300);
 }
 
+// A hand's rates against what tools/botbrain_hand.py draws for the same turns, as hand_rates in make_intent_table.py.
+void TestHandAsTheTool() {
+    Random random(1);
+    const std::vector<std::uint8_t> file = MadeUpFile(random);
+    IntentModel model;
+    std::string error;
+    CHECK(model.Load(file.data(), file.size(), error));
+    const HandModel *hand = model.Hand();
+    CHECK(hand != nullptr);
+    if (hand == nullptr) {
+        return;
+    }
+
+    constexpr float MostWay = 60.0f;
+    // Hands are told of at most a second.
+    constexpr float MostUntil = 2.0f;
+    constexpr float RestingPart = 0.2f;
+    // Rates go up to 3200 degrees a second.
+    constexpr float Precision = 1e-3f;
+    // HAND_DRAWS of make_intent_table.py.
+    constexpr int DrawsARow = 30;
+    Random draws(2);
+    HandMemory memory;
+    for (const auto &wanted : WantedHandRates) {
+        TurnRates sum;
+        TurnRates size;
+        for (int index = 0; index < DrawsARow; index++) {
+            HandTurn turn;
+            turn.yaw = (random.Uniform() - 0.5f) * MostWay;
+            turn.pitch = (random.Uniform() - 0.5f) * MostWay;
+            turn.since = random.Uniform();
+            turn.until = std::max(random.Uniform() - RestingPart, 0.0f) * MostUntil;
+            turn.size = random.Uniform() * MostWay;
+            turn.speed = random.Uniform();
+            turn.forward = random.Uniform() - 0.5f;
+            turn.left = random.Uniform() - 0.5f;
+            // Now and then something else held the view still or crept.
+            const bool own = random.Uniform() < 0.8f;
+            const TurnRates rates = hand->Draw(memory, turn, draws);
+            sum = { sum.yaw + rates.yaw, sum.pitch + rates.pitch };
+            size = { size.yaw + std::fabs(rates.yaw), size.pitch + std::fabs(rates.pitch) };
+            memory.Moved(own ? rates : TurnRates { 1.0f, -1.0f });
+        }
+
+        CHECK(std::fabs(sum.yaw - wanted[0]) <= Precision * (1.0f + size.yaw));
+        CHECK(std::fabs(sum.pitch - wanted[1]) <= Precision * (1.0f + size.pitch));
+    }
+}
+
+void TestSpeedBetween() {
+    const TurnRates speed = SpeedBetween({ 100.0f, -20.0f }, { 300.0f, 20.0f });
+    CHECK(Near(speed.yaw, 150.0f) && speed.pitch == 0.0f);
+    CHECK(SpeedBetween({ 100.0f, 0.0f }, {}).yaw == 0.0f);
+}
+
 void TestBrokenFiles() {
     Random random(1);
     const std::vector<std::uint8_t> whole = MadeUpFile(random);
@@ -624,6 +692,18 @@ void TestBrokenFiles() {
         }
     }
 
+    // The hand's networks: the last bias, and a hand where the version says there is none.
+    std::vector<std::uint8_t> endless = whole;
+    PutF32(endless, whole.size() - sizeof(float), std::numeric_limits<float>::infinity());
+    CHECK(refuses(endless));
+    std::vector<std::uint8_t> older = whole;
+    PutU32(older, sizeof(std::uint64_t), FirstUseFileVersion);
+    CHECK(refuses(older));
+    Random again(1);
+    std::vector<std::uint8_t> handless = MadeUpFile(again, FirstUseFileVersion);
+    PutU32(handless, sizeof(std::uint64_t), IntentFileVersion);
+    CHECK(refuses(handless));
+
     // A model that read a good file is empty after a bad one.
     IntentModel model;
     std::string error;
@@ -635,7 +715,9 @@ void TestBrokenFiles() {
 
 int main() {
     TestAsTheTool(FirstIntentFileVersion, WantedFirstLooks);
-    TestAsTheTool(IntentFileVersion, WantedLooks);
+    TestAsTheTool(FirstUseFileVersion, WantedLooks);
+    TestHandAsTheTool();
+    TestSpeedBetween();
     TestPlacesAsTheTool();
     TestUse();
     TestPull();

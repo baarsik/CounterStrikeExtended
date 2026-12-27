@@ -118,16 +118,36 @@ Bot::~Bot() {
     FinishRecord(false);
 }
 
-void TurnGlide::Start(const TurnRates &rates, bool glides) {
-    if (glides && m_known) {
-        const float share = std::min(m_elapsed / DecisionSeconds, 1.0f);
-        m_from.yaw += (m_to.yaw - m_from.yaw) * share;
-        m_from.pitch += (m_to.pitch - m_from.pitch) * share;
-    } else {
-        m_from = rates;
-    }
+TurnRates TurnGlide::Now() const {
+    const float share = std::min(m_elapsed / DecisionSeconds, 1.0f);
+    const float swell = share * (1.0f - share);
+    return { m_from.yaw + (m_to.yaw - m_from.yaw) * share + m_swell.yaw * swell,
+        m_from.pitch + (m_to.pitch - m_from.pitch) * share + m_swell.pitch * swell };
+}
 
+void TurnGlide::Start(const TurnRates &rates, bool glides) {
+    m_from = glides && m_known ? Now() : rates;
     m_to = rates;
+    m_swell = TurnRates();
+    m_elapsed = 0.0f;
+    m_known = true;
+}
+
+void TurnGlide::Follow(const TurnRates &mean, const TurnRates &end) {
+    const auto swell = [](float from, float mean, float to) {
+        // A share of the time times what is left of it is a sixth on average.
+        constexpr float SwellForMean = 6.0f;
+        const float wanted = SwellForMean * (mean - 0.5f * (from + to));
+        // A decision that comes a little early finds the view still turning. If it is to rest now, it
+        // would swing back by as much; with no more than this it slows down and never turns back.
+        const float root = std::sqrt(std::fabs(from)) + std::sqrt(std::fabs(to));
+        const float way = from + to;
+        const bool oneWay = from * to >= 0.0f && mean * way >= 0.0f;
+        return oneWay && wanted * way < 0.0f ? std::clamp(wanted, -root * root, root * root) : wanted;
+    };
+    m_from = m_known ? Now() : TurnRates();
+    m_to = end;
+    m_swell = { swell(m_from.yaw, mean.yaw, m_to.yaw), swell(m_from.pitch, mean.pitch, m_to.pitch) };
     m_elapsed = 0.0f;
     m_known = true;
 }
@@ -143,12 +163,20 @@ TurnRates TurnGlide::Advance(float seconds) {
                                          : elapsed - 0.5f * DecisionSeconds;
     };
     const float share = (gone(m_elapsed + seconds) - gone(m_elapsed)) / seconds;
+    // As much of the swell, which is over with the decision.
+    const auto swollen = [](float elapsed) {
+        const float part = std::min(elapsed / DecisionSeconds, 1.0f);
+        return DecisionSeconds * part * part * (0.5f - part / 3.0f);
+    };
+    const float swell = (swollen(m_elapsed + seconds) - swollen(m_elapsed)) / seconds;
     m_elapsed += seconds;
-    return { m_from.yaw + (m_to.yaw - m_from.yaw) * share, m_from.pitch + (m_to.pitch - m_from.pitch) * share };
+    return { m_from.yaw + (m_to.yaw - m_from.yaw) * share + m_swell.yaw * swell,
+        m_from.pitch + (m_to.pitch - m_from.pitch) * share + m_swell.pitch * swell };
 }
 
 void TurnGlide::Reset() {
     m_from = m_to;
+    m_swell = TurnRates();
     m_known = false;
 }
 
@@ -202,6 +230,39 @@ void Bot::Forget() {
     m_hasLook = false;
     m_lookPaused = false;
     m_lookHurt = false;
+    m_hand = HandMemory();
+    m_handAhead = false;
+}
+
+TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, float seconds) {
+    const auto draw = [this, &hand](const LookDirection &from) {
+        const auto feature = [this](int index) {
+            return m_features[static_cast<std::size_t>(SelfOffset + index)];
+        };
+        constexpr int ForwardFeature = 0;
+        constexpr int LeftFeature = 1;
+        constexpr int SpeedFeature = 3;
+        HandTurn turn;
+        turn.yaw = YawBetween(from.yaw, m_look.target.yaw);
+        turn.pitch = m_look.target.pitch - from.pitch;
+        turn.since = m_look.elapsed;
+        turn.until = std::max(m_look.duration - m_look.elapsed, 0.0f);
+        turn.size = std::hypot(m_look.target.yaw - m_look.start.yaw, m_look.target.pitch - m_look.start.pitch);
+        turn.speed = feature(SpeedFeature);
+        turn.forward = feature(ForwardFeature);
+        turn.left = feature(LeftFeature);
+        return hand.Draw(m_hand, turn, m_lookRandom);
+    };
+    const TurnRates now = m_handAhead ? m_handNext : draw(view);
+    m_hand.Moved(now);
+    // Where the view will be when what is drawn now begins.
+    constexpr float SteepestPitch = 89.0f;
+    const LookDirection next { view.yaw + now.yaw * seconds,
+        std::clamp(view.pitch + now.pitch * seconds, -SteepestPitch, SteepestPitch) };
+    m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look);
+    m_handNext = draw(next);
+    m_handAhead = true;
+    return now;
 }
 
 bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates) {
@@ -239,6 +300,7 @@ bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRa
         m_look = LookState::At(rest);
         m_lookView = rest;
         m_hasLook = true;
+        m_handAhead = false;
     }
 
     // Without the clock the time to the next decision is taken to be that since the last one.
@@ -247,6 +309,12 @@ bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRa
     // What the features tell of places is seen from the view as it is. Taken from where it
     // comes to rest, a place would seem to jump with every change of the view's speed.
     const LookDirection view { self.view_angles.y, self.view_angles.x };
+    const HandModel *hand = m_looks.model->Hand();
+    if (hand != nullptr && m_looks.mode == BB_LOOKS_STEER) {
+        lookRates = TurnByHand(*hand, view, seconds);
+        return true;
+    }
+
     const LookDirection from = m_looks.mode == BB_LOOKS_STEER ? rest : view;
     const LookStep step =
         m_looks.model->Advance(m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look);
@@ -590,9 +658,14 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         m_action =
             SampleAction(m_outputs, m_random, m_temperature, m_hasDecision ? &previous : nullptr, bias, &draw);
         const bool steered = looks && m_looks.mode == BB_LOOKS_STEER;
+        const bool byHand = steered && m_looks.model->Hand() != nullptr;
         if (steered) {
             m_action.yawRate = lookRates.yaw;
             m_action.pitchRate = lookRates.pitch;
+        }
+
+        if (m_looks.model != nullptr && !byHand) {
+            m_hand.Moved({ m_action.yawRate, m_action.pitchRate });
         }
 
         const std::uint8_t drawnButtons = m_action.buttons;
@@ -697,7 +770,12 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // bots', new at every decision, jumped half as much again. In a fight it
         // jumped no more than players', and a glide would only hold up the aim.
         // The view stood still while the bot was asked for no decision.
-        m_glide.Start({ m_action.yawRate, m_action.pitchRate }, onClock && !SeesEnemy(m_features));
+        if (byHand) {
+            m_glide.Follow(lookRates, SpeedBetween(lookRates, m_handNext));
+        } else {
+            m_glide.Start({ m_action.yawRate, m_action.pitchRate }, onClock && !SeesEnemy(m_features));
+        }
+
         m_decisions++;
     } else if ((self.flags & BB_PLAYER_ALIVE) == 0) {
         Forget();

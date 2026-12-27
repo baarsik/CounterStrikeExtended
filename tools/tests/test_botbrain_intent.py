@@ -16,6 +16,7 @@ import botbrain_train as trainer  # noqa: E402
 if trainer.np is None:
     raise unittest.SkipTest('numpy is required')
 
+import botbrain_hand as hands  # noqa: E402
 import botbrain_intent as intent  # noqa: E402
 from test_botbrain_rl import rollout_bytes  # noqa: E402
 from test_botbrain_train import training_bytes  # noqa: E402
@@ -44,6 +45,7 @@ def write_recording(path, yaw, pitch=0.0, sight_from=None, places=(), enemy=0.0)
         slot = intent.SLOTS[0]
         features[sight_from:, [slot, slot + 1]] = 1.0
         features[sight_from:, slot + 8] = intent.wrap(enemy - yaw[sight_from:]) / intent.YAW_DEGREES
+    features[:, intent.SPEED] = 0.1  # slow, but not standing since the round began
     samples['features'] = features
     samples['yaw_bin'] = samples['pitch_bin'] = trainer.RATE_ZERO_BIN
     samples['forward'] = samples['side'] = 1
@@ -248,7 +250,7 @@ class IntentTest(unittest.TestCase):
         # Numbers that an f32 holds as they are.
         settings = intent.Settings(temperature=0.75, spread=0.25, expect=2.0, near_yaw=4.0, near_pitch=6.0, pull=9.0,
                                    draws=16)
-        intent.write_intent(path, *models, settings)
+        intent.write_intent(path, intent.Intent(*models, settings))
         rows = self.rows(5, rng)
         features = rng.standard_normal((5, trainer.FEATURE_COUNT))
 
@@ -256,9 +258,12 @@ class IntentTest(unittest.TestCase):
             for written, found in zip(models, read[:2]):
                 np.testing.assert_array_equal(written.outputs(features, rows), found.outputs(features, rows))
             self.assertEqual(read.settings, settings)
+            self.assertIsNone(read.hand)
 
         check(intent.read_intent(path), settings)
         data = path.read_bytes()
+        # Without a hand there is nothing in it that a game from before hands could not read.
+        self.assertEqual(struct.unpack_from('<I', data, 8), (2,))
         # A file of version 1 has no settings and gives the looks it gave.
         header, law = 40, 4 * (3 + intent.TURN_BINS - 1)
         uses = header + law
@@ -278,6 +283,92 @@ class IntentTest(unittest.TestCase):
             path.write_bytes(damaged)
             with self.assertRaises(ValueError):
                 intent.read_intent(path)
+
+    def test_a_file_keeps_its_hand(self):
+        rng = np.random.default_rng(8)
+
+        def part(inputs, outputs):
+            network = trainer.Network([inputs, 8, outputs], rng)
+            return network, trainer.Standardizer(rng.standard_normal(inputs), rng.random(inputs))
+
+        law = intent.TurnLaw.fit(self.rows(300, rng))
+        models = [intent.LookModel(*part(intent.INPUTS, intent.OUTPUTS), law) for _ in range(2)]
+        hand = hands.HandModel(part(hands.INPUTS, hands.BINS), part(hands.INPUTS + hands.BINS, hands.BINS))
+        path = self.directory / 'looks.bbintent'
+        intent.write_intent(path, intent.Intent(*models, intent.Settings(), hand))
+        read = intent.read_intent(path)
+        for index, inputs in enumerate((hands.INPUTS, hands.INPUTS + hands.BINS)):
+            told = rng.standard_normal((5, inputs)).astype(np.float32)
+            np.testing.assert_allclose(read.hand.logits(index, told), hand.logits(index, told), rtol=1e-5, atol=1e-5)
+        data = path.read_bytes()
+        self.assertEqual(struct.unpack_from('<I', data, 8), (3,))
+        # Cut short within the hand, too long, and of a version that has none.
+        for damaged in (data[:-4], data[:-4000], data + b'\0' * 4, data[:8] + struct.pack('<I', 2) + data[12:]):
+            path.write_bytes(damaged)
+            with self.assertRaises(ValueError):
+                intent.read_intent(path)
+
+    def test_a_hand_turns_the_view_of_a_replay_to_the_looks(self):
+        class Steady:
+            """Goes a tenth of the way left in a step."""
+            def draw(self, inputs, rng):
+                way = np.arctanh(np.clip(inputs[:, [2, 5]].astype(np.float64), -0.999999, 0.999999)) * 50.0
+                return 0.1 * way / GAP
+
+        files = self.recordings(1, looks=6)
+        tracks = intent.Tracks(files, 1, np.random.default_rng(1))
+        looker = Fixed(look_outputs(NEVER))
+        looks = intent.Looks(tracks, looker, None, intent.Settings(expect=0.0, expect_leaving=0.0, pull=0.0), 0.0,
+                             np.random.default_rng(2))
+        looks.target = looks.target + np.array([[30.0, -10.0]])
+        yaws, pitches = intent.replay(tracks, np.random.default_rng(3), looks, hand=Steady())
+        way = 0.9 ** np.arange(40)
+        np.testing.assert_allclose(yaws[0, :40], looks.target[0, 0] - 30.0 * way, atol=0.05)
+        np.testing.assert_allclose(pitches[0, :40], looks.target[0, 1] + 10.0 * way, atol=0.05)
+
+    def test_a_hand_is_told_of_the_turn_as_it_began(self):
+        class Told:
+            """Turns to the left at a steady rate and keeps what it was told."""
+            def __init__(self):
+                self.inputs = []
+
+            def draw(self, inputs, rng):
+                self.inputs.append(inputs.astype(np.float64))
+                return np.tile([30.0, 0.0], (len(inputs), 1))
+
+        timing = 2 * len(hands.WAY_DEGREES) + 2 * hands.BACK
+        hand = Told()
+        tracks = intent.Tracks(self.recordings(1, looks=6), 1, np.random.default_rng(1))
+        looks = intent.Looks(tracks, Fixed(look_outputs(AT_ONCE)), None,
+                             intent.Settings(expect=0.0, expect_leaving=0.0, pull=0.0), 0.0, np.random.default_rng(2))
+        yaws, pitches = intent.replay(tracks, np.random.default_rng(3), looks, hand=hand)
+        told = np.stack(hand.inputs)[:, 0]
+        since, sizes = -np.log(told[:, timing + 1]), np.expm1(5.0 * told[:, timing + 6])
+        begun = np.flatnonzero(since < 1e-6)
+        self.assertGreater(len(begun), 3)
+        for first, end in zip(begun, [*begun[1:], len(told)]):
+            # A look just left was left now. The next decisions come after it, and the turn's size stays.
+            times = np.concatenate([[0.0], np.cumsum(tracks.gaps[0, first:end - 1])])
+            np.testing.assert_allclose(since[first:end], times, atol=1e-5)
+            np.testing.assert_allclose(sizes[first:end], sizes[first], rtol=1e-5)
+        # The way left as the last turn began is all of it.
+        way = looks.target[0] - np.array([yaws[0, begun[-1]], pitches[0, begun[-1]]])
+        self.assertAlmostEqual(sizes[begun[-1]], np.hypot(*way), delta=0.01)
+
+    def test_the_hand_is_learned_from_professionals_if_there_are_any(self):
+        paths = {name: self.directory / name for name in ('professional', 'public')}
+        for index, path in enumerate(paths.values()):
+            path.mkdir()
+            write_recording(path / 'a.bbtrain', np.full(40, 10.0 * index))
+        for given, wanted in ((('professional', 'public'), 'professional'), (('public',), 'public')):
+            options = [text for name in given
+                       for text in (('--professionals' if name == 'professional' else '--public'), str(paths[name]))]
+            with mock.patch.object(intent, 'train', return_value=(None, None)), \
+                    mock.patch.object(intent, 'train_hand') as learned, \
+                    mock.patch.object(intent, 'write_intent'), redirect_stdout(io.StringIO()):
+                intent.main(['train', '--output', 'none', *options])
+            (file,) = learned.call_args.args[0]
+            self.assertEqual(Path(file.path).parent.name, wanted)
 
     def odds_kept(self, error, gap=GAP, rein=0.3):
         """What a rein leaves of the odds of every rate, for a view so many degrees from the look."""
@@ -830,12 +921,25 @@ class IntentTest(unittest.TestCase):
         with redirect_stdout(output):
             intent.main(['train', '--output', str(model), '--professionals', str(self.directory), '--rounds', '1',
                          '--bots', str(self.directory),
-                         '--hidden', '8', '--epochs', '1', '--tracks', '5'])
+                         '--hidden', '8', '--epochs', '1', '--tracks', '5', '--hand-steps', '20'])
+            learned = intent.read_intent(model)
+            # All that docs/bot-brain.md says of the hand was measured with this height.
+            self.assertEqual(learned.settings.near_pitch, 10.0)
+            handed = self.directory / 'handed.bbintent'
+            intent.main(['hand', '--model', str(model), '--output', str(handed), '--near-pitch', '20',
+                         '--hand-steps', '20', '--seed', '2', str(self.directory)])
             intent.main(['labels', str(self.directory)])
             intent.main(['evaluate', '--model', str(model), str(self.directory)])
             with mock.patch.object(intent, 'replay', wraps=intent.replay) as replays:
                 intent.main(['replay', '--model', str(model), '--policy', str(policy), '--tracks', '5',
                              str(self.directory)])
+        # Another hand and height, the same looks.
+        other = intent.read_intent(handed)
+        self.assertEqual(other.settings, learned.settings._replace(near_pitch=20.0))
+        for before, after in zip((learned.looker, learned.expecter), (other.looker, other.expecter)):
+            for weights, same in zip(before.network.weights, after.network.weights):
+                np.testing.assert_array_equal(weights, same)
+        self.assertFalse(np.array_equal(learned.hand.parts[0][0].weights[0], other.hand.parts[0][0].weights[0]))
         for measure in intent.MEASURES:
             self.assertIn(measure, output.getvalue())
         for column in ('looks alone', "person's looks", 'random looks', 'policy, its rules', 'policy, no rules',
@@ -850,6 +954,8 @@ class IntentTest(unittest.TestCase):
                  (intent.Looks, intent.RANDOM_LOOKS)]
         self.assertEqual([looks and (type(looks), looks.settings) for looks, _ in shown], [*three, None, None, *three])
         self.assertEqual([rein for _, rein in shown], [None] * 5 + [0.3] * 3)
+        self.assertEqual([call.kwargs.get('hand') is not None for call in replays.call_args_list],
+                         [True, False, True] + [False] * 5)
         ruled = [call.kwargs['policy'].rules for call in replays.call_args_list if 'policy' in call.kwargs]
         self.assertEqual(ruled, [True, False, False, False, False])
 

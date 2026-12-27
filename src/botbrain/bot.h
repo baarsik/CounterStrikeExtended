@@ -6,6 +6,7 @@
 
 #include "botbrain/botbrain.h"
 #include "features.h"
+#include "hand.h"
 #include "intent.h"
 #include "model.h"
 #include "rollout.h"
@@ -13,12 +14,6 @@
 namespace cse::botbrain {
 
 class World;
-
-// How fast the view turns, in degrees per second.
-struct TurnRates {
-    float yaw = 0.0f;
-    float pitch = 0.0f;
-};
 
 // The view's speed between two decisions. A hand does not change its speed at
 // once: over a gliding decision the speed goes evenly from the one the view had
@@ -28,19 +23,29 @@ public:
     // Begins a decision that drew these rates. One that does not glide, and the
     // first after Reset, turns at them at once.
     void Start(const TurnRates &rates, bool glides);
+    // Begins a decision over which the view turns by these mean rates, its speed
+    // going without a jump from the one it had to end. Only a view that is still
+    // turning faster than that allows turns farther, and does not come back.
+    void Follow(const TurnRates &mean, const TurnRates &end);
     // The mean rates over the decision's next seconds.
     TurnRates Advance(float seconds);
     // Forgets the speed the view had, as when something else turned it. The
     // decision under way goes on at its own rates.
     void Reset();
-    // The rates the view has by the next decision; zero when they are not known.
+    // The rates the view should have by the next decision; zero when they are not known.
     TurnRates Speed() const {
         return m_known ? m_to : TurnRates();
     }
 
 private:
+    // The rates the view has now.
+    TurnRates Now() const;
+
     TurnRates m_from;
     TurnRates m_to;
+    // How much faster the view turns within the decision than evenly from
+    // m_from to m_to: this times share * (1 - share) of its time.
+    TurnRates m_swell;
     float m_elapsed = 0.0f;
     bool m_known = false;
 };
@@ -141,6 +146,10 @@ private:
     // one; lookRates then turn the view as the look wants. onClock says whether
     // this decision follows the last one by a DecisionSeconds step.
     bool HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates);
+    // Goes on with m_look for the seconds until the next decision as the looks' hand does, and
+    // returns the rates that turn the view meanwhile. The hand is a decision ahead, so that the
+    // view's speed can go evenly from one to the next.
+    TurnRates TurnByHand(const HandModel &hand, const LookDirection &view, float seconds);
     // Writes the decision the recorder has yet to receive; with end, as the
     // last of its episode.
     void FinishRecord(bool end);
@@ -196,6 +205,11 @@ private:
     bool m_hasLook = false;
     LookState m_look;
     LookDirection m_lookView;
+    // What the hand that turns the view knows of how it turned, whether it drew the
+    // decision after this one, and that.
+    HandMemory m_hand;
+    bool m_handAhead = false;
+    TurnRates m_handNext;
     // When the bot last saw an enemy, and whether one hurt it since the last decision.
     bool m_lookPaused = false;
     float m_lookPauseTime = 0.0f;

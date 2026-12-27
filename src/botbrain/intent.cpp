@@ -7,8 +7,6 @@
 #include <numeric>
 #include <utility>
 
-#include "little_endian.h"
-
 namespace cse::botbrain {
 
 namespace {
@@ -421,64 +419,6 @@ bool ReadUse(const std::array<float, LookUseCount> &values, LookUse &use) {
     return static_cast<float>(use.draws) == values[6];
 }
 
-// Reads a file's values in order; at its end it gives zeros and says so.
-class Reader {
-public:
-    Reader(const std::uint8_t *data, std::size_t size) : m_data(data), m_size(size) {
-    }
-
-    std::uint32_t U32() {
-        if (!Take(1)) {
-            return 0;
-        }
-
-        const std::uint32_t value = ReadU32(m_data + m_position);
-        m_position += sizeof(value);
-        return value;
-    }
-
-    // Reads count floats; false at the file's end or if one is not finite.
-    bool Floats(float *values, std::size_t count) {
-        if (!Take(count)) {
-            return false;
-        }
-
-        bool finite = true;
-        for (std::size_t index = 0; index < count; index++) {
-            values[index] = ReadF32(m_data + m_position);
-            m_position += sizeof(float);
-            finite = finite && std::isfinite(values[index]);
-        }
-
-        return finite;
-    }
-
-    // Makes room only for what the file holds.
-    bool Floats(std::vector<float> &values, std::size_t count) {
-        if (!Take(count)) {
-            return false;
-        }
-
-        values.resize(count);
-        return Floats(values.data(), count);
-    }
-
-    bool AtEnd() const {
-        return !m_short && m_position == m_size;
-    }
-
-private:
-    bool Take(std::size_t values) {
-        m_short = m_short || values > (m_size - m_position) / sizeof(float);
-        return !m_short;
-    }
-
-    const std::uint8_t *m_data;
-    std::size_t m_size;
-    std::size_t m_position = 0;
-    bool m_short = false;
-};
-
 } // namespace
 
 LookState LookState::At(const LookDirection &view) {
@@ -500,7 +440,7 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
         return false;
     }
 
-    Reader reader(data + sizeof(IntentMagic), size - sizeof(IntentMagic));
+    ValueReader reader(data + sizeof(IntentMagic), size - sizeof(IntentMagic));
     const std::uint32_t version = reader.U32();
     if (version < FirstIntentFileVersion || version > IntentFileVersion) {
         error = "unsupported version of a file of looks";
@@ -526,47 +466,23 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
     }
 
     std::array<float, LookUseCount> use {};
-    if (version > FirstIntentFileVersion
+    if (version >= FirstUseFileVersion
         && (!reader.Floats(use.data(), use.size()) || !ReadUse(use, loaded.m_use))) {
         error = "truncated or impossible settings of looks";
         return false;
     }
 
-    std::vector<float> rows;
-    for (Network *network : { &loaded.m_looker, &loaded.m_expecter }) {
-        if (!reader.Floats(network->mean, IntentInputCount) || !reader.Floats(network->scale, IntentInputCount)) {
-            error = "truncated or non-finite normalization of looks";
-            return false;
-        }
+    constexpr auto Inputs = static_cast<std::uint32_t>(IntentInputCount);
+    constexpr auto Outputs = static_cast<std::uint32_t>(IntentOutputCount);
+    const char *wrong = loaded.m_looker.Read(reader, Inputs, Outputs);
+    wrong = wrong != nullptr ? wrong : loaded.m_expecter.Read(reader, Inputs, Outputs);
+    if (wrong == nullptr && version >= FirstHandFileVersion) {
+        wrong = loaded.m_hand.Read(reader);
+    }
 
-        const std::uint32_t layerCount = reader.U32();
-        if (layerCount == 0 || layerCount > MaxModelLayers) {
-            error = "unsupported layer count of looks";
-            return false;
-        }
-
-        std::uint32_t inputs = static_cast<std::uint32_t>(IntentInputCount);
-        for (std::uint32_t index = 0; index < layerCount; index++) {
-            DenseLayer layer;
-            layer.inputs = reader.U32();
-            layer.outputs = reader.U32();
-            const bool last = index + 1 == layerCount;
-            if (layer.inputs != inputs || layer.outputs == 0 || layer.outputs > MaxModelWidth
-                || (last && layer.outputs != static_cast<std::uint32_t>(IntentOutputCount))) {
-                error = "layer sizes of looks do not chain";
-                return false;
-            }
-
-            if (!reader.Floats(rows, static_cast<std::size_t>(layer.inputs) * layer.outputs)
-                || !reader.Floats(layer.bias, layer.outputs)) {
-                error = "truncated or non-finite weights of looks";
-                return false;
-            }
-
-            layer.SetWeights(rows);
-            inputs = layer.outputs;
-            network->layers.push_back(std::move(layer));
-        }
+    if (wrong != nullptr) {
+        error = wrong;
+        return false;
     }
 
     if (!reader.AtEnd()) {
@@ -578,40 +494,13 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
     return true;
 }
 
-void IntentModel::Run(const Network &network, const Inputs &inputs, IntentOutputs &outputs) {
-    // Two layers' worth of activations, at most 32 KiB of stack.
-    std::array<float, MaxModelWidth> first;
-    std::array<float, MaxModelWidth> second;
-    static_assert(IntentInputCount <= static_cast<int>(MaxModelWidth));
-    float *current = first.data();
-    float *next = second.data();
-    for (std::size_t index = 0; index < inputs.size(); index++) {
-        current[index] = (inputs[index] - network.mean[index]) * network.scale[index];
-    }
-
-    for (std::size_t index = 0; index < network.layers.size(); index++) {
-        const DenseLayer &layer = network.layers[index];
-        const bool hidden = index + 1 < network.layers.size();
-        std::fill(next, next + layer.outputs, 0.0f);
-        layer.AddInputs(0, layer.inputs, current, next);
-        for (std::size_t output = 0; output < layer.outputs; output++) {
-            const float sum = next[output] + layer.bias[output];
-            next[output] = hidden ? std::max(sum, 0.0f) : sum;
-        }
-
-        std::swap(current, next);
-    }
-
-    std::copy(current, current + IntentOutputCount, outputs.begin());
-}
-
 void IntentModel::Evaluate(const Features &features, const LookDirection &view, const LookState &state,
     bool publicStyle, IntentOutputs &looks, IntentOutputs &enemies) const {
     assert(Loaded());
     Inputs inputs;
     FillInputs(features, view, state, FindCandidates(features, view, state), publicStyle, inputs);
-    Run(m_looker, inputs, looks);
-    Run(m_expecter, inputs, enemies);
+    m_looker.Run(inputs.data(), looks.data());
+    m_expecter.Run(inputs.data(), enemies.data());
 }
 
 float IntentModel::TurnSeconds(int bin, float angle, float uniform) const {

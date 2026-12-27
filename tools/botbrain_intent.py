@@ -6,6 +6,8 @@ This cuts people's views in demos (.bbtrain) into looks and the turns between
 them, and trains two small networks: one tells when a look is left, where the
 next one goes and how long the turn takes; the other tells where an enemy will
 come into sight, from wherever the view is, and learns from bots' games too.
+A third part, the hand of botbrain_hand.py, turns the view to a look and holds
+it there as people do.
 The replay lets the looks, a policy, or a policy that follows the looks steer
 the view along recorded ways, without a game, and counts what its view does
 next to the recorded one. The ways are those of people (.bbtrain) or of bots
@@ -14,6 +16,7 @@ in games (.bbroll).
     python3 tools/botbrain_intent.py labels demos/valid
     python3 tools/botbrain_intent.py train --output looks.bbintent --professionals demos/train --public demos/public \\
         --bots self-play/
+    python3 tools/botbrain_intent.py hand --model old.bbintent --output looks.bbintent demos/train
     python3 tools/botbrain_intent.py evaluate --model looks.bbintent demos/valid
     python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 -- demos/valid
 
@@ -28,6 +31,7 @@ from typing import NamedTuple
 
 # The tools beside this script, also when Python runs isolated (-I).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import botbrain_hand as hands  # noqa: E402
 import botbrain_rl as rl  # noqa: E402
 import botbrain_train as bt  # noqa: E402
 
@@ -36,7 +40,7 @@ if np is None:
     raise SystemExit('numpy is required')
 
 MAGIC = b'BBINTENT'
-FILE_VERSION = 2
+FILE_VERSION = 3
 
 # A look stays within this many degrees both ways for this long; less is part of a turn. Looks this near each other
 # with a shorter gap are one: the hand corrected. With 0.3 s glances were lost: looks then went back and forth half as
@@ -777,7 +781,8 @@ class Settings(NamedTuple):
     expect_leaving: float = 1.0
     # In where to look, that chance is the one within so many degrees to either side, and up and down.
     near_yaw: float = 5.0
-    near_pitch: float = 5.0
+    # With 5 up and down more looks went to the exact height of a place, and turning gave bots away a little more.
+    near_pitch: float = 10.0
     # How much sooner, a second, a look is left for a place where an enemy is certain rather than out of the question.
     pull: float = 12.0
     draws: int = 32
@@ -1044,9 +1049,19 @@ class Policy(NamedTuple):
 ASTRAY_DEGREES, ASTRAY_RATE = 8.0, 3.0
 
 
-def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=0.0):
+def turning_to(looks, features, gap, yaw, pitch):
+    """What a hand is told of looks that just advanced by a decision of so many seconds."""
+    since = looks.elapsed - gap
+    way = np.stack([wrap(looks.target[:, 0] - yaw), looks.target[:, 1] - pitch], axis=1)
+    size = np.hypot(*(looks.target - looks.start).T)
+    motion = features[:, [SPEED, VELOCITY_FORWARD, VELOCITY_LEFT]] * SPEED_UNITS
+    return hands.Turning(way, since, looks.duration - since, size, motion)
+
+
+def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=0.0, hand=None):
     """The views, (tracks, decisions), of a policy, of looks, or of a policy that follows looks by a rein, each living
-    on its own view along the recorded ways. With collect, a share of these decisions with where the person looked."""
+    on its own view along the recorded ways. Without a policy a hand, if there is one, turns the view to the looks; a
+    server draws its rates a decision ahead. With collect, a share of these decisions with where the person looked."""
     count = tracks.count
     yaw, pitch = tracks.yaw[:, 0].copy(), tracks.pitch[:, 0].copy()
     yaws, pitches = np.zeros((count, tracks.length)), np.zeros((count, tracks.length))
@@ -1055,6 +1070,7 @@ def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=0.0):
     hold = first[:, HOLD_TURN].astype(np.float64)
     sign = np.sign(np.where(np.abs(rates[0]) < bt.RATE_EDGES[0], 0.0, rates[0]))
     lately = np.zeros((count, 24))
+    memory = hands.Hands(count)
     collected = []
     for step in range(tracks.length):
         yaws[:, step], pitches[:, step] = yaw, pitch
@@ -1076,7 +1092,10 @@ def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=0.0):
                 row['file'] = tracks.file[usable]
                 collected.append((features[usable].astype(np.float16), row))
             wanted = looks.advance(step, features, rows, yaw, pitch)
-        if policy is None:
+        if policy is None and hand is not None:
+            rates = list(hand.draw(hands.hand_inputs(memory, turning_to(looks, features, gap, yaw, pitch)), rng).T)
+            memory.moved(np.stack(rates, axis=1))
+        elif policy is None:
             rates = [(wanted[:, 0] - yaw) / gap, (wanted[:, 1] - pitch) / gap]
         else:
             features[:, PREVIOUS_YAW] = np.clip(rates[0] / RATE_DEGREES, -8.0, 8.0)
@@ -1199,25 +1218,34 @@ class Intent(NamedTuple):
     looker: LookModel
     expecter: LookModel
     settings: Settings
+    # How the view turns to looks and rests there; files of versions before 3 have none, and it goes by progress().
+    hand: hands.HandModel = None
 
 
-def write_intent(path, looker, expecter, settings=Settings()):
-    """Magic, version, sizes, the turn law, the FILE_SETTINGS, then for each network mean, scale and layers as in a
-    .bbmodel file."""
+def write_network(stream, network, standardize):
+    """Mean, scale and layers as in a .bbmodel file."""
+    stream.write(standardize.mean.astype('<f4').tobytes() + standardize.scale.astype('<f4').tobytes())
+    stream.write(struct.pack('<I', len(network.weights)))
+    for weights, bias in zip(network.weights, network.biases):
+        stream.write(struct.pack('<2I', weights.shape[1], weights.shape[0]))
+        stream.write(weights.astype('<f4').tobytes() + bias.astype('<f4').tobytes())
+
+
+def write_intent(path, intent):
+    """Magic, version, sizes, the turn law, the FILE_SETTINGS, then the networks of looks, of expected enemies and of
+    the hand's yaw and pitch rates. Without a hand the file is of version 2."""
     path = Path(path)
     partial = path.with_name(path.name + '.partial')
+    looker, expecter, settings, hand = intent
     with open(partial, 'wb') as stream:
-        stream.write(MAGIC + struct.pack('<8I', FILE_VERSION, bt.FEATURE_VERSION, INPUTS, OUTPUTS, CANDIDATE_COUNT,
-                                         YAW_BINS, PITCH_BINS, TURN_BINS))
+        stream.write(MAGIC + struct.pack('<8I', FILE_VERSION if hand else FILE_VERSION - 1, bt.FEATURE_VERSION, INPUTS,
+                                         OUTPUTS, CANDIDATE_COUNT, YAW_BINS, PITCH_BINS, TURN_BINS))
         stream.write(np.concatenate([looker.law.curve, looker.law.edges]).astype('<f4').tobytes())
         stream.write(np.array([getattr(settings, name) for name in FILE_SETTINGS], '<f4').tobytes())
         for model in (looker, expecter):
-            stream.write(model.standardize.mean.astype('<f4').tobytes())
-            stream.write(model.standardize.scale.astype('<f4').tobytes())
-            stream.write(struct.pack('<I', len(model.network.weights)))
-            for weights, bias in zip(model.network.weights, model.network.biases):
-                stream.write(struct.pack('<2I', weights.shape[1], weights.shape[0]))
-                stream.write(weights.astype('<f4').tobytes() + bias.astype('<f4').tobytes())
+            write_network(stream, model.network, model.standardize)
+        for network, standardize in hand.parts if hand else ():
+            write_network(stream, network, standardize)
     partial.replace(path)
 
 
@@ -1239,18 +1267,9 @@ def read_intent(path):
         offset += values.nbytes
         return values.astype(np.float32) if kind == '<f4' else [int(value) for value in values]
 
-    curve = take(3).astype(np.float64)
-    law = TurnLaw(curve, take(TURN_BINS - 1).astype(np.float64))
-    settings = FIRST_SETTINGS
-    if version > 1:
-        settings = Settings()._replace(**dict(zip(FILE_SETTINGS, map(float, take(len(FILE_SETTINGS))))))
-        check_settings(settings, path)
-        settings = settings._replace(draws=int(settings.draws))
-    models = []
-    for _ in range(2):
-        standardize = bt.Standardizer(take(INPUTS), take(INPUTS))
+    def take_network(inputs, outputs):
+        standardize = bt.Standardizer(take(inputs), take(inputs))
         network = bt.Network([], None)
-        inputs = INPUTS
         (layers,) = take(1, '<u4')
         if not 0 < layers <= bt.MAX_MODEL_LAYERS:
             raise ValueError(f'{path}: {layers} layers')
@@ -1261,12 +1280,25 @@ def read_intent(path):
             network.weights.append(take(layer_inputs * layer_outputs).reshape(layer_outputs, layer_inputs))
             network.biases.append(take(layer_outputs))
             inputs = layer_outputs
-        if inputs != OUTPUTS:
+        if inputs != outputs:
             raise ValueError(f'{path}: {inputs} outputs')
-        models.append(LookModel(network, standardize, law))
+        return network, standardize
+
+    curve = take(3).astype(np.float64)
+    law = TurnLaw(curve, take(TURN_BINS - 1).astype(np.float64))
+    settings = FIRST_SETTINGS
+    if version > 1:
+        settings = Settings()._replace(**dict(zip(FILE_SETTINGS, map(float, take(len(FILE_SETTINGS))))))
+        check_settings(settings, path)
+        settings = settings._replace(draws=int(settings.draws))
+    looker, expecter = (LookModel(*take_network(INPUTS, OUTPUTS), law) for _ in range(2))
+    hand = None
+    if version > 2:
+        hand = hands.HandModel(take_network(hands.INPUTS, hands.BINS),
+                               take_network(hands.INPUTS + hands.BINS, hands.BINS))
     if offset != len(data):
         raise ValueError(f'{path}: malformed')
-    return Intent(*models, settings)
+    return Intent(looker, expecter, settings, hand)
 
 
 def check_settings(settings, path):
@@ -1276,6 +1308,12 @@ def check_settings(settings, path):
             and 0.0 <= settings.pull <= 100.0 and settings.draws in range(1, 65))
     if not good:
         raise ValueError(f'{path}: settings out of range')
+
+
+def train_hand(files, seed, training=hands.HandTraining(), log=print):
+    """The hand of these people's recordings."""
+    stretches = (stretch for file in files for stretch in read_stretches(file))
+    return hands.train_hand(stretches, np.random.default_rng(seed), training, log=log)
 
 
 def train(professionals, public, bots, rounds, training, tracks_each, seed, log=print):
@@ -1332,6 +1370,16 @@ def main(argv=None):
     learn.add_argument('--epochs', type=int, default=Training().epochs)
     learn.add_argument('--hidden', type=int, nargs='+', default=list(Training().hidden))
     learn.add_argument('--seed', type=int, default=1)
+    learn_hand = commands.add_parser('hand', help='learn the hand that turns the view, for looks learned before')
+    learn_hand.add_argument('--model', required=True, help='the file of looks; its networks and settings stay')
+    learn_hand.add_argument('--output', required=True)
+    learn_hand.add_argument('--recordings', type=int, default=330, help='at most so many (default %(default)s)')
+    learn_hand.add_argument('--near-pitch', type=float, help='instead of what the file says')
+    learn_hand.add_argument('--seed', type=int, default=1)
+    learn_hand.add_argument('paths', nargs='+', help='recordings of professionals')
+    for command in (learn, learn_hand):
+        command.add_argument('--hand-steps', type=int, default=hands.HandTraining().steps,
+                             help='trainings of a hand on a batch (default %(default)s)')
     judge = commands.add_parser('evaluate', help='losses on demos that were not learned from')
     play = commands.add_parser('replay', help='let looks and a policy steer the view along recorded ways')
     for command in (judge, play):
@@ -1347,19 +1395,33 @@ def main(argv=None):
     play.add_argument('--seed', type=int, default=1)
     args = parser.parse_args(argv)
 
+    def choose(paths, rng):
+        files = bt.open_files(bt.expand_paths(paths)) if paths else []
+        return [files[index] for index in sorted(rng.permutation(len(files))[:args.recordings])]
+
+    if args.command == 'hand':
+        started = time.time()
+        intent = read_intent(args.model)
+        if args.near_pitch is not None:
+            intent = intent._replace(settings=intent.settings._replace(near_pitch=args.near_pitch))
+            check_settings(intent.settings, 'options')
+        files = choose(args.paths, np.random.default_rng(args.seed))
+        hand = train_hand(files, args.seed, hands.HandTraining(steps=args.hand_steps))
+        write_intent(args.output, intent._replace(hand=hand))
+        print(f'{args.output} written after {time.time() - started:.0f} s')
+        return 0
+
     if args.command == 'train':
         rng = np.random.default_rng(args.seed)
-        chosen = []
-        for paths in (args.professionals, args.public):
-            files = bt.open_files(bt.expand_paths(paths)) if paths else []
-            order = sorted(rng.permutation(len(files))[:args.recordings])
-            chosen.append([files[index] for index in order])
+        chosen = [choose(paths, rng) for paths in (args.professionals, args.public)]
         if not any(chosen):
             parser.error('no recordings')
         started = time.time()
         models = train(*chosen, open_recordings(args.bots), args.rounds, Training(tuple(args.hidden), args.epochs),
                        args.tracks, args.seed)
-        write_intent(args.output, *models)
+        # Professionals' hands, as the looks are theirs unless a bot plays in the public style.
+        hand = train_hand(chosen[0] or chosen[1], args.seed, hands.HandTraining(steps=args.hand_steps))
+        write_intent(args.output, Intent(*models, Settings(), hand))
         print(f'{args.output} written after {time.time() - started:.0f} s')
         return 0
 
@@ -1369,7 +1431,7 @@ def main(argv=None):
         tracks = Tracks(files, sys.maxsize, rng, rows=9000)
         print_table([('recorded', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))])
         return 0
-    looker, expecter, settings = read_intent(args.model)
+    looker, expecter, settings, hand = read_intent(args.model)
     public = float(args.as_public)
     if args.command == 'evaluate':
         result = evaluate(looker, *look_rows(files, public, 0.05, rng))
@@ -1393,7 +1455,8 @@ def main(argv=None):
         return kind(tracks, looker, expecter, how, public, np.random.default_rng(args.seed + 1))
 
     for name, (_, kind, how) in zip(('looks alone', "person's looks", 'random looks'), kinds):
-        add(name, looks=looks(kind, how))
+        # When the person turned is known, but not as a hand is told of it: those looks are looked at at once.
+        add(name, looks=looks(kind, how), hand=None if kind is PersonLooks else hand)
     if args.policy:
         network, standardize = bt.read_model(args.policy)
         add('policy, its rules', policy=Policy(network, standardize))

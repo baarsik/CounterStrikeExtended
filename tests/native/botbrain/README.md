@@ -145,7 +145,8 @@ packet entities) into snapshots, where a recorder who watches others is dead, an
 pairs snapshots with the recorder's
 previous and response commands by client frame. `intent_tests` checks held looks against `intent_table.h`,
 what `tools/botbrain_intent.py` makes of the same made-up networks, features and random numbers, over 40 decisions
-and three more sets of 24, within 0.0001; `make_intent_table.py` writes that table again. It also checks when a look is left, which
+and three more sets of 24, within 0.0001; `make_intent_table.py` writes that table again. The table also holds what
+`tools/botbrain_hand.py` draws with a made-up hand. It also checks when a look is left, which
 moves of a place it goes along with, and that broken files are refused.
 `features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the
@@ -164,6 +165,10 @@ back, and leaves the keys to the policy; and what ends a look and when the next 
 policy is drawn to the look's end, left and down; that the rules on corners and on turning round and round rest
 only while a bot has a look; how far turns run past their end at 60, 43 and 15 commands a second; and that a
 view on a threat place keeps to it as the bot runs past, but does not jump along at the border of two areas.
+Made-up hands that turn by one thing they are told check what the bot tells a hand: the way left to the side and in
+height, also when decisions come late, the size of a turn and the time left for it, its own last turn and how long
+it rested, and that a look left while the view turns goes to the right place. Once an enemy is in sight or the
+host turned the view, nothing is left of the hand's speed within the decision.
 It checks
 that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
 or less likely and by how much, that a bot whose model prefers fast turns, as the shipped policy

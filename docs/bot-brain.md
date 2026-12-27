@@ -1440,12 +1440,13 @@ under [Looks](#looks); games with the changed looks are told of there too.
   from the look's end or more than 3 degrees past it. Within 4 degrees of it, only a turn that
   ends farther off than that does. `bot_brain_looks_rein` (default `0.3`, 0.01 to 1) is the
   factor. A [record](#learning-from-play) holds it like that of any other rule.
-- With `2`, the turns go through the same glide as the policy's. A record marks the view as not the
-  policy's own, so training skips the turns drawn.
+- With `2`, a [hand](#the-hand) learned from people turns the view to the look and holds it there, if the
+  file has one. Without one the view goes on a smooth curve through the policy's glide and then rests to the
+  hundredth of a degree. A record marks the view as not the policy's own, so training skips the turns drawn.
 - Judge `2` only on a server that holds 100 frames a second. Decisions fall between the frames of a
   slower one, and below about 60 fast turns run up to 4 degrees past their end and come back.
-  In a model of 95 degree turns in 0.3 s that was 0 degrees at 100 frames a second, 0.9 at 60, 3.3 at 43
-  and 3.8 at 35. Of people's turns that far, a tenth take 0.24 s or less: those ran 6.4 past at 35.
+  Without a hand, in a model of 95 degree turns in 0.3 s, that was 0 degrees at 100 frames a second, 0.9 at 60,
+  3.3 at 43 and 3.8 at 35. Of people's turns that far, a tenth take 0.24 s or less: those ran 6.4 past at 35.
 - A look at a place, such as one where enemies show up, goes along with it as the bot walks, but by less
   than 1.5 degrees a decision. If the place moves farther, the look stays where it was. Threat places are
   stored per area and jump as a bot steps into the next, and a view that jumped along flicked. The
@@ -1456,13 +1457,13 @@ under [Looks](#looks); games with the changed looks are told of there too.
   where it was, since a bot that runs where it looks would turn round and round.
 - `bot_brain_looks_model` (default `botbrain/looks.bbintent`) is the file, relative to the game
   directory. One file fits every map and both modes: `looks.bbintent` is the model for `1` and for
-  `2`. It also holds how looks are drawn, so that there is nothing to set beside it; a file of
-  version 1 gives the looks it always gave. The game does not come with one. If it is missing or
+  `2`. It also holds how looks are drawn, so that there is nothing to set beside it; files of
+  versions 1 and 2 give the looks and turns they always gave. The game does not come with one. If it is missing or
   broken, the server says so once a map and bots play as with `0`.
 
 Changing them restarts every bot's brain. While bots have looks, the server's log
 names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
-processor a look takes about 20 microseconds of a decision, against 13 for the policy's network.
+processor a look takes about 20 microseconds of a decision and the hand 3, against 13 for the policy's network.
 
 `bot_brain_pace` (default `1`) is the share of six seconds of running that a
 learned bot's goal leads it along ZBot's path. Players cover less than half
@@ -3563,7 +3564,8 @@ last command (the fallback command's `msec` for the first one, which is
 rounded down to whole milliseconds), from the view angles in the snapshot, and
 holds the keys and buttons. With an enemy in sight it turns at the decision's rates. With none
 its speed goes evenly from the one the view had to those rates within `DecisionSeconds` and
-then stays there (`TurnGlide`): a view whose speed jumps at every decision looks rough. How far
+then stays there (`TurnGlide`; a [hand](#the-hand) says itself how fast): a view whose speed
+jumps at every decision looks rough. How far
 the speed jumped from one step to the next within a turn on foot fell from 0.17 of the turn's speed to 0.16
 (0.12 for one player recorded at 180 frames a second), and turns over 30° made in one sweep rose from 75 to 80
 per cent (82). A bot's first decision, one after the host turned the view itself
@@ -4263,6 +4265,7 @@ experiment `bot_brain_looks`.
 
 ```sh
 python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/ --bots self-play/
+python3 tools/botbrain_intent.py hand --model old.bbintent --output looks.bbintent train/
 python3 tools/botbrain_intent.py evaluate --model looks.bbintent valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 0.1 -- valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
@@ -4279,9 +4282,12 @@ python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
   decisions before every first sight in demos and in bots' games, half of them turned as if
   the view had been elsewhere, and is not told of the looks before.
 - Of 32 looks drawn from the first network, one is taken by the odds the second gives to an enemy
-  within 5 degrees to either side, up and down of it, to the third power. A look at a likely place is
+  within 5 degrees to either side and 10 up and down of it, to the third power. A look at a likely place is
   left later. If an enemy is likelier within 10 degrees of a threat place, a remembered enemy or
   the likeliest bin than of the view, the look is left sooner: at 12 times the difference a second.
+- A third part, the [hand](#the-hand), turns the view to a look and holds it there. `train` learns it from
+  the same professionals (from public players if there are none); `hand` puts one into a file of looks learned
+  before, whose networks stay as they are.
 - After learning from people's own views, the looks steer the view along recorded ways, and
   the first network learns at the views it came to where the person looked (`--rounds`).
 - The **replay** turns the recorded features to each replayed view. Rays and drops are read
@@ -4385,8 +4391,99 @@ standard error; the bots with looks also planned grenades ahead):
 | Told from people by turning (0.5: not at all) | 0.793 ± 0.004 | 0.866 ± 0.010 | |
 | Told from people by movement | 0.698 ± 0.007 | 0.701 ± 0.013 | |
 
-**So the looks point better and are calmer, but the way the view turns gives bots away more.** That is why
-`bot_brain_looks` stays off by default.
+**So the looks point better and are calmer, but the way the view turns gives bots away more.** The turns were
+smooth curves, all of one shape, and the rests stood still to the hundredth of a degree. The hand is the answer
+to that; it has not been in games yet, so `bot_brain_looks` stays off by default.
+
+##### The hand
+
+Two small networks (`tools/botbrain_hand.py`, `src/botbrain/hand.cpp`) give the next yaw rate and, knowing it, the
+next pitch rate, 32 times a second, as one of the policy's 37 bins and a rate within it. They are told
+
+- the way left to the look's end, the time left for the turn, its size and how long ago the look before was left;
+- the last four rates, how long the view has rested, and how much it turned over the last 1, 4 and 16 s;
+- the bot's speed and direction of movement.
+
+They learned the steps of 330 recordings of professionals, half of them mirrored, by the odds of the step that
+came next: 2.0 million steps in 80 s on two threads. Nothing is added to what they draw, and they never learned
+from bots or the detector. A step is a decision of a bot, 1/32 s; the demos' own, of 43 ms, are cut anew.
+
+A hand that is told exactly where and when a look ends does not turn as people do. In a recording the end is
+known only afterwards, as the middle of where the view then stayed, so every rest seemed a miss that people put up
+with and a small correction seemed never to be made. On people's own looks that hand had three times their twitch
+bursts. So while learning
+
+- the end told misses that middle by 1 degree (standard deviation), once a look; the time told is off by 15 %;
+- a look is told of up to 0.1 s before the view set out, as nobody answers at once;
+- a way that leaves the direct one by over 5 degrees and a tenth of the turn is left out: that is a swing out and
+  back, not a turn to the look. Looks have such swings of their own.
+
+How large these are was not measured in people but chosen, by the bursts and rests of a hand on professionals' own
+looks and by the detector, on recordings and games that the tables below leave out. With a miss of 0.25 or 0.5 degrees
+the detector told bots by turning 0.01 to 0.02 more easily and first sights came no nearer.
+
+On a server the hand draws one decision ahead. Over a decision the view turns by exactly the rate drawn, and its
+speed goes without a jump to one that suits the next decision too (`TurnGlide::Follow`): zero if that rests or turns
+the other way, else the harmonic mean of the two. People's own motion sent through this and compared with itself by
+the detector scored 0.546 (0.5: cannot be told), through the policy's glide 0.574. Below 30 frames a second decisions
+come late and the view turns on at that last speed. A hand about to rest then stops short of where it reckoned
+to be and has to go on: a made-up one stopped on the way in each of 20 turns at 10 commands a second, in 7 of 20 at
+25, and in none at 30 or at 100.
+
+Recorded games of 20 minutes, two with looks and two without on each of de_dust2, de_inferno and de_nuke, that served
+for no choice. For the last column the view of the games with looks was replaced where looks steer it; the detector
+learned anew each time. Spread is the standard error over games:
+
+| Told from people by (0.5: not at all) | Without looks | Looks, no hand | Looks and hand |
+| --- | --- | --- | --- |
+| Turning | 0.794 ± 0.027 | 0.873 ± 0.008 | 0.740 ± 0.013 |
+| Movement | 0.697 ± 0.005 | 0.702 ± 0.009 | 0.705 ± 0.009 |
+| Everything | 0.829 ± 0.006 | 0.877 ± 0.006 | 0.847 ± 0.006 |
+
+The server's own code on self-play recordings that served for no choice of the hand (17 games, 8 of them on de_dust2
+and de_inferno, 3 seeds; turning, rests, bursts and places on two games of each of those three maps, 2 seeds;
+reversals on the same with one seed):
+
+| | Recorded, no looks | Looks, no hand | Looks and hand | Professionals |
+| --- | --- | --- | --- | --- |
+| Told from people by turning | 0.743 | 0.856 | 0.741 | |
+| First sight on de_dust2 and de_inferno, to the side, median degrees | 6.2 | 4.8 | 5.6 | |
+| The same with height | 7.4 | 5.7 | 7.3 | |
+| First sight on the four other maps, to the side, median degrees | 12.7 | 11.1 | 11.8 | |
+| The same with height | 13.6 | 11.8 | 13.0 | |
+| First sight over 45 degrees, %, on those two and on the other four maps | 14.5, 22.8 | 12.0, 23.3 | 12.9, 23.1 | |
+| Likely places looked at within 1.5 s, % | 57.8 | 68.8 | 68.3 | |
+| Wide swings answered back, in 10 min | 48.5 | 26.6 | 27.7 | 19 |
+| Twitch bursts moving and standing, in 10 min | 4.5, 2.9 | 1.2, 0.4 | 1.2, 0.5 | 2.9, 0.6 |
+| Rests over 2 s, % of resting | 14 | 22 | 6 | 24 |
+| Yaw turned back twice within 0.14 s, a minute | 3.9 | 1.9 | 5.2 | 5.0 |
+| Pitch turned back twice within 0.14 s, a minute | 14.4 | 0.2 | 6.3 | 5.6 |
+
+- **Turning gives bots away no more than without looks**, in both. Everything together still does by 0.02.
+- **On de_dust2 and de_inferno most of what looks gained at first sight is gone.** The hand is 0.8 ± 0.1 degrees farther
+  off to the side than looks without a hand, and 1.6 ± 0.2 with height. Against no looks that leaves 0.5 ± 0.6
+  and 0.1 ± 0.5 nearer, which is no measurable gain. A second replay by other code, of 12 games there from each of two
+  self-play runs, had the hand 0.1 ± 0.2 and 0.2 ± 0.3 nearer than no looks to the side but 0.6 ± 0.2 and 0.5 ± 0.3
+  **farther off** with height. In games looks without a hand had 4.3 there and no looks 5.2, so expect about 4.7.
+- **On the four other maps** it is 0.9 ± 0.9 nearer than without looks to the side and 0.6 ± 0.8 with height, which
+  is within the spread too.
+- A hand settles as late and as near to its goal as people's. A part of the height is the 10 degrees up and down
+  above, which were 5: with 5 first sights on de_dust2 and de_inferno came 0.3 to 0.5 degrees nearer with height, no
+  nearer to the side, and turning gave bots away 0.02 more.
+- **Rests over 2 s are too few, and fewer than without looks**: 6 % of resting against 14 %, and in the six games
+  above 13 % against 16 % without looks and 25 % with looks and no hand. The view starts to move again too often, which
+  may look restless. On people's own looks the hand rests that long for 23 % of resting, as they do (24 %). Bots'
+  looks are shorter than people's, and a hand that just arrived moves again sooner than one that has long rested.
+- Wide swings are counted as in the table of the first games: swings of 10 degrees or more, two or more in a row each
+  answering the last within a second. That is from the second replay; public players have 36. In its other run, which
+  served for no choice, it had 40 without looks, 40 with looks and 41 with the hand: neither lowers them there.
+- **The hand makes small quick corrections**, of 0.3 degrees or more in the last two rows. In the 43 ms steps of
+  recordings they are as many as professionals'. Looks without a hand had almost none in height.
+- **At 100 frames a second a spectator sees more of them than without looks.** While looks steer, the yaw turned back
+  twice within 0.1 s, by 0.3 degrees or more, 2.4 times a minute, against 1.2 without looks and 0.6 with looks and no
+  hand (4 games; by a degree or more 0.5, 0.3 and 0.1), and about alike at 30, 60 and 250. Over all the time of the 17
+  games it was 3.9, 2.9 and 1.8. No recording of people is fine enough to say how many they have. The count of twitch
+  bursts does not see them, so look for them first when watching games, at rest and just after a turn.
 
 ##### The first model in replays
 
@@ -4467,14 +4564,16 @@ sight, how long ago it was looked at, and the corner an enemy is behind added no
 than 0.005 together; the threat places 300 and 600 units on along the way added 0.005
 to 0.017, but are no features.
 
-A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (2), feature version, inputs,
+A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (3), feature version, inputs,
 outputs, candidates, yaw, pitch and turn bins, 3 f32 of the parabola of a turn's log seconds
 over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, 7 f32 of how looks
 are drawn (temperature, part of the usual miss, power of the second network, degrees to
 either side and up and down that count for it, pull a second, number of draws), then for both
 networks mean and scale of the inputs, a u32 count of layers and the layers as in a
-`.bbmodel` file. Version 1 lacks the 7 f32 and is read as 0.7, 1, 1, 10, 1000, 0 and 8, which gives
-the same looks as before. A game or tool from before version 2 refuses files of version 2.
+`.bbmodel` file. The hand's two networks follow in the same form: 36 inputs, then these and the 37 bins of the yaw
+rate, each with 37 outputs. Version 2 ends before them, and its looks turn the view without a hand; the tool writes
+a file without a hand as version 2. Version 1 also lacks the 7 f32 and is read as 0.7, 1, 1, 10, 1000, 0 and 8, which
+gives the same looks as before. A game or tool refuses files of versions later than its own.
 
 #### Rollout file
 
