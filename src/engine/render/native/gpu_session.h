@@ -78,6 +78,8 @@ struct PresentationStatus {
     bool nativeVisible = false;
     bool nativeMinimized = false;
     bool nativeUnoccluded = false;
+    // The frame came too soon after the one before to be shown; see PresentationRequest::limitToRefreshRate.
+    bool rateLimited = false;
     // Consecutive attempted presentations for which the window supplied no swapchain image.
     std::uint64_t consecutiveDrawableMisses = 0;
     // Time spent waiting for the swapchain image. Measured only while diagnostics are collected.
@@ -96,6 +98,11 @@ struct PresentationRequest {
     bool nativeVisible = false;
     bool nativeMinimized = false;
     bool nativeUnoccluded = false;
+    // Without VSync, skip showing a frame that comes sooner than the display can show it. It is still drawn and
+    // retained for screenshots.
+    bool limitToRefreshRate = false;
+    // The refresh rate of the window's display where showing more frames does harm, or zero for no limit.
+    float refreshRate = 0.0f;
     int drawableWidth = 0;
     int drawableHeight = 0;
 };

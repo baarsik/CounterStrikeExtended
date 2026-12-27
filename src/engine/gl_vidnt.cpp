@@ -568,7 +568,7 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 	GLimp_LogNewFrame();
 }
 
-void GL_EndRendering()
+void GL_EndRendering( bool limitToRefreshRate )
 {
 	double preFlipMs, postFlipMs, frameTime;
 
@@ -741,7 +741,7 @@ void GL_EndRendering()
         }
         // gl_lowlatency measures how long presentation takes.
         cse::render::PresentBackendFrame(gl_vsync.value > 0 && !cse::headless::Enabled(), EnforceAspect(),
-            gl_lowlatency.value > 0);
+            gl_lowlatency.value > 0, limitToRefreshRate);
     } else {
         VID_FlipScreen();
     }

@@ -62,6 +62,7 @@ void	SCR_DrawConsole();
 void	SCR_EndLoadingPlaque();
 void	SCR_ConnectMsg();
 void	SCR_UpdateScreen();
+void	SCR_UpdateGameFrame();
 void	SCR_BeginLoadingPlaque( qboolean reconnect );
 void	SCR_DrawDownloadText();
 

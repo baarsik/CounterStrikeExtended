@@ -130,6 +130,11 @@ extern "C" bool SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* comm
 
 extern "C" bool SDL_AcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* command, SDL_Window* window,
     SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
+    if (presentationProbe.active && presentationProbe.prefetchNotReady) {
+        ++presentationProbe.nonblockingCalls;
+        *texture = nullptr;
+        return true;
+    }
     const bool result = Original<decltype(&SDL_AcquireGPUSwapchainTexture)>(
         "SDL_AcquireGPUSwapchainTexture")(command, window, texture, width, height);
     if (presentationProbe.active) {

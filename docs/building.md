@@ -104,6 +104,13 @@ Renderer: Metal (SDL_GPU metal) on Apple M5 Max, with a render thread; no OpenGL
 Renderer: Metal (SDL_GPU metal) on Apple M5 Max, without a render thread; no OpenGL context
 ```
 
+With Metal and VSync off, the game shows no more frames than the refresh rate of the window's
+display, whatever `fps_max` allows. Every frame is still simulated, drawn and counted in the frame
+rate, and screenshots use the latest one. When a window presents far more frames than its display
+shows, macOS delivers input to it late: mouse wheel events took tens of milliseconds. The limit
+follows the window to another display. It does not apply to loading images, which are always shown,
+to a display whose refresh rate is unknown, or to the other renderers.
+
 A client library that calls OpenGL directly instead of through
 the engine draws nothing with the SDL_GPU renderer and needs `-gl`. See the
 [renderer qualification fixtures](../tests/native/gpu_renderer/README.md) for reproducible

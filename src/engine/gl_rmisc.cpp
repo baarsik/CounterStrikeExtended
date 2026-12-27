@@ -106,7 +106,7 @@ void R_DecalInit();
 void V_InitLevel();
 void GL_UnloadTextures();
 void GL_BeginRendering( int* x, int* y, int* width, int* height );
-void GL_EndRendering();
+void GL_EndRendering( bool limitToRefreshRate = false );
 void R_RenderView();
 void VID_TakeSnapshotRect( char* name, int x, int y, int width, int height );
 
