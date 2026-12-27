@@ -31,7 +31,7 @@ function(cse_link_sdl3 target config)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
           "${CSE_SDK_DIR}/external/SDL3/LICENSE.txt"
           "${CSE_SDK_DIR}/external/SDL3-source/UPSTREAM.md"
-          "${CSE_SDK_DIR}/external/SDL3-source/SDL3-3.4.20.tar.gz"
+          "${CSE_SDK_DIR}/external/SDL3-source/SDL3-3.4.22.tar.gz"
           "${CSE_OUTPUT_DIRECTORY}/licenses/SDL3")
     endif()
     add_custom_target(cse_stage_sdl3

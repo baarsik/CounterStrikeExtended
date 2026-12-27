@@ -8,7 +8,7 @@ center subtraction, then double aspect adjustment followed by int truncation. It
 position-minus-center range needed by camera callers. Missing window/mode/outputs, failed or invalid extents, nonfinite
 positions/aspects and unrepresentable arithmetic fail without mutating caller outputs. This is a main-thread query.
 
-The fixture includes the actual header and pinned SDL3.4.20 declarations. Every executed SDL/video function is an owned
+The fixture includes the actual header and pinned SDL3.4.22 declarations. Every executed SDL/video function is an owned
 fake. It links no SDL library, opens no window/device, does not pump events, and must not drain relative motion or warp.
 The fake mode pointer is only a non-null sentinel; no virtual method is called. Foundational vec3_t matches the retained
 engine declaration needed to parse its surrounding headers. These seams are not provider, ABI, device, focus or game proof.
@@ -31,7 +31,7 @@ Configure with the pinned header location, using separate Release, Debug and san
 ```sh
 cmake -S tests/native/client_mouse_coordinates -B build/client-mouse-coordinates-release -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-  -DCSE_SDL_INCLUDE=/absolute/path/to/SDL3-3.4.20/include -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  -DCSE_SDL_INCLUDE=/absolute/path/to/SDL3-3.4.22/include -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build/client-mouse-coordinates-release --parallel 2
 ctest --test-dir build/client-mouse-coordinates-release --output-on-failure
 ```

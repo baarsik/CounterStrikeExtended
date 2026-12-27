@@ -3,7 +3,7 @@
 #include <stdio.h>
 
 int main(void) {
-    const int expectedSdlVersion = SDL_VERSIONNUM(3, 4, 20);
+    const int expectedSdlVersion = SDL_VERSIONNUM(3, 4, 22);
     const int sdlVersion = SDL_GetVersion();
     int error = MPG123_OK;
     mpg123_handle *decoder = NULL;

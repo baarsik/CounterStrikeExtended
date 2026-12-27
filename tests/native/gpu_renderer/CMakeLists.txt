@@ -258,6 +258,8 @@ endforeach()
 if(WIN32)
   cse_add_fixture(gpu_d3d12_failure_tests SOURCES d3d12_failure_tests.cpp LIBRARIES gpu_session)
   cse_add_driver_test(failure-shutdown COMMAND gpu_d3d12_failure_tests DRIVERS direct3d12 warp)
+  cse_add_fixture(gpu_d3d12_swapchain_tests SOURCES d3d12_swapchain_tests.cpp LIBRARIES gpu_session)
+  cse_add_driver_test(swapchain-minimized COMMAND gpu_d3d12_swapchain_tests DRIVERS direct3d12 warp)
 endif()
 
 # OpenGL is the parity oracle for these.

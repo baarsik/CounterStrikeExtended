@@ -12,9 +12,9 @@ out.mkdir(parents=True, exist_ok=True)
 sha = lambda b: hashlib.sha256(b).hexdigest()
 mouse = sdl / 'src/events/SDL_mouse.c'
 video = sdl / 'src/video/SDL_video.c'
-expected = {'src/events/SDL_mouse.c':'29b8bc37daf766170aeef707116d752aa0edcd2bc9c3f687e66389c74c333f25',
- 'src/events/SDL_mouse_c.h':'9fa02f5ad1c4e33087e26b0556bfcb2b8f6a1c4e0ff3377890f78b19a7d6cdfc',
- 'src/video/SDL_video.c':'f6d7f1f4423ae9d9bb68169d4e1184fed2f1ebb746d14f896c99e8c64aa2d9d1'}
+expected = {'src/events/SDL_mouse.c':'ee8be75cb8366c2157f7202bf423a9292f9466904778c9e0cfd825f2ec65e28a',
+ 'src/events/SDL_mouse_c.h':'c501e50e2bcc6cfaefe0ee74e5825014e45379f5231371fa7c2ab5b3e1becfe1',
+ 'src/video/SDL_video.c':'479fb0baa7df088a96c5c35d17697d1120319c2d2dbe838d48abe45645235c1b'}
 for relative, value in expected.items():
     assert sha((sdl / relative).read_bytes()) == value, relative
 records = []

@@ -1,4 +1,4 @@
-# The pinned SDL 3.4.20 Vulkan backend expects window events and swapchain work on one thread.
+# The pinned SDL 3.4.22 Vulkan backend expects window events and swapchain work on one thread.
 # Here the event watch runs on the main thread while another thread acquires. The watch set the
 # request to recreate the swapchain before the new size, and the backend cleared the request only
 # after recreating, so it could build with the old size and then lose the request.
@@ -12,7 +12,7 @@
 # the swapchain outdated, and the next acquire used the freed swapchain data.
 #
 # Releasing a window freed its data before it removed the event watch, which uses them. Remove the watch first.
-set(vulkan_backend "${source_root}/SDL3-3.4.20/src/gpu/vulkan/SDL_gpu_vulkan.c")
+set(vulkan_backend "${source_root}/SDL3-3.4.22/src/gpu/vulkan/SDL_gpu_vulkan.c")
 file(READ "${vulkan_backend}" vulkan_source)
 set(vulkan_changed OFF)
 

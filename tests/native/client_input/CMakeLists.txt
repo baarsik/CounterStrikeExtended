@@ -4,9 +4,9 @@ set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CSE_ROOT}/cmake/MSVCDefaults.cmake")
 project(CseClientInput LANGUAGES CXX)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(CSE_INPUT_SOURCE_ROOT "${CSE_ROOT}" CACHE PATH "Owned source input for controlled negative variants")
-set(CSE_SDL_INCLUDE "" CACHE PATH "Pinned SDL3.4.20 include directory (no provider is linked or opened)")
+set(CSE_SDL_INCLUDE "" CACHE PATH "Pinned SDL3.4.22 include directory (no provider is linked or opened)")
 if(NOT EXISTS "${CSE_SDL_INCLUDE}/SDL3/SDL.h")
-    message(FATAL_ERROR "Provide the pinned SDL3.4.20 include directory")
+    message(FATAL_ERROR "Provide the pinned SDL3.4.22 include directory")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract_input.py
     "${CSE_INPUT_SOURCE_ROOT}/src/cl_dll/input.cpp"

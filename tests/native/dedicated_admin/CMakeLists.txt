@@ -94,7 +94,7 @@ if(CSE_ADMIN_OWNER_BUILD)
   target_include_directories(gui_tests PRIVATE "${SDK}/dedicated" "${SDK}/cstrike/common"
     "${SDK}/cstrike/public" "${SDK}/vgui2/controls" "${SDK}/cl_dll" "${SDK}/engine"
     "${SDK}/vgui2/src/public" "${SDK}/common" "${SDK}/public" "${SDK}" "${SDK}/pm_shared"
-    "${CSE_ADMIN_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+    "${CSE_ADMIN_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
   target_link_libraries(gui_tests PRIVATE
     "${CSE_ADMIN_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
   add_test(NAME actual_admin_frame_close_reopen COMMAND gui_tests "${CSE_ADMIN_OWNER_BUILD}/runtime/${CMAKE_BUILD_TYPE}"
@@ -121,7 +121,7 @@ if(CSE_ADMIN_OWNER_BUILD)
   target_include_directories(setup_tests PRIVATE "${SDK}/dedicated" "${SDK}/cstrike/common"
     "${SDK}/cstrike/public" "${SDK}/vgui2/controls" "${SDK}/cl_dll" "${SDK}/engine"
     "${SDK}/vgui2/src/public" "${SDK}/common" "${SDK}/public" "${SDK}" "${SDK}/pm_shared"
-    "${CSE_ADMIN_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+    "${CSE_ADMIN_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
   target_link_libraries(setup_tests PRIVATE
     "${CSE_ADMIN_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
   foreach(case selection text config bounds)

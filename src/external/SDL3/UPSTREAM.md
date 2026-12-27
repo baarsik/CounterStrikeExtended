@@ -1,8 +1,8 @@
-# SDL3 3.4.20 headers, official Visual C++ package
+# SDL3 3.4.22 headers, official Visual C++ package
 
-- Upstream: https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20
-- Archive: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-devel-3.4.20-VC.zip
-- Archive SHA-256: `1ec3009655ee37b1f73e52b3b120acc5afd8abaf9532f3303b1bf1dfe91b5969`.
+- Upstream: https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22
+- Archive: https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip
+- Archive SHA-256: `8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b`.
 - License: unmodified upstream `LICENSE.txt` (zlib).
 
 Selected files are the complete `include/SDL3/` tree and upstream `INSTALL.md`,

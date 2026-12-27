@@ -28,7 +28,7 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(CSE_SDL_INCLUDE "" CACHE PATH "Pinned SDL3 headers; no SDL provider is linked")
     if(NOT EXISTS "${CSE_SDL_INCLUDE}/SDL3/SDL.h")
-        message(FATAL_ERROR "Provide pinned SDL3.4.20 headers")
+        message(FATAL_ERROR "Provide pinned SDL3.4.22 headers")
     endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${CSE_ROOT}/tests/native/client_input/extract_input.py"
         "${CSE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)

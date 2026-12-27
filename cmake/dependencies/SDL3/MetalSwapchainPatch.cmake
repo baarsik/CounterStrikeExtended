@@ -1,4 +1,4 @@
-# The pinned SDL 3.4.20 Metal backend exposes a non-null swapchain wrapper even
+# The pinned SDL 3.4.22 Metal backend exposes a non-null swapchain wrapper even
 # when CAMetalLayer returns no drawable. Its submit path then presents nil.
 # Release the previous drawable texture before waiting for another one, and
 # leave the SDL output null when the layer cannot supply a drawable.
@@ -11,7 +11,7 @@
 # "cse.metal.drawable_source", a function that takes the userdata in
 # "cse.metal.drawable_source.userdata" and the window's CAMetalLayer and returns
 # a retained CAMetalDrawable or null, without SDL calling nextDrawable itself.
-set(metal_backend "${source_root}/SDL3-3.4.20/src/gpu/metal/SDL_gpu_metal.m")
+set(metal_backend "${source_root}/SDL3-3.4.22/src/gpu/metal/SDL_gpu_metal.m")
 file(READ "${metal_backend}" metal_source)
 
 set(acquire_before [=[

@@ -9,12 +9,12 @@ source = Path(sys.argv[1]).resolve()
 output = Path(sys.argv[2]).resolve()
 output.mkdir(parents=True, exist_ok=True)
 expected = {
-    "src/SDL.c": "bc7580f2b10df65fbe76760af1b4127c96a3fc1ba971613d65490c21e10bed09",
+    "src/SDL.c": "ce6efdcd957525e450df6ff354334b1227cc350a053b418966391a64c4b8e334",
     "src/SDL_assert.c": "8088036bb52238b28a94bb6e86d82eddf945e76063a4a540f191c1660238d496",
-    "src/video/SDL_video.c": "f6d7f1f4423ae9d9bb68169d4e1184fed2f1ebb746d14f896c99e8c64aa2d9d1",
-    "src/events/SDL_mouse.c": "29b8bc37daf766170aeef707116d752aa0edcd2bc9c3f687e66389c74c333f25",
-    "src/events/SDL_mouse_c.h": "9fa02f5ad1c4e33087e26b0556bfcb2b8f6a1c4e0ff3377890f78b19a7d6cdfc",
-    "src/video/SDL_sysvideo.h": "e70ee9d6821c173313759f44cf40635f598b8aed6352edb50a987f7a5c095a6f",
+    "src/video/SDL_video.c": "479fb0baa7df088a96c5c35d17697d1120319c2d2dbe838d48abe45645235c1b",
+    "src/events/SDL_mouse.c": "ee8be75cb8366c2157f7202bf423a9292f9466904778c9e0cfd825f2ec65e28a",
+    "src/events/SDL_mouse_c.h": "c501e50e2bcc6cfaefe0ee74e5825014e45379f5231371fa7c2ab5b3e1becfe1",
+    "src/video/SDL_sysvideo.h": "e62ef1a5f983ce8c39b00530e46094169ef29e91ccb98cf839e538b382ac4939",
 }
 sha = lambda data: hashlib.sha256(data).hexdigest()
 for relative, value in expected.items():

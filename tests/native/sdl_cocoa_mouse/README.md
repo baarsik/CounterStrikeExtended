@@ -1,7 +1,7 @@
 # Cocoa mouse provider boundary
 
 The native64 Mac engine adapter is pure C++ and calls three fixed-width V1 C exports from the owned
-SDL3.4.20 provider. AppKit/ARC stays in that already Objective-C provider. The same-image mode bridge must
+SDL3.4.22 provider. AppKit/ARC stays in that already Objective-C provider. The same-image mode bridge must
 admit the call before any AppKit access. Only Ready succeeds; relative focus requires actual Relative mode,
 absolute position requires actual Absolute mode, and failed position reads preserve both outputs.
 The native window is a borrowed genuine current SDL Cocoa property, not an arbitrary pointer. Serialize
@@ -40,7 +40,7 @@ Build the production and separately named variant with `../sdl_mouse_bridge/prov
 
 ```sh
 python3 tests/native/sdl_cocoa_mouse/run_boundary.py \
-  --repo "$PWD" --sdl-include /absolute/pinned/SDL3-3.4.20/include \
+  --repo "$PWD" --sdl-include /absolute/pinned/SDL3-3.4.22/include \
   --provider /absolute/production/libSDL3.0.dylib \
   --variant /absolute/fixture/libSDL3_cse_fixture.0.dylib \
   --frozen-sdk /absolute/frozen/src --config Release \

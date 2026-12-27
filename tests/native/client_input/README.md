@@ -3,7 +3,7 @@ extracts their mouse/cvar state, including CS's double raw-cache timestamp. `act
 and source locations. The retained Valve notices and licensing remain applicable to those source bodies; extraction does
 not change their provenance.
 
-The fixture uses the actual cvar, command, button and globals declarations and pinned SDL3.4.20 headers. Engine, HUD, VGUI
+The fixture uses the actual cvar, command, button and globals declarations and pinned SDL3.4.22 headers. Engine, HUD, VGUI
 visibility, cvar storage and SDL calls are controlled seams. Joystick initialization/movement are explicitly counted seams;
 this fixture does not test joystick behavior, engine/client ABI, a real SDL provider, OS cursor policy, physical input, focus,
 third-person camera, UI or game behavior. No SDL library is linked and no window/device/provider is opened.
@@ -27,7 +27,7 @@ Configure and run from the repository root, pointing to the pinned SDK include d
 ```sh
 cmake -S tests/native/client_input -B build/client-input-macos-release -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-  -DCSE_SDL_INCLUDE=/absolute/path/to/SDL3-3.4.20/include -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  -DCSE_SDL_INCLUDE=/absolute/path/to/SDL3-3.4.22/include -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build/client-input-macos-release --parallel 2
 ctest --test-dir build/client-input-macos-release --output-on-failure
 ```

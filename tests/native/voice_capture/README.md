@@ -33,7 +33,7 @@ new worker or selectable fake provider are introduced.
 The actual production CPP is compiled as a separate object with C++14 and no
 C++ exception handling. AppleClang additionally uses `-funwind-tables`, matching
 the retained native policy. Fixtures and their fake shared SDK use ordinary EH.
-Every SDL C function has the real pinned SDL3.4.20 declaration. The fake shared
+Every SDL C function has the real pinned SDL3.4.22 declaration. The fake shared
 library is the only SDL implementation linked; no recording provider executes.
 Legacy reference tests compile the whole unchanged WaveIn/DSound/CircularBuffer
 bodies against real Windows SDK types with explicit fake multimedia bindings.

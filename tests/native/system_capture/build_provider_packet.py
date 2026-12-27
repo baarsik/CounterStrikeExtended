@@ -69,8 +69,8 @@ for line in dependency_text.splitlines():
 assert dependencies
 dependency_pins = {str(path): digest(path) for path in sorted(dependencies)}
 
-archive = args.repo / 'src/external/SDL3-source/SDL3-3.4.20.tar.gz'
-assert digest(archive) == 'f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f'
+archive = args.repo / 'src/external/SDL3-source/SDL3-3.4.22.tar.gz'
+assert digest(archive) == '60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427'
 upstream = args.cache / 'dependencies/SDL3/source'
 upstream_pins = {}
 with tarfile.open(archive) as bundle:
@@ -95,7 +95,7 @@ for export in ['CheckCocoaMouseOwned', 'CheckCocoaRelativeFocus', 'ReadCocoaMous
 run('image-policy', ['otool', '-L', '-l', image], args.packet)
 
 probe = args.packet / 'provider_probe'
-headers = args.cache / 'dependencies/SDL3/source/SDL3-3.4.20/include'
+headers = args.cache / 'dependencies/SDL3/source/SDL3-3.4.22/include'
 probe_argv = ['/usr/bin/clang++', '-std=c++14', '-arch', 'arm64', '-mmacosx-version-min=14.0',
     '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-funwind-tables', '-ffp-model=precise',
     '-ffp-contract=off', '-Wno-overriding-option', '-O2' if args.config == 'Release' else '-O0']

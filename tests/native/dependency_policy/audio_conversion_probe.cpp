@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
     const auto convert = reinterpret_cast<decltype(&SDL_ConvertAudioSamples)>(
         cse_platform::GetSymbol(module, "SDL_ConvertAudioSamples"));
     const auto release = reinterpret_cast<decltype(&SDL_free)>(cse_platform::GetSymbol(module, "SDL_free"));
-    if (!version || !convert || !release || version() != SDL_VERSIONNUM(3, 4, 20)) {
+    if (!version || !convert || !release || version() != SDL_VERSIONNUM(3, 4, 22)) {
         return 3;
     }
     std::ofstream output(argv[2], std::ios::binary);

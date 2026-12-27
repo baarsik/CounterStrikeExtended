@@ -12,7 +12,7 @@ args = parser.parse_args()
 repo = args.repo.resolve()
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=False)
-include = repo / 'build/dedicated-graph-release/dependencies/SDL3/source/SDL3-3.4.20/include'
+include = repo / 'build/dedicated-graph-release/dependencies/SDL3/source/SDL3-3.4.22/include'
 config = repo / 'build/dedicated-graph-release/dependencies/SDL3/upstream/include-config-release/build_config'
 commands = []
 

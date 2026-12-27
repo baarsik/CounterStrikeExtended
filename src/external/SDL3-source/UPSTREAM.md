@@ -1,10 +1,10 @@
 # SDL3 source provider
 
-Pinned SDL 3.4.20 release source:
-https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20
+Pinned SDL 3.4.22 release source:
+https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22
 
-Archive: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
-SHA-256: `f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f`
+Archive: https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+SHA-256: `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427`
 
 The archive digest matches the official release asset digest. All 86 bundled
 `external/SDL3/include/SDL3/*.h` files match this source archive byte for byte.
@@ -28,8 +28,7 @@ heaps it writes every table again. Upstream could write a sampler table past the
 of its heap and leave tables pointing into heaps that were no longer bound. Compute
 passes keep the upstream behavior. In the same patch, a failed swapchain creation no
 longer leaves released objects behind, which releasing the window would free again.
-A resize that the main thread reports while another thread acquires is no longer lost,
-and a minimized or empty window keeps its resize pending and returns no swapchain texture.
+A resize that the main thread reports while another thread acquires is no longer lost.
 A submission or wait that the driver fails releases the submission lock before it returns.
 Upstream kept it, and the next submission or wait on another thread never returned.
 
@@ -57,7 +56,7 @@ from another thread, with a mismatched contract or through foreign SDL dispatch.
 The extension uses private SDL interfaces and is deliberately restricted to this
 pinned version; an SDL update requires separate qualification. Upstream archive
 bytes, headers, dynapi and feature defaults remain unchanged. The resulting native
-shared library is SDL 3.4.20 with the platform patch described above, if any, plus
+shared library is SDL 3.4.22 with the platform patch described above, if any, plus
 this CSE extension.
 
 Native 64-bit macOS builds also compile the owned

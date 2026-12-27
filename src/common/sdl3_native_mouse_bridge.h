@@ -30,7 +30,7 @@ enum CseSdlMouseModeV1Result {
 extern "C" {
 #endif
 
-// SDL3.4.20+CSE native64 extension; only Absolute and Relative authorize a sample.
+// SDL3.4.22+CSE native64 extension; only Absolute and Relative authorize a sample.
 // Read on the SDL video owner thread after public SDL video initialization.
 // SDL initialization/teardown must be serialized with calls. Wrong-thread rejection
 // does not make racing SDL_Quit on another thread a valid SDK operation.
