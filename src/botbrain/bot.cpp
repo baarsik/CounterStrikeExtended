@@ -235,7 +235,7 @@ void Bot::Forget() {
 }
 
 TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, float seconds) {
-    const auto draw = [this, &hand](const LookDirection &from) {
+    const auto draw = [this, &hand](const LookDirection &from, float way) {
         const auto feature = [this](int index) {
             return m_features[static_cast<std::size_t>(SelfOffset + index)];
         };
@@ -243,7 +243,7 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
         constexpr int LeftFeature = 1;
         constexpr int SpeedFeature = 3;
         HandTurn turn;
-        turn.yaw = YawBetween(from.yaw, m_look.target.yaw);
+        turn.yaw = way;
         turn.pitch = m_look.target.pitch - from.pitch;
         turn.since = m_look.elapsed;
         turn.until = std::max(m_look.duration - m_look.elapsed, 0.0f);
@@ -253,14 +253,27 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
         turn.left = feature(LeftFeature);
         return hand.Draw(m_hand, turn, m_lookRandom);
     };
-    const TurnRates now = m_handAhead ? m_handNext : draw(view);
+    if (!m_handAhead) {
+        m_handWay = YawBetween(view.yaw, m_look.target.yaw);
+    }
+
+    const TurnRates now = m_handAhead ? m_handNext : draw(view, m_handWay);
     m_hand.Moved(now);
     // Where the view will be when what is drawn now begins.
     constexpr float SteepestPitch = 89.0f;
     const LookDirection next { view.yaw + now.yaw * seconds,
         std::clamp(view.pitch + now.pitch * seconds, -SteepestPitch, SteepestPitch) };
-    m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look);
-    m_handNext = draw(next);
+    const bool left =
+        m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look).left;
+    // The way stays that round which the look began. Were it always the shorter one, a view half
+    // a turn past the look's end, or that set out the other way, would be told to go on all the
+    // way round. That far beyond it is the same place again.
+    constexpr float LongestWay = 270.0f;
+    const float shortest = YawBetween(next.yaw, m_look.target.yaw);
+    const float expected = m_handWay - now.yaw * seconds;
+    m_handWay =
+        left || std::fabs(expected) > LongestWay ? shortest : expected + YawBetween(expected, shortest);
+    m_handNext = draw(next, m_handWay);
     m_handAhead = true;
     return now;
 }

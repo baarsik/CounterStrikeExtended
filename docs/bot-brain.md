@@ -4379,7 +4379,8 @@ experiment `bot_brain_looks`.
 
 ```sh
 python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/ --bots self-play/
-python3 tools/botbrain_intent.py hand --model old.bbintent --output looks.bbintent train/
+python3 tools/botbrain_intent.py leaving --model old.bbintent --output left.bbintent --professionals train/ --public public/
+python3 tools/botbrain_intent.py hand --model left.bbintent --output looks.bbintent train/
 python3 tools/botbrain_intent.py evaluate --model looks.bbintent valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 0.1 -- valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
@@ -4403,7 +4404,13 @@ python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
   the same professionals (from public players if there are none); `hand` puts one into a file of looks learned
   before, whose networks stay as they are.
 - After learning from people's own views, the looks steer the view along recorded ways, and
-  the first network learns at the views it came to where the person looked (`--rounds`).
+  the first network learns at the views it came to where the person looked (`--rounds`). There a look that is
+  not the person's is left three times a second, and by that bots that stood left a look nearly twice as often as
+  people do. So `train` ends with when looks are left once more, from people's own views alone; only
+  the last weights for that change. `leaving` does the same to a file learned before. In recordings of
+  professionals not learned from, looks of people who stand are left 0.46 times a second; the network said 0.81 before
+  and 0.48 after. Replayed on self-play games rests over 2 s rose from 6.5 to 7.8 % of resting, with first sights no
+  farther off.
 - The **replay** turns the recorded features to each replayed view. Rays and drops are read
   between their neighbours, the rest is exact. It plays the threat, lost and spin rules, but
   cannot tell whether an enemy can have reached a place or a teammate covers it, and leaves
@@ -4507,7 +4514,8 @@ standard error; the bots with looks also planned grenades ahead):
 
 **So the looks point better and are calmer, but the way the view turns gives bots away more.** The turns were
 smooth curves, all of one shape, and the rests stood still to the hundredth of a degree. The hand is the answer
-to that; it has not been in games yet, so `bot_brain_looks` stays off by default.
+to that. Its [first games](#the-first-games-with-the-hand) showed bots that spin, so `bot_brain_looks` stays off by
+default.
 
 ##### The hand
 
@@ -4530,7 +4538,17 @@ bursts. So while learning
 - the end told misses that middle by 1 degree (standard deviation), once a look; the time told is off by 15 %;
 - a look is told of up to 0.1 s before the view set out, as nobody answers at once;
 - a way that leaves the direct one by over 5 degrees and a tenth of the turn is left out: that is a swing out and
-  back, not a turn to the look. Looks have such swings of their own.
+  back, not a turn to the look. Looks have such swings of their own;
+- steps faster than 50 degrees a second away from an end more than 8 degrees off are left out too. People stop and
+  swing back within a turn or drift on before they set out, and a hand that learned it went on away from a look's end
+  ever faster;
+- how people brake is learned a second time, told of an end that they have passed already by 4 to 180 degrees. People
+  stop in time, so nothing else says what to do past an end at speed. These are the 0.3 million steps near the end of a
+  turn in which its speed falls by 30 % or more, 164 beside every 1024 others.
+
+The last two came after the [first games](#the-first-games-with-the-hand), so did the side round which the hand is told
+the way. It stays the one on which the look began, also when the view is over half a turn past the end. Told of the
+shorter way a view that far on was sent on all the way round. Beyond 270 degrees it is the shorter way again.
 
 How large these are was not measured in people but chosen, by the bursts and rests of a hand on professionals' own
 looks and by the detector, on recordings and games that the tables below leave out. With a miss of 0.25 or 0.5 degrees
@@ -4598,6 +4616,76 @@ reversals on the same with one seed):
   hand (4 games; by a degree or more 0.5, 0.3 and 0.1), and about alike at 30, 60 and 250. Over all the time of the 17
   games it was 3.9, 2.9 and 1.8. No recording of people is fine enough to say how many they have. The count of twitch
   bursts does not see them, so look for them first when watching games, at rest and just after a turn.
+
+The tables above are of the hand before the last two lessons.
+
+##### The first games with the hand
+
+Twelve games on each of two sides, with looks and the hand and without looks, the same policy, on de_dust2,
+de_inferno, de_nuke and de_train. That hand had not learned to brake:
+
+| | Without looks | Looks and hand |
+| --- | --- | --- |
+| Told from people by turning | 0.798 | 0.756 |
+| Told from people by movement | 0.676 | 0.685 |
+| Told from people by everything | 0.821 ± 0.004 | 0.861 ± 0.009 |
+| First sight on de_dust2 and de_inferno, median degrees | 5.9 | 4.7 |
+| Likely places checked, % | 64 | 71 |
+| View back and forth a minute | 11.4 | 10.4 |
+| Spins an hour of a bot | 1.00 ± 0.25 | 4.09 ± 0.73 |
+
+**The spins were the hand's.** A spin is 360 degrees one way within a second. Off ladders there were 0.04 an hour
+without looks and 3.1 with the hand; on ladders, where the view flips, about 1 an hour in both, which is another fault
+and still there. Running on 15 to 30 degrees past an end at 600 to 1000 degrees a second, that hand went on by another
+320 to 340 degrees to the right.
+
+The hand learned anew, in the server's own code on self-play recordings that served for no choice of it (24 games on
+six maps of each of two runs, 40 hours of bots with two seeds and 20 as recorded):
+
+| | Recorded, no looks | Hand before | Hand now |
+| --- | --- | --- | --- |
+| Spins off ladders an hour | 0.00, 0.05 | 2.8, 2.7 | 0.05, 0.17 |
+| Sweeps of 270 degrees or more one way, an hour | 0.7, 1.6 | 4.8, 7.5 | 1.0, 3.1 |
+| Sweeps of 180 degrees or more one way, an hour | 11.4, 19.8 | 18.9, 38.1 | 12.7, 30.8 |
+| First sight on de_dust2 and de_inferno, to the side, median degrees | 6.4, 4.5 | 5.4, 4.5 | 5.4, 4.6 |
+| The same with height | 7.6, 5.4 | 7.4, 6.0 | 7.5, 6.1 |
+| First sight on the four other maps, to the side, median degrees | 13.7, 16.9 | 12.3, 15.4 | 12.4, 15.7 |
+| Likely places looked at within 1.5 s, % | 55.6, 60.7 | 65.8, 72.3 | 64.9, 71.5 |
+| Rests over 2 s, % of resting | 8.8, 14.8 | 5.7, 7.1 | 7.2, 8.5 |
+| Twitch bursts moving, in 10 min | 1.2, 9.2 | 1.7, 4.5 | 1.1, 3.8 |
+| Told from people by turning | 0.773, 0.775 | 0.721, 0.742 | 0.714, 0.725 |
+| Told from people by turning and the way walked | 0.764, 0.781 | 0.815, 0.845 | 0.814, 0.840 |
+
+- The two numbers are those of the two runs. The detector's are of 12 games each on de_dust2, de_inferno and de_nuke
+  and spread by 0.01, those of the way walked by less; there both hands had the way told as now.
+- People spin 0.18 times an hour off ladders by the same count (4 in 22 hours). The few spins left are nearly all two
+  looks one after the other, each about half a turn the same way.
+- First sights and places are as with the hand before, within the spread. Rests are still too short.
+- **The way walked against the view still gives bots away.** The keys of a recording were pressed for another view, so
+  a replay overstates it, and it cannot tell what "everything" would be in games. In games yaw rate and velocity
+  together told bots by 0.731 with the hand and 0.690 without looks, and 1.7 s after a turn bots with the hand still
+  held forward in 50 % of cases and people in 65 %. The policy learned its keys with turns of its own. They can only
+  come to fit the hand's by [self-play with looks on](#self-play-with-looks-on).
+
+##### Self-play with looks on
+
+No run has trained with looks yet. It would need
+
+- `bot_brain_looks 2` in the configuration of the training servers and the file as `botbrain/looks.bbintent`. The view
+  is marked there as not the policy's (`overruled`), so only keys, fire and buttons learn from the time that looks
+  steer; the view goes on learning in fights;
+- **no `LookCost` while looks steer.** Today a bot is charged for the sweeps and the height of its view whoever turned
+  it, so the keys would pay for the hand's turns. In `Bot::ThinkLearned` the charge has to depend on `steered`;
+- `--rate-parts keys`: the fit of the view's chances does not leave out what looks steered, so it would move the
+  policy's own turns by the hand's;
+- a discriminator that sees a few seconds, such as `--style-seconds 2`: one decision does not show what a bot does with
+  forward 1.7 s after a turn. Its means paid bots for letting go of forward in earlier trials (see above), so forward
+  has to be watched and `--rates` kept;
+- servers that keep up. With the hand they took 34.1 ms where they took 29.5, and below about 60 frames a second of game
+  time turns run past their end.
+
+Look at forward 1.7 s after a turn, yaw rate with velocity, "everything" and spins against games of the same policy
+without looks, in games that served for no choice.
 
 ##### The first model in replays
 

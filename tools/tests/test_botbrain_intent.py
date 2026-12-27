@@ -355,6 +355,52 @@ class IntentTest(unittest.TestCase):
         way = looks.target[0] - np.array([yaws[0, begun[-1]], pitches[0, begun[-1]]])
         self.assertAlmostEqual(sizes[begun[-1]], np.hypot(*way), delta=0.01)
 
+    def test_a_hand_is_told_the_side_on_which_the_look_began(self):
+        """A view half a turn past the end was told of the shorter way, and went on all the way round."""
+        count = 4
+        starts, sides = np.array([10.0, 170.0, -170.0, 0.0]), np.array([90.0, 90.0, -90.0, 90.0])
+        past = np.array([20.0, 150.0, 150.0, 200.0])
+        looks = SimpleNamespace(elapsed=np.full(count, 0.5), duration=np.full(count, 0.3),
+                                start=np.stack([starts, np.zeros(count)], axis=1),
+                                target=np.stack([starts + sides, np.zeros(count)], axis=1))
+        features = np.zeros((count, trainer.FEATURE_COUNT), np.float32)
+        yaw = looks.target[:, 0] + np.sign(sides) * past
+        told = intent.turning_to(looks, features, GAP, yaw, np.zeros(count))
+        np.testing.assert_allclose(told.way[:, 0], -np.sign(sides) * past)
+        # So far beyond it is the same place again, which is nearer the other way.
+        yaw = looks.target[:, 0] + np.sign(sides) * 300.0
+        told = intent.turning_to(looks, features, GAP, yaw, np.zeros(count))
+        np.testing.assert_allclose(told.way[:, 0], np.sign(sides) * 60.0)
+
+    def test_when_looks_are_left_is_learned_again_alone(self):
+        rng = np.random.default_rng(13)
+        rows = self.rows(600, rng)
+        features = rng.normal(size=(len(rows), trainer.FEATURE_COUNT)).astype(np.float32)
+        inputs = intent.network_inputs(features, rows).shape[1]
+        network = trainer.Network([inputs, 8, intent.OUTPUTS], rng)
+        model = intent.LookModel(network, trainer.Standardizer(np.zeros(inputs), np.ones(inputs)), Fixed.law)
+        before = [weights.copy() for weights in (*network.weights, *network.biases)]
+        stays = intent.find_stays(model, features, rows)
+        # Two kinds of people count alike, however many there are of each.
+        few = intent.Stays(stays.known[:100], stays.leaves[:100], stays.stays[:100])
+        for groups in ([[stays]], [[stays], [few, few]]):
+            first, last = intent.fit_leaving(model, groups)
+            self.assertLess(last, first)
+            # Where it is best, as often is left as is expected.
+            rate = np.exp(stays.known @ np.append(network.weights[-1][-1], network.biases[-1][-1]))
+            left = expected = 0.0
+            for parts in groups:
+                share = 1.0 / sum(part.leaves.sum() for part in parts)
+                left += share * sum(part.leaves.sum() for part in parts)
+                expected += share * sum((rate[:len(part.leaves)] * part.stays).sum() for part in parts)
+            self.assertAlmostEqual(expected / left, 1.0, delta=0.01)
+        after = [*network.weights, *network.biases]
+        for index, (old, new) in enumerate(zip(before, after)):
+            if index in (len(network.weights) - 1, len(after) - 1):
+                self.assertFalse(np.allclose(old[-1], new[-1]))
+                old, new = old[:-1], new[:-1]
+            np.testing.assert_array_equal(old, new)
+
     def test_the_hand_is_learned_from_professionals_if_there_are_any(self):
         paths = {name: self.directory / name for name in ('professional', 'public')}
         for index, path in enumerate(paths.values()):
@@ -928,6 +974,8 @@ class IntentTest(unittest.TestCase):
             handed = self.directory / 'handed.bbintent'
             intent.main(['hand', '--model', str(model), '--output', str(handed), '--near-pitch', '20',
                          '--hand-steps', '20', '--seed', '2', str(self.directory)])
+            again = self.directory / 'again.bbintent'
+            intent.main(['leaving', '--model', str(model), '--output', str(again), '--public', str(self.directory)])
             intent.main(['labels', str(self.directory)])
             intent.main(['evaluate', '--model', str(model), str(self.directory)])
             with mock.patch.object(intent, 'replay', wraps=intent.replay) as replays:
@@ -940,6 +988,14 @@ class IntentTest(unittest.TestCase):
             for weights, same in zip(before.network.weights, after.network.weights):
                 np.testing.assert_array_equal(weights, same)
         self.assertFalse(np.array_equal(learned.hand.parts[0][0].weights[0], other.hand.parts[0][0].weights[0]))
+        # The same looks but for when they are left, and the same hand.
+        other = intent.read_intent(again)
+        for weights, same in zip(learned.looker.network.weights[:-1], other.looker.network.weights[:-1]):
+            np.testing.assert_array_equal(weights, same)
+        weights, same = learned.looker.network.weights[-1], other.looker.network.weights[-1]
+        np.testing.assert_array_equal(weights[:-1], same[:-1])
+        self.assertFalse(np.array_equal(weights[-1], same[-1]))
+        np.testing.assert_array_equal(learned.hand.parts[0][0].weights[0], other.hand.parts[0][0].weights[0])
         for measure in intent.MEASURES:
             self.assertIn(measure, output.getvalue())
         for column in ('looks alone', "person's looks", 'random looks', 'policy, its rules', 'policy, no rules',

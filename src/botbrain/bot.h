@@ -205,9 +205,10 @@ private:
     bool m_hasLook = false;
     LookState m_look;
     LookDirection m_lookView;
-    // What the hand that turns the view knows of how it turned, whether it drew the
-    // decision after this one, and that.
+    // What the hand that turns the view knows of how it turned, the degrees to the left it was
+    // last told of, whether it drew the decision after this one, and that.
     HandMemory m_hand;
+    float m_handWay = 0.0f;
     bool m_handAhead = false;
     TurnRates m_handNext;
     // When the bot last saw an enemy, and whether one hurt it since the last decision.

@@ -4461,6 +4461,59 @@ void TestHandLooksAhead() {
     }
 }
 
+// A hand is told the way round the side on which its look began, also once the view is more than half a turn past the
+// end: told of the shorter way it went on and on round. From LongestWay on, and for a new look, it is the shorter one.
+void TestHandIsToldTheSide() {
+    constexpr int Commands = 200;
+    constexpr float WayScale = 50.0f;
+    // So steep that a hand knows a few degrees apart where the hyperbolic tangent is nearly 1.
+    constexpr float Steeper = 1000.0f;
+    constexpr float PastHalfATurn = 200.0f;
+    constexpr float PastLongestWay = 290.0f;
+    constexpr float Slack = 0.5f;
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(HandRateBin, low, high);
+    const float step = high * DecisionSeconds;
+    for (const float stopsPast : { PastHalfATurn, PastLongestWay }) {
+        // Turns to the left until it is told that the end lies this far to the right.
+        IntentHand hand = TellingHand(static_cast<int>(LongWay), -std::tanh(stopsPast / WayScale));
+        for (std::vector<float> *values : { &hand[0].layers[0].weights, &hand[0].layers[0].bias }) {
+            for (float &value : *values) {
+                value *= Steeper;
+            }
+        }
+
+        LookStage stage(EvenTurnModel(), CreateHandPlaceRoom());
+        stage.looks = CreateLooks(LeavesAtOnce, HandPlacePlan(hand, LowestPitchBin));
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+        bot.commandSeconds = DecisionSeconds;
+        bot.players[0].origin.x = BorderX;
+        bot.players[0].armor = FullArmor;
+        float turned = 0.0f;
+        const auto play = [&bot, &turned] {
+            for (int index = 0; index < Commands; index++) {
+                bot.Command();
+                turned += bot.yawSpeed * DecisionSeconds;
+                bot.players[0].armor = bot.yawSpeed != 0.0f ? 0.0f : bot.players[0].armor;
+            }
+
+            return bot.yawSpeed == 0.0f;
+        };
+        const bool stops = play();
+        CHECK(stops == (stopsPast < PastLongestWay));
+        if (stops) {
+            const float past = turned - HandPlaceDegrees;
+            CHECK(past >= stopsPast - Slack && past <= stopsPast + step + Slack);
+            // The next look at the place is the shorter way round to the left again.
+            turned = 0.0f;
+            bot.players[0].armor = FullArmor;
+            CHECK(play());
+            CHECK(turned >= 360.0f - step - Slack && turned <= 360.0f + step + Slack);
+        }
+    }
+}
+
 // A look that is left while the view turns goes to the place seen from the view as it is, not as it will be by the
 // next decision.
 void TestHandLeavesTurning() {
@@ -7463,6 +7516,7 @@ int main(int argc, char **argv) {
     TestHandSteers();
     TestHandIsTold();
     TestHandLooksAhead();
+    TestHandIsToldTheSide();
     TestHandLeavesTurning();
     TestHandIsToldTheSize();
     TestHandKnowsItsTurns();

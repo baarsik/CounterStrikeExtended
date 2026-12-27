@@ -48,6 +48,19 @@ def turn_by_turn(rng, looks):
     return np.concatenate(parts)
 
 
+def flick_by_flick(rng, looks):
+    """Holds a view for about a second, then goes to one up to 150 degrees off as fast as people do, the hand slowing
+    down on the last third of the way."""
+    parts, now = [np.zeros(30)], 0.0
+    for _ in range(looks):
+        turn = rng.choice((-1.0, 1.0)) * rng.uniform(20.0, 150.0)
+        speeds = np.array([0.5, 1.0, 1.0, 0.6, 0.25]) * rng.uniform(0.8, 1.2, 5)
+        way = now + turn * np.cumsum(speeds) / speeds.sum()
+        now += turn
+        parts += [way, np.full(rng.integers(12, 40), now)]
+    return np.concatenate(parts)
+
+
 class HandTest(unittest.TestCase):
     def exactly(self, but=None):
         """What is told of looks is what they were, but for one setting."""
@@ -203,10 +216,11 @@ class HandTest(unittest.TestCase):
     def test_a_hand_turns_as_the_people_it_learned_from(self):
         rng = np.random.default_rng(6)
         stretches = [stretch_of(turn_by_turn(rng, 12)) for _ in range(60)]
-        training = hands.HandTraining(hidden=(32,), steps=1500, batch=256, learning_rate=5e-3)
+        training = hands.HandTraining(hidden=(48,), steps=2500, batch=256, learning_rate=5e-3)
         said = []
         hand = hands.train_hand(iter(stretches), rng, training, keep=1.0, log=said.append)
-        self.assertEqual(len(said), 3)
+        # The steps learned from, those of braking, and the two networks.
+        self.assertEqual(len(said), 4)
         count, goal = 200, 40.0
         memory, yaw = hands.Hands(count), np.zeros(count)
         rates = []
@@ -225,6 +239,66 @@ class HandTest(unittest.TestCase):
         self.assertAlmostEqual(np.median(rates[4:8, :, 0]), TURN_RATE, delta=25.0)
         self.assertGreater(np.mean(rates[-10:, :, 0] == 0.0), 0.9)
         self.assertGreater(np.mean(rates[:, :, 1] == 0.0), 0.98)
+
+    def test_a_hand_brakes_as_people_do_when_it_ran_past_the_end(self):
+        """People hardly ever do, so nothing else teaches it: bots' hands went faster still, and all the way round."""
+        rng = np.random.default_rng(8)
+        lanes = [hands.lane_of(stretch_of(flick_by_flick(rng, 12)), rng) for _ in range(80)]
+        plain = hands.examples(lanes[:60], 1.0, rng)
+        braking = hands.examples([hands.braking_of(lane, rng) for lane in lanes[:60]], 1.0, rng)
+        others = hands.examples([hands.braking_of(lane, rng) for lane in lanes[60:]], 1.0, rng)
+        training = hands.HandTraining(hidden=(32,), steps=1500, batch=256, learning_rate=5e-3)
+        # The last yaw rate as hand_inputs() tells it, and the share of it that is left after a step.
+        last = 2 * len(hands.WAY_DEGREES)
+        fast = np.abs(others[0][:, last]) > np.abs(others[0][:, last]).mean()
+        inputs, left = others[0][fast], []
+        speed = np.abs(hands.rate_in(others[1][fast, 0], np.full(fast.sum(), 0.5))).mean()
+        for lesson in (braking, None):
+            hand = hands.fit_hand(*plain, training, np.random.default_rng(9), log=lambda line: None, braking=lesson)
+            drawn = hand.draw(inputs, np.random.default_rng(10))[:, 0]
+            left.append(np.mean(drawn * np.sign(inputs[:, last])) / speed)
+        self.assertAlmostEqual(left[0], 1.0, delta=0.15)
+        self.assertGreater(abs(left[1] - 1.0), 2.0 * abs(left[0] - 1.0) + 0.1)
+
+    def test_braking_is_told_of_an_end_behind(self):
+        self.exactly()
+        rng = np.random.default_rng(11)
+        lanes = [hands.lane_of(stretch_of(flick_by_flick(rng, 12)), rng) for _ in range(20)]
+        behind, soon = [], []
+        for lane in lanes:
+            brakes = hands.braking_of(lane, rng)
+            chosen = brakes.learned
+            last = np.concatenate([[0.0], lane.rates[:-1, 0]])
+            self.assertGreater(chosen.sum(), 10)
+            # Only steps in which a fast turn that is learned slows down near its end.
+            self.assertTrue(np.all(lane.learned[chosen]))
+            self.assertTrue(np.all(np.abs(lane.rates[chosen, 0]) < hands.BRAKING_LEFT * np.abs(last[chosen])))
+            self.assertTrue(np.all(np.abs(last[chosen]) > hands.BRAKING_RATE))
+            self.assertTrue(np.all(np.abs(lane.way[chosen, 0])
+                                   <= np.maximum(hands.BRAKING_DEGREES, hands.BRAKING_SECONDS * np.abs(last[chosen]))))
+            behind.append(-brakes.way[chosen, 0] * np.sign(last[chosen]))
+            soon.append(brakes.until[chosen])
+            # How they turned stays, and so does all that is told of the other steps.
+            np.testing.assert_array_equal(brakes.rates, lane.rates)
+            np.testing.assert_array_equal(brakes.way[~chosen], lane.way[~chosen])
+            np.testing.assert_array_equal(brakes.way[:, 1], lane.way[:, 1])
+        behind, soon = np.concatenate(behind), np.concatenate(soon)
+        self.assertGreaterEqual(behind.min(), hands.PASSED_DEGREES[0] - 1e-3)
+        self.assertLessEqual(behind.max(), hands.PASSED_DEGREES[1] + 1e-3)
+        self.assertAlmostEqual(np.mean(soon == 0.0), 0.5, delta=0.1)
+        self.assertLessEqual(soon.max(), hands.PASSED_SECONDS)
+
+    def test_turning_away_from_the_end_is_not_learned(self):
+        """Swings back on the way to a look: from them hands learned to go on away from its end, ever faster."""
+        self.exactly()
+        way = np.concatenate([np.arange(1, 6) * 12.0, 60.0 - np.arange(1, 5) * 12.0, 12.0 + np.arange(1, 8) * 12.0])
+        for side in (-1.0, 1.0):
+            yaw = side * np.concatenate([np.zeros(60), way, np.full(60, 100.0)])
+            lane = hands.lane_of(stretch_of(yaw), np.random.default_rng(12))
+            away = -side * lane.rates[:, 0] > 200.0
+            self.assertGreater(away.sum(), 3)
+            self.assertFalse(lane.learned[away].any())
+            self.assertGreater(lane.learned[side * lane.rates[:, 0] >= 0.0].mean(), 0.98)
 
     def test_people_who_only_stand_teach_nothing(self):
         with self.assertRaises(SystemExit):

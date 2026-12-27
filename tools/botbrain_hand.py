@@ -185,6 +185,17 @@ def is_direct(stretch, look, after):
     return True
 
 
+# On the way to a look people stop now and then and swing back, or drift on before they set out. A hand that learned
+# from steps faster than AWAY_RATE away from an end farther than AWAY_DEGREES went on that way ever faster, once it
+# moved away from an end itself: past it, or when a new look began on the other side.
+AWAY_DEGREES, AWAY_RATE = 8.0, 50.0
+
+
+def turns_away(way, rates):
+    """Whether each step of a lane turns away from the look's end at speed."""
+    return (np.abs(way[:, 0]) > AWAY_DEGREES) & (-np.sign(way[:, 0]) * rates[:, 0] > AWAY_RATE)
+
+
 def lane_of(stretch, rng):
     """The Lane of a Stretch of botbrain_intent.py, or None: its decisions are of uneven length, the steps are not."""
     times, looks = stretch.times, stretch.looks
@@ -223,9 +234,36 @@ def lane_of(stretch, rng):
     row = np.searchsorted(times, at, side='right') - 1
     motion = stretch.samples['features'][row][:, [FEATURE_SPEED, *FEATURE_VELOCITY]].astype(np.float64) * SPEED_UNITS
     learned = ((at - last_seen > PAUSE_SECONDS) & (at >= times[walked[0]])
-               & (direct[which] | (at > arrived[which] + SETTLE_SECONDS)))
+               & (direct[which] | (at > arrived[which] + SETTLE_SECONDS)) & ~turns_away(way, rates))
     turning = (way, since, np.maximum(arrived[which] - at, 0.0), sizes[which], motion, rates)
     return Lane(*(values.astype(np.float32) for values in turning), learned)
+
+
+# What a person's hand does past the end of a look at speed is not in the recordings, as it stops in time. How it stops
+# is: the steps in which a turn faster than BRAKING_RATE is within so much of its end, or as far as it goes in
+# BRAKING_SECONDS, and loses speed, to less than BRAKING_LEFT of it. They are learned a second time, told of an end that
+# lies PASSED_DEGREES behind already, and of no time left or up to PASSED_SECONDS. With steps among them that
+# hardly lose speed, a hand that learned made-up turns at an even speed went on past their ends.
+BRAKING_RATE = 30.0
+BRAKING_DEGREES, BRAKING_SECONDS = 8.0, 0.09
+BRAKING_LEFT = 0.7
+PASSED_DEGREES = (4.0, 180.0)
+PASSED_SECONDS = 0.4
+
+
+def braking_of(lane, rng):
+    """The lane with only the steps in which its hand brakes learned, told of an end that it has passed."""
+    last = np.concatenate([[0.0], lane.rates[:-1, 0]])
+    ahead, speed = lane.way[:, 0] * np.sign(last), np.abs(last)
+    brakes = (lane.learned & (speed > BRAKING_RATE) & (np.abs(lane.rates[:, 0]) < BRAKING_LEFT * speed) & (ahead > -3.0)
+              & (ahead <= np.maximum(BRAKING_DEGREES, BRAKING_SECONDS * speed)))
+    count = len(last)
+    way, until = lane.way.copy(), lane.until.copy()
+    passed = np.exp(rng.uniform(*np.log(PASSED_DEGREES), count))
+    way[brakes, 0] = (-np.sign(last) * passed)[brakes]
+    left = np.where(rng.random(count) < 0.5, 0.0, rng.uniform(0.0, PASSED_SECONDS, count))
+    until[brakes] = left[brakes]
+    return lane._replace(way=way, until=until, learned=brakes)
 
 
 def examples(lanes, keep, rng):
@@ -254,18 +292,24 @@ class HandTraining(NamedTuple):
     hidden: tuple = (128, 128)
     steps: int = 16000
     batch: int = 1024
+    # Steps of braking_of() beside every batch, as a share of it.
+    braking: float = 0.16
     learning_rate: float = 2e-3
 
 
-def fit_hand(inputs, bins, training, rng, log=print):
-    """A HandModel of these steps and of their mirror images."""
+def fit_hand(inputs, bins, training, rng, log=print, braking=None):
+    """A HandModel of these steps, of those of braking if there are any, and of the mirror images of both."""
     held_out = max(1, min(len(inputs) // 20, 100000))
     order = rng.permutation(len(inputs))
     known, unknown = order[held_out:], order[:held_out]
+    besides = round(training.braking * training.batch)
     parts = []
     for part in range(2):
-        def told(chosen, turned):
+        def told(chosen, turned, beside=None):
             rows, answers = inputs[chosen], bins[chosen]
+            if beside is not None:
+                rows = np.concatenate([rows, braking[0][beside]])
+                answers = np.concatenate([answers, braking[1][beside]])
             rows = np.concatenate([rows[~turned], mirrored(rows[turned])])
             answers = np.concatenate([answers[~turned], answers[turned]])
             answers[(~turned).sum():, 0] = BINS - 1 - answers[(~turned).sum():, 0]
@@ -287,9 +331,12 @@ def fit_hand(inputs, bins, training, rng, log=print):
             return activations, gradient / len(rows), -logs[index, answers].mean()
 
         for step in range(training.steps):
-            chosen = known[rng.integers(0, len(known), training.batch)]
+            chosen, beside = known[rng.integers(0, len(known), training.batch)], None
+            if braking is not None:
+                beside = rng.integers(0, len(braking[0]), besides)
             optimizer.rate = training.learning_rate * (0.5 + 0.5 * np.cos(np.pi * step / training.steps)) + 1e-5
-            activations, gradient, _ = losses(*told(chosen, rng.random(training.batch) < 0.5))
+            turned = len(chosen) + (0 if beside is None else len(beside))
+            activations, gradient, _ = losses(*told(chosen, rng.random(turned) < 0.5, beside))
             optimizer.update(network.backward(activations, gradient), 1.0)
         loss = np.mean([losses(*told(chosen, np.zeros(len(chosen), bool)))[2]
                         for chosen in np.array_split(unknown, max(1, held_out // 4096))])
@@ -313,4 +360,11 @@ def train_hand(stretches, rng, training=HandTraining(), keep=0.25, log=print):
     groups = [examples(lanes[first:first + 2000], keep, rng) for first in range(0, len(lanes), 2000)]
     inputs, bins = (np.concatenate(part) for part in zip(*groups))
     log(f'{len(inputs)} steps of {len(lanes)} lives to learn a hand from')
-    return fit_hand(inputs, bins, training, rng, log)
+    braking = [lane for lane in (braking_of(lane, rng) for lane in lanes) if lane.learned.any()]
+    if braking and training.braking:
+        groups = [examples(braking[first:first + 2000], 1.0, rng) for first in range(0, len(braking), 2000)]
+        braking = tuple(np.concatenate(part) for part in zip(*groups))
+        log(f'{len(braking[0])} steps to learn from how it brakes')
+    else:
+        braking = None
+    return fit_hand(inputs, bins, training, rng, log, braking)

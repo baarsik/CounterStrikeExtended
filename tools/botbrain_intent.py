@@ -567,7 +567,7 @@ def look_losses(outputs, rows, law):
     speed_shares[index, speed_bin] -= 1.0
     gradients[2][going] = speed_shares * gone['turns'][:, None]
     # Leaving is a chance a second, so that decisions of any length learn and give the same.
-    log_rate = np.clip(leave[:, 0], -12.0, 4.0)
+    log_rate = np.clip(leave[:, 0], *LEAVING_BOUNDS)
     expected = np.exp(log_rate) * rows['stays']
     gradients[3][:, 0] = expected - rows['leaves']
     bin_middle = -180.0 + YAW_BIN * (yaw_bin(gone['yaw']) + 0.5)
@@ -636,6 +636,65 @@ def fit(features, rows, law, training, rng, any_view=False):
         past = YAW_BINS + (CANDIDATE_COUNT * np.arange(KINDS)[:, None] + (LAST, BEFORE)).ravel()
         network.weights[-1][past], network.biases[-1][past] = 0.0, NEVER_LOGIT
     return model
+
+
+# The bounds of a logarithm of a rate a second at which looks are left.
+LEAVING_BOUNDS = (-12.0, 4.0)
+
+
+class Stays(NamedTuple):
+    """What a network makes of rows before its last layer, with a column of ones, and how often and long their looks
+    were left and stayed in, by weight."""
+    known: np.ndarray
+    leaves: np.ndarray
+    stays: np.ndarray
+
+
+def find_stays(model, features, rows, batch=8192):
+    known = np.ones((len(rows), model.network.weights[-1].shape[1] + 1), np.float32)
+    for start in range(0, len(rows), batch):
+        part = slice(start, start + batch)
+        inputs = model.standardize(network_inputs(features[part], rows[part]))
+        known[part, :-1] = model.network.forward(inputs)[-2]
+    return Stays(known, rows['leaves'].astype(np.float64), rows['stays'].astype(np.float64))
+
+
+def fit_leaving(model, groups, steps=12, batch=65536):
+    """Learns again when a look is left, by the last layer's weights of it; where the next look goes and how fast stay
+    as they are. groups holds a list of Stays for each kind of people, which all count alike. What is learned at the
+    looks' own views leaves at ASTRAY_RATE wherever the look is not the person's, and by it bots that stood left a look
+    nearly twice as often as people do. Returns the mean losses before and after."""
+    shares = [1.0 / sum(part.leaves.sum() for part in parts) / len(groups) for parts in groups]
+    pieces = [(part.known[start:start + batch], share * part.leaves[start:start + batch],
+               share * part.stays[start:start + batch])
+              for parts, share in zip(groups, shares) for part in parts for start in range(0, len(part.leaves), batch)]
+
+    def loss(weights):
+        total = 0.0
+        for known, leaves, stays in pieces:
+            log_rate = np.clip(known @ weights, *LEAVING_BOUNDS)
+            total += (np.exp(log_rate) * stays - leaves * log_rate).sum()
+        return total
+
+    weights = np.append(model.network.weights[-1][-1], model.network.biases[-1][-1]).astype(np.float64)
+    before = now = loss(weights)
+    for _ in range(steps):
+        # So little on the diagonal that it only keeps the equations solvable.
+        slope, curve = np.zeros(len(weights)), 1e-6 * np.eye(len(weights))
+        for known, leaves, stays in pieces:
+            expected = np.exp(np.clip(known @ weights, *LEAVING_BOUNDS)) * stays
+            slope += known.T @ (expected - leaves)
+            curve += (known * np.sqrt(expected).astype(np.float32)[:, None]).T @ (
+                known * np.sqrt(expected).astype(np.float32)[:, None])
+        way, share = np.linalg.solve(curve, slope), 1.0
+        while share > 1e-3 and loss(weights - share * way) >= now:
+            share *= 0.5
+        if share <= 1e-3:
+            break
+        weights = weights - share * way
+        now = loss(weights)
+    model.network.weights[-1][-1], model.network.biases[-1][-1] = weights[:-1], weights[-1]
+    return before, now
 
 
 # The logit of what a network must not say.
@@ -871,7 +930,7 @@ class Looks:
         settings, rng, gap = self.settings, self.rng, self.tracks.gaps[:, step]
         self.follow(step)
         where, heights, speeds, leave = split_outputs(self.looker.outputs(features, rows).astype(np.float64))
-        rate = np.exp(np.clip(leave[:, 0], -12.0, 4.0))
+        rate = np.exp(np.clip(leave[:, 0], *LEAVING_BOUNDS))
         expected = expected_heights = None
         if self.expecter is not None and (settings.expect or settings.expect_leaving):
             outputs = self.expecter.outputs(features, rows)
@@ -1049,10 +1108,18 @@ class Policy(NamedTuple):
 ASTRAY_DEGREES, ASTRAY_RATE = 8.0, 3.0
 
 
+# A view farther than this from a look's end takes the shorter way there, as it is the same place again.
+LONGEST_WAY = 270.0
+
+
 def turning_to(looks, features, gap, yaw, pitch):
     """What a hand is told of looks that just advanced by a decision of so many seconds."""
     since = looks.elapsed - gap
-    way = np.stack([wrap(looks.target[:, 0] - yaw), looks.target[:, 1] - pitch], axis=1)
+    # Round the side on which the look began: told of the shorter way, a view that went half a turn past its end, or set
+    # out the other way, would go on all the way round.
+    side = looks.target[:, 0] - yaw
+    side = np.where(np.abs(side) > LONGEST_WAY, wrap(side), side)
+    way = np.stack([side, looks.target[:, 1] - pitch], axis=1)
     size = np.hypot(*(looks.target - looks.start).T)
     motion = features[:, [SPEED, VELOCITY_FORWARD, VELOCITY_LEFT]] * SPEED_UNITS
     return hands.Turning(way, since, looks.duration - since, size, motion)
@@ -1316,15 +1383,18 @@ def train_hand(files, seed, training=hands.HandTraining(), log=print):
     return hands.train_hand(stretches, np.random.default_rng(seed), training, log=log)
 
 
+# Shares of the decisions at which people stayed that are read, professionals and public players; there are far more
+# than looks left.
+STAY_SHARES = (0.06, 0.12)
+
+
 def train(professionals, public, bots, rounds, training, tracks_each, seed, log=print):
     """The network of looks and that of expected enemies. After the first training on people's own views the looks
     steer the view themselves, and learn at the views they came to where the person looked. Where enemies come into
     sight is learned from people and, as bots meet them elsewhere and know more of them, from bots' games."""
     rng = np.random.default_rng(seed)
     groups = [(files, float(style)) for style, files in enumerate((professionals, public)) if files]
-    # Shares of the decisions at which people stayed that are read; there are far more than looks left.
-    keeps = (0.06, 0.12)
-    people = [(*look_rows(files, style, keeps[int(style)], rng), 1.0) for files, style in groups]
+    people = [(*look_rows(files, style, STAY_SHARES[int(style)], rng), 1.0) for files, style in groups]
     law = TurnLaw.fit(np.concatenate([rows for _, rows, _ in people]))
     looker = fit(*balanced(people), law, training, rng)
     log(f'{sum(int(rows["goes"].sum()) for _, rows, _ in people)} looks learned from people\'s views')
@@ -1338,6 +1408,9 @@ def train(professionals, public, bots, rounds, training, tracks_each, seed, log=
         # People's own views and the bot's count alike in the end.
         looker = fit(*balanced(people + [(*part, 1.5 / number) for part in own]), law, training, rng)
         log(f'round {number}: {sum(len(rows) for _, rows in own)} decisions at own views')
+    if rounds:
+        losses = fit_leaving(looker, [[find_stays(looker, *part)] for *part, _ in people])
+        log(f'when looks are left, by people\'s own views again: loss {losses[1]:.3f} after {losses[0]:.3f}')
     del people, own, ways
     before = [(*sight_rows(files, each, rng), weight)
               for files, each, weight in ((professionals, 6, 1.0), (public, 8, 0.5), (bots, 8, 1.5)) if files]
@@ -1377,6 +1450,13 @@ def main(argv=None):
     learn_hand.add_argument('--near-pitch', type=float, help='instead of what the file says')
     learn_hand.add_argument('--seed', type=int, default=1)
     learn_hand.add_argument('paths', nargs='+', help='recordings of professionals')
+    leaving = commands.add_parser('leaving', help='learn again when looks learned before are left')
+    leaving.add_argument('--model', required=True, help='the file of looks; all the rest of it stays')
+    leaving.add_argument('--output', required=True)
+    leaving.add_argument('--professionals', nargs='+', default=[])
+    leaving.add_argument('--public', nargs='+', default=[])
+    leaving.add_argument('--recordings', type=int, default=330, help='at most so many of each (default %(default)s)')
+    leaving.add_argument('--seed', type=int, default=1)
     for command in (learn, learn_hand):
         command.add_argument('--hand-steps', type=int, default=hands.HandTraining().steps,
                              help='trainings of a hand on a batch (default %(default)s)')
@@ -1409,6 +1489,23 @@ def main(argv=None):
         hand = train_hand(files, args.seed, hands.HandTraining(steps=args.hand_steps))
         write_intent(args.output, intent._replace(hand=hand))
         print(f'{args.output} written after {time.time() - started:.0f} s')
+        return 0
+
+    if args.command == 'leaving':
+        started = time.time()
+        intent, rng = read_intent(args.model), np.random.default_rng(args.seed)
+        chosen = [choose(paths, rng) for paths in (args.professionals, args.public)]
+        if not any(chosen):
+            parser.error('no recordings')
+        # Some recordings at a time, as the features of all would not fit in memory.
+        several = 40
+        groups = [[find_stays(intent.looker, *look_rows(files[first:first + several], float(style), share, rng))
+                   for first in range(0, len(files), several)]
+                  for style, (files, share) in enumerate(zip(chosen, STAY_SHARES)) if files]
+        before, after = fit_leaving(intent.looker, groups)
+        write_intent(args.output, intent)
+        print(f'when looks are left: loss {after:.3f} after {before:.3f}; {args.output} written after '
+              f'{time.time() - started:.0f} s')
         return 0
 
     if args.command == 'train':
