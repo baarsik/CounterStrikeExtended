@@ -1,7 +1,7 @@
 # Build reference
 
 See the [README](../README.md#building) for the one-command build, `python3 tools/build.py`,
-and the equivalent preset commands. Run commands from the repository root with CMake 3.25+,
+and the equivalent preset commands. Run commands from the repository root with CMake 3.27+,
 Ninja and Python 3.9+.
 
 ## Platforms and dependencies
@@ -547,7 +547,7 @@ pinned SDL3 source and stage the shared library in the runtime root. See [SDL3 p
 ### Source-built MP3 decoder
 
 The build verifies and extracts the bundled
-[mpg123 1.33.7 source archive](../src/external/mpg123/UPSTREAM.md), then
+[mpg123 1.34.1 source archive](../src/external/mpg123/UPSTREAM.md), then
 builds its shared decoder without downloading dependencies. MSVC without yasm
 uses upstream's generic C decoder. The shared library is staged beside the
 engines. Music uses mpg123 and SDL3 streams; Windows sound effects use

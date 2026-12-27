@@ -22,7 +22,7 @@ function(cse_link_mpg123 target config)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
           "${CSE_SDK_DIR}/external/mpg123/COPYING" "${CSE_SDK_DIR}/external/mpg123/AUTHORS"
           "${CSE_SDK_DIR}/external/mpg123/UPSTREAM.md"
-          "${CSE_SDK_DIR}/external/mpg123/mpg123-1.33.7.tar.bz2"
+          "${CSE_SDK_DIR}/external/mpg123/mpg123-1.34.1.tar.bz2"
           "${CSE_OUTPUT_DIRECTORY}/licenses/mpg123")
     endif()
     add_custom_target(cse_stage_mpg123

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 
 if(NOT IS_DIRECTORY "${CSE_KILLFEED_SOURCE}/cstrike" OR NOT CSE_KILLFEED_OUTPUT)
   message(FATAL_ERROR "Killfeed staging requires a resource source and runtime output directory")

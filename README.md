@@ -419,7 +419,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 
 ## Building
 
-Runtime builds require CMake 3.25+, Ninja, Python 3.9+ and a platform toolchain:
+Runtime builds require CMake 3.27+, Ninja, Python 3.9+ and a platform toolchain:
 
 | Platform | Toolchain |
 | --- | --- |
