@@ -4778,7 +4778,11 @@ before, 117 with sights and 47 with sights and the chance.
 - The hand still rests too little: people rest over 2 s for 57 to 61 % of their resting in waits. It learned nothing
   from the time before the first step. Taught from that too, it came to 28 % instead of 14, but the view turned back a
   little more, by 4 ± 1 in 10 minutes on all maps, and full turns became no fewer. So it stays as it is.
-- **The chance has not been seen in games.**
+- **Games agree, for short waits.** Four games of 20 minutes each on de_dust2 and de_inferno, with waits of 3 s before
+  every round: the view turned back 43 times in 10 minutes of waiting with sights alone (36 and 50 in the two halves)
+  and 38 with the chance and any height of looks (34 and 42). Self-play with the looks before sights had 110 to 130,
+  professionals have 28 and public players 68. Rests over 2 s were 26 to 34 % of the resting instead of 13 to 21, and
+  there were 2 full turns in 38 minutes instead of none. Longer waits have only been replayed.
 
 ##### The height of looks
 
