@@ -105,6 +105,7 @@ int cszrawsentences;
 char* rgpszrawsentence[MAX_SENTENCES];
 char decal_names[MAX_BASE_DECALS][DECAL_NAME_BYTES];
 double realtime = 100.0;
+double host_frametime = 0.0;
 qboolean gfExtendedError;
 char gszDisconnectReason[256];
 char gszExtendedDisconnectReason[256];

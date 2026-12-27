@@ -88,6 +88,7 @@ void AddStartupTiming(const char*) {}
 void ContinueLoadingProgressBar(const char*, int, float) {}
 void CL_ReallocateDynamicData(int) {}
 void CL_ResetInterpolationSmoothing() {}
+void CL_ResetClock() {}
 void CL_PrecacheBSPModels(const char*) {}
 void CL_Disconnect() {}
 void CL_InitSpectator() {}

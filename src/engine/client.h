@@ -566,6 +566,23 @@ void		CL_PlayerFlashlight();
 void		CL_EmitEntities();
 
 //
+// cl_clock.cpp
+//
+void CL_InitClock();
+void CL_ResetClock();
+void CL_AdvanceClock();
+bool CL_SmoothClockActive();
+void CL_SmoothClockPacket();
+void CL_FinishClockFrame();
+void CL_DropClockHistory();
+void CL_NoteClockResync();
+
+//
+// cl_parsefn.cpp
+//
+void CL_ClearClockDelta();
+
+//
 // cl_pred.c
 //
 void		CL_InitPrediction();

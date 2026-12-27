@@ -121,11 +121,18 @@ void CL_Parse_Time()
 	if ( cl.maxclients == 1 )
 		cl.time = cl.mtime[0];
 
+	if ( CL_SmoothClockActive() )
+	{
+		CL_SmoothClockPacket();
+		return;
+	}
+
 	dt = cl.time - cl.mtime[0];
 	if ( fabs( dt ) > cl_clockreset.value )
 	{
 		cl.time = cl.mtime[0];
 		g_clockdelta = 0.0;
+		CL_NoteClockResync();
 	}
 	else if ( dt != 0.0 )
 	{
@@ -1029,10 +1036,19 @@ void CL_Parse_ReliableEvent()
 	MSG_EndBitReading( &net_message );
 }
 
+void CL_ClearClockDelta()
+{
+	g_clockdelta = 0.0;
+}
+
 void CL_AdjustClock()
 {
 	double msec, sign, adjust;
 	float fixrate;
+
+	// The smooth clock has already corrected the frame.
+	if ( CL_SmoothClockActive() )
+		return;
 
 	if ( g_clockdelta == 0.0 )
 		return;

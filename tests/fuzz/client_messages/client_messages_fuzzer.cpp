@@ -15,6 +15,7 @@ void DELTA_ClearRegistrations();
 void DELTA_Init();
 qboolean DELTA_ParseDescription(char* name, delta_t** description, char* text);
 void CL_AdjustClock();
+extern cvar_t cl_smoothclock;
 void CL_FlushEventSystem();
 void CL_InitTEnts();
 void CL_ParseClientdata();
@@ -31,6 +32,7 @@ constexpr unsigned Spectator = 2;
 constexpr unsigned DemoPlayback = 4;
 constexpr unsigned MissingDescriptions = 8;
 constexpr unsigned SinglePlayer = 16;
+constexpr unsigned ClassicClock = 32;
 
 constexpr int MaximumPackets = 32;
 constexpr int Clients = 32;
@@ -226,6 +228,10 @@ void Connect(unsigned options) {
     }
     cls.spectator = (options & Spectator) != 0;
     cls.demoplayback = (options & DemoPlayback) != 0;
+    cl_smoothclock.value = (options & ClassicClock) ? 0.0f : 1.0f;
+    host_frametime = FrameSeconds;
+    CL_ResetClock();
+    CL_AdvanceClock();
 }
 
 void WriteCommand() {
@@ -249,6 +255,7 @@ void WriteCommand() {
 }
 
 void RunFrame() {
+    CL_FinishClockFrame();
     if (cls.state == ca_active && cl.worldmodel) {
         CL_SetUpPlayerPrediction(FALSE, FALSE);
         CL_SetSolidPlayers(cl.playernum);
@@ -263,8 +270,7 @@ void RunFrame() {
     CL_AdjustClock();
     ++host_framecount;
     realtime += FrameSeconds;
-    cl.oldtime = cl.time;
-    cl.time += FrameSeconds;
+    CL_AdvanceClock();
 }
 }
 
