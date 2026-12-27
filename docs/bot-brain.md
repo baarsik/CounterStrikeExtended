@@ -433,7 +433,7 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 type bbot model f823dd5d model-t 0 temperature 1 onset 0.6 pace 1 team 1 nav 1 lookout 1 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model f823dd5d model-t 0 temperature 1 onset 0.6 pace 1 team 1 nav 1 lookout 1 hurry 0 sidestep 1 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0
 bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
@@ -1083,7 +1083,12 @@ The adapter keeps some of ZBot's judgement over the policy:
   learned to step aside. A bot moving toward a teammate within 80 units
   whose body overlaps its line of movement bends its movement away from
   them, the more the closer they are, at the same speed, as players step
-  around a teammate before they reach them. With `bot_brain_nav_blocks 1` the
+  around a teammate before they reach them. That overrules 93 per cent of the keys
+  the policy presses toward a teammate so near, and self-play learns nothing from
+  overruled keys: `bot_brain_sidestep 0` (default `1`) leaves the rule out where the
+  policy moves the bot, for
+  [teaching bots to keep out of each other's way](#learning-from-play). Where the route
+  walks the bot, the rule holds either way. With `bot_brain_nav_blocks 1` the
   adapter also tells the bot's route what each command pushes toward: where the
   bot hardly moves it traces its hull 16 units along its keys, and takes players
   and hostages for people, a brush under way for moving and all else for the map.
@@ -1409,13 +1414,83 @@ over iterations 13 to 22, about 3,800 sights). Iteration 22 won 60 per cent
 of rounds against the policy it started from, and the detector told it
 from players no better than before.
 
-`bot_brain_place_costs` (default `0`) also charges a recorded bot for where it is, while
-the policy moves it and no enemy was seen for 5 s. `1`: 0.15 of a kill a second within 60
-units of a living teammate, after the first second and from 15 s into the round, since
-players leave the spawn together. Both of a pair pay. `2`: 0.2 for being within 50 units
-of where it was 4 s before after going more than 150 away. The policy does not see where
-it was, and that cost comes about 2 s after it turned back, so it needs a higher
-`--lam`. `3` is both. Nothing has been trained with them yet.
+`bot_brain_place_costs` (default `0`) also charges a recorded bot for where it is, as a sum
+of `1` for being in a teammate's way and `2` for turning back.
+
+- `1`: up to `bot_brain_beside_cost` (default `0.15`) of a kill a second for being near a
+  living teammate (`ShareOfCost` in
+  [`bot_brain_beside.cpp`](../src/cstrike/regamedll/bot_brain_beside.cpp)), from the first
+  moment. When either of the two is at an opening, a door or another way under 100 units wide
+  that goes on to both sides, it is all of that within 60 units, falling evenly to nothing at
+  130. On open ground it is half within 60 units and nothing beyond. With several teammates
+  near, only the dearest counts. Free are the first 6 s of a round, two that both run over 100
+  units/s, and the time until 0.5 s after an enemy was in sight. Both of a pair pay, also
+  while a rule frees a bot from what the policy walked it into. A bot that a route, an order to
+  wait or a run to the bomb or a hostage moves does not, not even while it is freed on such a
+  run.
+- `2`: 0.2 of a kill for being within 50 units of where it was 4 s before after going more
+  than 150 away, while the policy moves it and no enemy was seen for 5 s. The policy does not
+  see where it was, and that cost comes about 2 s after it turned back, so it needs a higher
+  `--lam`.
+
+What cost `1` answers to, from 6 s into a round on, in per cent of the time alive on de_dust2,
+de_inferno, de_nuke and de_train. The bots are 40 files of self-play, the professionals 200
+recordings and the public players 50, each with its standard error over files:
+
+| | Bots | Professionals | Public |
+|---|---|---|---|
+| within 150 units of a teammate | 20.7 +- 0.7 | 15.8 +- 0.6 | 15.5 +- 1.2 |
+| within 60, not both running | 3.85 +- 0.21 | 1.27 +- 0.09 | 1.61 +- 0.27 |
+| within 60, both running | 1.30 +- 0.09 | 1.11 +- 0.07 | 0.97 +- 0.14 |
+| at an opening, both slow, within 60 | 0.60 +- 0.07 | 0.09 +- 0.01 | 0.06 +- 0.02 |
+| at an opening, both slow, 60 to 130 apart | 0.90 +- 0.10 | 0.29 +- 0.05 | 0.17 +- 0.05 |
+
+So bots are more bunched than people, and on top of that lack people's last step of distance.
+The cost answers only the second. An earlier count had public players within 150 units for 7
+per cent of the time, but 55 of its 105 recordings show no teammates at all, and the row above
+leaves those out. Beside a teammate at an opening for a second or more, after the first 15 s,
+bots spent 0.6 per cent of the time and professionals 0.07 to 0.11, depending on the sample.
+Why bots hold each other up is not known. In 35 +- 3 per cent of that time a bot had arrived
+where it was sent, but so had 36 +- 1 per cent of the slow bots at openings with nobody near:
+that is how often bots have arrived, and no cause.
+
+What the cost would charge if everybody paid it in those games, at `0.15`, in kills per minute
+alive:
+
+| | Bots | Professionals | Public |
+|---|---|---|---|
+| this cost | 0.216 +- 0.011 | 0.073 +- 0.005 | 0.084 +- 0.013 |
+| of it at openings | 0.075 +- 0.009 | 0.019 +- 0.002 | 0.016 +- 0.003 |
+| of it on open ground | 0.141 +- 0.009 | 0.054 +- 0.004 | 0.069 +- 0.012 |
+| all of it within 60 units everywhere, none beyond | 0.322 +- 0.017 | 0.115 +- 0.008 | 0.143 +- 0.025 |
+
+People would pay a third of what bots pay, so the cost also presses a little on what is human.
+At openings they would pay a fifth to a quarter, on open ground two fifths to a half, which is
+why open ground costs half. Falling to nothing at 130 units on open ground too, at the full price, would
+have added 0.30 for bots, but also 0.19 for professionals and 0.21 for public players, who stand in loose groups as
+well. At openings the fall is what makes one step back still cost: a cost that ends at 60 units
+charges 38 per cent of the time in which bots of the self-play files are slow together within 130 units at an
+opening, this one 59; in 28 whole games it was about 52 against 76, enemies in sight not taken off. Of the 41 it misses, 33 are there because it looks only at the two players' own
+places, while that count takes in 64 units around each narrow one, and 8 had an enemy in sight. Those places are found by moving a
+body 16 ways from each of the two; ZBot's navigation areas do not tell them, as the best rule
+made of their sizes and connections covered 65 per cent of the time players spend near openings, and half of the
+time it marked was elsewhere. The 16 ways mark only about a third of that time, but are almost never wrong.
+
+An earlier form of cost `1` charged after a second beside a teammate, not in the first 15 s
+nor for 5 s after an enemy was seen, and started afresh whenever a rule moved the bot. In those
+games it met 14 per cent of the time beside a teammate for a second or more. Charging from the
+first moment, from 6 s on, met 87. That figure says little about doors: the same 60 units, 6 s
+and 100 units/s define both the cost and the time it is measured against, and it is an upper
+one, since in a fifth of that time a rule other than stepping aside had moved the bot, and the
+files do not say which. [`tools/botbrain_doors.py`](#how-bots-get-through-doors) counts what
+the cost does not define. Bots turned back 0.87 times a minute and professionals 0.71, so most
+of what cost `2` would charge is what people do too, and one charge in eight met a bot that
+turned back near a teammate.
+
+Nothing has been trained with either cost yet, so whether they help is unknown. `0.15` is a
+judgement, not a measurement. A run that changes the cost and `bot_brain_sidestep` together
+cannot tell which of them did it, and self-play alone moves these counts: compare with a run of
+as many iterations without them.
 
 With no enemy about, players flick to a new angle and stop, where bots
 panned: the largest tenth of their turns swept 52 degrees, bots' 98 to 106.
@@ -1642,6 +1717,57 @@ Some counts need care:
 - `looks held over 2 s` tells how much of the time in which the view rests belongs to
   long looks. The median length of a rest is left out: it is three or four rows, 0.13 to
   0.15 s, for bots and people alike, and about four in ten rests last only one or two.
+
+#### How bots get through doors
+
+`tools/botbrain_doors.py` counts how much players hold each other up at openings, in the play
+records of whole games. It judges self-play with `bot_brain_place_costs`, and nothing in it
+comes from that cost:
+
+```sh
+python3 tools/botbrain_doors.py --maps ~/BotBrainData/maps ~/BotBrainData/measure/new ~/BotBrainData/measure/old
+```
+
+Each folder is a table with a column for each map. `--maps` holds each map's `.bsp` and `.nav`,
+from which the tool finds the openings by itself: ground where a body has under 100 units from
+wall to wall and can go on 64 to both sides, and 64 units around it. 28 games take about half a
+minute. A folder of `demo2snap`'s `.bbsnap` files gives people's figures. In a player's own
+recording only that player counts, and files that show hardly any teammates are left out.
+
+All four maps, each value with its standard error over games or recordings. The bots are the 28
+games of a round of self-play, the public players 57 recordings of their own from public
+servers, and the last column 15 HLTV recordings of a public server, all on de_dust2:
+
+| | Bots | Professionals | Public | HLTV, de_dust2 |
+|---|---|---|---|---|
+| games, minutes alive | 28, 3503 | 198, 2787 | 57, 722 | 15, 5574 |
+| slow together, under 60, % of life | 0.60 +- 0.09 | 0.07 +- 0.01 | 0.08 +- 0.02 | 0.04 +- 0.01 |
+| slow together, 60 to 130, % of life | 0.59 +- 0.06 | 0.19 +- 0.02 | 0.20 +- 0.05 | 0.07 +- 0.02 |
+| slow together, under 130, % of life | 1.19 +- 0.13 | 0.26 +- 0.03 | 0.28 +- 0.07 | 0.11 +- 0.02 |
+| slow together, 130 to 200, % of life | 0.59 +- 0.08 | 0.21 +- 0.04 | 0.25 +- 0.08 | 0.06 +- 0.01 |
+| hold-ups of a second, a player in 10 min | 1.68 +- 0.18 | 0.37 +- 0.05 | 0.43 +- 0.13 | 0.15 +- 0.03 |
+| passes, a player a min | 1.94 +- 0.14 | 2.81 +- 0.11 | 2.63 +- 0.24 | 1.40 +- 0.05 |
+| lost in a pass, alone, s | 1.63 +- 0.11 | 0.92 +- 0.03 | 1.07 +- 0.08 | 0.69 +- 0.03 |
+| lost in a pass, with company, s | 1.96 +- 0.15 | 0.94 +- 0.06 | 0.95 +- 0.16 | 0.74 +- 0.06 |
+| passes with 2 s lost, % of passes | 26.1 +- 1.5 | 12.0 +- 0.5 | 13.6 +- 1.1 | 8.2 +- 0.4 |
+
+- `slow together` is a player under 100 units/s at an opening whose nearest slow teammate is so
+  far away. If the row from 130 to 200 rises as those before it fall, bots only stop a step
+  farther back.
+- `lost in a pass` is the time from coming into an opening to leaving it at least 96 units on,
+  less what running straight at 250 units/s takes, at most 10 s. `With company` had a teammate
+  within 130 units meanwhile. Bots lose 0.7 s more than professionals even alone, and most
+  passes are made alone, so over all passes company is the smaller part of what they lose, and no cost for being
+  near a teammate can mend the rest. In a single pass on de_dust2 and de_inferno, though, a teammate nearby
+  costs a bot about 0.9 and 1.4 s more: read this row map by map.
+- Compare the same maps, as they differ more than sets do: `slow together, under 130` is 0.70
+  on de_inferno and 1.73 on de_train. Sets of bots differ too: another of 21 games on three
+  maps had 0.93 +- 0.09 where these had 1.0 there.
+- It counts all that a bot does, also what a rule makes it do, and it does not leave out fights,
+  for bots or people. Life counts from 300 units away from where it began, not from a time in
+  the round.
+- A recording shows only what the server sent its player, and people's come from other games and
+  years than the bots'. The errors say how much games differ, not that.
 
 ### Watching bots and players
 
@@ -3975,18 +4101,19 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has nine tests of the game side, `grenade_rules_tests` (with `fake_game`, a
+  the fixture has ten tests of the game side, `grenade_rules_tests` (with `fake_game`, a
   stand-in for the little of the game that `bot_brain_grenades.cpp` and
   `bot_brain_grenade_log.cpp` need), `weapon_choice_tests`,
-  `fire_line_tests`, `turn_limit_tests`, `command_clock_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
+  `fire_line_tests`, `turn_limit_tests`, `beside_tests`, `command_clock_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
   `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
-  `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
+  `bot_brain_beside.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
   `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_grenade_log.*`, `bot_brain_nav.*`, `bot_brain_senses.*`,
   `bot_brain_watch.*`,
-  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_clock.*`,
+  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_beside.*`, `bot_brain_clock.*`,
   `bbot_type.*`, `bbot_skill.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
+  `test_bot_beside.py`,
   `test_bbot_silence.py`, `test_bbot_sight.py` and
   `test_bbot_hurt.py` in `tools/tests`, the hooks in
   `cse.patch` (`BotBrain_RegisterCVars`, `BotBrain_ServerActivate`, `BotBrain_ServerDeactivate`,

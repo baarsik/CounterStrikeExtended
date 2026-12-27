@@ -244,6 +244,13 @@ rules turn a bot within a second. It checks a half turn from rest, turns chained
 and back, that a second later and after a death or a new map nothing of it counts, and more
 commands than a server runs.
 
+`beside_tests` compiles `src/cstrike/regamedll/bot_brain_beside.cpp`, which tells what a bot
+in self-play pays for being in a teammate's way. It checks the price by distance at an opening,
+where it falls evenly from 60 to 130 units, and on open ground, the 100 units/s of each of the
+two from both sides, from when in a round on, that nobody pays with an enemy in sight, for each
+part of the adapter that can move a bot whether it pays, and what counts as an opening, turned
+16 ways.
+
 `command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for
 the part of a millisecond that the game drops from each command of a learned bot. It checks
 that 10,000 commands 5 to 30 ms apart, on maps that run for up to 60 hours, last as long as the

@@ -15,6 +15,7 @@
 #include "bbot_skill.h"
 #include "bbot_type.h"
 #include "bot_brain_adapter.h"
+#include "bot_brain_beside.h"
 #include "bot_brain_clock.h"
 #include "bot_brain_fire.h"
 #include "bot_brain_grenades.h"
@@ -151,13 +152,25 @@ char g_botBrainHurryCVarName[] = "bot_brain_hurry";
 char g_botBrainHurryCVarDefault[] = "0";
 cvar_t cv_bot_brain_hurry = { g_botBrainHurryCVarName, g_botBrainHurryCVarDefault, 0, 0.0f, nullptr };
 
-// What a recorded learned bot also pays for in self-play, as a sum: 1 for standing
-// beside a teammate, 2 for going back to where it just was.
+// Whether learned bots step around a teammate in their way by rule while the policy moves
+// them. It overrules nearly every key they press toward one within 80 units, and self-play
+// learns nothing from keys that a rule overruled: 0 leaves it to the policy, for runs that
+// teach it to. Where the route walks a bot, the rule holds either way.
+char g_botBrainSidestepCVarName[] = "bot_brain_sidestep";
+char g_botBrainSidestepCVarDefault[] = "1";
+cvar_t cv_bot_brain_sidestep = { g_botBrainSidestepCVarName, g_botBrainSidestepCVarDefault, 0, 0.0f, nullptr };
+
+// What a recorded learned bot also pays for in self-play, as a sum: 1 for being in a
+// teammate's way, 2 for going back to where it just was.
 char g_botBrainPlaceCostsCVarName[] = "bot_brain_place_costs";
 char g_botBrainPlaceCostsCVarDefault[] = "0";
 cvar_t cv_bot_brain_place_costs = { g_botBrainPlaceCostsCVarName, g_botBrainPlaceCostsCVarDefault, 0, 0.0f, nullptr };
 constexpr int PlaceCostTeammate = 1;
 constexpr int PlaceCostReturn = 2;
+// What the first of them costs a second at an opening, in kills; on open ground half.
+char g_botBrainBesideCostCVarName[] = "bot_brain_beside_cost";
+char g_botBrainBesideCostCVarDefault[] = "0.15";
+cvar_t cv_bot_brain_beside_cost = { g_botBrainBesideCostCVarName, g_botBrainBesideCostCVarDefault, 0, 0.0f, nullptr };
 // How long ago a bot was where it comes back to, 4 s, in places PlaceSeconds apart.
 constexpr float PlaceSeconds = 0.25f;
 constexpr std::size_t PlacesKept = 16;
@@ -259,12 +272,10 @@ struct BrainSlot {
     int heldKey = 0;
     bool heldKeyRuled = false;
     float heldKeyAt = 0.0f;
-    // Where the bot was, every PlaceSeconds, and since when it has stood beside a
-    // teammate or -1, for bot_brain_place_costs.
+    // Where the bot was, every PlaceSeconds, for bot_brain_place_costs.
     std::array<Vector, PlacesKept> places {};
     std::size_t placeCount = 0;
     float placeTime = 0.0f;
-    float besideSince = -1.0f;
     // The bot stands still, pressing nothing, far from its goal since
     // stalledSince.
     bool stalled = false;
@@ -2437,7 +2448,6 @@ uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd)
 // The next charge for where the bot stands counts from here on.
 void ForgetPlaces(BrainSlot &slot) {
     slot.placeCount = 0;
-    slot.besideSince = -1.0f;
 }
 
 // The bot has no view of its own to turn from: it died or was put elsewhere.
@@ -2559,6 +2569,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         { "nav", "bot_brain_nav" },
         { "lookout", "bot_brain_lookout" },
         { "hurry", "bot_brain_hurry" },
+        { "sidestep", "bot_brain_sidestep" },
         { "senses", "bot_brain_senses" },
         { "any-weapon", "bot_brain_any_weapon" },
         { "break", "bot_brain_nav_break" },
@@ -2733,29 +2744,98 @@ void RewardCrosshair(CCSBot *bot, BrainSlot &slot) {
     }
 }
 
-// Once a round is under way, players seldom stand in each other's way: from 15 s in
-// and with no enemy seen for 5 s, they were within BesideDistance of a teammate for a
-// second or more 0.2 to 1.6 per cent of the time, bots 1.5 to 2.2. Before that
-// professionals did it as much as bots. And in quiet times players came back to where
-// they were 4 s before 0.5 to 0.7 times a minute, bots 0.9. With bot_brain_place_costs
-// a recorded bot pays for both while the policy moves it.
-void ChargeForPlace(CCSBot *bot, BrainSlot &slot, bool policyMoves, float seconds) {
-    constexpr float BesideDistance = 60.0f;
-    constexpr float BesideSeconds = 1.0f;
-    constexpr float BesideCostPerSecond = 0.15f;
+// The costs bot_brain_place_costs asks for, 0 while nothing is recorded.
+int PlaceCosts() {
+    const float setting = cv_bot_brain_place_costs.value;
+    if (g_recorder == nullptr || !std::isfinite(setting) || setting <= 0.0f) {
+        return 0;
+    }
+
+    return static_cast<int>(std::min(setting, static_cast<float>(PlaceCostTeammate | PlaceCostReturn)));
+}
+
+// Whether a player stands in a door, a corridor or another narrow way, by how far its body
+// can move. ZBot's navigation areas do not tell: the best rule made of their sizes and
+// connections covered 65 per cent of the time players spend near them, and half of what it marked was elsewhere.
+bool AtOpening(CBasePlayer *player) {
+    using cse::botbrain_beside::WayDirections;
+    using cse::botbrain_beside::WayReach;
+    // Over steps and thresholds, as far as the ceiling lets it.
+    constexpr float StepUp = 18.0f;
+    constexpr float DegreesBetween = 360.0f / static_cast<float>(WayDirections);
+    const int hull = (player->pev->flags & FL_DUCKING) != 0 ? head_hull : human_hull;
+    TraceResult up {};
+    UTIL_TraceHull(player->pev->origin, player->pev->origin + Vector(0.0f, 0.0f, StepUp), ignore_monsters, hull,
+        player->edict(), &up);
+    if (up.fStartSolid) {
+        return false;
+    }
+
+    const Vector start = up.vecEndPos;
+    std::array<float, WayDirections> ways {};
+    for (std::size_t direction = 0; direction < ways.size(); direction++) {
+        const Vector2D way = WayOf(DegreesBetween * static_cast<float>(direction));
+        TraceResult trace {};
+        UTIL_TraceHull(start, start + Vector(way.x, way.y, 0.0f) * WayReach, ignore_monsters, hull, player->edict(),
+            &trace);
+        ways[direction] = static_cast<float>(trace.flFraction) * WayReach;
+    }
+
+    return cse::botbrain_beside::AtOpening(ways);
+}
+
+// People keep out of each other's way, and bots crowd doors: from 6 s into a round on, both
+// slower than 100 units/s and within 130 of each other at an opening, bots spent 1.5 per cent
+// of the time, professionals 0.4 and the players of public servers 0.25. A recorded bot pays
+// for every moment of it, from the first: an earlier charge after a second of it, not in the
+// first 15 s and not for 5 s after an enemy, met 14 per cent of the time in which bots stood
+// beside a teammate. policyLeads as PolicyAnswers has it.
+void ChargeForBeside(CCSBot *bot, BotMover mover, bool policyLeads, float seconds) {
+    const float cost = cv_bot_brain_beside_cost.value;
+    if ((PlaceCosts() & PlaceCostTeammate) == 0 || !std::isfinite(cost) || cost <= 0.0f
+        || !cse::botbrain_beside::PolicyAnswers(mover, policyLeads) || CSGameRules()->IsFreezePeriod()) {
+        return;
+    }
+
+    cse::botbrain_beside::Beside beside;
+    beside.speed = static_cast<float>(bot->pev->velocity.Length2D());
+    beside.sinceLive = g_liveSince >= 0.0f ? gpGlobals->time - g_liveSince : -1.0f;
+    beside.sinceEnemy = bot->GetTimeSinceLastSawEnemy();
+    float share = 0.0f;
+    for (int index = 1; index <= gpGlobals->maxClients; index++) {
+        CBasePlayer *mate = UTIL_PlayerByIndex(index);
+        if (!UTIL_IsValidPlayer(mate) || mate == bot || !mate->IsAlive() || mate->m_iTeam != bot->m_iTeam) {
+            continue;
+        }
+
+        beside.distance = static_cast<float>((mate->pev->origin - bot->pev->origin).Length());
+        beside.mateSpeed = static_cast<float>(mate->pev->velocity.Length2D());
+        // The most this teammate can cost: most need no look at the map.
+        beside.atOpening = true;
+        if (cse::botbrain_beside::ShareOfCost(beside) <= share) {
+            continue;
+        }
+
+        beside.atOpening = AtOpening(bot) || AtOpening(mate);
+        share = std::max(share, cse::botbrain_beside::ShareOfCost(beside));
+    }
+
+    if (share > 0.0f) {
+        Reward(bot, -cost * share * seconds);
+    }
+}
+
+// In quiet times players came back to where they were 4 s before 0.5 to 0.7 times a
+// minute, bots 0.9. With bot_brain_place_costs 2 a recorded bot pays for it while the
+// policy moves it.
+void ChargeForReturn(CCSBot *bot, BrainSlot &slot, bool policyMoves) {
     constexpr float ReturnDistance = 50.0f;
     constexpr float AwayDistance = 150.0f;
     constexpr float ReturnCost = 0.2f;
     constexpr float QuietSeconds = 5.0f;
-    // The team leaves its spawn together.
-    constexpr float OpeningSeconds = 15.0f;
-    const float setting = cv_bot_brain_place_costs.value;
-    const int costs = std::isfinite(setting) && setting > 0.0f
-        ? static_cast<int>(std::min(setting, static_cast<float>(PlaceCostTeammate | PlaceCostReturn)))
-        : 0;
     // What a rule, the route or an order to wait does with the bot is not charged, nor
     // does it count toward a charge.
-    if (g_recorder == nullptr || costs == 0 || !policyMoves || CSGameRules()->IsFreezePeriod()
+    if ((PlaceCosts() & PlaceCostReturn) == 0 || !policyMoves || CSGameRules()->IsFreezePeriod()
         || bot->GetTimeSinceLastSawEnemy() < QuietSeconds) {
         ForgetPlaces(slot);
         return;
@@ -2763,22 +2843,6 @@ void ChargeForPlace(CCSBot *bot, BrainSlot &slot, bool policyMoves, float second
 
     const float now = gpGlobals->time;
     const Vector here = bot->pev->origin;
-    const bool opening = g_liveSince >= 0.0f && now - g_liveSince < OpeningSeconds;
-    bool beside = false;
-    for (int index = 1; index <= gpGlobals->maxClients && !beside && !opening; index++) {
-        CBasePlayer *mate = UTIL_PlayerByIndex(index);
-        beside = UTIL_IsValidPlayer(mate) && mate != bot && mate->IsAlive() && mate->m_iTeam == bot->m_iTeam
-            && (mate->pev->origin - here).Length() < BesideDistance;
-    }
-
-    if (!beside) {
-        slot.besideSince = -1.0f;
-    } else if (slot.besideSince < 0.0f) {
-        slot.besideSince = now;
-    } else if ((costs & PlaceCostTeammate) != 0 && now - slot.besideSince >= BesideSeconds) {
-        Reward(bot, -BesideCostPerSecond * seconds);
-    }
-
     if (slot.placeCount > 0 && now - slot.placeTime < PlaceSeconds) {
         return;
     }
@@ -2789,7 +2853,7 @@ void ChargeForPlace(CCSBot *bot, BrainSlot &slot, bool policyMoves, float second
         const bool wentAway = std::any_of(slot.places.begin(), slot.places.end(), [&here](const Vector &place) {
             return (place - here).Length() > AwayDistance;
         });
-        if ((costs & PlaceCostReturn) != 0 && wentAway && (before - here).Length() < ReturnDistance) {
+        if (wentAway && (before - here).Length() < ReturnDistance) {
             Reward(bot, -ReturnCost);
             slot.placeCount = 0;
         }
@@ -3611,7 +3675,9 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_nav);
     CVAR_REGISTER(&cv_bot_brain_lookout);
     CVAR_REGISTER(&cv_bot_brain_hurry);
+    CVAR_REGISTER(&cv_bot_brain_sidestep);
     CVAR_REGISTER(&cv_bot_brain_place_costs);
+    CVAR_REGISTER(&cv_bot_brain_beside_cost);
     CVAR_REGISTER(&cv_bot_brain_any_weapon);
     BotBrainNav_RegisterCVars();
     BotBrainSenses_RegisterCVars();
@@ -4234,6 +4300,8 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         bool stands = zbotRuns;
         // Who has its movement, for the log.
         BotMover mover = BotMover::Policy;
+        // Whether nothing but the policy decides where the bot goes, though a rule may free it on the way.
+        bool policyLeads = false;
         const bool steered = (slot.routeResult.flags & BB_ROUTE_STEER) != 0;
         RestBlindLookout(slot, csBot);
         HoldBackPending(slot);
@@ -4298,13 +4366,16 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             HoldStallClock(slot);
         } else {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
+            policyLeads = true;
             overruled |= FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
             if (!slot.zbotMoves) {
                 overruled |= RunWhenHurrying(slot, csBot, seconds, cmd);
                 // What it returns also tells of a jump taken away.
                 const bool hurried = cmd.forwardmove != policyForward || cmd.sidemove != policySide;
                 mover = hurried ? BotMover::Hurry : mover;
-                overruled |= StepAroundTeammates(bot, cmd);
+                if (cv_bot_brain_sidestep.value != 0.0f) {
+                    overruled |= StepAroundTeammates(bot, cmd);
+                }
             }
 
             const uint32_t keptOff = KeepOffEdge(slot, bot, zbotCommand, cmd);
@@ -4394,7 +4465,8 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
 
         RewardCrosshair(csBot, slot);
-        ChargeForPlace(csBot, slot, mover == BotMover::Policy, static_cast<float>(msec) / MillisecondsPerSecond);
+        ChargeForBeside(csBot, mover, policyLeads, static_cast<float>(msec) / MillisecondsPerSecond);
+        ChargeForReturn(csBot, slot, mover == BotMover::Policy);
         // What else had the bot meanwhile may have taken it far from the point.
         slot.watching = slot.watching && slot.lookedOut;
         if (slot.hasView) {
