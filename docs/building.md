@@ -320,8 +320,9 @@ previously enabled options.
 The default build includes [all 19 production targets](project-scope.md#default-runtime)
 and their dependencies. `cse_runtime` explicitly selects the complete runtime;
 `cse_client` selects the 14 client and listen-server targets plus their dependencies.
-Stock and CSE interface translations and ZBot resources are bundled. Other game
-assets are supplied separately. Builds do not launch games or run tests.
+Stock and CSE interface translations and ZBot resources are bundled, the latter because
+Counter-Strike 1.6 does not ship with ZBot. Other game assets are supplied separately.
+Builds do not launch games or run tests.
 
 ## Experimental features
 
@@ -506,7 +507,8 @@ set the variable and keep writing beside the runtime.
 
 ### Game data
 
-The apps hold no Valve maps, models or sounds. They are imported from the
+The apps hold no Valve maps or models, and no game sounds except the ZBot radio
+recordings, which Counter-Strike 1.6 does not ship with. The rest is imported from the
 player's own Steam copy into `GameData/`, which is in the user data directory on
 macOS and in the app's folder on Windows, and `CSE_GAME_DATA_DIR` names that directory. The engine mounts its game folders
 read-only behind the matching runtime folders, so a file is looked up in user data,

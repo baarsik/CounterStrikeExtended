@@ -45,8 +45,15 @@ servers and clients.
 
 The Windows x86 runtime has been removed; 32-bit builds produce only the AMX Mod X
 module. The software client renderer has been removed. `swds` is a dedicated-server
-engine only. Game assets are not included; Half-Life and Counter-Strike content
-must come from a legitimate installation.
+engine only.
+
+**Game assets.** Maps, models and most other game assets are not included; Half-Life
+and Counter-Strike content must come from a legitimate installation. The exceptions
+are interface translations and the ZBot files: bot profiles, the chatter database and
+487 radio recordings. Counter-Strike 1.6 does not ship with ZBot, so these files cannot
+be imported from a player's copy and are bundled instead. They are existing game
+resources that the MIT license does not cover. See their
+[origin](src/deploy/zbot/README.md).
 
 **Compatibility.** Network protocol, demo and save formats match stock GoldSrc.
 Raised engine limits stay within what the protocol already carries, and 64-bit
@@ -435,8 +442,9 @@ missing, and configures and builds the matching preset. On Linux, use the
 
 On macOS, `python3 tools/package_macos.py --output build/app` then creates
 `Counter-Strike Extended.app`. On Windows, `py tools\package_windows.py --output build\app --installer`
-creates the app and its installer. The apps contain no Valve game files: on first launch they
-import them from your Steam copy of Counter-Strike, on whichever drive it is installed. They need
+creates the app and its installer. Apart from the [bundled exceptions](#platform-support), the apps
+contain no Valve game files: on first launch they import them from your Steam copy of
+Counter-Strike, on whichever drive it is installed. They need
 Steam to be running with an account that owns the game ([macOS](docs/building.md#macos-app),
 [Windows](docs/building.md#windows-app)).
 
@@ -457,7 +465,7 @@ On Windows, run CMake from the matching **Native Tools Command Prompt for VS**.
 | Linux x86-64 | `runtime-linux-x64-release` | `runtime-linux-x64-debug` | `build/runtime-linux-x64-release/runtime/Release/` |
 
 Debug builds use `build/<debug-preset>/runtime/Debug/`. Outputs keep the `cstrike/` and `valve/`
-game layout and include interface translations; other game assets are supplied
+game layout and include interface translations and ZBot files; other game assets are supplied
 separately. To pass configure options such as `-DCSE_ENABLE_GPU_RENDERER=OFF` or
 `-DCSE_ENABLE_EXPERIMENTAL=OFF` ([experimental features](#experimental)), run
 `cmake --preset <preset>` and `cmake --build --preset <preset>` separately.
