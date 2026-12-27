@@ -2189,6 +2189,8 @@ enum class Sight {
     Nothing,
     ThreatPlace,
     Enemy,
+    // The same enemy, a decision later.
+    EnemyStill,
     LostEnemy,
     KnownEnemy,
 };
@@ -2215,6 +2217,9 @@ std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, 
         basis = BB_BASIS_THREAT_PLACE;
     } else if (sight == Sight::Enemy) {
         basis = BB_BASIS_ENEMY_IN_SIGHT;
+    } else if (sight == Sight::EnemyStill) {
+        basis = BB_BASIS_ENEMY_IN_SIGHT;
+        hiddenDecisions = 1;
     } else if (sight == Sight::LostEnemy) {
         basis = BB_BASIS_ENEMY_LOST;
         hiddenDecisions = 1;
@@ -2240,7 +2245,7 @@ std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, 
 
     // Behind the pillar.
     std::vector<bb_player_state> hidden = seen;
-    if (enemy) {
+    if (enemy && sight != Sight::EnemyStill) {
         hidden[1].origin = bb_vec3 { -EnemyX, 0.0f, PlayerZ };
     }
 
@@ -3185,7 +3190,11 @@ void TestReactionFire() {
 
 // Each rule on the odds can be left out alone, and without them the model draws as it learned.
 void TestOddsOff(const std::string &directory) {
-    const std::vector<std::uint8_t> modelFile = ConstantModel();
+    // Never fires: the rule on opening fire leaves a bot that fires already alone.
+    constexpr float Never = -20.0f;
+    std::vector<std::uint8_t> modelFile = ConstantModel();
+    const std::size_t outputsLeft = static_cast<std::size_t>(OutputCount - OutputButtons - ActionAttack);
+    std::memcpy(&modelFile[modelFile.size() - outputsLeft * sizeof(Never)], &Never, sizeof(Never));
     bb_model *model = nullptr;
     CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
     const std::string path = directory + "/features_odds.bbroll";
@@ -3199,7 +3208,7 @@ void TestOddsOff(const std::string &directory) {
     } Cases[] = {
         { Sight::Nothing, BB_ODDS_QUIET_PITCH },
         { Sight::ThreatPlace, BB_ODDS_THREAT },
-        { Sight::Enemy, BB_ODDS_LOOSE_FIRE },
+        { Sight::EnemyStill, BB_ODDS_LOOSE_FIRE },
         { Sight::Enemy, BB_ODDS_FIGHT },
         { Sight::LostEnemy, BB_ODDS_LOST },
         { Sight::KnownEnemy, BB_ODDS_CORNER },
