@@ -6,6 +6,8 @@
 #include "cvar.h"
 #include "host.h"
 
+#include <cmath>
+
 // Moves cl.time in multiplayer with an even clock (client_clock_policy.h) instead of the steps of CL_Parse_Time and
 // CL_AdjustClock. Servers cannot change it, as a server could otherwise bring the steps back.
 cvar_t cl_smoothclock = { const_cast<char*>( "cl_smoothclock" ), const_cast<char*>( "1" ),
@@ -68,6 +70,7 @@ void CL_AdvanceClock() {
     if ( active != g_smoothClockActive ) {
         g_smoothClockActive = active;
         g_clock.Reset();
+        g_clockStatistics.Clear();
         CL_ClearClockDelta();
     }
 
@@ -84,16 +87,17 @@ void CL_SmoothClockPacket() {
     if ( !g_clock.Packet( cl.time, cl.mtime[0] ) ) {
         return;
     }
-    cl.time = cl.mtime[0];
+    cl.time = g_clock.ServerTime();
     if ( cl.oldtime > cl.time ) {
         cl.oldtime = cl.time;
     }
 }
 
-// All packets of the frame are read, and nothing has used the clock yet.
+// All packets of the frame are read, and nothing is predicted or drawn yet. Effects that these packets started have
+// their times from before a resync here.
 void CL_FinishClockFrame() {
     if ( g_smoothClockActive && g_clock.Finish() ) {
-        cl.time = cl.mtime[0];
+        cl.time = g_clock.ServerTime();
         if ( cl.oldtime > cl.time ) {
             cl.oldtime = cl.time;
         }
@@ -102,7 +106,7 @@ void CL_FinishClockFrame() {
 
     // A paused server repeats the same time, and CL_LerpPoint holds the clock there.
     const bool paused = cl.mtime[0] == cl.mtime[1];
-    if ( cls.state == ca_active && !paused ) {
+    if ( cls.state == ca_active && !paused && std::isfinite( cl.mtime[0] ) ) {
         g_clockStatistics.AddFrame( cl.time, host_frametime, cl.mtime[0] );
     } else {
         g_clockStatistics.Restart();
@@ -114,6 +118,9 @@ void CL_DropClockHistory() {
     g_clock.DropHistory();
 }
 
+// Setting the clock while connecting is no resync.
 void CL_NoteClockResync() {
-    g_clockStatistics.AddResync();
+    if ( cls.state == ca_active ) {
+        g_clockStatistics.AddResync();
+    }
 }

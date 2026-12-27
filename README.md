@@ -296,7 +296,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | --- | --- | --- |
 | `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
 | `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
-| `cl_smoothclock` | `1` | Run the client clock evenly in multiplayer and correct it slowly from the recent packets; `0` follows each packet, as before. While on, `cl_fixtimerate` and `cl_clockreset` have no effect. Cannot be set by servers. |
+| `cl_smoothclock` | `1` | Run the client clock evenly in multiplayer and correct it slowly from the recent packets; `0` follows each packet, as before. While on, `cl_fixtimerate` and `cl_clockreset` only affect demos. Cannot be set by servers. |
 | `cl_smoothinterp` | `1` | Smooth other players between snapshots and through late or lost packets; `0` draws straight segments. Keeps the `ex_interp` delay that `lerp_msec` reports; between snapshots the drawn model can differ from the straight path lag compensation rewinds by a unit or two. Cannot be set by servers. |
 | `cl_verifyplayers` | `1` | Query server status to find bots and SteamIDs hidden by faked player info. |
 | `fps_sleep` | `1` | Sleep until the next capped frame instead of busy-waiting. Cannot be set by servers. |

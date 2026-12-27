@@ -42,11 +42,11 @@ struct Client {
         time += policy.Advance(frameSeconds);
         for (const double serverTime : serverTimes) {
             if (policy.Packet(time, serverTime)) {
-                time = serverTime;
+                time = policy.ServerTime();
             }
         }
         if (policy.Finish()) {
-            time = serverTimes.back();
+            time = policy.ServerTime();
             ++resyncs;
         }
     }
@@ -74,6 +74,13 @@ void TestFirstPacket() {
     REQUIRE(client.resyncs == 0);
     client.Frame(FrameSeconds, {});
     REQUIRE(Near(client.time, 100.0 + FrameSeconds));
+
+    // Of several packets in the first frame the newest sets the clock, and later frames only record.
+    Client burst;
+    burst.Frame(FrameSeconds, {100.0, 100.05, 100.09});
+    REQUIRE(burst.time == 100.09);
+    burst.Frame(FrameSeconds, {100.05});
+    REQUIRE(Near(burst.time, 100.09 + FrameSeconds));
 }
 
 void TestReset() {
@@ -270,12 +277,18 @@ void TestBadInput() {
         REQUIRE(!client.policy.Finish());
     }
     REQUIRE(client.policy.SampleCount() == 3);
+    // A bad time after a distant one in the same frame does not replace it in the resync.
+    Client distant = WithSamples({0.0});
+    distant.Frame(FrameSeconds, {500.0, notANumber});
+    REQUIRE(distant.resyncs == 1);
+    REQUIRE(distant.time == 500.0);
     // A bad time does not count as the first packet either.
     client.policy.Reset();
     REQUIRE(!client.policy.Packet(client.time, notANumber));
     REQUIRE(client.policy.Packet(client.time, 7.0));
     // A clock that is unusable is set again.
     REQUIRE(client.policy.Packet(notANumber, 8.0));
+    REQUIRE(client.policy.ServerTime() == 8.0);
     REQUIRE(!client.policy.Finish());
 }
 

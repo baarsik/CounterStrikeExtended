@@ -44,12 +44,14 @@ public:
     void DropHistory() {
         m_count = 0;
         m_hasPacket = false;
+        m_settingClock = false;
         m_speed = 0.0;
     }
 
     // The seconds to add to the clock for a frame. Call it before the frame's packets are read.
     double Advance(double frameSeconds) {
         m_hasPacket = false;
+        m_settingClock = false;
         m_speed = 0.0;
         if (!(frameSeconds > 0.0) || !std::isfinite(frameSeconds)) {
             return frameSeconds;
@@ -72,26 +74,27 @@ public:
         return frameSeconds + correction;
     }
 
-    // Records a packet. True when the caller has to set the clock to the packet's server time now, because this is the
-    // first packet after a reset or the clock is unusable.
+    // Records a packet. True when the caller has to set the clock to ServerTime() now, because this is the first frame
+    // with packets after a reset or the clock is unusable.
     bool Packet(double clockTime, double serverTime) {
         if (!std::isfinite(serverTime)) {
             return false;
         }
-        if (!m_synced || !std::isfinite(clockTime)) {
-            DropHistory();
+        // Only the newest packet of a frame counts. The others waited longer, for the frame or on the network.
+        m_hasPacket = true;
+        m_serverTime = serverTime;
+        if (!m_synced || m_settingClock || !std::isfinite(clockTime)) {
+            m_count = 0;
             m_synced = true;
-            m_hasPacket = true;
+            m_settingClock = true;
             m_packetOffset = 0.0;
             return true;
         }
-        // Only the newest packet of a frame counts. The others waited longer, for the frame or on the network.
-        m_hasPacket = true;
         m_packetOffset = clockTime - serverTime;
         return false;
     }
 
-    // Call it after the frame's packets. True when the caller has to set the clock to the newest server time.
+    // Call it after the frame's packets. True when the caller has to set the clock to ServerTime().
     bool Finish() {
         if (!m_hasPacket) {
             return false;
@@ -107,6 +110,11 @@ public:
         At(m_count) = Sample{m_now, m_packetOffset};
         ++m_count;
         return false;
+    }
+
+    // The server time of the newest packet with a usable one.
+    double ServerTime() const {
+        return m_serverTime;
     }
 
     // The median offset in seconds, or zero without samples.
@@ -167,8 +175,11 @@ private:
     // Sum of the frame times since the reset.
     double m_now = 0.0;
     double m_speed = 0.0;
+    double m_serverTime = 0.0;
     double m_packetOffset = 0.0;
     bool m_hasPacket = false;
+    // The clock was set in this frame, so the frame's later packets set it, too.
+    bool m_settingClock = false;
     bool m_synced = false;
 };
 
