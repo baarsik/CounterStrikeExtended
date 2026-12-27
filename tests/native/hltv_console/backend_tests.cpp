@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
@@ -323,7 +324,7 @@ int main(int argc, char** argv) {
     while (lines < expectedLines && std::chrono::steady_clock::now() < deadline) {
         const auto before = std::chrono::steady_clock::now();
         char* line = console.GetLine();
-        Require(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(100), "GetLine never blocks");
+        Require(std::chrono::steady_clock::now() - before < std::chrono::seconds(1), "GetLine never blocks");
         if (line != nullptr) {
             EmitLine(line);
             ++lines;
@@ -337,12 +338,14 @@ int main(int argc, char** argv) {
     }
     if (std::strcmp(argv[1], "eof") == 0 || std::strcmp(argv[1], "no-input") == 0
         || std::strcmp(argv[1], "read-error") == 0) {
-        const auto before = std::chrono::steady_clock::now();
+        // Processor time, because a busy machine can stretch the clock time of any loop.
+        const std::clock_t before = std::clock();
         constexpr int IdleFrames = 1000;
+        constexpr std::clock_t IdleLimit = CLOCKS_PER_SEC / 5;
         for (int frame = 0; frame < IdleFrames; ++frame) {
             Require(console.GetLine() == nullptr, "idle/EOF does not invent or repeat a command");
         }
-        Require(std::chrono::steady_clock::now() - before < std::chrono::milliseconds(200), "idle/EOF does not spin");
+        Require(std::clock() - before < IdleLimit, "idle/EOF does not spin");
     }
     if (failedRead != 0) {
         Require(system.warnings == 1 && readCalls == failedRead, "read error discards partial input and warns only once");

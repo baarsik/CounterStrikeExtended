@@ -21,6 +21,9 @@ src/cstrike/vgui2/controls/RadioButton.cpp whitespace=cr-at-eol
 src/deploy/platform/Admin/*.res whitespace=cr-at-eol
 src/deploy/zbot/cstrike/resource/*.res whitespace=cr-at-eol
 
+# Inputs of the fuzz targets are kept byte for byte.
+tests/fuzz/*/inputs/* binary
+
 # Bot brain models, coordinators and threat maps are binary data.
 src/deploy/zbot/cstrike/botbrain/*.bbmodel binary
 src/deploy/zbot/cstrike/botbrain/*.bbteam binary

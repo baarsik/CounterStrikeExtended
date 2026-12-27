@@ -90,9 +90,9 @@ for arch, machine in [('x86', 0x14c), ('x64', 0x8664), ('arm64', 0xaa64)]:
             execute([str(dumpbin), '/imports', str(image)], output / 'imports.log', environment)
             shutil.copy2(build / 'compile_commands.json', output / 'compile_commands.json')
             shutil.copytree(build / 'generated', output / 'generated')
-            for mode in ['--admission', '--width', '--core', '--capacity-diagnostic']:
+            for mode in ['--admission', '--width', '--core', '--capacity']:
                 code = execute([str(image), mode], output / (mode[2:] + '.log'), environment)
-                row['runtime'].append({'mode': mode, 'exit': code, 'expected-exit': 78 if 'capacity' in mode else 0})
+                row['runtime'].append({'mode': mode, 'exit': code, 'expected-exit': 0})
         rows.append(row)
         (args.output / 'component-cases.json').write_text(json.dumps(rows, indent=2) + '\n')
         print(label, [x['exit'] for x in row['phases']], row['runtime'], flush=True)

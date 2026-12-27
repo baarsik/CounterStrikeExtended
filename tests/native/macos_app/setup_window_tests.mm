@@ -210,6 +210,36 @@ void TestImport(const fs::path& root) {
     Require(stopped, "an idle window stops at once");
 }
 
+// The main thread can be busy until the import has ended, and then runs the progress updates that waited for it.
+void TestLateProgress(const fs::path& root) {
+    World world;
+    world.userData = root / "Player4";
+    world.Set(Problem::GameDataMissing, CopyState::Installed, root / "Half-Life");
+    std::atomic<bool> imported{false};
+    SetupServices services = world.Services();
+    services.import = [&](const SteamCopy&, const std::string&,
+                          const std::function<bool(const ImportProgress&)>& keepGoing, std::string&) {
+        ImportProgress progress;
+        progress.doneBytes = 1;
+        progress.totalBytes = 2;
+        keepGoing(progress);
+        imported = true;
+        return ImportResult::Failed;
+    };
+    CSESetupWindow* setup = [[CSESetupWindow alloc] initWithServices:services importAgain:NO];
+    [setup start];
+    Require(WaitFor([&] { return setup.state == SetupState::Found; }), "found before a late update");
+    [setup.primaryButton performClick:nil];
+    constexpr NSTimeInterval Step = 0.01;
+    constexpr NSTimeInterval ImportCleanup = 0.2;
+    while (!imported) {
+        [NSThread sleepForTimeInterval:Step];
+    }
+    [NSThread sleepForTimeInterval:ImportCleanup];
+    Require(WaitFor([&] { return setup.state == SetupState::Failed; }), "a late update follows the import");
+    [setup stopThen:^{}];
+}
+
 void TestLicenseLost(const fs::path& root) {
     World world;
     world.userData = root / "Player2";
@@ -288,6 +318,7 @@ int main(int, char** argv) {
         TestLanguages(root, pictures / "languages");
         TestStateMapping();
         TestImport(root);
+        TestLateProgress(root);
         TestLicenseLost(root);
         TestOtherStates(root);
         std::puts("PASS: setup window");

@@ -40,7 +40,7 @@ class PortableGamePolicyTests(unittest.TestCase):
                     self.assertNotIn('-w', flags)
                     self.assertNotIn('-Wno-error', flags)
                     self.assertEqual('_DEBUG' in definitions, configuration == 'Debug')
-                    self.assertIn(str(ROOT / 'src/public/cse_posix_crt.h'), flags)
+                    self.assertIn((ROOT / 'src/public/cse_posix_crt.h').as_posix(), flags)
 
     def test_symbol_generation_requires_debug_or_release_opt_in(self):
         for configuration, diagnostics, expected in (('Release', False, False),

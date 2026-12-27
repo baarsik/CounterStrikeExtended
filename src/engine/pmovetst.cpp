@@ -6,6 +6,8 @@
 #include "conprint.h"
 #include "world.h"
 
+#include <cmath>
+
 // Values for flags parameter of PM_TraceLine
 #define PM_TRACELINE_PHYSENTSONLY 0
 #define PM_TRACELINE_ANYVISIBLE 1
@@ -475,6 +477,9 @@ qboolean PM_RecursiveHullCheck( hull_t* hull, int num, float p1f, float p2f, flo
 		frac = 0;
 	if ( frac > 1 )
 		frac = 1;
+    if (!std::isfinite(frac)) {
+        return FALSE;
+    }
 
 	midf = p1f + ( p2f - p1f ) * frac;
 	for ( i = 0; i < 3; i++ )

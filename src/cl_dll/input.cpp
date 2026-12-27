@@ -5,6 +5,9 @@
 
 // Quake is a trademark of Id Software, Inc., (c) 1996 Id Software, Inc. All
 // rights reserved.
+
+// Includes <cmath>, which does not compile after the fabs macro of cl_util.h.
+#include "view_yaw.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "camera.h"
@@ -15,7 +18,6 @@ extern "C"
 #include "cvardef.h"
 #include "usercmd.h"
 #include "const.h"
-#include "view_yaw.h"
 #include "camera.h"
 #include "in_defs.h"
 #include "view.h"

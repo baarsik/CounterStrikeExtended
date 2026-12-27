@@ -69,7 +69,8 @@ void SwapPic( qpic_t* pic )
 }
 
 // Pictures are drawn from their pixels and the palette after them, so both must be inside the file.
-static bool W_IsLumpInFile(const lumpinfo_t* lump, const byte* base, int fileLength) {
+// Loading rewrites the directory in place, so the size of a picture must not be inside the directory.
+static bool W_IsLumpInFile(const lumpinfo_t* lump, const wadlist_t* wad, int directoryStart, int fileLength) {
     if (lump->filepos < 0 || lump->filepos > fileLength) {
         return false;
     }
@@ -81,8 +82,12 @@ static bool W_IsLumpInFile(const lumpinfo_t* lump, const byte* base, int fileLen
     if (available < QPIC_HEADER_BYTES + QPIC_PALETTE_BYTES) {
         return false;
     }
+    const int directoryEnd = directoryStart + wad->wad_numlumps * static_cast<int>(sizeof(lumpinfo_t));
+    if (lump->filepos < directoryEnd && lump->filepos + QPIC_HEADER_BYTES > directoryStart) {
+        return false;
+    }
     int size[2];
-    memcpy(size, base + lump->filepos, sizeof(size));
+    memcpy(size, wad->wad_base + lump->filepos, sizeof(size));
     const int width = LittleLong(size[0]);
     const int height = LittleLong(size[1]);
     const int pixelBytes = available - QPIC_HEADER_BYTES - QPIC_PALETTE_BYTES;
@@ -149,7 +154,7 @@ int W_LoadWadFile( char* filename )
 		lump_p->filepos = LittleLong( lump_p->filepos );
 		lump_p->size = LittleLong( lump_p->size );
 		W_CleanupName( lump_p->name, lump_p->name );
-        if (!W_IsLumpInFile(lump_p, wad->wad_base, fileLength)) {
+        if (!W_IsLumpInFile(lump_p, wad, infotableofs, fileLength)) {
             Con_Printf("WARNING: %s has a damaged lump %.*s\n", filename, WAD_LUMP_NAME_BYTES, lump_p->name);
             continue;
         }

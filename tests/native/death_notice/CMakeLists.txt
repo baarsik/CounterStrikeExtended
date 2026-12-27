@@ -19,6 +19,7 @@ target_include_directories(death_payload_tests PRIVATE "${CSE_ROOT}/src/cstrike/
 target_compile_features(death_notice PRIVATE cxx_std_17)
 target_include_directories(death_notice PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/src/cstrike/cl_dll")
 if(MSVC)
+    target_compile_definitions(death_notice PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(death_notice PRIVATE /W4 /WX)
 else()
     target_compile_options(death_notice PRIVATE -Wall -Wextra -Werror)
@@ -29,7 +30,7 @@ else()
 endif()
 enable_testing()
 add_test(NAME death-payload COMMAND death_payload_tests)
-foreach(scenario IN ITEMS font-13 font-16 font-21 font-28 font-33 font-70 independent-heights
+foreach(scenario IN ITEMS scaled-canvas row-limit font-13 font-16 font-21 font-28 font-33 font-70 independent-heights
         taller-sprite no-headshot assistant-rarity icon-sizes icon-fallback domination-began narrow-optional-text
         suicide non-player skull-fallback rows lifecycle gates spectator)
     add_test(NAME death-notice-${scenario} COMMAND death_notice ${scenario})

@@ -222,6 +222,8 @@ The manual **Build release** action builds the game for macOS and Windows and th
 `amxx modules` report it; other builds report `devbuild`, or `0.0` in the Mac app's `Info.plist`.
 To set a version in a local build, configure with `-DCSE_VERSION=202612.2`.
 
+The action does not run the [tests](testing.md); run them before you start it.
+
 When every build succeeds, the action drafts a GitHub release with that version as its title and
 tag, and these files:
 
@@ -554,8 +556,9 @@ sources, exports and per-file policies, retaining game-relative runtime paths.
 Linux x64 uses Clang; on another host CPU, pass a toolchain file that targets
 `x86_64-linux-gnu` with `--toolchain`.
 
+`python3 tools/test.py` runs every test; see [testing](testing.md).
 [Native fixture READMEs](../tests/native/README.md) provide component commands,
-provider inputs and coverage. For decoder, player and worker tests:
+provider inputs and coverage. For decoder, player and worker tests alone:
 
 ```sh
 cmake -S tests/music -B build/music-tests-release -G Ninja -DCMAKE_BUILD_TYPE=Release

@@ -13,9 +13,12 @@ import sys
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--art-root", type=Path, required=True)
+    parser.add_argument("--art-root", type=Path, help="Folder with the recorded release and debug databases")
+    parser.add_argument("--database", type=Path, help="One compile_commands.json to use for every profile instead")
     parser.add_argument("--skip-widgets", action="store_true")
     args = parser.parse_args()
+    if not (args.art_root or args.database or args.skip_widgets):
+        parser.error("pass --database, --art-root or --skip-widgets")
     root = Path(__file__).resolve().parents[3]
     here = Path(__file__).resolve().parent
     accepted = root / "tests/native/textentry_clipboard"
@@ -105,11 +108,14 @@ def main():
         if args.skip_widgets:
             continue
         mode = "release" if profile == "Release" else "debug"
-        original_database = args.art_root / ("macos-runtime-policy-" + mode) / "compile_commands.json"
+        original_database = args.database or (args.art_root / ("macos-runtime-policy-" + mode)
+                                              / "compile_commands.json")
+        # A single database holds release recipes; the later options turn them into this profile's.
+        profile_options = " " + " ".join(options) if args.database else ""
         entries = json.loads(original_database.read_text())
         candidate = []
         for entry in entries:
-            entry = dict(entry)
+            entry = dict(entry, command=entry["command"] + profile_options)
             if entry["file"].endswith("/TextEntry.cpp") or entry["file"].endswith("/TextEntryClipboard.cpp"):
                 entry["command"] += " -DCSE_TEXT_ENTRY_USE_PTHREAD_KEY=1"
             candidate.append(entry)
@@ -117,6 +123,7 @@ def main():
         database.write_text(json.dumps(candidate, indent=2) + "\n")
         (directory / "context-origin.json").write_text(json.dumps({
             "actual_database": str(original_database), "sha256": hashlib.sha256(original_database.read_bytes()).hexdigest(),
+            "profile_options": profile_options,
             "delta": "isolated candidate private define only; owning FP/EH/options preserved; no production target changed"},
             indent=2) + "\n")
         for owner in ["common", "cs"]:
@@ -125,7 +132,7 @@ def main():
                     "--repo", str(root), "--out", str(fixture), "--database", str(database), "--owner", owner])
             context = json.loads((fixture / "owning-context.json").read_text())
             vpanel = root / "src/vgui2/src/VPanel.cpp"
-            entry = next(e for e in entries if e["file"] == str(vpanel))
+            entry = next(e for e in candidate if e["file"] == str(vpanel))
             vflags = strip_recipe(entry)
             sanitize = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] if profile == "Sanitizer" else []
             objects = []

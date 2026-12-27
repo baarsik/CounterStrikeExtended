@@ -1,6 +1,6 @@
 # Dedicated engine owner fixtures
 
-Run `python3 tests/native/dedicated_engine/run_tests.py <configured-swds-build>` after building the full `swds` graph. The runner derives the include paths, target macros and numerical policy from that build's `dedicated_render.cpp` compile command. It removes the forced Steam initializer only from controlled component fixtures; actual image tests load the actual owned Steam provider, so the runner sets `DYLD_LIBRARY_PATH` to the runtime directory.
+Run `python3 tests/native/dedicated_engine/run_tests.py <configured-swds-build> [output-folder]` after building the full `swds` graph. The runner derives the include paths, target macros and numerical policy from that build's `dedicated_render.cpp` compile command. It removes the forced Steam initializer only from controlled component fixtures; actual image tests load the actual owned Steam provider, so the runner sets `DYLD_LIBRARY_PATH` to the runtime directory.
 
 The required cases are:
 

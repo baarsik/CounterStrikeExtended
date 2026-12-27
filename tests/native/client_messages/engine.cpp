@@ -45,6 +45,7 @@ cvar_t sv_cheats = { "sv_cheats", "0" };
 
 namespace fixture {
 std::vector<std::string> sounds;
+vec3_t soundOrigin;
 std::vector<std::string> requests;
 std::vector<int> fragments;
 std::vector<std::string> gameDirectories;
@@ -266,16 +267,17 @@ void R_DestroyObjects() {}
 void R_ForceCVars( qboolean ) {}
 void R_KillDeadBeams( int ) {}
 
-static void RecordSound( const sfx_t* sound ) {
+static void RecordSound( const sfx_t* sound, const vec_t* origin ) {
     fixture::sounds.emplace_back( sound ? sound->name : "none" );
+    VectorCopy( origin, fixture::soundOrigin );
 }
 
-void S_StartStaticSound( int, int, sfx_t* sound, vec_t*, float, float, int, int ) {
-    RecordSound( sound );
+void S_StartStaticSound( int, int, sfx_t* sound, vec_t* origin, float, float, int, int ) {
+    RecordSound( sound, origin );
 }
 
-void S_StartDynamicSound( int, int, sfx_t* sound, vec_t*, float, float, int, int ) {
-    RecordSound( sound );
+void S_StartDynamicSound( int, int, sfx_t* sound, vec_t* origin, float, float, int, int ) {
+    RecordSound( sound, origin );
 }
 
 void ContinueLoadingProgressBar( const char*, int, float ) {}

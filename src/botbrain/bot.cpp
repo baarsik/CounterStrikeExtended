@@ -18,7 +18,7 @@ bool IsFinite(const bb_vec3 &value) {
 
 } // namespace
 
-bool IsSupportedPolicy(bb_policy policy) {
+bool IsSupportedPolicy(std::underlying_type_t<bb_policy> policy) {
     return policy == BB_POLICY_PASSTHROUGH || policy == BB_POLICY_LEARNED;
 }
 

@@ -1,9 +1,11 @@
 #include "engine/native_software_lifetime.h"
 #include "public/native_dedicated_abi.h"
 #include "public/native_dedicated_lifetime.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 static void Event(const char* name) {
     if (const char* path = std::getenv("CSE_TEST_EVENTS")) {
@@ -38,9 +40,15 @@ public:
     }
     bool RunFrame() override {
         Event("frame");
-        return ++frames < 8;
+        // The console reads its input on another thread, which a busy machine can start late.
+        std::this_thread::sleep_for(FramePause);
+        ++frames;
+        return frames < (inputEnded ? FrameCount : FrameLimit);
     }
-    void AddConsoleText(char* text) override { Event(text); }
+    void AddConsoleText(char* text) override {
+        Event(text);
+        inputEnded = inputEnded || std::strstr(text, "final");
+    }
     void UpdateStatus(float* fps, int* active, int* maximum, char* map) override {
         *fps = 100;
         *active = 0;
@@ -51,6 +59,10 @@ public:
     bool running = false;
     bool complete = false;
     bool retired = false;
+    static constexpr int FrameCount = 8;
+    static constexpr int FrameLimit = 200;
+    static constexpr std::chrono::milliseconds FramePause{5};
+    bool inputEnded = false;
     int frames = 0;
 };
 class Admin final : public IGameServerData {

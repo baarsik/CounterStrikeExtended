@@ -15,12 +15,13 @@ if(NOT archive_hash STREQUAL "31d0e35a4ca567ec9b5ebda6c3062bb4435d6d3eacd6ef0d95
 endif()
 file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/decoder-source")
 set(decoder_source "${CMAKE_CURRENT_BINARY_DIR}/decoder-source/mpg123-1.33.7")
+set(CSE_LIFECYCLE_IMPORT_DIRECTORY "" CACHE PATH "Windows: folder with the import libraries of the game build")
 foreach(provider SDL3 mpg123)
   add_library(lifecycle_${provider} SHARED IMPORTED)
   if(WIN32)
     set_target_properties(lifecycle_${provider} PROPERTIES
       IMPORTED_LOCATION "${CSE_LIFECYCLE_PROVIDER_DIRECTORY}/${provider}.dll"
-      IMPORTED_IMPLIB "${CSE_LIFECYCLE_PROVIDER_DIRECTORY}/${provider}.lib")
+      IMPORTED_IMPLIB "${CSE_LIFECYCLE_IMPORT_DIRECTORY}/${provider}/${provider}.lib")
   else()
     if(provider STREQUAL SDL3)
       set(filename libSDL3.0.dylib)

@@ -30,9 +30,11 @@ def functions(text):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--art", type=Path, required=True)
-    parser.add_argument("--reference", type=Path, required=True)
-    parser.add_argument("--contexts", type=Path, required=True)
+    parser.add_argument("--reference", type=Path, help="measured Windows rows; without them only the fixed cases run")
+    parser.add_argument("--contexts", type=Path, help="owning compile commands; needs --reference")
     args = parser.parse_args()
+    if args.contexts and not args.reference:
+        parser.error("--contexts needs --reference")
     repo = Path(__file__).resolve().parents[3]
     tests = Path(__file__).resolve().parent
     out = args.art.resolve()
@@ -58,8 +60,12 @@ def main():
         (stage / name).write_text(text)
     # Independent expected bytes are captured from the actual Windows SDK/body
     # executions, never recomputed from the candidate helper.
-    for name in ("cases.inc", "golden.inc", "COM_CheckParm.inc"):
-        (stage / name).write_bytes((args.reference / name).read_bytes())
+    if args.reference:
+        for name in ("cases.inc", "golden.inc"):
+            (stage / name).write_bytes((args.reference / name).read_bytes())
+    common = (repo / "src/engine/common.cpp").read_text()
+    start = common.index("int COM_CheckParm(")
+    (stage / "COM_CheckParm.inc").write_text(common[start:common.index("\n}\n", start) + 3])
     inputs = [source, helper, repo / "src/common/legacy_text_to_integer.h",
               repo / "src/engine/host.h"] + sorted(tests.glob("*.*"))
     inputs = [path for path in inputs if path.is_file()]
@@ -74,6 +80,8 @@ def main():
             "-fexceptions", "-I" + str(repo / "src/common"),
             "-I" + str(repo / "src/engine"), "-I" + str(repo / "src/public"),
             "-I" + str(tests), "-I" + str(stage)]
+    if not args.reference:
+        base.append("-DCSE_WITHOUT_HEAP_REFERENCE")
     profiles = {"Release": ["-O2", "-DNDEBUG"], "Debug": ["-O0", "-g", "-D_DEBUG"],
                 "Sanitizers": ["-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"]}
     for profile, flags in profiles.items():
@@ -88,7 +96,10 @@ def main():
             env["ASAN_OPTIONS"] = "detect_leaks=0:halt_on_error=1"
             env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
             execute(tag + "-run", [str(exe)], environment=env)
-    contexts = json.loads(args.contexts.read_text())
+    if not args.reference:
+        print("PASS Mac R/D/ASan+UBSan fixed cases; no reference packet, so the measured Windows rows did not run")
+        return
+    contexts = json.loads(args.contexts.read_text()) if args.contexts else []
     for item in contexts:
         command = item["command"]
         # Existing context is already an exact -fsyntax-only owning-TU command.

@@ -66,7 +66,7 @@ endif()
 
 option(CSE_VOICE_REFERENCE_SANITIZERS "Instrument only the owned historical-source reference fixture" OFF)
 foreach(target IN LISTS reference_targets)
-    set_target_properties(${target} PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
     if(MSVC)
         target_compile_definitions(${target} PRIVATE WIN32)
         target_compile_options(${target} PRIVATE /W4 /WX /fp:precise)

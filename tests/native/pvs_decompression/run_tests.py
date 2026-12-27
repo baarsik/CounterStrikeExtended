@@ -11,9 +11,10 @@ parser.add_argument('build', type=Path)
 parser.add_argument('--source-revision')
 parser.add_argument('--case', default='all')
 parser.add_argument('--assets', type=Path)
+parser.add_argument('--output', type=Path, help='folder for generated files and programs (default: below the build)')
 args = parser.parse_args()
-output = args.build.resolve() / 'pvs-tests'
-output.mkdir(exist_ok=True)
+output = (args.output or args.build / 'pvs-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 
 def production(name):
     if args.source_revision:
@@ -63,7 +64,7 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('software', 'model.cpp')]:
                      ('int i; int j; dmodel_t* bm; char name[10];\n' if mode == 'hardware' else '') +
                      owner_flag + loop + '\n' + ending + '}')
     (output / 'owner.inc').write_text('\n\n'.join(parts))
-    entry = next(e for e in entries if e['file'].endswith('/' + source))
+    entry = next(e for e in entries if e['file'].endswith('/src/engine/' + source))
     command = shlex.split(entry['command'])
     command = command[:command.index('-o')]
     while '-include' in command:

@@ -21,7 +21,7 @@ class BrandNameTests(unittest.TestCase):
             if entry['kind'] != 'vgui':
                 continue
             path = Path(entry['source'])
-            family = str(path.parent / path.stem.rsplit('_', 1)[0])
+            family = (path.parent / path.stem.rsplit('_', 1)[0]).as_posix()
             rules = POLICY['catalogues'].get(family, {})
             if not rules:
                 continue

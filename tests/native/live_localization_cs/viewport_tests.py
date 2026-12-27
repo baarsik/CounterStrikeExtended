@@ -3,9 +3,10 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[3]
-out = root / 'build/live-localization-menu-crash/viewport-owner'
+out = Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'viewport-owner'
 out.mkdir(parents=True, exist_ok=True)
 source = (root / 'src/cstrike/cl_dll/VGUI/counterstrikeviewport.cpp').read_text(encoding='cp1252')
 start = source.index('void CounterStrikeViewport::RefreshLanguage()')

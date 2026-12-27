@@ -430,11 +430,16 @@ static qboolean R_StudioBoundsRangeValid( std::int64_t offset, std::int64_t coun
     return count <= static_cast<std::int64_t>( ( length - offset ) / static_cast<std::int64_t>( stride ) );
 }
 
+// Bounds the time that a file with huge counts can cost. The largest stock model needs less than a hundredth.
+static constexpr std::int64_t MAX_BOUNDS_STEPS = std::int64_t{ 1 } << 28;
+
 // Checks every animation value R_StudioCalcBonePosition can read for frames [0, numframes) of the sequence's first
 // mstudioanim_t, which the bounds pass applies to every bone. The walk for the last frame visits every span an
 // earlier frame can stop in. A frame stopping in a span reads up to panimvalue[valid]; only the last frame of a span
 // whose total runs past its valid values also reads panimvalue[valid + 2].
-static qboolean R_StudioBoundsAnimationValid( const byte* buffer, int length, const mstudioseqdesc_t* pseqdesc )
+// Adds the number of spans on the way to steps.
+static qboolean R_StudioBoundsAnimationValid(
+    const byte* buffer, int length, const mstudioseqdesc_t* pseqdesc, std::int64_t* steps )
 {
     constexpr int POSITION_CHANNELS = 3;
     constexpr int SPAN_HEADER_VALUES = 1;
@@ -466,7 +471,9 @@ static qboolean R_StudioBoundsAnimationValid( const byte* buffer, int length, co
         frame = pseqdesc->numframes - 1;
         while ( true )
         {
-            if ( !R_StudioBoundsRangeValid( offset, 1, sizeof( mstudioanimvalue_t ), length ) )
+            ++*steps;
+            if ( *steps > MAX_BOUNDS_STEPS
+                 || !R_StudioBoundsRangeValid( offset, 1, sizeof( mstudioanimvalue_t ), length ) )
             {
                 return FALSE;
             }
@@ -554,9 +561,17 @@ int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
 	VectorClear( vertmins );
 	VectorClear( vertmaxs );
 	vertcount = 0;
+    std::int64_t steps = 0;
 	for ( i = 0; i < totalmodels; i++ )
 	{
         if ( !R_StudioBoundsRangeValid( pmodel[i].vertindex, pmodel[i].numverts, sizeof( vec3_t ), length ) )
+        {
+            return 0;
+        }
+
+        // Many models can share the same vertices.
+        steps += pmodel[i].numverts;
+        if ( steps > MAX_BOUNDS_STEPS )
         {
             return 0;
         }
@@ -570,7 +585,8 @@ int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
 	pseqdesc = (mstudioseqdesc_t*)( buffer + phdr->seqindex );
 	for ( i = 0; i < phdr->numseq; i++ )
 	{
-        if ( phdr->numbones > 0 && !R_StudioBoundsAnimationValid( buffer, length, &pseqdesc[i] ) )
+        const std::int64_t stepsBefore = steps;
+        if ( phdr->numbones > 0 && !R_StudioBoundsAnimationValid( buffer, length, &pseqdesc[i], &steps ) )
         {
             // Sequence group animations live in a separate file, so their offsets need not fit this one;
             // leave them out rather than reject a stock model such as doctor.mdl
@@ -580,6 +596,18 @@ int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
             }
 
             return 0;
+        }
+
+        if ( phdr->numbones > 0 && pseqdesc[i].numframes > 0 )
+        {
+            // Every frame of every bone reads three channels and can pass all spans again.
+            constexpr int POSITION_CHANNELS = 3;
+            const std::int64_t stepsPerFrame = ( steps - stepsBefore + POSITION_CHANNELS ) * phdr->numbones;
+            if ( pseqdesc[i].numframes > ( MAX_BOUNDS_STEPS - steps ) / stepsPerFrame )
+            {
+                return 0;
+            }
+            steps += pseqdesc[i].numframes * stepsPerFrame;
         }
 
 		panim = (mstudioanim_t*)( buffer + pseqdesc[i].animindex );
@@ -2159,11 +2187,16 @@ static qboolean R_StudioBoundsRangeValid( std::int64_t offset, std::int64_t coun
     return count <= static_cast<std::int64_t>( ( length - offset ) / static_cast<std::int64_t>( stride ) );
 }
 
+// Bounds the time that a file with huge counts can cost. The largest stock model needs less than a hundredth.
+static constexpr std::int64_t MAX_BOUNDS_STEPS = std::int64_t{ 1 } << 28;
+
 // Checks every animation value R_StudioCalcBonePosition can read for frames [0, numframes) of the sequence's first
 // mstudioanim_t, which the bounds pass applies to every bone. The walk for the last frame visits every span an
 // earlier frame can stop in. A frame stopping in a span reads up to panimvalue[valid]; only the last frame of a span
 // whose total runs past its valid values also reads panimvalue[valid + 2].
-static qboolean R_StudioBoundsAnimationValid( const byte* buffer, int length, const mstudioseqdesc_t* pseqdesc )
+// Adds the number of spans on the way to steps.
+static qboolean R_StudioBoundsAnimationValid(
+    const byte* buffer, int length, const mstudioseqdesc_t* pseqdesc, std::int64_t* steps )
 {
     constexpr int POSITION_CHANNELS = 3;
     constexpr int SPAN_HEADER_VALUES = 1;
@@ -2195,7 +2228,9 @@ static qboolean R_StudioBoundsAnimationValid( const byte* buffer, int length, co
         frame = pseqdesc->numframes - 1;
         while ( true )
         {
-            if ( !R_StudioBoundsRangeValid( offset, 1, sizeof( mstudioanimvalue_t ), length ) )
+            ++*steps;
+            if ( *steps > MAX_BOUNDS_STEPS
+                 || !R_StudioBoundsRangeValid( offset, 1, sizeof( mstudioanimvalue_t ), length ) )
             {
                 return FALSE;
             }
@@ -2283,9 +2318,17 @@ int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
 	VectorClear( vertmins );
 	VectorClear( vertmaxs );
 	vertcount = 0;
+    std::int64_t steps = 0;
 	for ( i = 0; i < totalmodels; i++ )
 	{
         if ( !R_StudioBoundsRangeValid( pmodel[i].vertindex, pmodel[i].numverts, sizeof( vec3_t ), length ) )
+        {
+            return 0;
+        }
+
+        // Many models can share the same vertices.
+        steps += pmodel[i].numverts;
+        if ( steps > MAX_BOUNDS_STEPS )
         {
             return 0;
         }
@@ -2299,7 +2342,8 @@ int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
 	pseqdesc = (mstudioseqdesc_t*)( buffer + phdr->seqindex );
 	for ( i = 0; i < phdr->numseq; i++ )
 	{
-        if ( phdr->numbones > 0 && !R_StudioBoundsAnimationValid( buffer, length, &pseqdesc[i] ) )
+        const std::int64_t stepsBefore = steps;
+        if ( phdr->numbones > 0 && !R_StudioBoundsAnimationValid( buffer, length, &pseqdesc[i], &steps ) )
         {
             // Sequence group animations live in a separate file, so their offsets need not fit this one;
             // leave them out rather than reject a stock model such as doctor.mdl
@@ -2309,6 +2353,18 @@ int R_StudioComputeBounds( byte* buffer, int length, float* mins, float* maxs )
             }
 
             return 0;
+        }
+
+        if ( phdr->numbones > 0 && pseqdesc[i].numframes > 0 )
+        {
+            // Every frame of every bone reads three channels and can pass all spans again.
+            constexpr int POSITION_CHANNELS = 3;
+            const std::int64_t stepsPerFrame = ( steps - stepsBefore + POSITION_CHANNELS ) * phdr->numbones;
+            if ( pseqdesc[i].numframes > ( MAX_BOUNDS_STEPS - steps ) / stepsPerFrame )
+            {
+                return 0;
+            }
+            steps += pseqdesc[i].numframes * stepsPerFrame;
         }
 
 		panim = (mstudioanim_t*)( buffer + pseqdesc[i].animindex );

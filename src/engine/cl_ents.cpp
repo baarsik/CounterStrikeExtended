@@ -1426,7 +1426,7 @@ qboolean CL_CompareTimestamps( float t1, float t2 )
 	int iTime1 = (int)( 1000.0 * t1 );
 	int iTime2 = (int)( 1000.0 * t2 );
 
-	return (unsigned int)( iTime1 - iTime2 + 1 ) <= 2;
+	return (unsigned int)iTime1 - (unsigned int)iTime2 + 1 <= 2;
 }
 
 void CL_ProcessEntityUpdate( cl_entity_t* ent )

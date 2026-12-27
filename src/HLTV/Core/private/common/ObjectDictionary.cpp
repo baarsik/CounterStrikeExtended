@@ -249,6 +249,8 @@ bool ObjectDictionary::CheckSize()
 
 	entries = newEntries;
 	maxSize = newMax;
+    // The cache points into the old entries.
+    ClearCache();
 	return true;
 }
 

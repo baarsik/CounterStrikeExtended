@@ -19,10 +19,11 @@ parser.add_argument('--assets', type=Path)
 parser.add_argument('--studio-models-only', action='store_true')
 parser.add_argument('--studio-case', help='Run one case of the studio model tests, or each on its own with "each".')
 parser.add_argument('--mode', choices=['hardware', 'software', 'both'], default='both')
+parser.add_argument('--output', type=Path, help='folder for generated files and programs (default: below the build)')
 options = parser.parse_args()
 build = options.build.resolve()
-output = build / 'model-loading-tests'
-output.mkdir(exist_ok=True)
+output = (options.output or build / 'model-loading-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 def production(name):
     if options.source_revision:
         return subprocess.check_output(['git', 'show', options.source_revision + ':src/engine/' + name],
@@ -51,7 +52,7 @@ def string_functions():
 
 
 def studio_models(mode):
-    entry = next(e for e in entries if e['file'].endswith('/r_studio.cpp') and
+    entry = next(e for e in entries if e['file'].endswith('/src/engine/r_studio.cpp') and
                  ('-DCSE_DEDICATED_ENGINE' in e['command']) == (mode == 'software'))
     args = shlex.split(entry['command'])
     args = args[:args.index('-o')]
@@ -107,7 +108,7 @@ if options.studio_models_only:
 for mode, source in [('hardware', 'gl_model.cpp'), ('software', 'model.cpp')]:
     if options.heap_only or options.mode not in ('both', mode):
         continue
-    entry = next(e for e in entries if e['file'].endswith('/' + source))
+    entry = next(e for e in entries if e['file'].endswith('/src/engine/' + source))
     args = shlex.split(entry['command'])
     args = args[:args.index('-o')]
     while '-include' in args:
@@ -158,7 +159,7 @@ for native in (0, 1):
     subprocess.run([str(binary)], cwd=root, check=True)
 
 if not options.baseline and not options.heap_only:
-    entry = next(e for e in entries if e['file'].endswith('/model.cpp'))
+    entry = next(e for e in entries if e['file'].endswith('/src/engine/model.cpp'))
     consumer_args = shlex.split(entry['command'])
     consumer_args = consumer_args[:consumer_args.index('-o')]
     while '-include' in consumer_args:

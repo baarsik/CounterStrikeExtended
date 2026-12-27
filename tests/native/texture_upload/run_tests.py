@@ -9,11 +9,12 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path)
+parser.add_argument('--output', type=Path, help='Folder for the generated files (default: texture-upload-tests in the build).')
 parser.add_argument('--source-revision')
 parser.add_argument('--case', default='all')
 options = parser.parse_args()
-output = options.build.resolve() / 'texture-upload-tests'
-output.mkdir(exist_ok=True)
+output = (options.output or options.build / 'texture-upload-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 source_path = 'src/engine/gl_draw.cpp'
 source = (subprocess.check_output(['git', 'show', options.source_revision + ':' + source_path], cwd=root).decode()
           if options.source_revision else (root / source_path).read_text())

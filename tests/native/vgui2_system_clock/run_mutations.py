@@ -52,7 +52,12 @@ for name, before, after, scenario, frequency in controls:
     (work / 'stderr').write_bytes(result.stderr)
     detected = result.returncode != 0
     if not detected:
-        expected = list(map(json.loads, (art / 'windows' / ('x86-Release-' + scenario + '-' + frequency + '.jsonl')).read_text().splitlines()))
+        case = scenario + '-' + frequency
+        reference = art / 'windows' / ('x86-Release-' + case + '.jsonl')
+        if not reference.is_file():
+            # Without the recorded Windows rows, the unchanged clock in run_mac.py's output is the reference.
+            reference = art / 'mac' / ('Release-' + case + '.stdout')
+        expected = list(map(json.loads, reference.read_text().splitlines()))
         actual = list(map(json.loads, result.stdout.splitlines()))
         detected = len(expected) != len(actual) or any(any(a[key] != b[key]
             for key in ['row', 'counter', 'seconds_bits', 'millis']) for a, b in zip(expected, actual))

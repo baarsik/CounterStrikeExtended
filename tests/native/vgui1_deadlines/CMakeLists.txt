@@ -16,7 +16,7 @@ add_executable(deadline_reference deadline_reference.cpp controlled_dependencies
   "${VGUI}/App.cpp" "${VGUI}/Color.cpp" "${fixture}/App-controlled-clock.cpp" "${VGUI}/posix/VGui1AppPlatform.cpp")
 target_include_directories(deadline_reference PRIVATE "${fixture}/headers-${HEADER_VIEW}"
   "${VGUI}/include" "${VGUI}" "${VGUI}/posix" "${CMAKE_CURRENT_LIST_DIR}")
-set_target_properties(deadline_reference PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+set_target_properties(deadline_reference PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 if(MSVC)
   target_compile_definitions(deadline_reference PRIVATE VGUI_EXPORTS)
   target_compile_options(deadline_reference PRIVATE /W4 /WX /EHsc /fp:precise

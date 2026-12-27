@@ -7,7 +7,7 @@ python3 tests/native/live_localization_cs/run.py
 python3 tests/native/live_localization_cs/compile_production.py
 ```
 
-`run.py` compiles ASan/UBSan binaries. The shared snapshot test includes the real header; the remaining fixtures extract the actual production owning methods without rewriting their bodies, providing controlled catalogue/font/UI dependencies. They check:
+`run.py` compiles ASan/UBSan binaries below `build/live-localization`, or the folder passed with `--evidence`. The shared snapshot test includes the real header; the remaining fixtures extract the actual production owning methods without rewriting their bodies, providing controlled catalogue/font/UI dependencies. They check:
 
 - borrowed text lifetime, explicit catalogue/literal provenance, copy/move and style/timing preservation;
 - active HUD hint ownership, preserved deadline/style and literal network `#` payload;

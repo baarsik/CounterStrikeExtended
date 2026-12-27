@@ -195,6 +195,8 @@ void FormatText() {
     Require(std::string(COM_VarArgs(const_cast<char*>("%s"), longText.c_str())) == std::string(1023, 'x'),
         "formatted text is terminated");
     Require(std::string(COM_FormatTime(65.0f)) == "01:05", "time");
+    // A demo can hold any time. One that does not fit into an integer gives the same text on every platform.
+    Require(std::string(COM_FormatTime(1.0e10f)) == "-596523:202458048:-8", "a time after every integer");
 }
 
 void PrintableText() {

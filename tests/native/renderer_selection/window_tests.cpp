@@ -143,9 +143,19 @@ MouseWindow& NativeMouseWindowState() {
 }
 }
 
+// Only auto_window reads the game's window, and it needs a headless game, which this fixture never starts.
+struct Game {
+    void* GetMainWindow() {
+        return nullptr;
+    }
+} gameState;
+Game* game = &gameState;
+
 #include "window_startup.inc"
 
 namespace {
+[[maybe_unused]] constexpr auto kAutomationWindow = &SetAutomationWindowShown;
+
 int WindowCount() {
     int count = 0;
     SDL_Window** windows = SDL_GetWindows(&count);

@@ -1650,7 +1650,8 @@ void CL_AppendDemo_f( void )
 		return;
 	}
 
-	demodir.p_rgEntries = (demoentry_t*)Mem_Malloc( sizeof( demoentry_t ) * ( demodir.nEntries + 1 ) );
+    // Entries that a damaged directory does not contain stay zeroed.
+	demodir.p_rgEntries = (demoentry_t*)Mem_ZeroMalloc( sizeof( demoentry_t ) * ( demodir.nEntries + 1 ) );
 	FS_Read( demodir.p_rgEntries, sizeof( demoentry_t ) * demodir.nEntries, 1, cls.demofile );
 
 	nCurEntryIndex = demodir.nEntries++;
@@ -1898,7 +1899,8 @@ void CL_RemoveDemo_f( void )
 		goto failed;
 	}
 
-	demodir.p_rgEntries = (demoentry_t*)Mem_Malloc( sizeof( demoentry_t ) * demodir.nEntries );
+    // Entries that a damaged directory does not contain stay zeroed.
+	demodir.p_rgEntries = (demoentry_t*)Mem_ZeroMalloc( sizeof( demoentry_t ) * demodir.nEntries );
 	FS_Read( demodir.p_rgEntries, sizeof( demoentry_t ) * demodir.nEntries, 1, fp );
 
 	count = demodir.nEntries - 1;
@@ -2066,7 +2068,8 @@ void CL_SwapDemo_f( void )
 		goto failed;
 	}
 
-	demodir.p_rgEntries = (demoentry_t*)Mem_Malloc( sizeof( demoentry_t ) * demodir.nEntries );
+    // Entries that a damaged directory does not contain stay zeroed.
+	demodir.p_rgEntries = (demoentry_t*)Mem_ZeroMalloc( sizeof( demoentry_t ) * demodir.nEntries );
 	FS_Read( demodir.p_rgEntries, sizeof( demoentry_t ) * demodir.nEntries, 1, fp );
 
 	memcpy( &temp, &demodir.p_rgEntries[idx1], sizeof( temp ) );
@@ -2222,7 +2225,8 @@ void CL_SetDemoInfo_f( void )
 		goto failed;
 	}
 
-	demodir.p_rgEntries = (demoentry_t*)Mem_Malloc( sizeof( demoentry_t ) * demodir.nEntries );
+    // Entries that a damaged directory does not contain stay zeroed.
+	demodir.p_rgEntries = (demoentry_t*)Mem_ZeroMalloc( sizeof( demoentry_t ) * demodir.nEntries );
 	FS_Read( demodir.p_rgEntries, sizeof( demoentry_t ) * demodir.nEntries, 1, fp );
 
 	entry = &demodir.p_rgEntries[segment - 1];

@@ -1,4 +1,5 @@
 #include "VGUI_Scheme.h"
+#include "SmokedGlass.h"
 
 // Deliberately controlled dependencies: no fonts/windows/native Surface are
 // instantiated. Actual App.cpp and all thirteen new platform methods are linked.
@@ -30,5 +31,15 @@ Cursor* Scheme::getCursor(SchemeCursor row) {
     return _cursor[row];
 }
 void Font_Reset() {
+}
+}
+
+// No style is active, so the widgets take their classic paths.
+namespace cse_vgui1::smoked {
+const cse::ui::StyleApi* Style() {
+    return nullptr;
+}
+vgui::Font* TextFont(vgui::Font* original, vgui::Scheme::SchemeFont) {
+    return original;
 }
 }

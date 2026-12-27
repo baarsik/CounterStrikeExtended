@@ -48,6 +48,8 @@ python3 tests/native/engine_bootstrap_abi/check_slots.py \
   --stamp "$ART/engine-bootstrap-abi-v1/current-slot-stamp.json"
 ```
 
+`tools/test.py` runs the whole sequence from `tests/suites.json`, including the reordered and inserted controls.
+
 The packet distinguishes actual Win32/x64 retained owner recipes, real ARM64
 compiler controls reusing native x64 per-file policies, native actual launcher
 compilation, controlled declaration probes, and standalone C++14 model runs.

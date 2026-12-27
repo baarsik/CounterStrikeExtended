@@ -19,15 +19,15 @@ class NativeImportSelectionTests(unittest.TestCase):
         (root / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.25)
 project(ImportSelection NONE)
 set(CSE_TARGET_ARCH x64)
-include("{ROOT}/cmake/NativeThirdParty.cmake")
+include("{ROOT.as_posix()}/cmake/NativeThirdParty.cmake")
 add_library(provider STATIC IMPORTED)
 set_target_properties(provider PROPERTIES
   IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
-  IMPORTED_LOCATION_DEBUG "{prefix}/debug/lib/provider.lib"
-  IMPORTED_LOCATION_RELEASE "{prefix}/lib/provider.lib"
-  INTERFACE_INCLUDE_DIRECTORIES "{prefix}/include")
+  IMPORTED_LOCATION_DEBUG "{prefix.as_posix()}/debug/lib/provider.lib"
+  IMPORTED_LOCATION_RELEASE "{prefix.as_posix()}/lib/provider.lib"
+  INTERFACE_INCLUDE_DIRECTORIES "{prefix.as_posix()}/include")
 {properties}
-cse_validate_native_import(provider "{prefix}")
+cse_validate_native_import(provider "{prefix.as_posix()}")
 file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/selected.txt" CONTENT "$<TARGET_FILE:provider>")
 ''')
         return subprocess.run(['cmake', '-G', 'Ninja', '-S', str(root), '-B', str(root / 'build'),
@@ -52,7 +52,8 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/selected.txt" CONTENT "$<TARGET_FILE
     def test_cached_foreign_header_directory_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            properties = f'set_target_properties(provider PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "{root}/foreign-headers")'
+            headers = (root / 'foreign-headers').as_posix()
+            properties = f'set_target_properties(provider PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "{headers}")'
             result = self.configure(root, properties)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('header', (result.stdout + result.stderr).lower())

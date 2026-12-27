@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -13,6 +15,15 @@
 namespace cse::ui {
 enum class KillfeedInvolvement { None, Credit, Death };
 } // namespace cse::ui
+
+namespace cse::hudscale {
+// Production allows larger scales. Most scenarios check the layout of an unscaled canvas.
+static int MaximumScale = 1;
+} // namespace cse::hudscale
+
+struct cvar_t {
+    float value;
+};
 
 #include "notices.inc"
 
@@ -73,6 +84,7 @@ static void LoadShippedIcons() {
 
 struct Hud {
     float m_flTime = 10.0f;
+    int m_iCanvasScale = 1;
     std::array<Rect, 4> rects = {{{0, 0, 0, 0}, {0, 32, 0, 16}, {0, 12, 0, 16}, {0, 20, 0, 16}}};
     int GetSprite(int id) {
         return id;
@@ -89,7 +101,37 @@ struct Hud {
     int GetSpriteHeight(int id) {
         return rects.at(id).bottom - rects.at(id).top;
     }
+
+    void DrawAtScale(int scale) {
+        ScreenWidth = ScreenWidth * m_iCanvasScale / scale;
+        m_iCanvasScale = scale;
+    }
 } gHUD;
+
+class CHudDrawScale {
+public:
+    explicit CHudDrawScale(int scale) : previous_(gHUD.m_iCanvasScale) {
+        gHUD.DrawAtScale(scale);
+    }
+
+    ~CHudDrawScale() {
+        gHUD.DrawAtScale(previous_);
+    }
+
+private:
+    int previous_;
+};
+
+class CHudScreenPixels : public CHudDrawScale {
+public:
+    CHudScreenPixels() : CHudDrawScale(1) {
+    }
+};
+
+struct KillfeedTextPassthrough {
+    KillfeedTextPassthrough() {
+    }
+};
 
 struct Viewport {
     bool tutor = false;
@@ -114,8 +156,8 @@ struct Engine {
     }
 
     void pfnDrawConsoleStringLen(const char* text, int* width, int* height) {
-        *width = static_cast<int>(std::strlen(text)) * glyphAdvance;
-        *height = fontHeight;
+        *width = static_cast<int>(std::strlen(text)) * glyphAdvance / gHUD.m_iCanvasScale;
+        *height = fontHeight / gHUD.m_iCanvasScale;
     }
 
     void pfnDrawSetTextColor(float r, float g, float b) {
@@ -124,7 +166,7 @@ struct Engine {
 
     int pfnDrawConsoleString(int x, int y, char* text) {
         events.push_back({text, 0, x, y, textColor});
-        return x + static_cast<int>(std::strlen(text)) * glyphAdvance;
+        return x + static_cast<int>(std::strlen(text)) * glyphAdvance / gHUD.m_iCanvasScale;
     }
 } gEngfuncs;
 
@@ -160,6 +202,7 @@ class CHudDeathNotice {
 public:
     int Draw(float time);
     int GetDeathNoticeY();
+    int IconScale();
     int m_HUD_d_skull = 3;
     int m_iDeathNoticeGap = 40;
     int m_iDeathNoticeTop = 32;
@@ -216,15 +259,17 @@ static void Run(const std::string& scenario) {
     if (scenario.rfind("font-", 0) == 0) {
         struct FontCase {
             int height;
+            int textY;
             int spriteY;
         };
-        constexpr FontCase cases[] = {{13, 32}, {16, 32}, {21, 34}, {28, 38}, {33, 40}, {70, 59}};
+        constexpr FontCase cases[] = {{13, 33, 32}, {16, 32, 32}, {21, 32, 34}, {28, 32, 38}, {33, 32, 40},
+            {70, 32, 59}};
         for (const FontCase& font : cases) {
             if (scenario == "font-" + std::to_string(font.height)) {
                 fontHeight = font.height;
                 Require(hud.Draw(10.0f) == 1, "draw return");
                 Require(events.size() == 4, "headshot row draw count");
-                CheckHeadshotRow(0, 32, font.spriteY, font.spriteY);
+                CheckHeadshotRow(0, font.textY, font.spriteY, font.spriteY);
                 return;
             }
         }
@@ -233,7 +278,8 @@ static void Run(const std::string& scenario) {
         gHUD.rects[2].bottom = 24;
         hud.Draw(10.0f);
         Require(events.size() == 4, "independent sprite draw count");
-        CheckHeadshotRow(0, 32, scenario == "taller-sprite" ? 32 : 43, 36);
+        const bool tallerSprite = scenario == "taller-sprite";
+        CheckHeadshotRow(0, tallerSprite ? 35 : 32, tallerSprite ? 32 : 43, tallerSprite ? 40 : 36);
         return;
     } else if (scenario == "no-headshot") {
         rgDeathNoticeList[0].iHeadShotId = -1;
@@ -348,6 +394,35 @@ static void Run(const std::string& scenario) {
         Require(events[1].color == std::array<float, 3>{10.0f, 240.0f, 10.0f}, "teamkill weapon color");
         Require(events[2].color == events[1].color, "teamkill headshot color");
         Require(events[5].color == std::array<float, 3>{255.0f, 80.0f, 0.0f}, "normal weapon color");
+        return;
+    } else if (scenario == "scaled-canvas") {
+        cse::hudscale::MaximumScale = 4;
+        rgDeathNoticeList[1] = Notice();
+        hud.Draw(10.0f);
+        Require(events.size() == 8, "scaled row draw count");
+        // The 33-pixel font is nearest two 16-pixel sprites, so the canvas is half as wide: 500 units.
+        for (int row = 0; row < 2; ++row) {
+            const std::size_t first = static_cast<std::size_t>(row) * 4;
+            const int y = 16 + row * 20;
+            CheckEvent(first, "killer", 0, 396, y);
+            CheckEvent(first + 1, "", 1, 422, y);
+            CheckEvent(first + 2, "", 2, 456, y);
+            CheckEvent(first + 3, "victim", 0, 470, y);
+        }
+        Require(gHUD.m_iCanvasScale == 1 && ScreenWidth == 1000, "canvas scale restored");
+        return;
+    } else if (scenario == "row-limit") {
+        cvar_t limit{2.0f};
+        hudDeathNoticeMax = &limit;
+        for (int row = 0; row < 3; ++row) {
+            rgDeathNoticeList[row] = Notice();
+            rgDeathNoticeList[row].szVictim[0] = static_cast<char>('A' + row);
+        }
+        hud.Draw(10.0f);
+        Require(events.size() == 8, "only two rows drawn");
+        CheckEvent(3, "Bictim", 0, 940, 32);
+        CheckEvent(7, "Cictim", 0, 940, 72);
+        Require(rgDeathNoticeList[2].iId == 0, "dropped row leaves the end empty");
         return;
     } else if (scenario == "lifecycle") {
         rgDeathNoticeList[0].flDisplayTime = 9.0f;

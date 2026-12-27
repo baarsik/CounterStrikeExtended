@@ -76,7 +76,7 @@ restricted to module calls during the armed factory acquisition interval. Failur
 verify allocation/audio balance and production owner counts, followed by actual image unload.
 These tests provide no real-device or audibility evidence.
 
-Set `A3D_FOREIGN_MODULE` to a byte-identical copy of the new dylib in a distinct directory,
-using the same canonical staged SDL provider, and `A3D_BASELINE_MODULE` to the preserved old
-module fixture. Foreign tests require genuinely distinct loaded images and observed unequal
+`A3D_FOREIGN_MODULE` defaults on macOS to a byte-identical copy of `A3D_MODULE` in the build
+directory, beside a link to the same canonical staged SDL provider. Set `A3D_BASELINE_MODULE`
+to the preserved old module fixture. Foreign tests require genuinely distinct loaded images and observed unequal
 tokens; they do not silently skip a collision-sensitive premise. Build/test jobs are serial.

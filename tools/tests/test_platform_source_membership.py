@@ -26,15 +26,15 @@ class PlatformSourceMembershipTests(unittest.TestCase):
                                       target_os=target_os, architecture=architecture):
                         data = query_target(ROOT, target, configuration, target_os, architecture)
                         selected = compiled_sources(data)
-                        base = str(ROOT / 'src/common/native/BaseSystemModule.cpp')
+                        base = (ROOT / 'src/common/native/BaseSystemModule.cpp').as_posix()
                         self.assertEqual(base in selected, native)
                         bases = [item for path, item in selected.items() if path.endswith('/BaseSystemModule.cpp')]
                         self.assertEqual(len(bases), 1)
                         browser = 'GameUI/native/ServerBrowserModel.cpp' if target == 'gameui' else (
                             'engine/html/native/browser_controller.cpp')
-                        self.assertEqual(str(ROOT / 'src' / browser) in selected, native)
+                        self.assertEqual((ROOT / 'src' / browser).as_posix() in selected, native)
                         if native:
-                            options = selected[str(ROOT / 'src' / browser)]['compile_options']
+                            options = selected[(ROOT / 'src' / browser).as_posix()]['compile_options']
                             self.assertIn('/EHsc' if target_os == 'windows' else '-fexceptions', options)
 
     def test_macos_mouse_and_voice_backends_do_not_leak_to_other_platforms(self):
@@ -44,11 +44,11 @@ class PlatformSourceMembershipTests(unittest.TestCase):
                     with self.subTest(target=target, configuration=configuration, target_os=target_os):
                         data = query_target(ROOT, target, configuration, target_os, architecture)
                         sources = compiled_sources(data)
-                        self.assertEqual(str(ROOT / 'src/engine/native_mouse_cocoa.cpp') in sources,
+                        self.assertEqual((ROOT / 'src/engine/native_mouse_cocoa.cpp').as_posix() in sources,
                                          target_os == 'macos')
-                        self.assertEqual(str(ROOT / 'src/engine/voice_mixer_controls_coreaudio.cpp') in sources,
+                        self.assertEqual((ROOT / 'src/engine/voice_mixer_controls_coreaudio.cpp').as_posix() in sources,
                                          target_os == 'macos')
-                        self.assertEqual(str(ROOT / 'src/engine/native_mouse_windows.cpp') in sources,
+                        self.assertEqual((ROOT / 'src/engine/native_mouse_windows.cpp').as_posix() in sources,
                                          target_os == 'windows')
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Requires the actual Apple Objective-C++ compiler')
@@ -58,7 +58,7 @@ class PlatformSourceMembershipTests(unittest.TestCase):
             (root / 'probe.mm').write_text('#ifdef NDEBUG\n#error Assertion policy leaked from CMake defaults\n'
                                          '#endif\nint objc_policy_probe() { return 0; }\n')
             (root / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.25)
-set(CMAKE_USER_MAKE_RULES_OVERRIDE "{ROOT}/cmake/MSVCDefaults.cmake")
+set(CMAKE_USER_MAKE_RULES_OVERRIDE "{ROOT.as_posix()}/cmake/MSVCDefaults.cmake")
 project(ObjcRuntimeDefaults OBJCXX)
 add_library(probe OBJECT probe.mm)
 file(WRITE "${{CMAKE_BINARY_DIR}}/flags.txt" "${{CMAKE_OBJCXX_FLAGS_RELEASE}}|${{CMAKE_OBJCXX_FLAGS_DEBUG}}")

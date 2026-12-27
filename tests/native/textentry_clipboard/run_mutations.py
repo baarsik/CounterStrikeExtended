@@ -52,6 +52,10 @@ for name, file, before, after, test, diagnostic in mutants:
     elif name == "restore-capacity":
         assert text.count(before) == 2
         text = text.replace(before, after, 1)
+    elif name == "equal-reentry":
+        # The thread-local frame and the optional thread-key frame have the same check.
+        assert text.count(before) == 2
+        text = text.replace(before, after)
     else:
         assert text.count(before) == 1, name
         text = text.replace(before, after, 1)

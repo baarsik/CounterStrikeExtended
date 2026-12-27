@@ -153,11 +153,36 @@ void TestDictionary() {
     dictionary.Clear(false);
     Require(dictionary.IsEmpty() && dictionary.FindClosestKey(1.0f) == nullptr, "A cleared list has an entry");
 }
+
+void TestDictionaryGrowth() {
+    // Entries with one key between two others, as the camera commands of one demo frame after a step back in time. The
+    // list moves to a larger place several times on the way.
+    constexpr int Entries = 200;
+    int objects[Entries] = {};
+    int first = 0;
+    int last = 0;
+    ObjectDictionary dictionary;
+    dictionary.Init();
+    dictionary.Add(&first, 0.5f);
+    dictionary.Add(&last, 9.0f);
+    for (int& object : objects) {
+        Require(dictionary.Add(&object, 1.0f), "An entry was not added");
+    }
+    Require(dictionary.CountElements() == Entries + 2, "Entries were lost");
+    Require(dictionary.GetFirst() == &first, "The first entry moved");
+    void* found = dictionary.GetNext();
+    for (int& object : objects) {
+        Require(found == &object, "Entries with one key changed their order");
+        found = dictionary.GetNext();
+    }
+    Require(found == &last && dictionary.GetNext() == nullptr, "The last entry moved");
+}
 } // namespace
 
 const Scenario commonScenarios[] = {
     {"bits-reference", TestReference},
     {"bits-hostile", TestHostile},
     {"dictionary", TestDictionary},
+    {"dictionary-growth", TestDictionaryGrowth},
     {nullptr, nullptr},
 };

@@ -1354,9 +1354,9 @@ int DELTA_ParseDelta( unsigned char* from, unsigned char* to, delta_t* pFields, 
 				ended = FALSE;
 				while ( copied + offset < bufferSize )
 				{
-					*dst++ = *src++;
+					*dst++ = *src;
 					copied++;
-					if ( !*src )
+					if ( !*src++ )
 					{
 						ended = TRUE;
 						break;

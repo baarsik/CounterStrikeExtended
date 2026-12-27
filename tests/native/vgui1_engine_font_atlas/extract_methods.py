@@ -60,15 +60,23 @@ methods = {}
 spans = {}
 for name in names:
     methods[name], spans[name] = body(name)
+# macOS draws through the native atlas instead; these methods are the Windows and Linux branch on every platform.
+methods = {name: method.replace('defined(__APPLE__)', '0') for name, method in methods.items()}
 class_start = text.index('class FontInfoVGUI\n')
 class_end = text.index('};', class_start) + 2
 state = [text[class_start:class_end]]
 for prefix in ['constexpr int FONT_TEXTURE_SIZE', 'constexpr int FONT_TEXTURE_BYTES',
                'constexpr float FONT_TEXTURE_COORD_SCALE', 'constexpr int FONT_PAGE_LIMIT',
+               'constexpr int FONT_GLYPH_COUNT', 'constexpr int FONT_PAGE_UNPACKED',
                'static_assert( sizeof( FontInfoVGUI )', 'static vgui::Font* staticFont ',
                'static FontInfoVGUI* staticFontInfoVGUI ', 'static vgui::Dar<FontInfoVGUI*> staticFontInfoVGUIDar',
-               'static int staticContextCount ', 'static unsigned char staticRGBA[']:
+               'static vgui::Dar<vgui::BaseFontPlat*> staticFontInfoVGUIPlatDar', 'static int staticContextCount ',
+               'static unsigned char staticRGBA[']:
     state.append(next(line for line in text.splitlines() if line.startswith(prefix)))
+for first, last in [('static void FreeFontInfos()', '\n}'), ('struct UnicodeGlyphTexture', '\n};'),
+                    ('static std::map<vgui::BaseFontPlat*', ';')]:
+    start = text.index(first)
+    state.append(text[start:text.index(last, start) + len(last)])
 if args.mutant == 'atlas-width':
     methods['drawSetTextFont'] = methods['drawSetTextFont'].replace('const int wide = abcB;', 'const int wide = abcB + 1;')
 elif args.mutant == 'draw-width':

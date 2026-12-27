@@ -1658,7 +1658,8 @@ void CL_Parse_Sound()
 	int entity = static_cast<int>( MSG_ReadBits( SOUND_ENTITY_BITS ) );
 	int soundIndex = static_cast<int>(
 		MSG_ReadBits( ( flags & SOUND_FLAG_LARGE_INDEX ) ? SOUND_LARGE_INDEX_BITS : SOUND_BYTE_BITS ) );
-	vec3_t origin;
+	// The server leaves out coordinates that are zero.
+	vec3_t origin = {};
 	MSG_ReadBitVec3Coord( origin );
 	int pitch = PITCH_NORM;
 	if ( flags & SOUND_FLAG_PITCH )

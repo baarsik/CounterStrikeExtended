@@ -465,7 +465,8 @@ int main(int argc, char **argv) {
     Tick();
     CHECK(!active->CaptureAllowed() && scene.calls == wrongThreadWrites);
     scene.native = nativeWindow;
-    // Native reads are bounded, and ordinary gameplay does not reapply policy or drain motion.
+    // Native reads are bounded, and ordinary gameplay does not repeat setters or drain motion. The hidden cursor
+    // policy is reapplied once per poll, because AppKit can restore its arrow without an SDL window event.
     Setup();
     Request(cse::NativeCursorOwner::VGui2, false, true, true);
     const int queries = scene.interactionQueries;
@@ -477,7 +478,7 @@ int main(int argc, char **argv) {
         g_Game.SleepUntilInput(0);
     }
     CHECK(scene.interactionQueries == queries + sweepQueries);
-    CHECK(scene.calls == writes && scene.policyWrites == policies && scene.drains == drains);
+    CHECK(scene.calls == writes && scene.policyWrites == policies + sweepQueries && scene.drains == drains);
     std::printf("actual capture loops passed checks=%d\n", checks);
     return 0;
 }

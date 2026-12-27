@@ -11,9 +11,10 @@ parser.add_argument('build', type=Path, help='configured macOS runtime build wit
 parser.add_argument('--source-revision', help='read the production KeyValues copies and their headers from this Git revision')
 parser.add_argument('--case', default='all',
                     choices=['all', 'duplicate', 'reload', 'parent', 'tokens', 'findkey', 'sizes', 'depth'])
+parser.add_argument('--output', type=Path, help='folder for objects and programs (default: below the build)')
 args = parser.parse_args()
-output = args.build.resolve() / 'keyvalues-value-tests'
-output.mkdir(exist_ok=True)
+output = (args.output or args.build / 'keyvalues-value-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 
 # (copy name, production source, owning target, public header, interface header, pure interface)
 COPIES = [

@@ -42,6 +42,12 @@
 - Keep import/static libraries and intermediates in the selected build directory;
   preserve game-relative runtime paths and keep non-runtime artifacts out of runtime output.
 
+## Tests
+
+- `python3 tools/test.py` runs every test; name suites to run only those. See [testing.md](docs/testing.md).
+- Run the suites that cover a change before finishing it; nothing runs them on GitHub. Repair the code or the
+  outdated test when one fails. Exclude a test only when it cannot run, with the reason in `tests/suites.json`.
+
 ## Compatibility and scope
 
 - Preserve exported interfaces, calling conventions, target-specific structure layouts

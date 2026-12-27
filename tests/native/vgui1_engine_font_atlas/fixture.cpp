@@ -1,6 +1,7 @@
 #include "VGUI_EngineSurfaceWrap.h"
 #include "IEngineSurface.h"
 #include "VGUI_Font.h"
+#include "../utils/vgui/lib-src/vgui/common/VGui1TextEncoding.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <new>
 #include <string>
 #include <vector>
@@ -21,12 +23,12 @@ namespace {
 constexpr int kSide = 512;
 constexpr int kByteCount = 256;
 constexpr int kChannels = 4;
-constexpr int kInitializedPages = 4;
+constexpr int kPageLimit = 8;
 constexpr int kTextureIdBase = 1000;
-constexpr int kDiagnosticGlyphWidth = 64;
-constexpr int kDiagnosticGlyphHeight = 127;
-constexpr int kPaintsBeforeFifthPage = (kSide / (kDiagnosticGlyphWidth + 1))
-    * (kSide / (kDiagnosticGlyphHeight + 1)) * kInitializedPages;
+// 28 of these glyphs fill a page, so the last 32 of 256 do not fit into the eight pages.
+constexpr int kLargeGlyphWidth = 64;
+constexpr int kLargeGlyphHeight = 127;
+constexpr int kPackedLargeGlyphs = (kSide / (kLargeGlyphWidth + 1)) * (kSide / (kLargeGlyphHeight + 1)) * kPageLimit;
 constexpr float kUvScale = 1.0f / kSide;
 constexpr std::size_t kPageBytes = static_cast<std::size_t>(kSide) * kSide * kChannels;
 
@@ -63,12 +65,9 @@ public:
 };
 
 void ClearAtlas() {
-    for (int i = 0; i < staticFontInfoVGUIDar.getCount(); ++i) {
-        ::operator delete(staticFontInfoVGUIDar[i]);
-    }
-    staticFontInfoVGUIDar.setCount(0);
+    FreeFontInfos();
+    staticUnicodeGlyphs.clear();
     staticFont = nullptr;
-    staticFontInfoVGUI = nullptr;
 }
 
 struct Paint {
@@ -94,6 +93,7 @@ public:
         std::vector<unsigned char> pixels;
     };
     std::vector<Upload> uploads;
+    std::vector<Upload> glyphUploads; // One texture per character beyond the 256 atlas glyphs.
     std::vector<Quad> quads;
     std::vector<int> binds;
     std::vector<std::array<int, 2>> positions;
@@ -102,24 +102,17 @@ public:
     int x = 13;
     int y = 19;
     int gets = 0;
-    int* paintCount = nullptr;
-    bool capacityStop = false;
 
     int createNewTextureID() override {
         return ++nextTexture;
     }
     void drawSetTextureRGBA(int texture, const char* bytes, int width, int height, int filter, int reload) override {
-        Check(bytes && width == kSide && height == kSide && filter == 0 && reload == 0,
-            "actual upload dimensions/flags");
+        Check(bytes && width == height && width > 0 && width <= kSide && (width & (width - 1)) == 0 && filter == 0
+            && reload == 0, "actual upload dimensions/flags");
         Check(texture > kTextureIdBase && texture <= nextTexture, "initialized texture ownership");
         const auto* first = reinterpret_cast<const unsigned char*>(bytes);
-        uploads.push_back({texture, {first, first + kPageBytes}});
-        if (capacityStop && uploads.size() == kInitializedPages && paintCount
-            && *paintCount == kPaintsBeforeFifthPage) {
-            std::puts("DIAGNOSTIC intercepted after page3 upload, before uninitialized bind slot4; no bad-slot read");
-            std::fflush(nullptr);
-            std::_Exit(78);
-        }
+        const std::size_t size = static_cast<std::size_t>(width) * height * kChannels;
+        (width == kSide ? uploads : glyphUploads).push_back({texture, {first, first + size}});
     }
     void drawSetTexture(int texture) override {
         Check(texture > kTextureIdBase && texture <= nextTexture, "draw binds an owned texture");
@@ -171,16 +164,19 @@ public:
         int c;
     };
     std::array<Abc, kByteCount> abc{};
+    std::map<int, Abc> unicode; // Metrics of characters beyond the 256 atlas glyphs.
     std::vector<Paint> paints;
     Recorder& owner;
     int paintCount = 0;
+    int unicodePaintCount = 0;
     int maximum = 16;
     int height = 17;
     int id;
     unsigned char tag;
 
-    ModelFont(Recorder& recorder, int identity, unsigned char color) :
-        Font("authored model", 17, 0, 0.0f, 400, false, false, false, false),
+    // The platform is only an identity here; without one, every model font has its own.
+    ModelFont(Recorder& recorder, int identity, unsigned char color, void* platform = nullptr) :
+        Font("authored model", platform ? platform : this, 0, 17, 0, 0.0f, 400, false, false, false, false),
         owner(recorder), id(identity), tag(color) {
         for (int i = 0; i < kByteCount; ++i) {
             abc[static_cast<std::size_t>(i)] = {0, 1 + i % 11, 0};
@@ -203,13 +199,39 @@ public:
     std::array<unsigned char, kChannels> Pixel(int byte, int column) const {
         return {{static_cast<unsigned char>(byte), tag, static_cast<unsigned char>(column + 1), 255}};
     }
+    Abc Metrics(int value) const {
+        if (value < kByteCount) {
+            return abc[static_cast<std::size_t>(Byte(value))];
+        }
+        const auto found = unicode.find(value);
+        Check(found != unicode.end(), "controlled Unicode domain");
+        return found->second;
+    }
+    std::vector<unsigned char> Canvas(int value, int side) const {
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(side) * side * kChannels, 0);
+        for (int row = 0; row < height; ++row) {
+            for (int column = 0; column < Metrics(value).b; ++column) {
+                const auto pixel = Pixel(value, column);
+                std::memcpy(pixels.data() + (static_cast<std::size_t>(row) * side + column) * kChannels, pixel.data(),
+                    pixel.size());
+            }
+        }
+        return pixels;
+    }
     void getCharABCwide(int value, int& a, int& b, int& c) override {
-        const auto v = abc[static_cast<std::size_t>(Byte(value))];
+        const auto v = Metrics(value);
         a = v.a;
         b = v.b;
         c = v.c;
     }
     void getCharRGBA(int value, int px, int py, int width, int tall, vgui::uchar* bytes) override {
+        if (value >= kByteCount) {
+            Check(bytes && px == 0 && py == 0 && width == tall, "a Unicode glyph owns its whole square canvas");
+            const auto pixels = Canvas(value, width);
+            std::memcpy(bytes, pixels.data(), pixels.size());
+            ++unicodePaintCount;
+            return;
+        }
         const int byte = Byte(value);
         const int inkWidth = abc[static_cast<std::size_t>(byte)].b;
         Check(bytes && px >= 0 && py >= 0 && width == kSide && tall == kSide,
@@ -257,7 +279,7 @@ bool Admission(ModelFont& font) {
 }
 
 void ValidateAtlas(const ModelFont& font, const Recorder& owner) {
-    Check(!owner.uploads.empty() && owner.uploads.size() <= kInitializedPages, "core stays in initialized slots0..3");
+    Check(!owner.uploads.empty() && owner.uploads.size() <= kPageLimit, "atlas stays in its eight pages");
     Check(staticFontInfoVGUI && staticFontInfoVGUI->pageCount == static_cast<int>(owner.uploads.size()),
         "page count matches complete owned uploads");
     for (const auto& paint : font.paints) {
@@ -372,13 +394,20 @@ void DrawAllBytes(Access& surface, ModelFont& font, Recorder& owner) {
     owner.quads.clear();
     owner.binds.clear();
     surface.drawPrintText(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
-    Check(owner.quads.size() == text.size() && owner.binds.size() == text.size(), "all256 explicit byte draw calls");
+    // A rebuilt atlas paints every byte again.
+    const auto packed = std::min(font.paints.size(), text.size());
+    Check(owner.quads.size() == packed && owner.binds.size() == packed, "one draw call for each packed byte");
     int pen = 13;
     for (std::size_t byte = 0; byte < text.size(); ++byte) {
         const auto abc = font.abc[byte];
+        const int page = staticFontInfoVGUI->pageForChar[byte];
+        if (byte >= packed) {
+            Check(page == FONT_PAGE_UNPACKED, "bytes beyond the page limit stay unpacked");
+            pen += abc.a + abc.b + abc.c;
+            continue;
+        }
         const auto& quad = owner.quads[byte];
         pen += abc.a;
-        const int page = staticFontInfoVGUI->pageForChar[byte];
         const auto* uv = staticFontInfoVGUI->texCoord[byte];
         Check(page >= 0 && static_cast<std::size_t>(page) < owner.uploads.size(), "all256 draw page bounds");
         Check(quad.x == pen && quad.y == 19 && quad.width == abc.b && quad.height == font.height
@@ -388,6 +417,87 @@ void DrawAllBytes(Access& surface, ModelFont& font, Recorder& owner) {
         pen += abc.b + abc.c;
     }
     Check(owner.x == pen && owner.y == 19, "all256 end pen uses original ABC arithmetic");
+}
+
+// Characters beyond Latin-1 bytes draw from one cached texture each, keyed by the platform font.
+void UnicodeGlyphs() {
+    constexpr int LatinSmallEAcute = cse_vgui1::text::UnicodeByteGlyphBase + 0xe9;
+    constexpr int CombiningAcute = 0x301;
+    constexpr int EmDash = 0x2014;
+    constexpr int CjkMiddle = 0x4e2d;
+    constexpr int Replacement = 0xfffd; // Drawn for the emoji, which is outside the BMP.
+    const char text[] = "A\xc3\xa9\xcc\x81\xe2\x80\x94\xe4\xb8\xad\xf0\x9f\x98\x80";
+    struct Expected {
+        int value;
+        int side; // Zero when the glyph has no texture.
+    };
+    const std::array<Expected, 6> expected{{{'A', kSide}, {LatinSmallEAcute, 32}, {CombiningAcute, 0}, {EmDash, 0},
+        {CjkMiddle, 64}, {Replacement, 32}}};
+    Recorder owner;
+    ModelFont first(owner, -1, 41);
+    ModelFont second(owner, -1, 73);
+    for (auto* font : {&first, &second}) {
+        // The combining mark has no ink and the dash is too wide for a texture: both only move the pen.
+        font->unicode = {{LatinSmallEAcute, {1, 9, 2}}, {CombiningAcute, {-1, 0, 2}}, {EmDash, {0, kSide, 0}},
+            {CjkMiddle, {2, 40, 1}}, {Replacement, {0, 32, 0}}};
+    }
+    Access surface(&owner);
+    constexpr std::size_t GlyphTextures = 3;
+    std::size_t uploads = 0;
+    for (auto* font : {&first, &second, &first}) {
+        const bool cached = font->unicodePaintCount != 0;
+        surface.drawSetTextFont(font);
+        owner.x = 13;
+        owner.y = 19;
+        owner.quads.clear();
+        surface.drawPrintText(text, static_cast<int>(sizeof(text) - 1));
+        int pen = 13;
+        std::size_t drawn = 0;
+        std::size_t texture = font == &first ? 0 : GlyphTextures;
+        for (const auto& glyph : expected) {
+            const auto abc = font->Metrics(glyph.value);
+            pen += abc.a;
+            if (glyph.side != 0) {
+                Check(drawn < owner.quads.size(), "each textured character draws once");
+                const auto& quad = owner.quads[drawn++];
+                Check(quad.x == pen && quad.y == 19 && quad.width == abc.b && quad.height == font->height,
+                    "Unicode draw rectangle uses A/B/height");
+                if (glyph.side != kSide) {
+                    const float scale = 1.0f / static_cast<float>(glyph.side);
+                    const std::array<float, 4> uv{{0.0f, 0.0f, abc.b * scale, font->height * scale}};
+                    Check(texture < owner.glyphUploads.size(), "a Unicode glyph uploads before its draw");
+                    const auto& upload = owner.glyphUploads[texture++];
+                    Check(quad.texture == upload.texture && quad.uv == uv, "Unicode glyph binds its own texture");
+                    Check(upload.pixels == font->Canvas(glyph.value, glyph.side),
+                        "smallest power-of-two canvas with exact pixels and zero padding");
+                }
+            }
+            pen += abc.b + abc.c;
+        }
+        Check(drawn == owner.quads.size() && owner.x == pen && owner.y == 19, "Unicode draw count and final pen");
+        int measured = 0;
+        int tall = 0;
+        font->getTextSize(text, measured, tall);
+        Check(measured == pen - 13 && tall == font->height, "measurement agrees with the drawn UTF-8 text");
+        uploads += cached ? 0 : GlyphTextures;
+        Check(owner.glyphUploads.size() == uploads, "each platform font uploads each glyph once");
+    }
+    std::puts("Unicode glyph textures passed");
+    ClearAtlas();
+}
+
+void Capacity() {
+    Recorder owner;
+    ModelFont font(owner, 300, 55);
+    font.Uniform(kLargeGlyphWidth, kLargeGlyphHeight);
+    Access surface(&owner);
+    surface.drawSetTextFont(&font);
+    Check(font.paintCount == kPackedLargeGlyphs && owner.uploads.size() == kPageLimit,
+        "packing stops after the eighth page");
+    ValidateAtlas(font, owner);
+    DrawAllBytes(surface, font, owner);
+    std::printf("capacity packed=%d of %d\n", font.paintCount, kByteCount);
+    ClearAtlas();
 }
 
 void Packing(int width, int height, int expectedPages) {
@@ -421,8 +531,8 @@ SurfaceBase::~SurfaceBase() {
     DarStorage<char*>::Release(_modeInfoDar);
 }
 Font::Font(const char*, int, int, float, int, bool, bool, bool, bool) : _name(nullptr), _plat(nullptr), _id(-1) {}
-Font::Font(const char*, void*, int, int, int, float, int, bool, bool, bool, bool) :
-    _name(nullptr), _plat(nullptr), _id(-1) {}
+Font::Font(const char*, void* platform, int, int, int, float, int, bool, bool, bool, bool) :
+    _name(nullptr), _plat(static_cast<BaseFontPlat*>(platform)), _id(-1) {}
 #define TYPED_ABORT(signature) signature { Fail(#signature); }
 TYPED_ABORT(void Font::init(const char*, void*, int, int, int, float, int, bool, bool, bool, bool))
 TYPED_ABORT(void Font::getCharRGBA(int, int, int, int, int, uchar*))
@@ -489,15 +599,12 @@ int main(int argc, char** argv) {
     Check(argc == 2, "mode argument");
     const std::string mode = argv[1];
     int result = 0;
-    {
+    if (mode == "--capacity") {
+        Capacity();
+    } else {
         Recorder owner;
         ModelFont font(owner, 100, 41);
         Access surface(&owner);
-        if (mode == "--capacity-diagnostic") {
-            font.Uniform(kDiagnosticGlyphWidth, kDiagnosticGlyphHeight);
-            owner.paintCount = &font.paintCount;
-            owner.capacityStop = true;
-        }
         surface.drawSetTextFont(&font);
         if (mode == "--admission") {
             result = Admission(font) ? 0 : 1;
@@ -510,7 +617,7 @@ int main(int argc, char** argv) {
             DrawChecks(surface, font, owner);
             DrawAllBytes(surface, font, owner);
         } else {
-            Fail("unknown mode or expected capacity intercept did not occur");
+            Fail("unknown mode");
         }
         ClearAtlas();
     }
@@ -557,12 +664,18 @@ int main(int argc, char** argv) {
             surface.drawSetTextFont(&first);
             const auto uploads = owner.uploads.size();
             surface.drawSetTextFont(&second);
-            Check(second.paints.empty() && owner.uploads.size() == uploads, "inherited ID-1 cache collision observed");
-            std::puts("DIAGNOSTIC distinct ID-1 model fonts collide; cache-key/lifetime fix is outside selector scope");
+            Check(second.paintCount == kByteCount && owner.uploads.size() == uploads * 2,
+                "fonts that share ID-1 but not a platform own distinct atlases");
+            ModelFont alias(owner, -1, 41, first.getPlat());
+            surface.drawSetTextFont(&alias);
+            Check(alias.paints.empty() && owner.uploads.size() == uploads * 2,
+                "a font with a cached platform reuses its atlas");
             ClearAtlas();
         }
+        UnicodeGlyphs();
         std::puts("PASS actual extracted methods/whole Font measurement; no provider/GPU/SDL/readiness claim");
     }
     DarStorage<FontInfoVGUI*>::Release(staticFontInfoVGUIDar);
+    DarStorage<vgui::BaseFontPlat*>::Release(staticFontInfoVGUIPlatDar);
     return result;
 }

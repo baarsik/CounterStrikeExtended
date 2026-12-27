@@ -75,7 +75,7 @@ def _original_include(path, staged_root, original_root):
     if staged_root:
         include = Path(path).resolve()
         if include.is_relative_to(staged_root):
-            return str(original_root / include.relative_to(staged_root))
+            return (original_root / include.relative_to(staged_root)).as_posix()
     return path
 
 
@@ -139,7 +139,7 @@ def _query(root, configuration, target_os, architecture, diagnostics, signature)
                     # -fPIC/-std and must not be replayed by Windows fixtures.
                     if 'backtrace' in fragment:
                         flags.extend(_split_flags(fragment['fragment']))
-                item = {'path': str(original_path), 'language': group.get('language', 'RC' if path.suffix == '.rc' else None),
+                item = {'path': original_path.as_posix(), 'language': group.get('language', 'RC' if path.suffix == '.rc' else None),
                         'compile_options': flags,
                         'include_directories': [_original_include(entry['path'], staged_root, original_root)
                                                 for entry in group.get('includes', [])],
@@ -152,10 +152,10 @@ def _query(root, configuration, target_os, architecture, diagnostics, signature)
                 if overlay_path and not original_path.is_file():
                     item['generated'] = {'overlay_path': overlay_path.as_posix()}
                     if export_input and path.suffix == '.def':
-                        item['generated']['source'] = str(Path(export_input).resolve())
+                        item['generated']['source'] = Path(export_input).resolve().as_posix()
                 elif wrapper_path:
                     registration = '_'.join(wrapper_path.with_suffix('').parts[1:])
-                    item['generated'] = {'source': str(original_path), 'registration': registration}
+                    item['generated'] = {'source': original_path.as_posix(), 'registration': registration}
                 elif not overlay_path and path.is_relative_to(build_root.resolve()) and path.is_file():
                     text = path.read_text(errors='replace')
                     match = re.fullmatch(r'#define (A3D_GEOMETRY_\w+)\n#include "([^"]+)"\n', text)
@@ -180,14 +180,14 @@ def _query(root, configuration, target_os, architecture, diagnostics, signature)
                                       for source, destination in zip(resource_sources, resource_destinations) if source],
                 'properties': properties}
             if staged_root:
-                record['source_overlay'] = {'root': str(original_root), 'patch': str(Path(patch).resolve()),
+                record['source_overlay'] = {'root': original_root.as_posix(), 'patch': Path(patch).resolve().as_posix(),
                                             'revision': revision}
             targets.append(record)
         return sorted(targets, key=lambda record: record['target'])
 
 
 def query_targets(root=None, configuration='Release', target_os='windows', architecture='x64', diagnostics=False):
-    """Return isolated records; source membership/settings are evaluated by CMake."""
+    """Return isolated records with / in all paths; source membership/settings are evaluated by CMake."""
     _arguments(configuration, target_os, architecture)
     root = Path(root or ROOT).resolve()
     return copy.deepcopy(_query(str(root), configuration, target_os, architecture, bool(diagnostics),

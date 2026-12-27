@@ -62,6 +62,7 @@ public:
  std::string text;
  void SetText(const char* s) { text = s; ++replacements; }
  void SetText(const wchar_t*) { text = "wide"; ++replacements; }
+ void SetTextPreservingView(const char* s) { SetText(s); }
  void GotoTextStart() { ++scrollResets; }
 };
 class Label {
@@ -159,9 +160,9 @@ int main(int argc, char** argv) {
  if (mode == "repeated") {
   fs.files["maps/a.txt"] = "map A text!!";
   for (int i = 0; i < 100; ++i) { update("a"); }
-  if (fs.opens != 1 || fs.exists != 1 || page->scrollResets != 1) {
-   std::fprintf(stderr, "same-map score updates reloaded page: opens=%d exists=%d resets=%d\n",
-    fs.opens, fs.exists, page->scrollResets); return 20;
+  if (fs.opens != 1 || fs.exists != 1 || page->replacements != 1 || page->scrollResets != 0) {
+   std::fprintf(stderr, "same-map score updates reloaded page: opens=%d exists=%d replacements=%d resets=%d\n",
+    fs.opens, fs.exists, page->replacements, page->scrollResets); return 20;
   }
   assert(label->updates == 100 && buttons == 100 && page->text == "map A text!!");
  } else if (mode == "empty-fallback") {

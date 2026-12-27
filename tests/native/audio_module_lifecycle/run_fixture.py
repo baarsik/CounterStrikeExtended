@@ -14,7 +14,7 @@ parser.add_argument('--track', type=Path, required=True)
 parser.add_argument('--evidence', type=Path, required=True)
 parser.add_argument('--native-ownership', action='store_true', help='Expect fatal Run exceptions for a 64-bit target')
 args = parser.parse_args()
-args.evidence.mkdir(parents=True, exist_ok=False)
+args.evidence.mkdir(parents=True, exist_ok=True)  # A repeated run replaces its own logs.
 records = []
 PROBE_TIMEOUT_SECONDS = 10
 WINDOWS_CLEANUP_FATAL_EXIT = 5023  # ERROR_INVALID_STATE from the Windows SDK.
