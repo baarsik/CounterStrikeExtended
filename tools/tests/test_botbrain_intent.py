@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import io
 from pathlib import Path
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ if trainer.np is None:
     raise unittest.SkipTest('numpy is required')
 
 import botbrain_intent as intent  # noqa: E402
+from test_botbrain_rl import rollout_bytes  # noqa: E402
 from test_botbrain_train import training_bytes  # noqa: E402
 
 np = trainer.np
@@ -24,9 +26,9 @@ GAP = 0.04
 PLACE_YAWS = (0.0, 40.0)
 
 
-def write_recording(path, yaw, pitch=0.0, sight_from=None, places=()):
-    """A recording of somebody standing still whose view goes as told, with an enemy straight ahead of the yaw 0
-    from a row on, and threat places in these directions."""
+def write_recording(path, yaw, pitch=0.0, sight_from=None, places=(), enemy=0.0):
+    """A recording of somebody standing still whose view goes as told, with an enemy in this direction from a row on,
+    and threat places in these."""
     count = len(yaw)
     pitch = np.broadcast_to(np.asarray(pitch, np.float64), count)
     samples = np.zeros(count, trainer.sample_dtype(trainer.FEATURE_COUNT))
@@ -41,7 +43,7 @@ def write_recording(path, yaw, pitch=0.0, sight_from=None, places=()):
     if sight_from is not None:
         slot = intent.SLOTS[0]
         features[sight_from:, [slot, slot + 1]] = 1.0
-        features[sight_from:, slot + 8] = intent.wrap(-yaw[sight_from:]) / intent.YAW_DEGREES
+        features[sight_from:, slot + 8] = intent.wrap(enemy - yaw[sight_from:]) / intent.YAW_DEGREES
     samples['features'] = features
     samples['yaw_bin'] = samples['pitch_bin'] = trainer.RATE_ZERO_BIN
     samples['forward'] = samples['side'] = 1
@@ -84,6 +86,17 @@ def alternating_view(rng, looks, places=PLACE_YAWS):
         here, there = places[index % 2], places[(index + 1) % 2]
         parts += [np.full(10 + rng.geometric(GAP / 0.6), here), np.linspace(here, there, 7)[1:-1]]
     return np.concatenate(parts)
+
+
+def write_game(path, recording):
+    """Two bots' decisions, by turns as in a file of self-play, both those of a recording."""
+    samples = trainer.TrainingFile(recording).samples
+    records = np.zeros(len(samples), intent.rl.rollout_dtype())
+    for name in ('time', 'episode', 'features'):
+        records[name] = samples[name]
+    second = records.copy()
+    second['episode'] += 1
+    path.write_bytes(rollout_bytes(np.stack([records, second], axis=1).ravel()))
 
 
 class IntentTest(unittest.TestCase):
@@ -150,6 +163,9 @@ class IntentTest(unittest.TestCase):
         middles = -180.0 + 10.0 * (np.arange(36) + 0.5)
         total = sum(intent.mass_around(rows, np.full(20, middle), 5.0) for middle in middles)
         np.testing.assert_allclose(total, 1.0, atol=1e-6)
+        # So do windows narrower than a bin.
+        total = sum(intent.mass_around(rows, np.full(20, middle), 1.0) for middle in np.arange(-179.0, 180.0, 2.0))
+        np.testing.assert_allclose(total, 1.0, atol=1e-6)
 
     def test_the_gradient_is_that_of_the_losses(self):
         rng = np.random.default_rng(4)
@@ -183,10 +199,11 @@ class IntentTest(unittest.TestCase):
 
     def test_learns_to_look_at_the_other_place(self):
         files = self.recordings(40, looks=10)
-        looker, expecter = intent.train(files, [], 1, intent.Training((32,), 40, 16, 3e-3), 20, 1, log=lambda *_: None)
+        looker, expecter = intent.train(files, [], [], 1, intent.Training((32,), 40, 16, 3e-3), 20, 1,
+                                        log=lambda *_: None)
         rng = np.random.default_rng(6)
         tracks = intent.Tracks(files, 20, rng)
-        settings = intent.Settings(temperature=0.5, expect=0.0, expect_leaving=0.0)
+        settings = intent.Settings(temperature=0.5, expect=0.0, expect_leaving=0.0, pull=0.0)
         yaws, pitches = intent.replay(tracks, rng, intent.Looks(tracks, looker, expecter, settings, 0.0, rng))
         looks = [look for yaw, pitch, times, length in zip(yaws, pitches, tracks.times, tracks.lengths)
                  for look in intent.find_looks(yaw[:length], pitch[:length], times[:length])]
@@ -201,18 +218,62 @@ class IntentTest(unittest.TestCase):
                   for place in PLACE_YAWS]
         self.assertGreater(masses[0], 2.0 * masses[1])
 
+    def test_where_enemies_are_expected_is_learned_from_bots_too(self):
+        # In people's recordings enemies come out at the first place, in bots' games at the second.
+        people = self.recordings(20, looks=4)
+        demo, games = self.directory / 'bot.bbtrain', []
+        for index in range(10):
+            yaw = alternating_view(np.random.default_rng(20 + index), 4)
+            write_recording(demo, yaw, sight_from=len(yaw) - 3, places=PLACE_YAWS, enemy=PLACE_YAWS[1])
+            games.append(intent.Rollout(self.directory / f'{index}.bbroll'))
+            write_game(games[-1].path, demo)
+        features, rows = intent.sight_rows(people, 6, np.random.default_rng(1))
+        at = np.degrees(np.arctan2(features[:, intent.YAW_SIN], features[:, intent.YAW_COS]))
+        for bots, least, most in (([], 0.0, 0.2), (games, 0.45, 0.75)):
+            _, expecter = intent.train(people, [], bots, 0, intent.Training((32,), 40, 16, 3e-3), 20, 1,
+                                       log=lambda *_: None)
+            shares = intent.component_shares(expecter.outputs(features, rows), rows)
+            first, second = ((shares * intent.mass_around(rows, intent.wrap(place - at), 10.0)).sum(axis=1).mean()
+                             for place in PLACE_YAWS)
+            # Bots' games count 1.5 times as much as professionals' recordings.
+            self.assertTrue(least <= second / (first + second) <= most, (first, second))
+            self.assertGreater(first + second, 0.7)
+
     def test_model_files_come_back_the_same_and_damaged_ones_are_refused(self):
         rng = np.random.default_rng(7)
         law = intent.TurnLaw.fit(self.rows(300, rng))
         models = [intent.LookModel(trainer.Network([intent.INPUTS, 8, intent.OUTPUTS], rng), trainer.Standardizer(
             rng.standard_normal(intent.INPUTS), rng.random(intent.INPUTS)), law) for _ in range(2)]
         path = self.directory / 'looks.bbintent'
-        intent.write_intent(path, *models)
+        # Numbers that an f32 holds as they are.
+        settings = intent.Settings(temperature=0.75, spread=0.25, expect=2.0, near_yaw=4.0, near_pitch=6.0, pull=9.0,
+                                   draws=16)
+        intent.write_intent(path, *models, settings)
         rows = self.rows(5, rng)
         features = rng.standard_normal((5, trainer.FEATURE_COUNT))
-        for written, read in zip(models, intent.read_intent(path)):
-            np.testing.assert_array_equal(written.outputs(features, rows), read.outputs(features, rows))
+
+        def check(read, settings):
+            for written, found in zip(models, read[:2]):
+                np.testing.assert_array_equal(written.outputs(features, rows), found.outputs(features, rows))
+            self.assertEqual(read.settings, settings)
+
+        check(intent.read_intent(path), settings)
         data = path.read_bytes()
+        # A file of version 1 has no settings and gives the looks it gave.
+        header, law = 40, 4 * (3 + intent.TURN_BINS - 1)
+        uses = header + law
+        path.write_bytes(data[:8] + struct.pack('<I', 1) + data[12:uses]
+                         + data[uses + 4 * len(intent.FILE_SETTINGS):])
+        check(intent.read_intent(path), intent.FIRST_SETTINGS)
+        for index, name in enumerate(intent.FILE_SETTINGS):
+            for bad in (-1.0, 1e6, float('nan')):
+                path.write_bytes(data[:uses + 4 * index] + struct.pack('<f', bad) + data[uses + 4 * index + 4:])
+                with self.assertRaises(ValueError, msg=name):
+                    intent.read_intent(path)
+        # Nor is there a part of a draw.
+        path.write_bytes(data[:uses + 4 * index] + struct.pack('<f', 5.5) + data[uses + 4 * index + 4:])
+        with self.assertRaises(ValueError):
+            intent.read_intent(path)
         for damaged in (data[:-4], data + b'\0' * 4, b'X' + data[1:], data[:8] + b'\x09' + data[9:]):
             path.write_bytes(damaged)
             with self.assertRaises(ValueError):
@@ -401,7 +462,7 @@ class IntentTest(unittest.TestCase):
         left = []
         for favoured in (27, 18):
             looks = intent.Looks(tracks, Fixed(look_outputs(0.0)), Fixed(look_outputs(NEVER, favoured)),
-                                 intent.Settings(expect=0.0), 0.0, np.random.default_rng(1))
+                                 intent.Settings(expect=0.0, pull=0.0), 0.0, np.random.default_rng(1))
             count = 0
             for _ in range(2000):
                 looks.elapsed[:], looks.age[:], looks.target[:] = 9.0, 1.0, 0.0
@@ -410,6 +471,190 @@ class IntentTest(unittest.TestCase):
             left.append(count)
         # Bin 18 begins at the view: half of its 10 degrees and more lie within 10 of it.
         self.assertGreater(left[0], 3 * left[1])
+
+    def test_a_likelier_place_draws_the_look_away(self):
+        tracks = self.still_track()
+        # The last bin is the one the view is at the edge of: what is within 10 degrees is in view already.
+        for favoured, pull, chance in ((27, 12.0, 1.0 - np.exp(-12.0 * GAP)), (27, 0.0, 0.0), (17, 12.0, 0.0)):
+            looks = intent.Looks(tracks, Fixed(look_outputs(NEVER)), Fixed(look_outputs(NEVER, favoured)),
+                                 intent.Settings(pull=pull), 0.0, np.random.default_rng(1))
+            count = 0
+            for _ in range(2000):
+                looks.elapsed[:], looks.target[:], looks.past[:] = 9.0, 0.0, np.nan
+                looks.followed[:] = -1
+                looks.advance(0, None, looks.rows(0, np.zeros(1), np.zeros(1)), np.zeros(1), np.zeros(1))
+                count += looks.elapsed[0] < 1.0
+            self.assertAlmostEqual(count / 2000, chance, delta=0.04)
+
+    def test_every_threat_place_and_enemy_out_of_sight_draws_the_look_away(self):
+        tracks = self.still_track()
+        for candidate in range(intent.WAY):
+            expected = Fixed(look_outputs(NEVER, intent.YAW_BINS + candidate))
+            for direction, chance in ((60.0, 1.0 - np.exp(-12.0 * GAP)), (0.0, 0.0)):
+                tracks.present[:], tracks.yaws[:] = False, 0.0
+                tracks.present[0, :, candidate], tracks.yaws[0, :, candidate] = True, direction
+                looks = intent.Looks(tracks, Fixed(look_outputs(NEVER)), expected, intent.Settings(pull=12.0), 0.0,
+                                     np.random.default_rng(1))
+                count = 0
+                for _ in range(200):
+                    looks.elapsed[:], looks.target[:], looks.past[:] = 9.0, 0.0, np.nan
+                    looks.followed[:] = -1
+                    looks.advance(0, None, looks.rows(0, np.zeros(1), np.zeros(1)), np.zeros(1), np.zeros(1))
+                    count += looks.elapsed[0] < 1.0
+                self.assertAlmostEqual(count / 200, chance, delta=0.12, msg=intent.CANDIDATES[candidate])
+
+    def test_looks_miss_their_place_by_the_part_told(self):
+        count = 4000
+        rows = np.zeros(count, intent.ROW)
+        rows['present'][:, 0], rows['yaws'][:, 0], rows['pitches'][:, 0] = True, 30.0, 10.0
+        for part in (1.0, 0.25):
+            for kind, degrees in enumerate((intent.NEAR_DEGREES, intent.NEAR_DEGREES, intent.ABOUT_DEGREES)):
+                where = np.zeros((count, intent.COMPONENTS))
+                where[:, intent.YAW_BINS + kind * intent.CANDIDATE_COUNT] = 50.0
+                yaw, pitch, candidate = intent.draw_direction(where, np.zeros((count, intent.PITCH_BINS)), rows,
+                                                              np.random.default_rng(1), part)
+                self.assertTrue((candidate == 0).all())
+                self.assertAlmostEqual(yaw.mean(), 30.0, delta=0.4)
+                self.assertAlmostEqual(yaw.std() / (part * degrees), 1.0, delta=0.05)
+                if kind == 0:
+                    self.assertAlmostEqual(pitch.mean(), 10.0, delta=0.2)
+                    self.assertAlmostEqual(pitch.std() / (part * intent.NEAR_PITCH_DEGREES), 1.0, delta=0.05)
+
+    def test_looks_prefer_the_height_an_enemy_is_expected_at(self):
+        tracks = self.still_track()
+        outputs = look_outputs(NEVER)
+        outputs[intent.COMPONENTS + 7] = 30.0  # within a degree of level
+        for near_pitch, least, most in ((intent.ANY_HEIGHT, 0, 60), (2.0, 160, 200)):
+            hits = 0
+            for seed in range(200):
+                looks = intent.Looks(tracks, Fixed(look_outputs(AT_ONCE)), Fixed(outputs),
+                                     intent.Settings(expect_leaving=0.0, near_pitch=near_pitch), 0.0,
+                                     np.random.default_rng(seed))
+                looks.elapsed[:], looks.age[:] = 9.0, 9.0
+                while looks.elapsed[0] >= 9.0:
+                    looks.advance(0, None, looks.rows(0, np.zeros(1), np.zeros(1)), np.zeros(1), np.zeros(1))
+                hits += abs(looks.target[0, 1]) < 3.0
+            self.assertGreaterEqual(hits, least)
+            self.assertLessEqual(hits, most)
+
+    def test_the_heights_cover_all_once(self):
+        rng = np.random.default_rng(6)
+        rows, shares = self.rows(8, rng), intent.softmax(rng.standard_normal((8, intent.PITCH_BINS)))
+        middles = np.arange(-86.0, 90.0, 4.0)
+        parts = [intent.heights_around(rows, shares, np.full(8, middle), 2.0) for middle in middles]
+        np.testing.assert_allclose(sum(parts)[:, 0], 1.0 - shares[:, -1] / 49.0, atol=0.02)
+        np.testing.assert_allclose(sum(parts)[:, intent.OWN_PITCH], 1.0, atol=1e-6)
+        np.testing.assert_allclose(intent.heights_around(rows, shares, np.zeros(8), intent.ANY_HEIGHT), 1.0,
+                                   atol=1e-12)
+
+    def test_first_sights_teach_where_the_enemy_was(self):
+        rng = np.random.default_rng(2)
+        # The view goes from 60 to 30 degrees left of the enemy, who comes into sight for good at the end.
+        yaw = np.linspace(60.0, 30.0, 200)
+        path = self.directory / 'sight.bbtrain'
+        write_recording(path, yaw, -5.0, sight_from=150, places=(40.0,))
+        features, rows = intent.sight_rows([trainer.TrainingFile(path)], 20, rng)
+        self.assertEqual(len(rows), 20)
+        at = np.degrees(np.arctan2(features[:, intent.YAW_SIN], features[:, intent.YAW_COS]))
+        np.testing.assert_allclose(rows['yaw'], -at, atol=0.2)
+        np.testing.assert_allclose(rows['yaws'][:, 0], 40.0 - at, atol=0.2)
+        np.testing.assert_allclose(rows['pitch'], -5.0, atol=0.1)
+        # Only the last 3 s before, none with him in sight.
+        self.assertEqual(features[:, intent.SLOTS[0] + 1].max(), 0.0)
+        self.assertLess(at.max(), yaw[149 - int(3.0 / GAP)] + 0.2)
+        seen, turned_rows = intent.from_other_views(np.tile(features, (50, 1)), np.tile(rows, 50), rng)
+        now = np.degrees(np.arctan2(seen[:, intent.YAW_SIN], seen[:, intent.YAW_COS]))
+        np.testing.assert_allclose(intent.wrap(turned_rows['yaw'] + now), 0.0, atol=0.2)
+        np.testing.assert_allclose(intent.wrap(turned_rows['yaws'][:, 0] + now - 40.0), 0.0, atol=0.2)
+        np.testing.assert_allclose(intent.wrap(seen[:, intent.THREATS + 1] * 180.0 + now - 40.0), 0.0, atol=0.2)
+        aside = np.abs(intent.wrap(now - np.tile(at, 50)))
+        self.assertTrue(0.4 < (aside < 0.1).mean() < 0.6)
+        self.assertTrue(0.1 < (aside > 45.0).mean() < 0.3)
+
+    def test_of_several_enemies_the_nearest_to_the_view_teaches(self):
+        path = self.directory / 'several.bbtrain'
+        write_recording(path, np.full(100, 20.0), -5.0)
+        samples = np.array(trainer.TrainingFile(path).samples)
+        # From the view: how far to the left and down, and whether in sight.
+        for slot, (left, down, seen) in zip(intent.SLOTS, ((80.0, 10.0, 1.0), (-30.0, 20.0, 1.0), (5.0, 30.0, 0.0))):
+            samples['features'][60:, slot], samples['features'][60:, slot + 1] = 1.0, seen
+            samples['features'][60:, slot + 8] = left / intent.YAW_DEGREES
+            samples['features'][60:, slot + 9] = down / intent.PITCH_DEGREES
+        _, rows = intent.sight_rows([SimpleNamespace(samples=samples)], 10, np.random.default_rng(1))
+        self.assertEqual(len(rows), 10)
+        np.testing.assert_allclose(rows['yaw'], -30.0, atol=0.2)
+        np.testing.assert_allclose(rows['pitch'], -5.0 + 20.0, atol=0.1)
+
+    def test_an_enemy_gone_for_a_moment_teaches_nothing_new(self):
+        path = self.directory / 'moment.bbtrain'
+        write_recording(path, np.zeros(200), sight_from=50)
+        seen = np.array(trainer.TrainingFile(path).samples)
+        # Out of sight for 0.4 s, or for 0.6 s.
+        for rows_gone, learned in ((10, 50), (15, 50 + 15)):
+            samples = seen.copy()
+            samples['features'][120:120 + rows_gone, intent.SLOTS[0] + 1] = 0.0
+            _, rows = intent.sight_rows([SimpleNamespace(samples=samples)], 1000, np.random.default_rng(1))
+            self.assertEqual(len(rows), learned)
+
+    def test_expected_places_are_learned_for_views_nobody_had(self):
+        rng = np.random.default_rng(5)
+
+        def seen(yaw):
+            """What tells the direction of the view, and that the enemy will come out straight ahead of the yaw 0."""
+            features, rows = np.zeros((len(yaw), trainer.FEATURE_COUNT), np.float32), np.zeros(len(yaw), intent.ROW)
+            features[:, intent.YAW_SIN], features[:, intent.YAW_COS] = np.sin(np.radians(yaw)), np.cos(np.radians(yaw))
+            rows['yaw'], rows['goes'], rows['leaves'], rows['stays'] = intent.wrap(-yaw), 1.0, 1.0, 1.0
+            return features, rows
+
+        # All looked the same way.
+        model = intent.fit(*seen(np.full(4000, 30.0)), Fixed.law, intent.Training((64,), 15, 50, 3e-3), rng,
+                           any_view=True)
+        views = np.array([30.0, 0.0, -10.0, 60.0])
+        features, rows = seen(views)
+        shares = intent.component_shares(model.outputs(features, rows), rows)
+        near = (shares * intent.mass_around(rows, rows['yaw'].astype(np.float64), 15.0)).sum(axis=1)
+        self.assertGreater(near.min(), 0.6, near)
+
+    def test_expected_places_do_not_hang_on_the_looks_before(self):
+        rng = np.random.default_rng(5)
+        rows, features = self.rows(300, rng), rng.standard_normal((300, trainer.FEATURE_COUNT)).astype(np.float32)
+        # Looks before that differ, or they would not be learned from anyway.
+        rows['age'], rows['public'] = rng.uniform(0.0, 5.0, 300), rng.integers(0, 2, 300)
+        rows['lengths'] = rng.uniform(0.0, 5.0, (300, 2))
+        model = intent.fit(features, rows, Fixed.law, intent.Training((16,), 2, 50), rng, any_view=True)
+        other = rows.copy()
+        other['age'], other['lengths'], other['public'] = 3.0, 2.0, 1.0
+        other['present'][:, intent.LAST:intent.LAST + 2] = True
+        other['yaws'][:, intent.LAST:intent.LAST + 2] = 50.0
+        np.testing.assert_array_equal(model.outputs(features, rows), model.outputs(features, other))
+        past = intent.YAW_BINS + np.array([kind * intent.CANDIDATE_COUNT + intent.LAST + back
+                                           for kind in range(intent.KINDS) for back in range(2)])
+        self.assertLess(intent.component_shares(model.outputs(features, other), other)[:, past].max(), 1e-6)
+
+    def test_bots_games_are_read_as_recordings(self):
+        yaw = np.linspace(60.0, 30.0, 200)
+        demo, game = self.directory / 'a.bbtrain', self.directory / 'games' / 'b.bbroll'
+        write_recording(demo, yaw, sight_from=150)
+        game.parent.mkdir()
+        write_game(game, demo)
+        files = intent.open_recordings([demo, game.parent])
+        self.assertEqual(len(files), 2)
+        np.testing.assert_array_equal(files[1].samples['features'][:200], files[0].samples['features'])
+        self.assertEqual([len(life) for life in intent.split_lives(files[1].samples)], [200, 200])
+        tracks = intent.Tracks([files[1]], 5, np.random.default_rng(1))
+        self.assertEqual(tracks.count, 2)
+        np.testing.assert_allclose(tracks.first, 0.0, atol=0.2)
+
+    def test_a_way_begins_when_a_server_would_give_a_look(self):
+        yaw = np.zeros(400)
+        path = self.directory / 'again.bbtrain'
+        write_recording(path, yaw, sight_from=110)
+        file = trainer.TrainingFile(path)
+        samples = np.array(file.samples)
+        samples['features'][150:, intent.SLOTS[0] + 1] = 0.0
+        tracks = intent.Tracks([SimpleNamespace(samples=samples)], 5, np.random.default_rng(1))
+        # The enemy was last seen in row 149.
+        np.testing.assert_allclose(sorted(tracks.times[:, 0]), [0.0, 149 * GAP + 1.5], atol=GAP + 1e-6)
 
     def test_time_with_an_enemy_in_sight_teaches_no_looks(self):
         yaw = np.zeros(200)
@@ -434,10 +679,10 @@ class IntentTest(unittest.TestCase):
 
     def test_a_correction_of_the_hand_begins_no_new_look(self):
         yaw = np.zeros(60)
-        yaw[30:32] = 8.0
+        yaw[30:31] = 8.0
         looks = intent.find_looks(yaw, np.zeros(60), np.arange(60) * GAP)
         self.assertEqual([(look.arrive, look.leave) for look in looks], [(0, 60)])
-        yaw[30:39] = 8.0  # 0.32 s are a look of their own
+        yaw[30:35] = 8.0  # 0.16 s are a look of their own
         self.assertEqual(len(intent.find_looks(yaw, np.zeros(60), np.arange(60) * GAP)), 3)
 
     def test_directions_and_places_turn_with_the_view(self):
@@ -584,6 +829,7 @@ class IntentTest(unittest.TestCase):
         output = io.StringIO()
         with redirect_stdout(output):
             intent.main(['train', '--output', str(model), '--professionals', str(self.directory), '--rounds', '1',
+                         '--bots', str(self.directory),
                          '--hidden', '8', '--epochs', '1', '--tracks', '5'])
             intent.main(['labels', str(self.directory)])
             intent.main(['evaluate', '--model', str(model), str(self.directory)])
@@ -597,7 +843,10 @@ class IntentTest(unittest.TestCase):
             self.assertIn(column, output.getvalue())
         # The columns in that order: whose looks, and how strong the rein.
         shown = [(call.kwargs.get('looks'), call.kwargs.get('rein')) for call in replays.call_args_list]
-        three = [(intent.Looks, intent.Settings()), (intent.PersonLooks, intent.Settings()),
+        settings = intent.read_intent(model).settings
+        self.assertAlmostEqual(settings.temperature, intent.Settings().temperature, places=6)
+        self.assertEqual(settings._replace(temperature=0.7), intent.Settings())
+        three = [(intent.Looks, settings), (intent.PersonLooks, settings),
                  (intent.Looks, intent.RANDOM_LOOKS)]
         self.assertEqual([looks and (type(looks), looks.settings) for looks, _ in shown], [*three, None, None, *three])
         self.assertEqual([rein for _, rein in shown], [None] * 5 + [0.3] * 3)

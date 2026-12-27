@@ -145,7 +145,7 @@ packet entities) into snapshots, where a recorder who watches others is dead, an
 pairs snapshots with the recorder's
 previous and response commands by client frame. `intent_tests` checks held looks against `intent_table.h`,
 what `tools/botbrain_intent.py` makes of the same made-up networks, features and random numbers, over 40 decisions
-and within 0.0001; `make_intent_table.py` writes that table again. It also checks when a look is left, which
+and three more sets of 24, within 0.0001; `make_intent_table.py` writes that table again. It also checks when a look is left, which
 moves of a place it goes along with, and that broken files are refused.
 `features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the

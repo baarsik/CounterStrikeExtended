@@ -178,6 +178,11 @@ void FillInputs(const Features &features, const LookDirection &view, const LookS
     assert(next == inputs.size());
 }
 
+// The middle of a bin of yaw, from the view.
+float MiddleOf(int yawBin) {
+    return -HalfCircle + YawBinDegrees * (static_cast<float>(yawBin) + 0.5f);
+}
+
 // The candidate and the way to look at it that a place of the outputs beyond the yaw bins stands for.
 int CandidateOf(int place) {
     return (place - LookYawBinCount) % LookCandidateCount;
@@ -236,6 +241,20 @@ int DrawIndex(const float *odds, int count, float uniform) {
     return count - 1;
 }
 
+// The odds of logits, adding up to 1.
+template <int Count>
+std::array<float, Count> SharesOf(const float *logits) {
+    const float top = *std::max_element(logits, logits + Count);
+    std::array<float, Count> shares;
+    std::transform(logits, logits + Count, shares.begin(), [top](float logit) { return std::exp(logit - top); });
+    const float total = std::accumulate(shares.begin(), shares.end(), 0.0f);
+    for (float &share : shares) {
+        share /= total;
+    }
+
+    return shares;
+}
+
 template <int Count>
 int DrawClass(const float *logits, Random &random) {
     const float top = *std::max_element(logits, logits + Count);
@@ -260,34 +279,78 @@ float NormalShareBelow(float x) {
 }
 
 // How near a look has to go to an enemy's place to have it in view as it comes out.
-constexpr float ExpectDegrees = 10.0f;
+constexpr float ViewDegrees = 10.0f;
 
-// The part of shares, which add up to 1, that lies within ExpectDegrees of a direction from the view.
-float ShareNear(const Shares &shares, const Candidates &candidates, float yaw) {
+// How much of a place's share of heights lies in a window.
+using HeightShares = std::array<float, LookPlaceCount>;
+
+// The share of a normal distribution within half of a point that lies offset from its middle.
+float NormalShareNear(float offset, float half, float spread) {
+    return NormalShareBelow((offset + half) / spread) - NormalShareBelow((offset - half) / spread);
+}
+
+// The part of shares, which add up to 1, that lies within half degrees of a
+// direction from the view, and by heights, unless null, near a height too.
+float ShareNear(const Shares &shares, const Candidates &candidates, float yaw, float half,
+    const HeightShares *heights = nullptr) {
     float near = 0.0f;
     for (int place = 0; place < LookPlaceCount; place++) {
-        const float share = shares[static_cast<std::size_t>(place)];
+        const auto index = static_cast<std::size_t>(place);
+        const float share = heights != nullptr ? shares[index] * (*heights)[index] : shares[index];
         if (share == 0.0f) {
             continue;
         }
 
         if (place < LookYawBinCount) {
-            const float middle = -HalfCircle + YawBinDegrees * (static_cast<float>(place) + 0.5f);
-            const float inside = 0.5f * YawBinDegrees + ExpectDegrees - std::fabs(Wrap(yaw - middle));
-            near += share * std::clamp(inside, 0.0f, YawBinDegrees) / YawBinDegrees;
+            const float inside = 0.5f * YawBinDegrees + half - std::fabs(Wrap(yaw - MiddleOf(place)));
+            near += share * std::clamp(inside, 0.0f, std::min(YawBinDegrees, 2.0f * half)) / YawBinDegrees;
             continue;
         }
 
         const float offset = Wrap(yaw - candidates.yaw[static_cast<std::size_t>(CandidateOf(place))]);
-        const float spread = KindDegrees[static_cast<std::size_t>(KindOf(place))];
-        near += share * (NormalShareBelow((offset + ExpectDegrees) / spread)
-            - NormalShareBelow((offset - ExpectDegrees) / spread));
+        near += share * NormalShareNear(offset, half, KindDegrees[static_cast<std::size_t>(KindOf(place))]);
     }
 
     return near;
 }
 
-static_assert(YawBinDegrees <= 2.0f * ExpectDegrees, "a bin fits into what is near a direction");
+// What lies within half degrees of a height: for places that take a
+// candidate's by that, for all others by the odds of the pitch bins.
+HeightShares SharesOfHeight(const std::array<float, LookPitchBinCount> &pitchShares, const Candidates &candidates,
+    float pitch, float half) {
+    float drawn = 0.0f;
+    for (std::size_t bin = 0; bin < pitchShares.size(); bin++) {
+        const float inside = std::min(pitch + half, PitchEdges[bin + 1]) - std::max(pitch - half, PitchEdges[bin]);
+        drawn += pitchShares[bin] * std::max(inside, 0.0f) / (PitchEdges[bin + 1] - PitchEdges[bin]);
+    }
+
+    HeightShares heights;
+    heights.fill(drawn);
+    for (int candidate = 0; candidate < LookCandidateCount; candidate++) {
+        const auto index = static_cast<std::size_t>(candidate);
+        if (candidates.present[index] && HasPitch(candidate)) {
+            heights[LookYawBinCount + index] =
+                NormalShareNear(pitch - candidates.pitch[index], half, NearPitchDegrees);
+        }
+    }
+
+    return heights;
+}
+
+// How much likelier than here, where the view is, an enemy comes into sight at the
+// likeliest of the threat places, the enemies out of sight and the middle of the likeliest bin.
+float BetterElsewhere(const Shares &expected, const Candidates &candidates, float here) {
+    const auto likeliest = std::max_element(expected.begin(), expected.begin() + LookYawBinCount) - expected.begin();
+    float best = std::max(here, ShareNear(expected, candidates, MiddleOf(static_cast<int>(likeliest)), ViewDegrees));
+    for (int candidate = LookThreat; candidate < LookWay; candidate++) {
+        const auto index = static_cast<std::size_t>(candidate);
+        if (candidates.present[index]) {
+            best = std::max(best, ShareNear(expected, candidates, candidates.yaw[index], ViewDegrees));
+        }
+    }
+
+    return best - here;
+}
 
 // Where a look may go next.
 struct NextLook {
@@ -297,7 +360,8 @@ struct NextLook {
 };
 
 // Draws all it might need every time, so that the draws after it do not depend on what was drawn.
-NextLook DrawLook(const Shares &odds, const float *pitchLogits, const Candidates &candidates, Random &random) {
+NextLook DrawLook(const Shares &odds, const float *pitchLogits, const Candidates &candidates, float spread,
+    Random &random) {
     // People hardly look higher or lower.
     constexpr float SteepestLook = 45.0f;
     constexpr float MaxLookPitch = 80.0f;
@@ -322,9 +386,9 @@ NextLook DrawLook(const Shares &odds, const float *pitchLogits, const Candidates
     } else {
         look.candidate = CandidateOf(place);
         const auto index = static_cast<std::size_t>(look.candidate);
-        look.yaw = candidates.yaw[index] + aside * KindDegrees[static_cast<std::size_t>(KindOf(place))];
+        look.yaw = candidates.yaw[index] + aside * spread * KindDegrees[static_cast<std::size_t>(KindOf(place))];
         if (TakesPitch(place)) {
-            look.pitch = candidates.pitch[index] + above * NearPitchDegrees;
+            look.pitch = candidates.pitch[index] + above * spread * NearPitchDegrees;
         }
     }
 
@@ -337,6 +401,24 @@ NextLook DrawLook(const Shares &odds, const float *pitchLogits, const Candidates
 float TurnDone(float share) {
     share = std::clamp(share, 0.0f, 1.0f);
     return share * share * share * (10.0f - 15.0f * share + 6.0f * share * share);
+}
+
+// Fills use from a file's values; false if looks cannot be drawn so.
+bool ReadUse(const std::array<float, LookUseCount> &values, LookUse &use) {
+    constexpr float MaxDraws = 64.0f;
+    constexpr struct {
+        float least;
+        float most;
+    } Ranges[LookUseCount] = { { 0.01f, 100.0f }, { 0.0f, 10.0f }, { 0.0f, 10.0f }, { 0.1f, 180.0f },
+        { 0.1f, 1000.0f }, { 0.0f, 100.0f }, { 1.0f, MaxDraws } };
+    for (std::size_t index = 0; index < values.size(); index++) {
+        if (values[index] < Ranges[index].least || values[index] > Ranges[index].most) {
+            return false;
+        }
+    }
+
+    use = { values[0], values[1], values[2], values[3], values[4], values[5], static_cast<int>(values[6]) };
+    return static_cast<float>(use.draws) == values[6];
 }
 
 // Reads a file's values in order; at its end it gives zeros and says so.
@@ -419,7 +501,8 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
     }
 
     Reader reader(data + sizeof(IntentMagic), size - sizeof(IntentMagic));
-    if (reader.U32() != IntentFileVersion) {
+    const std::uint32_t version = reader.U32();
+    if (version < FirstIntentFileVersion || version > IntentFileVersion) {
         error = "unsupported version of a file of looks";
         return false;
     }
@@ -439,6 +522,13 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
     if (!reader.Floats(loaded.m_turnCurve.data(), loaded.m_turnCurve.size())
         || !reader.Floats(loaded.m_turnEdges.data(), loaded.m_turnEdges.size())) {
         error = "truncated or non-finite times of turns";
+        return false;
+    }
+
+    std::array<float, LookUseCount> use {};
+    if (version > FirstIntentFileVersion
+        && (!reader.Floats(use.data(), use.size()) || !ReadUse(use, loaded.m_use))) {
+        error = "truncated or impossible settings of looks";
         return false;
     }
 
@@ -560,7 +650,15 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
         }
     }
 
-    // Leaving is a chance a second. Looking where an enemy may come out it is lower.
+    // No look is left before the view came there, or should have a while ago.
+    constexpr float ArrivedDegrees = 4.0f;
+    constexpr float LatestSeconds = 0.6f;
+    const float off = std::hypot(Wrap(state.target.yaw - rest.yaw), state.target.pitch - rest.pitch);
+    const bool ready = state.elapsed >= state.duration
+        && (off < ArrivedDegrees || state.elapsed > state.duration + LatestSeconds);
+
+    // Leaving is a chance a second. Looking where an enemy may come out it is
+    // lower, and higher the likelier one comes out elsewhere.
     constexpr float MinLogRate = -12.0f;
     constexpr float MaxLogRate = 4.0f;
     constexpr float LeastElsewhere = 0.2f;
@@ -572,33 +670,34 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
         odds /= total;
     }
 
-    const float elsewhere =
-        std::max(LeastElsewhere, 1.0f - ShareNear(expected, candidates, 0.0f)) / (1.0f - LeastElsewhere);
-    const float rate = std::exp(std::clamp(looks[IntentOutputLeave], MinLogRate, MaxLogRate))
-        * std::clamp(elsewhere, LeastFactor, MostFactor);
+    float rate = 0.0f;
+    if (ready) {
+        const float here = ShareNear(expected, candidates, 0.0f, ViewDegrees);
+        const float elsewhere = std::max(LeastElsewhere, 1.0f - here) / (1.0f - LeastElsewhere);
+        rate = std::exp(std::clamp(looks[IntentOutputLeave], MinLogRate, MaxLogRate))
+            * std::clamp(elsewhere, LeastFactor, MostFactor);
+        if (m_use.pull > 0.0f) {
+            rate += m_use.pull * BetterElsewhere(expected, candidates, here);
+        }
+    }
 
-    // No look is left before the view came there, or should have a while ago.
-    constexpr float ArrivedDegrees = 4.0f;
-    constexpr float LatestSeconds = 0.6f;
-    const float off = std::hypot(Wrap(state.target.yaw - rest.yaw), state.target.pitch - rest.pitch);
-    const bool ready = state.elapsed >= state.duration
-        && (off < ArrivedDegrees || state.elapsed > state.duration + LatestSeconds);
     LookStep step;
     step.left = random.Uniform() < -std::expm1(-rate * seconds) && ready;
     if (step.left) {
         // One of several draws, by how likely an enemy comes out there.
-        constexpr float Temperature = 0.7f;
-        constexpr int Draws = 8;
         constexpr float LeastWorth = 0.001f;
         const float *pitches = looks.data() + IntentOutputPitch;
-        const Shares odds = PlaceOdds(looks, candidates, Temperature);
+        const Shares odds = PlaceOdds(looks, candidates, m_use.temperature);
+        const auto expectedPitches = SharesOf<LookPitchBinCount>(enemies.data() + IntentOutputPitch);
         const auto worth = [&](const NextLook &look) {
-            return std::max(ShareNear(expected, candidates, look.yaw), LeastWorth);
+            const HeightShares heights = SharesOfHeight(expectedPitches, candidates, look.pitch, m_use.nearPitch);
+            const float near = ShareNear(expected, candidates, look.yaw, m_use.nearYaw, &heights);
+            return std::pow(std::max(near, LeastWorth), m_use.expect);
         };
-        NextLook next = DrawLook(odds, pitches, candidates, random);
+        NextLook next = DrawLook(odds, pitches, candidates, m_use.spread, random);
         float worths = worth(next);
-        for (int draw = 1; draw < Draws; draw++) {
-            const NextLook other = DrawLook(odds, pitches, candidates, random);
+        for (int draw = 1; draw < m_use.draws; draw++) {
+            const NextLook other = DrawLook(odds, pitches, candidates, m_use.spread, random);
             const float value = worth(other);
             worths += value;
             if (random.Uniform() * worths < value) {

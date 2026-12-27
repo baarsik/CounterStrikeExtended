@@ -3,14 +3,17 @@
 
 A policy that draws every decision anew has looks with no purpose that lasts.
 This cuts people's views in demos (.bbtrain) into looks and the turns between
-them, and trains two small networks on them: one tells when a look is left,
-where the next one goes and how long the turn takes; the other tells where an
-enemy will come into sight. The replay lets the looks, a policy, or a policy
-that follows the looks steer the view along recorded ways, without a game, and
-counts what its view does next to people's.
+them, and trains two small networks: one tells when a look is left, where the
+next one goes and how long the turn takes; the other tells where an enemy will
+come into sight, from wherever the view is, and learns from bots' games too.
+The replay lets the looks, a policy, or a policy that follows the looks steer
+the view along recorded ways, without a game, and counts what its view does
+next to the recorded one. The ways are those of people (.bbtrain) or of bots
+in games (.bbroll).
 
     python3 tools/botbrain_intent.py labels demos/valid
-    python3 tools/botbrain_intent.py train --output looks.bbintent --professionals demos/train --public demos/public
+    python3 tools/botbrain_intent.py train --output looks.bbintent --professionals demos/train --public demos/public \\
+        --bots self-play/
     python3 tools/botbrain_intent.py evaluate --model looks.bbintent demos/valid
     python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 -- demos/valid
 
@@ -33,13 +36,14 @@ if np is None:
     raise SystemExit('numpy is required')
 
 MAGIC = b'BBINTENT'
-FILE_VERSION = 1
+FILE_VERSION = 2
 
 # A look stays within this many degrees both ways for this long; less is part of a turn. Looks this near each other
-# with a shorter gap are one: the hand corrected.
+# with a shorter gap are one: the hand corrected. With 0.3 s glances were lost: looks then went back and forth half as
+# often (2 wide swings answered in 10 min on bots' ways, 5 with 0.12), and first sights were 0.6 degrees farther off.
 LOOK_DEGREES = 5.0
-LOOK_SECONDS = 0.3
-CORRECTION_SECONDS = 0.2
+LOOK_SECONDS = 0.12
+CORRECTION_SECONDS = 0.12
 # Longer steps between decisions, as at a death, end a stretch.
 BREAK_SECONDS = 0.25
 SHORTEST_STRETCH = 30
@@ -257,6 +261,43 @@ def find_candidates(features, yaw, pitch):
     return yaws, pitches, distances, present
 
 
+class Rollout:
+    """A file of bots' decisions (.bbroll), read when it is asked for, as many do not fit in memory."""
+
+    def __init__(self, path):
+        self.path = path
+
+    @property
+    def samples(self):
+        records = rl.map_rollout(self.path)
+        return np.asarray(records)[np.lexsort((records['time'], records['episode']))]
+
+
+def open_recordings(paths, log=print):
+    """People's (.bbtrain) and bots' (.bbroll) recordings, folders for all in them."""
+    people, bots = [], []
+    for path in map(Path, paths):
+        found = sorted([*path.glob('*.bbtrain'), *path.glob('*.bbroll')]) if path.is_dir() else [path]
+        for file in found:
+            (bots if file.suffix == '.bbroll' else people).append(file)
+    return (bt.open_files(people, log) if people else []) + [Rollout(path) for path in bots]
+
+
+def split_lives(samples):
+    """The rows of each stretch of decisions without a break."""
+    times = samples['time'].astype(np.float64)
+    steps = np.diff(times)
+    breaks = np.flatnonzero((np.diff(samples['episode'].astype(np.int64)) != 0) | (steps > BREAK_SECONDS)
+                            | (steps <= 0.0)) + 1
+    return [part for part in np.split(np.arange(len(samples)), breaks) if len(part) >= SHORTEST_STRETCH]
+
+
+def views(features):
+    """World directions and heights the features were seen from."""
+    yaw = np.degrees(np.arctan2(features[:, YAW_SIN].astype(np.float64), features[:, YAW_COS].astype(np.float64)))
+    return yaw, features[:, PITCH].astype(np.float64) * PITCH_DEGREES
+
+
 class Stretch(NamedTuple):
     """Consecutive decisions of one life."""
     samples: np.ndarray
@@ -271,19 +312,12 @@ def read_stretches(file, rows=None):
     samples = np.array(file.samples[:rows])
     if not len(samples):
         return
-    times = samples['time'].astype(np.float64)
-    steps = np.diff(times)
-    breaks = np.flatnonzero((np.diff(samples['episode'].astype(np.int64)) != 0) | (steps > BREAK_SECONDS)
-                            | (steps <= 0.0)) + 1
-    for part in np.split(np.arange(len(samples)), breaks):
-        if len(part) < SHORTEST_STRETCH:
-            continue
+    for part in split_lives(samples):
         rows_of = samples[part[0]:part[-1] + 1]
         features = rows_of['features']
-        yaw = np.degrees(np.unwrap(np.arctan2(features[:, YAW_SIN].astype(np.float64),
-                                              features[:, YAW_COS].astype(np.float64))))
-        pitch = features[:, PITCH].astype(np.float64) * PITCH_DEGREES
-        moments = times[part]
+        yaw, pitch = views(features)
+        yaw = np.degrees(np.unwrap(np.radians(yaw)))
+        moments = rows_of['time'].astype(np.float64)
         yield Stretch(rows_of, yaw, pitch, moments, (features[:, SLOTS[:ENEMIES] + 1] > 0.0).any(axis=1),
                       find_looks(yaw, pitch, moments))
 
@@ -335,6 +369,48 @@ def look_rows(files, public, keep, rng, rows=None):
     return np.concatenate(kept_features), np.concatenate(kept_rows)
 
 
+# An enemy's place counts as one to look at this long before he comes into sight there, if he was out of it for so long.
+EXPECT_SECONDS, UNSEEN_SECONDS = 3.0, 0.5
+
+
+def sight_rows(files, each, rng):
+    """Features and ROWs of up to so many decisions before every time an enemy came into sight, the way to look then
+    being to where he did. Of several enemies the one nearest to the view counts."""
+    kept_features, kept_rows = [], []
+    for number, file in enumerate(files):
+        samples = file.samples
+        slots = SLOTS[:ENEMIES]
+        for life in split_lives(samples):
+            in_sight = (samples['features'][life[0]:life[-1] + 1][:, slots + 1] > 0.0).any(axis=1)
+            times = samples['time'][life].astype(np.float64)
+            for sight in np.flatnonzero(in_sight[1:] & ~in_sight[:-1]) + 1:
+                seen = np.flatnonzero(in_sight[:sight])
+                quiet = np.arange(seen[-1] + 1 if len(seen) else 0, sight)
+                if times[sight] - times[quiet[0]] < UNSEEN_SECONDS:
+                    continue
+                quiet = quiet[times[sight] - times[quiet] <= EXPECT_SECONDS]
+                chosen = np.sort(rng.choice(quiet, min(each, len(quiet)), replace=False))
+                then = samples['features'][life[sight]][None].astype(np.float64)
+                (then_yaw,), (then_pitch,) = views(then)
+                side = np.where(then[0, slots + 1] > 0.0, then[0, slots + 8] * YAW_DEGREES, np.inf)
+                nearest = np.abs(side).argmin()
+                features = samples['features'][life[chosen]]
+                yaw, pitch = views(features)
+                row = np.zeros(len(chosen), ROW)
+                yaws, row['pitches'], row['distances'], row['present'] = find_candidates(features, yaw, pitch)
+                row['yaws'] = wrap(yaws - yaw[:, None])
+                row['view_pitch'], row['file'], row['gap'] = pitch, number, bt.DECISION_SECONDS
+                row['yaw'] = wrap(then_yaw + side[nearest] - yaw)
+                row['pitch'] = then_pitch + then[0, slots[nearest] + 9] * PITCH_DEGREES
+                # Neither the time of the turn nor that of leaving is learned from these.
+                row['goes'] = row['leaves'] = row['stays'] = 1.0
+                kept_features.append(np.array(features))
+                kept_rows.append(row)
+    if not kept_rows:
+        raise SystemExit('No enemy comes into sight in these recordings')
+    return np.concatenate(kept_features), np.concatenate(kept_rows)
+
+
 def network_inputs(features, rows):
     """The features without the decision before, which would tell that the view turns, then the looks so far and the
     candidates."""
@@ -354,6 +430,11 @@ def network_inputs(features, rows):
             columns += [there, *around, there * np.tanh(side / 10.0), height,
                         there * np.minimum(rows['distances'][:, candidate], 3000.0) / 1000.0]
     return np.concatenate([features, np.stack(columns, axis=1).astype(np.float32)], axis=1)
+
+
+# The inputs that tell of the looks so far: a network that says where enemies come from must not go by them.
+HISTORY = np.concatenate([bt.FEATURE_COUNT + np.arange(6),
+                          bt.FEATURE_COUNT + 6 + CANDIDATE_INPUTS * LAST + np.arange(8)])
 
 
 def usable_components(rows):
@@ -380,6 +461,17 @@ def mass_around(rows, middle, half):
         start = YAW_BINS + kind * CANDIDATE_COUNT
         masses[:, start:start + CANDIDATE_COUNT] = (normal_cdf((offset + half) / spread)
                                                     - normal_cdf((offset - half) / spread))
+    return masses
+
+
+def heights_around(rows, height_shares, height, half):
+    """Every component's share within half degrees of a height, by its own or by the shares of the pitch bins."""
+    inside = np.minimum(height[:, None] + half, PITCH_EDGES[1:]) - np.maximum(height[:, None] - half, PITCH_EDGES[:-1])
+    drawn = (height_shares * np.clip(inside, 0.0, None) / np.diff(PITCH_EDGES)).sum(axis=1)
+    masses = np.repeat(drawn[:, None], COMPONENTS, axis=1)
+    offset = height[:, None] - rows['pitches']
+    masses[:, OWN_PITCH] = (normal_cdf((offset + half) / NEAR_PITCH_DEGREES)
+                            - normal_cdf((offset - half) / NEAR_PITCH_DEGREES))
     return masses
 
 
@@ -423,8 +515,8 @@ class TurnLaw(NamedTuple):
     @classmethod
     def fit(cls, rows):
         rows = rows[rows['turns'] > 0.0]
-        logs = np.log(np.maximum(rows['turn'], SHORTEST_TURN))
-        difficulty = cls.difficulty(turn_angle(rows))
+        logs = np.log(np.maximum(rows['turn'].astype(np.float64), SHORTEST_TURN))
+        difficulty = cls.difficulty(turn_angle(rows).astype(np.float64))
         # A parabola, or less when all turns are alike.
         curve = np.zeros(3)
         degree = min(2, len(np.unique(np.round(difficulty, 2))) - 1)
@@ -496,12 +588,28 @@ class Training(NamedTuple):
     dropout: float = 0.1
 
 
-def fit(features, rows, law, training, rng):
-    """A network trained on rows whose weights say how much each counts."""
-    sample = rng.choice(len(rows), min(len(rows), 60000), replace=False)
-    inputs = network_inputs(features[sample], rows[sample])
+def from_other_views(features, rows, rng):
+    """Half of the rows as seen with the view turned aside, most of them by some ten degrees and some by any angle."""
+    count = len(rows)
+    aside = np.where(rng.random(count) < 0.3, rng.uniform(-180.0, 180.0, count), rng.normal(0.0, 30.0, count))
+    aside = np.where(rng.random(count) < 0.5, aside, 0.0)
+    rows = rows.copy()
+    rows['yaws'], rows['yaw'] = wrap(rows['yaws'] - aside[:, None]), wrap(rows['yaw'] - aside)
+    return turned(np.asarray(features, np.float32), aside, np.zeros(count)), rows
+
+
+def fit(features, rows, law, training, rng, any_view=False):
+    """A network trained on rows whose weights say how much each counts. With any_view it learns to say the same of a
+    place from wherever the view is, and whatever the looks before were."""
+    def pick(chosen):
+        return (from_other_views(features[chosen], rows[chosen], rng) if any_view
+                else (features[chosen], rows[chosen]))
+
+    inputs = network_inputs(*pick(rng.choice(len(rows), min(len(rows), 60000), replace=False)))
     spread = inputs.std(axis=0)
     scale = np.where(spread < 1e-6, 0.0, 1.0 / np.maximum(spread, 0.1))
+    if any_view:
+        scale[HISTORY] = 0.0
     standardize = bt.Standardizer(inputs.mean(axis=0).astype(np.float32), scale.astype(np.float32))
     network = bt.Network([INPUTS, *training.hidden, OUTPUTS], rng)
     model = LookModel(network, standardize, law)
@@ -513,12 +621,21 @@ def fit(features, rows, law, training, rng):
             step += 1
             cooling = 0.5 * (1.0 + np.cos(np.pi * step / steps)) + 0.02
             optimizer.rate = training.learning_rate * min(1.0, step / warm_up) * cooling
-            inputs = standardize(network_inputs(features[chosen], rows[chosen]))
+            seen, answers = pick(chosen)
+            inputs = standardize(network_inputs(seen, answers))
             inputs = inputs * (rng.random(inputs.shape, np.float32) >= training.dropout)
             activations = network.forward(inputs)
-            gradient, _ = look_losses(activations[-1], rows[chosen], law)
+            gradient, _ = look_losses(activations[-1], answers, law)
             optimizer.update(network.backward(activations, gradient), 1.0)
+    if any_view:
+        # It never learned what to say of the looks before.
+        past = YAW_BINS + (CANDIDATE_COUNT * np.arange(KINDS)[:, None] + (LAST, BEFORE)).ravel()
+        network.weights[-1][past], network.biases[-1][past] = 0.0, NEVER_LOGIT
     return model
+
+
+# The logit of what a network must not say.
+NEVER_LOGIT = -30.0
 
 
 class Joined:
@@ -583,22 +700,25 @@ def evaluate(model, features, rows, batch=8192):
 class Tracks:
     """Quiet ways people went, side by side: up to an enemy coming into sight, or a piece of the time between."""
     LONGEST, SHORTEST_SECONDS = 460, 4.0
-    # How long before an enemy came into sight his place counts as one to look at.
-    EXPECT_SECONDS = 3.0
+    # On a server a bot has no look until this long after it saw an enemy.
+    PAUSE_SECONDS = 1.5
 
-    def __init__(self, files, limit, rng, rows=None, sights_only=False):
+    def __init__(self, files, limit, rng, rows=None):
         found = []
         for number, file in enumerate(files):
             for stretch in read_stretches(file, rows):
                 changes = np.flatnonzero(np.diff(np.concatenate([[1], stretch.in_sight, [1]]).astype(int)))
                 for start, end in zip(changes[::2], changes[1::2]):
                     sight = end < len(stretch.times)
+                    if start > 0:
+                        start = np.searchsorted(stretch.times, stretch.times[start - 1] + self.PAUSE_SECONDS)
+                        if start >= end:
+                            continue
                     if stretch.times[end - 1] - stretch.times[start] < self.SHORTEST_SECONDS:
                         continue
                     if not sight and end - start > self.LONGEST:
                         end = start + self.LONGEST + int(rng.integers(0, end - start - self.LONGEST + 1))
-                    if sight or not sights_only:
-                        found.append((sight, self._cut(stretch, max(start, end - self.LONGEST), end, sight, number)))
+                    found.append((sight, self._cut(stretch, max(start, end - self.LONGEST), end, sight, number)))
         order = rng.permutation(len(found))
         kept = [found[index][1] for index in order if found[index][0]][:limit]
         kept += [found[index][1] for index in order if not found[index][0]][:limit]
@@ -609,8 +729,7 @@ class Tracks:
         self.length = self.lengths.max()
         for name in kept[0]:
             values = [track[name] for track in kept]
-            if name in ('times', 'yaw', 'pitch', 'features', 'yaws', 'pitches', 'distances', 'present', 'next',
-                        'enemy'):
+            if name in ('times', 'yaw', 'pitch', 'features', 'yaws', 'pitches', 'distances', 'present', 'next'):
                 values = [np.concatenate([value, np.repeat(value[-1:], self.length - len(value), axis=0)])
                           for value in values]
             setattr(self, name, np.array(values))
@@ -630,28 +749,43 @@ class Tracks:
         if looks:
             index = np.searchsorted([look.leave for look in looks], np.arange(start, end), side='right')
             next_look = np.array([[look.yaw, look.pitch] for look in looks])[np.minimum(index, len(looks) - 1)]
-        enemy, first_angle = np.full((end - start, 2), np.nan), np.nan
+        first_angle = np.nan
         if sight:
             features_then = stretch.samples['features'][end].astype(np.float64)
             slots = SLOTS[:ENEMIES][features_then[SLOTS[:ENEMIES] + 1] > 0.0]
             slot = slots[np.abs(features_then[slots + 8]).argmin()]
             first_angle = stretch.yaw[end] + features_then[slot + 8] * YAW_DEGREES
-            soon = times[end] - times[span] < self.EXPECT_SECONDS
-            enemy[soon] = (first_angle, stretch.pitch[end] + features_then[slot + 9] * PITCH_DEGREES)
         return {'times': times[span], 'yaw': yaw, 'pitch': pitch, 'features': features, 'yaws': yaws,
-                'pitches': pitches, 'distances': distances, 'present': present, 'next': next_look, 'enemy': enemy,
+                'pitches': pitches, 'distances': distances, 'present': present, 'next': next_look,
                 'past': directions, 'age': max(times[start] - times[past[0].arrive], 0.0) if past[0] else 0.0,
                 'past_lengths': np.array([look_length(look, times) if look else 0.0 for look in past[1:]]),
                 'first': first_angle, 'file': number}
 
 
+# A height window that takes in every height.
+ANY_HEIGHT = 1000.0
+
+
 class Settings(NamedTuple):
-    """How drawn looks are used."""
+    """How drawn looks are used; a file holds all but expect_leaving. Chosen in replays on bots' ways: anything near
+    these did as well there."""
     temperature: float = 0.7
+    # The part of NEAR_DEGREES, ABOUT_DEGREES and NEAR_PITCH_DEGREES by which a drawn look misses the place it goes to.
+    spread: float = 0.5
     # How much the chance that an enemy comes into sight there weighs in where to look, and in how long.
-    expect: float = 1.0
+    expect: float = 3.0
     expect_leaving: float = 1.0
-    draws: int = 8
+    # In where to look, that chance is the one within so many degrees to either side, and up and down.
+    near_yaw: float = 5.0
+    near_pitch: float = 5.0
+    # How much sooner, a second, a look is left for a place where an enemy is certain rather than out of the question.
+    pull: float = 12.0
+    draws: int = 32
+
+
+# What files of version 1 were used with.
+FIRST_SETTINGS = Settings(spread=1.0, expect=1.0, near_yaw=10.0, near_pitch=ANY_HEIGHT, pull=0.0, draws=8)
+FILE_SETTINGS = ('temperature', 'spread', 'expect', 'near_yaw', 'near_pitch', 'pull', 'draws')
 
 
 def draw_classes(logits, rng):
@@ -659,21 +793,22 @@ def draw_classes(logits, rng):
     return (rng.random((len(logits), 1)) * sums[:, -1:] > sums).sum(axis=1).clip(0, logits.shape[1] - 1)
 
 
-def draw_direction(where, heights, rows, rng):
-    """A direction from the view, a height, and the candidate it goes to or -1."""
+def draw_direction(where, heights, rows, rng, part=1.0):
+    """A direction from the view, a height, and the candidate it goes to or -1, missing it by a part of the usual."""
     count = len(rows)
     index = np.arange(count)
     component = draw_classes(np.where(usable_components(rows), where, -1e9), rng)
     kind, candidate = np.divmod(np.maximum(component - YAW_BINS, 0), CANDIDATE_COUNT)
     to_candidate = component >= YAW_BINS
-    spread = np.where(kind == KINDS - 1, ABOUT_DEGREES, NEAR_DEGREES)
+    spread = np.where(kind == KINDS - 1, ABOUT_DEGREES, NEAR_DEGREES) * part
     yaw = np.where(to_candidate, rows['yaws'][index, candidate] + rng.standard_normal(count) * spread,
                    -180.0 + (component + rng.random(count)) * YAW_BIN)
     pitch_bin = draw_classes(heights, rng)
     pitch = PITCH_EDGES[pitch_bin] + np.diff(PITCH_EDGES)[pitch_bin] * rng.random(count)
     pitch = np.where(pitch_bin == 0, -STEEPEST_LOOK, np.where(pitch_bin == PITCH_BINS - 1, STEEPEST_LOOK, pitch))
     pitch = np.where(to_candidate & (kind == 0),
-                     rows['pitches'][index, candidate] + rng.standard_normal(count) * NEAR_PITCH_DEGREES, pitch)
+                     rows['pitches'][index, candidate] + rng.standard_normal(count) * NEAR_PITCH_DEGREES * part,
+                     pitch)
     return wrap(yaw), np.clip(pitch, -80.0, 80.0), np.where(to_candidate, candidate, -1)
 
 
@@ -732,37 +867,53 @@ class Looks:
         self.follow(step)
         where, heights, speeds, leave = split_outputs(self.looker.outputs(features, rows).astype(np.float64))
         rate = np.exp(np.clip(leave[:, 0], -12.0, 4.0))
-        expected = None
+        expected = expected_heights = None
         if self.expecter is not None and (settings.expect or settings.expect_leaving):
-            expected = component_shares(self.expecter.outputs(features, rows), rows)
+            outputs = self.expecter.outputs(features, rows)
+            expected, expected_heights = component_shares(outputs, rows), softmax(split_outputs(outputs)[1])
             here = (expected * mass_around(rows, np.zeros(len(rows)), self.EXPECT_DEGREES)).sum(axis=1)
             elsewhere = np.maximum(self.LEAST_ELSEWHERE, 1.0 - here) / (1.0 - self.LEAST_ELSEWHERE)
             rate = rate * np.clip(elsewhere ** settings.expect_leaving, 0.1, 3.0)
+            if settings.pull:
+                rate += settings.pull * self._better_elsewhere(rows, expected)
         off = np.hypot(wrap(self.target[:, 0] - yaw), self.target[:, 1] - pitch)
         ready = (self.elapsed >= self.duration) & ((off < self.ARRIVED_DEGREES)
                                                    | (self.elapsed > self.duration + self.LATEST_SECONDS))
         going = np.flatnonzero(ready & (rng.random(len(rows)) < -np.expm1(-rate * gap)))
         if len(going):
             self._go(going, step, rows[going], where[going] / settings.temperature, heights[going], speeds[going],
-                     None if expected is None else expected[going], yaw, pitch)
+                     None if expected is None else (expected[going], expected_heights[going]), yaw, pitch)
         done = progress((self.elapsed + gap) / self.duration)[:, None]
         wanted = self.start + (self.target - self.start) * done
         self.elapsed += gap
         self.age = np.where(self.elapsed > self.duration, self.age + gap, 0.0)
         return wanted
 
+    def _better_elsewhere(self, rows, expected):
+        """How much likelier than where the view is an enemy comes into sight at the likeliest of the threat places,
+        the enemies out of sight and the middle of the likeliest bin."""
+        def near(side):
+            return (expected * mass_around(rows, side, self.EXPECT_DEGREES)).sum(axis=1)
+        here = near(np.zeros(len(rows)))
+        best = np.maximum(here, near(-180.0 + YAW_BIN * (expected[:, :YAW_BINS].argmax(axis=1) + 0.5)))
+        for candidate in range(WAY):
+            there = np.where(rows['present'][:, candidate], near(rows['yaws'][:, candidate].astype(np.float64)), 0.0)
+            best = np.maximum(best, there)
+        return best - here
+
     def _go(self, going, step, rows, where, heights, speeds, expected, yaw, pitch):
-        rng = self.rng
-        side, height, candidate = draw_direction(where, heights, rows, rng)
-        if expected is not None and self.settings.expect:
-            def worth(side):
-                near = (expected * mass_around(rows, side, self.EXPECT_DEGREES)).sum(axis=1)
-                return np.maximum(near, 1e-3) ** self.settings.expect
+        rng, settings = self.rng, self.settings
+        side, height, candidate = draw_direction(where, heights, rows, rng, settings.spread)
+        if expected is not None and settings.expect:
+            def worth(side, height):
+                near = (expected[0] * mass_around(rows, side, settings.near_yaw)
+                        * heights_around(rows, expected[1], height, settings.near_pitch)).sum(axis=1)
+                return np.maximum(near, 1e-3) ** settings.expect
             # One of several draws, by what each is worth.
-            total = worth(side)
-            for _ in range(self.settings.draws - 1):
-                other = draw_direction(where, heights, rows, rng)
-                value = worth(other[0])
+            total = worth(side, height)
+            for _ in range(settings.draws - 1):
+                other = draw_direction(where, heights, rows, rng, settings.spread)
+                value = worth(*other[:2])
                 total += value
                 take = rng.random(len(going)) * total < value
                 side, height, candidate = (np.where(take, new, old)
@@ -789,7 +940,7 @@ class PersonLooks(Looks):
 
 
 # Looks left as often as the learned ones, but going to any of the 36 directions and candidates alike.
-RANDOM_LOOKS = Settings(temperature=1e6, expect=0.0, expect_leaving=0.0)
+RANDOM_LOOKS = Settings(temperature=1e6, expect=0.0, expect_leaving=0.0, pull=0.0)
 
 
 BIN_LOW = np.concatenate([[-3200.0], -np.array(bt.RATE_EDGES[::-1]), np.array(bt.RATE_EDGES)])
@@ -889,19 +1040,13 @@ class Policy(NamedTuple):
     rules: bool = True
 
 
-class Collect(NamedTuple):
-    """Which rows of a replay to learn from: before an enemy comes into sight, or where the person looks."""
-    share: float
-    enemies: bool = False
-
-
 # A look farther than this from the person's is left at this rate a second in what is learned from own views.
 ASTRAY_DEGREES, ASTRAY_RATE = 8.0, 3.0
 
 
-def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=None):
+def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=0.0):
     """The views, (tracks, decisions), of a policy, of looks, or of a policy that follows looks by a rein, each living
-    on its own view along the recorded ways. With collect also the rows to learn from."""
+    on its own view along the recorded ways. With collect, a share of these decisions with where the person looked."""
     count = tracks.count
     yaw, pitch = tracks.yaw[:, 0].copy(), tracks.pitch[:, 0].copy()
     yaws, pitches = np.zeros((count, tracks.length)), np.zeros((count, tracks.length))
@@ -919,18 +1064,15 @@ def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=None):
         if looks is not None:
             rows = looks.rows(step, yaw, pitch)
             settled = looks.elapsed >= looks.duration
-            if collect is not None:
-                goals = (tracks.enemy if collect.enemies else tracks.next)[:, step]
-                usable = (~np.isnan(goals[:, 0]) & (step < tracks.lengths) & (settled | collect.enemies)
-                          & (rng.random(count) < collect.share))
+            if collect:
+                goals = tracks.next[:, step]
+                usable = settled & (step < tracks.lengths) & (rng.random(count) < collect)
                 row = rows[usable].copy()
                 row['yaw'], row['pitch'] = wrap(goals[usable, 0] - yaw[usable]), goals[usable, 1]
                 away = np.hypot(wrap(goals[usable, 0] - looks.target[usable, 0]),
                                 goals[usable, 1] - looks.target[usable, 1])
-                weight = 1.0 if collect.enemies else np.where(away > ASTRAY_DEGREES,
-                                                             ASTRAY_RATE * gap[usable] / collect.share, 0.0)
-                row['goes'] = row['leaves'] = weight
-                row['stays'] = gap[usable] / collect.share
+                row['goes'] = row['leaves'] = np.where(away > ASTRAY_DEGREES, ASTRAY_RATE * gap[usable] / collect, 0.0)
+                row['stays'] = gap[usable] / collect
                 row['file'] = tracks.file[usable]
                 collected.append((features[usable].astype(np.float16), row))
             wanted = looks.advance(step, features, rows, yaw, pitch)
@@ -954,12 +1096,7 @@ def replay(tracks, rng, looks=None, policy=None, rein=1.0, collect=None):
         sign = new_sign
         lately = np.concatenate([lately[:, 1:], (rates[0] * gap)[:, None]], axis=1)
         yaw, pitch = yaw + rates[0] * gap, np.clip(pitch + rates[1] * gap, -89.0, 89.0)
-        if collect is not None and collect.enemies and step + 1 < tracks.length:
-            # Half of the ways keep the person's own view, which the looks also have to serve.
-            own = np.arange(count) % 2 == 0
-            yaw = np.where(own, tracks.yaw[:, step + 1], yaw)
-            pitch = np.where(own, tracks.pitch[:, step + 1], pitch)
-    if collect is None:
+    if not collect:
         return yaws, pitches
     return tuple(np.concatenate(part) for part in zip(*collected))
 
@@ -1058,14 +1195,22 @@ def summarize(counted, draws=200):
     return measure(np.arange(len(counted))), np.std(drawn, axis=0)
 
 
-def write_intent(path, looker, expecter):
-    """Magic, version, sizes, the turn law, then for each network mean, scale and layers as in a .bbmodel file."""
+class Intent(NamedTuple):
+    looker: LookModel
+    expecter: LookModel
+    settings: Settings
+
+
+def write_intent(path, looker, expecter, settings=Settings()):
+    """Magic, version, sizes, the turn law, the FILE_SETTINGS, then for each network mean, scale and layers as in a
+    .bbmodel file."""
     path = Path(path)
     partial = path.with_name(path.name + '.partial')
     with open(partial, 'wb') as stream:
         stream.write(MAGIC + struct.pack('<8I', FILE_VERSION, bt.FEATURE_VERSION, INPUTS, OUTPUTS, CANDIDATE_COUNT,
                                          YAW_BINS, PITCH_BINS, TURN_BINS))
         stream.write(np.concatenate([looker.law.curve, looker.law.edges]).astype('<f4').tobytes())
+        stream.write(np.array([getattr(settings, name) for name in FILE_SETTINGS], '<f4').tobytes())
         for model in (looker, expecter):
             stream.write(model.standardize.mean.astype('<f4').tobytes())
             stream.write(model.standardize.scale.astype('<f4').tobytes())
@@ -1077,12 +1222,14 @@ def write_intent(path, looker, expecter):
 
 
 def read_intent(path):
+    """The Intent of a file; one of version 1 holds no settings and has those it was used with."""
     data = Path(path).read_bytes()
-    expected = MAGIC + struct.pack('<8I', FILE_VERSION, bt.FEATURE_VERSION, INPUTS, OUTPUTS, CANDIDATE_COUNT,
-                                   YAW_BINS, PITCH_BINS, TURN_BINS)
-    if data[:len(expected)] != expected:
+    headers = [MAGIC + struct.pack('<8I', version, bt.FEATURE_VERSION, INPUTS, OUTPUTS, CANDIDATE_COUNT, YAW_BINS,
+                                   PITCH_BINS, TURN_BINS) for version in range(1, FILE_VERSION + 1)]
+    offset = len(headers[0])
+    if data[:offset] not in headers:
         raise ValueError(f'{path}: not a file of looks for these features')
-    offset = len(expected)
+    version = headers.index(data[:offset]) + 1
 
     def take(count, kind='<f4'):
         nonlocal offset
@@ -1094,6 +1241,11 @@ def read_intent(path):
 
     curve = take(3).astype(np.float64)
     law = TurnLaw(curve, take(TURN_BINS - 1).astype(np.float64))
+    settings = FIRST_SETTINGS
+    if version > 1:
+        settings = Settings()._replace(**dict(zip(FILE_SETTINGS, map(float, take(len(FILE_SETTINGS))))))
+        check_settings(settings, path)
+        settings = settings._replace(draws=int(settings.draws))
     models = []
     for _ in range(2):
         standardize = bt.Standardizer(take(INPUTS), take(INPUTS))
@@ -1114,48 +1266,46 @@ def read_intent(path):
         models.append(LookModel(network, standardize, law))
     if offset != len(data):
         raise ValueError(f'{path}: malformed')
-    return tuple(models)
+    return Intent(*models, settings)
 
 
-def train(professionals, public, rounds, training, tracks_each, seed, log=print):
+def check_settings(settings, path):
+    """Refuses what bots refuse."""
+    good = (0.01 <= settings.temperature <= 100.0 and 0.0 <= settings.spread <= 10.0 and 0.0 <= settings.expect <= 10.0
+            and 0.1 <= settings.near_yaw <= 180.0 and 0.1 <= settings.near_pitch <= ANY_HEIGHT
+            and 0.0 <= settings.pull <= 100.0 and settings.draws in range(1, 65))
+    if not good:
+        raise ValueError(f'{path}: settings out of range')
+
+
+def train(professionals, public, bots, rounds, training, tracks_each, seed, log=print):
     """The network of looks and that of expected enemies. After the first training on people's own views the looks
-    steer the view themselves, and learn at the views they came to where the person looked."""
+    steer the view themselves, and learn at the views they came to where the person looked. Where enemies come into
+    sight is learned from people and, as bots meet them elsewhere and know more of them, from bots' games."""
     rng = np.random.default_rng(seed)
     groups = [(files, float(style)) for style, files in enumerate((professionals, public)) if files]
     # Shares of the decisions at which people stayed that are read; there are far more than looks left.
-    keeps = (0.08, 0.15)
+    keeps = (0.06, 0.12)
     people = [(*look_rows(files, style, keeps[int(style)], rng), 1.0) for files, style in groups]
     law = TurnLaw.fit(np.concatenate([rows for _, rows, _ in people]))
     looker = fit(*balanced(people), law, training, rng)
     log(f'{sum(int(rows["goes"].sum()) for _, rows, _ in people)} looks learned from people\'s views')
-    settings = Settings(temperature=1.0, expect=0.0, expect_leaving=0.0)
+    settings = Settings(temperature=1.0, spread=1.0, expect=0.0, expect_leaving=0.0, pull=0.0)
     ways = [(Tracks(files, tracks_each, rng, rows=9000), style) for files, style in groups] if rounds else []
     own = []
     for number in range(1, rounds + 1):
         for tracks, style in ways:
             looks = Looks(tracks, looker, None, settings, style, rng)
-            own.append(replay(tracks, rng, looks, collect=Collect(0.12)))
+            own.append(replay(tracks, rng, looks, collect=0.12))
         # People's own views and the bot's count alike in the end.
         looker = fit(*balanced(people + [(*part, 1.5 / number) for part in own]), law, training, rng)
         log(f'round {number}: {sum(len(rows) for _, rows in own)} decisions at own views')
     del people, own, ways
-    before = []
-    for files, style in groups:
-        # In parts, as the ways of all recordings side by side would not fit in memory.
-        at_once = 30
-        for start in range(0, len(files), at_once):
-            try:
-                tracks = Tracks(files[start:start + at_once], sys.maxsize, rng, sights_only=True)
-            except SystemExit:
-                continue
-            looks = Looks(tracks, looker, None, settings, style, rng)
-            before.append((*replay(tracks, rng, looks, collect=Collect(0.08, enemies=True)), 1.0 * tracks.count))
-    if not before:
-        raise SystemExit('No enemy comes into sight in these recordings')
-    # There are far fewer first sights than looks: smaller batches, more dropout.
-    fewer = training._replace(dropout=0.2, batch=min(training.batch, 256))
-    expecter = fit(*balanced(before), law, fewer, rng)
-    log(f'{int(sum(weight for _, _, weight in before))} first sights learned')
+    before = [(*sight_rows(files, each, rng), weight)
+              for files, each, weight in ((professionals, 6, 1.0), (public, 8, 0.5), (bots, 8, 1.5)) if files]
+    # There are far fewer first sights than looks.
+    expecter = fit(*balanced(before), law, training._replace(epochs=training.epochs + 1, dropout=0.15), rng, True)
+    log(f'{sum(len(rows) for _, rows, _ in before)} decisions before first sights learned')
     return looker, expecter
 
 
@@ -1175,6 +1325,7 @@ def main(argv=None):
     learn.add_argument('--output', required=True)
     learn.add_argument('--professionals', nargs='+', default=[])
     learn.add_argument('--public', nargs='+', default=[])
+    learn.add_argument('--bots', nargs='+', default=[], help='.bbroll files or folders: where bots met enemies')
     learn.add_argument('--recordings', type=int, default=330, help='at most so many of each (default %(default)s)')
     learn.add_argument('--rounds', type=int, default=3, help='trainings on own views (default %(default)s)')
     learn.add_argument('--tracks', type=int, default=700, help='ways replayed in a round (default %(default)s)')
@@ -1191,9 +1342,8 @@ def main(argv=None):
     play.add_argument('--rein', type=float, nargs='+', default=[0.3],
                       help='factors on the odds of turns away from the look or past it (default %(default)s)')
     play.add_argument('--tracks', type=int, default=450)
-    play.add_argument('--temperature', type=float, default=Settings().temperature)
-    play.add_argument('--expect', type=float, default=Settings().expect)
-    play.add_argument('--expect-leaving', type=float, default=Settings().expect_leaving)
+    for name in FILE_SETTINGS[:-1]:
+        play.add_argument('--' + name.replace('_', '-'), type=float, help='instead of what the file says')
     play.add_argument('--seed', type=int, default=1)
     args = parser.parse_args(argv)
 
@@ -1207,28 +1357,31 @@ def main(argv=None):
         if not any(chosen):
             parser.error('no recordings')
         started = time.time()
-        models = train(*chosen, args.rounds, Training(tuple(args.hidden), args.epochs), args.tracks, args.seed)
+        models = train(*chosen, open_recordings(args.bots), args.rounds, Training(tuple(args.hidden), args.epochs),
+                       args.tracks, args.seed)
         write_intent(args.output, *models)
         print(f'{args.output} written after {time.time() - started:.0f} s')
         return 0
 
-    files = bt.open_files(bt.expand_paths(args.paths))
+    files = open_recordings(args.paths)
     rng = np.random.default_rng(args.seed if args.command == 'replay' else 0)
     if args.command == 'labels':
         tracks = Tracks(files, sys.maxsize, rng, rows=9000)
-        print_table([('people', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))])
+        print_table([('recorded', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))])
         return 0
-    looker, expecter = read_intent(args.model)
+    looker, expecter, settings = read_intent(args.model)
     public = float(args.as_public)
     if args.command == 'evaluate':
         result = evaluate(looker, *look_rows(files, public, 0.05, rng))
         print('  '.join(f'{name} {mean:.3f} ± {spread:.3f}' for name, (mean, spread) in result.items()))
         return 0
-    if any(not 0.0 < rein <= 1.0 for rein in args.rein) or args.temperature <= 0.0:
-        parser.error('a rein is above 0 and at most 1, a temperature above 0')
+    if any(not 0.0 < rein <= 1.0 for rein in args.rein):
+        parser.error('a rein is above 0 and at most 1')
+    given = {name: getattr(args, name) for name in FILE_SETTINGS[:-1] if getattr(args, name) is not None}
+    settings = settings._replace(**given)
+    check_settings(settings, 'options')
     tracks = Tracks(files, args.tracks, rng)
-    settings = Settings(args.temperature, args.expect, args.expect_leaving)
-    columns = [('people', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))]
+    columns = [('recorded', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))]
 
     def add(name, **how):
         columns.append((name, summarize(count_tells(tracks, *replay(tracks, np.random.default_rng(args.seed), **how)))))

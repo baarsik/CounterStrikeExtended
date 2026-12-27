@@ -12,12 +12,14 @@
 namespace cse::botbrain {
 
 // Held looks, an experiment that is off by default. A policy draws every turn
-// anew and so has no look that lasts. A file of looks ("BBINTENT", version 1,
-// from tools/botbrain_intent.py) holds two networks that learned from people:
-// one tells when a look is left, where the next one goes and how long the turn
-// there takes, the other where an enemy will come into sight. What follows
+// anew and so has no look that lasts. A file of looks ("BBINTENT", version 2,
+// from tools/botbrain_intent.py) holds two networks that learned: one from people
+// when a look is left, where the next one goes and how long the turn there
+// takes, the other where an enemy will come into sight. What follows
 // must do as the class Looks of that tool; docs/bot-brain.md has the layout.
-constexpr std::uint32_t IntentFileVersion = 1;
+constexpr std::uint32_t IntentFileVersion = 2;
+// Files of version 1, without a LookUse, are read too and give the looks they gave.
+constexpr std::uint32_t FirstIntentFileVersion = 1;
 
 // What a look may go to besides a bare direction.
 enum LookCandidate : int {
@@ -97,6 +99,25 @@ struct LookSettings {
     bool followAgain = true;
 };
 
+// How looks are drawn from what the networks say. A file holds these in this
+// order as f32; the defaults are those of files of version 1.
+struct LookUse {
+    float temperature = 0.7f;
+    // The part of the usual distance by which a look misses the place it goes to.
+    float spread = 1.0f;
+    // The power to which the chance that an enemy comes into sight there weighs where to look.
+    float expect = 1.0f;
+    // In where to look, that chance is the one within so many degrees to either side, and up and down.
+    float nearYaw = 10.0f;
+    float nearPitch = 1000.0f;
+    // How much sooner, a second, a look is left for a place where an enemy is
+    // certain rather than out of the question.
+    float pull = 0.0f;
+    // One of so many looks is taken.
+    int draws = 8;
+};
+constexpr int LookUseCount = 7;
+
 struct LookStep {
     // Where the view should be at the next decision.
     LookDirection view;
@@ -111,6 +132,10 @@ public:
 
     bool Loaded() const {
         return !m_looker.layers.empty();
+    }
+
+    const LookUse &Use() const {
+        return m_use;
     }
 
     // What both networks say of a bot with this view and look: where it looks
@@ -142,6 +167,7 @@ private:
     // logarithm of the angle, and the edges between the tenths of people's turns about it.
     std::array<float, 3> m_turnCurve {};
     std::array<float, LookTurnBinCount - 1> m_turnEdges {};
+    LookUse m_use;
 };
 
 } // namespace cse::botbrain

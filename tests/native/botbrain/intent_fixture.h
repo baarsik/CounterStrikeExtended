@@ -30,7 +30,8 @@ struct IntentNetwork {
 using IntentTurnLaw = std::vector<float>;
 
 inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const IntentNetwork &looker,
-    const IntentNetwork &expecter) {
+    const IntentNetwork &expecter, const cse::botbrain::LookUse &use = {},
+    std::uint32_t version = cse::botbrain::IntentFileVersion) {
     using namespace cse::botbrain;
     const char magic[] = "BBINTENT";
     std::vector<std::uint8_t> file(magic, magic + sizeof(magic) - 1);
@@ -44,7 +45,7 @@ inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const Inte
             PutF32(file, file.size() - sizeof(value), value);
         }
     };
-    for (const std::uint32_t value : { IntentFileVersion, FeatureVersion, static_cast<std::uint32_t>(IntentInputCount),
+    for (const std::uint32_t value : { version, FeatureVersion, static_cast<std::uint32_t>(IntentInputCount),
              static_cast<std::uint32_t>(IntentOutputCount), static_cast<std::uint32_t>(LookCandidateCount),
              static_cast<std::uint32_t>(LookYawBinCount), static_cast<std::uint32_t>(LookPitchBinCount),
              static_cast<std::uint32_t>(LookTurnBinCount) }) {
@@ -52,6 +53,11 @@ inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const Inte
     }
 
     putFloats(law);
+    if (version > FirstIntentFileVersion) {
+        putFloats({ use.temperature, use.spread, use.expect, use.nearYaw, use.nearPitch, use.pull,
+            static_cast<float>(use.draws) });
+    }
+
     for (const IntentNetwork *network : { &looker, &expecter }) {
         putFloats(network->mean);
         putFloats(network->scale);

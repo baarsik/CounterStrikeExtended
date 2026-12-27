@@ -1340,10 +1340,11 @@ what one does or for a policy that learned to do without it. It is the sum of:
 
 Changing it restarts every bot's brain. The server's log notes it in its settings.
 
-`bot_brain_looks` (default `0`) is an experiment that no game has been played with yet:
-held looks. The policy draws every turn anew, 32 times a second; a look is a direction that
-lasts. Networks that learned from people (`tools/botbrain_intent.py`, a `.bbintent` file) say when
-a bot leaves its look, where it looks next and how long the turn takes.
+`bot_brain_looks` (default `0`) is an experiment: held looks. The policy draws every turn anew, 32
+times a second; a look is a direction that lasts. Networks that learned from people and from bots'
+games (`tools/botbrain_intent.py`, a `.bbintent` file) say when a bot leaves its look, where it
+looks next and how long the turn takes. The first games, and what was changed after them, are
+under [Looks](#looks); games with the changed looks are told of there too.
 
 | Value | What learned bots do |
 |---|---|
@@ -1377,8 +1378,9 @@ a bot leaves its look, where it looks next and how long the turn takes.
   where it was, since a bot that runs where it looks would turn round and round.
 - `bot_brain_looks_model` (default `botbrain/looks.bbintent`) is the file, relative to the game
   directory. One file fits every map and both modes: `looks.bbintent` is the model for `1` and for
-  `2`. The game does not come with one. If it is missing or broken, the
-  server says so once a map and bots play as with `0`.
+  `2`. It also holds how looks are drawn, so that there is nothing to set beside it; a file of
+  version 1 gives the looks it always gave. The game does not come with one. If it is missing or
+  broken, the server says so once a map and bots play as with `0`.
 
 Changing them restarts every bot's brain. While bots have looks, the server's log
 names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
@@ -4080,24 +4082,31 @@ out everything but this fit, and the state file stays as it is.
 #### Looks
 
 `tools/botbrain_intent.py` learns from demos what the policy cannot hold on to, as it
-draws every decision anew: a look that lasts. It needs only `.bbtrain` files and plays no
-game; bots use its looks only with the experiment `bot_brain_looks`.
+draws every decision anew: a look that lasts. It needs `.bbtrain` files, and `.bbroll` files of
+bots' games to learn where bots meet enemies. It plays no game; bots use its looks only with the
+experiment `bot_brain_looks`.
 
 ```sh
-python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/
+python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/ --bots self-play/
 python3 tools/botbrain_intent.py evaluate --model looks.bbintent valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 0.1 -- valid/
+python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
 ```
 
-- A **look** is a view that stays within 5 degrees both ways for 0.3 s or more. Looks less
-  than 5 degrees and 0.2 s apart are one. Time with an enemy in sight is left out.
+- A **look** is a view that stays within 5 degrees both ways for 0.12 s or more. Looks less
+  than 5 degrees and 0.12 s apart are one. Time with an enemy in sight is left out.
 - One network tells when a look is left (a chance a second, so that demos and bots, which
   decide at other intervals, agree), where the next one goes and how long the turn takes
   against the usual time for its angle. Where it goes is a mixture of 36 bins of 10 degrees
   around the view and of candidates: the threat places, remembered enemies, the way, the
   goal, the direction of movement, the two looks before and the nearest teammate.
-- A second one tells where an enemy will come into sight within 3 s. Of 8 looks drawn from
-  the first, one is taken by the second's odds, and a look at a likely place is left later.
+- A second one tells where an enemy will come into sight within 3 s. It learns from the
+  decisions before every first sight in demos and in bots' games, half of them turned as if
+  the view had been elsewhere, and is not told of the looks before.
+- Of 32 looks drawn from the first network, one is taken by the odds the second gives to an enemy
+  within 5 degrees to either side, up and down of it, to the third power. A look at a likely place is
+  left later. If an enemy is likelier within 10 degrees of a threat place, a remembered enemy or
+  the likeliest bin than of the view, the look is left sooner: at 12 times the difference a second.
 - After learning from people's own views, the looks steer the view along recorded ways, and
   the first network learns at the views it came to where the person looked (`--rounds`).
 - The **replay** turns the recorded features to each replayed view. Rays and drops are read
@@ -4113,10 +4122,101 @@ python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmo
   ones are left by the first network alone and go to any of the 36 bins and the candidates
   alike: what a rein gives with them comes from holding a goal, not from choosing it.
 
-The way in a replay is the recorded person's. People turn to an angle as they step out to
-it: a second before an enemy came into sight they looked 17 to 20 degrees from him, then 3.
-A replayed view cannot know of that step, so compare replays with each other and
-not with people, and judge first sights in games.
+**On bots' ways** (`.bbroll` files) a replay can be judged by first sights: a policy that turns
+the view itself then has them as its games did (5.2 degrees against 5.3). A way begins 1.5 s after an
+enemy was in sight, as looks do on a server.
+
+**On people's ways** it cannot. The way in a replay is the recorded person's. People turn to an angle
+as they step out to it: a second before an enemy came into sight they looked 17 to 20 degrees
+from him, then 3. A replayed view cannot know of that step, so compare replays with each other
+and not with people, and judge first sights on bots' ways or in games.
+
+##### The first games and what was wrong
+
+With `bot_brain_looks 2` and the first model the twitches were gone, but bots looked elsewhere more
+often when an enemy came into sight. All of these figures are from recorded games:
+
+| | Professionals | Public players | Without looks | First model, `2` | First model, `1` |
+| --- | --- | --- | --- | --- | --- |
+| Wide swings answered back, in 10 min | 19 | 36 | 47 | 10 | |
+| Rests over 2 s, % of resting | 19 to 23 | 19 to 23 | | 32 | |
+| First sight, median degrees | 2.6 | 3.2 | 5.1 | 7.8 | 5.1 |
+| First sight over 45 degrees, % | 9 | 8 | 13 | 18 | 14 |
+
+A replay of the last self-play games on de_dust2 and de_inferno shows the same: 5.4 degrees as
+recorded and 7.9 with the first looks. Changing one thing at a time there, always with the first model,
+moved the median by (spread over games):
+
+| Change | Degrees |
+| --- | --- |
+| The best of the 8 looks drawn, known afterwards | -3.9 ± 0.6 |
+| The best of 64 | -5.4 ± 0.7 |
+| The second network to the third power, 32 draws | -1.1 ± 0.2 |
+| No second network | +3.0 ± 0.5 |
+| Turns that take no time | -1.1 ± 0.3 |
+| Hitting the chosen place exactly | -0.8 ± 0.2 |
+| Looks left twice as often | -0.3 ± 0.3 |
+| Following places by up to 8 degrees a decision | -0.3 ± 0.2 |
+
+These overlap and do not add up. **The choice among good looks was the main fault**, not a lack of
+them: the best candidate lay 1 to 2 degrees from where the enemy came into sight. The second network
+had learned only from people, who know of an enemy before a fifth to a quarter of their first sights;
+bots do before 70 %, from memory and calls.
+
+What was changed, and the median on half of these games, on which it was chosen: the second network
+learns from all views and from bots' games (7.3 to 6.8 degrees), counts more and hits better (5.5),
+within 5 degrees instead of 10 (5.1), draws looks to likelier places (4.8), looks count from 0.12 s
+(about 0.6 nearer), and heights count (0.2 nearer, and 1.9 instead of 2.7 degrees off in height).
+
+The server's own code on recordings of the last self-play iteration, which was not learned from. How looks are
+drawn was chosen on its de_dust2 games alone; all its games helped to choose the recordings that the second network
+learns from. The last row is of an earlier self-play run that served for no choice at all, replayed by other code
+with the server's looks. Spread over games, 3 seeds:
+
+| First sight, median degrees (over 45 degrees, %) | Recorded, no looks | First looks | Looks now | Now against recorded |
+| --- | --- | --- | --- | --- |
+| de_inferno | 5.6 (13.7) | 8.9 (18.7) | 5.5 (13.9) | -0.1 ± 0.5 (+0.2 ± 0.7) |
+| de_dust2 and de_inferno, all | 5.4 (12.6) | 8.0 (17.2) | 4.6 (12.5) | -0.8 ± 0.3 (-0.1 ± 0.7) |
+| de_nuke, de_train, de_tuscan, de_cpl_mill | 13.0 (23.1) | 18.9 (28.3) | 12.7 (23.9) | -0.3 ± 0.7 (+0.8 ± 0.7) |
+| de_dust2 and de_inferno, earlier run | 4.5 (13.2) | 6.9 (16.5) | 4.0 (12.5) | -0.5 ± 0.2 |
+
+- **First sights are at least as near as without looks**, and 3.3 to 6.2 degrees nearer than with the first looks
+  (± 0.4 to 1.3). They are still farther off than people's.
+- Wide swings answered back rise from 2 or 3 in 10 min of the time that looks steer to between 14 and
+  16. The policy's own right after an enemy come on top, so expect about 19 in games. Rests over 2 s
+  fall from 28 to 30 % of resting to 20 to 23 %.
+- Twitch bursts stay rare, 0.1 to 0.2 in 10 min against 1.6 as recorded. Both styles do alike.
+- Counted as swings back within 1 s, the looks now have 10.1 ± 0.4 a minute, about as many as
+  recorded (9.0 ± 0.2) and more than people (7 to 7.3); the first had 5.2 ± 0.2.
+- On held-out people's ways the looks now are 5.0 ± 0.6 (professionals) and 4.5 ± 1.0 degrees
+  (public players) nearer than the first.
+- In the tool's own replay of these games a policy with rein 0.3 (`1`) has a median of 6.0 ± 0.5
+  with the looks now, 7.1 ± 0.4 with the first and 6.3 ± 0.3 with its rules and no looks.
+
+Self-play bots have no reaction time, so they remember enemies that a bot of a playable difficulty would not have
+noticed. Without those the replay's medians change by less than 0.1 degrees.
+
+In 12 games of 20 minutes on four maps, against 12 of the same policy without looks (spread twice the
+standard error; the bots with looks also planned grenades ahead):
+
+| | Without looks | Looks now | Professionals |
+| --- | --- | --- | --- |
+| First sight on de_dust2 and de_inferno, median degrees | 5.2 ± 0.7 | 4.3 ± 0.5 | 3.2 ± 0.6 |
+| First sight on all four, median degrees | 9.5 ± 2.8 | 6.9 ± 1.8 | 3.5 ± 0.6 |
+| Likely places checked on three maps and de_train, % | 61.3 ± 1.4 | 70.6 ± 2.0 | 75.2 ± 5.7 (without de_train) |
+| View back and forth a minute | 12.6 ± 1.0 | 10.4 ± 1.0 | 9.6 ± 1.1 |
+| Moving backwards, % | 9.2 ± 0.4 | 10.8 ± 0.7 | 8.1 ± 1.3 |
+| Rounds out of time, % | 2.8 ± 3.4 | 8.9 ± 3.3 | |
+| Told from people by turning (0.5: not at all) | 0.793 ± 0.004 | 0.866 ± 0.010 | |
+| Told from people by movement | 0.698 ± 0.007 | 0.701 ± 0.013 | |
+
+**So the looks point better and are calmer, but the way the view turns gives bots away more.** That is why
+`bot_brain_looks` stays off by default.
+
+##### The first model in replays
+
+What follows is of the first model, a file of version 1, with looks from 0.3 s and one of 8 draws, on
+people's ways.
 
 The model was trained on 328 recordings of professionals and 100 of public players in 2
 minutes and 5.7 GB. It was judged on 115 and 45 others, with threat maps that hold no match
@@ -4192,11 +4292,14 @@ sight, how long ago it was looked at, and the corner an enemy is behind added no
 than 0.005 together; the threat places 300 and 600 units on along the way added 0.005
 to 0.017, but are no features.
 
-A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (1), feature version, inputs,
+A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (2), feature version, inputs,
 outputs, candidates, yaw, pitch and turn bins, 3 f32 of the parabola of a turn's log seconds
-over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, then for both
+over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, 7 f32 of how looks
+are drawn (temperature, part of the usual miss, power of the second network, degrees to
+either side and up and down that count for it, pull a second, number of draws), then for both
 networks mean and scale of the inputs, a u32 count of layers and the layers as in a
-`.bbmodel` file.
+`.bbmodel` file. Version 1 lacks the 7 f32 and is read as 0.7, 1, 1, 10, 1000, 0 and 8, which gives
+the same looks as before. A game or tool from before version 2 refuses files of version 2.
 
 #### Rollout file
 
