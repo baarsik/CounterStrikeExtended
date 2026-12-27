@@ -138,6 +138,17 @@ char g_botBrainHurryCVarName[] = "bot_brain_hurry";
 char g_botBrainHurryCVarDefault[] = "0";
 cvar_t cv_bot_brain_hurry = { g_botBrainHurryCVarName, g_botBrainHurryCVarDefault, 0, 0.0f, nullptr };
 
+// What a recorded learned bot also pays for in self-play, as a sum: 1 for standing
+// beside a teammate, 2 for going back to where it just was.
+char g_botBrainPlaceCostsCVarName[] = "bot_brain_place_costs";
+char g_botBrainPlaceCostsCVarDefault[] = "0";
+cvar_t cv_bot_brain_place_costs = { g_botBrainPlaceCostsCVarName, g_botBrainPlaceCostsCVarDefault, 0, 0.0f, nullptr };
+constexpr int PlaceCostTeammate = 1;
+constexpr int PlaceCostReturn = 2;
+// How long ago a bot was where it comes back to, 4 s, in places PlaceSeconds apart.
+constexpr float PlaceSeconds = 0.25f;
+constexpr std::size_t PlacesKept = 16;
+
 // Whether learned bots buy whatever ZBot does; 0 keeps them to the weapons the
 // policy learned to fight with. Among the server's rules and in its log, as it
 // changes what a game is like.
@@ -231,6 +242,12 @@ struct BrainSlot {
     int heldKey = 0;
     bool heldKeyRuled = false;
     float heldKeyAt = 0.0f;
+    // Where the bot was, every PlaceSeconds, and since when it has stood beside a
+    // teammate or -1, for bot_brain_place_costs.
+    std::array<Vector, PlacesKept> places {};
+    std::size_t placeCount = 0;
+    float placeTime = 0.0f;
+    float besideSince = -1.0f;
     // The bot stands still, pressing nothing, far from its goal since
     // stalledSince.
     bool stalled = false;
@@ -2370,8 +2387,15 @@ uint32_t FaceTheWay(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd)
     return BB_PART_VIEW;
 }
 
+// The next charge for where the bot stands counts from here on.
+void ForgetPlaces(BrainSlot &slot) {
+    slot.placeCount = 0;
+    slot.besideSince = -1.0f;
+}
+
 // The bot has no view of its own to turn from: it died or was put elsewhere.
 void ForgetView(BrainSlot &slot) {
+    ForgetPlaces(slot);
     slot.hasView = false;
     slot.watching = false;
     slot.pending = 0;
@@ -2616,6 +2640,73 @@ void RewardCrosshair(CCSBot *bot, BrainSlot &slot) {
         const float degrees = std::min(std::acos(cosine) * RadiansToDegrees, WorstDegrees);
         bb_bot_reward(slot.brain, CrosshairReward * (1.0f - degrees / NeutralDegrees));
     }
+}
+
+// Once a round is under way, players seldom stand in each other's way: from 15 s in
+// and with no enemy seen for 5 s, they were within BesideDistance of a teammate for a
+// second or more 0.2 to 1.6 per cent of the time, bots 1.5 to 2.2. Before that
+// professionals did it as much as bots. And in quiet times players came back to where
+// they were 4 s before 0.5 to 0.7 times a minute, bots 0.9. With bot_brain_place_costs
+// a recorded bot pays for both while the policy moves it.
+void ChargeForPlace(CCSBot *bot, BrainSlot &slot, bool policyMoves, float seconds) {
+    constexpr float BesideDistance = 60.0f;
+    constexpr float BesideSeconds = 1.0f;
+    constexpr float BesideCostPerSecond = 0.15f;
+    constexpr float ReturnDistance = 50.0f;
+    constexpr float AwayDistance = 150.0f;
+    constexpr float ReturnCost = 0.2f;
+    constexpr float QuietSeconds = 5.0f;
+    // The team leaves its spawn together.
+    constexpr float OpeningSeconds = 15.0f;
+    const float setting = cv_bot_brain_place_costs.value;
+    const int costs = std::isfinite(setting) && setting > 0.0f
+        ? static_cast<int>(std::min(setting, static_cast<float>(PlaceCostTeammate | PlaceCostReturn)))
+        : 0;
+    // What a rule, the route or an order to wait does with the bot is not charged, nor
+    // does it count toward a charge.
+    if (g_recorder == nullptr || costs == 0 || !policyMoves || CSGameRules()->IsFreezePeriod()
+        || bot->GetTimeSinceLastSawEnemy() < QuietSeconds) {
+        ForgetPlaces(slot);
+        return;
+    }
+
+    const float now = gpGlobals->time;
+    const Vector here = bot->pev->origin;
+    const bool opening = g_liveSince >= 0.0f && now - g_liveSince < OpeningSeconds;
+    bool beside = false;
+    for (int index = 1; index <= gpGlobals->maxClients && !beside && !opening; index++) {
+        CBasePlayer *mate = UTIL_PlayerByIndex(index);
+        beside = UTIL_IsValidPlayer(mate) && mate != bot && mate->IsAlive() && mate->m_iTeam == bot->m_iTeam
+            && (mate->pev->origin - here).Length() < BesideDistance;
+    }
+
+    if (!beside) {
+        slot.besideSince = -1.0f;
+    } else if (slot.besideSince < 0.0f) {
+        slot.besideSince = now;
+    } else if ((costs & PlaceCostTeammate) != 0 && now - slot.besideSince >= BesideSeconds) {
+        Reward(bot, -BesideCostPerSecond * seconds);
+    }
+
+    if (slot.placeCount > 0 && now - slot.placeTime < PlaceSeconds) {
+        return;
+    }
+
+    // Once around: the oldest place is the one PlacesKept samples ago.
+    if (slot.placeCount >= PlacesKept) {
+        const Vector &before = slot.places[slot.placeCount % PlacesKept];
+        const bool wentAway = std::any_of(slot.places.begin(), slot.places.end(), [&here](const Vector &place) {
+            return (place - here).Length() > AwayDistance;
+        });
+        if ((costs & PlaceCostReturn) != 0 && wentAway && (before - here).Length() < ReturnDistance) {
+            Reward(bot, -ReturnCost);
+            slot.placeCount = 0;
+        }
+    }
+
+    slot.places[slot.placeCount % PlacesKept] = here;
+    slot.placeCount++;
+    slot.placeTime = now;
 }
 
 } // namespace
@@ -3425,6 +3516,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_nav);
     CVAR_REGISTER(&cv_bot_brain_lookout);
     CVAR_REGISTER(&cv_bot_brain_hurry);
+    CVAR_REGISTER(&cv_bot_brain_place_costs);
     CVAR_REGISTER(&cv_bot_brain_any_weapon);
     BotBrainNav_RegisterCVars();
     BotBrainSenses_RegisterCVars();
@@ -3805,6 +3897,7 @@ void StandStill(BrainSlot &slot, CBot *bot, usercmd_t &cmd) {
     slot.view = cmd.viewangles;
     slot.hasView = bot->IsAlive();
     slot.watching = false;
+    ForgetPlaces(slot);
     // The rules for a bot that stands start afresh once it may move.
     slot.blocked = false;
     slot.stalled = false;
@@ -4179,6 +4272,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
 
         RewardCrosshair(csBot, slot);
+        ChargeForPlace(csBot, slot, mover == BotMover::Policy, static_cast<float>(msec) / MillisecondsPerSecond);
         // What else had the bot meanwhile may have taken it far from the point.
         slot.watching = slot.watching && slot.lookedOut;
         if (slot.hasView) {

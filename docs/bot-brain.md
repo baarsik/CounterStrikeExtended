@@ -1321,6 +1321,14 @@ over iterations 13 to 22, about 3,800 sights). Iteration 22 won 60 per cent
 of rounds against the policy it started from, and the detector told it
 from players no better than before.
 
+`bot_brain_place_costs` (default `0`) also charges a recorded bot for where it is, while
+the policy moves it and no enemy was seen for 5 s. `1`: 0.15 of a kill a second within 60
+units of a living teammate, after the first second and from 15 s into the round, since
+players leave the spawn together. Both of a pair pay. `2`: 0.2 for being within 50 units
+of where it was 4 s before after going more than 150 away. The policy does not see where
+it was, and that cost comes about 2 s after it turned back, so it needs a higher
+`--lam`. `3` is both. Nothing has been trained with them yet.
+
 With no enemy about, players flick to a new angle and stop, where bots
 panned: the largest tenth of their turns swept 52 degrees, bots' 98 to 106.
 Rules that cut such turns short made bots look for enemies worse, so a

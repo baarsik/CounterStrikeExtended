@@ -374,6 +374,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_hurry` | `0` | Run learned bots along their route in quiet parts of the map when their own keys do not. The rule takes and returns their keys so often that they seem to change their minds. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
 | `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
+| `bot_brain_place_costs` | `0` | While `bot_brain_rollout` records, also charge learned bots for standing beside a teammate (`1`), for going back to where they just were (`2`) or for both (`3`). |
 | `bot_brain_play` | *(empty)* | Path prefix for recording what learned bots do as a spectator would see it, to compare them with people. |
 | `sv_enttools_enable` | `0` | Enable the entity tools for the server console, rcon and the listen-server host. See [Entity tools](docs/entity-tools.md). |
 | `sv_enttools_players` | `0` | Also let connected players run the entity tools. |
