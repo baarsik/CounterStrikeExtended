@@ -3999,22 +3999,61 @@ sight: one whose weapon is not known, or that stands still and was last heard of
 second ago or more, as every callout does. Demos have no callouts, but the same is asked
 of people's enemies, which moves 7 % of what was just out of sight for them (0.25 % of
 all their decisions). In four files of the bots' it moves nearly half, most of it
-callouts, and what is left there the bots had all seen themselves. Turning, forward and
-side are read by what is held and for how long, the pitch by its speed and whether the
-view turned. Fire is read with an enemy in sight, by distance, by aim error and by
-whether the bot fires, fired less than a second ago or did neither: beyond 1,300 units
-and 1 to 5 degrees off, professionals fire again within a second about four times as
-readily as they open fire. People's decisions are 32 to 60 ms apart in demos, 44 on
-average. What one of them chose is what they did until the next, so its length is the
-gap that the next row tells, and a row whose next is missing is left out. The chance for
-one of the bots' (1/32 s) is that of the likeliest constant rate in each cell, which
-keeps the number of changes a second. A cell with fewer than 300 decisions is left out,
-and its odds stay as they are. With `--group`, professionals and players of public
-servers count by weight in every cell, however many recordings there are of each:
+callouts, and what is left there the bots had all seen themselves. The pitch is read by
+its speed and whether the view turned. Fire is read with an enemy in sight, by distance,
+by aim error and by whether the bot fires, fired less than a second ago or did neither:
+beyond 1,300 units and 1 to 5 degrees off, professionals fire again within a second
+about four times as readily as they open fire. People's decisions are 32 to 60 ms apart
+in demos, 44 on average. What one of them chose is what they did until the next, so its
+length is the gap that the next row tells, and a row whose next is missing is left out.
+The chance for one of the bots' (1/32 s) is that of the likeliest constant rate in each
+cell, which keeps the number of changes a second. A cell with fewer than 300 decisions
+is left out, and its odds stay as they are. With `--group`, professionals and players of
+public servers count by weight in every cell, however many recordings there are of each.
+
+Turning, forward and side are read by what is held and for how long, and by more:
+
+- **How fast the view turns**: under 35, up to 150 or over 150 degrees a second, on or
+  against the present turn. The table was without this first (version 3). A run of 20
+  iterations with it kept how often turns began and ended, but turns grew faster and so
+  longer, and bots swung back by 10 degrees and more within a second 47 times in ten
+  minutes instead of 25 (professionals 19, public servers 36). With the speeds of the
+  policy before the run and all else of the one after it, a replay gave 22 instead of 42.
+- **The turn before a rest** of less than a second: under 10, up to 30 or over 30 degrees,
+  and whether the next goes back or on. The policy's inputs tell how long the view has
+  rested, not how it turned before. Its guess from all else is nearly as good as with
+  that turn known (AUC 0.67 against 0.69 for back or on), so a fit moves the mean here
+  but cannot make the policy remember.
+- **Keys held in vain**: for 0.1 s or more toward a wall within 60 units, slower than 40
+  units a second, nobody in sight. Held for 0.1 to 0.25 s there, forward or back is let go
+  3.5 times a second by people and 1.8 times by bots; forward alone 2.5 times by
+  professionals, 2.9 by public players and 1.1 by bots. After a second the difference is gone.
+- **Whether a key of the other pair is held**. With an enemy in sight people start to
+  strafe from a stand at 1.6 to 1.8 a second and while they hold forward at about 4;
+  bots did at 1.3 and 8, right on average and standing too much.
+
+The time before a round, when nobody can move, is a situation of its own for yaw and
+pitch, and the keys, which do nothing then, are left out. It is 17 % of professionals'
+decisions and 6 % of public players', and 6.5 % of the bots' in self-play, whose servers
+have an `mp_freezetime` of 3. For both it is told from the same inputs, since demos do not
+mark it: the round's clock below 24 s, a speed below 5, a spawn within 500 units and no
+enemy known. That finds 97 % of the bots' decisions in the first 3 s of a life. Bots
+looked round there as they do in a round: at the end of the run above they answered a turn
+of 10 degrees with one back 175 times in ten minutes of it, professionals 31 and public
+players 40 times. People turn a third as fast then, and much alike whether 3 or 10 s are
+left, so their longer waits count too.
+
+Where a person's goal lies is not a part of the table: bots seemed to start walking
+toward a goal elsewhere 2.3 times as often as people, but three in four of people's rests
+of 2 s and more there were waits for a round. Without them people started at 0.54 to 0.67
+a second and bots at 0.27 to 0.49. A demo's goal is also where the person was seconds
+later, so to have one elsewhere means to start.
+
+Tables of version 3 and older are refused. Make them anew, which takes half a minute:
 
 ```sh
 python3 tools/botbrain_rates.py table --output rates.npz --recordings 1500 \
-    --group pros 1 demos/train --group public 1 demos/public
+    --rows 10000 --group pros 1 demos/train --group public 1 demos/public
 python3 tools/botbrain_rates.py fit --rates rates.npz --policy policy.bbmodel --output fitted.bbmodel \
     --humans demos/train --ignore-offsets -- rl/run1/iter-39
 ```
@@ -4028,7 +4067,15 @@ what the rules leave to do. For play with the rules on starting and stopping lef
 what other rules added still counts. For play recorded with rules that will be off,
 `--ignore-offsets` judges the network alone; it leaves out every rule's offsets. `merge`
 and `show` take both kinds of rollouts the same way. Decisions with an enemy in sight
-are drawn first, since bots have few of them.
+are drawn first, since bots have few of them. Keys held in vain are rarer still and count
+eight times.
+
+`--parts view` or `--parts keys` moves only the view or only the keys, walk and buttons,
+and holds the rest to the odds it had. `--turn-back 0.5` asks for only that share of
+people's quick turns back, of 35 degrees a second and more, while nobody is in sight;
+what is left goes on turning or resting. It is there because a person turns back for a
+reason, and a policy that draws each decision anew turns back at the same rate without
+one, and swings more. The printed table shows people's own chances either way.
 
 Three in ten decisions of every batch (`--held-share`) are people's, to keep the network
 good in their situations. There it is held to its old odds, moved a quarter of the way
@@ -4045,12 +4092,12 @@ offsets, would ask the network to do the rules' work as well.
 
 `merge` trains one network to the yaw and pitch of `--view` and the keys, walk and
 buttons of `--keys`, both corrected. Both must standardize their features alike. `show`
-only prints the table. The one below is a second, on four games that no fit saw. They
-were played by the last policy of that run, after 39 iterations, with the rules on. Each
-column is what its network alone would do in the situations of that play, not in those
-its own play would lead to. "Merged" has the view of round 20 and the keys of the demo
-policy, once by the chances of professionals alone and once by those of professionals
-and players of public servers, half and half:
+only prints the table. The one below is a second, on four games that no fit saw, with a
+table of version 3. They were played by the last policy of that run, after 39
+iterations, with the rules on. Each column is what its network alone would do in the
+situations of that play, not in those its own play would lead to. "Merged" has the view
+of round 20 and the keys of the demo policy, once by the chances of professionals alone
+and once by those of professionals and players of public servers, half and half:
 
 | | Round 20 | Demo policy | Merged, professionals | Professionals there | Merged, both | Both there |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -4070,14 +4117,63 @@ in sight. The shares of the time that the table ends with are those the chances 
 if the situation lasts. This is all recorded play: how these networks do in games is not
 measured here.
 
+The table of version 4 was tried on a policy with the view of the start of that run of 20
+iterations and the keys of its end, and on the end itself. It was fitted on iteration 18
+and judged on iteration 19, on de_dust2 and de_inferno. The view was replayed: the body
+went where it was recorded, the policy's own turns fed its inputs, nobody was in sight.
+Such replays gave 22 to 24 swings in ten minutes where games gave 25 to 27, and 42 to 46
+where games gave 47:
+
+| In ten minutes | Merged | Fitted | Fitted, `--turn-back 0.5` | End of the run | The same, fitted, 0.5 |
+| --- | --- | --- | --- | --- | --- |
+| Swings of 10 degrees back | 22.0 | 29.5 | 23.8 | 42.5 | 30.9 |
+| Single turns of 10 degrees back, before a round | 211 | 98 | 84 | 187 | 97 |
+| Bursts of small turns back | 2.1 | 2.4 | 1.5 | 4.7 | 1.9 |
+| Turns of 45 degrees and more, a minute | 7.4 | 11.6 | 10.8 | 10.0 | 11.4 |
+| Degrees off at first sight, median | 7.0 | 7.2 | 6.7 | 6.5 | 6.6 |
+
+The spread over the 12 servers is about 1 for the swings, and 6 to 20 for those before a
+round. Fitted on both iterations with `--turn-back 0.5`, swings went from 28 to 32 on the
+other four maps, to 24.4 on these two, and before a round to 90. The merged policy's loss
+on held-out professionals fell by up to 0.4 % or rose by at most 0.1 %. Of keys held in
+vain, one fit moved the chance to let go a quarter to two fifths of the way to people's
+within the first half second; strafing on while forward is held went from 6.9 to 5.2 a
+second (people 3.6). A replay of the keys alone showed no fewer presses again within
+half a second: forward 14 a minute as before, side 49 instead of 45. A replay cannot
+tell what the keys do to the way, how enemies answer, or what the rule for corners does,
+and the play was that of other policies.
+
 `tools/botbrain_rl.py --rates rates.npz` fits the policy of every iteration after the
 policy epochs, on up to 700,000 of the iteration's decisions, with `--humans` as the
 people it is held on. `--human-weights 1 1` has the style reward draw as many decisions
 from the first path of `--humans` as from the second, however many each holds. It counts
 the recorded offsets, so its rollouts are to be played with the rules on starting and
-stopping left out (`bot_brain_odds_off 15`). The fit takes about 25 s. The KL to the
-reference that sets the penalty is still that of the policy epochs. `--epochs 0` leaves
-out everything but this fit, and the state file stays as it is.
+stopping left out (`bot_brain_odds_off 15`). `--rate-parts` and `--rate-turn-back` are
+the fit's `--parts` and `--turn-back`. The fit takes about 25 s. The KL to the
+reference that sets the penalty is still that of the policy epochs. With `--target-kl
+0.1` the penalty had fallen to a tenth by iteration 8 of the run above, and the swings
+grew from then on, so the default 0.05 is the safer choice with this fit as well. With it
+a falling `kl weight now` is no warning: the trainer lowers the weight only while the KL is
+below half the target, and as that run passed 0.025 in its sixth iteration, the weight
+would have stopped at 0.013. Watch `kl to reference` of the last policy epoch instead:
+above twice the target, 0.1, the policy has left the band it is to be held in.
+
+One iteration of the trainer from the policy of iteration 19, on six of its files, took
+the replayed swings from 42 to 37 with the table of version 3 and to 32 with this one,
+still without the time before a round, and `--rate-turn-back 0.5`. Of the rewards, the
+style reward pushed swings up and the charge for long looks (`LookCost`) down; past 60
+degrees stopping and turning back raised the advantage alike, so that charge needs no
+change for this.
+
+Neither the fit nor `--rate-turn-back` stops that growth alone. In a trial on recorded
+play, eight iterations with four times the learning rate, paid only by the style reward,
+took the replayed swings from 23.5 to 28.8 in ten minutes with the table of version 3,
+to 26.9 with this one, also without the time before a round, and `--rate-turn-back 0.5`,
+and to 23.5 with 0.3, each to within 1.5. So watch the swings while a run goes on. Four
+iterations of the trainer itself on recorded play, at its usual rate and with the whole
+table, left them where they were, at 24.6 after 24.4, and took those before a round from
+90 to 44. `--epochs 0` leaves out everything but this fit, and the state file stays as it
+is.
 
 #### Looks
 

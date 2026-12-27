@@ -7,7 +7,8 @@ chance that is asked for so often adds up. This reads from demos (.bbtrain) how
 often people leave what they are doing, by situation and by how long they have
 been doing it, and trains the policy for some seconds so that its mean chance in
 each of those cells is theirs, in the situations the bots themselves were in
-(.bbroll). What it does in people's situations is held near where it was.
+(.bbroll). What it does in people's situations is held near where it was. It
+also moves how fast the view turns, without which turns grew longer in training.
 
     python3 tools/botbrain_rates.py table --output rates.npz --maps de_dust2 de_nuke -- demos/train
     python3 tools/botbrain_rates.py table --output rates.npz --group pros 1 demos/train --group public 1 demos/public
@@ -35,13 +36,22 @@ import botbrain_train as bt  # noqa: E402
 
 np = bt.np
 
-TABLE_VERSION = 3
+TABLE_VERSION = 4
 DECISIONS_A_SECOND = round(1.0 / bt.DECISION_SECONDS)
 
 # Situations, the last that applies: with an enemy known the wall ahead does not count.
 SITUATIONS = ('quiet', 'wall ahead', 'enemy known', 'just gone', 'in sight')
 QUIET, WALL, KNOWN, GONE, SIGHT = range(len(SITUATIONS))
+# The view knows one more, which comes before quiet and a wall: the time before a round.
+VIEW_SITUATIONS = (*SITUATIONS, 'before a round')
+BEFORE = len(SITUATIONS)
+# The keys know one more, which comes before all but an enemy in sight: a key held in vain, against a wall.
+KEY_SITUATIONS = (*SITUATIONS, 'in vain')
+VAIN = len(SITUATIONS)
 WALL_UNITS = 80.0
+# Held in vain is a key that has moved nobody: slower than this, a wall this near where the keys go. For the first
+# tenth of a second nobody has got under way yet, wall or not.
+VAIN_SPEED, VAIN_UNITS, VAIN_SECONDS = 40.0, 60.0, 0.1
 GONE_SECONDS = 2.0
 # How old an enemy that a teammate calls out is to the bot at first (Observer::Observe in src/botbrain/features.cpp),
 # less what half precision can take off.
@@ -50,6 +60,9 @@ CALLOUT_SECONDS = 0.5 - 0.005
 DISTANCE_UNITS = 1024.0
 MEMORY_SECONDS = 5.0
 RATE_DEGREES = 360.0
+SPEED_UNITS = 250.0
+ROUTE_UNITS = 4096.0
+ROUND_SECONDS = 120.0
 AIM_YAW_DEGREES = 180.0
 AIM_PITCH_DEGREES = 90.0
 
@@ -65,6 +78,20 @@ AGAIN_SECONDS = 1.0
 FIRST, AGAIN, FIRING = range(3)
 # The table's "beyond 900 units" are the distance bins from this one on.
 FAR = DISTANCE_EDGES.index(900.0) + 1
+# Turns are slow, middling or fast by these rates, bounds of bins. Without them a policy whose turns began and ended as
+# often as people's came to turn faster and so farther, and swung back twice as often.
+TURN_EDGES = (35.0, 150.0)
+TURN_SPEEDS = len(TURN_EDGES) + 1
+# Who has come to rest less than this ago may go on turning or turn back; the size of the turn before, in degrees, and
+# how long ago it ended say how likely each is. After a second people turn back about as often as on.
+LAST_TURN_SECONDS = 1.0
+LAST_TURN_EDGES = (10.0, 30.0)
+LAST_TURNS = len(LAST_TURN_EDGES) + 1
+# What the view does: rests for long, or with the last turn unknown; rests after a turn of each size; turns at each
+# speed.
+RESTING = 0
+AFTER = tuple(range(1, 1 + LAST_TURNS))
+TURNING = tuple(range(1 + LAST_TURNS, 1 + LAST_TURNS + TURN_SPEEDS))
 STILL_RATE = bt.RATE_EDGES[0]
 FAST_RATE = 110.0
 # The first bin of FAST_RATE, counted from the zero bin.
@@ -76,6 +103,17 @@ SLOT_VELOCITY = slice(12, 15)
 PREVIOUS_KNOWN, PREVIOUS_GAP, PREVIOUS_YAW, PREVIOUS_PITCH, PREVIOUS_FORWARD, PREVIOUS_SIDE = range(6)
 PREVIOUS_ATTACK = 7
 HOLD_FORWARD, HOLD_SIDE, HOLD_ATTACK, HOLD_TURN = 13, 14, 15, 17
+SELF_SPEED, TIME_LEFT = 3, 54
+# Rays go round to the left from the view.
+RAYS = 16
+EYE_RAYS, WAIST_RAYS = rl.GEOMETRY_OFFSET, rl.GEOMETRY_OFFSET + RAYS
+# The way to the two spawns, among the goals.
+SPAWNS = tuple(rl.GEOMETRY_OFFSET + rl.GEOMETRY_FEATURES + 1 + 8 * goal for goal in (2, 3))
+# Before a round starts nobody can walk: a sixth of professionals' decisions, one in fifteen of the bots', whose servers
+# wait 3 s. Neither demos nor the inputs mark that time, but the round's clock then shows what is left of it, and
+# everybody stands at a spawn. The keys do nothing then and are left out. The view turns as it does at no other time:
+# people look round slowly and seldom, so that in the cells of a round they would lower what is asked for there.
+FREEZE_SECONDS, FREEZE_SPEED, FREEZE_ROUTE = 24.0, 5.0, 500.0
 
 # Decisions farther apart than this, or closer, tell nothing about one kept: recording broke or skipped between them.
 MIN_GAP, MAX_GAP = 0.01, 0.1
@@ -109,6 +147,9 @@ SHOWN_ROWS = 200_000
 # Bots' decisions in a batch; people's come on top.
 BATCH = 2048
 MAX_NORM = 1.0
+# Bots hold a key in vain in one decision of two hundred, so few that a fit moved those a tenth of the way to people's
+# chances to let go. For the keys each counts as this many.
+VAIN_WEIGHT = 8.0
 FORWARD_ROWS = 16384
 
 # A correction is solved to within this log-odds.
@@ -133,22 +174,33 @@ def bins(start, first, last):
 
 
 LAST_BIN = bt.RATE_ZERO_BIN
+# The first and last bin of each speed of a turn, counted from the zero bin.
+TURN_BINS = tuple(zip((1, *(bt.RATE_EDGES.index(edge) + 1 for edge in TURN_EDGES)),
+                      (*(bt.RATE_EDGES.index(edge) for edge in TURN_EDGES), LAST_BIN)))
+# The class of the view's rest: before it the turns against, the fastest first, after it those on, the slowest first.
+YAW_REST = TURN_SPEEDS
 CHANNELS = {
-    # Turning: against the present turn, rest, on with it; from rest: right, rest, left. Left and right turns are one.
-    'yaw': Channel('view', ('against', 'rest', 'with'),
-                   (bins(bt.OUTPUT_YAW, -LAST_BIN, -1), bins(bt.OUTPUT_YAW, 0, 0), bins(bt.OUTPUT_YAW, 1, LAST_BIN)),
-                   (len(SITUATIONS), 2, HOLDS), 1, (1, 2)),
+    # Turning: against the present turn, rest, on with it; from rest against or on with the turn before, and where that
+    # is long ago or not known right and left. Left and right turns are one.
+    'yaw': Channel('view', (*(f'against {speed}' for speed in ('fast', 'middling', 'slow')), 'rest',
+                            *(f'with {speed}' for speed in ('slow', 'middling', 'fast'))),
+                   (*(bins(bt.OUTPUT_YAW, -last, -first) for first, last in reversed(TURN_BINS)),
+                    bins(bt.OUTPUT_YAW, 0, 0), *(bins(bt.OUTPUT_YAW, first, last) for first, last in TURN_BINS)),
+                   (len(VIEW_SITUATIONS), 1 + LAST_TURNS + TURN_SPEEDS, HOLDS), 1,
+                   (*(YAW_REST,) * (1 + LAST_TURNS), *range(YAW_REST + 1, YAW_REST + 1 + TURN_SPEEDS))),
     'pitch': Channel('view', ('fast up', 'slow up', 'rest', 'slow down', 'fast down'),
                      (bins(bt.OUTPUT_PITCH, -LAST_BIN, -FAST_BIN), bins(bt.OUTPUT_PITCH, 1 - FAST_BIN, -1),
                       bins(bt.OUTPUT_PITCH, 0, 0), bins(bt.OUTPUT_PITCH, 1, FAST_BIN - 1),
                       bins(bt.OUTPUT_PITCH, FAST_BIN, LAST_BIN)),
-                     (len(SITUATIONS), 5, 2), 1, (0, 1, 2, 3, 4)),
+                     (len(VIEW_SITUATIONS), 5, 2), 1, (0, 1, 2, 3, 4)),
+    # The last axis is whether a key of the other pair is held: people who see an enemy leave a stand by strafing
+    # twice as readily with neither held as they change strafes, and bots who were asked for the mean stood longer.
     'forward': Channel('move', ('back', 'none', 'forward'),
                        tuple(slice(bt.OUTPUT_FORWARD + key, bt.OUTPUT_FORWARD + key + 1) for key in range(3)),
-                       (len(SITUATIONS), 3, HOLDS), 1, (0, 1, 2)),
+                       (len(KEY_SITUATIONS), 3, HOLDS, 2), 1, (0, 1, 2)),
     'side': Channel('move', ('left', 'none', 'right'),
                     tuple(slice(bt.OUTPUT_SIDE + key, bt.OUTPUT_SIDE + key + 1) for key in range(3)),
-                    (len(SITUATIONS), 3, HOLDS), 1, (0, 1, 2)),
+                    (len(KEY_SITUATIONS), 3, HOLDS, 2), 1, (0, 1, 2)),
     # The class without outputs stands for the button up. Only with an enemy in sight: elsewhere the library holds
     # nearly all the fire drawn.
     'fire': Channel('fire', ('hold', 'fire'), (None, slice(bt.OUTPUT_BUTTONS + rl.BUTTON_ATTACK,
@@ -157,7 +209,9 @@ CHANNELS = {
 }
 # The table's edges, stored with it: one made with others is refused.
 EDGES = {'hold_edges': HOLD_EDGES, 'distance_edges': DISTANCE_EDGES, 'aim_edges': AIM_EDGES,
-         'limits': (WALL_UNITS, GONE_SECONDS, STILL_RATE, FAST_RATE, MIN_GAP, MAX_GAP, AGAIN_SECONDS)}
+         'turn_edges': TURN_EDGES, 'last_turn_edges': (*LAST_TURN_EDGES, LAST_TURN_SECONDS),
+         'limits': (WALL_UNITS, GONE_SECONDS, STILL_RATE, FAST_RATE, MIN_GAP, MAX_GAP, AGAIN_SECONDS, VAIN_SPEED,
+                    VAIN_UNITS, VAIN_SECONDS, FREEZE_SECONDS, FREEZE_SPEED, FREEZE_ROUTE)}
 
 
 def cell_count(name):
@@ -172,9 +226,9 @@ def cell_states(name):
 
 
 class Cells(NamedTuple):
-    """Where decisions stand in the table: per channel the cell, -1 for none, and which turn right, so that their
-    yaw classes swap. known tells which followed another decision closely, gap how closely in seconds; how long a
-    decision itself lasted is what the next one says (own_gaps)."""
+    """Where decisions stand in the table: per channel the cell, -1 for none, and which turn right, or did before the
+    rest they are in, so that their yaw classes swap. known tells which followed another decision closely, gap how
+    closely in seconds; how long a decision itself lasted is what the next one says (own_gaps)."""
     index: dict
     turns_right: object
     known: object
@@ -182,8 +236,50 @@ class Cells(NamedTuple):
     situation: object
 
 
-def find_cells(features):
-    """The cells of decisions by their features."""
+def last_turns(features, episode, time):
+    """For every decision of recordings in order the turn before the present rest: its degrees, positive to the left,
+    or 0 where the view turns or the turn did not begin within the same run of decisions. The policy's inputs do not
+    hold it: they tell a rest and its length, not what came before."""
+    previous = bt.PREVIOUS_ACTION_OFFSET
+    rate = np.asarray(features[:, previous + PREVIOUS_YAW], np.float64) * RATE_DEGREES
+    gap = np.asarray(features[:, previous + PREVIOUS_GAP], np.float64) * bt.DECISION_SECONDS
+    known = np.asarray(features[:, previous + PREVIOUS_KNOWN]) > 0.0
+    step = np.diff(np.asarray(time, np.float64), prepend=0.0)
+    follows = known & (gap > MIN_GAP) & (gap < MAX_GAP) & (np.abs(step - gap) < TIME_ROUNDING)
+    follows[1:] &= episode[1:] == episode[:-1]
+    follows[:1] = False
+    way = np.where(np.abs(rate) < STILL_RATE, 0, np.sign(rate)).astype(np.int8)
+    changes = np.ones(len(way), bool)
+    changes[1:] = ~follows[1:] | ~follows[:-1] | (way[1:] != way[:-1])
+    first = np.flatnonzero(changes)
+    swept = np.add.reduceat(rate * gap, first)
+    # Where a state began within the run of decisions: the one before was seen as well.
+    begun = follows[first] & np.append(False, follows[first[1:] - 1])
+    before = np.zeros(len(first))
+    before[1:] = np.where((way[first[1:]] == 0) & begun[1:] & begun[:-1], swept[:-1], 0.0)
+    return np.repeat(before, np.diff(np.append(first, len(way)))).astype(np.float32)
+
+
+def held_in_vain(features, forward, side):
+    """Whether keys are held (-1, 0 or 1, forward and right positive) toward a wall that lets nobody pass."""
+    ray = np.round(np.degrees(np.arctan2(-side, forward)) * RAYS / 360.0).astype(np.int64) % RAYS
+    rows = np.arange(len(features))
+    reach = np.minimum(features[rows, EYE_RAYS + ray], features[rows, WAIST_RAYS + ray]).astype(np.float32)
+    return (((forward != 0) | (side != 0)) & (reach * DISTANCE_UNITS < VAIN_UNITS)
+            & (features[:, SELF_SPEED].astype(np.float32) * SPEED_UNITS < VAIN_SPEED))
+
+
+def before_round(features):
+    """Whether the round has not started yet, as far as features tell, those of demos and of bots alike."""
+    route = np.full(len(features), np.inf, np.float32)
+    for spawn in SPAWNS:
+        route = np.where(features[:, spawn] > 0.0, np.minimum(route, features[:, spawn + 1] * ROUTE_UNITS), route)
+    return ((features[:, TIME_LEFT].astype(np.float32) * ROUND_SECONDS < FREEZE_SECONDS) & (route < FREEZE_ROUTE)
+            & (features[:, SELF_SPEED].astype(np.float32) * SPEED_UNITS < FREEZE_SPEED))
+
+
+def find_cells(features, last=None):
+    """The cells of decisions by their features, and by last_turns where that is known."""
     previous = np.asarray(features[:, bt.PREVIOUS_ACTION_OFFSET:rl.GEOMETRY_OFFSET + 1], np.float32)
     enemies = np.asarray(features[:, rl.PLAYER_OFFSET:rl.PLAYER_OFFSET + ENEMY_SLOTS * rl.PLAYER_SLOT_FEATURES],
                          np.float32).reshape(len(features), ENEMY_SLOTS, rl.PLAYER_SLOT_FEATURES)
@@ -198,6 +294,7 @@ def find_cells(features):
     called = (enemies[:, :, SLOT_WEAPON_UNKNOWN] > 0.0) | (still & (age >= CALLOUT_SECONDS))
     gone = (present & ~visible & (age < GONE_SECONDS) & ~called).any(axis=1)
     situation = np.where(previous[:, -1] * DISTANCE_UNITS < WALL_UNITS, WALL, QUIET)
+    situation[before_round(features)] = BEFORE
     situation[present.any(axis=1)] = KNOWN
     situation[gone] = GONE
     situation[sees] = SIGHT
@@ -207,6 +304,11 @@ def find_cells(features):
     yaw = previous[:, PREVIOUS_YAW] * RATE_DEGREES
     pitch = previous[:, PREVIOUS_PITCH] * RATE_DEGREES
     turning = (np.abs(yaw) >= STILL_RATE).astype(np.int64)
+    last = np.zeros(len(features), np.float32) if last is None else np.asarray(last)
+    recent = (turning == 0) & (last != 0.0) & (previous[:, HOLD_TURN] < LAST_TURN_SECONDS)
+    view = np.where(turning > 0, TURNING[0] + np.digitize(np.abs(yaw), TURN_EDGES),
+                    np.where(recent, AFTER[0] + np.digitize(np.abs(last), LAST_TURN_EDGES), RESTING))
+    turns_right = (yaw <= -STILL_RATE) | (recent & (last < 0.0))
     pitch_class = 2 + np.sign(pitch).astype(np.int64) * ((np.abs(pitch) >= STILL_RATE).astype(np.int64)
                                                           + (np.abs(pitch) >= FAST_RATE))
     forward = np.sign(previous[:, PREVIOUS_FORWARD]).astype(np.int64) + 1
@@ -215,6 +317,12 @@ def find_cells(features):
     def held(column):
         return np.digitize(previous[:, column], HOLD_EDGES)
 
+    vain = held_in_vain(features, forward - 1, side - 1) & ~sees
+
+    def keys(own, column, other):
+        stuck = vain & (own != 1) & (previous[:, column] >= VAIN_SECONDS)
+        return np.where(stuck, VAIN, situation), own, held(column), (other != 1).astype(np.int64)
+
     # The enemy fought comes first of those in sight.
     first = enemies[np.arange(len(features)), visible.argmax(axis=1)]
     distance = np.digitize(first[:, SLOT_DISTANCE] * DISTANCE_UNITS, DISTANCE_EDGES)
@@ -222,22 +330,25 @@ def find_cells(features):
                                  first[:, SLOT_AIM_PITCH] * AIM_PITCH_DEGREES), AIM_EDGES)
     firing = np.where(previous[:, PREVIOUS_ATTACK] > 0.0, FIRING,
                       np.where(previous[:, HOLD_ATTACK] < AGAIN_SECONDS, AGAIN, FIRST))
-    axes = {'yaw': (situation, turning, held(HOLD_TURN)), 'pitch': (situation, pitch_class, turning),
-            'forward': (situation, forward, held(HOLD_FORWARD)), 'side': (situation, side, held(HOLD_SIDE)),
+    axes = {'yaw': (situation, view, held(HOLD_TURN)), 'pitch': (situation, pitch_class, turning),
+            'forward': keys(forward, HOLD_FORWARD, side), 'side': keys(side, HOLD_SIDE, forward),
             'fire': (firing, distance, error)}
-    counted = {'fire': known & sees}
-    index = {name: np.where(counted.get(name, known), np.ravel_multi_index(axes[name], channel.shape), -1)
+    # BEFORE is another situation of the keys, VAIN, by its number.
+    walking = known & (situation != BEFORE)
+    counted = {'yaw': known, 'pitch': known, 'forward': walking, 'side': walking, 'fire': known & sees}
+    index = {name: np.where(counted[name], np.ravel_multi_index(axes[name], channel.shape), -1)
              for name, channel in CHANNELS.items()}
-    return Cells(index, (yaw <= -STILL_RATE), known, gap, situation)
+    return Cells(index, turns_right, known, gap, situation)
 
 
 # People's chances.
 
 def drawn_classes(samples, turns_right):
     """The class people chose, per channel, as the table has them."""
-    yaw = np.sign(samples['yaw_bin'].astype(np.int64) - bt.RATE_ZERO_BIN)
+    yaw = samples['yaw_bin'].astype(np.int64) - bt.RATE_ZERO_BIN
+    yaw = np.sign(yaw) * np.digitize(np.abs(yaw), [first for first, _ in TURN_BINS])
     pitch = samples['pitch_bin'].astype(np.int64) - bt.RATE_ZERO_BIN
-    return {'yaw': np.where(turns_right, -yaw, yaw) + 1,
+    return {'yaw': np.where(turns_right, -yaw, yaw) + YAW_REST,
             'pitch': 2 + np.sign(pitch) * (1 + (np.abs(pitch) >= FAST_BIN)),
             'forward': samples['forward'].astype(np.int64), 'side': samples['side'].astype(np.int64),
             'fire': (samples['buttons'] >> rl.BUTTON_ATTACK & 1).astype(np.int64)}
@@ -326,8 +437,10 @@ class Rates:
                 arrays = {name: data[name] for name in data.files}
         except (EOFError, ValueError) as error:
             raise ValueError(f'{path}: not a table of rates') from error
-        if 'version' not in arrays or int(arrays.pop('version')) != TABLE_VERSION:
-            raise ValueError(f'{path}: not a table of rates of version {TABLE_VERSION}')
+        version = int(arrays.pop('version')) if 'version' in arrays else None
+        if version != TABLE_VERSION:
+            found = 'not a table of rates' if version is None else f'a table of rates of version {version}'
+            raise ValueError(f'{path}: {found}, not of version {TABLE_VERSION}; make one with the command table')
         for name, edges in EDGES.items():
             if not np.array_equal(arrays.pop(name), np.array(edges)):
                 raise ValueError(f'{path}: made with other {name.replace("_", " ")}')
@@ -337,6 +450,22 @@ class Rates:
             if chances[name].shape != (cell_count(name), len(channel.classes)):
                 raise ValueError(f'{path}: other cells for {name}')
         return cls(chances, rows, arrays)
+
+
+def fewer_turns_back(rates, share):
+    """The table with only this share of people's quick turns back, those of TURN_EDGES[0] and more, while nobody is in
+    sight; what is left goes on as it was. A person who turns back quickly has a reason. A policy that decides anew
+    each time, and does not know at rest how it turned before, does so at people's rate without one, and swings more."""
+    if share == 1.0:
+        return rates
+    situation, state, _ = np.unravel_index(np.arange(cell_count('yaw')), CHANNELS['yaw'].shape)
+    # After a long rest there is nothing to turn back from: against stands for right there.
+    cells = np.flatnonzero((situation != SIGHT) & (state != RESTING))
+    chances = rates.chances['yaw'].copy()
+    quick = slice(0, YAW_REST - 1)
+    chances[cells, cell_states('yaw')[cells]] += (1.0 - share) * chances[cells, quick].sum(axis=1)
+    chances[cells, quick] *= share
+    return Rates({**rates.chances, 'yaw': chances}, rates.rows, rates.facts)
 
 
 def open_recordings(paths, maps, count, rng):
@@ -380,7 +509,7 @@ def read_group(paths, maps, recordings, rows, rng):
     read = []
     for file in open_recordings(paths, maps, recordings, rng):
         samples = read_stretches(file, rows, rng)
-        cells = find_cells(samples['features'])
+        cells = find_cells(samples['features'], last_turns(samples['features'], samples['episode'], samples['time']))
         chosen = drawn_classes(samples, cells.turns_right)
         gaps = own_gaps(samples, cells)
         for name, (index, classes) in parts.items():
@@ -402,6 +531,11 @@ def far_cells(index):
     """Which decisions have an enemy in sight beyond 900 units, by their cells of fire."""
     distance = np.unravel_index(np.maximum(index, 0), CHANNELS['fire'].shape)[1]
     return (index >= 0) & (distance >= FAR)
+
+
+def vain_cells(name, index):
+    """Which decisions hold this key in vain, by their cells of it."""
+    return (index >= 0) & (np.unravel_index(np.maximum(index, 0), CHANNELS[name].shape)[0] == VAIN)
 
 
 def build_table(groups, maps, recordings, rows, seed, log=print):
@@ -451,15 +585,15 @@ def build_table(groups, maps, recordings, rows, seed, log=print):
 
 class Play:
     """Decisions bots drew, as rows of records that may be far more: what they drew from, and which parts of the
-    command were theirs."""
+    command were theirs. last is last_turns of the records, for which they must be whole and in order."""
 
-    def __init__(self, records, rows=None, ignore_offsets=False):
+    def __init__(self, records, rows=None, ignore_offsets=False, last=None):
         self.records = records
         self.rows = np.arange(len(records)) if rows is None else np.asarray(rows)
         self.mask = {part: mask[self.rows] for part, mask in rl.masks(records).items()}
         self.ignore_offsets = ignore_offsets
         self.scale = (1.0 / records['temperature'][self.rows]).astype(np.float32)
-        self.cells = find_all_cells(self.features, len(self))
+        self.cells = find_all_cells(self.features, len(self), None if last is None else last[self.rows])
 
     def __len__(self):
         return len(self.rows)
@@ -485,13 +619,13 @@ class Play:
 
 
 class People:
-    """People's decisions by their features, for corrections() as Play is: all of them count, no rule had a say, and
-    the odds are the network's own."""
+    """People's decisions by their features and last_turns, for corrections() as Play is: all of them count, no rule
+    had a say, and the odds are the network's own."""
 
-    def __init__(self, features):
+    def __init__(self, features, last=None):
         self.rows = features
         self.mask = {part: np.ones(len(features), bool) for part in rl.GROUPS}
-        self.cells = find_all_cells(self.features, len(self))
+        self.cells = find_all_cells(self.features, len(self), last)
 
     def __len__(self):
         return len(self.rows)
@@ -504,10 +638,10 @@ class People:
                                for start in range(0, len(self), FORWARD_ROWS)])
 
 
-def find_all_cells(features_of, count):
+def find_all_cells(features_of, count, last=None):
     """The cells of count decisions, whose features features_of(slice) gives, a part at a time."""
-    return join_cells([find_cells(features_of(slice(start, start + FORWARD_ROWS)))
-                       for start in range(0, count, FORWARD_ROWS)])
+    parts = [slice(start, start + FORWARD_ROWS) for start in range(0, count, FORWARD_ROWS)]
+    return join_cells([find_cells(features_of(part), None if last is None else last[part]) for part in parts])
 
 
 def join_cells(parts):
@@ -521,7 +655,7 @@ def forward_with(network, standardize):
 
 def class_masses(name, values, turns_right):
     """The policy's odds of every class of a channel, up to a common factor, the largest near 1. Classes are in the
-    table's order: for a view turning right, against and with swap sides."""
+    table's order: for a view turning right, or resting after it did, against and with swap sides."""
     channel = CHANNELS[name]
     if channel.columns[0] is None:
         value = values[:, channel.columns[1].start].astype(np.float64)
@@ -568,13 +702,15 @@ def solve_correction(masses, target, keep, limit):
     return correction
 
 
-def corrections(values, play, rates, limit, log=print):
-    """What to add to the values the bots drew from so that in every cell their mean chance is people's. Cells
-    without people's chances or with few of the bots' own decisions get nothing."""
+def corrections(values, play, rates, limit, log=print, parts=rl.GROUPS):
+    """What to add to the values the bots drew from so that in every cell their mean chance is people's, for the given
+    parts of the command. Cells without people's chances or with few of the bots' own decisions get nothing."""
     result = np.zeros_like(values)
     bound = math.log(limit) - 10.0 * SOLVED
     notes = []
     for name, channel in CHANNELS.items():
+        if channel.part not in parts:
+            continue
         masses = class_masses(name, values, play.cells.turns_right)
         index = np.where(play.mask[channel.part], play.cells.index[name], -1)
         keeps = cell_states(name)
@@ -604,20 +740,29 @@ def corrections(values, play, rates, limit, log=print):
 # The report.
 
 class Measure(NamedTuple):
-    """A line of the table: decisions in a state, by the axis that says so, and the classes whose chance counts."""
+    """A line of the table: decisions in any of the states, by the axis that says so, and the classes whose chance
+    counts."""
     label: str
     channel: str
-    state: int
+    states: tuple
     classes: tuple
 
 
+BACK, ON = tuple(range(YAW_REST)), tuple(range(YAW_REST + 1, 2 * YAW_REST + 1))
 MEASURES = (
-    Measure('start turning', 'yaw', 0, (0, 2)),
-    Measure('turn back', 'yaw', 1, (0,)),
-    Measure('let go of forward', 'forward', 2, (1,)),
-    Measure('forward to back', 'forward', 2, (0,)),
-    Measure('start strafing', 'side', 1, (0, 2)),
-    Measure('start pitching', 'pitch', 2, (0, 1, 3, 4)),
+    Measure('start turning', 'yaw', (RESTING, *AFTER), BACK + ON),
+    Measure('  back within 1 s', 'yaw', AFTER, BACK),
+    Measure('  on within 1 s', 'yaw', AFTER, ON),
+    Measure('turn back', 'yaw', TURNING, BACK),
+    Measure('stop turning', 'yaw', TURNING, (YAW_REST,)),
+    Measure('turn fast', 'yaw', TURNING[:-1], (BACK[0], ON[-1])),
+    Measure('slow down', 'yaw', TURNING[-1:], ON[:-1]),
+    Measure('let go of forward', 'forward', (2,), (1,)),
+    Measure('forward to back', 'forward', (2,), (0,)),
+    Measure('press forward', 'forward', (1,), (2,)),
+    Measure('start strafing', 'side', (1,), (0, 2)),
+    Measure('stop strafing', 'side', (0, 2), (1,)),
+    Measure('start pitching', 'pitch', (2,), (0, 1, 3, 4)),
 )
 
 
@@ -631,17 +776,17 @@ def table_chances(play, rates):
 
 
 def summarize(chances, play, usable):
-    """The table's numbers for one set of chances: MEASURES a second by situation, how often fire is opened beyond 900
-    units, and what shares of the time standing and firing come to. Only decisions in cells that people have count, for
-    everyone, so that the columns compare."""
-    lines = np.full((len(MEASURES), len(SITUATIONS)), np.nan)
+    """The table's numbers for one set of chances: MEASURES a second by situation, how often keys held in vain are let
+    go or turned round and fire is opened beyond 900 units, and what shares of the time standing and firing come to.
+    Only decisions in cells that people have count, for everyone, so that the columns compare."""
+    lines = np.full((len(MEASURES), len(VIEW_SITUATIONS)), np.nan)
     states = {name: np.unravel_index(np.maximum(play.cells.index[name], 0), channel.shape)[channel.state_axis]
               for name, channel in CHANNELS.items()}
     for number, measure in enumerate(MEASURES):
         chance = chances[measure.channel][:, measure.classes].sum(axis=1)
-        for situation in range(len(SITUATIONS)):
+        for situation in range(len(VIEW_SITUATIONS)):
             rows = (usable[measure.channel] & (play.cells.situation == situation)
-                    & (states[measure.channel] == measure.state))
+                    & np.isin(states[measure.channel], measure.states))
             if rows.any():
                 lines[number, situation] = chance[rows].mean() * DECISIONS_A_SECOND
 
@@ -654,6 +799,11 @@ def summarize(chances, play, usable):
         left = 1.0 - chance[base & inside].mean()
         return entered / max(entered + left, 1e-12)
 
+    let_go = []
+    for name in ('forward', 'side'):
+        rows = usable[name] & vain_cells(name, play.cells.index[name])
+        let_go.append((1.0 - np.take_along_axis(chances[name], states[name][:, None], axis=1)[rows, 0].mean())
+                      * DECISIONS_A_SECOND if rows.any() else np.nan)
     far = usable['fire'] & far_cells(play.cells.index['fire'])
     firing = states['fire'] == FIRING
     fire = chances['fire'][:, 1]
@@ -662,7 +812,7 @@ def summarize(chances, play, usable):
     sight = usable['forward'] & usable['side'] & (play.cells.situation == SIGHT)
     still = lead_to(sight, (states['forward'] == 1) & (states['side'] == 1),
                     chances['forward'][:, 1] * chances['side'][:, 1])
-    return lines, np.array([*opened, still, lead_to(far, firing, fire)])
+    return lines, np.array([*let_go, *opened, still, lead_to(far, firing, fire)])
 
 
 def report(columns, play, rates, log=print):
@@ -677,21 +827,23 @@ def report(columns, play, rates, log=print):
         return f'{"-" if np.isnan(value) else format(value, ".2f"):>7}'
 
     block = 7 * len(results)
-    log(f'{"a second":18}' + ''.join(f' |{name:^{block}}' for name in SITUATIONS))
-    log(' ' * 18 + (' |' + ''.join(f'{name:>7}' for name, _ in results)) * len(SITUATIONS))
+    log(f'{"a second":18}' + ''.join(f' |{name:^{block}}' for name in VIEW_SITUATIONS))
+    log(' ' * 18 + (' |' + ''.join(f'{name:>7}' for name, _ in results)) * len(VIEW_SITUATIONS))
     for number, measure in enumerate(MEASURES):
         log(f'{measure.label:18}' + ''.join(
             ' |' + ''.join(cell(lines[number, situation]) for _, (lines, _) in results)
-            for situation in range(len(SITUATIONS))))
+            for situation in range(len(VIEW_SITUATIONS))))
     shares = rates.facts['shares']
     weights = rates.facts['weights'][:, None] * ~np.isnan(shares)
     measured = np.nansum(shares * weights, axis=0) / np.maximum(weights.sum(axis=0), 1e-9)
-    labels = ('open fire after a second or more, enemy in sight beyond 900 units, a second',
+    labels = ('forward or back held in vain, let go or turned round, a second',
+              'a side key held in vain, the same',
+              'open fire after a second or more, enemy in sight beyond 900 units, a second',
               'fire again within a second, the same',
               'no movement key, enemy in sight, share of the time these chances lead to',
               'firing, enemy in sight beyond 900 units, share of the time these chances lead to')
     for number, label in enumerate(labels):
-        note = f' (in demos {measured[number - 2]:.2f})' if number >= 2 else ''
+        note = f' (in demos {measured[number - 4]:.2f})' if number >= 4 else ''
         log(f'{label}: ' + ', '.join(f'{name} {shares[number]:.2f}' for name, (_, shares) in results) + note)
     return dict(results)
 
@@ -735,12 +887,18 @@ def distance_to(values, target, mask):
     return total, gradient
 
 
+# What a fit moves, by name: the rest is held to the odds it had.
+PARTS = {'all': rl.GROUPS, 'view': ('view',), 'keys': tuple(part for part in rl.GROUPS if part != 'view')}
+
+
 class Training(NamedTuple):
     epochs: int
     rate: float
     limit: float
     held_share: float
     held_correction: float
+    parts: tuple = rl.GROUPS
+    turn_back: float = 1.0
 
 
 # How much of a batch is people's and how far their decisions are corrected weigh people's chances in the bots'
@@ -758,12 +916,22 @@ FIT = Training(epochs=3, rate=2e-4, limit=6.0, held_share=0.3, held_correction=0
 MERGE = FIT._replace(epochs=8, rate=3e-4)
 
 
+def training_weights(play):
+    """What every decision of play counts in training, per part of the command: nothing where a rule had its say."""
+    weights = {part: mask.astype(np.float32) for part, mask in play.mask.items()}
+    for name in ('forward', 'side'):
+        weights['move'][vain_cells(name, play.cells.index[name])] = VAIN_WEIGHT
+    weights['move'][~play.mask['move']] = 0.0
+    return weights
+
+
 def train_toward(network, standardize, play, target, held, held_target, training, rng, log=print):
     """Trains the network to draw from target in the bots' decisions, for the parts that were the policy's, and to give
     held_target in people's, which are training.held_share of every batch."""
     held_rows = round(BATCH * training.held_share / (1.0 - training.held_share))
     steps = training.epochs * -(-len(play) // BATCH)
     optimizer = rl.Adam(network.parameters(), training.rate)
+    weights = training_weights(play)
     for epoch in range(training.epochs):
         order = rng.permutation(len(play))
         apart = held_apart = 0.0
@@ -774,7 +942,7 @@ def train_toward(network, standardize, play, target, held, held_target, training
             activations = network.forward(standardize(np.concatenate([play.features(part), held.features(people)])))
             logits = activations[-1]
             distance, gradient = distance_to(play.scale_logits(logits[:len(part)], part), target[part],
-                                             {name: mask[part].astype(np.float32) for name, mask in play.mask.items()})
+                                             {name: weight[part] for name, weight in weights.items()})
             gradient[:, :bt.OUTPUT_BUTTONS] *= play.scale[part][:, None]
             held_distance, held_gradient = distance_to(logits[len(part):], held_target[people], None)
             apart += distance
@@ -788,18 +956,21 @@ def train_toward(network, standardize, play, target, held, held_target, training
 
 
 def fit(network, standardize, play, rates, held, training, rng, log=print, teacher=None):
-    """Moves the network's chances in the bots' decisions to people's, and shows them before and after. teacher gives
+    """Moves the network's chances in the bots' decisions to people's, for training.parts of the command, and shows
+    them before and after. held are People in whose situations it stays, or their features. teacher gives
     the logits to start from and to hold in people's situations; without one they are the network's own. Those held
     are corrected as well, by the cells' means over people's decisions: a network that must stay where it was there
     stops short of people's chances in the bots' decisions, which it cannot tell from people's."""
     teacher = teacher or forward_with(network, standardize)
+    wanted = fewer_turns_back(rates, training.turn_back)
     before = play.values(teacher)
-    held = People(held)
+    held = held if isinstance(held, People) else People(held)
     held_target = held.values(teacher)
     if training.held_correction > 0.0:
-        held_target += training.held_correction * corrections(held_target, held, rates, training.limit,
-                                                              lambda line: log(f'people\'s situations, {line}'))
-    target = corrections(before, play, rates, training.limit, log)
+        held_target += training.held_correction * corrections(held_target, held, wanted, training.limit,
+                                                              lambda line: log(f'people\'s situations, {line}'),
+                                                              training.parts)
+    target = corrections(before, play, wanted, training.limit, log, training.parts)
     target += before
     train_toward(network, standardize, play, target, held, held_target, training, rng, log)
     del target
@@ -807,19 +978,23 @@ def fit(network, standardize, play, rates, held, training, rng, log=print, teach
 
 
 def held_people(paths, maps, rng, rows=HELD_ROWS, recordings=HELD_RECORDINGS):
-    """Features of people's decisions to hold the network by, those with an enemy in sight first."""
+    """People's decisions to hold the network by, those with an enemy in sight first."""
     files = open_recordings(paths, maps, recordings, rng)
     each = max(round(rows / len(files)), 1)
-    parts = []
+    parts, turns = [], []
     for file in files:
-        features = read_stretches(file, HELD_POOL * each, rng)['features']
-        parts.append(features[choose_rows(features, each, rng)])
-    return np.concatenate(parts)
+        samples = read_stretches(file, HELD_POOL * each, rng)
+        chosen = choose_rows(samples['features'], each, rng)
+        parts.append(samples['features'][chosen])
+        turns.append(last_turns(samples['features'], samples['episode'], samples['time'])[chosen])
+    return People(np.concatenate(parts), np.concatenate(turns))
 
 
-def fit_records(network, standardize, records, rates, humans, maps, training, rng, log=print):
-    """The fit after an iteration of learning from play, on at most PLAY_ROWS of its decisions."""
-    play = Play(records, choose_rows(records['features'], PLAY_ROWS, rng))
+def fit_records(network, standardize, records, key, rates, humans, maps, training, rng, log=print):
+    """The fit after an iteration of learning from play, on at most PLAY_ROWS of its decisions. records and key are
+    rl.read_rollouts'."""
+    play = Play(records, choose_rows(records['features'], PLAY_ROWS, rng),
+                last=last_turns(records['features'], key, records['time']))
     return fit(network, standardize, play, rates, held_people(humans, maps, rng), training, rng, log)
 
 
@@ -839,18 +1014,25 @@ def choose_rows(features, count, rng):
 
 
 def sample_rollouts(paths, count, rng, log=print):
-    """At most count decisions, as many from each file as it has or its share."""
+    """At most count decisions, as many from each file as it has or its share, and their last_turns."""
     paths = rl.expand_rollout_paths(paths)
     files = [file for file in map(rl.map_rollout, paths) if len(file)]
     if not files:
         raise ValueError('no rollout records')
-    parts = []
+    parts, turns = [], []
     for number, file in enumerate(files):
         share = (count - sum(map(len, parts))) // (len(files) - number)
-        parts.append(np.array(file[choose_rows(file['features'], share, rng)]))
+        rows = choose_rows(file['features'], share, rng)
+        # The file holds the bots' decisions side by side.
+        order = np.lexsort((file['time'], file['episode']))
+        last = np.empty(len(file), np.float32)
+        last[order] = last_turns(file['features'][:, :rl.GEOMETRY_OFFSET][order], file['episode'][order],
+                                 file['time'][order])
+        parts.append(np.array(file[rows]))
+        turns.append(last[rows])
     records = np.concatenate(parts)
     log(f'{len(records)} decisions of bots from {len(files)} file(s)')
-    return records
+    return records, np.concatenate(turns)
 
 
 def parse_groups(parser, args):
@@ -884,6 +1066,11 @@ def add_training_arguments(parser, defaults):
     parser.add_argument('--humans', nargs='+', required=True,
                         help='.bbtrain demos or directories of them, whose situations hold the network')
     parser.add_argument('--maps', nargs='+', help='maps whose demos count; all when not given')
+    parser.add_argument('--parts', choices=PARTS, default='all',
+                        help='what to move to people\'s chances: the view, the keys and buttons, or both; the rest is '
+                             'held where it was')
+    parser.add_argument('--turn-back', type=float, default=1.0,
+                        help='the share of people\'s quick turns back to ask for while nobody is in sight')
     parser.add_argument('--epochs', type=int, default=defaults.epochs)
     parser.add_argument('--rate', type=float, default=defaults.rate, help='learning rate, falling to 0')
     parser.add_argument('--limit', type=float, default=defaults.limit,
@@ -936,12 +1123,18 @@ def main(argv=None):
 
     training = None
     if args.command != 'show':
-        training = Training(args.epochs, args.rate, args.limit, args.held_share, args.held_correction)
+        training = Training(args.epochs, args.rate, args.limit, args.held_share, args.held_correction,
+                            PARTS[args.parts], args.turn_back)
         if training.epochs < 1 or not training.rate > 0.0 or not training.limit > 1.0 or not (
                 0.0 < training.held_share < 1.0) or not 0.0 <= training.held_correction <= 1.0:
             parser.error('--epochs and --rate must be positive, --limit above 1, --held-share between 0 and 1 and '
                          '--held-correction from 0 to 1')
-    rates = Rates.load(args.rates)
+        if not 0.0 < training.turn_back <= 1.0:
+            parser.error('--turn-back must be above 0 and at most 1')
+    try:
+        rates = Rates.load(args.rates)
+    except (OSError, ValueError) as problem:
+        parser.error(str(problem))
     network, standardize = bt.read_model(args.view if args.command == 'merge' else args.policy)
     teacher = None
     if args.command == 'merge':
@@ -958,7 +1151,8 @@ def main(argv=None):
             return logits
 
     rng = np.random.default_rng(args.seed)
-    play = Play(sample_rollouts(args.rollouts, args.rows, rng), ignore_offsets=args.ignore_offsets)
+    records, last = sample_rollouts(args.rollouts, args.rows, rng)
+    play = Play(records, ignore_offsets=args.ignore_offsets, last=last)
     if args.command == 'show':
         report([('policy', play.values(forward_with(network, standardize)))], play, rates)
         return 0

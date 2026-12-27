@@ -567,7 +567,8 @@ class FineTunerTest(unittest.TestCase):
                 [trainer.FEATURE_COUNT, 8, trainer.OUTPUT_COUNT], rng), standardize, rl.model_reference())
         chances = {name: np.full((rates.cell_count(name), len(channel.classes)), np.nan)
                    for name, channel in rates.CHANNELS.items()}
-        chances['yaw'][0] = [0.2, 0.6, 0.2]
+        speeds = rates.TURN_SPEEDS
+        chances['yaw'][0] = [0.2 / speeds] * speeds + [0.6] + [0.2 / speeds] * speeds
         rates.Rates(chances, {name: np.zeros((1, len(values)), np.int64) for name, values in chances.items()},
                     {'weights': np.ones(1), 'shares': np.full((1, 2), 0.5)}).save(folder / 'rates.npz')
         return [str(folder / 'r.bbroll'), '--policy', str(folder / 'p.bbmodel'), '--reference',
@@ -655,8 +656,8 @@ class FineTunerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             arguments = [*self.write_iteration(folder), '--epochs', '0']
-            text = self.run_main([*arguments, '--rates', str(folder / 'rates.npz'), '--rate-epochs', '60',
-                                  '--rate-rate', '1e-2', '--rate-limit', '100'], folder / 'n.bbmodel')
+            text = self.run_main([*arguments, '--rates', str(folder / 'rates.npz'), '--rate-epochs', '400',
+                                  '--rate-rate', '1e-2', '--rate-limit', '1000'], folder / 'n.bbmodel')
             for absent in ('style', 'value epoch', 'policy epoch', 'kl weight'):
                 self.assertNotIn(absent, text)
             self.assertFalse((folder / 's.npz').exists())
@@ -664,13 +665,72 @@ class FineTunerTest(unittest.TestCase):
             play = rates.Play(rl.read_rollout(folder / 'r.bbroll'))
             values = play.values(rates.forward_with(network, standardize))
             chances = rates.class_chances('yaw', values, play.cells.turns_right).mean(axis=0)
-            np.testing.assert_allclose(chances, [0.2, 0.6, 0.2], atol=0.05)
+            # From 1 in 37 for the rest. The people who hold the network look like these bots and keep it from 0.6.
+            rest = rates.YAW_REST
+            np.testing.assert_allclose([chances[:rest].sum(), chances[rest], chances[rest + 1:].sum()],
+                                       [0.2, 0.6, 0.2], atol=0.07)
 
             without_humans = arguments[:arguments.index('--humans')]
             for wrong in (arguments, [*without_humans, '--rates', str(folder / 'rates.npz')],
-                          [*arguments, '--rates', str(folder / 'rates.npz'), '--rate-limit', '1']):
+                          *([*arguments, '--rates', str(folder / 'rates.npz'), *wrong] for wrong in (
+                              ('--rate-limit', '1'), ('--rate-turn-back', '0'), ('--rate-turn-back', '1.1'),
+                              ('--rate-turn-back', 'nan')))):
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     rl.main([*wrong, '--output', str(folder / 'x.bbmodel')])
+            # A table of another version is refused in a word, before anything is read.
+            np.savez(folder / 'old.npz', version=np.int64(3), yaw_chance=np.zeros((70, 3)))
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit):
+                rl.main([*arguments, '--rates', str(folder / 'old.npz'), '--output', str(folder / 'x.bbmodel')])
+            self.assertIn('of version 3, not of version', errors.getvalue())
+
+    def test_the_fit_does_what_the_trainer_was_asked_for(self):
+        """The parts to move, the share of turns back and the turn before a rest all reach the fit: here bots turn left
+        for four decisions and rest for four, and the table wants them to turn back and to walk forward more often."""
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            arguments = self.write_iteration(folder)
+            records = rl.read_rollout(folder / 'r.bbroll')
+            turning = np.arange(len(records)) % 100 % 8 >= 4
+            # 360 degrees a second.
+            records['features'][:, trainer.PREVIOUS_ACTION_OFFSET + rates.PREVIOUS_YAW] = turning
+            (folder / 'r.bbroll').write_bytes(rollout_bytes(records))
+
+            quiet, rest = rates.QUIET, rates.YAW_REST
+            table = rates.Rates.load(folder / 'rates.npz')
+            table.chances['yaw'][:] = np.nan
+            shape = rates.CHANNELS['yaw'].shape
+            # The four turns make 45 degrees. Rests after them have cells of their own; that of other rests stays empty.
+            for state in (rates.TURNING[-1], rates.AFTER[-1]):
+                table.chances['yaw'][np.ravel_multi_index((quiet, state, 0), shape)] = [0.8, 0, 0, 0.1, 0, 0, 0.1]
+            table.chances['forward'][np.ravel_multi_index((quiet, 1, 0, 0), rates.CHANNELS['forward'].shape)] = [
+                0.05, 0.15, 0.8]
+            table.save(folder / 'rates.npz')
+
+            records, key = rl.read_rollouts([folder / 'r.bbroll'], log=lambda _: None)
+            play = rates.Play(records, last=rates.last_turns(records['features'], key, records['time']))
+            state = np.unravel_index(play.cells.index['yaw'], shape)[1]
+            rested, turned = state == rates.AFTER[-1], state == rates.TURNING[-1]
+            self.assertGreater(min(rested.sum(), turned.sum()), 200)
+
+            def chances(name):
+                """To turn back while turning and after a turn, and to walk forward."""
+                values = play.values(rates.forward_with(*trainer.read_model(folder / f'{name}.bbmodel')))
+                yaw = rates.class_chances('yaw', values, play.cells.turns_right)[:, :rest].sum(axis=1)
+                forward = rates.class_chances('forward', values, play.cells.turns_right)[:, 2]
+                return np.array([yaw[turned].mean(), yaw[rested].mean(), forward.mean()])
+
+            fitting = [*arguments, '--epochs', '0', '--rates', str(folder / 'rates.npz'), '--rate-epochs', '300',
+                       '--rate-rate', '1e-2', '--rate-limit', '1000']
+            # The people who hold the network look much like these bots, so it stops a little short of the table.
+            for name, options in (('all', ()), ('view', ('--rate-parts', 'view')), ('keys', ('--rate-parts', 'keys')),
+                                  ('fewer', ('--rate-turn-back', '0.25'))):
+                self.run_main([*fitting, *options], folder / f'{name}.bbmodel')
+            start = chances('p')  # half of the bins turn back, one of three keys walks on
+            np.testing.assert_allclose(start, [0.5, 0.5, 0.33], atol=0.05)
+            for name, wanted in (('all', [0.8, 0.8, 0.8]), ('view', [0.8, 0.8, start[2]]),
+                                 ('keys', [*start[:2], 0.8]), ('fewer', [0.2, 0.2, 0.8])):
+                np.testing.assert_allclose(chances(name), wanted, atol=0.08, err_msg=name)
 
     def test_rates_are_held_on_the_maps_asked_for(self):
         with tempfile.TemporaryDirectory() as directory:

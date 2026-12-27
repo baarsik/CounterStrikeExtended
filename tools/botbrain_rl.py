@@ -803,6 +803,12 @@ def main(argv=None):
     parser.add_argument('--rate-rate', type=float, default=2e-4, help='learning rate of the rate epochs')
     parser.add_argument('--rate-limit', type=float, default=6.0,
                         help='factor by which the odds of a change against going on may move in an iteration')
+    parser.add_argument('--rate-parts', choices=('all', 'view', 'keys'), default='all',
+                        help='what the rate epochs move to people\'s chances; the rest stays as the policy epochs '
+                             'left it')
+    parser.add_argument('--rate-turn-back', type=float, default=1.0,
+                        help='the share of people\'s quick turns back that the rate epochs ask for while nobody is in '
+                             'sight')
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if np is None:
@@ -818,6 +824,8 @@ def main(argv=None):
         parser.error('--rates needs --humans, whose situations hold the policy')
     if args.rates and (args.rate_epochs < 1 or not args.rate_rate > 0.0 or not args.rate_limit > 1.0):
         parser.error('--rate-epochs and --rate-rate must be positive and --rate-limit above 1')
+    if not 0.0 < args.rate_turn_back <= 1.0:
+        parser.error('--rate-turn-back must be above 0 and at most 1')
     if args.epochs < 1 and not args.rates:
         parser.error('--epochs 0 leaves nothing to train without --rates')
 
@@ -825,7 +833,10 @@ def main(argv=None):
     fitter = rates = None
     if args.rates:
         import botbrain_rates as fitter  # It imports this module.
-        rates = fitter.Rates.load(args.rates)
+        try:
+            rates = fitter.Rates.load(args.rates)
+        except (OSError, ValueError) as problem:
+            parser.error(str(problem))
     started = time.time()
     records, key = read_rollouts(expand_rollout_paths(args.inputs))
     describe_play(records, key, print)
@@ -850,9 +861,10 @@ def main(argv=None):
         kl_weight = train_iteration(records, key, policy, standardize, reference, reference_standardize, value,
                                     kl_weight, args, rewards=rewards)
     if rates is not None:
-        training = fitter.FIT._replace(epochs=args.rate_epochs, rate=args.rate_rate, limit=args.rate_limit)
+        training = fitter.FIT._replace(epochs=args.rate_epochs, rate=args.rate_rate, limit=args.rate_limit,
+                                       parts=fitter.PARTS[args.rate_parts], turn_back=args.rate_turn_back)
         fit_started = time.time()
-        fitter.fit_records(policy, standardize, records, rates, args.humans, args.human_maps, training,
+        fitter.fit_records(policy, standardize, records, key, rates, args.humans, args.human_maps, training,
                            np.random.default_rng(args.seed + 2), print)
         print(f'rates fitted in {time.time() - fit_started:.0f} s')
     bt.write_model(args.output, policy, standardize, model_reference())
