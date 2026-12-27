@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -256,6 +257,257 @@ class FineTunerTest(unittest.TestCase):
             bot_rows = rl.style_rows(records['features'], key, records['time'].astype(np.float64), 1.0)
             self.assertGreater(rl.area_under_curve(style.logits(human_rows), style.logits(bot_rows)), 0.9)
 
+    def key_play(self, forward, side=0, degrees=0.0, times=None):
+        """Features and times of one run with these keys and turns, in degrees since the decision before."""
+        previous = trainer.PREVIOUS_ACTION_OFFSET
+        time = np.arange(len(forward)) / 20.0 if times is None else np.asarray(times, np.float64)
+        features = np.zeros((len(forward), trainer.FEATURE_COUNT), np.float32)
+        features[:, previous] = 1.0
+        features[:, previous + 4] = forward
+        features[:, previous + 5] = side
+        # A turn rate of 1 is 360 degrees a second, as RateScale in src/botbrain/features.cpp.
+        features[1:, previous + 2] = (np.zeros(len(forward)) + degrees)[1:] / np.diff(time) / 360.0
+        return features, time
+
+    def counted(self, features, time, key=None):
+        """How often each kind happened in the last 0.5 and 2 s of every decision."""
+        key = np.zeros(len(time), np.uint64) if key is None else key
+        rows = rl.style_rows(features, key, time, 0.0, counts=True)
+        self.assertEqual(rows.shape[1], rl.style_width(0.0, counts=True))
+        self.assertEqual(rows.dtype, np.float32)
+        kinds = len(rl.COUNT_KINDS)
+        first = len(rl.STYLE_FEATURES)
+        windows = [rows[:, first + kinds * index:first + kinds * (index + 1)] * length
+                   for index, length in enumerate(rl.COUNT_WINDOWS)]
+        return [{kind: window[:, index] for index, kind in enumerate(rl.COUNT_KINDS)} for window in windows]
+
+    def test_counts_tell_letting_go_pressing_again_and_turning_round(self):
+        # Let go at 1 s and pressed again 0.1 s later; let go at 1.5 s and,
+        # 0.2 s later, back; let go at 2 s for longer than counts as an answer.
+        count = 60
+        forward = np.ones(count)
+        forward[20:22] = 0
+        forward[30:34] = 0
+        forward[34:40] = -1
+        forward[40:52] = 0
+        short, long = self.counted(*self.key_play(forward))
+        for kind, rows in (('forward let go', (20, 30, 40)), ('forward again', (22,)), ('forward turned round', (34,))):
+            happened = np.isin(np.arange(count), rows).cumsum()
+            np.testing.assert_allclose(long[kind][:40], happened[:40], atol=1e-5)
+            # The last 0.5 s are the last 10 decisions.
+            np.testing.assert_allclose(short[kind][10:], (happened[10:] - happened[:-10]), atol=1e-5)
+        for kind in ('view turned back', 'side let go', 'side again', 'side turned round'):
+            self.assertFalse(long[kind].any())
+        side = self.counted(*self.key_play(np.zeros(count), side=forward))[1]
+        np.testing.assert_allclose(side['side again'], long['forward again'])
+        np.testing.assert_allclose(side['side turned round'], long['forward turned round'])
+
+    def test_counts_tell_a_view_that_turns_back_from_a_hand_at_rest(self):
+        count = 60
+        turns = np.zeros(count)
+        turns[10:14] = 3.0
+        turns[14:18] = -3.0
+        turns[20:22] = 3.0
+        turns[40:42] = -3.0  # long after: no answer
+        turns[45:55] = np.tile([0.2, -0.2], 5)
+        _, long = self.counted(*self.key_play(np.zeros(count), degrees=turns))
+        # The first swing back leaves the last 2 s, 40 decisions, at the 54th.
+        np.testing.assert_allclose(long['view turned back'][:54], np.isin(np.arange(54), (14, 20)).cumsum(), atol=1e-5)
+
+    def test_counts_stay_within_a_life_and_wait_for_whole_windows(self):
+        count = 80
+        forward = np.ones(count)
+        forward[38:40] = 0  # let go as one life ends; the next begins with it pressed
+        features, time = self.key_play(forward)
+        key = np.repeat(np.array([0, 1], np.uint64), count // 2)
+        time[count // 2:] -= time[count // 2]
+        long = self.counted(features, time, key)[1]
+        self.assertFalse(long['forward again'].any())
+        self.assertFalse(long['forward let go'][count // 2:].any())
+        rows = rl.style_rows(features, key, time, 0.0, counts=True)
+        np.testing.assert_array_equal(rows[:, -1] >= 1.0, time >= rl.COUNT_HISTORY)
+        # A decision that follows none has no keys: pressing one then is no change, nor is a gap in the recording.
+        features[count // 2:, trainer.PREVIOUS_ACTION_OFFSET + 4] = np.r_[0, np.ones(count // 2 - 1)]
+        features[count // 2, trainer.PREVIOUS_ACTION_OFFSET] = 0.0
+        time[60:] += 1.0
+        long = self.counted(features, time, key)[1]
+        self.assertFalse(any(values[count // 2:].any() for values in long.values()))
+
+    def test_counts_skip_decisions_that_do_not_know_the_one_before(self):
+        # Demos hold no keys and no turn for such a decision, though the player kept both.
+        count = 60
+        forward = np.ones(count)
+        forward[25] = 0
+        turns = np.full(count, 3.0)
+        turns[25] = 0.0
+        features, time = self.key_play(forward, side=-forward, degrees=turns)
+        self.assertEqual(self.counted(features, time)[1]['forward again'][25:50].max(), 1.0)
+        features[25, trainer.PREVIOUS_ACTION_OFFSET] = 0.0
+        self.assertFalse(any(values.any() for values in self.counted(features, time)[1].values()))
+        # A key let go or turned round meanwhile counts at the next decision that knows.
+        features[26:, trainer.PREVIOUS_ACTION_OFFSET + 4] = 0.0
+        features[26:, trainer.PREVIOUS_ACTION_OFFSET + 5] = 1.0
+        long = self.counted(features, time)[1]
+        for kind in ('forward let go', 'side turned round'):
+            np.testing.assert_allclose(long[kind][:50], np.arange(50) >= 26, atol=1e-5)
+
+    def test_counts_of_a_stretch_that_starts_within_a_held_key_and_a_turn(self):
+        # The run before turns on after its last look and holds the other key; none of it is this stretch's.
+        before = 30
+        count = before + 30
+        forward = np.r_[-np.ones(before), 1, np.zeros(count - before - 1)]
+        turns = np.r_[np.full(before, -3.0), np.full(count - before, 3.0)]
+        time = np.r_[np.arange(before) / 20.0, 100.0 + np.arange(count - before) / 20.0]
+        time[before - 1] = time[before - 2] + 0.09
+        features, time = self.key_play(forward, degrees=turns, times=time)
+        features[before, trainer.PREVIOUS_ACTION_OFFSET + 2] = 3.0 * 20.0 / 360.0
+        long = self.counted(features, time, np.repeat(np.array([0, 1], np.uint64), (before, count - before)))[1]
+        # Its first decision knows the key held, so letting go at the second counts; the turn goes on.
+        np.testing.assert_allclose(long['forward let go'], np.arange(count) > before, atol=1e-5)
+        for kind in ('view turned back', 'forward again', 'forward turned round'):
+            self.assertFalse(long[kind].any(), kind)
+
+    def test_counts_of_a_judged_decision_do_not_depend_on_where_its_stretch_starts(self):
+        # At this interval every decision is a look, and an answer to a key held 2.54 s ago still counts.
+        rng = np.random.default_rng(24)
+        count = 1500
+        keys = np.repeat(rng.integers(-1, 2, count), rng.integers(1, 10, count))[:count]
+        features, time = self.key_play(keys, side=np.roll(keys, 7), times=np.arange(count) * 0.0553)
+        whole = rl.style_rows(features, np.zeros(count), time, 0.0, counts=True)
+        judged = 0
+        for begin in range(100, count - 60, 7):
+            part = slice(begin, begin + 60)
+            rows = rl.style_rows(features[part], np.zeros(60), time[part], 0.0, counts=True)
+            known = rows[:, -1] >= 1.0
+            judged += known.sum()
+            np.testing.assert_allclose(rows[known], whole[part][known], atol=1e-6)
+        self.assertGreater(judged, 1000)
+        # The view needs one look more: what it turned by a stretch's first look is not known.
+        turns = np.zeros(120)
+        turns[40] = 3.0
+        turns[50] = -3.0
+        features, time = self.key_play(np.zeros(120), degrees=turns, times=np.arange(120) * 0.0553)
+        whole = rl.style_rows(features, np.zeros(120), time, 0.0, counts=True)
+        rows = rl.style_rows(features[40:], np.zeros(80), time[40:], 0.0, counts=True)
+        self.assertEqual(whole[86, -1 - len(rl.COUNT_KINDS)], 0.5)
+        np.testing.assert_allclose(rows[rows[:, -1] >= 1.0], whole[40:][rows[:, -1] >= 1.0], atol=1e-6)
+
+    def test_people_come_in_the_number_asked_for_with_whole_windows(self):
+        """However often a demo holds a decision, and with recordings that break off."""
+        previous = trainer.PREVIOUS_ACTION_OFFSET
+        count = 8000
+        for interval in (1.0 / 32.0, 0.044, 0.0625):
+            humans = np.zeros(count, trainer.sample_dtype(trainer.FEATURE_COUNT))
+            humans['time'] = np.arange(count) * interval
+            humans['features'][:, previous] = 1.0
+            with tempfile.TemporaryDirectory() as directory:
+                Path(directory, 'h.bbtrain').write_bytes(training_bytes(humans))
+                rows = rl.human_style_rows([directory], ['room'], 2000, np.random.default_rng(25), counts=True)
+            self.assertEqual(len(rows), 2000, interval)
+            self.assertGreaterEqual(rows[:, -1].min(), 1.0)
+
+        # Forward let go and pressed again each second: 60 a minute, though every fifth second a new run starts.
+        humans = np.zeros(count, trainer.sample_dtype(trainer.FEATURE_COUNT))
+        second = np.arange(count) // 20
+        humans['time'] = np.arange(count) / 20.0 + second // 5
+        humans['features'][:, previous] = 1.0
+        humans['features'][:, previous + 4] = np.arange(count) % 20 >= 4
+        records = np.zeros(400, rl.rollout_dtype())
+        records['features'][:, previous] = 1.0
+        records['time'] = np.arange(400) / 32.0
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'h.bbtrain').write_bytes(training_bytes(humans))
+            args = types.SimpleNamespace(humans=[directory], human_maps=['room'], style_samples=2000,
+                                         style_hidden=[4], style_epochs=1, batch=256, style_rate=1e-3,
+                                         style_clip=4.0, style_weight=1.0, style_counts=True)
+            lines = []
+            rl.style_rewards(None, records, np.zeros(400, np.uint64), args, np.random.default_rng(26), lines.append)
+        self.assertAlmostEqual(float(re.search(r'forward again 0\.0 ([\d.]+)', lines[0])[1]), 60.0, delta=2.0)
+
+    def test_counts_do_not_tell_how_often_decisions_were_recorded(self):
+        """The same play held every 1/32 s and every 0.044 s has the same counts, unlike its decisions."""
+        rng = np.random.default_rng(21)
+        seconds = 4000.0
+        found = []
+        changes = np.cumsum(rng.exponential(0.25, 40000))
+        keys = rng.integers(-1, 2, len(changes) + 1)
+        fine = np.arange(0.0, seconds, 0.002)
+        # A hand that turns one way for a twentieth of a second or so.
+        shake = np.cumsum(np.convolve(rng.standard_normal(len(fine)), np.exp(-np.arange(200) / 25.0), 'same') * 0.1)
+        for interval in (1.0 / 32.0, 0.044):
+            time = np.arange(0.0, seconds, interval) + rng.uniform(0.0, 0.004, int(np.ceil(seconds / interval)))
+            forward = keys[np.searchsorted(changes, time)]
+            angle = np.interp(time, fine, shake)
+            features, time = self.key_play(forward, degrees=np.diff(angle, prepend=angle[0]), times=time)
+            whole = time >= rl.COUNT_HISTORY
+            long = self.counted(features, time)[1]
+            turn = np.sign(features[:, trainer.PREVIOUS_ACTION_OFFSET + 2])
+            found.append((*(long[kind][whole].mean() for kind in rl.COUNT_KINDS[:4]),
+                          (turn[1:] * turn[:-1] < 0).sum() / seconds))
+        looked, decided = np.array(found)[:, :4], np.array(found)[:, 4]
+        np.testing.assert_allclose(looked[0, 1:], looked[1, 1:], rtol=0.02)
+        np.testing.assert_allclose(looked[0, 0], looked[1, 0], rtol=0.08)
+        self.assertGreater(decided[0], 1.2 * decided[1])
+
+    def test_the_view_is_looked_at_on_the_tick_however_often_decisions_were_recorded(self):
+        # A hand that sways at 9 degrees a second turns 0.45 between looks and rests, at 12 it turns 0.6 and turns
+        # back each time; between uneven looks at the decisions themselves the slower one would turn back as well.
+        half_period = 0.35
+        for interval in (1.0 / 32.0, 0.044, 0.05):
+            time = np.arange(0.0, 400.0, interval)
+            # Demos hold their time in 32 bits, which puts many of these decisions just before the tick.
+            path = np.abs((time / half_period) % 2.0 - 1.0) * half_period
+            for speed, turns_back in ((9.0, 0.0), (12.0, 60.0 / half_period)):
+                features, _ = self.key_play(np.zeros(len(time)), degrees=speed * np.diff(path, prepend=path[0]),
+                                            times=time)
+                stored = (time + 500.0).astype(np.float32).astype(np.float64)
+                long = self.counted(features, stored)[1]['view turned back']
+                a_minute = 30.0 * long[time >= rl.COUNT_HISTORY].mean()
+                np.testing.assert_allclose(a_minute, turns_back, rtol=0.02, atol=0.1, err_msg=f'{interval} {speed}')
+
+    def test_counts_change_neither_the_other_windows_nor_the_stretches_read_without_them(self):
+        self.assertEqual([rl.style_history(5.0, True), rl.style_history(2.0, True), rl.style_history(2.0, False)],
+                         [5.0, rl.COUNT_HISTORY, 2.0])
+        humans = np.zeros(4000, trainer.sample_dtype(trainer.FEATURE_COUNT))
+        humans['time'] = np.arange(4000) * 0.044
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'h.bbtrain').write_bytes(training_bytes(humans))
+            for counts, chunk in ((False, rl.HUMAN_CHUNK), (True, rl.COUNT_HUMAN_CHUNK)):
+                with mock.patch.object(rl, 'style_rows', wraps=rl.style_rows) as rows:
+                    rl.human_style_rows([directory], ['room'], 500, np.random.default_rng(27), 2.0, counts=counts)
+                self.assertEqual({len(call.args[0]) for call in rows.call_args_list}, {chunk})
+
+    def test_counts_teach_bots_not_to_let_go_and_press_again(self):
+        # Both hold forward as much of the time; bots let it go often and
+        # briefly, players seldom and for longer.
+        rng = np.random.default_rng(22)
+        count = 6000
+        previous = trainer.PREVIOUS_ACTION_OFFSET
+
+        def held(length, off):
+            return ((np.arange(count) + rng.integers(0, length)) % length >= off).astype(np.float16)
+
+        humans = np.zeros(count, trainer.sample_dtype(trainer.FEATURE_COUNT))
+        humans['features'][:, previous] = 1.0
+        humans['features'][:, previous + 4] = held(100, 20)
+        humans['time'] = np.arange(count) * 0.044
+        records = np.zeros(count, rl.rollout_dtype())
+        records['features'][:, previous] = 1.0
+        records['features'][:, previous + 4] = held(1000, 200)
+        records['features'][3000:, previous + 4] = held(20, 4)[3000:]
+        records['time'] = np.arange(count) / 32.0
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'h.bbtrain').write_bytes(training_bytes(humans))
+            args = types.SimpleNamespace(humans=[directory], human_maps=['room'], style_samples=4000,
+                                         style_hidden=[16], style_epochs=10, batch=256, style_rate=1e-2,
+                                         style_clip=4.0, style_weight=1.0, style_counts=True)
+            lines = []
+            key = np.zeros(count, np.uint64)
+            _, paid = rl.style_rewards(None, records, key, args, rng, log=lines.append)
+        self.assertFalse(paid[records['time'] < rl.COUNT_HISTORY].any())
+        self.assertGreater(paid[200:2900].mean(), paid[3200:].mean() + 1.0)
+        self.assertTrue(any('forward again' in line for line in lines))
+
     def test_iteration_writes_a_model_and_keeps_its_state(self):
         rng = np.random.default_rng(5)
         records = random_records(rng, 64)
@@ -363,6 +615,25 @@ class FineTunerTest(unittest.TestCase):
                 self.assertEqual(sorted(first.files), sorted(direct.files))
                 for name in first.files:
                     np.testing.assert_array_equal(first[name], direct[name])
+
+    def test_an_iteration_with_counts_keeps_their_discriminator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            arguments = self.write_iteration(folder)
+            samples = rule_samples_with_speed(np.random.default_rng(23), 600, 0.0)
+            samples['time'] = np.arange(600) * 0.044
+            (folder / 'h.bbtrain').write_bytes(training_bytes(samples))
+            for _ in range(2):
+                text = self.run_main([*arguments, '--style-counts'], folder / 'n.bbmodel')
+                self.assertIn('style: changes a minute', text)
+                self.assertNotIn('starting a new one', text)
+            _, _, style = rl.load_state(folder / 's.npz')
+            self.assertEqual(style.network.weights[0].shape[1], rl.style_width(0.0, counts=True))
+            humans = arguments.index('--humans')
+            for wrong in ([*arguments, '--style-counts', '--style-visible'],
+                          [*arguments[:humans], *arguments[humans + 2:], '--style-counts']):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    rl.main([*wrong, '--output', str(folder / 'x.bbmodel')])
 
     def test_rates_follow_the_policy_epochs_and_leave_their_kl_alone(self):
         with tempfile.TemporaryDirectory() as directory:

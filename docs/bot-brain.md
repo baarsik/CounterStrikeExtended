@@ -3408,6 +3408,47 @@ rather than 0.686 by movement alone, while the
 fine-tuned team still won 73 of 102 rounds and 434 of 629 kills against the
 demo policy on de_dust2.
 
+A single decision does not show a bot that stops and goes again. With
+`--style-counts` (off by default) the discriminator also sees how often in the
+last 0.5 and 2 s the view turned back and the forward and side keys were let
+go, pressed again within half a second, and turned round. Demos hold a decision
+every 0.044 s and bots make one every 0.031 s, which alone gives bots a quarter
+more turns back, so both are looked at every 0.05 s. The same play held at the
+other's interval is then told apart with an AUC of 0.52, where counts of every
+decision gave 0.65. Decisions with less than 2.55 s of play before them, 6 % of
+the bots', are paid nothing.
+
+Whether the counts help depends on the policy. They were first measured on the
+39th iteration of a run without `--rates`, whose bots pressed forward again 16
+to 17 times a minute and players 10 to 11, with the trainer's defaults and
+`--style-epochs 3`, against about 100 held-out recordings of professionals and
+35 of public servers:
+
+| The discriminator sees | AUC | Letting go of forward, pressed again within 0.5 s | Pressing it again |
+| --- | --- | --- | --- |
+| One decision | 0.778 | -0.025 to +0.01 | -0.035 to +0.02 |
+| With `--style-counts` | 0.803 | -0.06 to -0.09 | -0.05 to -0.10 |
+| With `--style-seconds 2` | 0.875 | +0.02 to +0.04 | -0.04 to -0.06 |
+
+The last two columns are what the style reward adds to a decision's advantage
+over the other choice, in standard deviations of the whole advantage, with no
+enemy in sight, over seeds and sets of games. A single decision pays about
+nothing for either; the counts charge for both. The means of `--style-seconds`
+tell more, mostly from crouching and jumping, but pay bots for letting go. The
+counts hardly changed what turning the view back was paid.
+
+A policy whose chances to start and stop were fitted with `--rates` has little
+left to learn from them. After 3 and 10 iterations of such a run bots pressed
+forward again 10.5 to 10.7 times a minute, players 10; the counts raised the AUC
+by only 0.012 and 0.015, and paid bots for pressing it again (+0.015 to
++0.08) instead of charging them. Those bots did turn the view back more often,
+44 to 46 times a minute against 32 (professionals) and 39 (public servers), but
+the counts charged only 0.01 to 0.02 for it where a single decision paid 0.01. So
+measure on rollouts of the policy at hand first, with several seeds, and use the
+counts only if its keys change clearly more often than players' and pressing
+again is then clearly charged. The trainer logs the changes a minute of both. No policy has been trained with the counts yet. By estimate they
+take a few seconds and 0.5 GB more an iteration.
+
 `tools/botbrain_rl_loop.py` runs the iterations by self-play: it starts
 `--servers` dedicated servers (16) on a copy of a server directory, at
 `--timescale` (2) with `sys_ticrate` raised to keep the game's 10 ms frames,

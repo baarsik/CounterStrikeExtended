@@ -113,6 +113,23 @@ HISTORY_SHORT_SHARE = 4                # the short window is a quarter of the lo
 MAX_RUN_GAP = 0.25                     # seconds without a decision that end a run of play
 MIN_CHANGE_STEP = 1.0 / 64.0           # seconds; bounds a change per second across decisions logged close
 HUMAN_CHUNK = 96                       # demo decisions read at a time: 4 to 6 s of play
+# With --style-counts, how often in the last seconds the view turned back and
+# the forward and side keys were let go, pressed again and turned round.
+# Demos hold a decision every 0.044 s and bots make one every 0.031 s: seen at
+# every decision, bots turned their view back 90 times a minute, but 73 in the
+# same play as a demo would hold it, and a discriminator told the two apart
+# (AUC 0.65). So both are looked at every COUNT_LOOK seconds, by one clock.
+COUNT_LOOK = 1.0 / 20.0                # seconds; as often as nearly all demos hold a decision
+COUNT_TICK_SLACK = 0.01                # of COUNT_LOOK: above the rounding of times that demos store in 32 bits
+COUNT_WINDOWS = (0.5, 2.0)             # seconds before a decision
+COUNT_ANSWER = 0.5                     # seconds at rest after which a change back answers nothing
+STYLE_RATE_SCALE = 360.0               # degrees a second for a turn rate of 1 in the features
+COUNT_TURN = 0.5                       # degrees between looks; less is no turn, but a hand at rest
+COUNT_KINDS = ('view turned back', 'forward let go', 'forward again', 'forward turned round', 'side let go',
+               'side again', 'side turned round')
+# The first change in the longest window may answer a key let go this long before it, and a turn takes two looks.
+COUNT_HISTORY = COUNT_WINDOWS[-1] + COUNT_ANSWER + COUNT_LOOK
+COUNT_HUMAN_CHUNK = 192                # demo decisions read at a time with counts: 6 to 12 s of play
 
 
 def rollout_dtype():
@@ -424,13 +441,72 @@ def style_columns(visible):
     return (STYLE_VISIBLE_FEATURES, HISTORY_VISIBLE_COLUMNS) if visible else (STYLE_FEATURES, HISTORY_COLUMNS)
 
 
-def style_width(seconds, visible=False):
+def style_width(seconds, visible=False, counts=False):
     current, history = style_columns(visible)
     changes = HISTORY_CHANGES if visible else 0
-    return len(current) + len(style_windows(seconds)) * (len(history) + len(HISTORY_TURNS) + changes + 1)
+    return (len(current) + len(style_windows(seconds)) * (len(history) + len(HISTORY_TURNS) + changes + 1)
+            + (len(COUNT_WINDOWS) * len(COUNT_KINDS) + 1 if counts else 0))
 
 
-def style_rows(features, key, time, seconds, visible=False):
+def style_history(seconds, counts):
+    """The seconds of play before a decision that the discriminator needs to judge it."""
+    return max(seconds, COUNT_HISTORY if counts else 0.0)
+
+
+def window_starts(clock, start, length):
+    """The first decision of each one's last length seconds within its run."""
+    return np.maximum(np.searchsorted(clock, clock - length, side='right'), start)
+
+
+def answers(state, time, first):
+    """Which looks at a state of -1, 0 or 1 find it let go, back at what it was before a rest of at most COUNT_ANSWER
+    seconds, and turned round, straight or after such a rest. first is each look's first of its run."""
+    count = len(state)
+    index = np.arange(count)
+    # The last look before this one that found it held, before the run where there is none.
+    held = np.concatenate([[-1], np.maximum.accumulate(np.where(state != 0, index, -1))])[:count]
+    known = held >= first
+    before = np.where(known, state[held], 0)
+    rest = time - time[np.minimum(held + 1, count - 1)]
+    begins = known & (state != 0) & (rest <= COUNT_ANSWER)
+    let_go = known & (state == 0) & (held == index - 1)
+    return let_go, begins & (state == before) & (held < index - 1), begins & (state != before)
+
+
+def change_counts(features, time, start, clock):
+    """For each of COUNT_WINDOWS, how often a second each of COUNT_KINDS happened before each decision, the keys and
+    turning being those chosen. start and clock are style_rows'."""
+    count = len(time)
+    index = np.arange(count)
+    elapsed = time - time[start]
+    look = np.floor(elapsed / COUNT_LOOK + COUNT_TICK_SLACK)
+    previous = bt.PREVIOUS_ACTION_OFFSET
+    # A decision that does not know the one before holds no keys and no turn, whatever the player did: the first of a
+    # life, and in demos one after a long interval or a very fast turn (up to once a minute). It is no look.
+    looks = (index == start) | np.concatenate([[True], look[1:] != look[:-1]])
+    seen = np.flatnonzero(looks & (features[:, previous] > 0))
+    first = np.searchsorted(seen, start[seen])
+
+    # A decision's features hold the turn rate since the one before it, so the view's angle is known between them too.
+    rate = features[:, previous + PREVIOUS_STYLE[0]].astype(np.float64) * STYLE_RATE_SCALE
+    step = np.diff(time, prepend=time[:1])
+    step[index == start] = 0.0
+    angle = np.cumsum(rate * step)[seen] - rate[seen] * (elapsed[seen] - look[seen] * COUNT_LOOK)
+    turned = np.diff(angle, prepend=angle[:1])
+    turned[first == np.arange(len(seen))] = 0.0  # a run's first look has none before it to turn from
+    states = [np.where(np.abs(turned) < COUNT_TURN, 0, np.sign(turned))]
+    states += [np.sign(features[seen, previous + column]) for column in PREVIOUS_STYLE[2:4]]
+
+    happened = np.zeros((count + 1, len(COUNT_KINDS)), np.int32)
+    view, *keys = (answers(state.astype(np.int8), time[seen], first) for state in states)
+    for kind, found in enumerate((view[2], *keys[0], *keys[1])):
+        happened[seen + 1, kind] = found
+    totals = np.cumsum(happened, axis=0, dtype=np.int32)
+    return [(totals[index + 1] - totals[window_starts(clock, start, length)]).astype(np.float32) / np.float32(length)
+            for length in COUNT_WINDOWS]
+
+
+def style_rows(features, key, time, seconds, visible=False, counts=False):
     """The discriminator's inputs for decisions in episode order: their
     STYLE_FEATURES, then for each window the means of HISTORY_COLUMNS and of
     the turn rates' size over the decisions of the last so many seconds of
@@ -438,10 +514,12 @@ def style_rows(features, key, time, seconds, visible=False):
     ends with the episode or a gap of more than MAX_RUN_GAP seconds. Windows
     go by time, not decisions: demos record a decision every 0.04 to 0.06 s,
     bots decide every 1/32 s. Seeing only what a spectator does (visible),
-    the columns leave the keys out and the history adds HISTORY_CHANGES."""
+    the columns leave the keys out and the history adds HISTORY_CHANGES.
+    With counts, change_counts follow. The last column of any history is the
+    share of the longest that the run covers."""
     current, columns = style_columns(visible)
     rows = [np.asarray(features[:, current], np.float32)]
-    if seconds <= 0.0:
+    if seconds <= 0.0 and not counts:
         return rows[0]
 
     count = len(features)
@@ -453,8 +531,20 @@ def style_rows(features, key, time, seconds, visible=False):
     start = np.maximum.accumulate(np.where(run_break, position, 0))
     # One increasing clock across runs, each run far from the next.
     elapsed = time - time[start]
-    clock = np.cumsum(run_break) * (elapsed.max() + 2.0 * seconds + 1.0) + elapsed
-    history = np.asarray(features[:, columns], np.float64)
+    clock = np.cumsum(run_break) * (elapsed.max() + 2.0 * style_history(seconds, counts) + 1.0) + elapsed
+    if seconds > 0.0:
+        rows += window_means(features[:, columns], time, seconds, visible, run_break, start, clock)
+    if counts:
+        rows += change_counts(features, time, start, clock)
+        rows.append(np.minimum(elapsed / style_history(seconds, counts), 1.0)[:, None].astype(np.float32))
+    return np.concatenate(rows, axis=1)
+
+
+def window_means(history, time, seconds, visible, run_break, start, clock):
+    """The means and the covered share of style_rows for each window."""
+    position = np.arange(len(time))
+    elapsed = time - time[start]
+    history = np.asarray(history, np.float64)
     parts = [history, np.abs(history[:, HISTORY_TURNS])]
     if visible:
         motion = history[:, [0, 1, 3]]
@@ -465,21 +555,24 @@ def style_rows(features, key, time, seconds, visible=False):
         parts.append(change)
     history = np.concatenate(parts, axis=1)
     totals = np.concatenate([np.zeros((1, history.shape[1])), np.cumsum(history, axis=0)])
+    rows = []
     for length in style_windows(seconds):
-        low = np.maximum(np.searchsorted(clock, clock - length, side='right'), start)
+        low = window_starts(clock, start, length)
         filled = (position - low + 1).astype(np.float64)
         means = (totals[position + 1] - totals[low]) / filled[:, None]
         covered = np.minimum(elapsed / length, 1.0)
         rows += [means.astype(np.float32), covered[:, None].astype(np.float32)]
-    return np.concatenate(rows, axis=1)
+    return rows
 
 
-def human_style_rows(paths, maps, count, rng, seconds=0.0, visible=False, weights=None):
+def human_style_rows(paths, maps, count, rng, seconds=0.0, visible=False, weights=None, counts=False):
     """Discriminator inputs (style_rows) of count decisions drawn evenly from
     the demos of the given maps (all maps when none are given). With weights,
     one for each path, as many come from each as its weight says, however
     many decisions it holds. With a history, each drawn decision comes with
     the play before it."""
+    history = style_history(seconds, counts)
+    chunk = COUNT_HUMAN_CHUNK if counts else HUMAN_CHUNK
     files, shares = [], []
     for paths_of, weight in zip([[path] for path in paths] if weights else [paths], weights or [1.0]):
         found = [bt.TrainingFile(path) for path in bt.expand_paths(paths_of)]
@@ -495,24 +588,24 @@ def human_style_rows(paths, maps, count, rng, seconds=0.0, visible=False, weight
     for file, drawn in zip(files, draws):
         if not drawn:
             continue
-        if seconds <= 0.0:
+        if history <= 0.0:
             index = np.sort(rng.integers(0, file.count, drawn))
             parts.append(style_rows(file.samples['features'][index], None, None, 0.0, visible))
             continue
 
-        # Stretches of HUMAN_CHUNK decisions; those at least a window after a
+        # Stretches of chunk decisions; those at least a window after a
         # stretch's start are drawn, with the play before them as history.
-        chunks = max(-(-drawn // (HUMAN_CHUNK // 2)), 1)
-        starts = np.sort(rng.integers(0, max(file.count - HUMAN_CHUNK, 0) + 1, chunks))
+        chunks = max(-(-drawn // (chunk // 2)), 1)
+        starts = np.sort(rng.integers(0, max(file.count - chunk, 0) + 1, chunks))
         for begin in starts:
-            samples = file.samples[begin:begin + HUMAN_CHUNK]
+            samples = file.samples[begin:begin + chunk]
             time = samples['time'].astype(np.float64)
-            rows = style_rows(samples['features'], samples['episode'], time, seconds, visible)
-            parts.append(rows[time >= time[0] + seconds])
+            rows = style_rows(samples['features'], samples['episode'], time, seconds, visible, counts)
+            parts.append(rows[time >= time[0] + history])
     rows = np.concatenate(parts)
     if not len(rows):
         raise ValueError('no demo play long enough for the style history')
-    return rows[rng.permutation(len(rows))[:count]] if seconds > 0.0 else rows
+    return rows[rng.permutation(len(rows))[:count]] if history > 0.0 else rows
 
 
 def style_rewards(style, records, key, args, rng, log):
@@ -521,9 +614,10 @@ def style_rewards(style, records, key, args, rng, log):
     decisions played so that it does not pay bots to live or to die."""
     seconds = getattr(args, 'style_seconds', 0.0)
     visible = getattr(args, 'style_visible', False)
-    bot_rows = style_rows(records['features'], key, records['time'].astype(np.float64), seconds, visible)
+    counts = getattr(args, 'style_counts', False)
+    bot_rows = style_rows(records['features'], key, records['time'].astype(np.float64), seconds, visible, counts)
     human_rows = human_style_rows(args.humans, args.human_maps, args.style_samples, rng, seconds, visible,
-                                  getattr(args, 'human_weights', None))
+                                  getattr(args, 'human_weights', None), counts)
     if style is not None and style.network.weights[0].shape[1] != bot_rows.shape[1]:
         log(f'style: the saved discriminator reads {style.network.weights[0].shape[1]} inputs, not '
             f'{bot_rows.shape[1]}; starting a new one')
@@ -533,11 +627,16 @@ def style_rewards(style, records, key, args, rng, log):
     # broke, and a discriminator that saw how much of its window was filled
     # told them apart by that, which no play can change.
     judged = np.ones(len(bot_rows), bool)
-    if seconds > 0.0:
+    if style_history(seconds, counts) > 0.0:
         judged = bot_rows[:, -1] >= 1.0
         human_rows = human_rows[human_rows[:, -1] >= 1.0]
         if not judged.any() or not len(human_rows):
             raise ValueError('no play long enough for the style history')
+    if counts:
+        columns = slice(-1 - len(COUNT_KINDS), -1)  # the longest window's
+        means = [60.0 * rows.mean(axis=0) for rows in (bot_rows[judged, columns], human_rows[:, columns])]
+        log('style: changes a minute, bots against players: ' + ', '.join(
+            f'{kind} {bots:.1f} {players:.1f}' for kind, bots, players in zip(COUNT_KINDS, *means)))
     if style is None:
         style = Style.create(human_rows, args.style_hidden, rng)
     candidates = np.flatnonzero(judged)
@@ -693,6 +792,9 @@ def main(argv=None):
     parser.add_argument('--style-clip', type=float, default=4.0, help='bound on the logit paid')
     parser.add_argument('--style-seconds', type=float, default=0.0,
                         help='seconds of play before each decision that the discriminator also sees; 0 for none')
+    parser.add_argument('--style-counts', action='store_true',
+                        help='show the discriminator also how often the view and the movement keys changed in the last '
+                             '0.5 and 2 s before each decision')
     parser.add_argument('--style-visible', action='store_true',
                         help='show the discriminator only what a spectator sees: no keys, but how motion changes')
     parser.add_argument('--rates', help='people\'s chances (tools/botbrain_rates.py table) to move the policy\'s to '
@@ -708,6 +810,10 @@ def main(argv=None):
     if args.human_weights and (len(args.human_weights) != len(args.humans or ())
                                or not all(0.0 < weight < float('inf') for weight in args.human_weights)):
         parser.error('--human-weights needs a positive number for each path of --humans')
+    if args.style_counts and not args.humans:
+        parser.error('--style-counts needs --humans')
+    if args.style_counts and args.style_visible:
+        parser.error('--style-counts counts the keys that --style-visible leaves out')
     if args.rates and not args.humans:
         parser.error('--rates needs --humans, whose situations hold the policy')
     if args.rates and (args.rate_epochs < 1 or not args.rate_rate > 0.0 or not args.rate_limit > 1.0):
