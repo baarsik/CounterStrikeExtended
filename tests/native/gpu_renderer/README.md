@@ -150,6 +150,7 @@ OpenGL is checked separately in the game.
 | `<driver>-renderer-backend-ram-budget` | Runtime budget selection below, at and above 8 GiB of installed RAM, including unavailable RAM information |
 | `<driver>-renderer-backend-device-mode` | Actual SDL_GPU device creation enables validation only in Debug, independently of NDEBUG |
 | `<driver>-renderer-backend-startup` | Startup failures are reported and leave nothing behind, the first frame is drawn, read back and presented, and a later start works |
+| `<driver>-renderer-backend-pacing` | Drawing happens on the render thread, at most one earlier frame or view is unfinished when the caller goes on, and VSync or a requested wait covers the caller's own frame |
 | `<driver>-renderer-backend-inline-*` | The `renderer-backend` cases above without the render thread, as `-norenderthread` runs the game |
 | `renderer-window-startup` | The engine's own window and renderer startup: flags, saved choices, fallback order, messages and one remaining window |
 | `renderer-window-switches` | `-norenderthread` and `-nomsaa` reach the renderer; needs no device and shows no window |

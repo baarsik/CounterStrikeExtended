@@ -178,7 +178,7 @@ target_compile_definitions(renderer_backend_tests PRIVATE CSE_ENABLE_GPU_RENDERE
   "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>" "CSE_EXPECT_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
 cse_add_driver_test(renderer-backend-lifecycle COMMAND renderer_backend_tests)
 cse_add_driver_test(renderer-backend-inline-lifecycle COMMAND renderer_backend_tests inline)
-foreach(case startup large-precache ram-budget device-mode)
+foreach(case startup pacing large-precache ram-budget device-mode)
   cse_add_driver_test(renderer-backend-${case} COMMAND renderer_backend_tests ${case})
   cse_add_driver_test(renderer-backend-inline-${case} COMMAND renderer_backend_tests ${case} inline)
 endforeach()

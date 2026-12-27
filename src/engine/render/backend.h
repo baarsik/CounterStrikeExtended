@@ -45,9 +45,9 @@ void EndBackendWater();
 constexpr unsigned kDefaultSceneSamples = 4;
 constexpr unsigned kSingleSceneSample = 1;
 // Makes a renderer active on a window. OpenGL only becomes the active renderer, since its context belongs to the
-// window's owner. On failure nothing stays initialized and another renderer can be tried on a new window. When threaded,
-// SDL_GPU work runs on a thread of its own while the caller records the next frame; every function here still belongs to
-// the window's thread.
+// window's owner. On failure nothing stays initialized and another renderer can be tried on a new window. When
+// threaded, SDL_GPU work runs on a thread of its own while the caller records the next frame; every function here
+// still belongs to the window's thread.
 bool InitializeBackend(Backend backend, SDL_Window* window, std::string& error,
     unsigned samples = kDefaultSceneSamples, bool allowSoftware = false, bool threaded = true);
 // Clears, reads back and presents one frame, returning errors that would be fatal in a later frame. A driver can create
@@ -59,8 +59,8 @@ void AddStartupNote(const std::string& note);
 void PrintStartupNotes();
 void ShutdownBackend();
 void BeginBackendFrame(int width, int height);
-// Returns once the previous frame is presented, so the game is never more than one frame ahead. With VSync, or to wait on
-// purpose, it returns once this frame is presented.
+// Returns once the previous frame is presented, so the game is never more than one frame ahead. With VSync, or to
+// wait on purpose, it returns once this frame is presented.
 void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait = false);
 void FlushBackend(bool resolveIfAvailable = false);
 // Waits until everything that was flushed has been drawn.
@@ -73,8 +73,8 @@ bool BackendUploadSucceeded();
 void BackendDrawableSize(int& width, int& height);
 // Captures use the retained presentation, which can predate a pending window resize.
 bool BackendPresentedSize(int& width, int& height);
-// Private engine services; callers must flush captured work before executing session operations. While the render thread
-// works, use the session only for its extent and its effects.
+// Private engine services; callers must flush captured work before executing session operations. While the render
+// thread works, use the session only for its extent and its effects.
 FrameRecorder* BackendRecorder();
 GpuSession* BackendGpuSession();
 bool BackendSceneActive();

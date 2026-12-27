@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #define CHECK(condition) do { \
@@ -59,6 +61,10 @@ int createdDeviceDebugMode = -1;
 enum class StartupFault { None, Device, Acquire, IgnoredWork };
 // Atomic because the render thread asks, too.
 std::atomic<StartupFault> startupFault{StartupFault::None};
+// Slowed render passes make a caller that does not wait return before they finish.
+std::atomic<bool> slowPasses{false};
+std::atomic<unsigned> finishedPasses{0};
+std::atomic<std::thread::id> passThread;
 // Every case runs with the render thread and, given a last argument "inline", without it.
 bool threaded = true;
 
@@ -114,6 +120,16 @@ extern "C" void SDLCALL SDL_DownloadFromGPUTexture(SDL_GPUCopyPass* pass, const 
         cse::render::fixture::Original<decltype(&SDL_DownloadFromGPUTexture)>("SDL_DownloadFromGPUTexture")(
             pass, source, destination);
     }
+}
+
+extern "C" void SDLCALL SDL_EndGPURenderPass(SDL_GPURenderPass* pass) {
+    constexpr std::chrono::milliseconds kDelay(20);
+    if (slowPasses) {
+        std::this_thread::sleep_for(kDelay);
+    }
+    cse::render::fixture::Original<decltype(&SDL_EndGPURenderPass)>("SDL_EndGPURenderPass")(pass);
+    passThread = std::this_thread::get_id();
+    ++finishedPasses;
 }
 
 void CheckNoBackend() {
@@ -200,6 +216,72 @@ void RuntimeTextureBudgets(SDL_Window* window) {
         CHECK(BackendRecorder()->Limits().capture.textureStorageBytes == test.textureBytes);
         ShutdownBackend();
     }
+}
+
+// The backend draws on the render thread and never lets the game run more than one frame ahead of it.
+void Pacing() {
+    using namespace cse::render;
+    constexpr int kFrameDimension = 32;
+    const auto draw = []() {
+        BeginBackendFrame(kFrameDimension, kFrameDimension);
+        CseRenderClearColor(0, 1, 0, 1);
+        CseRenderClear(GL_COLOR_BUFFER_BIT);
+        CseRenderBegin(GL_QUADS);
+        CseRenderVertex2f(-1, -1);
+        CseRenderVertex2f(1, -1);
+        CseRenderVertex2f(1, 1);
+        CseRenderVertex2f(-1, 1);
+        CseRenderEnd();
+    };
+    const auto passesOf = [](const auto& work) {
+        WaitForBackend();
+        const unsigned before = finishedPasses;
+        work();
+        WaitForBackend();
+        return finishedPasses - before;
+    };
+    const auto presentFrame = [&draw]() {
+        draw();
+        PresentBackendFrame(false, true);
+    };
+    const auto flushView = [&draw]() {
+        draw();
+        FlushBackendView();
+    };
+    presentFrame();
+    const unsigned framePasses = passesOf(presentFrame);
+    const unsigned viewPasses = passesOf(flushView);
+    CHECK(framePasses > 0);
+    CHECK(viewPasses > 0);
+    CHECK((passThread.load() != std::this_thread::get_id()) == threaded);
+
+    slowPasses = true;
+    unsigned finished = finishedPasses;
+    presentFrame();
+    presentFrame();
+    // The second frame may still be in progress, the first may not.
+    CHECK(finishedPasses - finished >= framePasses);
+    WaitForBackend();
+    CHECK(finishedPasses - finished >= 2 * framePasses);
+
+    finished = finishedPasses;
+    flushView();
+    if (threaded) {
+        // Nothing came before this view, so the caller goes on while it is drawn.
+        CHECK(finishedPasses - finished < viewPasses);
+    }
+    flushView();
+    CHECK(finishedPasses - finished >= viewPasses);
+
+    // A caller that asks for it, and VSync, wait for their own frame.
+    for (const bool vsync : {false, true}) {
+        WaitForBackend();
+        finished = finishedPasses;
+        draw();
+        PresentBackendFrame(vsync, true, !vsync);
+        CHECK(finishedPasses - finished >= framePasses);
+    }
+    slowPasses = false;
 }
 
 void LargeTexturePrecache() {
@@ -292,6 +374,14 @@ int main(int argc, char** argv) {
     CHECK(!BackendPresentedSize(absentWidth, absentHeight));
     CHECK(absentWidth == 0 && absentHeight == 0);
     CHECK(!SDL_GL_GetCurrentContext());
+    if (argc == 2 && std::string(argv[1]) == "pacing") {
+        Pacing();
+        ShutdownBackend();
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        std::cout << "render thread use and frame pacing passed\n";
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "large-precache") {
         LargeTexturePrecache();
         ShutdownBackend();
