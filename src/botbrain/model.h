@@ -142,6 +142,13 @@ struct Bias {
     float pitchMove = ModelOnset;
     float fastPitch = ModelOnset;
     float fastPitchRate = 0.0f;
+    // The degrees of yaw and pitch from the crosshair to the end of the look
+    // the bot holds, and the factor on the odds of each rate that, held for a
+    // decision, leaves it (above 0, at most ModelOnset; ModelOnset for no
+    // look). Turning toward it and holding still keep their odds.
+    float goalYaw = 0.0f;
+    float goalPitch = 0.0f;
+    float rein = ModelOnset;
 };
 
 // What a draw chose from: the logits after every bias, before the
@@ -164,7 +171,8 @@ struct Draw {
 // ways to start as they were, bias.attackOnset those of starting to fire
 // where it did not fire, and bias.forwardRelease those of letting go of
 // forward where it held forward; bias.forward, bias.look, bias.lookPassing,
-// bias.lookPitchHold and bias.spin apply with or without one. draw, when given, receives what the draw chose from.
+// bias.lookPitchHold, bias.spin and bias.rein apply with or without one.
+// draw, when given, receives what the draw chose from.
 Action SampleAction(const Outputs &outputs, Random &random, float temperature = ModelTemperature,
     const Action *previous = nullptr, const Bias &bias = Bias(), Draw *draw = nullptr);
 

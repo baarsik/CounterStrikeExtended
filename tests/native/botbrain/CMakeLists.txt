@@ -23,6 +23,8 @@ add_executable(grenade_set_tests grenade_set_tests.cpp ${CSE_BOTBRAIN_SOURCES} $
 # What bots know of grenades from recordings.
 add_executable(grenade_tables_tests grenade_tables_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 add_executable(features_tests features_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
+# Held looks, against what tools/botbrain_intent.py makes of the same input (make_intent_table.py).
+add_executable(intent_tests intent_tests.cpp ${CSE_BOTBRAIN_SOURCES})
 # What bots and people did, as a spectator would see it.
 add_executable(play_record_tests play_record_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # The tool that exports the generated navigation for its viewer.
@@ -61,7 +63,8 @@ target_include_directories(grenade_rules_tests PRIVATE "${CMAKE_CURRENT_SOURCE_D
 add_executable(nav_bench nav_bench.cpp ${CSE_BOTBRAIN_SOURCES})
 
 foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_tests demo_parser_tests
-    grenade_set_tests grenade_tables_tests features_tests play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
+    grenade_set_tests grenade_tables_tests features_tests intent_tests
+    play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
     fire_line_tests turn_limit_tests bot_watch_tests bot_type_tests skill_tests sight_tests
     command_clock_tests grenade_rules_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
@@ -102,6 +105,7 @@ add_test(NAME demo_parser COMMAND demo_parser_tests)
 add_test(NAME grenade_set COMMAND grenade_set_tests)
 add_test(NAME grenade_tables COMMAND grenade_tables_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME features COMMAND features_tests "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME intent COMMAND intent_tests)
 add_test(NAME play_record COMMAND play_record_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME nav_tool COMMAND nav_tool_tests "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_ROOT}/tools/navtool/viewer.html")
 add_test(NAME way_audit COMMAND way_audit_tests "${CMAKE_CURRENT_BINARY_DIR}")

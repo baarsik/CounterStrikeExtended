@@ -143,7 +143,11 @@ and decoding, weapon model mapping, and parses synthetic server messages
 (serverinfo, delta descriptions, user messages, resources, full and delta
 packet entities) into snapshots, where a recorder who watches others is dead, and
 pairs snapshots with the recorder's
-previous and response commands by client frame. `features_tests` checks the feature layout and names,
+previous and response commands by client frame. `intent_tests` checks held looks against `intent_table.h`,
+what `tools/botbrain_intent.py` makes of the same made-up networks, features and random numbers, over 40 decisions
+and within 0.0001; `make_intent_table.py` writes that table again. It also checks when a look is left, which
+moves of a place it goes along with, and that broken files are refused.
+`features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the
 synthetic room (rays, routes, visibility, memory, gaps), and exports training
 samples from a synthetic snapshot file. It builds a threat map from that file,
@@ -153,7 +157,14 @@ which lines smoke blocks, at the lengths on both sides of the limit, and that a
 player behind smoke or before a blinded one is not visible, called out, looked at,
 found (the bomb) or fired at for longer than half a second, while where it was seen,
 where teammates are and heard gunfire stay known, and that a world without clouds
-gives the same features as one never told of any. It counts a bot's decisions. It checks
+gives the same features as one never told of any. It counts a bot's decisions. It checks which turns a held
+look reins in, 0 to 100 degrees off it; that a bot with looks off, or with none for the enemy it sees, plays
+and records to the last bit as one that knows of none; that a look that turns the view does so evenly, never
+back, and leaves the keys to the policy; and what ends a look and when the next begins. It checks that the
+policy is drawn to the look's end, left and down; that the rules on corners and on turning round and round rest
+only while a bot has a look; how far turns run past their end at 60, 43 and 15 commands a second; and that a
+view on a threat place keeps to it as the bot runs past, but does not jump along at the border of two areas.
+It checks
 that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
 or less likely and by how much, that a bot whose model prefers fast turns, as the shipped policy
 does, turns onto an enemy more slowly the longer it settles, turns away from it or back no more often

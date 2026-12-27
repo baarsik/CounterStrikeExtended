@@ -102,6 +102,18 @@ cvar_t cv_bot_brain_onset = { g_botBrainOnsetCVarName, g_botBrainOnsetCVarDefaul
 char g_botBrainOddsOffCVarName[] = "bot_brain_odds_off";
 char g_botBrainOddsOffCVarDefault[] = "0";
 cvar_t cv_bot_brain_odds_off = { g_botBrainOddsOffCVarName, g_botBrainOddsOffCVarDefault, 0, 0.0f, nullptr };
+// Held looks, an experiment: 1 has learned bots lose odds for turns that leave the look
+// they hold, bot_brain_looks_rein being the factor, 2 has the look turn their view, and 0
+// leaves it to the policy. bot_brain_looks_model is relative to the game directory too.
+char g_botBrainLooksCVarName[] = "bot_brain_looks";
+char g_botBrainLooksCVarDefault[] = "0";
+cvar_t cv_bot_brain_looks = { g_botBrainLooksCVarName, g_botBrainLooksCVarDefault, 0, 0.0f, nullptr };
+char g_botBrainLooksReinCVarName[] = "bot_brain_looks_rein";
+char g_botBrainLooksReinCVarDefault[] = "0.3";
+cvar_t cv_bot_brain_looks_rein = { g_botBrainLooksReinCVarName, g_botBrainLooksReinCVarDefault, 0, 0.0f, nullptr };
+char g_botBrainLooksModelCVarName[] = "bot_brain_looks_model";
+char g_botBrainLooksModelCVarDefault[] = "botbrain/looks.bbintent";
+cvar_t cv_bot_brain_looks_model = { g_botBrainLooksModelCVarName, g_botBrainLooksModelCVarDefault, 0, 0.0f, nullptr };
 // The share of BB_INTENT_GOAL_SECONDS of running that a learned bot's goal
 // leads it along ZBot's path. Players cover about half that distance in that
 // time, stopping and checking corners on the way; a shorter lead slows bots
@@ -173,12 +185,14 @@ char g_botBrainPlayCVarName[] = "bot_brain_play";
 char g_botBrainPlayCVarDefault[] = "";
 cvar_t cv_bot_brain_play = { g_botBrainPlayCVarName, g_botBrainPlayCVarDefault, 0, 0.0f, nullptr };
 
-// Temperatures and onsets are kept above this, so 0 cannot mean the
+// Temperatures, onsets and the rein of looks are kept above this, so 0 cannot mean the
 // library's default.
 constexpr float MinTemperature = 0.01f;
 constexpr float DefaultTemperature = 1.0f;
 constexpr float MinOnset = 0.01f;
 constexpr float MaxOnset = 1.0f;
+constexpr float MinRein = 0.01f;
+constexpr float MaxRein = 1.0f;
 constexpr float MinPace = 0.1f;
 constexpr float MaxPace = 1.0f;
 
@@ -198,6 +212,8 @@ struct BrainSlot {
     float temperature = 0.0f;
     float onset = 0.0f;
     uint32_t oddsOff = 0;
+    uint32_t looksMode = BB_LOOKS_OFF;
+    float looksRein = 0.0f;
     // The bb_skill::reaction the brain plays with: whoever gives it another skill
     // sets this too. At 0 nobody asks what the bot has noticed.
     float reaction = 0.0f;
@@ -334,6 +350,11 @@ std::string g_modelTPath;
 // Checksums of their files, 0 for none, for the log.
 uint32_t g_modelId = 0;
 uint32_t g_modelTId = 0;
+// The held looks and the bot_brain_looks_model value they were read for, empty
+// while bot_brain_looks is 0.
+bb_looks *g_looks = nullptr;
+std::string g_looksPath;
+uint32_t g_looksId = 0;
 // The mode the world and model could not serve, reported once per map.
 int g_reportedMode = BotBrainOff;
 // Whether g_world knows the map, without which no learned policy runs.
@@ -529,8 +550,24 @@ void ReleaseSlot(BrainSlot &slot) {
     slot = BrainSlot {};
 }
 
+// The bb_looks_mode that bot_brain_looks asks for.
+uint32_t WantedLooks() {
+    const float setting = cv_bot_brain_looks.value;
+    if (setting == static_cast<float>(BB_LOOKS_REIN)) {
+        return BB_LOOKS_REIN;
+    }
+
+    return setting == static_cast<float>(BB_LOOKS_STEER) ? BB_LOOKS_STEER : BB_LOOKS_OFF;
+}
+
+// The factor of bot_brain_looks_rein; one that is no number changes no odds.
+float LooksRein() {
+    const float setting = cv_bot_brain_looks_rein.value;
+    return std::isfinite(setting) ? std::clamp(setting, MinRein, MaxRein) : MaxRein;
+}
+
 // Returns the brain of the bot in this slot, recreating it when another bot
-// took the slot or the mode, model, temperature, onset or odds changed since the
+// took the slot or the mode, model, temperature, onset, odds or looks changed since the
 // last command. A new one gets the skill kept for the bot.
 bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const unsigned int botId = bot->GetID();
@@ -540,8 +577,12 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
         std::isfinite(cv_bot_brain_onset.value) ? std::clamp(cv_bot_brain_onset.value, MinOnset, MaxOnset) : MaxOnset;
     const uint32_t oddsOff = std::isfinite(cv_bot_brain_odds_off.value) && cv_bot_brain_odds_off.value > 0.0f
         ? static_cast<uint32_t>(std::min(cv_bot_brain_odds_off.value, static_cast<float>(BB_ODDS_ALL))) : 0;
+    const uint32_t looksMode = g_looks != nullptr ? WantedLooks() : BB_LOOKS_OFF;
+    const float looksRein = LooksRein();
+    const bool sameLooks =
+        slot.looksMode == looksMode && (looksMode != BB_LOOKS_REIN || slot.looksRein == looksRein);
     if (slot.brain != nullptr && slot.botId == botId && slot.mode == mode && slot.model == model
-        && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff) {
+        && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff && sameLooks) {
         return slot.brain;
     }
 
@@ -554,6 +595,9 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     desc.temperature = temperature;
     desc.onset = onset;
     desc.odds_off = oddsOff;
+    desc.looks = g_looks;
+    desc.looks_mode = looksMode;
+    desc.looks_rein = looksRein;
     desc.recorder = g_recorder;
     if (mode == BotBrainLearned) {
         desc.skill = SkillFor(bot);
@@ -578,6 +622,8 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     slot.temperature = temperature;
     slot.onset = onset;
     slot.oddsOff = oddsOff;
+    slot.looksMode = looksMode;
+    slot.looksRein = looksRein;
     slot.reaction = desc.skill.reaction;
     if (mode == BotBrainLearned) {
         LogSkill(bot, desc.skill);
@@ -2460,6 +2506,38 @@ void LoadRenamedModels() {
     }
 }
 
+// Reads the held looks when bot_brain_looks first asks for them or their setting names
+// another file, and lets go of them when it asks no more. Without a file that fits, bots
+// play as with bot_brain_looks 0.
+void LoadWantedLooks() {
+    const std::string wanted = WantedLooks() != BB_LOOKS_OFF ? CVarString(cv_bot_brain_looks_model) : "";
+    if (g_looksPath == wanted) {
+        return;
+    }
+
+    for (BrainSlot &slot : g_slots) {
+        ReleaseSlot(slot);
+    }
+
+    bb_looks_destroy(g_looks);
+    g_looks = nullptr;
+    g_looksPath = wanted;
+    if (wanted.empty()) {
+        return;
+    }
+
+    const GameFile file(wanted);
+    if (file.Size() == 0) {
+        CONSOLE_ECHO("bot_brain_looks: no %s; bots hold no looks\n", wanted.c_str());
+    } else if (bb_looks_create(file.Data(), file.Size(), &g_looks) != BB_OK) {
+        g_looks = nullptr;
+        CONSOLE_ECHO("bot_brain_looks: %s is not a file of looks for this build; bots hold no looks\n",
+            wanted.c_str());
+    } else {
+        g_looksId = cse::botbrain_watch::Checksum(file.Data(), file.Size());
+    }
+}
+
 // The settings a game's log names, by the cvars that hold them: those that change
 // what learned bots do. The bots in the game may be of another type than bot_type says,
 // which is told too.
@@ -2508,6 +2586,16 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         }
 
         settings.emplace_back(setting.key, value);
+    }
+
+    // Only while bots hold looks, so that without the experiment the log is what it was.
+    if (g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
+        char value[MaxValueLength];
+        settings.emplace_back("looks", std::to_string(WantedLooks()));
+        std::snprintf(value, sizeof(value), "%g", static_cast<double>(LooksRein()));
+        settings.emplace_back("looks-rein", value);
+        std::snprintf(value, sizeof(value), "%08x", static_cast<unsigned int>(g_looksId));
+        settings.emplace_back("looks-model", value);
     }
 
     return settings;
@@ -3513,6 +3601,9 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_temperature);
     CVAR_REGISTER(&cv_bot_brain_onset);
     CVAR_REGISTER(&cv_bot_brain_odds_off);
+    CVAR_REGISTER(&cv_bot_brain_looks);
+    CVAR_REGISTER(&cv_bot_brain_looks_rein);
+    CVAR_REGISTER(&cv_bot_brain_looks_model);
     CVAR_REGISTER(&cv_bot_brain_pace);
     CVAR_REGISTER(&cv_bot_brain_rollout);
     CVAR_REGISTER(&cv_bot_brain_play);
@@ -3608,6 +3699,7 @@ void ReadMap() {
     BotBrainSenses_Reset();
     LoadCoordinators(mapName);
     LoadModel();
+    LoadWantedLooks();
     OpenRecorder();
     OpenPlayRecord();
 }
@@ -3847,6 +3939,9 @@ void BotBrain_ServerDeactivate() {
     g_modelTPath.clear();
     g_modelId = 0;
     g_modelTId = 0;
+    bb_looks_destroy(g_looks);
+    g_looks = nullptr;
+    g_looksPath.clear();
     g_reportedMode = BotBrainOff;
     g_triedPrimaries.fill(0);
 }
@@ -3948,6 +4043,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     }
 
     LoadRenamedModels();
+    LoadWantedLooks();
     if (g_rolloutPrefix != CVarString(cv_bot_brain_rollout)) {
         OpenRecorder();
     }

@@ -366,6 +366,7 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
         && bias.look > 0.0f && bias.lookSeconds > 0.0f && bias.lookPitchHold > 0.0f && bias.spin > 0.0f
         && bias.pitchMove > 0.0f && bias.fastPitch > 0.0f);
     assert(bias.lookPassing > 0.0f && bias.lookPassing <= ModelOnset);
+    assert(bias.rein > 0.0f && bias.rein <= ModelOnset);
     Outputs logits = outputs;
     // Scaling the odds of a choice by a factor after the temperature divides
     // the logits.
@@ -487,6 +488,39 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
             const bool fast = std::min(std::fabs(low), std::fabs(high)) >= bias.fastPitchRate;
             scale(OutputPitch + bin, bias.pitchMove * (fast ? bias.fastPitch : ModelOnset));
         }
+    }
+
+    // At its slowest rate for a decision, a turn leaves a look if it goes away
+    // from it or passes it by more than PassDegrees. Within HeldDegrees of the
+    // look, only what ends farther off than that goes away. Replayed on 900
+    // professionals' ways at a rein of 0.3, the policy then spent 31 per cent of
+    // its resting time in rests over 2 s (they 30) and swung back 4.9 times a
+    // minute (they 7.0). A rein that also charged slow turns toward a far look
+    // gave 24 per cent and 9.6 swings: it left only flicks.
+    const auto reinIn = [&](int start, float error) {
+        constexpr float HeldDegrees = 4.0f;
+        constexpr float PassDegrees = 3.0f;
+        const float off = std::fabs(error);
+        for (int bin = 0; bin < RateBinCount; bin++) {
+            if (bin == RateZeroBin) {
+                continue;
+            }
+
+            float low = 0.0f;
+            float high = 0.0f;
+            RateBinRange(bin, low, high);
+            const float turned = std::min(std::fabs(low), std::fabs(high)) * DecisionSeconds;
+            const bool towards = bin > RateZeroBin ? error > 0.0f : error < 0.0f;
+            const bool leaves = towards ? turned > off + PassDegrees : off > HeldDegrees || off + turned > HeldDegrees;
+            if (leaves) {
+                scale(start + bin, bias.rein);
+            }
+        }
+    };
+
+    if (bias.rein != ModelOnset) {
+        reinIn(OutputYaw, bias.goalYaw);
+        reinIn(OutputPitch, bias.goalPitch);
     }
 
     Action action;

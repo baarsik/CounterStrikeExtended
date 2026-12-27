@@ -19,6 +19,8 @@
 #include "bot.h"
 #include "features.h"
 #include "half.h"
+#include "intent.h"
+#include "intent_fixture.h"
 #include "lookcost.h"
 #include "lookout.h"
 #include "map_fixture.h"
@@ -3371,6 +3373,861 @@ void TestOddsOff(const std::string &directory) {
     bb_model_destroy(model);
 }
 
+// The degrees a turn at an edge between rate bins takes the view in a decision tell which turns
+// leave a look: those away from it, those that pass it by more than 3 degrees and, within 4 degrees of
+// it, those that end farther off than that. Holding still and turning toward it never do.
+void TestRein() {
+    constexpr float Rein = 0.3f;
+    constexpr float None = 1e6f;
+    // The slowest rate that is reined in toward the look and away from it.
+    constexpr struct {
+        float degrees;
+        float toward;
+        float away;
+    } Cases[] = {
+        { 30.0f, 1150.0f, 2.0f },
+        { 12.0f, 640.0f, 2.0f },
+        { 5.0f, 270.0f, 2.0f },
+        { 2.0f, 200.0f, 80.0f },
+        { 0.0f, 150.0f, 150.0f },
+        { 100.0f, None, 2.0f },
+    };
+    for (const auto &test : Cases) {
+        for (const float side : { 1.0f, -1.0f }) {
+            Bias bias;
+            bias.goalYaw = side * test.degrees;
+            bias.goalPitch = -side * test.degrees;
+            bias.rein = Rein;
+            const Outputs outputs {};
+            Random random(1);
+            Draw draw;
+            SampleAction(outputs, random, ModelTemperature, nullptr, bias, &draw);
+            for (int output = 0; output < OutputCount; output++) {
+                float expected = 0.0f;
+                if (output < OutputForward && output % RateBinCount != RateZeroBin) {
+                    const int bin = output % RateBinCount;
+                    const float way = (bin > RateZeroBin ? 1.0f : -1.0f) * (output < OutputPitch ? side : -side);
+                    float low = 0.0f;
+                    float high = 0.0f;
+                    RateBinRange(bin, low, high);
+                    const float slowest = std::min(std::fabs(low), std::fabs(high));
+                    expected = slowest >= (way > 0.0f ? test.toward : test.away) ? std::log(Rein) : 0.0f;
+                }
+
+                CHECK(draw.logits[static_cast<std::size_t>(output)] == expected);
+            }
+        }
+    }
+}
+
+constexpr int LookLogRateNever = -12;
+// Bins of 10 degrees of yaw from the view, and of pitch: 90 to 100 degrees to the left and 6 to 10 down.
+constexpr int LeftYawBin = 27;
+constexpr int DownPitchBin = 10;
+constexpr float LookTurnSeconds = 0.4f;
+
+// The input that is 1 for a bot that looks in the public style, and else 0.
+constexpr int PublicInput = FeatureCount + 3 + LookPastCount;
+constexpr int NoInput = -1;
+// At which the input self.armor is 1.
+constexpr float FullArmor = 100.0f;
+
+// Where made-up looks go and how long a turn takes there.
+struct LookPlan {
+    int place = LeftYawBin;
+    int pitchBin = DownPitchBin;
+    float turnSeconds = LookTurnSeconds;
+    // The input that has to be 1 for a look to be left, or NoInput.
+    int leaveInput = NoInput;
+};
+
+// Looks that all go as plan says, left by this chance a second (its logarithm).
+bb_looks *CreateLooks(float leave, const LookPlan &plan = {}) {
+    std::vector<float> outputs(IntentOutputCount, 0.0f);
+    outputs[static_cast<std::size_t>(plan.place)] = Certain;
+    outputs[static_cast<std::size_t>(IntentOutputPitch + plan.pitchBin)] = Certain;
+    outputs[IntentOutputLeave] = leave;
+    IntentNetwork looker = ConstantIntent(outputs);
+    if (plan.leaveInput != NoInput) {
+        looker.layers[0].bias[IntentOutputLeave] = static_cast<float>(LookLogRateNever);
+        looker.layers[0].weights[static_cast<std::size_t>(IntentOutputLeave * IntentInputCount + plan.leaveInput)] =
+            leave - static_cast<float>(LookLogRateNever);
+    }
+
+    IntentTurnLaw law(3 + LookTurnBinCount - 1, 0.0f);
+    law[2] = std::log(plan.turnSeconds);
+    const std::vector<std::uint8_t> file =
+        IntentFile(law, looker, ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f)));
+    bb_looks *looks = nullptr;
+    CHECK(bb_looks_create(file.data(), static_cast<std::uint32_t>(file.size()), &looks) == BB_OK);
+    return looks;
+}
+
+// A bot in the room, its view going where it turns it.
+class LookingBot {
+public:
+    LookingBot(bb_world *world, const bb_model *model, const bb_looks *looks, std::uint32_t mode,
+        std::uint32_t seed = 1, const std::string &path = "", std::uint32_t oddsOff = 0, float rein = 0.0f) {
+        if (!path.empty()) {
+            CHECK(bb_recorder_create(path.c_str(), &m_recorder) == BB_OK);
+        }
+
+        bb_bot_desc desc {};
+        desc.policy = BB_POLICY_LEARNED;
+        desc.model = model;
+        desc.seed = seed;
+        desc.recorder = m_recorder;
+        desc.odds_off = oddsOff;
+        desc.looks = looks;
+        desc.looks_mode = mode;
+        desc.looks_rein = rein;
+        CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+        players = { Player(SelfEntity, BB_TEAM_TERRORIST, SelfX, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND) };
+    }
+
+    LookingBot(const LookingBot &) = delete;
+    LookingBot &operator=(const LookingBot &) = delete;
+
+    ~LookingBot() {
+        bb_bot_destroy(bot);
+        bb_recorder_destroy(m_recorder);
+    }
+
+    bb_command Command() {
+        constexpr float MillisecondsPerSecond = 1000.0f;
+        bb_snapshot snapshot = Snapshot(time, players);
+        snapshot.fallback.msec = static_cast<std::uint8_t>(std::lround(commandSeconds * MillisecondsPerSecond));
+        bb_command command {};
+        CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        yawSpeed = std::remainder(command.view_angles.y - players[0].view_angles.y, 360.0f) / commandSeconds;
+        pitchSpeed = (command.view_angles.x - players[0].view_angles.x) / commandSeconds;
+        players[0].view_angles = command.view_angles;
+        commands++;
+        time = Start + static_cast<float>(commands) * commandSeconds;
+        return command;
+    }
+
+    bool Looks() const {
+        return (bb_bot_decision_basis(bot) & BB_BASIS_LOOK) != 0;
+    }
+
+    static constexpr float Start = 10.0f;
+    static constexpr float CommandSeconds = 0.01f;
+    float commandSeconds = CommandSeconds;
+    bb_bot *bot = nullptr;
+    std::vector<bb_player_state> players;
+    float time = Start;
+    int commands = 0;
+    float yawSpeed = 0.0f;
+    float pitchSpeed = 0.0f;
+
+private:
+    bb_recorder *m_recorder = nullptr;
+};
+
+// A model and a world for bots with looks.
+struct LookStage {
+    explicit LookStage(const std::vector<std::uint8_t> &modelFile = EvenTurnModel(),
+        bb_world *room = CreateThreatRoom())
+        : world(room) {
+        CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    }
+
+    LookStage(const LookStage &) = delete;
+    LookStage &operator=(const LookStage &) = delete;
+
+    ~LookStage() {
+        bb_world_destroy(world);
+        bb_model_destroy(model);
+        bb_looks_destroy(looks);
+    }
+
+    bb_world *world;
+    bb_model *model = nullptr;
+    bb_looks *looks = nullptr;
+};
+
+// What the rules added to the odds of the turns of the last decision a rollout file holds.
+std::vector<float> TurnOffsets(const std::vector<std::uint8_t> &file) {
+    std::vector<float> offsets(2 * RateBinCount);
+    const bool recorded = file.size() >= RolloutHeaderBytes + RolloutRecordBytes;
+    CHECK(recorded);
+    for (std::size_t index = 0; recorded && index < offsets.size(); index++) {
+        std::uint16_t half = 0;
+        std::memcpy(&half, &file[file.size() - (OutputCount - index) * sizeof(half)], sizeof(half));
+        offsets[index] = HalfToFloat(half);
+    }
+
+    return offsets;
+}
+
+void TestLooksRange() {
+    LookStage stage;
+    const std::uint8_t garbage[] = { 'B', 'B', 'I', 'N', 'T', 'E', 'N', 'T', 1 };
+    bb_looks *looks = nullptr;
+    CHECK(bb_looks_create(garbage, sizeof(garbage), &looks) == BB_INVALID_MODEL && looks == nullptr);
+    CHECK(bb_looks_create(nullptr, 0, &looks) == BB_INVALID_ARGUMENT);
+    CHECK(bb_looks_create(garbage, sizeof(garbage), nullptr) == BB_INVALID_ARGUMENT);
+    bb_looks_destroy(nullptr);
+    looks = CreateLooks(0.0f);
+    const auto creates = [&](const bb_looks *used, std::uint32_t mode, float rein) {
+        bb_bot_desc desc {};
+        desc.policy = BB_POLICY_LEARNED;
+        desc.model = stage.model;
+        desc.looks = used;
+        desc.looks_mode = mode;
+        desc.looks_rein = rein;
+        bb_bot *bot = nullptr;
+        const bb_result result = bb_bot_create(stage.world, &desc, &bot);
+        bb_bot_destroy(bot);
+        return result == BB_OK;
+    };
+    for (const std::uint32_t mode : { BB_LOOKS_OFF, BB_LOOKS_REIN, BB_LOOKS_STEER }) {
+        CHECK(creates(looks, mode, 0.0f) && creates(looks, mode, 1.0f));
+        CHECK(!creates(looks, mode, -0.1f) && !creates(looks, mode, 1.1f) && !creates(looks, mode, std::nanf("")));
+        CHECK(creates(nullptr, mode, 0.0f) == (mode == BB_LOOKS_OFF));
+    }
+
+    CHECK(!creates(looks, BB_LOOKS_STEER + 1u, 0.0f));
+    bb_looks_destroy(looks);
+}
+
+// The commands of a bot and the rollout it recorded, an enemy being in sight from one command to another.
+std::vector<std::uint8_t> PlayWithLooks(const LookStage &stage, const bb_looks *looks, std::uint32_t mode,
+    std::uint32_t seed, const std::string &path, int enemyFrom, int enemyTo) {
+    constexpr int Commands = 600;
+    std::vector<std::uint8_t> played;
+    {
+        LookingBot bot(stage.world, stage.model, looks, mode, seed, path);
+        for (int index = 0; index < Commands; index++) {
+            bot.players.resize(1);
+            if (index >= enemyFrom && index < enemyTo) {
+                bot.players.push_back(
+                    Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+            }
+
+            const bb_command command = bot.Command();
+            for (const float value : { command.view_angles.x, command.view_angles.y, command.forward_move,
+                     command.side_move, static_cast<float>(command.buttons) }) {
+                std::uint8_t bytes[sizeof(value)];
+                std::memcpy(bytes, &value, sizeof(value));
+                played.insert(played.end(), bytes, bytes + sizeof(value));
+            }
+        }
+    }
+
+    const std::vector<std::uint8_t> rollout = ReadFile(path);
+    std::remove(path.c_str());
+    played.insert(played.end(), rollout.begin(), rollout.end());
+    return played;
+}
+
+// With looks off a bot plays and records to the last bit as one that knows of none, and so does one with
+// looks on as long as it has none: they draw from a generator of their own.
+void TestLooksOff(const std::string &directory) {
+    constexpr float Often = 1.0f;
+    constexpr int Always = 1000;
+    LookStage stage;
+    stage.looks = CreateLooks(Often);
+    const std::string path = directory + "/features_looks.bbroll";
+    for (std::uint32_t seed = 0; seed < 4; seed++) {
+        const std::vector<std::uint8_t> before =
+            PlayWithLooks(stage, nullptr, BB_LOOKS_OFF, seed, path, 200, 400);
+        CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_OFF, seed, path, 200, 400) == before);
+        CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_REIN, seed, path, 200, 400) != before);
+        CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_STEER, seed, path, 200, 400) != before);
+        const std::vector<std::uint8_t> fights = PlayWithLooks(stage, nullptr, BB_LOOKS_OFF, seed, path, 0, Always);
+        CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_REIN, seed, path, 0, Always) == fights);
+        CHECK(PlayWithLooks(stage, stage.looks, BB_LOOKS_STEER, seed, path, 0, Always) == fights);
+    }
+
+}
+
+// The rein is in what a rollout records as added to the model's odds, and the rules that say where to
+// look add nothing meanwhile. A new bot's look is where its view is.
+void TestLooksRein(const std::string &directory) {
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever));
+    const std::string path = directory + "/features_rein.bbroll";
+    const auto recorded = [&](std::uint32_t mode, std::uint32_t oddsOff) {
+        {
+            LookingBot bot(stage.world, stage.model, stage.looks, mode, 1, path, oddsOff);
+            bot.Command();
+            CHECK(bot.Looks() == (mode != BB_LOOKS_OFF));
+        }
+
+        std::vector<std::uint8_t> file = ReadFile(path);
+        std::remove(path.c_str());
+        CHECK(file.size() == RolloutHeaderBytes + RolloutRecordBytes);
+        return file;
+    };
+    constexpr float SlowestReined = 150.0f;
+    std::vector<float> reined(2 * RateBinCount, 0.0f);
+    for (std::size_t index = 0; index < reined.size(); index++) {
+        float low = 0.0f;
+        float high = 0.0f;
+        RateBinRange(static_cast<int>(index) % RateBinCount, low, high);
+        const bool fast = std::min(std::fabs(low), std::fabs(high)) >= SlowestReined;
+        reined[index] = fast ? RoundToHalf(std::log(LooksRein)) : 0.0f;
+    }
+
+    constexpr std::size_t Overruled = RolloutHeaderBytes + 23;
+    const std::vector<float> none(2 * RateBinCount, 0.0f);
+    // The threat place turns a bot without looks.
+    CHECK(TurnOffsets(recorded(BB_LOOKS_OFF, BB_ODDS_QUIET_PITCH)) != none);
+    const std::vector<std::uint8_t> rein = recorded(BB_LOOKS_REIN, BB_ODDS_QUIET_PITCH);
+    CHECK(TurnOffsets(rein) == reined);
+    CHECK(rein[Overruled] == 0);
+    const std::vector<std::uint8_t> steer = recorded(BB_LOOKS_STEER, BB_ODDS_QUIET_PITCH);
+    CHECK(TurnOffsets(steer) == none);
+    CHECK(steer[Overruled] == BB_PART_VIEW);
+    // Every other rule stays.
+    CHECK(TurnOffsets(recorded(BB_LOOKS_STEER, 0)) != none);
+}
+
+// In a turn that takes its time the rein counts from the look's end, up to 100 degrees to the left and
+// 10 down, and not from where the view should be by then: every turn to the right or up is reined in, and no turn to
+// the left, however fast. The factor is the one the host asked for.
+void TestLooksGoal(const std::string &directory) {
+    constexpr float AtOnce = 4.0f;
+    constexpr float Rein = 0.5f;
+    constexpr int Commands = 60;
+    // The view would pass the look's end, 6 to 10 degrees down, by 3 degrees in one decision at 288 to 416 degrees a
+    // second.
+    constexpr float SlowestPassing = 280.0f;
+    constexpr float SurelyPassing = 420.0f;
+    LookPlan slow;
+    slow.turnSeconds = 10.0f;
+    LookStage stage;
+    stage.looks = CreateLooks(AtOnce, slow);
+    const std::string path = directory + "/features_goal.bbroll";
+    {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_REIN, 1, path, BB_ODDS_QUIET_PITCH, Rein);
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            bot.players[0].view_angles = {};
+        }
+    }
+
+    const std::vector<float> offsets = TurnOffsets(ReadFile(path));
+    std::remove(path.c_str());
+    const float reined = RoundToHalf(std::log(Rein));
+    for (int bin = 0; bin < RateBinCount; bin++) {
+        CHECK(offsets[static_cast<std::size_t>(OutputYaw + bin)] == (bin < RateZeroBin ? reined : 0.0f));
+        float low = 0.0f;
+        float high = 0.0f;
+        RateBinRange(bin, low, high);
+        const float slowest = std::min(std::fabs(low), std::fabs(high));
+        const float pitchOffset = offsets[static_cast<std::size_t>(OutputPitch + bin)];
+        if (bin < RateZeroBin || (bin > RateZeroBin && slowest >= SurelyPassing)) {
+            CHECK(pitchOffset == reined);
+        } else if (slowest <= SlowestPassing) {
+            CHECK(pitchOffset == 0.0f);
+        }
+    }
+}
+
+// The policy, whose turns have even odds, follows looks that always go on to the left and a little down once
+// other turns are reined in hard.
+void TestLooksPull() {
+    constexpr float LogRate = 0.0f;
+    constexpr float Rein = 0.05f;
+    constexpr int Commands = 6000;
+    // Over a minute, at some 30 looks of 95 degrees.
+    constexpr float LeastTurned = 1000.0f;
+    constexpr float LeastPitch = 3.0f;
+    constexpr float MostPitch = 12.0f;
+    LookStage stage;
+    stage.looks = CreateLooks(LogRate);
+    for (const std::uint32_t seed : { 1u, 2u, 3u }) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_REIN, seed, "", BB_ODDS_QUIET_PITCH, Rein);
+        float turned = 0.0f;
+        float pitch = 0.0f;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            turned += bot.yawSpeed * LookingBot::CommandSeconds;
+            pitch += bot.players[0].view_angles.x / static_cast<float>(Commands);
+        }
+
+        CHECK(turned > LeastTurned);
+        CHECK(pitch > LeastPitch && pitch < MostPitch);
+    }
+}
+
+// The rules on the corner of a known enemy and on turning round and round say nothing while a bot has a
+// look, and apply again as soon as it has none.
+void TestLooksRules(const std::string &directory) {
+    const std::string path = directory + "/features_rules.bbroll";
+    const std::vector<float> none(2 * RateBinCount, 0.0f);
+    const auto offsetsNow = [&path]() {
+        const std::vector<float> offsets = TurnOffsets(ReadFile(path));
+        std::remove(path.c_str());
+        return offsets;
+    };
+    // An enemy hides behind the pillar. It counts as lost for 1.5 s and then as known.
+    constexpr int Seen = 10;
+    constexpr int Hidden = 200;
+    // Long enough for the next decision, and too short for the pause after a hit to end.
+    constexpr int Few = 5;
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever));
+    for (const bool hurt : { false, true }) {
+        for (const std::uint32_t mode : { BB_LOOKS_OFF, BB_LOOKS_STEER }) {
+            const bool looking = mode == BB_LOOKS_STEER && !hurt;
+            {
+                LookingBot bot(stage.world, stage.model, stage.looks, mode, 1, path, BB_ODDS_QUIET_PITCH);
+                bot.players.push_back(
+                    Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+                for (int index = 0; index < Seen + Hidden; index++) {
+                    bot.players[1].origin.x = index < Seen ? EnemyX : -EnemyX;
+                    bot.players[1].origin.y = index < Seen ? EnemyY : 0.0f;
+                    bot.Command();
+                }
+
+                if (hurt) {
+                    bb_bot_hurt(bot.bot, 0);
+                }
+
+                for (int index = 0; index < Few; index++) {
+                    bot.players[0].view_angles = {};
+                    bot.Command();
+                }
+
+                const std::uint32_t basis = bb_bot_decision_basis(bot.bot);
+                CHECK(((basis & BB_BASIS_LOOK) != 0) == looking);
+                CHECK(((basis & BB_BASIS_ENEMY_KNOWN) != 0) == !looking);
+            }
+
+            CHECK((offsetsNow() == none) == looking);
+        }
+    }
+
+    // A look half way round, 170 to 180 degrees to the left.
+    constexpr float AtOnce = 4.0f;
+    constexpr int HalfTurnBin = LookYawBinCount - 1;
+    constexpr int TurnCommands = 70;
+    constexpr float SpinDegrees = 150.0f;
+    LookPlan halfTurn;
+    halfTurn.place = HalfTurnBin;
+    halfTurn.leaveInput = FeatureIndex("self.armor");
+    LookStage turning;
+    turning.looks = CreateLooks(AtOnce, halfTurn);
+    for (const bool hurt : { false, true }) {
+        {
+            LookingBot bot(turning.world, turning.model, turning.looks, BB_LOOKS_STEER, 1, path,
+                BB_ODDS_QUIET_PITCH | BB_ODDS_THREAT);
+            bot.players[0].armor = FullArmor;
+            float turned = 0.0f;
+            for (int index = 0; index < TurnCommands; index++) {
+                bot.Command();
+                turned += bot.yawSpeed * LookingBot::CommandSeconds;
+                bot.players[0].armor = turned > 0.0f ? 0.0f : bot.players[0].armor;
+            }
+
+            CHECK(turned > SpinDegrees);
+            if (hurt) {
+                bb_bot_hurt(bot.bot, 0);
+            }
+
+            for (int index = 0; index < Few; index++) {
+                bot.Command();
+            }
+
+            CHECK(bot.Looks() == !hurt);
+        }
+
+        const std::vector<float> offsets = offsetsNow();
+        for (int bin = 0; bin < RateBinCount; bin++) {
+            const bool less = hurt && bin > RateZeroBin;
+            CHECK((offsets[static_cast<std::size_t>(OutputYaw + bin)] < 0.0f) == less);
+        }
+    }
+}
+
+// A look that turns the view does so in one go: its speed rises and falls evenly, never turns back, and
+// then the view rests. The policy keeps the keys.
+void TestLooksSteer() {
+    constexpr float LogRate = 0.0f;
+    constexpr int Commands = 3000;
+    // The fastest a turn of 100 degrees in 0.7 of the usual time picks up speed, 5.8 * 100 / 0.28^2
+    // degrees a second each second, is 74 in a command.
+    constexpr float LargestStep = 90.0f;
+    constexpr float FirstDegrees = 90.0f;
+    constexpr float LastDegrees = 100.0f;
+    // A turn may end this far off, and the next makes up for it.
+    constexpr float OffDegrees = 1.0f;
+    LookStage stage;
+    stage.looks = CreateLooks(LogRate);
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    LookingBot without(stage.world, stage.model, nullptr, BB_LOOKS_OFF);
+    int turns = 0;
+    int rests = 0;
+    float turned = 0.0f;
+    float lastYaw = 0.0f;
+    float lastPitch = 0.0f;
+    bool backwards = false;
+    bool even = true;
+    bool sameKeys = true;
+    bool wholeTurns = true;
+    for (int index = 0; index < Commands; index++) {
+        const bb_command command = bot.Command();
+        const bb_command alone = without.Command();
+        sameKeys = sameKeys && command.forward_move == alone.forward_move && command.side_move == alone.side_move;
+        backwards = backwards || bot.yawSpeed < -0.1f;
+        even = even && std::fabs(bot.yawSpeed - lastYaw) < LargestStep
+            && std::fabs(bot.pitchSpeed - lastPitch) < LargestStep;
+        turned += bot.yawSpeed * LookingBot::CommandSeconds;
+        const bool still = bot.yawSpeed == 0.0f && bot.pitchSpeed == 0.0f;
+        rests += still ? 1 : 0;
+        if (still && turned != 0.0f) {
+            // Now and then the next look begins as a turn ends, and the view goes on.
+            const float together = std::ceil((turned - OffDegrees) / LastDegrees);
+            wholeTurns = wholeTurns && together >= 1.0f && turned > together * (FirstDegrees - OffDegrees);
+            turned = 0.0f;
+            turns += static_cast<int>(together);
+        }
+
+        lastYaw = bot.yawSpeed;
+        lastPitch = bot.pitchSpeed;
+    }
+
+    CHECK(sameKeys);
+    CHECK(!backwards);
+    CHECK(even);
+    CHECK(wholeTurns);
+    // Once a second at rest, in 30 seconds.
+    CHECK(turns >= 10 && turns <= 30);
+    CHECK(rests > Commands / 3);
+    // The pitch of the last look.
+    CHECK(bot.players[0].view_angles.x > 5.5f && bot.players[0].view_angles.x < 10.5f);
+}
+
+// A bot that fights or was just hurt has no look, and gets one again 1.5 s later. One whose view the host
+// turned, or that is put elsewhere or was held still, looks on from where its view is.
+void TestLooksEnd() {
+    constexpr int PauseCommands = 150;
+    constexpr int Slack = 8;
+    LookStage stage(ConstantModel());
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever));
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    const auto until = [&bot](bool looking) {
+        constexpr int Most = 1000;
+        int commands = 0;
+        while (bot.Looks() != looking && commands < Most) {
+            bot.Command();
+            commands++;
+        }
+
+        return commands;
+    };
+    bot.Command();
+    CHECK(bot.Looks());
+    const bb_player_state enemy =
+        Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND);
+    bot.players.push_back(enemy);
+    CHECK(until(false) <= Slack);
+    // Behind the pillar, where it is still known.
+    bot.players[1].origin = bb_vec3 { -EnemyX, 0.0f, PlayerZ };
+    const int lost = until(true);
+    CHECK(lost > PauseCommands - Slack && lost < PauseCommands + Slack);
+    CHECK(bot.yawSpeed >= 0.0f);
+    bot.players.pop_back();
+    bot.Command();
+    bb_bot_hurt(bot.bot, EnemyEntity);
+    CHECK(until(false) <= Slack);
+    const int hurt = until(true);
+    CHECK(hurt > PauseCommands - Slack && hurt < PauseCommands + Slack);
+
+    // The policy turned the view until now: the turn runs out within a decision and is not taken back.
+    const auto rests = [&bot]() {
+        constexpr int Commands = 50;
+        bool back = false;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            back = back || bot.yawSpeed < 0.0f;
+        }
+
+        return !back && bot.yawSpeed == 0.0f && bot.pitchSpeed == 0.0f;
+    };
+    CHECK(rests());
+    constexpr float Elsewhere = 120.0f;
+    bot.players[0].view_angles.y = Elsewhere;
+    bb_bot_overrule(bot.bot, BB_PART_VIEW);
+    CHECK(rests() && Near(bot.players[0].view_angles.y, Elsewhere));
+    bot.players[0].view_angles.y = -Elsewhere;
+    bb_bot_forget(bot.bot);
+    CHECK(rests() && Near(bot.players[0].view_angles.y, -Elsewhere));
+    bot.players[0].view_angles.y = Elsewhere;
+    bot.commands += 100;
+    bot.time += 1.0f;
+    CHECK(rests() && Near(bot.players[0].view_angles.y, Elsewhere));
+}
+
+// Decisions fall between the commands of a slow server, and a turn runs past its end there; it does so by
+// little, and turns as far as it should. At 100 commands a second it does not.
+void TestLooksSlowServer() {
+    constexpr float LogRate = 0.0f;
+    constexpr float Seconds = 60.0f;
+    constexpr float FastTurnSeconds = 0.3f;
+    constexpr float FirstDegrees = 90.0f;
+    // Over six bots of a minute each the most was 0.85 degrees at 60 commands a second and 3.25 at 43.
+    // At 15 every decision comes late, and the look goes on by the time that really passed.
+    constexpr struct {
+        float commands;
+        float mostBack;
+    } Cases[] = { { 100.0f, 0.01f }, { 60.0f, 1.2f }, { 43.0f, 4.0f }, { 15.0f, 0.01f } };
+    LookPlan fast;
+    fast.turnSeconds = FastTurnSeconds;
+    LookStage stage;
+    stage.looks = CreateLooks(LogRate, fast);
+    for (const auto &test : Cases) {
+        for (const std::uint32_t seed : { 1u, 2u, 3u }) {
+            LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+            bot.commandSeconds = 1.0f / test.commands;
+            const int commands = static_cast<int>(Seconds * test.commands);
+            float yaw = 0.0f;
+            float farthest = 0.0f;
+            float back = 0.0f;
+            for (int index = 0; index < commands; index++) {
+                bot.Command();
+                yaw += bot.yawSpeed * bot.commandSeconds;
+                farthest = std::max(farthest, yaw);
+                back = std::max(back, farthest - yaw);
+            }
+
+            CHECK(back <= test.mostBack);
+            CHECK(yaw > 10.0f * FirstDegrees);
+        }
+    }
+}
+
+// A turn too fast for the view goes at the fastest rate there is and is finished all the same.
+void TestLooksFastest() {
+    constexpr float AtOnce = 4.0f;
+    constexpr int Commands = 60;
+    // Half way round in one decision would be 5440 to 5760 degrees a second.
+    constexpr int HalfTurnBin = LookYawBinCount - 1;
+    constexpr float FirstDegrees = 170.0f;
+    constexpr float LastDegrees = 180.0f;
+    constexpr float OffDegrees = 1.0f;
+    LookPlan sudden;
+    sudden.place = HalfTurnBin;
+    sudden.turnSeconds = 0.01f;
+    sudden.leaveInput = FeatureIndex("self.armor");
+    LookStage stage;
+    stage.looks = CreateLooks(AtOnce, sudden);
+    for (std::uint32_t seed = 1; seed <= 20; seed++) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        bot.players[0].armor = FullArmor;
+        float turned = 0.0f;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            CHECK(std::fabs(bot.yawSpeed) <= MaxRate + 1.0f);
+            turned += bot.yawSpeed * LookingBot::CommandSeconds;
+            bot.players[0].armor = turned > 0.0f ? 0.0f : bot.players[0].armor;
+        }
+
+        CHECK(turned > FirstDegrees - OffDegrees && turned < LastDegrees + OffDegrees);
+    }
+}
+
+// The room with places, each this far from the border between two areas and in a direction from it, that a
+// bot sees from the area before the border and from the one behind it.
+constexpr float BorderX = -300.0f;
+
+bb_world *CreateBorderRoom(float distance, float degreesBefore, float degreesBehind) {
+    World room("room");
+    CHECK(LoadRoom(room));
+    std::vector<TestArea> areas = TestAreas;
+    areas[0] = { 1, -500.0f, -100.0f, BorderX, 100.0f, 0.0f, { 2 } };
+    areas[1] = { 2, BorderX, -100.0f, 100.0f, 100.0f, 0.0f, { 1, 3 } };
+    std::vector<ThreatCell> cells(areas.size() * ThreatTeams);
+    const float directions[] = { degreesBefore, degreesBehind };
+    for (std::size_t area = 0; area < std::size(directions); area++) {
+        const float radians = directions[area] * 3.14159265f / 180.0f;
+        cells[area].rate = 4.0f;
+        cells[area].places[0].share = 1.0f;
+        cells[area].places[0].point =
+            Vec3(BorderX + distance * std::cos(radians), distance * std::sin(radians), PlayerZ + EyeHeight);
+    }
+
+    return CreateRoom(ThreatMap::Serialize(room.MapCrc(), 1, cells), areas);
+}
+
+// Looks near one candidate, left while a bot has armor.
+bb_looks *CreatePlaceLooks(LookCandidate candidate) {
+    constexpr float AtOnce = 4.0f;
+    LookPlan plan;
+    plan.place = LookYawBinCount + LookCandidateCount + candidate;
+    plan.leaveInput = FeatureIndex("self.armor");
+    return CreateLooks(AtOnce, plan);
+}
+
+constexpr float RunSpeed = 250.0f;
+
+void Walk(LookingBot &bot) {
+    bot.players[0].velocity.x = RunSpeed;
+    bot.players[0].origin.x += RunSpeed * LookingBot::CommandSeconds;
+    bot.Command();
+}
+
+// A look at a place keeps to it while the bot runs past, also through the turn there: the view's own
+// speed does not count as the place's.
+void TestLooksFollow() {
+    constexpr float Distance = 500.0f;
+    constexpr float PlaceDegrees = 70.0f;
+    constexpr float FromX = -480.0f;
+    constexpr int TurnCommands = 50;
+    constexpr int Commands = 100;
+    // What is not made up for at rest.
+    constexpr float KeptDegrees = 1.0f;
+    LookStage stage(EvenTurnModel(), CreateBorderRoom(Distance, PlaceDegrees, PlaceDegrees));
+    stage.looks = CreatePlaceLooks(LookThreat);
+    const float radians = PlaceDegrees * 3.14159265f / 180.0f;
+    const float placeX = BorderX + Distance * std::cos(radians);
+    const float placeY = Distance * std::sin(radians);
+    for (std::uint32_t seed = 1; seed <= 20; seed++) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        bot.players[0].origin.x = FromX;
+        bot.players[0].armor = FullArmor;
+        const auto off = [&bot, placeX, placeY]() {
+            const float yaw = std::atan2(placeY, placeX - bot.players[0].origin.x) * 180.0f / 3.14159265f;
+            return std::remainder(yaw - bot.players[0].view_angles.y, 360.0f);
+        };
+        float offAfterTurn = 0.0f;
+        for (int index = 0; index < Commands; index++) {
+            Walk(bot);
+            CHECK(bot.yawSpeed >= 0.0f);
+            bot.players[0].armor = bot.yawSpeed > 0.0f ? 0.0f : bot.players[0].armor;
+            offAfterTurn = index == TurnCommands ? off() : offAfterTurn;
+        }
+
+        // The look goes near the place, within a normal distribution 2 degrees wide.
+        constexpr float NearDegrees = 8.0f;
+        CHECK(std::fabs(offAfterTurn) < NearDegrees);
+        CHECK(std::fabs(off() - offAfterTurn) < KeptDegrees);
+    }
+}
+
+// A look where the bot runs stays there as the bot turns another way: a bot that runs where it looks would else
+// turn round and round.
+void TestLooksOwnWay() {
+    constexpr float FirstDegrees = 60.0f;
+    constexpr float DegreesPerCommand = 0.3f;
+    constexpr int TurnCommands = 100;
+    constexpr int Commands = 100;
+    LookStage stage;
+    stage.looks = CreatePlaceLooks(LookVelocity);
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    const auto runTo = [&bot](float degrees) {
+        const float radians = degrees * 3.14159265f / 180.0f;
+        bot.players[0].velocity = bb_vec3 { RunSpeed * std::cos(radians), RunSpeed * std::sin(radians), 0.0f };
+        bot.Command();
+    };
+    bot.players[0].armor = FullArmor;
+    for (int index = 0; index < TurnCommands; index++) {
+        runTo(FirstDegrees);
+        bot.players[0].armor = bot.yawSpeed != 0.0f ? 0.0f : bot.players[0].armor;
+    }
+
+    CHECK(Near(bot.players[0].view_angles.y, FirstDegrees, 8.0f));
+    for (int index = 0; index < Commands; index++) {
+        runTo(FirstDegrees + static_cast<float>(index) * DegreesPerCommand);
+        CHECK(bot.yawSpeed == 0.0f);
+    }
+}
+
+// Places are stored per area, so they jump as a bot walks into the next one. A view on such a place
+// stays where it was rather than jump along, or go back to it later.
+void TestLooksBorder() {
+    constexpr float Distance = 600.0f;
+    constexpr float Before = 40.0f;
+    constexpr float FromX = BorderX - 120.0f;
+    constexpr int StandingCommands = 100;
+    // Long enough for the place that jumps to the right to pass the direction the view was left in.
+    constexpr int Commands = 120;
+    // The place passes by at 13 to 15 degrees a second. Followed over the border the view turned at 210,
+    // and back at 50.
+    constexpr float FastestDegrees = 25.0f;
+    constexpr float LeastTurned = 3.0f;
+    for (const float jump : { 6.0f, -6.0f }) {
+        LookStage stage(EvenTurnModel(), CreateBorderRoom(Distance, Before, Before + jump));
+        stage.looks = CreatePlaceLooks(LookThreat);
+        for (std::uint32_t seed = 1; seed <= 10; seed++) {
+            LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+            bot.players[0].origin.x = FromX;
+            bot.players[0].armor = FullArmor;
+            for (int index = 0; index < StandingCommands; index++) {
+                bot.Command();
+                bot.players[0].armor = bot.yawSpeed != 0.0f ? 0.0f : bot.players[0].armor;
+            }
+
+            CHECK(bot.yawSpeed == 0.0f);
+            float turned = 0.0f;
+            for (int index = 0; index < Commands; index++) {
+                Walk(bot);
+                CHECK(bot.yawSpeed >= 0.0f && bot.yawSpeed < FastestDegrees);
+                turned += bot.yawSpeed * LookingBot::CommandSeconds;
+            }
+
+            CHECK(bot.players[0].origin.x > BorderX && turned > LeastTurned);
+        }
+    }
+}
+
+// A bot that was hurt or saw an enemy just before it died has a look from its first decision in the next life.
+void TestLooksForget() {
+    LookStage stage;
+    stage.looks = CreateLooks(static_cast<float>(LookLogRateNever));
+    LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+    bot.Command();
+    bb_bot_hurt(bot.bot, 0);
+    bb_bot_forget(bot.bot);
+    bot.Command();
+    CHECK(bot.Looks());
+    bot.players.push_back(Player(EnemyEntity, BB_TEAM_CT, EnemyX, EnemyY, BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND));
+    constexpr int Few = 5;
+    for (int index = 0; index < Few; index++) {
+        bot.Command();
+    }
+
+    CHECK(!bot.Looks());
+    bot.players.pop_back();
+    bb_bot_forget(bot.bot);
+    bot.Command();
+    CHECK(bot.Looks());
+}
+
+// Half of the bots look in the public style, and each keeps its own.
+void TestLookStyles() {
+    constexpr float AtOnce = 4.0f;
+    constexpr std::uint32_t Bots = 200;
+    constexpr int Commands = 100;
+    LookStage stage;
+    LookPlan onlyPublic;
+    onlyPublic.leaveInput = PublicInput;
+    stage.looks = CreateLooks(AtOnce, onlyPublic);
+    std::uint32_t publicBots = 0;
+    for (std::uint32_t seed = 1; seed <= Bots; seed++) {
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER, seed);
+        const auto turns = [&bot]() {
+            const float before = bot.players[0].view_angles.x;
+            for (int index = 0; index < Commands; index++) {
+                bot.Command();
+            }
+
+            return bot.players[0].view_angles.x != before;
+        };
+        const bool turned = turns();
+        publicBots += turned ? 1 : 0;
+        bb_bot_forget(bot.bot);
+        bot.players[0].view_angles.x = 0.0f;
+        CHECK(turns() == turned);
+    }
+
+    CHECK(publicBots > Bots * 2 / 5 && publicBots < Bots * 3 / 5);
+}
+
 bool SamePlace(const bb_vec3 &left, const bb_vec3 &right) {
     return left.x == right.x && left.y == right.y && left.z == right.z;
 }
@@ -5985,6 +6842,22 @@ int main(int argc, char **argv) {
     TestReactionFire();
     TestReactionOdds(directory);
     TestOddsOff(directory);
+    TestRein();
+    TestLooksRange();
+    TestLooksOff(directory);
+    TestLooksRein(directory);
+    TestLooksGoal(directory);
+    TestLooksPull();
+    TestLooksRules(directory);
+    TestLooksSteer();
+    TestLooksSlowServer();
+    TestLooksFastest();
+    TestLooksFollow();
+    TestLooksOwnWay();
+    TestLooksBorder();
+    TestLooksEnd();
+    TestLooksForget();
+    TestLookStyles();
     TestReactionWhilePlaying();
     TestKnownEnemies();
     TestCalloutOut();

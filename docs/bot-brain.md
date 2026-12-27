@@ -461,6 +461,7 @@ should pass over keys it does not know.
   models' files, `0` for none. `type` is the [type](#zbot-or-bbot) of the bots in the
   game and `brain` how they play, which is always `2` for `bbot`, whatever `bot_brain`
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
+  `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
 - `skill` is the [skill](#skill) of a learned bot, named by its entity index, as its brain
   is made and when it changes.
 - `failed` and `landed` give a move's takeoff and landing as feet positions, its
@@ -1333,6 +1334,50 @@ what one does or for a policy that learned to do without it. It is the sum of:
 | 512 | not turning round and round |
 
 Changing it restarts every bot's brain. The server's log notes it in its settings.
+
+`bot_brain_looks` (default `0`) is an experiment that no game has been played with yet:
+held looks. The policy draws every turn anew, 32 times a second; a look is a direction that
+lasts. Networks that learned from people (`tools/botbrain_intent.py`, a `.bbintent` file) say when
+a bot leaves its look, where it looks next and how long the turn takes.
+
+| Value | What learned bots do |
+|---|---|
+| 0 | nothing: they play to the last bit as without the experiment |
+| 1 | the policy turns the view, and turns that leave the look lose odds |
+| 2 | the look turns the view, and the policy keeps movement and buttons |
+
+- A bot has a look unless it saw an enemy or was hurt in the last 1.5 s. It gives its look up
+  when it spawns, is teleported or held still, or when something else turns its view,
+  and then begins one where its view is.
+- While a bot has a look, rules 16, 128 and 512 of `bot_brain_odds_off` do not apply to it.
+- Half of the bots look as professionals do and half as players on public servers. Each bot
+  keeps its way.
+- With `1`, a turn loses odds if, at its slowest rate for one decision, it goes away
+  from the look's end or more than 3 degrees past it. Within 4 degrees of it, only a turn that
+  ends farther off than that does. `bot_brain_looks_rein` (default `0.3`, 0.01 to 1) is the
+  factor. A [record](#learning-from-play) holds it like that of any other rule.
+- With `2`, the turns go through the same glide as the policy's. A record marks the view as not the
+  policy's own, so training skips the turns drawn.
+- Judge `2` only on a server that holds 100 frames a second. Decisions fall between the frames of a
+  slower one, and below about 60 fast turns run up to 4 degrees past their end and come back.
+  In a model of 95 degree turns in 0.3 s that was 0 degrees at 100 frames a second, 0.9 at 60, 3.3 at 43
+  and 3.8 at 35. Of people's turns that far, a tenth take 0.24 s or less: those ran 6.4 past at 35.
+- A look at a place, such as one where enemies show up, goes along with it as the bot walks, but by less
+  than 1.5 degrees a decision. If the place moves farther, the look stays where it was. Threat places are
+  stored per area and jump as a bot steps into the next, and a view that jumped along flicked. The
+  tool's limit is 8 degrees; replayed on people's ways, looks then made 1.8 sudden flicks a minute, and with
+  1.5 degrees 0.6 (professional style) to 0.9 (public). People make 1.0. A place that a bot runs past
+  within about 300 units also moves too fast to be followed.
+- In the tool a look where the bot moves follows it as it changes direction. On a server it stays
+  where it was, since a bot that runs where it looks would turn round and round.
+- `bot_brain_looks_model` (default `botbrain/looks.bbintent`) is the file, relative to the game
+  directory. One file fits every map and both modes: `looks.bbintent` is the model for `1` and for
+  `2`. The game does not come with one. If it is missing or broken, the
+  server says so once a map and bots play as with `0`.
+
+Changing them restarts every bot's brain. While bots have looks, the server's log
+names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
+processor a look takes about 20 microseconds of a decision, against 13 for the policy's network.
 
 `bot_brain_pace` (default `1`) is the share of six seconds of running that a
 learned bot's goal leads it along ZBot's path. Players cover less than half
@@ -3766,7 +3811,7 @@ out everything but this fit, and the state file stays as it is.
 
 `tools/botbrain_intent.py` learns from demos what the policy cannot hold on to, as it
 draws every decision anew: a look that lasts. It needs only `.bbtrain` files and plays no
-game; the server does not use it yet.
+game; bots use its looks only with the experiment `bot_brain_looks`.
 
 ```sh
 python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/

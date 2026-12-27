@@ -35,6 +35,17 @@ void SettleWithin(Bias &bias, float seconds, float settle) {
     bias.lookPassing = share * share;
 }
 
+// A rate as the policy could have drawn it: none below the slowest bin that turns.
+float DrawableRate(float rate) {
+    return std::fabs(rate) < RateBinEdges[0] ? 0.0f : std::clamp(rate, -MaxRate, MaxRate);
+}
+
+// The degrees from one yaw to another, the short way round.
+float YawBetween(float from, float to) {
+    constexpr float FullCircle = 360.0f;
+    return std::remainder(to - from, FullCircle);
+}
+
 } // namespace
 
 bool IsSupportedPolicy(bb_policy policy) {
@@ -154,6 +165,8 @@ void Bot::Overrule(std::uint32_t parts) {
 
     if ((parts & BB_PART_VIEW) != 0) {
         m_glide.Reset();
+        // Turned back to it afterwards, the bot would seem not to know where to look.
+        m_hasLook = false;
     }
 }
 
@@ -186,6 +199,79 @@ void Bot::Forget() {
     m_walking = false;
     m_walkChangeTime = 0.0f;
     m_loudTime = 0.0f;
+    m_hasLook = false;
+    m_lookPaused = false;
+    m_lookHurt = false;
+}
+
+bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates) {
+    // The policy fights and looks for an enemy it just lost; the looks learned
+    // from the time between.
+    constexpr float PauseSeconds = 1.5f;
+    if (m_looks.model == nullptr) {
+        return false;
+    }
+
+    if (m_lookHurt || SeesEnemy(m_features)) {
+        m_lookPaused = true;
+        m_lookPauseTime = time;
+    }
+
+    m_lookHurt = false;
+    m_lookPaused = m_lookPaused && time >= m_lookPauseTime && time - m_lookPauseTime < PauseSeconds;
+    // The host held the bot still meanwhile, or time went back.
+    const float elapsed = time - m_decisionTime;
+    if (m_lookPaused || !m_hasDecision || elapsed < 0.0f || elapsed > MaxObservationGap) {
+        m_hasLook = false;
+    }
+
+    if (m_lookPaused) {
+        return false;
+    }
+
+    // Where the turn the view is in comes to rest, its speed gliding to 0 over a
+    // decision. Looks begin there, for going back to where the view is now
+    // would be a twitch.
+    const TurnRates speed = m_glide.Speed();
+    const LookDirection rest { self.view_angles.y + 0.5f * speed.yaw * DecisionSeconds,
+        self.view_angles.x + 0.5f * speed.pitch * DecisionSeconds };
+    if (!m_hasLook) {
+        m_look = LookState::At(rest);
+        m_lookView = rest;
+        m_hasLook = true;
+    }
+
+    // Without the clock the time to the next decision is taken to be that since the last one.
+    const float seconds =
+        onClock || !m_hasDecision ? DecisionSeconds : std::clamp(elapsed, DecisionSeconds, MaxObservationGap);
+    // What the features tell of places is seen from the view as it is. Taken from where it
+    // comes to rest, a place would seem to jump with every change of the view's speed.
+    const LookDirection view { self.view_angles.y, self.view_angles.x };
+    const LookDirection from = m_looks.mode == BB_LOOKS_STEER ? rest : view;
+    const LookStep step =
+        m_looks.model->Advance(m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look);
+    const LookDirection now = step.left ? from : m_lookView;
+    m_lookView = step.view;
+    // Commands come at other times than decisions, so the view strays from the
+    // look. A share of that is made up for in each decision, never by passing the
+    // look's end. In a model of turns of 100 degrees in 0.15 and 0.3 s at 30 to 250
+    // commands a second, the speed then rose and fell once in nearly all; made up
+    // for at once it did not. What is left at rest is too little to see and
+    // would only have the view creep.
+    const auto rate = [seconds](float turn, float off, float left) {
+        constexpr float CorrectedShare = 0.3f;
+        constexpr float UnseenDegrees = 1.0f;
+        if (turn == 0.0f && std::fabs(off) < UnseenDegrees) {
+            return 0.0f;
+        }
+
+        const float wanted = std::clamp(turn + CorrectedShare * off, std::min(left, 0.0f), std::max(left, 0.0f));
+        return DrawableRate(wanted / seconds);
+    };
+    lookRates.yaw = rate(YawBetween(now.yaw, step.view.yaw), YawBetween(rest.yaw, now.yaw),
+        YawBetween(rest.yaw, m_look.target.yaw));
+    lookRates.pitch = rate(step.view.pitch - now.pitch, now.pitch - rest.pitch, m_look.target.pitch - rest.pitch);
+    return true;
 }
 
 bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point) {
@@ -228,6 +314,18 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
 
         m_model->Evaluate(m_features, m_outputs);
         m_basis = SeesEnemy(m_features) ? BB_BASIS_ENEMY_IN_SIGHT : 0u;
+        // Decisions keep a clock of their own, a DecisionSeconds step at a
+        // time: hosts that command every 10 ms frame and waited a whole step
+        // from the last decision decided every 40 ms. A decision late by a
+        // step or more starts the clock again.
+        const bool onClock = m_hasDecision && snapshot.time >= m_decisionTime
+            && snapshot.time - m_decisionTime < 2.0f * DecisionSeconds;
+        // The rules that say where to look, and the one against turning round
+        // and round, would pull against a look the bot holds.
+        constexpr std::uint32_t LookRules = BB_ODDS_THREAT | BB_ODDS_CORNER | BB_ODDS_SPIN;
+        TurnRates lookRates;
+        const bool looks = HoldLook(self, snapshot.time, onClock, lookRates);
+        const std::uint32_t oddsOff = m_oddsOff | (looks ? LookRules : 0u);
         // In a fight the bot reacts as the model learned: players turn to an
         // enemy they see at once.
         // Bots come to face a wall about as often as players, but stay
@@ -240,8 +338,8 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float WallDistance = 80.0f;
         constexpr float WallYawOnset = 2.0f;
         constexpr float WallForward = 0.4f;
-        const auto applies = [this](std::uint32_t odds) {
-            return (m_oddsOff & odds) == 0;
+        const auto applies = [oddsOff](std::uint32_t odds) {
+            return (oddsOff & odds) == 0;
         };
         const Action previous = m_action;
         Bias bias;
@@ -479,9 +577,24 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             bias.spinYaw = turned;
         }
 
+        if (looks) {
+            m_basis |= BB_BASIS_LOOK;
+            if (m_looks.mode == BB_LOOKS_REIN) {
+                bias.goalYaw = YawBetween(self.view_angles.y, m_look.target.yaw);
+                bias.goalPitch = m_look.target.pitch - self.view_angles.x;
+                bias.rein = m_looks.rein;
+            }
+        }
+
         Draw draw;
         m_action =
             SampleAction(m_outputs, m_random, m_temperature, m_hasDecision ? &previous : nullptr, bias, &draw);
+        const bool steered = looks && m_looks.mode == BB_LOOKS_STEER;
+        if (steered) {
+            m_action.yawRate = lookRates.yaw;
+            m_action.pitchRate = lookRates.pitch;
+        }
+
         const std::uint8_t drawnButtons = m_action.buttons;
         const float step = m_action.yawRate * DecisionSeconds;
         m_turns[static_cast<std::size_t>(m_turnIndex)] = step;
@@ -567,6 +680,8 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             m_record.walk = drawnWalk ? 1 : 0;
             m_record.buttons = drawnButtons;
             m_record.flags = fireHeld ? RolloutFireHeld : 0;
+            // The rates drawn did not turn the view, so nothing is learned about them.
+            m_record.overruled = steered ? BB_PART_VIEW : 0;
             m_record.features = m_features;
             for (std::size_t index = 0; index < m_record.offsets.size(); index++) {
                 m_record.offsets[index] = draw.logits[index] - m_outputs[index];
@@ -576,12 +691,6 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             m_recording = true;
         }
 
-        // Decisions keep a clock of their own, a DecisionSeconds step at a
-        // time: hosts that command every 10 ms frame and waited a whole step
-        // from the last decision decided every 40 ms. A decision late by a
-        // step or more starts the clock again.
-        const bool onClock = m_hasDecision && snapshot.time >= m_decisionTime
-            && snapshot.time - m_decisionTime < 2.0f * DecisionSeconds;
         m_decisionTime = onClock ? m_decisionTime + DecisionSeconds : snapshot.time;
         m_hasDecision = true;
         // With no enemy in sight a player's turning speed rises and falls evenly;

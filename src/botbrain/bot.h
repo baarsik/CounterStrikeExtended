@@ -6,6 +6,7 @@
 
 #include "botbrain/botbrain.h"
 #include "features.h"
+#include "intent.h"
 #include "model.h"
 #include "rollout.h"
 
@@ -32,6 +33,10 @@ public:
     // Forgets the speed the view had, as when something else turned it. The
     // decision under way goes on at its own rates.
     void Reset();
+    // The rates the view has by the next decision; zero when they are not known.
+    TurnRates Speed() const {
+        return m_known ? m_to : TurnRates();
+    }
 
 private:
     TurnRates m_from;
@@ -40,17 +45,33 @@ private:
     bool m_known = false;
 };
 
+// The rein on turns that leave a look at which the policy, replayed on people's
+// ways, held long rests as they do.
+constexpr float LooksRein = 0.3f;
+
+// How a bot holds looks, without a model not at all.
+struct LookOptions {
+    const IntentModel *model = nullptr;
+    bb_looks_mode mode = BB_LOOKS_OFF;
+    float rein = LooksRein;
+};
+
 class Bot {
 public:
     // model is required for BB_POLICY_LEARNED and ignored otherwise;
     // temperature and onset are those of SampleAction. recorder, when given,
     // receives every learned decision and must outlive the bot. oddsOff are
-    // the bb_odds left out.
+    // the bb_odds left out. looks' model must outlive the bot too.
     Bot(const World &world, bb_policy policy, const Model *model, std::uint32_t seed,
         float temperature = ModelTemperature, float onset = ModelOnset, Recorder *recorder = nullptr,
-        std::uint32_t oddsOff = 0)
+        std::uint32_t oddsOff = 0, const LookOptions &looks = {})
         : m_world(world), m_policy(policy), m_model(model), m_random(seed), m_temperature(temperature),
-          m_onset(onset), m_recorder(recorder), m_oddsOff(oddsOff) {
+          m_onset(onset), m_recorder(recorder), m_oddsOff(oddsOff), m_looks(looks), m_lookRandom(seed ^ LookSeed) {
+        m_lookSettings.publicStyle = m_lookRandom.Uniform() < PublicStyleShare;
+        m_lookSettings.followVelocity = false;
+        m_lookSettings.followDegrees = BotFollowDegrees;
+        // Going along again, the view would turn back by up to that much in one decision.
+        m_lookSettings.followAgain = false;
     }
 
     Bot(const Bot &) = delete;
@@ -97,6 +118,7 @@ public:
     // As bb_bot_hurt.
     void Hurt(int entity) {
         m_observer.Hurt(entity);
+        m_lookHurt = true;
     }
 
     // Credits reward to the decision the bot holds, for its recorder.
@@ -115,6 +137,10 @@ private:
     // Where the known enemy standing at enemyFeet would come into sight,
     // kept for a moment while neither moves much.
     bool EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point);
+    // Goes on with the bot's look, or begins one, and returns whether it has
+    // one; lookRates then turn the view as the look wants. onClock says whether
+    // this decision follows the last one by a DecisionSeconds step.
+    bool HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates);
     // Writes the decision the recorder has yet to receive; with end, as the
     // last of its episode.
     void FinishRecord(bool end);
@@ -154,6 +180,26 @@ private:
     float m_loudTime = 0.0f;
     Recorder *m_recorder;
     std::uint32_t m_oddsOff;
+    // Looks draw from a generator of their own, so that a bot without them
+    // draws as it always did.
+    static constexpr std::uint64_t LookSeed = 0x6C6F6F6B73ull;
+    static constexpr float PublicStyleShare = 0.5f;
+    // Threat places are stored per area and jump as a bot steps into the next one, and
+    // a view that followed them there flicked. Replayed on people's ways, looks that
+    // followed up to 8 degrees, as in the tool, made 1.8 sudden flicks a minute, with
+    // this limit 0.6 to 0.9 (people 1.0).
+    static constexpr float BotFollowDegrees = 1.5f;
+    LookOptions m_looks;
+    Random m_lookRandom;
+    LookSettings m_lookSettings;
+    // The look the bot has, if any, and where it wants the view by the next decision.
+    bool m_hasLook = false;
+    LookState m_look;
+    LookDirection m_lookView;
+    // When the bot last saw an enemy, and whether one hurt it since the last decision.
+    bool m_lookPaused = false;
+    float m_lookPauseTime = 0.0f;
+    bool m_lookHurt = false;
     // The decision the recorder has yet to receive, which takes rewards
     // until the next one.
     bool m_recording = false;

@@ -1,0 +1,147 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "features.h"
+#include "model.h"
+
+namespace cse::botbrain {
+
+// Held looks, an experiment that is off by default. A policy draws every turn
+// anew and so has no look that lasts. A file of looks ("BBINTENT", version 1,
+// from tools/botbrain_intent.py) holds two networks that learned from people:
+// one tells when a look is left, where the next one goes and how long the turn
+// there takes, the other where an enemy will come into sight. What follows
+// must do as the class Looks of that tool; docs/bot-brain.md has the layout.
+constexpr std::uint32_t IntentFileVersion = 1;
+
+// What a look may go to besides a bare direction.
+enum LookCandidate : int {
+    LookThreat = 0,         // the ThreatPlaceCount places where enemies show up
+    LookEnemy = 3,          // the first LookEnemyCount enemies known but out of sight
+    LookWay = 5,
+    LookGoalPoint = 6,
+    LookVelocity = 7,
+    LookLast = 8,           // the look before this one
+    LookBefore = 9,         // and the one before that
+    LookMate = 10,
+    LookCandidateCount = 11,
+};
+constexpr int LookEnemyCount = LookWay - LookEnemy;
+static_assert(LookEnemy - LookThreat == ThreatPlaceCount);
+
+// Output layout: logits of where the next look goes (bins of yaw around the
+// view, then every candidate in each of the LookKindCount ways to look at
+// one), of its pitch and of how the turn's time compares to the usual, and the
+// logarithm of the chance a second that the look is left.
+constexpr int LookYawBinCount = 36;
+constexpr int LookKindCount = 3;
+constexpr int LookPlaceCount = LookYawBinCount + LookKindCount * LookCandidateCount;
+constexpr int LookPitchBinCount = 15;
+constexpr int LookTurnBinCount = 10;
+constexpr int IntentOutputPitch = LookPlaceCount;
+constexpr int IntentOutputTurn = IntentOutputPitch + LookPitchBinCount;
+constexpr int IntentOutputLeave = IntentOutputTurn + LookTurnBinCount;
+constexpr int IntentOutputCount = IntentOutputLeave + 1;
+
+// Input layout: the features, the time held in three forms, how long the two
+// looks before were and the style, then the candidates in their order.
+constexpr int LookPastCount = 2;
+constexpr int LookPastInputs = 4;
+constexpr int LookPlaceInputs = 6;
+constexpr int IntentInputCount = FeatureCount + 3 + LookPastCount + 1 + LookPastCount * LookPastInputs
+    + (LookCandidateCount - LookPastCount) * LookPlaceInputs;
+
+using IntentOutputs = std::array<float, IntentOutputCount>;
+
+// A direction in the world, in degrees as a view's: yaw to the left, pitch down.
+struct LookDirection {
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+};
+
+// The look a bot holds or turns to.
+struct LookState {
+    // A look at where the view rests now, as at the start of a life.
+    static LookState At(const LookDirection &view);
+
+    LookDirection target;
+    // The view as the turn to it began, the seconds since and those the turn takes.
+    LookDirection start;
+    float elapsed = 0.0f;
+    float duration = 0.0f;
+    // Seconds held since the turn ended.
+    float age = 0.0f;
+    // The looks before, the latest first, and how long each was held.
+    std::array<LookDirection, LookPastCount> past {};
+    std::array<float, LookPastCount> pastSeconds {};
+    int pastCount = 0;
+    // The LookCandidate the look goes along with as the bot walks, -1 for
+    // none, and the world yaw that it had when it last did.
+    int candidate = -1;
+    float candidateYaw = 0.0f;
+};
+
+struct LookSettings {
+    // Whether to look as players on public servers do rather than as professionals.
+    bool publicStyle = false;
+    // Whether a look where the bot moves turns as the bot's movement does.
+    bool followVelocity = true;
+    // A look at a place goes along with it unless the place moves this many degrees between two decisions.
+    float followDegrees = 8.0f;
+    // Whether it goes along again once a place that moved farther is back within followDegrees of where it was.
+    bool followAgain = true;
+};
+
+struct LookStep {
+    // Where the view should be at the next decision.
+    LookDirection view;
+    // Whether the look before was left just now.
+    bool left = false;
+};
+
+class IntentModel {
+public:
+    // Reads a file of looks from memory; on failure the model stays empty.
+    bool Load(const std::uint8_t *data, std::size_t size, std::string &error);
+
+    bool Loaded() const {
+        return !m_looker.layers.empty();
+    }
+
+    // What both networks say of a bot with this view and look: where it looks
+    // next, and where it should expect an enemy.
+    void Evaluate(const Features &features, const LookDirection &view, const LookState &state, bool publicStyle,
+        IntentOutputs &looks, IntentOutputs &enemies) const;
+
+    // Goes on with the look for the seconds until the next decision: leaves it
+    // for another when the time has come. view is the one the features were
+    // taken from, and a turn begins at rest, where the view would come to rest;
+    // for a view that stops at once both are the same. The model must be loaded.
+    LookStep Advance(const Features &features, const LookDirection &view, const LookDirection &rest, float seconds,
+        const LookSettings &settings, Random &random, LookState &state) const;
+
+private:
+    struct Network {
+        std::vector<float> mean;
+        std::vector<float> scale;
+        std::vector<DenseLayer> layers;
+    };
+
+    static void Run(const Network &network, const std::array<float, IntentInputCount> &inputs,
+        IntentOutputs &outputs);
+    float TurnSeconds(int bin, float angle, float uniform) const;
+
+    Network m_looker;
+    Network m_expecter;
+    // The usual time of a turn, a parabola of its logarithm over the
+    // logarithm of the angle, and the edges between the tenths of people's turns about it.
+    std::array<float, 3> m_turnCurve {};
+    std::array<float, LookTurnBinCount - 1> m_turnEdges {};
+};
+
+} // namespace cse::botbrain

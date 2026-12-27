@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "bot.h"
+#include "intent.h"
 #include "lookout.h"
 #include "map/route.h"
 #include "model.h"
@@ -35,6 +36,11 @@ struct bb_world {
 struct bb_model {
     Model model;
     // Bots hold their model as const; counting them does not change it.
+    mutable unsigned int liveBots = 0;
+};
+
+struct bb_looks {
+    cse::botbrain::IntentModel model;
     mutable unsigned int liveBots = 0;
 };
 
@@ -64,15 +70,18 @@ struct bb_coordinator {
 
 struct bb_bot {
     bb_bot(bb_world &owner, const bb_bot_desc &desc)
-        : world(owner), model(desc.model), recorder(desc.recorder),
+        : world(owner), model(desc.model), recorder(desc.recorder), looks(desc.looks),
           bot(owner.world, desc.policy, model != nullptr ? &model->model : nullptr, desc.seed, desc.temperature,
-              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr, desc.odds_off) {
+              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr, desc.odds_off,
+              { looks != nullptr ? &looks->model : nullptr, static_cast<bb_looks_mode>(desc.looks_mode),
+                  desc.looks_rein }) {
         bot.SetSkill(desc.skill);
     }
 
     bb_world &world;
     const bb_model *model;
     bb_recorder *recorder;
+    const bb_looks *looks;
     Bot bot;
     // What the team of the snapshot's coordinator knows, gathered for each
     // think.
@@ -479,18 +488,51 @@ void bb_model_destroy(bb_model *model) {
     delete model;
 }
 
+bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks) {
+    if (data == nullptr || out_looks == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([data, size, out_looks]() {
+        std::unique_ptr<bb_looks> looks(new (std::nothrow) bb_looks());
+        if (looks == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!looks->model.Load(data, size, error)) {
+            return BB_INVALID_MODEL;
+        }
+
+        *out_looks = looks.release();
+        return BB_OK;
+    });
+}
+
+void bb_looks_destroy(bb_looks *looks) {
+    if (looks == nullptr) {
+        return;
+    }
+
+    assert(looks->liveBots == 0 && "destroy every bot that uses looks before the looks");
+    delete looks;
+}
+
 bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_bot) {
     if (world == nullptr || desc == nullptr || out_bot == nullptr
         || !cse::botbrain::IsSupportedPolicy(desc->policy) || !std::isfinite(desc->temperature)
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
         || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
-        || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0) {
+        || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0 || desc->looks_mode > BB_LOOKS_STEER
+        || !std::isfinite(desc->looks_rein) || desc->looks_rein < 0.0f
+        || desc->looks_rein > cse::botbrain::ModelOnset) {
         return BB_INVALID_ARGUMENT;
     }
 
     // A learned policy sees the map through the world and acts through its model.
     const bool learned = desc->policy == BB_POLICY_LEARNED;
-    if (learned && (desc->model == nullptr || !world->world.HasMapData())) {
+    const bool looks = desc->looks_mode != BB_LOOKS_OFF;
+    if (learned && (desc->model == nullptr || !world->world.HasMapData() || (looks && desc->looks == nullptr))) {
         return BB_INVALID_ARGUMENT;
     }
 
@@ -498,6 +540,14 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
     if (!learned) {
         used.model = nullptr;
         used.recorder = nullptr;
+    }
+
+    if (!learned || !looks) {
+        used.looks = nullptr;
+    }
+
+    if (used.looks_rein == 0.0f) {
+        used.looks_rein = cse::botbrain::LooksRein;
     }
 
     if (used.temperature == 0.0f) {
@@ -523,6 +573,10 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
             ++bot->recorder->liveBots;
         }
 
+        if (bot->looks != nullptr) {
+            ++bot->looks->liveBots;
+        }
+
         *out_bot = bot;
         return BB_OK;
     });
@@ -536,6 +590,10 @@ void bb_bot_destroy(bb_bot *bot) {
     --bot->world.liveBots;
     if (bot->model != nullptr) {
         --bot->model->liveBots;
+    }
+
+    if (bot->looks != nullptr) {
+        --bot->looks->liveBots;
     }
 
     bb_recorder *recorder = bot->recorder;

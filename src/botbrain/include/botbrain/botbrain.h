@@ -15,6 +15,7 @@ extern "C" {
 
 typedef struct bb_world bb_world;
 typedef struct bb_model bb_model;
+typedef struct bb_looks bb_looks;
 typedef struct bb_bot bb_bot;
 typedef struct bb_recorder bb_recorder;
 typedef struct bb_play_record bb_play_record;
@@ -179,6 +180,17 @@ typedef enum bb_odds {
     BB_ODDS_ALL = (1u << 10) - 1,
 } bb_odds;
 
+// What a learned bot does with held looks, an experiment: a direction to look
+// in that lasts, chosen by networks that learned from people, where the policy
+// draws every turn anew. A bot has a look unless it saw an enemy or was hurt in
+// the last 1.5 seconds; while it has one, BB_ODDS_THREAT, BB_ODDS_CORNER and
+// BB_ODDS_SPIN do not apply. Looks draw their own random numbers.
+typedef enum bb_looks_mode {
+    BB_LOOKS_OFF = 0,
+    BB_LOOKS_REIN = 1,        // the policy turns, and turns that leave the look lose odds
+    BB_LOOKS_STEER = 2,       // the look turns the view, and the policy keeps movement and buttons
+} bb_looks_mode;
+
 typedef struct bb_bot_desc {
     bb_policy policy;
     const bb_model *model;   // BB_POLICY_LEARNED only; must outlive the bot
@@ -206,6 +218,15 @@ typedef struct bb_bot_desc {
     // BB_POLICY_LEARNED only: the bb_odds left out, for policies that learned
     // to do without them. Other bits are refused.
     uint32_t odds_off;
+    // BB_POLICY_LEARNED only: the networks of held looks, which must outlive the
+    // bot, and a bb_looks_mode, which without them must be BB_LOOKS_OFF. Half of
+    // all seeds look as professionals do and half as players on public servers.
+    const bb_looks *looks;
+    uint32_t looks_mode;
+    // With BB_LOOKS_REIN: the factor on the odds of a turn that leaves the
+    // look, up to 1; 0 (the zero-initialized default) means 0.3. Negative and
+    // non-finite values and those above 1 are refused.
+    float looks_rein;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
@@ -348,6 +369,11 @@ int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float 
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model);
 void bb_model_destroy(bb_model *model);
 
+// Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
+// every map. Destroy every bot that uses it first.
+bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks);
+void bb_looks_destroy(bb_looks *looks);
+
 bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_bot);
 void bb_bot_destroy(bb_bot *bot);
 // Returns BB_POLICY_PASSTHROUGH for a null bot.
@@ -375,7 +401,7 @@ void bb_bot_forget(bb_bot *bot);
 // bb_skill::reaction of 0, about an enemy that the bot itself saw within the last
 // second or sees and has noticed at the next decision, and before a bot's first decision
 // of a life. An entity that is no live enemy in the next decision's snapshot is ignored,
-// so is a null bot.
+// so is a null bot. A bot with held looks also lets go of the one it has.
 void bb_bot_hurt(bb_bot *bot, int entity_index);
 // Credits reward to the decision a recorded bot holds: what came of it, such
 // as damage dealt or taken. Ignored for bots without a recorder and before
@@ -396,6 +422,7 @@ typedef enum bb_decision_basis {
     BB_BASIS_ENEMY_IN_SIGHT = 1u << 1,
     BB_BASIS_ENEMY_LOST = 1u << 2,        // an enemy it just lost sight of, and where it should be now
     BB_BASIS_ENEMY_KNOWN = 1u << 3,       // an enemy out of sight, and where it would come into it
+    BB_BASIS_LOOK = 1u << 4,              // a held look (bb_bot_desc::looks)
 } bb_decision_basis;
 
 // The bb_decision_basis bits of the bot's latest decision, to tell what a replay
