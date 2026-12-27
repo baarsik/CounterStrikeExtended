@@ -49,6 +49,7 @@ class Server:
         self.lifetime = lifetime
         self.signals = []
         self.waited = False
+        self.killed = False
 
     def poll(self):
         ended = self.lifetime is not None and self.clock.now >= self.started + self.lifetime
@@ -58,10 +59,13 @@ class Server:
         self.signals.append((number, self.clock.now))
 
     def wait(self, timeout=None):
-        if not self.signals and self.poll() is None:
+        if not self.signals and not self.killed and self.poll() is None:
             raise AssertionError('waits for a server that nobody asked to stop')
         self.waited = True
         return 0
+
+    def kill(self):
+        self.killed = True
 
     def played(self):
         return self.signals[0][1] - self.started
@@ -80,10 +84,13 @@ class LoopTest(unittest.TestCase):
         self.servers = []
         self.lines = []
 
-    def play(self, pause, clock=None, lifetimes=None):
+    def play(self, pause, clock=None, lifetimes=None, frozen=()):
+        """frozen: which starts, counted from 0, give a server that never opens its recording."""
         self.clock = clock or Clock()
 
         def start(server, port, config, *rest):
+            if len(self.servers) not in frozen:
+                (self.folder / f's{port - 27100}-de_dust2-0.bbroll').write_bytes(b'')
             self.servers.append(Server(self.clock, (lifetimes or {}).get(len(self.servers))))
             return self.servers[-1]
 
@@ -134,6 +141,37 @@ class LoopTest(unittest.TestCase):
         self.play(5.0, lifetimes={2: 60.0})
         self.assertEqual(self.servers[2].signals, [])
         self.assertTrue(any('servers [2] exited early' in line for line in self.lines), self.lines)
+
+    def test_a_server_that_records_nothing_is_started_again(self):
+        rollouts = self.play(5.0, frozen={1})
+        self.assertEqual(len(self.servers), SERVERS + 1)
+        frozen, again = self.servers[1], self.servers[SERVERS]
+        self.assertTrue(frozen.killed and frozen.waited)
+        self.assertEqual(frozen.signals, [])
+        self.assertGreaterEqual(again.started - frozen.started, loop.START_SECONDS)
+        # Nobody plays longer or shorter for it.
+        for server in [self.servers[0], *self.servers[2:]]:
+            self.assertEqual(server.played(), SECONDS)
+            self.assertEqual(len(server.signals), 1)
+        self.assertEqual(len(rollouts), SERVERS)
+        self.assertTrue(any('server 1 recorded nothing' in line for line in self.lines), self.lines)
+
+    def test_a_server_is_started_again_only_once(self):
+        self.play(5.0, frozen={1, SERVERS})
+        self.assertEqual(len(self.servers), SERVERS + 1)
+        self.assertEqual(self.servers[SERVERS].played(), SECONDS)
+
+    def test_a_server_that_ends_before_it_records_is_started_again(self):
+        self.play(5.0, lifetimes={0: 1.0}, frozen={0})
+        self.assertEqual(len(self.servers), SERVERS + 1)
+        self.assertFalse(any('exited early' in line for line in self.lines), self.lines)
+
+    def test_a_stop_after_a_new_start_ends_it_too(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.play(5.0, Clock(interrupt_at=1100.0), frozen={1})
+        for server in self.servers[:1] + self.servers[2:]:
+            self.assertEqual(server.signals, [(signal.SIGTERM, 1100.0)])
+        self.assertTrue(all(server.waited for server in self.servers))
 
     def options(self, *extra):
         """What play gets for these options."""

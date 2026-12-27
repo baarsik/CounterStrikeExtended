@@ -3424,6 +3424,8 @@ Arguments after `--` go to `tools/botbrain_rl.py`; with `--humans` the loop
 compares with the demos of its `--maps`. The model to start from, and the one of
 `--reference` when it is another, have to be [corrected](#unknown-weapons) first.
 `--start-pause` (0) starts the servers that many seconds apart; each plays `--seconds`.
+A server that has opened no recording 30 s after its start is started again, once. About one start
+in 170 froze while Steam's library started, before a map was loaded.
 
 At `-timescale 4` a server reached about 98 frames a second, 41 ms of game
 time each, rather than players' 10 ms; at 2 with `sys_ticrate 200` it kept

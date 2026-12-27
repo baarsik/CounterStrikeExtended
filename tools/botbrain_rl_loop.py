@@ -13,6 +13,7 @@ adds the model and rollout settings to a config of its own per server.
         --config eval.cfg --model demos.bbmodel --work ~/BotBrainData/rl/run1 --iterations 20
 """
 import argparse
+import heapq
 import os
 from pathlib import Path
 import shutil
@@ -28,6 +29,9 @@ import botbrain_rl as rl  # noqa: E402
 STEAM_APP_ID = '10'
 # How long a stopped server gets to exit before it is killed.
 STOP_SECONDS = 5.0
+# A server opens its recording about a second after its start. About one start in 170 froze before it loaded a map,
+# in the start-up of Steam's library ("Unexpected thread race"). A server without a recording by now starts anew.
+START_SECONDS = 30.0
 # Server frames per second of game time: players' servers run about 100, so
 # a faster server runs more frames to keep the game's 10 ms steps. At a
 # timescale of 4 an M-series core reached only half the frames asked for.
@@ -71,29 +75,48 @@ def play(args, iteration, model, folder, log):
     base = (game / args.config).read_text()
     processes = []
     outputs = []
-    ends = []
+    # What comes next: (time, server, whether it is the end of its play rather than the look for its recording).
+    coming = []
     asked = set()
+
+    def start(index):
+        output = open(folder / f's{index}.out', 'ab')
+        outputs.append(output)
+        port = args.base_port + index
+        process = start_server(server, port, f'rl-{port}.cfg', args.maps[index % len(args.maps)], args.timescale,
+                               args.max_players, output)
+        heapq.heappush(coming, (time.monotonic() + args.seconds, index, True))
+        return process
+
     try:
         for index in range(args.servers):
             if index > 0 and args.start_pause > 0.0:
                 time.sleep(args.start_pause)
             port = args.base_port + index
-            config = f'rl-{port}.cfg'
-            (game / config).write_text(base + f'\nbot_brain_model {model_name}\n'
-                                              f'bot_brain_rollout {folder}/s{index}-\n')
-            game_map = args.maps[index % len(args.maps)]
-            output = open(folder / f's{index}.out', 'wb')
-            outputs.append(output)
-            processes.append(start_server(server, port, config, game_map, args.timescale, args.max_players, output))
-            ends.append(time.monotonic() + args.seconds)
+            (game / f'rl-{port}.cfg').write_text(base + f'\nbot_brain_model {model_name}\n'
+                                                        f'bot_brain_rollout {folder}/s{index}-\n')
+            processes.append(start(index))
+            if START_SECONDS < args.seconds:
+                heapq.heappush(coming, (time.monotonic() + START_SECONDS, index, False))
         exited = []
-        for index, process in enumerate(processes):
-            time.sleep(max(ends[index] - time.monotonic(), 0.0))
-            if process.poll() is not None:
+        while coming:
+            moment, index, ends = heapq.heappop(coming)
+            time.sleep(max(moment - time.monotonic(), 0.0))
+            process = processes[index]
+            if not ends:
+                if not any(folder.glob(f's{index}-*.bbroll')):
+                    log(f'server {index} recorded nothing in {START_SECONDS:g} s; starting it again')
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
+                    coming = [event for event in coming if event[1] != index]
+                    heapq.heapify(coming)
+                    processes[index] = start(index)
+            elif process.poll() is not None:
                 exited.append(index)
-                continue
-            asked.add(index)
-            process.send_signal(signal.SIGTERM)
+            else:
+                asked.add(index)
+                process.send_signal(signal.SIGTERM)
         if exited:
             log(f'servers {exited} exited early; see their .out files')
     finally:
