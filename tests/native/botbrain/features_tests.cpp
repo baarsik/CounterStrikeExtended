@@ -2202,9 +2202,9 @@ struct Drawn {
 
 // The decisions of count new bots with seeds of their own, whose view is this
 // far down and to the left: the first with what sight says. For an enemy lost or
-// known they saw it first.
+// known they saw it first. oddsOff are the rules left out.
 std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, const bb_skill &skill, Sight sight,
-    std::uint32_t count, const bb_vec3 &view = {}) {
+    std::uint32_t count, const bb_vec3 &view = {}, std::uint32_t oddsOff = 0) {
     constexpr float Start = 10.0f;
     // The enemy counts as lost for 1.5 s, then as known.
     constexpr int KnownAfter = 60;
@@ -2222,6 +2222,11 @@ std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, 
         basis = BB_BASIS_ENEMY_KNOWN;
         hiddenDecisions = KnownAfter;
     }
+
+    // Without these rules nothing asks for the place.
+    const bool placeUnasked = (sight == Sight::ThreatPlace && (oddsOff & BB_ODDS_THREAT) != 0)
+        || (sight == Sight::KnownEnemy && (oddsOff & BB_ODDS_CORNER) != 0);
+    basis = placeUnasked ? 0 : basis;
 
     bb_world *world = sight == Sight::ThreatPlace ? CreateThreatRoom() : CreateRoom();
     bb_recorder *recorder = nullptr;
@@ -2246,6 +2251,7 @@ std::vector<Drawn> SkilledDraws(const bb_model *model, const std::string &path, 
         desc.seed = seed;
         desc.recorder = recorder;
         desc.skill = skill;
+        desc.odds_off = oddsOff;
         bb_bot *bot = nullptr;
         CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
         // A new round changes nothing about how good a bot is.
@@ -3175,6 +3181,38 @@ void TestReactionFire() {
     CHECK(shooter.DecisionsHeld() == ReactionDecisions);
     bb_bot_forget(shooter.bot);
     CHECK(shooter.DecisionsHeld() == ReactionDecisions);
+}
+
+// Each rule on the odds can be left out alone, and without them the model draws as it learned.
+void TestOddsOff(const std::string &directory) {
+    const std::vector<std::uint8_t> modelFile = ConstantModel();
+    bb_model *model = nullptr;
+    CHECK(bb_model_create(modelFile.data(), static_cast<std::uint32_t>(modelFile.size()), &model) == BB_OK);
+    const std::string path = directory + "/features_odds.bbroll";
+    const std::vector<float> asLearned(OutputCount, 0.0f);
+    const auto offsets = [&](Sight sight, std::uint32_t oddsOff) {
+        return SkilledDraws(model, path, {}, sight, 1, {}, oddsOff)[0].offsets;
+    };
+    constexpr struct {
+        Sight sight;
+        bb_odds odds;
+    } Cases[] = {
+        { Sight::Nothing, BB_ODDS_QUIET_PITCH },
+        { Sight::ThreatPlace, BB_ODDS_THREAT },
+        { Sight::Enemy, BB_ODDS_LOOSE_FIRE },
+        { Sight::Enemy, BB_ODDS_FIGHT },
+        { Sight::LostEnemy, BB_ODDS_LOST },
+        { Sight::KnownEnemy, BB_ODDS_CORNER },
+    };
+    for (const auto &test : Cases) {
+        const std::vector<float> withAll = offsets(test.sight, 0);
+        CHECK(withAll != asLearned);
+        CHECK(offsets(test.sight, test.odds) != withAll);
+        CHECK(offsets(test.sight, BB_ODDS_ALL & ~test.odds) != asLearned);
+        CHECK(offsets(test.sight, BB_ODDS_ALL) == asLearned);
+    }
+
+    bb_model_destroy(model);
 }
 
 bool SamePlace(const bb_vec3 &left, const bb_vec3 &right) {
@@ -5729,6 +5767,7 @@ int main(int argc, char **argv) {
     TestReactionNextLife();
     TestReactionFire();
     TestReactionOdds(directory);
+    TestOddsOff(directory);
     TestReactionWhilePlaying();
     TestKnownEnemies();
     TestCalloutOut();

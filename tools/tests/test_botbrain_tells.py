@@ -52,13 +52,19 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(tells.returns(keys, 11).tolist(), [8, 13])
         self.assertEqual(tells.returns(np.ones(9), 11).tolist(), [])
 
+    def test_a_key_that_turns_into_its_opposite(self):
+        keys = np.array([1] * 3 + [-1] * 3 + [0] * 4 + [1] * 3 + [0] * 9 + [-1] * 3 + [0] * 2 + [-1])
+        self.assertEqual(tells.flips(keys, 7).tolist(), [3, 10])
+        self.assertEqual(tells.flips(np.zeros(9), 7).tolist(), [])
+
 
 class CountTests(unittest.TestCase):
     def test_a_steady_player_has_none(self):
         found = tells.count(rows(1000))
-        for name in ('view bursts, moving', 'view back and forth', 'go-stop-go', 'left-right-left',
+        for name in ('view bursts, moving', 'view back and forth', 'go-stop-go', 'forward to back', 'left-right-left',
                      'standing, no enemy', 'moving backwards'):
             self.assertEqual(found[name], 0, name)
+        self.assertEqual(found['speed, no enemy'], 250)
         self.assertIsNone(found['view bursts, standing'])
         self.assertIsNone(found['first sight, median'])
         self.assertIsNone(found['firing, over 1200 units'])

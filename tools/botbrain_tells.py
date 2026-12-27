@@ -48,10 +48,12 @@ TELLS = {
     'view bursts, standing': 'the same while slower than 100 units/s',
     'view back and forth': 'a min, a swing of 10 deg or more answered by one back within a second, no enemy near',
     'go-stop-go': 'a min, forward or back let go and pressed again, or the reverse, within half a second',
-    'left-right-left': 'a min, the same for the side keys',
+    'forward to back': 'a min, forward turned into back or back into forward within 0.3 s',
+    'left-right-left': 'a min, go-stop-go for the side keys',
     'standing, enemy in sight': '% of that time',
     'standing, enemy just gone': '% of the 5 s after an enemy went out of sight',
     'standing, no enemy': '% of the rest',
+    'speed, no enemy': 'units/s over the ground, with no enemy in sight or just gone',
     'moving backwards': '% of the time moving with no enemy in sight or just gone',
     'first sight, median': 'deg from the crosshair as an enemy comes into sight after a second without one',
     'first sight, over 45 deg': '% of those sights',
@@ -101,6 +103,13 @@ def returns(keys, within):
     return edges[2:][back]
 
 
+def flips(keys, within):
+    """The rows at which a key turns into the opposite one, let go for less than within rows between."""
+    pressed = np.flatnonzero(keys)
+    opposite = (keys[pressed[1:]] != keys[pressed[:-1]]) & (np.diff(pressed) <= within)
+    return pressed[1:][opposite]
+
+
 def near(flags, rows):
     """Whether any of flags is set within rows of each."""
     return np.convolve(flags, np.ones(2 * rows + 1), 'same')[:len(flags)] > 0 if len(flags) else flags
@@ -135,11 +144,13 @@ def count(rows):
             add(name, situation[big].sum(), situation)
         add('view back and forth', calm[swings(run['yawRate'], 10.0)].sum(), calm)
         add('go-stop-go', calm[returns(run['forward'], SECOND // 2)].sum(), calm)
+        add('forward to back', ground[flips(run['forward'], round(0.3 / ROW))].sum(), ground)
         add('left-right-left', calm[returns(run['side'], SECOND // 2)].sum(), calm)
         still = speed < STANDING
         add('standing, enemy in sight', (still & seen).sum(), seen)
         add('standing, enemy just gone', (still & gone).sum(), gone)
         add('standing, no enemy', (still & rest).sum(), rest)
+        add('speed, no enemy', speed[rest & ground].sum(), rest & ground)
         travel = rest & moving & ground
         add('moving backwards', (travel & (run['velForward'] < -0.5 * speed)).sum(), travel)
         for row in np.flatnonzero(seen[1:] & ~seen[:-1]) + 1:
@@ -159,6 +170,8 @@ def count(rows):
                 if enough else None
         elif time[name] * ROW < LEAST_SECONDS:
             value = None
+        elif unit.startswith('units'):
+            value = totals[name] / time[name]
         elif unit.startswith('%') or unit.startswith('the same farther'):
             value = 100 * totals[name] / time[name]
         else:

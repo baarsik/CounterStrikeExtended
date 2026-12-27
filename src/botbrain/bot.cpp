@@ -240,6 +240,9 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float WallDistance = 80.0f;
         constexpr float WallYawOnset = 2.0f;
         constexpr float WallForward = 0.4f;
+        const auto applies = [this](std::uint32_t odds) {
+            return (m_oddsOff & odds) == 0;
+        };
         const Action previous = m_action;
         Bias bias;
         bias.onset = SeesEnemy(m_features) ? ModelOnset : m_onset;
@@ -250,11 +253,11 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // sooner.
         constexpr float MovingWallDistance = 150.0f;
         constexpr float MovingSpeed = 100.0f;
-        if (!KnowsEnemy(m_features) && FacesWall(m_features, WallDistance)) {
+        const bool nearWall = !KnowsEnemy(m_features) && applies(BB_ODDS_WALL);
+        if (nearWall && FacesWall(m_features, WallDistance)) {
             bias.yawOnset = WallYawOnset;
             bias.forward = WallForward;
-        } else if (!KnowsEnemy(m_features) && Speed(m_features) > MovingSpeed
-            && FacesWall(m_features, MovingWallDistance)) {
+        } else if (nearWall && Speed(m_features) > MovingSpeed && FacesWall(m_features, MovingWallDistance)) {
             bias.yawOnset = WallYawOnset;
         }
 
@@ -264,7 +267,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // off the enemy it sees starts to fire less often.
         constexpr float SteadyAimDegrees = 1.0f;
         constexpr float LooseAimFireOnset = 0.45f;
-        if (VisibleEnemyAimError(m_features) > SteadyAimDegrees) {
+        if (applies(BB_ODDS_LOOSE_FIRE) && VisibleEnemyAimError(m_features) > SteadyAimDegrees) {
             bias.attackOnset = LooseAimFireOnset;
         }
 
@@ -276,7 +279,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // keeps idle bots from fidgeting: with it, bots on their way stood
         // still in half their first 10 s of a round, players hardly ever.
         constexpr float TravelForwardRelease = 0.45f;
-        if (!KnowsEnemy(m_features) && Travelling(m_features)) {
+        if (applies(BB_ODDS_TRAVEL) && !KnowsEnemy(m_features) && Travelling(m_features)) {
             bias.forwardRelease = TravelForwardRelease;
             bias.forwardOnset = ModelOnset;
         }
@@ -290,7 +293,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float QuietPitchMove = 0.85f;
         constexpr float QuietFastPitch = 0.6f;
         constexpr float QuietFastPitchRate = 110.0f;
-        if (!KnowsEnemy(m_features)) {
+        if (applies(BB_ODDS_QUIET_PITCH) && !KnowsEnemy(m_features)) {
             bias.pitchMove = QuietPitchMove;
             bias.fastPitch = QuietFastPitch;
             bias.fastPitchRate = QuietFastPitchRate;
@@ -335,7 +338,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         bool watchThreat = false;
         float threatYaw = 0.0f;
         float threatPitch = 0.0f;
-        if (!KnowsEnemy(m_features)) {
+        if (applies(BB_ODDS_THREAT) && !KnowsEnemy(m_features)) {
             ThreatWatchInput watch;
             watch.team = self.team;
             watch.time = snapshot.time;
@@ -382,7 +385,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float FightLookSeconds = 0.1f;
         float enemyYaw = 0.0f;
         float enemyPitch = 0.0f;
-        if (VisibleEnemyAim(m_features, enemyYaw, enemyPitch)
+        if (applies(BB_ODDS_FIGHT) && VisibleEnemyAim(m_features, enemyYaw, enemyPitch)
             && std::sqrt(enemyYaw * enemyYaw + enemyPitch * enemyPitch) <= FightLookRange) {
             bias.look = FightLook;
             SettleWithin(bias, FightLookSeconds, m_skill.settle);
@@ -409,6 +412,9 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         if (lost) {
             m_basis |= BB_BASIS_ENEMY_LOST;
             AimTowards(self, lostHead, lostYaw, lostPitch);
+        }
+
+        if (lost && applies(BB_ODDS_LOST)) {
             bias.look = LostLook;
             SettleWithin(bias, LostLookSeconds, m_skill.settle);
             bias.lookPitchHold = ModelOnset;
@@ -429,7 +435,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         Vec3 knownFeet;
         float knownAge = 0.0f;
         Vec3 corner;
-        if (!SeesEnemy(m_features) && !lost
+        if (applies(BB_ODDS_CORNER) && !SeesEnemy(m_features) && !lost
             && m_observer.KnownEnemy(ToVec3(self.origin), snapshot.time, KnownSeconds, knownFeet, knownAge)
             && EnemyCorner(self, knownFeet, snapshot.time, corner)) {
             m_basis |= BB_BASIS_ENEMY_KNOWN;
@@ -456,7 +462,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             && std::sqrt(lostYaw * lostYaw + lostPitch * lostPitch) <= WallbangAimDegrees
             && !Blinded(self) && !m_world.Smoke().Blocks(EyePosition(self), lostHead)
             && BulletReaches(m_world, EyePosition(self), lostHead, self.weapon_id);
-        if (wallbang) {
+        if (wallbang && applies(BB_ODDS_WALLBANG)) {
             bias.attackOnset = WallbangFireOnset;
         }
 
@@ -468,7 +474,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         constexpr float SpinDegrees = 150.0f;
         constexpr float SpinOn = 0.25f;
         const float turned = std::accumulate(m_turns.begin(), m_turns.end(), 0.0f);
-        if (!KnowsEnemy(m_features) && std::fabs(turned) > SpinDegrees) {
+        if (applies(BB_ODDS_SPIN) && !KnowsEnemy(m_features) && std::fabs(turned) > SpinDegrees) {
             bias.spin = SpinOn;
             bias.spinYaw = turned;
         }

@@ -142,6 +142,9 @@ void TestBotLifetime() {
     bb_bot_desc undefinedOnset = desc;
     undefinedOnset.onset = std::numeric_limits<float>::quiet_NaN();
     CHECK(bb_bot_create(world, &undefinedOnset, &bot) == BB_INVALID_ARGUMENT);
+    bb_bot_desc unknownOdds = desc;
+    unknownOdds.odds_off = BB_ODDS_ALL + 1;
+    CHECK(bb_bot_create(world, &unknownOdds, &bot) == BB_INVALID_ARGUMENT);
     CHECK(bot == nullptr);
 
     CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);

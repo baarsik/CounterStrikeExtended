@@ -65,7 +65,7 @@ struct bb_bot {
     bb_bot(bb_world &owner, const bb_bot_desc &desc)
         : world(owner), model(desc.model), recorder(desc.recorder),
           bot(owner.world, desc.policy, model != nullptr ? &model->model : nullptr, desc.seed, desc.temperature,
-              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr) {
+              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr, desc.odds_off) {
         bot.SetSkill(desc.skill);
     }
 
@@ -409,7 +409,8 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
     if (world == nullptr || desc == nullptr || out_bot == nullptr
         || !cse::botbrain::IsSupportedPolicy(desc->policy) || !std::isfinite(desc->temperature)
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
-        || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)) {
+        || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
+        || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0) {
         return BB_INVALID_ARGUMENT;
     }
 

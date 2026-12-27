@@ -164,6 +164,21 @@ typedef struct bb_skill {
     float preaim_cut;    // how much less it looks where enemies show up, 0 (as today) to 1 (not at all)
 } bb_skill;
 
+// The rules that scale a learned bot's odds before each draw, beside the onset.
+typedef enum bb_odds {
+    BB_ODDS_WALL = 1u << 0,           // turn sooner and press forward less at a wall
+    BB_ODDS_LOOSE_FIRE = 1u << 1,     // open fire less with the crosshair off the enemy
+    BB_ODDS_TRAVEL = 1u << 2,         // let go of forward less on the way
+    BB_ODDS_QUIET_PITCH = 1u << 3,    // move the pitch less with no enemy about
+    BB_ODDS_THREAT = 1u << 4,         // turn toward where enemies show up
+    BB_ODDS_FIGHT = 1u << 5,          // turn toward the enemy in sight
+    BB_ODDS_LOST = 1u << 6,           // turn toward an enemy just lost
+    BB_ODDS_CORNER = 1u << 7,         // turn toward the corner a known enemy would come round
+    BB_ODDS_WALLBANG = 1u << 8,       // open fire through a wall
+    BB_ODDS_SPIN = 1u << 9,           // turn less far one way
+    BB_ODDS_ALL = (1u << 10) - 1,
+} bb_odds;
+
 typedef struct bb_bot_desc {
     bb_policy policy;
     const bb_model *model;   // BB_POLICY_LEARNED only; must outlive the bot
@@ -188,6 +203,9 @@ typedef struct bb_bot_desc {
     bb_recorder *recorder;
     // Used by BB_POLICY_LEARNED only. Values out of range are refused.
     bb_skill skill;
+    // BB_POLICY_LEARNED only: the bb_odds left out, for policies that learned
+    // to do without them. Other bits are refused.
+    uint32_t odds_off;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.

@@ -44,11 +44,13 @@ class Bot {
 public:
     // model is required for BB_POLICY_LEARNED and ignored otherwise;
     // temperature and onset are those of SampleAction. recorder, when given,
-    // receives every learned decision and must outlive the bot.
+    // receives every learned decision and must outlive the bot. oddsOff are
+    // the bb_odds left out.
     Bot(const World &world, bb_policy policy, const Model *model, std::uint32_t seed,
-        float temperature = ModelTemperature, float onset = ModelOnset, Recorder *recorder = nullptr)
+        float temperature = ModelTemperature, float onset = ModelOnset, Recorder *recorder = nullptr,
+        std::uint32_t oddsOff = 0)
         : m_world(world), m_policy(policy), m_model(model), m_random(seed), m_temperature(temperature),
-          m_onset(onset), m_recorder(recorder) {
+          m_onset(onset), m_recorder(recorder), m_oddsOff(oddsOff) {
     }
 
     Bot(const Bot &) = delete;
@@ -151,6 +153,7 @@ private:
     float m_walkChangeTime = 0.0f;
     float m_loudTime = 0.0f;
     Recorder *m_recorder;
+    std::uint32_t m_oddsOff;
     // The decision the recorder has yet to receive, which takes rewards
     // until the next one.
     bool m_recording = false;

@@ -96,6 +96,11 @@ cvar_t cv_bot_brain_temperature = { g_botBrainTemperatureCVarName, g_botBrainTem
 char g_botBrainOnsetCVarName[] = "bot_brain_onset";
 char g_botBrainOnsetCVarDefault[] = "0.6";
 cvar_t cv_bot_brain_onset = { g_botBrainOnsetCVarName, g_botBrainOnsetCVarDefault, 0, 0.0f, nullptr };
+// The rules on learned bots' odds to leave out, as a sum of bb_odds: for policies
+// that self-play taught to do without them.
+char g_botBrainOddsOffCVarName[] = "bot_brain_odds_off";
+char g_botBrainOddsOffCVarDefault[] = "0";
+cvar_t cv_bot_brain_odds_off = { g_botBrainOddsOffCVarName, g_botBrainOddsOffCVarDefault, 0, 0.0f, nullptr };
 // The share of BB_INTENT_GOAL_SECONDS of running that a learned bot's goal
 // leads it along ZBot's path. Players cover about half that distance in that
 // time, stopping and checking corners on the way; a shorter lead slows bots
@@ -124,6 +129,9 @@ cvar_t cv_bot_brain_nav = { g_botBrainNavCVarName, g_botBrainNavCVarDefault, 0, 
 char g_botBrainLookoutCVarName[] = "bot_brain_lookout";
 char g_botBrainLookoutCVarDefault[] = "0";
 cvar_t cv_bot_brain_lookout = { g_botBrainLookoutCVarName, g_botBrainLookoutCVarDefault, 0, 0.0f, nullptr };
+char g_botBrainHurryCVarName[] = "bot_brain_hurry";
+char g_botBrainHurryCVarDefault[] = "1";
+cvar_t cv_bot_brain_hurry = { g_botBrainHurryCVarName, g_botBrainHurryCVarDefault, 0, 0.0f, nullptr };
 
 // Whether learned bots buy whatever ZBot does; 0 keeps them to the weapons the
 // policy learned to fight with. Among the server's rules and in its log, as it
@@ -172,6 +180,7 @@ struct BrainSlot {
     const bb_model *model = nullptr;
     float temperature = 0.0f;
     float onset = 0.0f;
+    uint32_t oddsOff = 0;
     // The bb_skill::reaction the brain plays with: whoever gives it another skill
     // sets this too. At 0 nobody asks what the bot has noticed.
     float reaction = 0.0f;
@@ -216,6 +225,10 @@ struct BrainSlot {
     // stalledSince.
     bool stalled = false;
     float stalledSince = 0.0f;
+    // For bot_brain_hurry 2: since when the policy's keys have not taken the hurrying
+    // bot along its way, or -1, and until when its way has its keys.
+    float strayingSince = -1.0f;
+    float ledUntil = 0.0f;
     // How far the bot still has to go along its way to the end of ZBot's
     // path, while ZBot has one.
     float pathEndDistance = -1.0f;
@@ -493,7 +506,7 @@ void ReleaseSlot(BrainSlot &slot) {
 }
 
 // Returns the brain of the bot in this slot, recreating it when another bot
-// took the slot or the mode, model, temperature or onset changed since the
+// took the slot or the mode, model, temperature, onset or odds changed since the
 // last command. A new one gets the skill kept for the bot.
 bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const unsigned int botId = bot->GetID();
@@ -501,8 +514,10 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
         ? std::max(MinTemperature, cv_bot_brain_temperature.value) : DefaultTemperature;
     const float onset =
         std::isfinite(cv_bot_brain_onset.value) ? std::clamp(cv_bot_brain_onset.value, MinOnset, MaxOnset) : MaxOnset;
+    const uint32_t oddsOff = std::isfinite(cv_bot_brain_odds_off.value) && cv_bot_brain_odds_off.value > 0.0f
+        ? static_cast<uint32_t>(std::min(cv_bot_brain_odds_off.value, static_cast<float>(BB_ODDS_ALL))) : 0;
     if (slot.brain != nullptr && slot.botId == botId && slot.mode == mode && slot.model == model
-        && slot.temperature == temperature && slot.onset == onset) {
+        && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff) {
         return slot.brain;
     }
 
@@ -514,6 +529,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     desc.seed = botId;
     desc.temperature = temperature;
     desc.onset = onset;
+    desc.odds_off = oddsOff;
     desc.recorder = g_recorder;
     if (mode == BotBrainLearned) {
         desc.skill = SkillFor(bot);
@@ -537,6 +553,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     slot.model = model;
     slot.temperature = temperature;
     slot.onset = onset;
+    slot.oddsOff = oddsOff;
     slot.reaction = desc.skill.reaction;
     if (mode == BotBrainLearned) {
         LogSkill(bot, desc.skill);
@@ -931,7 +948,7 @@ void RestBlindLookout(const BrainSlot &slot, const CCSBot *bot) {
     }
 }
 
-void StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd);
+uint32_t StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd);
 
 // Gives cmd what the bot's way asks of it: through a jump, gap, drop or
 // ladder the way moves the bot, and on a ladder aims it; where standing does
@@ -1752,14 +1769,15 @@ uint32_t MoveLikeZBot(CBot *bot, const usercmd_t &zbot, usercmd_t &cmd) {
 // policy, which barely saw that in the demos, walked into teammates and
 // pushed. A bot moving toward a living teammate within PersonalSpace whose
 // body overlaps its line of movement bends its movement away from them, the
-// more the closer they are, at the same speed.
-void StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd) {
+// more the closer they are, at the same speed. Returns the parts of the command
+// replaced.
+uint32_t StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd) {
     constexpr float PersonalSpace = 80.0f;
     constexpr float BodyRadius = 40.0f;
     constexpr float DegreesToRadians = static_cast<float>(M_PI) / 180.0f;
     const float speed = std::sqrt(cmd.forwardmove * cmd.forwardmove + cmd.sidemove * cmd.sidemove);
     if (speed <= 0.0f) {
-        return;
+        return 0;
     }
 
     // View axes on the ground; side moves are to the right.
@@ -1790,12 +1808,13 @@ void StepAroundTeammates(CBasePlayer *bot, usercmd_t &cmd) {
 
     const float length = bent.Length();
     if (length <= 0.0f || bent == move) {
-        return;
+        return 0;
     }
 
     bent = bent / length * speed;
     cmd.forwardmove = static_cast<float>(DotProduct(bent, ahead));
     cmd.sidemove = static_cast<float>(DotProduct(bent, right));
+    return BB_PART_MOVE;
 }
 
 // Players crossing quiet parts of the map run; they walk, stop and check
@@ -1815,7 +1834,7 @@ bool Hurries(const BrainSlot &slot, const CCSBot *bot) {
     // First sightings per minute at or above which a place is not quiet:
     // on de_dust2, a fifth of the ground bots travel, its chokes and sites.
     constexpr float QuietRate = 8.0f;
-    if (g_world == nullptr || CSGameRules()->IsFreezePeriod() || bot->IsAttacking()
+    if (cv_bot_brain_hurry.value == 0.0f || g_world == nullptr || CSGameRules()->IsFreezePeriod() || bot->IsAttacking()
         || bot->GetTimeSinceLastSawEnemy() < QuietSeconds || slot.pathEndDistance < FarDistance || !slot.hasGoal
         || (slot.routeResult.flags & (BB_ROUTE_WAIT | BB_ROUTE_RIDE)) != 0) {
         return false;
@@ -1833,6 +1852,22 @@ bool Hurries(const BrainSlot &slot, const CCSBot *bot) {
 
 void Reward(CBasePlayer *player, float reward);
 
+// Whether the bot has a way and its keys take it nowhere, or more than 45 degrees off that way.
+bool StraysFromWay(const BrainSlot &slot, const usercmd_t &cmd) {
+    constexpr float OffRouteDegrees = 45.0f;
+    constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
+    if ((slot.routeResult.flags & BB_ROUTE_PATH) == 0) {
+        return false;
+    }
+
+    if (cmd.forwardmove == 0.0f && cmd.sidemove == 0.0f) {
+        return true;
+    }
+
+    const float keysYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
+    return std::fabs(static_cast<float>(NormalizeAngle(keysYaw - slot.routeResult.path_yaw))) > OffRouteDegrees;
+}
+
 // A hurrying bot moves along its route when the policy presses no key or
 // moves it more than 45 degrees off the route's way: even hurrying, bots
 // stood a fifth of the time. A bot the policy walks keeps walking: players
@@ -1845,13 +1880,38 @@ void Reward(CBasePlayer *player, float reward);
 // Setting the policy's keys right is not replacing them: a rollout keeps
 // them as the policy's, and charges the bot for each second they had to be
 // set right, so self-play teaches the policy to run its way itself, with
-// its own keys, rather than be run by rule. Returns the parts of the
-// command replaced.
-uint32_t RunWhenHurrying(const BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd) {
+// its own keys, rather than be run by rule. That took the keys for a tenth of
+// a second 30 times a minute and gave them back, so bots pressed forward, back
+// and forward again: with bot_brain_hurry 2 the way takes them only once they
+// have led elsewhere for a while, then keeps them for longer, and that counts as
+// replacing them. Returns the parts of the command replaced.
+uint32_t RunWhenHurrying(BrainSlot &slot, CCSBot *bot, float now, float seconds, usercmd_t &cmd) {
     constexpr float CorrectionCostPerSecond = 0.05f;
+    // The value of bot_brain_hurry that waits and holds.
+    constexpr float HurryHeld = 2.0f;
+    constexpr float StraySeconds = 0.5f;
+    constexpr float LeadSeconds = 1.0f;
     const float maxSpeed = bot->pev->maxspeed;
     if (maxSpeed <= 0.0f || !Hurries(slot, bot)) {
+        slot.strayingSince = -1.0f;
+        slot.ledUntil = 0.0f;
         return 0;
+    }
+
+    const bool waits = cv_bot_brain_hurry.value == HurryHeld;
+    if (waits && now >= slot.ledUntil && !StraysFromWay(slot, cmd)) {
+        slot.strayingSince = -1.0f;
+        return 0;
+    }
+
+    if (waits && now >= slot.ledUntil) {
+        slot.strayingSince = slot.strayingSince < 0.0f ? now : slot.strayingSince;
+        if (now - slot.strayingSince < StraySeconds) {
+            return 0;
+        }
+
+        slot.strayingSince = -1.0f;
+        slot.ledUntil = now + LeadSeconds;
     }
 
     uint32_t parts = 0;
@@ -1861,25 +1921,16 @@ uint32_t RunWhenHurrying(const BrainSlot &slot, CCSBot *bot, float seconds, user
         parts |= BB_PART_MOVE;
     }
 
-    constexpr float OffRouteDegrees = 45.0f;
-    constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
-    const float speed = std::sqrt(cmd.forwardmove * cmd.forwardmove + cmd.sidemove * cmd.sidemove);
-    const bool hasPath = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
-    if (hasPath && speed > 0.0f) {
-        const float keysYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
-        if (std::fabs(static_cast<float>(NormalizeAngle(keysYaw - slot.routeResult.path_yaw))) > OffRouteDegrees) {
-            MoveToward(slot.routeResult.path_yaw, maxSpeed, cmd);
-            Reward(bot, -CorrectionCostPerSecond * seconds);
-            return parts;
-        }
-    }
-
-    if (speed > 0.0f || !hasPath) {
+    if (!waits && !StraysFromWay(slot, cmd)) {
         return parts;
     }
 
-    MoveToward(slot.routeResult.path_yaw, maxSpeed, cmd);
-    Reward(bot, -CorrectionCostPerSecond * seconds);
+    if ((slot.routeResult.flags & BB_ROUTE_PATH) != 0) {
+        MoveToward(slot.routeResult.path_yaw, maxSpeed, cmd);
+        Reward(bot, -CorrectionCostPerSecond * seconds);
+        parts |= waits ? BB_PART_MOVE : 0;
+    }
+
     return parts;
 }
 
@@ -2397,10 +2448,12 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         { "model-t", nullptr },
         { "temperature", "bot_brain_temperature" },
         { "onset", "bot_brain_onset" },
+        { "odds-off", "bot_brain_odds_off" },
         { "pace", "bot_brain_pace" },
         { "team", "bot_brain_team" },
         { "nav", "bot_brain_nav" },
         { "lookout", "bot_brain_lookout" },
+        { "hurry", "bot_brain_hurry" },
         { "senses", "bot_brain_senses" },
         { "any-weapon", "bot_brain_any_weapon" },
         { "break", "bot_brain_nav_break" },
@@ -3362,12 +3415,14 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_model_t);
     CVAR_REGISTER(&cv_bot_brain_temperature);
     CVAR_REGISTER(&cv_bot_brain_onset);
+    CVAR_REGISTER(&cv_bot_brain_odds_off);
     CVAR_REGISTER(&cv_bot_brain_pace);
     CVAR_REGISTER(&cv_bot_brain_rollout);
     CVAR_REGISTER(&cv_bot_brain_play);
     CVAR_REGISTER(&cv_bot_brain_team);
     CVAR_REGISTER(&cv_bot_brain_nav);
     CVAR_REGISTER(&cv_bot_brain_lookout);
+    CVAR_REGISTER(&cv_bot_brain_hurry);
     CVAR_REGISTER(&cv_bot_brain_any_weapon);
     BotBrainNav_RegisterCVars();
     BotBrainSenses_RegisterCVars();
@@ -4028,11 +4083,11 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
             overruled |= FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
             if (!slot.zbotMoves) {
-                overruled |= RunWhenHurrying(slot, csBot, seconds, cmd);
+                overruled |= RunWhenHurrying(slot, csBot, gpGlobals->time, seconds, cmd);
                 // What it returns also tells of a jump taken away.
                 const bool hurried = cmd.forwardmove != policyForward || cmd.sidemove != policySide;
                 mover = hurried ? BotMover::Hurry : mover;
-                StepAroundTeammates(bot, cmd);
+                overruled |= StepAroundTeammates(bot, cmd);
             }
 
             const uint32_t keptOff = KeepOffEdge(slot, bot, zbotCommand, cmd);
