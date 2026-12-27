@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import math
 from pathlib import Path
+import re
 import struct
 import sys
 import time
@@ -62,13 +63,64 @@ OUTPUT_COUNT = OUTPUT_BUTTONS + BUTTON_COUNT
 # learned anything. The floor keeps rarely changing ones bounded at runtime.
 CONSTANT_FEATURE_STD = 1e-6
 MIN_FEATURE_STD = 0.1
+# A flag, a feature that is only ever 0 or 1, is ignored as well when it is set
+# in fewer training rows or recordings than this. Its weights would follow a
+# few moments of one or two players while its scale is the full one: a pistol
+# held in about 130 rows of two recordings got weights that raised the loss of
+# another recording from 2.9 to 70, and a bot that picked it up would have acted
+# at random. 1000 rows are half a minute of play.
+RARE_FLAG_ROWS = 1000
+RARE_FLAG_FILES = 3
+# "Weapon not known" of the other players is ignored however often it is set. In
+# recordings it marks a few enemies in plain sight, in some thousand rows; in
+# games it marks enemies out of sight that a teammate called out, which no
+# recording shows. What is learned from the one is noise for the other.
+UNKNOWN_WEAPON_FLAG = re.compile(r'(enemy|mate)\d+\.weapon0')
 # Fewer files than this cannot be split by file without starving one side.
 MIN_FILES_FOR_FILE_SPLIT = 5
 # Samples are read in contiguous blocks, and shuffled within a buffer of
 # blocks drawn in random order: about 100 MB, whatever the corpus size.
 BLOCK_ROWS = 4096
 SHUFFLE_BLOCKS = 32
+# With balanced maps, a recording is drawn at most this many times as often as
+# one of the map with the most samples: a few recordings must not be learned
+# by heart.
+MAX_MAP_RATE = 4.0
+SECONDS_PER_HOUR = 3600.0
 LOSS_PARTS = ('yaw', 'pitch', 'keys', 'flags')
+
+
+def feature_names():
+    """The features' names in order, as FeatureName in src/botbrain/features.cpp gives them."""
+    def group(prefix, names):
+        return [f'{prefix}.{name}' for name in names.split()]
+
+    way = 'known distance way_fwd way_left way_up goal_fwd goal_left goal_up'
+    names = group('self', 'vel_fwd vel_left vel_up speed on_ground ducking on_ladder in_water health armor '
+                          'team_t team_ct')
+    names += [f'self.weapon{weapon}' for weapon in range(31)]
+    names += group('self', 'clip clip_unknown pitch yaw_sin yaw_cos punch_pitch punch_yaw map_x map_y map_z')
+    names += group('round', 'bomb_planted time_left')
+    names += group('previous', 'known gap yaw_rate pitch_rate forward side walk attack attack2 jump duck reload use '
+                               'hold_forward hold_side hold_attack hold_duck hold_turn')
+    names += [f'ray.{height}{ray}' for height in ('eye', 'waist') for ray in range(16)]
+    names += ['ray.ground', 'ray.ceiling', *(f'ray.drop{ray}' for ray in range(8)), 'nav.on_area']
+    for goal in range(4):
+        names += group(f'goal{goal}', way)
+    names += group('intent', 'in_region ' + way)
+    for slot in [f'enemy{index}' for index in range(5)] + [f'mate{index}' for index in range(4)]:
+        names += group(slot, 'present visible in_view age fwd left up distance aim_yaw aim_pitch fine_yaw fine_pitch '
+                             'vel_fwd vel_left vel_up facing_cos facing_sin ducking')
+        names += [f'{slot}.weapon{category}' for category in range(10)]
+    names.append('threat.rate')
+    for place in range(3):
+        names += group(f'threat{place}', 'share aim_yaw aim_pitch fine_yaw fine_pitch distance height in_sight')
+    return names
+
+
+def unknown_weapon_flags():
+    """The features that say that the weapon of another player is not known."""
+    return np.array([index for index, name in enumerate(feature_names()) if UNKNOWN_WEAPON_FLAG.fullmatch(name)])
 
 
 def sample_dtype(feature_count):
@@ -220,13 +272,82 @@ def labels_of(samples):
     return labels
 
 
-def batches(files, blocks, batch, rng=None):
+def map_places(files, same_maps=()):
+    """The place each file was recorded at: its map's name in lower case, since
+    recordings spell one map in several ways. The pairs of names in same_maps
+    are one place, named after all of them, whether or not a file has them:
+    all recordings of a name may be held out."""
+    names = [training.map_name.lower() for training in files]
+    places = {name: {name} for name in names}
+    for pair in same_maps:
+        first, second = (name.lower() for name in pair)
+        joined = places.get(first, {first}) | places.get(second, {second})
+        places.update(dict.fromkeys(joined, joined))
+    return ['='.join(sorted(places[name])) for name in names]
+
+
+def balance_blocks(files, blocks, same_maps=(), log=print):
+    """How many times an epoch draws each sample of each block so that a map
+    with h hours of samples counts as the square root of h, but no recording
+    more than MAX_MAP_RATE times as much as one of the largest map. An epoch
+    keeps its size: samples of the largest maps are drawn less than once. Logs the
+    share of every map."""
+    indices = sorted({index for index, _, _ in blocks})
+    place_of = dict(zip(indices, map_places([files[index] for index in indices], same_maps)))
+    rows = dict.fromkeys(place_of.values(), 0)
+    for index, start, stop in blocks:
+        rows[place_of[index]] += stop - start
+    largest = max(rows.values())
+    rates = {place: min(MAX_MAP_RATE, math.sqrt(largest / count)) for place, count in rows.items()}
+    epoch = sum(rows.values())
+    scale = epoch / sum(rates[place] * count for place, count in rows.items())
+    draws = {place: rate * scale for place, rate in rates.items()}
+
+    log(f'balanced maps: an epoch draws {epoch} samples, as many as there are')
+    width = max(map(len, rows))
+    for place, count in sorted(rows.items(), key=lambda item: -item[1]):
+        log(f'  {place:{width}} {count * DECISION_SECONDS / SECONDS_PER_HOUR:7.2f} h, '
+            f'share {100.0 * count / epoch:5.1f} % -> {100.0 * draws[place] * count / epoch:5.1f} %, '
+            f'each sample {draws[place]:.2f} times an epoch')
+    return [draws[place_of[index]] for index, _, _ in blocks]
+
+
+def balanced_order(blocks, draws, rng):
+    """The parts of one epoch in random order: (file index, first row, end row),
+    followed by a number of samples when only so many of the block are drawn.
+    A block drawn 2.3 times comes twice whole and once with 0.3 of its samples,
+    a third of an epoch apart, so copies of a sample do not meet in a buffer
+    unless the epoch has only a few buffers."""
+    rows = np.array([stop - start for _, start, stop in blocks])
+    whole = np.floor(draws).astype(np.int64)
+    # Rounding the running sum rather than each block keeps the size of the
+    # epoch, and the random offset gives every block its draws on average. The
+    # sum ends at a whole number but for float errors, about 1e-5 at 1e8 samples.
+    sums = np.round(np.cumsum(rows * (draws - whole)), 3)
+    ends = np.minimum(np.floor(sums + rng.random()), sums[-1]).astype(np.int64)
+    partial = np.minimum(np.diff(ends, prepend=0), rows)
+    copies = whole + (partial > 0)
+    parts = np.repeat(np.arange(len(blocks)), copies)
+    copy = np.arange(len(parts)) - np.repeat(np.cumsum(copies) - copies, copies)
+    position = (rng.random(len(blocks))[parts] + copy / copies[parts]) % 1.0
+    return [blocks[parts[part]] + (() if copy[part] < whole[parts[part]] else (partial[parts[part]],))
+            for part in np.argsort(position)]
+
+
+def batches(files, blocks, batch, rng=None, draws=None):
     """Yields (half-precision features, labels) batches of the blocks, in
-    order, or shuffled when rng is given."""
-    order = [blocks[index] for index in rng.permutation(len(blocks))] if rng is not None else blocks
+    order, or shuffled when rng is given. With draws, from balance_blocks, the
+    samples of each block come that many times on average."""
+    def read(index, start, stop, count=None):
+        samples = np.asarray(files[index].samples[start:stop])
+        return samples if count is None else samples[rng.choice(len(samples), count, replace=False)]
+
+    if draws is not None:
+        order = balanced_order(blocks, draws, rng)
+    else:
+        order = [blocks[index] for index in rng.permutation(len(blocks))] if rng is not None else blocks
     for group in range(0, len(order), SHUFFLE_BLOCKS):
-        samples = np.concatenate([np.asarray(files[index].samples[start:stop])
-                                  for index, start, stop in order[group:group + SHUFFLE_BLOCKS]])
+        samples = np.concatenate([read(*part) for part in order[group:group + SHUFFLE_BLOCKS]])
         if rng is not None:
             samples = samples[rng.permutation(len(samples))]
         for start in range(0, len(samples), batch):
@@ -333,18 +454,55 @@ class Standardizer:
         self.scale = scale.astype(np.float32)
 
     @classmethod
-    def fit(cls, files, blocks):
+    def fit(cls, files, blocks, log=print):
+        """The mean and spread of the features over the blocks. Features that
+        never change, rare flags and the flags of unknown weapons get scale 0,
+        which ignores them; their names are logged. A model that is trained
+        further keeps the scales it has."""
         total = np.zeros(FEATURE_COUNT, np.float64)
         squares = np.zeros(FEATURE_COUNT, np.float64)
         count = 0
+        # Batches come in the blocks' order, so a row's place tells its file.
+        ends = np.cumsum([stop - start for _, start, stop in blocks])
+        owners = np.array([index for index, _, _ in blocks])
+        flags = np.arange(FEATURE_COUNT)
+        rows = np.zeros(FEATURE_COUNT, np.int64)
+        holders = np.zeros((len(files), FEATURE_COUNT), bool)
         for features, _ in batches(files, blocks, BLOCK_ROWS):
             values = features.astype(np.float64)
             total += values.sum(axis=0)
             squares += (values * values).sum(axis=0)
+            candidates = values[:, flags]
+            is_set = candidates == 1.0
+            still = (is_set | (candidates == 0.0)).all(axis=0)
+            flags, is_set = flags[still], is_set[:, still]
+            rows[flags] += is_set.sum(axis=0)
+            owner = owners[np.searchsorted(ends, np.arange(count, count + len(values)), side='right')]
+            for index in np.unique(owner):
+                holders[index, flags] |= is_set[owner == index].any(axis=0)
             count += len(values)
         mean = total / count
         std = np.sqrt(np.maximum(squares / count - mean * mean, 0.0))
-        return cls(mean, np.where(std < CONSTANT_FEATURE_STD, 0.0, 1.0 / np.maximum(std, MIN_FEATURE_STD)))
+        scale = np.where(std < CONSTANT_FEATURE_STD, 0.0, 1.0 / np.maximum(std, MIN_FEATURE_STD))
+
+        names = feature_names()
+        unknown = unknown_weapon_flags()
+        scale[unknown] = 0.0
+        log('ignored in every training set, with their training rows: '
+            + ', '.join(f'{names[feature]} {rows[feature]}' for feature in unknown))
+        flags = np.setdiff1d(flags, unknown)
+        recordings = holders.sum(axis=0)
+        never = flags[rows[flags] == 0]
+        rare = flags[(rows[flags] > 0) & ((rows[flags] < RARE_FLAG_ROWS) | (recordings[flags] < RARE_FLAG_FILES))]
+        scale[rare] = 0.0
+        if len(never):
+            log(f'always 0 in training, so ignored: {", ".join(names[feature] for feature in never)}')
+        if len(rare):
+            log(f'flags ignored, set in fewer than {RARE_FLAG_ROWS} training rows '
+                f'or {RARE_FLAG_FILES} training recordings:')
+        for feature in rare:
+            log(f'  {names[feature]}: {rows[feature]} rows, {recordings[feature]} recordings')
+        return cls(mean, scale)
 
     def __call__(self, features):
         return (features.astype(np.float32) - self.mean) * self.scale
@@ -391,20 +549,24 @@ def report(network, standardize, files, blocks):
 
 
 def train(files, hidden, epochs, batch, learning_rate, validation, previous_dropout, patience, seed,
-          check_every=2_000_000, save=None, log=print, held_files=None, decay_patience=2):
+          check_every=2_000_000, save=None, log=print, held_files=None, decay_patience=2,
+          balance_maps=False, same_maps=()):
     """Trains with Adam, checking validation every check_every samples and at
     the end of every epoch. The learning rate halves after every decay_patience
     checks in a row without improvement, and training stops after patience of
     them; save(network, standardize) receives every improvement. Ctrl-C stops
-    training and keeps the best weights."""
+    training and keeps the best weights. With balance_maps, small maps are
+    drawn more often (balance_blocks); validation, the standardization and the
+    starting biases stay as they are without it."""
     rng = np.random.default_rng(seed)
     train_blocks, held_blocks = split_blocks(files, validation, log, held_files)
     train_count = block_rows(train_blocks)
     if train_count == 0:
         raise ValueError('no training samples')
     log(f'{train_count} training and {block_rows(held_blocks)} validation samples from {len(files)} file(s)')
+    draws = balance_blocks(files, train_blocks, same_maps, log) if balance_maps else None
 
-    standardize = Standardizer.fit(files, train_blocks)
+    standardize = Standardizer.fit(files, train_blocks, log)
     network = Network([FEATURE_COUNT, *hidden, OUTPUT_COUNT], rng)
     prior = prior_network(files, train_blocks, rng)
     network.biases[-1] = prior.biases[0].copy()
@@ -468,7 +630,7 @@ def train(files, hidden, epochs, batch, learning_rate, validation, previous_drop
         for epoch in range(epochs):
             if not running:
                 break
-            for features, labels in batches(files, train_blocks, batch, rng):
+            for features, labels in batches(files, train_blocks, batch, rng, draws):
                 raw = features.astype(np.float32)
                 if previous_dropout > 0.0:
                     raw[rng.random(len(raw)) < previous_dropout, PREVIOUS] = 0.0
@@ -577,6 +739,10 @@ def main(argv=None):
                         help='checks in a row without improvement before each halving of the learning rate')
     parser.add_argument('--check-every', type=int, default=2_000_000,
                         help='training samples between validation checks (and at every epoch end)')
+    parser.add_argument('--balance-maps', action='store_true',
+                        help='draw samples of small maps more often, by the square root of each map\'s time')
+    parser.add_argument('--same-map', action='append', default=[], metavar='NAME=NAME',
+                        help='two names of one map, which count together in --balance-maps; may be repeated')
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if np is None:
@@ -590,6 +756,20 @@ def main(argv=None):
         parser.error('--patience and --decay-patience must be positive')
     if args.evaluate and args.validation_inputs:
         parser.error('--validation-inputs is for training')
+    if args.evaluate and args.balance_maps:
+        parser.error('--balance-maps is for training')
+    if args.same_map and not args.balance_maps:
+        parser.error('--same-map needs --balance-maps')
+    same_maps = [[name.strip().lower() for name in names.split('=')] for names in args.same_map]
+    if not all(len(pair) == 2 and all(pair) for pair in same_maps):
+        parser.error('--same-map takes two names, as in de_one=de_two')
+    if same_maps:
+        # The headers alone: reading all files, as open_files does, takes minutes.
+        known = {TrainingFile(path).map_name.lower()
+                 for path in expand_paths(args.inputs + (args.validation_inputs or []))}
+        unknown = sorted({name for pair in same_maps for name in pair} - known)
+        if unknown:
+            parser.error(f'--same-map: no file is from {", ".join(unknown)}; there are {", ".join(sorted(known))}')
     # Training files come first, so a validation file with the same contents as
     # a training file is the one skipped as a duplicate. Paths compare as given:
     # links to one file from both sides must not move the training copy.
@@ -622,7 +802,8 @@ def main(argv=None):
     network, standardize, reference = train(files, args.hidden, args.epochs, args.batch, args.learning_rate,
                                             args.validation, args.previous_dropout, args.patience, args.seed,
                                             check_every=args.check_every, save=save, held_files=held_files,
-                                            decay_patience=args.decay_patience)
+                                            decay_patience=args.decay_patience, balance_maps=args.balance_maps,
+                                            same_maps=same_maps)
     write_model(args.output, network, standardize, reference)
     print(f'wrote {args.output}')
     return 0

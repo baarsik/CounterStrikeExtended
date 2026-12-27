@@ -19,7 +19,9 @@ The second form makes people.json, which names the people of each map, professio
         "pro": [{"sha1": "<of the recording>", "bbplay": "<path>", "source": "..."}, ...],
         "public": [...]}}}
 
-Paths are relative to its folder. Every other recording of each kind trains
+A map may have a third kind, "watched": recordings of spectators, which
+botbrain_spectator.py adds and compares with, and which do not count here.
+Paths are relative to the list's folder. Every other recording of each kind trains
 the network and the rest are scored. The folders of --pro and --public hold
 <SHA-1 of the recording>.bbplay files and a sources.tsv, whose lines give a
 recording's SHA-1, a tab and where it comes from. Those of --used hold files
@@ -68,6 +70,8 @@ SIDEWAYS = ('velLeft', 'yawRate', 'side', 'enemyYaw', 'enemyFineYaw')
 
 PEOPLE_VERSION = 1
 KINDS = ('pro', 'public')
+# People as spectators saw them, a kind that a map may have beside the others: see botbrain_spectator.py.
+WATCHED = 'watched'
 # Recordings of each kind that a map needs: one to train the network with and one to score.
 MIN_RECORDINGS = 2
 SOURCES_FILE = 'sources.tsv'
@@ -286,11 +290,11 @@ def fit_and_score(people_train, game_train, people_score, game_score, sides, see
     return np.concatenate([scores(kind) for kind in people_score]), scores(game_score)
 
 
-def score_game(people, game_rows, seed=0, steps=None):
-    """How well the bots of one game are told from the People of its map, by each of GROUPS."""
+def score_game(people, game_rows, seed=0, steps=None, groups=None):
+    """How well the bots of one game are told from the People of its map, by each of GROUPS or of others."""
     train, score = game_halves(game_rows)
     result = {}
-    for name, columns in GROUPS.items():
+    for name, columns in (groups or GROUPS).items():
         game_train, game_score = windows(train, columns), windows(score, columns)
         people_score = people.windows(columns, 1)
         # As many of each kind, chosen from the one with more.
@@ -326,8 +330,8 @@ def used_recordings(folders):
     return used
 
 
-def recordings_in(folder):
-    """SHA-1, path and source of each play record in a folder of the people command."""
+def recordings_in(folder, suffix='.bbplay'):
+    """SHA-1, path and source of each play record, or other kind of file, in a folder of the people command."""
     folder = Path(folder)
     sources = {}
     # A line without its play record is a lost file, which would shrink the set unnoticed.
@@ -336,11 +340,11 @@ def recordings_in(folder):
         sha1, tab, source = line.partition('\t')
         if not tab:
             raise ValueError(f'{where}: no tab between a SHA-1 and a source')
-        if not (folder / f'{sha1}.bbplay').is_file():
-            raise ValueError(f'{where}: no {sha1}.bbplay')
+        if not (folder / f'{sha1}{suffix}').is_file():
+            raise ValueError(f'{where}: no {sha1}{suffix}')
         sources[sha1] = source
     found = []
-    for path in sorted(folder.glob('*.bbplay')):
+    for path in sorted(folder.glob(f'*{suffix}')):
         sha1 = path.stem
         if not SHA1.fullmatch(sha1):
             raise ValueError(f'{path}: not named by the SHA-1 of its recording')
@@ -400,10 +404,14 @@ def read_people(path):
         document = json.loads(path.read_text(encoding='utf-8'))
         if document['version'] != PEOPLE_VERSION:
             raise ValueError(f'version {document["version"]}, this tool reads {PEOPLE_VERSION}')
-        refuse_repeats([(entry['sha1'], path.parent / entry['bbplay'])
-                        for kinds in document['maps'].values() for kind in KINDS for entry in kinds[kind]])
-        maps = {map_name.lower(): {kind: [path.parent / entry['bbplay'] for entry in kinds[kind]] for kind in KINDS}
-                for map_name, kinds in document['maps'].items()}
+        recordings = []
+        maps = {}
+        for map_name, kinds in document['maps'].items():
+            files = maps[map_name.lower()] = {}
+            for kind in (*KINDS, WATCHED) if WATCHED in kinds else KINDS:
+                files[kind] = [path.parent / entry['bbsnap' if kind == WATCHED else 'bbplay'] for entry in kinds[kind]]
+                recordings += zip([entry['sha1'] for entry in kinds[kind]], files[kind])
+        refuse_repeats(recordings)
         return {'digest': document['digest'], 'maps': maps}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ValueError(f'{path}: not a list of people: {error!r}') from error
@@ -432,13 +440,15 @@ def summary(values):
     return {'mean': float(np.mean(values)), 'error': error}
 
 
-def score_games(people, paths, log=None, warn=None):
+def score_games(people, paths, log=None, warn=None, read=None, load=None, score=None):
     """Score play files against a read_people() list: every game, and mean and two standard errors by map and overall.
 
     Overall every map counts alike, and the error is that of the maps' means: how maps differ is no part of it.
     A game that cannot be scored is left out, with the reason. All are checked before the first is scored: log is
     called with a line for each score and warn with one for each game left out. A game's seed is its place in paths.
+    read, load and score take the places of read_play(), load_people() and score_game().
     """
+    read, load, score = read or read_play, load or load_people, score or score_game
     left_out = []
 
     def leave_out(path, error):
@@ -450,9 +460,9 @@ def score_games(people, paths, log=None, warn=None):
     loaded = {}
     for seed, path in enumerate(paths):
         try:
-            map_name, rows = read_play(path)
+            map_name, rows = read(path)
             if map_name not in loaded:
-                loaded[map_name] = load_people(people, map_name)
+                loaded[map_name] = load(people, map_name)
             game_halves(rows)
         except (OSError, ValueError) as error:
             leave_out(path, error)
@@ -461,8 +471,8 @@ def score_games(people, paths, log=None, warn=None):
     games = []
     for seed, path in ready:
         try:
-            map_name, rows = read_play(path)
-            scores = score_game(loaded[map_name], rows, seed=seed)
+            map_name, rows = read(path)
+            scores = score(loaded[map_name], rows, seed=seed)
         except (OSError, ValueError) as error:
             leave_out(path, error)
             continue

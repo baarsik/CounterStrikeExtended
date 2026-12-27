@@ -1415,7 +1415,9 @@ every library that trained one. Such recordings are named and left out. A map
 that then has fewer than two recordings of a kind is named too, and no list is
 written. Each kind is listed longest first, so that both halves hold about as
 much. The digest covers the recordings, their order and what their files hold;
-scores from lists of different digests cannot be compared.
+scores from lists of different digests cannot be compared. A map may have a third
+kind, `watched`, for [spectators' recordings](#players-of-a-public-server), which these
+scores do not use.
 
 Choose the recordings with care, one for each person on a map, or the network is
 scored on people it has seen. Make every play record from the demo itself, not
@@ -1473,6 +1475,233 @@ Each folder of games is a column beside the professional and the public players
 of the same maps, with the range that eight in ten people lie in. A few people
 turn their view restlessly all the time, so their mean of `view bursts` is far
 above most of them: look at the range as well.
+
+### Watching bots and players
+
+Some public servers offer HLTV recordings of whole games, which hold every player but
+only what a spectator sees: places, view angles and crouching, about 19 times a second.
+`tools/botbrain_spectator.py` brings them and play records to one form, so that bots
+can be compared with these players. `from_play` reads a `.bbplay` and `from_snapshot`
+the `.bbsnap` that `demo2snap` makes of an HLTV recording. Both return the map and rows
+every 0.05 s, which go through the detector's windows with the column lists in
+`GROUPS`:
+
+- movement: speeds along and across the view, vertical and over the ground, and
+  crouching;
+- turning: the turn rates and the pitch;
+- everything: both.
+
+Everything but crouching is worked out from places and angles, even where a play record
+holds it exactly:
+
+- **Speeds and turn rates** are what changed within 0.2 s around a row, with straight
+  lines between the samples. A person's commands reach the server early or late, so a
+  steady run looks uneven from one HLTV frame to the next: half the steps are more than
+  about 14 per cent off. Bots' commands run with the server's frames. The table shows how
+  well movement told play records from the same play written as HLTV would, with its
+  spacing, rounding and such delays, by the time that speeds are taken over:
+
+  | Delays | 0.05 s | 0.1 s | 0.2 s |
+  |---|---|---|---|
+  | simulated, on the play of seven people | 0.82 | 0.67 | 0.50 |
+  | taken from steady runs of real HLTV players, on people's play | 0.65 to 0.66 | 0.61 | 0.53 |
+  | the same, on bots' play | 0.71 to 0.72 | 0.63 to 0.64 | 0.52 to 0.53 |
+  | none, on bots' play | 0.72 to 0.73 | 0.57 to 0.58 | 0.51 to 0.52 |
+
+- **Yaw** is not in a play record. Its rates tell how the view turned, and the angle
+  between the way from row to row and the velocity along and across the view tells from
+  where. Against the views in people's own recordings half the rows are within 0.2
+  degrees and 95 per cent within 1.3.
+- **A life** ends at death, a change of team or a step of more than 70 units; HLTV keeps a
+  dead player's last place. It has rows once the player has gone 16 units at one go, as a
+  play record's does, so that waiting for the round is in neither. More than 0.1 s
+  without a sample ends a run of rows but not the life: none is made across such a gap,
+  and who had set off before it has rows again right after, standing or not.
+- **Crouching** is the same flag of the server in both. In 14 professional recordings
+  the recorders crouched 8.2 times a minute by their own flag, and the others 7.1 times
+  by the flag that spectators get.
+
+The forms agree on real play too: 12 professionals' play records and the players they
+saw in the same matches, cut to HLTV's spacing, were told apart with 0.52 for movement,
+0.52 for turning and 0.53 for everything.
+
+What still differs between a play record and HLTV:
+
+- HLTV's angles of people hold the kick of the weapon, a play record's do not. That
+  alone was told with 0.54 for turning after 3000 steps; movement does not notice. Its
+  angles of bots hold no kick. The server adds it to a player's angles unless his
+  `fixangle` is set. Every spawn sets that, and only the next message to the player
+  clears it, but bots get no messages. In the game below, with the trigger held and the
+  view still, HLTV's pitch was within 0.02 degrees of the command's in nine rows of ten.
+- Bots cover about 4 per cent less ground than their speed says, as the game rounds the
+  time of a command down to whole milliseconds: 0.960 of it at timescale 1 and 0.956 at
+  timescale 4, people 0.998. Here speeds come from places, so bots look as slow as they
+  are. In people's play a copy 4.5 per cent slower was told with 0.58 to 0.59 for movement
+  after 3000 steps.
+
+The two forms agree on a real game recorded both ways, by the server and by an `hltv`
+proxy, with ten bots and ten minutes in common. They were told apart with 0.506 for
+movement, 0.501 for turning and 0.500 for everything. Each file held at least 99.9 per
+cent of every player's rows of the other, and the mean speed was 0.06 units/s lower in
+HLTV's. The game was one of bots, so it says nothing of people's delays and kick.
+
+To repeat it, let a copy of the [server folder](#measuring-bots) play 12 minutes at
+timescale 1. Start the proxy 45 s after the server and stop it after 600 s, before the
+server ends. Its `delay` must be 0, as a delay shifts the times it writes:
+
+```sh
+cp -R build/measure-server build/both-server
+python3 tools/botbrain_measure.py run --server build/both-server --out both \
+    --maps de_dust2 --games 1 --minutes 12 --timescale 1 --ports 27300 &
+sleep 45
+(cd build/both-server && (sleep 600; echo stoprecording; sleep 3; echo quit) |
+    ./hltv -port 27305 +delay 0 +connect 127.0.0.1:27300 +record both)
+```
+
+The proxy leaves `both-<date>-de_dust2.dem` in the copy's `cstrike`, the server
+`both/de_dust2-0.bbplay`. Then, with these as `game.dem` and `game.bbplay`:
+
+```sh
+build/demo2snap/demo2snap game.dem game.bbsnap
+python3 tools/botbrain_spectator.py game.bbplay game.bbsnap
+```
+
+This compares the rows of the same player at the same time. It prints:
+
+- how long both files recorded. Only this time counts, so one may begin later. With less
+  than five minutes it warns: in games of three to four minutes a copy 4.5 per cent
+  slower was told with 0.547 to 0.577, no more than about the limit;
+- which share of each file's rows the other holds, and the lowest of any player, by his
+  slot. Rows that one file lacks are not scored, so nothing else would show that HLTV
+  lost, say, everyone who crouched. Under 95 per cent the files are refused, whether of
+  all rows or of one player's; up to 30 rows of a player, 1.5 s, may be missing whatever
+  their share. Sound copies held 99 per cent of all rows, faulty ones 90 at most;
+- how well the detector tells the two files apart, which should be no more than 0.55;
+- how the rows differ: the mean of HLTV's less the play record's, and the size of the
+  differences. Read the mean speed as well as the scores: a copy 3 per cent slower
+  scores about 0.54 to 0.56, right at the limit, but its mean shows that it is always
+  slower.
+
+A run of rows ends for both files where it ends in either, so that no moment trains the
+detector in one and is scored in the other.
+
+The network trains for the detector's 3000 steps here, not for the 300 of the next
+section. In simulated copies with HLTV's delays and 115 minutes alive that told one 4.5
+per cent slower with 0.59, and a sound one with 0.52 to 0.53. After 300 steps uneven
+timing goes nearly unnoticed: with speeds over 0.05 s the first row of the table above
+falls from 0.82 to 0.54.
+
+#### Players of a public server
+
+A list of people may hold HLTV recordings of a map as a third kind, `watched`, whose
+entries have `bbsnap` in place of `bbplay`. `report` of
+[`botbrain_measure.py`](#measuring-bots) then scores bots against them too. To make
+such a list, convert each recording, take an excerpt, and add the folder of excerpts to
+a list that has the other kinds of the map:
+
+```sh
+build/demo2snap/demo2snap match.dem match.bbsnap
+python3 tools/botbrain_spectator.py excerpt match.bbsnap people/watched/<sha1>.bbsnap
+python3 tools/botbrain_spectator.py people --people people/people.json --watched people/watched \
+    --out people/people-watched.json
+```
+
+- `excerpt` takes at most 20 minutes of living play: whole lives, one from each player
+  slot in turn, each slot's drawn at random but the same every time. A recording with less
+  than 30 minutes is refused by name: servers stand empty at night. The excerpt is a
+  snapshot file itself, so what a spectator sees is worked out anew at each reading, for
+  people as for bots.
+- `people` leaves the given list as it is and writes another with the same other entries
+  and a digest of its own, so scores of the two lists cannot be compared. The folder
+  holds a `<sha1>.bbsnap` for each recording, named by the SHA-1 of the demo, and a
+  `sources.tsv` as for the other kinds. A map needs two recordings. The digest is of the
+  excerpts as they were then, and no later reading checks them: after changing one, make
+  the list anew.
+
+Look at the recordings first. Two that overlap in time would put one moment on both
+sides, which the tool does not notice. Compare fast runs and falls with professionals'.
+
+The detector works as on play records, with these differences: the columns are those of
+`GROUPS` in `botbrain_spectator.py`; there is one kind of people; every recording gives
+as many windows as the shortest one, spread evenly over it; and the network trains for
+300 steps, not 3000. Every other recording trains and the rest are scored.
+
+**Why 300 steps.** With 3000 the network learns the few lives of one game by heart. Told
+by movement, a game of bots with 31 minutes alive and five held-out recordings of the
+server cut to its length got:
+
+| Steps | Bots, unseen windows | Bots, windows trained on | People, unseen windows |
+|---|---|---|---|
+| 100 | 0.65 | 0.76 | 0.49 |
+| 300 | 0.65 | 0.82 | 0.48 |
+| 1000 | 0.62 | 0.91 | 0.48 |
+| 3000 | 0.57 | 0.97 | 0.47 |
+
+**Halves are split by recording, not by person.** The same people play on such a server
+day after day, and nobody is identified here. So some people train the network and are
+scored by it as well, in other recordings. It may know them, which makes them easier to
+tell from bots, and makes a held-out recording of the server look more like the others
+than a stranger's would. A score says how bots differ from this server's regular
+players, not from people at large.
+
+The list of December 2026 holds 28 recordings of de_dust2 on one public server, from ten
+days, each of about an hour, with 544 minutes in the excerpts. Three more were refused,
+with 4, 8 and 23 minutes of play. No two overlap. Fast runs and falls are
+as in professionals' recordings, so the server changes neither speed nor falls. What was
+scored against them:
+
+| As one game | Minutes alive | Movement | Turning | Everything |
+|---|---|---|---|---|
+| five recordings against the other 23, eight choices | 97 | 0.49 (0.46-0.52) | 0.49 (0.47-0.51) | 0.49 (0.47-0.55) |
+| the same, cut to a short game | 34 | 0.48 (0.45-0.52) | 0.51 (0.48-0.55) | 0.50 (0.45-0.57) |
+| bots, one short game at timescale 4, four seeds | 31 | 0.65 (0.64-0.66) | 0.64 (0.64-0.65) | 0.69 (0.68-0.71) |
+| **bots, whole games at timescale 1, four games** | 121-127 | 0.72 (0.71-0.73) | 0.71 (0.70-0.73) | 0.78 (0.77-0.80) |
+| bots, whole games at timescale 4, twelve games | 115-130 | 0.72 (0.70-0.75) | 0.72 (0.71-0.73) | 0.78 (0.76-0.80) |
+| five public players' own recordings, five choices | 49-91 | 0.73 (0.63-0.78) | 0.61 (0.54-0.65) | 0.73 (0.67-0.78) |
+| nine public players' own recordings, four choices | 98-149 | 0.73 (0.68-0.79) | 0.58 (0.56-0.60) | 0.71 (0.68-0.76) |
+| five professionals' own recordings, five choices | 62-77 | 0.70 (0.63-0.75) | 0.60 (0.58-0.63) | 0.70 (0.63-0.73) |
+| nine professionals' own recordings, four choices | 143-165 | 0.69 (0.67-0.71) | 0.60 (0.59-0.61) | 0.69 (0.67-0.70) |
+
+Each cell is the mean and, in brackets, the lowest and highest score.
+
+**What it says of today's bots**, in whole games of December 2026. In movement they are
+about as far from this server's regular players as other people are. In turning they are
+clearly further away than any people here. The held-out recordings of the server score
+0.49 in both.
+
+**Reading a score.**
+
+- Compare it with the mean of the held-out recordings at the same length, and only
+  upwards. A score below 0.5 is no sign of a difference: a game trains the network with
+  the first 70 per cent of each life and is scored on the rest, which pushes people
+  against people to a little under 0.5.
+- Compare games only at about equal minutes alive, as the score grows with them. Of one
+  game of bots at timescale 4, the first 3, 5 and 10 minutes and the whole 20, with 21,
+  34, 61 and 120 minutes alive, got 0.64, 0.67, 0.69 and 0.72 for movement.
+- The `+-` of a report comes from the spread between games. It leaves out which
+  recordings the list has and which of them train: with the 28 put in twelve other
+  orders, one game's movement score varied by 0.02 with 31 minutes alive and by 0.01 with
+  120 (two standard deviations). More games do not make that smaller. It cancels only
+  between sets scored with one list.
+- For whole games on de_dust2 the timescale hardly matters: 1 and 4 gave the same scores.
+  Other maps and timescales were not compared.
+- Bots cover 4 per cent less ground than their speed says, at either timescale. With
+  their speeds multiplied by what is missing, the games at timescale 1 got 0.69 for
+  movement instead of 0.72, so the lost ground is a small part of the difference.
+- Other people's own recordings crouch more often than this server's players, among other
+  things. They are shown to say how far people differ from people.
+- In turning, 0.52 comes from the kick of the weapon alone, which HLTV's angles of people
+  hold and play records do not. It is part of every row but the first two. Recording bots
+  through HLTV would not remove it, as their angles hold no kick there either.
+
+The games at timescale 1 were made and scored with:
+
+```sh
+python3 tools/botbrain_measure.py run --server build/measure-server --out ~/BotBrainData/measure/watched \
+    --maps de_dust2 --games 4 --timescale 1
+python3 tools/botbrain_measure.py report ~/BotBrainData/measure/watched \
+    --people ~/BotBrainData/people/people-watched.json
+```
 
 ### Measuring bots
 
@@ -1556,6 +1785,7 @@ analysis runs at a time; a killed one leaves that folder behind.
 | Row | What it counts |
 |---|---|
 | Told by movement, turning, everything | [the detector](#telling-bots-from-people)'s scores, the mean of single games' |
+| Watched by movement, turning, everything | the same, [as a spectator sees them](#players-of-a-public-server), against a public server's players |
 | Bombs planted a round, defused a plant | `Planted_The_Bomb` and `Defused_The_Bomb` in the server's log, on `de_` maps |
 | Rounds out of time | `Target_Saved` and `Hostages_Not_Rescued` |
 | Hostages touched, rescued a round | `Touched_A_Hostage` and `Rescued_A_Hostage`, on `cs_` maps |
@@ -1593,6 +1823,14 @@ count, and each row of the mean says:
   is over a third of the baseline's touches, so more games are needed; or a row without a
   limit changed by more than its spread. Those rows are kills, rounds won, standing,
   distance, spins, the two of the first shot and the two of turns onto enemies.
+
+The rows "watched by" are there only for maps whose people include spectators'
+recordings, and get no verdict: they say how far bots are from that server's regular
+players. In movement other people score about as high as bots do, so a high score there
+does not show that bots move unlike people. Compare them only between games of about
+equal minutes alive. For games at another timescale than 1 the report warns, although
+whole games on de_dust2 scored alike at 1 and 4. The people's kick of the weapon alone
+gives 0.52 in "watched by turning", which the report says as well.
 
 Only `ok` meets the design's limit. `unclear` does not pass: it asks for more games.
 
@@ -2109,9 +2347,10 @@ and in view when it is also within 50° horizontally and 40° vertically of the
 view direction. Enemies last seen in view are remembered where they were seen
 for 5 seconds, and dead players are forgotten. A bot also remembers enemies
 its team [calls out](#coordinator), at the middle of the navigation area
-named and half a second old, unless it saw them itself since; demos carry no
-callouts, but players act on them, and these features show such an enemy as
-they show one the player saw. Velocities of others are
+named and half a second old, unless it saw them itself since. No recording
+shows such an enemy, since demos carry no callouts: it stands still and upright,
+and when the bot has not seen it before, its weapon is not known (`weapon0`), which
+[models have to be kept from acting on](#unknown-weapons). Velocities of others are
 estimated from their observed positions on both sides, because the server
 does not send them. The enemy the player fights comes first while visible
 and for half a second after it last was: the enemy in view nearest the
@@ -2484,6 +2723,11 @@ Known gaps between demos and the server:
   see.
 - The bomb counts as planted until the next round in demos, also after a
   defuse; a demo started after a plant does not know of it.
+- In demos of network protocols 45 and 46 `round.bomb_planted` is almost always
+  0: their `BombDrop` message has no byte that tells a plant from a dropped
+  bomb. Every plant also comes as a text and a radio message, which the
+  converter does not read yet. Setting the flag to 0 where the bomb was down
+  raised the shipped policy's loss by 0.1 per cent.
 - For what a bot sees, doors are always closed and breakables intact, also
   after one broke, and sounds are not observed but for the gunfire a team notes.
 - A dead recorder who watches another player through that player's eyes is sent
@@ -2818,9 +3062,107 @@ file. The learning rate halves after every `--decay-patience` checks in a row
 without improvement (2), since one check can be worse by chance, and
 `--patience` of them in a row (6) end training with the best weights. Ctrl-C
 does the same.
+
+Most recordings come from a few maps. `--balance-maps` lets the others count
+more: a map with h hours of training samples counts as √h, but a recording is
+drawn at most four times as often as one of the largest map, so that a few
+recordings are not learned by heart. The share of every map with and without
+the option is printed before training starts.
+
+```sh
+python3 tools/botbrain_train.py --balance-maps --same-map de_cpl_mill=de_clan1_mill --output policy.bbmodel \
+    --validation-inputs valid/ -- train/
+```
+
+- An epoch still draws as many samples as there are, so `--check-every`,
+  `--patience` and the learning rate's schedule mean what they mean without
+  the option. It is no longer one pass over the data: a sample of the largest
+  map comes less than once an epoch on average, one of a small map up to four
+  times, and over the epochs all samples of a map come equally often. Copies
+  of a sample lie about a quarter of an epoch or more apart, so they share a
+  shuffle buffer only when the training set is no larger than a few buffers
+  (131,072 samples each).
+- Only the drawing of training samples changes. Validation and `--evaluate`
+  losses, the standardization and the starting biases are not weighted, so
+  runs with and without the option can be compared by their validation losses.
+  Their training losses cannot: those are of the samples drawn.
+- Training files hold the name of their map, not its checksum. Names that
+  differ only in upper and lower case are one map, and so are versions of a
+  map under one name. `--same-map` joins two other names of one map; it may be
+  repeated, and a name that no training or validation file has is an error.
+
+Three runs were compared by the loss without the previous decision, on 155
+held-out matches and on 15 of de_cpl_strike, which none was trained on. Against
+the old maps alone, all maps (480 h for 451) cost nothing on the shipped maps
+(-0.14 to 0.00 %) and gained 0.8 % +- 0.3 on de_cpl_strike, part of it perhaps
+practice without a threat map, which that map lacks. Weighing small maps more
+did not help: on de_cpl_strike 0.6 % +- 0.3 worse than all maps as they are.
+
+The first two runs were trained again with a second seed. On de_cpl_strike, the
+map neither saw, more maps helped again: by 0.6 % +- 0.4, and by 0.7 % +- 0.3 over
+both seeds. That is more than the seeds of one run differ (0.2 % at most), but
+under the 1 % set beforehand as a difference that counts. On the shipped maps they
+cost nothing with the second seed either, -0.10 to -0.02 %. That leaves out one
+recording of de_dust2, with which that map is 1.2 % +- 2.5 worse: about a second of
+it, five enemies crouch-jumping close by, gives losses of up to 10,000 a row.
+
 A non-finite loss stops training with an error. Features that never change in
-training get no weight at all, so values the training set never showed cannot
-push a model around. Samples stream from the memory-mapped files in shuffled
+training get scale 0, so values the training set never showed cannot push a
+model around.
+
+So does a rare flag: a feature that is only ever 0 or 1 and is set in fewer than
+1,000 training rows or in fewer than 3 training recordings. The trainer prints
+the names of the flags it ignores. A few rows teach a flag nothing, but its
+weights grow all the same: a pistol held in about 130 rows of two recordings
+raised the loss of a test recording that shows it from 2.9 to 70. A model from
+fewer than three recordings therefore knows no flags at all. The scales are part
+of the model, and `tools/botbrain_rl.py` keeps those of the policy it starts
+from, so self-play does not bring a rare flag back.
+
+#### Unknown weapons
+
+The flags `weapon0` of the other players, "weapon not known", are ignored by name,
+however often they are set, and the trainer prints their training rows. In
+recordings they mark some enemies in plain sight, about 4,400 rows of 480 hours
+for the first enemy. In games they mark enemies that a teammate called out: the
+first enemy in about 18 % of a bot's decisions, one of the others in about 7 %.
+What a model learns from the one is noise for the other.
+
+Ignoring the flag is not enough: a model has learned that every enemy it remembers
+has some weapon, and none at all is new to it. So always correct a trained model
+with `tools/botbrain_correct.py` before it plays or starts self-play:
+
+```sh
+python3 tools/botbrain_correct.py policy.bbmodel corrected.bbmodel
+```
+
+It writes a new file and never changes the one it reads. The corrected model takes a
+player whose weapon is not known for one with a rifle, whether training ignored the
+flag or, before it did so by name, learned from it. Decisions without the flag do not
+change. A slot whose rifle is ignored as a rare flag is left ignored, which the tool
+says, and a model that was corrected already is refused. `--ignore` ignores the flags
+instead.
+
+Self-play takes the corrected weights as a start only: the flag has weights of its own,
+which then learn from bots' play apart from the rifle's. Two things have to be right:
+
+- Correct the model of `--reference` as well. An uncorrected one pulls the policy back
+  to what it made of the flag: over a sample of self-play, a corrected policy began at
+  a KL of 1.5 per decision from its uncorrected self, where 0.05 is the target.
+- Begin with a new state file. The value network in an old one reads the features by
+  the scales of the policy it was trained with, and the correction changes those.
+
+This is the mean loss without the previous decision on 32,446 held-out rows with a
+remembered enemy out of sight, before and after `weapon0` replaces the weapon of the
+first enemy, or of all such enemies, for a model that learned from the flags and for
+the one that self-play made of it:
+
+| Model | Known | First as it was | ignored | rifle | All as they were | ignored | rifle |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Trained | 5.65 | 6.09 | 5.84 | 5.64 | 10.30 | 5.91 | 5.67 |
+| Tuned | 6.14 | 6.44 | 6.17 | 6.15 | 11.14 | 6.23 | 6.19 |
+
+Samples stream from the memory-mapped files in shuffled
 blocks, so memory use stays bounded whatever the corpus size; one epoch over a
 million samples takes a few seconds with Accelerate's BLAS on an Apple
 M-series machine.
@@ -2892,6 +3234,38 @@ Equal files say nothing about:
 - the bot's own view: a server shows the bot the view its last command left it
   with, the replay the recorder's;
 - the rules of the server around the library.
+
+### Comparing models
+
+`tools/botbrain_compare.py` compares models by their losses on recordings that
+none of them was trained on:
+
+```sh
+python3 tools/botbrain_compare.py --models old.bbmodel new.bbmodel --matches split.tsv \
+    --leave-out 3ace3e13 --table losses.tsv -- valid/ test/
+```
+
+Recordings differ much more from each other than models do, so it compares
+recording by recording. For every model after the first it prints, by map and
+over all, how many per cent its loss lies above the first model's, without and
+with the previous decision, and the 95 per cent range of that. Read the numbers
+without the previous decision; a difference is real when its whole range lies on
+one side of 0.
+
+- Recordings of one match err together, so the range is taken over matches.
+  `--matches` names a tab-separated table with the columns `sha1`, the
+  recording's file name, and `match`. Without it each recording counts as a
+  match of its own.
+- The range covers the choice of recordings, not the chance in training: two
+  runs that differ only in `--seed` can differ by more. Train both models once
+  more with another seed when a small difference matters.
+- A map with a few matches has a wide range, or none (`?`) with a single one.
+- `--leave-out` adds a second set of numbers without the recordings named. The
+  recordings with the highest losses are listed at the end: one of them can
+  decide a map.
+- `--table` writes the losses of every recording.
+- When a loss is not finite, it names the recordings and models after writing the
+  table, compares nothing and ends with an error.
 
 ### Learning from play
 
@@ -2965,7 +3339,9 @@ python3 tools/botbrain_rl_loop.py --server <hlds directory> --config eval.cfg \
 ```
 
 Arguments after `--` go to `tools/botbrain_rl.py`; with `--humans` the loop
-compares with the demos of its `--maps`.
+compares with the demos of its `--maps`. The model to start from, and the one of
+`--reference` when it is another, have to be [corrected](#unknown-weapons) first.
+`--start-pause` (0) starts the servers that many seconds apart; each plays `--seconds`.
 
 At `-timescale 4` a server reached about 98 frames a second, 41 ms of game
 time each, rather than players' 10 ms; at 2 with `sys_ticrate 200` it kept
