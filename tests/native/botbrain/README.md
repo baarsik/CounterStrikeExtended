@@ -152,7 +152,16 @@ previous and response commands by client frame. `intent_tests` checks held looks
 what `tools/botbrain_intent.py` makes of the same made-up networks, features and random numbers, over 40 decisions
 and three more sets of 24, within 0.0001; `make_intent_table.py` writes that table again. The table also holds what
 `tools/botbrain_hand.py` draws with a made-up hand. It also checks when a look is left, which
-moves of a place it goes along with, and that broken files are refused.
+moves of a place it goes along with, and that broken files are refused. A made-up map of sights in the synthetic room
+goes the same way: what is told of it from 12 places round the pillar, against `tools/botbrain_sights.py`, and 40
+decisions of looks that go by it. A step that is about to open a hidden place turns looks there, at its height; a look
+is drawn elsewhere once it has lasted a while, and less to what is far off; and a map that the file does not know
+gives the looks of the file without sights. A step into a wall must tell nothing of what is behind it, or only what half
+of the step opens, and over a low wall the same spot must tell a standing player more than one that ducks, whichever
+asks first. A map with a weight below 0 or with a point more than fits is refused. `features_tests` lets a bot on such a
+map look where its file says enemies come into sight. It also walks one toward a corner, with looks that turn the view
+and with looks that rein the policy in: its view must be on a place as that opens to its eye, over a wall that its
+middle does not see over.
 `features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the
 synthetic room (rays, routes, visibility, memory, gaps), and exports training

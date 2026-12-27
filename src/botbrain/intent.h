@@ -10,20 +10,24 @@
 #include "hand.h"
 #include "model.h"
 #include "scaled_network.h"
+#include "sights.h"
 
 namespace cse::botbrain {
 
 // Held looks, an experiment that is off by default. A policy draws every turn
-// anew and so has no look that lasts. A file of looks ("BBINTENT", version 3,
+// anew and so has no look that lasts. A file of looks ("BBINTENT", version 4,
 // from tools/botbrain_intent.py) holds two networks that learned: one from people
 // when a look is left, where the next one goes and how long the turn there
 // takes, the other where an enemy will come into sight; and the HandModel that turns the
-// view there. What follows must do as the class Looks of that tool; docs/bot-brain.md has the layout.
-constexpr std::uint32_t IntentFileVersion = 3;
-// Files of version 1, without a LookUse, and those without a hand are read too and give the looks they gave.
+// view there. For the maps it holds a SightMap of, a third network says where an enemy
+// will come into sight, told that map's sights. What follows must do as the class Looks of
+// that tool; docs/bot-brain.md has the layout.
+constexpr std::uint32_t IntentFileVersion = 4;
+// Files of version 1, without a LookUse, and those without a hand or sights are read too and give the looks they gave.
 constexpr std::uint32_t FirstIntentFileVersion = 1;
 constexpr std::uint32_t FirstUseFileVersion = 2;
 constexpr std::uint32_t FirstHandFileVersion = 3;
+constexpr std::uint32_t FirstSightFileVersion = 4;
 
 // What a look may go to besides a bare direction.
 enum LookCandidate : int {
@@ -122,6 +126,22 @@ struct LookUse {
 };
 constexpr int LookUseCount = 7;
 
+// How looks are drawn on a map whose sights the file holds, six f32 in this order.
+struct SightUse {
+    // The part of the draws that go where the network of sights expects an enemy rather than where people look.
+    float share = 0.0f;
+    // A look is drawn elsewhere the more the longer it has lasted, by one minus e to the power of its seconds over
+    // these: without it the view goes back and forth between places that are about as likely.
+    float patience = 0.0f;
+    // A place so many degrees from the view counts for less by e, as it takes a turn to get there; 0 for no less.
+    float reach = 0.0f;
+    // Instead of those of LookUse.
+    float expect = 1.0f;
+    float pull = 0.0f;
+    int draws = 8;
+};
+constexpr int SightUseCount = 6;
+
 struct LookStep {
     // Where the view should be at the next decision, without a hand.
     LookDirection view;
@@ -152,14 +172,24 @@ public:
     void Evaluate(const Features &features, const LookDirection &view, const LookState &state, bool publicStyle,
         IntentOutputs &looks, IntentOutputs &enemies) const;
 
+    // What the file knows of where enemies come into sight on a map, or null.
+    const SightMap *SightsOf(std::uint32_t mapCrc) const;
+
     // Goes on with the look for the seconds until the next decision: leaves it
     // for another when the time has come. view is the one the features were
     // taken from, and a turn begins at rest, where the view would come to rest;
-    // for a view that stops at once both are the same. The model must be loaded.
+    // for a view that stops at once both are the same. sights, of a SightsOf this
+    // model, are where enemies come into sight from where the bot is; without them
+    // looks go by the network that knows no map. The model must be loaded.
     LookStep Advance(const Features &features, const LookDirection &view, const LookDirection &rest, float seconds,
-        const LookSettings &settings, Random &random, LookState &state) const;
+        const LookSettings &settings, Random &random, LookState &state, const Sights *sights = nullptr) const;
 
 private:
+    // Reads what files have from FirstSightFileVersion on; null or what is wrong.
+    const char *ReadSights(ValueReader &reader);
+    // The chance that an enemy comes into sight in each direction from a view with this yaw, adding up to 1.
+    std::array<float, SightBinCount> ExpectSights(const std::array<float, IntentInputCount> &inputs,
+        const Sights &sights, float yaw) const;
     float TurnSeconds(int bin, float angle, float uniform) const;
 
     ScaledNetwork m_looker;
@@ -170,6 +200,9 @@ private:
     std::array<float, 3> m_turnCurve {};
     std::array<float, LookTurnBinCount - 1> m_turnEdges {};
     LookUse m_use;
+    ScaledNetwork m_watcher;
+    SightUse m_sightUse;
+    std::vector<SightMap> m_sightMaps;
 };
 
 } // namespace cse::botbrain

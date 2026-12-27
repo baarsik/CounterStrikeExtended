@@ -3601,7 +3601,7 @@ bb_looks *CreateLooks(float leave, const LookPlan &plan = {}) {
     law[2] = std::log(plan.turnSeconds);
     const std::vector<std::uint8_t> file =
         IntentFile(law, looker, ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f)), plan.use,
-            plan.hand ? IntentFileVersion : FirstUseFileVersion, plan.rates);
+            plan.hand ? FirstHandFileVersion : FirstUseFileVersion, plan.rates);
     bb_looks *looks = nullptr;
     CHECK(bb_looks_create(file.data(), static_cast<std::uint32_t>(file.size()), &looks) == BB_OK);
     return looks;
@@ -4612,6 +4612,118 @@ void TestHandLooksAhead() {
                     CHECK(off <= HandStopsWithin + Slack && off >= HandStopsWithin - high * DecisionSeconds - Slack);
                 }
             }
+        }
+    }
+}
+
+// Looks that all go where rings of a map's sights expect an enemy, and are left at once.
+bb_looks *CreateSightLooks(const std::vector<int> &rings, const IntentMapSights &map) {
+    // 110 to 150 degrees a second.
+    constexpr int FastBin = RateZeroBin + 8;
+    constexpr float Steep = 200.0f;
+    constexpr int Inputs = IntentInputCount + SightInputCount;
+    IntentSights sights;
+    sights.use.share = 1.0f;
+    sights.watcher = ConstantNetwork(Inputs, std::vector<float>(SightBinCount, 0.0f));
+    for (int bin = 0; bin < SightBinCount; bin++) {
+        for (const int ring : rings) {
+            const int input = IntentInputCount + ring * SightRingInputs + bin;
+            sights.watcher.layers[0].weights[static_cast<std::size_t>(bin * Inputs + input)] = Steep;
+        }
+    }
+
+    sights.maps.push_back(map);
+    std::vector<float> outputs(IntentOutputCount, 0.0f);
+    outputs[IntentOutputLeave] = LeavesAtOnce;
+    // To the right of the view for looks that do not go by the rings.
+    constexpr int RightYawBin = LookYawBinCount / 4;
+    outputs[RightYawBin] = Certain;
+    IntentTurnLaw law(3 + LookTurnBinCount - 1, 0.0f);
+    law[2] = std::log(LookTurnSeconds);
+    const std::vector<std::uint8_t> file =
+        IntentFile(law, ConstantIntent(outputs), ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f)),
+            LookUse(), IntentFileVersion, SteadyHand({ FastBin }), sights);
+    bb_looks *looks = nullptr;
+    CHECK(bb_looks_create(file.data(), static_cast<std::uint32_t>(file.size()), &looks) == BB_OK);
+    return looks;
+}
+
+// On a map whose sights the file holds, a bot looks where enemies came into sight before; on another it knows
+// nothing of them.
+void TestBotKnowsWhereEnemiesComeIntoSight() {
+    constexpr std::uint8_t Often = 200;
+    constexpr int SightBin = 55;
+    constexpr float SightYaw = (static_cast<float>(SightBin) + 0.5f) * SightBinDegrees - 180.0f;
+    constexpr int Commands = 300;
+    for (const bool known : { true, false }) {
+        LookStage stage;
+        IntentMapSights map;
+        map.crc = bb_world_map_crc(stage.world) + (known ? 0 : 1);
+        // Only terrorists, as the bot is one, know anything.
+        map.teams[0].cells = { static_cast<int>(std::floor(SelfX / 96.0f)), 0, 0 };
+        map.teams[0].counts.assign(SightSources * SightBinCount, 0);
+        map.teams[0].counts[SightBin] = Often;
+        stage.looks = CreateSightLooks({ SightPeople }, map);
+        LookingBot bot(stage.world, stage.model, stage.looks, BB_LOOKS_STEER);
+        int there = 0;
+        for (int index = 0; index < Commands; index++) {
+            bot.Command();
+            there += std::fabs(bot.players[0].view_angles.y - SightYaw) < 2.0f * SightBinDegrees ? 1 : 0;
+        }
+
+        CHECK(known ? there > Commands / 2 : there < Commands / 4);
+    }
+}
+
+// A room with a wall along the west side of the pillar that a standing player's eye sees over and its middle does not.
+bb_world *CreateLowWallRoom() {
+    constexpr float LowWallTop = 42.0f;
+    const TestBrush lowWall { { -76.0f, -RoomHalfWidth, 0.0f }, { -68.0f, RoomHalfWidth, LowWallTop }, "func_wall",
+        "" };
+    const std::vector<std::uint8_t> bsp = BoxesMap({}, { lowWall });
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    bb_world_desc desc {};
+    desc.map_name = "room";
+    desc.bsp_data = bsp.data();
+    desc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+    desc.nav_data = nav.data();
+    desc.nav_size = static_cast<std::uint32_t>(nav.size());
+    bb_world *world = nullptr;
+    CHECK(bb_world_create(&desc, &world) == BB_OK);
+    return world;
+}
+
+// A bot that walks toward a corner has its view on a place behind it as that opens, as it knows where its own step
+// takes its eye: when looks turn the view as well as when they rein in the policy's turns.
+void TestBotLooksWhereItsStepOpens() {
+    constexpr float WalkX = -96.0f;
+    constexpr float WalkFrom = 32.0f;
+    // East of the pillar, which hides it until about here.
+    constexpr float PlaceX = 68.0f;
+    constexpr float PlaceZ = 60.0f;
+    constexpr float OpensAtY = 152.0f;
+    // 43 degrees to the right; the view begins ahead of it, to the east, half a second before.
+    const float placeYaw = std::atan2(-OpensAtY, PlaceX - WalkX) * 180.0f / 3.14159265f;
+    constexpr float NearDegrees = 12.0f;
+    constexpr float Rein = 0.01f;
+    constexpr int Seeds = 20;
+    LookStage stage(EvenTurnModel(), CreateLowWallRoom());
+    IntentMapSights map;
+    map.crc = bb_world_map_crc(stage.world);
+    map.teams[0].points = { PlaceX, 0.0f, PlaceZ, 1.0f };
+    stage.looks = CreateSightLooks({ SightOpensSoon, SightOpensLater }, map);
+    for (const std::uint32_t mode : { BB_LOOKS_REIN, BB_LOOKS_STEER }) {
+        for (std::uint32_t seed = 1; seed <= Seeds; seed++) {
+            LookingBot bot(stage.world, stage.model, stage.looks, mode, seed, "", BB_ODDS_QUIET_PITCH, Rein);
+            bot.players[0].origin.x = WalkX;
+            bot.players[0].origin.y = WalkFrom;
+            bot.players[0].velocity = { 0.0f, RunSpeed, 0.0f };
+            while (bot.players[0].origin.y < OpensAtY) {
+                bot.Command();
+                bot.players[0].origin.y += RunSpeed * bot.commandSeconds;
+            }
+
+            CHECK(std::fabs(bot.players[0].view_angles.y - placeYaw) < NearDegrees);
         }
     }
 }
@@ -7675,6 +7787,8 @@ int main(int argc, char **argv) {
     TestHandIsTold();
     TestHandLooksAhead();
     TestHandIsToldTheSide();
+    TestBotKnowsWhereEnemiesComeIntoSight();
+    TestBotLooksWhereItsStepOpens();
     TestHandLeavesTurning();
     TestHandIsToldTheSize();
     TestHandKnowsItsTurns();

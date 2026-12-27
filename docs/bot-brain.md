@@ -1462,8 +1462,9 @@ under [Looks](#looks); games with the changed looks are told of there too.
 - `bot_brain_looks_model` (default `botbrain/looks.bbintent`) is the file, relative to the game
   directory. One file fits every map and both modes: `looks.bbintent` is the model for `1` and for
   `2`. It also holds how looks are drawn, so that there is nothing to set beside it; files of
-  versions 1 and 2 give the looks and turns they always gave. The game does not come with one. If it is missing or
-  broken, the server says so once a map and bots play as with `0`.
+  versions 1 to 3 give the looks and turns they always gave. For the maps that it knows it says
+  [where enemies come into sight](#where-enemies-come-into-sight); on others looks go by the features alone. The
+  game does not come with one. If it is missing or broken, the server says so once a map and bots play as with `0`.
 
 Changing them restarts every bot's brain. While bots have looks, the server's log
 names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
@@ -4386,10 +4387,11 @@ experiment `bot_brain_looks`.
 ```sh
 python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/ --bots self-play/
 python3 tools/botbrain_intent.py leaving --model old.bbintent --output left.bbintent --professionals train/ --public public/
-python3 tools/botbrain_intent.py hand --model left.bbintent --output looks.bbintent train/
+python3 tools/botbrain_intent.py hand --model left.bbintent --output turned.bbintent train/
+python3 tools/botbrain_intent.py sights --model turned.bbintent --output looks.bbintent --maps cstrike/maps --people train/ public/ --bots self-play/ --checksums split.tsv
 python3 tools/botbrain_intent.py evaluate --model looks.bbintent valid/
 python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 0.1 -- valid/
-python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
+python3 tools/botbrain_intent.py replay --model looks.bbintent --maps cstrike/maps self-play/
 ```
 
 - A **look** is a view that stays within 5 degrees both ways for 0.12 s or more. Looks less
@@ -4406,7 +4408,9 @@ python3 tools/botbrain_intent.py replay --model looks.bbintent self-play/
   within 5 degrees to either side and 10 up and down of it, to the third power. A look at a likely place is
   left later. If an enemy is likelier within 10 degrees of a threat place, a remembered enemy or
   the likeliest bin than of the view, the look is left sooner: at 12 times the difference a second.
-- A third part, the [hand](#the-hand), turns the view to a look and holds it there. `train` learns it from
+- On maps that the file knows a third network says that instead of the second: see
+  [Where enemies come into sight](#where-enemies-come-into-sight).
+- The [hand](#the-hand) turns the view to a look and holds it there. `train` learns it from
   the same professionals (from public players if there are none); `hand` puts one into a file of looks learned
   before, whose networks stay as they are.
 - After learning from people's own views, the looks steer the view along recorded ways, and
@@ -4522,6 +4526,133 @@ standard error; the bots with looks also planned grenades ahead):
 smooth curves, all of one shape, and the rests stood still to the hundredth of a degree. The hand is the answer
 to that. Its [first games](#the-first-games-with-the-hand) showed bots that spin, so `bot_brain_looks` stays off by
 default.
+
+##### Where enemies come into sight
+
+Where an enemy will come into sight depends on the map and on the next step, and the features tell a network little of
+either. `botbrain_intent.py sights` (`tools/botbrain_sights.py`) learns both for the maps in a folder and puts them,
+with a third network, into a file of looks learned before, whose networks stay as they are. On those maps
+(`src/botbrain/sights.cpp`) a bot is told, by directions of 5 degrees around it,
+
+- how often an enemy came into sight there from about where it is, in people's games and in bots': counts of cells of
+  96 units, 80 high, with half and less of those beside, above and below;
+- where the up to 256 points are, a team, at which enemies stood most often as they came into sight: those in sight now,
+  those that 0.2 s more of its own movement will bring into sight, and those that 0.5 s will. A wall in its way halves
+  the step.
+
+**That is what someone knows who has played the map often.** It comes from recordings alone and says nothing of where
+any enemy is now; the bot's memory and calls stay what they were.
+
+The network learns from the decisions within 3 s before every first sight, most of them from the last 0.8 s, and half of
+them turned as if the view had been elsewhere. A recording is told only what the others know: the counts leave out the
+sixth of the recordings that it is in. Bots' games count twice as much as people's, as they are few.
+
+Looks go by it like this (`SightUse`; the file holds these settings):
+
+- half of the draws of the next look go where it expects an enemy, at the height at which enemies stand there, and half
+  where people would look as before. Of 64 draws one is taken by the odds of an enemy within 5 degrees, to the fifth
+  power. The height is that of the chest: at heads bots looked higher than people do;
+- a look is left for a better place at up to 48 times the difference a second, and that pull sets in over the first
+  0.8 s of a look (`patience`). Without this the view went back and forth between places that are about as likely, 20
+  times a minute where the looks before did 11 times;
+- a place counts for less the longer the turn there, by e in 140 degrees (`reach`). Without this bots made a fifth to
+  two fifths more turns of over 60 degrees than with the looks before, and turning gave them away by 0.02 more, with
+  first sights no nearer.
+
+What a place lets see is found by rays through the map and remembered. A look with sights takes about 65 microseconds of
+a decision in place of 27, most of it the network: for 10 bots about 1.2 % of one core more. That holds once the places
+of a map are remembered. **In the first game on a map** every new place of an eye costs up to 768 rays: asking what it
+sees then took 50 to 75 microseconds on average, 250 to 365 at the 99th percentile and 0.6 to 2.0 ms at most, and 7 to 8
+on average when the same game was played again.
+
+`sights` needs the `.bsp` files and takes the map of a self-play recording from its name. **It learns only from
+recordings of the version of a map that is in the folder**, since places are told as shares of the map's size and those
+of another version land elsewhere. `--checksums` names tables that tell the version of a recording by its name, such as
+the `split.tsv` of a library. Of recordings in none of them the walls tell: nine in ten of the 16 rays round the eyes in
+the features must end where the map has a wall. Of 2,135 recordings with the map's own checksum the least had 96 % of
+its rays right, and of 222 of other versions the most had 65 %. Only nine more, of a de_cbble with nearly the same
+walls, had 97 to 99 %, so give checksums where there are some. The log says for each map how many were left out and why.
+
+A map with fewer than 800 first sights (`--least-sights`) is left out of the file: told of a known map from only 400,
+the network expected the next enemy no better on de_train than without a map. `replay` goes by sights only with
+`--maps`, and leaves out recordings on other maps and of other versions, by their walls. A file knows the first sights
+of the recordings that it was learned from, so judge on others.
+
+The file learned last (4 minutes on two threads) knows seven maps, from 128,000 first sights: de_cbble, de_cpl_mill,
+de_dust2, de_inferno, de_nuke, de_train and de_tuscan. Left out as other versions were 53 of 64 recordings of de_aztec,
+43 of 86 of de_cbble, 45 of 590 of de_inferno and 90 of 600 of de_nuke. That left de_aztec 743 first sights; de_prodigy
+has 612 and de_dust 434. Bots look on those three as without sights. For de_prodigy that may be too careful: on 6
+recordings kept back its 612 did help.
+
+On a map that the file does not know bots look as they did before, to the last bit. The map is told by its checksum, so
+another version of it is unknown too.
+
+The first file with sights, which had learned from the other versions as well: the server's own code on self-play
+recordings that nothing was learned from and that served for no choice but the last one named below, the last games of
+two runs (24 games on six maps each, 41 hours of bots with two seeds and 20 as recorded):
+
+| | Recorded, no looks | Looks before | Looks with sights |
+| --- | --- | --- | --- |
+| First sight on de_dust2 and de_inferno, to the side, median degrees | 4.5, 5.4 | 4.6, 5.4 | 3.9, 4.2 |
+| The same with height | 5.4, 6.5 | 6.1, 7.1 | 5.4, 5.7 |
+| First sight on the four other maps, to the side, median degrees | 16.9, 13.0 | 15.7, 13.2 | 11.2, 8.5 |
+| The same with height | 18.1, 14.1 | 17.3, 14.6 | 12.6, 10.0 |
+| First sight over 45 degrees, % | 18.2, 17.2 | 18.2, 18.0 | 15.0, 13.7 |
+| Likely places looked at within 1.5 s, also behind walls, % | 60.7, 57.8 | 71.5, 67.2 | 69.0, 65.9 |
+| Likely places checked as they open, as the scorecard counts, % | | 68.6, 66.2 | 73.8, 73.8 |
+| Rests over 2 s, % of resting | 14.8, 15.5 | 8.5, 9.0 | 8.8, 10.0 |
+| View back and forth a minute | 15.8, 18.1 | 14.9, 10.4 | 15.3, 11.3 |
+| Turns of over 60 degrees a minute | 9.2, 6.5 | 13.0, 9.0 | 13.9, 10.0 |
+| Full turns within 1 s off ladders, an hour | 0.05, 0.15 | 0.17, 0.22 | 0.07, 0.15 |
+| Sweeps of 270 degrees or more one way, an hour | 1.6, 1.0 | 3.1, 1.1 | 2.7, 0.9 |
+| Told from people by turning | 0.775, 0.755 | 0.725, 0.699 | 0.728, 0.700 |
+| Told from people by turning and the way walked | 0.781, 0.759 | 0.840, 0.811 | 0.846, 0.813 |
+
+- **First sights are nearer on every map**: to the side by 0.7 ± 0.2 and 1.2 ± 0.3 degrees on de_dust2 and de_inferno
+  and by 4.5 ± 0.9 and 4.7 ± 1.2 on the others, which is 29 and 36 % less. People have about 3 on the
+  first two.
+- **Likely places are checked more as they come into the open**: by 5.3 ± 2.1 and 7.6 ± 2.0 points by the rule of
+  `likely places checked` in the [scorecard](#telling-bots-from-people), over all games of a run together, one seed.
+  The row above it is a stand-in from the features alone: whether the view comes within 10 degrees of the likeliest
+  place within 1.5 s. It also counts places that are still behind walls, and those are looked at a little less, by
+  2.4 ± 0.5 and 1.1 ± 1.0 points. A first version without `reach` had 70.2 and 67.4 % there, but turned more.
+- Rests, spins and sweeps are no worse than with the looks before. The view goes back and forth 0.4 to 0.9 times a
+  minute more, which is little but not nothing.
+- The detector tells turning no more easily than with the looks before, by 0.003 ± 0.004 and 0.001 ± 0.006 (12 games of
+  each run on de_dust2, de_inferno and de_nuke), nor turning with the way walked, by 0.006 ± 0.004 and 0.002 ± 0.005.
+- The settings were chosen on another run's games, on de_dust2, de_inferno, de_nuke and de_train. The reach was added
+  after a first version, without it, had been judged on the two runs of the table: it had turning give bots away by 0.02
+  more there, and only that was taken from them.
+- The file learned last is judged in the next table.
+- **None of this has been seen in games.** A replay keeps the recorded way: it cannot tell what a nearer crosshair wins
+  or how bots' keys fit the view.
+
+The file learned last, from recordings of the right versions only, on the 24 games of iteration 19 of a third run, whose
+iteration 18 it learned from (six maps, 59 hours with three seeds and 20 as recorded, when the looks before reined the
+policy in). The spread of the change is over games. Rests and the ways there and back are counted by other code than in
+the first table, so compare them only within this one:
+
+| | Recorded | Looks before | First file | Last file | Last against before |
+| --- | --- | --- | --- | --- | --- |
+| First sight on de_dust2 and de_inferno, to the side, median degrees | 5.4 | 5.0 | 4.0 | 4.0 | -1.0 ± 0.2 |
+| First sight on the four other maps, to the side, median degrees | 12.7 | 12.4 | 7.7 | 8.0 | -4.4 ± 0.9 |
+| First sight over 45 degrees, % | 17.7 | 17.1 | 12.8 | 13.2 | -3.9 ± 0.7 |
+| Likely places checked as they open, as the scorecard counts, % | 70.1 | 69.1 | 77.5 | 78.8 | +9.7 ± 1.6 |
+| Likely places looked at within 1.5 s, also behind walls, % | 64.0 | 63.8 | 62.2 | 61.8 | -2.0 ± 0.9 |
+| Time in rests over 2 s, % of resting | 28.4 | 30.9 | 32.9 | 32.0 | +1.1 ± 0.6 |
+| View there and back by over 15 degrees, a minute | 9.9 | 8.5 | 9.8 | 10.4 | +1.9 ± 0.5 |
+| Turns of over 60 degrees a minute | 10.1 | 7.8 | 9.1 | 9.5 | +1.8 ± 0.4 |
+| Full turns within 2 s off ladders, standing, an hour | 0.26 | 0.24 | 0.44 | 0.65 | +0.41 ± 0.13 |
+| Full turns within 2 s off ladders, moving, an hour | 0.51 | 0.22 | 0.34 | 0.34 | +0.12 ± 0.12 |
+| Told from people by turning | 0.707 | 0.736 | 0.735 | 0.735 | -0.001 ± 0.004 |
+
+- **What sights gain is there on each of the six maps**, from 0.8 ± 0.2 degrees on de_dust2 to 9.1 ± 1.1 on de_cpl_mill.
+- **Against the first file little changes**, as at most 15 % of the recordings of these maps were of other versions.
+  De_train is 0.6 ± 0.2 degrees farther and de_dust2 0.3 ± 0.1 nearer. A file learned the same way but with the three
+  small maps in it was 0.3 ± 0.4 degrees nearer than the first on de_train, so much of that is chance in learning.
+- **Bots turn all the way round within 2 s more often while they stand**, 38 times in 59 hours rather than 14. By turns
+  within 1 s, which the first table counts, there are next to none. People on their own ways do it 0.28 times an hour,
+  moving or not. The view also goes there and back more. The detector does not notice either; watch for both in games.
 
 ##### The hand
 
@@ -4863,14 +4994,22 @@ sight, how long ago it was looked at, and the corner an enemy is behind added no
 than 0.005 together; the threat places 300 and 600 units on along the way added 0.005
 to 0.017, but are no features.
 
-A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (3), feature version, inputs,
+A `.bbintent` file is little-endian: `"BBINTENT"`, u32 version (4), feature version, inputs,
 outputs, candidates, yaw, pitch and turn bins, 3 f32 of the parabola of a turn's log seconds
 over log2(1 + degrees / 4), the 9 f32 between the tenths of turns about it, 7 f32 of how looks
 are drawn (temperature, part of the usual miss, power of the second network, degrees to
 either side and up and down that count for it, pull a second, number of draws), then for both
 networks mean and scale of the inputs, a u32 count of layers and the layers as in a
 `.bbmodel` file. The hand's two networks follow in the same form: 36 inputs, then these and the 37 bins of the yaw
-rate, each with 37 outputs. Version 2 ends before them, and its looks turn the view without a hand; the tool writes
+rate, each with 37 outputs. Then come the sights: 6 f32 of how looks are drawn by them (part of the draws that go
+where the third network expects an enemy, patience, reach, and power, pull and number of draws in place of those
+above), that network in the same form, with the 365 inputs of the map after
+those of the other two and 72 outputs, and a u32 count of maps. Each map is a u32 CRC of the `.bsp` file as `.bbthreat`
+files have it, then for terrorists and for counter-terrorists a u32 count of points, their 4 f32 (place and weight), a
+u32 count of cells and for each 3 i32, its place over 96, 96 and 80 units rounded down, and 2 × 72 u8, how often an
+enemy came into sight from it in each direction of 5 degrees from -180, in people's games and in bots'. Version 3 ends
+before the sights; the tool writes a file without them so. Version 2 ends before the hand, and its looks turn the view
+without one; the tool writes
 a file without a hand as version 2. Version 1 also lacks the 7 f32 and is read as 0.7, 1, 1, 10, 1000, 0 and 8, which
 gives the same looks as before. A game or tool refuses files of versions later than its own.
 

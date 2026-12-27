@@ -56,7 +56,7 @@ SHORTEST_LIFE = 5 * SECOND
 LEAST_PLACES = 30
 LEAST_SECONDS = 20.0
 
-# Brush entities that block the view where drawn opaque, as SolidBrushClasses in src/botbrain/map/bsp.cpp.
+# Brush entities that block the way, and the view where drawn opaque, as SolidBrushClasses in src/botbrain/map/bsp.cpp.
 OPAQUE = ('func_wall', 'func_wall_toggle', 'func_breakable', 'func_pushable', 'func_door', 'func_door_rotating',
           'func_conveyor')
 SOLID_CONTENTS = -2
@@ -132,10 +132,10 @@ def is_tree(children):
 
 
 class Sight:
-    """The opaque parts of a .bsp file, as src/botbrain/map/bsp.h sees them: the world and brushes as they spawn.
-    Refuses what the game refuses there."""
+    """The opaque parts of a .bsp file, as src/botbrain/map/bsp.h sees them: the world and brushes as they spawn; with
+    glass also brushes that are seen through but not walked through. Refuses what the game refuses there."""
 
-    def __init__(self, path):
+    def __init__(self, path, glass=False):
         data = Path(path).read_bytes()
         if len(data) < 4 + LUMPS * 8 or struct.unpack_from('<i', data)[0] != BSP_VERSION:
             raise ValueError(f'{path}: not a map')
@@ -186,7 +186,8 @@ class Sight:
                 spawns[name].append(origin)
             model = re.fullmatch(r'\*(\d+)', keys.get('model', ''))
             model = int(model.group(1)) if model else 0
-            if name in OPAQUE and 0 < model < len(models) and whole_number(keys.get('rendermode', '')) == 0:
+            opaque = glass or whole_number(keys.get('rendermode', '')) == 0
+            if name in OPAQUE and 0 < model < len(models) and opaque:
                 drawn = models[model]
                 # One whose tree begins at the last node or past it is empty, as in the engine.
                 if 0 <= drawn['heads'][0] < len(nodes) - 1:

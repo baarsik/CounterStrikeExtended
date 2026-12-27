@@ -7,7 +7,8 @@ them, and trains two small networks: one tells when a look is left, where the
 next one goes and how long the turn takes; the other tells where an enemy will
 come into sight, from wherever the view is, and learns from bots' games too.
 A third part, the hand of botbrain_hand.py, turns the view to a look and holds
-it there as people do.
+it there as people do. On maps whose sights botbrain_sights.py learned, another
+network that is told those says where an enemy will come into sight.
 The replay lets the looks, a policy, or a policy that follows the looks steer
 the view along recorded ways, without a game, and counts what its view does
 next to the recorded one. The ways are those of people (.bbtrain) or of bots
@@ -17,12 +18,16 @@ in games (.bbroll).
     python3 tools/botbrain_intent.py train --output looks.bbintent --professionals demos/train --public demos/public \\
         --bots self-play/
     python3 tools/botbrain_intent.py hand --model old.bbintent --output looks.bbintent demos/train
+    python3 tools/botbrain_intent.py sights --model old.bbintent --output looks.bbintent --maps cstrike/maps \\
+        --people demos/train --bots self-play/
     python3 tools/botbrain_intent.py evaluate --model looks.bbintent demos/valid
     python3 tools/botbrain_intent.py replay --model looks.bbintent --policy bot.bbmodel --rein 0.3 -- demos/valid
 
 docs/bot-brain.md describes the method, its limits and what came of it.
 """
 import argparse
+from functools import lru_cache
+from multiprocessing import get_context
 from pathlib import Path
 import struct
 import sys
@@ -33,6 +38,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import botbrain_hand as hands  # noqa: E402
 import botbrain_rl as rl  # noqa: E402
+import botbrain_sights as sights  # noqa: E402
 import botbrain_train as bt  # noqa: E402
 
 np = bt.np
@@ -40,7 +46,7 @@ if np is None:
     raise SystemExit('numpy is required')
 
 MAGIC = b'BBINTENT'
-FILE_VERSION = 3
+FILE_VERSION = 4
 
 # A look stays within this many degrees both ways for this long; less is part of a turn. Looks this near each other
 # with a shorter gap are one: the hand corrected. With 0.3 s glances were lost: looks then went back and forth half as
@@ -882,13 +888,59 @@ def progress(share):
     return share ** 3 * (10.0 - 15.0 * share + 6.0 * share ** 2)
 
 
+SIGHT_MIDDLES = -180.0 + sights.BIN_DEGREES * (np.arange(sights.BINS) + 0.5)
+
+
+def sights_near(shares, side, half):
+    """The part of shares, by bins of directions from the view, within so many degrees of a direction."""
+    inside = 0.5 * sights.BIN_DEGREES + half - np.abs(wrap(side[:, None] - SIGHT_MIDDLES))
+    return (shares * np.clip(inside, 0.0, min(sights.BIN_DEGREES, 2.0 * half))).sum(axis=1) / sights.BIN_DEGREES
+
+
+class SightUse(NamedTuple):
+    """How looks are drawn on a map whose sights are known; chosen in replays on bots' ways. Without patience and reach
+    the view goes back and forth between places that are about as likely."""
+    # The part of the draws that go where an enemy is expected rather than where people look.
+    share: float = 0.5
+    # The seconds of a look after which most of the pull of another place has set in.
+    patience: float = 0.8
+    # A place so many degrees from the view counts for less by e, as it takes a turn to get there; 0 for no less.
+    reach: float = 140.0
+    # Instead of the Settings of these names, which hold on other maps.
+    expect: float = 5.0
+    pull: float = 48.0
+    draws: int = 64
+
+    def reached(self, side):
+        """How much places in these directions from the view count next to one straight ahead."""
+        return np.exp(-np.abs(side) / self.reach) if self.reach else np.ones_like(side)
+
+
+class Watch(NamedTuple):
+    """The network that says where an enemy will come into sight, told what is known of the map."""
+    network: bt.Network
+    standardize: bt.Standardizer
+    # The SightMap of each map it can be used on.
+    maps: list
+    use: SightUse = SightUse()
+
+    def shares(self, inputs, known, yaw):
+        """The chance of each direction from views that know this, by the inputs of the other networks."""
+        told = np.concatenate([inputs, sights.turn_rings(known.rings, yaw)], axis=1)
+        return softmax(self.network.forward(self.standardize(told))[-1].astype(np.float64))
+
+
 class Looks:
     """The looks of many tracks, each going on until it is left. target is the end of each: a direction and a height."""
     ARRIVED_DEGREES, LATEST_SECONDS = 4.0, 0.6
     EXPECT_DEGREES, LEAST_ELSEWHERE = 10.0, 0.2
     FOLLOW_DEGREES = 8.0
 
-    def __init__(self, tracks, looker, expecter, settings, public, rng):
+    def __init__(self, tracks, looker, expecter, settings, public, rng, watch=None):
+        """With a Watch the tracks need sights: a sights.Known of (tracks, decisions)."""
+        self.watch = watch
+        if watch is not None:
+            settings = settings._replace(expect=watch.use.expect, pull=watch.use.pull, draws=watch.use.draws)
         self.tracks, self.looker, self.expecter = tracks, looker, expecter
         self.settings, self.public, self.rng = settings, public, rng
         count = tracks.count
@@ -936,17 +988,25 @@ class Looks:
             outputs = self.expecter.outputs(features, rows)
             expected, expected_heights = component_shares(outputs, rows), softmax(split_outputs(outputs)[1])
             here = (expected * mass_around(rows, np.zeros(len(rows)), self.EXPECT_DEGREES)).sum(axis=1)
+            sighted = None
+            if self.watch is not None:
+                known = sights.Known(*(value[:, step] for value in self.tracks.sights))
+                sighted = self.watch.shares(network_inputs(features, rows), known, yaw)
+                here = sights_near(sighted, np.zeros(len(rows)), self.EXPECT_DEGREES)
             elsewhere = np.maximum(self.LEAST_ELSEWHERE, 1.0 - here) / (1.0 - self.LEAST_ELSEWHERE)
             rate = rate * np.clip(elsewhere ** settings.expect_leaving, 0.1, 3.0)
             if settings.pull:
-                rate += settings.pull * self._better_elsewhere(rows, expected)
+                rate += settings.pull * (self._better_elsewhere(rows, expected) if sighted is None
+                                         else self._drawn_elsewhere(sighted, here))
         off = np.hypot(wrap(self.target[:, 0] - yaw), self.target[:, 1] - pitch)
         ready = (self.elapsed >= self.duration) & ((off < self.ARRIVED_DEGREES)
                                                    | (self.elapsed > self.duration + self.LATEST_SECONDS))
         going = np.flatnonzero(ready & (rng.random(len(rows)) < -np.expm1(-rate * gap)))
         if len(going):
             self._go(going, step, rows[going], where[going] / settings.temperature, heights[going], speeds[going],
-                     None if expected is None else (expected[going], expected_heights[going]), yaw, pitch)
+                     None if expected is None else (expected[going], expected_heights[going]), yaw, pitch,
+                     None if expected is None or sighted is None
+                     else (sighted[going], sights.Known(*(value[going] for value in known))))
         done = progress((self.elapsed + gap) / self.duration)[:, None]
         wanted = self.start + (self.target - self.start) * done
         self.elapsed += gap
@@ -965,18 +1025,46 @@ class Looks:
             best = np.maximum(best, there)
         return best - here
 
-    def _go(self, going, step, rows, where, heights, speeds, expected, yaw, pitch):
+    def _drawn_elsewhere(self, sighted, here):
+        """The same by sights, at the middle of any bin, as far as the Watch lets it draw a look that has lasted so
+        long."""
+        use = self.watch.use
+        near = [sights_near(sighted, np.full(len(here), middle), self.EXPECT_DEGREES) * use.reached(middle)
+                for middle in SIGHT_MIDDLES]
+        better = np.maximum(np.max(near, axis=0) - here, 0.0)
+        return better * -np.expm1(-self.age / use.patience) if use.patience else better
+
+    def _draw(self, rows, where, heights, yaw, sighted):
+        """A drawn look; with sights a share of them go where those expect an enemy, at the height of enemies there."""
+        side, height, candidate = draw_direction(where, heights, rows, self.rng, self.settings.spread)
+        if sighted is None:
+            return side, height, candidate
+        shares, known = sighted
+        goes = self.rng.random(len(rows)) < self.watch.use.share
+        sums = np.cumsum(shares, axis=1)
+        chosen = (self.rng.random(len(rows))[:, None] * sums[:, -1:] > sums).sum(axis=1).clip(0, sights.BINS - 1)
+        there = wrap(-180.0 + (chosen + self.rng.random(len(rows))) * sights.BIN_DEGREES)
+        level = sights.pitch_at(known, wrap(yaw + there))
+        return (np.where(goes, there, side), np.where(goes & ~np.isnan(level), level, height),
+                np.where(goes, -1, candidate))
+
+    def _go(self, going, step, rows, where, heights, speeds, expected, yaw, pitch, sighted=None):
         rng, settings = self.rng, self.settings
-        side, height, candidate = draw_direction(where, heights, rows, rng, settings.spread)
+        side, height, candidate = self._draw(rows, where, heights, yaw[going], sighted)
         if expected is not None and settings.expect:
             def worth(side, height):
-                near = (expected[0] * mass_around(rows, side, settings.near_yaw)
-                        * heights_around(rows, expected[1], height, settings.near_pitch)).sum(axis=1)
+                around = expected[0] * mass_around(rows, side, settings.near_yaw)
+                near = (around * heights_around(rows, expected[1], height, settings.near_pitch)).sum(axis=1)
+                if sighted is not None:
+                    # Sights say nothing of heights: the part at this one is the other network's.
+                    any_height = around.sum(axis=1)
+                    near = np.where(any_height > 0.0, near / np.maximum(any_height, 1e-30), 0.0)
+                    near = near * sights_near(sighted[0], side, settings.near_yaw) * self.watch.use.reached(side)
                 return np.maximum(near, 1e-3) ** settings.expect
             # One of several draws, by what each is worth.
             total = worth(side, height)
             for _ in range(settings.draws - 1):
-                other = draw_direction(where, heights, rows, rng, settings.spread)
+                other = self._draw(rows, where, heights, yaw[going], sighted)
                 value = worth(*other[:2])
                 total += value
                 take = rng.random(len(going)) * total < value
@@ -1281,12 +1369,17 @@ def summarize(counted, draws=200):
     return measure(np.arange(len(counted))), np.std(drawn, axis=0)
 
 
+MOST_MAPS = 256
+
+
 class Intent(NamedTuple):
     looker: LookModel
     expecter: LookModel
     settings: Settings
     # How the view turns to looks and rests there; files of versions before 3 have none, and it goes by progress().
     hand: hands.HandModel = None
+    # Files of versions before 4 have none.
+    watch: Watch = None
 
 
 def write_network(stream, network, standardize):
@@ -1300,19 +1393,29 @@ def write_network(stream, network, standardize):
 
 def write_intent(path, intent):
     """Magic, version, sizes, the turn law, the FILE_SETTINGS, then the networks of looks, of expected enemies and of
-    the hand's yaw and pitch rates. Without a hand the file is of version 2."""
+    the hand's yaw and pitch rates, then the Watch: its settings, its network and its maps. Without a Watch the
+    file is of version 3, without a hand of version 2."""
     path = Path(path)
     partial = path.with_name(path.name + '.partial')
-    looker, expecter, settings, hand = intent
+    looker, expecter, settings, hand, watch = intent
+    if watch and not hand:
+        raise ValueError('looks with sights need a hand')
+    version = 4 if watch else 3 if hand else 2
     with open(partial, 'wb') as stream:
-        stream.write(MAGIC + struct.pack('<8I', FILE_VERSION if hand else FILE_VERSION - 1, bt.FEATURE_VERSION, INPUTS,
-                                         OUTPUTS, CANDIDATE_COUNT, YAW_BINS, PITCH_BINS, TURN_BINS))
+        stream.write(MAGIC + struct.pack('<8I', version, bt.FEATURE_VERSION, INPUTS, OUTPUTS, CANDIDATE_COUNT, YAW_BINS,
+                                         PITCH_BINS, TURN_BINS))
         stream.write(np.concatenate([looker.law.curve, looker.law.edges]).astype('<f4').tobytes())
         stream.write(np.array([getattr(settings, name) for name in FILE_SETTINGS], '<f4').tobytes())
         for model in (looker, expecter):
             write_network(stream, model.network, model.standardize)
         for network, standardize in hand.parts if hand else ():
             write_network(stream, network, standardize)
+        if watch:
+            stream.write(struct.pack(f'<{len(watch.use)}f', *watch.use))
+            write_network(stream, watch.network, watch.standardize)
+            stream.write(struct.pack('<I', len(watch.maps)))
+            for known in watch.maps:
+                sights.write_map(stream, known)
     partial.replace(path)
 
 
@@ -1363,9 +1466,25 @@ def read_intent(path):
     if version > 2:
         hand = hands.HandModel(take_network(hands.INPUTS, hands.BINS),
                                take_network(hands.INPUTS + hands.BINS, hands.BINS))
+    watch = None
+    if version > 3:
+        *use, draws = map(float, take(len(SightUse._fields)))
+        use = SightUse(*use, draws=int(draws))
+        if draws != use.draws:
+            raise ValueError(f'{path}: a broken number of draws')
+        check_sight_use(use, path)
+        network = take_network(INPUTS + sights.INPUTS, sights.BINS)
+        (count,) = take(1, '<u4')
+        if count > MOST_MAPS:
+            raise ValueError(f'{path}: {count} maps')
+        try:
+            maps = [sights.read_map(take) for _ in range(count)]
+        except ValueError as problem:
+            raise ValueError(f'{path}: {problem}') from None
+        watch = Watch(*network, maps, use)
     if offset != len(data):
         raise ValueError(f'{path}: malformed')
-    return Intent(looker, expecter, settings, hand)
+    return Intent(looker, expecter, settings, hand, watch)
 
 
 def check_settings(settings, path):
@@ -1375,6 +1494,15 @@ def check_settings(settings, path):
             and 0.0 <= settings.pull <= 100.0 and settings.draws in range(1, 65))
     if not good:
         raise ValueError(f'{path}: settings out of range')
+
+
+def check_sight_use(use, path):
+    """The same of a Watch."""
+    good = (0.0 <= use.share <= 1.0 and 0.0 <= use.patience <= 10.0
+            and 0.0 <= use.reach <= 10000.0 and 0.0 <= use.expect <= 10.0 and 0.0 <= use.pull <= 100.0
+            and use.draws in range(1, 65))
+    if not good:
+        raise ValueError(f'{path}: settings of sights out of range')
 
 
 def train_hand(files, seed, training=hands.HandTraining(), log=print):
@@ -1420,6 +1548,270 @@ def train(professionals, public, bots, rounds, training, tracks_each, seed, log=
     return looker, expecter
 
 
+# Before a first sight so many decisions are read from the last SOON_BEFORE seconds, where it matters most what the
+# player's step lets it see, and so many from the rest of EXPECT_SECONDS; of people, and of bots, whose games are few.
+SOON_BEFORE = 0.8
+SIGHT_ROWS = ((3, 1), (8, 3))
+# A map is known from so many first sights on. Told of de_dust2, de_inferno, de_nuke and de_train from so few in
+# people's games, 10 draws each, the network gave the place where the next enemy came more odds than one that knows no
+# map in 39 of 40 draws; from 400 sights in 33, on de_train in 3 of 10, and from 200 there in none.
+LEAST_SIGHTS = 800
+# Beyond this the features do not tell how far away a player is.
+FARTHEST_KNOWN = 3000.0
+
+
+# Why a recording says nothing of the maps in a folder.
+OTHER_MAP, OTHER_CHECKSUM, OTHER_WALLS, EMPTY = ('on maps that are not in the folder', 'of another checksum',
+                                                 'with walls elsewhere', 'without a decision')
+
+
+@lru_cache(maxsize=None)
+def walls_of(path):
+    """What stops rays on a map, and its Frame."""
+    return sights.angles.Sight(path, glass=True), sights.read_frame(path)
+
+
+def version_of(job):
+    """The name in the folder of a recording's map, None if it is not there, and why the recording says nothing of that
+    version of it, None if it does. Where its checksum is not known its walls tell."""
+    path, paths, checksum = job
+    file = Rollout(path) if path.suffix == '.bbroll' else bt.TrainingFile(path)
+    name = next((part for part in map_names(file) if part in paths), None)
+    if name is None:
+        return None, OTHER_MAP
+    samples = rl.map_rollout(path) if isinstance(file, Rollout) else file.samples
+    if not len(samples):
+        return name, EMPTY
+    walls, frame = walls_of(paths[name])
+    if checksum is not None:
+        return name, None if checksum == walls.crc else OTHER_CHECKSUM
+    return name, None if sights.walls_there(samples, frame, walls) >= sights.SAME_WALLS else OTHER_WALLS
+
+
+def of_these_versions(files, paths, checksums, processes, log=print):
+    """Those of the recordings that are of the very maps at these paths. Says how many of each map are not, and why."""
+    jobs = [(Path(path), paths, checksums.get(Path(path).stem.lower())) for path in files]
+    kept, found = [], {}
+    for path, (name, why) in zip(files, work(version_of, jobs, processes)):
+        found.setdefault(name, []).append(why)
+        if why is None:
+            kept.append(path)
+    elsewhere = len(found.pop(None, ()))
+    for name, reasons in sorted(found.items()):
+        left = ', '.join(f'{reasons.count(why)} {why}' for why in (OTHER_CHECKSUM, OTHER_WALLS, EMPTY)
+                         if why in reasons)
+        log(f'{name}: {reasons.count(None)} of {len(reasons)} recordings are of this version'
+            + (f'; left out: {left}' if left else ''))
+    if elsewhere:
+        log(f'{elsewhere} recording{"s" if elsewhere > 1 else ""} left out {OTHER_MAP}')
+    return kept
+
+
+class SightRows(NamedTuple):
+    """Decisions before first sights: features, ROWs whose yaw is where the enemy came into sight, the views' yaws in
+    the world, and numbers of the recordings."""
+    features: object
+    rows: object
+    yaw: object
+    recording: object
+
+
+def read_first_sights(job):
+    """One recording's map, its SightRows, its sights.FirstSights but for the numbers, and the enemies then in sight:
+    the team that saw them and where they stood. None if it has no first sight on one of the maps."""
+    path, frames, bots, number, seed = job
+    rng = np.random.default_rng((seed, number))
+    file = Rollout(path) if bots else bt.TrainingFile(path)
+    name = next((part for part in map_names(file) if part in frames), None)
+    samples = file.samples if name else []
+    if not len(samples):
+        return None
+    slots, near_far = SLOTS[:ENEMIES], SIGHT_ROWS[bots]
+    before, chosen, after, enemies = [], [], [], []
+    in_sight = (samples['features'][:, slots + 1] > 0.0).any(axis=1)
+    for life in split_lives(samples):
+        seen, times = in_sight[life[0]:life[-1] + 1], samples['time'][life].astype(np.float64)
+        for sight in np.flatnonzero(seen[1:] & ~seen[:-1]) + 1:
+            last = np.flatnonzero(seen[:sight])
+            quiet = np.arange(last[-1] + 1 if len(last) else 0, sight)
+            if times[sight] - times[quiet[0]] < UNSEEN_SECONDS:
+                continue
+            before.append(life[sight - 1])
+            after.append(life[sight])
+            left = times[sight] - times[quiet]
+            for some, count in zip((quiet[left <= SOON_BEFORE], quiet[(left > SOON_BEFORE) & (left <= EXPECT_SECONDS)]),
+                                   near_far):
+                for row in rng.choice(some, min(count, len(some)), replace=False):
+                    chosen.append((life[row], len(after) - 1))
+    if not after:
+        return None
+    then = samples['features'][after].astype(np.float64)
+    yaw, pitch = views(then)
+    side = np.where(then[:, slots + 1] > 0.0, then[:, slots + 8] * YAW_DEGREES, np.inf)
+    nearest = np.abs(side).argmin(axis=1)
+    index = np.arange(len(after))
+    to_yaw = yaw + side[index, nearest]
+    to_pitch = pitch + then[index, slots[nearest] + 9] * PITCH_DEGREES
+    team, _, eyes, _ = sights.places(then, frames[name])
+    for slot in slots:
+        distance = then[:, slot + 7] * DISTANCE_UNITS
+        there = (then[:, slot + 1] > 0.0) & (distance < FARTHEST_KNOWN)
+        across, down = np.radians(yaw + then[:, slot + 8] * YAW_DEGREES), np.radians(pitch + then[:, slot + 9]
+                                                                                    * PITCH_DEGREES)
+        way = np.stack([np.cos(down) * np.cos(across), np.cos(down) * np.sin(across), -np.sin(down)], axis=1)
+        enemies.append(np.concatenate([team[there, None], (eyes + way * distance[:, None])[there]], axis=1))
+    _, origins, _, _ = sights.places(samples['features'][before], frames[name])
+    chosen = np.array(chosen).reshape(-1, 2)
+    features = np.array(samples['features'][chosen[:, 0]])
+    yaw, pitch = views(features)
+    rows = np.zeros(len(chosen), ROW)
+    directions, rows['pitches'], rows['distances'], rows['present'] = find_candidates(features, yaw, pitch)
+    rows['yaws'], rows['view_pitch'] = wrap(directions - yaw[:, None]), pitch
+    rows['yaw'], rows['pitch'] = wrap(to_yaw[chosen[:, 1]] - yaw), to_pitch[chosen[:, 1]]
+    return (name, SightRows(features, rows, yaw, np.full(len(rows), number)), (team, origins, wrap(to_yaw)),
+            np.concatenate(enemies))
+
+
+def tell_rows(job):
+    """What is known at some places of a map."""
+    known, path, team, places = job
+    return sights.Seer(known, path).tell(team, *places, directions=False).rings.astype(np.float16)
+
+
+def work(function, jobs, processes):
+    """What a function makes of each job, in their order."""
+    if processes == 1:
+        yield from map(function, jobs)
+        return
+    # Workers start afresh, as a fork of a process that calculated on several threads may hang.
+    with get_context('spawn').Pool(processes) as pool:
+        yield from pool.imap(function, jobs)
+
+
+def learn_sights(people, bots, folder, checksums, recordings, least, seed, processes, log=print):
+    """The SightMap of every map in the folder that people or bots met enemies on at least so many times, and the
+    SightRows to learn from, people's and bots', each with its rings: told what the recordings but those of its own
+    part know. The maps are learned from all recordings of their versions, the rows are of at most so many of
+    people's."""
+    paths = {path.stem.lower(): path for path in sorted(Path(folder).glob('*.bsp'))}
+    kept = set(of_these_versions([*people, *bots], paths, checksums, processes, log))
+    people, bots = ([path for path in files if path in kept] for files in (people, bots))
+    frames = {name: sights.read_frame(path) for name, path in paths.items()}
+    rng = np.random.default_rng(seed)
+    used = set(rng.permutation(len(people))[:recordings].tolist()) | set(range(len(people), len(people) + len(bots)))
+    jobs = [(path, frames, number >= len(people), number, seed) for number, path in enumerate([*people, *bots])]
+    found = {}
+    for number, result in enumerate(work(read_first_sights, jobs, processes)):
+        if result is not None:
+            name, rows, first, enemies = result
+            source = int(number >= len(people))
+            found.setdefault(name, []).append((number, source, rows if number in used else None, first, enemies))
+    if not found:
+        raise SystemExit('No enemy comes into sight in these recordings on a map of this folder')
+    maps, parts = [], []
+    for name, results in sorted(found.items()):
+        joined = [np.concatenate([result[3][part] for result in results]) for part in range(3)]
+        counts = [len(result[3][0]) for result in results]
+        first = sights.FirstSights(*joined, np.repeat([result[1] for result in results], counts),
+                                   np.repeat([result[0] for result in results], counts))
+        if len(first.team) < least:
+            log(f'{name}: left out, as {len(first.team)} first sights say too little')
+            continue
+        enemies = np.concatenate([result[4] for result in results])
+        sources = np.repeat([result[1] for result in results], [len(result[4]) for result in results])
+        known, folds = sights.learn_map(angles_crc(paths[name]), first, (enemies[:, 0], enemies[:, 1:], sources))
+        maps.append(known)
+        log(f'{name}: {len(first.team)} first sights, {sum(sources == 0)} enemies of people and {sum(sources)} of bots')
+        for source in range(sights.SOURCES):
+            rows = [result[2] for result in results if result[1] == source and result[2] is not None]
+            if rows:
+                rows = SightRows(*map(np.concatenate, zip(*rows)))
+                parts.append((source, rows, tell_all(known, folds, paths[name], frames[name], rows, processes)))
+    if not maps:
+        raise SystemExit('No map of this folder with enough first sights')
+    return maps, parts
+
+
+def tell_all(known, folds, path, frame, rows, processes):
+    """The rings of SightRows, by directions in the world."""
+    team, origins, eyes, velocities = sights.places(rows.features, frame)
+    rings = np.zeros((len(team), sights.INPUTS), np.float16)
+    # Near each other they mostly need the same lines of sight.
+    order = np.lexsort((*np.floor(origins / sights.EYE_GRID).T, team))
+    at_once = 8000
+    pieces = [piece for own in (order[team[order] == 0], order[team[order] == 1])
+              for piece in np.array_split(own, max(1, len(own) // at_once)) if len(piece)]
+    jobs = ((known, path, team[piece[0]], (origins[piece], eyes[piece], velocities[piece])) for piece in pieces)
+    for piece, told in zip(pieces, work(tell_rows, jobs, processes)):
+        rings[piece] = told
+    for part in range(sights.FOLDS):
+        for own in range(sights.TEAMS):
+            here = np.flatnonzero((team == own) & (rows.recording % sights.FOLDS == part))
+            rings[here, :sights.SOURCES * sights.RING] = sights.tell_directions(known.cells[own], folds[own][part],
+                                                                               origins[here])
+    return rings
+
+
+def map_names(file):
+    """What the map of a recording may be called: self-play names its files after it."""
+    if isinstance(file, Rollout):
+        return Path(file.path).stem.lower().split('-')
+    return [file.map_name.lower()]
+
+
+def sights_of_files(watch, folder, files):
+    """By the path of each recording on a map that the Watch knows, of that very version: that map's Seer and Frame."""
+    maps, seers, paths = {known.crc: known for known in watch.maps}, {}, {}
+    for path in sorted(Path(folder).glob('*.bsp')):
+        known = maps.get(angles_crc(path))
+        if known is not None:
+            paths[path.stem.lower()] = path
+            seers[path.stem.lower()] = sights.Seer(known, path), sights.read_frame(path)
+    found = {file.path: version_of((Path(file.path), paths, None)) for file in files}
+    return {path: seers[name] for path, (name, why) in found.items() if why is None}
+
+
+def tell_tracks(tracks, seers):
+    """What is known along Tracks, a sights.Known of (tracks, decisions); by the number of a recording its Seer and
+    Frame."""
+    rows = []
+    for features, number in zip(tracks.features, tracks.file):
+        seer, frame = seers[number]
+        team, *places = sights.places(features, frame)
+        rows.append(seer.tell(int(team[0]), *places))
+    return sights.Known(*(np.stack(part) for part in zip(*rows)))
+
+
+def angles_crc(path):
+    return sights.angles.Sight(path).crc
+
+
+# How much bots' games count in what is learned next to people's.
+BOTS_SHARE = 2.0
+
+
+def fit_watch(parts, training, rng, log=print):
+    """The network of a Watch, learned from the parts of learn_sights from any view."""
+    chances = np.array([float(len(rows.rows)) for _, rows, _ in parts])
+    for source, weight in enumerate((1.0, BOTS_SHARE)):
+        own = np.array([part[0] == source for part in parts])
+        chances[own] *= weight / max(chances[own].sum(), 1.0)
+    chances /= chances.sum()
+
+    def pick(count):
+        taken = []
+        for (_, rows, rings), some in zip(parts, rng.multinomial(count, chances)):
+            index = rng.integers(0, len(rows.rows), some)
+            features, seen = from_other_views(rows.features[index], rows.rows[index], rng)
+            # from_other_views turned the view by as much as the answer moved.
+            yaw = rows.yaw[index] + wrap(rows.rows['yaw'][index].astype(np.float64) - seen['yaw'])
+            taken.append((np.concatenate([network_inputs(features, seen), sights.turn_rings(rings[index], yaw)],
+                                         axis=1), seen['yaw'].astype(np.float64)))
+        return tuple(np.concatenate(part) for part in zip(*taken))
+
+    return sights.fit_watcher(pick, HISTORY, training, rng, log)
+
+
 def print_table(columns, log=print):
     log(' ' * 28 + ''.join(f'{name:>20}' for name, _ in columns))
     for index, measure in enumerate(MEASURES):
@@ -1460,6 +1852,26 @@ def main(argv=None):
     for command in (learn, learn_hand):
         command.add_argument('--hand-steps', type=int, default=hands.HandTraining().steps,
                              help='trainings of a hand on a batch (default %(default)s)')
+    watching = commands.add_parser('sights', help='learn where enemies come into sight on maps, for looks and a hand '
+                                                   'learned before')
+    watching.add_argument('--model', required=True, help='the file of looks; all that it holds but sights stays')
+    watching.add_argument('--output', required=True)
+    watching.add_argument('--maps', required=True, help='folder with the .bsp files of the maps')
+    watching.add_argument('--people', nargs='+', default=[], help='.bbtrain files or folders of them')
+    watching.add_argument('--bots', nargs='+', default=[], help='.bbroll files, named after the map, or folders')
+    watching.add_argument('--checksums', nargs='+', default=[], help='tables with the columns sha1 and crc, such as '
+                          'the split.tsv of a library, that tell the versions of the maps of recordings by their '
+                          'names; of recordings that are in none their walls do')
+    watching.add_argument('--least-sights', type=int, default=LEAST_SIGHTS, help='a map of fewer first sights is left '
+                          'out, and bots there look as before (default %(default)s)')
+    watching.add_argument('--recordings', type=int, default=1200,
+                          help='people\'s recordings whose decisions the network learns from, at most; the maps learn '
+                          'from all (default %(default)s)')
+    watching.add_argument('--steps', type=int, default=sights.WatchTraining().steps)
+    watching.add_argument('--processes', type=int, default=1)
+    for name, value in SightUse()._asdict().items():
+        watching.add_argument('--' + name, type=type(value), default=value, help='see SightUse (default %(default)s)')
+    watching.add_argument('--seed', type=int, default=1)
     judge = commands.add_parser('evaluate', help='losses on demos that were not learned from')
     play = commands.add_parser('replay', help='let looks and a policy steer the view along recorded ways')
     for command in (judge, play):
@@ -1469,6 +1881,8 @@ def main(argv=None):
     play.add_argument('--policy', help='a .bbmodel file; without it the looks steer alone')
     play.add_argument('--rein', type=float, nargs='+', default=[0.3],
                       help='factors on the odds of turns away from the look or past it (default %(default)s)')
+    play.add_argument('--maps', help='folder with the .bsp files: looks go by the sights that the file holds of them, '
+                      'and recordings on other maps are left out; without it the file\'s sights are not used')
     play.add_argument('--tracks', type=int, default=450)
     for name in FILE_SETTINGS[:-1]:
         play.add_argument('--' + name.replace('_', '-'), type=float, help='instead of what the file says')
@@ -1488,6 +1902,24 @@ def main(argv=None):
         files = choose(args.paths, np.random.default_rng(args.seed))
         hand = train_hand(files, args.seed, hands.HandTraining(steps=args.hand_steps))
         write_intent(args.output, intent._replace(hand=hand))
+        print(f'{args.output} written after {time.time() - started:.0f} s')
+        return 0
+
+    if args.command == 'sights':
+        started = time.time()
+        intent = read_intent(args.model)
+        if intent.hand is None:
+            parser.error('the file has no hand')
+        use = SightUse(*(getattr(args, name) for name in SightUse._fields))
+        check_sight_use(use, 'options')
+        people = [path for path in bt.expand_paths(args.people) if path.suffix == '.bbtrain']
+        bots = sorted(file for path in map(Path, args.bots)
+                      for file in (path.glob('*.bbroll') if path.is_dir() else [path]))
+        maps, parts = learn_sights(people, bots, args.maps, sights.read_checksums(args.checksums), args.recordings,
+                                   args.least_sights, args.seed, args.processes)
+        network, standardize = fit_watch(parts, sights.WatchTraining(steps=args.steps),
+                                         np.random.default_rng(args.seed))
+        write_intent(args.output, intent._replace(watch=Watch(network, standardize, maps, use)))
         print(f'{args.output} written after {time.time() - started:.0f} s')
         return 0
 
@@ -1528,7 +1960,7 @@ def main(argv=None):
         tracks = Tracks(files, sys.maxsize, rng, rows=9000)
         print_table([('recorded', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))])
         return 0
-    looker, expecter, settings, hand = read_intent(args.model)
+    looker, expecter, settings, hand, watch = read_intent(args.model)
     public = float(args.as_public)
     if args.command == 'evaluate':
         result = evaluate(looker, *look_rows(files, public, 0.05, rng))
@@ -1539,7 +1971,23 @@ def main(argv=None):
     given = {name: getattr(args, name) for name in FILE_SETTINGS[:-1] if getattr(args, name) is not None}
     settings = settings._replace(**given)
     check_settings(settings, 'options')
+    known = {}
+    if args.maps:
+        if watch is None:
+            parser.error('the file has no sights')
+        known = sights_of_files(watch, args.maps, files)
+        if len(known) < len(files):
+            left = len(files) - len(known)
+            print(f'{left} recording{"s" if left > 1 else ""} left out, on maps or versions that the file does not '
+                  'know')
+        files = [file for file in files if file.path in known]
+        if not files:
+            parser.error('the file has no sights of the maps of these recordings')
+    else:
+        watch = None
     tracks = Tracks(files, args.tracks, rng)
+    if watch:
+        tracks.sights = tell_tracks(tracks, [known[file.path] for file in files])
     columns = [('recorded', summarize(count_tells(tracks, tracks.yaw, tracks.pitch)))]
 
     def add(name, **how):
@@ -1549,7 +1997,8 @@ def main(argv=None):
     kinds = (('', Looks, settings), (", person's", PersonLooks, settings), (', random', Looks, RANDOM_LOOKS))
 
     def looks(kind, how):
-        return kind(tracks, looker, expecter, how, public, np.random.default_rng(args.seed + 1))
+        return kind(tracks, looker, expecter, how, public, np.random.default_rng(args.seed + 1),
+                    watch if kind is Looks and how is settings else None)
 
     for name, (_, kind, how) in zip(('looks alone', "person's looks", 'random looks'), kinds):
         # When the person turned is known, but not as a hand is told of it: those looks are looked at at once.

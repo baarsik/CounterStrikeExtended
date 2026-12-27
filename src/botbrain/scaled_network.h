@@ -24,6 +24,11 @@ public:
         return !m_short && m_position == m_size;
     }
 
+    // Whether more was read than there is.
+    bool Short() const {
+        return m_short;
+    }
+
 private:
     bool Take(std::size_t values);
 

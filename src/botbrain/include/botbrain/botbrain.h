@@ -370,7 +370,8 @@ bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_mod
 void bb_model_destroy(bb_model *model);
 
 // Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
-// every map. Destroy every bot that uses it first.
+// every map. Destroy every bot that uses it first. It remembers what can be seen
+// from where on the maps it knows, so bots that share one think on one thread.
 bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks);
 void bb_looks_destroy(bb_looks *looks);
 

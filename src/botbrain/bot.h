@@ -152,6 +152,9 @@ private:
     // returns the rates that turn the view meanwhile. The hand is a decision ahead, so that the
     // view's speed can go evenly from one to the next.
     TurnRates TurnByHand(const HandModel &hand, const LookDirection &view, float seconds);
+    // Finds where enemies come into sight from where the bot is, for m_sights; null on a map
+    // that the looks do not know.
+    const Sights *FindSights(const bb_player_state &self);
     // Writes the decision the recorder has yet to receive; with end, as the
     // last of its episode.
     void FinishRecord(bool end);
@@ -210,6 +213,9 @@ private:
     bool m_hasLook = false;
     LookState m_look;
     LookDirection m_lookView;
+    // What it knows of the directions around it now.
+    Sights m_sights;
+    const Sights *m_sightsNow = nullptr;
     // What the hand that turns the view knows of how it turned, the degrees to the left it was
     // last told of, whether it drew the decision after this one, and that.
     HandMemory m_hand;

@@ -33,10 +33,30 @@ using IntentTurnLaw = std::vector<float>;
 // The networks of the yaw and the pitch rates.
 using IntentHand = std::array<IntentNetwork, 2>;
 
-// A file that ends with a hand if it is of a version that has one.
+// What one team knows of a map: points of x, y, z and weight, cells of three coordinates, and for each of those
+// SightSources rows of SightBinCount counts.
+struct IntentTeamSights {
+    std::vector<float> points;
+    std::vector<std::int32_t> cells;
+    std::vector<std::uint8_t> counts;
+};
+
+struct IntentMapSights {
+    std::uint32_t crc = 0;
+    std::array<IntentTeamSights, 2> teams;
+};
+
+struct IntentSights {
+    cse::botbrain::SightUse use;
+    IntentNetwork watcher;
+    std::vector<IntentMapSights> maps;
+};
+
+// A file that ends with a hand, or with sights, if it is of a version that has them.
 inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const IntentNetwork &looker,
     const IntentNetwork &expecter, const cse::botbrain::LookUse &use = {},
-    std::uint32_t version = cse::botbrain::FirstUseFileVersion, const IntentHand &hand = {}) {
+    std::uint32_t version = cse::botbrain::FirstUseFileVersion, const IntentHand &hand = {},
+    const IntentSights &sights = {}) {
     using namespace cse::botbrain;
     const char magic[] = "BBINTENT";
     std::vector<std::uint8_t> file(magic, magic + sizeof(magic) - 1);
@@ -63,20 +83,51 @@ inline std::vector<std::uint8_t> IntentFile(const IntentTurnLaw &law, const Inte
             static_cast<float>(use.draws) });
     }
 
+    const auto putNetwork = [&](const IntentNetwork &network) {
+        putFloats(network.mean);
+        putFloats(network.scale);
+        putU32(static_cast<std::uint32_t>(network.layers.size()));
+        for (const IntentLayer &layer : network.layers) {
+            putU32(layer.inputs);
+            putU32(layer.outputs);
+            putFloats(layer.weights);
+            putFloats(layer.bias);
+        }
+    };
     std::vector<const IntentNetwork *> networks = { &looker, &expecter };
     if (version >= FirstHandFileVersion) {
         networks.insert(networks.end(), { &hand[0], &hand[1] });
     }
 
     for (const IntentNetwork *network : networks) {
-        putFloats(network->mean);
-        putFloats(network->scale);
-        putU32(static_cast<std::uint32_t>(network->layers.size()));
-        for (const IntentLayer &layer : network->layers) {
-            putU32(layer.inputs);
-            putU32(layer.outputs);
-            putFloats(layer.weights);
-            putFloats(layer.bias);
+        putNetwork(*network);
+    }
+
+    if (version < FirstSightFileVersion) {
+        return file;
+    }
+
+    const SightUse &with = sights.use;
+    putFloats({ with.share, with.patience, with.reach, with.expect, with.pull, static_cast<float>(with.draws) });
+    putNetwork(sights.watcher);
+    putU32(static_cast<std::uint32_t>(sights.maps.size()));
+    for (const IntentMapSights &map : sights.maps) {
+        putU32(map.crc);
+        for (const IntentTeamSights &team : map.teams) {
+            constexpr std::size_t PointValues = 4;
+            constexpr std::size_t CellValues = 3;
+            constexpr std::size_t CellCounts = SightSources * SightBinCount;
+            putU32(static_cast<std::uint32_t>(team.points.size() / PointValues));
+            putFloats(team.points);
+            putU32(static_cast<std::uint32_t>(team.cells.size() / CellValues));
+            for (std::size_t cell = 0; cell * CellValues < team.cells.size(); cell++) {
+                for (std::size_t value = 0; value < CellValues; value++) {
+                    putU32(static_cast<std::uint32_t>(team.cells[cell * CellValues + value]));
+                }
+
+                const auto counts = team.counts.begin() + static_cast<std::ptrdiff_t>(cell * CellCounts);
+                file.insert(file.end(), counts, counts + static_cast<std::ptrdiff_t>(CellCounts));
+            }
         }
     }
 

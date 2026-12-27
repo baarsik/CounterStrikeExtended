@@ -350,6 +350,47 @@ float BetterElsewhere(const Shares &expected, const Candidates &candidates, floa
     return best - here;
 }
 
+// The chance that an enemy comes into sight in each bin of directions from the view, adding up to 1.
+using SightShares = std::array<float, SightBinCount>;
+
+// The middle of a bin of sights, from the view.
+float SightMiddle(int bin) {
+    return -HalfCircle + SightBinDegrees * (static_cast<float>(bin) + 0.5f);
+}
+
+// The part of sights within half degrees of a direction from the view.
+float SightsNear(const SightShares &sights, float yaw, float half) {
+    float near = 0.0f;
+    for (int bin = 0; bin < SightBinCount; bin++) {
+        const float inside = 0.5f * SightBinDegrees + half - std::fabs(Wrap(yaw - SightMiddle(bin)));
+        const float covered = std::clamp(inside, 0.0f, std::min(SightBinDegrees, 2.0f * half));
+        near += sights[static_cast<std::size_t>(bin)] * covered;
+    }
+
+    return near / SightBinDegrees;
+}
+
+// How much a place in a direction from the view counts next to one straight ahead.
+float Reached(float yaw, float reach) {
+    return reach > 0.0f ? std::exp(-std::fabs(yaw) / reach) : 1.0f;
+}
+
+// As the other, of sights: at the middle of the bin that counts most.
+float BetterElsewhere(const SightShares &sights, float here, float reach) {
+    float best = here;
+    for (int bin = 0; bin < SightBinCount; bin++) {
+        const float middle = SightMiddle(bin);
+        best = std::max(best, SightsNear(sights, middle, ViewDegrees) * Reached(middle, reach));
+    }
+
+    return best - here;
+}
+
+// How much of its pull another place has on a look that has lasted so long.
+float SetIn(float age, float patience) {
+    return patience > 0.0f ? -std::expm1(-age / patience) : 1.0f;
+}
+
 // Where a look may go next.
 struct NextLook {
     float yaw = 0.0f;       // from the view
@@ -395,15 +436,32 @@ NextLook DrawLook(const Shares &odds, const float *pitchLogits, const Candidates
     return look;
 }
 
+// Has a share of the drawn looks go to where sights expect an enemy instead, at the height at which
+// enemies show up there. Draws the same every time too.
+void GoToSight(const SightShares &expected, const Sights &sights, float share, float viewYaw, Random &random,
+    NextLook &look) {
+    const bool goes = random.Uniform() < share;
+    const int bin = DrawIndex(expected.data(), SightBinCount, random.Uniform());
+    const float within = random.Uniform();
+    if (!goes) {
+        return;
+    }
+
+    look.yaw = Wrap(-HalfCircle + (static_cast<float>(bin) + within) * SightBinDegrees);
+    look.candidate = -1;
+    sights.PitchAt(viewYaw + look.yaw, look.pitch);
+}
+
 // The part of a turn done after a share of its time: people's hands start and stop smoothly.
 float TurnDone(float share) {
     share = std::clamp(share, 0.0f, 1.0f);
     return share * share * share * (10.0f - 15.0f * share + 6.0f * share * share);
 }
 
+constexpr float MaxDraws = 64.0f;
+
 // Fills use from a file's values; false if looks cannot be drawn so.
 bool ReadUse(const std::array<float, LookUseCount> &values, LookUse &use) {
-    constexpr float MaxDraws = 64.0f;
     constexpr struct {
         float least;
         float most;
@@ -417,6 +475,23 @@ bool ReadUse(const std::array<float, LookUseCount> &values, LookUse &use) {
 
     use = { values[0], values[1], values[2], values[3], values[4], values[5], static_cast<int>(values[6]) };
     return static_cast<float>(use.draws) == values[6];
+}
+
+// The same of what is set for maps with sights.
+bool ReadUse(const std::array<float, SightUseCount> &values, SightUse &use) {
+    constexpr struct {
+        float least;
+        float most;
+    } Ranges[SightUseCount] = { { 0.0f, 1.0f }, { 0.0f, 10.0f }, { 0.0f, 10000.0f }, { 0.0f, 10.0f }, { 0.0f, 100.0f },
+        { 1.0f, MaxDraws } };
+    for (std::size_t index = 0; index < values.size(); index++) {
+        if (values[index] < Ranges[index].least || values[index] > Ranges[index].most) {
+            return false;
+        }
+    }
+
+    use = { values[0], values[1], values[2], values[3], values[4], static_cast<int>(values[5]) };
+    return static_cast<float>(use.draws) == values[5];
 }
 
 } // namespace
@@ -480,6 +555,10 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
         wrong = loaded.m_hand.Read(reader);
     }
 
+    if (wrong == nullptr && version >= FirstSightFileVersion) {
+        wrong = loaded.ReadSights(reader);
+    }
+
     if (wrong != nullptr) {
         error = wrong;
         return false;
@@ -492,6 +571,44 @@ bool IntentModel::Load(const std::uint8_t *data, std::size_t size, std::string &
 
     *this = std::move(loaded);
     return true;
+}
+
+const char *IntentModel::ReadSights(ValueReader &reader) {
+    constexpr std::uint32_t MostMaps = 256;
+    std::array<float, SightUseCount> use {};
+    if (!reader.Floats(use.data(), use.size()) || !ReadUse(use, m_sightUse)) {
+        return "truncated or impossible settings of sights";
+    }
+
+    const char *wrong = m_watcher.Read(reader, static_cast<std::uint32_t>(IntentInputCount + SightInputCount),
+        static_cast<std::uint32_t>(SightBinCount));
+    const std::uint32_t maps = reader.U32();
+    if (wrong == nullptr && (reader.Short() || maps > MostMaps)) {
+        return "truncated or too many maps of sights";
+    }
+
+    for (std::uint32_t map = 0; wrong == nullptr && map < maps; map++) {
+        m_sightMaps.emplace_back();
+        wrong = m_sightMaps.back().Read(reader);
+    }
+
+    return wrong;
+}
+
+const SightMap *IntentModel::SightsOf(std::uint32_t mapCrc) const {
+    const auto found = std::find_if(m_sightMaps.begin(), m_sightMaps.end(),
+        [mapCrc](const SightMap &map) { return map.MapCrc() == mapCrc; });
+    return found != m_sightMaps.end() ? &*found : nullptr;
+}
+
+std::array<float, SightBinCount> IntentModel::ExpectSights(const std::array<float, IntentInputCount> &inputs,
+    const Sights &sights, float yaw) const {
+    std::array<float, IntentInputCount + SightInputCount> told;
+    std::copy(inputs.begin(), inputs.end(), told.begin());
+    sights.Turned(yaw, told.data() + inputs.size());
+    std::array<float, SightBinCount> logits;
+    m_watcher.Run(told.data(), logits.data());
+    return SharesOf<SightBinCount>(logits.data());
 }
 
 void IntentModel::Evaluate(const Features &features, const LookDirection &view, const LookState &state,
@@ -520,12 +637,13 @@ float IntentModel::TurnSeconds(int bin, float angle, float uniform) const {
 }
 
 LookStep IntentModel::Advance(const Features &features, const LookDirection &view, const LookDirection &rest,
-    float seconds, const LookSettings &settings, Random &random, LookState &state) const {
-    assert(Loaded());
+    float seconds, const LookSettings &settings, Random &random, LookState &state, const Sights *sights) const {
+    assert(Loaded() && (sights == nullptr || m_watcher.Loaded()));
     const Candidates candidates = FindCandidates(features, view, state);
     IntentOutputs looks;
-    IntentOutputs enemies;
-    Evaluate(features, view, state, settings.publicStyle, looks, enemies);
+    Inputs inputs;
+    FillInputs(features, view, state, candidates, settings.publicStyle, inputs);
+    m_looker.Run(inputs.data(), looks.data());
 
     // A place that is looked at moves as one walks, but one that jumps is another.
     if (state.candidate >= 0 && candidates.present[static_cast<std::size_t>(state.candidate)]) {
@@ -553,19 +671,35 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
     constexpr float LeastElsewhere = 0.2f;
     constexpr float LeastFactor = 0.1f;
     constexpr float MostFactor = 3.0f;
-    Shares expected = PlaceOdds(enemies, candidates, ModelTemperature);
-    const float total = std::accumulate(expected.begin(), expected.end(), 0.0f);
-    for (float &odds : expected) {
-        odds /= total;
+    IntentOutputs enemies;
+    Shares expected {};
+    const auto expect = [&]() {
+        m_expecter.Run(inputs.data(), enemies.data());
+        expected = PlaceOdds(enemies, candidates, ModelTemperature);
+        const float total = std::accumulate(expected.begin(), expected.end(), 0.0f);
+        for (float &odds : expected) {
+            odds /= total;
+        }
+    };
+    // With sights the larger network says where, and only when it matters.
+    SightShares sighted {};
+    if (sights == nullptr) {
+        expect();
+    } else if (ready) {
+        sighted = ExpectSights(inputs, *sights, view.yaw);
     }
 
     float rate = 0.0f;
     if (ready) {
-        const float here = ShareNear(expected, candidates, 0.0f, ViewDegrees);
+        const float here = sights != nullptr ? SightsNear(sighted, 0.0f, ViewDegrees)
+                                             : ShareNear(expected, candidates, 0.0f, ViewDegrees);
         const float elsewhere = std::max(LeastElsewhere, 1.0f - here) / (1.0f - LeastElsewhere);
         rate = std::exp(std::clamp(looks[IntentOutputLeave], MinLogRate, MaxLogRate))
             * std::clamp(elsewhere, LeastFactor, MostFactor);
-        if (m_use.pull > 0.0f) {
+        if (sights != nullptr) {
+            const float better = BetterElsewhere(sighted, here, m_sightUse.reach);
+            rate += m_sightUse.pull * better * SetIn(state.age, m_sightUse.patience);
+        } else if (m_use.pull > 0.0f) {
             rate += m_use.pull * BetterElsewhere(expected, candidates, here);
         }
     }
@@ -573,6 +707,10 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
     LookStep step;
     step.left = random.Uniform() < -std::expm1(-rate * seconds) && ready;
     if (step.left) {
+        if (sights != nullptr) {
+            expect();
+        }
+
         // One of several draws, by how likely an enemy comes out there.
         constexpr float LeastWorth = 0.001f;
         const float *pitches = looks.data() + IntentOutputPitch;
@@ -580,13 +718,29 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
         const auto expectedPitches = SharesOf<LookPitchBinCount>(enemies.data() + IntentOutputPitch);
         const auto worth = [&](const NextLook &look) {
             const HeightShares heights = SharesOfHeight(expectedPitches, candidates, look.pitch, m_use.nearPitch);
-            const float near = ShareNear(expected, candidates, look.yaw, m_use.nearYaw, &heights);
-            return std::pow(std::max(near, LeastWorth), m_use.expect);
+            float near = ShareNear(expected, candidates, look.yaw, m_use.nearYaw, &heights);
+            if (sights != nullptr) {
+                // The network of sights says nothing of heights: the part at this one is the other's.
+                const float any = ShareNear(expected, candidates, look.yaw, m_use.nearYaw);
+                near = any > 0.0f ? SightsNear(sighted, look.yaw, m_use.nearYaw) * near / any : 0.0f;
+                near *= Reached(look.yaw, m_sightUse.reach);
+            }
+
+            return std::pow(std::max(near, LeastWorth), sights != nullptr ? m_sightUse.expect : m_use.expect);
         };
-        NextLook next = DrawLook(odds, pitches, candidates, m_use.spread, random);
+        const auto drawNext = [&]() {
+            NextLook look = DrawLook(odds, pitches, candidates, m_use.spread, random);
+            if (sights != nullptr) {
+                GoToSight(sighted, *sights, m_sightUse.share, view.yaw, random, look);
+            }
+
+            return look;
+        };
+        NextLook next = drawNext();
         float worths = worth(next);
-        for (int draw = 1; draw < m_use.draws; draw++) {
-            const NextLook other = DrawLook(odds, pitches, candidates, m_use.spread, random);
+        const int draws = sights != nullptr ? m_sightUse.draws : m_use.draws;
+        for (int draw = 1; draw < draws; draw++) {
+            const NextLook other = drawNext();
             const float value = worth(other);
             worths += value;
             if (random.Uniform() * worths < value) {

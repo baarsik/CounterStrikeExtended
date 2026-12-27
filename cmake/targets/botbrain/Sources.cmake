@@ -25,6 +25,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/presence.cpp"
   "${CSE_SDK_DIR}/botbrain/rollout.cpp"
   "${CSE_SDK_DIR}/botbrain/scaled_network.cpp"
+  "${CSE_SDK_DIR}/botbrain/sights.cpp"
   "${CSE_SDK_DIR}/botbrain/smoke.cpp"
   "${CSE_SDK_DIR}/botbrain/team.cpp"
   "${CSE_SDK_DIR}/botbrain/threats.cpp"

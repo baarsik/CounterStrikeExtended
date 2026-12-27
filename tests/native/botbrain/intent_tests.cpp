@@ -18,7 +18,10 @@
 #include "intent_fixture.h"
 #include "intent_table.h"
 #include "little_endian.h"
+#include "map/bsp.h"
+#include "map_fixture.h"
 #include "model.h"
+#include "sights.h"
 
 namespace {
 
@@ -59,8 +62,42 @@ LookUse MadeUpUse() {
     return use;
 }
 
+// The map of the made-up sights.
+constexpr std::uint32_t RoomCrc = 0x12345678;
+
+// What the made-up file knows of the room, as in made_up_file.
+IntentMapSights MadeUpRoom(Random &random) {
+    constexpr int Points = 40;
+    constexpr int Cells = 8;
+    constexpr int Levels = 2;
+    const auto number = [&random](double scale, double middle) {
+        return static_cast<double>(random.Uniform()) * scale + middle;
+    };
+    IntentMapSights room;
+    room.crc = RoomCrc;
+    for (IntentTeamSights &team : room.teams) {
+        for (int point = 0; point < Points; point++) {
+            for (const auto &[scale, middle] : { std::pair { 900.0, -450.0 }, { 900.0, -450.0 }, { 180.0, 20.0 },
+                     { 3.0, 0.0 } }) {
+                team.points.push_back(static_cast<float>(number(scale, middle)));
+            }
+        }
+
+        for (int cell = 0; cell < Cells * Cells * Levels; cell++) {
+            const int across = cell / Levels;
+            team.cells.insert(team.cells.end(),
+                { across / Cells - Cells / 2, across % Cells - Cells / 2, cell % Levels });
+            for (int count = 0; count < SightSources * SightBinCount; count++) {
+                team.counts.push_back(static_cast<std::uint8_t>(std::max(number(200.0, -180.0), 0.0)));
+            }
+        }
+    }
+
+    return room;
+}
+
 // As made_up_file in make_intent_table.py.
-std::vector<std::uint8_t> MadeUpFile(Random &random, std::uint32_t version = IntentFileVersion) {
+std::vector<std::uint8_t> MadeUpFile(Random &random, std::uint32_t version = FirstHandFileVersion) {
     constexpr std::uint32_t Hidden = 8;
     constexpr float StaysShort = 3.0f;
     const auto values = [&random](std::size_t count, float scale, float middle = 0.0f) {
@@ -96,7 +133,14 @@ std::vector<std::uint8_t> MadeUpFile(Random &random, std::uint32_t version = Int
         hand[1] = network(HandInputCount + RateBinCount, RateBinCount);
     }
 
-    return IntentFile(MadeUpLaw(), looks[0], looks[1], MadeUpUse(), version, hand);
+    IntentSights sights;
+    if (version >= FirstSightFileVersion) {
+        sights.use = { 0.5f, 0.5f, 200.0f, 2.0f, 12.0f, 8 };
+        sights.watcher = network(IntentInputCount + SightInputCount, SightBinCount);
+        sights.maps.push_back(MadeUpRoom(random));
+    }
+
+    return IntentFile(MadeUpLaw(), looks[0], looks[1], MadeUpUse(), version, hand, sights);
 }
 
 // As made_up_features in make_intent_table.py: a threat place, an enemy out of
@@ -128,11 +172,11 @@ Features MadeUpFeatures(const Features &base, int step) {
     return features;
 }
 
-// Checks the look after each decision against the table; featuresAt gives a decision's features. Returns how many looks
-// were left, and in looks and enemies what the networks said last.
+// Checks the look after each decision against the table; featuresAt gives a decision's features, and known, if there
+// are any, its sights. Returns how many looks were left, and in looks and enemies what the networks said last.
 template <std::size_t Decisions, std::size_t Values, typename FeaturesAt>
 int GoesAsTheTable(const IntentModel &model, const float (&table)[Decisions][Values], const FeaturesAt &featuresAt,
-    IntentOutputs &looks, IntentOutputs &enemies) {
+    IntentOutputs &looks, IntentOutputs &enemies, const std::vector<Sights> &known = {}) {
     LookSettings settings;
     settings.publicStyle = true;
     Random draws(2);
@@ -143,7 +187,8 @@ int GoesAsTheTable(const IntentModel &model, const float (&table)[Decisions][Val
     for (const auto &wanted : table) {
         const Features features = featuresAt(step);
         model.Evaluate(features, view, state, settings.publicStyle, looks, enemies);
-        const LookStep next = model.Advance(features, view, view, DecisionSeconds, settings, draws, state);
+        const Sights *sights = known.empty() ? nullptr : &known[static_cast<std::size_t>(step)];
+        const LookStep next = model.Advance(features, view, view, DecisionSeconds, settings, draws, state, sights);
         const float now[] = { next.view.yaw, next.view.pitch, state.target.yaw, state.target.pitch, state.elapsed,
             state.duration, state.age, state.pastSeconds[0] };
         static_assert(sizeof(now) == sizeof(wanted));
@@ -627,6 +672,319 @@ void TestHandAsTheTool() {
     }
 }
 
+// As sight_place in make_intent_table.py.
+Sights SightsAt(const SightMap &map, const Bsp &bsp, int step) {
+    constexpr float Turn = 0.31f;
+    constexpr float EyeHeight = 17.0f;
+    constexpr int StopEvery = 4;
+    const float angle = Turn * static_cast<float>(step);
+    const Vec3 origin(173.0f * std::cos(angle), 141.0f * std::sin(angle), 37.0f + 5.0f * static_cast<float>(step));
+    const bool stops = step % StopEvery == StopEvery - 1;
+    const Vec3 velocity = stops ? Vec3() : Vec3(-240.0f * std::sin(angle), 200.0f * std::cos(angle), 9.0f);
+    return map.Look(bsp, step % 2, origin, origin + Vec3(0.0f, 0.0f, EyeHeight), velocity);
+}
+
+// What is known of a map and the looks that go by it, against tools/botbrain_sights.py and the class Looks.
+void TestSightsAsTheTool() {
+    Random random(1);
+    const std::vector<std::uint8_t> file = MadeUpFile(random, IntentFileVersion);
+    IntentModel model;
+    std::string error;
+    Bsp bsp;
+    const std::vector<std::uint8_t> room = RoomMap();
+    CHECK(model.Load(file.data(), file.size(), error) && bsp.Load(room.data(), room.size(), error));
+    CHECK(model.SightsOf(RoomCrc + 1) == nullptr);
+    const SightMap *map = model.SightsOf(RoomCrc);
+    CHECK(map != nullptr);
+    if (map == nullptr) {
+        return;
+    }
+
+    constexpr float Precision = 1e-3f;
+    constexpr float PitchPart = 0.01f;
+    constexpr float DegreesToRadians = 3.14159265358979f / 180.0f;
+    // On another map the file is the one it would be without sights.
+    Random same(1);
+    const std::vector<std::uint8_t> without = MadeUpFile(same, FirstHandFileVersion);
+    IntentModel sightless;
+    CHECK(sightless.Load(without.data(), without.size(), error) && sightless.SightsOf(RoomCrc) == nullptr);
+    std::array<Random, 2> draws = { Random(2), Random(2) };
+    std::array<LookState, 2> states = { LookState::At(LookDirection()), LookState::At(LookDirection()) };
+    for (int step = 0; step < static_cast<int>(std::size(WantedSightLooks)); step++) {
+        const LookDirection view = states[0].target;
+        CHECK(model.Advance(Features {}, view, view, DecisionSeconds, {}, draws[0], states[0]).left
+            == sightless.Advance(Features {}, view, view, DecisionSeconds, {}, draws[1], states[1]).left);
+        CHECK(states[0].target.yaw == states[1].target.yaw && states[0].target.pitch == states[1].target.pitch);
+    }
+
+    // Asked twice, as the second time what is in sight is remembered.
+    for (int time = 0; time < 2; time++) {
+        int step = 0;
+        for (const auto &wanted : WantedSights) {
+            const Sights sights = SightsAt(*map, bsp, step++);
+            std::vector<float> told;
+            for (int ring = 0; ring < SightRingCount; ring++) {
+                const float *values = sights.rings.data() + ring * SightRingInputs;
+                float along = 0.0f;
+                float across = 0.0f;
+                for (int bin = 0; bin < SightBinCount; bin++) {
+                    const float yaw = (static_cast<float>(bin) + 0.5f) * SightBinDegrees - 180.0f;
+                    along += values[bin] * std::cos(yaw * DegreesToRadians);
+                    across += values[bin] * std::sin(yaw * DegreesToRadians);
+                }
+
+                told.insert(told.end(), { along, across, values[SightBinCount] });
+            }
+
+            float weight = 0.0f;
+            float pitch = 0.0f;
+            for (std::size_t bin = 0; bin < SightBinCount; bin++) {
+                weight += sights.weight[bin];
+                pitch += sights.pitch[bin] * PitchPart;
+            }
+
+            told.insert(told.end(), { weight, pitch });
+            CHECK(told.size() == std::size(wanted));
+            for (std::size_t index = 0; index < std::min(told.size(), std::size(wanted)); index++) {
+                CHECK(std::fabs(told[index] - wanted[index]) < Precision);
+            }
+        }
+    }
+
+    Features base {};
+    for (float &value : base) {
+        value = random.Uniform();
+    }
+
+    std::vector<Sights> known;
+    for (int step = 0; step < static_cast<int>(std::size(WantedSightLooks)); step++) {
+        known.push_back(SightsAt(*map, bsp, step));
+    }
+
+    IntentOutputs looks {};
+    IntentOutputs enemies {};
+    const auto featuresAt = [&base](int step) { return MadeUpFeatures(base, step); };
+    const int left = GoesAsTheTable(model, WantedSightLooks, featuresAt, looks, enemies, known);
+    constexpr int Several = 4;
+    CHECK(left >= Several);
+}
+
+// A map with one place from which enemies came into sight, to the left of the view, and these points for both teams.
+IntentMapSights KnownRoom(const std::vector<float> &points) {
+    constexpr std::uint8_t Often = 200;
+    constexpr int SightBin = 54;
+    IntentMapSights room;
+    room.crc = RoomCrc;
+    for (IntentTeamSights &team : room.teams) {
+        team.points = points;
+        team.cells = { 0, 1, 0 };
+        team.counts.assign(SightSources * SightBinCount, 0);
+        team.counts[SightBin] = Often;
+    }
+
+    return room;
+}
+
+// A file with this map and a network of sights that expects enemies where the ring of this number says; looks are left
+// by this chance a second (its logarithm).
+std::vector<std::uint8_t> SightFile(int ring, float leave, const SightUse &use, const IntentMapSights &room) {
+    constexpr float Steep = 200.0f;
+    IntentSights sights;
+    sights.use = use;
+    sights.watcher = ConstantNetwork(IntentInputCount + SightInputCount, std::vector<float>(SightBinCount, 0.0f));
+    for (int bin = 0; bin < SightBinCount; bin++) {
+        const int input = IntentInputCount + ring * SightRingInputs + bin;
+        sights.watcher.layers[0].weights[static_cast<std::size_t>(bin * (IntentInputCount + SightInputCount) + input)] =
+            Steep;
+    }
+
+    sights.maps.push_back(room);
+    std::vector<float> looks(IntentOutputCount, 0.0f);
+    looks[IntentOutputLeave] = leave;
+    Random random(1);
+    IntentHand hand;
+    hand[0] = ConstantNetwork(HandInputCount, std::vector<float>(RateBinCount, 0.0f));
+    hand[1] = ConstantNetwork(HandInputCount + RateBinCount, std::vector<float>(RateBinCount, 0.0f));
+    return IntentFile(MadeUpLaw(), ConstantIntent(looks), ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f)),
+        LookUse(), IntentFileVersion, hand, sights);
+}
+
+// The same with one point.
+std::vector<std::uint8_t> OneSightFile(int ring, float leave, const SightUse &use, const Vec3 &point) {
+    return SightFile(ring, leave, use, KnownRoom({ point.x, point.y, point.z, 1.0f }));
+}
+
+// Looks go where enemies came into sight before, and to where the next step lets a bot see.
+void TestLooksGoToSights() {
+    constexpr float Often = 3.0f;
+    constexpr int Tries = 200;
+    Bsp bsp;
+    std::string error;
+    const std::vector<std::uint8_t> room = RoomMap();
+    CHECK(bsp.Load(room.data(), room.size(), error));
+    // West of the pillar, which hides the point to the east until a step to the north.
+    const Vec3 origin(-60.0f, 40.0f, 37.0f);
+    const Vec3 eye = origin + Vec3(0.0f, 0.0f, 17.0f);
+    const Vec3 north(0.0f, 250.0f, 0.0f);
+    const Vec3 point(300.0f, -60.0f, 100.0f);
+    struct {
+        int ring;
+        Vec3 velocity;
+        float yaw;
+    } const cases[] = { { SightPeople, Vec3(), 92.5f }, { SightOpensSoon, north, -23.0f } };
+    for (const auto &wanted : cases) {
+        const SightUse use { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 8 };
+        const std::vector<std::uint8_t> file = OneSightFile(wanted.ring, Often, use, point);
+        IntentModel model;
+        CHECK(model.Load(file.data(), file.size(), error));
+        const SightMap *map = model.SightsOf(RoomCrc);
+        CHECK(map != nullptr);
+        if (map == nullptr) {
+            return;
+        }
+
+        const Sights sights = map->Look(bsp, 0, origin, eye, wanted.velocity);
+        const float *soon = sights.rings.data() + SightOpensSoon * SightRingInputs;
+        const bool opens = wanted.velocity.y > 0.0f;
+        CHECK((soon[SightBinCount] > 0.0f) == opens);
+        CHECK(sights.rings[SightOpen * SightRingInputs + SightBinCount] == 0.0f);
+        int left = 0;
+        int there = 0;
+        Random random(3);
+        for (int index = 0; index < Tries; index++) {
+            const LookDirection view { 30.0f, 0.0f };
+            LookState state = LookState::At(view);
+            if (!model.Advance(Features {}, view, view, DecisionSeconds, {}, random, state, &sights).left) {
+                continue;
+            }
+
+            left++;
+            const bool near = std::fabs(state.target.yaw - wanted.yaw) < SightBinDegrees;
+            // At the height of the chest of who stands there, if anyone does.
+            constexpr float BelowHead = 10.0f;
+            const float down = -std::atan2(point.z - BelowHead - eye.z, 370.0f) * 180.0f / 3.14159265f;
+            there += near && (!opens || std::fabs(state.target.pitch - down) < 2.0f) ? 1 : 0;
+        }
+
+        CHECK(left > 20);
+        CHECK(there * 10 >= left * 9);
+    }
+}
+
+// Whether a map's one point is told of as in sight, or as coming into sight after either time.
+struct Told {
+    bool open = false;
+    bool soon = false;
+    bool later = false;
+
+    bool operator==(const Told &other) const {
+        return open == other.open && soon == other.soon && later == other.later;
+    }
+};
+
+Told TellOf(const SightMap &map, const Bsp &bsp, const Vec3 &eye, const Vec3 &velocity) {
+    const Sights sights = map.Look(bsp, 0, eye, eye, velocity);
+    const auto told = [&sights](int ring) {
+        return sights.rings[static_cast<std::size_t>(ring * SightRingInputs + SightBinCount)] > 0.0f;
+    };
+    return { told(SightOpen), told(SightOpensSoon), told(SightOpensLater) };
+}
+
+// A step into a wall lets nobody see what is behind it: half of it counts if the way there is free, else none.
+void TestNoStepThroughWalls() {
+    constexpr float EyeZ = 48.0f;
+    constexpr float RunSpeed = 250.0f;
+    const struct {
+        Vec3 point;
+        Vec3 eye;
+        Vec3 velocity;
+        Told told;
+    } cases[] = {
+        // Half a second to the east ends beyond the pillar, in sight of what it hides, and half of that within it.
+        { Vec3(300.0f, -20.0f, EyeZ), Vec3(-64.0f, 0.0f, EyeZ), Vec3(RunSpeed, 0.0f, 0.0f), Told() },
+        // The same step beside the pillar.
+        { Vec3(300.0f, -20.0f, EyeZ), Vec3(-64.0f, 48.0f, EyeZ), Vec3(RunSpeed, 0.0f, 0.0f), { false, true, false } },
+        // Half a second to the north ends beyond the room, half of that just where the pillar hides the point no more.
+        { Vec3(123.0f, -400.0f, EyeZ), Vec3(-64.0f, 432.0f, EyeZ), Vec3(0.0f, RunSpeed, 0.0f),
+            { false, false, true } },
+    };
+    Bsp bsp;
+    std::string error;
+    const std::vector<std::uint8_t> room = RoomMap();
+    CHECK(bsp.Load(room.data(), room.size(), error));
+    for (const auto &wanted : cases) {
+        const std::vector<std::uint8_t> file = OneSightFile(SightOpen, 0.0f, SightUse(), wanted.point);
+        IntentModel model;
+        CHECK(model.Load(file.data(), file.size(), error));
+        CHECK(TellOf(*model.SightsOf(RoomCrc), bsp, wanted.eye, wanted.velocity) == wanted.told);
+    }
+}
+
+// What is in sight from a place is remembered by the height of the eye too: over a low wall a player that stands sees
+// what one that ducks does not.
+void TestSightsFromTwoHeights() {
+    constexpr float WallTop = 42.0f;
+    constexpr float StandingEyeZ = 53.0f;
+    constexpr float DuckedEyeZ = 30.0f;
+    const Vec3 point(200.0f, 100.0f, 60.0f);
+    const TestBrush lowWall { { -76.0f, -RoomHalfWidth, 0.0f }, { -68.0f, RoomHalfWidth, WallTop }, "func_wall", "" };
+    Bsp bsp;
+    std::string error;
+    const std::vector<std::uint8_t> room = BoxesMap({}, { lowWall });
+    CHECK(bsp.Load(room.data(), room.size(), error));
+    const std::vector<std::uint8_t> file = OneSightFile(SightOpen, 0.0f, SightUse(), point);
+    for (const bool standsFirst : { true, false }) {
+        IntentModel model;
+        CHECK(model.Load(file.data(), file.size(), error));
+        for (const bool stands : { standsFirst, !standsFirst, standsFirst }) {
+            const Vec3 eye(-96.0f, 100.0f, stands ? StandingEyeZ : DuckedEyeZ);
+            CHECK(TellOf(*model.SightsOf(RoomCrc), bsp, eye, Vec3()).open == stands);
+        }
+    }
+}
+
+// A look is drawn to where an enemy is likelier to come into sight once it has lasted a while, and less if that is far
+// off.
+void TestDrawnElsewhere() {
+    constexpr float Seldom = -12.0f;
+    constexpr float Pull = 24.0f;
+    constexpr float SightYaw = 92.5f;
+    constexpr int Tries = 4000;
+    const Vec3 origin(-60.0f, 120.0f, 37.0f);
+    Bsp bsp;
+    std::string error;
+    const std::vector<std::uint8_t> room = RoomMap();
+    CHECK(bsp.Load(room.data(), room.size(), error));
+    const auto left = [&](float patience, float age, float yaw, float reach = 0.0f) {
+        const SightUse use { 0.5f, patience, reach, 1.0f, Pull, 8 };
+        const std::vector<std::uint8_t> file = OneSightFile(SightPeople, Seldom, use, Vec3(300.0f, 0.0f, 40.0f));
+        IntentModel model;
+        CHECK(model.Load(file.data(), file.size(), error));
+        const Sights sights = model.SightsOf(RoomCrc)->Look(bsp, 0, origin, origin + Vec3(0.0f, 0.0f, 17.0f), Vec3());
+        int count = 0;
+        Random random(5);
+        for (int index = 0; index < Tries; index++) {
+            const LookDirection view { yaw, 0.0f };
+            LookState state = LookState::At(view);
+            state.age = age;
+            count += model.Advance(Features {}, view, view, DecisionSeconds, {}, random, state, &sights).left ? 1 : 0;
+        }
+
+        return count;
+    };
+    // One minus e to the power of minus 24 in 32.
+    constexpr float Usual = 0.5276f * Tries;
+    constexpr float Slack = 0.04f * Tries;
+    constexpr float Patience = 0.4f;
+    CHECK(std::fabs(static_cast<float>(left(0.0f, 0.0f, 0.0f)) - Usual) < Slack);
+    CHECK(left(0.0f, 0.0f, SightYaw) == 0);
+    CHECK(left(Patience, 0.0f, 0.0f) == 0);
+    CHECK(std::fabs(static_cast<float>(left(Patience, 4.0f, 0.0f)) - Usual) < Slack);
+    // A place as far as its reach draws a look by a third as much: one minus e to the power of minus 24 / 32 / e.
+    constexpr float FarOff = 0.2411f * Tries;
+    CHECK(std::fabs(static_cast<float>(left(0.0f, 0.0f, 0.0f, SightYaw)) - FarOff) < Slack);
+}
+
 void TestSpeedBetween() {
     const TurnRates speed = SpeedBetween({ 100.0f, -20.0f }, { 300.0f, 20.0f });
     CHECK(Near(speed.yaw, 150.0f) && speed.pitch == 0.0f);
@@ -704,6 +1062,48 @@ void TestBrokenFiles() {
     PutU32(handless, sizeof(std::uint64_t), IntentFileVersion);
     CHECK(refuses(handless));
 
+    // Sights: cut short, impossible settings, too many points, and a file that says it has none.
+    Random another(1);
+    const std::vector<std::uint8_t> sighted = MadeUpFile(another, IntentFileVersion);
+    CHECK(!refuses(sighted));
+    const std::size_t settings = whole.size();
+    for (std::size_t size = settings; size < sighted.size(); size += Stride) {
+        CHECK(refuses(std::vector<std::uint8_t>(sighted.begin(), sighted.begin() + static_cast<std::ptrdiff_t>(size))));
+    }
+
+    CHECK(refuses(std::vector<std::uint8_t>(sighted.begin(), sighted.end() - 1)));
+    for (const float value : { -0.5f, 101.0f, std::numeric_limits<float>::quiet_NaN() }) {
+        for (const std::size_t offset : { settings, settings + sizeof(float), settings + 5 * sizeof(float) }) {
+            std::vector<std::uint8_t> other = sighted;
+            PutF32(other, offset, value);
+            CHECK(refuses(other));
+        }
+    }
+
+    constexpr std::size_t CellBytes = 3 * sizeof(std::uint32_t) + SightSources * SightBinCount;
+    constexpr std::size_t TeamBytes = 2 * sizeof(std::uint32_t) + 40 * 4 * sizeof(float) + 128 * CellBytes;
+    const std::size_t lastTeam = sighted.size() - TeamBytes;
+    for (const std::uint32_t points : { 41u, 257u, 0xFFFFFFFFu }) {
+        std::vector<std::uint8_t> other = sighted;
+        PutU32(other, lastTeam, points);
+        CHECK(refuses(other));
+    }
+
+    // Files that are whole but for a weight below 0 or a point more than fits.
+    constexpr std::size_t PointValues = 4;
+    const auto knowing = [](std::size_t points, float lastWeight) {
+        std::vector<float> values(points * PointValues, 1.0f);
+        values.back() = lastWeight;
+        return SightFile(SightOpen, 0.0f, SightUse(), KnownRoom(values));
+    };
+    CHECK(!refuses(knowing(SightMap::MaxPoints, 0.0f)));
+    CHECK(refuses(knowing(SightMap::MaxPoints + 1, 0.0f)));
+    CHECK(refuses(knowing(1, -1.0f)));
+
+    std::vector<std::uint8_t> sightless = sighted;
+    PutU32(sightless, sizeof(std::uint64_t), FirstHandFileVersion);
+    CHECK(refuses(sightless));
+
     // A model that read a good file is empty after a bad one.
     IntentModel model;
     std::string error;
@@ -718,6 +1118,11 @@ int main() {
     TestAsTheTool(FirstUseFileVersion, WantedLooks);
     TestHandAsTheTool();
     TestSpeedBetween();
+    TestSightsAsTheTool();
+    TestLooksGoToSights();
+    TestNoStepThroughWalls();
+    TestSightsFromTwoHeights();
+    TestDrawnElsewhere();
     TestPlacesAsTheTool();
     TestUse();
     TestPull();

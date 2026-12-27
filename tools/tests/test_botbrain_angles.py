@@ -32,8 +32,8 @@ SPAWNS = {'info_player_deathmatch': (-300, 1500, 36), 'info_player_start': (400,
 OPENS, TOWARD_PLACE = 7.4, 47.0
 
 
-def bsp_bytes(brushes=()):
-    """A map whose world is that wall; brushes are entities with the wall's own model moved."""
+def bsp_bytes(brushes=(), end=0):
+    """A map whose world is that wall, from y = end on; brushes are entities with the wall's own model moved."""
     def leaf(contents):
         return struct.pack('<2i6h2H4B', contents, -1, *[0] * 6, 0, 0, 0, 0, 0, 0)
 
@@ -48,8 +48,9 @@ def bsp_bytes(brushes=()):
     entities += ''.join('{\n"classname" "%s"\n"model" "*1"\n"origin" "%d %d %d"\n"rendermode" "%d"\n}\n' % brush
                         for brush in brushes)
     planes = b''.join(struct.pack('<4fi', *plane, 0) for plane in
-                      ((0, 1, 0, 0), (1, 0, 0, 0), (1, 0, 0, WALL), (0, 1, 0, 100)))
-    # The world: north of y = 0, east of x = 0 and west of x = WALL is solid. Leaf 0 is solid, 1 empty, as in the game.
+                      ((0, 1, 0, end), (1, 0, 0, 0), (1, 0, 0, WALL), (0, 1, 0, 100)))
+    # The world: north of its end, east of x = 0 and west of x = WALL is solid. Leaf 0 is solid, 1 empty, as in the
+    # game.
     nodes = [node(0, 1, ~1), node(1, 2, ~1), node(2, ~1, ~0),
              # The pane: the same but only up to y = 100.
              node(0, 4, ~1), node(3, ~1, 5), node(1, 6, ~1), node(2, ~1, ~0)]

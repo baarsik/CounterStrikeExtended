@@ -272,7 +272,8 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
     const LookDirection next { view.yaw + now.yaw * seconds,
         std::clamp(view.pitch + now.pitch * seconds, -SteepestPitch, SteepestPitch) };
     const bool left =
-        m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look).left;
+        m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow)
+            .left;
     // The way stays that round which the look began. Were it always the shorter one, a view half
     // a turn past the look's end, or that set out the other way, would be told to go on all the
     // way round. That far beyond it is the same place again.
@@ -284,6 +285,17 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
     m_handNext = draw(next, m_handWay);
     m_handAhead = true;
     return now;
+}
+
+const Sights *Bot::FindSights(const bb_player_state &self) {
+    const SightMap *map = m_world.HasMapData() ? m_looks.model->SightsOf(m_world.MapCrc()) : nullptr;
+    if (map == nullptr) {
+        return nullptr;
+    }
+
+    const int team = self.team == BB_TEAM_CT ? 1 : 0;
+    m_sights = map->Look(m_world.Map(), team, ToVec3(self.origin), EyePosition(self), ToVec3(self.velocity));
+    return &m_sights;
 }
 
 bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates) {
@@ -330,6 +342,7 @@ bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRa
     // What the features tell of places is seen from the view as it is. Taken from where it
     // comes to rest, a place would seem to jump with every change of the view's speed.
     const LookDirection view { self.view_angles.y, self.view_angles.x };
+    m_sightsNow = FindSights(self);
     const HandModel *hand = m_looks.model->Hand();
     if (hand != nullptr && m_looks.mode == BB_LOOKS_STEER) {
         lookRates = TurnByHand(*hand, view, seconds);
@@ -338,7 +351,7 @@ bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRa
 
     const LookDirection from = m_looks.mode == BB_LOOKS_STEER ? rest : view;
     const LookStep step =
-        m_looks.model->Advance(m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look);
+        m_looks.model->Advance(m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow);
     const LookDirection now = step.left ? from : m_lookView;
     m_lookView = step.view;
     // Commands come at other times than decisions, so the view strays from the
