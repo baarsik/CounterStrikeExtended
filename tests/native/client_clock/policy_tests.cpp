@@ -1,6 +1,7 @@
 #include "client_clock_policy.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -414,13 +415,16 @@ void TestNetworkSimulation() {
         cc::Statistics classic;
         cc::Statistics smooth;
         Simulate(network, classic, smooth);
+        const auto perSecond = [](std::uint64_t count, const cc::Statistics& statistics) {
+            return static_cast<double>(count) / statistics.Seconds();
+        };
         std::printf("%4.0f fps, %3.0f updates, %.0f ms jitter, %2.0f%% loss: RMS step %.2f -> %.2f ms, steps over 1 ms "
             "%.1f -> %.1f per second, backward %.1f -> %.1f per second, offset %.1f -> %.1f ms\n",
             network.framesPerSecond, network.updatesPerSecond, network.jitterSeconds * MillisecondsPerSecond,
             network.lossShare * 100.0, classic.StepRms() * MillisecondsPerSecond,
-            smooth.StepRms() * MillisecondsPerSecond, classic.LargeSteps() / classic.Seconds(),
-            smooth.LargeSteps() / smooth.Seconds(), classic.BackwardFrames() / classic.Seconds(),
-            smooth.BackwardFrames() / smooth.Seconds(), classic.OffsetMean() * MillisecondsPerSecond,
+            smooth.StepRms() * MillisecondsPerSecond, perSecond(classic.LargeSteps(), classic),
+            perSecond(smooth.LargeSteps(), smooth), perSecond(classic.BackwardFrames(), classic),
+            perSecond(smooth.BackwardFrames(), smooth), classic.OffsetMean() * MillisecondsPerSecond,
             smooth.OffsetMean() * MillisecondsPerSecond);
         REQUIRE(smooth.LargeSteps() == 0);
         REQUIRE(smooth.BackwardFrames() == 0);

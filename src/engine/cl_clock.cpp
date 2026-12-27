@@ -100,7 +100,9 @@ void CL_FinishClockFrame() {
         CL_NoteClockResync();
     }
 
-    if ( cls.state == ca_active ) {
+    // A paused server repeats the same time, and CL_LerpPoint holds the clock there.
+    const bool paused = cl.mtime[0] == cl.mtime[1];
+    if ( cls.state == ca_active && !paused ) {
         g_clockStatistics.AddFrame( cl.time, host_frametime, cl.mtime[0] );
     } else {
         g_clockStatistics.Restart();
