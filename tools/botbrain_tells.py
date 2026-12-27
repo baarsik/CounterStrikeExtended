@@ -5,9 +5,11 @@ botbrain_detect.py says how well bots can be told from people, not by what.
 This reads the same play records (.bbplay) and counts single habits: a view
 that swings one way and back several times within a second, movement keys let go
 and pressed again at once, standing, walking backwards, looking elsewhere as an
-enemy comes into sight, and firing on at long range. Every number is an average
-over recordings, a game of bots or one person's recording, with the range that
-eight in ten of the people's recordings lie in. Needs only numpy.
+enemy comes into sight, how soon the first shot follows and how far off it is,
+crouching with no enemy about, a view held still, and firing on at long range.
+Every number is an average over recordings, a game of bots or one person's
+recording, with the range that eight in ten of the people's recordings lie in.
+Needs only numpy.
 
     python3 tools/botbrain_tells.py --people people.json ~/BotBrainData/measure/new [folder or game.bbplay...]
         [--json out.json]
@@ -22,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 import botbrain_detect as detect
+import botbrain_measure as measure
 
 ROW = detect.PLAY_SPACING
 SECOND = round(1 / ROW)
@@ -31,15 +34,24 @@ MOVING = 100.0
 # Features' distances are in these units, and angles in half turns.
 DISTANCE_SCALE = 1024.0
 ANGLE_SCALE = 180.0
+PITCH_SCALE = 90.0
+# Bits of a row's buttons, as in the ActionButton of src/botbrain/features.h.
 ATTACK = 1
+DUCK = 8
 # Turns slower than this, in degrees a row, are no part of a swing.
 STILL_TURN = 0.1
 # A swing that begins later than this many rows after the last one is no answer to it.
 SWING_PAUSE = 6
 # An enemy that went out of sight this long ago is still on a player's mind.
 MIND_SECONDS = 5.0
+# A shot later than this many seconds after a first sight is no answer to it.
+SHOT_SECONDS = 2.0
+# A view that turns slower than this rests, in degrees a second, and a rest longer than so many seconds is a held look.
+RESTING = 2.0
+HELD_SECONDS = 2.0
 # People with less of a situation than this many seconds do not count in it.
 LEAST_SECONDS = 20.0
+# Nor do those with fewer first sights, or first shots, than this in what is counted by them.
 LEAST_SIGHTS = 5
 
 # Name, unit and what is counted.
@@ -57,6 +69,11 @@ TELLS = {
     'moving backwards': '% of the time moving with no enemy in sight or just gone',
     'first sight, median': 'deg from the crosshair as an enemy comes into sight after a second without one',
     'first sight, over 45 deg': '% of those sights',
+    'firing at first sight': '% of those sights with the attack key already down just before',
+    'first sight to first shot': 'median s, over the other sights with a first shot within 2 s at an enemy in sight',
+    'aim off at first shot': 'median units the crosshair passes the head by, that of the enemy the record holds',
+    'crouch presses, no enemy': 'a min, the crouch key goes down with no enemy in sight or just gone',
+    'looks held over 2 s': '% of the time the view rests, under 2 deg/s, in rests longer than 2 s, no enemy near',
     'firing, 700 to 1200 units': '% of the time with an enemy that far in sight',
     'firing, over 1200 units': 'the same farther away',
 }
@@ -115,11 +132,54 @@ def near(flags, rows):
     return np.convolve(flags, np.ones(2 * rows + 1), 'same')[:len(flags)] > 0 if len(flags) else flags
 
 
+def stretches(flags):
+    """How many rows each unbroken stretch of set flags lasts."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], flags, [False]])))
+    return edges[1::2] - edges[::2]
+
+
+def same_enemy(run, row):
+    """Whether the next row can hold the enemy of this one: the record does not name him, but he moves only so fast."""
+    here, there = run[row], run[row + 1]
+    seconds = float(there['time']) - float(here['time'])
+    aside = measure.turned((float(there['enemyYaw']) - float(here['enemyYaw'])) * ANGLE_SCALE
+                           + float(here['yawRate']) * seconds)
+    distances = float(here['enemyDistance']) * DISTANCE_SCALE, float(there['enemyDistance']) * DISTANCE_SCALE
+    way = np.hypot(distances[1] - distances[0], np.radians(aside) * min(distances))
+    return bool(way <= measure.SAME_ENEMY_SPEED * seconds)
+
+
+def first_shot(run, sight, seen, fire):
+    """Seconds from a first sight to the first shot and how many units it is aimed off the enemy's head, or None.
+
+    None where no shot comes within SHOT_SECONDS or no enemy is in sight at the first one. Units at the enemy's
+    distance, as bots open fire from farther away than people and the same miss is a smaller angle there.
+
+    The enemy is the one the record holds, the first of the policy's slots: the one in view nearest the crosshair,
+    who stays while he is seen even if another comes nearer. A shot at another is measured to him all the same.
+
+    A row holds the keys pressed until the next row but the angles at its beginning. A shot falls anywhere between
+    the two, so its aim is taken halfway: bots still turn onto the enemy there, and the row's beginning alone puts
+    them 0.2 deg further off. Where the next row holds another enemy, the shot's own row has to do.
+    """
+    shots = np.flatnonzero(fire[sight:sight + round(SHOT_SECONDS / ROW) + 1])
+    if not len(shots) or not seen[sight + shots[0]]:
+        return None
+    row = sight + shots[0]
+    yaw = float(run['enemyYaw'][row]) * ANGLE_SCALE
+    pitch = float(run['enemyPitch'][row]) * PITCH_SCALE
+    if row + 1 < len(run) and seen[row + 1] and same_enemy(run, row):
+        yaw += float(measure.turned(float(run['enemyYaw'][row + 1]) * ANGLE_SCALE - yaw)) / 2
+        pitch += (float(run['enemyPitch'][row + 1]) * PITCH_SCALE - pitch) / 2
+    units = np.radians(np.hypot(yaw, pitch)) * float(run['enemyDistance'][row]) * DISTANCE_SCALE
+    return float(run['time'][row]) - float(run['time'][sight]), float(units)
+
+
 def count(rows):
     """What each of TELLS came to in one recording, None where it had too little of the situation."""
     totals = dict.fromkeys(TELLS, 0.0)
     time = dict.fromkeys(TELLS, 0)
-    errors = []
+    errors, held, shots = [], [], []
     for run in detect.runs(detect.after_start(rows)):
         if len(run) < SECOND:
             continue
@@ -133,6 +193,8 @@ def count(rows):
         speed = run['speed']
         ground = run['onGround'] > 0.5
         moving = speed > MOVING
+        buttons = run['buttons'].astype(np.int64)
+        fire = buttons & ATTACK > 0
 
         def add(name, happened, situation):
             totals[name] += float(happened)
@@ -156,18 +218,33 @@ def count(rows):
         for row in np.flatnonzero(seen[1:] & ~seen[:-1]) + 1:
             if row >= SECOND and not seen[row - SECOND:row].any():
                 errors.append(abs(float(run['enemyYaw'][row])) * ANGLE_SCALE)
+                held.append(fire[row - 1])
+                shot = None if held[-1] else first_shot(run, row, seen, fire)
+                if shot is not None:
+                    shots.append(shot)
+        crouch = buttons & DUCK > 0
+        add('crouch presses, no enemy', (rest[1:] & crouch[1:] & ~crouch[:-1]).sum(), rest)
+        resting = calm & (np.hypot(run['yawRate'], run['pitchRate']) < RESTING)
+        looks = stretches(resting)
+        add('looks held over 2 s', looks[looks * ROW > HELD_SECONDS].sum(), resting)
         distance = run['enemyDistance'] * DISTANCE_SCALE
-        fire = run['buttons'].astype(np.int64) & ATTACK > 0
         for name, situation in (('firing, 700 to 1200 units', seen & (distance >= 700) & (distance < 1200)),
                                 ('firing, over 1200 units', seen & (distance >= 1200))):
             add(name, (fire & situation).sum(), situation)
 
+    # What is counted by sights or shots rather than by time, and how they make one number.
+    each = {
+        'first sight, median': (errors, np.median),
+        'first sight, over 45 deg': ([100 * (error > 45) for error in errors], np.mean),
+        'firing at first sight': ([100 * down for down in held], np.mean),
+        'first sight to first shot': ([seconds for seconds, _ in shots], np.median),
+        'aim off at first shot': ([units for _, units in shots], np.median),
+    }
     values = {}
     for name, unit in TELLS.items():
-        if name.startswith('first sight'):
-            enough = len(errors) >= LEAST_SIGHTS
-            value = (np.median(errors) if name.endswith('median') else 100 * np.mean(np.array(errors) > 45)) \
-                if enough else None
+        if name in each:
+            samples, together = each[name]
+            value = together(samples) if len(samples) >= LEAST_SIGHTS else None
         elif time[name] * ROW < LEAST_SECONDS:
             value = None
         elif unit.startswith('units'):

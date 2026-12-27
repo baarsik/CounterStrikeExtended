@@ -1492,8 +1492,9 @@ hardly notices some habits that a spectator sees at once.
 `tools/botbrain_tells.py` counts those in the same play records: a view that
 swings back and forth several times within a second, movement keys let go and
 pressed again at once, standing by when an enemy was last seen, walking
-backwards, how far off the crosshair enemies come into sight, and firing at
-long range:
+backwards, how far off the crosshair enemies come into sight, how soon the first
+shot follows and how far off it is, crouching with no enemy about, a view held
+still, and firing at long range:
 
 ```sh
 python3 tools/botbrain_tells.py --people people.json ~/BotBrainData/measure/new ~/BotBrainData/measure/old
@@ -1508,6 +1509,38 @@ above most of them: look at the range as well.
 way round, within 0.3 s: a bot that changes its mind, or whose keys two rules pull
 at. `speed, no enemy` stands beside it because a bot that hesitates less by standing
 more is no better.
+
+Some counts need care:
+
+- `first sight to first shot` takes the first press of the attack key within 2 s of a
+  first sight, if an enemy is in sight then. Who had the key down just before is left
+  out, since that shot answers nothing, and counted in `firing at first sight`. In sight
+  means a clear line, even outside the view, as for `first sight`; counting only enemies
+  in view made medians up to 0.01 s shorter. A row lasts 0.043 s, so true times are about
+  one row longer, for bots and people alike. The record does not name the weapon:
+  pulling a grenade's pin and a stab count as shots.
+- `aim off at first shot` is how many units the crosshair passes the enemy's head by, at
+  his distance, halfway between the row of the shot and the next. The head is the point
+  17 units above the middle of a standing player, 12 of a crouched one: his eyes. In
+  degrees bots looked no worse than many people, 1.4 against 1.1, only because they open
+  fire from farther away: on de_dust2 and de_inferno their median first shot was at about
+  1200 units, that of people at 800. In units they are off by 28, people by 15, and at
+  equal distance they are further off too: 21 to 23 against 13 to 15 between 400 and
+  800 units, 32 to 33 against 16 to 17 over 1200.
+- At most a third of the gap is aiming at the body. Bots pass the head by 17 units to the
+  side, people by 10, and aim only 5 below it, people 3. Measured to the nearest point between head
+  and feet, bots are still 21 off and people 11.
+- The enemy at the first shot is the one the record holds: the one in view nearest the
+  crosshair, who stays while he is seen even if another comes nearer. A shot at another is
+  measured to him all the same, and the record cannot tell how often that happens. Where
+  the next row holds another enemy, 2 per cent of professionals' first shots and fewer of
+  the others', the shot's own row counts alone.
+- `crouch presses, no enemy` counts the key, not the crouched state: a tap too short
+  to crouch counts too. Professionals press it 13 times a minute and are crouched 8.6
+  times. People differ much, so only a number outside their range says anything.
+- `looks held over 2 s` tells how much of the time in which the view rests belongs to
+  long looks. The median length of a rest is left out: it is three or four rows, 0.13 to
+  0.15 s, for bots and people alike, and about four in ten rests last only one or two.
 
 ### Watching bots and players
 
