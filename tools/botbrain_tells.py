@@ -12,10 +12,14 @@ recording, with the range that eight in ten of the people's recordings lie in.
 Needs only numpy.
 
     python3 tools/botbrain_tells.py --people people.json ~/BotBrainData/measure/new [folder or game.bbplay...]
-        [--json out.json]
+        [--maps maps/ [--by-map]] [--json out.json]
 
 Each folder is a column of its own. People are those of the maps the games were
-played on. people.json is that of botbrain_detect.py.
+played on. people.json is that of botbrain_detect.py. With --maps, a folder with
+each map's .bsp, .nav and .bbthreat, it also counts whether the view checks the
+places enemies are likely at (botbrain_angles.py). These rows differ more between
+maps than between bots, so they are means over the maps that every column has,
+each map counting the same. --by-map prints them for each map as well.
 """
 import argparse
 import json
@@ -23,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+import botbrain_angles as angles
 import botbrain_detect as detect
 import botbrain_measure as measure
 
@@ -175,8 +180,9 @@ def first_shot(run, sight, seen, fire):
     return float(run['time'][row]) - float(run['time'][sight]), float(units)
 
 
-def count(rows):
-    """What each of TELLS came to in one recording, None where it had too little of the situation."""
+def count(rows, area_map=None):
+    """What each of TELLS came to in one recording, None where it had too little of the situation. With the
+    botbrain_angles.Map of its map also what the view does about places where enemies are likely."""
     totals = dict.fromkeys(TELLS, 0.0)
     time = dict.fromkeys(TELLS, 0)
     errors, held, shots = [], [], []
@@ -255,17 +261,46 @@ def count(rows):
             minutes = time[name] * ROW / 60
             value = totals[name] / minutes * (10 if name.startswith('view bursts') else 1)
         values[name] = None if value is None else float(value)
+    if area_map is not None:
+        values.update(area_map.count(rows))
     return values
 
 
 def summary(counts, name):
     """The mean of a tell over recordings, twice its standard error, and the range of eight in ten."""
-    values = np.array([one[name] for one in counts if one[name] is not None])
+    values = np.array([one[name] for one in counts if one.get(name) is not None])
     if not len(values):
         return None
     error = 2 * values.std(ddof=1) / np.sqrt(len(values)) if len(values) > 1 else float('nan')
     return {'mean': float(values.mean()), 'error': float(error), 'low': float(np.percentile(values, 10)),
             'high': float(np.percentile(values, 90)), 'recordings': len(values)}
+
+
+def over_maps(columns, name):
+    """A tell for each column, columns being lists of (map, counts), as the mean over the maps that all of them have,
+    each counting the same; those maps; and which columns lack each of the others. A column that has the tell on no map
+    at all shows nothing and does not count."""
+    summaries = {}
+    for column, counts in columns.items():
+        maps = {where for where, _ in counts}
+        summaries[column] = {where: summary([one for at, one in counts if at == where], name) for where in sorted(maps)}
+        summaries[column] = {where: one for where, one in summaries[column].items() if one is not None}
+    compared = [maps for maps in summaries.values() if maps]
+    everywhere = sorted(set().union(*compared))
+    common = [where for where in everywhere if all(where in maps for maps in compared)]
+    lacking = {where: [column for column, maps in summaries.items() if maps and where not in maps]
+               for where in everywhere if where not in common}
+    result = {}
+    for column, maps in summaries.items():
+        result[column] = None
+        if maps:
+            result[column] = {'maps': maps}
+        if maps and common:
+            values = {part: [maps[where][part] for where in common] for part in ('mean', 'error', 'low', 'high')}
+            result[column] |= {part: float(np.mean(values[part])) for part in ('mean', 'low', 'high')}
+            result[column] |= {'error': float(np.sqrt(np.sum(np.square(values['error']))) / len(common)),
+                               'recordings': sum(maps[where]['recordings'] for where in common)}
+    return result, common, lacking
 
 
 def games(path):
@@ -276,39 +311,79 @@ def games(path):
     return found
 
 
-def main():
+def line(name, summaries, everyone):
+    """A row of the table: a tell of each column, and the range of people."""
+    made = f'{name:30}'
+    for one in summaries:
+        made += f'{"-":>20}' if one is None or 'mean' not in one else f'{one["mean"]:12.2f} +- {one["error"]:4.2f}'
+    return made + ('' if everyone is None or 'low' not in everyone
+                   else f'   {everyone["low"]:.2f} to {everyone["high"]:.2f}')
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--people', required=True, type=Path)
+    parser.add_argument('--maps', type=Path, help='folder with the .bsp, .nav and .bbthreat of the maps, for the rows '
+                                                  'about places where enemies are likely')
+    parser.add_argument('--presence', type=Path, help='folder with their .bbpresence files, if not that of --maps')
+    parser.add_argument('--by-map', action='store_true', help='those rows for each map as well')
     parser.add_argument('--json', type=Path, help='file for the numbers')
     parser.add_argument('bots', nargs='+', help='folders of games, or games')
-    arguments = parser.parse_args()
+    arguments = parser.parse_args(argv)
+    if arguments.maps is None and (arguments.presence or arguments.by_map):
+        parser.error('--presence and --by-map need --maps')
     try:
-        maps, columns = set(), {}
+        # Each column's recordings, as the map and what was counted.
+        maps, columns = {}, {}
+
+        def counted(path):
+            name, rows = detect.read_play(path)
+            if name not in maps:
+                maps[name] = angles.read_map(arguments.maps, name, arguments.presence) if arguments.maps else None
+            return name, count(rows, maps[name])
+
         for path in arguments.bots:
-            counts = []
-            for game in games(path):
-                name, rows = detect.read_play(game)
-                maps.add(name)
-                counts.append(count(rows))
-            columns[Path(path).expanduser().resolve().name] = counts
+            columns[Path(path).expanduser().resolve().name] = [counted(game) for game in games(path)]
         listed = json.loads(arguments.people.read_text())['maps']
         for kind in detect.KINDS:
-            files = [arguments.people.parent / one['bbplay'] for name in sorted(maps & set(listed))
-                     for one in listed[name][kind]]
-            columns[kind] = [count(detect.read_play(file)[1]) for file in files]
+            columns[kind] = [counted(arguments.people.parent / one['bbplay'])
+                             for name in sorted(set(maps) & set(listed)) for one in listed[name][kind]]
     except (OSError, ValueError, KeyError) as problem:
         raise SystemExit(f'error: {problem}')
 
-    result = {name: {column: summary(counts, name) for column, counts in columns.items()} for name in TELLS}
-    print(f'{"":28}' + ''.join(f'{column[:18]:>20}' for column in columns) + '   eight in ten people')
-    for name, unit in TELLS.items():
-        line = f'{name:28}'
-        for column in columns:
-            one = result[name][column]
-            line += f'{"-":>20}' if one is None else f'{one["mean"]:12.2f} +- {one["error"]:4.2f}'
-        everyone = summary([one for kind in detect.KINDS for one in columns[kind]], name)
-        print(line + ('' if everyone is None else f'   {everyone["low"]:.2f} to {everyone["high"]:.2f}'))
-    print('\n' + '\n'.join(f'{name}: {unit}' for name, unit in TELLS.items()))
+    known = [name for name, area_map in maps.items() if area_map is not None]
+    people = [one for kind in detect.KINDS for one in columns[kind]]
+    result = {}
+    print(f'{"":30}' + ''.join(f'{column[:18]:>20}' for column in columns) + '   eight in ten people')
+    for name in TELLS:
+        result[name] = {column: summary([one for _, one in counts], name) for column, counts in columns.items()}
+        print(line(name, result[name].values(), summary([one for _, one in people], name)))
+    # Rows over the same maps share a line below the table.
+    notes = {}
+    for name in angles.TELLS if known else ():
+        result[name], common, lacking = over_maps(columns, name)
+        everyone = [summary([one for at, one in people if at == where], name) for where in common]
+        everyone = None if not common or None in everyone else {
+            part: float(np.mean([one[part] for one in everyone])) for part in ('low', 'high')}
+        print(line(name, result[name].values(), everyone))
+        for where in sorted(common + list(lacking)) if arguments.by_map else ():
+            print(line(f'  {where}', [one and one['maps'].get(where) for one in result[name].values()],
+                       summary([one for at, one in people if at == where], name)))
+        note = f'mean of {", ".join(common)}, each map counting the same' if common else 'no map that every column has'
+        if lacking:
+            note += '; left out: ' + ', '.join(f'{where} (none in {", ".join(columns_without)})'
+                                               for where, columns_without in lacking.items())
+        notes.setdefault(note, []).append(name)
+    print('\n' + '\n'.join(f'{name}: {unit}' for name, unit in (TELLS | angles.TELLS).items() if name in result))
+    for note, names in notes.items():
+        print(f'\n{"; ".join(names)}: {note}')
+    if arguments.maps:
+        without = sorted(set(maps) - set(known))
+        untimed = sorted(name for name in known if not maps[name].timed)
+        if without:
+            print(f'\nNo .bsp, .nav and .bbthreat, so no likely places: {", ".join(without)}')
+        if untimed:
+            print(f'\nNo .bbpresence, so likely places count alike at any time of the round: {", ".join(untimed)}')
     if arguments.json:
         arguments.json.write_text(json.dumps(result, indent=1) + '\n')
 

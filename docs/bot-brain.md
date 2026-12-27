@@ -1718,6 +1718,150 @@ Some counts need care:
   long looks. The median length of a rest is left out: it is three or four rows, 0.13 to
   0.15 s, for bots and people alike, and about four in ten rests last only one or two.
 
+With `--maps`, a folder with each map's `.bsp`, `.nav` and `.bbthreat`, three more
+rows tell whether the view clears the angles, the way a spectator would judge it:
+
+```sh
+python3 tools/botbrain_tells.py --people people.json --maps maps/ --presence presence/ --by-map \
+    ~/BotBrainData/measure/new ~/BotBrainData/measure/old
+```
+
+- `likely places checked`: the threat map names the places where enemies are first seen
+  from each area. Whenever one of them comes into the open, at least 200 units away and
+  with no enemy known, the view should pass within 15 degrees of it between half a second
+  before and a second after. Each place weighs as many first sights a minute as the threat
+  map gives it, times the share of rounds with an enemy near it at that time, from the
+  `.bbpresence` file; without that file the time of the round does not count.
+- `likely place, off as it opens`: how far from the crosshair such a place is at that
+  moment, the median. People have mostly turned toward it before they step out.
+- `backing into unchecked places`: the share of the time moving, with no enemy known, in
+  which such a place lies in the open within 60 degrees of the way, over 90 degrees from the
+  view, and was not looked at for 3 s. It need not be walking backwards: running sideways or
+  with the view turned away counts too.
+
+One bot is 17 points apart on two maps, and those measured in December 2026 at most 14 on one
+map. So these three rows are means over the maps that every column has, each map counting the
+same; their error is that of the maps' own means, and the range of people the mean of
+the maps' ranges. The line below the table names the maps, those left out, and the columns that
+lack them. `--by-map` prints every map, and `--json` holds them with the number of recordings.
+The other rows are still means over all recordings of a column, whatever their maps: to read
+them together with these, compare games on the same maps.
+
+**Better is toward people's range, not more.** A senseless view does well on the first row.
+Laid on the ways of the newest bots below, a view that only spins, half a turn a second,
+checks more than professionals do, and the bots' own view with a sweep of 45 degrees to
+both sides added every second about as much as they or more:
+
+| de_dust2, de_inferno, de_nuke, de_train | The bots' own view | Spinning | With a sweep |
+|---|---:|---:|---:|
+| `likely places checked` | 70, 70, 53, 56 | 82, 84, 74, 80 | 80, 78, 72, 76 |
+| `likely place, off as it opens` | 26, 18, 31, 27 | 92, 89, 91, 89 | 43, 39, 43, 42 |
+| `backing into unchecked places` | 3.8, 2.2, 2.3, 1.7 | 7.7, 7.2, 4.8, 6.0 | 3.6, 2.2, 2.3, 1.9 |
+| `view back and forth` | 17, 19, 21, 17 | 0, 0, 0, 0 | 121, 120, 121, 121 |
+
+(Seven games a map; two standard errors are at most 3.4 points in the first two rows and 0.7
+in the others.) So a bot clears its angles better only if these move together:
+
+- `likely places checked` rises toward people's range;
+- `likely place, off as it opens` falls toward theirs: a view that sweeps over the place
+  afterwards does not do this, one that is there in time does;
+- `view back and forth` does not rise above theirs. A steady spin has none, so this row alone
+  does not find it;
+- `speed, no enemy` does not fall: who stands still opens few places.
+
+Bots of December 2026 beside the people of the list, without the lookout rule, in games of
+20 minutes: `rates-20`, the newest policy, and `calm-20`, an earlier one with an earlier server
+module and other settings. Two standard errors, and the number of games or recordings:
+
+| | `calm-20` | `rates-20` | Professionals | Public players |
+|---|---:|---:|---:|---:|
+| `likely places checked`, de_dust2 | 67.3 +- 2.4 (7) | 69.9 +- 3.0 (7) | 79.2 +- 4.1 (21) | 82.3 +- 2.6 (23) |
+| de_inferno | 68.5 +- 1.9 (7) | 70.3 +- 1.7 (7) | 72.9 +- 7.8 (9) | 83.7 +- 7.1 (5) |
+| de_nuke | 53.6 +- 3.1 (7) | 52.8 +- 1.7 (7) | 73.7 +- 14.6 (4) | 63.5 +- 7.9 (2) |
+| mean of the three | 63.1 +- 1.4 | 64.4 +- 1.3 | 75.2 +- 5.7 | 76.5 +- 3.6 |
+| de_train | - | 56.0 +- 2.4 (7) | - | - |
+| `likely place, off as it opens`, de_dust2 | 26.7 +- 1.2 (7) | 25.6 +- 2.1 (7) | 18.1 +- 4.3 (21) | 17.4 +- 5.8 (23) |
+| de_inferno | 16.5 +- 0.7 (7) | 17.6 +- 0.6 (7) | 20.3 +- 7.0 (9) | 13.3 +- 6.2 (5) |
+| de_nuke | 30.0 +- 2.3 (7) | 31.4 +- 1.7 (7) | 15.4 +- 4.6 (4) | 20.4 +- 7.4 (2) |
+| mean of the three | 24.4 +- 0.9 | 24.9 +- 0.9 | 17.9 +- 3.1 | 17.0 +- 3.7 |
+| de_train | - | 27.2 +- 1.9 (7) | - | - |
+| `backing into unchecked places`, de_dust2 | 4.3 +- 0.5 (7) | 3.8 +- 0.4 (7) | 3.5 +- 1.0 (21) | 2.6 +- 0.8 (24) |
+| de_inferno | 2.0 +- 0.3 (7) | 2.2 +- 0.3 (7) | 1.3 +- 0.6 (10) | 1.0 +- 0.4 (10) |
+| de_nuke | 3.1 +- 0.4 (7) | 2.3 +- 0.3 (7) | 1.0 +- 0.3 (5) | 0.7 +- 0.5 (3) |
+| mean of the three | 3.1 +- 0.2 | 2.8 +- 0.2 | 1.9 +- 0.4 | 1.4 +- 0.3 |
+| de_train | - | 1.7 +- 0.3 (7) | - | - |
+
+No difference between the two is shown in the first row, 1.2 +- 1.9 points. The newest swings
+its view back more often on these three maps, 18.7 +- 0.3 times a minute against 11.1 +- 0.3
+and the 9.2 +- 0.8 of the held-out professionals below, which may help it in that row.
+
+The list has few people on de_inferno and de_nuke and none on de_train. More professionals are
+among the recordings that were held out of training, `split/valid` and `split/test` of the
+library of December 2026. All of the servers' map versions were taken, 170, none of them in
+the list or in any training set:
+
+| | `rates-20` | Held-out professionals | Recordings, matches |
+|---|---:|---:|---:|
+| `likely places checked`, de_dust2 | 69.9 +- 3.0 | 76.7 +- 3.3 | 42, 33 |
+| de_inferno | 70.3 +- 1.7 | 78.7 +- 2.3 | 37, 28 |
+| de_nuke | 52.8 +- 1.7 | 67.9 +- 3.4 | 44, 34 |
+| de_train | 56.0 +- 2.4 | 74.3 +- 3.2 | 47, 35 |
+| `likely place, off as it opens`, de_dust2 | 25.6 +- 2.1 | 17.7 +- 3.1 | |
+| de_inferno | 17.6 +- 0.6 | 14.8 +- 2.0 | |
+| de_nuke | 31.4 +- 1.7 | 20.4 +- 1.7 | |
+| de_train | 27.2 +- 1.9 | 19.0 +- 1.7 | |
+| `backing into unchecked places`, de_dust2 | 3.8 +- 0.4 | 3.3 +- 0.8 | |
+| de_inferno | 2.2 +- 0.3 | 1.7 +- 0.3 | |
+| de_nuke | 2.3 +- 0.3 | 1.2 +- 0.2 | |
+| de_train | 1.7 +- 0.3 | 1.2 +- 0.3 | |
+
+This made it, with the recordings listed as `pro` and an empty `public` in a list like
+`people.json`:
+
+```sh
+build/demo2snap/demo2snap --play library/snaps/<sha1>.bbsnap maps/ held-out/<sha1>.bbplay   # for each
+python3 tools/botbrain_tells.py --people held-out/people.json --maps maps/ --presence presence/ --by-map \
+    --json held-out.json ~/BotBrainData/measure/rates-20
+```
+
+On each map two to eleven recordings have too few places for the first two rows. Several come
+from one match; counted by match, no figure moves by more than 1.1 and no error grows by more than
+0.1. 38 are by people who also have a recording in the list, from other matches; without them
+the first row moves by at most 1.1 points.
+
+What this shows:
+
+- These two bots check fewer likely places than professionals on all four maps: 7 to 8 points fewer on
+  de_dust2 and de_inferno, 15 to 18 on de_nuke and de_train. An earlier one, with the lookout rule on, checked
+  more: 74.0, 73.7, 67.0 and 61.9 in 7 games a map, which on de_dust2 and de_nuke is not shown to differ from
+  professionals. The policy of calm-20 with the rule on had 75.7, 72.7, 64.4 and 64.8; its server module and
+  other settings differ too, so this does not show that the rule is the cause. As such a place opens it is
+  also farther from their crosshair, by 3 to 11 degrees.
+- Backing into unchecked places is commoner than among professionals on de_nuke, about twice,
+  and on de_inferno, by a third to three quarters. On de_dust2 and de_train it depends on
+  the threat map: a difference shows on de_dust2 only with the map made from the training recordings alone
+  (below), on de_train only with the game's.
+- Why bots check less is not known. In replays along people's ways a stronger pull toward likely
+  places raised the share by 3 to 5 points (standard errors 0.9 to 1.2; 39 public and 56 professional
+  recordings), in an earlier run by -1 to 5, with or without a memory of what was looked at, so
+  nothing shows that a missing memory is the cause. Nor is it known how much the lookout
+  rule did: six games of 8 minutes that differ in it alone gave 73.2 with it (two games) and
+  70.6 without (four) on de_dust2 and de_inferno, while two games of one setting on one map were
+  up to 7 apart.
+
+Limits: play records name no team, so it is taken from the spawn point nearest to where
+a life begins, and a life that begins farther than 400 units from all of them is left out.
+They hold neither teammates nor what these call out, so a place a teammate watches counts
+as well. The game's threat maps were made from recordings that include those of the people compared
+with, also the held-out ones. With threat maps made from the training recordings alone the gap
+to the held-out professionals stays: 8.5, 10.0, 17.7 and 18.1 points in the order of
+the table. A recording with fewer than 30 such places shows none of the first two rows.
+
+Maps without the files are named below the table. Files that the game would refuse are an
+error: tables of the wrong size, with values that cannot be, or made for another version of the
+`.bsp` or another mesh, and maps and meshes that are damaged. 28 games and the 74
+people of their maps take 23 s; nothing is written but what `--json` asks for.
+
 #### How bots get through doors
 
 `tools/botbrain_doors.py` counts how much players hold each other up at openings, in the play
