@@ -1329,6 +1329,7 @@ static float CL_LerpPoint()
 	{
 		dt = (float)( cl.time - cl.oldtime );
 		cl.time = cl.mtime[0];
+		CL_DropClockHistory();
 		if ( cls.demoplayback )
 			cl.oldtime = cl.mtime[0] - dt;
 		return 1.0f;

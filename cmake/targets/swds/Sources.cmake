@@ -20,6 +20,8 @@ target_sources(swds PRIVATE
   "${CSE_SDK_DIR}/engine/chase.cpp"
   "${CSE_SDK_DIR}/engine/CircularBuffer.cpp"
   "${CSE_SDK_DIR}/engine/cl_demo.cpp"
+  "${CSE_SDK_DIR}/engine/cl_clock.cpp"
+  "${CSE_SDK_DIR}/engine/client_clock_policy.h"
   "${CSE_SDK_DIR}/engine/cl_draw.cpp"
   "${CSE_SDK_DIR}/engine/cl_ents.cpp"
   "${CSE_SDK_DIR}/engine/cl_extrap.cpp"

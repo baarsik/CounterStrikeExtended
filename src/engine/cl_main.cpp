@@ -397,6 +397,7 @@ void CL_ClearClientState()
 
 	CL_ClearCaches();
     CL_ResetInterpolationSmoothing();
+    CL_ResetClock();
 
 	Q_memset( &cl, 0, sizeof( cl ) );
 
@@ -1373,8 +1374,7 @@ void CL_ReadPackets()
 	if ( cls.state == ca_dedicated )
 		return;
 
-	cl.oldtime = cl.time;
-	cl.time += host_frametime;
+	CL_AdvanceClock();
 
 	nMessages = 0;
 	while ( CL_GetMessage() )
@@ -1455,6 +1455,8 @@ void CL_ReadPackets()
 			CL_ProcessFile( TRUE, cls.netchan.incomingfilename );
 		}
 	}
+
+	CL_FinishClockFrame();
 
 	// check timeout
 	if ( cls.state >= ca_connected && !cls.demoplayback && realtime - cls.netchan.last_received > cl_timeout.value )
@@ -2062,6 +2064,7 @@ void CL_Init()
 	Net_APIInit();
 	CL_InitTEnts();
 	CL_InitExtrap();
+	CL_InitClock();
 	TextMessageInit();
 	Sequence_Init();
 

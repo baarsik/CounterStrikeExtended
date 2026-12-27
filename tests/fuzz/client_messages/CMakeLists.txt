@@ -10,7 +10,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${s
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${engine}" "${CMAKE_CURRENT_BINARY_DIR}"
     COMMAND_ERROR_IS_FATAL ANY)
 
-set(production cl_parse cl_parsefn cl_ents cl_tent r_part r_efx delta common com_custom info cl_extrap tmessage
+set(production cl_parse cl_parsefn cl_clock cl_ents cl_tent r_part r_efx delta common com_custom info cl_extrap tmessage
     unicode_strtools mathlib)
 list(TRANSFORM production PREPEND "${engine}/")
 list(TRANSFORM production APPEND ".cpp")

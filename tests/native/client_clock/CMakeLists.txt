@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.25)
+project(CseClientClockTests LANGUAGES CXX)
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+enable_testing()
+
+add_executable(client_clock_policy_tests policy_tests.cpp)
+target_compile_features(client_clock_policy_tests PRIVATE cxx_std_17)
+target_include_directories(client_clock_policy_tests PRIVATE "${CSE_ROOT}/src/engine")
+if(MSVC)
+  target_compile_options(client_clock_policy_tests PRIVATE /W4 /WX /EHsc)
+else()
+  target_compile_options(client_clock_policy_tests PRIVATE -Wall -Wextra -Werror)
+endif()
+foreach(case first-packet reset constant converge outlier newest-only hold resync limits frame-rate expiry full-ring
+    drop-history bad-input statistics network-simulation)
+  add_test(NAME client-clock-${case} COMMAND client_clock_policy_tests ${case})
+endforeach()

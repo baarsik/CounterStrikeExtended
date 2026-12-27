@@ -226,6 +226,10 @@ void Connect(unsigned options) {
     }
     cls.spectator = (options & Spectator) != 0;
     cls.demoplayback = (options & DemoPlayback) != 0;
+    // Chooses between the smooth and the classic clock for this input.
+    host_frametime = FrameSeconds;
+    CL_ResetClock();
+    CL_AdvanceClock();
 }
 
 void WriteCommand() {
@@ -249,6 +253,7 @@ void WriteCommand() {
 }
 
 void RunFrame() {
+    CL_FinishClockFrame();
     if (cls.state == ca_active && cl.worldmodel) {
         CL_SetUpPlayerPrediction(FALSE, FALSE);
         CL_SetSolidPlayers(cl.playernum);
@@ -263,8 +268,7 @@ void RunFrame() {
     CL_AdjustClock();
     ++host_framecount;
     realtime += FrameSeconds;
-    cl.oldtime = cl.time;
-    cl.time += FrameSeconds;
+    CL_AdvanceClock();
 }
 }
 

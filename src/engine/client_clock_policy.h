@@ -1,0 +1,266 @@
+#pragma once
+
+// Pure policy for cl.time in multiplayer, used by cl_clock.cpp when cl_smoothclock is on.
+//
+// The clock follows the server time that arrives with each packet. Packets arrive unevenly, so the clock does not
+// follow single packets: it runs a little faster or slower until the median difference of the recent packets is gone.
+// It therefore never stops or runs backwards, except in a resync after a difference no speed change should bridge.
+//
+// An offset is the clock minus the server time of a packet, taken when the packet is read. A positive offset means that
+// the clock is ahead.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+namespace cse {
+namespace clientclock {
+
+// Offsets of this many seconds count. A longer window is smoother but follows a change in latency later.
+constexpr double kWindowSeconds = 0.15;
+// Older offsets stay until this many are left, as a median needs three to reject an outlier.
+constexpr std::size_t kFewestSamples = 3;
+// After a gap this long the old offsets say nothing about the connection.
+constexpr double kOldestSampleSeconds = 0.5;
+// The offset shrinks to 1/e in this many seconds.
+constexpr double kCorrectionTimeConstant = 0.1;
+// The clock runs at most this much faster or slower than real time.
+constexpr double kMaximumCorrectionShare = 0.3;
+// A larger difference is a new situation, such as a server that stalled, and sets the clock at once.
+constexpr double kResyncSeconds = 0.1;
+// One sample per frame with a packet. Servers send at most about 100 packets per second.
+constexpr std::size_t kSampleCapacity = 64;
+
+class Clock {
+public:
+    // Forgets everything. The next packet sets the clock.
+    void Reset() {
+        *this = Clock{};
+    }
+
+    // Forgets the samples, for a clock that something else has just set to the server time.
+    void DropHistory() {
+        m_count = 0;
+        m_hasPacket = false;
+        m_speed = 0.0;
+    }
+
+    // The seconds to add to the clock for a frame. Call it before the frame's packets are read.
+    double Advance(double frameSeconds) {
+        m_hasPacket = false;
+        m_speed = 0.0;
+        if (!(frameSeconds > 0.0) || !std::isfinite(frameSeconds)) {
+            return frameSeconds;
+        }
+        m_now += frameSeconds;
+        Expire();
+        if (m_count == 0) {
+            return frameSeconds;
+        }
+
+        // The exponential form gives the same speed at any frame rate and cannot overshoot in a long frame.
+        const double limit = kMaximumCorrectionShare * frameSeconds;
+        const double wanted = -Offset() * (1.0 - std::exp(-frameSeconds / kCorrectionTimeConstant));
+        const double correction = (std::max)(-limit, (std::min)(limit, wanted));
+        // The stored offsets were measured against the clock before this correction.
+        for (std::size_t index = 0; index < m_count; ++index) {
+            At(index).offset += correction;
+        }
+        m_speed = correction / frameSeconds;
+        return frameSeconds + correction;
+    }
+
+    // Records a packet. True when the caller has to set the clock to the packet's server time now, because this is the
+    // first packet after a reset or the clock is unusable.
+    bool Packet(double clockTime, double serverTime) {
+        if (!std::isfinite(serverTime)) {
+            return false;
+        }
+        if (!m_synced || !std::isfinite(clockTime)) {
+            DropHistory();
+            m_synced = true;
+            m_hasPacket = true;
+            m_packetOffset = 0.0;
+            return true;
+        }
+        // Only the newest packet of a frame counts. The others waited longer, for the frame or on the network.
+        m_hasPacket = true;
+        m_packetOffset = clockTime - serverTime;
+        return false;
+    }
+
+    // Call it after the frame's packets. True when the caller has to set the clock to the newest server time.
+    bool Finish() {
+        if (!m_hasPacket) {
+            return false;
+        }
+        if (std::fabs(m_packetOffset) > kResyncSeconds) {
+            DropHistory();
+            return true;
+        }
+        m_hasPacket = false;
+        if (m_count == kSampleCapacity) {
+            RemoveOldest();
+        }
+        At(m_count) = Sample{m_now, m_packetOffset};
+        ++m_count;
+        return false;
+    }
+
+    // The median offset in seconds, or zero without samples.
+    double Offset() const {
+        if (m_count == 0) {
+            return 0.0;
+        }
+        std::array<double, kSampleCapacity> offsets{};
+        for (std::size_t index = 0; index < m_count; ++index) {
+            offsets[index] = m_samples[(m_first + index) % kSampleCapacity].offset;
+        }
+        std::sort(offsets.begin(), offsets.begin() + static_cast<std::ptrdiff_t>(m_count));
+        const std::size_t upper = m_count / 2;
+        if (m_count % 2 == 1) {
+            return offsets[upper];
+        }
+        return 0.5 * (offsets[upper - 1] + offsets[upper]);
+    }
+
+    // The last correction as a share of the frame time; 0.01 is a clock that runs 1% fast.
+    double Speed() const {
+        return m_speed;
+    }
+
+    std::size_t SampleCount() const {
+        return m_count;
+    }
+
+private:
+    struct Sample {
+        double time = 0.0;
+        double offset = 0.0;
+    };
+
+    Sample& At(std::size_t index) {
+        return m_samples[(m_first + index) % kSampleCapacity];
+    }
+
+    void RemoveOldest() {
+        m_first = (m_first + 1) % kSampleCapacity;
+        --m_count;
+    }
+
+    void Expire() {
+        while (m_count > 0) {
+            const double age = m_now - At(0).time;
+            const bool outsideWindow = age > kWindowSeconds && m_count > kFewestSamples;
+            if (age <= kOldestSampleSeconds && !outsideWindow) {
+                break;
+            }
+            RemoveOldest();
+        }
+    }
+
+    std::array<Sample, kSampleCapacity> m_samples{};
+    std::size_t m_first = 0;
+    std::size_t m_count = 0;
+    // Sum of the frame times since the reset.
+    double m_now = 0.0;
+    double m_speed = 0.0;
+    double m_packetOffset = 0.0;
+    bool m_hasPacket = false;
+    bool m_synced = false;
+};
+
+// What cl_clockstats prints. A step is how far the clock moved between two frames beyond the frame time.
+class Statistics {
+public:
+    static constexpr double kLargeStepSeconds = 0.001;
+
+    void Clear() {
+        *this = Statistics{};
+    }
+
+    // The next frame has no earlier one to compare with, as after a new connection.
+    void Restart() {
+        m_hasLast = false;
+    }
+
+    void AddFrame(double clockTime, double frameSeconds, double serverTime) {
+        if (m_hasLast) {
+            const double step = clockTime - m_lastTime - frameSeconds;
+            ++m_frames;
+            m_seconds += frameSeconds;
+            m_stepSquares += step * step;
+            m_largestStep = (std::max)(m_largestStep, std::fabs(step));
+            if (std::fabs(step) > kLargeStepSeconds) {
+                ++m_largeSteps;
+            }
+            if (clockTime < m_lastTime) {
+                ++m_backwardFrames;
+            }
+            const double offset = clockTime - serverTime;
+            const double change = offset - m_offsetMean;
+            m_offsetMean += change / static_cast<double>(m_frames);
+            m_offsetSquares += change * (offset - m_offsetMean);
+        }
+        m_hasLast = true;
+        m_lastTime = clockTime;
+    }
+
+    void AddResync() {
+        ++m_resyncs;
+    }
+
+    std::uint64_t Frames() const {
+        return m_frames;
+    }
+
+    double Seconds() const {
+        return m_seconds;
+    }
+
+    double StepRms() const {
+        return m_frames == 0 ? 0.0 : std::sqrt(m_stepSquares / static_cast<double>(m_frames));
+    }
+
+    double LargestStep() const {
+        return m_largestStep;
+    }
+
+    std::uint64_t LargeSteps() const {
+        return m_largeSteps;
+    }
+
+    std::uint64_t BackwardFrames() const {
+        return m_backwardFrames;
+    }
+
+    std::uint64_t Resyncs() const {
+        return m_resyncs;
+    }
+
+    double OffsetMean() const {
+        return m_offsetMean;
+    }
+
+    double OffsetDeviation() const {
+        return m_frames == 0 ? 0.0 : std::sqrt(m_offsetSquares / static_cast<double>(m_frames));
+    }
+
+private:
+    bool m_hasLast = false;
+    double m_lastTime = 0.0;
+    std::uint64_t m_frames = 0;
+    double m_seconds = 0.0;
+    double m_stepSquares = 0.0;
+    double m_largestStep = 0.0;
+    std::uint64_t m_largeSteps = 0;
+    std::uint64_t m_backwardFrames = 0;
+    std::uint64_t m_resyncs = 0;
+    double m_offsetMean = 0.0;
+    double m_offsetSquares = 0.0;
+};
+
+} // namespace clientclock
+} // namespace cse
