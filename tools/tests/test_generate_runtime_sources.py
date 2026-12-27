@@ -15,7 +15,12 @@ class GenerateRuntimeSourcesTests(unittest.TestCase):
     def copy_cmake(self, directory):
         root = Path(directory).resolve()
         shutil.copytree(ROOT / 'cmake', root / 'cmake')
-        (root / 'src').symlink_to(ROOT / 'src', target_is_directory=True)
+        if sys.platform == 'win32':
+            # Unlike a symbolic link, a junction needs no extra right.
+            import _winapi
+            _winapi.CreateJunction(str(ROOT / 'src'), str(root / 'src'))
+        else:
+            (root / 'src').symlink_to(ROOT / 'src', target_is_directory=True)
         return root
 
     def test_callback_membership_matches_both_half_life_configurations(self):

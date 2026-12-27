@@ -14,7 +14,7 @@ OWNERS = ('hw_engine', 'swds', 'gameui', 'cs_client', 'hltv_proxy')
 
 class SteamCMakeTests(unittest.TestCase):
     def test_consumers_share_one_service_source_and_link_a_provider(self):
-        expected = str(ROOT / 'src/common/steam_service.cpp')
+        expected = (ROOT / 'src/common/steam_service.cpp').as_posix()
         for target in OWNERS:
             for configuration in ('Release', 'Debug'):
                 for target_os, architecture in (('windows', 'x64'), ('macos', 'arm64')):

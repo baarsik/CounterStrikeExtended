@@ -27,7 +27,8 @@ class NativeRuntimePolicyTests(unittest.TestCase):
                         selected = [item for item in native['sources']
                                     if item['language'] == 'CXX' and item['path'].endswith('/BaseSystemModule.cpp')]
                         self.assertEqual(len(selected), 1)
-                        self.assertEqual(selected[0]['path'], str(ROOT / 'src/common/native/BaseSystemModule.cpp'))
+                        self.assertEqual(selected[0]['path'],
+                                         (ROOT / 'src/common/native/BaseSystemModule.cpp').as_posix())
                         flags = selected[0]['compile_options']
                         if target_os == 'windows':
                             semantic = lambda options: [flag for flag in options
@@ -68,7 +69,7 @@ class NativeRuntimePolicyTests(unittest.TestCase):
                 flags = source['compile_options']
                 forced = flags.index('-include')
                 header = flags[forced + 1]
-                self.assertEqual(header, str(ROOT / 'src/public/cse_posix_crt.h'))
+                self.assertEqual(header, (ROOT / 'src/public/cse_posix_crt.h').as_posix())
                 # Compile and execute a minimal consumer with the actual selected
                 # boundary, independently of external game/link dependencies.
                 (root / 'CMakeLists.txt').write_text(
@@ -102,6 +103,7 @@ class NativeRuntimePolicyTests(unittest.TestCase):
                        and (f'$<$<CONFIG:{config}>:' in line or '$<' not in line)]
             self.assertEqual(len(exports), 1, 'VGUI empty-string DATA ordinal must survive native export selection')
 
+    @unittest.skipIf(sys.platform == 'win32', 'MSVC has no such flag')
     def test_apple_runtime_keeps_inline_registries_local_to_their_module(self):
         helpers = (ROOT / 'cmake/RuntimeTargets.cmake').read_text()
         body = re.search(r'function\(cse_add_runtime\b.*?endfunction\(\)', helpers, re.S)[0]

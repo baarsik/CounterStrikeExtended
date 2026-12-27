@@ -73,13 +73,23 @@ void ImageEviction(const fs::path& root) {
     }
     const auto link = ImagePath(scope, Pixel(kImagesPerEndpoint + 1));
     fs::remove(ImagePath(scope, Pixel(kImagesPerEndpoint - 1)));
-    fs::create_symlink(target, link);
+    std::error_code linkError;
+    fs::create_symlink(target, link, linkError);
+#if defined(_WIN32)
+    if (linkError) {
+        // Windows allows links only with an extra right. A folder is no image either, so it is not evicted.
+        fs::create_directory(link);
+    }
+#else
+    assert(!linkError);
+#endif
     cache.Store(kKind, Hash(Pixel(kImagesPerEndpoint)), nonce, Pixel(kImagesPerEndpoint));
     assert(Cached(cache, Pixel(kImagesPerEndpoint), nonce));
     assert(Cached(cache, Pixel(0), nonce));
     assert(!Cached(cache, Pixel(1), nonce));
     assert(Cached(cache, Pixel(2), nonce));
-    assert(fs::is_symlink(fs::symlink_status(link)) && fs::is_regular_file(target));
+    assert(linkError ? fs::is_directory(link) : fs::is_symlink(fs::symlink_status(link)));
+    assert(fs::is_regular_file(target));
     std::size_t entries = 0;
     for (const auto& entry : fs::directory_iterator(scope)) {
         static_cast<void>(entry);

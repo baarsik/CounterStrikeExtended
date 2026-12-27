@@ -16,6 +16,7 @@ MACHO = bytes.fromhex('cffaedfe0c000001')
 KNOWN = {hashlib.sha256(contents).digest() for contents in (b'staged', MACHO)}
 
 
+@unittest.skipIf(sys.platform == 'win32', 'the macOS app is packaged on a Mac')
 class PackageMacosTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

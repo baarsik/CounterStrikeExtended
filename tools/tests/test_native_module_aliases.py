@@ -23,7 +23,7 @@ class NativeModuleAliasesTests(unittest.TestCase):
                                    else 'add_library(fixture SHARED stub.cpp)')
                     (root / 'CMakeLists.txt').write_text(
                         'cmake_minimum_required(VERSION 3.25)\nproject(AliasPolicy CXX)\nset(WIN32 FALSE)\n'
-                        f'include("{ROOT}/cmake/RuntimeTargets.cmake")\n{declaration}\n'
+                        f'include("{ROOT.as_posix()}/cmake/RuntimeTargets.cmake")\n{declaration}\n'
                         f'cse_native_module_alias(fixture [[{alias}]])\n')
                     result = subprocess.run(['cmake', '-S', str(root), '-B', str(root / label), '-G', 'Ninja'],
                                             capture_output=True, text=True)

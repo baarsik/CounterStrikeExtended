@@ -46,20 +46,20 @@ class CMakeInventoryTests(unittest.TestCase):
                                         ('linux', 'x64')):
             with self.subTest(target_os=target_os, architecture=architecture):
                 data = query_target(ROOT, 'cs_server', target_os=target_os, architecture=architecture)
-                self.assertEqual(data['source_overlay']['root'], str(upstream))
-                self.assertEqual(data['source_overlay']['patch'], str(integration / 'cse.patch'))
+                self.assertEqual(data['source_overlay']['root'], upstream.as_posix())
+                self.assertEqual(data['source_overlay']['patch'], (integration / 'cse.patch').as_posix())
                 self.assertEqual(data['source_overlay']['revision'], '856e0d2361cf1f07bc004ad1c7f9aa3871030d33')
                 compiled = {Path(item['path']): item for item in data['sources'] if item['language'] == 'CXX'}
                 cbase = upstream / 'regamedll/dlls/cbase.cpp'
                 self.assertIn(cbase, compiled)
-                self.assertIn(str(cbase.parent), compiled[cbase]['include_directories'])
+                self.assertIn(cbase.parent.as_posix(), compiled[cbase]['include_directories'])
                 self.assertEqual(compiled[cbase].get('generated'),
-                                 {'source': str(cbase), 'registration': 'dlls_cbase'})
-                self.assertIn({'source': str(upstream / 'dist/delta.lst'), 'destination': 'cstrike/delta.lst'},
-                              data['runtime_resources'])
+                                 {'source': cbase.as_posix(), 'registration': 'dlls_cbase'})
+                self.assertIn({'source': (upstream / 'dist/delta.lst').as_posix(),
+                               'destination': 'cstrike/delta.lst'}, data['runtime_resources'])
                 airbox = upstream / 'regamedll/dlls/addons/item_airbox.cpp'
                 self.assertEqual(compiled[airbox].get('generated'),
-                                 {'source': str(airbox), 'registration': 'dlls_addons_item_airbox'})
+                                 {'source': airbox.as_posix(), 'registration': 'dlls_addons_item_airbox'})
                 self.assertIn(integration / 'game_module_entry.cpp', compiled)
                 self.assertEqual(len(compiled), sum(item['language'] == 'CXX' for item in data['sources']))
                 self.assertTrue(all(path.is_file() for path in compiled))
@@ -68,11 +68,11 @@ class CMakeInventoryTests(unittest.TestCase):
                     self.assertEqual(len(definitions), 1)
                     definition = definitions[0]['generated']
                     self.assertEqual(definition['overlay_path'], 'regamedll/cse-exports.def')
-                    self.assertEqual(definition['source'], str(ROOT / 'cmake/exports/cs_server.def'))
+                    self.assertEqual(definition['source'], (ROOT / 'cmake/exports/cs_server.def').as_posix())
                     dialog = upstream / 'regamedll/public/tier0/assert_dialog.rc'
                     resource = next(item for item in data['sources'] if item['language'] == 'RC')
-                    self.assertEqual(resource['path'], str(dialog))
-                    self.assertIn(str(dialog.parent), resource['include_directories'])
+                    self.assertEqual(resource['path'], dialog.as_posix())
+                    self.assertIn(dialog.parent.as_posix(), resource['include_directories'])
                 else:
                     self.assertFalse(definitions)
 
@@ -110,7 +110,7 @@ class CMakeInventoryTests(unittest.TestCase):
             self.assertEqual({item['generated']['section'] for item in generated}, expected)
             for source in generated:
                 self.assertEqual(source['language'], 'CXX')
-                self.assertEqual(source['generated']['source'], str(ROOT / 'src/a3dapi/A3dGeom.cpp'))
+                self.assertEqual(source['generated']['source'], (ROOT / 'src/a3dapi/A3dGeom.cpp').as_posix())
                 self.assertTrue(Path(source['generated']['source']).is_file())
 
     def test_windows_recipes_exclude_host_compiler_default_flags(self):
@@ -124,8 +124,8 @@ class CMakeInventoryTests(unittest.TestCase):
         for configuration in ('Debug', 'Release'):
             data = query_target(ROOT, 'a3dapi', configuration)
             resource = next(item for item in data['sources'] if item['language'] == 'RC')
-            self.assertEqual(resource['path'], str(ROOT / 'src/a3dapi/a3dapi.rc'))
-            self.assertIn(str(ROOT / 'src/a3dapi'), resource['include_directories'])
+            self.assertEqual(resource['path'], (ROOT / 'src/a3dapi/a3dapi.rc').as_posix())
+            self.assertIn((ROOT / 'src/a3dapi').as_posix(), resource['include_directories'])
             self.assertIn('WIN32', resource['compile_definitions'])
             self.assertIn('_WINDOWS', resource['compile_definitions'])
             self.assertIn('_DEBUG' if configuration == 'Debug' else 'NDEBUG', resource['compile_definitions'])

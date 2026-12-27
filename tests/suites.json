@@ -57,7 +57,7 @@
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
     },
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/a3d_live": {
@@ -68,7 +68,7 @@
       "A3D_MODULE": "{runtime}/a3dapi.dylib"
     },
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/a3d_notifications": {
@@ -76,7 +76,7 @@
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
     },
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/a3d_output": {
@@ -84,7 +84,7 @@
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
     },
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/a3d_resources": {
@@ -92,7 +92,7 @@
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
     },
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/a3d_spatial": {
@@ -100,7 +100,7 @@
       "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
     },
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/audio_module_lifecycle": {
@@ -1361,7 +1361,7 @@
   },
   "native/software_lifetime": {
     "windows": {
-      "exclude": "Reads compile settings of the Mac build, which CMake cannot produce on Windows."
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
     }
   },
   "native/steam_server": {
@@ -1954,6 +1954,11 @@
       "CSE_WIDE_BUILD_HELPER": "ON"
     },
     "build_only": "Checks at compile time."
+  },
+  "native/wide_format_callers": {
+    "windows": {
+      "exclude": "Tests only code for macOS and Linux."
+    }
   },
   "native/windows_app": {
     "macos": {
