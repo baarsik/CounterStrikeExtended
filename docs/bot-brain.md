@@ -1234,6 +1234,16 @@ The adapter keeps some of ZBot's judgement over the policy:
   of the deployed policy; the games ran 17 rounds in 20 minutes rather
   than 19.
 
+  The rule took a bot's keys about 30 times a minute, half of the times for less
+  than a tenth of a second, and gave them back, so bots seemed to change their minds.
+  In four games of 8 minutes each on de_dust2 and de_inferno in December 2026, bots
+  went from forward to back, or the other way, 11 times a minute with it and 8
+  without, professionals 7 and public players 4. Without it they moved at 145 units
+  a second away from enemies rather than 160, players at 127 to 157. A form that took
+  the keys only after half a second off the way and then kept them for a second did not
+  help: 10. So `bot_brain_hurry` is 0 by default; `1` brings the rule back. Bots after
+  the hostages on a map without threats hurry either way.
+
 `bot_brain_temperature` (default `1`) divides the model's view rate,
 movement key and walk logits before every draw; buttons are always drawn as
 the model learned, since a lower temperature made bots stop firing and
@@ -1257,6 +1267,24 @@ often again; at `0.6` they turned in 45% and changed keys 0.13 times a
 decision against players' 0.10, and a classifier told them from players
 least well. At `0.4` they stood still too long. Changing it restarts every
 bot's brain.
+
+`bot_brain_odds_off` (default `0`) leaves out rules on a learned bot's odds, to see
+what one does or for a policy that learned to do without it. It is the sum of:
+
+| Value | Rule left out |
+|---|---|
+| 1 | turning away from walls sooner and pressing forward at them less |
+| 2 | opening fire less while the crosshair is off the enemy |
+| 4 | letting go of forward less on the way to a goal |
+| 8 | moving the pitch less with no enemy about |
+| 16 | looking where enemies show up |
+| 32 | turning onto an enemy in sight |
+| 64 | turning to where an enemy just lost from sight should be |
+| 128 | looking at the corner a known enemy would come round |
+| 256 | firing through a wall at an enemy just lost |
+| 512 | not turning round and round |
+
+Changing it restarts every bot's brain. The server's log notes it in its settings.
 
 `bot_brain_pace` (default `1`) is the share of six seconds of running that a
 learned bot's goal leads it along ZBot's path. Players cover less than half
@@ -1475,6 +1503,11 @@ Each folder of games is a column beside the professional and the public players
 of the same maps, with the range that eight in ten people lie in. A few people
 turn their view restlessly all the time, so their mean of `view bursts` is far
 above most of them: look at the range as well.
+
+`forward to back` counts going from pressing forward to pressing back, or the other
+way round, within 0.3 s: a bot that changes its mind, or whose keys two rules pull
+at. `speed, no enemy` stands beside it because a bot that hesitates less by standing
+more is no better.
 
 ### Watching bots and players
 

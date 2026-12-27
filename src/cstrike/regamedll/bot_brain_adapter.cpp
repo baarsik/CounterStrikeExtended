@@ -129,8 +129,13 @@ cvar_t cv_bot_brain_nav = { g_botBrainNavCVarName, g_botBrainNavCVarDefault, 0, 
 char g_botBrainLookoutCVarName[] = "bot_brain_lookout";
 char g_botBrainLookoutCVarDefault[] = "0";
 cvar_t cv_bot_brain_lookout = { g_botBrainLookoutCVarName, g_botBrainLookoutCVarDefault, 0, 0.0f, nullptr };
+// Whether learned bots run through quiet parts of the map along their route when
+// their own keys do not. That took their keys 30 times a minute for a tenth of a
+// second each: on de_dust2 and de_inferno bots turned from forward to back 11 times
+// a minute with it and 8 without (players 4 to 7), at 160 and 145 units a second
+// (players 127 to 157). Bots after the hostages on a map without threats always do.
 char g_botBrainHurryCVarName[] = "bot_brain_hurry";
-char g_botBrainHurryCVarDefault[] = "1";
+char g_botBrainHurryCVarDefault[] = "0";
 cvar_t cv_bot_brain_hurry = { g_botBrainHurryCVarName, g_botBrainHurryCVarDefault, 0, 0.0f, nullptr };
 
 // Whether learned bots buy whatever ZBot does; 0 keeps them to the weapons the
@@ -225,10 +230,6 @@ struct BrainSlot {
     // stalledSince.
     bool stalled = false;
     float stalledSince = 0.0f;
-    // For bot_brain_hurry 2: since when the policy's keys have not taken the hurrying
-    // bot along its way, or -1, and until when its way has its keys.
-    float strayingSince = -1.0f;
-    float ledUntil = 0.0f;
     // How far the bot still has to go along its way to the end of ZBot's
     // path, while ZBot has one.
     float pathEndDistance = -1.0f;
@@ -1834,7 +1835,7 @@ bool Hurries(const BrainSlot &slot, const CCSBot *bot) {
     // First sightings per minute at or above which a place is not quiet:
     // on de_dust2, a fifth of the ground bots travel, its chokes and sites.
     constexpr float QuietRate = 8.0f;
-    if (cv_bot_brain_hurry.value == 0.0f || g_world == nullptr || CSGameRules()->IsFreezePeriod() || bot->IsAttacking()
+    if (g_world == nullptr || CSGameRules()->IsFreezePeriod() || bot->IsAttacking()
         || bot->GetTimeSinceLastSawEnemy() < QuietSeconds || slot.pathEndDistance < FarDistance || !slot.hasGoal
         || (slot.routeResult.flags & (BB_ROUTE_WAIT | BB_ROUTE_RIDE)) != 0) {
         return false;
@@ -1847,26 +1848,10 @@ bool Hurries(const BrainSlot &slot, const CCSBot *bot) {
         return slot.errand != BB_HOSTAGE_ROLE_NONE;
     }
 
-    return here < QuietRate && ahead < QuietRate;
+    return cv_bot_brain_hurry.value != 0.0f && here < QuietRate && ahead < QuietRate;
 }
 
 void Reward(CBasePlayer *player, float reward);
-
-// Whether the bot has a way and its keys take it nowhere, or more than 45 degrees off that way.
-bool StraysFromWay(const BrainSlot &slot, const usercmd_t &cmd) {
-    constexpr float OffRouteDegrees = 45.0f;
-    constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
-    if ((slot.routeResult.flags & BB_ROUTE_PATH) == 0) {
-        return false;
-    }
-
-    if (cmd.forwardmove == 0.0f && cmd.sidemove == 0.0f) {
-        return true;
-    }
-
-    const float keysYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
-    return std::fabs(static_cast<float>(NormalizeAngle(keysYaw - slot.routeResult.path_yaw))) > OffRouteDegrees;
-}
 
 // A hurrying bot moves along its route when the policy presses no key or
 // moves it more than 45 degrees off the route's way: even hurrying, bots
@@ -1880,38 +1865,13 @@ bool StraysFromWay(const BrainSlot &slot, const usercmd_t &cmd) {
 // Setting the policy's keys right is not replacing them: a rollout keeps
 // them as the policy's, and charges the bot for each second they had to be
 // set right, so self-play teaches the policy to run its way itself, with
-// its own keys, rather than be run by rule. That took the keys for a tenth of
-// a second 30 times a minute and gave them back, so bots pressed forward, back
-// and forward again: with bot_brain_hurry 2 the way takes them only once they
-// have led elsewhere for a while, then keeps them for longer, and that counts as
-// replacing them. Returns the parts of the command replaced.
-uint32_t RunWhenHurrying(BrainSlot &slot, CCSBot *bot, float now, float seconds, usercmd_t &cmd) {
+// its own keys, rather than be run by rule. Returns the parts of the
+// command replaced.
+uint32_t RunWhenHurrying(const BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cmd) {
     constexpr float CorrectionCostPerSecond = 0.05f;
-    // The value of bot_brain_hurry that waits and holds.
-    constexpr float HurryHeld = 2.0f;
-    constexpr float StraySeconds = 0.5f;
-    constexpr float LeadSeconds = 1.0f;
     const float maxSpeed = bot->pev->maxspeed;
     if (maxSpeed <= 0.0f || !Hurries(slot, bot)) {
-        slot.strayingSince = -1.0f;
-        slot.ledUntil = 0.0f;
         return 0;
-    }
-
-    const bool waits = cv_bot_brain_hurry.value == HurryHeld;
-    if (waits && now >= slot.ledUntil && !StraysFromWay(slot, cmd)) {
-        slot.strayingSince = -1.0f;
-        return 0;
-    }
-
-    if (waits && now >= slot.ledUntil) {
-        slot.strayingSince = slot.strayingSince < 0.0f ? now : slot.strayingSince;
-        if (now - slot.strayingSince < StraySeconds) {
-            return 0;
-        }
-
-        slot.strayingSince = -1.0f;
-        slot.ledUntil = now + LeadSeconds;
     }
 
     uint32_t parts = 0;
@@ -1921,16 +1881,25 @@ uint32_t RunWhenHurrying(BrainSlot &slot, CCSBot *bot, float now, float seconds,
         parts |= BB_PART_MOVE;
     }
 
-    if (!waits && !StraysFromWay(slot, cmd)) {
+    constexpr float OffRouteDegrees = 45.0f;
+    constexpr float RadiansToDegrees = 180.0f / static_cast<float>(M_PI);
+    const float speed = std::sqrt(cmd.forwardmove * cmd.forwardmove + cmd.sidemove * cmd.sidemove);
+    const bool hasPath = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
+    if (hasPath && speed > 0.0f) {
+        const float keysYaw = cmd.viewangles.y + std::atan2(-cmd.sidemove, cmd.forwardmove) * RadiansToDegrees;
+        if (std::fabs(static_cast<float>(NormalizeAngle(keysYaw - slot.routeResult.path_yaw))) > OffRouteDegrees) {
+            MoveToward(slot.routeResult.path_yaw, maxSpeed, cmd);
+            Reward(bot, -CorrectionCostPerSecond * seconds);
+            return parts;
+        }
+    }
+
+    if (speed > 0.0f || !hasPath) {
         return parts;
     }
 
-    if ((slot.routeResult.flags & BB_ROUTE_PATH) != 0) {
-        MoveToward(slot.routeResult.path_yaw, maxSpeed, cmd);
-        Reward(bot, -CorrectionCostPerSecond * seconds);
-        parts |= waits ? BB_PART_MOVE : 0;
-    }
-
+    MoveToward(slot.routeResult.path_yaw, maxSpeed, cmd);
+    Reward(bot, -CorrectionCostPerSecond * seconds);
     return parts;
 }
 
@@ -4083,7 +4052,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
             overruled |= FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
             if (!slot.zbotMoves) {
-                overruled |= RunWhenHurrying(slot, csBot, gpGlobals->time, seconds, cmd);
+                overruled |= RunWhenHurrying(slot, csBot, seconds, cmd);
                 // What it returns also tells of a jump taken away.
                 const bool hurried = cmd.forwardmove != policyForward || cmd.sidemove != policySide;
                 mover = hurried ? BotMover::Hurry : mover;

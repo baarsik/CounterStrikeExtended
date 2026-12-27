@@ -370,6 +370,8 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_senses` | `1` | Smoke and flashes hide enemies from learned bots, as from people and ZBot. With `0` they see through both. See [What a bot sees](docs/bot-brain.md#what-a-bot-sees). |
 | `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
 | `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
+| `bot_brain_odds_off` | `0` | Rules on learned bots' odds to leave out, as a sum. See [ZBot or bbot](docs/bot-brain.md#zbot-or-bbot). |
+| `bot_brain_hurry` | `0` | Run learned bots along their route in quiet parts of the map when their own keys do not. The rule takes and returns their keys so often that they seem to change their minds. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
 | `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
 | `bot_brain_play` | *(empty)* | Path prefix for recording what learned bots do as a spectator would see it, to compare them with people. |
