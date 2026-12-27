@@ -117,6 +117,41 @@ class FineTunerTest(unittest.TestCase):
             numeric = (objective(plus)[0] - objective(minus)[0]) / (2.0 * step)
             self.assertAlmostEqual(analytic[row, column], numeric, places=5)
 
+    def test_the_keys_of_fights_have_a_penalty_of_their_own(self):
+        """The gradient is that of the ordinary KL without these heads in fights and of theirs, each with its weight."""
+        rng = np.random.default_rng(31)
+        records = random_records(rng, 6)
+        offsets, temperature = (records[name].astype(np.float64) for name in ('offsets', 'temperature'))
+        logits = rng.standard_normal((len(records), trainer.OUTPUT_COUNT))
+        reference = rl.Heads(rng.standard_normal(logits.shape), offsets, temperature)
+        held = np.array([True, False, True, False, True, False])
+        weight, key_weight = 0.3, 2.0
+
+        def objective(values):
+            heads = rl.Heads(values, offsets, temperature)
+            rest, keys, gradient = heads.penalty(reference, weight, held, key_weight)
+            return weight * float(rest.sum()) + key_weight * float(keys.sum()), gradient * heads.scale
+
+        rest, keys, _ = rl.Heads(logits, offsets, temperature).penalty(reference, weight, held, key_weight)
+        whole, plain = rl.Heads(logits, offsets, temperature).kl(reference)
+        np.testing.assert_allclose(rest + keys, whole)
+        self.assertEqual(list(keys > 0.0), list(held))
+        _, analytic = objective(logits)
+        step = 1e-6
+        for row in (0, 1):
+            for column in (3, trainer.OUTPUT_FORWARD + 1, trainer.OUTPUT_SIDE + 2, trainer.OUTPUT_WALK,
+                           trainer.OUTPUT_BUTTONS):
+                plus, minus = logits.copy(), logits.copy()
+                plus[row, column] += step
+                minus[row, column] -= step
+                numeric = (objective(plus)[0] - objective(minus)[0]) / (2.0 * step)
+                self.assertAlmostEqual(analytic[row, column], numeric, places=5)
+        # Without fights it is the ordinary one to the bit.
+        rest, keys, gradient = rl.Heads(logits, offsets, temperature).penalty(reference, weight)
+        np.testing.assert_array_equal(rest, whole)
+        np.testing.assert_array_equal(gradient, weight * plain)
+        self.assertFalse(keys.any())
+
     def test_overruled_parts_and_the_second_attack_teach_nothing(self):
         rng = np.random.default_rng(4)
         records = random_records(rng, 3)
@@ -636,6 +671,52 @@ class FineTunerTest(unittest.TestCase):
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     rl.main([*wrong, '--output', str(folder / 'x.bbmodel')])
 
+    def test_a_key_reference_holds_the_keys_of_fights(self):
+        """Half of the play has an enemy in sight: there the keys go to the other policy's, the rest does not follow
+        it, and its weight is no part of the state."""
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            arguments = self.write_iteration(folder)
+            records = rl.read_rollout(folder / 'r.bbroll')
+            fighting = records['episode'] < 3
+            features = records['features']
+            features[:, trainer.PREVIOUS_ACTION_OFFSET + rates.HOLD_ATTACK] = 4.0
+            for column in (0, rates.SLOT_VISIBLE):
+                features[fighting, rl.PLAYER_OFFSET + column] = 1.0
+            records['reward'] = 0.0
+            (folder / 'r.bbroll').write_bytes(rollout_bytes(records))
+            other, standardize = trainer.read_model(folder / 'reference.bbmodel')
+            other.biases[-1][trainer.OUTPUT_FORWARD:trainer.OUTPUT_WALK] = [3.0, 0.0, 0.0, 0.0, 0.0, 3.0]
+            trainer.write_model(folder / 'keys.bbmodel', other, standardize, rl.model_reference())
+            keys = rates.FightKeys(other, standardize, 1.0 / 32.0)
+
+            def chances(name):
+                logits = trainer.read_model(folder / f'{name}.bbmodel')[0].forward(features.astype(np.float32))[-1]
+                return {key: np.exp(rl.log_softmax(logits[:, start:start + 3].astype(np.float64)))
+                        for key, start in rates.KEY_HEADS.items()}
+
+            wanted = {key: np.exp(values) for key, values in keys.logits(features).items()}
+            start = chances('p')
+            arguments += ['--policy-rate', '1e-2', '--epochs', '20', '--clip', '10', '--style-weight', '0']
+            plain = self.run_main(arguments, folder / 'plain.bbmodel')
+            (folder / 's.npz').rename(folder / 'plain.npz')
+            text = self.run_main([*arguments, '--key-reference', str(folder / 'keys.bbmodel'), '--key-seconds',
+                                  str(1.0 / 32.0), '--key-weight', '5'], folder / 'held.bbmodel')
+            self.assertNotIn('keys in fights', plain)
+            self.assertIn('keys in fights', text)
+            held, free = chances('held'), chances('plain')
+            for key in rates.KEYS:
+                before = np.abs(start[key] - wanted[key])
+                after = np.abs(held[key] - wanted[key])
+                self.assertLess(after[fighting].mean(), 0.35 * before[fighting].mean())
+                self.assertLess(after[fighting].mean(), 0.5 * np.abs(free[key] - wanted[key])[fighting].mean())
+            with np.load(folder / 'plain.npz') as first, np.load(folder / 's.npz') as second:
+                self.assertEqual(sorted(first.files), sorted(second.files))
+            for wrong in (['--key-weight', '0'], ['--key-weight', 'nan'], ['--key-seconds', '0'], ['--epochs', '0']):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    rl.main([*arguments, '--rates', str(folder / 'rates.npz'), '--key-reference',
+                             str(folder / 'keys.bbmodel'), *wrong, '--output', str(folder / 'x.bbmodel')])
+
     def test_rates_follow_the_policy_epochs_and_leave_their_kl_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -703,8 +784,9 @@ class FineTunerTest(unittest.TestCase):
             # The four turns make 45 degrees. Rests after them have cells of their own; that of other rests stays empty.
             for state in (rates.TURNING[-1], rates.AFTER[-1]):
                 table.chances['yaw'][np.ravel_multi_index((quiet, state, 0), shape)] = [0.8, 0, 0, 0.1, 0, 0, 0.1]
-            table.chances['forward'][np.ravel_multi_index((quiet, 1, 0, 0), rates.CHANNELS['forward'].shape)] = [
-                0.05, 0.15, 0.8]
+            just_shot = 1  # the button is up, and how long it has been is told as 0
+            table.chances['forward'][np.ravel_multi_index((quiet, 1, 0, 0, just_shot),
+                                                          rates.CHANNELS['forward'].shape)] = [0.05, 0.15, 0.8]
             table.save(folder / 'rates.npz')
 
             records, key = rl.read_rollouts([folder / 'r.bbroll'], log=lambda _: None)

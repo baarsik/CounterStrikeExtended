@@ -14,6 +14,8 @@ also moves how fast the view turns, without which turns grew longer in training.
     python3 tools/botbrain_rates.py table --output rates.npz --group pros 1 demos/train --group public 1 demos/public
     python3 tools/botbrain_rates.py fit --rates rates.npz --policy in.bbmodel --output out.bbmodel \\
         --humans demos/train --ignore-offsets rollouts/
+    python3 tools/botbrain_rates.py fit --rates rates.npz --policy in.bbmodel --key-reference demos.bbmodel \\
+        --output out.bbmodel --humans demos/train -- rollouts/
     python3 tools/botbrain_rates.py merge --rates rates.npz --view a.bbmodel --keys b.bbmodel --output out.bbmodel \\
         --humans demos/train --ignore-offsets rollouts/
     python3 tools/botbrain_rates.py show --rates rates.npz --policy in.bbmodel rollouts/
@@ -36,7 +38,7 @@ import botbrain_train as bt  # noqa: E402
 
 np = bt.np
 
-TABLE_VERSION = 4
+TABLE_VERSION = 5
 DECISIONS_A_SECOND = round(1.0 / bt.DECISION_SECONDS)
 
 # Situations, the last that applies: with an enemy known the wall ahead does not count.
@@ -71,6 +73,16 @@ HOLD_EDGES = (0.1, 0.25, 0.5, 1.0, 2.0, 3.9)
 HOLDS = len(HOLD_EDGES) + 1
 DISTANCE_EDGES = (500.0, 900.0, 1300.0)
 AIM_EDGES = (1.0, 5.0)
+# When the attack key was last down, for the keys: now, up to so many seconds ago, or longer. People who see an enemy
+# leave a stand half as readily while they fire as after it, and self-play came to stand on after a shot where people go
+# again, which the mean over all of them hides. Demos and bots tell it by the same two inputs: attack, and for how long
+# it is down or up. A knife's or a grenade's attack counts as well. In quiet two in five of professionals' decisions up
+# to 3 s after an attack follow one of these, but they then leave a stand as often as after a gun's (3.2 and 3.1 times a
+# second).
+SHOT_EDGES = (0.3, 3.0)
+SHOT_NAMES = ('firing', *(f'up to {edge:g} s' for edge in SHOT_EDGES), 'longer')
+SHOTS = len(SHOT_NAMES)
+SHOOTING, LONG_AGO = 0, SHOTS - 1
 # Who fired less than this ago is firing on: beyond 1300 units, 1 to 5 degrees off, professionals press attack again
 # 1.7 to 2 times a second but open fire 0.5 times.
 AGAIN_SECONDS = 1.0
@@ -147,10 +159,18 @@ SHOWN_ROWS = 200_000
 # Bots' decisions in a batch; people's come on top.
 BATCH = 2048
 MAX_NORM = 1.0
+# One in twelve of the bots' decisions in self-play follows a shot by up to SHOT_EDGES[-1], two in three of those with
+# nobody in sight. They are taken with those in sight, and for the keys those out of sight count as this many. In
+# replays of play that no fit saw, bots stood 25.1 % of the 5 s after a sight before a fit with --key-reference, and
+# 19.6, 19.4, 19.0 and 18.6 % after one with a weight of 1, 2, 4 and 8.
+AFTER_SHOT_WEIGHT = 8.0
 # Bots hold a key in vain in one decision of two hundred, so few that a fit moved those a tenth of the way to people's
 # chances to let go. For the keys each counts as this many.
 VAIN_WEIGHT = 8.0
 FORWARD_ROWS = 16384
+
+# The logarithm of the least chance that a key of another policy's is given.
+LEAST_LOG = -30.0
 
 # A correction is solved to within this log-odds.
 SOLVED = 1e-4
@@ -193,22 +213,27 @@ CHANNELS = {
                       bins(bt.OUTPUT_PITCH, 0, 0), bins(bt.OUTPUT_PITCH, 1, FAST_BIN - 1),
                       bins(bt.OUTPUT_PITCH, FAST_BIN, LAST_BIN)),
                      (len(VIEW_SITUATIONS), 5, 2), 1, (0, 1, 2, 3, 4)),
-    # The last axis is whether a key of the other pair is held: people who see an enemy leave a stand by strafing
+    # The axis of two is whether a key of the other pair is held: people who see an enemy leave a stand by strafing
     # twice as readily with neither held as they change strafes, and bots who were asked for the mean stood longer.
+    # The last one is the last shot.
     'forward': Channel('move', ('back', 'none', 'forward'),
                        tuple(slice(bt.OUTPUT_FORWARD + key, bt.OUTPUT_FORWARD + key + 1) for key in range(3)),
-                       (len(KEY_SITUATIONS), 3, HOLDS, 2), 1, (0, 1, 2)),
+                       (len(KEY_SITUATIONS), 3, HOLDS, 2, SHOTS), 1, (0, 1, 2)),
     'side': Channel('move', ('left', 'none', 'right'),
                     tuple(slice(bt.OUTPUT_SIDE + key, bt.OUTPUT_SIDE + key + 1) for key in range(3)),
-                    (len(KEY_SITUATIONS), 3, HOLDS, 2), 1, (0, 1, 2)),
+                    (len(KEY_SITUATIONS), 3, HOLDS, 2, SHOTS), 1, (0, 1, 2)),
     # The class without outputs stands for the button up. Only with an enemy in sight: elsewhere the library holds
     # nearly all the fire drawn.
     'fire': Channel('fire', ('hold', 'fire'), (None, slice(bt.OUTPUT_BUTTONS + rl.BUTTON_ATTACK,
                                                           bt.OUTPUT_BUTTONS + rl.BUTTON_ATTACK + 1)),
                     (3, len(DISTANCE_EDGES) + 1, len(AIM_EDGES) + 1), 0, (0, 0, 1)),
 }
+KEYS = ('forward', 'side')
+# The outputs of each, and the input that tells which key is held.
+KEY_HEADS = {'forward': bt.OUTPUT_FORWARD, 'side': bt.OUTPUT_SIDE}
+KEY_INPUTS = {'forward': PREVIOUS_FORWARD, 'side': PREVIOUS_SIDE}
 # The table's edges, stored with it: one made with others is refused.
-EDGES = {'hold_edges': HOLD_EDGES, 'distance_edges': DISTANCE_EDGES, 'aim_edges': AIM_EDGES,
+EDGES = {'hold_edges': HOLD_EDGES, 'shot_edges': SHOT_EDGES, 'distance_edges': DISTANCE_EDGES, 'aim_edges': AIM_EDGES,
          'turn_edges': TURN_EDGES, 'last_turn_edges': (*LAST_TURN_EDGES, LAST_TURN_SECONDS),
          'limits': (WALL_UNITS, GONE_SECONDS, STILL_RATE, FAST_RATE, MIN_GAP, MAX_GAP, AGAIN_SECONDS, VAIN_SPEED,
                     VAIN_UNITS, VAIN_SECONDS, FREEZE_SECONDS, FREEZE_SPEED, FREEZE_ROUTE)}
@@ -228,12 +253,14 @@ def cell_states(name):
 class Cells(NamedTuple):
     """Where decisions stand in the table: per channel the cell, -1 for none, and which turn right, or did before the
     rest they are in, so that their yaw classes swap. known tells which followed another decision closely, gap how
-    closely in seconds; how long a decision itself lasted is what the next one says (own_gaps)."""
+    closely in seconds; how long a decision itself lasted is what the next one says (own_gaps). shot is when the last
+    shot was, by SHOT_NAMES."""
     index: dict
     turns_right: object
     known: object
     gap: object
     situation: object
+    shot: object
 
 
 def last_turns(features, episode, time):
@@ -318,10 +345,11 @@ def find_cells(features, last=None):
         return np.digitize(previous[:, column], HOLD_EDGES)
 
     vain = held_in_vain(features, forward - 1, side - 1) & ~sees
+    shot = last_shots(previous)
 
     def keys(own, column, other):
         stuck = vain & (own != 1) & (previous[:, column] >= VAIN_SECONDS)
-        return np.where(stuck, VAIN, situation), own, held(column), (other != 1).astype(np.int64)
+        return np.where(stuck, VAIN, situation), own, held(column), (other != 1).astype(np.int64), shot
 
     # The enemy fought comes first of those in sight.
     first = enemies[np.arange(len(features)), visible.argmax(axis=1)]
@@ -338,7 +366,21 @@ def find_cells(features, last=None):
     counted = {'yaw': known, 'pitch': known, 'forward': walking, 'side': walking, 'fire': known & sees}
     index = {name: np.where(counted[name], np.ravel_multi_index(axes[name], channel.shape), -1)
              for name, channel in CHANNELS.items()}
-    return Cells(index, turns_right, known, gap, situation)
+    return Cells(index, turns_right, known, gap, situation, shot)
+
+
+def last_shots(previous):
+    """When the attack key was last down, by SHOT_NAMES, from the inputs that tell of the decision before."""
+    up = 1 + np.digitize(previous[:, HOLD_ATTACK], SHOT_EDGES)
+    return np.where(previous[:, PREVIOUS_KNOWN] <= 0.0, LONG_AGO,
+                    np.where(previous[:, PREVIOUS_ATTACK] > 0.0, SHOOTING, up))
+
+
+def in_fights(cells):
+    """Which decisions are in a fight or just after one: an enemy is in sight or just gone, or a shot was at most
+    SHOT_EDGES[-1] ago. A life begins with the attack key up, so the time before a round does not count."""
+    near = (cells.situation == SIGHT) | (cells.situation == GONE) | (cells.shot != LONG_AGO)
+    return near & cells.known & (cells.situation != BEFORE)
 
 
 # People's chances.
@@ -393,12 +435,13 @@ def leaving_chance(leaves, spacing):
     return -math.expm1(-rate)
 
 
-def cell_chances(name, index, chosen, spacing):
+def cell_chances(name, index, chosen, spacing, joined=1):
     """People's chance of every class within one decision of a bot's, by cell, NaN where there are too few rows, and
-    the rows of each cell."""
+    the rows of each cell. joined cells next to each other count as one."""
     channel = CHANNELS[name]
-    cells = cell_count(name)
-    keeps = cell_states(name)
+    cells = cell_count(name) // joined
+    keeps = cell_states(name)[::joined]
+    index = np.where(index >= 0, index // joined, -1)
     chances = np.full((cells, len(channel.classes)), np.nan)
     rows = np.bincount(index[index >= 0], minlength=cells)
     order = np.argsort(index, kind='stable')[len(index) - rows.sum():]
@@ -538,15 +581,26 @@ def vain_cells(name, index):
     return (index >= 0) & (np.unravel_index(np.maximum(index, 0), CHANNELS[name].shape)[0] == VAIN)
 
 
+def weighted_mean(estimates, weights):
+    """The mean of the groups' chances by cell over those that have the rows for it, NaN where none has."""
+    stack = np.stack(estimates)
+    share = weights[:, None] * ~np.isnan(stack[:, :, 0])
+    total = share.sum(axis=0)
+    mean = (np.nan_to_num(stack) * share[:, :, None]).sum(axis=0)
+    return np.where(total[:, None] > 0.0, mean / np.maximum(total, 1e-12)[:, None], np.nan)
+
+
 def build_table(groups, maps, recordings, rows, seed, log=print):
     """The table of people's chances from groups of (name, weight, paths). Every group is estimated by itself and a
     cell is the weighted mean of those that have the rows for it, so that a group with more recordings, or longer in
-    a situation, does not outvote another."""
+    a situation, does not outvote another. A cell of the keys for which no group has them takes the chances of its
+    place whatever the last shot."""
     rng = np.random.default_rng(seed)
     weights = np.array([weight for _, weight, _ in groups], np.float64)
     if not np.isfinite(weights).all() or (weights <= 0.0).any():
         raise ValueError('the weights of groups must be positive')
     estimates = {name: [] for name in CHANNELS}
+    whole = {name: [] for name in KEYS}
     counts = {name: [] for name in CHANNELS}
     facts = {'shares': [], 'spacing': [], 'recordings': [], 'recording_rows': [], 'recording_group': []}
     for number, (name, weight, paths) in enumerate(groups):
@@ -555,6 +609,8 @@ def build_table(groups, maps, recordings, rows, seed, log=print):
             chances, cell_rows = cell_chances(channel, index, chosen, spacing)
             estimates[channel].append(chances)
             counts[channel].append(cell_rows)
+            if channel in KEYS:
+                whole[channel].append(cell_chances(channel, index, chosen, spacing, SHOTS)[0])
         known = spacing[spacing > 0.0]
         facts['shares'].append(shares)
         facts['spacing'].append(known.mean() * bt.DECISION_SECONDS if len(known) else np.nan)
@@ -564,20 +620,21 @@ def build_table(groups, maps, recordings, rows, seed, log=print):
         log(f'{name}: {len(spacing)} decisions of {len(read)} recordings, {1000 * facts["spacing"][-1]:.1f} ms apart, '
             f'weight {weight:g}')
 
-    chances = {}
-    for name in CHANNELS:
-        stack = np.stack(estimates[name])
-        share = weights[:, None] * ~np.isnan(stack[:, :, 0])
-        total = share.sum(axis=0)
-        mean = (np.nan_to_num(stack) * share[:, :, None]).sum(axis=0)
-        chances[name] = np.where(total[:, None] > 0.0, mean / np.maximum(total, 1e-12)[:, None], np.nan)
+    chances = {name: weighted_mean(values, weights) for name, values in estimates.items()}
+    borrowed = {}
+    for name, values in whole.items():
+        coarse = np.repeat(weighted_mean(values, weights), SHOTS, axis=0)
+        lacking = np.isnan(chances[name][:, 0])
+        borrowed[name] = int((lacking & ~np.isnan(coarse[:, 0])).sum())
+        chances[name][lacking] = coarse[lacking]
     facts = {name: np.array(values) for name, values in facts.items()}
     facts.update(groups=np.array([name for name, _, _ in groups]), weights=weights, seed=np.int64(seed),
                  maps=np.array(sorted(name.lower() for name in maps or ()), dtype=np.str_))
     rates = Rates(chances, {name: np.stack(values) for name, values in counts.items()}, facts)
     for name, values in chances.items():
-        log(f'  {name}: {int((~np.isnan(values[:, 0])).sum())} of {len(values)} cells have '
-            f'{MIN_PEOPLE_ROWS} decisions or more')
+        count = int((~np.isnan(values[:, 0])).sum()) - borrowed.get(name, 0)
+        note = f', {borrowed[name]} more with those of every last shot' if name in borrowed else ''
+        log(f'  {name}: {count} of {len(values)} cells have {MIN_PEOPLE_ROWS} decisions or more{note}')
     return rates
 
 
@@ -642,6 +699,12 @@ def find_all_cells(features_of, count, last=None):
     """The cells of count decisions, whose features features_of(slice) gives, a part at a time."""
     parts = [slice(start, start + FORWARD_ROWS) for start in range(0, count, FORWARD_ROWS)]
     return join_cells([find_cells(features_of(part), None if last is None else last[part]) for part in parts])
+
+
+def fighting_rows(features):
+    """in_fights of decisions that may be more than fit in memory as 32-bit numbers."""
+    return np.concatenate([in_fights(find_cells(features[start:start + FORWARD_ROWS]))
+                           for start in range(0, len(features), FORWARD_ROWS)])
 
 
 def join_cells(parts):
@@ -766,6 +829,10 @@ MEASURES = (
 )
 
 
+# How often a stand is left is told by the last shot in these.
+STAND_SITUATIONS = (QUIET, GONE, SIGHT)
+
+
 def table_chances(play, rates):
     """People's chances in the cells the bots' decisions were in, NaN where the table has none."""
     result = {}
@@ -815,13 +882,35 @@ def summarize(chances, play, usable):
     return lines, np.array([*let_go, *opened, still, lead_to(far, firing, fire)])
 
 
+def stands_left(chances, play, usable):
+    """How often a second a stand, neither pair of keys held, is left, by STAND_SITUATIONS and the last shot."""
+    standing = np.ones(len(play), bool)
+    kept = np.ones(len(play))
+    for name in KEYS:
+        state = np.unravel_index(np.maximum(play.cells.index[name], 0), CHANNELS[name].shape)[1]
+        standing &= usable[name] & (state == 1)
+        kept *= chances[name][:, 1]
+    result = np.full((len(STAND_SITUATIONS), SHOTS), np.nan)
+    for number, situation in enumerate(STAND_SITUATIONS):
+        for shot in range(SHOTS):
+            rows = standing & (play.cells.situation == situation) & (play.cells.shot == shot)
+            if rows.any():
+                result[number, shot] = (1.0 - kept[rows].mean()) * DECISIONS_A_SECOND
+    return result
+
+
 def report(columns, play, rates, log=print):
-    """Prints the table: columns is a list of (name, values of play), and people's column follows."""
+    """Prints the table: columns is a list of (name, values of play), and people's column follows. Returns by name
+    what summarize and stands_left found."""
     people = table_chances(play, rates)
     usable = {name: play.mask[channel.part] & ~np.isnan(people[name][:, 0]) for name, channel in CHANNELS.items()}
-    results = [(name, summarize({channel: class_chances(channel, values, play.cells.turns_right)
-                                 for channel in CHANNELS}, play, usable)) for name, values in columns]
-    results.append(('people', summarize(people, play, usable)))
+
+    def numbers(chances):
+        return *summarize(chances, play, usable), stands_left(chances, play, usable)
+
+    results = [(name, numbers({channel: class_chances(channel, values, play.cells.turns_right)
+                               for channel in CHANNELS})) for name, values in columns]
+    results.append(('people', numbers(people)))
 
     def cell(value):
         return f'{"-" if np.isnan(value) else format(value, ".2f"):>7}'
@@ -831,8 +920,14 @@ def report(columns, play, rates, log=print):
     log(' ' * 18 + (' |' + ''.join(f'{name:>7}' for name, _ in results)) * len(VIEW_SITUATIONS))
     for number, measure in enumerate(MEASURES):
         log(f'{measure.label:18}' + ''.join(
-            ' |' + ''.join(cell(lines[number, situation]) for _, (lines, _) in results)
+            ' |' + ''.join(cell(lines[number, situation]) for _, (lines, _, _) in results)
             for situation in range(len(VIEW_SITUATIONS))))
+    # Self-play drifts here first: the mean over the shots can look right while bots stand on after them.
+    log('leaving a stand   ' + ''.join(f' |{name:^{block}}' for name in SHOT_NAMES))
+    log('a second, by shot ' + (' |' + ''.join(f'{name:>7}' for name, _ in results)) * SHOTS)
+    for number, situation in enumerate(STAND_SITUATIONS):
+        log(f'{SITUATIONS[situation]:18}' + ''.join(
+            ' |' + ''.join(cell(stands[number, shot]) for _, (_, _, stands) in results) for shot in range(SHOTS)))
     shares = rates.facts['shares']
     weights = rates.facts['weights'][:, None] * ~np.isnan(shares)
     measured = np.nansum(shares * weights, axis=0) / np.maximum(weights.sum(axis=0), 1e-9)
@@ -844,7 +939,7 @@ def report(columns, play, rates, log=print):
               'firing, enemy in sight beyond 900 units, share of the time these chances lead to')
     for number, label in enumerate(labels):
         note = f' (in demos {measured[number - 4]:.2f})' if number >= 4 else ''
-        log(f'{label}: ' + ', '.join(f'{name} {shares[number]:.2f}' for name, (_, shares) in results) + note)
+        log(f'{label}: ' + ', '.join(f'{name} {shares[number]:.2f}' for name, (_, shares, _) in results) + note)
     return dict(results)
 
 
@@ -919,7 +1014,9 @@ MERGE = FIT._replace(epochs=8, rate=3e-4)
 def training_weights(play):
     """What every decision of play counts in training, per part of the command: nothing where a rule had its say."""
     weights = {part: mask.astype(np.float32) for part, mask in play.mask.items()}
-    for name in ('forward', 'side'):
+    cells = play.cells
+    weights['move'][in_fights(cells) & (cells.shot != LONG_AGO) & (cells.situation != SIGHT)] = AFTER_SHOT_WEIGHT
+    for name in KEYS:
         weights['move'][vain_cells(name, play.cells.index[name])] = VAIN_WEIGHT
     weights['move'][~play.mask['move']] = 0.0
     return weights
@@ -955,15 +1052,72 @@ def train_toward(network, standardize, play, target, held, held_target, training
             f'{held_apart / max(held_seen, 1):.4f}')
 
 
+def within_a_decision(logits, held, seconds):
+    """The logarithms of a key head's chances within one decision of a bot's, from logits whose chances are for
+    decisions of so many seconds: held is the key held before each, and the chance to leave it becomes that of the
+    same rate in the shorter time. Which key follows it stays as likely.
+
+    The input that tells how far apart decisions are does not do this: told of 31 ms rather than 44, the policy
+    learned from demos leaves forward and side keys 4 and 2 % less often, where 29 % would be right."""
+    chances = rl.log_softmax(np.asarray(logits, np.float64))
+    rows = np.arange(len(chances))
+    stay = np.clip(chances[rows, held], LEAST_LOG, -math.exp(LEAST_LOG))
+    shorter = stay * (bt.DECISION_SECONDS / seconds)
+    chances[rows, held] = -np.inf
+    others = rl.log_softmax(chances)
+    result = others + np.log(-np.expm1(shorter))[:, None]
+    result[rows, held] = shorter
+    return np.maximum(result, LEAST_LOG)
+
+
+class FightKeys:
+    """The forward and side keys of another policy, for the decisions in_fights, as chances within a bot's decision.
+    The one learned from demos goes on again after a shot, which self-play unlearns: the game's rewards pay for
+    standing while firing, and a policy held to its own start keeps what earlier runs added."""
+
+    def __init__(self, network, standardize, seconds=rl.DEMO_SECONDS):
+        self.network = network
+        self.standardize = standardize
+        self.seconds = seconds
+
+    def logits(self, features):
+        """By key, the logarithms of the chances of its classes."""
+        values = self.network.forward(self.standardize(features))[-1]
+        result = {}
+        for name, start in KEY_HEADS.items():
+            held = np.sign(features[:, bt.PREVIOUS_ACTION_OFFSET + KEY_INPUTS[name]]).astype(np.int64) + 1
+            result[name] = within_a_decision(values[:, start:start + bt.MOVE_CLASS_COUNT], held, self.seconds)
+        return result
+
+    def columns(self, features):
+        """The same side by side, for the outputs rl.KEY_COLUMNS."""
+        logits = self.logits(features)
+        return np.concatenate([logits[name] for name in KEYS], axis=1)
+
+    def teacher(self, logits_of):
+        """logits_of(features) with these keys in fights."""
+        def taught(features):
+            values = logits_of(features)
+            rows = np.flatnonzero(in_fights(find_cells(features)))
+            if len(rows):
+                values[np.ix_(rows, rl.KEY_COLUMNS)] = self.columns(features[rows])
+            return values
+        return taught
+
+
 def fit(network, standardize, play, rates, held, training, rng, log=print, teacher=None):
     """Moves the network's chances in the bots' decisions to people's, for training.parts of the command, and shows
     them before and after. held are People in whose situations it stays, or their features. teacher gives
     the logits to start from and to hold in people's situations; without one they are the network's own. Those held
     are corrected as well, by the cells' means over people's decisions: a network that must stay where it was there
     stops short of people's chances in the bots' decisions, which it cannot tell from people's."""
-    teacher = teacher or forward_with(network, standardize)
+    own = forward_with(network, standardize)
+    columns = [('before', play.values(own))]
+    if teacher:
+        columns.append(('taught', play.values(teacher)))
+    teacher = teacher or own
+    before = columns[-1][1]
     wanted = fewer_turns_back(rates, training.turn_back)
-    before = play.values(teacher)
     held = held if isinstance(held, People) else People(held)
     held_target = held.values(teacher)
     if training.held_correction > 0.0:
@@ -974,7 +1128,7 @@ def fit(network, standardize, play, rates, held, training, rng, log=print, teach
     target += before
     train_toward(network, standardize, play, target, held, held_target, training, rng, log)
     del target
-    return report([('before', before), ('after', play.values(forward_with(network, standardize)))], play, rates, log)
+    return report([*columns, ('after', play.values(own))], play, rates, log)
 
 
 def held_people(paths, maps, rng, rows=HELD_ROWS, recordings=HELD_RECORDINGS):
@@ -993,24 +1147,31 @@ def held_people(paths, maps, rng, rows=HELD_ROWS, recordings=HELD_RECORDINGS):
 def fit_records(network, standardize, records, key, rates, humans, maps, training, rng, log=print):
     """The fit after an iteration of learning from play, on at most PLAY_ROWS of its decisions. records and key are
     rl.read_rollouts'."""
-    play = Play(records, choose_rows(records['features'], PLAY_ROWS, rng),
+    play = Play(records, choose_rows(records['features'], PLAY_ROWS, rng, after_shots=True),
                 last=last_turns(records['features'], key, records['time']))
     return fit(network, standardize, play, rates, held_people(humans, maps, rng), training, rng, log)
 
 
-def choose_rows(features, count, rng):
-    """At most count rows of the decisions, in order: those with an enemy in sight first, up to SIGHT_SHARE."""
+def choose_rows(features, count, rng, after_shots=False):
+    """At most count rows of the decisions, in order: those with an enemy in sight first, up to SIGHT_SHARE, and
+    within the same share, if asked for, those up to SHOT_EDGES[-1] after a shot. A quarter of people's decisions in
+    quiet follow the attack key that closely, so those that hold the network are drawn without."""
     if len(features) <= count:
         return np.arange(len(features))
     visible = rl.PLAYER_OFFSET + SLOT_VISIBLE + rl.PLAYER_SLOT_FEATURES * np.arange(ENEMY_SLOTS)
     sees = np.zeros(len(features), bool)
     for column in visible:
         sees |= features[:, column] > 0
-    seen, others = np.flatnonzero(sees), np.flatnonzero(~sees)
+    after = np.zeros(len(features), bool)
+    if after_shots:
+        previous = slice(bt.PREVIOUS_ACTION_OFFSET, bt.PREVIOUS_ACTION_OFFSET + bt.PREVIOUS_ACTION_FEATURES)
+        after = ~sees & (last_shots(features[:, previous]) != LONG_AGO)
+    seen, shot, others = (np.flatnonzero(rows) for rows in (sees, after, ~sees & ~after))
     # Where there are too few others, the rest is made up of these again.
-    taken = min(len(seen), max(round(count * SIGHT_SHARE), count - len(others)))
-    return np.sort(np.concatenate([rng.choice(seen, taken, replace=False),
-                                   rng.choice(others, count - taken, replace=False)]))
+    first = min(len(seen) + len(shot), max(round(count * SIGHT_SHARE), count - len(others)))
+    taken = min(len(seen), first)
+    return np.sort(np.concatenate([rng.choice(rows, number, replace=False) for rows, number in (
+        (seen, taken), (shot, first - taken), (others, count - first)) if number]))
 
 
 def sample_rollouts(paths, count, rng, log=print):
@@ -1022,7 +1183,7 @@ def sample_rollouts(paths, count, rng, log=print):
     parts, turns = [], []
     for number, file in enumerate(files):
         share = (count - sum(map(len, parts))) // (len(files) - number)
-        rows = choose_rows(file['features'], share, rng)
+        rows = choose_rows(file['features'], share, rng, after_shots=True)
         # The file holds the bots' decisions side by side.
         order = np.lexsort((file['time'], file['episode']))
         last = np.empty(len(file), np.float32)
@@ -1082,6 +1243,15 @@ def add_training_arguments(parser, defaults):
                              'they were: 0 not at all, 1 all the way')
 
 
+def read_fight_keys(parser, args):
+    """What the options of rl.add_key_arguments ask for, None without a model."""
+    if not 0.0 < args.key_seconds <= 1.0:
+        parser.error('--key-seconds must be above 0 and at most 1')
+    if not args.key_reference:
+        return None
+    return FightKeys(*bt.read_model(args.key_reference), args.key_seconds)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     commands = parser.add_subparsers(dest='command', required=True)
@@ -1098,6 +1268,7 @@ def main(argv=None):
     fitting.add_argument('--policy', required=True, help='model file to start from')
     add_play_arguments(fitting, PLAY_ROWS)
     add_training_arguments(fitting, FIT)
+    rl.add_key_arguments(fitting)
     merging = commands.add_parser('merge', help='one policy with the view of one and the keys of another')
     merging.add_argument('--view', required=True, help='model whose yaw and pitch count; training starts from it')
     merging.add_argument('--keys', required=True, help='model whose keys, walk and buttons count')
@@ -1131,12 +1302,15 @@ def main(argv=None):
                          '--held-correction from 0 to 1')
         if not 0.0 < training.turn_back <= 1.0:
             parser.error('--turn-back must be above 0 and at most 1')
+    fight_keys = read_fight_keys(parser, args) if args.command == 'fit' else None
     try:
         rates = Rates.load(args.rates)
     except (OSError, ValueError) as problem:
         parser.error(str(problem))
     network, standardize = bt.read_model(args.view if args.command == 'merge' else args.policy)
     teacher = None
+    if fight_keys:
+        teacher = fight_keys.teacher(forward_with(network, standardize))
     if args.command == 'merge':
         keys, keys_standardize = bt.read_model(args.keys)
         if not (np.array_equal(keys_standardize.mean, standardize.mean)

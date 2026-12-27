@@ -3963,8 +3963,9 @@ plus the offsets its sampling biases added, divided by the temperature for
 the view, keys and walk. A KL penalty holds the policy near a reference,
 the model learned from demos, so bots keep playing like the players they
 learned from; its weight adapts to keep the KL per decision near
-`--target-kl` (0.05). The value network and the KL weight carry over between
-iterations in `--state`.
+`--target-kl` (0.05). `--key-reference` names [another one](#keys-in-and-after-fights)
+for the keys in fights, with a weight that does not adapt. The value network
+and the KL weight carry over between iterations in `--state`.
 
 Self-play makes bots stronger quickly. After four iterations on 32 servers,
 a fine-tuned team against a team of the policy learned from demos, sides
@@ -4112,6 +4113,14 @@ Turning, forward and side are read by what is held and for how long, and by more
 - **Whether a key of the other pair is held**. With an enemy in sight people start to
   strafe from a stand at 1.6 to 1.8 a second and while they hold forward at about 4;
   bots did at 1.3 and 8, right on average and standing too much.
+- **The last shot**, for forward and side: the attack key is down, was up to 0.3 s or up
+  to 3 s ago, or longer. With an enemy in sight people leave a stand 1.3 times a second
+  while they fire and two to three times after it. Self-play came to stand on after a shot
+  where people go again, and without this axis (version 4) the mean over all of them
+  looked right. Demos and bots tell it by the same two inputs, the attack key and for how
+  long it is down or up, so a knife or a grenade counts as well. Of the 1,008 cells of
+  either key about 730 have their own 300 decisions; 125 more of forward and 160 of side
+  take the chances of all shots together.
 
 The time before a round, when nobody can move, is a situation of its own for yaw and
 pitch, and the keys, which do nothing then, are left out. It is 17 % of professionals'
@@ -4130,7 +4139,7 @@ of 2 s and more there were waits for a round. Without them people started at 0.5
 a second and bots at 0.27 to 0.49. A demo's goal is also where the person was seconds
 later, so to have one elsewhere means to start.
 
-Tables of version 3 and older are refused. Make them anew, which takes half a minute:
+Tables of version 4 and older are refused. Make them anew, which takes half a minute:
 
 ```sh
 python3 tools/botbrain_rates.py table --output rates.npz --recordings 1500 \
@@ -4148,8 +4157,20 @@ what the rules leave to do. For play with the rules on starting and stopping lef
 what other rules added still counts. For play recorded with rules that will be off,
 `--ignore-offsets` judges the network alone; it leaves out every rule's offsets. `merge`
 and `show` take both kinds of rollouts the same way. Decisions with an enemy in sight
-are drawn first, since bots have few of them. Keys held in vain are rarer still and count
-eight times.
+are drawn first, since bots have few of them, and with them those up to 3 s after a shot,
+up to half of all. For the keys, those after a shot with nobody in sight count eight
+times, and so do keys held in vain, which are rarer still.
+
+Below the table by situation `fit`, `show` and the trainer print how often a second a
+stand is left, by the last shot, for quiet, just gone and in sight. That is where
+self-play drifts first. The last policy of a run of 20 iterations with a table of version
+4, on play of its own run, beside people in the same cells:
+
+| Leaving a stand, a second | Firing | Up to 0.3 s | Up to 3 s | Longer |
+| --- | --- | --- | --- | --- |
+| Quiet | 0.42, people 2.16 | 1.76, 3.46 | 1.45, 2.10 | 2.46, 2.37 |
+| Just gone | 1.18, 2.79 | 4.41, 4.71 | 3.51, 3.43 | 5.61, 3.84 |
+| In sight | 0.68, 1.23 | 1.94, 2.01 | 3.76, 3.00 | 6.10, 3.55 |
 
 `--parts view` or `--parts keys` moves only the view or only the keys, walk and buttons,
 and holds the rest to the odds it had. `--turn-back 0.5` asks for only that share of
@@ -4255,6 +4276,99 @@ iterations of the trainer itself on recorded play, at its usual rate and with th
 table, left them where they were, at 24.6 after 24.4, and took those before a round from
 90 to 44. `--epochs 0` leaves out everything but this fit, and the state file stays as it
 is.
+
+#### Keys in and after fights
+
+In iteration 18 of a run of 20 bots stood still 41 % of the time with an enemy in sight
+and 31 % of the five seconds after, people 30 and 18 %. The policy learned from demos
+does better after a sight, but the reference of a run is often its own start, which keeps
+what earlier runs added, and the weight of its KL falls to little. `--key-reference`
+names a second reference for the forward and side keys alone, while an enemy is in sight
+or just gone and up to 3 s after a shot. There it takes the place of `--reference` for
+these two heads. View, fire and all else stay with `--reference`.
+
+Use it in a fit, to make a policy to start from. For self-play from that policy the table
+alone is the better choice, [as measured below](#key-reference-in-training).
+
+- `--key-weight` (1) is its weight. It stays as it is, and its KL counts neither for
+  `kl to reference` nor for the weight that follows it. The trainer prints it as
+  `keys in fights`.
+- `--key-seconds` (0.044) is how long the decisions were that the policy learned from. Its
+  chance to leave a key within that time becomes the one of the same rate within a bot's
+  1/32 s, 29 % lower where it is small. The input that tells the time between decisions
+  does not do this: told of 31 ms rather than 44, the policy left forward keys 4 % less
+  often and side keys 2 %.
+
+`tools/botbrain_rates.py fit --key-reference demos.bbmodel` teaches the same keys once, to
+make a policy to start a run from. The table is fitted on top of them in the same step:
+
+```sh
+python3 tools/botbrain_rates.py fit --rates rates.npz --policy policy-20.bbmodel \
+    --key-reference demos.bbmodel --turn-back 0.5 --rows 1000000 --epochs 8 --rate 3e-4 \
+    --output start.bbmodel --humans demos/train demos/public -- rl/run1/iter-19
+```
+
+It was judged by a replay of iteration 18, which the fit had not seen: keys, their holds,
+speed and fire are the policy's own, view, enemies and way the recording's. A replay
+stands less than the game did (31 against 41 % in sight), so compare its columns with each
+other only:
+
+| Standing, % | Policy 20 | Table alone | With `--key-reference` | Demo policy |
+| --- | --- | --- | --- | --- |
+| Enemy in sight | 30.7 | 28.7 | 26.5 | 31.1 |
+| 0 to 5 s after | 24.9 | 20.4 | 18.7 | 16.2 |
+
+Two standard errors of a change are 0.5 to 1 point. Fitted on iteration 18 and judged on
+19 the changes were the same, 4.8 and 6.3 points, but the share after a sight ended at
+21.1 %, from 27.4. The loss on held-out professionals and public players fell by 9 % for
+forward and by 7 % for side, and rose by less than 1 % for any other part as a whole;
+that of reload with an enemy in sight, which is tiny, rose by 2 to 4 %. Forward let go and
+pressed again within half a second went from 31.9 to 33.4 times a minute, in fights to
+about people's 38 and elsewhere by one, and the same of the side keys from 72 to 77, where
+people have 59 to 63: a step away from them. More epochs on more rows bring that down, but
+also the change in sight to 3 points.
+
+A second replay, written apart from the first, played whole lives of all of iteration 18,
+with the speed lost to hits and walls:
+
+| Standing, % | Policy 20 | Start | Change, 95 % |
+| --- | --- | --- | --- |
+| Enemy in sight | 33.6 | 29.4 | -4.2 (-5.2 to -3.0) |
+| 0 to 5 s after | 27.4 | 19.5 | -7.9 (-8.7 to -7.1) |
+
+Slow steps near teammates stayed as they were. Two things moved away from people:
+
+- After a sight bots walk toward the last seen enemy more. Their speed toward it was 23 to
+  30 units a second and rose by 4 to 10; professionals have 16 and public players 24. This
+  is from a replay set back to the recorded place every 3 s. Whole lives, which drift far from
+  it, show no clear change.
+- With no enemy or shot for 5 s, side keys are let go and pressed again 79 times a minute,
+  5 more than before; people have 56 to 63.
+
+##### Key reference in training
+
+With the demo policy as `--key-reference`, real steps of the trainer from that start, on
+recorded play, raised standing with an enemy in sight by 1.3 to 1.8 points against the table alone, which left it
+where it was after two steps. After a sight it was 0.9 points higher. The demo policy itself
+stands more in sight than the start, 31.8 against 29.1 %, so it takes back part of what the
+fit gained. All of this is one seed.
+
+So train with the table and without `--key-reference`. To guard against drift, name the
+start itself, with `--key-seconds 0.03125` since its decisions are a bot's: standing in sight
+then differed from the table alone by 0.4 points, less than the error of 0.6.
+
+An earlier trial, eight iterations on recorded play with four times the learning rate, agrees:
+in sight +0.1 points with the table alone and +1.4 with the demo policy as well. That did hold
+the keys nearer to held-out people (a loss 5.5 % above the start's for forward in fights, not
+8.8 %). The table of version 4 let standing after a sight return by 2.4 points and that after
+a shot by 4.1; with the last shot in the table neither rose. Without any table the policy came
+to stand far less, not more, so trials on recorded play do not show the drift of self-play.
+
+##### Results in games
+
+None yet: all of the above is replay and recorded play, where view and enemies do not react.
+To compare here, policy 20 against the start: standing in sight and after it, deaths in the
+5 s after a sight, movement toward the last seen enemy, side keys pressed again, and kills.
 
 #### Looks
 

@@ -14,7 +14,8 @@ With --humans, a discriminator learns to tell the bots' play from players'
 in demos, from what a spectator sees of it, and its verdict joins the reward,
 so bots keep to the states players are seen in as well as their choices.
 With --rates, the policy's chances to start, stop and turn back are moved to
-people's after that (tools/botbrain_rates.py).
+people's after that (tools/botbrain_rates.py). With --key-reference, the
+movement keys in and just after fights are held near another policy's.
 
     python3 tools/botbrain_rl.py --policy current.bbmodel --reference demos.bbmodel \\
         --state state.npz --output next.bbmodel rollouts/
@@ -130,6 +131,12 @@ COUNT_KINDS = ('view turned back', 'forward let go', 'forward again', 'forward t
 # The first change in the longest window may answer a key let go this long before it, and a turn takes two looks.
 COUNT_HISTORY = COUNT_WINDOWS[-1] + COUNT_ANSWER + COUNT_LOOK
 COUNT_HUMAN_CHUNK = 192                # demo decisions read at a time with counts: 6 to 12 s of play
+
+
+# With --key-reference: the heads it holds, and how far apart players' decisions are in demos on average, which is the
+# time that the chances of a policy learned from them are for.
+KEY_COLUMNS = np.arange(bt.OUTPUT_FORWARD, bt.OUTPUT_SIDE + bt.MOVE_CLASS_COUNT) if np is not None else None
+DEMO_SECONDS = 0.044
 
 
 def rollout_dtype():
@@ -282,29 +289,48 @@ class Heads:
             gradient[group][:, column] = (drawn - sigmoid(value)) * weight
         return log_prob, gradient
 
-    def kl(self, reference):
-        """KL divergence from the reference's distributions to these, summed
-        over the parts per decision, and its gradient with respect to the
-        scaled logits. The second attack button is left out."""
-        count = self.values.shape[0]
-        total = np.zeros(count)
+    def kl_by_part(self, reference):
+        """KL divergence from the reference's distributions to these, per
+        decision for each head and flag by its first output, and its gradient
+        with respect to the scaled logits. The second attack button is left
+        out."""
+        parts = {}
         gradient = np.zeros_like(self.values)
         for _, start, size, _ in self.CATEGORICAL:
             own = log_softmax(self.values[:, start:start + size])
             other = log_softmax(reference.values[:, start:start + size])
             probability = np.exp(own)
             part = (probability * (own - other)).sum(axis=1)
-            total += part
+            parts[start] = part
             gradient[:, start:start + size] = probability * (own - other - part[:, None])
         columns = [bt.OUTPUT_WALK] + [bt.OUTPUT_BUTTONS + button for button in BUTTON_GROUPS]
         for column in columns:
             own = self.values[:, column]
             other = reference.values[:, column]
             probability = sigmoid(own)
-            total += (probability * (log_sigmoid(own) - log_sigmoid(other))
-                      + (1.0 - probability) * (log_sigmoid(-own) - log_sigmoid(-other)))
+            parts[column] = (probability * (log_sigmoid(own) - log_sigmoid(other))
+                             + (1.0 - probability) * (log_sigmoid(-own) - log_sigmoid(-other)))
             gradient[:, column] = probability * (1.0 - probability) * (own - other)
-        return total, gradient
+        return parts, gradient
+
+    def kl(self, reference):
+        """The same summed over the parts."""
+        parts, gradient = self.kl_by_part(reference)
+        return sum(parts.values()), gradient
+
+    def penalty(self, reference, weight, held=None, key_weight=0.0):
+        """The KL that the weight goes with, that of the movement keys of the
+        decisions held, which goes with key_weight instead, and the gradient
+        of both, weighted."""
+        parts, gradient = self.kl_by_part(reference)
+        total = sum(parts.values())
+        keys = np.zeros(len(total))
+        if held is None or not held.any():
+            return total, keys, weight * gradient
+        keys[held] = (parts[bt.OUTPUT_FORWARD] + parts[bt.OUTPUT_SIDE])[held]
+        weights = np.full(gradient.shape, weight)
+        weights[np.ix_(held, KEY_COLUMNS)] = key_weight
+        return total - keys, keys, weights * gradient
 
 
 class Adam:
@@ -679,7 +705,11 @@ def describe_play(records, key, log):
 
 
 def train_iteration(records, key, policy, standardize, reference, reference_standardize, value, kl_weight, args,
-                    log=print, rewards=None):
+                    log=print, rewards=None, fights=None):
+    """One iteration. fights, if given, are which decisions are in a fight or
+    just after one and the policy whose keys count there, as
+    botbrain_rates.FightKeys: args.key_weight holds the movement keys near
+    them, in place of the reference's."""
     rng = np.random.default_rng(args.seed)
     if rewards is None:
         rewards = records['reward'].astype(np.float64)
@@ -711,7 +741,7 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
     optimizer = Adam(policy.parameters(), args.policy_rate)
     for epoch in range(args.epochs):
         order = rng.permutation(len(records))
-        sums = {'surrogate': 0.0, 'kl': 0.0, 'clipped': 0.0}
+        sums = {'surrogate': 0.0, 'kl': 0.0, 'clipped': 0.0, 'keys': 0.0}
         for start in range(0, len(order), args.batch):
             index = np.sort(order[start:start + args.batch])
             batch = records[index]
@@ -720,6 +750,11 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
             logits = activations[-1].astype(np.float64)
             heads = Heads(logits, offsets[index], temperature[index])
             reference_logits = reference.forward(reference_standardize(features[index]))[-1].astype(np.float64)
+            held = None
+            if fights is not None:
+                held = fights[0][index]
+                if held.any():
+                    reference_logits[np.ix_(held, KEY_COLUMNS)] = fights[1].columns(features[index[held]])
             reference_heads = Heads(reference_logits, offsets[index], temperature[index])
             log_prob, gradients = heads.log_probabilities(batch, batch_mask)
             adv = normalized[index]
@@ -735,14 +770,19 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
                 # unclipped term is the smaller.
                 weight = np.where(unclipped, -ratio * adv, 0.0)
                 gradient += gradients[group] * weight[:, None]
-            kl, kl_gradient = heads.kl(reference_heads)
+            kl, key_kl, kl_gradient = heads.penalty(reference_heads, kl_weight, held,
+                                                    0.0 if fights is None else args.key_weight)
             sums['kl'] += float(kl.sum())
-            gradient += kl_weight * kl_gradient
+            sums['keys'] += float(key_kl.sum())
+            gradient += kl_gradient
             gradient *= heads.scale / len(index)
             optimizer.update(policy.backward(activations, gradient.astype(np.float32)), args.max_norm)
         count = len(order)
         log(f'policy epoch {epoch + 1}: surrogate {sums["surrogate"] / count:+.4f} kl to reference '
             f'{sums["kl"] / count:.4f} clipped {sums["clipped"] / count:.3f}')
+        if fights is not None:
+            log(f'  keys in fights: kl to the key reference {sums["keys"] / max(fights[0].sum(), 1):.4f} in '
+                f'{fights[0].mean():.3f} of decisions')
         mean_kl = sums['kl'] / count
 
     fit_values(value, standardize, features, returns, args.value_epochs, args.batch, args.value_rate, rng, log)
@@ -754,6 +794,17 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
         kl_weight /= 1.5
     log(f'kl weight now {kl_weight:.4g}')
     return kl_weight
+
+
+def add_key_arguments(parser):
+    """The options that name another policy for the keys of fights."""
+    parser.add_argument('--key-reference',
+                        help='model whose forward and side keys count while an enemy is in sight or just gone and up '
+                             'to 3 s after a shot. To make a start policy, the one learned from demos; in self-play '
+                             'that one brings standing in sight back, so name the start policy there')
+    parser.add_argument('--key-seconds', type=float, default=DEMO_SECONDS,
+                        help='how long the decisions were that it learned from; its chances to leave a key are made '
+                             'those within a bot\'s decision, 1/32 s')
 
 
 def main(argv=None):
@@ -809,6 +860,10 @@ def main(argv=None):
     parser.add_argument('--rate-turn-back', type=float, default=1.0,
                         help='the share of people\'s quick turns back that the rate epochs ask for while nobody is in '
                              'sight')
+    add_key_arguments(parser)
+    parser.add_argument('--key-weight', type=float, default=1.0,
+                        help='weight of the KL to the keys of --key-reference; unlike that to --reference it stays as '
+                             'it is')
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if np is None:
@@ -829,10 +884,18 @@ def main(argv=None):
     if args.epochs < 1 and not args.rates:
         parser.error('--epochs 0 leaves nothing to train without --rates')
 
+    if not 0.0 < args.key_weight < float('inf'):
+        parser.error('--key-weight must be positive')
+    if args.key_reference and args.epochs < 1:
+        parser.error('--key-reference holds the policy epochs, which --epochs 0 leaves out; for a fit alone see '
+                     'tools/botbrain_rates.py fit')
+
     # Read before the minutes of training that a wrong file would waste.
-    fitter = rates = None
-    if args.rates:
+    fitter = rates = fight_keys = None
+    if args.rates or args.key_reference:
         import botbrain_rates as fitter  # It imports this module.
+        fight_keys = fitter.read_fight_keys(parser, args)
+    if args.rates:
         try:
             rates = fitter.Rates.load(args.rates)
         except (OSError, ValueError) as problem:
@@ -858,8 +921,11 @@ def main(argv=None):
         if args.humans:
             style, paid = style_rewards(style, records, key, args, np.random.default_rng(args.seed + 1), print)
             rewards = rewards + paid
+        fights = None
+        if fight_keys:
+            fights = fitter.fighting_rows(records['features']), fight_keys
         kl_weight = train_iteration(records, key, policy, standardize, reference, reference_standardize, value,
-                                    kl_weight, args, rewards=rewards)
+                                    kl_weight, args, rewards=rewards, fights=fights)
     if rates is not None:
         training = fitter.FIT._replace(epochs=args.rate_epochs, rate=args.rate_rate, limit=args.rate_limit,
                                        parts=fitter.PARTS[args.rate_parts], turn_back=args.rate_turn_back)

@@ -81,7 +81,15 @@ def people(rng, count, gap, start, back, stop, turn=None):
 
 
 def cell(channel, *place):
+    """The number of a cell; of keys whose last shot is not given, the one long after any."""
+    if channel in rates.KEYS and len(place) < len(rates.CHANNELS[channel].shape):
+        place = (*place, rates.LONG_AGO)
     return int(np.ravel_multi_index(place, rates.CHANNELS[channel].shape))
+
+
+def key_cells(channel, *place):
+    """The cells of all last shots at a place of the keys."""
+    return [cell(channel, *place, shot) for shot in range(rates.SHOTS)]
 
 
 def yaw_chances(against, rest, on):
@@ -233,9 +241,10 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(list(cells.turns_right), [False, False, True])
         self.assertEqual(list(cells.index['pitch']), [cell('pitch', sight, 0, 0), cell('pitch', sight, 3, 1),
                                                       cell('pitch', sight, 2, 1)])
-        self.assertEqual(list(cells.index['forward']), [cell('forward', sight, 2, 0, 0),
-                                                        cell('forward', sight, 1, 4, 0),
-                                                        cell('forward', sight, 0, 6, 0)])
+        # The hold of attack is that of the keys here: up for 0.05 s, then down.
+        self.assertEqual(list(cells.index['forward']), [cell('forward', sight, 2, 0, 0, 1),
+                                                        cell('forward', sight, 1, 4, 0, rates.SHOOTING),
+                                                        cell('forward', sight, 0, 6, 0, rates.SHOOTING)])
         self.assertEqual(list(cells.index['fire']), [cell('fire', rates.AGAIN, 2, 0), cell('fire', rates.FIRING, 2, 1),
                                                      cell('fire', rates.FIRING, 2, 2)])
         self.assertTrue(rates.far_cells(cells.index['fire']).all())
@@ -244,6 +253,33 @@ class LayoutTest(unittest.TestCase):
         rows = put_enemy(feature_rows(4, attack=np.array([0, 0, 0, 1]), hold=np.array([0.9, 1.0, 4.0, 4.0])))
         self.assertEqual(list(rates.find_cells(rows).index['fire']),
                          [cell('fire', state, 2, 0) for state in (rates.AGAIN, rates.FIRST, rates.FIRST, rates.FIRING)])
+
+    def test_the_last_shot_tells_key_cells_apart(self):
+        rows = feature_rows(6, attack=np.array([1, 0, 0, 0, 0, 0]))
+        rows[:, PREVIOUS + rates.HOLD_ATTACK] = [4.0, 0.1, 0.5, 2.9, 3.1, 0.1]
+        rows[5, PREVIOUS + rates.PREVIOUS_KNOWN] = 0.0
+        cells = rates.find_cells(rows)
+        shots = [rates.SHOOTING, 1, 2, 2, rates.LONG_AGO, rates.LONG_AGO]
+        self.assertEqual(list(cells.shot), shots)
+        for name in rates.KEYS:
+            self.assertEqual(list(cells.index[name][:5]),
+                             [cell(name, rates.QUIET, 1, hold_bin(), 0, shot) for shot in shots[:5]])
+        # The view and fire have no such axis.
+        self.assertEqual(len(set(cells.index['yaw'][:5])), 1)
+        # Demos and rollouts tell it by the same inputs, whichever class reads them.
+        for side in (rates.Play(bot_records(rows)), rates.People(rows)):
+            np.testing.assert_array_equal(side.cells.shot, cells.shot)
+
+    def test_fights_are_sights_their_end_and_the_time_after_a_shot(self):
+        rows = feature_rows(8, hold=4.0)
+        put_enemy(rows[1:2])
+        put_enemy(rows[2:3], visible=0.0, age=1.0)
+        put_enemy(rows[3:4], visible=0.0, age=3.0)
+        rows[4:, PREVIOUS + rates.HOLD_ATTACK] = [2.0, 3.5, 2.0, 2.0]
+        before_a_round(rows[6:7])  # the button was up since the life began
+        rows[7, PREVIOUS + rates.PREVIOUS_KNOWN] = 0.0
+        self.assertEqual(list(rates.in_fights(rates.find_cells(rows))),
+                         [False, True, True, False, True, False, False, False])
 
     def test_turns_are_told_by_speed(self):
         rate = np.array([20.0, 35.0, 149.0, 150.0, 600.0, -20.0, -150.0])
@@ -343,7 +379,7 @@ class LayoutTest(unittest.TestCase):
         rows = feature_rows(4, forward=np.array([0, 1, 0, -1]), side=np.array([0, 0, -1, 1]))
         cells = rates.find_cells(rows)
         for name, states, others in (('forward', (1, 2, 1, 0), (0, 0, 1, 1)), ('side', (1, 1, 0, 2), (0, 1, 0, 1))):
-            self.assertEqual(list(cells.index[name]), [cell(name, rates.QUIET, state, hold_bin(), other)
+            self.assertEqual(list(cells.index[name]), [cell(name, rates.QUIET, state, hold_bin(), other, 2)
                                                        for state, other in zip(states, others)])
 
     def test_the_time_before_a_round_is_a_situation_of_the_view(self):
@@ -463,10 +499,45 @@ class TableTest(unittest.TestCase):
         table = self.table([('all', 1.0, samples)])
         for name in rates.CHANNELS:
             rows = table.rows[name][0]
+            if name in rates.KEYS:
+                rows = np.repeat(rows.reshape(-1, rates.SHOTS).sum(axis=1), rates.SHOTS)
             np.testing.assert_array_equal(np.isnan(table.chances[name]).any(axis=1), rows < rates.MIN_PEOPLE_ROWS)
         self.assertGreater(table.rows['fire'].sum(), 0)
         self.assertEqual(table.facts['recording_rows'].tolist(), [2000])
         self.assertRegex(str(table.facts['recordings'][0]), '^[0-9a-f]{16}$')
+
+    def test_keys_are_counted_apart_by_the_last_shot(self):
+        """Where nobody has the rows for a last shot, the cell takes the chances of all of them together."""
+        rng = np.random.default_rng(21)
+        count = 20000
+        samples = people(rng, count, BOT_GAP, 0.1, 0.1, 0.1)
+        firing = np.arange(count) % 2 == 0
+        features = samples['features']
+        features[:, PREVIOUS + rates.PREVIOUS_ATTACK] = firing
+        features[~firing, PREVIOUS + rates.HOLD_ATTACK] = 4.0
+        few = np.arange(1, 2 * rates.MIN_PEOPLE_ROWS - 1, 2)
+        features[few, PREVIOUS + rates.HOLD_ATTACK] = 0.1
+        samples['forward'] = np.where(rng.random(count) < np.where(firing, 0.02, 0.2), 2, 1)
+        table = self.table([('all', 1.0, samples)])
+        place = (rates.QUIET, 1, hold_bin(), 0)
+        chances = table.chances['forward'][key_cells('forward', *place), 2]
+        np.testing.assert_allclose(chances[[rates.SHOOTING, rates.LONG_AGO]], [0.02, 0.2], atol=0.01)
+        np.testing.assert_allclose(chances[1:3], 0.11, atol=0.01)
+        self.assertEqual(table.rows['forward'][0, key_cells('forward', *place)].tolist(),
+                         [count // 2, len(few), 0, count // 2 - len(few) - 1])
+
+    def test_a_group_without_the_rows_leaves_a_last_shot_to_the_other(self):
+        rng = np.random.default_rng(22)
+        groups = []
+        for shot, chance in ((True, 0.02), (False, 0.3)):
+            samples = people(rng, 8000, BOT_GAP, 0.1, 0.1, 0.1)
+            samples['features'][:, PREVIOUS + rates.PREVIOUS_ATTACK] = shot
+            samples['features'][:, PREVIOUS + rates.HOLD_ATTACK] = 4.0
+            samples['forward'] = np.where(rng.random(8000) < chance, 2, 1)
+            groups.append((str(shot), 1.0, samples))
+        chances = self.table(groups).chances['forward']
+        cells = key_cells('forward', rates.QUIET, 1, hold_bin(), 0)
+        np.testing.assert_allclose(chances[cells, 2], [0.02, 0.16, 0.16, 0.3], atol=0.015)
 
     def test_maps_are_chosen_whatever_their_spelling(self):
         samples = people(np.random.default_rng(5), 1000, DEMO_GAP, 0.1, 0.1, 0.1)
@@ -485,12 +556,14 @@ class TableTest(unittest.TestCase):
                 np.testing.assert_array_equal(loaded.rows[name], table.rows[name])
             with np.load(path) as data:
                 arrays = dict(data)
-            np.savez(path, **{**arrays, 'hold_edges': arrays['hold_edges'] * 2.0})
-            with self.assertRaises(ValueError):
-                rates.Rates.load(path)
+            for name, edges in (('hold_edges', rates.HOLD_EDGES), ('shot_edges', rates.SHOT_EDGES)):
+                np.savez(path, **{**arrays, name: np.array(edges) * 2.0})
+                with self.assertRaisesRegex(ValueError, f'made with other {name.replace("_", " ")}'):
+                    rates.Rates.load(path)
             # An older table has other arrays as well: only its version counts.
             old = {name: arrays[name] for name in ('yaw_chance', 'hold_edges')}
-            for others in ({**arrays, 'version': np.int64(rates.TABLE_VERSION + 1)}, {**old, 'version': np.int64(3)}):
+            for others in ({**arrays, 'version': np.int64(rates.TABLE_VERSION + 1)}, {**old, 'version': np.int64(3)},
+                           {**old, 'version': np.int64(4)}):
                 np.savez(path, **others)
                 with self.assertRaisesRegex(ValueError, f"of version {others['version']}, not of version"):
                     rates.Rates.load(path)
@@ -697,6 +770,47 @@ class FitTest(unittest.TestCase):
         self.assertEqual((rates.choose_rows(records['features'], 500, self.rng) < 900).sum(), 400)
         self.assertEqual(len(rates.choose_rows(records['features'], 5000, self.rng)), 1000)
 
+    def test_rows_after_a_shot_come_next(self):
+        records = bot_records(feature_rows(1000, hold=4.0))
+        features = records['features']
+        put_enemy(features[:100])
+        features[100:150, PREVIOUS + rates.PREVIOUS_ATTACK] = 1.0
+        features[150:300, PREVIOUS + rates.HOLD_ATTACK] = 2.0
+
+        followed = 300
+
+        def taken(count):
+            rows = rates.choose_rows(features, count, self.rng, after_shots=True)
+            self.assertEqual((len(rows), len(np.unique(rows))), (count, count))
+            return int((rows < 100).sum()), int(((rows >= 100) & (rows < followed)).sum())
+
+        self.assertEqual(taken(700), (100, 200))
+        # Half of the rows at most, and those in sight before the others.
+        self.assertEqual(taken(400), (100, 100))
+        self.assertEqual(taken(160), (80, 0))
+        # Where there are too few other rows, these make up the rest.
+        followed = 950
+        features[300:followed, PREVIOUS + rates.HOLD_ATTACK] = 2.0
+        self.assertEqual(taken(500), (100, 350))
+        self.assertLess((rates.choose_rows(features, 160, self.rng) >= 100).sum(), 81)
+
+    def test_the_trainer_and_the_fit_draw_rows_after_a_shot(self):
+        """A tenth of the play follows a shot, and all of it is among the fifth that is drawn."""
+        features = feature_rows(1000, hold=4.0)
+        features[::10, PREVIOUS + rates.HOLD_ATTACK] = 2.0
+        records = bot_records(features)
+        with mock.patch.object(rates, 'PLAY_ROWS', 200), mock.patch.object(rates, 'held_people'), \
+                mock.patch.object(rates, 'fit') as fit:
+            rates.fit_records(self.network, self.standardize, records, records['episode'], self.table, [], None,
+                              self.training, self.rng)
+        shots = {'trainer': fit.call_args.args[2].cells.shot}
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'r.bbroll').write_bytes(rollout_bytes(records))
+            read, _ = rates.sample_rollouts([directory], 200, self.rng, log=lambda _: None)
+        shots['fit'] = rates.find_cells(read['features']).shot
+        for name, shot in shots.items():
+            self.assertEqual((len(shot), (shot != rates.LONG_AGO).sum()), (200, 100), name)
+
     def test_people_with_an_enemy_in_sight_hold_first(self):
         samples = np.zeros(6000, trainer.sample_dtype(trainer.FEATURE_COUNT))
         put_enemy(samples['features'][::20], slot=2)
@@ -715,15 +829,15 @@ class FitTest(unittest.TestCase):
         self.table = empty_rates(
             fire=[(cell('fire', rates.FIRST, 2, 0), [0.98, 0.02]), (cell('fire', rates.AGAIN, 2, 0), [0.88, 0.12]),
                   (cell('fire', rates.FIRING, 2, 0), [0.3, 0.7])],
-            side=[(cell('side', *place), [0.0, 1.0, 0.0]),
-                  (cell('side', rates.SIGHT, 1, hold_bin(), 1), [0.0, 1.0, 0.0])],
-            forward=[(cell('forward', *place), [0.0, 0.95, 0.05]),
-                     (cell('forward', rates.SIGHT, 2, hold_bin(), 0), [0.02, 0.18, 0.8])])
+            side=[(key_cells('side', *place), [0.0, 1.0, 0.0]),
+                  (key_cells('side', rates.SIGHT, 1, hold_bin(), 1), [0.0, 1.0, 0.0])],
+            forward=[(key_cells('forward', *place), [0.0, 0.95, 0.05]),
+                     (key_cells('forward', rates.SIGHT, 2, hold_bin(), 0), [0.02, 0.18, 0.8])])
         lines = []
         play = rates.Play(bot_records(features))
         results = rates.report([('policy', np.zeros((800, trainer.OUTPUT_COUNT), np.float32))], play, self.table,
                                lines.append)
-        table, shares = results['people']
+        table, shares, _ = results['people']
         labels = [measure.label for measure in rates.MEASURES]
         self.assertAlmostEqual(table[labels.index('let go of forward'), rates.SIGHT], 0.18 * 32)
         self.assertAlmostEqual(table[labels.index('forward to back'), rates.SIGHT], 0.02 * 32)
@@ -745,15 +859,60 @@ class FitTest(unittest.TestCase):
             yaw=[(cell('yaw', rates.WALL, rates.AFTER[1], hold_bin()), rested),
                  (cell('yaw', rates.WALL, TURNING, hold_bin()), yaw_chances(0.02, 0.08, 0.9)),
                  (cell('yaw', rates.WALL, rates.TURNING[2], hold_bin()), fast)],
-            forward=[(cell('forward', rates.VAIN, 2, hold_bin(), 0), [0.05, 0.1, 0.85])])
+            forward=[(key_cells('forward', rates.VAIN, 2, hold_bin(), 0), [0.05, 0.1, 0.85])])
         play = rates.Play(bot_records(features), last=last)
-        table, numbers = rates.report([('policy', np.zeros((900, trainer.OUTPUT_COUNT), np.float32))], play,
+        table, numbers, _ = rates.report([('policy', np.zeros((900, trainer.OUTPUT_COUNT), np.float32))], play,
                                       self.table, lambda _: None)['people']
         labels = [measure.label.strip() for measure in rates.MEASURES]
         for label, chance in (('start turning', 0.08), ('back within 1 s', 0.03), ('on within 1 s', 0.05),
                               ('turn back', 0.015), ('stop turning', 0.085), ('turn fast', 0.0), ('slow down', 0.2)):
             self.assertAlmostEqual(table[labels.index(label), rates.WALL], chance * 32, places=6, msg=label)
         self.assertAlmostEqual(numbers[0], 0.15 * 32)
+
+    def test_report_tells_how_stands_are_left_by_the_last_shot(self):
+        """Only stands count, by the chance that either pair of keys is pressed; walking rows do not."""
+        features = feature_rows(1200, attack=np.tile([1, 0], 600), forward=np.repeat([0, 1], 600), hold=4.0)
+        put_enemy(features[300:600])
+        long = hold_bin(4.0)
+        cells = {'forward': [], 'side': []}
+        for situation, by_shot in ((rates.QUIET, (0.1, 0.3)), (rates.SIGHT, (0.05, 0.2))):
+            for shot, chance in zip((rates.SHOOTING, rates.LONG_AGO), by_shot):
+                cells['forward'].append((cell('forward', situation, 1, long, 0, shot), [0.0, 1.0 - chance, chance]))
+                cells['side'].append((cell('side', situation, 1, long, 0, shot), [0.25, 0.5, 0.25]))
+        self.table = empty_rates(**cells)
+        lines = []
+        results = rates.report([('policy', np.zeros((1200, trainer.OUTPUT_COUNT), np.float32))],
+                               rates.Play(bot_records(features)), self.table, lines.append)
+        stands = results['people'][2]
+        self.assertEqual(stands.shape, (len(rates.STAND_SITUATIONS), rates.SHOTS))
+        nobody = [np.nan] * 2
+        expected = {rates.QUIET: [0.55, *nobody, 0.65], rates.GONE: [np.nan] * 4, rates.SIGHT: [0.525, *nobody, 0.6]}
+        for row, situation in zip(stands, rates.STAND_SITUATIONS):
+            np.testing.assert_allclose(row, np.array(expected[situation]) * rates.DECISIONS_A_SECOND)
+        # One key of three each: a stand is kept with one chance in nine.
+        np.testing.assert_allclose(results['policy'][2][0, [rates.SHOOTING, rates.LONG_AGO]], 32 * 8 / 9)
+        first = next(number for number, line in enumerate(lines) if line.startswith('leaving a stand'))
+        self.assertEqual([line.split('  ')[0] for line in lines[first + 2:first + 5]],
+                         ['quiet', 'just gone', 'in sight'])
+        for name in rates.SHOT_NAMES:
+            self.assertIn(name, lines[first])
+
+    def test_a_stand_is_one_of_both_pairs_of_keys(self):
+        """Who holds a key of one pair does not stand, though people's chances are known there for both."""
+        features = feature_rows(900, forward=np.repeat([0, 1, 0], 300), side=np.repeat([0, 0, 1], 300), hold=4.0)
+        long = hold_bin(4.0)
+        keep, leave = [0.05, 0.9, 0.05], [0.5, 0.0, 0.5]
+        cells = [(cell(name, rates.QUIET, state, long, other), chances) for name in rates.KEYS
+                 for state, other, chances in ((1, 0, keep), (1, 1, leave), (2, 0, leave))]
+        half = len(cells) // 2
+        self.table = empty_rates(forward=cells[:half], side=cells[half:])
+        play = rates.Play(bot_records(features))
+        people = rates.table_chances(play, self.table)
+        for name in rates.KEYS:
+            self.assertFalse(np.isnan(people[name]).any())
+        stands = rates.report([], play, self.table, lambda _: None)['people'][2]
+        self.assertAlmostEqual(stands[rates.STAND_SITUATIONS.index(rates.QUIET), rates.LONG_AGO],
+                               (1.0 - 0.9 * 0.9) * rates.DECISIONS_A_SECOND)
 
     def test_report_tells_the_time_before_a_round_apart(self):
         features = feature_rows(600)
@@ -762,7 +921,7 @@ class FitTest(unittest.TestCase):
                                       for situation, chances in ((rates.QUIET, self.TARGET),
                                                                  (rates.BEFORE, self.LONG))])
         lines = []
-        table, _ = rates.report([], rates.Play(bot_records(features)), self.table, lines.append)['people']
+        table, _, _ = rates.report([], rates.Play(bot_records(features)), self.table, lines.append)['people']
         starts = table[[measure.label for measure in rates.MEASURES].index('start turning')]
         np.testing.assert_allclose(starts[[rates.QUIET, rates.BEFORE]], [0.12 * 32, 0.02 * 32])
         self.assertIn(rates.VIEW_SITUATIONS[rates.BEFORE], lines[0])
@@ -795,6 +954,7 @@ class FitTest(unittest.TestCase):
 
     def test_keys_held_in_vain_count_more(self):
         features = feature_rows(6, forward=np.array([1, 1, 1, 0, 0, 1]), side=np.array([0, 0, 0, 1, 0, 0]))
+        features[:, PREVIOUS + rates.HOLD_ATTACK] = 4.0
         features[1:, rates.EYE_RAYS:rates.EYE_RAYS + rates.RAYS] = 0.0
         records = bot_records(features)
         records['overruled'][2] = rl.PART_MOVE
@@ -805,12 +965,25 @@ class FitTest(unittest.TestCase):
         self.assertEqual(weights['move'].tolist(), [1, more, 0, more, 1, more])
         self.assertEqual(weights['view'].tolist(), [1, 1, 1, 1, 1, 0])
 
+    def test_rows_after_a_shot_out_of_sight_count_more(self):
+        features = feature_rows(6, hold=4.0)
+        features[:5, PREVIOUS + rates.HOLD_ATTACK] = [0.1, 2.0, 2.0, 2.0, 3.5]
+        put_enemy(features[2:3])
+        records = bot_records(features)
+        records['overruled'][3] = rl.PART_MOVE
+        weights = rates.training_weights(rates.Play(records))
+        more = rates.AFTER_SHOT_WEIGHT
+        self.assertGreater(more, 1.0)
+        self.assertEqual(weights['move'].tolist(), [more, more, 1, 0, 1, 1])
+        self.assertEqual(weights['view'].tolist(), [1] * 6)
+        self.assertEqual(weights['fire'].tolist(), [1] * 6)
+
     def test_people_are_held_to_what_was_asked_for(self):
         """In people's situations too a fit asks for fewer turns back, and corrects only the parts it moves."""
         features = feature_rows(4000, yaw=TURN_RATE, forward=1)
         turning = yaw_chances(0.2, 0.2, 0.6)
         self.table = empty_rates(yaw=[(cell('yaw', rates.QUIET, TURNING, hold_bin()), turning)],
-                                 forward=[(cell('forward', rates.QUIET, 2, hold_bin(), 0), [0.02, 0.5, 0.48])])
+                                 forward=[(key_cells('forward', rates.QUIET, 2, hold_bin(), 0), [0.02, 0.5, 0.48])])
         self.held = features
         old = rates.forward_with(self.network, self.standardize)(features)
         targets = []
@@ -835,7 +1008,7 @@ class FitTest(unittest.TestCase):
         features = feature_rows(4000, forward=1)
         self.table = empty_rates(
             yaw=[(cell('yaw', rates.QUIET, RESTING, hold_bin()), all_speeds(*self.TARGET))],
-            forward=[(cell('forward', rates.QUIET, 2, hold_bin(), 0), [0.02, 0.5, 0.48])])
+            forward=[(key_cells('forward', rates.QUIET, 2, hold_bin(), 0), [0.02, 0.5, 0.48])])
         self.features = self.held = features
         self.assertEqual(sorted(rates.PARTS['view'] + rates.PARTS['keys']), sorted(rl.GROUPS))
         start = [value.copy() for value in self.network.parameters()]
@@ -864,6 +1037,94 @@ class FitTest(unittest.TestCase):
             mine = read['episode'] == episode
             order = np.argsort(read['time'][mine])
             np.testing.assert_allclose(last[mine][order], [0.0, 0.0, 0.0, way * turned, way * turned], rtol=1e-3)
+
+
+@unittest.skipIf(np is None, 'numpy is not installed')
+class FightKeysTest(unittest.TestCase):
+    """The keys of another policy, in and just after fights."""
+
+    def setUp(self):
+        self.rng = np.random.default_rng(24)
+        self.standardize = plain_standardizer()
+        self.features = feature_rows(400, forward=np.tile([0, 1, -1, 0], 100), side=np.tile([0, 0, 1, -1], 100),
+                                     hold=4.0)
+        self.features[:, PLACE] = self.rng.standard_normal(400)
+        self.fighting = np.arange(400) < 200
+        put_enemy(self.features[:200])
+
+    def network(self):
+        network = small_network(self.rng)
+        network.biases[-1][trainer.OUTPUT_FORWARD:trainer.OUTPUT_WALK] = self.rng.standard_normal(6) * 2.0
+        return network
+
+    def test_the_chance_to_leave_is_that_of_a_shorter_decision(self):
+        """Repeated as often as decisions fit, both leave a key as often, and leave it for the same keys."""
+        logits = self.rng.standard_normal((50, 3)) * 3.0
+        held = self.rng.integers(0, 3, 50)
+        rows = np.arange(50)
+        for seconds in (trainer.DECISION_SECONDS, 0.044, 0.1):
+            old = np.exp(rl.log_softmax(logits))
+            new = np.exp(rates.within_a_decision(logits, held, seconds))
+            np.testing.assert_allclose(new.sum(axis=1), 1.0)
+            np.testing.assert_allclose(new[rows, held] ** (seconds / trainer.DECISION_SECONDS), old[rows, held])
+            for others in (new, old):
+                others[rows, held] = 0.0
+                others /= others.sum(axis=1, keepdims=True)
+            np.testing.assert_allclose(new, old)
+        # A key all but certain to be held, or to be let go, keeps finite odds.
+        for sure in ([[200.0, 0.0, 0.0]], [[-800.0, 0.0, 0.0]]):
+            for key in range(3):
+                self.assertTrue(np.isfinite(rates.within_a_decision(np.array(sure), np.array([key]), 0.044)).all())
+
+    def test_the_key_held_is_the_one_kept_for_longer(self):
+        """The shorter decision raises the chance of the key that the inputs say is held, forward as well as back."""
+        network = self.network()
+        network.weights[-1][:] = 0.0
+        chances = np.array([0.2, 0.5, 0.3])
+        for start in rates.KEY_HEADS.values():
+            network.biases[-1][start:start + trainer.MOVE_CLASS_COUNT] = np.log(chances)
+        held = np.array([1, -1, 0])
+        logits = rates.FightKeys(network, self.standardize, 0.044).logits(
+            feature_rows(3, forward=held, side=-held))
+        for name, keys in (('forward', held), ('side', -held)):
+            for row, key in enumerate(keys + 1):
+                stay = chances[key] ** (trainer.DECISION_SECONDS / 0.044)
+                wanted = chances * (1.0 - stay) / (1.0 - chances[key])
+                wanted[key] = stay
+                np.testing.assert_allclose(np.exp(logits[name][row]), wanted, rtol=1e-5, err_msg=f'{name} {key}')
+
+    def test_only_the_keys_of_fights_are_the_others(self):
+        own, other = self.network(), self.network()
+        forward = rates.forward_with(own, self.standardize)
+        keys = rates.FightKeys(other, self.standardize, trainer.DECISION_SECONDS)
+        mixed = keys.teacher(forward)(self.features)
+        plain, others = forward(self.features), rates.forward_with(other, self.standardize)(self.features)
+        np.testing.assert_array_equal(mixed[~self.fighting], plain[~self.fighting])
+        rest = np.ones(trainer.OUTPUT_COUNT, bool)
+        for start in rates.KEY_HEADS.values():
+            columns = slice(start, start + trainer.MOVE_CLASS_COUNT)
+            rest[columns] = False
+            np.testing.assert_allclose(rl.log_softmax(mixed[self.fighting, columns]),
+                                       rl.log_softmax(others[self.fighting, columns]), atol=1e-5)
+        np.testing.assert_array_equal(mixed[:, rest], plain[:, rest])
+
+    def test_a_fit_learns_them_and_the_table_still_counts(self):
+        own, other = self.network(), self.network()
+        forward = rates.forward_with(own, self.standardize)
+        keys = rates.FightKeys(other, self.standardize, 0.044)
+        old, wanted = forward(self.features), keys.teacher(forward)(self.features)
+        table = empty_rates(yaw=[(cell('yaw', rates.QUIET, RESTING, hold_bin(4.0)), all_speeds(0.1, 0.8, 0.1))])
+        training = rates.Training(epochs=1500, rate=1e-2, limit=20.0, held_share=0.3, held_correction=0.0)
+        play = rates.Play(bot_records(self.features))
+        rates.fit(own, self.standardize, play, table, self.features, training, self.rng, lambda _: None,
+                  teacher=keys.teacher(forward))
+        values = forward(self.features)
+        for name in rates.KEYS:
+            chances = [rates.class_chances(name, each, play.cells.turns_right) for each in (values, wanted, old)]
+            for rows in (self.fighting, ~self.fighting):
+                self.assertLess(np.abs(chances[0] - chances[1])[rows].mean(), 0.03)
+            self.assertGreater(np.abs(chances[1] - chances[2])[self.fighting].mean(), 0.1)
+        np.testing.assert_allclose(mean_chance('yaw', values, play, ~self.fighting), [0.1, 0.8, 0.1], atol=0.03)
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')
@@ -937,6 +1198,33 @@ class CommandTest(unittest.TestCase):
                                                  folder / 'other.bbmodel', '--output', folder / 'x.bbmodel', '--',
                                                  folder / 'r.bbroll'))
         self.assertFalse((folder / 'x.bbmodel').exists())
+
+    def test_a_fit_takes_the_keys_of_fights_from_another_policy(self):
+        folder = self.folder
+        table = folder / 'rates.npz'
+        self.run_main('table', '--output', table, folder / 'a.bbtrain')
+        played = rl.read_rollout(folder / 'r.bbroll')
+        put_enemy(played['features'])
+        (folder / 'r.bbroll').write_bytes(rollout_bytes(played))
+        common = ('fit', '--rates', table, '--humans', folder / 'a.bbtrain', '--policy', folder / 'view.bbmodel',
+                  '--output', folder / 'x.bbmodel')
+        text = self.run_main(*common, '--epochs', 60, '--rate', 1e-2, '--held-correction', 0, '--key-reference',
+                             folder / 'keys.bbmodel', '--key-seconds', BOT_GAP, '--', folder / 'r.bbroll')
+        self.assertIn('leaving a stand', text)
+        learned, standardize = trainer.read_model(folder / 'x.bbmodel')
+        play = rates.Play(played)
+        chances = {name: rates.class_chances('side', play.values(rates.forward_with(network, standardize)),
+                                             play.cells.turns_right).mean(axis=0)
+                   for name, network in {**self.networks, 'learned': learned}.items()}
+        np.testing.assert_allclose(chances['learned'], chances['keys'], atol=0.03)
+        self.assertGreater(np.abs(chances['view'] - chances['keys']).max(), 0.1)
+
+        with mock.patch.object(rates, 'fit') as fit:
+            self.run_main(*common, '--', folder / 'r.bbroll')
+        self.assertIsNone(fit.call_args.kwargs['teacher'])
+        for value in ('0', '-1', 'nan', '1.5'):
+            self.assertIn('--key-seconds', self.refuse(*common, '--key-reference', folder / 'keys.bbmodel',
+                                                       f'--key-seconds={value}', '--', folder / 'r.bbroll'))
 
     def test_offsets_count_unless_ignored(self):
         """Rollouts of rules still on tell odds with the rules' share, which --ignore-offsets takes away: then all is
