@@ -28,7 +28,12 @@ constexpr int IN_DUCK = 1 << 2;
 constexpr int IN_ATTACK2 = 1 << 11;
 constexpr bool MUST_EQUIP = true;
 
+constexpr int FL_ONGROUND = 1 << 9;
+constexpr int FL_DUCKING = 1 << 14;
+
 enum IGNORE_MONSTERS { ignore_monsters = 1 };
+
+enum { point_hull = 0, human_hull = 1, large_hull = 2, head_hull = 3 };
 
 enum GameEventType {
     EVENT_FLASHBANG_GRENADE_EXPLODED = 1,
@@ -102,6 +107,7 @@ struct entvars_t {
     Vector v_angle;
     float health = 100.0f;
     float dmgtime = 0.0f;
+    int flags = FL_ONGROUND;
     int model = 0;
     edict_t *owner = nullptr;
 };
@@ -292,6 +298,8 @@ CHalfLifeMultiplay *CSGameRules();
 CCSBotManager *TheCSBots();
 
 void UTIL_TraceLine(const Vector &from, const Vector &to, IGNORE_MONSTERS monsters, edict_t *ignore,
+    TraceResult *trace);
+void UTIL_TraceHull(const Vector &from, const Vector &to, IGNORE_MONSTERS monsters, int hull, edict_t *ignore,
     TraceResult *trace);
 void UTIL_MakeVectors(const Vector &angles);
 float UTIL_VecToYaw(const Vector &direction);

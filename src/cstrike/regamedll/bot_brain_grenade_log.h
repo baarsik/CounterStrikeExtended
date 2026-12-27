@@ -37,6 +37,7 @@ enum class GrenadeReason {
     Reach,          // no enemy can be there yet
     Presence,       // enemies seldom are there at this time
     NoFlight,       // no throw from here goes off there, or none that is safe
+    Narrow,         // one from where it will be, but not from places near that
     // Of a throw begun.
     Blocked,        // none does any more from where the bot has moved
     Enemy,          // an enemy came into sight

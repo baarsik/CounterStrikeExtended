@@ -132,7 +132,7 @@ class GrenadesTest(unittest.TestCase):
             + 'bot_brain: grenade given-up de_test entry flash CT at 12.5 after 1.8 pin 1 reason blocked\n'
             'bot_brain: grenade refused de_test entry CT at 14.0 reason presence\n'
             'bot_brain: grenade life de_test T lived 90.0 money 700 bought 1 2 0 carried 1 2 1 threw 2 2 1 asked 100 '
-            'refused entry/rate:40,smoke/none-carried:3\n'
+            'refused entry/rate:40,smoke/none-carried:3,entry/narrow:5\n'
             'bot_brain: grenade life de_test CT lived 30.0 money 0 bought 0 0 0 carried 0 0 0 threw 0 0 0 asked 60 '
             'refused -\n')
         maps, why = grenades.read_logs([first])
@@ -140,7 +140,8 @@ class GrenadesTest(unittest.TestCase):
                                              'explosive': 2, 'flash': 2, 'smoke': 1}]})
         self.assertEqual(grenades.row_of(maps['de_test'])['throws a minute'], 2.5)
         for name, count in (('lives', 2), ('lives with a grenade', 1), ('bought', 3), ('carried', 4), ('asked', 160),
-                            ('refused entry/rate', 40), ('refused smoke/none-carried', 3), ('thrown entry', 2),
+                            ('refused entry/rate', 40), ('refused smoke/none-carried', 3),
+                            ('refused entry/narrow', 5), ('thrown entry', 2),
                             ('given up entry/blocked', 1), ('flashes', 2), ('flashes teammates saw', 1),
                             ('flashes the thrower saw', 1)):
             self.assertEqual(why[name], count, name)

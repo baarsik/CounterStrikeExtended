@@ -21,8 +21,8 @@ constexpr std::size_t PlanCount = static_cast<std::size_t>(GrenadePlan::Count);
 constexpr std::size_t ReasonCount = static_cast<std::size_t>(GrenadeReason::Count);
 constexpr std::array<const char *, PlanCount> PlanNames = { "hidden", "smoke", "entry", "people" };
 constexpr std::array<const char *, ReasonCount> ReasonNames = { "none-carried", "bomb-carrier", "done", "quiet",
-    "contested", "rate", "place", "distance", "sight", "shared", "reach", "presence", "no-flight", "blocked", "enemy",
-    "too-long", "ladder", "bomb", "died", "round-over" };
+    "contested", "rate", "place", "distance", "sight", "shared", "reach", "presence", "no-flight", "narrow", "blocked",
+    "enemy", "too-long", "ladder", "bomb", "died", "round-over" };
 
 // The kinds in the order the log counts them.
 struct LoggedKind {

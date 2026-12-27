@@ -2579,6 +2579,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         { "ride", "bot_brain_nav_ride" },
         { "nade-presence", "bot_brain_grenade_presence" },
         { "nade-places", "bot_brain_grenade_places" },
+        { "nade-lead", "bot_brain_grenade_lead" },
     };
     constexpr std::size_t MaxValueLength = 32;
     cse::botbrain_watch::LogPairs settings;

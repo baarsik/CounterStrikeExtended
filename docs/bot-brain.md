@@ -1016,7 +1016,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   hunted (`cse.patch` lets it keep one the adapter planned). ZBot takes a
   grenade out in the early part of the round; a learned bot puts it away.
 
-  Three settings, all 0 by default, change or watch this:
+  Four settings, all 0 by default, change or watch this:
   - `bot_brain_grenade_presence 1` with `maps/<map>.bbpresence`
     ([presence](#presence)): the throws ahead and the smokes also need an enemy likely
     near. In half or more of people's games a living enemy was within 1000 units of the
@@ -1033,9 +1033,14 @@ The adapter keeps some of ZBot's judgement over the policy:
     throw ahead's conditions hold, but for the rate of first sightings; a smoke need not
     be where an enemy can have run to. Presence, when on, decides here too. If no place
     gives a throw, the throw ahead above follows.
+  - `bot_brain_grenade_lead 1`: a throw is planned from where the bot will be when it can
+    let go, about 1.3 s later, not from where it stands (below). It belongs together with
+    `bot_brain_grenade_presence 1`: alone it lets through many throws that used to be given
+    up, and wasted ones rise from 0.22 to 0.39 a minute in the replay below (0.41 before
+    bots kept off their own explosives).
   - `bot_brain_grenade_log 1` writes the [log](#grenade-log).
 
-  With either of the first two on, three faults go too. A throw given up is none: the
+  With any of the first three on, three faults go too. A throw given up is none: the
   place is free for the team again, and the bot plans its next throw 3 s later.
   A bot that finds no throw near its planned burst any more looks in turn for any that
   would have done for the plan. And a bot that runs across its throw aims beside the
@@ -1058,6 +1063,79 @@ The adapter keeps some of ZBot's judgement over the policy:
   every sort, presence gives 1.02 throws and 0.28 wasted, both together 1.15 and 0.30.
   The bots move as recorded, whatever they throw, and real ones have grenades in
   about half of their lives only, so only the differences count.
+
+  With `bot_brain_grenade_lead 1` the bot is taken to
+  go on at four fifths of its speed until the grenade is in hand and its pin out: up steps, down
+  slopes and along walls, by hull traces. In 14,074 moments of recorded play in which bots
+  moved, on the four maps, 1.3 s later they were on average this far from where each guess put them:
+
+  | Guess | Units off |
+  | --- | --- |
+  | stands still (as with 0) | 187 to 191 |
+  | goes straight on, through walls | 140 to 155 |
+  | goes on, and along walls | 113 to 128 |
+  | the same at four fifths of its speed | 111 to 121 |
+
+  The way of the mesh to where the bot really was 6 s later, which no server knows, did
+  no better by itself (116 to 141), so the route is not asked. A guess stays over 100
+  units off, so the plan must also work from half as far (two fifths of its speed) and from as
+  far as the bot can run, one place a command; one that does not is dropped before the
+  grenade comes out (`narrow` in the log). Until the pin is out the bot checks its aim every
+  0.2 s from where it will be then. While no throw works it leaves the pin in, and after
+  1.5 s it puts the grenade away. The price of waiting as long with the pin out: 6.5 % of the
+  throws begun with presence end with a pin held over 1 s and the grenade put away, against
+  3.8 % if it waited 0.5 s then, which would give up 2.7 points more of them.
+  A flash must stay out of the thrower's sight, and an explosive 350 units from it, not only
+  where it lets go but at three moments of the 1.5 s it would run on, wherever it looks.
+  A plan not begun is dropped when an enemy comes into sight, when the setting goes off and
+  after 0.5 s, since nobody asks a bot for a throw while its route holds it or it talks to a
+  hostage. A dropped plan counts neither as the round's throw nor as thrown at.
+
+  Replaying 2835 minutes (22 games on the same four maps) with and without it, ± one standard error
+  of the difference, by game:
+
+  | Settings | Lead | Throws a minute | Given up | Given up, pin out | Wasted | Flashes the thrower saw | Explosives near the thrower |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | both 0 | 0 | 0.86 | 54.6 % | 41.7 % | 49.7 % | 23.0 % | 16.5 % |
+  | both 0 | 1 | 1.31 (+0.45 ± 0.02) | 38.3 % (−16.3 ± 0.8) | 12.8 % (−28.8 ± 0.7) | 49.2 % (−0.4 ± 1.4) | 15.0 % (−8.0 ± 1.6) | 6.8 % (−9.7 ± 1.0) |
+  | presence | 0 | 1.06 | 48.7 % | 34.1 % | 34.7 % | 26.7 % | 12.1 % |
+  | presence | 1 | 1.05 (−0.00 ± 0.01) | 40.8 % (−8.0 ± 0.7) | 13.1 % (−20.9 ± 0.8) | 35.9 % (+1.2 ± 0.9) | 15.0 % (−11.7 ± 1.8) | 6.2 % (−5.9 ± 1.4) |
+  | presence and places | 0 | 1.16 | 52.1 % | 41.5 % | 33.5 % | 21.1 % | 8.5 % |
+  | presence and places | 1 | 1.15 (−0.02 ± 0.01) | 38.0 % (−14.1 ± 0.8) | 12.2 % (−29.3 ± 0.8) | 33.2 % (−0.2 ± 1.4) | 13.7 % (−7.4 ± 2.5) | 3.1 % (−5.4 ± 1.2) |
+
+  Both shares given up are of the throws begun; near is within 350 units and in sight. It does
+  not make throws less wasted, and it shifts them from flashes to explosives: with presence
+  flashes fall from 0.33 to 0.29 a minute and explosives rise from 0.30 to 0.33, with places
+  too from 0.23 to 0.20 and from 0.34 to 0.37. Flashes in an enemy's sight do not rise:
+  0.095 to 0.088 a minute with presence, 0.083 to 0.069 with places too. When an explosive was
+  checked only against where the bot let go, 15.0 % with presence and 10.8 % with places too
+  went off near the thrower; keeping off them costs 0.02 and 0.01 throws a minute and 2.0 and
+  1.4 points more given up. The places the plan must work from were chosen on de_dust2 and
+  de_inferno. In the games below, three a map, throws given up fell by 9 and 16 points there and
+  by 4 and 5 on de_nuke and de_train. A command still flies one sweep of
+  flights at most for a throw begun or tried; the mean command took about twice as long (2 to
+  5 instead of 1 to 3 µs with presence), one in a hundred up to 0.29 instead of 0.01 ms, one
+  in a thousand 0.6 ms either way. Most of what is still given up is for an enemy that comes
+  into sight.
+
+  In the first real games, 12 without and 12 with it, of 20 minutes each on the same four maps
+  and with presence on in all (1600 and 1597 minutes lived), bots began 1234 and 983 throws:
+
+  | | Without | With |
+  | --- | --- | --- |
+  | Throws a minute | 0.42 | 0.39 (−0.03 ± 0.04) |
+  | Given up | 46.6 % | 37.6 % (−9.0 ± 2.6) |
+  | Given up, pin out | 33.8 % | 9.4 % (−24.4 ± 2.3) |
+  | Given up, pin in | 12.8 % | 28.3 % (+15.5 ± 1.8) |
+  | Wasted | 30.6 % | 31.4 % (+0.8 ± 4.6) |
+  | Flashes the thrower saw | 18.4 % | 20.2 % (+1.8 ± 4.6) |
+  | Flashes a minute | 0.16 | 0.12 (−0.04 ± 0.01) |
+  | Explosives a minute | 0.13 | 0.14 (+0.01 ± 0.02) |
+
+  Fewer throws are given up, by about as much as in the replay, and far fewer with the pin out;
+  but of the bots' flashes, 250 and 183, the thrower saw no smaller share. The games with it
+  also had other looks (`bot_brain_looks 2`), so not every difference is its own, and they were
+  played before bots kept off their own explosives and dropped old plans.
 - **Knife.** Players hold their knife about half the time where enemies
   seldom show up (under one first sighting in two minutes there), one time in
   ten where they show up four or more times a minute and almost never once
@@ -2940,8 +3018,9 @@ stands for no living enemy:
 - `refused <map> <plan> <T|CT> at <time> reason <reason>`: a plan not made, the first of its
   sort in a life: `none-carried`, `bomb-carrier`, `done` (once a round), `quiet` (enemy seen in
   the last 5 s), `contested` (nobody to smoke for), `rate`, `place` (nothing known here),
-  `distance`, `sight`, `shared` (a teammate's), `reach` (no enemy can be there yet), `presence`
-  or `no-flight`;
+  `distance`, `sight`, `shared` (a teammate's), `reach` (no enemy can be there yet), `presence`,
+  `no-flight` or, with `bot_brain_grenade_lead 1`, `narrow` (a throw from where the bot will
+  be, but not from places near that);
 - `life <map> <T|CT> lived <seconds> money <n> bought <n n n> carried <n n n> threw <n n n>
   asked <n> refused <plan>/<reason>:<n>,...`: a whole life, explosives, flashes and smokes in
   that order, the money before buying, and how often each reason stood in the way.

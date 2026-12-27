@@ -50,6 +50,7 @@ constexpr int MateIndex = 2;
 constexpr int EnemyIndex = 3;
 constexpr const char *PresenceSetting = "bot_brain_grenade_presence";
 constexpr const char *PlacesSetting = "bot_brain_grenade_places";
+constexpr const char *LeadSetting = "bot_brain_grenade_lead";
 constexpr const char *LogSetting = "bot_brain_grenade_log";
 
 // Where enemies show up from everywhere, and where people throw, both in an open
@@ -107,7 +108,7 @@ public:
         game.manager = CCSBotManager();
         game.rules.m_fRoundStartTime = RoundStart;
         game.globals.time = RoundStart + 20.0f;
-        for (const char *setting : { PresenceSetting, PlacesSetting, LogSetting }) {
+        for (const char *setting : { PresenceSetting, PlacesSetting, LeadSetting, LogSetting }) {
             FakeSetCVar(setting, 0.0f);
         }
 
@@ -194,8 +195,25 @@ public:
         bb_coordinator_update(m_team, players, 2, &round, gpGlobals->time);
     }
 
+    // The bot saw an enemy at place a second ago, which has taken cover since.
+    void EnemyTookCover(const Vector &place) {
+        m_bot.m_enemy = &m_enemy;
+        m_bot.m_enemyPlace = place;
+        m_bot.m_sawEnemyAt = gpGlobals->time - 1.0f;
+    }
+
+    // Time in which nobody asks the bot for a throw, as while its route holds it.
+    void Wait(float seconds) {
+        gpGlobals->time += seconds;
+    }
+
     void NextRound() {
         TheGame().rules.m_fRoundStartTime = gpGlobals->time;
+    }
+
+    // The most traces one command took.
+    long MostTraces() const {
+        return m_mostTraces;
     }
 
     // Runs the bot's commands for some seconds; each is told of its time since the
@@ -209,10 +227,12 @@ public:
 
             BotBrainGrenades_Frame();
             if (m_bot.IsAlive()) {
+                const long traces = TheGame().traces;
                 BotBrainGrenades_Update(&m_bot, m_world, m_team, false);
                 usercmd_t cmd;
                 cmd.viewangles = m_bot.pev->v_angle;
                 BotBrainGrenades_Command(&m_bot, m_bot.pev->v_angle, CommandSeconds, false, cmd);
+                m_mostTraces = std::max(m_mostTraces, TheGame().traces - traces);
                 const int thrown = FakeRunCommand(m_bot, cmd, CommandSeconds);
                 if (thrown != 0) {
                     m_landings.push_back({ thrown, gpGlobals->time, m_bot.pev->origin + m_bot.pev->view_ofs,
@@ -242,12 +262,45 @@ private:
     CBasePlayer m_mate;
     CBasePlayer m_enemy;
     std::vector<Landing> m_landings;
+    long m_mostTraces = 0;
 };
 
 // Whether a throw heads for place, by its view alone.
 bool HeadsFor(const Landing &thrown, const Vector &place) {
     constexpr float Degrees = 12.0f;
     return std::fabs(NormalizeAngle(thrown.view.y - UTIL_VecToYaw(place - thrown.eye))) < Degrees;
+}
+
+// Where a thrown flash or explosive is seconds later, flown apart from the rules: the
+// game throws it 10 degrees above the view, faster the higher. A flash falls at half the
+// gravity and a bounce keeps a fifth of its speed into the surface; an explosive falls at
+// 0.55 of it and keeps three tenths.
+bool FlightEnd(const Landing &thrown, float seconds, Vector &end) {
+    constexpr float Step = 0.005f;
+    const bool explosive = thrown.weaponId == WEAPON_HEGRENADE;
+    const float gravity = explosive ? 440.0f : 400.0f;
+    const float bounce = explosive ? 1.3f : 1.2f;
+    const float pitch = thrown.view.x < 0.0f ? -10.0f + thrown.view.x * 80.0f / 90.0f
+                                             : -10.0f + thrown.view.x * 100.0f / 90.0f;
+    UTIL_MakeVectors(Vector(pitch, thrown.view.y, 0.0f));
+    Vector velocity = gpGlobals->v_forward * std::min((90.0f - pitch) * 6.0f, 750.0f) + thrown.velocity;
+    end = thrown.eye + gpGlobals->v_forward * 16.0f;
+    for (float time = 0.0f; time < seconds; time += Step) {
+        velocity.z -= gravity * Step;
+        TraceResult trace;
+        UTIL_TraceLine(end, end + velocity * Step, ignore_monsters, nullptr, &trace);
+        if (trace.fAllSolid != 0) {
+            return false;
+        }
+
+        end = trace.vecEndPos;
+        if (trace.flFraction < 1.0f) {
+            velocity = velocity - trace.vecPlaneNormal * (DotProduct(velocity, trace.vecPlaneNormal) * bounce);
+            end = end + trace.vecPlaneNormal * 0.5f;
+        }
+    }
+
+    return true;
 }
 
 bool Logged(const std::string &text) {
@@ -337,9 +390,7 @@ void TestPresenceBySort() {
     FakeSetCVar(PresenceSetting, 1.0f);
     hidden.LoadPresence(0.0f);
     hidden.Bot().Give(WEAPON_HEGRENADE, 1);
-    hidden.Bot().m_enemy = &hidden.Enemy();
-    hidden.Bot().m_enemyPlace = Vector(250.0f, 200.0f, 36.0f);
-    hidden.Bot().m_sawEnemyAt = gpGlobals->time - 1.0f;
+    hidden.EnemyTookCover(Vector(250.0f, 200.0f, 36.0f));
     hidden.Run(3.0f);
     CHECK(hidden.Thrown().size() == 1);
 }
@@ -396,11 +447,16 @@ void TestPeoplesPlaces() {
     CHECK(both.Thrown().size() == 1 && HeadsFor(both.Thrown()[0], PeoplesBurst));
 }
 
-// A throw broken off by an enemy in sight is none: with a table on it comes later.
+// A throw broken off by an enemy in sight is none: with one of the settings on it comes
+// later.
 void TestGivenUp() {
-    for (const bool table : { false, true }) {
+    for (const char *setting : { "", PresenceSetting, LeadSetting }) {
+        const bool settingOn = setting[0] != '\0';
         Match match;
-        FakeSetCVar(PresenceSetting, table ? 1.0f : 0.0f);
+        if (settingOn) {
+            FakeSetCVar(setting, 1.0f);
+        }
+
         match.LoadPresence(1.0f);
         match.Bot().Give(WEAPON_HEGRENADE, 1);
         match.Run(12.0f, [&match](float time) {
@@ -409,7 +465,7 @@ void TestGivenUp() {
                 match.Bot().m_sawEnemyAt = gpGlobals->time;
             }
         });
-        CHECK(match.Thrown().size() == (table ? 1u : 0u));
+        CHECK(match.Thrown().size() == (settingOn ? 1u : 0u));
         CHECK(!match.Bot().IsUsingGrenade());
     }
 }
@@ -435,6 +491,12 @@ void TestWaitsAfterGivingUp() {
         });
         CHECK(again > 3.7f && again < 4.5f);
     }
+}
+
+int CountLogged(const std::string &text) {
+    const std::vector<std::string> &lines = TheGame().lines;
+    return static_cast<int>(std::count_if(lines.begin(), lines.end(),
+        [&text](const std::string &line) { return line.find(text) != std::string::npos; }));
 }
 
 // Throws of weaponId made in 2 s by bots that run past a wall between them and the
@@ -471,6 +533,349 @@ void TestThrowsOnTheRun() {
     const Vector back(120.0f, -250.0f, 0.0f);
     CHECK(ThrowsOnTheRun(WEAPON_FLASHBANG, back, false) == 0);
     CHECK(ThrowsOnTheRun(WEAPON_FLASHBANG, back, true) >= 2);
+}
+
+// What becomes of throws by bots that run at velocity, from a few places along it, for
+// some seconds or until something stands in their way.
+struct RunsTold {
+    int thrown = 0;
+    int narrow = 0;
+    int givenUpPinIn = 0;
+    int givenUpPinOut = 0;
+    // Flashes that went off in sight of the bot, wherever it looked, and explosives that
+    // went off near it.
+    int ownSights = 0;
+    int ownBlasts = 0;
+    long mostTraces = 0;
+};
+
+struct RunOptions {
+    // The velocity from when a bot has begun a throw, if it is to change.
+    const Vector *turned = nullptr;
+    bool ducks = false;
+    // Where people's throws went, if there are any.
+    const Vector *peoplesBurst = nullptr;
+};
+
+constexpr float DuckingOrigin = 18.0f;
+constexpr float DuckingEyeHeight = 12.0f;
+
+void Duck(CCSBot &bot) {
+    bot.pev->flags |= FL_DUCKING;
+    bot.pev->view_ofs = Vector(0.0f, 0.0f, DuckingEyeHeight);
+}
+
+RunsTold TellRuns(int weaponId, const std::vector<TestBox> &boxes, const Vector &from, const Vector &velocity,
+    bool lead, const RunOptions &options = {}) {
+    constexpr int Starts = 8;
+    constexpr float StartGap = 15.0f;
+    constexpr float RunSeconds = 4.5f;
+    constexpr float FuseSeconds = 1.5f;
+    // The rules keep 350 units; their flights, in coarser steps, end up to 7 units off.
+    constexpr float BlastReach = 340.0f;
+    constexpr float StepHeight = 18.0f;
+    const int hull = options.ducks ? head_hull : human_hull;
+    RunsTold told;
+    for (int start = 0; start < Starts; start++) {
+        Match match(boxes);
+        FakeSetCVar(LogSetting, 1.0f);
+        FakeSetCVar(PresenceSetting, 1.0f);
+        FakeSetCVar(LeadSetting, lead ? 1.0f : 0.0f);
+        match.LoadPresence(1.0f);
+        if (options.peoplesBurst != nullptr) {
+            FakeSetCVar(PlacesSetting, 1.0f);
+            match.LoadPlaces(weaponId, *options.peoplesBurst);
+        }
+
+        if (options.ducks) {
+            Duck(match.Bot());
+        }
+
+        match.Bot().Give(weaponId, 1);
+        match.Bot().pev->origin = from + velocity * (static_cast<float>(start) * StartGap / velocity.Length());
+        match.Mate().pev->origin = Vector(-480.0f, -480.0f, 36.0f);
+        Vector way = velocity;
+        std::size_t burst = 0;
+        match.Run(RunSeconds, [&](float) {
+            if (options.turned != nullptr && BotBrainGrenades_Throwing(&match.Bot())) {
+                way = *options.turned;
+            }
+
+            entvars_t &bot = *match.Bot().pev;
+            TraceResult trace;
+            const auto move = [&](const Vector &by) {
+                UTIL_TraceHull(bot.origin, bot.origin + by, ignore_monsters, hull, nullptr, &trace);
+                bot.origin = trace.vecEndPos;
+            };
+            // Up a step, on, and down again.
+            move(Vector(0.0f, 0.0f, StepHeight));
+            move(way * CommandSeconds);
+            bot.velocity = trace.flFraction < 1.0f ? Vector() : way;
+            move(Vector(0.0f, 0.0f, -StepHeight * 2.0f));
+            if (burst < match.Thrown().size() && gpGlobals->time >= match.Thrown()[burst].time + FuseSeconds) {
+                Vector end;
+                CHECK(FlightEnd(match.Thrown()[burst], FuseSeconds, end));
+                const Vector eye = bot.origin + bot.view_ofs;
+                UTIL_TraceLine(eye, end, ignore_monsters, nullptr, &trace);
+                told.ownSights += weaponId == WEAPON_FLASHBANG && trace.flFraction >= 1.0f ? 1 : 0;
+                told.ownBlasts += weaponId == WEAPON_HEGRENADE && (end - eye).Length() < BlastReach ? 1 : 0;
+                burst++;
+            }
+        });
+        told.thrown += static_cast<int>(match.Thrown().size());
+        told.narrow += CountLogged("reason narrow");
+        told.givenUpPinIn += CountLogged("pin 0 reason blocked");
+        told.givenUpPinOut += CountLogged("pin 1 reason blocked");
+        told.mostTraces = std::max(told.mostTraces, match.MostTraces());
+    }
+
+    return told;
+}
+
+const std::vector<TestBox> LowBox = { { 100.0f, 150.0f, 140.0f, 250.0f, 90.0f } };
+const std::vector<TestBox> LongBox = { { 0.0f, 60.0f, 40.0f, 340.0f, 90.0f } };
+constexpr float RunSpeed = 240.0f;
+// Each of TellRuns' starts.
+constexpr int AllRuns = 8;
+
+// A running bot's throw is planned from where it will be with the pin out. Without
+// bot_brain_grenade_lead it is planned from where the bot stood, and given up there.
+void TestLeadPlansAhead() {
+    const Vector from(-250.0f, 350.0f, 36.0f);
+    const Vector south(0.0f, -RunSpeed, 0.0f);
+    const RunsTold today = TellRuns(WEAPON_HEGRENADE, LowBox, from, south, false);
+    CHECK(today.givenUpPinOut >= AllRuns - 1);
+    const RunsTold ahead = TellRuns(WEAPON_HEGRENADE, LowBox, from, south, true);
+    CHECK(ahead.thrown == AllRuns);
+    CHECK(ahead.givenUpPinIn + ahead.givenUpPinOut == 0);
+}
+
+// What works from the place ahead only is not begun: no grenade comes out.
+void TestLeadDropsNarrowThrows() {
+    const Vector from(-250.0f, 200.0f, 36.0f);
+    const float slant = RunSpeed * std::sqrt(0.5f);
+    const Vector southEast(slant, -slant, 0.0f);
+    const RunsTold today = TellRuns(WEAPON_HEGRENADE, LowBox, from, southEast, false);
+    CHECK(today.givenUpPinOut == AllRuns);
+    const RunsTold ahead = TellRuns(WEAPON_HEGRENADE, LowBox, from, southEast, true);
+    CHECK(ahead.narrow >= AllRuns - 1);
+    CHECK(ahead.givenUpPinIn <= 1);
+    CHECK(ahead.givenUpPinOut == 0);
+    CHECK(today.narrow == 0);
+}
+
+// A bot that turns off its way while it draws the grenade leaves the pin in.
+void TestLeadKeepsThePinIn() {
+    const Vector from(-250.0f, 200.0f, 36.0f);
+    const Vector north(0.0f, RunSpeed, 0.0f);
+    const Vector east(RunSpeed, 0.0f, 0.0f);
+    const RunsTold today = TellRuns(WEAPON_FLASHBANG, LongBox, from, north, false, { &east });
+    CHECK(today.givenUpPinOut == AllRuns);
+    const RunsTold ahead = TellRuns(WEAPON_FLASHBANG, LongBox, from, north, true, { &east });
+    CHECK(ahead.givenUpPinIn == AllRuns);
+    CHECK(ahead.givenUpPinOut == 0);
+}
+
+// The bot runs on while the fuse burns, and does not run into sight of its own flash.
+void TestLeadHidesFlashesFromTheThrower() {
+    const Vector from(-350.0f, 0.0f, 36.0f);
+    const Vector north(0.0f, RunSpeed, 0.0f);
+    const RunsTold today = TellRuns(WEAPON_FLASHBANG, LongBox, from, north, false);
+    CHECK(today.thrown == AllRuns);
+    CHECK(today.ownSights >= AllRuns / 2);
+    const RunsTold ahead = TellRuns(WEAPON_FLASHBANG, LongBox, from, north, true);
+    CHECK(ahead.thrown == AllRuns);
+    CHECK(ahead.ownSights == 0);
+    // A command still flies one sweep of flights at most; the walk ahead is little.
+    constexpr long WalkTraces = 150;
+    CHECK(ahead.mostTraces <= today.mostTraces + WalkTraces);
+}
+
+// How fast a bot runs along each axis on a slant, and a ducking one.
+const float RunSlant = RunSpeed * std::sqrt(0.5f);
+constexpr float DuckSpeed = 100.0f;
+const float DuckSlant = DuckSpeed * std::sqrt(0.5f);
+
+// Nor does it run on to where its explosive goes off, be it thrown ahead or at people's
+// place: it throws none, or later, and has not taken it out for nothing.
+void TestLeadKeepsOffItsExplosives() {
+    const Vector east(RunSpeed, 0.0f, 0.0f);
+    const RunsTold toward = TellRuns(WEAPON_HEGRENADE, LowBox, Vector(-350.0f, 200.0f, 36.0f), east, true);
+    CHECK(toward.thrown == 0);
+    CHECK(toward.ownBlasts == 0);
+    CHECK(toward.givenUpPinIn + toward.givenUpPinOut == 0);
+
+    const Vector northEast(RunSlant, RunSlant, 0.0f);
+    const RunsTold past = TellRuns(WEAPON_HEGRENADE, LowBox, Vector(-345.0f, -115.0f, 36.0f), northEast, true);
+    CHECK(past.thrown == AllRuns);
+    CHECK(past.ownBlasts == 0);
+
+    const Vector from(-340.0f, 240.0f, 36.0f);
+    const Vector burst(450.0f, -100.0f, 5.0f);
+    const Vector gap(burst.x - from.x, burst.y - from.y, 0.0f);
+    RunOptions options;
+    options.peoplesBurst = &burst;
+    const RunsTold people = TellRuns(WEAPON_HEGRENADE, {}, from, gap * (RunSpeed / gap.Length()), true, options);
+    CHECK(people.thrown == AllRuns);
+    CHECK(people.ownBlasts == 0);
+    CHECK(people.givenUpPinIn + people.givenUpPinOut == 0);
+}
+
+// Once the pin is out the bot aims from where it is, not from where it would be after
+// drawing the grenade.
+void TestLeadAimsFromWhereItIs() {
+    const Vector southEast(RunSlant, -RunSlant, 0.0f);
+    const RunsTold ahead = TellRuns(WEAPON_HEGRENADE, LowBox, Vector(-450.0f, 200.0f, 36.0f), southEast, true);
+    CHECK(ahead.thrown == AllRuns);
+    CHECK(ahead.givenUpPinOut == 0);
+}
+
+// The walk ahead takes steps as players do: a bot taken to stop at one would run near its
+// own explosive.
+void TestLeadTakesSteps() {
+    const std::vector<TestBox> ledge = { { 60.0f, -300.0f, 500.0f, -200.0f, 16.0f } };
+    const Vector north(0.0f, RunSpeed, 0.0f);
+    const RunsTold ahead = TellRuns(WEAPON_HEGRENADE, ledge, Vector(100.0f, -460.0f, 36.0f), north, true);
+    CHECK(ahead.thrown == AllRuns);
+    CHECK(ahead.ownBlasts == 0);
+}
+
+// A ducking bot stays low on its way: behind this wall it does not see its flash, which a
+// standing player would.
+void TestLeadOfDuckingBots() {
+    const std::vector<TestBox> lowWall = { { 60.0f, -60.0f, 500.0f, -20.0f, 38.0f } };
+    RunOptions options;
+    options.ducks = true;
+    const Vector east(DuckSpeed, 0.0f, 0.0f);
+    const Vector from(-120.0f, -120.0f, DuckingOrigin);
+    const RunsTold behind = TellRuns(WEAPON_FLASHBANG, lowWall, from, east, true, options);
+    CHECK(behind.thrown == AllRuns);
+    CHECK(behind.ownSights == 0);
+    CHECK(behind.givenUpPinIn + behind.givenUpPinOut == 0);
+
+    // While the fuse burns it goes on at its full speed, not at the share of it that it is
+    // taken to go until then.
+    const Vector corner(-460.0f, 460.0f, DuckingOrigin);
+    const RunsTold along = TellRuns(WEAPON_FLASHBANG, LongBox, corner, east, true, options);
+    CHECK(along.thrown > 0);
+    CHECK(along.ownSights == 0);
+    CHECK(along.givenUpPinOut == 0);
+}
+
+// A bot stuck in the map stays where it is, though the engine lets it through everything.
+void TestLeadOfStuckBots() {
+    constexpr float InTheFloor = 10.0f;
+    Match match(LowBox);
+    FakeSetCVar(LeadSetting, 1.0f);
+    match.Bot().Give(WEAPON_HEGRENADE, 1);
+    match.Bot().pev->origin = Vector(-250.0f, 200.0f, InTheFloor);
+    match.Bot().pev->velocity = Vector(RunSpeed, 0.0f, 0.0f);
+    match.Mate().pev->origin = Vector(-480.0f, -480.0f, 36.0f);
+    match.Run(2.0f);
+    CHECK(match.Thrown().size() == 1);
+}
+
+// Before a plan is dropped as narrow, any throw at its target will do.
+void TestLeadTriesTheTarget() {
+    RunOptions options;
+    options.ducks = true;
+    const Vector northEast(DuckSlant, DuckSlant, 0.0f);
+    const Vector from(-250.0f, -300.0f, DuckingOrigin);
+    const RunsTold ahead = TellRuns(WEAPON_FLASHBANG, {}, from, northEast, true, options);
+    CHECK(ahead.thrown >= AllRuns / 2);
+}
+
+// What was not begun was no throw: once one works, the bot begins it, in the same round
+// and without the wait after a throw given up.
+void TestLeadForgetsNarrowThrows() {
+    constexpr float NextPlanSeconds = 0.6f;
+    const Vector southEast(RunSlant, -RunSlant, 0.0f);
+    Match match(LowBox);
+    FakeSetCVar(LogSetting, 1.0f);
+    FakeSetCVar(LeadSetting, 1.0f);
+    match.Bot().Give(WEAPON_HEGRENADE, 1);
+    match.Bot().pev->origin = Vector(-250.0f, 200.0f, 36.0f);
+    match.Mate().pev->origin = Vector(-480.0f, -480.0f, 36.0f);
+    float narrowAt = 0.0f;
+    float begunAt = 0.0f;
+    match.Run(3.0f, [&](float time) {
+        entvars_t &bot = *match.Bot().pev;
+        if (narrowAt == 0.0f && Logged("reason narrow")) {
+            narrowAt = time;
+        }
+
+        if (begunAt == 0.0f && BotBrainGrenades_Throwing(&match.Bot())) {
+            begunAt = time;
+        }
+
+        bot.velocity = narrowAt == 0.0f ? southEast : Vector();
+        bot.origin = bot.origin + bot.velocity * CommandSeconds;
+    });
+    CHECK(narrowAt > 0.0f);
+    CHECK(begunAt > narrowAt && begunAt < narrowAt + NextPlanSeconds);
+    CHECK(match.Thrown().size() == 1);
+}
+
+// Has the bot, 1 s after an enemy took cover, plan a throw that it has not begun.
+void PlanOnly(Match &match) {
+    FakeSetCVar(LogSetting, 1.0f);
+    FakeSetCVar(LeadSetting, 1.0f);
+    match.Bot().Give(WEAPON_HEGRENADE, 1);
+    match.Bot().pev->origin = Vector(-250.0f, 350.0f, 36.0f);
+    match.Mate().pev->origin = Vector(-480.0f, -480.0f, 36.0f);
+    match.EnemyTookCover(Vector(300.0f, 200.0f, 36.0f));
+    match.Run(CommandSeconds);
+    CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+}
+
+// A plan not begun goes when an enemy comes into sight, when the plan has got old and when
+// the setting goes off.
+void TestLeadDropsPlansNotBegun() {
+    constexpr float FewCommands = 0.1f;
+    {
+        Match match(LowBox);
+        PlanOnly(match);
+        match.Run(FewCommands);
+        CHECK(BotBrainGrenades_Throwing(&match.Bot()));
+    }
+
+    {
+        Match match(LowBox);
+        PlanOnly(match);
+        match.Bot().m_enemyVisible = true;
+        match.Bot().m_sawEnemyAt = gpGlobals->time;
+        match.Run(FewCommands);
+        match.Bot().m_enemyVisible = false;
+        match.Run(FewCommands);
+        CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+        CHECK(!Logged("given-up"));
+    }
+
+    // The enemy is forgotten 4 s after it was seen, and the bot has not been calm for 5 s.
+    {
+        Match match(LowBox);
+        PlanOnly(match);
+        match.Wait(3.5f);
+        match.Run(FewCommands);
+        CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+    }
+
+    // Until it plans again no flight is tried, and then it throws by today's rules: the
+    // plan counts neither as the round's throw nor as one at that place.
+    {
+        Match match;
+        FakeSetCVar(LeadSetting, 1.0f);
+        match.Bot().Give(WEAPON_HEGRENADE, 1);
+        match.Run(CommandSeconds);
+        CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+        FakeSetCVar(LeadSetting, 0.0f);
+        const long traces = TheGame().traces;
+        match.Run(FewCommands);
+        CHECK(TheGame().traces == traces);
+        CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+        match.Run(5.0f);
+        CHECK(match.Thrown().size() == 1);
+    }
 }
 
 void TestLog() {
@@ -605,6 +1010,18 @@ int main() {
     TestGivenUp();
     TestWaitsAfterGivingUp();
     TestThrowsOnTheRun();
+    TestLeadPlansAhead();
+    TestLeadDropsNarrowThrows();
+    TestLeadKeepsThePinIn();
+    TestLeadHidesFlashesFromTheThrower();
+    TestLeadKeepsOffItsExplosives();
+    TestLeadAimsFromWhereItIs();
+    TestLeadTakesSteps();
+    TestLeadOfDuckingBots();
+    TestLeadOfStuckBots();
+    TestLeadTriesTheTarget();
+    TestLeadForgetsNarrowThrows();
+    TestLeadDropsPlansNotBegun();
     TestLog();
     TestLogOfMoney();
     TestLogOfFlash();

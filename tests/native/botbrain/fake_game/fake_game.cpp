@@ -56,13 +56,20 @@ bool FakeLoadMap(const std::vector<std::uint8_t> &bsp) {
     return g_map.Load(bsp.data(), bsp.size(), error);
 }
 
-void UTIL_TraceLine(const Vector &from, const Vector &to, IGNORE_MONSTERS, edict_t *, TraceResult *trace) {
+void UTIL_TraceLine(const Vector &from, const Vector &to, IGNORE_MONSTERS monsters, edict_t *ignore,
+    TraceResult *trace) {
+    UTIL_TraceHull(from, to, monsters, point_hull, ignore, trace);
+}
+
+void UTIL_TraceHull(const Vector &from, const Vector &to, IGNORE_MONSTERS, int hull, edict_t *, TraceResult *trace) {
     TheGame().traces++;
-    const cse::botbrain::TraceResult result =
-        g_map.Trace(ToVec3(from), ToVec3(to), cse::botbrain::Hull::Point, cse::botbrain::TraceMask::Navigation);
-    trace->fAllSolid = result.startSolid && result.fraction == 0.0f ? 1 : 0;
-    trace->flFraction = result.fraction;
-    trace->vecEndPos = from + (to - from) * result.fraction;
+    // The numbers of hulls are the map format's.
+    const cse::botbrain::TraceResult result = g_map.Trace(ToVec3(from), ToVec3(to),
+        static_cast<cse::botbrain::Hull>(hull), cse::botbrain::TraceMask::Navigation);
+    // The library stops a hull that starts in something solid, the engine lets it through.
+    trace->fAllSolid = result.allSolid ? 1 : 0;
+    trace->flFraction = result.startSolid ? 1.0f : result.fraction;
+    trace->vecEndPos = from + (to - from) * trace->flFraction;
     trace->vecPlaneNormal = Vector(result.normal.x, result.normal.y, result.normal.z);
 }
 
