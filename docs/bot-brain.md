@@ -4445,7 +4445,7 @@ python3 tools/botbrain_intent.py replay --model looks.bbintent --maps cstrike/ma
   decisions before every first sight in demos and in bots' games, half of them turned as if
   the view had been elsewhere, and is not told of the looks before.
 - Of 32 looks drawn from the first network, one is taken by the odds the second gives to an enemy
-  within 5 degrees to either side and 10 up and down of it, to the third power. A look at a likely place is
+  within 5 degrees to either side of it, to the third power, [at any height](#the-height-of-looks). A look at a likely place is
   left later. If an enemy is likelier within 10 degrees of a threat place, a remembered enemy or
   the likeliest bin than of the view, the look is left sooner: at 12 times the difference a second.
 - On maps that the file knows a third network says that instead of the second: see
@@ -4780,6 +4780,28 @@ before, 117 with sights and 47 with sights and the chance.
   little more, by 4 ± 1 in 10 minutes on all maps, and full turns became no fewer. So it stays as it is.
 - **The chance has not been seen in games.**
 
+##### The height of looks
+
+Drawn once, looks go down as often as people's: 15 % of them by more than 10 degrees, people's 17 %. The choice among 32
+draws threw them away: the odds of a draw also counted how near it is to an enemy's likely height, 10 degrees up and
+down, to the third power. That left 4 %, and bots looked level over floors and stairs. So height does not count in that
+choice any more (`near_pitch` in the file is 1000 degrees). Half of the draws still go where sights expect an enemy, at
+the height at which enemies stand there.
+
+Two sets of 12 games with the same policy, sights and chance, that differ in this number alone:
+
+| With no enemy in sight, % of the time | 10 degrees up and down | Any height | Professionals | Public players |
+| --- | --- | --- | --- | --- |
+| View over 20 degrees down | 0.9 ± 0.4 | 2.8 ± 0.6 | 5.0 ± 1.4 | 5.7 ± 2.0 |
+| 10 to 20 degrees down | 3.6 ± 0.8 | 6.9 ± 1.4 | 10.6 ± 2.0 | 12.2 ± 2.5 |
+| Within 5 degrees of level | 73.9 ± 1.8 | 66.5 ± 3.2 | 60.3 ± 3.8 | 59.0 ± 4.4 |
+| Over 15 degrees up | 1.3 ± 0.3 | 2.5 ± 0.5 | 2.0 ± 0.5 | 1.3 ± 0.4 |
+
+- Nothing was lost that the games can show: first sights 6.0 ± 1.4 and 6.2 ± 1.6 degrees, likely places checked 76.5
+  and 76.2 %, the first shot as soon and as near. A replay had them 1.0 degree farther off with height.
+- Turning told bots by 0.729 ± 0.006 instead of 0.737 ± 0.007, within the spread. **Everything told them as surely as
+  before**, 0.838 against 0.836, though it had been hoped to fall by 0.01 to 0.03.
+
 ##### The hand
 
 Two small networks (`tools/botbrain_hand.py`, `src/botbrain/hand.cpp`) give the next yaw rate and, knowing it, the
@@ -4862,8 +4884,8 @@ reversals on the same with one seed):
   **farther off** with height. In games looks without a hand had 4.3 there and no looks 5.2, so expect about 4.7.
 - **On the four other maps** it is 0.9 ± 0.9 nearer than without looks to the side and 0.6 ± 0.8 with height, which
   is within the spread too.
-- A hand settles as late and as near to its goal as people's. A part of the height is the 10 degrees up and down
-  above, which were 5: with 5 first sights on de_dust2 and de_inferno came 0.3 to 0.5 degrees nearer with height, no
+- A hand settles as late and as near to its goal as people's. A part of the height was that the choice of
+  a look then counted enemies within 10 degrees up and down of it, before that 5: with 5 first sights on de_dust2 and de_inferno came 0.3 to 0.5 degrees nearer with height, no
   nearer to the side, and turning gave bots away 0.02 more.
 - **Rests over 2 s are too few, and fewer than without looks**: 6 % of resting against 14 %, and in the six games
   above 13 % against 16 % without looks and 25 % with looks and no hand. The view starts to move again too often, which

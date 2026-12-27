@@ -952,8 +952,9 @@ class Settings(NamedTuple):
     expect_leaving: float = 1.0
     # In where to look, that chance is the one within so many degrees to either side, and up and down.
     near_yaw: float = 5.0
-    # With 5 up and down more looks went to the exact height of a place, and turning gave bots away a little more.
-    near_pitch: float = 10.0
+    # At any height: with 10 degrees up and down the draws nearest an enemy's height won, and bots looked as good as
+    # never at the floor or up stairs. In games first sights came no farther off without.
+    near_pitch: float = ANY_HEIGHT
     # How much sooner, a second, a look is left for a place where an enemy is certain rather than out of the question.
     pull: float = 12.0
     draws: int = 32

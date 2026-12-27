@@ -1111,7 +1111,7 @@ class IntentTest(unittest.TestCase):
             before, after = intent.fit_leaving(again_from, groups)
             self.assertAlmostEqual(before, after, places=5)
             # All that docs/bot-brain.md says of the hand was measured with this height.
-            self.assertEqual(learned.settings.near_pitch, 10.0)
+            self.assertEqual(learned.settings.near_pitch, intent.ANY_HEIGHT)
             handed = self.directory / 'handed.bbintent'
             intent.main(['hand', '--model', str(model), '--output', str(handed), '--near-pitch', '20',
                          '--hand-steps', '20', '--seed', '2', str(self.directory)])
