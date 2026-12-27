@@ -105,7 +105,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
-| Native renderer through SDL_GPU with 4× MSAA: Metal on macOS, Direct3D 12 or Vulkan on Windows. OpenGL stays available for compatibility | Client | Metal on macOS, Direct3D 12 on Windows | Options → Video → Renderer, `-metal`, `-d3d12`, `-vulkan`, `-gl`, `-nomsaa` ([details](docs/building.md#graphics-renderers)) |
+| Native renderer through SDL_GPU with 4× MSAA: Metal on macOS, Direct3D 12 or Vulkan on Windows. OpenGL stays available for compatibility | Client | Metal on macOS, Direct3D 12 on Windows | Options → Video → Renderer, `-metal`, `-d3d12`, `-vulkan`, `-gl`, `-nomsaa`, `-norenderthread` ([details](docs/building.md#graphics-renderers)) |
 | Monitor choice for fullscreen and windowed play, remembered by the monitor's name; resolutions show their aspect ratio and the native size | Client | Primary monitor | Options → Video → Monitor |
 | Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |

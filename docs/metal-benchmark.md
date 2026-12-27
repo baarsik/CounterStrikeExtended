@@ -74,6 +74,45 @@ growing diagnostic buffer, and a longer run can outlive the recorded samples.
 Use a shorter fixed replay for FPS comparisons; omit the recorder when
 checking sustained game-process memory.
 
+## With and without the render thread
+
+The Metal renderer does its GPU work on a [render thread](building.md#graphics-renderers).
+To measure what the thread changes, use one build for both sides, with the same settings.
+Set `gl_vsync 0` and `gl_lowlatency 0`: with either of them on, the main thread waits for
+each frame it has recorded, so it cannot work on the next one meanwhile. Add
+`-norenderthread` to the baseline runs, alternate the runs as above and compare them with
+the same analyzer. The startup line in `game.log` confirms the mode of each run:
+
+```sh
+grep '^Renderer:' /absolute/path/to/run/game.log
+```
+
+Judge the result by `interval_ms`, which the analyzer reports. It is the time from the
+start of one main-thread frame to the start of the next. The game is never more than one
+frame ahead, so a slow render thread lengthens it too.
+
+`graphics_ms` is the time the main thread spends in the graphics phase, and its meaning
+depends on the mode:
+
+- With `-norenderthread` it contains recording, encoding, submission and presentation,
+  including any wait for a drawable.
+- With the render thread it contains recording and the waits for the render thread, such
+  as the wait for the previous frame. Work that the render thread does meanwhile is not in
+  it. A lower `graphics_ms` alone is therefore not a gain in FPS.
+
+`metal_drawable_wait_ms` is the time spent acquiring a drawable. It is recorded only while
+`CSE_GPU_FRAME_STATS` is set and is zero otherwise. With VSync off, presentation takes a
+drawable only when one is ready, so the value stays small. With the render thread:
+
+- The wait happens on that thread. Do not subtract it from `graphics_ms`, which contains
+  it only as far as the main thread waited meanwhile.
+- The main thread adds the wait to its current row when it learns that a frame was
+  presented. Without VSync and `gl_lowlatency` that is often the frame before, so the
+  value can be one row late, and one row can hold the waits of two frames.
+
+The CPU timings in the `CSE_GPU_FRAME_STATS` file also come from the render thread and
+overlap the main thread's phases. Do not add them to the columns of the frame log.
+
 ## Capped real-time runs
 
 `gg`, `timedemo` and `host_framerate` bypass `fps_max`, so a measurement of

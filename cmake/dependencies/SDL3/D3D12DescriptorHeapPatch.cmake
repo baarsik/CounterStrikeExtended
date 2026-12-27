@@ -1,5 +1,5 @@
-# Three repairs of the pinned SDL 3.4.20 Direct3D 12 backend: descriptor heaps, failed swapchains and
-# resizes from another thread.
+# Four repairs of the pinned SDL 3.4.20 Direct3D 12 backend: descriptor heaps, failed swapchains, resizes
+# from another thread and failures on another thread.
 #
 # Descriptor heaps. The backend copies the sampler and view tables of a draw into two
 # shader-visible heaps of 2048 samplers and 65536 views, one table at a time. It replaces
@@ -25,6 +25,11 @@
 # DXGI cannot give a minimized or empty window a useful size, and restoring the window need not send
 # another size event. Keep the request then, and return no texture, which callers treat as a skipped frame.
 # Releasing a window freed its data before it removed the event watch, which uses them. Remove the watch first.
+#
+# Failures on another thread. A submission whose command list cannot be closed, and a wait whose fence
+# event cannot be set, returned with the submission lock held. The next submission or wait on any other
+# thread then never returned, so a broken driver made the engine hang instead of reporting the error.
+# Release the lock first.
 set(d3d12_backend "${source_root}/SDL3-3.4.20/src/gpu/d3d12/SDL_gpu_d3d12.c")
 file(READ "${d3d12_backend}" d3d12_source)
 set(d3d12_changed OFF)
@@ -424,7 +429,57 @@ set(unwatch_after [=[
 }
 ]=])
 
-foreach(part IN ITEMS bind teardown count buffers textures flag watch xbox helper acquire release unwatch)
+# The submission lock in failed submissions and waits.
+set(close_before [=[
+    res = ID3D12GraphicsCommandList_Close(d3d12CommandBuffer->graphicsCommandList);
+#if !(defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES))
+    D3D12_INTERNAL_DrainInfoQueueMessages(renderer);
+#endif
+    CHECK_D3D12_ERROR_AND_RETURN("Failed to close command list!", false);
+
+    res = ID3D12GraphicsCommandList_QueryInterface(
+]=])
+set(close_after [=[
+    res = ID3D12GraphicsCommandList_Close(d3d12CommandBuffer->graphicsCommandList);
+#if !(defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES))
+    D3D12_INTERNAL_DrainInfoQueueMessages(renderer);
+#endif
+    if (FAILED(res)) {
+        SDL_UnlockMutex(renderer->submitLock); // CSE: also after a failure
+        CHECK_D3D12_ERROR_AND_RETURN("Failed to close command list!", false);
+    }
+
+    res = ID3D12GraphicsCommandList_QueryInterface(
+]=])
+set(idle_before [=[
+                fence->event);
+            CHECK_D3D12_ERROR_AND_RETURN("Setting fence event failed", false);
+]=])
+set(idle_after [=[
+                fence->event);
+            if (FAILED(res)) {
+                SDL_UnlockMutex(renderer->submitLock); // CSE: also after a failure
+                CHECK_D3D12_ERROR_AND_RETURN("Setting fence event failed", false);
+            }
+]=])
+set(fences_before [=[
+            fence->event);
+        CHECK_D3D12_ERROR_AND_RETURN("Setting fence event failed", false);
+
+        events[i] = fence->event;
+]=])
+set(fences_after [=[
+            fence->event);
+        if (FAILED(res)) {
+            SDL_UnlockMutex(renderer->submitLock); // CSE: also after a failure
+            CHECK_D3D12_ERROR_AND_RETURN("Setting fence event failed", false);
+        }
+
+        events[i] = fence->event;
+]=])
+
+foreach(part IN ITEMS bind teardown count buffers textures flag watch xbox helper acquire release unwatch
+    close idle fences)
   string(FIND "${d3d12_source}" "${${part}_after}" after_offset)
   if(after_offset EQUAL -1)
     string(FIND "${d3d12_source}" "${${part}_before}" before_offset)

@@ -713,6 +713,11 @@ void GL_EndRendering()
 		qglBindFramebufferEXT( GL_READ_FRAMEBUFFER, 0 );
 	}
 
+    if (gl_lowlatency.value > 0) {
+        // The flip time below must not include drawing that the frame flushed earlier.
+        cse::render::WaitForBackend();
+    }
+
 	preFlipMs = Sys_FloatTime() * 1000.0;
 	if ( preFlipMs <= gGLLowLatencyPrevPostFlipTimeMs )
 		frameTime = 0.0;

@@ -212,7 +212,8 @@ bool RadarRendererGpu::Impl::DrawNightVision(const nightvision::Frame& frame, in
         measureWidth = levelWidth;
         measureHeight = levelHeight;
     }
-    static const auto quad = Quad(0, 0, 1, 1);
+    // Never destroyed: a fatal error can end the process while the render thread draws.
+    static const auto& quad = *new auto(Quad(0, 0, 1, 1));
     if (!filterVertices) {
         // Draw can still stream the quad if allocating the small retained buffer fails.
         filterVertices = session.CreateEffectMesh(quad.data(), quad.size() * sizeof(quad[0]), error);

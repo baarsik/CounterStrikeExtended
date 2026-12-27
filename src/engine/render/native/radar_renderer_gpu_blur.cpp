@@ -17,7 +17,8 @@ unsigned ReducedSize(unsigned size, unsigned factor) {
 bool RadarRendererGpu::Impl::FilterLevel(Texture& level, Texture& scratch, unsigned width, unsigned height,
     bool smoked) {
     std::string error;
-    static const auto quad = Quad(0, 0, 1, 1);
+    // Never destroyed: a fatal error can end the process while the render thread draws.
+    static const auto& quad = *new auto(Quad(0, 0, 1, 1));
     if (!filterVertices) {
         // Both passes use the same normalized geometry. Draw can still stream it
         // if allocating the small retained buffer fails.
@@ -164,6 +165,9 @@ CseRadarResult RadarRendererGpu::DrawRadarBackdrop(const CseRadarBackdropDraw& d
     if (width <= 0 || height <= 0) {
         return CSE_RADAR_UNAVAILABLE;
     }
+    if (!front_->InsideScene(x, y, width, height)) {
+        return CSE_RADAR_DEVICE_LOST;
+    }
     Uniforms uniforms;
     uniforms.clip = {{draw.x + draw.extent * 0.5f, draw.y + draw.extent * 0.5f, draw.extent * 0.5f,
         draw.shape == CSE_RADAR_SHAPE_SQUARE ? 1.0f : 0.0f}};
@@ -201,6 +205,9 @@ bool RadarRendererGpu::CaptureSmoked(int x, int y, int width, int height) {
         gpu.smokedCaptured = gpu.CaptureBlur(gpu.smokedBlur, x, y, static_cast<unsigned>(width),
             static_cast<unsigned>(height), true);
         front.smokedCaptureFailed = !gpu.smokedCaptured;
+        // A new frame of panels starts. Its calls still report the frame before, and later ones report this frame.
+        front.smokedDrawFailed = gpu.panelFailed;
+        gpu.panelFailed = false;
     };
     if (front.Threaded()) {
         if (!front.InsideScene(x, y, width, height)) {
@@ -263,11 +270,13 @@ bool RadarRendererGpu::DrawSmoked(const ui::BackdropRect& panel, const ui::Backd
     if (!front.Threaded()) {
         return draw();
     }
-    // After a failure the caller draws its fallback over the panel, until a panel has been drawn again.
+    // After a failure the caller draws its fallback over every panel, until a whole frame of panels has been drawn. The
+    // failure does not say which panel it was, and one that fails each time must not stay invisible.
     const bool works = !front.smokedCaptureFailed && !front.smokedDrawFailed;
     front.thread->Post([&front, &gpu = *impl_, draw = std::move(draw)]() {
-        if (gpu.smokedCaptured) {
-            front.smokedDrawFailed = !draw();
+        if (gpu.smokedCaptured && !draw()) {
+            gpu.panelFailed = true;
+            front.smokedDrawFailed = true;
         }
     });
     return works;

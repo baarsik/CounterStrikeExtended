@@ -191,6 +191,8 @@ struct RadarRendererGpu::Impl {
     void ClearPanels();
     // Whether smokedBlur holds the last requested capture.
     bool smokedCaptured = false;
+    // Whether a panel failed since that capture. Render thread only.
+    bool panelFailed = false;
     // Night vision render targets, created on first use and again whenever the rectangle or scene size changes.
     struct NightVision {
         Texture scene;
@@ -300,7 +302,7 @@ struct RadarRendererGpu::Front {
 
     // Written by the render thread. The first failed draw that no call has reported yet.
     std::atomic<CseRadarResult> drawResult{CSE_RADAR_OK};
-    // How the last capture and the last panel ended.
+    // Whether the last capture failed, and whether a panel failed since the capture before it.
     std::atomic<bool> smokedCaptureFailed{false};
     std::atomic<bool> smokedDrawFailed{false};
     std::atomic<bool> nightVisionFailed{false};
@@ -332,6 +334,8 @@ struct RadarRendererGpu::Front {
         if (!Threaded()) {
             return work();
         }
+        // Taken before posting, so that the result does not depend on how soon the work runs.
+        const CseRadarResult earlier = drawResult.exchange(CSE_RADAR_OK);
         thread->Post([this, work = std::move(work)]() {
             CseRadarResult result = CSE_RADAR_DEVICE_LOST;
             try {
@@ -344,7 +348,7 @@ struct RadarRendererGpu::Front {
                 drawResult.compare_exchange_strong(unreported, result);
             }
         });
-        return drawResult.exchange(CSE_RADAR_OK);
+        return earlier;
     }
 };
 }

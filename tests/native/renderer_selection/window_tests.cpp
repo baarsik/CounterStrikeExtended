@@ -151,7 +151,35 @@ struct Game {
 } gameState;
 Game* game = &gameState;
 
+namespace {
+// What the launch switches made of one start.
+struct RendererOptions {
+    unsigned samples = 0;
+    bool threaded = false;
+};
+
+// When set, a start stores its options here and fails before it needs a device.
+RendererOptions* recordedOptions = nullptr;
+}
+
+namespace cse {
+namespace render {
+bool InitializeRecordedBackend(Backend backend, SDL_Window* window, std::string& error,
+    unsigned samples = kDefaultSceneSamples, bool allowSoftware = false, bool threaded = true) {
+    if (recordedOptions) {
+        recordedOptions->samples = samples;
+        recordedOptions->threaded = threaded;
+        error = "only the options are recorded";
+        return false;
+    }
+    return InitializeBackend(backend, window, error, samples, allowSoftware, threaded);
+}
+}
+}
+
+#define InitializeBackend InitializeRecordedBackend
 #include "window_startup.inc"
+#undef InitializeBackend
 
 namespace {
 [[maybe_unused]] constexpr auto kAutomationWindow = &SetAutomationWindowShown;
@@ -232,12 +260,40 @@ bool Reported(cse::render::Backend backend) {
     return consoleText.find(std::string(cse::render::BackendLabel(backend)) + " could not start: ") !=
         std::string::npos;
 }
+
+RendererOptions OptionsFor(std::set<std::string> flags) {
+    RendererOptions options;
+    recordedOptions = &options;
+    flags.insert(cse::render::BackendFlag(cse::render::Backend::Vulkan));
+    OpenFails(std::move(flags), "");
+    recordedOptions = nullptr;
+    return options;
 }
 
-// With arguments, starts once with them as launch flags: "window_tests -d3d12 -nomsaa".
+void CheckSwitches() {
+    using namespace cse::render;
+    const auto standard = OptionsFor({});
+    CHECK(standard.threaded && standard.samples == kDefaultSceneSamples);
+    const auto withoutThread = OptionsFor({"-norenderthread"});
+    CHECK(!withoutThread.threaded && withoutThread.samples == kDefaultSceneSamples);
+    const auto singleSample = OptionsFor({"-nomsaa"});
+    CHECK(singleSample.threaded && singleSample.samples == kSingleSceneSample);
+}
+}
+
+// With "switches", checks the options that the launch switches choose, without a device or a window on the screen.
+// With other arguments, starts once with them as launch flags: "window_tests -d3d12 -nomsaa".
 int main(int argc, char** argv) {
     using namespace cse::render;
     fixture::FailOnSdlAssertions();
+    if (argc > 1 && std::strcmp(argv[1], "switches") == 0) {
+        CHECK(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+        CHECK(SDL_Init(SDL_INIT_VIDEO));
+        CheckSwitches();
+        SDL_Quit();
+        std::cout << "launch switches reached the renderer\n";
+        return 0;
+    }
     CHECK(SDL_Init(SDL_INIT_VIDEO));
     if (argc > 1) {
         Open(std::set<std::string>(argv + 1, argv + argc), "");

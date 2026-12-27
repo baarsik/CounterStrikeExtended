@@ -235,6 +235,10 @@ class StartTests(CliTestCase):
         self.assertEqual(launched['environment']['SDL_AUDIO_DRIVER'], 'disk')
         self.assertEqual(launched['environment']['SDL_AUDIO_DISK_OUTPUT_FILE'], str(self.work / 'sound.raw'))
 
+    def test_game_options_follow_those_of_the_tool(self):
+        self.expect(0, 'start', '--option=-norenderthread', '--option=-port', '--option=27049')
+        self.assertEqual(self.launched()['arguments'][-5:], ['+fps_max', '100', '-norenderthread', '-port', '27049'])
+
     def test_a_config_that_does_not_run_fails_the_start(self):
         (self.work / 'my.cfg').write_bytes(b'echo ready\n')
         os.environ['FAKE_GAME_CONFIG'] = 'missing'
@@ -245,7 +249,8 @@ class StartTests(CliTestCase):
     def test_bad_options_fail_before_anything_starts(self):
         for arguments in (('--config', 'missing.cfg'), ('--size', '1280'), ('--size', '0x720'),
                           ('--record-audio', 'missing/sound.raw'), ('--idle-timeout', '-1'),
-                          ('--idle-timeout', 'nan'), ('--runtime', 'missing'), ('--session', 'a/b')):
+                          ('--idle-timeout', 'nan'), ('--runtime', 'missing'), ('--session', 'a/b'),
+                          ('--option=27049', '--option=-port'), ('--option=',), ('--option', '-norenderthread')):
             with self.subTest(arguments):
                 self.json(1, 'start', *arguments)
                 self.assertFalse(self.root.exists() and Session.all(self.root))

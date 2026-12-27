@@ -15,7 +15,8 @@ class RenderThread;
 // checks the arguments, resolves the textures and copies what the GPU work needs; that work then runs on the render
 // thread, in order with the flushed frames. Without a render thread it runs before the call returns.
 //
-// On a render thread, a call cannot report that its own GPU work failed. The next call of its kind reports it instead.
+// On a render thread, a call cannot report that its own GPU work failed. The next smoked panel or night vision call
+// reports it instead, and for the radar the next draw of any kind.
 class RadarRendererGpu {
 public:
     RadarRendererGpu(GpuSession& session, std::uint64_t epoch, RenderThread* thread = nullptr);

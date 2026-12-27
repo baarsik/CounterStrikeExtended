@@ -188,7 +188,7 @@ void TestOrder() {
 }
 
 void TestRun() {
-    constexpr int kAnswer = 42;
+    static constexpr int kAnswer = 42;
     RenderThread thread;
     RequireStart(thread);
     int posted = 0;

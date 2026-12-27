@@ -265,13 +265,13 @@ CseRadarResult RadarRendererGpu::Impl::BuildMap(const CseRadarMapImageBuild& bui
             const auto& draw = build.draws[index];
             for (unsigned element = 0; element < draw.indexCount; ++element) {
                 const auto& input = build.vertices[build.indices[draw.firstIndex + element]];
-                CseRadarPrimitiveVertex vertex{};
-                std::copy(input.position, input.position + 2, vertex.position);
-                std::copy(input.color, input.color + 4, vertex.color);
-                std::copy(input.baseUv, input.baseUv + 2, vertex.triangle);
-                std::copy(input.lightmapUv, input.lightmapUv + 2, vertex.triangle + 2);
-                vertex.triangle2[3] = input.position[2];
-                vertices.push_back(vertex);
+                CseRadarPrimitiveVertex corner{};
+                std::copy(input.position, input.position + 2, corner.position);
+                std::copy(input.color, input.color + 4, corner.color);
+                std::copy(input.baseUv, input.baseUv + 2, corner.triangle);
+                std::copy(input.lightmapUv, input.lightmapUv + 2, corner.triangle + 2);
+                corner.triangle2[3] = input.position[2];
+                vertices.push_back(corner);
             }
         }
         std::string error;

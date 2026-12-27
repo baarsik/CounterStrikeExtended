@@ -2553,6 +2553,10 @@ bool GpuSession::SelectPresentMode(const PresentationRequest& request, std::stri
     return !NeedsPresentMode(request) || impl_->SelectPresentMode(request.vsync, error);
 }
 
+bool GpuSession::PacedByDisplay(const PresentationRequest& request) const {
+    return request.vsync || (request.windowCanPresent && impl_->presentMode == SDL_GPU_PRESENTMODE_VSYNC);
+}
+
 bool GpuSession::Present(const PresentationRequest& request, std::string& error) {
     auto& state = *impl_;
     if (!state.device || !state.window || !state.color || !state.initializedTarget) {

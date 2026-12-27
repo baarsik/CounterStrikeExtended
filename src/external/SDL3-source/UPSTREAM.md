@@ -30,6 +30,8 @@ passes keep the upstream behavior. In the same patch, a failed swapchain creatio
 longer leaves released objects behind, which releasing the window would free again.
 A resize that the main thread reports while another thread acquires is no longer lost,
 and a minimized or empty window keeps its resize pending and returns no swapchain texture.
+A submission or wait that the driver fails releases the submission lock before it returns.
+Upstream kept it, and the next submission or wait on another thread never returned.
 
 They also apply `VulkanSwapchainPatch.cmake` to the Vulkan backend. The resize request
 and the new size are atomic and are taken before the swapchain is recreated, so a resize

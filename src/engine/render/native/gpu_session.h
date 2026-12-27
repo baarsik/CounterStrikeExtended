@@ -146,6 +146,9 @@ public:
     bool NeedsPresentMode(const PresentationRequest& request) const;
     // Window's thread, while the render thread is idle: changing the mode can recreate the swapchain.
     bool SelectPresentMode(const PresentationRequest& request, std::string& error);
+    // Window's thread; safe while the render thread works. Whether the display paces the presentation, which a window
+    // that cannot present at once forces even without VSync.
+    bool PacedByDisplay(const PresentationRequest& request) const;
     bool Present(const PresentationRequest& request, std::string& error);
     bool ReadPixels(int x, int y, int width, int height, unsigned components, unsigned alignment,
         void* pixels, std::string& error);

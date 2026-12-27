@@ -63,6 +63,8 @@ void BeginBackendFrame(int width, int height);
 // purpose, it returns once this frame is presented.
 void PresentBackendFrame(bool vsync, bool preserveAspect, bool wait = false);
 void FlushBackend(bool resolveIfAvailable = false);
+// Waits until everything that was flushed has been drawn.
+void WaitForBackend();
 // Submits a view that will not be presented, and waits for the one before it.
 void FlushBackendView();
 bool BackendReadPixels(bool presented, int x, int y, int width, int height, unsigned components,

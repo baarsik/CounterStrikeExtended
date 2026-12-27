@@ -312,7 +312,7 @@ bool PresentFrame(bool vsync, bool preserveAspect, bool wait) {
         }
     });
     PaceFrame(presented);
-    if (vsync || wait) {
+    if (wait || session->PacedByDisplay(request)) {
         // The display paces these frames. Preparing the next one meanwhile would only make its input older.
         renderThread->Wait(presented);
     }
@@ -346,8 +346,8 @@ bool RenderProbeFrame() {
     }
     std::array<unsigned char, kComponents> pixel{};
     if (!RunAndWait([&pixel]() {
-        return session->CapturePixels(ReadbackStage::SceneColor, 0, 0, 1, 1, kComponents, 1, pixel.data(), failure) ==
-            ReadbackResult::Success;
+        return session->CapturePixels(ReadbackStage::SceneColor, 0, 0, 1, 1, static_cast<unsigned>(pixel.size()), 1,
+            pixel.data(), failure) == ReadbackResult::Success;
     })) {
         return false;
     }
@@ -605,6 +605,14 @@ void FlushBackend(bool resolveIfAvailable) {
     }
 #else
     (void)resolveIfAvailable;
+#endif
+}
+
+void WaitForBackend() {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu() && renderThread) {
+        renderThread->Drain();
+    }
 #endif
 }
 

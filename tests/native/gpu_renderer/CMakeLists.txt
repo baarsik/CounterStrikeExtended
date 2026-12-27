@@ -204,6 +204,7 @@ if(APPLE)
 endif()
 add_test(NAME renderer-window-startup COMMAND renderer_window_tests)
 set_tests_properties(renderer-window-startup PROPERTIES TIMEOUT 300)
+add_test(NAME renderer-window-switches COMMAND renderer_window_tests switches)
 
 # Exercise the actual public table even without a live GPU backend.
 cse_add_fixture(radar_api_tests SOURCES api_tests.cpp "${CSE_ROOT}/src/engine/radar_renderer_api.cpp"
@@ -249,6 +250,15 @@ cse_add_fixture(gpu_lifetime_tests SOURCES lifetime_tests.cpp LIBRARIES gpu_sess
 foreach(case names session memory-pressure radar queued-reuse radar-records)
   cse_add_driver_test(lifetime-${case} COMMAND gpu_lifetime_tests ${case})
 endforeach()
+cse_add_fixture(gpu_effect_thread_tests SOURCES effect_thread_tests.cpp LIBRARIES gpu_session)
+target_include_directories(gpu_effect_thread_tests PRIVATE "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+foreach(case sequence texture-versions map-images smoked failures teardown)
+  cse_add_driver_test(effect-thread-${case} COMMAND gpu_effect_thread_tests ${case})
+endforeach()
+if(WIN32)
+  cse_add_fixture(gpu_d3d12_failure_tests SOURCES d3d12_failure_tests.cpp LIBRARIES gpu_session)
+  cse_add_driver_test(failure-shutdown COMMAND gpu_d3d12_failure_tests DRIVERS direct3d12 warp)
+endif()
 
 # OpenGL is the parity oracle for these.
 cse_add_fixture(radar_parity_tests SOURCES radar_parity_tests.cpp LIBRARIES gpu_session ${gl_library})
