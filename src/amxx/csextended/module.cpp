@@ -30,6 +30,7 @@ bool QueueConfig() {
 } // namespace
 
 void CseAttach() {
+    FeaturesAttach();
     StatsAttach();
     FormsAttach();
     HudAttach();
@@ -53,6 +54,7 @@ int CseCheckGame(const char* game) {
 }
 
 void CseServerActivate(edict_t*, int, int) {
+    FeaturesServerActivate();
     StatsServerActivate();
     FormsServerActivate();
     HudServerActivate();
@@ -68,6 +70,7 @@ void CseServerActivated(edict_t*, int, int) {
 
 void CseServerDeactivate() {
     ConfigPending = false;
+    FeaturesServerDeactivate();
     StatsServerDeactivate();
     FormsServerDeactivate();
     HudServerDeactivate();
@@ -79,6 +82,7 @@ void CseStartFrame() {
         ConfigPending = false;
         g_engfuncs.pfnServerExecute();
     }
+    FeaturesStartFrame();
     StatsStartFrame();
     FormsStartFrame();
     HudStartFrame();

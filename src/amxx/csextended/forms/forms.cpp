@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "feature_hooks.h"
+#include "info_value.h"
 
 #ifdef snprintf
 #undef snprintf
@@ -292,12 +293,8 @@ BOOL FormsClientConnect(edict_t* entity, const char*, const char*, char rejectRe
         RETURN_META_VALUE(MRES_IGNORED, TRUE);
     }
     char* info = g_engfuncs.pfnGetInfoKeyBuffer(entity);
-    if (info) {
-        // The engine may reuse the returned buffer, so copy the first value before reading the second.
-        const std::string clientMarker = g_engfuncs.pfnInfoKeyValue(info, cse::features::kClientKey);
-        const char* legacyMarker = g_engfuncs.pfnInfoKeyValue(info, kLegacyCapabilityKey);
-        player->capable = SupportsForms(clientMarker, legacyMarker);
-    }
+    player->capable =
+        SupportsForms(InfoValue(info, cse::features::kClientKey), InfoValue(info, kLegacyCapabilityKey));
     if (g_engfuncs.pfnCVarGetFloat(RequireClientCvar) != 0.0f && !player->capable) {
         std::snprintf(rejectReason, RejectReasonBytes,
                       "This server requires a CounterStrikeExtended client with server forms support.");

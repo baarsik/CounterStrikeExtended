@@ -1,0 +1,123 @@
+# Extended features and server policy
+
+Some features of the CounterStrikeExtended client can affect play or need data from the server. The server decides
+which of them its players may use. Without that permission they stay off, so a server that knows nothing about them
+plays as before.
+
+No such feature exists yet. This document describes how servers, plugins and players will control them. The names
+`example_fog` and `example_sky` are made up. A server may allow a name that no client knows, and clients ignore it.
+
+## For server operators
+
+### Who decides
+
+The first of these that has a value decides for the whole map:
+
+1. A plugin that calls `cse_set_features`.
+2. `cse_features`, a cvar of the `csextended` AMXX module.
+3. `sv_cse_features`, a cvar of the CounterStrikeExtended server.
+
+If none has a value, nothing is allowed. A server without the module skips the first two, and a stock server skips
+the third.
+
+| Cvar | Default | Where to set it |
+| --- | --- | --- |
+| `cse_features` | `""` | `addons/amxmodx/configs/csextended.cfg`. The module runs this file at the start of every map, so a value set elsewhere is replaced. |
+| `sv_cse_features` | `""` | `server.cfg`, or `listenserver.cfg` for a game you host from the client. |
+
+Install the module as described in [server forms](server-forms.md#try-the-sample).
+
+### What to write
+
+```
+cse_features "example_fog:1,example_sky:2"
+```
+
+| Value | Meaning |
+| --- | --- |
+| `"example_fog:1,example_sky:2"` | Allow these features, each up to the version after the colon. |
+| `"none"` | Allow nothing, and do not ask the next one in the order above. |
+| `""` | No choice here. Ask the next one. |
+
+Always write the quotes. Without them the console ends the value at the first colon or comma, so
+`cse_features example_fog:1` stores only `example_fog`. Put the setting in a config file and not on the command
+line, where the quotes can get lost.
+
+Names use `a-z`, `0-9` and `_`, and have up to 15 characters. Versions are 1 to 255. Spaces around an entry are
+fine. Each name may appear once.
+
+A change applies from the next map. During a map the choice stays as it is, so all players get the same answer.
+
+### When something is wrong
+
+The server publishes its choice in the `serverinfo` key `cse`, for example `1,example_fog:1,example_sky:2`. The
+first number is the extension level. `1` alone means that nothing is allowed.
+
+A list with a mistake is never used in part. The map then allows nothing, and a message says why: in the AMXX log
+for `cse_features`, in the server console for `sv_cse_features`. The same happens when the list is too long. The key
+has room for 127 characters. The module keeps all of `serverinfo` within the 255 characters of a stock server, so a
+server with many other keys there has less room.
+
+Do not change the `cse` key with the `serverinfo` command. Such a value is not checked, and clients ignore all of
+it if it has a mistake.
+
+## For plugin authors
+
+| Native | What it does |
+| --- | --- |
+| `cse_set_features` | Sets the list for this map. An empty string takes it back. |
+| `cse_feature_allowed` | Tells whether this map allows a feature, whoever decided it. |
+| `cse_client_level` | Returns the extension level of a player's client, or 0 for other clients, bots and HLTV. |
+
+```pawn
+#include <amxmodx>
+#include <csextended>
+
+public plugin_init() {
+    register_plugin("CSE Features Example", "1.0.0", "CounterStrikeExtended");
+    register_clcmd("say /fog", "ShowFog");
+
+    new map[32];
+    get_mapname(map, charsmax(map));
+    if (equal(map, "de_", 3)) {
+        cse_set_features("example_fog:1,example_sky:2");
+    } else {
+        cse_set_features("none");
+    }
+}
+
+public ShowFog(id) {
+    if (!cse_feature_allowed("example_fog")) {
+        client_print(id, print_chat, "This map does not use fog.");
+    } else if (cse_client_level(id) == 0) {
+        client_print(id, print_chat, "Only CounterStrikeExtended can show the fog of this map.");
+    } else {
+        client_print(id, print_chat, "This map allows fog.");
+    }
+    return PLUGIN_HANDLED;
+}
+```
+
+Call `cse_set_features` from `plugin_precache`, `plugin_init` or `plugin_cfg`. The module decides in the first
+server frame of the map. After that the native returns false and changes nothing. The list is forgotten when the map
+ends, so call the native on every map. A list with a mistake is a plugin error.
+
+`cse_feature_allowed` can still be false before the first player connects. From `client_connect` on, the answer is
+final for the map. It is the server's choice only: the player may have turned the feature off.
+
+`cse_client_level` also works from `client_connect` on. Level 1 is the current client. The client reports the level
+itself, so do not use it as a security check.
+
+`csextended.inc` documents the natives in full.
+
+## For players
+
+Each feature will have its own cvar, `cl_cse_<name>`, such as `cl_cse_example_fog`. It is `1` by default and is
+saved. With `0` the feature stays off, even where the server allows it. A change applies from the next map or
+connection.
+
+`cse_status` in the console shows what the current server allows and which version of each feature is in use. For a
+feature that is not in use it also shows why.
+
+In single-player every feature is allowed. A demo uses the choice of the server it was recorded on. Through HLTV
+only features that support HLTV are used.

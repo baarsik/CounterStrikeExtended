@@ -40,7 +40,7 @@ add_custom_target(csextended_package_assets
     "${deploy}/forms/showcase-session.rgba" "${data}/"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CSE_ROOT}/docs/extended-stats.md" "${CSE_ROOT}/docs/server-forms.md" "${CSE_ROOT}/docs/server-hud.md"
-    "${CMAKE_BINARY_DIR}/package/"
+    "${CSE_ROOT}/docs/client-features.md" "${CMAKE_BINARY_DIR}/package/"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CSE_ROOT}/docs/images/server-forms-showcase.png" "${doc_images}/"
   VERBATIM COMMENT "Stage csextended module package assets")
