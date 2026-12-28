@@ -55,9 +55,10 @@ std::string FailureText(FailureReason reason, int status) {
     return text;
 }
 
-std::string MismatchText(std::uint64_t bytes, std::uint32_t advertisedSize) {
-    return " (" + std::to_string(bytes) + " bytes, but the game server's file has " + std::to_string(advertisedSize) +
-           ")";
+// complete tells whether bytes is the size of the whole file.
+std::string MismatchText(std::uint64_t bytes, std::uint32_t advertisedSize, bool complete) {
+    return std::string(complete ? " (" : " (over ") + std::to_string(bytes) +
+           " bytes, but the game server's file has " + std::to_string(advertisedSize) + ")";
 }
 
 } // namespace
@@ -256,7 +257,7 @@ void HttpDownloadClient::OnDataReceived(const HTTPRequestDataReceived_t& data) {
     }
     const std::optional<Classification> failure = Receive(*http, *found, data);
     if (!failure.has_value()) {
-        if (!found->skipping) {
+        if (!found->skipReason.has_value()) {
             m_stats.UpdateActive(found->id, found->FileBytes());
         }
         return;
@@ -295,15 +296,18 @@ std::optional<Classification> HttpDownloadClient::Receive(ISteamHTTP& http, Open
     if (fileBytes > kMaxFileBytes) {
         return Classification{Outcome::kFailed, FailureReason::kTooLarge};
     }
-    if (open.skipping) {
-        return std::nullopt;
+    if (open.skipReason.has_value()) {
+        if (open.received - open.skippedFrom <= kMaxSkippedBytes) {
+            return std::nullopt;
+        }
+        return Classification{Outcome::kFailed, *open.skipReason};
     }
     if (!open.writing) {
         open.held.insert(open.held.end(), chunk.begin(), chunk.end());
         return open.held.size() > kMaxHeldBodyBytes ? BeginWriting(open) : std::nullopt;
     }
     if (OutgrowsAdvertisedSize(open)) {
-        SkipBody(open);
+        SkipBody(open, FailureReason::kSizeMismatch);
         return std::nullopt;
     }
     if (!open.partial->Append(chunk.data(), chunk.size())) {
@@ -318,10 +322,11 @@ bool HttpDownloadClient::OutgrowsAdvertisedSize(const OpenRequest& open) {
     return !open.declaredBytes.has_value() && advertised.has_value() && open.FileBytes() > *advertised;
 }
 
-void HttpDownloadClient::SkipBody(OpenRequest& open) {
+void HttpDownloadClient::SkipBody(OpenRequest& open, FailureReason reason) {
     open.partial->DropWritten();
     open.writing = false;
-    open.skipping = true;
+    open.skipReason = reason;
+    open.skippedFrom = open.received;
 }
 
 // Decides whether a response continues the partial file. Only a 206 response has a usable Content-Range.
@@ -351,8 +356,12 @@ std::optional<Classification> HttpDownloadClient::BeginWriting(OpenRequest& open
         return Classification{Outcome::kFailed, FailureReason::kTooLarge};
     }
     const std::string_view start(reinterpret_cast<const char*>(open.held.data()), open.held.size());
-    if ((!IsMarkupAllowedPath(open.gamePath) && LooksLikeHtml(start)) || OutgrowsAdvertisedSize(open)) {
-        SkipBody(open);
+    if (!IsMarkupAllowedPath(open.gamePath) && LooksLikeHtml(start)) {
+        SkipBody(open, FailureReason::kHtmlBody);
+        return std::nullopt;
+    }
+    if (OutgrowsAdvertisedSize(open)) {
+        SkipBody(open, FailureReason::kSizeMismatch);
         return std::nullopt;
     }
     const std::string validator = open.hasRange ? std::string() : StrongValidator(open.version);
@@ -457,7 +466,7 @@ Classification HttpDownloadClient::SaveBody(OpenRequest& open) {
 bool HttpDownloadClient::ReserveBody(OpenRequest& open) {
     Forget(open.gamePath);
     // Only the response's own size shows that the file is complete.
-    const bool complete = open.declaredBytes == open.FileBytes() && !open.skipping;
+    const bool complete = open.declaredBytes == open.FileBytes() && !open.skipReason.has_value();
     const bool stored = complete && !m_host.FileExists(open.gamePath) &&
                         (open.writing || (open.partial->Begin(open.url, {}, std::nullopt) &&
                                           open.partial->Append(open.held.data(), open.held.size())));
@@ -485,8 +494,12 @@ void HttpDownloadClient::EndRequest(OpenRequest& open, Classification result, in
     std::optional<std::uint64_t> savedBytes;
     std::uint64_t keptBytes = 0;
     bool reserved = false;
+    // A request that ended while its body was skipped has no status, so the body may have been an error page.
+    const bool gaveUp = open.skipReason.has_value() && status == 0;
     if (result.outcome == Outcome::kSaved) {
         savedBytes = open.FileBytes();
+    } else if (gaveUp) {
+        keptBytes = SuspendPartial(open, false);
     } else if (result.reason == FailureReason::kSizeMismatch) {
         reserved = ReserveBody(open);
     } else {
@@ -500,7 +513,7 @@ void HttpDownloadClient::EndRequest(OpenRequest& open, Classification result, in
 
     std::string failure = FailureText(result.reason, status);
     if (result.reason == FailureReason::kSizeMismatch) {
-        failure += MismatchText(open.FileBytes(), open.advertisedSize);
+        failure += MismatchText(open.FileBytes(), open.advertisedSize, !gaveUp);
         if (reserved) {
             failure += ". It is kept in case the game server does not send its own";
         }
@@ -607,13 +620,13 @@ bool HttpDownloadClient::HasReserve(std::string_view gamePath) {
                        [gamePath](const ReservedFile& file) { return SameFile(file.gamePath, gamePath); });
 }
 
-bool HttpDownloadClient::SettleReserve(std::string_view gamePath) {
+ReserveResult HttpDownloadClient::SettleReserve(std::string_view gamePath) {
     DropForeignReserves();
     const auto found = std::find_if(m_reserved.begin(), m_reserved.end(), [gamePath](const ReservedFile& file) {
         return SameFile(file.gamePath, gamePath);
     });
     if (found == m_reserved.end()) {
-        return false;
+        return ReserveResult::kNone;
     }
     const ReservedFile file = std::move(*found);
     m_reserved.erase(found);
@@ -621,17 +634,22 @@ bool HttpDownloadClient::SettleReserve(std::string_view gamePath) {
     const std::string data = PartialDataPath(file.gamePath);
     if (m_host.FileExists(file.gamePath)) {
         m_host.RemoveDownload(data);
-        return false;
+        return ReserveResult::kNone;
     }
-    if (!HasContent(m_host, data, file.bytes, file.checksum) ||
-        !m_host.PlaceDownload(data, file.gamePath, file.bytes)) {
+    const bool intact = HasContent(m_host, data, file.bytes, file.checksum);
+    if (intact && !m_host.AcceptReserve(file.gamePath, data)) {
+        m_host.Print("The HTTP copy of " + file.gamePath + " does not match the server's file and was removed.");
+        m_host.RemoveDownload(data);
+        return ReserveResult::kRefused;
+    }
+    if (!intact || !m_host.PlaceDownload(data, file.gamePath, file.bytes)) {
         m_host.Print("The HTTP copy of " + file.gamePath + " is lost.");
         m_host.RemoveDownload(data);
-        return false;
+        return ReserveResult::kLost;
     }
     m_host.Print("The game server did not send " + file.gamePath + ". Using the HTTP copy of another size" +
-                 MismatchText(file.bytes, file.advertisedSize) + ".");
-    return true;
+                 MismatchText(file.bytes, file.advertisedSize, true) + ".");
+    return ReserveResult::kPlaced;
 }
 
 void HttpDownloadClient::FailAllWithoutHttp() {

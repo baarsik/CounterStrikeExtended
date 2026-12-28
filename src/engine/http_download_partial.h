@@ -129,7 +129,7 @@ std::string PartialDataPath(const std::string& gamePath);
 std::string PartialInfoPath(const std::string& gamePath);
 std::string ReplacementPath(const std::string& gamePath);
 
-// Removes the partial files of a game path.
+// Removes the partial files of a game path, including a replacement that a crash left behind.
 void RemovePartial(DownloadStorage& storage, const std::string& gamePath);
 
 // True when the file has exactly these bytes. Reads the whole file.

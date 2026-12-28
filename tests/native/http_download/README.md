@@ -41,7 +41,9 @@ files, wrong ranges, 416, missing validators, another server, bodies of the wron
 full disk, failed renames, damaged partial files, two clients with one download directory,
 error pages of any size, how much partial data a frame reads, which attempts use up a retry,
 and progress with resumed bytes. It also covers a file whose size differs from the advertised
-one: it waits in reserve until the game server delivers or refuses its own.
+one: it waits in reserve until the game server delivers or refuses its own, and the host can
+reject it before it gets its final name. Bodies that cannot be the file end after a limited
+amount, and the files of a crashed replacement are removed.
 
 `safe_path_tests` compiles the exact `IsSafeFileToDownload` body, extracted from
 `src/engine/sv_main.cpp` when the fixture is configured, against small copies of the

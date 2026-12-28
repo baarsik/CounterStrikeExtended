@@ -18,6 +18,7 @@
 #include "controls.h"
 #include "cvar.h"
 #include "filesystem.h"
+#include "host.h"
 #include "server.h"
 #include "unicode_strtools.h"
 #include "vgui_intwrap2.h"
@@ -237,6 +238,20 @@ std::string FormatStatusText(const http_download::StatusValues& status) {
     return text + WideToUtf8(wideRateLine);
 }
 
+// Checks a map that an HTTP download holds in reserve before it gets its final name. A wrong map in that place would
+// never be requested again. Other files always pass.
+bool IsReservedFileUsable(const std::string& gamePath, const std::string& dataPath) {
+    if (!http_download::SameFile(gamePath, cl.levelname)) {
+        return true;
+    }
+    std::vector<char> name(dataPath.begin(), dataPath.end());
+    name.push_back(0);
+    COM_FixSlashes(name.data());
+    CRC32_t checksum;
+    CRC32_Init(&checksum);
+    return CRC_MapFile(&checksum, name.data()) && checksum == cl.serverCRC;
+}
+
 class DownloadManager final : public http_download::HttpDownloadHost {
 public:
     DownloadManager()
@@ -280,14 +295,19 @@ public:
         }
     }
 
-    // An interrupted batch never reached its retry, so its server/map pair may use HTTP again.
-    void UnmarkInterruptedBatch() {
+    // Lets a server/map pair use HTTP again.
+    void UnmarkMap(const std::string& serverMapName) {
         for (auto it = m_downloadedMaps.begin(); it != m_downloadedMaps.end(); ++it) {
-            if (_stricmp(it->c_str(), m_batchMark.c_str()) == 0) {
+            if (_stricmp(it->c_str(), serverMapName.c_str()) == 0) {
                 m_downloadedMaps.erase(it);
                 break;
             }
         }
+    }
+
+    // An interrupted batch never reached its retry.
+    void UnmarkInterruptedBatch() {
+        UnmarkMap(m_batchMark);
         m_batchMark.clear();
     }
 
@@ -357,6 +377,10 @@ public:
 
     bool IsSafePath(const std::string& gamePath) override {
         return IsSafeFileToDownload(gamePath.c_str()) != 0;
+    }
+
+    bool AcceptReserve(const std::string& gamePath, const std::string& dataPath) override {
+        return IsReservedFileUsable(gamePath, dataPath);
     }
 
     std::string ServerName() override {
@@ -493,17 +517,28 @@ void CL_HTTPCancel_f() {
 
 // True when a complete HTTP copy of a file waits for the game server's answer.
 int CL_HasReservedHTTPDownload(const char* filename) {
-    return filename != nullptr && !cls.demoplayback && TheDownloadManager.Client().HasReserve(filename) ? 1 : 0;
+    if (filename == nullptr || cls.demoplayback || cls.passive) {
+        return 0;
+    }
+    return TheDownloadManager.Client().HasReserve(filename) ? 1 : 0;
 }
 
 // Call when the client stops waiting for a file from the game server. Returns true when a complete HTTP copy, held back
-// because the server has a file of another size, now stands in for the missing file.
+// because the server has a file of another size, now stands in for the missing file. Ends the connection when that copy
+// is the server's map but differs from it.
 int CL_UseReservedHTTPDownload(const char* filename) {
     // A demo's files do not come from the server of the last connection.
     if (filename == nullptr || cls.demoplayback || cls.passive) {
         return 0;
     }
-    return TheDownloadManager.Client().SettleReserve(filename) ? 1 : 0;
+    const http_download::ReserveResult result = TheDownloadManager.Client().SettleReserve(filename);
+    if (result == http_download::ReserveResult::kRefused) {
+        // The next attempt downloads the map again, in case the web server has the right one by then.
+        TheDownloadManager.UnmarkMap(CurrentServerMapName());
+        COM_ExplainDisconnection(TRUE, "Your map [%s] differs from the server's.", cl.levelname);
+        Host_Error("Disconnected");
+    }
+    return result == http_download::ReserveResult::kPlaced ? 1 : 0;
 }
 
 // Keeps partial files, and releases requests and callbacks before the Steam API shuts down. The console and GameUI may

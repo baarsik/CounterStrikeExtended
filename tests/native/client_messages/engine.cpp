@@ -54,6 +54,7 @@ int directorBytes;
 int registrations;
 CRC32_t mapChecksum;
 std::map<std::string, std::vector<byte>> reservedFiles;
+std::vector<std::string> unmarkedMaps;
 int packets;
 int movePlayer;
 int moveHull;
@@ -336,10 +337,6 @@ qboolean CL_PrecacheResources() {
     return true;
 }
 
-qboolean CL_CheckCRCs( char* ) {
-    return true;
-}
-
 qboolean CL_CheckGameDirectory( char* ) {
     return true;
 }
@@ -352,17 +349,48 @@ qboolean COM_CreateCustomization( customization_t*, resource_t*, int, int, custo
     return true;
 }
 
-int CL_UseReservedHTTPDownload( const char* name ) {
-    const auto reserved = fixture::reservedFiles.find( name );
-    if ( reserved == fixture::reservedFiles.end() ) {
-        return false;
+DownloadManagerFixture TheDownloadManager;
+
+static std::map<std::string, std::vector<byte>>::iterator FindReserve( const std::string& name ) {
+    return std::find_if( fixture::reservedFiles.begin(), fixture::reservedFiles.end(),
+        [&name]( const auto& file ) { return http_download::SameFile( file.first, name ); } );
+}
+
+int CL_HasReservedHTTPDownload( const char* name ) {
+    return FindReserve( name ) != fixture::reservedFiles.end();
+}
+
+// The order of the production client: a file that is there wins, and a damaged copy is not judged.
+http_download::ReserveResult DownloadManagerFixture::SettleReserve( const std::string& name ) {
+    const auto found = FindReserve( name );
+    if ( found == fixture::reservedFiles.end() ) {
+        return http_download::ReserveResult::kNone;
     }
-    const bool missing = !FS_FileExists( name );
-    if ( missing ) {
-        fixture::files[name] = reserved->second;
+    const auto [gamePath, content] = *found;
+    fixture::reservedFiles.erase( found );
+    if ( FS_FileExists( gamePath.c_str() ) ) {
+        return http_download::ReserveResult::kNone;
     }
-    fixture::reservedFiles.erase( reserved );
-    return missing;
+    if ( content.empty() ) {
+        return http_download::ReserveResult::kLost;
+    }
+    const std::string data = gamePath + ".http.part";
+    fixture::files[data] = content;
+    const bool usable = IsReservedFileUsable( gamePath, data );
+    fixture::files.erase( data );
+    if ( !usable ) {
+        return http_download::ReserveResult::kRefused;
+    }
+    fixture::files[gamePath] = content;
+    return http_download::ReserveResult::kPlaced;
+}
+
+void DownloadManagerFixture::UnmarkMap( const std::string& serverMapName ) {
+    fixture::unmarkedMaps.push_back( serverMapName );
+}
+
+std::string CurrentServerMapName() {
+    return cl.levelname;
 }
 
 int CRC_MapFile( CRC32_t* checksum, char* name ) {

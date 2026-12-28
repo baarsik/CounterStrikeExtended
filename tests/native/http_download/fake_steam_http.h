@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -326,6 +327,10 @@ public:
     std::int64_t unixTime = 0;
     bool failWrites = false;
     bool failRename = false;
+    bool acceptReserve = true;
+    std::function<void()> onRename;
+    // Files that AcceptReserve was asked about.
+    std::vector<std::string> judged;
 
     ISteamHTTP* Http() override {
         return http;
@@ -372,6 +377,9 @@ public:
         }
         disk->files[gamePath] = std::move(disk->files[partialPath]);
         disk->files.erase(partialPath);
+        if (onRename) {
+            onRename();
+        }
         return true;
     }
 
@@ -381,6 +389,11 @@ public:
 
     std::string ServerName() override {
         return server;
+    }
+
+    bool AcceptReserve(const std::string& gamePath, const std::string& dataPath) override {
+        judged.push_back(gamePath);
+        return acceptReserve && disk->files.count(dataPath) != 0 && disk->files.count(gamePath) == 0;
     }
 
     void Print(const std::string& line) override {

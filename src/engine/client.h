@@ -551,7 +551,6 @@ void		CL_QueueHTTPDownload( const char* filename, int advertisedSize );
 void		CL_BeginHTTPDownloads();
 int			CL_HasReservedHTTPDownload( const char* filename );
 int			CL_UseReservedHTTPDownload( const char* filename );
-void		CL_CheckMapCRC( char* map );
 void		CL_SetHTTPDownloadLocation( const char* location );
 void		CL_InitHTTPDownloads();
 void		CL_HTTPShutdown();

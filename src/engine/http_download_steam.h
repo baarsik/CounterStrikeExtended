@@ -36,6 +36,9 @@ public:
     // The address of the server the player joins or is on. It does not change when a batch disconnects and retries.
     virtual std::string ServerName() = 0;
 
+    // Judges a complete file in reserve, stored under dataPath, before it gets its final name.
+    virtual bool AcceptReserve(const std::string& gamePath, const std::string& dataPath) = 0;
+
     // Lines without a trailing newline.
     virtual void Print(const std::string& line) = 0;
     virtual void DevPrint(const std::string& line) = 0;
@@ -62,6 +65,19 @@ constexpr double kStatusRefreshSeconds = 0.25;
 
 // Bodies up to this size are held in memory until the request ends.
 constexpr std::size_t kMaxHeldBodyBytes = 64 * 1024;
+
+// How much of a body that cannot be the file is received to learn its status. Longer ones are not error pages.
+constexpr std::uint64_t kMaxSkippedBytes = kBytesPerMegabyte;
+
+enum class ReserveResult {
+    // Nothing was in reserve for a missing file.
+    kNone,
+    kPlaced,
+    // The copy was damaged or could not be moved, and is gone.
+    kLost,
+    // The host did not accept the copy, and it is gone.
+    kRefused,
+};
 
 class HttpDownloadClient {
 public:
@@ -115,8 +131,8 @@ public:
     bool HasReserve(std::string_view gamePath);
 
     // The game server is done with a file: it was delivered, or it never will be. If the file is still missing, a copy
-    // in reserve for this server takes its place and the result is true. The reserve ends either way.
-    bool SettleReserve(std::string_view gamePath);
+    // in reserve for this server takes its place. The reserve ends either way.
+    ReserveResult SettleReserve(std::string_view gamePath);
 
 private:
     struct OpenRequest {
@@ -143,8 +159,10 @@ private:
         // The body goes to the partial file: from the start, or as a continuation when resumed is set.
         bool writing = false;
         bool resumed = false;
-        // The body cannot be the file. The request goes on, because only its end tells whether it is an error answer.
-        bool skipping = false;
+        // Set when the body cannot be the file, with the byte count at that time. The request goes on for a while,
+        // because only its end tells whether it is an error answer.
+        std::optional<FailureReason> skipReason;
+        std::uint64_t skippedFrom = 0;
 
         std::uint64_t FileBytes() const {
             return (resumed ? offset : 0) + received;
@@ -180,7 +198,7 @@ private:
     std::optional<Classification> BeginBody(OpenRequest& open);
     std::optional<Classification> BeginWriting(OpenRequest& open);
     static bool OutgrowsAdvertisedSize(const OpenRequest& open);
-    static void SkipBody(OpenRequest& open);
+    static void SkipBody(OpenRequest& open, FailureReason reason);
     Classification SaveBody(OpenRequest& open);
     // Settles the partial file and reports the result. The Steam request is released already.
     void EndRequest(OpenRequest& open, Classification result, int status,

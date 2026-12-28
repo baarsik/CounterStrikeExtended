@@ -1104,11 +1104,17 @@ void CL_BatchResourceRequest()
 	}
 }
 
-// Ends the connection if the map differs from the server's or cannot be used. A missing map can still be downloaded.
-void CL_CheckMapCRC( char* map )
+qboolean CL_CheckCRCs( char* map )
 {
+	constexpr int CHECK_CRC_PROGRESS = 4;
+	if ( fs_startup_timings.value != 0.0f )
+		AddStartupTiming( "begin CL_CheckCRCs()" );
+	ContinueLoadingProgressBar( "ClientConnect", CHECK_CRC_PROGRESS, 0.0f );
+	SetLoadingProgressBarStatusText( "#GameUI_CheckCRCs" );
 	if ( cl_allow_download.value == 0.0f )
+	{
 		CL_UseReservedHTTPDownload( map );
+	}
 	if ( !Host_IsServerActive() )
 	{
 		CRC32_Init( &cl.mapCRC );
@@ -1137,16 +1143,6 @@ void CL_CheckMapCRC( char* map )
 			cl.mapCRC = cl.serverCRC;
 		}
 	}
-}
-
-qboolean CL_CheckCRCs( char* map )
-{
-	constexpr int CHECK_CRC_PROGRESS = 4;
-	if ( fs_startup_timings.value != 0.0f )
-		AddStartupTiming( "begin CL_CheckCRCs()" );
-	ContinueLoadingProgressBar( "ClientConnect", CHECK_CRC_PROGRESS, 0.0f );
-	SetLoadingProgressBarStatusText( "#GameUI_CheckCRCs" );
-	CL_CheckMapCRC( map );
 	if ( gmodinfo.clientcrccheck )
 	{
 		char dllName[MAX_QPATH]; // Client side DLL being used.

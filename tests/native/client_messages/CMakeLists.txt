@@ -7,7 +7,7 @@ set(CSE_CLIENT_ENGINE "${CSE_ROOT}/src/engine" CACHE PATH "Current or reference 
 option(CSE_CLIENT_SANITIZERS "Instrument the client functions with ASan and UBSan" OFF)
 
 set(sources cdll_int.cpp cl_demo.cpp cl_ents.cpp cl_main.cpp cl_parse.cpp cl_parsefn.cpp cl_pred.cpp cl_tent.cpp
-    common.cpp delta.cpp tmessage.cpp)
+    common.cpp delta.cpp download.cpp tmessage.cpp)
 list(TRANSFORM sources PREPEND "${CSE_CLIENT_ENGINE}/")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${sources} extract.py)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
@@ -29,7 +29,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMA
     WORKING_DIRECTORY "${staged}" COMMAND_ERROR_IS_FATAL ANY)
 
 add_executable(client_messages_tests message_tests.cpp engine.cpp "${CSE_CLIENT_ENGINE}/delta.cpp"
-    "${CSE_CLIENT_ENGINE}/unicode_strtools.cpp")
+    "${CSE_CLIENT_ENGINE}/http_download_policy.cpp" "${CSE_CLIENT_ENGINE}/unicode_strtools.cpp")
 target_compile_features(client_messages_tests PRIVATE cxx_std_17)
 target_compile_definitions(client_messages_tests PRIVATE "CSE_DELTA_TABLE=\"${staged}/dist/delta.lst\"")
 target_include_directories(client_messages_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

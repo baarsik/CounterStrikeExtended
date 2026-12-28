@@ -277,8 +277,10 @@ std::string ReplacementPath(const std::string& gamePath) {
 }
 
 void RemovePartial(DownloadStorage& storage, const std::string& gamePath) {
-    storage.RemoveDownload(PartialInfoPath(gamePath));
+    // The info file goes last: Load looks for the others only where it finds one.
+    storage.RemoveDownload(ReplacementPath(gamePath));
     storage.RemoveDownload(PartialDataPath(gamePath));
+    storage.RemoveDownload(PartialInfoPath(gamePath));
 }
 
 bool HasContent(DownloadStorage& storage, const std::string& path, std::uint64_t size, std::uint32_t checksum) {
@@ -356,6 +358,8 @@ std::optional<std::uint64_t> PartialDownload::Load(const std::string& url) {
         Discard();
         return std::nullopt;
     }
+    // A crash may have left a replacement that was never finished.
+    m_storage.RemoveDownload(ReplacementPath(m_gamePath));
     m_kept = std::move(point);
     return m_kept->offset;
 }
@@ -477,10 +481,7 @@ std::uint64_t PartialDownload::Suspend(bool isFile) {
 void PartialDownload::Discard() {
     m_writer.reset();
     RemovePartial(m_storage, m_gamePath);
-    if (m_replacing) {
-        m_storage.RemoveDownload(ReplacementPath(m_gamePath));
-        m_replacing = false;
-    }
+    m_replacing = false;
     m_hasInfo = false;
     m_kept.reset();
     m_written = 0;
@@ -501,11 +502,11 @@ CompleteResult PartialDownload::Complete() {
         Discard();
         return result;
     }
-    RemoveInfo();
     if (m_replacing) {
         m_storage.RemoveDownload(PartialDataPath(m_gamePath));
         m_replacing = false;
     }
+    RemoveInfo();
     m_kept.reset();
     return result;
 }
@@ -530,13 +531,15 @@ bool PartialDownload::ReplaceKept() {
     if (!m_replacing) {
         return true;
     }
-    RemoveInfo();
     // Windows does not rename over an existing file.
     m_storage.RemoveDownload(PartialDataPath(m_gamePath));
     m_kept.reset();
     if (!m_storage.PlaceDownload(ReplacementPath(m_gamePath), PartialDataPath(m_gamePath), m_written)) {
         return false;
     }
+    // Removed last, so that Load finds and checks the other files after a crash. It rejects data of another version by
+    // the checksum.
+    RemoveInfo();
     m_replacing = false;
     return true;
 }

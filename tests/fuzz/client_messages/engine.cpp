@@ -800,6 +800,11 @@ void CL_QueueHTTPDownload(const char* name, int) {
     ++queuedDownloads;
 }
 
+int CL_HasReservedHTTPDownload(const char* name) {
+    ReadText(name);
+    return false;
+}
+
 int CL_UseReservedHTTPDownload(const char* name) {
     ReadText(name);
     return false;

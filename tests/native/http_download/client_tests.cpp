@@ -1224,7 +1224,7 @@ void TestAdvertisedSize() {
                 CHECK(f.host.Printed("in case the game server does not send its own") == declared);
                 CHECK(f.host.Printed("1 file failed and will be requested from the server."));
                 CHECK_EQ(f.host.retries, 1);
-                CHECK(f.client.SettleReserve(kMap) == declared);
+                CHECK(f.client.SettleReserve(kMap) == (declared ? ReserveResult::kPlaced : ReserveResult::kNone));
                 CHECK(disk.files == (declared ? std::map<std::string, std::string>{{kMap, file.data}}
                                               : std::map<std::string, std::string>{}));
             }
@@ -1248,7 +1248,7 @@ void TestAdvertisedSize() {
     CHECK_STR(h.RangeOf(h.Last()), "bytes=600000-");
     h.Serve(file);
     CHECK_EQ(disk.files.count(kMap), 0u);
-    CHECK(h.client.SettleReserve(kMap));
+    CHECK(h.client.SettleReserve(kMap) == ReserveResult::kPlaced);
     CHECK(disk.files[kMap] == file.data);
 }
 
@@ -1275,20 +1275,20 @@ void TestReserve() {
         // The game server refuses. It may spell the name differently.
         FakeDisk disk;
         ReserveFixture f(disk);
-        CHECK(!f.client.SettleReserve("maps/other.bsp"));
-        CHECK(f.client.SettleReserve("MAPS\\de_x.bsp"));
+        CHECK(f.client.SettleReserve("maps/other.bsp") == ReserveResult::kNone);
+        CHECK(f.client.SettleReserve("MAPS\\de_x.bsp") == ReserveResult::kPlaced);
         CHECK(disk.files == (std::map<std::string, std::string>{{kMap, f.file.data}}));
         CHECK(f.host.Printed("The game server did not send maps/de_x.bsp. Using the HTTP copy of another size (1000000 "
                              "bytes, but the game server's file has 999999)."));
         CHECK(!f.client.HasReserve(kMap));
-        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(f.client.SettleReserve(kMap) == ReserveResult::kNone);
     }
     {
         // The game server delivers. Its file is never overwritten.
         FakeDisk disk;
         ReserveFixture f(disk);
         disk.files[kMap] = "server's own";
-        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(f.client.SettleReserve(kMap) == ReserveResult::kNone);
         CHECK(disk.files == (std::map<std::string, std::string>{{kMap, "server's own"}}));
     }
     {
@@ -1296,7 +1296,7 @@ void TestReserve() {
         FakeDisk disk;
         ReserveFixture f(disk);
         f.host.existing.push_back(kMap);
-        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(f.client.SettleReserve(kMap) == ReserveResult::kNone);
         CHECK(disk.files == empty);
     }
     {
@@ -1319,7 +1319,7 @@ void TestReserve() {
         ReserveFixture g(second);
         g.host.server = "10.0.0.2:27015";
         CHECK(!g.client.HasReserve(kMap));
-        CHECK(!g.client.SettleReserve(kMap));
+        CHECK(g.client.SettleReserve(kMap) == ReserveResult::kNone);
         CHECK(second.files == empty);
     }
     {
@@ -1333,9 +1333,28 @@ void TestReserve() {
         FakeDisk disk;
         ReserveFixture f(disk);
         disk.files[kMapData][500000] ^= 1;
-        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(f.client.SettleReserve(kMap) == ReserveResult::kLost);
+        CHECK(f.host.judged.empty());
         CHECK(f.host.Printed("The HTTP copy of maps/de_x.bsp is lost."));
         CHECK(disk.files == empty);
+    }
+    {
+        // The host refuses the copy, such as a map with another checksum. It never gets the final name.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        f.host.acceptReserve = false;
+        CHECK(f.client.SettleReserve(kMap) == ReserveResult::kRefused);
+        CHECK_EQ(f.host.judged.size(), 1u);
+        CHECK(disk.files == empty);
+        CHECK(!f.client.HasReserve(kMap));
+        // A file that was there already is not judged and stays.
+        FakeDisk second;
+        ReserveFixture g(second);
+        g.host.acceptReserve = false;
+        second.files[kMap] = "player's own";
+        CHECK(g.client.SettleReserve(kMap) == ReserveResult::kNone);
+        CHECK(g.host.judged.empty());
+        CHECK(second.files == (std::map<std::string, std::string>{{kMap, "player's own"}}));
     }
     {
         // The same file in a later batch is not downloaded again, unless the game server's file changed.
@@ -1365,7 +1384,7 @@ void TestReserve() {
         file.rangesSupported = false;
         f.Serve(file);
         CHECK_EQ(disk.files.size(), 1u);
-        CHECK(f.client.SettleReserve(kMap));
+        CHECK(f.client.SettleReserve(kMap) == ReserveResult::kPlaced);
         CHECK(disk.files == (std::map<std::string, std::string>{{kMap, file.data}}));
     }
     // Errors, HTML pages and short bodies are never kept in reserve.
@@ -1696,6 +1715,115 @@ void TestErrorsKeepPartial() {
     CHECK(h.host.Printed("server returned an HTML page"));
 }
 
+// A body that cannot be the file is not received to its end just to learn the status.
+void TestEndlessBody() {
+    const WebFile file{MapContent(kMapBytes)};
+    constexpr std::size_t kEndless = 40 * kBytesPerMegabyte;
+    for (bool html : {true, false}) {
+        for (bool kept : {true, false}) {
+            FakeDisk disk;
+            if (kept) {
+                QuitAfter(disk, file, 600000);
+            }
+            const std::map<std::string, std::string> before = disk.files;
+            ResumeFixture f(disk);
+            f.Last().responseHeaders.clear();
+            f.Last().body = (html ? "<html>" : "") + std::string(kEndless, 'e');
+            f.Feed(f.Last().handle, kEndless);
+            // Without the markup, the first bytes over the advertised size show it.
+            const std::size_t wrongFrom = html ? kMaxHeldBodyBytes : kMapBytes;
+            CHECK(f.Last().delivered > wrongFrom + kMaxSkippedBytes);
+            CHECK(f.Last().delivered <= wrongFrom + kMaxSkippedBytes + 3 * kSteamChunkBytes);
+            CHECK_EQ(f.http.Open(), 0);
+            f.client.Update(5, 3);
+            CHECK(!f.client.Running());
+            CHECK(f.host.Printed(html ? "server returned an HTML page" : "wrong file size (over "));
+            CHECK(!f.client.HasReserve(kMap));
+            // The status is unknown, so this says nothing about an earlier partial file.
+            CHECK(disk.files == before);
+        }
+    }
+
+    // A shorter one ends with its status.
+    FakeDisk disk;
+    ResumeFixture f(disk);
+    f.Last().body = "<html>" + std::string(kMaxSkippedBytes / 2, 'e');
+    f.Complete(f.Last(), kStatusUnavailable);
+    CHECK_EQ(f.client.QueuedCount(), 1u);
+    f.NextAttempt();
+    f.Serve(file);
+    f.CheckSaved(file.data);
+}
+
+// A crash during a download that would have replaced a partial file leaves three files.
+void TestCrashedReplacement() {
+    const WebFile file{MapContent(kMapBytes)};
+    WebFile whole = file;
+    whole.rangesSupported = false;
+    FakeDisk crashed;
+    {
+        FakeDisk disk;
+        QuitAfter(disk, file, 600000);
+        ResumeFixture f(disk);
+        f.Partly(whole, 800000);
+        crashed.files = disk.files;
+        CHECK_EQ(crashed.files.size(), 3u);
+    }
+    {
+        // The next session continues the partial file.
+        FakeDisk disk = crashed;
+        ResumeFixture f(disk);
+        CHECK_EQ(disk.files.count(kMapReplacement), 0u);
+        f.Serve(file);
+        f.CheckSaved(file.data);
+    }
+    {
+        // Or replaces it.
+        FakeDisk disk = crashed;
+        ResumeFixture f(disk);
+        f.Serve(whole);
+        f.CheckSaved(file.data);
+    }
+    {
+        // Or cannot use it.
+        FakeDisk disk = crashed;
+        disk.files[kMapData][0] ^= 1;
+        ResumeFixture f(disk);
+        CHECK(disk.files.empty());
+    }
+    {
+        // The crash came before the replacement took the partial file's name.
+        FakeDisk disk = crashed;
+        disk.files.erase(kMapData);
+        ResumeFixture f(disk);
+        CHECK(disk.files.empty());
+    }
+    for (bool sameVersion : {true, false}) {
+        // The crash came right after that. The info file is still the old one, and the same bytes can be continued.
+        FakeDisk disk;
+        QuitAfter(disk, sameVersion ? file : WebFile{MapContent(kMapBytes, 7)}, 600000);
+        {
+            FakeDisk running = disk;
+            ResumeFixture f(running);
+            f.host.onRename = [&disk, &running] { disk.files = running.files; };
+            f.Interrupt(whole, 800000);
+        }
+        CHECK_EQ(disk.files.count(kMapReplacement), 0u);
+        CHECK_EQ(disk.files[kMapData].size(), 800000u);
+        ResumeFixture f(disk);
+        CHECK_STR(f.RangeOf(f.Last()), sameVersion ? "bytes=600000-" : "");
+        CHECK(disk.files.empty() == !sameVersion);
+        f.Serve(file);
+        f.CheckSaved(file.data);
+    }
+    // The game server delivered the file.
+    FakeDisk disk = crashed;
+    FakeHost host;
+    host.disk = &disk;
+    RemovePartial(host, kMap);
+    CHECK(disk.files.empty());
+}
+
 // The game server delivers a file whose HTTP download failed. Its partial file is then in the way.
 void TestObsoletePartial() {
     const WebFile file{MapContent(kMapBytes)};
@@ -1894,6 +2022,8 @@ int main() {
     TestStorageFailures();
     TestDamagedPartials();
     TestErrorsKeepPartial();
+    TestEndlessBody();
+    TestCrashedReplacement();
     TestObsoletePartial();
     TestSteamHttpLostKeepsPartial();
     TestResumedProgress();

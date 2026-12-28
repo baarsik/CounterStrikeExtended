@@ -591,6 +591,16 @@ resource_t* OnHand() {
     return resource;
 }
 
+template <typename Action>
+bool EndsConnection( Action action ) {
+    try {
+        action();
+    } catch ( const fixture::HostError& ) {
+        return true;
+    }
+    return false;
+}
+
 // A file of another size that came over HTTP is used when the client would otherwise go on without the file.
 void ReservedDownload() {
     cls.state = ca_connected;
@@ -611,6 +621,12 @@ void ReservedDownload() {
     CL_ProcessFile( true, "b.txt" );
     Require( fixture::files["b.txt"][0] == 2 && fixture::reservedFiles.empty(), "a delivered file ends the reserve" );
 
+    // The copy is gone when it is needed, although the engine counted the file as received.
+    fixture::reservedFiles["d.txt"] = {};
+    AddMissing( "d.txt", t_generic );
+    CL_ProcessFile( true, "d.txt" );
+    Require( ( OnHand()->ucFlags & RES_WASMISSING ) != 0, "a damaged reserve leaves the file missing" );
+
     // The client's own setting refuses the request.
     fixture::reservedFiles["c.txt"] = { 1 };
     AddMissing( "c.txt", t_generic );
@@ -621,42 +637,62 @@ void ReservedDownload() {
     Require( fixture::files.count( "c.txt" ) == 1 && fixture::requests.empty(), "no request, but the file" );
 }
 
-// A map from the reserve is checked like one that was there before the connection.
+// A map from the reserve is checked before it gets its final name, where it would never be requested again.
 void ReservedMap() {
     constexpr CRC32_t SERVER_CHECKSUM = 77;
     char map[] = "maps/a.bsp";
     cls.state = ca_connected;
     std::strcpy( cl.levelname, map );
     cl.serverCRC = SERVER_CHECKSUM;
-    CL_CheckMapCRC( cl.levelname );
+    CL_CheckCRCs( cl.levelname );
     Require( cl.mapCRC == SERVER_CHECKSUM, "a missing map can be downloaded" );
 
-    fixture::mapChecksum = SERVER_CHECKSUM;
-    fixture::reservedFiles[map] = { 1 };
-    AddMissing( map, t_model );
-    CL_ProcessFile( false, map );
-    Require( fixture::registrations == 1 && cl.mapCRC == SERVER_CHECKSUM, "a map with the server's checksum is used" );
+    // The server may write the name differently.
+    for ( const char* name : { "maps/a.bsp", "maps\\A.BSP", "maps//a.bsp" } ) {
+        fixture::files.clear();
+        fixture::registrations = 0;
+        fixture::mapChecksum = SERVER_CHECKSUM;
+        fixture::reservedFiles[name] = { 1 };
+        AddMissing( name, t_model );
+        CL_ProcessFile( false, name );
+        Require( fixture::registrations == 1 && fixture::files.count( name ) == 1, "the server's map is used" );
+        Require( cl.mapCRC == SERVER_CHECKSUM, "its checksum is known" );
 
-    fixture::files.clear();
-    fixture::mapChecksum = SERVER_CHECKSUM + 1;
-    fixture::reservedFiles[map] = { 1 };
-    AddMissing( map, t_model );
-    bool refused = false;
-    try {
-        CL_ProcessFile( false, map );
-    } catch ( const fixture::HostError& ) {
-        refused = true;
+        fixture::files.clear();
+        fixture::unmarkedMaps.clear();
+        fixture::mapChecksum = SERVER_CHECKSUM + 1;
+        fixture::reservedFiles[name] = { 1 };
+        AddMissing( name, t_model );
+        Require( EndsConnection( [name] { CL_ProcessFile( false, name ); } ), "another map ends the connection" );
+        Require( fixture::registrations == 1 && fixture::files.empty(), "it never gets the final name" );
+        Require( fixture::unmarkedMaps == std::vector<std::string>{ map }, "the next attempt may download it again" );
     }
-    Require( refused && fixture::registrations == 1, "another map ends the connection" );
-    Require( fixture::files.count( map ) == 1, "it stays on disk, as after any HTTP download" );
 
+    // Other files have no checksum.
+    fixture::reservedFiles["maps/b.bsp"] = { 1 };
+    AddMissing( "maps/b.bsp", t_model );
+    CL_ProcessFile( false, "maps/b.bsp" );
+    Require( fixture::files.count( "maps/b.bsp" ) == 1, "only the server's map is checked" );
+
+    // The player does not allow downloads any more.
     fixture::files.clear();
-    fixture::mapChecksum = SERVER_CHECKSUM;
     fixture::reservedFiles[map] = { 1 };
     cl_allow_download.value = 0.0f;
-    CL_CheckMapCRC( cl.levelname );
+    Require( EndsConnection( [] { CL_CheckCRCs( cl.levelname ); } ), "another map without downloads" );
+    Require( fixture::files.empty(), "it is dropped, too" );
+    fixture::mapChecksum = SERVER_CHECKSUM;
+    fixture::reservedFiles[map] = { 1 };
+    CL_CheckCRCs( cl.levelname );
     cl_allow_download.value = 1.0f;
-    Require( fixture::files.count( map ) == 1, "a map that may not be requested" );
+    Require( fixture::files.count( map ) == 1, "the server's map without downloads" );
+
+    // A map that was there before is never removed.
+    fixture::mapChecksum = SERVER_CHECKSUM + 1;
+    fixture::reservedFiles[map] = { 1 };
+    CL_ProcessFile( true, map );
+    Require( fixture::reservedFiles.empty() && fixture::files.count( map ) == 1, "the reserve ends" );
+    Require( EndsConnection( [] { CL_CheckCRCs( cl.levelname ); } ), "a wrong map of the player" );
+    Require( fixture::files.count( map ) == 1, "it stays" );
 }
 
 void StartupSequence() {
