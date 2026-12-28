@@ -1,5 +1,6 @@
 // Stand-ins for the network, files, Steam, movement and game library around the message handlers of the server.
 #include "cse_assert.h"
+#include "cse_server_policy.h"
 #include "logo.h"
 #include "server_state.h"
 
@@ -572,6 +573,8 @@ void PM_SV_PlaybackEventFull(
 bool SV_EntTools_HandleClientCommand(const char*) {
     return false;
 }
+
+void SV_PublishCsePolicy() {}
 
 void SV_EmitEvents(client_t*, packet_entities_t*, sizebuf_t*) {}
 
