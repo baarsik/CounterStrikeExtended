@@ -118,6 +118,9 @@
       "define": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    "windows": {
+      "timeout": 1800
     }
   },
   "native/browser_factory": {
