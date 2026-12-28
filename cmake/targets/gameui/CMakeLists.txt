@@ -69,6 +69,7 @@ if(MSVC)
     "${CSE_SDK_DIR}/GameUI/BasePanel.cpp"
     "${CSE_SDK_DIR}/GameUI/BitmapButton.cpp"
     "${CSE_SDK_DIR}/GameUI/BitmapImagePanel.cpp"
+    "${CSE_SDK_DIR}/GameUI/BotSettings.cpp"
     "${CSE_SDK_DIR}/GameUI/CareerBaseFrame.cpp"
     "${CSE_SDK_DIR}/GameUI/CareerBotFrame.cpp"
     "${CSE_SDK_DIR}/GameUI/CareerBox.cpp"

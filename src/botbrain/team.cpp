@@ -214,6 +214,24 @@ void TeamMemory::Reset() {
     m_deaths.clear();
 }
 
+void TeamMemory::SetNoticed(int spotter, std::uint32_t enemies) {
+    if (ValidEntity(spotter)) {
+        m_slow |= EntityBit(spotter);
+        m_noticed[static_cast<std::size_t>(spotter)] = enemies;
+    }
+}
+
+void TeamMemory::ClearNoticed(int spotter) {
+    if (ValidEntity(spotter)) {
+        m_slow &= ~EntityBit(spotter);
+    }
+}
+
+bool TeamMemory::HasNoticed(int spotter, int enemy) const {
+    return !ValidEntity(spotter) || (m_slow & EntityBit(spotter)) == 0
+        || (m_noticed[static_cast<std::size_t>(spotter)] & EntityBit(enemy)) != 0;
+}
+
 void TeamMemory::StartRound(float time) {
     m_live = true;
     m_roundStart = time;
@@ -315,7 +333,8 @@ void TeamMemory::Update(const World &world, const bb_player_state *players, std:
 
         for (std::uint32_t index = 0; index < count; index++) {
             const bb_player_state &spotter = players[index];
-            if (Alive(spotter) && spotter.team == m_team && Spots(world, spotter, enemy)) {
+            if (Alive(spotter) && spotter.team == m_team && HasNoticed(spotter.entity_index, enemy.entity_index)
+                && Spots(world, spotter, enemy)) {
                 m_enemies[static_cast<std::size_t>(enemy.entity_index)] = { true, FeetPosition(enemy), time };
                 break;
             }
@@ -352,11 +371,35 @@ void TeamMemory::Callouts(std::vector<Callout> &callouts) const {
     for (int entity = 1; entity < TeamEntityCount; entity++) {
         const Sighting &seen = m_enemies[static_cast<std::size_t>(entity)];
         const Sighting &heard = m_heard[static_cast<std::size_t>(entity)];
-        const Sighting &latest = !heard.known || (seen.known && seen.time >= heard.time) ? seen : heard;
-        if (latest.known) {
-            callouts.push_back({ entity, latest.position, latest.time });
+        const bool sighting = !heard.known || (seen.known && seen.time >= heard.time);
+        const Sighting &latest = sighting ? seen : heard;
+        if (!latest.known) {
+            continue;
         }
+
+        Callout callout;
+        callout.entity = entity;
+        callout.position = latest.position;
+        callout.time = latest.time;
+        callout.heard = !sighting;
+        if (sighting && heard.known) {
+            callout.alsoHeard = true;
+            callout.heardPosition = heard.position;
+            callout.heardTime = heard.time;
+        }
+
+        callouts.push_back(callout);
     }
+}
+
+bool TeamMemory::SawEnemyNear(const Vec3 &point, float reach, float seconds, float time) const {
+    if (!m_live) {
+        return false;
+    }
+
+    return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Sighting &seen) {
+        return seen.known && time - seen.time <= seconds && Length(seen.position - point) <= reach;
+    });
 }
 
 void TeamMemory::Describe(const World &world, const bb_player_state *players, std::uint32_t count, std::uint32_t self,
@@ -568,9 +611,10 @@ bool TeamModel::Load(const std::uint8_t *data, std::size_t size, std::string &er
     }
 
     std::uint32_t inputs = InputCount;
-    std::vector<Layer> layers(layerCount);
+    std::vector<DenseLayer> layers(layerCount);
+    std::vector<float> rows;
     for (std::uint32_t index = 0; index < layerCount; index++) {
-        Layer &layer = layers[index];
+        DenseLayer &layer = layers[index];
         if (!cursor.Has(2 * sizeof(std::uint32_t))) {
             error = "truncated coordinator layer";
             break;
@@ -586,12 +630,13 @@ bool TeamModel::Load(const std::uint8_t *data, std::size_t size, std::string &er
         }
 
         const std::size_t weights = static_cast<std::size_t>(layer.inputs) * layer.outputs;
-        if (!cursor.Has((weights + layer.outputs) * sizeof(float)) || !cursor.Floats(weights, layer.weights)
+        if (!cursor.Has((weights + layer.outputs) * sizeof(float)) || !cursor.Floats(weights, rows)
             || !cursor.Floats(layer.outputs, layer.bias)) {
             error = "truncated or non-finite coordinator weights";
             break;
         }
 
+        layer.SetWeights(rows);
         inputs = layer.outputs;
     }
 
@@ -621,13 +666,16 @@ void TeamModel::Evaluate(const float *global, const float *regions, int count, f
 
     // The first layer's sum over the global features is the same for every
     // region.
-    const Layer &first = m_layers.front();
+    const DenseLayer &first = m_layers.front();
+    const std::size_t width = first.outputs;
     std::vector<float> shared(first.bias);
-    for (std::uint32_t row = 0; row < first.outputs; row++) {
-        const float *weights = first.weights.data() + static_cast<std::size_t>(row) * first.inputs;
-        for (int column = 0; column < TeamGlobalFeatures; column++) {
-            const std::size_t input = static_cast<std::size_t>(column);
-            shared[row] += weights[column] * (global[column] - m_mean[input]) * m_scale[input];
+    float *sums = shared.data();
+    for (std::size_t input = 0; input < static_cast<std::size_t>(TeamGlobalFeatures); input++) {
+        const float *weights = first.weights.data() + input * width;
+        const float offset = global[input] - m_mean[input];
+        const float scale = m_scale[input];
+        for (std::size_t output = 0; output < width; output++) {
+            sums[output] += weights[output] * offset * scale;
         }
     }
 
@@ -641,32 +689,17 @@ void TeamModel::Evaluate(const float *global, const float *regions, int count, f
             standardized[static_cast<std::size_t>(column)] = (features[column] - m_mean[input]) * m_scale[input];
         }
 
-        current.assign(first.outputs, 0.0f);
-        for (std::uint32_t row = 0; row < first.outputs; row++) {
-            const float *weights =
-                first.weights.data() + static_cast<std::size_t>(row) * first.inputs + TeamGlobalFeatures;
-            float sum = shared[row];
-            for (int column = 0; column < TeamRegionFeatures; column++) {
-                sum += weights[column] * standardized[static_cast<std::size_t>(column)];
-            }
-
-            current[row] = m_layers.size() > 1 ? std::max(sum, 0.0f) : sum;
-        }
-
+        current.assign(shared.begin(), shared.end());
+        first.AddInputs(TeamGlobalFeatures, TeamRegionFeatures, standardized.data(), current.data());
         for (std::size_t index = 1; index < m_layers.size(); index++) {
-            const Layer &layer = m_layers[index];
-            const bool hidden = index + 1 < m_layers.size();
-            next.assign(layer.outputs, 0.0f);
-            for (std::uint32_t row = 0; row < layer.outputs; row++) {
-                const float *weights = layer.weights.data() + static_cast<std::size_t>(row) * layer.inputs;
-                float sum = layer.bias[row];
-                for (std::uint32_t column = 0; column < layer.inputs; column++) {
-                    sum += weights[column] * current[column];
-                }
-
-                next[row] = hidden ? std::max(sum, 0.0f) : sum;
+            // Every layer but the last ends in a ReLU.
+            for (float &value : current) {
+                value = std::max(value, 0.0f);
             }
 
+            const DenseLayer &layer = m_layers[index];
+            next.assign(layer.bias.begin(), layer.bias.end());
+            layer.AddInputs(0, layer.inputs, current.data(), next.data());
             std::swap(current, next);
         }
 

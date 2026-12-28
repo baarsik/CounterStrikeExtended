@@ -127,13 +127,13 @@ bool RadarRendererGpu::Impl::DrawCoveredEdge(Blur& blur, const ui::BackdropRect&
         if (edge.width <= 0 || edge.height <= 0) {
             return true;
         }
-        for (auto vertex : Quad(static_cast<float>(edge.x), static_cast<float>(edge.y),
+        for (auto corner : Quad(static_cast<float>(edge.x), static_cast<float>(edge.y),
             static_cast<float>(edge.width), static_cast<float>(edge.height))) {
-            vertex.color[0] = ui::CoveredEdge.r / kByte;
-            vertex.color[1] = ui::CoveredEdge.g / kByte;
-            vertex.color[2] = ui::CoveredEdge.b / kByte;
-            vertex.color[3] = ui::CoveredEdge.a / kByte;
-            vertices.push_back(vertex);
+            corner.color[0] = ui::CoveredEdge.r / kByte;
+            corner.color[1] = ui::CoveredEdge.g / kByte;
+            corner.color[2] = ui::CoveredEdge.b / kByte;
+            corner.color[3] = ui::CoveredEdge.a / kByte;
+            vertices.push_back(corner);
         }
     }
     return Upload(white) && DrawIntoBase(blur, vertices, white, width, height);
@@ -151,16 +151,16 @@ bool RadarRendererGpu::Impl::ReduceCoveredSurface(Blur& blur, const GpuEffectAcc
     for (unsigned sample = 0; sample < kSamples; ++sample) {
         const float offsetX = kFirstSample + static_cast<float>(sample % kSmokedDownsample);
         const float offsetY = kFirstSample + static_cast<float>(sample / kSmokedDownsample);
-        for (auto vertex : Quad(static_cast<float>(to.x), static_cast<float>(to.y), static_cast<float>(to.width),
+        for (auto corner : Quad(static_cast<float>(to.x), static_cast<float>(to.y), static_cast<float>(to.width),
             static_cast<float>(to.height))) {
-            vertex.triangle[0] = (static_cast<float>(from.x) + vertex.triangle[0] * static_cast<float>(from.width) +
+            corner.triangle[0] = (static_cast<float>(from.x) + corner.triangle[0] * static_cast<float>(from.width) +
                 offsetX) / sceneWidth;
-            vertex.triangle[1] = (static_cast<float>(from.y) + vertex.triangle[1] * static_cast<float>(from.height) +
+            corner.triangle[1] = (static_cast<float>(from.y) + corner.triangle[1] * static_cast<float>(from.height) +
                 offsetY) / sceneHeight;
-            std::fill(vertex.color, vertex.color + 3, 1.0f);
+            std::fill(corner.color, corner.color + 3, 1.0f);
             // Leaves the average of the samples so far.
-            vertex.color[3] = 1.0f / static_cast<float>(sample + 1);
-            vertices.push_back(vertex);
+            corner.color[3] = 1.0f / static_cast<float>(sample + 1);
+            vertices.push_back(corner);
         }
     }
     Texture source;

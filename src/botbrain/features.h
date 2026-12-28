@@ -48,6 +48,13 @@ constexpr std::uint16_t ActionButtonBits[ActionButtonCount] = {
     1u << 5,    // IN_USE
 };
 
+// Key bits for the movement keys a command holds: ladders, trains and
+// pushables read these, not the move values.
+constexpr std::uint16_t ForwardKeyBit = 1u << 3;    // IN_FORWARD
+constexpr std::uint16_t BackKeyBit = 1u << 4;       // IN_BACK
+constexpr std::uint16_t LeftKeyBit = 1u << 9;       // IN_MOVELEFT
+constexpr std::uint16_t RightKeyBit = 1u << 10;     // IN_MOVERIGHT
+
 // View rates are classified into bins: one around zero, then bins bounded by
 // these edges (degrees per second) on either side, the last open-ended.
 constexpr float RateBinEdges[] = {
@@ -68,7 +75,8 @@ int RateBin(float rate);
 // The rate range of a bin, for drawing a rate from it.
 void RateBinRange(int bin, float &low, float &high);
 
-// One decision: view rates held until the next decision, the movement keys
+// One decision: the view rates the view comes to by the next decision, at once
+// or gliding (TurnGlide) from those it had, the movement keys
 // and buttons held meanwhile.
 struct Action {
     float yawRate = 0.0f;     // degrees per second, positive to the left
@@ -121,6 +129,8 @@ constexpr int PlayerSlotFeatures = 18 + WeaponCategoryCount;
 constexpr int PlayerPresentFeature = 0;
 // A player slot's flag that the player is in the bot's line of sight now.
 constexpr int PlayerVisibleFeature = 1;
+// A player slot's flag that the player is also in the view the game draws.
+constexpr int PlayerInViewFeature = 2;
 // A player slot's time since the player was last in sight, as a share of
 // how long sightings are remembered.
 constexpr int PlayerAgeFeature = 3;
@@ -129,6 +139,9 @@ constexpr int PlayerDistanceFeature = 7;
 // A player slot's yaw and pitch from the crosshair to the player's head.
 constexpr int PlayerAimYawFeature = 8;
 constexpr int PlayerAimPitchFeature = 9;
+// The same within a few degrees of the crosshair, at a finer scale.
+constexpr int PlayerFineYawFeature = 10;
+constexpr int PlayerFinePitchFeature = 11;
 // A player slot's velocity forward and to the left of the bot's view.
 constexpr int PlayerVelocityForwardFeature = 12;
 constexpr int PlayerVelocityLeftFeature = 13;
@@ -212,8 +225,9 @@ Vec3 EyePosition(const bb_player_state &player);
 // Whether a flash has blinded player, who then sees nobody.
 bool Blinded(const bb_player_state &player);
 // Whether neither the map nor smoke is between two points; without map data
-// only smoke counts. Every sight of a player follows this and Blinded.
-bool SightLine(const World &world, const Vec3 &from, const Vec3 &to);
+// only smoke counts. Every sight of a player follows this and Blinded, but for
+// an observer that looks through smoke.
+bool SightLine(const World &world, const Vec3 &from, const Vec3 &to, bool throughSmoke = false);
 
 // Whether snapshot.self has a sight line to the live player with this entity index.
 bool SeesPlayer(const World &world, const bb_snapshot &snapshot, int entity);
@@ -230,13 +244,32 @@ int WeaponCategoryOf(int weaponId);
 // visible and within maxDegrees of where it looks, or 0 when there is none.
 int AimedEnemy(const World &world, const bb_snapshot &snapshot, float maxDegrees);
 
+// The bit of an entity, 1 to 32, in a set of players.
+constexpr std::uint32_t EntityBit(int entity) {
+    return 1u << (entity - 1);
+}
+
 // What a bot's team knows of an enemy: where one of its players last saw it
-// or heard it fire, at its feet, and when.
+// or heard it fire, at its feet, and when, the newer of the two.
 struct Callout {
     int entity = 0;
     Vec3 position;
     float time = 0.0f;
+    // Whether the above is where it was heard.
+    bool heard = false;
+    // With a sighting: whether the enemy was heard this round too, where and when.
+    bool alsoHeard = false;
+    Vec3 heardPosition {};
+    float heardTime = 0.0f;
 };
+
+// Leaves of callout what a bot goes by that has the enemy in sight and has not
+// noticed it: where it was heard. False when the team only saw it.
+bool KeepHeard(Callout &callout);
+
+// Where a bot takes an enemy to stand that was named to be at feet: in the middle
+// of the navigation area there, on its ground, or at feet itself without one.
+Vec3 NamedPlace(const World &world, const Vec3 &feet);
 
 // Whether a bullet of weaponId fired from from reaches to, going through
 // walls as Counter-Strike's bullets do: weapons that pierce (rifles, sniper
@@ -250,12 +283,46 @@ bool BulletReaches(const World &world, const Vec3 &from, const Vec3 &to, int wea
 // crosshair at target.
 void AimTowards(const bb_player_state &player, const Vec3 &target, float &yaw, float &pitch);
 
+// For how long a bot fires at where it last saw an enemy. So long a hit by that enemy does
+// not replace what the bot saw.
+constexpr float WallbangSeconds = 1.0f;
+
 // Turns snapshots into features for one bot. It remembers what it saw: the
 // enemies it saw recently and the positions it estimates velocities from, so
 // one Observer must see every decision of one life, in order.
 class Observer {
 public:
+    Observer() = default;
+
+    // With throughSmoke it sees as if the world held no smoke, for records in
+    // which bots must see what recordings of people, which hold none, show.
+    explicit Observer(bool throughSmoke) : m_throughSmoke(throughSmoke) {
+    }
+
+    // Forgets everything but how it was created and its reaction.
     void Reset();
+
+    // Seconds an enemy is in sight (a clear line, and in view) before the bot
+    // notices it; until then it counts as out of sight. With 0, as at first,
+    // every enemy with a clear line counts as in sight, in view or not. Holds
+    // from the next observation on; an enemy noticed before stays noticed.
+    void SetReaction(float seconds) {
+        m_reaction = seconds;
+    }
+
+    // A shot or a stab of this player hurt the bot since the last observation; see bb_bot_hurt.
+    void Hurt(int entity);
+
+    // The enemies in sight at the last observation that the bot has not
+    // noticed yet, bit entity - 1.
+    std::uint32_t Pending() const {
+        return m_pending;
+    }
+
+    // Writes up to capacity of the enemies pending or known at the last
+    // observation, by entity, and returns how many there are; see
+    // bb_bot_known_enemies.
+    std::uint32_t KnownEnemies(bb_known_enemy *out, std::uint32_t capacity) const;
 
     // Features for snapshot.self. previous is the action decided at the last
     // observation and hasPrevious tells whether there was one. Observations
@@ -265,7 +332,7 @@ public:
     // callouts, when given, are what the bot's team knows of enemies: one
     // newer than the bot's own sighting becomes its memory of that enemy, as
     // a player hears a callout, at the middle of the navigation area named
-    // and CalloutSeconds old.
+    // and CalloutSeconds old. Of a pending enemy it takes only where it was heard.
     bool Observe(const World &world, const bb_snapshot &snapshot, const Action &previous, bool hasPrevious,
         Features &features, const std::vector<Callout> *callouts = nullptr);
 
@@ -279,22 +346,31 @@ public:
     // ago; what the team called out does not count.
     bool SawEnemyWithin(float time, float seconds) const;
 
-    // The nearest live enemy the bot knows of but has not in its line of
-    // sight now: one it saw, or its team called out, at most seconds ago.
+    // The nearest live enemy the bot knows of but does not see now: one it
+    // saw, or its team called out, at most seconds ago. A pending enemy that it
+    // knew before is among them, where it knew it.
     // feet receives where it was last known to stand and age how long ago.
     bool KnownEnemy(const Vec3 &origin, float time, float seconds, Vec3 &feet, float &age) const;
 
 private:
+    static constexpr float NeverNoticed = -1.0f;
+
     // What the observer knows about one player slot.
     struct Track {
         bool seen = false;           // the position below is a sighting
-        bool heard = false;          // ... a teammate's, at the middle of its area
+        bool heard = false;          // ... a teammate's, or a hit's, mostly at the middle of its area
         float seenTime = 0.0f;
         Vec3 origin;
         Vec3 velocity;
         bool ducking = false;
         int weaponId = 0;
         int team = 0;
+        float noticedTime = NeverNoticed;
+        // For how long the enemy has been in sight, but for short breaks, when
+        // it last was, and whether that was long enough at some time.
+        float sightSeconds = 0.0f;
+        float sightTime = 0.0f;
+        bool noticed = false;
         // Velocity estimation from observed positions.
         bool sampled = false;
         float sampleTime = 0.0f;
@@ -303,8 +379,14 @@ private:
     };
 
     Vec3 EstimateVelocity(Track &track, const Vec3 &origin, float time);
+    // Counts an enemy as in sight now and returns whether the bot has noticed
+    // it; sightBefore says whether it was in sight at the last observation.
+    bool Notice(Track &track, bool sightBefore, float time) const;
 
     static constexpr int TrackCount = 33;   // entity indices 0..32
+    static_assert(TrackCount - 1 <= 32, "Pending has a bit for every entity but 0");
+    bool m_throughSmoke = false;
+    float m_reaction = 0.0f;
     std::array<Track, TrackCount> m_tracks {};
     // The enemy the bot fights, 0 for none, and when it last saw it.
     int m_focus = 0;
@@ -313,8 +395,15 @@ private:
     // the bot's line of sight at the last observation.
     int m_fought = 0;
     bool m_foughtVisible = false;
-    // Enemies in the bot's line of sight at the last observation.
+    // Enemies the bot saw at the last observation: in its line of sight, and
+    // with a reaction also noticed, so no pending one.
     std::array<bool, TrackCount> m_visible {};
+    // Enemies in sight and in view at the last observation, noticed and not,
+    // bit entity - 1.
+    std::uint32_t m_noticed = 0;
+    std::uint32_t m_pending = 0;
+    // Who hurt the bot since the last observation, bit entity - 1.
+    std::uint32_t m_hurtBy = 0;
     int m_team = 0;
     // Per HoldChannel: the state the previous decision held and since when.
     bool m_hasHold = false;

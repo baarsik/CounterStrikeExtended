@@ -133,6 +133,7 @@
         "Game_radio_location" "%s1 @ %s2 (無線電): %s3"
         "CSE_Chat_Say" "說："
         "CSE_Chat_SayTeam" "說（隊伍）："
+        "CSE_Bot_Type" "機器人類型"
         "CSEInterface_ChatWindow" "附歷史記錄的聊天視窗"
         "CSEInterface_KillfeedRows" "擊殺訊息行數"
         "CSEInterface_KillfeedTime" "擊殺訊息時間"

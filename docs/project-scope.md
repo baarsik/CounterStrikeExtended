@@ -23,7 +23,7 @@ for commands, output roots and feature options.
 | `hlds` | `hlds.exe` | Dedicated launcher and administration UI |
 | `swds` | `swds.dll` | Dedicated server engine; it contains no client renderer |
 | `cs_client` | `cstrike/cl_dlls/client.dll` | Counter-Strike client and UI |
-| `cs_server` | `cstrike/dlls/mp.dll` | Counter-Strike gameplay, bots, hostages, navigation and movement |
+| `cs_server` | `cstrike/dlls/mp.dll` | Counter-Strike gameplay, bots (ZBot and bbot), hostages, navigation and movement |
 | `hl_client` | `valve/cl_dlls/client.dll` | Half-Life client and UI |
 | `hl_server` | `valve/dlls/hl.dll` | Half-Life server and shared gameplay |
 | `filesystem_stdio` | `filesystem_stdio.dll` | Runtime filesystem |

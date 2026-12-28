@@ -394,8 +394,57 @@ index d48898a..1fed93e 100644
  					continue;
  #endif
  
+diff --git a/regamedll/dlls/bot/cs_bot_chatter.h b/regamedll/dlls/bot/cs_bot_chatter.h
+index 8d3a5ba..df7279c 100644
+--- a/regamedll/dlls/bot/cs_bot_chatter.h
++++ b/regamedll/dlls/bot/cs_bot_chatter.h
+@@ -36,6 +36,8 @@
+ class CCSBot;
+ class BotChatterInterface;
+ 
++bool BotBrain_Silent(CCSBot *bot);	// CSE: bot_brain_adapter.h
++
+ typedef unsigned int PlaceCriteria;
+ typedef unsigned int CountCriteria;
+ 
+@@ -576,6 +578,12 @@ private:
+ 
+ inline BotChatterInterface::VerbosityType BotChatterInterface::GetVerbosity() const
+ {
++	// CSE: bbots tell each other things in statements that nobody hears, which bot_chatter must not cut
++	if (BotBrain_Silent(m_me))
++	{
++		return NORMAL;
++	}
++
+ 	const char *string = cv_bot_chatter.string;
+ 
+ 	if (string == nullptr)
+diff --git a/regamedll/dlls/bot/cs_bot_event.cpp b/regamedll/dlls/bot/cs_bot_event.cpp
+index 70411c8..0bf95b2 100644
+--- a/regamedll/dlls/bot/cs_bot_event.cpp
++++ b/regamedll/dlls/bot/cs_bot_event.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ void CCSBot::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOther)
+ {
+@@ -286,7 +287,9 @@ void CCSBot::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOt
+ 	}
+ 
+ 	// Process radio events from our team
+-	if (pPlayer && BotRelationship(pPlayer) == BOT_TEAMMATE && event > EVENT_START_RADIO_1 && event < EVENT_END_RADIO)
++	// CSE: but bbot does not listen to the radio
++	if (!BotBrain_Silent(this) && pPlayer && BotRelationship(pPlayer) == BOT_TEAMMATE
++		&& event > EVENT_START_RADIO_1 && event < EVENT_END_RADIO)
+ 	{
+ 		// TODO: Distinguish between radio commands and responses
+ 		if (event != EVENT_RADIO_AFFIRMATIVE && event != EVENT_RADIO_NEGATIVE && event != EVENT_RADIO_REPORTING_IN)
 diff --git a/regamedll/dlls/bot/cs_bot_init.cpp b/regamedll/dlls/bot/cs_bot_init.cpp
-index 2db6b02..09d8a16 100644
+index 2db6b02..4137d88 100644
 --- a/regamedll/dlls/bot/cs_bot_init.cpp
 +++ b/regamedll/dlls/bot/cs_bot_init.cpp
 @@ -27,6 +27,7 @@
@@ -414,8 +463,35 @@ index 2db6b02..09d8a16 100644
  	CVAR_REGISTER(&cv_bot_traceview);
  	CVAR_REGISTER(&cv_bot_stop);
  	CVAR_REGISTER(&cv_bot_show_nav);
+@@ -366,5 +368,6 @@ void CCSBot::Disconnect()
+ 	if (m_processMode != PROCESS_NORMAL)
+ 	{
+ 		hideProgressMeter();
++		BotBrain_LearnerLeft();
+ 	}
+ }
+diff --git a/regamedll/dlls/bot/cs_bot_learn.cpp b/regamedll/dlls/bot/cs_bot_learn.cpp
+index e68a77a..1a39924 100644
+--- a/regamedll/dlls/bot/cs_bot_learn.cpp
++++ b/regamedll/dlls/bot/cs_bot_learn.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ const float updateTimesliceDuration = 0.5f;
+ 
+@@ -182,6 +183,7 @@ void CCSBot::StartLearnProcess()
+ 	{
+ 		CONSOLE_ECHO("ERROR: Start position invalid\n\n");
+ 		m_processMode = PROCESS_NORMAL;
++		BotBrain_MapLearned();
+ 		return;
+ 	}
+ 
 diff --git a/regamedll/dlls/bot/cs_bot_manager.cpp b/regamedll/dlls/bot/cs_bot_manager.cpp
-index 16ad768..b269d01 100644
+index 16ad768..8d95f77 100644
 --- a/regamedll/dlls/bot/cs_bot_manager.cpp
 +++ b/regamedll/dlls/bot/cs_bot_manager.cpp
 @@ -27,6 +27,7 @@
@@ -444,7 +520,32 @@ index 16ad768..b269d01 100644
  	// make sure default voice bank is first
  	TheBotProfiles->FindVoiceBankIndex("BotChatter.db");
  
-@@ -237,6 +242,7 @@ void CCSBotManager::ServerActivate()
+@@ -116,6 +121,24 @@ void CCSBotManager::RestartRound()
+ 	// extend
+ 	CBotManager::RestartRound();
+ 
++	// CSE: end what the bots are saying while they can still tell the clients: if they become silent now,
++	// their speaker icons would stay with whoever takes their slots
++	for (int i = 1; i <= gpGlobals->maxClients; i++)
++	{
++		CBasePlayer *pPlayer = UTIL_PlayerByIndex(i);
++
++		if (UTIL_IsValidPlayer(pPlayer) && pPlayer->IsBot())
++		{
++			static_cast<CCSBot *>(pPlayer)->EndVoiceFeedback(NO_FORCE);
++		}
++	}
++
++	// CSE: bot_type changed, so bots of the other type refill bot_quota
++	if (BotBrain_RoundRestart())
++	{
++		BotBrain_KickBots();
++	}
++
+ 	SetLooseBomb(nullptr);
+ 	m_isBombPlanted = false;
+ 	m_earliestBombPlantTimestamp = gpGlobals->time + RANDOM_FLOAT(10.0f, 30.0f);
+@@ -237,6 +260,7 @@ void CCSBotManager::ServerActivate()
  	m_gameScenario = SCENARIO_DEATHMATCH;
  
  	LoadNavigationMap();
@@ -452,7 +553,7 @@ index 16ad768..b269d01 100644
  	RestartRound();
  
  	m_isLearningMap = false;
-@@ -314,6 +320,7 @@ void CCSBotManager::AddServerCommands()
+@@ -314,6 +338,7 @@ void CCSBotManager::AddServerCommands()
  void CCSBotManager::ServerDeactivate()
  {
  	m_bServerActive = false;
@@ -460,7 +561,61 @@ index 16ad768..b269d01 100644
  }
  
  void CCSBotManager::ClientDisconnect(CBasePlayer *pPlayer)
-@@ -1730,6 +1737,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
+@@ -788,6 +813,10 @@ BOOL CCSBotManager::ClientCommand(CBasePlayer *pPlayer, const char *pcmd)
+ // Process the "bot_add" console command
+ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
+ {
++	// CSE: bbot joins only where it can play
++	if (!BotBrain_BotMayJoin(isFromConsole))
++		return false;
++
+ 	// dont allow bots to join if the Navigation Area is being generated
+ 	if (m_isLearningMap)
+ 		return false;
+@@ -815,7 +844,12 @@ bool CCSBotManager::BotAddCommand(BotProfileTeamType team, bool isFromConsole)
+ 		}
+ 
+ 		// try to add a bot by name
+-		profile = TheBotProfiles->GetRandomProfile(GetDifficultyLevel(), team);
++		profile = TheBotProfiles->GetRandomProfile(BotBrain_EasiestProfiles() ? BOT_EASY : GetDifficultyLevel(), team);	// CSE: bbot's difficulty is in its skill
++
++		// CSE: where no easy one is free, a bbot takes one of the next difficulty that has any
++		for (int level = BOT_NORMAL; !profile && level < NUM_DIFFICULTY_LEVELS && BotBrain_EasiestProfiles(); level++)
++			profile = TheBotProfiles->GetRandomProfile(static_cast<BotDifficultyType>(level), team);
++
+ 		if (!profile)
+ 		{
+ 			CONSOLE_ECHO("All bot profiles at this difficulty level are in use.\n");
+@@ -897,6 +931,10 @@ void CCSBotManager::MaintainBotQuota()
+ 	if (!IS_DEDICATED_SERVER() && totalHumansInGame == 0)
+ 		return;
+ 
++	// CSE: a bot that cannot join must not cost bot_quota
++	if (!BotBrain_BotMayJoin())
++		return;
++
+ 	int desiredBotCount = int(cv_bot_quota.value);
+ 	int occupiedBotSlots = UTIL_BotsInGame();
+ 
+@@ -1119,6 +1157,7 @@ void CCSBotManager::MonitorBotCVars()
+ 		if (cv_bot_show_danger.value != 0.0f)
+ 			DrawDanger();
+ 
++		BotBrain_Frame();
+ 		MaintainBotQuota();
+ 		m_flNextCVarCheck = gpGlobals->time + 0.3f;
+ 	}
+@@ -1572,6 +1611,9 @@ void CCSBotManager::AnalysisCompleted()
+ 		// Initiate a game restart in 3 seconds
+ 		CVAR_SET_FLOAT("sv_restart", 3);
+ 	}
++
++	// CSE: bbot reads the map again, or stays out when there is still no .nav
++	BotBrain_MapLearned();
+ }
+ 
+ bool CCSBotManager::AddBot(const BotProfile *profile, BotProfileTeamType team)
+@@ -1730,6 +1772,8 @@ CNavArea *CCSBotManager::GetRandomAreaInZone(const Zone *zone) const
  
  void CCSBotManager::OnEvent(GameEventType event, CBaseEntity *pEntity, CBaseEntity *pOther)
  {
@@ -469,11 +624,111 @@ index 16ad768..b269d01 100644
  	switch (event)
  	{
  	case EVENT_BOMB_PLANTED:
+diff --git a/regamedll/dlls/bot/cs_bot_manager.h b/regamedll/dlls/bot/cs_bot_manager.h
+index 6f3b0e6..4956132 100644
+--- a/regamedll/dlls/bot/cs_bot_manager.h
++++ b/regamedll/dlls/bot/cs_bot_manager.h
+@@ -62,6 +62,7 @@ public:
+ 	void OnDestroyNavDataNotify(NavNotifyDestroyType navNotifyType, void *dead);
+ 	bool IsLearningMap() const { return m_isLearningMap; }
+ 	void SetLearningMapFlag() { m_isLearningMap = true; }
++	void ClearLearningMapFlag() { m_isLearningMap = false; }				// CSE: the learner has left
+ 	bool IsAnalysisRequested() const { return m_isAnalysisRequested; }
+ 	void RequestAnalysis() { m_isAnalysisRequested = true; }
+ 	void AckAnalysisRequest() { m_isAnalysisRequested = false; }
+diff --git a/regamedll/dlls/bot/cs_bot_radio.cpp b/regamedll/dlls/bot/cs_bot_radio.cpp
+index f750251..43ab1f3 100644
+--- a/regamedll/dlls/bot/cs_bot_radio.cpp
++++ b/regamedll/dlls/bot/cs_bot_radio.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Returns true if the radio message is an order to do something
+ // NOTE: "Report in" is not considered a "command" because it doesnt ask the bot to go somewhere, or change its mind
+@@ -219,6 +220,12 @@ void CCSBot::RespondToRadioCommands()
+ // Send voice chatter.  Also sends the entindex.
+ void CCSBot::StartVoiceFeedback(float duration)
+ {
++	// CSE: nobody is to wait for a silent bot to finish speaking either
++	if (BotBrain_Silent(this))
++	{
++		return;
++	}
++
+ 	m_voiceFeedbackStartTimestamp = gpGlobals->time;
+ 	m_voiceFeedbackEndTimestamp = duration + gpGlobals->time;
+ 
+@@ -234,6 +241,11 @@ void CCSBot::StartVoiceFeedback(float duration)
+ 
+ void CCSBot::EndVoiceFeedback(bool force)
+ {
++	if (BotBrain_Silent(this))
++	{
++		return;
++	}
++
+ 	if (!force && !m_voiceFeedbackEndTimestamp)
+ 		return;
+ 
+diff --git a/regamedll/dlls/bot/cs_bot_statemachine.cpp b/regamedll/dlls/bot/cs_bot_statemachine.cpp
+index 7bb31ed..4654ce3 100644
+--- a/regamedll/dlls/bot/cs_bot_statemachine.cpp
++++ b/regamedll/dlls/bot/cs_bot_statemachine.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // This method is the ONLY legal way to change a bot's current state
+ void CCSBot::SetState(BotState *state)
+@@ -295,6 +296,10 @@ void CCSBot::Attack(CBasePlayer *victim)
+ 	if (!victim)
+ 		return;
+ 
++	// CSE: a bbot fights only whom it has noticed
++	if (BotBrain_Overlooks(this, victim))
++		return;
++
+ 	// zombies never attack
+ 	if (cv_bot_zombie.value != 0.0f)
+ 		return;
 diff --git a/regamedll/dlls/bot/cs_bot_update.cpp b/regamedll/dlls/bot/cs_bot_update.cpp
-index de75bf6..30bd589 100644
+index de75bf6..5d04d79 100644
 --- a/regamedll/dlls/bot/cs_bot_update.cpp
 +++ b/regamedll/dlls/bot/cs_bot_update.cpp
-@@ -523,7 +523,7 @@ void CCSBot::Update()
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Lightweight maintenance, invoked frequently
+ void CCSBot::Upkeep()
+@@ -347,7 +348,9 @@ void CCSBot::Update()
+ 
+ 		if (IsUsingGrenade())
+ 		{
+-			ThrowGrenade(&threat->pev->origin);
++			// CSE: a bbot does not know where one it no longer notices is
++			if (!BotBrain_Overlooks(this, threat))
++				ThrowGrenade(&threat->pev->origin);
+ 		}
+ 		else
+ 		{
+@@ -439,7 +442,7 @@ void CCSBot::Update()
+ 		{
+ 			// check LOS to current enemy (chest & head), in case he's dead (GetNearestEnemy() only returns live players)
+ 			// note we're not checking FOV - once we've acquired an enemy (which does check FOV), assume we know roughly where he is
+-			if (IsVisible(m_enemy, false, &m_visibleEnemyParts))
++			if (IsVisible(m_enemy, false, &m_visibleEnemyParts) && !BotBrain_Overlooks(this, m_enemy))	// CSE: a bbot has to notice him
+ 			{
+ 				m_isEnemyVisible = true;
+ 				m_lastSawEnemyTimestamp = gpGlobals->time;
+@@ -523,7 +526,7 @@ void CCSBot::Update()
  	}
  #endif
  
@@ -482,6 +737,29 @@ index de75bf6..30bd589 100644
  	{
  		EquipBestWeapon(MUST_EQUIP);
  	}
+diff --git a/regamedll/dlls/bot/cs_bot_vision.cpp b/regamedll/dlls/bot/cs_bot_vision.cpp
+index 5e4e302..bec9726 100644
+--- a/regamedll/dlls/bot/cs_bot_vision.cpp
++++ b/regamedll/dlls/bot/cs_bot_vision.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Used to update view angles to stay on a ladder
+ float StayOnLadderLine(CCSBot *me, const CNavLadder *ladder)
+@@ -770,6 +771,10 @@ CBasePlayer *CCSBot::FindMostDangerousThreat()
+ 			if (!IsVisible(pPlayer, CHECK_FOV, &visParts))
+ 				continue;
+ 
++			// CSE: a bbot takes in only whom it has noticed
++			if (BotBrain_Overlooks(this, pPlayer))
++				continue;
++
+ #ifdef REGAMEDLL_ADD
+ 			// do we notice this enemy? (always notice current enemy)
+ 			if (pPlayer != currentThreat)
 diff --git a/regamedll/dlls/bot/cs_bot_weapon.cpp b/regamedll/dlls/bot/cs_bot_weapon.cpp
 index ac9b723..88ee88d 100644
 --- a/regamedll/dlls/bot/cs_bot_weapon.cpp
@@ -514,8 +792,67 @@ index ac9b723..88ee88d 100644
  			{
  				// don't change weapons if we've seen enemies recently
  				const float safeTime = 2.5f;
+diff --git a/regamedll/dlls/bot/states/cs_bot_attack.cpp b/regamedll/dlls/bot/states/cs_bot_attack.cpp
+index 23f7220..9f49076 100644
+--- a/regamedll/dlls/bot/states/cs_bot_attack.cpp
++++ b/regamedll/dlls/bot/states/cs_bot_attack.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Begin attacking
+ void AttackState::OnEnter(CCSBot *me)
+@@ -223,6 +224,17 @@ void AttackState::OnUpdate(CCSBot *me)
+ 	// We need to pathfind right to the enemy to cut him
+ 	if (me->IsUsingKnife())
+ 	{
++		// CSE: a bbot that has not noticed its prey for a moment looks where it last saw him, as with a gun.
++		// The fight goes on for as long as it takes to forget him, since until then he is noticed again at once.
++		const bool overlooked = BotBrain_Overlooks(me, pEnemy);
++		const float forgetTime = 0.5f;
++		if (overlooked && me->GetTimeSinceLastSawEnemy() > forgetTime)
++		{
++			me->SetTask(CCSBot::MOVE_TO_LAST_KNOWN_ENEMY_POSITION, pEnemy);
++			me->MoveTo(&me->GetLastKnownEnemyPosition());
++			return;
++		}
++
+ 		// can't crouch and hold with a knife
+ 		m_crouchAndHold = false;
+ 		me->StandUp();
+@@ -256,7 +268,7 @@ void AttackState::OnUpdate(CCSBot *me)
+ 			repath = true;
+ 		}
+ 
+-		if (repath && m_repathTimer.IsElapsed())
++		if (repath && !overlooked && m_repathTimer.IsElapsed())
+ 		{
+ 			me->ComputePath(TheNavAreaGrid.GetNearestNavArea(&pEnemy->pev->origin), &pEnemy->pev->origin, FASTEST_ROUTE);
+ 
+@@ -312,15 +324,17 @@ void AttackState::OnUpdate(CCSBot *me)
+ 	{
+ 		// if we have a sniper rifle and our enemy is too close, switch to pistol
+ 		// NOTE: Must be larger than NO_ZOOM range in AdjustZoom()
++		// CSE: a bbot has to notice how near he is
+ 		const float sniperMinRange = 310.0f;
+-		if ((pEnemy->pev->origin - me->pev->origin).IsLengthLessThan(sniperMinRange))
++		if ((pEnemy->pev->origin - me->pev->origin).IsLengthLessThan(sniperMinRange) && !BotBrain_Overlooks(me, pEnemy))
+ 			me->EquipPistol();
+ 	}
+ 	else if (me->IsUsingShotgun())
+ 	{
+ 		// if we have a shotgun equipped and enemy is too far away, switch to pistol
++		// CSE: a bbot has to notice how far he is
+ 		const float shotgunMaxRange = 1000.0f;
+-		if ((pEnemy->pev->origin - me->pev->origin).IsLengthGreaterThan(shotgunMaxRange))
++		if ((pEnemy->pev->origin - me->pev->origin).IsLengthGreaterThan(shotgunMaxRange) && !BotBrain_Overlooks(me, pEnemy))
+ 			me->EquipPistol();
+ 	}
+ 
 diff --git a/regamedll/dlls/bot/states/cs_bot_buy.cpp b/regamedll/dlls/bot/states/cs_bot_buy.cpp
-index c34351f..dcb7094 100644
+index c34351f..b546889 100644
 --- a/regamedll/dlls/bot/states/cs_bot_buy.cpp
 +++ b/regamedll/dlls/bot/states/cs_bot_buy.cpp
 @@ -27,6 +27,7 @@
@@ -573,7 +910,17 @@ index c34351f..dcb7094 100644
  		{
  			if (m_buyShield)
  			{
-@@ -450,7 +462,8 @@ void BuyState::OnUpdate(CCSBot *me)
+@@ -413,7 +425,8 @@ void BuyState::OnUpdate(CCSBot *me)
+ 					int which;
+ 
+ 					// on hard difficulty levels, bots try to buy preferred weapons on the first pass
+-					if (m_retries == 0 && TheCSBots()->GetDifficultyLevel() >= BOT_HARD)
++					// CSE: but a bbot's difficulty is in its skill
++					if (m_retries == 0 && !BotBrain_EasiestProfiles() && TheCSBots()->GetDifficultyLevel() >= BOT_HARD)
+ 					{
+ 						// count up available preferred weapons
+ 						int prefCount = 0;
+@@ -450,7 +463,8 @@ void BuyState::OnUpdate(CCSBot *me)
  		}
  
  		// If we now have a weapon, or have tried for too long, we're done
@@ -583,7 +930,7 @@ index c34351f..dcb7094 100644
  		{
  			// primary ammo
  			if (me->m_bHasPrimary)
-@@ -470,6 +483,11 @@ void BuyState::OnUpdate(CCSBot *me)
+@@ -470,6 +484,11 @@ void BuyState::OnUpdate(CCSBot *me)
  			{
  				if (m_buyPistol)
  				{
@@ -595,6 +942,38 @@ index c34351f..dcb7094 100644
  #ifdef REGAMEDLL_FIXES
  					// pistols - if we have no preferred pistol, buy at random
  					if (!me->GetProfile()->HasPistolPreference())
+diff --git a/regamedll/dlls/bot/states/cs_bot_hide.cpp b/regamedll/dlls/bot/states/cs_bot_hide.cpp
+index 826a870..82603b0 100644
+--- a/regamedll/dlls/bot/states/cs_bot_hide.cpp
++++ b/regamedll/dlls/bot/states/cs_bot_hide.cpp
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ // Begin moving to a nearby hidey-hole.
+ // NOTE: Do not forget this state may include a very long "move-to" time to get to our hidey spot!
+@@ -195,7 +196,8 @@ void HideState::OnUpdate(CCSBot *me)
+ 					if ((toDefuser - me->pev->origin).IsLengthLessThan(hearDefuseRange))
+ 					{
+ 						// if we are nearby, attack, otherwise move to the bomb (which will cause us to attack when we see defuser)
+-						if (me->CanSeePlantedBomb())
++						// CSE: a bbot that hears him but has not noticed him goes there as well
++						if (me->CanSeePlantedBomb() && !BotBrain_Overlooks(me, TheCSBots()->GetBombDefuser()))
+ 						{
+ 							me->Attack(TheCSBots()->GetBombDefuser());
+ 						}
+@@ -345,7 +347,8 @@ void HideState::OnUpdate(CCSBot *me)
+ 		CBasePlayer *pCamper = UTIL_GetClosestPlayer(&m_hidingSpot, &range);
+ 
+ 		const float closeRange = 75.0f;
+-		if (pCamper && pCamper != me && range < closeRange && me->IsVisible(pCamper, CHECK_FOV))
++		if (pCamper && pCamper != me && range < closeRange && me->IsVisible(pCamper, CHECK_FOV)
++			&& !BotBrain_Overlooks(me, pCamper))	// CSE: a bbot has to notice an enemy there
+ 		{
+ 			// player is in our hiding spot
+ 			me->PrintIfWatched("Someone's in my hiding spot - picking another...\n");
 diff --git a/regamedll/dlls/cbase.cpp b/regamedll/dlls/cbase.cpp
 index e6edc87..8eb3991 100644
 --- a/regamedll/dlls/cbase.cpp
@@ -1056,12 +1435,13 @@ index 5aae984..1685763 100644
  	float m_flDelay;
  	int m_iCount;
 diff --git a/regamedll/dlls/multiplay_gamerules.cpp b/regamedll/dlls/multiplay_gamerules.cpp
-index 3c7176e..d32a80c 100644
+index 3c7176e..bdb7153 100644
 --- a/regamedll/dlls/multiplay_gamerules.cpp
 +++ b/regamedll/dlls/multiplay_gamerules.cpp
-@@ -1,5 +1,14 @@
+@@ -1,4 +1,14 @@
  #include "precompiled.h"
- 
++#include "bot_brain_adapter.h"
++
 +// Legacy public timer export, mirrored from the active multiplayer rules. The Windows
 +// definition file exports it; native images export it by default visibility.
 +extern "C" {
@@ -1070,11 +1450,10 @@ index 3c7176e..d32a80c 100644
 +#endif
 +float g_flTimeLimit = 0.0f;
 +}
-+
+ 
  CCStrikeGameMgrHelper g_GameMgrHelper;
  CHalfLifeMultiplay *g_pMPGameRules = nullptr;
- RewardAccount CHalfLifeMultiplay::m_rgRewardAccountRules[RR_END];
-@@ -543,7 +552,7 @@ CHalfLifeMultiplay::CHalfLifeMultiplay()
+@@ -543,7 +553,7 @@ CHalfLifeMultiplay::CHalfLifeMultiplay()
  	m_bSkipShowMenu = false;
  	m_bNeededPlayers = false;
  	m_flEscapeRatio = 0.0f;
@@ -1083,7 +1462,7 @@ index 3c7176e..d32a80c 100644
  	m_flGameStartTime = 0.0f;
  	m_bTeamBalanced = false;
  
-@@ -1779,7 +1788,7 @@ void EXT_FUNC CHalfLifeMultiplay::__API_HOOK(RestartRound)()
+@@ -1779,7 +1789,7 @@ void EXT_FUNC CHalfLifeMultiplay::__API_HOOK(RestartRound)()
  
  		// Reset timelimit
  		if (timelimit.value)
@@ -1092,7 +1471,7 @@ index 3c7176e..d32a80c 100644
  
  		// Reset total # of rounds played
  		m_iTotalRoundsPlayed = 0;
-@@ -2672,7 +2681,7 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
+@@ -2672,7 +2682,7 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
  	{
  		if (timelimit.value)
  		{
@@ -1101,7 +1480,7 @@ index 3c7176e..d32a80c 100644
  
  			if (gpGlobals->time >= m_flTimeLimit)
  			{
-@@ -2690,7 +2699,8 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
+@@ -2690,7 +2700,8 @@ bool CHalfLifeMultiplay::CheckTimeLimit()
  		if (timeRemaining != lastTime)
  		{
  			lastTime = timeRemaining;
@@ -1111,7 +1490,7 @@ index 3c7176e..d32a80c 100644
  		}
  #endif
  	}
-@@ -2766,7 +2776,7 @@ bool CHalfLifeMultiplay::CheckFragLimit()
+@@ -2766,7 +2777,7 @@ bool CHalfLifeMultiplay::CheckFragLimit()
  	if (fragsRemaining != lastFrags)
  	{
  		lastFrags = fragsRemaining;
@@ -1120,7 +1499,40 @@ index 3c7176e..d32a80c 100644
  	}
  #endif
  
-@@ -4692,7 +4702,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+@@ -2825,6 +2836,17 @@ void EXT_FUNC CHalfLifeMultiplay::OnRoundFreezeEnd()
+ 	bool bCTPlayed = false;
+ 	bool bTPlayed = false;
+ 
++	// CSE: a silent bot does not say it, but the next of its team who speaks and lives. Without
++	// silent bots it is the first of the team, dead or not, as ever.
++	bool bCTSilent = false;
++	bool bTSilent = false;
++	const auto speaks = [](CBasePlayer *plr, bool &silentBefore)
++	{
++		const bool silent = BotBrain_Silent(plr);
++		silentBefore = silentBefore || silent;
++		return !silent && (plr->IsAlive() || !silentBefore);
++	};
++
+ 	if (TheCareerTasks)
+ 	{
+ 		TheCareerTasks->HandleEvent(EVENT_ROUND_START);
+@@ -2844,12 +2866,12 @@ void EXT_FUNC CHalfLifeMultiplay::OnRoundFreezeEnd()
+ 
+ 		if (plr->m_iJoiningState == JOINED)
+ 		{
+-			if (plr->m_iTeam == CT && !bCTPlayed)
++			if (plr->m_iTeam == CT && !bCTPlayed && speaks(plr, bCTSilent))
+ 			{
+ 				plr->Radio(CT_sentence);
+ 				bCTPlayed = true;
+ 			}
+-			else if (plr->m_iTeam == TERRORIST && !bTPlayed)
++			else if (plr->m_iTeam == TERRORIST && !bTPlayed && speaks(plr, bTSilent))
+ 			{
+ 				plr->Radio(T_sentence);
+ 				bTPlayed = true;
+@@ -4692,7 +4714,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
  				break;
  			}
  
@@ -1129,7 +1541,7 @@ index 3c7176e..d32a80c 100644
  			{
  				s++;
  				// skip oversized key chars till the slash or EOL
-@@ -4704,7 +4714,10 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+@@ -4704,7 +4726,10 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
  		}
  
  		*c = '\0';
@@ -1141,7 +1553,7 @@ index 3c7176e..d32a80c 100644
  
  		// Copy a value
  		c = value;
-@@ -4718,7 +4731,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
+@@ -4718,7 +4743,7 @@ void ExtractCommandString(char *s, char *szCommand, size_t len)
  				break;
  			}
  
@@ -1150,7 +1562,7 @@ index 3c7176e..d32a80c 100644
  			{
  				s++;
  				// skip oversized value chars till the slash or EOL
-@@ -4815,13 +4828,16 @@ void CHalfLifeMultiplay::DisplayMaps(CBasePlayer *pPlayer, int iVote)
+@@ -4815,13 +4840,16 @@ void CHalfLifeMultiplay::DisplayMaps(CBasePlayer *pPlayer, int iVote)
  
  		if (pPlayer)
  		{
@@ -1187,10 +1599,31 @@ index 6879b64..a1e7ddf 100644
  	TRAIN_CODE m_code;
  	int m_targetState;
 diff --git a/regamedll/dlls/player.cpp b/regamedll/dlls/player.cpp
-index d34b74b..975e892 100644
+index d34b74b..9862874 100644
 --- a/regamedll/dlls/player.cpp
 +++ b/regamedll/dlls/player.cpp
-@@ -6828,23 +6828,22 @@ void EXT_FUNC CBasePlayer::__API_HOOK(ImpulseCommands)()
+@@ -27,6 +27,7 @@
+ */
+ 
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ BOOL gInitHUD = TRUE;
+ 
+@@ -405,6 +406,12 @@ LINK_HOOK_CLASS_VOID_CHAIN(CBasePlayer, Radio, (const char *msg_id, const char *
+ 
+ void EXT_FUNC CBasePlayer::__API_HOOK(Radio)(const char *msg_id, const char *msg_verbose, short pitch, bool showIcon)
+ {
++	// CSE: bbot says nothing, whoever has it speak
++	if (BotBrain_Silent(this))
++	{
++		return;
++	}
++
+ 	// Spectators don't say radio messages.
+ 	if (!IsPlayer())
+ 		return;
+@@ -6828,23 +6835,22 @@ void EXT_FUNC CBasePlayer::__API_HOOK(ImpulseCommands)()
  	{
  		case 99:
  		{
@@ -1221,7 +1654,7 @@ index d34b74b..975e892 100644
  			break;
  		}
  		case 100:
-@@ -8865,6 +8864,10 @@ void CDeadHEV::Spawn()
+@@ -8865,6 +8871,10 @@ void CDeadHEV::Spawn()
  	pev->body = 1;
  
  	m_bloodColor = BLOOD_COLOR_RED;
@@ -1232,7 +1665,7 @@ index d34b74b..975e892 100644
  	pev->sequence = LookupSequence(m_szPoses[m_iPose]);
  
  	if (pev->sequence == -1)
-@@ -9939,6 +9942,9 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
+@@ -9939,6 +9949,9 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
  	if (!priorityString)
  		return;
  
@@ -1242,7 +1675,7 @@ index d34b74b..975e892 100644
  	const char *priorityChar = priorityString;
  	while (*priorityChar != '\0')
  	{
-@@ -9974,14 +9980,15 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
+@@ -9974,14 +9987,15 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
  		{
  			while (*autoBuyPosition != '\0' && *autoBuyPosition != ' ')
  			{
@@ -1262,7 +1695,7 @@ index d34b74b..975e892 100644
  		}
  	}
  
-@@ -9996,12 +10003,15 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
+@@ -9996,12 +10010,15 @@ void CBasePlayer::PrioritizeAutoBuyString(char (&autobuyString)[MAX_AUTOBUY_LENG
  		// copy the token over to the new string.
  		while (*autobuyPosition != '\0' && *autobuyPosition != ' ')
  		{
@@ -2278,10 +2711,28 @@ index 52d1f4d..371098d 100644
  
  	// player model is "munged"
 diff --git a/regamedll/game_shared/bot/bot_manager.cpp b/regamedll/game_shared/bot/bot_manager.cpp
-index 3fa121b..8865b62 100644
+index 3fa121b..f9882ea 100644
 --- a/regamedll/game_shared/bot/bot_manager.cpp
 +++ b/regamedll/game_shared/bot/bot_manager.cpp
-@@ -343,6 +343,27 @@ bool CBotManager::IsInsideSmokeCloud(const Vector *pos)
+@@ -1,4 +1,5 @@
+ #include "precompiled.h"
++#include "bot_brain_adapter.h"
+ 
+ const char *GameEventName[NUM_GAME_EVENTS + 1] =
+ {
+@@ -246,7 +247,10 @@ void CBotManager::__API_HOOK(OnEvent)(GameEventType event, CBaseEntity* pEntity,
+ 		bot->OnEvent(event, pEntity, pOther);
+ 	}
+ 
+-	if (TheTutor)
++	// CSE: the tutor explains what the player heard on the radio, and nobody hears a silent bot
++	const bool unheard = event > EVENT_START_RADIO_1 && event < EVENT_END_RADIO
++		&& BotBrain_Silent(static_cast<CBasePlayer *>(pEntity));
++	if (TheTutor && !unheard)
+ 	{
+ 		TheTutor->OnEvent(event, pEntity, pOther);
+ 	}
+@@ -343,6 +347,27 @@ bool CBotManager::IsInsideSmokeCloud(const Vector *pos)
  	return false;
  }
  

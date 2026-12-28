@@ -167,6 +167,17 @@ void CCreateMultiplayerGameBotPage::UpdateKeys( KeyValues* botKeys )
 	botKeys->SetString( "bot_prefix", entryBuffer );
 }
 
+void CCreateMultiplayerGameBotPage::SetBotType(bool bbot) {
+    // Going rogue and chatter are ZBot's, and the policy has not learned these weapons.
+    constexpr const char* ZBotOnlyControls[] = {
+        "BotAllowRogueCheck", "BotChatterCombo", "BotChatterLabel", "BotAllowShotgunsCheck",
+        "BotAllowSubmachineGunsCheck", "BotAllowMachineGunsCheck", "BotAllowShieldCheck"
+    };
+    for (const char* controlName : ZBotOnlyControls) {
+        SetControlEnabled(controlName, !bbot);
+    }
+}
+
 void CCreateMultiplayerGameBotPage::OnResetChanges()
 {
 }

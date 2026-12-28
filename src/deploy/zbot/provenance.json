@@ -1975,6 +1975,6 @@
   "ui": {
     "path": "cstrike/resource/CseZBotServerPage.res",
     "source": "Steam Counter-Strike CreateMultiplayerGameServerPage.res",
-    "changes": "Bot controls made visible; Steam networking moved below bot difficulty controls."
+    "changes": "Bot controls made visible; bot type row added between number and difficulty; Steam networking moved below bot difficulty controls."
   }
 }

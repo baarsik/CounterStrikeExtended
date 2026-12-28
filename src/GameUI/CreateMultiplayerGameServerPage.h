@@ -11,6 +11,8 @@
 #include "utlrbtree.h"
 #include "utlsymbol.h"
 
+#include <string>
+
 class CCvarToggleCheckButton;
 
 bool CaselessStringLessThan( const CUtlSymbol& left, const CUtlSymbol& right );
@@ -42,6 +44,13 @@ public:
 	void SetSteamNetworkingEnabled( bool enabled );
 	bool GetSteamNetworkingEnabled();
 
+    // Shows the saved bot type, or the preselected one when the player has not chosen or its model is missing.
+    // A type that the player picks afterwards is announced with the action signal "BotTypeChanged".
+    void SetBotType(const char* saved);
+    std::string GetBotType();
+    // Whether the player has picked another type since the dialog opened.
+    bool IsBotTypeChosen();
+
 protected:
 	void OnApplyChanges() override;
 
@@ -49,12 +58,18 @@ private:
 	void LoadMapList();
 	void LoadMaps( const char* pathID );
 	MESSAGE_FUNC( OnCheckButtonChecked, "CheckButtonChecked" );
+    MESSAGE_FUNC(OnTextChanged, "TextChanged");
 
 	vgui2::ComboBox*		m_pMapList;
 	vgui2::TextEntry*		m_pBotQuotaCombo;
+    vgui2::ComboBox* m_pBotTypeCombo;
 	vgui2::CheckButton*		m_pEnableBotsCheck;
 	vgui2::CheckButton*		m_pEnableSteamNetworkingCheck;
 	CCvarToggleCheckButton*	m_pEnableTutorCheck;
+    bool m_bbotOffered = false;
+    bool m_botTypeChosen = false;
+    // The type shown last: the combo box also reports the entry that was selected when the dialog opened.
+    std::string m_shownBotType;
 
 	enum
 	{

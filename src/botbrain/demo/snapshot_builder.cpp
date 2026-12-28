@@ -46,22 +46,6 @@ constexpr WeaponModel WeaponModels[] = {
     { "flashbang", 25 }, { "deagle", 26 }, { "sg552", 27 }, { "ak47", 28 }, { "knife", 29 }, { "p90", 30 },
 };
 
-bb_team TeamFromName(const std::string &name) {
-    if (name == "TERRORIST") {
-        return BB_TEAM_TERRORIST;
-    }
-
-    if (name == "CT") {
-        return BB_TEAM_CT;
-    }
-
-    if (name == "SPECTATOR") {
-        return BB_TEAM_SPECTATOR;
-    }
-
-    return BB_TEAM_UNASSIGNED;
-}
-
 bb_vec3 ReadVector(const DeltaView &view, const char *prefix) {
     const std::string base(prefix);
     bb_vec3 value {};
@@ -111,6 +95,22 @@ bool SameMapName(const std::string &left, const std::string &right) {
 }
 
 } // namespace
+
+bb_team TeamFromName(const std::string &name) {
+    if (name == "TERRORIST") {
+        return BB_TEAM_TERRORIST;
+    }
+
+    if (name == "CT") {
+        return BB_TEAM_CT;
+    }
+
+    if (name == "SPECTATOR") {
+        return BB_TEAM_SPECTATOR;
+    }
+
+    return BB_TEAM_UNASSIGNED;
+}
 
 int WeaponIdForModel(const std::string &model) {
     const std::size_t slash = model.find_last_of('/');
@@ -198,7 +198,9 @@ void SnapshotBuilder::AddRecorder(const MessageParser &parser, const Frame &fram
 
     const auto engineFlags = static_cast<std::uint32_t>(client.Number("flags"));
     const double health = client.Number("health", view.health);
-    const bool dead = client.Number("deadflag") != 0.0 || health <= 0.0;
+    // A dead recorder who watches another player through his eyes is sent that
+    // player's clientdata, alive; only iuser1, the observer mode, stays his own.
+    const bool dead = client.Number("iuser1") != 0.0 || client.Number("deadflag") != 0.0 || health <= 0.0;
     std::uint32_t flags = player.flags & BB_PLAYER_ON_LADDER;
     if (!dead) {
         flags |= BB_PLAYER_ALIVE;
