@@ -13,6 +13,7 @@
 #include "filesystem.h"
 #include "vgui/ISurface.h"
 #include "vgui_controls/Controls.h"
+#include "../public/vgui_background_controls.h"
 #include "wrect.h"
 #include "cl_dll.h"
 
@@ -82,6 +83,11 @@ void CBasePanel::PaintBackground()
 		case BACKGROUND_DESKTOPIMAGE:
 		case BACKGROUND_LOADING:
 			DrawBackgroundImage();
+			// Without a map the scene behind the picture is empty, so glass has to blur the picture instead.
+			if ( cse::ui::ControlsSmokedGlass() )
+			{
+				cse::ui::CaptureStyleBackdrop( cse::ui::ControlsStyle() );
+			}
 			return;
 
 		case BACKGROUND_BLACK:

@@ -61,6 +61,15 @@ inline constexpr float MinimumGlassBrightness = 1.0e-3f;
 inline constexpr float GlassShadowShare = 0.25f;
 // Saturation of the backdrop behind liquid glass, as a multiple of the scene's; luminance is unchanged.
 inline constexpr float GlassVibrancy = 1.4f;
+// A window beneath another one gets this edge in the captured backdrop, inside its bounds. Its own hairline is too
+// thin to survive the blur, and without an edge the glass above looks as if nothing lay beneath it. It is never drawn
+// on the screen itself. The width counts pixels of the capture, like the blur, which does not scale with the screen.
+inline constexpr int CoveredEdgeWidth = 8;
+inline constexpr Rgba CoveredEdge{Edge.r, Edge.g, Edge.b, 224};
+// Its contents are smoothed first, because the blur of the glass alone leaves blocky remains of text. Then they get
+// this much more contrast about the brightness of the window's own glass, because the glass above darkens them again.
+inline constexpr float CoveredContrast = 2.5f;
+inline constexpr float CoveredPivot = 0.2f;
 
 // Rim light: the light comes from the upper left (surface y points down). Edges facing away keep a fainter glint.
 inline constexpr float GlassLightX = -0.6f;

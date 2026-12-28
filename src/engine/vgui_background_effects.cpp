@@ -1,5 +1,7 @@
 #include "vgui_background_effects.h"
 #include "vgui_background_blur_gl.h"
+#include "vgui_backdrop_regions.h"
+#include "vgui_window_shadow.h"
 #include "../public/vgui_background_effects.h"
 #include "../public/vgui_glass_optics.h"
 #include "../public/vgui_smoked_glass.h"
@@ -16,11 +18,17 @@
 #endif
 
 extern BaseUISurface g_BaseUISurface;
+// The HUD viewport in scene pixels, with a bottom-left origin.
+extern int glx;
+extern int gly;
+extern int glwidth;
+extern int glheight;
 
 namespace cse {
 namespace ui {
 namespace {
 BackgroundBlur backgroundBlur;
+UncapturedSurfaces uncapturedSurfaces;
 
 bool CSE_ABI_CALL DrawBackground(std::uintptr_t handle, const BackdropStyle* style) {
     if (!handle || !style || !vgui2::ipanel() || (!render::UsingGpu() && !render::LegacyIndexedDrawingAllowed())) {
@@ -89,7 +97,55 @@ bool CSE_ABI_CALL DrawSurface(const BackdropRect* bounds, const BackdropRect* cl
     return backgroundBlur.Draw(*bounds, *clip, width, height, backdrop, radius, ceiling, &material);
 }
 
-StyleApi styleApi{sizeof(StyleApi), StyleApiVersion, CurrentStyle, DrawSurface, GlassOptics};
+// VGUI paints the whole screen through the viewport that GLBeginHud sets, so that rectangle is what it has covered.
+void CSE_ABI_CALL CaptureBackdrop() {
+    uncapturedSurfaces.Clear();
+    g_BaseUISurface.DrawFlushText();
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (render::UsingGpu()) {
+        RecaptureGpuBackground(glx, gly, glwidth, glheight);
+        return;
+    }
+#endif
+    if (render::LegacyIndexedDrawingAllowed()) {
+        backgroundBlur.Recapture(glx, gly, glwidth, glheight);
+    }
+}
+
+// Only the surfaces are captured, not the whole screen: with a map, the menu dims the screen behind its windows, and
+// their glass keeps showing the undimmed scene everywhere else.
+void CaptureSurfaces(const UncapturedSurfaces::List& surfaces) {
+    int width = 0;
+    int height = 0;
+    g_BaseUISurface.GetScreenSize(width, height);
+    g_BaseUISurface.DrawFlushText();
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (render::UsingGpu()) {
+        CaptureGpuSurfaces(surfaces, width, height);
+        return;
+    }
+#endif
+    if (render::LegacyIndexedDrawingAllowed()) {
+        backgroundBlur.CaptureSurfaces(surfaces.rects.data(), surfaces.count, width, height);
+    }
+}
+
+// VGUI paints a window with all of its children before the next one, so everything beneath this surface is finished.
+void CSE_ABI_CALL BeginFloatingSurface(const BackdropRect* bounds, float radius) {
+    if (!bounds) {
+        return;
+    }
+    const UncapturedSurfaces::List beneath = uncapturedSurfaces.TakeBeneath(*bounds);
+    if (beneath.count) {
+        // Before the shadow, which must not darken the glass that casts it.
+        CaptureSurfaces(beneath);
+    }
+    DrawWindowShadow(*bounds, radius);
+    uncapturedSurfaces.Add(*bounds);
+}
+
+StyleApi styleApi{sizeof(StyleApi), StyleApiVersion, CurrentStyle, DrawSurface, GlassOptics, CaptureBackdrop,
+    BeginFloatingSurface};
 
 void* CreateStyle() {
     return &styleApi;
@@ -98,6 +154,7 @@ EXPOSE_INTERFACE_FN(CreateStyle, StyleApi, StyleInterface);
 } // namespace
 
 void BeginBackgroundEffectsFrame() {
+    uncapturedSurfaces.Clear();
 #if defined(CSE_ENABLE_GPU_RENDERER)
     if (render::UsingGpu()) {
         BeginGpuBackgroundFrame();
@@ -108,6 +165,8 @@ void BeginBackgroundEffectsFrame() {
 }
 
 void CaptureBackgroundEffects(int x, int y, int width, int height) {
+    // The scene has just covered what was painted before.
+    uncapturedSurfaces.Clear();
 #if defined(CSE_ENABLE_GPU_RENDERER)
     if (render::UsingGpu()) {
         CaptureGpuBackground(x, y, width, height);

@@ -14,6 +14,11 @@ renderer against high-frequency scene pixels: matched darkness/blur fades, trans
 clipping, a marker drawn after capture, sharp foreground painting, demand, resize and shutdown/reuse.
 Additional cases cover zero framebuffer alpha, arbitrary blend equations, texture units/matrices,
 secondary color and clip planes, separate read/draw framebuffer bindings and multisampled sources.
+The recapture case captures an empty scene, paints a picture and captures again in the same frame: later
+panels show the picture, also under a ceiling, and without a request neither capture runs. The overlap case
+draws a window over another one on a dimmed screen: its glass shows the lower window, and elsewhere exactly
+the undimmed scene. Thin lines in the covered window blur evenly, also at a size that is no multiple of a blur
+texel. `vgui-backdrop-regions` checks which windows that captures, and how their copies align.
 No framebuffer readback is used by production rendering; the fixture reads pixels for its assertions.
 
 `vgui-backdrop-shared-bindings` and `vgui-backdrop-cs-bindings` compile the actual controls lifecycle

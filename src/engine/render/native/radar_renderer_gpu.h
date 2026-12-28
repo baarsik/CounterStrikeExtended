@@ -2,6 +2,7 @@
 
 #include "../../../public/radar_renderer_api.h"
 #include "legacy_texture.h"
+#include <cstddef>
 #include <memory>
 
 namespace cse {
@@ -32,6 +33,15 @@ public:
     void BeginSmokedFrame();
     bool SmokedCaptureRequested() const;
     bool CaptureSmoked(int x, int y, int width, int height);
+    // Replaces this frame's capture with what the scene shows by now, for panels drawn later in the frame. It runs only
+    // if this frame's capture was requested, and otherwise changes nothing. Requests for the next frame stay.
+    bool SmokedRecaptureRequested() const;
+    bool RecaptureSmoked(int x, int y, int width, int height);
+    // Puts what the scene shows by now within these surfaces into this frame's capture, for panels drawn later in the
+    // frame. The rest of the capture stays as it was. The rectangles are HUD coordinates on a HUD of the given size, as
+    // in DrawSmoked. Without a capture in this frame nothing happens.
+    bool SmokedCaptured() const;
+    bool CaptureSmokedSurfaces(const ui::BackdropRect* surfaces, std::size_t count, int width, int height);
     // A positive ceiling clamps each channel of the darkened backdrop before compositing. Without a material, or
     // with a flat one, the composite is the flat smoked backdrop with an anti-aliased outline.
     bool DrawSmoked(const ui::BackdropRect& panel, const ui::BackdropRect& clip, int width, int height,

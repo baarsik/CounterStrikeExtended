@@ -668,12 +668,16 @@ Live style changes reload schemes children-before-parent, including hidden desce
 parent-owned icons and child transparency without replacing panels or clearing input. Explicit VGUI1
 RGB colors retain player/team, killer and mute-hover meaning. Other semantic colors remain producer-owned.
 
-The existing `CSEVGuiBackgroundEffects001` API and `vgui2::BackdropPanel` remain available for independent
-gradient backgrounds. The hardware engine captures the world before HUD drawing, resolves MSAA,
-downsamples to quarter dimensions and applies a separable Gaussian filter. All panels share this GPU image;
-they do not capture or reblur foreground UI. Capture is demand-driven: a newly visible panel uses its
-fallback on the first frame. Original and frames without requests perform no blur filtering. Resize
-recreates the targets and context shutdown releases them.
+The existing `CSEVGuiBackgroundEffects001` API and `vgui2::BackdropPanel` remain available for
+independent gradient backgrounds. The hardware engine captures the world before HUD drawing, resolves
+MSAA, downsamples to quarter dimensions and applies a separable Gaussian filter. All panels share this
+GPU image. Two later captures in a frame update it for the panels that follow. `CaptureBackdrop` of
+`CSEVGuiStyle001` takes the main menu's picture, because there is no world behind it.
+`BeginFloatingSurface`, called for windows and popup menus, copies the windows that lie beneath the new
+one into the unblurred image and blurs it again, so they show through; it also draws the window's shadow.
+HUD drawing never enters the image. Capture is demand-driven: a newly visible panel uses its fallback on
+the first frame. Original and frames without requests perform no blur filtering. Resize recreates the
+targets and context shutdown releases them.
 
 The standalone real-OpenGL fixture covers pixels, clipping, matching gradients, foreground ordering,
 read/draw framebuffer restoration, MSAA, demand and resize:

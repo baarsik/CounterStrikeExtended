@@ -6,6 +6,7 @@
 #include "../public/vgui_glass_optics.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -430,6 +431,281 @@ void ExerciseGlass() {
     Require(glGetError() == GL_NO_ERROR, "Glass must not generate GL errors");
     blur.Shutdown();
 }
+void Fill(float red, float green, float blue) {
+    glClearColor(red, green, blue, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+}
+
+// The main menu paints its picture after the frame's capture of an empty scene, and its panels must blur the picture.
+void ExerciseRecapture() {
+    constexpr cse::ui::BackdropStyle Opaque{1, 1, 0};
+    constexpr cse::ui::BackdropRect Screen{0, 0, Width, Height};
+    constexpr int CeilingByte = 48;
+    constexpr float Ceiling = CeilingByte / 255.0f;
+    constexpr int FullByte = 255;
+    constexpr int SampleX = 64;
+    constexpr int SampleY = 48;
+    cse::ui::BackgroundBlur blur;
+    const auto drawn = [&](float ceiling) {
+        Require(blur.Draw(Screen, Screen, Width, Height, Opaque, 0.0f, ceiling), "Recaptured surface must composite");
+        return Red(Pixels(), SampleX, SampleY);
+    };
+    Scene();
+    blur.BeginFrame();
+    Require(!blur.Capture(0, 0, Width, Height) && !blur.Recapture(0, 0, Width, Height),
+        "Without panels neither capture may run");
+    Require(!blur.Draw(Screen, Screen, Width, Height, Opaque), "A refused recapture must leave nothing to draw");
+    Require(!blur.Recapture(0, 0, Width, Height), "A panel's request must wait for the next frame");
+
+    blur.BeginFrame();
+    Fill(0, 0, 0);
+    Require(blur.Capture(0, 0, Width, Height), "The empty scene must capture");
+    Require(Near(drawn(Ceiling), 0), "A panel before the picture must show the empty scene");
+    Fill(1, 1, 1);
+    // The state in which VGUI paints.
+    const auto blendEquation = reinterpret_cast<PFNGLBLENDEQUATIONPROC>(SDL_GL_GetProcAddress("glBlendEquation"));
+    Require(blendEquation != nullptr, "GL blend equation entry point required");
+    blendEquation(GL_FUNC_REVERSE_SUBTRACT);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.9f);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(1, 2, 3, 4);
+    Require(blur.Recapture(0, 0, Width, Height), "The painted picture must be captured in the same frame");
+    std::array<GLint, 4> scissor{};
+    glGetIntegerv(GL_SCISSOR_BOX, scissor.data());
+    GLint equation = 0;
+    glGetIntegerv(GL_BLEND_EQUATION, &equation);
+    Require(glIsEnabled(GL_ALPHA_TEST) && glIsEnabled(GL_SCISSOR_TEST) &&
+        scissor == std::array<GLint, 4>{1, 2, 3, 4} && equation == GL_FUNC_REVERSE_SUBTRACT,
+        "Recapture must restore the painting state");
+    blendEquation(GL_FUNC_ADD);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_ALPHA_TEST);
+    Fill(0, 0, 0);
+    // The same tint and ceiling as before the recapture, whose clamped image must not be reused.
+    Require(Near(drawn(Ceiling), CeilingByte), "A capped panel must show the picture instead of the clamped old scene");
+    Require(Near(drawn(0.0f), FullByte), "A panel after the picture must show it");
+
+    // A frame without a capture before the picture answers the request itself, once.
+    blur.BeginFrame();
+    Fill(1, 1, 1);
+    Require(blur.Recapture(0, 0, Width, Height), "The picture alone must capture when panels requested it");
+    blur.BeginFrame();
+    Require(!blur.Capture(0, 0, Width, Height) && !blur.Recapture(0, 0, Width, Height),
+        "Captures must stop when no panel was drawn");
+    Require(glGetError() == GL_NO_ERROR, "Recapture must not generate GL errors");
+    blur.Shutdown();
+}
+void FillRect(const cse::ui::BackdropRect& area, float red, float green, float blue) {
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(area.x, Height - area.y - area.height, area.width, area.height);
+    Fill(red, green, blue);
+    glDisable(GL_SCISSOR_TEST);
+}
+
+std::array<int, 3> ColorAt(const std::vector<unsigned char>& pixels, int x, int y) {
+    const auto* pixel = &pixels[((Height - 1 - y) * Width + x) * Channels];
+    return {pixel[0], pixel[1], pixel[2]};
+}
+
+// A window over another one blurs that window, and everywhere else the scene from before the menu dimmed the screen.
+void ExerciseSurfaces(int samples) {
+    constexpr cse::ui::BackdropStyle Opaque{1, 1, 0};
+    constexpr cse::ui::BackdropRect Screen{0, 0, Width, Height};
+    constexpr cse::ui::BackdropRect Lower{-12, -12, 100, 120};
+    constexpr cse::ui::BackdropRect Upper{44, 0, 84, Height};
+    constexpr cse::ui::BackdropRect Early{10, 30, 12, 30};
+    constexpr float Ceiling = 0.75f;
+    constexpr int CeilingByte = 191;
+    constexpr int FullByte = 255;
+    // Farther from the lower window's edge than the blur reaches, and on that edge.
+    constexpr int OverlapX = 47;
+    constexpr int EdgeX = 84;
+    constexpr int OutsideX = 110;
+    constexpr int EarlyX = 16;
+    constexpr int SampleY = 48;
+    const auto genFramebuffers = reinterpret_cast<PFNGLGENFRAMEBUFFERSPROC>(
+        SDL_GL_GetProcAddress("glGenFramebuffersEXT"));
+    const auto bindFramebuffer = reinterpret_cast<PFNGLBINDFRAMEBUFFERPROC>(
+        SDL_GL_GetProcAddress("glBindFramebufferEXT"));
+    const auto deleteFramebuffers = reinterpret_cast<PFNGLDELETEFRAMEBUFFERSPROC>(
+        SDL_GL_GetProcAddress("glDeleteFramebuffersEXT"));
+    const auto genRenderbuffers = reinterpret_cast<PFNGLGENRENDERBUFFERSPROC>(
+        SDL_GL_GetProcAddress("glGenRenderbuffersEXT"));
+    const auto bindRenderbuffer = reinterpret_cast<PFNGLBINDRENDERBUFFERPROC>(
+        SDL_GL_GetProcAddress("glBindRenderbufferEXT"));
+    const auto storage = reinterpret_cast<PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC>(
+        SDL_GL_GetProcAddress("glRenderbufferStorageMultisampleEXT"));
+    const auto attach = reinterpret_cast<PFNGLFRAMEBUFFERRENDERBUFFERPROC>(
+        SDL_GL_GetProcAddress("glFramebufferRenderbufferEXT"));
+    const auto deleteRenderbuffers = reinterpret_cast<PFNGLDELETERENDERBUFFERSPROC>(
+        SDL_GL_GetProcAddress("glDeleteRenderbuffersEXT"));
+    const auto blit = reinterpret_cast<PFNGLBLITFRAMEBUFFERPROC>(SDL_GL_GetProcAddress("glBlitFramebufferEXT"));
+    Require(genFramebuffers && bindFramebuffer && deleteFramebuffers && genRenderbuffers && bindRenderbuffer &&
+        storage && attach && deleteRenderbuffers && blit, "Framebuffer entry points required");
+    GLuint framebuffer = 0;
+    GLuint renderbuffer = 0;
+    genFramebuffers(1, &framebuffer);
+    genRenderbuffers(1, &renderbuffer);
+    bindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
+    storage(GL_RENDERBUFFER, samples, GL_RGBA8, Width, Height);
+    bindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    attach(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    const auto read = [&]() {
+        bindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        bindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        blit(0, 0, Width, Height, 0, 0, Width, Height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        bindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glReadBuffer(GL_BACK);
+        const auto pixels = Pixels();
+        bindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        return pixels;
+    };
+    cse::ui::BackgroundBlur blur;
+    const auto draw = [&](const cse::ui::BackdropRect& panel, float ceiling = 0.0f) {
+        Require(blur.Draw(panel, Screen, Width, Height, Opaque, 0.0f, ceiling), "Overlapping surface must composite");
+    };
+    // The striped scene has a red part, so that a second blur of it would show.
+    const auto capture = [&]() {
+        Scene();
+        FillRect({112, 0, 9, Height}, 1, 0, 0);
+        blur.BeginFrame();
+        Require(blur.Capture(0, 0, Width, Height), "The scene beneath the windows must capture");
+    };
+    Require(!blur.CaptureSurfaces(&Lower, 1, Width, Height), "Surfaces need a capture to add to");
+    blur.Draw(Screen, Screen, Width, Height, Opaque);
+    capture();
+    draw(Early);
+    draw(Upper);
+    const auto reference = read();
+    capture();
+    Fill(0, 0, 0);
+    FillRect(Lower, 0, 1, 0);
+    draw(Early);
+    draw(Upper, Ceiling);
+    constexpr cse::ui::BackdropRect Outside{Width, 0, 20, 20};
+    Require(blur.CaptureSurfaces(&Outside, 1, Width, Height) && blur.CaptureSurfaces(&Lower, 0, Width, Height),
+        "Surfaces off the screen are no failure");
+    FillRect(Lower, 0, 1, 0);
+    draw(Early);
+    Require(blur.CaptureSurfaces(&Lower, 1, Width, Height), "The lower window must be captured");
+    GLint target = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+    Require(target == static_cast<GLint>(framebuffer), "Capturing surfaces must restore the framebuffer");
+    draw(Upper);
+    const auto result = read();
+    for (int y = 0; y < Height; ++y) {
+        for (int x = OutsideX; x < Width; ++x) {
+            Require(ColorAt(result, x, y) == ColorAt(reference, x, y),
+                "Beside the lower window the glass must show the undimmed scene, blurred once");
+        }
+    }
+    Require(ColorAt(result, EarlyX, SampleY) == ColorAt(reference, EarlyX, SampleY),
+        "A panel from before the capture must keep its look");
+    const auto overlap = ColorAt(result, OverlapX, SampleY);
+    Require(Near(overlap[0], 0) && Near(overlap[1], FullByte) && Near(overlap[2], 0),
+        "The upper window must show the lower one");
+    draw(Upper, Ceiling);
+    Require(Near(ColorAt(read(), OverlapX, SampleY)[1], CeilingByte), "A capped window must show the lower one, too");
+
+    // The edge of the lower window shows, and its contents have more contrast about CoveredPivot.
+    constexpr int VisibleEdge = 40;
+    Require(overlap[0] + VisibleEdge < ColorAt(result, EdgeX, SampleY)[0], "The lower window must show its edge");
+    for (const float gray : {cse::ui::CoveredPivot, 0.4f, 0.15f}) {
+        const float raised = cse::ui::CoveredPivot + (gray - cse::ui::CoveredPivot) * cse::ui::CoveredContrast;
+        capture();
+        FillRect(Lower, gray, gray, gray);
+        Require(blur.CaptureSurfaces(&Lower, 1, Width, Height), "The gray window must be captured");
+        draw(Upper);
+        // The contrast multiplies the rounding of each filter pass.
+        constexpr int Tolerance = 8;
+        const int level = ColorAt(read(), OverlapX, SampleY)[1];
+        Require(std::abs(level - static_cast<int>(std::lround(raised * FullByte))) <= Tolerance,
+            ("The contents of the lower window must gain contrast, not " + std::to_string(level) + " for " +
+            std::to_string(gray)).c_str());
+    }
+
+    // Lines of one pixel, wherever they fall in a blur texel, become an even gray.
+    constexpr int LineDistance = 4;
+    for (int shift = 0; shift < LineDistance; ++shift) {
+        constexpr int Tolerance = 12;
+        const float raised = cse::ui::CoveredPivot +
+            (1.0f / LineDistance - cse::ui::CoveredPivot) * cse::ui::CoveredContrast;
+        capture();
+        FillRect(Lower, 0, 0, 0);
+        for (int x = shift; x < Lower.x + Lower.width; x += LineDistance) {
+            FillRect({x, 0, 1, Height}, 1, 1, 1);
+        }
+        Require(blur.CaptureSurfaces(&Lower, 1, Width, Height), "The window with lines must be captured");
+        draw(Upper);
+        const auto lines = read();
+        for (int x = OverlapX; x < OverlapX + LineDistance; ++x) {
+            const int level = ColorAt(lines, x, SampleY)[1];
+            Require(std::abs(level - static_cast<int>(raised * FullByte)) <= Tolerance,
+                ("Thin lines must blur evenly, not " + std::to_string(level)).c_str());
+        }
+    }
+
+    // A plain saturated color keeps its look when it is smoothed and gains contrast, so a surface that reaches past the
+    // screen, where its edge does not show, is the same as capturing the screen again.
+    constexpr cse::ui::BackdropRect Beyond{-20, -20, Width + 40, Height + 40};
+    const auto liquid = cse::ui::GlassMaterialFor(true, Width, Height, Height);
+    std::array<std::vector<unsigned char>, 2> images;
+    for (std::size_t kind = 0; kind < images.size(); ++kind) {
+        capture();
+        Fill(0, 1, 0);
+        Require(kind == 0 ? blur.Recapture(0, 0, Width, Height) : blur.CaptureSurfaces(&Beyond, 1, Width, Height),
+            "The painted screen must capture");
+        Require(blur.Draw(Screen, Screen, Width, Height, Opaque, 0.0f, 0.0f, &liquid), "Liquid glass must composite");
+        images[kind] = read();
+    }
+    Require(images[0] == images[1], "A surface as large as the screen must match a capture of it");
+    blur.Shutdown();
+    bindFramebuffer(GL_FRAMEBUFFER, 0);
+    deleteFramebuffers(1, &framebuffer);
+    deleteRenderbuffers(1, &renderbuffer);
+    glDrawBuffer(GL_BACK);
+    Require(glGetError() == GL_NO_ERROR, "Capturing surfaces must not generate GL errors");
+}
+
+// Where a blur texel is not a whole number of pixels, thin lines must still become an even gray.
+void ExerciseUnevenSize() {
+    constexpr cse::ui::BackdropStyle Opaque{1, 1, 0};
+    constexpr int UnevenWidth = Width - 2;
+    constexpr int UnevenHeight = Height - 2;
+    constexpr cse::ui::BackdropRect Screen{0, 0, UnevenWidth, UnevenHeight};
+    // Its edge lies off the screen, so that only the lines show.
+    constexpr cse::ui::BackdropRect Lower{-20, -20, Width + 40, Height + 40};
+    constexpr int LineDistance = 4;
+    constexpr int Margin = 16;
+    constexpr int SampleY = 48;
+    constexpr int Tolerance = 12;
+    constexpr float FullByte = 255.0f;
+    constexpr float Raised = cse::ui::CoveredPivot +
+        (1.0f / LineDistance - cse::ui::CoveredPivot) * cse::ui::CoveredContrast;
+    cse::ui::BackgroundBlur blur;
+    blur.Draw(Screen, Screen, UnevenWidth, UnevenHeight, Opaque);
+    for (int shift = 0; shift < LineDistance; ++shift) {
+        blur.BeginFrame();
+        Fill(0, 0, 0);
+        Require(blur.Capture(0, 0, UnevenWidth, UnevenHeight), "A scene of an uneven size must capture");
+        for (int x = shift; x < Width; x += LineDistance) {
+            FillRect({x, 0, 1, Height}, 1, 1, 1);
+        }
+        Require(blur.CaptureSurfaces(&Lower, 1, UnevenWidth, UnevenHeight), "The window with lines must be captured");
+        Require(blur.Draw(Screen, Screen, UnevenWidth, UnevenHeight, Opaque), "The glass above must composite");
+        const auto lines = Pixels();
+        for (int x = Margin; x < UnevenWidth - Margin; ++x) {
+            const int level = Red(lines, x, SampleY);
+            Require(std::abs(level - static_cast<int>(Raised * FullByte)) <= Tolerance,
+                ("Thin lines must blur evenly at an uneven size, not " + std::to_string(level) + " at " +
+                std::to_string(x)).c_str());
+        }
+    }
+    blur.Shutdown();
+}
 } // namespace
 
 int main() {
@@ -447,12 +723,17 @@ int main() {
         ExerciseRoundedSurface();
         ExerciseCeiling();
         ExerciseGlass();
+        ExerciseRecapture();
+        ExerciseUnevenSize();
+        ExerciseSurfaces(0);
+        ExerciseSurfaces(4);
         ExerciseFramebuffer(false);
         ExerciseFramebuffer(true);
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();
-        std::puts("Backdrop pixels, gradient, clipping, foreground, ceiling, glass, demand and lifecycle passed");
+        std::puts("Backdrop pixels, gradient, clipping, foreground, ceiling, glass, recapture, overlapping "
+            "surfaces, demand and lifecycle passed");
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());

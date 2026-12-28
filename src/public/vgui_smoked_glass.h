@@ -52,6 +52,8 @@ inline constexpr Rgba Selection{228, 177, 55, 48};
 inline constexpr Rgba TextSelection{91, 76, 45, 255};
 inline constexpr Rgba TextSelectionInactive{65, 59, 47, 255};
 inline constexpr Rgba Edge{232, 224, 208, 48};
+// Floating windows and popup menus take a stronger hairline: a black shadow alone hardly shows on another dark pane.
+inline constexpr Rgba FloatingEdge{Edge.r, Edge.g, Edge.b, 96};
 inline constexpr Rgba Glaze{68, 62, 53, 112};
 inline constexpr Rgba Transparent{0, 0, 0, 0};
 inline constexpr int WindowInset = 16;
@@ -242,6 +244,81 @@ void VisitRoundedOutline(int width, int height, float radius, Paint paint) {
     if (height > corners + corners) {
         paint(0, corners, 1, height - corners);
         paint(width - 1, corners, width, height - corners);
+    }
+}
+
+// The soft shadow of a floating window, in pixels at ReferenceScreenHeight. The offset is smaller than the spread, so
+// the shadow shows on every side and is heaviest below the window.
+inline constexpr float ShadowSpread = 32.0f;
+inline constexpr float ShadowOffset = 10.0f;
+inline constexpr float ShadowOpacity = 0.4f;
+
+struct ShadowMetrics {
+    int spread; // how far the shadow reaches past its outline
+    int offset; // how far the outline is moved down from the window's
+};
+
+inline ShadowMetrics ShadowMetricsFor(int screenHeight) {
+    const float scale = PixelScaleForHeight(screenHeight);
+    return {static_cast<int>(std::lround(ShadowSpread * scale)), static_cast<int>(std::lround(ShadowOffset * scale))};
+}
+
+// Share of ShadowOpacity at a distance outside the shadow's outline. The square gives a long, faint tail instead of
+// a visible outer edge.
+inline float ShadowFalloff(float distance, float spread) {
+    if (!(spread > 0.0f)) {
+        return 0.0f;
+    }
+    const float remaining = 1.0f - (std::clamp)(distance / spread, 0.0f, 1.0f);
+    return remaining * remaining;
+}
+
+// The corner slice as a unit square: 0, 0 is its outer corner and 1, 1 the centre of the rounded outline. One image
+// serves every window, since all of them share the proportion of SurfaceRadius to ShadowSpread.
+inline float ShadowCornerCoverage(float u, float v) {
+    constexpr float Corner = ShadowSpread + SurfaceRadius;
+    const float dx = (1.0f - u) * Corner;
+    const float dy = (1.0f - v) * Corner;
+    return ShadowFalloff(std::sqrt(dx * dx + dy * dy) - SurfaceRadius, ShadowSpread);
+}
+
+struct ShadowSlice {
+    BackdropRect rect;
+    float s0; // coordinates in the corner slice
+    float t0;
+    float s1;
+    float t1;
+};
+
+// Visits the nonempty parts of a window's shadow: four mirrored corners, the edges stretched between them, and the
+// middle where the window does not cover it. The corners shrink with the radius on windows smaller than two of them.
+template<typename Paint>
+void VisitWindowShadow(const BackdropRect& window, float radius, const ShadowMetrics& metrics, Paint paint) {
+    if (window.width <= 0 || window.height <= 0 || metrics.spread <= 0) {
+        return;
+    }
+    const float limit = static_cast<float>((std::min)(window.width, window.height) / 2);
+    const int rounding = std::isfinite(radius) ? static_cast<int>((std::clamp)(radius, 0.0f, limit)) : 0;
+    const int corner = metrics.spread + rounding;
+    constexpr int Slices = 3;
+    const int left = window.x - metrics.spread;
+    const int top = window.y - metrics.spread + metrics.offset;
+    const int right = window.x + window.width + metrics.spread;
+    const int bottom = window.y + window.height + metrics.spread + metrics.offset;
+    const int columns[Slices + 1]{left, left + corner, right - corner, right};
+    const int rows[Slices + 1]{top, top + corner, bottom - corner, bottom};
+    constexpr float Coordinates[Slices + 1]{0.0f, 1.0f, 1.0f, 0.0f};
+    for (int row = 0; row < Slices; ++row) {
+        for (int column = 0; column < Slices; ++column) {
+            const BackdropRect rect{columns[column], rows[row], columns[column + 1] - columns[column],
+                rows[row + 1] - rows[row]};
+            const bool middle = row == 1 && column == 1;
+            const bool covered = middle && rect.y >= window.y && rect.y + rect.height <= window.y + window.height;
+            if (rect.width > 0 && rect.height > 0 && !covered) {
+                paint(ShadowSlice{rect, Coordinates[column], Coordinates[row], Coordinates[column + 1],
+                    Coordinates[row + 1]});
+            }
+        }
     }
 }
 
