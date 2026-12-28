@@ -38,7 +38,7 @@ import botbrain_train as bt  # noqa: E402
 
 np = bt.np
 
-TABLE_VERSION = 5
+TABLE_VERSION = 6
 DECISIONS_A_SECOND = round(1.0 / bt.DECISION_SECONDS)
 
 # Situations, the last that applies: with an enemy known the wall ahead does not count.
@@ -83,6 +83,15 @@ SHOT_EDGES = (0.3, 3.0)
 SHOT_NAMES = ('firing', *(f'up to {edge:g} s' for edge in SHOT_EDGES), 'longer')
 SHOTS = len(SHOT_NAMES)
 SHOOTING, LONG_AGO = 0, SHOTS - 1
+# How fast somebody goes, for the keys away from fights. Within a tenth of a second of letting go of every key, people
+# press a side key again 12 times a second at a run and 3 times at a stand, and they let go of a side key just pressed
+# five times as readily at a stand. The mean over both asked bots at a run for what people do at a stand: they let go,
+# rolled out and ran on.
+PACE_EDGES = (60.0, 160.0)
+# What the keys' last axis tells: the last shot, and where that was long ago and no enemy is in sight or just gone, the
+# pace.
+MOMENT_NAMES = (*SHOT_NAMES, *(f'longer, over {edge:g} units/s' for edge in PACE_EDGES))
+MOMENTS = len(MOMENT_NAMES)
 # Who fired less than this ago is firing on: beyond 1300 units, 1 to 5 degrees off, professionals press attack again
 # 1.7 to 2 times a second but open fire 0.5 times.
 AGAIN_SECONDS = 1.0
@@ -215,13 +224,13 @@ CHANNELS = {
                      (len(VIEW_SITUATIONS), 5, 2), 1, (0, 1, 2, 3, 4)),
     # The axis of two is whether a key of the other pair is held: people who see an enemy leave a stand by strafing
     # twice as readily with neither held as they change strafes, and bots who were asked for the mean stood longer.
-    # The last one is the last shot.
+    # The last one is the last shot, or the pace.
     'forward': Channel('move', ('back', 'none', 'forward'),
                        tuple(slice(bt.OUTPUT_FORWARD + key, bt.OUTPUT_FORWARD + key + 1) for key in range(3)),
-                       (len(KEY_SITUATIONS), 3, HOLDS, 2, SHOTS), 1, (0, 1, 2)),
+                       (len(KEY_SITUATIONS), 3, HOLDS, 2, MOMENTS), 1, (0, 1, 2)),
     'side': Channel('move', ('left', 'none', 'right'),
                     tuple(slice(bt.OUTPUT_SIDE + key, bt.OUTPUT_SIDE + key + 1) for key in range(3)),
-                    (len(KEY_SITUATIONS), 3, HOLDS, 2, SHOTS), 1, (0, 1, 2)),
+                    (len(KEY_SITUATIONS), 3, HOLDS, 2, MOMENTS), 1, (0, 1, 2)),
     # The class without outputs stands for the button up. Only with an enemy in sight: elsewhere the library holds
     # nearly all the fire drawn.
     'fire': Channel('fire', ('hold', 'fire'), (None, slice(bt.OUTPUT_BUTTONS + rl.BUTTON_ATTACK,
@@ -233,7 +242,8 @@ KEYS = ('forward', 'side')
 KEY_HEADS = {'forward': bt.OUTPUT_FORWARD, 'side': bt.OUTPUT_SIDE}
 KEY_INPUTS = {'forward': PREVIOUS_FORWARD, 'side': PREVIOUS_SIDE}
 # The table's edges, stored with it: one made with others is refused.
-EDGES = {'hold_edges': HOLD_EDGES, 'shot_edges': SHOT_EDGES, 'distance_edges': DISTANCE_EDGES, 'aim_edges': AIM_EDGES,
+EDGES = {'hold_edges': HOLD_EDGES, 'shot_edges': SHOT_EDGES, 'pace_edges': PACE_EDGES,
+         'distance_edges': DISTANCE_EDGES, 'aim_edges': AIM_EDGES,
          'turn_edges': TURN_EDGES, 'last_turn_edges': (*LAST_TURN_EDGES, LAST_TURN_SECONDS),
          'limits': (WALL_UNITS, GONE_SECONDS, STILL_RATE, FAST_RATE, MIN_GAP, MAX_GAP, AGAIN_SECONDS, VAIN_SPEED,
                     VAIN_UNITS, VAIN_SECONDS, FREEZE_SECONDS, FREEZE_SPEED, FREEZE_ROUTE)}
@@ -346,10 +356,13 @@ def find_cells(features, last=None):
 
     vain = held_in_vain(features, forward - 1, side - 1) & ~sees
     shot = last_shots(previous)
+    calm = (shot == LONG_AGO) & (situation != SIGHT) & (situation != GONE)
+    pace = np.digitize(features[:, SELF_SPEED].astype(np.float32) * SPEED_UNITS, PACE_EDGES)
+    moment = np.where(calm, LONG_AGO + pace, shot)
 
     def keys(own, column, other):
         stuck = vain & (own != 1) & (previous[:, column] >= VAIN_SECONDS)
-        return np.where(stuck, VAIN, situation), own, held(column), (other != 1).astype(np.int64), shot
+        return np.where(stuck, VAIN, situation), own, held(column), (other != 1).astype(np.int64), moment
 
     # The enemy fought comes first of those in sight.
     first = enemies[np.arange(len(features)), visible.argmax(axis=1)]
@@ -593,7 +606,7 @@ def build_table(groups, maps, recordings, rows, seed, log=print):
     """The table of people's chances from groups of (name, weight, paths). Every group is estimated by itself and a
     cell is the weighted mean of those that have the rows for it, so that a group with more recordings, or longer in
     a situation, does not outvote another. A cell of the keys for which no group has them takes the chances of its
-    place whatever the last shot."""
+    place whatever the last shot and the pace."""
     rng = np.random.default_rng(seed)
     weights = np.array([weight for _, weight, _ in groups], np.float64)
     if not np.isfinite(weights).all() or (weights <= 0.0).any():
@@ -609,7 +622,7 @@ def build_table(groups, maps, recordings, rows, seed, log=print):
             estimates[channel].append(chances)
             counts[channel].append(cell_rows)
             if channel in KEYS:
-                whole[channel].append(cell_chances(channel, index, chosen, spacing, SHOTS)[0])
+                whole[channel].append(cell_chances(channel, index, chosen, spacing, MOMENTS)[0])
         known = spacing[spacing > 0.0]
         facts['shares'].append(shares)
         facts['spacing'].append(known.mean() * bt.DECISION_SECONDS if len(known) else np.nan)
@@ -622,7 +635,7 @@ def build_table(groups, maps, recordings, rows, seed, log=print):
     chances = {name: weighted_mean(values, weights) for name, values in estimates.items()}
     borrowed = {}
     for name, values in whole.items():
-        coarse = np.repeat(weighted_mean(values, weights), SHOTS, axis=0)
+        coarse = np.repeat(weighted_mean(values, weights), MOMENTS, axis=0)
         lacking = np.isnan(chances[name][:, 0])
         borrowed[name] = int((lacking & ~np.isnan(coarse[:, 0])).sum())
         chances[name][lacking] = coarse[lacking]

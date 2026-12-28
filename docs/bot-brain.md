@@ -4131,9 +4131,15 @@ Turning, forward and side are read by what is held and for how long, and by more
   while they fire and two to three times after it. Self-play came to stand on after a shot
   where people go again, and without this axis (version 4) the mean over all of them
   looked right. Demos and bots tell it by the same two inputs, the attack key and for how
-  long it is down or up, so a knife or a grenade counts as well. Of the 1,008 cells of
-  either key about 730 have their own 300 decisions; 125 more of forward and 160 of side
-  take the chances of all shots together.
+  long it is down or up, so a knife or a grenade counts as well.
+- **The pace**, for forward and side, where the last shot was more than 3 s ago and no enemy
+  is in sight or just gone: up to 60, up to 160 or over 160 units a second. Within a tenth of
+  a second of letting go of every key people press a side key again 12 times a second at a
+  run and 3 times at a stand. Without this axis (version 5) the mean over both was asked of
+  bots who ran, and [they braked for nothing](#keys-in-quiet). What is asked for in fights is
+  the same as without it. Of the 1,512 cells of either key about 930 have their own 300
+  decisions; 368 more of forward and 396 of side take the chances of all shots and paces
+  together.
 
 The time before a round, when nobody can move, is a situation of its own for yaw and
 pitch, and the keys, which do nothing then, are left out. It is 17 % of professionals'
@@ -4152,7 +4158,7 @@ of 2 s and more there were waits for a round. Without them people started at 0.5
 a second and bots at 0.27 to 0.49. A demo's goal is also where the person was seconds
 later, so to have one elsewhere means to start.
 
-Tables of version 4 and older are refused. Make them anew, which takes half a minute:
+Tables of version 5 and older are refused. Make them anew, which takes half a minute:
 
 ```sh
 python3 tools/botbrain_rates.py table --output rates.npz --recordings 1500 \
@@ -4421,6 +4427,47 @@ The detector's three and the three of likely places are without de_train, where 
   less than the same policy without; for the rest see [sights in games](#where-enemies-come-into-sight).
 - Most spins were on de_nuke. The two sets with hardly any also had the new [view on ladders](#the-view-on-ladders), so
   this need not come from the training.
+
+#### Keys in quiet
+
+With no enemy in sight for 4 s before and after, bots with learned looks lost their run, from
+over 200 to under 100 units a second within 0.6 s, 13.2 times a minute, professionals 5.3 and
+public players 9.0 times. Most of the rise over older bots came with no key held, and two times
+in three the bot ran again within 2 s. Measured in games, on recorded decisions and in a
+simulation of whole rounds without enemies, with the library's own coordinator, looks, policy
+and movement, which gives 13.7 for the same policy. There every gun has 20 rounds, more than some
+hold; with their true clips the policy stops 13.0 times:
+
+- **The table asked for it in part.** It knew for how long a key was held but not how fast
+  the bot went. Points on open ground whose keys follow professionals' own chances brake 13.8
+  times a minute if these are told by the version 5 cells and 9.9 times if the pace is known
+  too. Drawing forward and side together or telling the way moved changes nothing more, and
+  neither did fits to tables that also tell where the route lies or the room before the keys.
+- **The pace alone cures the rolling out, not the braking.** Fitted over rounds of the
+  simulation, the policy moves without a key 5.4 instead of 7.6 % of the time and brakes with
+  no key held 3.3 instead of 5.0 times a minute, but in all still 13.4 times: a mean chance says
+  how often to change keys, not when.
+- **Rules and looks have a small part.** Without the rules that free a blocked bot the
+  simulation gives 11.3, and bots stand a third longer. Without the looks it gives 13.2.
+- **Walls.** Bots run into something 4.0 to 5.3 times a minute, people 1.7 times.
+
+What does teach the policy when to hold on is play in which a run lost and taken up again
+within 2 s costs, while the table with the pace holds how often keys change and fights stay
+with the old policy. In 12 games of 20 minutes against 12 of the old policy, both with the newest
+looks:
+
+| | Old policy | Trained in quiet | Professionals | Public players |
+|---|---|---|---|---|
+| Stops from a run a minute | 12.6 ± 0.5 | 11.1 ± 0.4 | 5.3 ± 0.6 | 9.0 ± 1.0 |
+| Moving with no key held | 6.6 ± 0.3 % | 4.8 ± 0.3 % | 4.5 ± 0.6 % | 4.2 ± 0.8 % |
+| Forward let go and pressed again, or the reverse, a minute | 33.3 ± 1.3 | 30.2 ± 0.7 | 32.0 ± 3.6 | 21.2 ± 2.6 |
+| Speeding up or braking | 50.8 ± 1.6 % | 46.9 ± 1.3 % | 40.9 ± 2.4 % | 43.1 ± 2.4 % |
+| Way 45 to 135 degrees off the view | 37.2 ± 2.8 % | 34.2 ± 2.9 % | 29.1 ± 1.9 % | 30.2 ± 2.3 % |
+| Told by movement, 0.5 is not at all | 0.674 ± 0.010 | 0.687 ± 0.009 | | |
+
+Standing, first sights, hold-ups in doors and time stuck changed by less than their errors, and so
+did what the detector tells by movement, though not for the better. The training is not a part of
+the trainer yet, so further self-play may undo it.
 
 #### Looks
 

@@ -270,6 +270,30 @@ class LayoutTest(unittest.TestCase):
         for side in (rates.Play(bot_records(rows)), rates.People(rows)):
             np.testing.assert_array_equal(side.cells.shot, cells.shot)
 
+    def test_the_pace_tells_key_cells_apart_away_from_fights(self):
+        def moments(rows, situation):
+            cells = rates.find_cells(rows)
+            shape = rates.CHANNELS['side'].shape
+            for name in rates.KEYS:
+                places = np.unravel_index(cells.index[name], shape)
+                self.assertEqual(set(places[0]), {situation})
+            return list(places[-1])
+
+        speeds = np.array([0.0, 59.0, 61.0, 159.0, 161.0, 250.0])
+        paces = [rates.LONG_AGO + pace for pace in (0, 0, 1, 1, 2, 2)]
+        rows = feature_rows(len(speeds), hold=4.0)
+        rows[:, rates.SELF_SPEED] = speeds / rates.SPEED_UNITS
+        self.assertEqual(moments(rows, rates.QUIET), paces)
+        self.assertEqual(len(set(rates.find_cells(rows).index['yaw'])), 1)
+        self.assertEqual(set(rates.find_cells(rows).shot), {rates.LONG_AGO})
+        # An enemy known of from longer ago is no fight.
+        self.assertEqual(moments(put_enemy(rows.copy(), visible=0.0, age=3.0), rates.KNOWN), paces)
+        # In fights and shortly after them the last shot counts alone.
+        self.assertEqual(set(moments(put_enemy(rows.copy()), rates.SIGHT)), {rates.LONG_AGO})
+        self.assertEqual(set(moments(put_enemy(rows.copy(), visible=0.0, age=1.0), rates.GONE)), {rates.LONG_AGO})
+        rows[:, PREVIOUS + rates.HOLD_ATTACK] = 0.5
+        self.assertEqual(set(moments(rows, rates.QUIET)), {2})
+
     def test_fights_are_sights_their_end_and_the_time_after_a_shot(self):
         rows = feature_rows(8, hold=4.0)
         put_enemy(rows[1:2])
@@ -500,7 +524,7 @@ class TableTest(unittest.TestCase):
         for name in rates.CHANNELS:
             rows = table.rows[name][0]
             if name in rates.KEYS:
-                rows = np.repeat(rows.reshape(-1, rates.SHOTS).sum(axis=1), rates.SHOTS)
+                rows = np.repeat(rows.reshape(-1, rates.MOMENTS).sum(axis=1), rates.MOMENTS)
             np.testing.assert_array_equal(np.isnan(table.chances[name]).any(axis=1), rows < rates.MIN_PEOPLE_ROWS)
         self.assertGreater(table.rows['fire'].sum(), 0)
         self.assertEqual(table.facts['recording_rows'].tolist(), [2000])
@@ -523,8 +547,23 @@ class TableTest(unittest.TestCase):
         chances = table.chances['forward'][key_cells('forward', *place), 2]
         np.testing.assert_allclose(chances[[rates.SHOOTING, rates.LONG_AGO]], [0.02, 0.2], atol=0.01)
         np.testing.assert_allclose(chances[1:3], 0.11, atol=0.01)
+        # Chances taken from others are whole, too.
+        known = table.chances['forward'][~np.isnan(table.chances['forward'][:, 0])]
+        np.testing.assert_allclose(known.sum(axis=1), 1.0, atol=1e-6)
         self.assertEqual(table.rows['forward'][0, key_cells('forward', *place)].tolist(),
                          [count // 2, len(few), 0, count // 2 - len(few) - 1])
+
+    def test_keys_are_counted_apart_by_the_pace(self):
+        rng = np.random.default_rng(23)
+        count = 30000
+        samples = people(rng, count, BOT_GAP, 0.1, 0.1, 0.1)
+        pace = np.arange(count) % 3
+        samples['features'][:, PREVIOUS + rates.HOLD_ATTACK] = 4.0
+        samples['features'][:, rates.SELF_SPEED] = np.array([0.0, 100.0, 220.0])[pace] / rates.SPEED_UNITS
+        samples['forward'] = np.where(rng.random(count) < np.array([0.02, 0.1, 0.3])[pace], 2, 1)
+        table = self.table([('all', 1.0, samples)])
+        cells = [cell('forward', rates.QUIET, 1, hold_bin(), 0, rates.LONG_AGO + pace) for pace in range(3)]
+        np.testing.assert_allclose(table.chances['forward'][cells, 2], [0.02, 0.1, 0.3], atol=0.015)
 
     def test_a_group_without_the_rows_leaves_a_last_shot_to_the_other(self):
         rng = np.random.default_rng(22)
@@ -556,14 +595,15 @@ class TableTest(unittest.TestCase):
                 np.testing.assert_array_equal(loaded.rows[name], table.rows[name])
             with np.load(path) as data:
                 arrays = dict(data)
-            for name, edges in (('hold_edges', rates.HOLD_EDGES), ('shot_edges', rates.SHOT_EDGES)):
+            for name, edges in (('hold_edges', rates.HOLD_EDGES), ('shot_edges', rates.SHOT_EDGES),
+                                ('pace_edges', rates.PACE_EDGES)):
                 np.savez(path, **{**arrays, name: np.array(edges) * 2.0})
                 with self.assertRaisesRegex(ValueError, f'made with other {name.replace("_", " ")}'):
                     rates.Rates.load(path)
             # An older table has other arrays as well: only its version counts.
             old = {name: arrays[name] for name in ('yaw_chance', 'hold_edges')}
             for others in ({**arrays, 'version': np.int64(rates.TABLE_VERSION + 1)}, {**old, 'version': np.int64(3)},
-                           {**old, 'version': np.int64(4)}):
+                           {**old, 'version': np.int64(4)}, {**old, 'version': np.int64(5)}):
                 np.savez(path, **others)
                 with self.assertRaisesRegex(ValueError, f"of version {others['version']}, not of version"):
                     rates.Rates.load(path)
