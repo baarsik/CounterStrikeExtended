@@ -16,7 +16,7 @@ parser.add_argument('--sanitizers', action='store_true')
 parser.add_argument('--recipe-cache', type=Path, required=True,
                     help='Current owning CMake build directory with compile_commands.json')
 parser.add_argument('--sdl-library', type=Path, help='SDL library matching the owning packet')
-parser.add_argument('--driver', choices=['vgui', 'module', 'translation_fit', 'interface_options', 'options_voice', 'live_localization', 'label_layout', 'zbot_layout'], default='vgui')
+parser.add_argument('--driver', choices=['vgui', 'module', 'translation_fit', 'interface_options', 'options_voice', 'live_localization', 'label_layout', 'zbot_layout', 'new_game'], default='vgui')
 parser.add_argument('--label-variant', choices=('shared', 'cs'), default='shared',
                     help='Compile the actual shared or CS Label owner with real control dependencies')
 args = parser.parse_args()
@@ -105,6 +105,11 @@ if args.driver == 'options_voice':
                  'CvarToggleCheckButton', 'LabeledCommandComboBox', 'ModInfo'):
         selected.append(dict(owner, file=str(repo / 'src/GameUI' / (name + '.cpp'))))
     driver_source = repo / 'tests/native/options_voice/options_voice_tests.cpp'
+elif args.driver == 'new_game':
+    for name in ('BotSettings', 'CreateMultiplayerGameDialog', 'CreateMultiplayerGameServerPage',
+                 'CreateMultiplayerGameBotPage', 'CvarToggleCheckButton', 'ModInfo'):
+        selected.append(dict(owner, file=str(repo / 'src/GameUI' / (name + '.cpp'))))
+    driver_source = repo / 'tests/native/new_game/new_game_tests.cpp'
 elif args.driver == 'label_layout':
     driver_source = repo / 'tests/native/live_localization_vgui/label_layout_tests.cpp'
 elif args.driver == 'live_localization':

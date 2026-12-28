@@ -91,13 +91,37 @@ inline void ClimbSlide(const cse::botbrain::Bsp &map, cse::botbrain::TraceMask m
     state.velocity = velocity;
 }
 
+// Where a player looks (degrees), and how fast its view was turned by a route.
+struct ClimberView {
+    float pitch = 0.0f;
+    float yaw = 0.0f;
+    // Degrees a second, the fastest so far.
+    float fastestPitch = 0.0f;
+    float fastestYaw = 0.0f;
+
+    // Looks where the route aims it, for one command.
+    void Follow(const cse::botbrain::RouteOutput &output, float seconds) {
+        constexpr float FullTurn = 360.0f;
+        if (!output.aims) {
+            return;
+        }
+
+        fastestPitch = std::max(fastestPitch, std::fabs(output.pitch - pitch) / seconds);
+        fastestYaw = std::max(fastestYaw, std::fabs(std::remainder(output.yaw - yaw, FullTurn)) / seconds);
+        pitch = output.pitch;
+        yaw = output.yaw;
+    }
+};
+
 // Moves a player that touches one of the ladders by the game's rules for one
-// frame: its forward key pushes where the view looks, and what of that goes
-// into the ladder's face becomes speed up, what goes away from it speed down.
-// Without the key the player stands still. A jump throws it off. False when
+// frame: ladders read the movement keys as bits, those nearest to the way it
+// moves as seen from its view, as the game's host presses them. The keys push
+// where the view looks and to its sides, and what of that goes into the ladder's
+// face becomes speed up, what goes away from it speed down.
+// Without a key the player stands still. A jump throws it off. False when
 // PlayerMover::Step has to move the player this frame: it touches none, or jumped
 // off.
-inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox> &ladders, float pitch,
+inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox> &ladders, const ClimberView &looks,
     const cse::botbrain::MoveInput &keys, float frameSeconds, cse::botbrain::PlayerMoveState &state,
     cse::botbrain::TraceMask mask = cse::botbrain::TraceMask::Movement) {
     using namespace cse::botbrain;
@@ -156,9 +180,17 @@ inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox
 
     state.velocity = Vec3();
     if (keys.forward > 0.0f) {
-        const float yaw = keys.yaw * RadiansPerDegree;
-        const float tilt = pitch * RadiansPerDegree;
-        const Vec3 view(std::cos(tilt) * std::cos(yaw), std::cos(tilt) * std::sin(yaw), -std::sin(tilt));
+        // A key is held for a share of the way of at least the sine of 22.5 degrees.
+        static constexpr float LeastShare = 0.38f;
+        const auto pressed = [](float share) {
+            return std::fabs(share) > LeastShare ? std::copysign(1.0f, share) : 0.0f;
+        };
+        const float turn = (keys.yaw - looks.yaw) * RadiansPerDegree;
+        const float yaw = looks.yaw * RadiansPerDegree;
+        const float tilt = looks.pitch * RadiansPerDegree;
+        const Vec3 ahead(std::cos(tilt) * std::cos(yaw), std::cos(tilt) * std::sin(yaw), -std::sin(tilt));
+        const Vec3 left(-std::sin(yaw), std::cos(yaw), 0.0f);
+        const Vec3 view = ahead * pressed(std::cos(turn)) + left * pressed(std::sin(turn));
         const float away = Dot(view, face);
         const float speed = state.ducked ? KeySpeed * DuckedShare : KeySpeed;
         // Nothing becomes speed up on a ladder's top or bottom.
@@ -188,16 +220,20 @@ struct ClimbResult {
     float fallSpeed = 0.0f;
     // Where its feet were at the end.
     cse::botbrain::Vec3 feet;
+    // Its view, and how fast the route turned it.
+    ClimberView view;
 };
 
-// Leads a player that stands at start along a route to the ladder link's end.
+// Leads a player that stands at start and looks along yaw (degrees) by a route to
+// the ladder link's end.
 inline ClimbResult ClimbLink(const cse::botbrain::Bsp &map, const std::vector<LadderBox> &ladders,
     const cse::botbrain::NavGraph &graph, const cse::botbrain::NavLink &link, const cse::botbrain::Vec3 &start,
-    const cse::botbrain::MovementParams &params = {}) {
+    const cse::botbrain::MovementParams &params = {}, float yaw = 0.0f) {
     using namespace cse::botbrain;
     constexpr float LimitSeconds = 15.0f;
     constexpr float Reach = 64.0f;
     ClimbResult result;
+    result.view.yaw = yaw;
     const PlayerMover mover(map, params, TraceMask::Navigation);
     PlayerMoveState state = mover.Stand(start);
     bool onLadder = false;
@@ -216,6 +252,8 @@ inline ClimbResult ClimbLink(const cse::botbrain::Bsp &map, const std::vector<La
         input.time = time;
         input.reach = Reach;
         input.movement = params;
+        input.pitch = result.view.pitch;
+        input.yaw = result.view.yaw;
         RouteOutput output;
         route.Update(graph, input, output, &map, &live);
         result.feet = input.feet;
@@ -250,8 +288,8 @@ inline ClimbResult ClimbLink(const cse::botbrain::Bsp &map, const std::vector<La
         }
 
         keys.duck = output.duck;
-        onLadder = ClimbStep(map, ladders, output.aims ? output.pitch : 0.0f, keys, params.frameSeconds, state,
-            TraceMask::Navigation);
+        result.view.Follow(output, params.frameSeconds);
+        onLadder = ClimbStep(map, ladders, result.view, keys, params.frameSeconds, state, TraceMask::Navigation);
         if (!onLadder) {
             mover.Step(state, keys);
         }

@@ -329,6 +329,9 @@ void PrintLadders(const Bsp &map, const NavGraph &graph) {
     std::size_t otherWay = 0;
     float seconds = 0.0f;
     float slowest = 0.0f;
+    // How fast climbs turned the view, up and down and to the sides.
+    float pitchRate = 0.0f;
+    float yawRate = 0.0f;
     const Vec3 lift(0.0f, 0.0f, Lift + botbrain_fixture::StandingClimberHalfHeight);
     for (const NavNode &area : graph.Areas()) {
         for (const NavLink &link : area.links) {
@@ -359,6 +362,8 @@ void PrintLadders(const Bsp &map, const NavGraph &graph) {
                         botbrain_fixture::ClimbLink(map, ladders, graph, link, start, params);
                     triedAround[up] += around.planned ? 1 : 0;
                     landedAround[up] += around.planned && around.landed ? 1 : 0;
+                    pitchRate = std::max(pitchRate, around.view.fastestPitch);
+                    yawRate = std::max(yawRate, around.view.fastestYaw);
                     slowest = around.landed ? std::max(slowest, around.seconds) : slowest;
                 }
             }
@@ -367,10 +372,12 @@ void PrintLadders(const Bsp &map, const NavGraph &graph) {
 
     const std::size_t climbs = landed[0] + landed[1];
     std::printf("  ladders: %zu, up %zu of %zu, down %zu of %zu, another way quicker %zu, mean %.1f s; from around "
-                "the takeoffs up %zu of %zu, down %zu of %zu, slowest %.1f s\n",
+                "the takeoffs up %zu of %zu, down %zu of %zu, slowest %.1f s; the view turns up to %.0f degrees a "
+                "second up and down, %.0f to the sides\n",
         graph.Ladders().size(), landed[1], tried[1], landed[0], tried[0], otherWay,
         climbs > 0 ? static_cast<double>(seconds) / static_cast<double>(climbs) : 0.0, landedAround[1],
-        triedAround[1], landedAround[0], triedAround[0], static_cast<double>(slowest));
+        triedAround[1], landedAround[0], triedAround[0], static_cast<double>(slowest),
+        static_cast<double>(pitchRate), static_cast<double>(yawRate));
 }
 
 // Prints what became of the hops the graph tried, and how much longer it took to

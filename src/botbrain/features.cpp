@@ -79,12 +79,6 @@ constexpr float WalkThreshold = 140.0f;
 constexpr float RunMove = 400.0f;
 constexpr float WalkMove = 120.0f;
 constexpr float InverseSqrtTwo = 0.70710678f;
-// Key bits for the movement keys a command holds: ladders, trains and
-// pushables read these, not the move values.
-constexpr std::uint16_t ForwardKeyBit = 1u << 3;    // IN_FORWARD
-constexpr std::uint16_t BackKeyBit = 1u << 4;       // IN_BACK
-constexpr std::uint16_t LeftKeyBit = 1u << 9;       // IN_MOVELEFT
-constexpr std::uint16_t RightKeyBit = 1u << 10;     // IN_MOVERIGHT
 
 enum WeaponCategory : int {
     WeaponNone = 0,
@@ -195,11 +189,11 @@ void AnglesTowards(const Vec3 &from, const Vec3 &to, float &yaw, float &pitch) {
 
 // Whether a sight line from eye reaches the head, chest or knees of a player
 // at origin. Without map data every player that no smoke hides counts as visible.
-bool CanSee(const World &world, const Vec3 &eye, const Vec3 &origin, bool ducking) {
+bool CanSee(const World &world, const Vec3 &eye, const Vec3 &origin, bool ducking, bool throughSmoke = false) {
     const Vec3 points[] = { origin + Vec3(0.0f, 0.0f, ViewHeight(ducking)), origin,
         origin - Vec3(0.0f, 0.0f, HalfHeight(ducking) * 0.5f) };
     for (const Vec3 &point : points) {
-        if (SightLine(world, eye, point)) {
+        if (SightLine(world, eye, point, throughSmoke)) {
             return true;
         }
     }
@@ -623,8 +617,9 @@ bool Blinded(const bb_player_state &player) {
     return (player.flags & BB_PLAYER_BLIND) != 0;
 }
 
-bool SightLine(const World &world, const Vec3 &from, const Vec3 &to) {
-    return !world.Smoke().Blocks(from, to) && (!world.HasMapData() || world.Map().LineOfSight(from, to));
+bool SightLine(const World &world, const Vec3 &from, const Vec3 &to, bool throughSmoke) {
+    return (throughSmoke || !world.Smoke().Blocks(from, to))
+        && (!world.HasMapData() || world.Map().LineOfSight(from, to));
 }
 
 bool BulletReaches(const World &world, const Vec3 &from, const Vec3 &to, int weaponId) {
@@ -750,6 +745,27 @@ int AimedEnemy(const World &world, const bb_snapshot &snapshot, float maxDegrees
     return aimed;
 }
 
+bool KeepHeard(Callout &callout) {
+    if (callout.heard) {
+        return true;
+    }
+
+    if (!callout.alsoHeard) {
+        return false;
+    }
+
+    callout.position = callout.heardPosition;
+    callout.time = callout.heardTime;
+    callout.heard = true;
+    callout.alsoHeard = false;
+    return true;
+}
+
+Vec3 NamedPlace(const World &world, const Vec3 &feet) {
+    const int area = world.HasMapData() ? world.AreaFor(feet) : -1;
+    return area >= 0 ? world.Navigation().Areas()[static_cast<std::size_t>(area)].center : feet;
+}
+
 void Observer::Reset() {
     m_tracks = {};
     m_focus = 0;
@@ -757,6 +773,9 @@ void Observer::Reset() {
     m_fought = 0;
     m_foughtVisible = false;
     m_visible = {};
+    m_noticed = 0;
+    m_pending = 0;
+    m_hurtBy = 0;
     m_team = 0;
     m_hasHold = false;
     m_hasTime = false;
@@ -821,6 +840,12 @@ bool Observer::SawEnemyWithin(float time, float seconds) const {
     return false;
 }
 
+void Observer::Hurt(int entity) {
+    if (m_hasTime && entity > 0 && entity < TrackCount && (m_noticed & EntityBit(entity)) == 0) {
+        m_hurtBy |= EntityBit(entity);
+    }
+}
+
 Vec3 Observer::EstimateVelocity(Track &track, const Vec3 &origin, float time) {
     const float gap = time - track.sampleTime;
     if (!track.sampled || gap < 0.0f || gap > MaxVelocityGap) {
@@ -844,6 +869,47 @@ Vec3 Observer::EstimateVelocity(Track &track, const Vec3 &origin, float time) {
     track.sampleOrigin = origin;
     track.sampleVelocity = velocity;
     return velocity;
+}
+
+bool Observer::Notice(Track &track, bool sightBefore, float time) const {
+    // Someone strafing behind a post is not new each time it comes out.
+    constexpr float SightBreakSeconds = 0.5f;
+    if (sightBefore) {
+        track.sightSeconds += time - m_lastTime;
+    } else if (time - track.sightTime >= SightBreakSeconds) {
+        track.sightSeconds = 0.0f;
+        track.noticed = false;
+    }
+
+    track.sightTime = time;
+    track.noticed = track.noticed || track.sightSeconds >= m_reaction;
+    return track.noticed;
+}
+
+std::uint32_t Observer::KnownEnemies(bb_known_enemy *out, std::uint32_t capacity) const {
+    std::uint32_t count = 0;
+    for (int entity = 1; entity < TrackCount; entity++) {
+        const Track &track = m_tracks[static_cast<std::size_t>(entity)];
+        const std::uint32_t bit = EntityBit(entity);
+        const float age = m_lastTime - track.seenTime;
+        const bool known = track.seen && track.team != m_team && age >= 0.0f && age <= MemorySeconds;
+        if (!known && (m_pending & bit) == 0) {
+            continue;
+        }
+
+        if (count < capacity) {
+            bb_known_enemy &enemy = out[count];
+            enemy.entity_index = entity;
+            enemy.noticed = (m_noticed & bit) != 0 ? 1 : 0;
+            enemy.pending = (m_pending & bit) != 0 ? 1 : 0;
+            enemy.noticed_time = track.noticedTime;
+            enemy.position = ToBbVec3(track.origin);
+        }
+
+        count++;
+    }
+
+    return count;
 }
 
 bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Action &previous, bool hasPrevious,
@@ -1068,11 +1134,18 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
     std::vector<Sighting> mates;
     std::array<bool, TrackCount> visibleNow {};
     std::array<bool, TrackCount> deadNow {};
+    std::uint32_t presentNow = 0;
+    const std::uint32_t sightBefore = m_noticed | m_pending;
+    m_noticed = 0;
+    m_pending = 0;
     for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
         const bb_player_state &player = snapshot.players[index];
         if (index == snapshot.self || player.entity_index <= 0 || player.entity_index >= TrackCount) {
             continue;
         }
+
+        const std::uint32_t bit = EntityBit(player.entity_index);
+        presentNow |= bit;
 
         // Players are known to be dead from the scoreboard: forget them.
         if ((player.flags & BB_PLAYER_ALIVE) == 0 || !IsCombatTeam(player.team)) {
@@ -1106,7 +1179,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         sighting.entity = player.entity_index;
 
         const Vec3 head = playerOrigin + Vec3(0.0f, 0.0f, ViewHeight(playerDucking));
-        sighting.visible = !blind && CanSee(world, eye, playerOrigin, playerDucking);
+        sighting.visible = !blind && CanSee(world, eye, playerOrigin, playerDucking, m_throughSmoke);
 
         float aimYaw = 0.0f;
         float aimPitch = 0.0f;
@@ -1127,11 +1200,23 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             continue;
         }
 
+        // An enemy the bot has not noticed yet is out of its sight; with a
+        // reaction so is one it does not face, whose time does not run.
+        const bool noticed = sighting.inView && Notice(track, (sightBefore & bit) != 0, time);
+        if (sighting.inView) {
+            (noticed ? m_noticed : m_pending) |= bit;
+        }
+
+        if (m_reaction > 0.0f && !noticed) {
+            continue;
+        }
+
         visibleNow[static_cast<std::size_t>(player.entity_index)] = true;
         if (sighting.inView) {
             track.seen = true;
             track.heard = false;
             track.seenTime = time;
+            track.noticedTime = time;
             track.origin = sighting.origin;
             track.velocity = sighting.velocity;
             track.ducking = sighting.ducking;
@@ -1141,16 +1226,70 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
         enemies.push_back(sighting);
     }
 
+    // Whoever takes the place of a player who left is new to the bot.
+    for (int entity = 1; entity < TrackCount; entity++) {
+        if ((presentNow & EntityBit(entity)) == 0) {
+            Track &track = m_tracks[static_cast<std::size_t>(entity)];
+            track.sightSeconds = 0.0f;
+            track.noticed = false;
+        }
+    }
+
+    const int enemyTeam = self.team == BB_TEAM_TERRORIST ? BB_TEAM_CT : BB_TEAM_TERRORIST;
+    const auto hear = [&](Track &track, const Vec3 &place, float heardTime) {
+        if (track.team != enemyTeam) {
+            track = Track {};
+            track.team = enemyTeam;
+        }
+
+        track.seen = true;
+        track.heard = true;
+        track.seenTime = heardTime;
+        track.origin = place + Vec3(0.0f, 0.0f, StandingHalfHeight);
+        track.velocity = Vec3();
+        track.ducking = false;
+    };
+
+    // Nearer than this the middle of the attacker's area can lie in quite another direction.
+    constexpr float NearHitDistance = 300.0f;
+
+    // A person who is shot in the back turns round, also when the gun is silenced or far
+    // away. A bot without a reaction sees through the back of its head and needs no telling.
+    const std::uint32_t hurtBy = m_reaction > 0.0f ? m_hurtBy : 0u;
+    m_hurtBy = 0;
+    for (std::uint32_t index = 0; hurtBy != 0 && index < snapshot.player_count; index++) {
+        const bb_player_state &player = snapshot.players[index];
+        if (player.entity_index <= 0 || player.entity_index >= TrackCount
+            || (hurtBy & EntityBit(player.entity_index)) == 0 || (player.flags & BB_PLAYER_ALIVE) == 0
+            || player.team != enemyTeam || visibleNow[static_cast<std::size_t>(player.entity_index)]) {
+            continue;
+        }
+
+        Track &track = m_tracks[static_cast<std::size_t>(player.entity_index)];
+        if (track.team == enemyTeam && track.seen && !track.heard && time - track.seenTime <= WallbangSeconds) {
+            continue;
+        }
+
+        const Vec3 feet = FeetPosition(player);
+        const bool isNear = Length(feet - FeetPosition(self)) < NearHitDistance;
+        hear(track, isNear ? feet : NamedPlace(world, feet), time);
+    }
+
     // Players hear where their teammates see enemies, or hear them fire, by
     // the name of the place and a moment late; bots that knew only what they
     // saw themselves ignored their teammates' fights and deaths.
     constexpr float CalloutSeconds = 0.5f;
-    const int enemyTeam = self.team == BB_TEAM_TERRORIST ? BB_TEAM_CT : BB_TEAM_TERRORIST;
     for (std::size_t index = 0; callouts != nullptr && index < callouts->size(); index++) {
-        const Callout &callout = (*callouts)[index];
+        Callout callout = (*callouts)[index];
         if (callout.entity <= 0 || callout.entity >= TrackCount
             || visibleNow[static_cast<std::size_t>(callout.entity)]
             || deadNow[static_cast<std::size_t>(callout.entity)]) {
+            continue;
+        }
+
+        // Nobody tells a bot of an enemy before its own eyes that it has yet to
+        // notice, but it hears that one fire.
+        if ((m_pending & EntityBit(callout.entity)) != 0 && !KeepHeard(callout)) {
             continue;
         }
 
@@ -1160,21 +1299,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             continue;
         }
 
-        if (track.team != enemyTeam) {
-            track = Track {};
-            track.team = enemyTeam;
-        }
-
-        const int calloutArea = hasMap ? world.AreaFor(callout.position) : -1;
-        const Vec3 place = calloutArea >= 0
-            ? world.Navigation().Areas()[static_cast<std::size_t>(calloutArea)].center
-            : callout.position;
-        track.seen = true;
-        track.heard = true;
-        track.seenTime = heard;
-        track.origin = place + Vec3(0.0f, 0.0f, StandingHalfHeight);
-        track.velocity = Vec3();
-        track.ducking = false;
+        hear(track, NamedPlace(world, callout.position), heard);
     }
 
     // Enemies seen recently but not visible now stay where they were seen.
@@ -1320,7 +1445,7 @@ bool Observer::Observe(const World &world, const bb_snapshot &snapshot, const Ac
             out.Put(Clamp(pitchError / FineAimDegrees, 1.0f));
             out.Put(std::min(Length(place.point - eye) / DistanceScale, MaxDistanceFeature));
             out.Put(Clamp((place.point.z - eye.z) / VerticalProbe, MaxVerticalFeature));
-            out.PutFlag(!blind && SightLine(world, eye, place.point));
+            out.PutFlag(!blind && SightLine(world, eye, place.point, m_throughSmoke));
         }
     } else {
         out.Skip(ThreatFeatures);

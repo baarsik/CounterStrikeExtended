@@ -41,6 +41,10 @@ the bar shows, how server overrides resolve each side, clock formatting and the
 bomb clock's sources. `server_hud` checks the `CseHud` message encoding and the
 AMXX module's per-player HUD state, batching and bomb handling.
 
+`bot_settings` checks which bot type, number and level the New Game dialog shows,
+what it saves and which settings Start sends, and in what order. `new_game` checks the
+same through the actual dialog and its controls on macOS.
+
 For a pure component, from the repository root:
 
 ```sh
@@ -64,7 +68,7 @@ window and network probes are separate authorized actions, not implied by a buil
 | HLTV decompression | [bzip2 selector rejection and round trips](hltv_bzip2/README.md) |
 | Audio and voice | [sound](sound/), [WAV loading](wav_loading/README.md), [sound mixing](sound_mixing/README.md), [spoken sentences](spoken_sentences/README.md), [sequence files](sequence_parsing/README.md), [WAD loading](wad_loading/README.md), [A3D module/device ABI](a3d_module/README.md), [selected output/coexistence](a3d_live/README.md), [capture](voice_capture/README.md), [mixer](voice_mixer/README.md), [voice and the view entity](voice_view_entity/README.md), [caller wiring](voice_capture_wiring/README.md) |
 | Steam and browser | [Steam](steam/), [service lifetime](steam_service/), [server](steam_server/README.md), [CEF](cef_host/README.md) |
-| Bots | [bot brain interface and demo reading](botbrain/README.md) |
+| Bots | [bot brain interface and demo reading](botbrain/README.md), [New Game bot settings](bot_settings/), [New Game bot layout](zbot_layout/README.md), [New Game dialog](new_game/README.md) |
 | Key bindings | [button commands of a binding](key_bindings/README.md) |
 | Networked movement | [smoothed player interpolation](entity_interpolation/README.md), [client clock](client_clock/README.md) |
 | Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [CS client messages](cs_client_messages/README.md), [VGUI1 Debug](vgui1_debug/README.md) |

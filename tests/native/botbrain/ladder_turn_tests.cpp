@@ -70,6 +70,7 @@ struct Member {
     Route route;
     RouteInput input;
     RouteOutput output;
+    ClimberView view;
     std::vector<bb_route_event> events;
 
     Vec3 Feet() const {
@@ -178,6 +179,8 @@ public:
         input.movement = params;
         input.flags = member.flags;
         input.eye = member.state.origin;
+        input.pitch = member.view.pitch;
+        input.yaw = member.view.yaw;
         input.entity = member.entity;
         input.team = member.team;
         member.route.Update(graph, input, member.output, &map, &live);
@@ -220,8 +223,15 @@ public:
             }
 
             keys.duck = output.duck;
-            member.onLadder = ClimbStep(map, m_boxes, output.aims ? output.pitch : 0.0f, keys, params.frameSeconds,
-                member.state, TraceMask::Movement);
+            member.view.Follow(output, params.frameSeconds);
+            if (!output.aims) {
+                // It looks where it goes.
+                member.view.pitch = 0.0f;
+                member.view.yaw = keys.yaw;
+            }
+
+            member.onLadder =
+                ClimbStep(map, m_boxes, member.view, keys, params.frameSeconds, member.state, TraceMask::Movement);
             if (!member.onLadder) {
                 PlayerMover(map, params, TraceMask::Movement).Step(member.state, keys);
             }
@@ -327,7 +337,10 @@ private:
             member.state = moved;
             member.state.origin = before.origin + slide(moved.origin - before.origin);
             member.state.velocity = slide(moved.velocity);
-            if (!Bumps(member, before)) {
+            // Not into a corner that the whole move went round.
+            const Vec3 &place = member.state.origin;
+            const Hull hull = member.state.ducked ? Hull::Ducking : Hull::Standing;
+            if (!Bumps(member, before) && !map.Trace(place, place, hull, TraceMask::Movement).startSolid) {
                 return;
             }
         }
@@ -920,6 +933,54 @@ Member &ClimbTo(Crowd &crowd, float height) {
     return bot;
 }
 
+// In nine of ten climbs people never turned up or down faster than this on a ladder,
+// and to the sides faster than 731 degrees a second.
+constexpr float MostPitchRate = 354.0f;
+constexpr float MostYawRate = 600.0f;
+
+// A bot that has to turn back on a ladder goes on looking the way it looked, up at the
+// ladder or down away from it, and level at the end: it presses back.
+void TestLooksOnTurningBack() {
+    constexpr float MostClimbSeconds = 4.0f;
+    // It waits for one that is in its way for 2 s first.
+    constexpr float MostSeconds = 6.0f;
+    constexpr float Middle = Top * 0.5f;
+    constexpr float Apart = 80.0f;
+    constexpr float Slack = 1.0f;
+    constexpr float MostTurn = 45.0f;
+    constexpr float FullTurn = 360.0f;
+    for (const bool up : { true, false }) {
+        Crowd crowd;
+        Member &bot = up ? crowd.AddBot(1, Vec3(100.0f, 0.0f, 0.0f), Vec3(300.0f, 0.0f, Top))
+                         : crowd.AddBot(1, Vec3(280.0f, 0.0f, Top), Vec3(100.0f, 0.0f, 0.0f));
+        const float end = crowd.time + MostClimbSeconds;
+        while (crowd.time < end && !(bot.Hangs() && (bot.Feet().z >= Middle) == up)) {
+            crowd.Frame();
+        }
+
+        CHECK(bot.Hangs());
+        crowd.AddClimber(9, bot.Feet().z + (up ? Apart : -Apart));
+        // How far it looked the other way, up or down, and turned to a side.
+        float other = 0.0f;
+        float turned = 0.0f;
+        const float yaw = bot.view.yaw;
+        const float met = crowd.time;
+        while (crowd.time < met + MostSeconds && bot.events.empty()) {
+            crowd.Frame();
+            if (bot.Hangs()) {
+                other = std::max(other, up ? bot.view.pitch : -bot.view.pitch);
+                turned = std::max(turned, std::fabs(std::remainder(bot.view.yaw - yaw, FullTurn)));
+            }
+        }
+
+        CHECK(bot.events.size() == 1 && bot.Count(BB_ROUTE_EVENT_FAILED, BB_ROUTE_CAUSE_TURNED_BACK) == 1);
+        CHECK(other <= Slack);
+        CHECK(turned <= MostTurn);
+        CHECK(bot.view.fastestPitch > 0.0f && bot.view.fastestPitch <= MostPitchRate);
+        CHECK(bot.view.fastestYaw <= MostYawRate);
+    }
+}
+
 // A person gets on against a bot half way up: it makes way at once. One that
 // stops above it is waited for a while.
 void TestMeetsPerson() {
@@ -1021,8 +1082,12 @@ void TestPersonAboveFloor() {
     constexpr float LadderTop = 200.0f;
     std::vector<TestBrush> brushes = LadderThroughFloor();
     brushes[0].hi[2] = LadderTop;
+    // The person leaves 4 units above the floor, less than a climber takes in longer
+    // frames, and one that would run into somebody does not move at all.
+    constexpr float ShortFrame = 0.01f;
     for (const float above : { 76.0f, 60.0f }) {
         Crowd crowd({ Platform }, brushes);
+        crowd.params.frameSeconds = ShortFrame;
         Member &bot = crowd.AddBot(1, Vec3(100.0f, 0.0f, 0.0f), Vec3(170.0f, -150.0f, HalfWay));
         while (crowd.time < StartTime + MostSeconds && !bot.Hangs()) {
             crowd.Frame();
@@ -1259,6 +1324,9 @@ void TestHeldFromBothSides() {
 
         CHECK(bot.events.size() == 1 && bot.Count(BB_ROUTE_EVENT_FAILED, BB_ROUTE_CAUSE_JUMPED_OFF) == 1);
         CHECK(!bot.onLadder && bot.output.jump && bot.output.steering && bot.output.aims);
+        // Nor does its view turn faster then than people's on ladders.
+        CHECK(bot.view.fastestPitch > 0.0f && bot.view.fastestPitch <= MostPitchRate);
+        CHECK(bot.view.fastestYaw <= MostYawRate);
         crowd.Run(1.0f);
         CHECK(bot.state.onGround && bot.Feet().z < 1.0f && bot.Feet().x < ClimberX - 40.0f);
         CHECK(crowd.live.ladders.All().empty());
@@ -1784,6 +1852,7 @@ int main() {
     TestWaitEnds();
     TestTwoCampedLadders();
     TestOtherWay();
+    TestLooksOnTurningBack();
     TestMeetsPerson();
     TestBusyHalfWay();
     TestPersonAboveFloor();

@@ -119,6 +119,40 @@ bool Check(vgui2::Panel& page, std::ofstream& report) {
     }
     return fit;
 }
+
+bool Overlap(vgui2::Panel& first, vgui2::Panel& second) {
+    int firstX = 0;
+    int firstY = 0;
+    first.GetPos(firstX, firstY);
+    int secondX = 0;
+    int secondY = 0;
+    second.GetPos(secondX, secondY);
+    return firstX < secondX + second.GetWide() && secondX < firstX + first.GetWide()
+        && firstY < secondY + second.GetTall() && secondY < firstY + first.GetTall();
+}
+
+// The bot type row stands between the number and the difficulty and must leave both free.
+void CheckBotTypeRow(vgui2::Panel& page) {
+    vgui2::Panel* combo = page.FindChildByName("BotTypeCombo", false);
+    vgui2::Panel* label = page.FindChildByName("BotTypeLabel", false);
+    vgui2::Panel* quota = page.FindChildByName("BotQuotaCombo", false);
+    vgui2::Panel* difficulty = page.FindChildByName("BotDifficultyLabel", false);
+    Require(combo && label && quota && difficulty, "actual bot type row");
+    for (int index = 0; index < page.GetChildCount(); ++index) {
+        vgui2::Panel* other = page.GetChild(index);
+        for (vgui2::Panel* control : {combo, label}) {
+            Require(other == control || !Overlap(*control, *other), "the bot type row overlaps another control");
+        }
+    }
+    int x = 0;
+    int quotaY = 0;
+    int typeY = 0;
+    int difficultyY = 0;
+    quota->GetPos(x, quotaY);
+    combo->GetPos(x, typeY);
+    difficulty->GetPos(x, difficultyY);
+    Require(quotaY < typeY && typeY < difficultyY, "bot type between number and difficulty");
+}
 }
 
 int main(int argc, char** argv) {
@@ -148,9 +182,11 @@ int main(int argc, char** argv) {
         Require(vgui2::VGuiControls_Init("ZBOT_LAYOUT", factories, 4), "initialize actual controls");
         vgui2::surface()->SetLanguage(argv[8]);
         for (const char* path : {"resource/valve_%language%.txt", "resource/gameui_%language%.txt",
-                                "resource/cstrike_%language%.txt", "resource/vgui_%language%.txt"}) {
+                                "resource/cstrike_%language%.txt", "resource/vgui_%language%.txt",
+                                "resource/cse_%language%.txt"}) {
             Require(vgui2::localize()->AddFile(fs, path), "load actual localized labels");
         }
+        Require(vgui2::localize()->Find("#CSE_Bot_Type") != nullptr, "translated bot type label");
         const auto scheme = vgui2::scheme()->LoadSchemeFromFile("resource/TrackerScheme.res", "Tracker");
         Require(scheme != 0, "actual game UI scheme");
         vgui2::ivgui()->Start();
@@ -179,6 +215,11 @@ int main(int argc, char** argv) {
         team->ActivateItem(0);
         chatter->AddItem("#Cstrike_Bot_Chatter_Normal", nullptr);
         chatter->ActivateItem(0);
+        auto* type = dynamic_cast<vgui2::ComboBox*>(server->FindChildByName("BotTypeCombo", false));
+        Require(type != nullptr, "actual bot type dropdown");
+        type->AddItem("ZBot", nullptr);
+        type->AddItem("bbot", nullptr);
+        type->ActivateItem(0);
         const std::filesystem::path output = argv[7];
         std::filesystem::create_directories(output);
         std::ofstream report(output / "fit.tsv");
@@ -187,6 +228,9 @@ int main(int argc, char** argv) {
             static_cast<vgui2::Panel*>(page)->SetVisible(true);
             Settle(*root);
             fit = Check(*page, report) && fit;
+            if (page == server) {
+                CheckBotTypeRow(*page);
+            }
             Capture(*root, output / (std::string(page->GetName()) + ".bmp"));
             static_cast<vgui2::Panel*>(page)->SetVisible(false);
         }

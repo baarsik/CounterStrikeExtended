@@ -142,6 +142,9 @@ void TestBotLifetime() {
     bb_bot_desc undefinedOnset = desc;
     undefinedOnset.onset = std::numeric_limits<float>::quiet_NaN();
     CHECK(bb_bot_create(world, &undefinedOnset, &bot) == BB_INVALID_ARGUMENT);
+    bb_bot_desc unknownOdds = desc;
+    unknownOdds.odds_off = BB_ODDS_ALL + 1;
+    CHECK(bb_bot_create(world, &unknownOdds, &bot) == BB_INVALID_ARGUMENT);
     CHECK(bot == nullptr);
 
     CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
@@ -255,6 +258,18 @@ bb_world *CreateWorld(const std::vector<std::uint8_t> &map) {
     bb_world *world = nullptr;
     CHECK(bb_world_create(&desc, &world) == BB_OK);
     return world;
+}
+
+// Whether a map could be used once it has a navigation mesh.
+void TestMapCheck() {
+    const std::vector<std::uint8_t> map = BoxMap();
+    const std::uint32_t size = static_cast<std::uint32_t>(map.size());
+    CHECK(bb_map_check(map.data(), size) == BB_OK);
+    CHECK(bb_map_check(map.data(), size / 2) == BB_INVALID_MAP_DATA);
+    const std::uint8_t garbage[] = { 1, 2, 3, 4 };
+    CHECK(bb_map_check(garbage, sizeof(garbage)) == BB_INVALID_MAP_DATA);
+    CHECK(bb_map_check(map.data(), 0) == BB_INVALID_MAP_DATA);
+    CHECK(bb_map_check(nullptr, size) == BB_INVALID_ARGUMENT);
 }
 
 void TestWorldMapCrc() {
@@ -1315,6 +1330,7 @@ int main() {
     TestBotLifetime();
     TestPassThrough();
     TestRejectedInput();
+    TestMapCheck();
     TestWorldMapCrc();
     TestRouteMoveNames();
     TestRouteOverInterface();

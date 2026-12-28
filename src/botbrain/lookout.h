@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "botbrain/botbrain.h"
@@ -25,6 +26,9 @@ struct LookoutInput {
     std::size_t next = 0;
     std::vector<Vec3> teammateEyes;
     std::vector<Callout> callouts;
+    // Enemies the bot has in sight and has not noticed, bit entity - 1: of them
+    // only where they were heard counts, in the middle of the area there.
+    std::uint32_t pending = 0;
 };
 
 // Where a bot checks for enemies while none is in sight. Players moving
@@ -57,6 +61,11 @@ struct ThreatWatchInput {
     // Places farther than this off the crosshair are not watched.
     float maxDegrees = 180.0f;
 };
+
+// Whether an enemy of team's could be standing with its head at head, seconds
+// after the round's fighting started, having run there from its spawn. True
+// where that cannot be told: before the start, or without a spawn or a way.
+bool EnemyCanHaveReached(const World &world, int team, const Vec3 &head, float seconds);
 
 // The threat place of the bot's area to watch, as players do: the one
 // nearest its crosshair, a place in its line of sight counting as nearer,

@@ -131,7 +131,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | ReGameDLL as the Counter-Strike game DLL | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
 | Delta table with exact weapon attack timers, for fewer mispredicted shots | Server | Always | [Server backend](docs/building.md#counter-strike-server-backend) |
 | ZBot with bot profiles, chatter and navigation, without Condition Zero content | Server | Built in | `bot_*`, create-server bot page |
-| Learned bot brain that moves, aims and fights like players while ZBot keeps game decisions | Server | Off | `bot_brain 2`, [Bot brain](docs/bot-brain.md) |
+| Learned bot, bbot, that moves, aims and fights like players while ZBot keeps game decisions, at four difficulties | Server | Off | "Bot type" in New Game, `bot_type bbot`, [Bot brain](docs/bot-brain.md#zbot-or-bbot) |
 
 ### Experimental
 
@@ -368,7 +368,10 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 
 | Cvar | Default | Description |
 | --- | --- | --- |
-| `bot_brain` | `0` | Bot control: `0` ZBot only, `1` pass-through policy, `2` learned policy. |
+| `bot_type` | `zbot` | Which bot plays: `zbot` or `bbot`, the learned bot. It changes at the next round. See [ZBot or bbot](docs/bot-brain.md#zbot-or-bbot). |
+| `bbot_skill_easy`, `bbot_skill_normal`, `bbot_skill_hard`, `bbot_skill_expert` | *(built in)* | How good bbots are at each `bot_difficulty`. See [Skill](docs/bot-brain.md#skill). |
+| `bot_difficulty_t` | *(empty)* | Separate difficulty for terrorist bbots, for matches of two levels. |
+| `bot_brain` | `0` | Who controls the bots of `bot_type zbot`: `0` ZBot only, `1` pass-through policy, `2` learned policy. |
 | `bot_brain_model` | `botbrain/policy.bbmodel` | Policy model, relative to the game directory. |
 | `bot_brain_model_t` | *(empty)* | Separate model for terrorist bots, for policy-versus-policy matches. |
 | `bot_brain_team` | `1` | Let the team coordinator model lead learned bots; `0` leaves team play to ZBot. |
@@ -379,13 +382,26 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_nav_ride` | `0` | With `1` learned bots take lifts that a button beside them works, as on cs_siege. Off, as this has not been proven on a map as it is: in 47 rounds on cs_siege no bot had a use for the lift, and only on altered copies of it did bots ride (23 of 23 rides landed). With `0` they only keep from under lifts. |
 | `bot_brain_nav_ways` | `1` | Learned bots take the jumps and drops that people were seen to make on the map (`maps/<map>.bbways`, shipped for de_dust2 and de_nuke) where that is quicker. `0` turns this off. See [Learned ways](docs/bot-brain.md#learned-ways). |
 | `bot_brain_nav_log` | `0` | Print how learned bots fare on their routes: `1` failed moves, blocked and missing ways, stuck bots and why they stay, crushed ones and each round's counts, also of what smoke and flashes hid, `2` also every move that landed. See [Looking at it](docs/bot-brain.md#looking-at-it). |
-| `bot_brain_lookout` | `1` | Have bots that have seen no enemy watch likely threat positions. |
+| `bot_brain_lookout` | `0` | Have bots that have seen no enemy and look at a wall turn to likely threat positions; the turns make their view twitch. |
 | `bot_brain_any_weapon` | `0` | Learned bots buy only the weapons the policy learned to fight with: AK-47, M4A1, AWP, Galil, FAMAS and the Desert Eagle. `1` lets them buy whatever ZBot does. See [Weapons](docs/bot-brain.md#weapons). |
 | `bot_brain_senses` | `1` | Smoke and flashes hide enemies from learned bots, as from people and ZBot. With `0` they see through both. See [What a bot sees](docs/bot-brain.md#what-a-bot-sees). |
 | `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
-| `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
+| `bot_brain_onset` | `1` | Scales how often a still bot starts to turn or move when no enemy is visible. Policies from before the shipped one need `0.6`. |
+| `bot_brain_odds_off` | `15` | Rules on learned bots' odds to leave out, as a sum. Policies from before the shipped one need `0`. See [what bbot is made of](docs/bot-brain.md#what-bbot-is-made-of). |
+| `bot_brain_looks` | `2` | Held looks: with `2` a direction that a bot keeps for a while turns its view when no enemy is about, with `1` it only makes turns away from it rarer, with `0` the policy turns the view. See [Looks](docs/bot-brain.md#looks). |
+| `bot_brain_looks_model` | `botbrain/looks.bbintent` | File of held looks, relative to the game directory. Without it bots play as with `bot_brain_looks 0`. |
+| `bot_brain_looks_rein` | `0.3` | With `bot_brain_looks 1`, the factor on the odds of turns that leave the look. |
+| `bot_brain_grenade_presence` | `1` | Learned bots throw ahead and smoke only where an enemy is likely at that time of the round (`maps/<map>.bbpresence`, shipped for de_dust2, de_inferno, de_nuke and de_train). `0` turns this off. |
+| `bot_brain_grenade_lead` | `1` | Learned bots plan a throw from where they will be when they let go. `0` plans it from where they stand. |
+| `bot_brain_grenade_places` | `0` | With `1` learned bots first try throws that people made from where they are (`maps/<map>.bbnadeplaces`, not shipped). |
+| `bot_brain_grenade_log` | `0` | Print what learned bots plan, throw and give up. See [Grenade log](docs/bot-brain.md#grenade-log). |
+| `bot_brain_hurry` | `0` | Run learned bots along their route in quiet parts of the map when their own keys do not. The rule takes and returns their keys so often that they seem to change their minds. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
 | `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
+| `bot_brain_place_costs` | `0` | While `bot_brain_rollout` records, also charge learned bots for being in a teammate's way (`1`), for going back to where they just were (`2`) or for both (`3`). See [Learning from play](docs/bot-brain.md#learning-from-play). |
+| `bot_brain_beside_cost` | `0.15` | What being in a teammate's way costs a second in a door or another narrow way, in kills; on open ground half. |
+| `bot_brain_sidestep` | `0` | With `1` learned bots step around a teammate in their way by rule. `0` leaves that to the policy where it moves the bot, as the shipped one learned. |
+| `bot_brain_play` | *(empty)* | Path prefix for recording what learned bots do as a spectator would see it, to compare them with people. |
 | `sv_enttools_enable` | `0` | Enable the entity tools for the server console, rcon and the listen-server host. See [Entity tools](docs/entity-tools.md). |
 | `sv_enttools_players` | `0` | Also let connected players run the entity tools. |
 | `sv_enttools_maxfire` | `5` | Most entities one `ent_fire` acts on when it selects by name or class; `0` or less does nothing. |
