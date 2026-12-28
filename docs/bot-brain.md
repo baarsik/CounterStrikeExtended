@@ -875,7 +875,7 @@ settings of [the baseline](#the-baseline). The detector's rows leave out de_trai
 | Seconds stuck a bot-minute | 2.85 ± 0.31 | 3.25 ± 0.18 |
 | Bombs planted a round | 0.339 ± 0.048 | 0.413 ± 0.046 |
 
-It turns more like people and is stuck less. It shoots later and plants fewer bombs, mostly on de_nuke,
+At Expert it turns more like people and is stuck less. It shoots later and plants fewer bombs, mostly on de_nuke,
 and the detector's other two rows have not changed.
 
 **The old behaviour.** These settings, in `server.cfg` or `listenserver.cfg`, are those that learned bots had before.
@@ -897,7 +897,8 @@ bot_brain_grenade_lead 0
 
 A configuration that already names one of these settings keeps its value. The server cannot tell whether a policy
 wants the old settings or the new ones and says nothing about it: an older policy plays with the new ones too, but
-starts to turn and move far more often than people do. A file made for other inputs is refused, and the console says so.
+starts to turn and move far more often than people do. A policy file
+of another version is refused, no bbot joins, and the console says so.
 Without `looks.bbintent` bots play on and the policy turns their view; the console says that once a map. Without
 a map's `.bbpresence` grenades go by the other conditions alone.
 
@@ -1224,7 +1225,8 @@ The adapter keeps some of ZBot's judgement over the policy:
   the policy presses toward a teammate so near, and self-play learns nothing from
   overruled keys: `bot_brain_sidestep 0`, the default, leaves the rule out where the
   policy moves the bot. The shipped policy learned without it, and
-  [teaching bots to keep out of each other's way](#learning-from-play) needs that; `1` is for older policies. Where the route
+  [teaching bots to keep out of each other's way](#learning-from-play) needs that; `1` is for older policies.
+  Where the route
   walks the bot, the rule holds either way. With `bot_brain_nav_blocks 1` the
   adapter also tells the bot's route what each command pushes toward: where the
   bot hardly moves it traces its hull 16 units along its keys, and takes players
@@ -1462,7 +1464,8 @@ least well. At `0.4` they stood still too long. Changing it restarts every
 bot's brain.
 
 `bot_brain_odds_off` (default `15`, the first four) leaves out rules on a learned bot's odds, to see
-what one does or for a policy that learned to do without it, as the shipped one did. Older policies need `0`. It is the sum of:
+what one does or for a policy that learned to do without it, as the shipped one did. Older policies need `0`.
+It is the sum of:
 
 | Value | Rule left out |
 |---|---|
@@ -1632,9 +1635,9 @@ the cost does not define. Bots turned back 0.87 times a minute and professionals
 of what cost `2` would charge is what people do too, and one charge in eight met a bot that
 turned back near a teammate.
 
-No shipped policy was trained with either cost, so whether they help is unknown. `0.15` is a
-judgement, not a measurement. A run that changes the cost and `bot_brain_sidestep` together
-cannot tell which of them did it, and self-play alone moves these counts: compare with a run of
+The shipped policy comes from self-play with cost `1`, at `0.3` a second, and without the rule; what the
+cost alone did was not measured. `0.15` is a judgement, not a measurement. A run that changes the cost and
+`bot_brain_sidestep` together cannot tell which of them did it, and self-play alone moves these counts: compare with a run of
 as many iterations without them.
 
 With no enemy about, players flick to a new angle and stop, where bots
@@ -2557,7 +2560,7 @@ ZBot whether the bot fights or when it last saw one. How much this matters was n
 | `dlls/mp.dylib` | `1df2511ce0f892973268ff7206be3359fff7b972d06cc74ed7c7e85b6eb3882b` |
 | `botbrain/policy.bbmodel` | `c98d9877e15a4d291cd3d88c36c6583e6bdbf92d10ede61ce4311013583010e3` |
 | `botbrain/coordinator.bbteam` | `d2ebfcab70a8c36a29c7920404b230c7a8437a1ac4bccabcfcef179f1354cd68` |
-| Learned bots | the defaults of then: `bot_brain_onset 0.6`, `bot_brain_odds_off 0`, `bot_brain_sidestep 1`; no looks, presence or lead |
+| Learned bots | the defaults of then: `bot_brain_onset 0.6`, `bot_brain_lookout 1`, all rules on, no looks, and grenades without presence or lead |
 | `game_init.cfg` | `1bae5777593f0f3d540c184e6ed57b41ad5b39a0fc275ef461b832a0d504f98e` |
 | `BotProfile.db` | `b1ee270d717d7bef6b2cd53e851cf1b558cd2ecdde89a4e45267481183673fba` |
 | `maps/cs_italy.nav` | `fb0ef236abccb9440b57df0efe1fe3b334f4ebc7411d2304c4c3251f3c77ce83` |
@@ -2693,7 +2696,12 @@ the kills over all maps:
 | Normal against Hard | 41.8 ± 2.0 % | 39.2 ± 3.0 % | 44.4 ± 2.6 % | 44.6 ± 4.6 % | 39.8 ± 3.4 % | 40.7 ± 4.5 % | 41.7 ± 3.3 % |
 | Hard against Expert | 39.6 ± 2.1 % | 37.8 ± 3.2 % | 41.3 ± 2.9 % | 39.5 ± 2.5 % | 43.3 ± 3.5 % | 41.3 ± 3.7 % | 33.7 ± 6.6 % |
 
-A single map has too few games to be judged. The games are in `final/easy-normal-t` and `-ct`,
+These are the games of the first bbot. With [the one that comes with the game](#what-bbot-is-made-of) one game a side
+on each map, 8 a pair, gave the lower level 37.1 per cent of the kills for Easy against Normal, 40.0 for Normal against
+Hard and 39.7 for Hard against Expert, each to within about 4.5. So the levels still stand in the same order, about as
+far apart. While looks steer the view, `preaim` does nothing, and the levels differ by `reaction` and `settle`.
+
+A single map has too few games to be judged. The games of the table are in `final/easy-normal-t` and `-ct`,
 `final/normal-hard-t` and `-ct`, and `final/hard-expert-t` and `-ct` in
 `~/BotBrainData/measure`.
 
