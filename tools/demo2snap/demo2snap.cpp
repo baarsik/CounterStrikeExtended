@@ -16,6 +16,7 @@
 #include "demo/grenade_set.h"
 #include "demo/map_files.h"
 #include "demo/nade_places_builder.h"
+#include "demo/output_check.h"
 #include "demo/play_set.h"
 #include "demo/presence_builder.h"
 #include "demo/replay.h"
@@ -65,6 +66,26 @@ void PrintUsage() {
         "         made from the same demo, those after --public of players on public servers)\n");
 }
 
+// Whether a command may write its output, which is none of the files it reads;
+// says so if not. Ask before anything is written.
+bool MayWrite(const char *outputPath, const std::vector<std::string> &inputs) {
+    std::string error;
+    if (CheckOutputs({ outputPath }, inputs, error)) {
+        return true;
+    }
+
+    std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+    return false;
+}
+
+// As above, for a command that reads recordings and the files of their map.
+bool MayWrite(const char *outputPath, std::vector<std::string> inputs, const char *mapsDirectory,
+    const std::string &mapName, bool withThreats) {
+    const std::vector<std::string> mapFiles = MapFilePaths(mapsDirectory, mapName, withThreats);
+    inputs.insert(inputs.end(), mapFiles.begin(), mapFiles.end());
+    return MayWrite(outputPath, inputs);
+}
+
 int Train(const char *snapshotPath, const char *mapsDirectory, const char *outputPath, float interpSeconds) {
     std::string error;
     SnapshotReader reader;
@@ -74,6 +95,11 @@ int Train(const char *snapshotPath, const char *mapsDirectory, const char *outpu
     }
 
     const std::string &mapName = reader.Header().mapName;
+    constexpr bool WithThreats = true;
+    if (!MayWrite(outputPath, { snapshotPath }, mapsDirectory, mapName, WithThreats)) {
+        return ExitFailure;
+    }
+
     cse::botbrain::World world(mapName);
     if (!LoadWorld(mapsDirectory, reader.Header().mapCrc, world, error)) {
         std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
@@ -109,6 +135,11 @@ int Play(const char *snapshotPath, const char *mapsDirectory, const char *output
     }
 
     const std::string &mapName = reader.Header().mapName;
+    constexpr bool WithThreats = true;
+    if (!MayWrite(outputPath, { snapshotPath }, mapsDirectory, mapName, WithThreats)) {
+        return ExitFailure;
+    }
+
     cse::botbrain::World world(mapName);
     if (!LoadWorld(mapsDirectory, reader.Header().mapCrc, world, error)) {
         std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
@@ -167,6 +198,11 @@ int Team(const char *snapshotPath, const char *mapsDirectory, const char *output
     }
 
     const std::string &mapName = reader.Header().mapName;
+    constexpr bool WithThreats = true;
+    if (!MayWrite(outputPath, { snapshotPath }, mapsDirectory, mapName, WithThreats)) {
+        return ExitFailure;
+    }
+
     cse::botbrain::World world(mapName);
     if (!LoadWorld(mapsDirectory, reader.Header().mapCrc, world, error)) {
         std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
@@ -232,17 +268,28 @@ int WriteTable(const char *outputPath, const std::vector<std::uint8_t> &bytes) {
     return ExitSuccess;
 }
 
-// Calls add with a reader of each recording of the first one's map, every step
-// paths, and its place among the paths; files that cannot be read or are of
-// another map are named and skipped. False when the map cannot be loaded.
+// Loads the first recording's map and calls add with a reader of each recording
+// of it, every step paths, and its place among the paths; files that cannot be
+// read or are of another map are named and skipped. False when the map cannot be
+// loaded, or when the output is one of the files read.
 template <typename Add>
-bool ReadRecordings(cse::botbrain::World &world, const char *mapsDirectory, char **paths, int count, int step,
-    Add add) {
+bool ReadRecordings(cse::botbrain::World &world, const char *mapsDirectory, const char *outputPath, char **paths,
+    int count, int step, Add add) {
     std::string error;
     // Every table this reads for is one of its own; none needs the threats.
     constexpr bool WithThreats = false;
     SnapshotReader first;
-    if (!first.Open(paths[0], error) || !LoadWorld(mapsDirectory, first.Header().mapCrc, world, error, WithThreats)) {
+    if (!first.Open(paths[0], error)) {
+        std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
+        return false;
+    }
+
+    const std::vector<std::string> inputs(paths, paths + count);
+    if (!MayWrite(outputPath, inputs, mapsDirectory, first.Header().mapName, WithThreats)) {
+        return false;
+    }
+
+    if (!LoadWorld(mapsDirectory, first.Header().mapCrc, world, error, WithThreats)) {
         std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
         return false;
     }
@@ -278,7 +325,7 @@ int Presence(const char *mapsDirectory, const char *outputPath, char **snapshotP
 
         return builder->Add(reader, error);
     };
-    if (!ReadRecordings(world, mapsDirectory, snapshotPaths, count, 1, add)) {
+    if (!ReadRecordings(world, mapsDirectory, outputPath, snapshotPaths, count, 1, add)) {
         return ExitFailure;
     }
 
@@ -309,7 +356,7 @@ int Places(const char *mapsDirectory, const char *outputPath, char **paths, int 
         return ReadWholeFile(paths[index + 1], bytes, error) && ParseGrenades(bytes, grenades, error)
             && builder.Add(reader, grenades, index < professional, error);
     };
-    if (!ReadRecordings(world, mapsDirectory, paths, count, PairPaths, add)) {
+    if (!ReadRecordings(world, mapsDirectory, outputPath, paths, count, PairPaths, add)) {
         return ExitFailure;
     }
 
@@ -340,10 +387,15 @@ int Threats(const char *mapsDirectory, const char *outputPath, char **snapshotPa
         return ExitFailure;
     }
 
-    cse::botbrain::World world(first.Header().mapName);
     // The map's threat file is about to be replaced, and may not fit a newer
     // map or navigation file.
     constexpr bool WithThreats = false;
+    const std::vector<std::string> inputs(snapshotPaths, snapshotPaths + count);
+    if (!MayWrite(outputPath, inputs, mapsDirectory, first.Header().mapName, WithThreats)) {
+        return ExitFailure;
+    }
+
+    cse::botbrain::World world(first.Header().mapName);
     if (!LoadWorld(mapsDirectory, first.Header().mapCrc, world, error, WithThreats)) {
         std::fprintf(stderr, "demo2snap: %s\n", error.c_str());
         return ExitFailure;
@@ -403,6 +455,10 @@ int Threats(const char *mapsDirectory, const char *outputPath, char **snapshotPa
 }
 
 int Convert(const char *demoPath, const char *outputPath) {
+    if (!MayWrite(outputPath, { demoPath })) {
+        return ExitFailure;
+    }
+
     std::string error;
     DemoReader reader;
     if (!reader.Open(demoPath, error)) {
@@ -427,6 +483,10 @@ int Convert(const char *demoPath, const char *outputPath) {
 }
 
 int Grenades(const char *demoPath, const char *outputPath) {
+    if (!MayWrite(outputPath, { demoPath })) {
+        return ExitFailure;
+    }
+
     std::string error;
     DemoReader reader;
     GrenadeFile grenades;

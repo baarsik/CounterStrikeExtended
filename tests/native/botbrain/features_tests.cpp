@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "demo/replay.h"
@@ -5977,6 +5979,137 @@ void TestReplay(const std::string &directory) {
     }
 }
 
+// A replay whose output or rollout is a file it reads, or the other output, is
+// refused before it touches anything.
+void TestReplayKeepsInputs(const std::string &parent) {
+    namespace fs = std::filesystem;
+    const std::string directory = parent + "/features_replay_inputs";
+    std::error_code failure;
+    fs::remove_all(directory, failure);
+    fs::create_directories(directory + "/maps", failure);
+    const std::string mapBase = directory + "/maps/room";
+    ReplayInput input;
+    input.modelPath = directory + "/policy.bbmodel";
+    input.snapshotPath = directory + "/match.bbsnap";
+    input.mapsDirectory = directory + "/maps";
+    const std::string teamPath = directory + "/coordinator.bbteam";
+    const std::string looksPath = directory + "/looks.bbintent";
+    const std::string textPath = directory + "/result.txt";
+    const std::string rolloutPath = directory + "/result.bbroll";
+    World room("room");
+    CHECK(LoadRoom(room));
+    const std::vector<std::uint8_t> bsp = RoomMap(NodeLinks::Tree, RoomEntities);
+    const std::vector<ThreatCell> cells(TestAreas.size() * ThreatTeams);
+    const IntentTurnLaw law(static_cast<std::size_t>(LookTurnBinCount) + 2, 0.1f);
+    const IntentNetwork still = ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f));
+    std::string error;
+    CHECK(WriteFile(mapBase + ".bsp", bsp));
+    CHECK(WriteFile(mapBase + ".nav", NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()))));
+    CHECK(WriteFile(mapBase + ".bbthreat", ThreatMap::Serialize(room.MapCrc(), 1, cells)));
+    CHECK(WriteFile(input.modelPath, ConstantModel()));
+    CHECK(WriteFile(teamPath, TeamModelFile()));
+    CHECK(WriteFile(looksPath, IntentFile(law, still, still)));
+    CHECK(WriteReplayRecording(input.snapshotPath, room.MapCrc(), 0.0f, error));
+
+    const std::vector<std::string> files = { input.modelPath, input.snapshotPath, teamPath, looksPath,
+        mapBase + ".bsp", mapBase + ".nav", mapBase + ".bbthreat" };
+    std::vector<std::vector<std::uint8_t>> contents;
+    for (const std::string &path : files) {
+        contents.push_back(ReadFile(path));
+        CHECK(!contents.back().empty());
+    }
+
+    // What an earlier replay wrote stays too: this one never started.
+    const std::vector<std::uint8_t> earlier(8, 1);
+    const auto refused = [&](const std::string &output, const std::string &rollout) {
+        CHECK(WriteFile(textPath, earlier));
+        CHECK(WriteFile(rolloutPath, earlier));
+        input.rolloutPath = rollout;
+        ReplayStats stats;
+        error.clear();
+        const bool untouched = !ReplayRecording(input, output, stats, error) && !error.empty() && stats.frames == 0
+            && ReadFile(textPath) == earlier && ReadFile(rolloutPath) == earlier;
+        bool kept = true;
+        for (std::size_t index = 0; index < files.size(); index++) {
+            if (ReadFile(files[index]) != contents[index]) {
+                std::fprintf(stderr, "features_tests.cpp: output %s, rollout %s: %s is lost\n", output.c_str(),
+                    rollout.c_str(), files[index].c_str());
+                kept = false;
+                // For the cases after this one; a link may stand in its place.
+                std::error_code ignored;
+                fs::remove(files[index], ignored);
+                CHECK(WriteFile(files[index], contents[index]));
+            }
+        }
+
+        return untouched && kept;
+    };
+    for (const std::string &path : files) {
+        CHECK(refused(path, ""));
+        CHECK(refused(path, rolloutPath));
+        CHECK(refused(textPath, path));
+        const std::size_t slash = path.find_last_of('/');
+        const std::string spelled = path.substr(0, slash) + "/." + path.substr(slash);
+        CHECK(refused(spelled, ""));
+        CHECK(refused(textPath, fs::absolute(spelled, failure).string()));
+
+        const std::string hard = directory + "/hard";
+        fs::create_hard_link(path, hard, failure);
+        CHECK(!failure);
+        CHECK(refused(hard, ""));
+        CHECK(refused(textPath, hard));
+        fs::remove(hard, failure);
+        const std::string soft = directory + "/soft";
+        fs::create_symlink(fs::absolute(path, failure), soft, failure);
+        // Windows lets not every account make them.
+        if (!failure) {
+            CHECK(refused(soft, ""));
+            CHECK(refused(textPath, soft));
+            fs::remove(soft, failure);
+        }
+    }
+
+    const std::string upperMap = directory + "/maps/ROOM.BSP";
+    if (fs::exists(upperMap, failure)) {
+        CHECK(refused(upperMap, ""));
+        CHECK(refused(textPath, upperMap));
+    }
+
+    CHECK(refused(textPath, textPath));
+    CHECK(refused(textPath, directory + "/./result.txt"));
+
+    // A map named by mistake is kept also when no recording can be read to tell which map it is of, or that it is
+    // read at all. The other output is an earlier replay's and goes.
+    const std::string snapshotPath = input.snapshotPath;
+    input.snapshotPath = directory + "/missing.bbsnap";
+    ReplayStats stats;
+    for (const char *extension : { ".bsp", ".nav", ".bbthreat" }) {
+        const std::vector<std::uint8_t> before = ReadFile(mapBase + extension);
+        CHECK(WriteFile(rolloutPath, earlier));
+        input.rolloutPath = rolloutPath;
+        CHECK(!ReplayRecording(input, mapBase + extension, stats, error) && !error.empty());
+        CHECK(!before.empty() && ReadFile(mapBase + extension) == before);
+        CHECK(!fs::exists(rolloutPath, failure));
+        CHECK(WriteFile(mapBase + extension, before));
+    }
+
+    // An earlier replay's outputs still go when there is no such recording.
+    CHECK(WriteFile(textPath, earlier));
+    CHECK(WriteFile(rolloutPath, earlier));
+    CHECK(!ReplayRecording(input, textPath, stats, error) && !error.empty());
+    CHECK(!fs::exists(textPath, failure) && !fs::exists(rolloutPath, failure));
+
+    // Its own names, over those of an earlier replay, are fine.
+    input.snapshotPath = snapshotPath;
+    CHECK(WriteFile(textPath, earlier));
+    CHECK(WriteFile(rolloutPath, earlier));
+    CHECK(ReplayRecording(input, textPath, stats, error) && error.empty());
+    CHECK(stats.frames == ReplayFrames && stats.hasThreats && stats.hasLooks && stats.hasCoordinatorModel);
+    CHECK(ReadLines(textPath).size() == ReplayFrames);
+    CHECK(ReadFile(rolloutPath).size() == RolloutHeaderBytes + stats.decisions * RolloutRecordBytes);
+    fs::remove_all(directory, failure);
+}
+
 void TestCallouts() {
     World world("room");
     CHECK(LoadRoom(world));
@@ -7883,6 +8016,7 @@ int main(int argc, char **argv) {
     TestRotateKinds();
     TestTeam();
     TestReplay(directory);
+    TestReplayKeepsInputs(directory);
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d feature check(s) failed\n", g_failures);

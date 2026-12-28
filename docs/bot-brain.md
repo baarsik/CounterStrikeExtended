@@ -2851,6 +2851,9 @@ server, baselines, packet entities with their 64-frame delta history,
 clientdata, and the game's HUD messages. Any message it cannot follow stops the
 conversion with the frame and byte where the stream was lost.
 
+No command of the tool writes over a file it reads, however the two paths are
+spelled: it stops with a message before anything is written.
+
 One snapshot is written for every playback frame whose server message carried
 packet entities. Its contents:
 
