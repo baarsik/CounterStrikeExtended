@@ -1,6 +1,8 @@
 #include "replay.h"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
@@ -10,6 +12,7 @@
 #include "botbrain/botbrain.h"
 #include "features.h"
 #include "map_files.h"
+#include "output_check.h"
 #include "play_record.h"
 #include "rollout.h"
 #include "snapshot_file.h"
@@ -120,6 +123,14 @@ bool LoadLooks(const std::string &path, LooksHandle &looks, std::string &error) 
     return true;
 }
 
+std::string LooksPath(const ReplayInput &input) {
+    return Beside(input.modelPath, "looks.bbintent");
+}
+
+std::string TeamPath(const ReplayInput &input) {
+    return Beside(input.modelPath, "coordinator.bbteam");
+}
+
 // Everything a server keeps for a learned bot, but for the rules of the game.
 class Replayer {
 public:
@@ -163,14 +174,14 @@ private:
 bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header, ReplayStats &stats,
     std::string &error) {
     if (!LoadModel(input.modelPath, m_model, error) || !CreateWorld(input.mapsDirectory, header, m_world, error)
-        || !LoadLooks(Beside(input.modelPath, "looks.bbintent"), m_looks, error)) {
+        || !LoadLooks(LooksPath(input), m_looks, error)) {
         return false;
     }
 
     stats.hasLooks = m_looks != nullptr;
 
     stats.hasThreats = bb_world_has_threats(m_world.get()) != 0;
-    const std::string teamPath = Beside(input.modelPath, "coordinator.bbteam");
+    const std::string teamPath = TeamPath(input);
     std::vector<std::uint8_t> teamModel;
     std::string noTeamModel;
     stats.hasCoordinatorModel = ReadWholeFile(teamPath, teamModel, noTeamModel);
@@ -445,10 +456,10 @@ bool IsWholeRollout(const std::string &path, std::uint64_t decisions) {
     return size >= 0 && static_cast<std::uint64_t>(size) == RolloutHeaderBytes + decisions * RolloutRecordBytes;
 }
 
-bool WriteReplay(const ReplayInput &input, const std::string &outputPath, ReplayStats &stats, std::string &error) {
-    SnapshotReader reader;
+bool WriteReplay(const ReplayInput &input, SnapshotReader &reader, const std::string &outputPath, ReplayStats &stats,
+    std::string &error) {
     Replayer replayer;
-    if (!reader.Open(input.snapshotPath, error) || !replayer.Create(input, reader.Header(), stats, error)) {
+    if (!replayer.Create(input, reader.Header(), stats, error)) {
         return false;
     }
 
@@ -482,14 +493,50 @@ void RemoveOutputs(const ReplayInput &input, const std::string &outputPath) {
     }
 }
 
+// Whether a file is named as those of maps are.
+bool IsNamedAsMapFile(const std::string &path) {
+    const std::size_t dot = path.find_last_of('.');
+    std::string extension = dot == std::string::npos ? std::string() : path.substr(dot);
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat";
+}
+
+// As RemoveOutputs, when no recording tells which map's files are read: any map's
+// may be the one meant, and stays.
+void RemoveOutputsOfNoMap(const ReplayInput &input, const std::string &outputPath) {
+    for (const std::string &path : { outputPath, input.rolloutPath }) {
+        if (!path.empty() && !IsNamedAsMapFile(path)) {
+            std::remove(path.c_str());
+        }
+    }
+}
+
 } // namespace
 
 bool ReplayRecording(const ReplayInput &input, const std::string &outputPath, ReplayStats &stats, std::string &error) {
     stats = ReplayStats();
     error.clear();
+    // Before any output is touched: removing one that is an input would destroy it.
+    const std::vector<std::string> outputs = { outputPath, input.rolloutPath };
+    if (!CheckOutputs(outputs, { input.modelPath, input.snapshotPath, TeamPath(input), LooksPath(input) }, error)) {
+        return false;
+    }
+
+    SnapshotReader reader;
+    if (!reader.Open(input.snapshotPath, error)) {
+        RemoveOutputsOfNoMap(input, outputPath);
+        return false;
+    }
+
+    constexpr bool WithThreats = true;
+    if (!CheckOutputs(outputs, MapFilePaths(input.mapsDirectory, reader.Header().mapName, WithThreats), error)) {
+        return false;
+    }
+
     // Those of an earlier replay must not pass for this one's.
     RemoveOutputs(input, outputPath);
-    if (!WriteReplay(input, outputPath, stats, error)) {
+    if (!WriteReplay(input, reader, outputPath, stats, error)) {
         RemoveOutputs(input, outputPath);
         return false;
     }

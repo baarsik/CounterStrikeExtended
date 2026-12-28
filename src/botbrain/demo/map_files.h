@@ -26,6 +26,10 @@ struct MapFiles {
 bool ReadMapFiles(const std::string &mapsDirectory, const std::string &mapName, bool needsNav, MapFiles &files,
     std::string &error);
 
+// The files of a map that ReadMapFiles and LoadWorld may read, there or not: a
+// command must not write to them.
+std::vector<std::string> MapFilePaths(const std::string &mapsDirectory, const std::string &mapName, bool withThreats);
+
 // Loads the map a recording was made on from a maps directory holding
 // <map>.bsp, <map>.nav and optionally <map>.bbthreat, which is read only
 // withThreats. recordedCrc is the recording's map CRC, 0 when it has none.

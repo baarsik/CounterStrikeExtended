@@ -61,7 +61,9 @@ struct ReplayStats {
 // its command and of its lookout point. The bot's commands lead nowhere: the
 // next frame shows it where the recorder was and looked. The same input gives
 // the same file, so that two builds of the library whose files are equal play
-// alike. Without success there is no output file and no rollout.
+// alike. Without success there is no output file and no rollout, not even an
+// earlier replay's; but outputs that are one of the files read, or one file, are
+// refused with everything left as it was.
 bool ReplayRecording(const ReplayInput &input, const std::string &outputPath, ReplayStats &stats, std::string &error);
 
 } // namespace cse::botbrain::demo

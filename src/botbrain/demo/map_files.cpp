@@ -1,6 +1,7 @@
 #include "map_files.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 
@@ -8,6 +9,20 @@
 #include "world.h"
 
 namespace cse::botbrain::demo {
+
+namespace {
+
+// Where a map's files may be, without their extension, in the order tried.
+// Demos keep the map name as the server spelled it ("de_infernO"); map files are
+// usually lower case, which matters on case-sensitive systems.
+std::array<std::string, 2> MapFileBases(const std::string &mapsDirectory, const std::string &mapName) {
+    std::string lowerName = mapName;
+    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
+        [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
+    return { mapsDirectory + "/" + mapName, mapsDirectory + "/" + lowerName };
+}
+
+} // namespace
 
 bool ReadWholeFile(const std::string &path, std::vector<std::uint8_t> &bytes, std::string &error) {
     std::FILE *file = std::fopen(path.c_str(), "rb");
@@ -35,13 +50,8 @@ bool ReadWholeFile(const std::string &path, std::vector<std::uint8_t> &bytes, st
 
 bool ReadMapFiles(const std::string &mapsDirectory, const std::string &mapName, bool needsNav, MapFiles &files,
     std::string &error) {
-    // Demos keep the map name as the server spelled it ("de_infernO"); map
-    // files are usually lower case, which matters on case-sensitive systems.
-    std::string lowerName = mapName;
-    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
-        [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    for (const std::string &name : { mapName, lowerName }) {
-        files.base = mapsDirectory + "/" + name;
+    for (const std::string &base : MapFileBases(mapsDirectory, mapName)) {
+        files.base = base;
         if (!ReadWholeFile(files.base + ".bsp", files.bsp, error)) {
             continue;
         }
@@ -54,6 +64,19 @@ bool ReadMapFiles(const std::string &mapsDirectory, const std::string &mapName, 
     }
 
     return false;
+}
+
+std::vector<std::string> MapFilePaths(const std::string &mapsDirectory, const std::string &mapName, bool withThreats) {
+    std::vector<std::string> paths;
+    for (const std::string &base : MapFileBases(mapsDirectory, mapName)) {
+        paths.push_back(base + ".bsp");
+        paths.push_back(base + ".nav");
+        if (withThreats) {
+            paths.push_back(base + ".bbthreat");
+        }
+    }
+
+    return paths;
 }
 
 bool LoadWorld(const std::string &mapsDirectory, std::uint32_t recordedCrc, World &world, std::string &error,

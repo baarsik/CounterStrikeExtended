@@ -223,6 +223,11 @@ rules had to go by, and checks that the coordinator is heard though the recordin
 an enemy out, and that recording the rollout changes nothing. The synthetic map and navigation
 builders live in `map_fixture.h`.
 
+`features_tests` also asks for replays whose output or rollout is each file the replay
+reads, spelled otherwise and over links, or the other output: all are refused with every
+file left as it was. `output_check_tests` checks the comparison of paths behind that, for
+files that are there and that are not.
+
 `play_record_tests` walks a player through the synthetic room at 10 ms a command and checks the
 rows of its play record: how far apart they are, turns over the 180 degree seam and on a clock
 of their own while the server's jitters, and that a press of one command is in one row,
