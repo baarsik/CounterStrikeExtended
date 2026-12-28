@@ -64,6 +64,7 @@ void CL_ResetFrameStats( frame_t* frame );
 void CL_ProcessPacket( frame_t* frame );
 qboolean CL_CheckGameDirectory( char* gameDirectory );
 qboolean CL_IsPlayerIndex( int index );
+void CL_RegisterCustomization( resource_t* resource );
 
 // Observations and controls of the stand-ins in engine.cpp.
 namespace fixture {
@@ -83,6 +84,9 @@ extern std::vector<std::string> gameDirectories;
 extern std::map<std::string, std::vector<byte>> files;
 extern int directorBytes;
 extern int registrations;
+extern CRC32_t mapChecksum;
+// Files that an HTTP download holds in reserve.
+extern std::map<std::string, std::vector<byte>> reservedFiles;
 extern int packets;
 extern int movePlayer;
 extern int moveHull;

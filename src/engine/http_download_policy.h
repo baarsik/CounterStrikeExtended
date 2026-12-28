@@ -59,6 +59,10 @@ constexpr std::uint32_t kSaturatedAdvertisedSize = 0xFFFFFF;
 constexpr std::uint64_t kBytesPerKilobyte = 1024;
 constexpr std::uint64_t kBytesPerMegabyte = kBytesPerKilobyte * kBytesPerKilobyte;
 
+// An attempt that extends the partial file by this much does not use up a retry. Each such attempt has to get further
+// than all before it, so a file's size bounds their number.
+constexpr std::uint64_t kFreeRetryBytes = kBytesPerMegabyte;
+
 using RequestId = std::uint64_t;
 
 // Never assigned to a request, so a zero Steam context value is always unknown.
@@ -94,6 +98,7 @@ enum class FailureReason {
     kEmptyBody,
     kHtmlBody,
     kWriteFailed,
+    kDamagedFile,
     kRequestFailed,
     kRangeRejected,
     kTruncatedBody,
@@ -162,6 +167,8 @@ struct QueuedFile {
     std::uint64_t expectedBytes = 0;
     // Bytes on disk that the next request can continue from.
     std::uint64_t keptBytes = 0;
+    // The most bytes on disk that any request started from or left.
+    std::uint64_t furthestBytes = 0;
     int retriesUsed = 0;
     bool restarted = false;
     // A retried file does not start before this time.
@@ -192,11 +199,14 @@ public:
 
     // Ends an active request. kRetry re-queues the file at the tail while it has retries left in retryBudget, ready
     // after RetryDelaySeconds from now. kRestart puts it at the head at once, the first time. keptBytes is the size of
-    // the partial file left for the next request.
+    // the partial file left for the next request; kFreeRetryBytes more than ever before make the retry free.
     FinishResult Finish(RequestId id, Outcome outcome, int retryBudget, double now,
                         std::optional<double> retryAfterSeconds = std::nullopt, std::uint64_t keptBytes = 0);
 
     void SetExpectedBytes(RequestId id, std::uint64_t expectedBytes);
+
+    // Records that an active request continues from bytes on disk.
+    void SetResumedBytes(RequestId id, std::uint64_t resumedBytes);
 
     // The earliest time a queued file may start, or empty when nothing is queued.
     std::optional<double> NextReadyTime() const;

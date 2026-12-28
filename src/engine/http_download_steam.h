@@ -8,6 +8,9 @@
 // little memory, and what arrived before an interruption is on disk. Steam tells the status code only when a request
 // ends. The start of a body is therefore held in memory: a small file or an error page is judged as a whole, and only
 // a larger body goes to the partial file while it arrives.
+//
+// A complete file whose size differs from the one the game server advertised is not used at once: the game server's own
+// copy is better. It stays on disk in reserve, because some servers refuse to send files themselves.
 
 #include "http_download_partial.h"
 #include "http_download_policy.h"
@@ -16,7 +19,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -30,6 +32,9 @@ public:
     virtual ISteamHTTP* Http() = 0;
 
     virtual bool IsSafePath(const std::string& gamePath) = 0;
+
+    // The address of the server the player joins or is on. It does not change when a batch disconnects and retries.
+    virtual std::string ServerName() = 0;
 
     // Lines without a trailing newline.
     virtual void Print(const std::string& line) = 0;
@@ -103,8 +108,15 @@ public:
     // Returns true when a running batch was interrupted.
     bool Stop();
 
-    // Like Stop, without console or loading-dialog calls, for Steam shutdown.
+    // Like Stop, without console or loading-dialog calls, for Steam shutdown. Drops the files in reserve.
     void Abandon();
+
+    // True when a file for the current server is in reserve.
+    bool HasReserve(std::string_view gamePath);
+
+    // The game server is done with a file: it was delivered, or it never will be. If the file is still missing, a copy
+    // in reserve for this server takes its place and the result is true. The reserve ends either way.
+    bool SettleReserve(std::string_view gamePath);
 
 private:
     struct OpenRequest {
@@ -131,24 +143,56 @@ private:
         // The body goes to the partial file: from the start, or as a continuation when resumed is set.
         bool writing = false;
         bool resumed = false;
+        // The body cannot be the file. The request goes on, because only its end tells whether it is an error answer.
+        bool skipping = false;
 
         std::uint64_t FileBytes() const {
             return (resumed ? offset : 0) + received;
         }
     };
 
+    // A partial file on disk whose verified state is known.
+    struct SuspendedFile {
+        std::string gamePath;
+        ResumePoint point;
+    };
+
+    // A complete file of another size than the server advertised, under the name of the partial data.
+    struct ReservedFile {
+        std::string server;
+        std::string gamePath;
+        std::uint32_t advertisedSize = 0;
+        std::uint64_t bytes = 0;
+        std::uint32_t checksum = 0;
+    };
+
     void StartRequests(ISteamHTTP& http, int maxActive);
+    // Returns false when no more requests should start in this frame.
+    bool StartRequest(ISteamHTTP& http, const ActiveRequest& request);
+    // Fails a request whose answer is in reserve already.
+    bool SkipReserved(const ActiveRequest& request);
+    // Finds the offset to continue a partial file from, or 0.
+    std::uint64_t LoadPartial(OpenRequest& open);
     bool SendRequest(ISteamHTTP& http, OpenRequest& open);
     void ReadResponseHeaders(ISteamHTTP& http, OpenRequest& open);
     // Each returns a failure to stop the request, or empty to go on.
     std::optional<Classification> Receive(ISteamHTTP& http, OpenRequest& open, const HTTPRequestDataReceived_t& data);
     std::optional<Classification> BeginBody(OpenRequest& open);
     std::optional<Classification> BeginWriting(OpenRequest& open);
+    static bool OutgrowsAdvertisedSize(const OpenRequest& open);
+    static void SkipBody(OpenRequest& open);
     Classification SaveBody(OpenRequest& open);
     // Settles the partial file and reports the result. The Steam request is released already.
     void EndRequest(OpenRequest& open, Classification result, int status,
                     std::optional<double> retryAfter = std::nullopt);
-    std::uint64_t SuspendPartial(OpenRequest& open);
+    // Keeps the partial file of a failed request if it is worth continuing, and returns the offset.
+    std::uint64_t SettlePartial(OpenRequest& open, Classification result, int status);
+    // isFile tells whether a body that does not continue the partial file is known to be the file.
+    std::uint64_t SuspendPartial(OpenRequest& open, bool isFile);
+    void Forget(const std::string& gamePath);
+    bool ReserveBody(OpenRequest& open);
+    // Removes the files in reserve for other servers.
+    void DropForeignReserves();
     // Removes partial files whose file has arrived from the game server since.
     void RemoveObsoletePartials();
     void RaiseExpectedBytes(const OpenRequest& open);
@@ -163,9 +207,12 @@ private:
     Scheduler m_scheduler;
     TransferStats m_stats;
     std::vector<OpenRequest> m_open;
-    // Game paths this session left partial files for.
-    std::set<std::string> m_suspended;
+    // Partial files this session left.
+    std::vector<SuspendedFile> m_suspended;
+    std::vector<ReservedFile> m_reserved;
     std::string m_baseUrl;
+    // The server of the current batch.
+    std::string m_server;
     int m_retryBudget = kDefaultMaxRetries;
     int m_lastPoint = 0;
     double m_startTime = 0.0;

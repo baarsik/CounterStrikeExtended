@@ -29,6 +29,23 @@ void TestChecksum() {
     checksum.Add(reinterpret_cast<const std::uint8_t*>(text.data()) + 4, text.size() - 4);
     CHECK_EQ(checksum.Value(), 0xCBF43926u);
     CHECK_EQ(Checksum().Value(), 0u);
+
+    // Pieces of any size give the same value as one bit at a time.
+    std::string data;
+    std::uint32_t bitwise = 0xFFFFFFFFu;
+    for (unsigned index = 0; index < 100; ++index) {
+        data.push_back(static_cast<char>(index * index * 37 + 11));
+        bitwise ^= static_cast<std::uint8_t>(data.back());
+        for (int bit = 0; bit < 8; ++bit) {
+            bitwise = (bitwise & 1u) != 0 ? (bitwise >> 1) ^ 0xEDB88320u : bitwise >> 1;
+        }
+    }
+    for (std::size_t first = 0; first <= data.size(); ++first) {
+        Checksum pieces;
+        pieces.Add(reinterpret_cast<const std::uint8_t*>(data.data()), first);
+        pieces.Add(reinterpret_cast<const std::uint8_t*>(data.data()) + first, data.size() - first);
+        CHECK_EQ(pieces.Value(), bitwise ^ 0xFFFFFFFFu);
+    }
 }
 
 void TestContentRange() {

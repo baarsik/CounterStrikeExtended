@@ -7,7 +7,8 @@ data, sounds, player information, pings, light styles, server information,
 events, resource and consistency lists, text messages, player prediction and
 demo copying. `cs-delta-table` loads the `delta.lst` that Counter-Strike servers
 use and checks that weapon timers and entity flags reach the client unchanged;
-it needs the ReGameDLL submodule. `delta.cpp` and the message readers and writers are complete.
+it needs the ReGameDLL submodule. `reserved-download` and `reserved-map` cover the
+HTTP copy that replaces a file the server refuses to send. `delta.cpp` and the message readers and writers are complete.
 
 The renderer, sound, network, file and client library services are small
 stand-ins in `engine.cpp`. No socket, game or Steam session is opened. Message

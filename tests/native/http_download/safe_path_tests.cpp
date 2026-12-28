@@ -180,7 +180,8 @@ void TestPartialFiles() {
     for (const std::string name : { "maps/de_dust2.bsp", "maps/readme", "!MD5ffffffffffffffffffffffffffffffff" }) {
         CHECK(Safe(name));
         for (const std::string_view suffix :
-             { http_download::kPartialDataSuffix, http_download::kPartialInfoSuffix }) {
+             { http_download::kPartialDataSuffix, http_download::kPartialInfoSuffix,
+               http_download::kReplacementSuffix }) {
             CHECK(!Safe(name + std::string(suffix)));
         }
     }

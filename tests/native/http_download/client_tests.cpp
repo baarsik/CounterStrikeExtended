@@ -676,6 +676,7 @@ constexpr const char* kDate = "Mon, 28 Dec 2026 01:44:14 GMT";
 const std::string kMap = "maps/de_x.bsp";
 const std::string kMapData = kMap + ".http.part";
 const std::string kMapInfo = kMap + ".http.info";
+const std::string kMapReplacement = kMap + ".http.new";
 constexpr std::size_t kMapBytes = 1000 * 1000;
 
 // Content that differs at every position a wrong join could hide.
@@ -1195,12 +1196,16 @@ void TestBodyLength() {
     CHECK(disk.files.empty());
 }
 
+// What the game server advertises for a map whose HTTP copy has kMapBytes.
+constexpr std::uint32_t kOtherBytes = kMapBytes - 1;
+
 void TestAdvertisedSize() {
-    // In memory, and on disk with and without a declared size. A mismatch is final.
+    // In memory and on disk. The HTTP copy never gets the final name on its own, and is not requested again.
     for (std::size_t size : {std::size_t{1000}, kMapBytes}) {
         for (bool declared : {true, false}) {
             for (int difference : {-1, 1}) {
                 const WebFile file{MapContent(size)};
+                const std::string advertised = std::to_string(static_cast<int>(size) + difference);
                 FakeDisk disk;
                 ResumeFixture f(disk, static_cast<std::uint32_t>(static_cast<int>(size) + difference));
                 const int status = Answer(f.Last(), file);
@@ -1208,25 +1213,23 @@ void TestAdvertisedSize() {
                     f.Last().responseHeaders.erase("Content-Length");
                 }
                 f.Complete(f.Last(), status);
-                CHECK(disk.files.empty());
+                // Without a declared size, nothing shows that the copy is complete.
+                CHECK_EQ(disk.files.size(), declared ? 1u : 0u);
+                CHECK_EQ(disk.files.count(kMapData), declared ? 1u : 0u);
                 CHECK_EQ(f.http.Open(), 0);
                 f.NextAttempt();
                 CHECK_EQ(f.http.requests.size(), 1u);
-                CHECK(f.host.Printed("HTTP download of maps/de_x.bsp failed: wrong file size ("));
-                CHECK(f.host.Printed("the game server's file has " +
-                                     std::to_string(static_cast<int>(size) + difference)));
+                CHECK(f.host.Printed("HTTP download of maps/de_x.bsp failed: wrong file size (" +
+                                     std::to_string(size) + " bytes, but the game server's file has " + advertised));
+                CHECK(f.host.Printed("in case the game server does not send its own") == declared);
                 CHECK(f.host.Printed("1 file failed and will be requested from the server."));
                 CHECK_EQ(f.host.retries, 1);
+                CHECK(f.client.SettleReserve(kMap) == declared);
+                CHECK(disk.files == (declared ? std::map<std::string, std::string>{{kMap, file.data}}
+                                              : std::map<std::string, std::string>{}));
             }
         }
     }
-
-    // The declared size is enough to give up early.
-    FakeDisk disk;
-    ResumeFixture f(disk, 5000);
-    f.Partly(WebFile{MapContent(kMapBytes)}, 2 * kSteamChunkBytes);
-    CHECK_EQ(f.http.Open(), 0);
-    CHECK(f.host.Printed("wrong file size (1000000 bytes, but the game server's file has 5000)"));
 
     // Zero and the largest 24-bit value are not sizes.
     for (std::uint32_t advertised : {0u, kSaturatedAdvertisedSize}) {
@@ -1237,12 +1240,271 @@ void TestAdvertisedSize() {
         g.CheckSaved(file.data);
     }
 
-    // A partial file of another size is not continued.
+    // An interrupted copy of another size continues, too.
     const WebFile file{MapContent(kMapBytes)};
-    QuitAfter(disk = FakeDisk(), file, 600000);
-    ResumeFixture h(disk, kMapBytes - 1);
-    CHECK_STR(h.RangeOf(h.Last()), "");
+    FakeDisk disk;
+    QuitAfter(disk, file, 600000);
+    ResumeFixture h(disk, kOtherBytes);
+    CHECK_STR(h.RangeOf(h.Last()), "bytes=600000-");
+    h.Serve(file);
+    CHECK_EQ(disk.files.count(kMap), 0u);
+    CHECK(h.client.SettleReserve(kMap));
+    CHECK(disk.files[kMap] == file.data);
+}
+
+// A client that holds a complete map of another size than the server advertised, after the batch's own retry.
+struct ReserveFixture : ResumeFixture {
+    const WebFile file{MapContent(kMapBytes)};
+
+    explicit ReserveFixture(FakeDisk& disk)
+        : ResumeFixture(disk, kOtherBytes) {
+        Serve(file);
+        client.Update(5, 3);
+        CHECK_EQ(host.retries, 1);
+        // connect, then the request for the missing files.
+        client.Stop();
+        client.Stop();
+        CHECK_EQ(disk.files.size(), 1u);
+        CHECK(client.HasReserve(kMap));
+    }
+};
+
+void TestReserve() {
+    const std::map<std::string, std::string> empty;
+    {
+        // The game server refuses. It may spell the name differently.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        CHECK(!f.client.SettleReserve("maps/other.bsp"));
+        CHECK(f.client.SettleReserve("MAPS\\de_x.bsp"));
+        CHECK(disk.files == (std::map<std::string, std::string>{{kMap, f.file.data}}));
+        CHECK(f.host.Printed("The game server did not send maps/de_x.bsp. Using the HTTP copy of another size (1000000 "
+                             "bytes, but the game server's file has 999999)."));
+        CHECK(!f.client.HasReserve(kMap));
+        CHECK(!f.client.SettleReserve(kMap));
+    }
+    {
+        // The game server delivers. Its file is never overwritten.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        disk.files[kMap] = "server's own";
+        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(disk.files == (std::map<std::string, std::string>{{kMap, "server's own"}}));
+    }
+    {
+        // Another search path has it.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        f.host.existing.push_back(kMap);
+        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(disk.files == empty);
+    }
+    {
+        // Without a word about this file, the next batch notices.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        disk.files[kMap] = "server's own";
+        f.client.Stop();
+        CHECK(!f.client.HasReserve(kMap));
+        CHECK_EQ(disk.files.size(), 1u);
+    }
+    {
+        // Connecting elsewhere drops it in the next frame, or when the other server refuses a file first.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        f.host.server = "10.0.0.2:27015";
+        f.client.Update(5, 3);
+        CHECK(disk.files == empty);
+        FakeDisk second;
+        ReserveFixture g(second);
+        g.host.server = "10.0.0.2:27015";
+        CHECK(!g.client.HasReserve(kMap));
+        CHECK(!g.client.SettleReserve(kMap));
+        CHECK(second.files == empty);
+    }
+    {
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        f.client.Abandon();
+        CHECK(disk.files == empty);
+    }
+    {
+        // Another program changed it.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        disk.files[kMapData][500000] ^= 1;
+        CHECK(!f.client.SettleReserve(kMap));
+        CHECK(f.host.Printed("The HTTP copy of maps/de_x.bsp is lost."));
+        CHECK(disk.files == empty);
+    }
+    {
+        // The same file in a later batch is not downloaded again, unless the game server's file changed.
+        FakeDisk disk;
+        ReserveFixture f(disk);
+        f.client.Queue(kMap, kOtherBytes);
+        f.client.Begin();
+        f.client.Update(5, 3);
+        CHECK_EQ(f.http.requests.size(), 1u);
+        CHECK_EQ(f.host.retries, 2);
+        CHECK(f.client.HasReserve(kMap));
+        f.client.Queue(kMap, kMapBytes);
+        f.client.Begin();
+        f.client.Update(5, 3);
+        CHECK_EQ(f.http.requests.size(), 2u);
+        CHECK(!f.client.HasReserve(kMap));
+        f.Serve(f.file);
+        CHECK(disk.files == (std::map<std::string, std::string>{{kMap, f.file.data}}));
+    }
+    {
+        // A web server that ignores the range of an earlier partial file.
+        const WebFile old{MapContent(kMapBytes, 7)};
+        FakeDisk disk;
+        QuitAfter(disk, old, 600000);
+        ResumeFixture f(disk, kOtherBytes);
+        WebFile file{MapContent(kMapBytes)};
+        file.rangesSupported = false;
+        f.Serve(file);
+        CHECK_EQ(disk.files.size(), 1u);
+        CHECK(f.client.SettleReserve(kMap));
+        CHECK(disk.files == (std::map<std::string, std::string>{{kMap, file.data}}));
+    }
+    // Errors, HTML pages and short bodies are never kept in reserve.
+    for (int status : {kStatusOk, kStatusNotFound, kStatusUnavailable}) {
+        for (std::size_t size : {std::size_t{1000}, kMapBytes}) {
+            FakeDisk disk;
+            ResumeFixture f(disk, 5000);
+            const WebFile page{(status == kStatusOk ? "<html>" : "") + MapContent(size)};
+            Answer(f.Last(), page);
+            f.Complete(f.Last(), status);
+            f.client.Update(5, 0);
+            CHECK(!f.client.HasReserve(kMap));
+            CHECK(disk.files == empty);
+            CHECK(!f.host.Printed("wrong file size"));
+        }
+    }
+}
+
+// Two clients with one download directory write the same partial file.
+void TestSharedDirectory() {
+    const WebFile file{MapContent(kMapBytes)};
+    FakeDisk disk;
+    ResumeFixture f(disk);
+    f.Partly(file, 900000);
+    // The other client started later and got less far: the length is right, the content is not.
+    disk.files[kMapData] = file.data.substr(0, 100000);
+    f.Complete(f.Last(), kStatusOk);
+    CHECK_EQ(disk.files.count(kMap), 0u);
     CHECK(disk.files.empty());
+    f.client.Update(5, 3);
+    CHECK_EQ(f.client.QueuedCount(), 1u);
+    f.NextAttempt();
+    CHECK_STR(f.RangeOf(f.Last()), "");
+    f.Serve(file);
+    f.CheckSaved(file.data);
+
+    // It uses up retries.
+    FakeDisk second;
+    ResumeFixture g(second);
+    for (int attempt = 0; attempt < 10 && g.client.Running(); ++attempt) {
+        g.Partly(file, 900000);
+        second.files[kMapData][5] ^= 1;
+        g.Complete(g.Last(), kStatusOk);
+        g.NextAttempt(2);
+    }
+    CHECK_EQ(g.http.requests.size(), 3u);
+    CHECK(second.files.empty());
+    CHECK(g.host.Printed("the downloaded data changed on disk"));
+}
+
+// Reading partial files must not hold up a frame for long.
+void TestLoadCost() {
+    const WebFile file{MapContent(kMapBytes)};
+    const std::vector<std::string> paths = {"maps/a.bsp", "maps/b.bsp", "maps/c.bsp"};
+    FakeDisk disk;
+    {
+        Fixture f;
+        f.host.disk = &disk;
+        for (const std::string& path : paths) {
+            f.client.Queue(path, kMapBytes);
+        }
+        f.client.Begin();
+        f.client.Update(5, 3);
+        for (const std::string& path : paths) {
+            FakeRequest& request = f.Request(path);
+            Answer(request, file);
+            f.Feed(request.handle, 600000);
+        }
+        // A lost connection continues without reading the data again.
+        disk.bytesRead = 0;
+        f.Complete(f.Request(paths[0]), kStatusOk, false, false);
+        f.host.now += kMaxRetryDelaySeconds;
+        f.client.Update(5, 3);
+        CHECK_STR(f.http.requests.back().headers["Range"], "bytes=600000-");
+        CHECK_EQ(disk.bytesRead, 0u);
+        f.client.Stop();
+        // Nor does a new batch of the same session.
+        f.client.Queue(paths[1], kMapBytes);
+        f.client.Begin();
+        f.client.Update(5, 3);
+        CHECK_STR(f.http.requests.back().headers["Range"], "bytes=600000-");
+        CHECK_EQ(disk.bytesRead, 0u);
+        f.client.Abandon();
+    }
+    // A new session reads one partial file for each frame, and starts files without one meanwhile.
+    Fixture f;
+    f.host.disk = &disk;
+    f.client.Queue("maps/small.bsp", 4);
+    for (const std::string& path : paths) {
+        f.client.Queue(path, kMapBytes);
+    }
+    f.client.Begin();
+    std::size_t requests = 1;
+    for (const std::string& path : paths) {
+        disk.bytesRead = 0;
+        f.client.Update(5, 3);
+        CHECK_EQ(f.http.requests.size(), ++requests);
+        CHECK_STR(f.Request(path).headers["Range"], "bytes=600000-");
+        CHECK(disk.bytesRead >= 600000 && disk.bytesRead < 600000 + kMaxInfoBytes);
+    }
+
+    // The checksum of a complete partial file is known for the byte that is asked for again.
+    FakeDisk complete;
+    ResumeFixture g(complete);
+    g.Interrupt(file, kMapBytes);
+    g.NextAttempt();
+    CHECK_STR(g.RangeOf(g.Last()), "bytes=" + std::to_string(kMapBytes - 1) + "-");
+    g.Serve(file);
+    g.CheckSaved(file.data);
+}
+
+// Attempts that get further do not use up retries.
+void TestFreeRetries() {
+    constexpr std::size_t kPart = kFreeRetryBytes + 1000;
+    const std::size_t size = 6 * kPart;
+    const WebFile file{MapContent(size)};
+    FakeDisk disk;
+    ResumeFixture f(disk, static_cast<std::uint32_t>(size));
+    for (int part = 1; part <= 5; ++part) {
+        f.Interrupt(file, kPart);
+        f.NextAttempt(0);
+        CHECK_STR(f.RangeOf(f.Last()), "bytes=" + std::to_string(part * kPart) + "-");
+    }
+    // This one does not.
+    f.Interrupt(file, kFreeRetryBytes - 1);
+    f.NextAttempt(0);
+    CHECK(!f.client.Running());
+
+    // A server that changes its file each time cannot go on forever.
+    FakeDisk changing;
+    ResumeFixture g(changing, 0);
+    int attempts = 0;
+    for (; attempts < 20 && g.client.Running(); ++attempts) {
+        WebFile version{MapContent(size, static_cast<unsigned>(attempts + 1))};
+        version.etag = "\"" + std::to_string(attempts) + "\"";
+        g.Interrupt(version, kPart);
+        g.NextAttempt(1);
+    }
+    CHECK(attempts <= 4);
 }
 
 void TestStorageFailures() {
@@ -1351,23 +1613,79 @@ void TestErrorsKeepPartial() {
     f.Complete(f.Last(), kStatusUnavailable, false, false);
     f.NextAttempt();
     CHECK_STR(f.RangeOf(f.Last()), "bytes=600000-");
-    // A page too large for memory replaces the partial file, but is not kept.
-    Answer(f.Last(), file);
-    f.Last().responseHeaders.erase("Content-Range");
-    f.Last().responseHeaders["Content-Length"] = std::to_string(kMapBytes);
-    f.Last().body = std::string(kMapBytes, 'e');
-    f.Complete(f.Last(), kStatusUnavailable);
-    CHECK(disk.files.empty());
-    f.NextAttempt();
-    CHECK_STR(f.RangeOf(f.Last()), "");
+    // Pages too large for memory: with the size of the file, other sizes, no size, and HTML.
+    for (std::size_t size : {kMapBytes, kMapBytes / 2, kMapBytes * 2}) {
+        for (bool declared : {true, false}) {
+            for (const char* start : {"", "<html>"}) {
+                const std::string page = start + std::string(size, 'e');
+                for (bool cut : {false, true}) {
+                    Answer(f.Last(), WebFile{page, "\"error\"", ""});
+                    f.Last().responseHeaders.erase("Content-Range");
+                    f.Last().body = page;
+                    if (declared) {
+                        f.Last().responseHeaders["Content-Length"] = std::to_string(page.size());
+                    } else {
+                        f.Last().responseHeaders.erase("Content-Length");
+                    }
+                    f.Feed(f.Last().handle, page.size() / 2);
+                    f.Complete(f.Last(), kStatusUnavailable, !cut, false);
+                    CHECK_EQ(disk.files.size(), 2u);
+                    CHECK_EQ(f.client.QueuedCount(), 1u);
+                    f.NextAttempt(100);
+                    CHECK_STR(f.RangeOf(f.Last()), "bytes=600000-");
+                }
+            }
+        }
+    }
+    CHECK(f.host.printed.empty());
     f.Serve(file);
     f.CheckSaved(file.data);
 
-    // A missing file does not need its partial file.
+    // The same pages without an earlier partial file.
+    for (std::size_t size : {kMapBytes, kMapBytes / 2, kMapBytes * 2}) {
+        FakeDisk fresh;
+        ResumeFixture g(fresh);
+        Answer(g.Last(), WebFile{std::string(size, 'e')});
+        g.Complete(g.Last(), kStatusUnavailable);
+        CHECK(fresh.files.empty());
+        CHECK_EQ(g.client.QueuedCount(), 1u);
+        g.NextAttempt();
+        g.Serve(file);
+        g.CheckSaved(file.data);
+    }
+
+    // A stopped download that would have replaced a partial file may have been an error page.
+    QuitAfter(disk = FakeDisk(), file, 600000);
+    WebFile whole = file;
+    whole.rangesSupported = false;
+    {
+        ResumeFixture g(disk);
+        g.Partly(whole, 800000);
+        CHECK_EQ(disk.files.count(kMapReplacement), 1u);
+        g.client.Stop();
+        CHECK_EQ(disk.files.size(), 2u);
+        CHECK_EQ(disk.files[kMapData].size(), 600000u);
+    }
+    // One that was cut off was the file.
+    {
+        ResumeFixture g(disk);
+        g.Interrupt(whole, 800000);
+        CHECK_EQ(disk.files.size(), 2u);
+        CHECK_EQ(disk.files[kMapData].size(), 800000u);
+        g.NextAttempt();
+        CHECK_STR(g.RangeOf(g.Last()), "bytes=800000-");
+        g.Serve(file);
+        g.CheckSaved(file.data);
+    }
+
+    // Other errors keep it, too. It goes when the game server delivers the file.
     QuitAfter(disk = FakeDisk(), file, 600000);
     ResumeFixture g(disk);
     g.Complete(g.Last(), kStatusNotFound);
-    CHECK(disk.files.empty());
+    CHECK_EQ(disk.files.size(), 2u);
+    disk.files[kMap] = file.data;
+    g.client.Stop();
+    CHECK_EQ(disk.files.size(), 1u);
 
     // An HTML page of any size is refused.
     FakeDisk html;
@@ -1569,6 +1887,10 @@ int main() {
     TestAnotherServer();
     TestBodyLength();
     TestAdvertisedSize();
+    TestReserve();
+    TestSharedDirectory();
+    TestLoadCost();
+    TestFreeRetries();
     TestStorageFailures();
     TestDamagedPartials();
     TestErrorsKeepPartial();

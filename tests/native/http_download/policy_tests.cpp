@@ -527,6 +527,25 @@ void TestSchedulerRestart() {
     CHECK(scheduler.Finish(started[0].id, Outcome::kRestart, 0, 5.0) == FinishResult::kFailed);
 }
 
+void TestSchedulerFreeRetry() {
+    Scheduler scheduler;
+    scheduler.Enqueue("a", 1);
+    std::uint64_t kept = 5 * kFreeRetryBytes;
+    ActiveRequest request = scheduler.Start(1, 0.0).front();
+    scheduler.SetResumedBytes(request.id, kept);
+    // Bytes from before the request do not count.
+    CHECK(scheduler.Finish(request.id, Outcome::kRetry, 1, 0.0, 0.0, kept) == FinishResult::kRequeued);
+    request = scheduler.Start(1, 0.0).front();
+    CHECK_EQ(request.file.retriesUsed, 1);
+    kept += kFreeRetryBytes;
+    CHECK(scheduler.Finish(request.id, Outcome::kRetry, 1, 0.0, 0.0, kept) == FinishResult::kRequeued);
+    request = scheduler.Start(1, 0.0).front();
+    CHECK_EQ(request.file.retriesUsed, 1);
+    // Starting over and getting as far again is no progress.
+    scheduler.SetResumedBytes(request.id, 0);
+    CHECK(scheduler.Finish(request.id, Outcome::kRetry, 1, 0.0, 0.0, kept) == FinishResult::kFailed);
+}
+
 void TestSameFile() {
     CHECK(SameFile("maps/a.bsp", "maps\\A.BSP"));
     CHECK(SameFile("maps//a.bsp", "maps/a.bsp"));
@@ -642,6 +661,7 @@ int main() {
     TestCheckSize();
     TestRangeClassification();
     TestSchedulerRestart();
+    TestSchedulerFreeRetry();
     TestSameFile();
     TestStatus();
     TestFormatting();

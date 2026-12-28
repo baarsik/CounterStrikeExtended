@@ -4,7 +4,9 @@
 //
 // A body too large to hold in memory is written to "<path>.http.part" beside the final file. When a transfer is
 // interrupted, "<path>.http.info" records which version of the file the bytes belong to, how many there are and
-// their checksum. Only a complete, verified body is renamed to the final path. Both names contain a second dot, which
+// their checksum. A body that does not continue an existing partial file goes to "<path>.http.new" until the response
+// proves to be the file. Only a complete body whose bytes on disk have the expected checksum is renamed to the final
+// path: two clients that share a download directory write the same names. All three names contain a second dot, which
 // IsSafeFileToDownload refuses, so a server can neither request nor supply them.
 
 #include <cstddef>
@@ -19,6 +21,7 @@ namespace http_download {
 
 constexpr std::string_view kPartialDataSuffix = ".http.part";
 constexpr std::string_view kPartialInfoSuffix = ".http.info";
+constexpr std::string_view kReplacementSuffix = ".http.new";
 
 // The engine's file functions take signed 32-bit sizes and offsets.
 constexpr std::uint64_t kMaxFileBytes = static_cast<std::uint64_t>((std::numeric_limits<std::int32_t>::max)());
@@ -78,6 +81,13 @@ std::string FormatPartialInfo(const PartialInfo& info);
 // Rejects anything FormatPartialInfo would not write, including truncated text.
 std::optional<PartialInfo> ParsePartialInfo(std::string_view text);
 
+// A partial file that a request can continue from: its description, and the checksum of the bytes before offset.
+struct ResumePoint {
+    PartialInfo info;
+    std::uint64_t offset = 0;
+    Checksum checksum;
+};
+
 // True when a 206 response continues the version described by info at offset.
 bool ContinuesPartial(const PartialInfo& info, std::uint64_t offset, const ContentRange& range,
                       const VersionHeaders& headers);
@@ -111,67 +121,104 @@ public:
     // Opens an existing file of at least offset bytes and writes from there.
     virtual std::unique_ptr<DownloadWriter> OpenForWritingAt(const std::string& path, std::uint64_t offset) = 0;
     virtual void RemoveDownload(const std::string& path) = 0;
-    // Renames a finished file of size bytes to its final name. On failure nothing is left under that name.
-    virtual bool PlaceDownload(const std::string& partialPath, const std::string& gamePath, std::uint64_t size) = 0;
+    // Renames a file of size bytes. On failure nothing is left under the new name.
+    virtual bool PlaceDownload(const std::string& path, const std::string& newPath, std::uint64_t size) = 0;
 };
 
 std::string PartialDataPath(const std::string& gamePath);
 std::string PartialInfoPath(const std::string& gamePath);
+std::string ReplacementPath(const std::string& gamePath);
 
 // Removes the partial files of a game path.
 void RemovePartial(DownloadStorage& storage, const std::string& gamePath);
+
+// True when the file has exactly these bytes. Reads the whole file.
+bool HasContent(DownloadStorage& storage, const std::string& path, std::uint64_t size, std::uint32_t checksum);
+
+enum class CompleteResult {
+    kPlaced,
+    kWriteFailed,
+    // The bytes on disk are not the ones written.
+    kDamaged,
+};
 
 // The partial files of one download.
 class PartialDownload {
 public:
     PartialDownload(DownloadStorage& storage, std::string gamePath);
 
-    // Reads and verifies partial files left by an earlier transfer of the same URL. requiredTotal is the only
-    // acceptable file size, when known. Returns the offset to continue from; partial files that cannot be continued
-    // are removed.
-    std::optional<std::uint64_t> Load(const std::string& url, std::optional<std::uint64_t> requiredTotal);
+    // Reads and verifies partial files left by an earlier transfer of the same URL. Returns the offset to continue
+    // from; partial files that cannot be continued are removed.
+    std::optional<std::uint64_t> Load(const std::string& url);
 
-    // What Load accepted.
-    const PartialInfo& Info() const {
-        return m_info;
+    // True when Load read a data file, which takes time in proportion to its size.
+    bool ReadData() const {
+        return m_readData;
     }
 
-    // Continues writing at the offset Load returned.
+    // Like Load, for a resume point that this process verified or wrote itself. Its data is not read again: Complete
+    // notices if it has changed since.
+    std::optional<std::uint64_t> Resume(const std::string& url, const ResumePoint& point);
+
+    // The partial file that Load or Resume accepted, or the one that Suspend kept.
+    const std::optional<ResumePoint>& Kept() const {
+        return m_kept;
+    }
+
+    // Continues writing at the kept partial file's offset.
     bool Continue();
 
     // Starts over with an empty data file. The transfer can be resumed later when the validator and total are known.
+    // A kept partial file stays until Suspend, Complete or Reserve.
     bool Begin(const std::string& url, const std::string& validator, std::optional<std::uint64_t> total);
 
     bool Append(const std::uint8_t* data, std::size_t size);
 
-    // Bytes in the data file, including those written by an earlier transfer.
-    std::uint64_t Written() const {
-        return m_written;
-    }
+    // Removes what was written since Begin, and keeps a partial file from before.
+    void DropWritten();
 
-    // Closes the data file and keeps it for a later request when that is possible, or removes it. Returns the offset
-    // a later request can continue from. Files that Load accepted and nothing has replaced stay as they are.
-    std::uint64_t Suspend();
+    // Closes the data file and keeps it for a later request when that is possible, or removes it. A body that would
+    // replace a kept partial file does so only if isFile is set. Returns the offset to continue from later.
+    std::uint64_t Suspend(bool isFile);
 
     void Discard();
 
     // Moves the finished file to its game path. On failure the partial files are removed.
-    bool Complete();
+    CompleteResult Complete();
+
+    // Keeps the finished file under the name of the partial data, not to be continued. On failure it is removed.
+    bool Reserve();
+
+    std::uint64_t Written() const {
+        return m_written;
+    }
+
+    std::uint32_t WrittenChecksum() const {
+        return m_checksum.Value();
+    }
 
 private:
+    // Closes the data file. False when data was lost.
+    bool CloseWriter();
+    // Gives a replacement the name of the partial data.
+    bool ReplaceKept();
     bool WriteInfo();
     void RemoveInfo();
+    std::string DataPath() const;
 
     DownloadStorage& m_storage;
     std::string m_gamePath;
     std::unique_ptr<DownloadWriter> m_writer;
+    std::optional<ResumePoint> m_kept;
     PartialInfo m_info;
     Checksum m_checksum;
+    // The checksum without the file's last byte, which a request for a complete partial file asks for again.
+    Checksum m_lastByteChecksum;
     std::uint64_t m_written = 0;
     std::uint64_t m_checkpoint = 0;
-    // The verified resume point of the files on disk, or 0.
-    std::uint64_t m_offset = 0;
-    Checksum m_offsetChecksum;
+    // The data goes to the replacement file, because a partial file is kept.
+    bool m_replacing = false;
+    bool m_readData = false;
     // Most files are small and never have an info file; not looking for it saves a directory search for each.
     bool m_hasInfo = true;
 };

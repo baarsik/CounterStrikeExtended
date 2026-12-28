@@ -35,19 +35,29 @@ constexpr int kBitsPerByte = 8;
 constexpr unsigned kByteMask = 0xFF;
 constexpr std::uint64_t kDecimalBase = 10;
 
-constexpr std::array<std::uint32_t, kByteValues> MakeCrcTable() {
-    std::array<std::uint32_t, kByteValues> table{};
+// Table n holds the checksum of a byte that n zero bytes follow, so that eight bytes take one step.
+constexpr std::size_t kCrcSlices = 8;
+using CrcTables = std::array<std::array<std::uint32_t, kByteValues>, kCrcSlices>;
+
+constexpr CrcTables MakeCrcTables() {
+    CrcTables tables{};
     for (std::size_t index = 0; index < kByteValues; ++index) {
         std::uint32_t value = static_cast<std::uint32_t>(index);
         for (int bit = 0; bit < kBitsPerByte; ++bit) {
             value = (value & 1u) != 0 ? (value >> 1) ^ kCrcPolynomial : value >> 1;
         }
-        table[index] = value;
+        tables[0][index] = value;
     }
-    return table;
+    for (std::size_t slice = 1; slice < kCrcSlices; ++slice) {
+        for (std::size_t index = 0; index < kByteValues; ++index) {
+            const std::uint32_t previous = tables[slice - 1][index];
+            tables[slice][index] = (previous >> kBitsPerByte) ^ tables[0][previous & kByteMask];
+        }
+    }
+    return tables;
 }
 
-constexpr std::array<std::uint32_t, kByteValues> kCrcTable = MakeCrcTable();
+constexpr CrcTables kCrcTables = MakeCrcTables();
 
 std::optional<std::uint64_t> ParseNumber(std::string_view text) {
     if (text.empty()) {
@@ -124,9 +134,23 @@ void AppendLine(std::string& text, std::string_view field, std::string_view valu
 } // namespace
 
 void Checksum::Add(const std::uint8_t* data, std::size_t size) {
+    constexpr std::size_t kStateBytes = sizeof(m_state);
     std::uint32_t state = m_state;
+    while (size >= kCrcSlices) {
+        std::uint32_t next = 0;
+        for (std::size_t index = 0; index < kCrcSlices; ++index) {
+            std::uint32_t value = data[index];
+            if (index < kStateBytes) {
+                value ^= (state >> (index * kBitsPerByte)) & kByteMask;
+            }
+            next ^= kCrcTables[kCrcSlices - 1 - index][value];
+        }
+        state = next;
+        data += kCrcSlices;
+        size -= kCrcSlices;
+    }
     for (std::size_t index = 0; index < size; ++index) {
-        state = kCrcTable[(state ^ data[index]) & kByteMask] ^ (state >> kBitsPerByte);
+        state = kCrcTables[0][(state ^ data[index]) & kByteMask] ^ (state >> kBitsPerByte);
     }
     m_state = state;
 }
@@ -248,18 +272,40 @@ std::string PartialInfoPath(const std::string& gamePath) {
     return gamePath + std::string(kPartialInfoSuffix);
 }
 
+std::string ReplacementPath(const std::string& gamePath) {
+    return gamePath + std::string(kReplacementSuffix);
+}
+
 void RemovePartial(DownloadStorage& storage, const std::string& gamePath) {
     storage.RemoveDownload(PartialInfoPath(gamePath));
     storage.RemoveDownload(PartialDataPath(gamePath));
+}
+
+bool HasContent(DownloadStorage& storage, const std::string& path, std::uint64_t size, std::uint32_t checksum) {
+    const std::unique_ptr<DownloadReader> reader = storage.OpenForReading(path);
+    if (reader == nullptr || reader->Size() != size) {
+        return false;
+    }
+    std::vector<std::uint8_t> chunk(static_cast<std::size_t>(std::min<std::uint64_t>(size, kReadChunkBytes)));
+    Checksum actual;
+    std::uint64_t position = 0;
+    while (position < size) {
+        const std::size_t wanted = static_cast<std::size_t>(std::min<std::uint64_t>(size - position, chunk.size()));
+        if (reader->Read(chunk.data(), wanted) != wanted) {
+            return false;
+        }
+        actual.Add(chunk.data(), wanted);
+        position += wanted;
+    }
+    return actual.Value() == checksum;
 }
 
 PartialDownload::PartialDownload(DownloadStorage& storage, std::string gamePath)
     : m_storage(storage), m_gamePath(std::move(gamePath)) {
 }
 
-std::optional<std::uint64_t> PartialDownload::Load(const std::string& url,
-                                                   std::optional<std::uint64_t> requiredTotal) {
-    m_offset = 0;
+std::optional<std::uint64_t> PartialDownload::Load(const std::string& url) {
+    m_kept.reset();
     std::string text;
     {
         const std::unique_ptr<DownloadReader> reader = m_storage.OpenForReading(PartialInfoPath(m_gamePath));
@@ -275,23 +321,24 @@ std::optional<std::uint64_t> PartialDownload::Load(const std::string& url,
     }
 
     const std::optional<PartialInfo> info = ParsePartialInfo(text);
-    if (!info.has_value() || info->url != url || (requiredTotal.has_value() && info->total != *requiredTotal)) {
+    if (!info.has_value() || info->url != url) {
         Discard();
         return std::nullopt;
     }
 
-    // A complete file requests its last byte again, so that the server still confirms the version with a 206.
-    const std::uint64_t offset = std::min(info->bytes, info->total - 1);
+    ResumePoint point;
+    point.info = *info;
+    point.offset = std::min(info->bytes, info->total - 1);
     Checksum checksum;
-    Checksum offsetChecksum;
     std::uint64_t position = 0;
     {
         const std::unique_ptr<DownloadReader> reader = m_storage.OpenForReading(PartialDataPath(m_gamePath));
         // Data may continue past the last recorded byte after a crash, but never past the end of the file.
         if (reader != nullptr && reader->Size() >= info->bytes && reader->Size() <= info->total) {
+            m_readData = true;
             std::vector<std::uint8_t> chunk(kReadChunkBytes);
             while (position < info->bytes) {
-                const std::uint64_t boundary = position < offset ? offset : info->bytes;
+                const std::uint64_t boundary = position < point.offset ? point.offset : info->bytes;
                 const std::size_t wanted =
                     static_cast<std::size_t>(std::min<std::uint64_t>(boundary - position, chunk.size()));
                 if (reader->Read(chunk.data(), wanted) != wanted) {
@@ -299,51 +346,69 @@ std::optional<std::uint64_t> PartialDownload::Load(const std::string& url,
                 }
                 checksum.Add(chunk.data(), wanted);
                 position += wanted;
-                if (position == offset) {
-                    offsetChecksum = checksum;
+                if (position == point.offset) {
+                    point.checksum = checksum;
                 }
             }
         }
     }
-    if (offset == 0 || position != info->bytes || checksum.Value() != info->checksum) {
+    if (point.offset == 0 || position != info->bytes || checksum.Value() != info->checksum) {
         Discard();
         return std::nullopt;
     }
+    m_kept = std::move(point);
+    return m_kept->offset;
+}
 
-    m_info = *info;
-    m_offset = offset;
-    m_offsetChecksum = offsetChecksum;
-    return offset;
+std::optional<std::uint64_t> PartialDownload::Resume(const std::string& url, const ResumePoint& point) {
+    m_kept.reset();
+    bool usable = point.info.url == url;
+    if (usable) {
+        const std::unique_ptr<DownloadReader> reader = m_storage.OpenForReading(PartialDataPath(m_gamePath));
+        usable = reader != nullptr && reader->Size() >= point.info.bytes && reader->Size() <= point.info.total;
+    }
+    if (!usable) {
+        Discard();
+        return std::nullopt;
+    }
+    m_kept = point;
+    return m_kept->offset;
 }
 
 bool PartialDownload::Continue() {
-    if (m_offset == 0) {
+    if (!m_kept.has_value()) {
         return false;
     }
-    m_writer = m_storage.OpenForWritingAt(PartialDataPath(m_gamePath), m_offset);
+    m_writer = m_storage.OpenForWritingAt(PartialDataPath(m_gamePath), m_kept->offset);
     if (m_writer == nullptr) {
         return false;
     }
-    m_checksum = m_offsetChecksum;
-    m_written = m_offset;
-    m_checkpoint = m_offset;
+    m_info = m_kept->info;
+    m_checksum = m_kept->checksum;
+    m_lastByteChecksum = m_kept->checksum;
+    m_written = m_kept->offset;
+    m_checkpoint = m_kept->offset;
+    m_kept.reset();
     return true;
 }
 
 bool PartialDownload::Begin(const std::string& url, const std::string& validator,
                             std::optional<std::uint64_t> total) {
     m_writer.reset();
-    // The info file goes first: it must never describe data of another version.
-    RemoveInfo();
+    m_replacing = m_kept.has_value();
+    if (!m_replacing) {
+        // The info file goes first: it must never describe data of another version.
+        RemoveInfo();
+    }
     m_written = 0;
     m_checkpoint = 0;
-    m_offset = 0;
     m_checksum = Checksum();
+    m_lastByteChecksum = Checksum();
     m_info = PartialInfo();
     m_info.url = url;
     m_info.validator = validator;
     m_info.total = total.value_or(0);
-    m_writer = m_storage.CreateForWriting(PartialDataPath(m_gamePath));
+    m_writer = m_storage.CreateForWriting(DataPath());
     return m_writer != nullptr;
 }
 
@@ -351,9 +416,16 @@ bool PartialDownload::Append(const std::uint8_t* data, std::size_t size) {
     if (m_writer == nullptr || !m_writer->Write(data, size)) {
         return false;
     }
-    m_checksum.Add(data, size);
+    if (size > 0 && m_written + size == m_info.total) {
+        m_checksum.Add(data, size - 1);
+        m_lastByteChecksum = m_checksum;
+        m_checksum.Add(data + size - 1, 1);
+    } else {
+        m_checksum.Add(data, size);
+    }
     m_written += size;
-    if (m_written - m_checkpoint < kCheckpointBytes) {
+    // The info file still describes the kept partial file while its replacement is written.
+    if (m_replacing || m_written - m_checkpoint < kCheckpointBytes) {
         return true;
     }
     m_checkpoint = m_written;
@@ -365,43 +437,112 @@ bool PartialDownload::Append(const std::uint8_t* data, std::size_t size) {
     return !IsUsable(m_info) || WriteInfo();
 }
 
-std::uint64_t PartialDownload::Suspend() {
+void PartialDownload::DropWritten() {
     if (m_writer == nullptr) {
-        return m_offset;
+        return;
+    }
+    if (!m_replacing) {
+        Discard();
+        return;
+    }
+    // Windows cannot remove an open file.
+    m_writer.reset();
+    m_storage.RemoveDownload(ReplacementPath(m_gamePath));
+    m_replacing = false;
+}
+
+std::uint64_t PartialDownload::Suspend(bool isFile) {
+    if (m_replacing && !isFile) {
+        DropWritten();
+    }
+    if (m_writer == nullptr) {
+        return m_kept.has_value() ? m_kept->offset : 0;
     }
     m_info.bytes = m_written;
     m_info.checksum = m_checksum.Value();
-    const bool kept = IsUsable(m_info) && m_writer->Flush() && WriteInfo();
-    m_writer.reset();
-    if (!kept) {
+    // A complete file requests its last byte again, so that the server still confirms the version with a 206.
+    const bool complete = m_info.bytes == m_info.total;
+    if (!IsUsable(m_info) || (complete && m_info.total == 1) || !CloseWriter() || !ReplaceKept() || !WriteInfo()) {
         Discard();
         return 0;
     }
-    m_offset = std::min(m_info.bytes, m_info.total - 1);
-    return m_offset;
+    ResumePoint point;
+    point.info = m_info;
+    point.offset = complete ? m_info.total - 1 : m_info.bytes;
+    point.checksum = complete ? m_lastByteChecksum : m_checksum;
+    m_kept = std::move(point);
+    return m_kept->offset;
 }
 
 void PartialDownload::Discard() {
-    // Windows cannot remove an open file.
     m_writer.reset();
     RemovePartial(m_storage, m_gamePath);
+    if (m_replacing) {
+        m_storage.RemoveDownload(ReplacementPath(m_gamePath));
+        m_replacing = false;
+    }
     m_hasInfo = false;
+    m_kept.reset();
     m_written = 0;
     m_checkpoint = 0;
-    m_offset = 0;
     m_checksum = Checksum();
 }
 
-bool PartialDownload::Complete() {
-    const bool flushed = m_writer != nullptr && m_writer->Flush();
-    m_writer.reset();
-    if (!flushed || !m_storage.PlaceDownload(PartialDataPath(m_gamePath), m_gamePath, m_written)) {
+CompleteResult PartialDownload::Complete() {
+    CompleteResult result = CompleteResult::kPlaced;
+    if (!CloseWriter()) {
+        result = CompleteResult::kWriteFailed;
+    } else if (!HasContent(m_storage, DataPath(), m_written, m_checksum.Value())) {
+        result = CompleteResult::kDamaged;
+    } else if (!m_storage.PlaceDownload(DataPath(), m_gamePath, m_written)) {
+        result = CompleteResult::kWriteFailed;
+    }
+    if (result != CompleteResult::kPlaced) {
+        Discard();
+        return result;
+    }
+    RemoveInfo();
+    if (m_replacing) {
+        m_storage.RemoveDownload(PartialDataPath(m_gamePath));
+        m_replacing = false;
+    }
+    m_kept.reset();
+    return result;
+}
+
+bool PartialDownload::Reserve() {
+    if (!CloseWriter() || !ReplaceKept()) {
         Discard();
         return false;
     }
     RemoveInfo();
-    m_offset = 0;
+    m_kept.reset();
     return true;
+}
+
+bool PartialDownload::CloseWriter() {
+    const bool flushed = m_writer != nullptr && m_writer->Flush();
+    m_writer.reset();
+    return flushed;
+}
+
+bool PartialDownload::ReplaceKept() {
+    if (!m_replacing) {
+        return true;
+    }
+    RemoveInfo();
+    // Windows does not rename over an existing file.
+    m_storage.RemoveDownload(PartialDataPath(m_gamePath));
+    m_kept.reset();
+    if (!m_storage.PlaceDownload(ReplacementPath(m_gamePath), PartialDataPath(m_gamePath), m_written)) {
+        return false;
+    }
+    m_replacing = false;
+    return true;
+}
+
+std::string PartialDownload::DataPath() const {
+    return m_replacing ? ReplacementPath(m_gamePath) : PartialDataPath(m_gamePath);
 }
 
 void PartialDownload::RemoveInfo() {

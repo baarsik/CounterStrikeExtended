@@ -52,6 +52,8 @@ std::vector<std::string> gameDirectories;
 std::map<std::string, std::vector<byte>> files;
 int directorBytes;
 int registrations;
+CRC32_t mapChecksum;
+std::map<std::string, std::vector<byte>> reservedFiles;
 int packets;
 int movePlayer;
 int moveHull;
@@ -102,6 +104,10 @@ int Q_strlen( const char* text ) {
 
 int Q_strcasecmp( const char* first, const char* second ) {
     return strcasecmp( first, second );
+}
+
+int Q_strnicmp( const char* first, const char* second, int count ) {
+    return strncasecmp( first, second, static_cast<size_t>( count ) );
 }
 
 int Q_stricmp( const char* first, const char* second ) {
@@ -346,6 +352,24 @@ qboolean COM_CreateCustomization( customization_t*, resource_t*, int, int, custo
     return true;
 }
 
+int CL_UseReservedHTTPDownload( const char* name ) {
+    const auto reserved = fixture::reservedFiles.find( name );
+    if ( reserved == fixture::reservedFiles.end() ) {
+        return false;
+    }
+    const bool missing = !FS_FileExists( name );
+    if ( missing ) {
+        fixture::files[name] = reserved->second;
+    }
+    fixture::reservedFiles.erase( reserved );
+    return missing;
+}
+
+int CRC_MapFile( CRC32_t* checksum, char* name ) {
+    *checksum = fixture::mapChecksum;
+    return FS_FileExists( name );
+}
+
 int CL_CanUseHTTPDownload() {
     return false;
 }
@@ -356,6 +380,13 @@ int CL_GetDownloadQueueSize() {
 
 void CL_QueueHTTPDownload( const char*, int ) {}
 void CL_BeginHTTPDownloads() {}
+void COM_ExplainDisconnection( qboolean, const char*, ... ) {}
+void COM_HexConvert( const char*, int, byte* ) {}
+void HPAK_AddLump( qboolean, const char*, resource_t*, void*, FileHandle_t ) {}
+qboolean Host_IsServerActive() {
+    return false;
+}
+void CL_RegisterCustomization( resource_t* ) {}
 void CL_MarkMapAsUsingHTTPDownload() {}
 void CL_HTTPStop_f() {}
 void COM_ClearCustomizationList( customization_t*, qboolean ) {}

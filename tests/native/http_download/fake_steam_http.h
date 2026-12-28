@@ -234,8 +234,8 @@ public:
 
 class FakeReader : public http_download::DownloadReader {
 public:
-    explicit FakeReader(std::string content)
-        : m_content(std::move(content)) {
+    FakeReader(std::string content, std::size_t& bytesRead)
+        : m_content(std::move(content)), m_bytesRead(bytesRead) {
     }
 
     std::uint64_t Size() const override {
@@ -246,11 +246,13 @@ public:
         const std::size_t count = std::min(size, m_content.size() - m_position);
         std::memcpy(buffer, m_content.data() + m_position, count);
         m_position += count;
+        m_bytesRead += count;
         return count;
     }
 
 private:
     std::string m_content;
+    std::size_t& m_bytesRead;
     std::size_t m_position = 0;
 };
 
@@ -260,6 +262,7 @@ struct FakeDisk {
     // Bytes that still fit.
     std::size_t space = static_cast<std::size_t>(-1);
     int openWriters = 0;
+    std::size_t bytesRead = 0;
 };
 
 class FakeWriter : public http_download::DownloadWriter {
@@ -312,6 +315,7 @@ public:
     std::vector<int> points;
     std::vector<http_download::StatusValues> statuses;
     std::string progressLabel;
+    std::string server = "10.0.0.1:27015";
     int progressPoints = 0;
     int starts = 0;
     int stops = 0;
@@ -336,7 +340,7 @@ public:
         if (disk->files.count(path) == 0) {
             return nullptr;
         }
-        return std::make_unique<FakeReader>(disk->files[path]);
+        return std::make_unique<FakeReader>(disk->files[path], disk->bytesRead);
     }
 
     std::unique_ptr<http_download::DownloadWriter> CreateForWriting(const std::string& path) override {
@@ -373,6 +377,10 @@ public:
 
     bool IsSafePath(const std::string& gamePath) override {
         return gamePath.find("..") == std::string::npos && gamePath.find(".exe") == std::string::npos;
+    }
+
+    std::string ServerName() override {
+        return server;
     }
 
     void Print(const std::string& line) override {

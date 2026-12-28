@@ -279,6 +279,8 @@ const char* DescribeFailure(FailureReason reason) {
             return "server returned an HTML page";
         case FailureReason::kWriteFailed:
             return "could not write the file";
+        case FailureReason::kDamagedFile:
+            return "the downloaded data changed on disk";
         case FailureReason::kRequestFailed:
             return "could not create the request";
         case FailureReason::kRangeRejected:
@@ -545,9 +547,13 @@ FinishResult Scheduler::Finish(RequestId id, Outcome outcome, int retryBudget, d
         m_queue.push_front(std::move(file));
         return FinishResult::kRestarted;
     }
-    if (outcome != Outcome::kFailed && file.retriesUsed < retryBudget) {
-        ++file.retriesUsed;
-        file.readyAt = now + RetryDelaySeconds(file.retriesUsed, retryAfterSeconds);
+    const bool extended = keptBytes >= file.furthestBytes + kFreeRetryBytes;
+    file.furthestBytes = std::max(file.furthestBytes, keptBytes);
+    if (outcome != Outcome::kFailed && (extended || file.retriesUsed < retryBudget)) {
+        file.readyAt = now + RetryDelaySeconds(file.retriesUsed + 1, retryAfterSeconds);
+        if (!extended) {
+            ++file.retriesUsed;
+        }
         m_queue.push_back(std::move(file));
         return FinishResult::kRequeued;
     }
@@ -560,6 +566,14 @@ void Scheduler::SetExpectedBytes(RequestId id, std::uint64_t expectedBytes) {
     for (ActiveRequest& request : m_active) {
         if (request.id == id) {
             request.file.expectedBytes = expectedBytes;
+        }
+    }
+}
+
+void Scheduler::SetResumedBytes(RequestId id, std::uint64_t resumedBytes) {
+    for (ActiveRequest& request : m_active) {
+        if (request.id == id) {
+            request.file.furthestBytes = std::max(request.file.furthestBytes, resumedBytes);
         }
     }
 }

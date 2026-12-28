@@ -55,19 +55,9 @@ std::string FailureText(FailureReason reason, int status) {
     return text;
 }
 
-// Whether a request that ended this way leaves a partial file worth continuing.
-bool KeepsPartial(Classification result, int status, bool writing, bool resumed) {
-    switch (result.reason) {
-        case FailureReason::kTransport:
-        case FailureReason::kTruncatedBody:
-        case FailureReason::kRequestFailed:
-            // A partial file being written holds this response's body, which may turn out to be an error page.
-            return !writing || status == 0 || status == (resumed ? kStatusPartialContent : kStatusOk);
-        case FailureReason::kHttpStatus:
-            return result.outcome == Outcome::kRetry && !writing;
-        default:
-            return false;
-    }
+std::string MismatchText(std::uint64_t bytes, std::uint32_t advertisedSize) {
+    return " (" + std::to_string(bytes) + " bytes, but the game server's file has " + std::to_string(advertisedSize) +
+           ")";
 }
 
 } // namespace
@@ -108,6 +98,7 @@ bool HttpDownloadClient::Begin() {
         return true;
     }
     m_running = true;
+    m_server = m_host.ServerName();
     m_startTime = m_host.Now();
     m_lastPoint = 0;
     m_statusShown = false;
@@ -118,6 +109,7 @@ bool HttpDownloadClient::Begin() {
 
 void HttpDownloadClient::Update(int maxActive, int retryBudget) {
     m_retryBudget = retryBudget;
+    DropForeignReserves();
     if (!m_running) {
         return;
     }
@@ -137,31 +129,77 @@ void HttpDownloadClient::Update(int maxActive, int retryBudget) {
 }
 
 void HttpDownloadClient::StartRequests(ISteamHTTP& http, int maxActive) {
-    for (const ActiveRequest& request : m_scheduler.Start(maxActive, m_host.Now())) {
-        OpenRequest open;
-        open.id = request.id;
-        open.gamePath = request.file.gamePath;
-        open.advertisedSize = request.file.advertisedSize;
-        open.url = BuildRequestUrl(m_baseUrl, open.gamePath);
-        open.partial = std::make_unique<PartialDownload>(m_host, open.gamePath);
-        open.offset = open.partial->Load(open.url, ExactAdvertisedSize(open.advertisedSize)).value_or(0);
-        m_stats.StartActive(open.id, request.file.expectedBytes, open.offset, request.file.keptBytes);
-
-        open.handle = http.CreateHTTPRequest(k_EHTTPMethodGET, open.url.c_str());
-        if (open.handle == INVALID_HTTPREQUEST_HANDLE) {
-            EndRequest(open, {Outcome::kFailed, FailureReason::kRequestFailed}, 0);
-            continue;
+    // Requests that fail at once free their place only for the next frame.
+    for (int count = 0; count < maxActive; ++count) {
+        const int limit = std::min(maxActive, static_cast<int>(m_scheduler.ActiveCount()) + 1);
+        const std::vector<ActiveRequest> started = m_scheduler.Start(limit, m_host.Now());
+        if (started.empty() || !StartRequest(http, started.front())) {
+            return;
         }
-        if (!SendRequest(http, open)) {
-            http.ReleaseHTTPRequest(open.handle);
-            EndRequest(open, {Outcome::kRetry, FailureReason::kRequestFailed}, 0);
-            continue;
-        }
-        m_host.TrackCall(open.call);
-        m_host.DevPrint("Requesting HTTP download of " + open.url +
-                        (open.offset > 0 ? " from byte " + std::to_string(open.offset) : ""));
-        m_open.push_back(std::move(open));
     }
+}
+
+bool HttpDownloadClient::StartRequest(ISteamHTTP& http, const ActiveRequest& request) {
+    if (SkipReserved(request)) {
+        return true;
+    }
+    OpenRequest open;
+    open.id = request.id;
+    open.gamePath = request.file.gamePath;
+    open.advertisedSize = request.file.advertisedSize;
+    open.url = BuildRequestUrl(m_baseUrl, open.gamePath);
+    open.partial = std::make_unique<PartialDownload>(m_host, open.gamePath);
+    open.offset = LoadPartial(open);
+    // Reading a large partial file holds up the frame, so the next one has to wait for another.
+    const bool startMore = !open.partial->ReadData();
+    m_scheduler.SetResumedBytes(open.id, open.offset);
+    m_stats.StartActive(open.id, request.file.expectedBytes, open.offset, request.file.keptBytes);
+
+    open.handle = http.CreateHTTPRequest(k_EHTTPMethodGET, open.url.c_str());
+    if (open.handle == INVALID_HTTPREQUEST_HANDLE) {
+        EndRequest(open, {Outcome::kFailed, FailureReason::kRequestFailed}, 0);
+        return startMore;
+    }
+    if (!SendRequest(http, open)) {
+        http.ReleaseHTTPRequest(open.handle);
+        EndRequest(open, {Outcome::kRetry, FailureReason::kRequestFailed}, 0);
+        return startMore;
+    }
+    m_host.TrackCall(open.call);
+    m_host.DevPrint("Requesting HTTP download of " + open.url +
+                    (open.offset > 0 ? " from byte " + std::to_string(open.offset) : ""));
+    m_open.push_back(std::move(open));
+    return startMore;
+}
+
+bool HttpDownloadClient::SkipReserved(const ActiveRequest& request) {
+    const auto reserve = std::find_if(m_reserved.begin(), m_reserved.end(), [&request](const ReservedFile& file) {
+        return SameFile(file.gamePath, request.file.gamePath);
+    });
+    if (reserve == m_reserved.end()) {
+        return false;
+    }
+    if (reserve->advertisedSize != request.file.advertisedSize) {
+        // The game server's file changed, and the one on the web server may have, too.
+        m_host.RemoveDownload(PartialDataPath(reserve->gamePath));
+        m_reserved.erase(reserve);
+        return false;
+    }
+    m_host.DevPrint("Not repeating the HTTP download of " + request.file.gamePath + ": " +
+                    FailureText(FailureReason::kSizeMismatch, 0));
+    m_scheduler.Finish(request.id, Outcome::kFailed, m_retryBudget, m_host.Now());
+    m_stats.RemoveExpected(request.file.expectedBytes);
+    return true;
+}
+
+std::uint64_t HttpDownloadClient::LoadPartial(OpenRequest& open) {
+    const auto known = std::find_if(m_suspended.begin(), m_suspended.end(), [&open](const SuspendedFile& file) {
+        return SameFile(file.gamePath, open.gamePath);
+    });
+    if (known == m_suspended.end()) {
+        return open.partial->Load(open.url).value_or(0);
+    }
+    return open.partial->Resume(open.url, known->point).value_or(0);
 }
 
 bool HttpDownloadClient::SendRequest(ISteamHTTP& http, OpenRequest& open) {
@@ -173,7 +211,8 @@ bool HttpDownloadClient::SendRequest(ISteamHTTP& http, OpenRequest& open) {
     if (open.offset > 0) {
         // Range must never go out without If-Range: a changed file would then continue the old one.
         const std::string range = "bytes=" + std::to_string(open.offset) + "-";
-        if (!http.SetHTTPRequestHeaderValue(open.handle, kIfRangeHeader, open.partial->Info().validator.c_str()) ||
+        const std::string& validator = open.partial->Kept()->info.validator;
+        if (!http.SetHTTPRequestHeaderValue(open.handle, kIfRangeHeader, validator.c_str()) ||
             !http.SetHTTPRequestHeaderValue(open.handle, kRangeHeader, range.c_str())) {
             open.offset = 0;
             m_stats.ResetActive(open.id);
@@ -217,7 +256,9 @@ void HttpDownloadClient::OnDataReceived(const HTTPRequestDataReceived_t& data) {
     }
     const std::optional<Classification> failure = Receive(*http, *found, data);
     if (!failure.has_value()) {
-        m_stats.UpdateActive(found->id, found->FileBytes());
+        if (!found->skipping) {
+            m_stats.UpdateActive(found->id, found->FileBytes());
+        }
         return;
     }
     OpenRequest open = std::move(*found);
@@ -251,19 +292,36 @@ std::optional<Classification> HttpDownloadClient::Receive(ISteamHTTP& http, Open
     if (open.declaredBytes.has_value() && fileBytes > *open.declaredBytes) {
         return Classification{Outcome::kRetry, FailureReason::kOversizedBody};
     }
+    if (fileBytes > kMaxFileBytes) {
+        return Classification{Outcome::kFailed, FailureReason::kTooLarge};
+    }
+    if (open.skipping) {
+        return std::nullopt;
+    }
     if (!open.writing) {
         open.held.insert(open.held.end(), chunk.begin(), chunk.end());
         return open.held.size() > kMaxHeldBodyBytes ? BeginWriting(open) : std::nullopt;
     }
-    if (fileBytes > ExactAdvertisedSize(open.advertisedSize).value_or(kMaxFileBytes)) {
-        // Without a declared size, this is the first sign of a wrong file.
-        const bool tooLarge = fileBytes > kMaxFileBytes;
-        return Classification{Outcome::kFailed, tooLarge ? FailureReason::kTooLarge : FailureReason::kSizeMismatch};
+    if (OutgrowsAdvertisedSize(open)) {
+        SkipBody(open);
+        return std::nullopt;
     }
     if (!open.partial->Append(chunk.data(), chunk.size())) {
         return Classification{Outcome::kFailed, FailureReason::kWriteFailed};
     }
     return std::nullopt;
+}
+
+// Without a declared size, this is the first sign of a wrong file. With one, the complete file can go in reserve.
+bool HttpDownloadClient::OutgrowsAdvertisedSize(const OpenRequest& open) {
+    const std::optional<std::uint64_t> advertised = ExactAdvertisedSize(open.advertisedSize);
+    return !open.declaredBytes.has_value() && advertised.has_value() && open.FileBytes() > *advertised;
+}
+
+void HttpDownloadClient::SkipBody(OpenRequest& open) {
+    open.partial->DropWritten();
+    open.writing = false;
+    open.skipping = true;
 }
 
 // Decides whether a response continues the partial file. Only a 206 response has a usable Content-Range.
@@ -272,7 +330,7 @@ std::optional<Classification> HttpDownloadClient::BeginBody(OpenRequest& open) {
         return std::nullopt;
     }
     if (!open.range.has_value() ||
-        !ContinuesPartial(open.partial->Info(), open.offset, *open.range, open.version)) {
+        !ContinuesPartial(open.partial->Kept()->info, open.offset, *open.range, open.version)) {
         return Classification{Outcome::kRestart, FailureReason::kRangeRejected};
     }
     if (!open.partial->Continue()) {
@@ -286,22 +344,16 @@ std::optional<Classification> HttpDownloadClient::BeginBody(OpenRequest& open) {
     return std::nullopt;
 }
 
-// Moves a body that outgrew memory to a new partial file. Bodies this large are the file itself in practice, although
-// the status is not known yet; EndRequest removes the partial file if it says otherwise.
+// Moves a body that outgrew memory to a new partial file. The status is not known yet, so this may still be an error
+// page. SettlePartial removes it then.
 std::optional<Classification> HttpDownloadClient::BeginWriting(OpenRequest& open) {
-    const std::string_view start(reinterpret_cast<const char*>(open.held.data()), open.held.size());
-    if (!IsMarkupAllowedPath(open.gamePath) && LooksLikeHtml(start)) {
-        return Classification{Outcome::kFailed, FailureReason::kHtmlBody};
-    }
-    const std::uint64_t knownBytes = open.declaredBytes.value_or(open.received);
-    if (knownBytes > kMaxFileBytes) {
+    if (open.declaredBytes.value_or(0) > kMaxFileBytes) {
         return Classification{Outcome::kFailed, FailureReason::kTooLarge};
     }
-    const std::optional<std::uint64_t> advertised = ExactAdvertisedSize(open.advertisedSize);
-    if (advertised.has_value() && (open.declaredBytes.has_value() ? knownBytes != *advertised
-                                                                  : knownBytes > *advertised)) {
-        // No need to download the wrong file.
-        return Classification{Outcome::kFailed, FailureReason::kSizeMismatch};
+    const std::string_view start(reinterpret_cast<const char*>(open.held.data()), open.held.size());
+    if ((!IsMarkupAllowedPath(open.gamePath) && LooksLikeHtml(start)) || OutgrowsAdvertisedSize(open)) {
+        SkipBody(open);
+        return std::nullopt;
     }
     const std::string validator = open.hasRange ? std::string() : StrongValidator(open.version);
     if (!open.partial->Begin(open.url, validator, open.declaredBytes) ||
@@ -383,16 +435,42 @@ Classification HttpDownloadClient::SaveBody(OpenRequest& open) {
         if (open.writing || open.offset > 0) {
             open.partial->Discard();
         }
+        Forget(open.gamePath);
         return {Outcome::kSaved, FailureReason::kNone};
     }
     if (!open.writing && (!open.partial->Begin(open.url, {}, std::nullopt) ||
                           !open.partial->Append(open.held.data(), open.held.size()))) {
         return {Outcome::kFailed, FailureReason::kWriteFailed};
     }
-    if (!open.partial->Complete()) {
-        return {Outcome::kFailed, FailureReason::kWriteFailed};
+    Forget(open.gamePath);
+    switch (open.partial->Complete()) {
+        case CompleteResult::kPlaced:
+            break;
+        case CompleteResult::kDamaged:
+            return {Outcome::kRetry, FailureReason::kDamagedFile};
+        case CompleteResult::kWriteFailed:
+            return {Outcome::kFailed, FailureReason::kWriteFailed};
     }
     return {Outcome::kSaved, FailureReason::kNone};
+}
+
+bool HttpDownloadClient::ReserveBody(OpenRequest& open) {
+    Forget(open.gamePath);
+    // Only the response's own size shows that the file is complete.
+    const bool complete = open.declaredBytes == open.FileBytes() && !open.skipping;
+    const bool stored = complete && !m_host.FileExists(open.gamePath) &&
+                        (open.writing || (open.partial->Begin(open.url, {}, std::nullopt) &&
+                                          open.partial->Append(open.held.data(), open.held.size())));
+    if (!stored) {
+        open.partial->Discard();
+        return false;
+    }
+    if (!open.partial->Reserve()) {
+        return false;
+    }
+    m_reserved.push_back({m_server, open.gamePath, open.advertisedSize, open.partial->Written(),
+                          open.partial->WrittenChecksum()});
+    return true;
 }
 
 void HttpDownloadClient::EndRequest(OpenRequest& open, Classification result, int status,
@@ -406,12 +484,13 @@ void HttpDownloadClient::EndRequest(OpenRequest& open, Classification result, in
 
     std::optional<std::uint64_t> savedBytes;
     std::uint64_t keptBytes = 0;
+    bool reserved = false;
     if (result.outcome == Outcome::kSaved) {
         savedBytes = open.FileBytes();
-    } else if (KeepsPartial(result, status, open.writing, open.resumed)) {
-        keptBytes = SuspendPartial(open);
+    } else if (result.reason == FailureReason::kSizeMismatch) {
+        reserved = ReserveBody(open);
     } else {
-        open.partial->Discard();
+        keptBytes = SettlePartial(open, result, status);
     }
 
     const FinishResult finish =
@@ -421,8 +500,10 @@ void HttpDownloadClient::EndRequest(OpenRequest& open, Classification result, in
 
     std::string failure = FailureText(result.reason, status);
     if (result.reason == FailureReason::kSizeMismatch) {
-        failure += " (" + std::to_string(open.declaredBytes.value_or(open.FileBytes())) +
-                   " bytes, but the game server's file has " + std::to_string(open.advertisedSize) + ")";
+        failure += MismatchText(open.FileBytes(), open.advertisedSize);
+        if (reserved) {
+            failure += ". It is kept in case the game server does not send its own";
+        }
     }
     switch (finish) {
         case FinishResult::kSaved:
@@ -446,23 +527,111 @@ void HttpDownloadClient::EndRequest(OpenRequest& open, Classification result, in
     }
 }
 
-std::uint64_t HttpDownloadClient::SuspendPartial(OpenRequest& open) {
-    const std::uint64_t keptBytes = open.partial->Suspend();
-    if (keptBytes > 0) {
-        m_suspended.insert(open.gamePath);
+std::uint64_t HttpDownloadClient::SettlePartial(OpenRequest& open, Classification result, int status) {
+    switch (result.reason) {
+        case FailureReason::kTransport:
+        case FailureReason::kTruncatedBody:
+        case FailureReason::kRequestFailed: {
+            // Steam reports the status of a response that was cut off. A body being written may be an error page.
+            const bool isFile = status == (open.resumed ? kStatusPartialContent : kStatusOk);
+            if (open.writing && status != 0 && !isFile) {
+                open.partial->DropWritten();
+            }
+            return SuspendPartial(open, isFile);
+        }
+        case FailureReason::kHttpStatus:
+            // An error answer says nothing about an earlier partial file.
+            open.partial->DropWritten();
+            return SuspendPartial(open, false);
+        default:
+            Forget(open.gamePath);
+            open.partial->Discard();
+            return 0;
+    }
+}
+
+std::uint64_t HttpDownloadClient::SuspendPartial(OpenRequest& open, bool isFile) {
+    const std::uint64_t keptBytes = open.partial->Suspend(isFile);
+    Forget(open.gamePath);
+    if (open.partial->Kept().has_value()) {
+        m_suspended.push_back({open.gamePath, *open.partial->Kept()});
     }
     return keptBytes;
 }
 
+void HttpDownloadClient::Forget(const std::string& gamePath) {
+    m_suspended.erase(std::remove_if(m_suspended.begin(), m_suspended.end(),
+                                     [&gamePath](const SuspendedFile& file) {
+                                         return SameFile(file.gamePath, gamePath);
+                                     }),
+                      m_suspended.end());
+}
+
 void HttpDownloadClient::RemoveObsoletePartials() {
-    for (auto path = m_suspended.begin(); path != m_suspended.end();) {
-        if (!m_host.FileExists(*path)) {
-            ++path;
+    for (auto file = m_suspended.begin(); file != m_suspended.end();) {
+        if (!m_host.FileExists(file->gamePath)) {
+            ++file;
             continue;
         }
-        RemovePartial(m_host, *path);
-        path = m_suspended.erase(path);
+        RemovePartial(m_host, file->gamePath);
+        file = m_suspended.erase(file);
     }
+    for (auto file = m_reserved.begin(); file != m_reserved.end();) {
+        if (!m_host.FileExists(file->gamePath)) {
+            ++file;
+            continue;
+        }
+        m_host.RemoveDownload(PartialDataPath(file->gamePath));
+        file = m_reserved.erase(file);
+    }
+}
+
+void HttpDownloadClient::DropForeignReserves() {
+    if (m_reserved.empty()) {
+        return;
+    }
+    const std::string server = m_host.ServerName();
+    for (auto file = m_reserved.begin(); file != m_reserved.end();) {
+        if (file->server == server) {
+            ++file;
+            continue;
+        }
+        m_host.RemoveDownload(PartialDataPath(file->gamePath));
+        file = m_reserved.erase(file);
+    }
+}
+
+bool HttpDownloadClient::HasReserve(std::string_view gamePath) {
+    DropForeignReserves();
+    return std::any_of(m_reserved.begin(), m_reserved.end(),
+                       [gamePath](const ReservedFile& file) { return SameFile(file.gamePath, gamePath); });
+}
+
+bool HttpDownloadClient::SettleReserve(std::string_view gamePath) {
+    DropForeignReserves();
+    const auto found = std::find_if(m_reserved.begin(), m_reserved.end(), [gamePath](const ReservedFile& file) {
+        return SameFile(file.gamePath, gamePath);
+    });
+    if (found == m_reserved.end()) {
+        return false;
+    }
+    const ReservedFile file = std::move(*found);
+    m_reserved.erase(found);
+
+    const std::string data = PartialDataPath(file.gamePath);
+    if (m_host.FileExists(file.gamePath)) {
+        m_host.RemoveDownload(data);
+        return false;
+    }
+    if (!HasContent(m_host, data, file.bytes, file.checksum) ||
+        !m_host.PlaceDownload(data, file.gamePath, file.bytes)) {
+        m_host.Print("The HTTP copy of " + file.gamePath + " is lost.");
+        m_host.RemoveDownload(data);
+        return false;
+    }
+    m_host.Print("The game server did not send " + file.gamePath + ". Using the HTTP copy of another size" +
+                 MismatchText(file.bytes, file.advertisedSize) + ".");
+    return true;
 }
 
 void HttpDownloadClient::FailAllWithoutHttp() {
@@ -547,13 +716,17 @@ bool HttpDownloadClient::Stop() {
 void HttpDownloadClient::Abandon() {
     ReleaseOpen();
     RemoveObsoletePartials();
+    for (const ReservedFile& file : m_reserved) {
+        m_host.RemoveDownload(PartialDataPath(file.gamePath));
+    }
+    m_reserved.clear();
     ResetBatch();
 }
 
 void HttpDownloadClient::ReleaseOpen() {
     ISteamHTTP* http = m_host.Http();
     for (OpenRequest& open : m_open) {
-        SuspendPartial(open);
+        SuspendPartial(open, false);
         m_host.UntrackCall(open.call);
         if (http != nullptr) {
             http->ReleaseHTTPRequest(open.handle);

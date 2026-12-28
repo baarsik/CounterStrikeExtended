@@ -812,6 +812,15 @@ void CL_ProcessFile( qboolean successfully_received, const char* filename )
 	byte data[20480];
 	sizebuf_t msg;
 
+	// The server is done with this file. A copy that was downloaded over HTTP may stand in for a missing one.
+	if ( CL_UseReservedHTTPDownload( filename ) )
+	{
+		successfully_received = TRUE;
+		// The server's own map would match. This one gets the check of a map that was there before the connection.
+		if ( !Q_strcasecmp( filename, cl.levelname ) )
+			CL_CheckMapCRC( cl.levelname );
+	}
+
 	if ( successfully_received )
 	{
 		if ( filename && filename[0] != '!' )

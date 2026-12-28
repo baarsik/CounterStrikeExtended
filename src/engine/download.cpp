@@ -345,18 +345,22 @@ public:
         FS_RemoveFile(LocalName(path).c_str(), kDownloadPathId);
     }
 
-    bool PlaceDownload(const std::string& partialPath, const std::string& gamePath, std::uint64_t size) override {
+    bool PlaceDownload(const std::string& path, const std::string& newPath, std::uint64_t size) override {
         // The size on disk also shows buffered data that was lost when the file was closed.
-        if (DownloadSize(partialPath) != size) {
+        if (DownloadSize(path) != size) {
             return false;
         }
         // FS_Rename reports nothing. Both names are in the same directory, so the rename either happens or does not.
-        FS_Rename(LocalName(partialPath).c_str(), LocalName(gamePath).c_str());
-        return DownloadSize(gamePath) == size;
+        FS_Rename(LocalName(path).c_str(), LocalName(newPath).c_str());
+        return DownloadSize(newPath) == size;
     }
 
     bool IsSafePath(const std::string& gamePath) override {
         return IsSafeFileToDownload(gamePath.c_str()) != 0;
+    }
+
+    std::string ServerName() override {
+        return cls.servername;
     }
 
     void Print(const std::string& line) override {
@@ -485,6 +489,21 @@ void CL_HTTPStop_f() {
 void CL_HTTPCancel_f() {
     TheDownloadManager.Client().Stop();
     TheDownloadManager.ClearDownloads();
+}
+
+// True when a complete HTTP copy of a file waits for the game server's answer.
+int CL_HasReservedHTTPDownload(const char* filename) {
+    return filename != nullptr && !cls.demoplayback && TheDownloadManager.Client().HasReserve(filename) ? 1 : 0;
+}
+
+// Call when the client stops waiting for a file from the game server. Returns true when a complete HTTP copy, held back
+// because the server has a file of another size, now stands in for the missing file.
+int CL_UseReservedHTTPDownload(const char* filename) {
+    // A demo's files do not come from the server of the last connection.
+    if (filename == nullptr || cls.demoplayback || cls.passive) {
+        return 0;
+    }
+    return TheDownloadManager.Client().SettleReserve(filename) ? 1 : 0;
 }
 
 // Keeps partial files, and releases requests and callbacks before the Steam API shuts down. The console and GameUI may

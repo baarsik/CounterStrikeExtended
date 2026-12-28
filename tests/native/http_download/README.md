@@ -38,8 +38,10 @@ exactly one `retry` per batch, the console summary, and the status, primary and 
 progress values. For interrupted downloads it covers retries, a new session, a crash, a
 finished file that was not renamed yet, servers that ignore `Range` or `If-Range`, changed
 files, wrong ranges, 416, missing validators, another server, bodies of the wrong length, a
-wrong advertised size, a full disk, failed renames, damaged partial files, and progress with
-resumed bytes.
+full disk, failed renames, damaged partial files, two clients with one download directory,
+error pages of any size, how much partial data a frame reads, which attempts use up a retry,
+and progress with resumed bytes. It also covers a file whose size differs from the advertised
+one: it waits in reserve until the game server delivers or refuses its own.
 
 `safe_path_tests` compiles the exact `IsSafeFileToDownload` body, extracted from
 `src/engine/sv_main.cpp` when the fixture is configured, against small copies of the

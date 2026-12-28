@@ -579,6 +579,86 @@ void ResourceBatch() {
     Require( fixture::registrations == 1, "registration without missing files" );
 }
 
+void AddMissing( const char* name, resourcetype_t type ) {
+    resource_t* resource = NeedResources( 1, "" )[0];
+    std::strcpy( resource->szFileName, name );
+    resource->type = type;
+}
+
+resource_t* OnHand() {
+    resource_t* resource = cl.resourcesonhand.pNext;
+    Require( resource != &cl.resourcesonhand && cl.resourcesneeded.pNext == &cl.resourcesneeded, "file is on hand" );
+    return resource;
+}
+
+// A file of another size that came over HTTP is used when the client would otherwise go on without the file.
+void ReservedDownload() {
+    cls.state = ca_connected;
+    AddMissing( "gfx/a.tga", t_generic );
+    CL_ProcessFile( false, "gfx/a.tga" );
+    Require( ( OnHand()->ucFlags & RES_WASMISSING ) != 0, "a refused file stays missing" );
+    Require( fixture::registrations == 1, "the client goes on without it" );
+
+    fixture::reservedFiles["sound/a.wav"] = { 1 };
+    AddMissing( "a.wav", t_sound );
+    CL_ProcessFile( false, "sound/a.wav" );
+    Require( ( OnHand()->ucFlags & RES_WASMISSING ) == 0, "the reserve stands in for a refused file" );
+    Require( fixture::files.count( "sound/a.wav" ) == 1 && fixture::registrations == 2, "it is in place" );
+
+    fixture::files["b.txt"] = { 2 };
+    fixture::reservedFiles["b.txt"] = { 1 };
+    AddMissing( "b.txt", t_generic );
+    CL_ProcessFile( true, "b.txt" );
+    Require( fixture::files["b.txt"][0] == 2 && fixture::reservedFiles.empty(), "a delivered file ends the reserve" );
+
+    // The client's own setting refuses the request.
+    fixture::reservedFiles["c.txt"] = { 1 };
+    AddMissing( "c.txt", t_generic );
+    cl_allow_download.value = 0.0f;
+    CL_BatchResourceRequest();
+    cl_allow_download.value = 1.0f;
+    OnHand();
+    Require( fixture::files.count( "c.txt" ) == 1 && fixture::requests.empty(), "no request, but the file" );
+}
+
+// A map from the reserve is checked like one that was there before the connection.
+void ReservedMap() {
+    constexpr CRC32_t SERVER_CHECKSUM = 77;
+    char map[] = "maps/a.bsp";
+    cls.state = ca_connected;
+    std::strcpy( cl.levelname, map );
+    cl.serverCRC = SERVER_CHECKSUM;
+    CL_CheckMapCRC( cl.levelname );
+    Require( cl.mapCRC == SERVER_CHECKSUM, "a missing map can be downloaded" );
+
+    fixture::mapChecksum = SERVER_CHECKSUM;
+    fixture::reservedFiles[map] = { 1 };
+    AddMissing( map, t_model );
+    CL_ProcessFile( false, map );
+    Require( fixture::registrations == 1 && cl.mapCRC == SERVER_CHECKSUM, "a map with the server's checksum is used" );
+
+    fixture::files.clear();
+    fixture::mapChecksum = SERVER_CHECKSUM + 1;
+    fixture::reservedFiles[map] = { 1 };
+    AddMissing( map, t_model );
+    bool refused = false;
+    try {
+        CL_ProcessFile( false, map );
+    } catch ( const fixture::HostError& ) {
+        refused = true;
+    }
+    Require( refused && fixture::registrations == 1, "another map ends the connection" );
+    Require( fixture::files.count( map ) == 1, "it stays on disk, as after any HTTP download" );
+
+    fixture::files.clear();
+    fixture::mapChecksum = SERVER_CHECKSUM;
+    fixture::reservedFiles[map] = { 1 };
+    cl_allow_download.value = 0.0f;
+    CL_CheckMapCRC( cl.levelname );
+    cl_allow_download.value = 1.0f;
+    Require( fixture::files.count( map ) == 1, "a map that may not be requested" );
+}
+
 void StartupSequence() {
     cls.state = ca_connected;
     for ( const char* name : { "sequences/global.seq", "Sequences\\GLOBAL.SEQ", "./sequences//./global.seq",
@@ -827,7 +907,9 @@ int main( int argc, char** argv ) {
         { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "kept-text", KeptText },
         { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
         { "light-style", LightStyle }, { "server-info", ServerInfo }, { "extra-info", ExtraInfo },
-        { "events", Events }, { "resource-batch", ResourceBatch }, { "startup-sequence", StartupSequence },
+        { "events", Events }, { "resource-batch", ResourceBatch },
+        { "reserved-download", ReservedDownload }, { "reserved-map", ReservedMap },
+        { "startup-sequence", StartupSequence },
         { "consistency", Consistency }, { "player-hulls", PlayerHulls }, { "player-index", PlayerIndex },
         { "entity-hulls", EntityHulls },
         { "text-message", TextMessage }, { "demo-title", DemoTitle }, { "demo-copy", DemoCopy },
