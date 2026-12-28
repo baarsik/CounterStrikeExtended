@@ -3436,21 +3436,49 @@ learning against the newest positions would teach it to trail moving targets.
 Players who set it lower (often 0.01 with `cl_updaterate 101`) should be
 exported with their value, since the demo does not record it.
 
-Decisions are taken on the recorder's command clock: the first snapshot at
-least 1/32 s after the previous decision is the next one. A decision's
-features come from its snapshot; its label is the change from the decision's
-previous command to the next decision's previous command, divided by the time
-between them, so it covers exactly the commands made after the snapshot was
-read. Buttons are those held in any command of the window, and the movement
-keys and walk are those of the window's last command.
+Decisions are taken on the recorder's command clock, which runs on by 1/32 s
+a decision as a live bot's does; each is the snapshot nearest to its tick. A
+decision's features come from its snapshot. Its turn is the change of view from
+the decision's previous command to the next decision's previous command, divided
+by the time between them, so it covers exactly the commands made after the
+snapshot was read.
+
+A key goes down or up somewhere in a window; the decision nearer to that moment
+tells it. The movement keys and walk are those held at the middle of the window.
+A button changes when it changed at any time since the middle of the window
+before, so a jump or a second shot of a single command is not lost. The moment
+is taken halfway between the two commands that show the change, and a tie goes
+to the earlier decision.
+
+Until 28 December 2026 a decision was the first snapshot at least 1/32 s after
+the one before, and its keys were those of the window's end. Packets mostly come
+10 ms apart, so decisions lay 0.044 s apart (`library9` and older training
+sets), while bots take theirs every 0.031 s. A policy that learned from
+them changed keys, fired and began turns 1.3 to 1.4 times as often as people,
+and keys and shots came 0.022 s before their time. Over six recordings (three
+of professionals, three of public players):
+
+| At a bot's 32 decisions a second, against the recording | Before | Now |
+| --- | --- | --- |
+| Decisions a second of play | 20.0 to 23.2 | 31.7 to 32.0 |
+| Forward and side key changes, times too many | 1.29 to 1.58 | 0.94 to 1.00 |
+| Shots begun and ended, times too many | 1.11 to 1.56 | 1.00 to 1.02 |
+| Turns begun, times too many | 1.21 to 1.42 | 1.02 to 1.15 |
+| Fire told before it was pressed, ms | 21 to 26 | 3 to 6 |
+
+The last column is of five of the six. In the sixth, of a public player, packets
+come 40 ms apart, and none is made up between them: it now has 25 decisions a
+second, 1.3 times too many changes and keys 20 ms early.
 
 An episode is one stretch of a life: it ends when the recorder dies, leaves
 the teams, is teleported (moves faster than 2000 units/s plus 64 units, as a
 round restart moves survivors), or snapshots are more than 0.25 s apart. The
 first decision of an episode gets no label: after a respawn the client still
 sends the view it died with until the server's new view arrives. A decision
-whose window is longer than 3/32 s, or whose view turns faster than 5000 °/s,
-gets no label either, and the next decision has no previous one.
+whose window is longer than 2/32 s gets no label either: at least one decision
+passed in it that no packet shows, and how its turn was made is not known. Nor
+does one whose view turns faster than 5000 °/s. The next decision then has no
+previous one, and the clock starts again at the first packet after a gap.
 
 Demos must be recorded with commands sent every frame. This repository's
 client defaults to `cl_movcmd_rate_fixed 1` (with `fps_override 1`), which
@@ -3503,8 +3531,9 @@ Known gaps between demos and the server:
   150 to 250. This repository's client scales first (400 × 0.52 = 208) and
   clips after, so its walking reads as running. A key pressed and released in
   the same frame (a quarter strength, 100 units) also reads as walking.
-- Buttons count as held for a whole window when they were held at any time in
-  it, so releases shorter than 1/32 s are lost.
+- A button is told changed at most once a decision, so more than 16 presses a
+  second are told as fewer. Movement keys let go and pressed again between the
+  middles of two windows are told as held.
 - Nothing checks that the `.bsp` and `.nav` used for export match the server's
   beyond the size the mesh records.
 
@@ -4174,9 +4203,9 @@ demo policy on de_dust2.
 A single decision does not show a bot that stops and goes again. With
 `--style-counts` (off by default) the discriminator also sees how often in the
 last 0.5 and 2 s the view turned back and the forward and side keys were let
-go, pressed again within half a second, and turned round. Demos hold a decision
-every 0.044 s and bots make one every 0.031 s, which alone gives bots a quarter
-more turns back, so both are looked at every 0.05 s. The same play held at the
+go, pressed again within half a second, and turned round. Demos exported before
+28 December 2026 hold a decision every 0.044 s and bots make one every 0.031 s,
+which alone gives bots a quarter more turns back, so both are looked at every 0.05 s. The same play held at the
 other's interval is then told apart with an AUC of 0.52, where counts of every
 decision gave 0.65. Decisions with less than 2.55 s of play before them, 6 % of
 the bots', are paid nothing.
@@ -4478,7 +4507,8 @@ alone is the better choice, [as measured below](#key-reference-in-training).
 - `--key-weight` (1) is its weight. It stays as it is, and its KL counts neither for
   `kl to reference` nor for the weight that follows it. The trainer prints it as
   `keys in fights`.
-- `--key-seconds` (0.044) is how long the decisions were that the policy learned from. Its
+- `--key-seconds` (0.044; 0.031 for training files made since 28 December 2026) is how
+  long the decisions were that the policy learned from. Its
   chance to leave a key within that time becomes the one of the same rate within a bot's
   1/32 s, 29 % lower where it is small. The input that tells the time between decisions
   does not do this: told of 31 ms rather than 44, the policy left forward keys 4 % less

@@ -714,10 +714,10 @@ void TestExport(const std::string &directory) {
         std::fprintf(stderr, "features_tests.cpp: %s\n", error.c_str());
     }
 
-    // Decisions fall on frames 0, 4, 8, 12 and 16 of each part, 0.04 seconds
-    // apart. The first decision of each episode and the last, whose window
-    // never closes, have no label.
-    constexpr int DecisionsPerPart = 5;
+    // Decisions fall on the frames nearest to every 1/32 s of each part: 0, 3,
+    // 6, 9, 12, 16 and 19. The first decision of each episode and the last,
+    // whose window never closes, have no label.
+    constexpr int DecisionsPerPart = 7;
     constexpr int SamplesPerPart = DecisionsPerPart - 2;
     CHECK(stats.frames == 2 * Frames);
     CHECK(stats.episodes == 2);
@@ -754,8 +754,9 @@ void TestExport(const std::string &directory) {
         CHECK(bytes[label + 1] == RateZeroBin);
         CHECK(bytes[label + 2] == MoveNone + 1);
         CHECK(bytes[label + 4] == 0);
-        // Frame 6's attack falls in the first labelled window of each part.
-        CHECK(bytes[label + 5] == (first ? (1u << ActionAttack) : 0u));
+        // Frame 6's attack is told by the decision at frame 6, the second labelled
+        // one of each part.
+        CHECK(bytes[label + 5] == (index % SamplesPerPart == 1 ? (1u << ActionAttack) : 0u));
         CHECK(static_cast<unsigned>(bytes[label + 6] & TrainingHasPrevious) == (first ? 0u : TrainingHasPrevious));
         CHECK(Near(F32(bytes, label + 8), TurnRate, 0.5f));
         CHECK(U32(bytes, label + 16) == (index < SamplesPerPart ? 0u : 1u));
@@ -774,6 +775,245 @@ void TestExport(const std::string &directory) {
 
     std::remove(snapshotPath.c_str());
     std::remove(trainingPath.c_str());
+}
+
+// One packet of a made-up recording and the command the recorder had last sent.
+struct RecordedFrame {
+    float time = 0.0f;
+    bb_command command {};
+    // The reply to the packet, for commands no later packet shows; 0 for none.
+    float replyTime = 0.0f;
+    bb_command reply {};
+};
+
+// Writes the frames as a recording of a player who stands still, exports it and
+// reads the samples back.
+std::vector<TrainingSample> Exported(const std::string &directory, const std::vector<RecordedFrame> &frames,
+    ExportStats &stats) {
+    const std::string snapshotPath = directory + "/features_tests_clock.bbsnap";
+    const std::string trainingPath = directory + "/features_tests_clock.bbtrain";
+    std::string error;
+    SnapshotFileHeader header;
+    header.mapName = "room";
+    header.gameDirectory = "cstrike";
+    header.recorderEntity = SelfEntity;
+    header.maxClients = 1;
+    SnapshotWriter snapshots;
+    CHECK(snapshots.Open(snapshotPath, header, error));
+    std::vector<bb_player_state> players = { Player(SelfEntity, BB_TEAM_TERRORIST, -400.0f, 0.0f, BB_PLAYER_ALIVE) };
+    for (const RecordedFrame &frame : frames) {
+        players[0].view_angles = frame.command.view_angles;
+        SnapshotCommands commands;
+        commands.previous.known = true;
+        commands.previous.demoTime = frame.time;
+        commands.previous.command = frame.command;
+        commands.response.known = frame.replyTime > 0.0f;
+        commands.response.frameOffset = 1;
+        commands.response.demoTime = frame.replyTime;
+        commands.response.command = frame.reply;
+        CHECK(snapshots.Write(Snapshot(frame.time, players), commands, error));
+    }
+
+    CHECK(snapshots.Close(error));
+    World world("room");
+    SnapshotReader reader;
+    TrainingWriter writer;
+    TrainingExporter exporter(world);
+    CHECK(reader.Open(snapshotPath, error));
+    CHECK(writer.Open(trainingPath, "room", error));
+    CHECK(exporter.Run(reader, writer, stats, error));
+    CHECK(writer.Close(error));
+    std::vector<TrainingSample> samples;
+    TrainingReader training;
+    TrainingSample sample;
+    CHECK(training.Open(trainingPath, error));
+    while (training.Next(sample, error)) {
+        samples.push_back(sample);
+    }
+
+    CHECK(error.empty());
+    std::remove(snapshotPath.c_str());
+    std::remove(trainingPath.c_str());
+    return samples;
+}
+
+// Frames spacing seconds apart from ClockStart on, turning left at TurnRate.
+constexpr float ClockStart = 1.0f;
+
+std::vector<RecordedFrame> TurningFrames(int count, float spacing) {
+    std::vector<RecordedFrame> frames(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; index++) {
+        RecordedFrame &frame = frames[static_cast<std::size_t>(index)];
+        const float elapsed = static_cast<float>(index) * spacing;
+        frame.time = ClockStart + elapsed;
+        frame.command = Command(0.0f, TurnRate * elapsed, 0.0f, 0.0f, 0);
+    }
+
+    return frames;
+}
+
+// The decision at the frame of a time, or null when no sample has it.
+const TrainingSample *SampleAt(const std::vector<TrainingSample> &samples, float time) {
+    constexpr float SameFrame = 0.002f;
+    for (const TrainingSample &sample : samples) {
+        if (std::fabs(sample.time - time) < SameFrame) {
+            return &sample;
+        }
+    }
+
+    return nullptr;
+}
+
+bool Attacks(const TrainingSample *sample) {
+    return sample != nullptr && (sample->action.buttons & (1u << ActionAttack)) != 0;
+}
+
+void TestExportClock(const std::string &directory) {
+    // However far apart the packets, a second of play gives as many decisions
+    // as a bot takes in one, and every turn is the one made in its own window.
+    constexpr float Seconds = 2.0f;
+    constexpr float Longest = 2.0f * DecisionSeconds;
+    for (const float spacing : { 0.005f, 0.01f, 0.02f, 0.025f, 0.03f }) {
+        ExportStats stats;
+        const std::vector<TrainingSample> samples =
+            Exported(directory, TurningFrames(static_cast<int>(Seconds / spacing) + 1, spacing), stats);
+        const int expected = static_cast<int>(Seconds / DecisionSeconds) - 1;
+        CHECK(std::abs(static_cast<int>(samples.size()) - expected) <= 1);
+        CHECK(stats.episodes == 1 && stats.unlabelled == 2);
+        for (std::size_t index = 0; index < samples.size(); index++) {
+            CHECK(Near(samples[index].action.yawRate, TurnRate, 0.5f));
+            CHECK(samples[index].hasPrevious == (index != 0));
+            // On the clock's own ticks but for half a packet, not ever later.
+            const float ticks = (samples[index].time - ClockStart) / DecisionSeconds;
+            CHECK(std::fabs(ticks - static_cast<float>(index + 1)) * DecisionSeconds <= 0.5f * spacing + 0.001f);
+            CHECK(index == 0 || samples[index].time - samples[index - 1].time < Longest);
+        }
+    }
+
+    // Packets further apart than decisions: each is one, and none is made up.
+    constexpr float Sparse = 0.04f;
+    constexpr int SparseFrames = 51;
+    ExportStats stats;
+    const std::vector<TrainingSample> samples = Exported(directory, TurningFrames(SparseFrames, Sparse), stats);
+    CHECK(stats.decisions == SparseFrames);
+    CHECK(samples.size() == SparseFrames - 2);
+}
+
+void TestExportGaps(const std::string &directory) {
+    // Packets 10 ms apart, but none for a tenth of a second, in which the
+    // recorder turned round. No decision tells of that turn.
+    constexpr int Before = 40;
+    constexpr int Missing = 10;
+    constexpr int Count = 100;
+    std::vector<RecordedFrame> frames = TurningFrames(Count, FrameSeconds);
+    for (std::size_t index = Before; index < frames.size(); index++) {
+        frames[index].command.view_angles.y += 90.0f;
+    }
+
+    frames.erase(frames.begin() + Before, frames.begin() + Before + Missing - 1);
+    ExportStats stats;
+    std::vector<TrainingSample> samples = Exported(directory, frames, stats);
+    CHECK(stats.episodes == 1);
+    CHECK(stats.unlabelled == 3);
+    const float last = ClockStart + static_cast<float>(Before - 1) * FrameSeconds;
+    const float back = ClockStart + static_cast<float>(Before + Missing - 1) * FrameSeconds;
+    int without = 0;
+    for (const TrainingSample &sample : samples) {
+        CHECK(Near(sample.action.yawRate, TurnRate, 0.5f));
+        // The window open when the packets stopped has no sample.
+        CHECK(sample.time < last - 0.5f * DecisionSeconds || sample.time > back - 0.001f);
+        without += sample.hasPrevious ? 0 : 1;
+    }
+
+    // The first decision after the gap is at its first packet and has no
+    // previous one, as the first of the episode; the clock starts there again.
+    CHECK(without == 2);
+    const TrainingSample *first = SampleAt(samples, back);
+    CHECK(first != nullptr && !first->hasPrevious);
+    CHECK(SampleAt(samples, back + 3.0f * FrameSeconds) != nullptr);
+
+    // Longer than MaxObservationGap, it ends the episode.
+    frames = TurningFrames(Count, FrameSeconds);
+    for (std::size_t index = Before; index < frames.size(); index++) {
+        frames[index].time += 2.0f * MaxObservationGap;
+    }
+
+    samples = Exported(directory, frames, stats);
+    CHECK(stats.episodes == 2);
+    CHECK(stats.unlabelled == 4);
+    CHECK(!samples.empty() && samples.back().episode == 1);
+}
+
+void TestExportKeys(const std::string &directory) {
+    // Packets 10 ms apart: decisions at frames 0, 3, 6, 9, 12, 16 and 19.
+    constexpr int Count = 20;
+    const auto at = [](int frame) {
+        return ClockStart + static_cast<float>(frame) * FrameSeconds;
+    };
+    const auto press = [](std::vector<RecordedFrame> &frames, int from, int to, std::uint16_t button) {
+        for (int frame = from; frame < to; frame++) {
+            bb_command &command = frames[static_cast<std::size_t>(frame)].command;
+            command.buttons = static_cast<std::uint16_t>(command.buttons | button);
+        }
+    };
+    ExportStats stats;
+
+    // Fire that begins at the end of the window from frame 6 to 9 is told by
+    // the decision at 9, as is its end after 12; early in it, by the one at 6.
+    std::vector<RecordedFrame> frames = TurningFrames(Count, FrameSeconds);
+    press(frames, 9, 13, InAttack);
+    std::vector<TrainingSample> samples = Exported(directory, frames, stats);
+    CHECK(!Attacks(SampleAt(samples, at(6))));
+    CHECK(Attacks(SampleAt(samples, at(9))));
+    CHECK(!Attacks(SampleAt(samples, at(12))));
+    frames = TurningFrames(Count, FrameSeconds);
+    press(frames, 7, 12, InAttack);
+    samples = Exported(directory, frames, stats);
+    CHECK(!Attacks(SampleAt(samples, at(3))));
+    CHECK(Attacks(SampleAt(samples, at(6))));
+    CHECK(Attacks(SampleAt(samples, at(9))));
+    CHECK(!Attacks(SampleAt(samples, at(12))));
+
+    // A pause of one command between two shots keeps them apart.
+    frames = TurningFrames(Count, FrameSeconds);
+    press(frames, 4, 8, InAttack);
+    press(frames, 9, 13, InAttack);
+    samples = Exported(directory, frames, stats);
+    CHECK(Attacks(SampleAt(samples, at(3))));
+    CHECK(!Attacks(SampleAt(samples, at(6))));
+    CHECK(Attacks(SampleAt(samples, at(9))));
+    CHECK(!Attacks(SampleAt(samples, at(12))));
+
+    // Pressed and let go between two packets 20 ms apart, in a command only the
+    // reply to the first shows: told once.
+    frames = TurningFrames(Count, 2.0f * FrameSeconds);
+    RecordedFrame &replied = frames[8];
+    replied.replyTime = replied.time + FrameSeconds;
+    replied.reply = replied.command;
+    replied.reply.buttons = InAttack;
+    samples = Exported(directory, frames, stats);
+    int shots = 0;
+    for (const TrainingSample &sample : samples) {
+        if (Attacks(&sample)) {
+            CHECK(std::fabs(sample.time - replied.replyTime) <= DecisionSeconds);
+            shots++;
+        }
+    }
+
+    CHECK(shots == 1);
+
+    // Movement keys go by the same rule: a step begun at the end of a window
+    // is the next decision's.
+    frames = TurningFrames(Count, FrameSeconds);
+    for (int frame = 9; frame < Count; frame++) {
+        frames[static_cast<std::size_t>(frame)].command.side_move = 250.0f;
+    }
+
+    samples = Exported(directory, frames, stats);
+    const TrainingSample *still = SampleAt(samples, at(6));
+    const TrainingSample *stepping = SampleAt(samples, at(9));
+    CHECK(still != nullptr && still->action.side == MoveNone);
+    CHECK(stepping != nullptr && stepping->action.side == MoveNone + 1);
 }
 
 void TestThreatFiles() {
@@ -7933,6 +8173,9 @@ int main(int argc, char **argv) {
     TestHostageWaits();
     TestLostEnemy();
     TestExport(directory);
+    TestExportClock(directory);
+    TestExportGaps(directory);
+    TestExportKeys(directory);
     TestThreatFiles();
     TestLookout();
     TestBlindLookout();
