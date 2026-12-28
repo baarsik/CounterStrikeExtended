@@ -41,6 +41,9 @@ the bar shows, how server overrides resolve each side, clock formatting and the
 bomb clock's sources. `server_hud` checks the `CseHud` message encoding and the
 AMXX module's per-player HUD state, batching and bomb handling.
 
+`cse_features` checks the feature policy: the format of the `cse` serverinfo key and of an owner's setting, the
+room it may take, the version choice and the client marker. `tests/fuzz/cse_policy` searches its two parsers.
+
 For a pure component, from the repository root:
 
 ```sh
