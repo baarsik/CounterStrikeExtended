@@ -1074,7 +1074,8 @@ void TestServerinfoSize()
 {
     constexpr int KEY_COUNT = 10;
     constexpr std::size_t VALUE_LENGTH = 100;
-    static_assert( sizeof( serverinfo ) == MAX_SERVERINFO_STRING );
+    // The client keeps what the server sends.
+    static_assert( sizeof( client_state_t::serverinfo ) == sizeof( serverinfo ) );
     for ( int index = 0; index < KEY_COUNT; ++index ) {
         fixture::SetArguments( { "serverinfo", "k" + std::to_string( index ), std::string( VALUE_LENGTH, 'x' ) } );
         SV_Serverinfo_f();

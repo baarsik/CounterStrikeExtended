@@ -59,7 +59,6 @@
 #define MAX_CONSISTENCY_FILES 512
 #define MAX_LEVELNAME 40
 #define MAX_PLAYERNAME 32
-#define MAX_SERVERINFO_STRING 512
 #define PACKET_ENTITY_FLAG_BYTES 128
 #define MAX_WEAPON_DATA 64
 #define MAX_INSTANCED_BASELINES 64
@@ -336,7 +335,7 @@ typedef struct client_state_s
 
 	qboolean need_force_consistency_response;
 
-	char serverinfo[MAX_SERVERINFO_STRING];
+	char serverinfo[SERVERINFO_BUFFER_SIZE];
 
 	int servercount; // server identification for prespawns
 	int validsequence;

@@ -1398,7 +1398,7 @@ void PF_SetKeyValue_I( char* infobuffer, char* key, char* value )
 	if ( infobuffer != Info_Serverinfo() )
 		Sys_Error( "Can't set client keys with SetKeyValue" );
 
-	Info_SetValueForKey( infobuffer, key, value, MAX_SERVERINFO_STRING );
+	Info_SetValueForKey( infobuffer, key, value, SERVERINFO_BUFFER_SIZE );
 }
 
 int PF_modelindex( const char* pstr )

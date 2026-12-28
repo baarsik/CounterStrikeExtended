@@ -242,7 +242,6 @@ void COM_ParseDirectoryFromCmd( const char* command, char* directory, int length
 qboolean COM_SetupDirectories()
 {
 	constexpr int BASE_DIRECTORY_BYTES = 512;
-	constexpr int DIRECTORY_INFO_LIMIT = 512;
 	char basedir[BASE_DIRECTORY_BYTES];
 	com_clientfallback[0] = '\0';
 	com_gamedir[0] = '\0';
@@ -252,7 +251,7 @@ qboolean COM_SetupDirectories()
 	if ( !FileSystem_SetGameDirectory( basedir, gameDirectory ) )
 		return 0;
 
-	Info_SetValueForStarKey( serverinfo, "*gamedir", com_gamedir, DIRECTORY_INFO_LIMIT );
+	Info_SetValueForStarKey( serverinfo, "*gamedir", com_gamedir, SERVERINFO_BUFFER_SIZE );
 	return 1;
 }
 
