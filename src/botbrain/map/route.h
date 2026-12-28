@@ -73,7 +73,8 @@ struct RouteOutput {
     // Duck: in a crouch jump's arc, and where standing does not fit, steering
     // or not.
     bool duck = false;
-    // Climbing a ladder, the route also aims the view (degrees).
+    // Climbing a ladder, the route also aims the view (degrees), turning it from
+    // that of the input; moveYaw then is a way of keys pressed from there.
     bool aims = false;
     float pitch = 0.0f;
     float yaw = 0.0f;
@@ -355,6 +356,11 @@ private:
     void GetOffLadder(const NavGraph &graph, const RouteInput &input, const Bsp *map);
     // Leads the bot onto a ladder, up or down it and off it to the landing.
     void SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp *map, RouteOutput &output);
+    // Leads a bot that fell onto a ladder down it, to its landing.
+    void SlideDown(const NavGraph &graph, const RouteInput &input, const Vec3 &landing, RouteOutput &output);
+    // Aims the view on a ladder: from where the bot looks toward these angles
+    // (degrees), as fast as people turn there.
+    void LookOnLadder(const RouteInput &input, RouteOutput &output, float pitch, float yaw) const;
     // The ladder of the climb the bot heads for or is on, or null.
     const LadderShape *LadderAhead(const NavGraph &graph) const;
     // Whether a bot that was on its ladder stands under both ends of the climb,
@@ -494,6 +500,14 @@ private:
     bool m_jumpedOff = false;
     // It ducks on the ladder.
     bool m_climbDucks = false;
+    // Whether the climb aims the view already, and up at the ladder or down away
+    // from it.
+    bool m_looksOn = false;
+    bool m_looksUp = false;
+    // Which way SlideDown looks (degrees).
+    float m_slideYaw = 0.0f;
+    // Which of the eight ways its keys led last, less than 0 before the first.
+    int m_ladderKeys = -1;
     // Where a climb leads: its landing, or beside it off a ledge's edge.
     Vec3 m_climbTo;
     // The bot is on a ladder and on no move, since when, and since when at
@@ -565,6 +579,9 @@ private:
     bool m_hasLive = false;
     std::uint32_t m_round = 0;
     float m_updatedAt = std::numeric_limits<float>::lowest();
+    // How long before the last update the one before it was, within bounds; of
+    // updates at the same time, before the first of them.
+    float m_sinceUpdate = 0.0f;
     Vec3 m_feet;
     // For Flight: where the bot stood in the update before, whether on the ground and
     // since when (long ago when nobody saw it land), and whether the route had it jump.

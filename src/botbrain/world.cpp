@@ -109,6 +109,8 @@ bool World::LoadMap(const std::uint8_t *bsp, std::size_t bspSize, const std::uin
     m_mapCrc = 0;
     m_goals = {};
     m_threats.Clear();
+    m_presence.Clear();
+    m_nadePlaces.Clear();
     m_ways.clear();
     if (!m_bsp.Load(bsp, bspSize, error)) {
         error = "map: " + error;
@@ -172,6 +174,26 @@ bool World::LoadThreats(const std::uint8_t *data, std::size_t size, std::string 
     }
 
     return m_threats.Load(data, size, m_mapCrc, m_nav.Areas().size(), error);
+}
+
+bool World::LoadPresence(const std::uint8_t *data, std::size_t size, std::string &error) {
+    if (!m_hasMap) {
+        m_presence.Clear();
+        error = "presence needs map data";
+        return false;
+    }
+
+    return m_presence.Load(data, size, m_mapCrc, m_nav.Areas().size(), error);
+}
+
+bool World::LoadNadePlaces(const std::uint8_t *data, std::size_t size, std::string &error) {
+    if (!m_hasMap) {
+        m_nadePlaces.Clear();
+        error = "people's grenade places need map data";
+        return false;
+    }
+
+    return m_nadePlaces.Load(data, size, m_mapCrc, error);
 }
 
 bool World::LoadWays(const std::uint8_t *data, std::size_t size, std::string &error) {

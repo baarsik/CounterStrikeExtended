@@ -33,6 +33,30 @@ constexpr int OutputCount = OutputButtons + ActionButtonCount;
 
 using Outputs = std::array<float, OutputCount>;
 
+// One fully connected layer of a network, for the policy and the coordinator.
+struct DenseLayer {
+    std::uint32_t inputs = 0;
+    std::uint32_t outputs = 0;
+    // inputs rows of outputs values, the transpose of a model file's order. An
+    // output's sum must be added up in the order of its inputs, which leaves a
+    // compiler nothing to do side by side; the outputs do not depend on each
+    // other. So AddInputs goes over all outputs for a few inputs at a time:
+    // compilers vectorize that without being allowed to reorder a sum, and
+    // every sum comes out the same, to the last bit, as one output at a time.
+    std::vector<float> weights;
+    std::vector<float> bias;
+
+    // Takes the weights in a model file's order, outputs rows of inputs
+    // values, for the inputs and outputs set before.
+    void SetWeights(const std::vector<float> &rows);
+
+    // Adds to each of the outputs' sums its weights times values, which holds
+    // the count inputs from first on, in their order. Leaves out inputs of 0:
+    // the hidden layers of a policy of 512 x 512 gave 83% and 93% of them in a
+    // replayed match. sums must not overlap values.
+    void AddInputs(std::uint32_t first, std::uint32_t count, const float *values, float *sums) const;
+};
+
 class Model {
 public:
     // Reads a model file from memory; on failure the model stays empty.
@@ -45,16 +69,9 @@ public:
     void Evaluate(const Features &features, Outputs &outputs) const;
 
 private:
-    struct Layer {
-        std::uint32_t inputs = 0;
-        std::uint32_t outputs = 0;
-        std::vector<float> weights;   // outputs rows of inputs values
-        std::vector<float> bias;
-    };
-
     std::vector<float> m_mean;
     std::vector<float> m_scale;
-    std::vector<Layer> m_layers;
+    std::vector<DenseLayer> m_layers;
 };
 
 // A small deterministic generator, so a seeded bot repeats its choices.
@@ -107,6 +124,11 @@ struct Bias {
     // The factor on the odds of those turns against the other turns; holding
     // still keeps the odds the model gave it (above 0).
     float look = ModelOnset;
+    // The factor on the odds of the turns as fast as those that would pass
+    // the point within lookSeconds, toward it or away from it (above 0, at
+    // most ModelOnset). Below ModelOnset the slowest turn to either side is
+    // never one of them, however near the point is.
+    float lookPassing = ModelOnset;
     // With a point lookPitch degrees away, the factor on the odds of holding
     // the pitch still against every other pitch rate (above 0).
     float lookPitchHold = ModelOnset;
@@ -120,6 +142,13 @@ struct Bias {
     float pitchMove = ModelOnset;
     float fastPitch = ModelOnset;
     float fastPitchRate = 0.0f;
+    // The degrees of yaw and pitch from the crosshair to the end of the look
+    // the bot holds, and the factor on the odds of each rate that, held for a
+    // decision, leaves it (above 0, at most ModelOnset; ModelOnset for no
+    // look). Turning toward it and holding still keep their odds.
+    float goalYaw = 0.0f;
+    float goalPitch = 0.0f;
+    float rein = ModelOnset;
 };
 
 // What a draw chose from: the logits after every bias, before the
@@ -141,8 +170,9 @@ struct Draw {
 // starting to act where that action held still, leaving the odds among the
 // ways to start as they were, bias.attackOnset those of starting to fire
 // where it did not fire, and bias.forwardRelease those of letting go of
-// forward where it held forward; bias.forward, bias.look, bias.lookPitchHold
-// and bias.spin apply with or without one. draw, when given, receives what the draw chose from.
+// forward where it held forward; bias.forward, bias.look, bias.lookPassing,
+// bias.lookPitchHold, bias.spin and bias.rein apply with or without one.
+// draw, when given, receives what the draw chose from.
 Action SampleAction(const Outputs &outputs, Random &random, float temperature = ModelTemperature,
     const Action *previous = nullptr, const Bias &bias = Bias(), Draw *draw = nullptr);
 

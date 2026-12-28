@@ -30,6 +30,11 @@ int botbrain_c_header_check(void) {
         return (int)BB_MOVEMENT_RIDES;
     }
 
+    bb_known_enemy enemy = { 2, 0, 1, -1.0f, { 0.0f, 0.0f, 0.0f } };
+    if (bb_bot_known_enemies(0, &enemy, 1u) != 0u) {
+        return enemy.entity_index + enemy.noticed + enemy.pending + (int)enemy.noticed_time;
+    }
+
     bb_smoke cloud = { { 0.0f, 0.0f, 0.0f }, 115.0f };
     if (bb_world_set_smoke(0, &cloud, 1u) != BB_INVALID_ARGUMENT || BB_MAX_SMOKES < 1) {
         return (int)BB_PLAYER_BLIND;
@@ -44,8 +49,19 @@ int botbrain_c_header_check(void) {
         0.0f, { 0, 0, 0, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, 0.0f, BB_LONG_REST, 0.0f }, { 0.0f, 0.0f, 0.0f } };
     route.next = event.at;
     route.next_move = event.attempt.tries;
-    if (bb_bot_decisions(0) != 0u || bb_world_graph_id(0) != 0u) {
+    if (bb_bot_decisions(0) != 0u || bb_bot_decision_basis(0) != 0u || bb_world_graph_id(0) != 0u) {
         return (int)route.next.x + (int)route.next_move;
+    }
+
+    bb_bot_desc bot = { BB_POLICY_LEARNED, 0, 0u, 0.0f, 0.0f, 0, { 0.0f, 0.1f, 1.0f }, 0u, 0, BB_LOOKS_OFF, 0.0f };
+    if (bb_bot_set_skill(0, &bot.skill) != BB_INVALID_ARGUMENT) {
+        return (int)(bot.skill.reaction + bot.skill.settle + bot.skill.preaim_cut);
+    }
+
+    bb_play_record *record = 0;
+    if (bb_play_record_create(0, "play", &record) != BB_INVALID_ARGUMENT
+        || bb_play_record_add(record, 0, &command) != BB_INVALID_ARGUMENT) {
+        bb_play_record_destroy(record);
     }
 
     return (int)command.msec + (int)BB_OK;

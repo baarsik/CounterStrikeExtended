@@ -6,6 +6,7 @@
 //=============================================================================
 
 #include "CreateMultiplayerGameServerPage.h"
+#include "BotSettings.h"
 #include "ConsoleCommandText.h"
 #include "CvarToggleCheckButton.h"
 #include "GameUI_Interface.h"
@@ -30,6 +31,12 @@
 #define stricmp strcasecmp
 #endif
 
+// The rows of the bot type list. bbot has one only if the model that plays it is there.
+static constexpr int ZBotRow = 0;
+static constexpr int BbotRow = 1;
+static constexpr int BotTypeRows = 2;
+static constexpr const char* BbotModelFile = "botbrain/policy.bbmodel";
+
 bool CaselessStringLessThan( const CUtlSymbol& lhs, const CUtlSymbol& rhs )
 {
 	if ( !lhs.IsValid() )
@@ -45,6 +52,13 @@ CCreateMultiplayerGameServerPage::CCreateMultiplayerGameServerPage( vgui2::Panel
 {
 	m_pMapList = new vgui2::ComboBox( this, "MapList", 12, false );
 	m_pBotQuotaCombo = new vgui2::TextEntry( this, "BotQuotaCombo" );
+    // Product names, not translated.
+    m_pBotTypeCombo = new vgui2::ComboBox(this, "BotTypeCombo", BotTypeRows, false);
+    m_pBotTypeCombo->AddItem("ZBot", nullptr);
+    m_bbotOffered = vgui2::filesystem()->FileExists(BbotModelFile);
+    if (m_bbotOffered) {
+        m_pBotTypeCombo->AddItem("bbot", nullptr);
+    }
 	m_pEnableTutorCheck = new CCvarToggleCheckButton( this, "CheckButtonTutor", "#CStrike_Tutor_Enabled", "tutor_enable" );
 	m_pEnableBotsCheck = new vgui2::CheckButton( this, "EnableBotsCheck", "Enable bots" );
 	m_pEnableSteamNetworkingCheck = new vgui2::CheckButton( this, "EnableSteamNetworkingCheck",
@@ -54,7 +68,8 @@ CCreateMultiplayerGameServerPage::CCreateMultiplayerGameServerPage( vgui2::Panel
     if (!ModInfo()->SupportsBots()) {
         constexpr const char* BotControlNames[] = {
             "EnableBotsCheck", "BotQuotaCombo", "SkillLevelEasy", "SkillLevelNormal",
-            "SkillLevelHard", "SkillLevelExpert", "BotDifficultyLabel", "BotLabel1", "BotLabel2"
+            "SkillLevelHard", "SkillLevelExpert", "BotDifficultyLabel", "BotLabel1", "BotLabel2",
+            "BotTypeCombo", "BotTypeLabel"
         };
         for (const char* controlName : BotControlNames) {
             SetControlVisible(controlName, false);
@@ -200,6 +215,32 @@ bool CCreateMultiplayerGameServerPage::GetBotsEnabled()
 	return m_pEnableBotsCheck->IsSelected();
 }
 
+void CCreateMultiplayerGameServerPage::SetBotType(const char* saved) {
+    m_shownBotType = cse::ui::ShownBotType(saved, m_bbotOffered);
+    m_botTypeChosen = false;
+    m_pBotTypeCombo->ActivateItemByRow(m_shownBotType == cse::ui::BbotType ? BbotRow : ZBotRow);
+}
+
+std::string CCreateMultiplayerGameServerPage::GetBotType() {
+    return m_pBotTypeCombo->GetActiveItem() == BbotRow ? cse::ui::BbotType : cse::ui::ZBotType;
+}
+
+bool CCreateMultiplayerGameServerPage::IsBotTypeChosen() {
+    // The combo box reports a change a moment later; Start may come before that.
+    return m_botTypeChosen || GetBotType() != m_shownBotType;
+}
+
+// Every text entry and combo box of the page reports here, so only another type than the one shown counts.
+void CCreateMultiplayerGameServerPage::OnTextChanged() {
+    const std::string type = GetBotType();
+    if (type == m_shownBotType) {
+        return;
+    }
+    m_shownBotType = type;
+    m_botTypeChosen = true;
+    PostActionSignal(new KeyValues("BotTypeChanged"));
+}
+
 void CCreateMultiplayerGameServerPage::SetSteamNetworkingEnabled( bool enabled )
 {
 	m_pEnableSteamNetworkingCheck->SetSelected( enabled );
@@ -251,6 +292,8 @@ void CCreateMultiplayerGameServerPage::OnCheckButtonChecked()
 	SetControlEnabled( "SkillLevelNormal", m_pEnableBotsCheck->IsSelected() );
 	SetControlEnabled( "SkillLevelEasy", m_pEnableBotsCheck->IsSelected() );
 	SetControlEnabled( "BotQuotaCombo", m_pEnableBotsCheck->IsSelected() );
+    SetControlEnabled("BotTypeCombo", m_pEnableBotsCheck->IsSelected());
+    SetControlEnabled("BotTypeLabel", m_pEnableBotsCheck->IsSelected());
 	SetControlEnabled( "BotDifficultyLabel", m_pEnableBotsCheck->IsSelected() );
 	SetControlEnabled( "BotLabel1", m_pEnableBotsCheck->IsSelected() );
 	SetControlEnabled( "BotLabel2", m_pEnableBotsCheck->IsSelected() );

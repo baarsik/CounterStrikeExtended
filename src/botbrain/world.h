@@ -11,6 +11,8 @@
 #include "map/live.h"
 #include "map/nav.h"
 #include "map/navgraph.h"
+#include "nade_places.h"
+#include "presence.h"
 #include "smoke.h"
 #include "threats.h"
 #include "vec3.h"
@@ -75,6 +77,23 @@ public:
 
     const ThreatMap &Threats() const {
         return m_threats;
+    }
+
+    // Loads how often enemies are near each area over a round, built for the
+    // loaded map and mesh; without map data or on failure the world knows
+    // nothing of it and error says why.
+    bool LoadPresence(const std::uint8_t *data, std::size_t size, std::string &error);
+
+    const PresenceMap &Presence() const {
+        return m_presence;
+    }
+
+    // Loads where people throw grenades, recorded on the loaded map; without map
+    // data or on failure there are no such places and error says why.
+    bool LoadNadePlaces(const std::uint8_t *data, std::size_t size, std::string &error);
+
+    const NadePlaces &PeoplesNades() const {
+        return m_nadePlaces;
     }
 
     const Bsp &Map() const {
@@ -170,6 +189,8 @@ private:
     std::vector<Region> m_regions;
     std::vector<int> m_areaRegions;
     ThreatMap m_threats;
+    PresenceMap m_presence;
+    NadePlaces m_nadePlaces;
 };
 
 } // namespace cse::botbrain

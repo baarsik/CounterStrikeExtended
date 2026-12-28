@@ -15,8 +15,10 @@ extern "C" {
 
 typedef struct bb_world bb_world;
 typedef struct bb_model bb_model;
+typedef struct bb_looks bb_looks;
 typedef struct bb_bot bb_bot;
 typedef struct bb_recorder bb_recorder;
+typedef struct bb_play_record bb_play_record;
 typedef struct bb_coordinator bb_coordinator;
 typedef struct bb_route bb_route;
 
@@ -151,6 +153,44 @@ typedef struct bb_world_desc {
     uint32_t ways_size;
 } bb_world_desc;
 
+// How good a learned bot is. Zero in every field plays as the policy and its
+// rules do on their own.
+typedef struct bb_skill {
+    // Seconds an enemy is in the bot's sight and view before it exists for the bot, 0 to 1. Above 0
+    // an enemy with a clear line to the bot from outside its view does not exist for it either.
+    float reaction;
+    // Seconds within which its turns toward an enemy rather do not pass it,
+    // 0.1 to 1, 0 meaning 0.1: the longer, the slower it turns onto one.
+    float settle;
+    float preaim_cut;    // how much less it looks where enemies show up, 0 (as today) to 1 (not at all)
+} bb_skill;
+
+// The rules that scale a learned bot's odds before each draw, beside the onset.
+typedef enum bb_odds {
+    BB_ODDS_WALL = 1u << 0,           // turn sooner and press forward less at a wall
+    BB_ODDS_LOOSE_FIRE = 1u << 1,     // open fire less with the crosshair off the enemy
+    BB_ODDS_TRAVEL = 1u << 2,         // let go of forward less on the way
+    BB_ODDS_QUIET_PITCH = 1u << 3,    // move the pitch less with no enemy about
+    BB_ODDS_THREAT = 1u << 4,         // turn toward where enemies show up
+    BB_ODDS_FIGHT = 1u << 5,          // turn toward the enemy in sight
+    BB_ODDS_LOST = 1u << 6,           // turn toward an enemy just lost
+    BB_ODDS_CORNER = 1u << 7,         // turn toward the corner a known enemy would come round
+    BB_ODDS_WALLBANG = 1u << 8,       // open fire through a wall
+    BB_ODDS_SPIN = 1u << 9,           // turn less far one way
+    BB_ODDS_ALL = (1u << 10) - 1,
+} bb_odds;
+
+// What a learned bot does with held looks: a direction to look
+// in that lasts, chosen by networks that learned from people, where the policy
+// draws every turn anew. A bot has a look unless it saw an enemy or was hurt in
+// the last 1.5 seconds; while it has one, BB_ODDS_THREAT, BB_ODDS_CORNER and
+// BB_ODDS_SPIN do not apply. Looks draw their own random numbers.
+typedef enum bb_looks_mode {
+    BB_LOOKS_OFF = 0,
+    BB_LOOKS_REIN = 1,        // the policy turns, and turns that leave the look lose odds
+    BB_LOOKS_STEER = 2,       // the look turns the view, and the policy keeps movement and buttons
+} bb_looks_mode;
+
 typedef struct bb_bot_desc {
     bb_policy policy;
     const bb_model *model;   // BB_POLICY_LEARNED only; must outlive the bot
@@ -173,6 +213,20 @@ typedef struct bb_bot_desc {
     // makes, with the rewards and overrules the host reports for it. Must
     // outlive the bot.
     bb_recorder *recorder;
+    // Used by BB_POLICY_LEARNED only. Values out of range are refused.
+    bb_skill skill;
+    // BB_POLICY_LEARNED only: the bb_odds left out, for policies that learned
+    // to do without them. Other bits are refused.
+    uint32_t odds_off;
+    // BB_POLICY_LEARNED only: the networks of held looks, which must outlive the
+    // bot, and a bb_looks_mode, which without them must be BB_LOOKS_OFF. Half of
+    // all seeds look as professionals do and half as players on public servers.
+    const bb_looks *looks;
+    uint32_t looks_mode;
+    // With BB_LOOKS_REIN: the factor on the odds of a turn that leaves the
+    // look, up to 1; 0 (the zero-initialized default) means 0.3. Negative and
+    // non-finite values and those above 1 are refused.
+    float looks_rein;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
@@ -186,6 +240,9 @@ typedef enum bb_part {
 // Worlds own per-map knowledge. Destroy every bot of a world before the world.
 bb_result bb_world_create(const bb_world_desc *desc, bb_world **out_world);
 void bb_world_destroy(bb_world *world);
+// Whether bb_world_create could read this map (.bsp) if it were given a navigation mesh
+// for it: BB_OK, or BB_INVALID_MAP_DATA. BB_INVALID_ARGUMENT for null data.
+bb_result bb_map_check(const uint8_t *bsp_data, uint32_t bsp_size);
 const char *bb_world_map_name(const bb_world *world);
 // The map's CRC as demos record it; 0 without map data or for a null world.
 uint32_t bb_world_map_crc(const bb_world *world);
@@ -271,16 +328,62 @@ float bb_world_threat_rate(const bb_world *world, int team, bb_vec3 position);
 // without threats for the world's map.
 int bb_world_threat_place(const bb_world *world, int team, bb_vec3 position, int slot, bb_vec3 *out_point,
     float *out_share);
+// Whether an enemy of team's can have run from its spawn to where its head
+// would be at position, round_seconds after the freeze time ended: 0 when none
+// can be there yet, 1 when one can or when that is unknown. The way is measured
+// from position to the spawn: where the way out drops down a ledge the way
+// back is longer, and the answer comes some seconds late (3 on de_nuke).
+int bb_world_enemy_can_reach(const bb_world *world, int team, bb_vec3 position, float round_seconds);
+// Gives the world how often enemies are near each place over a round (a .bbpresence
+// file built for the same map and mesh). BB_INVALID_ARGUMENT for null arguments;
+// BB_INVALID_MAP_DATA for a file that is broken or does not fit, which leaves
+// the world without any.
+bb_result bb_world_load_presence(bb_world *world, const uint8_t *data, uint32_t size);
+// How often a living enemy of team's was within 1000 units of point in the
+// recordings, round_seconds after the freeze time ended, as a share from 0 to 1 in
+// out_share. Returns 0, leaving it alone, when the world was not given that.
+int bb_world_enemy_share(const bb_world *world, int team, bb_vec3 point, float round_seconds, float *out_share);
+
+// Gives the world where people throw grenades (a .bbnadeplaces file recorded on
+// the same map); as bb_world_load_presence.
+bb_result bb_world_load_nade_places(bb_world *world, const uint8_t *data, uint32_t size);
+#define BB_NADE_VIEWS 4
+// A place people threw one kind of grenade at.
+typedef struct bb_nade_place {
+    int32_t weapon_id;       // of an explosive, a flash or a smoke
+    bb_vec3 burst;           // where the throw in the middle of the others went off
+    int32_t throws;          // how many went there
+    int32_t view_count;
+    // The views of those thrown nearest to the asker, the nearest first; z is 0.
+    bb_vec3 views[BB_NADE_VIEWS];
+} bb_nade_place;
+// The places people of team threw at from within 250 units of origin (a player's)
+// and 10 s of round_seconds after the freeze time ended, with the bomb down or not
+// as planted says, the most often used first, in out_places. Returns how many
+// there are, at most capacity; 0 when the world was not given any.
+int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float round_seconds, int planted,
+    bb_nade_place *out_places, int capacity);
 
 // Models are learned policies, independent of maps. Destroy every bot that
 // uses a model before the model.
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model);
 void bb_model_destroy(bb_model *model);
 
+// Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
+// every map. Destroy every bot that uses it first. It remembers what can be seen
+// from where on the maps it knows, so bots that share one think on one thread.
+bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks);
+void bb_looks_destroy(bb_looks *looks);
+
 bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_bot);
 void bb_bot_destroy(bb_bot *bot);
 // Returns BB_POLICY_PASSTHROUGH for a null bot.
 bb_policy bb_bot_policy(const bb_bot *bot);
+// Changes the bot's skill from its next decision on; it keeps what it knows. An
+// enemy it has noticed stays noticed, and time in sight before the change counts.
+// BB_INVALID_ARGUMENT, leaving the skill as it was, for a null bot or skill
+// or a value out of range.
+bb_result bb_bot_set_skill(bb_bot *bot, const bb_skill *skill);
 
 // Recorders write what learned bots decided and what came of it to a rollout
 // file, which tools/botbrain_rl.py learns from; path is created or replaced.
@@ -292,22 +395,90 @@ void bb_recorder_destroy(bb_recorder *recorder);
 // it could not have walked to, such as its spawn at a new round: what it saw
 // and did before no longer applies, and a recorded bot's episode ends.
 void bb_bot_forget(bb_bot *bot);
+// Tells the bot that a shot or a stab of the enemy with this entity index hurt it. At its
+// next decision it takes that enemy to have been heard then, where it stands if that is
+// nearer than 300 units and otherwise in the middle of its area, and notices it no sooner
+// for that. No other bot learns of it. It changes nothing for a bot with a
+// bb_skill::reaction of 0, about an enemy that the bot itself saw within the last
+// second or sees and has noticed at the next decision, and before a bot's first decision
+// of a life. An entity that is no live enemy in the next decision's snapshot is ignored,
+// so is a null bot. A bot with held looks also lets go of the one it has.
+void bb_bot_hurt(bb_bot *bot, int entity_index);
 // Credits reward to the decision a recorded bot holds: what came of it, such
 // as damage dealt or taken. Ignored for bots without a recorder and before
 // a bot's first decision of a life.
 void bb_bot_reward(bb_bot *bot, float reward);
-// Tells a recorded bot's recorder that the host replaced parts (bb_part
-// bits) of the commands of the decision the bot holds, so nothing is learned
-// about those parts from it.
+// The same for what the host pays for where the bot's view was, such as how far off an
+// enemy came into sight. Ignored while held looks turn the view (BB_LOOKS_STEER) and in the
+// first decision after: the policy did not turn it, and its keys would be paid for that.
+void bb_bot_reward_view(bb_bot *bot, float reward);
+// Tells a bot that the host replaced parts (bb_part bits) of the commands of the
+// decision it holds. Its recorder learns nothing about those parts from it, and
+// after BB_PART_VIEW the bot's next turn does not go on from its own last speed.
 void bb_bot_overrule(bb_bot *bot, uint32_t parts);
 
 // How many decisions the bot's learned policy has made since the bot was created: a
 // command between two of them carries the last one out. 0 for a null bot.
 uint32_t bb_bot_decisions(const bb_bot *bot);
 
+// What a learned bot's rules had to go by in a decision.
+typedef enum bb_decision_basis {
+    BB_BASIS_THREAT_PLACE = 1u << 0,      // with no enemy about, a place to watch where enemies show up
+    BB_BASIS_ENEMY_IN_SIGHT = 1u << 1,
+    BB_BASIS_ENEMY_LOST = 1u << 2,        // an enemy it just lost sight of, and where it should be now
+    BB_BASIS_ENEMY_KNOWN = 1u << 3,       // an enemy out of sight, and where it would come into it
+    BB_BASIS_LOOK = 1u << 4,              // a held look (bb_bot_desc::looks)
+} bb_decision_basis;
+
+// The bb_decision_basis bits of the bot's latest decision, to tell what a replay
+// or a log covers. 0 before a bot's first decision and for a null bot.
+uint32_t bb_bot_decision_basis(const bb_bot *bot);
+
+// What a learned bot knows of one enemy, as of its latest decision. In sight means a clear
+// line to it, with neither smoke nor a flash hiding it, and within the bot's view.
+typedef struct bb_known_enemy {
+    int entity_index;
+    int noticed;          // in sight now, and for as long as bb_skill::reaction asks
+    int pending;          // in sight now, but not yet long enough; never with a reaction of 0
+    float noticed_time;   // when it last was noticed, a snapshot's time; below 0 when never
+    // Where the bot last knew it, a player's origin: where it saw it, or the middle of the
+    // area where a teammate saw it, the team heard it or it hurt the bot, though one that hurt
+    // it from nearer than 300 units is where it stood. All zero for one it never knew. That an
+    // enemy is pending does not move it: also after the 5 seconds below it is still the old
+    // place, unless the team hears the enemy fire or it hurts the bot.
+    bb_vec3 position;
+} bb_known_enemy;
+
+// Writes up to capacity of the enemies the bot has pending or knows, in ascending order of
+// entity index, and returns how many there are. It knows those it noticed, that hurt it, or
+// that its team called out, within the last 5 seconds, as its policy does; what is called out
+// counts as half a second old when it comes, so it lasts 4.5 seconds. A dead enemy is not among
+// them from the first decision that finds it dead. One that is gone from the snapshot is
+// neither noticed nor pending, and is known for the rest of those 5 seconds, like one
+// out of sight. 0 for a null or pass-through bot, before a bot's first decision, and while
+// it is dead or after bb_bot_forget. With a null out nothing is written.
+uint32_t bb_bot_known_enemies(const bb_bot *bot, bb_known_enemy *out, uint32_t capacity);
+
 // Produces the bot's next command. On failure out_command is left unchanged,
 // and the host should run its fallback command.
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command);
+
+// Play records write what players did, as a spectator would see it, to a play
+// file, from which bots are told from people; path is created or replaced, and
+// its layout is in play_record.h. They need a world with map data and change
+// nothing of how bots play. Destroy every play record before its world.
+// BB_INVALID_ARGUMENT for null arguments and a path that cannot be written,
+// BB_INVALID_MAP_DATA for a world without map data, BB_OUT_OF_MEMORY.
+bb_result bb_play_record_create(bb_world *world, const char *path, bb_play_record **out_record);
+void bb_play_record_destroy(bb_play_record *record);
+// Adds the command the game ran for snapshot.self, after every rule of the
+// host; call it for each command, also while the player is dead. Its view is
+// the command's, whatever the snapshot has, and its movement keys are read from
+// its buttons, not its move values. Recording stops, without an error, at the
+// first write that fails. BB_INVALID_ARGUMENT, with nothing recorded, for
+// null arguments, a snapshot or command with values that are not finite, and a
+// self that is no player's entity index (1 to 32).
+bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot, const bb_command *command);
 
 // Coordinators send the players of one team (BB_TEAM_TERRORIST or
 // BB_TEAM_CT) where a team of players would go: what the team's players see
@@ -325,6 +496,17 @@ void bb_coordinator_destroy(bb_coordinator *coordinator);
 // seconds; call it often (ten times a second) and in time order.
 void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *players, uint32_t player_count,
     const bb_round_state *round, float time);
+// Which enemies (bit entity_index - 1) the player at spotter has noticed and sees, for a
+// player slower to notice than the coordinator's own test. Of those the test has it see it
+// calls out these alone, from the next update on, until told again or cleared, also over
+// rounds. Enemies it hears fire are called out all the same. Ignored for a null
+// coordinator and a spotter that is no player's entity index (1 to 32).
+void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies);
+// Whether a player of the team saw a live enemy within reach units of point, this
+// round and in the last seconds before time; 0 for a null coordinator.
+int bb_coordinator_saw_enemy(const bb_coordinator *coordinator, bb_vec3 point, float reach, float seconds, float time);
+// The player at spotter is judged as everybody else again, by the coordinator's test alone.
+void bb_coordinator_clear_noticed(bb_coordinator *coordinator, int spotter);
 // The region the bot with entity_index is sent to (for a player without
 // BB_PLAYER_BOT, the region it is taken to be heading for), with the feet
 // position of its centre in out_point, or -1 when it is sent nowhere.
@@ -479,7 +661,9 @@ typedef enum bb_route_flags {
     // although the destination was taken away, and while the bot only gets off a ladder it was caught on:
     // update the route also then, and do as it asks.
     BB_ROUTE_STEER = 1u << 1,
-    // Climbing a ladder, the route also aims the view: view_angles.
+    // Climbing a ladder, the route also aims the view: view_angles, from the bot's
+    // view as fast as people turn there. Set it before the keys: on the
+    // ladder move_yaw is a multiple of 45 degrees from it, as keys are bits there.
     BB_ROUTE_AIM = 1u << 2,
     // Turn the view, at a player's pace, toward look: to where the bot breaks
     // something, to a lift or its button, or level again after a climb, then also
@@ -661,6 +845,12 @@ int bb_route_push(bb_route *route, const bb_player_state *self, const bb_push *p
 // once per command.
 int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t player_count, uint32_t self,
     const bb_coordinator *team, float time, bb_vec3 *out_point);
+// Enemies (bit entity_index - 1) the route's player has in sight and has not noticed:
+// lookouts leave out what the team saw of them, and take one the team heard fire to be in
+// the middle of the area there. One that is new among them also ends the look under way,
+// as bb_route_rest_lookout does: the host lets go of the place it was given before. It
+// holds until told again; 0 as a route starts. Null is ignored.
+void bb_route_set_pending(bb_route *route, uint32_t enemies);
 // Tells the route that its player does not look at the place bb_route_lookout
 // gave last, blinded or because the host did not turn it there: the time that
 // passes does not count as time spent looking. Null is ignored.
