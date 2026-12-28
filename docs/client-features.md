@@ -77,9 +77,15 @@ The module leaves room on purpose. A stock server stops when `serverinfo` is lon
 changes, for example through a `serverinfo` line in `server.cfg`. The other 16 characters are for keys that you add
 after the module has written its list. If you add more than that, the server can still stop.
 
+On the first map the module decides before `server.cfg` runs. If that file adds `serverinfo` keys, a list that fits on
+the first map may be too long from the next map on.
+
 On a Counter-Strike server with no other keys, a list for the module may have about 65 characters. That is enough for
 four names like `example_fog`. A server with many other `serverinfo` keys has less room. The `serverinfo` command
 without arguments shows them all.
+
+With more than 86 characters of other keys the module can write nothing at all, not even that nothing is allowed. On
+the CounterStrikeExtended server `sv_cse_features` then decides.
 
 Do not change the `cse` key with the `serverinfo` command. Such a value is not checked, and clients ignore all of
 it if it has a mistake.
