@@ -1,5 +1,6 @@
 """Check the looks cut from views, the networks that learn them and the replay, on synthetic play."""
 from contextlib import redirect_stdout
+import gc
 import io
 from pathlib import Path
 import struct
@@ -105,6 +106,8 @@ class IntentTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        # Windows keeps files that are still mapped.
+        self.addCleanup(gc.collect)
         self.directory = Path(directory.name)
 
     def recordings(self, count, looks=60, sight=True):

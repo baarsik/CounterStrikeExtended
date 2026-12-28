@@ -17,6 +17,7 @@ GAME_SIDE = ROOT / 'src/cstrike/regamedll'
 # round that starts spawns also the bots just kicked, and a bot that spawns where nothing is known of the map learns it.
 GAME = r'''
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <optional>

@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -476,7 +477,7 @@ class SharesTest(SpectatorTest):
                 mock.patch.object(spectator, 'told_apart', return_value={'movement': 0.5}):
             status = spectator.main([str(play), str(seen)])
         # Without the folder, which may hold any digits.
-        return status, *(text.getvalue().replace(f'{self.folder}/', '') for text in (output, errors))
+        return status, *(text.getvalue().replace(f'{self.folder}{os.sep}', '') for text in (output, errors))
 
     def assert_passes(self, minutes, **files):
         status, output, errors = self.run_command(**files)
@@ -796,9 +797,14 @@ class WatchedTest(SpectatorTest):
         self.add(201, lives=1)
         self.add(202, lives=1)
         before = self.list.read_bytes()
+        given = [self.list, self.folder / 'watched' / '..' / 'people.json']
         link = self.folder / 'link.json'
-        link.symlink_to(self.list)
-        for out in (self.list, self.folder / 'watched' / '..' / 'people.json', link):
+        try:
+            link.symlink_to(self.list)
+            given.append(link)
+        except OSError:
+            pass    # Windows asks for a privilege
+        for out in given:
             status, _, errors = self.make(out)
             self.assertEqual(status, 1)
             self.assertIn('is the given list', errors)

@@ -62,7 +62,8 @@ def run_probe(test, *sources, include=ROOT):
         test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    with tempfile.TemporaryDirectory(prefix='cse-bot-probe-') as directory:
+    # Windows may keep a program for a moment after it ran.
+    with tempfile.TemporaryDirectory(prefix='cse-bot-probe-', ignore_cleanup_errors=True) as directory:
         path = Path(directory)
         files = []
         for index, source in enumerate(sources):

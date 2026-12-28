@@ -9,6 +9,11 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import botbrain_spectator
+
+if botbrain_spectator.np is None:
+    raise unittest.SkipTest('numpy is required')
+
 import botbrain_grenades as grenades
 from test_botbrain_spectator import ALIVE, snapshot_bytes
 

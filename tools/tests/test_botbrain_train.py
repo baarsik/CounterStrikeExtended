@@ -309,6 +309,9 @@ class TrainerTest(unittest.TestCase):
                 files = flag_files(directory, [2, 0, 0, 0])
                 samples = np.array(files[0].samples)
                 samples['features'][1, 300] = value
+                # Windows writes no file anew that is still mapped.
+                del files
+                gc.collect()
                 Path(directory, '0.bbtrain').write_bytes(training_bytes(samples))
                 files = trainer.open_files([directory], log=lambda message: None)
                 messages = []

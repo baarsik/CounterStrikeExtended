@@ -1,5 +1,6 @@
 """Check what is learned of where enemies come into sight, on made-up maps and play."""
 from contextlib import redirect_stderr, redirect_stdout
+import gc
 import io
 from pathlib import Path
 import struct
@@ -70,6 +71,8 @@ class SightsTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        # Windows keeps files that are still mapped.
+        self.addCleanup(gc.collect)
         self.directory = Path(directory.name)
         self.map = self.directory / 'yard.bsp'
         self.map.write_bytes(bsp_bytes())
@@ -299,7 +302,8 @@ class SightsTest(unittest.TestCase):
         other.write_bytes(other_version())
         for bsp, here, there in ((self.map, 1.0, 0.7), (other, 1.0, 0.7)):
             self.write_people(1, bsp)
-            samples = trainer.TrainingFile(self.directory / '0.bbtrain').samples
+            # A copy, as Windows writes no file anew that is still mapped.
+            samples = np.array(trainer.TrainingFile(self.directory / '0.bbtrain').samples)
             for asked in (self.map, other):
                 share = sights.walls_there(samples, sights.read_frame(asked), sights.angles.Sight(asked, glass=True))
                 if asked == bsp:

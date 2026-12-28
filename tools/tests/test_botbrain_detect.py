@@ -701,7 +701,10 @@ class PeopleTest(unittest.TestCase):
     def test_refuses_a_file_given_twice(self):
         self.add('public', 20, 300)
         self.path('public', 20).unlink()
-        self.path('public', 20).symlink_to(self.path('pro', 2))
+        try:
+            self.path('public', 20).symlink_to(self.path('pro', 2))
+        except OSError:
+            self.skipTest('no right to make symbolic links')
         status, _, errors = self.make()
         self.assertEqual(status, 1)
         self.assertIn('twice', errors)
