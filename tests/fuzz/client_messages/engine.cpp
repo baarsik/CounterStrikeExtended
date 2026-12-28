@@ -302,7 +302,9 @@ void Cbuf_AddTextToUntrustedBuffer(const char* text) {
     ReadText(text);
 }
 
-void Cvar_RegisterVariable(cvar_t*) {}
+void Cvar_RegisterVariable(cvar_t* variable) {
+    variable->value = static_cast<float>(std::atof(variable->string));
+}
 void Cvar_SetValue(char*, float) {}
 
 void Cvar_DirectSet(cvar_t* variable, const char* value) {

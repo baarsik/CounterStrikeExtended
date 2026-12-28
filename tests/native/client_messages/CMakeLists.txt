@@ -30,7 +30,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMA
 
 add_executable(client_messages_tests message_tests.cpp engine.cpp "${CSE_CLIENT_ENGINE}/delta.cpp"
     "${CSE_CLIENT_ENGINE}/http_download_policy.cpp" "${CSE_CLIENT_ENGINE}/unicode_strtools.cpp"
-    "${CSE_ROOT}/src/public/cse_features.cpp")
+    "${CSE_ROOT}/src/public/cse_features.cpp" "${CSE_ROOT}/src/public/cse_fog.cpp")
 target_compile_features(client_messages_tests PRIVATE cxx_std_17)
 target_compile_definitions(client_messages_tests PRIVATE "CSE_DELTA_TABLE=\"${staged}/dist/delta.lst\"")
 target_include_directories(client_messages_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
@@ -61,7 +61,7 @@ endif()
 enable_testing()
 foreach(case entity-count entity-numbers entity-offset entity-truncated missing-descriptions usercmd-description
         cs-delta-table sounds kept-text userinfo pings director light-style server-info server-features
-        feature-names extra-info events resource-batch reserved-download reserved-map startup-sequence consistency
+        feature-commands extra-info events resource-batch reserved-download reserved-map startup-sequence consistency
         player-hulls player-index entity-hulls text-message demo-title demo-copy
         parse-file parse-line startup-timings command-flags)
     add_test(NAME ${case} COMMAND client_messages_tests ${case})

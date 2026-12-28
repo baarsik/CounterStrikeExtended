@@ -1,4 +1,5 @@
 #include "client.h"
+#include "cse_client_features.h"
 #include "engine_apiproxy.h"
 #include "cvar.h"
 #include "gl_model.h"
@@ -180,7 +181,7 @@ void R_RenderFog( float* flFogColor, float flStart, float flEnd, qboolean bOn )
 {
 	int i;
 
-	if ( bOn && gl_fog.value > 0.0f )
+	if ( bOn && ( gl_fog.value > 0.0f || CL_IsCseFogLocked() ) )
 	{
 		g_bUserFogOn = TRUE;
 		flFogStart = flStart;

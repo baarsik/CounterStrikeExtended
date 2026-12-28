@@ -6,16 +6,27 @@
 // Feature handlers that module.cpp dispatches to. Handlers registered through moduleconfig.h set the Metamod
 // result themselves; the dispatchers keep the result of the last handler that sets one.
 
+// The engine's space for the text that a refused player gets.
+constexpr int kRejectReasonBytes = 128;
+
 // Registers everything the module offers. attach.cpp calls it once the server is known to be ReHLDS.
 void CseAttach();
 
 void FeaturesAttach();
 void FeaturesDetach();
+void FeaturesKeyValue(edict_t* entity, const KeyValueData* data);
 void FeaturesServerActivate();
+void FeaturesServerActivated();
 void FeaturesServerDeactivate();
+void FeaturesForgetFog();
 void FeaturesStartFrame();
+// Why this client may not join, or null.
+const char* FeaturesClientRefusal(edict_t* entity, const char* address);
 void FeaturesClientEnter(edict_t* entity);
 void FeaturesClientLeave(edict_t* entity);
+// These never set a Metamod result.
+void FeaturesMessageBegin(int destination, int type, edict_t* entity);
+void FeaturesMessageEnd();
 
 void StatsAttach();
 void StatsServerActivate();
@@ -36,6 +47,7 @@ void FormsPluginsUnloading();
 void FormsServerActivate();
 void FormsServerDeactivate();
 void FormsStartFrame();
+BOOL FormsClientConnect(edict_t* entity, const char* name, const char* address, char* rejectReason);
 void FormsClientEnter(edict_t* entity);
 void FormsClientLeave(edict_t* entity);
 void FormsClientCommand(edict_t* entity);

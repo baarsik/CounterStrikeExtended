@@ -20,6 +20,10 @@
 #include "../../cl_dll/Exports.h"
 #include "tri.h"
 #include "z_weather.h"
+#include "../../public/cse_client_features_api.h"
+#include "../../public/cse_fog.h"
+
+#include <cmath>
 
 extern engine_studio_api_t IEngineStudio;
 extern cvar_t* cl_fog_density;
@@ -32,6 +36,21 @@ extern float g_flGravity;
 extern Vector v_angles;
 
 FogParameters g_FogParameters;
+
+namespace {
+// The game's fog uses only its density. The distances are what the game has always passed.
+constexpr float kFogStart = 100.0f;
+constexpr float kFogEnd = 2000.0f;
+// Water levels: 1 feet, 2 waist, 3 eyes.
+constexpr int kDeepestLevelWithFog = 1;
+constexpr int kDeepestLevelWithLockedFog = 2;
+
+const cse::clientfeatures::ClientFeaturesApi* clientFeatures = nullptr;
+}
+
+void Fog_SetEngineFactory(CreateInterfaceFn factory) {
+    clientFeatures = cse::clientfeatures::QueryClientFeatures(factory);
+}
 
 void CreateGasSmoke( Vector origin, Vector velocity, bool insideSmoke, bool spawnInside, bool blowable )
 {
@@ -119,8 +138,34 @@ void CreateGasInside( Vector origin )
 	CreateGasSmoke( origin, Vector( 0, 0, 0 ), true, false, true );
 }
 
+// Draws the server's fog line as flat fog, in place of the game's Fog message and cl_fog_*. Returns false without one.
+static bool RenderServerFog() {
+    cse::clientfeatures::FogState state{};
+    state.size = sizeof(state);
+    if (clientFeatures == nullptr || !clientFeatures->Fog(&state)) {
+        return false;
+    }
+    cse::fog::Fog fog;
+    fog.kind = static_cast<cse::fog::Kind>(state.kind);
+    fog.color = {state.color[0], state.color[1], state.color[2]};
+    fog.density = static_cast<int>(std::lround(static_cast<double>(state.density) * cse::fog::kDensityScale));
+    const cse::fog::FlatFog flat = cse::fog::ToFlatFog(fog);
+
+    float color[3];
+    for (int channel = 0; channel < 3; ++channel) {
+        color[channel] = static_cast<float>(flat.color[channel]);
+    }
+    const int deepestLevel = state.locked != 0 ? kDeepestLevelWithLockedFog : kDeepestLevelWithFog;
+    gEngfuncs.pTriAPI->FogParams(flat.density, false);
+    gEngfuncs.pTriAPI->Fog(color, kFogStart, kFogEnd, g_iWaterLevel <= deepestLevel && flat.density > 0.0f);
+    return true;
+}
+
 void RenderFog( void )
 {
+    if (RenderServerFog()) {
+        return;
+    }
 	FogParameters fog = g_FogParameters;
 	if ( cl_fog_density )
 		fog.density = cl_fog_density->value;
@@ -132,7 +177,8 @@ void RenderFog( void )
 		fog.color[2] = cl_fog_b->value;
 
 	gEngfuncs.pTriAPI->FogParams( fog.density, fog.affectsSkyBox );
-	gEngfuncs.pTriAPI->Fog( fog.color, 100, 2000, g_iWaterLevel <= 1 && fog.density > 0 );
+	gEngfuncs.pTriAPI->Fog( fog.color, kFogStart, kFogEnd,
+		g_iWaterLevel <= kDeepestLevelWithFog && fog.density > 0 );
 }
 
 void CPartSmokeGrenade::Force( void )

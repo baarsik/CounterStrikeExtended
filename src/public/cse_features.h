@@ -10,27 +10,37 @@
 namespace cse::features {
 
 inline constexpr int kLevel = 1;
-// The command that brings the policy to our clients while they join.
+// The command that brings the policy and the fog line to our clients while they join.
 inline constexpr char kPolicyCommand[] = "cse_features";
-// The serverinfo key that brings it to viewers through HLTV. Only the proxy's own copy of serverinfo has it.
+// The serverinfo keys that bring them to viewers through HLTV. Only the proxy's own copy of serverinfo has them.
 inline constexpr char kPolicyKey[] = "cse";
+inline constexpr char kFogKey[] = "csefog";
 inline constexpr char kClientKey[] = "*cse";
 inline constexpr char kClientValue[] = "1";
-inline constexpr std::size_t kMaxNameBytes = 15;
-// Together with the command it stays below 512 characters.
-inline constexpr std::size_t kMaxPolicyBytes = 480;
+// Together with the command and a fog line it stays below 512 characters.
+inline constexpr std::size_t kMaxPolicyBytes = 400;
 // HLTV proxies store values of up to 127 characters and serverinfo of up to 255, and add their "proxy" key to it.
-inline constexpr std::size_t kMaxHltvPolicyBytes = 126;
+inline constexpr std::size_t kMaxHltvValueBytes = 126;
 inline constexpr std::size_t kHltvProxyKeyBytes = 40;
 inline constexpr std::size_t kMaxHltvServerinfoBytes = 255 - kHltvProxyKeyBytes;
-inline constexpr int kMaxVersion = 255;
+inline constexpr int kMaxLevel = 255;
+// One digit. A feature that needs a tenth version gets a new number.
+inline constexpr int kMaxVersion = 9;
 
 struct Feature {
+    // Permanent, starting at 1. A number is never used again for another feature.
+    int number;
     std::string_view name;
     int minVersion;
     int maxVersion;
     bool hltv;
+    // Whether this feature decides how the server's fog looks.
+    bool fog;
+    // Only for our own server. The csextended module allows nothing by default.
+    bool allowedByDefault;
     std::string_view summary;
+    // Why it is not allowed by default, or empty.
+    std::string_view reason;
 };
 
 struct FeatureTable {
@@ -41,44 +51,58 @@ struct FeatureTable {
 // The features this build knows, from cse_feature_table.cpp.
 FeatureTable Features();
 
-struct Offer {
-    std::string name;
-    int version;
+struct Choice {
+    // 0 when the feature is off.
+    int version = 0;
+    bool required = false;
 };
 
 struct Policy {
     int level = 0;
-    std::vector<Offer> offers;
+    // The feature with number n is at n - 1.
+    std::vector<Choice> choices;
 };
 
-// Reads a policy such as "1,pbr:2". Leaves the policy empty when the value is malformed.
-bool ParsePolicy(std::string_view value, Policy& policy);
+// Reads a policy such as "1,1!2": feature 1 allowed in version 1, feature 2 required in version 2. Accepts only what
+// WritePolicy writes. Otherwise returns false and leaves the policy empty.
+bool ParsePolicy(std::string_view text, Policy& policy);
 
-enum class PolicyResult { Unset, Valid, Invalid, TooLong };
+std::string WritePolicy(const Policy& policy);
 
-// Turns an owner's setting such as "pbr:2, hdr:1" into the policy to send. A setting that cannot be used gives a policy
-// that allows nothing, and an empty one gives an empty policy, which is not sent. A name that the client's command
-// filter blocks is malformed here, although ParsePolicy reads it.
-PolicyResult MakePolicy(std::string_view setting, std::string& policy);
+bool AllowsAnything(const Policy& policy);
 
-// The command for one of our clients.
-std::string PolicyCommand(std::string_view policy);
+// The choice for this feature number. Off when the policy does not reach it.
+Choice ChoiceOf(const Policy& policy, int number);
 
-// The "fullserverinfo" command for an HLTV proxy, with the policy added. Empty when it does not fit.
-std::string HltvServerinfoCommand(std::string_view serverinfo, std::string_view policy);
-
-// The version the policy offers, or 0 when it does not name the feature.
-int OfferedVersion(const Policy& policy, std::string_view name);
-
-// The version to use of a known feature, or 0 when it is not allowed.
+// The version to use of a known feature, or 0 when it is not allowed or not in a version that this build supports.
 int AllowedVersion(const Feature& feature, const Policy& policy, bool throughHltv);
+
+// The command for one of our clients. Empty when nothing is allowed and there is no fog line.
+std::string PolicyCommand(const Policy& policy, std::string_view fogLine);
+
+struct HltvCommand {
+    // Empty when there is nothing to send, or no room for it. The proxy then keeps the ordinary serverinfo.
+    std::string text;
+    // What had to be left out because serverinfo is too long.
+    bool withoutFog = false;
+    bool withoutPolicy = false;
+};
+
+// The "fullserverinfo" command for an HLTV proxy, with the policy and the fog line added.
+HltvCommand HltvServerinfoCommand(std::string_view serverinfo, const Policy& policy, std::string_view fogLine);
 
 // The level of a client with this marker, at most kLevel. 0 when the marker is missing or malformed.
 int ClientLevel(std::string_view marker);
 
 int FormsVersion(int level);
 
-// Whether the marker fits into userinfo of this length. The capacity includes the final zero.
-bool CanAddClientMarker(std::size_t userinfoBytes, std::size_t capacity);
+// Why a client may not join while a feature is required, in at most 127 characters. Null for one of our clients. Takes
+// its settings kClientKey and "*cseforms", which our clients sent before there was a marker.
+const char* JoinRefusal(std::string_view marker, std::string_view formsMarker);
+
+// Adds the marker to a copy of the player's settings. The capacity includes the final zero. While there is no room, it
+// removes the largest setting that the server does not need, and names it in removedKeys. Returns false and leaves the
+// settings as they were when the marker still does not fit.
+bool FitClientMarker(std::string& userinfo, std::size_t capacity, std::vector<std::string>& removedKeys);
 
 } // namespace cse::features

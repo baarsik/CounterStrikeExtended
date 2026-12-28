@@ -57,6 +57,11 @@ int CseCheckGame(const char* game) {
     return AMXX_GAME_BAD;
 }
 
+void CseKeyValue(edict_t* entity, KeyValueData* data) {
+    FeaturesKeyValue(entity, data);
+    RETURN_META(MRES_IGNORED);
+}
+
 void CseServerActivate(edict_t*, int, int) {
     FeaturesServerActivate();
     StatsServerActivate();
@@ -66,6 +71,7 @@ void CseServerActivate(edict_t*, int, int) {
 }
 
 void CseServerActivated(edict_t*, int, int) {
+    FeaturesServerActivated();
     StatsServerActivated();
     HudServerActivated();
     ConfigPending = QueueConfig();
@@ -91,6 +97,15 @@ void CseStartFrame() {
     FormsStartFrame();
     HudStartFrame();
     RETURN_META(MRES_IGNORED);
+}
+
+// The features come first: their text tells the player what to do.
+BOOL CseClientConnect(edict_t* entity, const char* name, const char* address, char* rejectReason) {
+    if (const char* refusal = FeaturesClientRefusal(entity, address)) {
+        std::snprintf(rejectReason, kRejectReasonBytes, "%s", refusal);
+        RETURN_META_VALUE(MRES_SUPERCEDE, FALSE);
+    }
+    return FormsClientConnect(entity, name, address, rejectReason);
 }
 
 void CseClientEnter(edict_t* entity) {
@@ -122,14 +137,17 @@ void CseCvarReply(const edict_t* entity, int request, const char* name, const ch
 }
 
 // The server HUD only observes game messages; extended stats runs last and sets the Metamod result. The HUD sees
-// the end first, before extended stats can send its own corrections from the post hook.
+// the end first, before extended stats can send its own corrections from the post hook. The fog also goes out before
+// those, because they are messages of their own.
 void CseMessageBegin(int destination, int type, const float* origin, edict_t* entity) {
+    FeaturesMessageBegin(destination, type, entity);
     HudMessageBegin(destination, type, entity);
     StatsMessageBegin(destination, type, origin, entity);
 }
 
 void CseMessageEnd() {
     HudMessageEnd();
+    FeaturesMessageEnd();
     StatsMessageEnd();
 }
 

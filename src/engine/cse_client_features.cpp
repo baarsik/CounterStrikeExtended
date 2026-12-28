@@ -1,26 +1,39 @@
 #include "cse_client_features.h"
 
+#include "client.h"
 #include "cmd.h"
 #include "common.h"
 #include "conprint.h"
+#include "cse_client_features_api.h"
 #include "cse_features.h"
 #include "cvar.h"
+#include "host.h"
 #include "info.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
+using cse::clientfeatures::ClientFeaturesApi;
+using cse::clientfeatures::FeatureCvarPrefix;
+using cse::clientfeatures::FeatureState;
+using cse::clientfeatures::FogState;
+using cse::clientfeatures::Status;
+using cse::features::Choice;
 using cse::features::Feature;
 using cse::features::FeatureTable;
-using cse::features::Offer;
 using cse::features::Policy;
+using cse::fog::Fog;
 
-constexpr char kVariablePrefix[] = "cl_cse_";
+constexpr std::size_t kVariablePrefixLength = sizeof(FeatureCvarPrefix) - 1;
 // HLTV adds this key to the serverinfo it relays.
 constexpr char kHltvProxyKey[] = "proxy";
+constexpr char kUpdateGame[] = "This server requires a newer CounterStrikeExtended. Please update your game.";
 
 struct ClientFeature {
     const Feature* known = nullptr;
@@ -28,6 +41,9 @@ struct ClientFeature {
     cvar_t variable{};
     // Set by the decision.
     bool turnedOff = false;
+    bool required = false;
+    // What the server offers, and what this client uses of it if nothing else is in the way.
+    int offered = 0;
     int version = 0;
 };
 
@@ -36,13 +52,26 @@ enum class PolicySource { Undecided, SinglePlayer, Missing, Invalid, Server };
 struct Decision {
     PolicySource source = PolicySource::Undecided;
     bool throughHltv = false;
+    // In demos and through HLTV the viewer's own settings count.
+    bool enforced = false;
     Policy policy;
+    // Locked only if this client has to obey.
+    std::optional<Fog> fog;
+    // Whether the server has set the fog, or else the map has it.
+    bool fogFromServer = false;
+    std::string leaveReason;
+};
+
+struct NamedCheck {
+    std::string feature;
+    DrawingCheck check;
 };
 
 // Never freed: the engine keeps pointers to the variables and their names until it exits.
 ClientFeature* clientFeatures = nullptr;
 // Stays 0 on a dedicated server, which has no client to initialize.
 std::size_t clientFeatureCount = 0;
+std::vector<NamedCheck> drawingChecks;
 Decision decision;
 
 ClientFeature* FindFeature(std::string_view name) {
@@ -54,51 +83,222 @@ ClientFeature* FindFeature(std::string_view name) {
     return nullptr;
 }
 
+ClientFeature* FindFeature(int number) {
+    for (std::size_t index = 0; index < clientFeatureCount; ++index) {
+        if (clientFeatures[index].known->number == number) {
+            return &clientFeatures[index];
+        }
+    }
+    return nullptr;
+}
+
+bool IsTurnedOff(const ClientFeature& feature) {
+    return feature.variable.value == 0.0f;
+}
+
+Drawing DrawingOf(const Feature& feature) {
+    for (const NamedCheck& named : drawingChecks) {
+        if (named.check != nullptr && named.feature == feature.name) {
+            return named.check(decision.fog ? &*decision.fog : nullptr);
+        }
+    }
+    return Drawing::Full;
+}
+
+// The first reason that applies counts, in the order of the options page.
+Status StatusOf(const ClientFeature& feature) {
+    if (decision.source == PolicySource::Undecided) {
+        return Status::NoServer;
+    }
+    if (feature.version == 0) {
+        const bool lostThroughHltv = decision.throughHltv && !feature.known->hltv && feature.offered != 0;
+        return lostThroughHltv ? Status::Hltv : Status::Prohibited;
+    }
+    if (DrawingOf(*feature.known) != Drawing::Full) {
+        return feature.known->fog && decision.fog ? Status::RendererFlatFog : Status::Renderer;
+    }
+    if (!feature.required) {
+        if (IsTurnedOff(feature) != feature.turnedOff) {
+            return Status::Changed;
+        }
+        if (feature.turnedOff) {
+            return feature.known->fog && decision.fogFromServer ? Status::TurnedOffFlatFog : Status::TurnedOff;
+        }
+    }
+    if (feature.known->fog && !decision.fog) {
+        return Status::NoFog;
+    }
+    return feature.required ? Status::Required : Status::On;
+}
+
+int VersionInUse(const ClientFeature& feature) {
+    switch (StatusOf(feature)) {
+        case Status::On:
+        case Status::Required:
+            return feature.version;
+        case Status::Changed:
+            // Only the next map uses the new setting.
+            return feature.turnedOff || (feature.known->fog && !decision.fog) ? 0 : feature.version;
+        default:
+            return 0;
+    }
+}
+
 void ChooseVersions() {
     for (std::size_t index = 0; index < clientFeatureCount; ++index) {
         ClientFeature& feature = clientFeatures[index];
-        feature.turnedOff = feature.variable.value == 0.0f;
-        if (feature.turnedOff) {
-            feature.version = 0;
-        } else if (decision.source == PolicySource::SinglePlayer) {
+        feature.turnedOff = IsTurnedOff(feature);
+        if (decision.source == PolicySource::SinglePlayer) {
+            feature.required = false;
+            feature.offered = feature.known->maxVersion;
             feature.version = feature.known->maxVersion;
-        } else {
-            feature.version = cse::features::AllowedVersion(*feature.known, decision.policy, decision.throughHltv);
+            continue;
+        }
+        const Choice choice = cse::features::ChoiceOf(decision.policy, feature.known->number);
+        feature.required = decision.enforced && choice.required;
+        feature.offered = choice.version;
+        feature.version = cse::features::AllowedVersion(*feature.known, decision.policy, decision.throughHltv);
+        if (feature.required && feature.offered > feature.known->maxVersion) {
+            // An older version is not what the server requires.
+            feature.version = 0;
         }
     }
 }
 
-void ReadPolicy(std::string_view text) {
-    decision.source =
-        cse::features::ParsePolicy(text, decision.policy) ? PolicySource::Server : PolicySource::Invalid;
+// Why this client cannot do what the server requires, or empty.
+std::string RequirementProblem(int number, const Choice& choice) {
+    const ClientFeature* feature = FindFeature(number);
+    if (feature == nullptr || choice.version > feature->known->maxVersion) {
+        return kUpdateGame;
+    }
+    const std::string name(feature->known->name);
+    if (choice.version < feature->known->minVersion) {
+        return "This server requires an old version of " + name +
+            " that your game no longer supports. The server needs to be updated.";
+    }
+    if (DrawingOf(*feature->known) == Drawing::None) {
+        return "This server requires " + name +
+            ", which your renderer cannot draw. Please choose another renderer in Options > Video.";
+    }
+    return {};
+}
+
+void CheckRequirements() {
+    if (!decision.enforced) {
+        return;
+    }
+    const bool isHost = Host_IsServerActive() != 0;
+    for (std::size_t index = 0; index < decision.policy.choices.size(); ++index) {
+        const Choice& choice = decision.policy.choices[index];
+        if (!choice.required) {
+            continue;
+        }
+        const std::string problem = RequirementProblem(static_cast<int>(index) + 1, choice);
+        if (problem.empty()) {
+            continue;
+        }
+        if (!isHost) {
+            decision.leaveReason = problem;
+            return;
+        }
+        // The host of a game stays in it.
+        Con_Printf("Warning: %s\n", problem.c_str());
+    }
+}
+
+void ReadPolicy(std::string_view text, std::string_view fogLine) {
+    decision.enforced = !decision.throughHltv && !cls.demoplayback;
+    if (!cse::features::ParsePolicy(text, decision.policy)) {
+        // The fog line of such a server could mean something else too. The game's own fog message still counts.
+        decision.source = PolicySource::Invalid;
+        ChooseVersions();
+        return;
+    }
+    decision.source = PolicySource::Server;
+    if (!fogLine.empty()) {
+        Fog fog;
+        if (cse::fog::ParseFogLine(fogLine, fog)) {
+            decision.fogFromServer = fog.locked;
+            fog.locked = fog.locked && decision.enforced;
+            decision.fog = fog;
+        } else {
+            Con_Printf("The server's fog settings are not valid and are ignored.\n");
+        }
+    }
     ChooseVersions();
+    CheckRequirements();
 }
 
-void PrintKnownFeature(const ClientFeature& feature) {
+void PrintFeature(const ClientFeature& feature) {
     const std::string name(feature.known->name);
-    if (feature.version != 0) {
-        Con_Printf("  %s: version %d\n", name.c_str(), feature.version);
-    } else if (feature.turnedOff) {
-        Con_Printf("  %s: turned off by %s\n", name.c_str(), feature.variable.name);
-    } else {
-        // The caller has checked the version, so only this reason is left.
-        Con_Printf("  %s: not available through HLTV\n", name.c_str());
+    const char* const variable = feature.variable.name;
+    const int version = VersionInUse(feature);
+    std::string text;
+    switch (StatusOf(feature)) {
+        case Status::NoServer:
+        case Status::Prohibited:
+            text = "not allowed by the server";
+            if (feature.offered > feature.known->maxVersion) {
+                text = "the server requires version " + std::to_string(feature.offered) + ", which is too new";
+            } else if (feature.offered != 0) {
+                text = "the server offers only version " + std::to_string(feature.offered) + ", which is too old";
+            }
+            break;
+        case Status::Hltv:
+            text = "not available through HLTV";
+            break;
+        case Status::Renderer:
+            text = "this renderer cannot draw it";
+            break;
+        case Status::RendererFlatFog:
+            text = "this renderer cannot draw it, flat fog instead";
+            break;
+        case Status::Changed:
+            text = version != 0 ? "version " + std::to_string(version) : "off";
+            text.append(", ").append(variable).append(" has changed and applies from the next map");
+            break;
+        case Status::TurnedOff:
+            text = std::string("turned off by ") + variable;
+            break;
+        case Status::TurnedOffFlatFog:
+            text = std::string("turned off by ") + variable + ", flat fog instead";
+            break;
+        case Status::NoFog:
+            text = "allowed, but this map has no fog";
+            break;
+        case Status::On:
+        case Status::Required:
+            text = "version " + std::to_string(version);
+            break;
     }
+    if (cse::features::ChoiceOf(decision.policy, feature.known->number).required) {
+        text += decision.enforced ? ", required by the server" : ", required only for players on the server";
+    }
+    Con_Printf("  %s: %s\n", name.c_str(), text.c_str());
 }
 
-void PrintServerPolicy() {
-    Con_Printf("Server feature level: %d\n", decision.policy.level);
-    if (decision.policy.offers.empty()) {
-        Con_Printf("The server allows no features.\n");
+void PrintFeatures() {
+    for (std::size_t index = 0; index < clientFeatureCount; ++index) {
+        PrintFeature(clientFeatures[index]);
     }
-    for (const Offer& offer : decision.policy.offers) {
-        const ClientFeature* feature = FindFeature(offer.name);
-        if (feature == nullptr || offer.version < feature->known->minVersion) {
-            Con_Printf("  %s: not supported by this client\n", offer.name.c_str());
-        } else {
-            PrintKnownFeature(*feature);
+    for (std::size_t index = 0; index < decision.policy.choices.size(); ++index) {
+        const Choice& choice = decision.policy.choices[index];
+        const int number = static_cast<int>(index) + 1;
+        if (choice.version != 0 && FindFeature(number) == nullptr) {
+            Con_Printf("  feature %d: not known to this client%s\n", number,
+                choice.required ? ", required by the server" : "");
         }
     }
+}
+
+void PrintFog() {
+    if (!decision.fog) {
+        return;
+    }
+    const Fog& fog = *decision.fog;
+    Con_Printf("Fog: %s, color %d %d %d, density %g, %s\n", fog.kind == cse::fog::Kind::Free ? "free" : "matched",
+        fog.color[0], fog.color[1], fog.color[2], static_cast<double>(fog.density) / cse::fog::kDensityScale,
+        fog.locked ? "cannot be turned off" : "gl_fog 0 turns it off");
 }
 
 void PrintStatus() {
@@ -108,12 +308,9 @@ void PrintStatus() {
     switch (decision.source) {
         case PolicySource::Undecided:
             Con_Printf("No server has told this client its features yet.\n");
-            break;
+            return;
         case PolicySource::SinglePlayer:
             Con_Printf("Single-player: every feature of this client is allowed.\n");
-            for (std::size_t index = 0; index < clientFeatureCount; ++index) {
-                PrintKnownFeature(clientFeatures[index]);
-            }
             break;
         case PolicySource::Missing:
             Con_Printf("The server has no feature policy, so no features are in use.\n");
@@ -122,10 +319,69 @@ void PrintStatus() {
             Con_Printf("The server's feature policy is not valid, so no features are in use.\n");
             break;
         case PolicySource::Server:
-            PrintServerPolicy();
+            Con_Printf("Server feature level: %d\n", decision.policy.level);
+            if (!cse::features::AllowsAnything(decision.policy)) {
+                Con_Printf("The server allows no features.\n");
+            }
             break;
     }
+    PrintFeatures();
+    PrintFog();
 }
+
+// The service for the client library and the options page.
+
+std::uint32_t CSE_ABI_CALL Count() {
+    return static_cast<std::uint32_t>(clientFeatureCount);
+}
+
+const char* CSE_ABI_CALL Name(std::uint32_t index) {
+    // The variable's name ends with the feature's, followed by a zero.
+    return index < clientFeatureCount ? clientFeatures[index].variableName.c_str() + kVariablePrefixLength : nullptr;
+}
+
+bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
+    const ClientFeature* feature = name != nullptr ? FindFeature(name) : nullptr;
+    if (feature == nullptr || state == nullptr || state->size < sizeof(FeatureState)) {
+        return false;
+    }
+    const Status status = StatusOf(*feature);
+    state->version = static_cast<std::uint32_t>(VersionInUse(*feature));
+    state->status = static_cast<std::uint32_t>(status);
+    const bool prohibited = status == Status::Prohibited || status == Status::Hltv;
+    state->fixedByServer = status != Status::NoServer && (feature->required || prohibited) ? 1 : 0;
+    return true;
+}
+
+bool CSE_ABI_CALL ServerFog(FogState* state) {
+    if (!decision.fog || state == nullptr || state->size < sizeof(FogState)) {
+        return false;
+    }
+    const Fog& fog = *decision.fog;
+    state->locked = fog.locked ? 1 : 0;
+    state->kind = static_cast<std::uint32_t>(fog.kind);
+    std::copy(fog.color.begin(), fog.color.end(), state->color);
+    state->density = static_cast<float>(static_cast<double>(fog.density) / cse::fog::kDensityScale);
+    state->light = fog.light;
+    state->skyColor = fog.skyColor;
+    state->skyBrightness = fog.skyBrightness;
+    state->tint = fog.tint;
+    state->base = fog.base;
+    state->falloff = fog.falloff;
+    state->sun = fog.sun;
+    state->hasSunAngle = fog.hasSunAngle ? 1 : 0;
+    state->sunYaw = fog.sunYaw;
+    state->sunPitch = fog.sunPitch;
+    return true;
+}
+
+ClientFeaturesApi api{
+    sizeof(ClientFeaturesApi), cse::clientfeatures::ClientFeaturesVersion, Count, Name, State, ServerFog};
+
+void* CreateClientFeatures() {
+    return &api;
+}
+EXPOSE_INTERFACE_FN(CreateClientFeatures, ClientFeaturesApi, cse::clientfeatures::ClientFeaturesInterface);
 
 } // namespace
 
@@ -136,7 +392,7 @@ void CL_InitCseFeatures() {
     for (std::size_t index = 0; index < table.size; ++index) {
         ClientFeature& feature = clientFeatures[index];
         feature.known = &table.data[index];
-        feature.variableName = std::string(kVariablePrefix).append(feature.known->name);
+        feature.variableName = std::string(FeatureCvarPrefix).append(feature.known->name);
         // cvar_t predates const strings; the engine never writes through the initial name or value pointers.
         feature.variable.name = const_cast<char*>(feature.variableName.c_str());
         feature.variable.string = const_cast<char*>("1");
@@ -158,11 +414,11 @@ void CL_AllowAllCseFeatures() {
     ChooseVersions();
 }
 
-void CL_SetCsePolicy(const char* text) {
+void CL_SetCsePolicy(const char* text, const char* fogLine) {
     if (decision.source != PolicySource::Undecided) {
         return;
     }
-    ReadPolicy(text);
+    ReadPolicy(text, fogLine);
 }
 
 void CL_SetCseServerinfo(const char* info) {
@@ -171,9 +427,9 @@ void CL_SetCseServerinfo(const char* info) {
     }
     decision.throughHltv = *Info_ValueForKey(info, kHltvProxyKey) != '\0';
     if (decision.throughHltv) {
-        const std::string_view policy = Info_ValueForKey(info, cse::features::kPolicyKey);
+        const std::string policy = Info_ValueForKey(info, cse::features::kPolicyKey);
         if (!policy.empty()) {
-            ReadPolicy(policy);
+            ReadPolicy(policy, Info_ValueForKey(info, cse::features::kFogKey));
             return;
         }
     }
@@ -182,10 +438,25 @@ void CL_SetCseServerinfo(const char* info) {
     ChooseVersions();
 }
 
+const char* CL_CseLeaveReason() {
+    return decision.leaveReason.empty() ? nullptr : decision.leaveReason.c_str();
+}
+
 int CL_CseFeatureVersion(std::string_view name) {
-    if (decision.source == PolicySource::Undecided) {
-        return 0;
-    }
     const ClientFeature* feature = FindFeature(name);
-    return feature == nullptr ? 0 : feature->version;
+    return feature == nullptr ? 0 : VersionInUse(*feature);
+}
+
+bool CL_IsCseFogLocked() {
+    return decision.fog && decision.fog->locked;
+}
+
+void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check) {
+    for (NamedCheck& named : drawingChecks) {
+        if (named.feature == feature) {
+            named.check = check;
+            return;
+        }
+    }
+    drawingChecks.push_back({std::string(feature), check});
 }

@@ -21,6 +21,12 @@ class IGameClientExports;
 class IGameUIFuncs;
 class IFriendsUser;
 
+namespace cse {
+namespace clientfeatures {
+struct ClientFeaturesApi;
+}
+}
+
 namespace vgui2
 {
 class ISurface;
@@ -92,6 +98,8 @@ extern IBaseSystem* g_pSystemWrapper;
 extern IBaseUI* baseuifuncs;
 extern IGameUIFuncs* gameuifuncs;
 extern vgui2::ISurface* enginesurfacefuncs;
+// Null when the engine has no such service.
+extern const cse::clientfeatures::ClientFeaturesApi* clientFeatures;
 extern vgui2::DHANDLE<CLoadingDialog> g_hLoadingDialog;
 
 CGameUI*	GameUI();

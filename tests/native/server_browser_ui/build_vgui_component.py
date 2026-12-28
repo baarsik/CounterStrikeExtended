@@ -16,7 +16,7 @@ parser.add_argument('--sanitizers', action='store_true')
 parser.add_argument('--recipe-cache', type=Path, required=True,
                     help='Current owning CMake build directory with compile_commands.json')
 parser.add_argument('--sdl-library', type=Path, help='SDL library matching the owning packet')
-parser.add_argument('--driver', choices=['vgui', 'module', 'translation_fit', 'interface_options', 'options_voice', 'live_localization', 'label_layout', 'zbot_layout', 'new_game'], default='vgui')
+parser.add_argument('--driver', choices=['vgui', 'module', 'translation_fit', 'interface_options', 'options_voice', 'options_video', 'live_localization', 'label_layout', 'zbot_layout', 'new_game'], default='vgui')
 parser.add_argument('--label-variant', choices=('shared', 'cs'), default='shared',
                     help='Compile the actual shared or CS Label owner with real control dependencies')
 args = parser.parse_args()
@@ -27,7 +27,7 @@ subprocess.run(['python3', str(repo / 'tools/build_localization.py'),
     '--source', str(repo / 'src/deploy/localization'), '--output', str(packet / 'resources'),
     '--fallback-header', str(packet / 'extracted/ServerBrowserEnglish.generated.inc'),
     '--language-header', str(packet / 'extracted/InterfaceLanguages.generated.inc')], check=True)
-if args.driver in ('translation_fit', 'interface_options', 'options_voice'):
+if args.driver in ('translation_fit', 'interface_options', 'options_voice', 'options_video'):
     shutil.copytree(repo / 'src/deploy/platform', packet / 'resources/platform', dirs_exist_ok=True)
 cache = args.recipe_cache.resolve()
 all_entries = json.loads((cache / 'compile_commands.json').read_text())
@@ -105,6 +105,10 @@ if args.driver == 'options_voice':
                  'CvarToggleCheckButton', 'LabeledCommandComboBox', 'ModInfo'):
         selected.append(dict(owner, file=str(repo / 'src/GameUI' / (name + '.cpp'))))
     driver_source = repo / 'tests/native/options_voice/options_voice_tests.cpp'
+elif args.driver == 'options_video':
+    for name in ('OptionsSubVideo', 'OptionsFormPage', 'CvarSlider', 'CvarToggleCheckButton', 'ModInfo'):
+        selected.append(dict(owner, file=str(repo / 'src/GameUI' / (name + '.cpp'))))
+    driver_source = repo / 'tests/native/options_video/options_video_tests.cpp'
 elif args.driver == 'new_game':
     for name in ('BotSettings', 'CreateMultiplayerGameDialog', 'CreateMultiplayerGameServerPage',
                  'CreateMultiplayerGameBotPage', 'CvarToggleCheckButton', 'ModInfo'):

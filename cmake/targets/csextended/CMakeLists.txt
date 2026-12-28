@@ -3,6 +3,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 cse_link_webp(csextended)
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")
 cse_link_form_xml(csextended)
+include("${CSE_ROOT}/cmake/YyjsonDependency.cmake")
+cse_link_feature_file(csextended)
 target_link_libraries(csextended PRIVATE ${CMAKE_DL_LIBS})
 
 # attach.cpp takes the place of these two functions and calls them.

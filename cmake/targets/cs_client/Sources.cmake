@@ -1,6 +1,7 @@
 # Authoritative CMake build definition; edit this file directly.
 include("${CMAKE_CURRENT_LIST_DIR}/../../ClangNonfatalWarnings.cmake")
 target_sources(cs_client PRIVATE
+  "${CSE_SDK_DIR}/public/cse_fog.cpp"
   "${CSE_SDK_DIR}/public/cse_server_forms.cpp"
   "${CSE_SDK_DIR}/public/cse_server_forms_xaml.cpp"
   "${CSE_SDK_DIR}/public/cse_server_forms_image.cpp"

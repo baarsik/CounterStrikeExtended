@@ -41,6 +41,8 @@ protected:
     vgui2::Label* AddSection(const char* name, const char* text);
     vgui2::Label* AddRow(const char* labelText, vgui2::Panel* field, vgui2::Panel* trailing = nullptr);
     vgui2::Label* AddNote(const char* name, const char* text);
+    // A wrapped line across the whole page that explains the section above it.
+    vgui2::Label* AddSectionNote(const char* name, const char* text);
     // A wrapped, highlighted line across the whole page, such as a warning that applying restarts the game.
     vgui2::Label* AddNotice(const char* name, const char* text);
 
@@ -63,6 +65,7 @@ private:
         Section,
         Field,
         Note,
+        SectionNote,
         Notice,
     };
 

@@ -6,37 +6,45 @@
 namespace {
 constexpr std::size_t LongestWithMarker = 248;
 
-// Returns what the connection request adds to player settings of this length.
-std::string AddedUserinfo(std::size_t length, bool serverForms = true) {
-    constexpr char Key[] = "\\name\\";
+// Returns the player settings in the connection request for these settings.
+std::string SentUserinfo(const std::string& userinfo) {
+    constexpr char Before[] = "f528764d624db129b32c21fbca0cb8d6\" \"";
     ResetFixture();
-    fixtureServerForms = serverForms;
     cls.authprotocol = PROTOCOL_HASHEDCDKEY;
-    const std::string userinfo = Key + std::string(length - (sizeof(Key) - 1), 'x');
     std::strcpy(cls.userinfo, userinfo.c_str());
     CL_SendConnectPacket();
     Require(userinfo == cls.userinfo, "the player settings stay unchanged");
     const std::string packet(capturedPacket.begin(), capturedPacket.end());
-    const std::size_t begin = packet.find(Key);
+    const std::size_t begin = packet.find(Before);
     Require(begin != std::string::npos, "the request contains the player settings");
-    const std::string sent = packet.substr(begin, packet.find('"', begin) - begin);
-    Require(sent.compare(0, userinfo.size(), userinfo) == 0, "the request contains all player settings");
-    return sent.substr(userinfo.size());
+    const std::size_t first = begin + sizeof(Before) - 1;
+    return packet.substr(first, packet.find('"', first) - first);
+}
+
+// Settings that the server needs, up to this length.
+std::string NeededSettings(std::size_t length) {
+    constexpr char Key[] = "\\name\\";
+    return Key + std::string(length - (sizeof(Key) - 1), 'x');
 }
 
 void TestClientMarkerRoom() {
-    Require(AddedUserinfo(LongestWithMarker) == "\\*cse\\1", "the marker fills the last bytes");
+    const std::string longest = NeededSettings(LongestWithMarker);
+    Require(SentUserinfo(longest) == longest + "\\*cse\\1", "the marker fills the last bytes");
     Require(fixtureConsole.empty(), "no message when the marker fits");
-    Require(AddedUserinfo(LongestWithMarker + 1).empty(), "without room the settings are sent as they are");
+    const std::string tooLong = NeededSettings(LongestWithMarker + 1);
+    Require(SentUserinfo(tooLong) == tooLong, "without room the settings are sent as they are");
     Require(fixtureConsole.find("No room in your player settings") == 0, "the player learns that there is no room");
 }
 
-// The marker promises server forms, which the client library of Half-Life does not have.
-void TestClientWithoutServerForms() {
-    for (const std::size_t length : {LongestWithMarker, LongestWithMarker + 1}) {
-        Require(AddedUserinfo(length, false).empty(), "a client without server forms sends no marker");
-        Require(fixtureConsole.empty(), "and has nothing to report");
-    }
+// The largest settings that the server does not need make room for the marker.
+void TestLeftOutSettings() {
+    const std::string needed = NeededSettings(LongestWithMarker - 30);
+    const std::string large = "\\large\\" + std::string(20, 'y');
+    Require(SentUserinfo(needed + "\\small\\1" + large) == needed + "\\small\\1\\*cse\\1",
+        "only the largest setting is left out");
+    Require(fixtureConsole ==
+            "Your player settings (setinfo) are too long. Left out for this connection: large.\n",
+        "the player learns which setting is missing");
 }
 }
 
@@ -109,6 +117,6 @@ int main() {
         "legacy hashed-host connection mode preserved");
     Require(capturedPacket[capturedPacket.size() - 2] == '\n', "non-Steam envelope has no ticket suffix");
     TestClientMarkerRoom();
-    TestClientWithoutServerForms();
+    TestLeftOutSettings();
     std::puts("actual_steam_connect_packet_passed=1");
 }

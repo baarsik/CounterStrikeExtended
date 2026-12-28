@@ -2291,9 +2291,6 @@ void SV_New_f()
 	SZ_Clear( &host_client->netchan.message );
 	SZ_Clear( &host_client->datagram );
 	Netchan_Clear( &host_client->netchan );
-    if (svs.maxclients > 1) {
-        SV_DecideCsePolicy();
-    }
 	SV_SendServerinfo( &message, host_client );
     const std::string policyCommand = SV_CsePolicyCommand(host_client->userinfo);
     if (!policyCommand.empty()) {
@@ -2317,7 +2314,11 @@ void SV_New_f()
 	_snprintf( name, sizeof( name ), "%s", host_client->name );
 	_snprintf( address, sizeof( address ), "%s", NET_AdrToString( host_client->netchan.remote_address ) );
 	_snprintf( rejectReason, sizeof( rejectReason ), "Connection rejected by game\n" );
-	if ( !gEntityInterface.pfnClientConnect( edict, name, address, rejectReason ) )
+    const char* refusal = SV_CseRefusal(*host_client);
+    if (refusal) {
+        _snprintf(rejectReason, sizeof(rejectReason), "%s", refusal);
+    }
+	if ( refusal || !gEntityInterface.pfnClientConnect( edict, name, address, rejectReason ) )
 	{
 		MSG_WriteByte( &host_client->netchan.message, svc_stufftext );
 		MSG_WriteString( &host_client->netchan.message, va( "echo %s\n", rejectReason ) );
@@ -3095,6 +3096,8 @@ void SV_ActivateServer( int runPhysics )
 	SetCStrikeFlags();
 	Cvar_Set( "sv_newunit", "0" );
 	ContinueLoadingProgressBar( "Server", 8, 0.0f );
+    // The game library finds only the entities that exist now, so the map's fog has to be there before this call.
+    SV_DecideCsePolicy();
 	gEntityInterface.pfnServerActivate( sv.edicts, sv.num_edicts, svs.maxclients );
 	Steam_Activate();
 	ContinueLoadingProgressBar( "Server", 9, 0.0f );

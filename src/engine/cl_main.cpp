@@ -55,6 +55,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #if INTPTR_MAX > INT32_MAX
 namespace {
@@ -1349,14 +1351,23 @@ void CL_SendConnectPacket()
 
     char connectUserinfo[MAX_INFO_STRING];
     Q_strncpy_s(connectUserinfo, cls.userinfo, sizeof(connectUserinfo));
-    // Every level of the marker promises server forms, which only some client libraries have.
-    if (ClientDLL_ServerForms()) {
-        if (cse::features::CanAddClientMarker(std::strlen(connectUserinfo), sizeof(connectUserinfo))) {
-            Info_SetValueForStarKey(connectUserinfo, cse::features::kClientKey, cse::features::kClientValue,
-                sizeof(connectUserinfo));
+    // Only this copy gets the marker and can lose settings to make room for it.
+    {
+        std::string settings = connectUserinfo;
+        std::vector<std::string> removedKeys;
+        if (cse::features::FitClientMarker(settings, sizeof(connectUserinfo), removedKeys)) {
+            Q_strncpy_s(connectUserinfo, settings.c_str(), sizeof(connectUserinfo));
         } else {
             Con_Printf("No room in your player settings (setinfo) to report CounterStrikeExtended; "
                        "joining as a standard client.\n");
+        }
+        if (!removedKeys.empty()) {
+            std::string names;
+            for (const std::string& key : removedKeys) {
+                names.append(names.empty() ? "" : ", ").append(key);
+            }
+            Con_Printf("Your player settings (setinfo) are too long. Left out for this connection: %s.\n",
+                names.c_str());
         }
     }
 	snprintf( data, sizeof( data ), "%c%c%c%cconnect %i %i \"%s\" \"%s\"\n", 255, 255, 255, 255, PROTOCOL_VERSION,

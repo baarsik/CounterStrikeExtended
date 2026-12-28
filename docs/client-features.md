@@ -1,100 +1,133 @@
-# Extended features and server policy
+# Extended features and the server's feature file
 
 Some features of the CounterStrikeExtended client can affect play or need data from the server. The server decides
-which of them its players may use. Without that permission they stay off, so a server that knows nothing about them
-plays as before.
+which of them its players may use. A server that knows nothing about them plays as before.
 
-No such feature exists yet. This document describes how servers, plugins and players will control them. The names
-`example_fog` and `example_sky` are made up. A server may allow a name that no client knows, and clients ignore it.
+No such feature exists yet, so the list in the file is still empty. Fog from the file works already: everybody sees it
+as the game's own flat fog. The names `example_smoke` and `example_fog` below are made up.
 
 ## For server operators
 
-### Who decides
+### The file
 
-There are two ways to run such a server:
+One file, `cse_features.json`, decides everything. The server creates it at the first map start.
 
-| Server | What decides |
+| Server | Folder |
 | --- | --- |
-| [ReHLDS](https://github.com/rehlds/ReHLDS) with Metamod, AMX Mod X and the `csextended` module | A plugin that calls `cse_set_features`, or else the cvar `cse_features` |
-| The CounterStrikeExtended server | The cvar `sv_cse_features` |
-
-If nothing is set, nothing is allowed. The choice is for the whole map.
+| [ReHLDS](https://github.com/rehlds/ReHLDS) with Metamod, AMX Mod X and the `csextended` module | `addons/amxmodx/configs/` |
+| The CounterStrikeExtended server | `cstrike/` or `czero/` |
+| A game you host from the macOS app | `~/Library/Application Support/CounterStrikeExtended/cstrike/` |
+| A game you host from the Windows app | `%LOCALAPPDATA%\CounterStrikeExtended\cstrike\` |
 
 **The module requires ReHLDS.** It does not run on Valve's HLDS or on the CounterStrikeExtended server. See
 [installing the module](extended-stats.md#requirements).
 
-| Cvar | Default | Where to set it |
-| --- | --- | --- |
-| `cse_features` | `""` | `addons/amxmodx/configs/csextended.cfg`. The module runs this file at the start of every map, so a value set elsewhere is replaced. |
-| `sv_cse_features` | `""` | `server.cfg`, or `listenserver.cfg` for a game you host from the client. |
+```json
+{
+  // "default", "off", "allow" or "require"
+  "features": {
+    "example_smoke": "allow",
+    "example_fog":   "require"
+  },
 
-### What to write
+  "fog": {
+    "show": "on",
+    "color": [200, 190, 170],
+    "density": 0.0005
+  },
 
+  "maps": {
+    "cs_italy": { "fog": { "density": 0.0008 } },
+    "aim_*":    { "features": { "example_fog": "off" }, "fog": { "show": "off" } }
+  }
+}
 ```
-cse_features "example_fog:1,example_sky:2"
-```
+
+### Features
 
 | Value | Meaning |
 | --- | --- |
-| `"example_fog:1,example_sky:2"` | Allow these features, each up to the version after the colon. |
-| `"none"` | Allow nothing. |
-| `""` | No choice, so nothing is allowed. In `cse_set_features`: take the plugin's list back, so that `cse_features` decides. |
+| `"default"` | The CounterStrikeExtended server and hosted games: the built-in choice of the feature, which is "allow" unless the file says otherwise. The module: off. |
+| `"off"` | Nobody uses the feature. |
+| `"allow"` | Each player decides. |
+| `"require"` | Every player uses it, whatever their own setting is. |
 
-Always write the quotes. Without them the console ends the value at the first colon or comma, so
-`cse_features example_fog:1` stores only `example_fog`. Put the setting in a config file and not on the command
-line, where the quotes can get lost.
+**While anything is required, only players with CounterStrikeExtended can join.** Others are refused with a message that
+says where to get it. Players with a version that is too old are asked to update. Bots, HLTV and the host of a hosted
+game are never refused.
 
-Names use `a-z`, `0-9` and `_`, and have up to 15 characters. Versions are 1 to 255. Spaces around an entry are
-fine. Each name may appear once.
+If only some maps require a feature, stock players can join on the other maps. They are removed when a map that requires
+it starts.
 
-A name may not contain a word that the client blocks in commands from a server. For example, `tickrate` contains
-`rate`, and `exit_signs` contains `exit`. It also may not start with `cl_`, `gl_`, `hud_`, `m_` or `r_`. Players who
-watch through HLTV would lose the whole list because of such a name, so the server treats it as a mistake.
+### Fog
 
-A change applies from the next map. During a map the choice stays as it is, so all players get the same answer.
+| `show` | Meaning |
+| --- | --- |
+| `"map"` | The map's own fog, if it has any. No stock map does. This is the default. |
+| `"on"` | The fog from this file, for everybody. |
+| `"off"` | No fog, not even the map's own. |
 
-The CounterStrikeExtended server runs `server.cfg` only on its first map. After you change `sv_cse_features` in that
-file, restart the server or also enter the new value in its console.
+CounterStrikeExtended players cannot turn off fog from `"show": "on"`. Stock players can, with `gl_fog 0`, and then see
+farther. Only a required feature keeps them out.
+
+| Value | For kind | Limits | Default |
+| --- | --- | --- | --- |
+| `kind` | | `"matched"` or `"free"` | `"matched"` |
+| `color` | both | three numbers, 0 to 255 | `[200, 190, 170]` |
+| `density` | matched | 0 to 0.01 | 0.0005 |
+| `density` | free | 0 to 0.001 | 0.0004 |
+| `light`, `sky_color`, `sky_brightness`, `tint` | matched | 0 to 20, 100, 35, 100 | 15, 90, 15, 100 |
+| `base` | free | `"spawns"`, or -4096 to 4096 | `"spawns"` |
+| `falloff` | free | 0 to 4096 | 500 |
+| `sun` | free | 0 to 400 | 300 |
+| `sun_angle` | both | `[yaw, pitch]`, whole degrees | from the map |
+
+For now both kinds look like flat fog. Free fog is then drawn denser and darker than the numbers say.
+
+### Single maps
+
+Only one entry of `maps` applies: the exact name, otherwise the longest one that fits. A `*` may stand at the end. Upper
+and lower case do not matter. The entry changes only the values it names. The rest comes from the top of the file.
+
+### Changes and mistakes
+
+- The server reads the file at every map start. The choice then stays until the next map.
+- The server never rewrites an existing file, so your comments stay. If an update brings a new feature, the log names it
+  once and shows the line to add.
+- After a mistake the last version that worked stays in use until the server restarts. The log gives file, line and
+  column. If no version has worked yet, nothing is allowed or required and maps keep their own fog.
+- An unknown name is reported and ignored. An unknown *required* feature is a mistake.
+- Comments and a comma after the last entry are fine.
+
+The module writes to the AMXX log, the CounterStrikeExtended server to its console. The server command
+`cse_feature_list` shows every feature, its state, and where that comes from.
+
+`amxx modules` must show `csextended` as `running`. On a server without ReHLDS it shows `newer`, and the server console
+and the AMXX log say `csextended requires ReHLDS and is not running`.
 
 ### What players receive
 
 The server sends its choice to every CounterStrikeExtended client that joins, before the client loads the map. Other
-clients are sent nothing, and `serverinfo` stays as it is.
+clients are sent nothing extra, and `serverinfo` stays as it is. If nothing is allowed and there is no fog, nobody is
+sent anything.
 
-Two kinds of players do not receive it, because their client cannot tell the server what it is: those in a game without
-[server forms](server-forms.md), such as Half-Life, and those whose `setinfo` values leave no room.
+An HLTV proxy gets the choice in its own copy of `serverinfo`, as the keys `cse` and `csefog`, and passes them on to its
+viewers. Do not set these keys yourself. That copy may have 215 characters. If there is no room, the fog is left out
+first, then everything, and a message says so.
 
-To see the choice, join with CounterStrikeExtended and enter `cse_status` in the console.
-
-### HLTV
-
-An HLTV proxy gets the choice as an extra key, `cse`, in its own copy of `serverinfo`, and passes it on to its viewers.
-The server's real `serverinfo` does not have that key. Do not set a `cse` key yourself: HLTV viewers could read it as the
-server's choice.
-
-This works with the usual proxies. The space is smaller, though: the list may have 124 characters, and
-`serverinfo` with the list 215. When it does not fit, viewers get no extended features and a message says so once per
-map. Players on the server are not affected.
-
-### When something is wrong
-
-A list with a mistake is never used in part. The map then allows nothing, and a message says why: in the AMXX log
-for `cse_features`, in the server console for `sv_cse_features`. The same happens when the list has more than 478
-characters.
-
-A wrong list from a plugin does not turn everything off. It is refused at once, as described
-[below](#for-plugin-authors).
-
-`amxx modules` must show `csextended` as `running`. On a server without ReHLDS it shows `newer`, and the server console
-and the AMXX log say `csextended requires ReHLDS and is not running`.
+Through HLTV and in demos the viewer's own settings decide, even for a required feature.
 
 ## For plugin authors
 
 | Native | What it does |
 | --- | --- |
-| `cse_set_features` | Sets the list for this map. An empty string takes it back. |
+| `cse_set_feature` | Chooses one feature for this map. |
+| `cse_set_fog` | Chooses the fog of this map. |
 | `cse_feature_allowed` | Tells whether this map allows a feature, whoever decided it. |
-| `cse_client_level` | Returns the extension level of a player's client, or 0 for other clients, bots and HLTV. Also 0 in games without server forms. |
+| `cse_feature_required` | Tells whether this map requires a feature. |
+| `cse_client_level` | Returns the extension level of a player's client, or 0 for other clients, bots and HLTV. |
+
+A plugin's choice comes before the file.
 
 ```pawn
 #include <amxmodx>
@@ -102,55 +135,41 @@ and the AMXX log say `csextended requires ReHLDS and is not running`.
 
 public plugin_init() {
     register_plugin("CSE Features Example", "1.0.0", "CounterStrikeExtended");
-    register_clcmd("say /fog", "ShowFog");
 
     new map[32];
     get_mapname(map, charsmax(map));
     if (equal(map, "de_", 3)) {
-        cse_set_features("example_fog:1,example_sky:2");
-    } else {
-        cse_set_features("none");
+        cse_set_feature("example_fog", CseFeature_Allow);
+        cse_set_fog(CseFogShow_On);
     }
-}
-
-public ShowFog(id) {
-    if (!cse_feature_allowed("example_fog")) {
-        client_print(id, print_chat, "This map does not use fog.");
-    } else if (cse_client_level(id) == 0) {
-        client_print(id, print_chat, "Only CounterStrikeExtended can show the fog of this map.");
-    } else {
-        client_print(id, print_chat, "This map allows fog.");
-    }
-    return PLUGIN_HANDLED;
 }
 ```
 
-Call `cse_set_features` from `plugin_precache`, `plugin_init` or `plugin_cfg`. The module decides in the first
-server frame of the map. After that the native returns false and changes nothing. The list is forgotten when the map
-ends, so call the native on every map.
+Call `cse_set_feature` and `cse_set_fog` from `plugin_precache`, `plugin_init` or `plugin_cfg`. The module decides in
+the first server frame of the map, or when the first player connects if that is earlier. After that both return false
+and change nothing. The choices are forgotten when the map ends, so make them on every map.
 
-A list with a mistake raises a plugin error and stores nothing. So does a list with more than 478 characters. The
-plugin's earlier list then decides, or `cse_features` if there is none.
+`cse_feature_allowed` and `cse_feature_required` are still false before that moment. Afterward the answer is final for
+the map. It is the server's choice only: the player may have turned an allowed feature off.
 
-`cse_feature_allowed` is still false before the first server frame of the map, such as in `plugin_init`. After that the
-answer is final for the map, for example in `client_putinserver`. It is the server's choice only: the player may have
-turned the feature off.
+With `"show": "on"` or `CseFogShow_On` the module removes every `env_fog` entity and sends the game's fog message
+itself. Plugins that look for that entity find none.
 
-`cse_client_level` also works from `client_connect` on. Level 1 is the current client. The client reports the level
-itself, so do not use it as a security check. The level includes [server forms](server-forms.md), so it is also 0 for
-a CounterStrikeExtended client in a game without them, such as Half-Life.
-
-`csextended.inc` documents the natives in full.
+The client reports its level itself, so do not use `cse_client_level` as a security check. `csextended.inc` documents
+the natives in full.
 
 ## For players
 
-Each feature will have its own cvar, `cl_cse_<name>`, such as `cl_cse_example_fog`. It is `1` by default and is
-saved. With `0` the feature stays off, even where the server allows it. A change applies from the next map or
-connection.
+Options > Video lists these features under **Depends on the server**. Each is **Off** or **If server allows**, which is
+the default. During a game the line below shows what the current server does with it. The console names are
+`cl_cse_<name>`, such as `cl_cse_example_smoke`. A change applies from the next map or connection.
 
-`cse_status` in the console shows what the current server allows and which version of each feature is in use. For a
-feature that is not in use it also shows why.
+`cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
+server's fog.
 
-In single-player every feature is allowed. A demo uses the choice of the server it was recorded on. Only in a demo from
-a server with one player slot is everything allowed, as in single-player. Through HLTV only features that support HLTV
-are used.
+If a server requires something your client cannot do, the client leaves before the map loads and tells you why.
+
+In single-player every feature follows your own setting, and maps keep their own flat fog.
+
+Your client tells every server that it is CounterStrikeExtended. If your own `setinfo` values leave no room for that,
+the largest are left out for this connection, and the console names them.

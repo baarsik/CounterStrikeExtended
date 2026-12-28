@@ -19,13 +19,14 @@
 #define FN_AMXX_PLUGINSLOADED CsePluginsLoaded
 #define FN_AMXX_PLUGINSUNLOADING CsePluginsUnloading
 #define FN_META_DETACH CseDetach
+#define FN_DispatchKeyValue CseKeyValue
 #define FN_ServerActivate CseServerActivate
 #define FN_ServerActivate_Post CseServerActivated
 #define FN_ServerDeactivate CseServerDeactivate
 #define FN_StartFrame_Post CseStartFrame
 #define FN_ClientPutInServer_Post CseClientEnter
 #define FN_ClientDisconnect CseClientLeave
-#define FN_ClientConnect FormsClientConnect
+#define FN_ClientConnect CseClientConnect
 #define FN_ClientCommand CseClientCommand
 #define FN_CvarValue2 CseCvarReply
 #define FN_MessageBegin CseMessageBegin

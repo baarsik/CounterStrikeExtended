@@ -139,9 +139,14 @@ const char* CModInfo::GetGameDescription()
 	return m_pModData->GetString( "game", "Half-Life" );
 }
 
-bool CModInfo::SupportsBots() {
+// Counter-Strike or Condition Zero.
+bool CModInfo::IsCounterStrike() {
     const char* gameDirectory = engine->pfnGetGameDirectory();
-    return CSE_ENABLE_ZBOT && (!stricmp(gameDirectory, "cstrike") || !stricmp(gameDirectory, "czero"));
+    return !stricmp(gameDirectory, "cstrike") || !stricmp(gameDirectory, "czero");
+}
+
+bool CModInfo::SupportsBots() {
+    return CSE_ENABLE_ZBOT && IsCounterStrike();
 }
 
 const char* CModInfo::GetMPFilter()

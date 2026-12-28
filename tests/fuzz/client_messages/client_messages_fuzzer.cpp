@@ -2,6 +2,8 @@
 //
 // The first byte holds the start options below. After it come up to 32 packets. Each has a length of two bytes and the
 // messages, without the header of the network channel.
+#include "cse_client_features.h"
+#include "cse_client_features_api.h"
 #include "delta_table.h"
 #include "engine_state.h"
 
@@ -115,6 +117,7 @@ void PrepareOnce() {
     DELTA_ClearDefinitions();
     R_InitParticles();
     CL_InitTEnts();
+    CL_InitCseFeatures();
     Finish();
     // The parser of the text table has returned some of its memory without Mem_Free.
     stand_in::ForgetMemory();
@@ -254,7 +257,29 @@ void WriteCommand() {
     MSG_WriteUsercmd(&buffer, &command, &previous);
 }
 
+// Asks for the features and the fog of the server as the client library and the options page do.
+void ReadFeatures() {
+    static const auto* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
+    if (api == nullptr) {
+        std::abort();
+    }
+    for (std::uint32_t index = 0; index < api->Count(); ++index) {
+        cse::clientfeatures::FeatureState feature{};
+        feature.size = sizeof(feature);
+        if (!api->State(api->Name(index), &feature)) {
+            std::abort();
+        }
+        stand_in::Read(&feature, sizeof(feature));
+    }
+    cse::clientfeatures::FogState fog{};
+    fog.size = sizeof(fog);
+    if (api->Fog(&fog)) {
+        stand_in::Read(&fog, sizeof(fog));
+    }
+}
+
 void RunFrame() {
+    ReadFeatures();
     CL_FinishClockFrame();
     if (cls.state == ca_active && cl.worldmodel) {
         CL_SetUpPlayerPrediction(FALSE, FALSE);

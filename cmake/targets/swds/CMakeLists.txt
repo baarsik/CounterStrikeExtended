@@ -383,6 +383,10 @@ if(CSE_TARGET_OS STREQUAL linux)
   cse_link_linux_fonts(swds Fontconfig::Fontconfig)
 endif()
 
+# The reader of cse_features.json.
+include("${CSE_ROOT}/cmake/YyjsonDependency.cmake")
+cse_link_feature_file(swds)
+
 # Shared image codec uses the same CRT as this module.
 cse_link_webp(swds)
 if(MSVC)

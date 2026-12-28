@@ -183,12 +183,6 @@ static void Q_strncpy_s(char* destination, const char* source, std::size_t count
     std::strncpy(destination, source, count);
     destination[count - 1] = '\0';
 }
-bool fixtureServerForms = true;
-struct FixtureServerForms {};
-static FixtureServerForms* ClientDLL_ServerForms() {
-    static FixtureServerForms forms;
-    return fixtureServerForms ? &forms : nullptr;
-}
 // This client did not start with -headless, so no server address is refused.
 static bool CL_RefuseHeadlessPublicServer(const netadr_t&) {
     return false;
@@ -209,7 +203,6 @@ void ResetFixture() {
     std::strcpy(cls.userinfo,
         "\\name\\CSE Native Auth Fixture\\rate\\25000\\cl_updaterate\\20\\cl_lw\\1\\cl_lc\\1");
     fixtureDisconnected = false;
-    fixtureServerForms = true;
     fixtureConsole.clear();
     capturedPacket.clear();
     fixturePacketSink = nullptr;
