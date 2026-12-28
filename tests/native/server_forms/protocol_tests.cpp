@@ -8,9 +8,13 @@
 using namespace cse::forms;
 
 int main() {
-    assert(CanAppendCapability(243, 256));
-    assert(!CanAppendCapability(244, 256));
-    assert(!CanAppendCapability(0, 0));
+    assert(SupportsForms("1", ""));
+    assert(SupportsForms("", "2"));
+    assert(SupportsForms("9", ""));
+    assert(!SupportsForms("", ""));
+    assert(!SupportsForms("", "1"));
+    assert(!SupportsForms("0", ""));
+    assert(!SupportsForms("x", ""));
     const auto digest = Hash("abc");
     assert(EncodeHex(digest.data(), digest.size()) ==
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

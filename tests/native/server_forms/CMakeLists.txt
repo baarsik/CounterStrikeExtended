@@ -25,11 +25,12 @@ function(forms_test name)
 endfunction()
 
 set(protocol "${CSE_SRC}/public/cse_server_forms.cpp" "${CSE_SRC}/public/cse_server_forms_xaml.cpp")
+set(features "${CSE_SRC}/public/cse_features.cpp")
 set(images "${CSE_SRC}/public/cse_server_forms_image.cpp" "${CSE_SRC}/common/image_codec.cpp")
 set(cache "${CSE_SRC}/cstrike/cl_dll/server_form_cache.cpp")
 set(session "${CSE_SRC}/cstrike/cl_dll/server_form_session.cpp")
 set(server "${CSE_SRC}/amxx/csextended/forms/session.cpp")
-forms_test(protocol "${protocol}")
+forms_test(protocol "${protocol}" "${features}")
 target_compile_definitions(protocol PRIVATE
     CSE_FORMS_SHOWCASE="${CSE_SRC}/amxx/csextended/deploy/forms/showcase.xaml")
 forms_test(cache "${protocol}" "${cache}" ${images})

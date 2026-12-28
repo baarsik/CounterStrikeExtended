@@ -8,6 +8,7 @@ target_sources(csextended PRIVATE
   "${CSE_ROOT}/src/amxx/csextended/forms/session.cpp"
   "${CSE_ROOT}/src/amxx/csextended/hud/hud.cpp"
   "${CSE_ROOT}/src/amxx/csextended/hud/hud_state.cpp"
+  "${CSE_ROOT}/src/public/cse_features.cpp"
   "${CSE_ROOT}/src/public/cse_server_forms.cpp"
   "${CSE_ROOT}/src/public/cse_server_forms_xaml.cpp"
   "${CSE_ROOT}/src/public/cse_server_forms_image.cpp"
