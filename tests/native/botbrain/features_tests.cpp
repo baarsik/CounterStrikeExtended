@@ -5234,10 +5234,12 @@ void TestReactionOdds(const std::string &directory) {
         { EnemyInView, ReactionDecisions + Short, About::Sees },
         { EnemyHidden, Short, About::Lost },
     };
+    // Below 1, so that starting to turn or to press a key has other odds with an enemy in sight.
+    constexpr float Onset = 0.6f;
     // The constant model turns, runs and fires, and holds its pitch and the keys to the side still.
     const auto expected = [&](About about) {
         std::vector<float> offsets(OutputCount, 0.0f);
-        const float start = about == About::Sees ? 0.0f : std::log(ServerOnset);
+        const float start = about == About::Sees ? 0.0f : std::log(Onset);
         offsets[OutputSide + MoveNone - 1] = start;
         offsets[OutputSide + MoveNone + 1] = start;
         for (int bin = 0; bin < RateBinCount; bin++) {
@@ -5257,7 +5259,7 @@ void TestReactionOdds(const std::string &directory) {
     // The records of a bot through all spells; without an enemy it plays them alone.
     const auto play = [&](float reaction, bool enemy) {
         {
-            Shooter shooter(reaction, ServerOnset, path);
+            Shooter shooter(reaction, Onset, path);
             for (const Spell &spell : Spells) {
                 for (int decision = 0; decision < spell.decisions; decision++) {
                     shooter.Fires(enemy ? SceneWith(spell.enemy) : SceneWithout());
@@ -5796,6 +5798,7 @@ void TestReplay(const std::string &directory) {
     // The model of a policy finds its coordinator beside it, by name.
     const std::string mapBase = directory + "/room";
     const std::string teamPath = directory + "/coordinator.bbteam";
+    const std::string looksPath = directory + "/looks.bbintent";
     const std::string snapshotPath = directory + "/features_replay.bbsnap";
     const std::string firstPath = directory + "/features_replay_1.txt";
     const std::string secondPath = directory + "/features_replay_2.txt";
@@ -5842,8 +5845,8 @@ void TestReplay(const std::string &directory) {
     CHECK(stats.supports > 0 && stats.rotations == 0);
 
     // The rollout has a record for every decision. The bot has the onset
-    // servers give it: after a decision without a key to the side, pressing one
-    // has that share of its odds, but with an enemy in sight all of them.
+    // servers give it, 1: after a decision without a key to the side, pressing
+    // one has the odds of the model.
     const std::string firstRollout = input.rolloutPath;
     const std::string secondRollout = directory + "/features_replay_2.bbroll";
     const std::vector<std::uint8_t> rollout = ReadFile(firstRollout);
@@ -5860,7 +5863,7 @@ void TestReplay(const std::string &directory) {
         };
         constexpr std::size_t SeenDecision = 24;
         CHECK(F32(rollout, record(1) + TemperatureAt) == 1.0f);
-        CHECK(Near(sideKeyOffset(1), std::log(0.6f), 0.001f));
+        CHECK(sideKeyOffset(1) == 0.0f);
         CHECK(sideKeyOffset(SeenDecision) == 0.0f);
     }
 
@@ -5923,6 +5926,18 @@ void TestReplay(const std::string &directory) {
     CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 1.0e-6f, error));
     CHECK(ReplayRecording(input, secondPath, again, error));
     CHECK(first != ReadFile(secondPath));
+
+    // Looks beside the policy steer the view, as on servers; a broken file of them is refused.
+    CHECK(!stats.hasLooks);
+    const IntentTurnLaw law(static_cast<std::size_t>(LookTurnBinCount) + 2, 0.1f);
+    const IntentNetwork still = ConstantIntent(std::vector<float>(IntentOutputCount, 0.0f));
+    CHECK(WriteReplayRecording(snapshotPath, room.MapCrc(), 0.0f, error));
+    CHECK(WriteFile(looksPath, IntentFile(law, still, still)));
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    CHECK(again.hasLooks && first != ReadFile(secondPath));
+    CHECK(WriteFile(looksPath, std::vector<std::uint8_t>(8, 0)));
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    std::remove(looksPath.c_str());
 
     // Without threats and a coordinator's model it plays on and says so.
     std::remove((mapBase + ".bbthreat").c_str());

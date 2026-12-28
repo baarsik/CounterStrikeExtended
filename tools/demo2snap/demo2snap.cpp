@@ -145,11 +145,11 @@ int Replay(const ReplayInput &input, const char *outputPath) {
         return ExitFailure;
     }
 
-    std::printf("%s: threats %s, coordinator model %s, onset %g, %llu frames, %llu decisions: "
+    std::printf("%s: threats %s, coordinator model %s, looks %s, onset %g, %llu frames, %llu decisions: "
                 "%llu with a threat place, %llu enemy in sight, %llu enemy lost, %llu enemy known, "
                 "%llu lookout point, %llu led, %llu support, %llu rotate\n",
         input.snapshotPath.c_str(), stats.hasThreats ? "yes" : "no", stats.hasCoordinatorModel ? "yes" : "no",
-        static_cast<double>(ServerOnset), static_cast<unsigned long long>(stats.frames),
+        stats.hasLooks ? "yes" : "no", static_cast<double>(ServerOnset), static_cast<unsigned long long>(stats.frames),
         static_cast<unsigned long long>(stats.decisions),
         static_cast<unsigned long long>(stats.threatPlaces), static_cast<unsigned long long>(stats.enemiesInSight),
         static_cast<unsigned long long>(stats.enemiesLost), static_cast<unsigned long long>(stats.enemiesKnown),

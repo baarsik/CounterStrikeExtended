@@ -93,21 +93,22 @@ cvar_t cv_bot_brain_temperature = { g_botBrainTemperatureCVarName, g_botBrainTem
     nullptr };
 // Scales how often learned bots start to turn or press a movement key after
 // holding still (see bb_bot_desc::onset): 1 starts as often as the model
-// learned. Live, the model starts to act far more often than players do;
-// 0.6 brought turns and key changes closest to players' on de_dust2.
+// learned. The shipped policy learned players' chances to start in self-play;
+// policies before it start far more often than players do, and 0.6 brought their
+// turns and key changes closest to players' on de_dust2.
 char g_botBrainOnsetCVarName[] = "bot_brain_onset";
-char g_botBrainOnsetCVarDefault[] = "0.6";
+char g_botBrainOnsetCVarDefault[] = "1";
 cvar_t cv_bot_brain_onset = { g_botBrainOnsetCVarName, g_botBrainOnsetCVarDefault, 0, 0.0f, nullptr };
-// The rules on learned bots' odds to leave out, as a sum of bb_odds: for policies
-// that self-play taught to do without them.
+// The rules on learned bots' odds to leave out, as a sum of bb_odds. The shipped
+// policy learned to do without the first four; policies before it need them all.
 char g_botBrainOddsOffCVarName[] = "bot_brain_odds_off";
-char g_botBrainOddsOffCVarDefault[] = "0";
+char g_botBrainOddsOffCVarDefault[] = "15";
 cvar_t cv_bot_brain_odds_off = { g_botBrainOddsOffCVarName, g_botBrainOddsOffCVarDefault, 0, 0.0f, nullptr };
-// Held looks, an experiment: 1 has learned bots lose odds for turns that leave the look
-// they hold, bot_brain_looks_rein being the factor, 2 has the look turn their view, and 0
-// leaves it to the policy. bot_brain_looks_model is relative to the game directory too.
+// Held looks: 2 has the look a learned bot holds turn its view, 1 has the bot lose odds
+// for turns that leave the look, bot_brain_looks_rein being the factor, and 0 leaves the
+// view to the policy. bot_brain_looks_model is relative to the game directory too.
 char g_botBrainLooksCVarName[] = "bot_brain_looks";
-char g_botBrainLooksCVarDefault[] = "0";
+char g_botBrainLooksCVarDefault[] = "2";
 cvar_t cv_bot_brain_looks = { g_botBrainLooksCVarName, g_botBrainLooksCVarDefault, 0, 0.0f, nullptr };
 char g_botBrainLooksReinCVarName[] = "bot_brain_looks_rein";
 char g_botBrainLooksReinCVarDefault[] = "0.3";
@@ -154,10 +155,10 @@ cvar_t cv_bot_brain_hurry = { g_botBrainHurryCVarName, g_botBrainHurryCVarDefaul
 
 // Whether learned bots step around a teammate in their way by rule while the policy moves
 // them. It overrules nearly every key they press toward one within 80 units, and self-play
-// learns nothing from keys that a rule overruled: 0 leaves it to the policy, for runs that
-// teach it to. Where the route walks a bot, the rule holds either way.
+// learns nothing from keys that a rule overruled: 0 leaves it to the policy, which learned
+// without the rule. Where the route walks a bot, the rule holds either way.
 char g_botBrainSidestepCVarName[] = "bot_brain_sidestep";
-char g_botBrainSidestepCVarDefault[] = "1";
+char g_botBrainSidestepCVarDefault[] = "0";
 cvar_t cv_bot_brain_sidestep = { g_botBrainSidestepCVarName, g_botBrainSidestepCVarDefault, 0, 0.0f, nullptr };
 
 // What a recorded learned bot also pays for in self-play, as a sum: 1 for being in a
@@ -2516,11 +2517,12 @@ void LoadRenamedModels() {
     }
 }
 
-// Reads the held looks when bot_brain_looks first asks for them or their setting names
-// another file, and lets go of them when it asks no more. Without a file that fits, bots
-// play as with bot_brain_looks 0.
+// Reads the held looks when learned bots first play with bot_brain_looks or its setting
+// names another file, and lets go of them when it asks no more. Without a file that fits,
+// bots play as with bot_brain_looks 0. ZBot has no use for them.
 void LoadWantedLooks() {
-    const std::string wanted = WantedLooks() != BB_LOOKS_OFF ? CVarString(cv_bot_brain_looks_model) : "";
+    const bool wants = BrainMode() == BotBrainLearned && WantedLooks() != BB_LOOKS_OFF;
+    const std::string wanted = wants ? CVarString(cv_bot_brain_looks_model) : "";
     if (g_looksPath == wanted) {
         return;
     }
@@ -2600,7 +2602,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         settings.emplace_back(setting.key, value);
     }
 
-    // Only while bots hold looks, so that without the experiment the log is what it was.
+    // Only while bots hold looks.
     if (g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
         char value[MaxValueLength];
         settings.emplace_back("looks", std::to_string(WantedLooks()));
@@ -3810,6 +3812,7 @@ void CatchUp() {
 
     if (PlaysBbot()) {
         LoadRenamedModels();
+        LoadWantedLooks();
     }
 }
 

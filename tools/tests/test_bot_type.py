@@ -29,6 +29,7 @@ GAME = r'''
 constexpr int MaxClients = 32;
 constexpr int HUD_PRINTTALK = 3;
 constexpr int BotBrainOff = 0;
+constexpr int BotBrainLearned = 2;
 constexpr float FrameSeconds = 0.3f;
 constexpr int SampleFrames = 6;
 constexpr int LearnFrames = 10;
@@ -89,6 +90,9 @@ Cvar cv_bot_type { "zbot" };
 Cvar cv_bot_quota;
 Cvar cv_bot_brain_model { "a.bbmodel" };
 Cvar cv_bot_brain_model_t;
+Cvar cv_bot_brain { "0" };
+Cvar cv_bot_brain_looks { "2", 2.0f };
+Cvar cv_bot_brain_looks_model { "looks.bbintent" };
 bool g_dedicated = true;
 std::vector<std::string> g_console;
 std::vector<std::string> g_chat;
@@ -136,6 +140,34 @@ int UTIL_BotsInGame() {
     return bots;
 }
 
+// The file of looks, and how often it was read.
+int g_looksSize = 1;
+bool g_looksFit = true;
+int g_looksReads = 0;
+
+struct GameFile {
+    explicit GameFile(const std::string &) { g_looksReads++; }
+    const uint8_t *Data() const { return nullptr; }
+    int Size() const { return g_looksSize; }
+};
+
+enum { BB_OK, BB_INVALID_MODEL };
+enum { BB_LOOKS_OFF, BB_LOOKS_REIN, BB_LOOKS_STEER };
+struct bb_looks {} g_loadedLooks;
+bb_looks *g_looks = nullptr;
+std::string g_looksPath;
+uint32_t g_looksId = 0;
+void bb_looks_destroy(bb_looks *) {}
+
+int bb_looks_create(const uint8_t *, int, bb_looks **looks) {
+    *looks = g_looksFit ? &g_loadedLooks : nullptr;
+    return g_looksFit ? BB_OK : BB_INVALID_MODEL;
+}
+
+struct BrainSlot {} g_slots[1];
+void ReleaseSlot(BrainSlot &) {}
+namespace cse::botbrain_watch { uint32_t Checksum(const uint8_t *, int) { return 1; } }
+
 struct bb_model {};
 bb_model g_loaded;
 bool g_modelMissing = false;
@@ -146,10 +178,17 @@ bool g_worldHasMap = false;
 extern bool g_onlyNavMissing;
 extern bool g_navMisfit;
 
+void LoadModel();
+void LoadWantedLooks();
+
 void ReadMap() {
     g_worldHasMap = g_hasNav && g_navFits;
     g_onlyNavMissing = !g_hasNav;
     g_navMisfit = g_hasNav && !g_navFits;
+    g_looks = nullptr;
+    g_looksPath.clear();
+    LoadModel();
+    LoadWantedLooks();
 }
 
 void LoadModel() {
@@ -555,8 +594,45 @@ void TestKicksThatWait() {
     }
 }
 
+// ZBot neither reads the looks of bbots nor asks for them. Without a file that fits bbots play all the same, and the
+// console says so once a map.
+void TestLooks() {
+    g_hasNav = true;
+    for (const bool there : { true, false }) {
+        for (const bool fits : { true, false }) {
+            g_looksSize = there ? 1 : 0;
+            g_looksFit = fits;
+            g_looksReads = 0;
+            StartMap("zbot");
+            Frames(Long);
+            CHECK(UTIL_BotsInGame() == Quota && g_looksReads == 0 && g_looks == nullptr && g_console.empty());
+            for (int choice = 0; choice < 2; choice++) {
+                ChangeType("bbot");
+                Frames(Long);
+                CHECK(UTIL_BotsInGame() == Quota && PlaysBbot() && g_looksReads == 1);
+                CHECK((g_looks != nullptr) == (there && fits));
+                CHECK(g_console.size() == (there && fits ? 0 : 1));
+                ChangeType("zbot");
+                Frames(Long);
+            }
+
+            CHECK(g_console.empty() || g_console[0].find("bots hold no looks") != std::string::npos);
+        }
+    }
+
+    // Nobody misses a file that no bot is to use.
+    cv_bot_brain_looks.value = 0.0f;
+    StartMap("bbot");
+    Frames(Long);
+    CHECK(UTIL_BotsInGame() == Quota && g_console.empty());
+    cv_bot_brain_looks.value = 2.0f;
+    g_looksSize = 1;
+    g_looksFit = true;
+}
+
 int main() {
     TestChangeOfType();
+    TestLooks();
     TestMapNobodyCanLearn();
     TestSecondLearner();
     TestLearnerKickedByHand();
@@ -588,7 +664,8 @@ void BotsGoByHand() {
 
 
 # The adapter's functions on which bot plays, in an order that compiles.
-FUNCTIONS = ('bool PlaysBbot()', 'bool BotsLeave()', 'void LoadRenamedModels()', 'BotType WantedType()',
+FUNCTIONS = ('bool PlaysBbot()', 'int BrainMode()', 'bool BotsLeave()', 'uint32_t WantedLooks()',
+             'void LoadRenamedModels()', 'void LoadWantedLooks()', 'BotType WantedType()',
              'void TellAgainAfter(', 'void CatchUp()', 'bool LearnsMap()', 'void EndLearning()',
              'cse::bbot::JoinInput JoinFacts()', 'std::string WhyNot()', 'void TellWhyNot(',
              'void BotBrain_ServerActivate()', 'void BotBrain_Frame()', 'bool BotBrain_BotMayJoin(',

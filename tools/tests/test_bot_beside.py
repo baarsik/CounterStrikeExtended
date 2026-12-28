@@ -199,8 +199,8 @@ class BotBesideTests(unittest.TestCase):
         self.assertIn('else { const float seconds', branches[2])
         self.assertIn('policyLeads = true;', branches[2])
 
-    def test_defaults_charge_nothing_and_step_aside(self):
-        for name, default in (('Sidestep', '1'), ('PlaceCosts', '0'), ('BesideCost', '0.15')):
+    def test_defaults_charge_nothing_and_leave_stepping_aside_to_the_policy(self):
+        for name, default in (('Sidestep', '0'), ('PlaceCosts', '0'), ('BesideCost', '0.15')):
             self.assertIn(f'char g_botBrain{name}CVarDefault[] = "{default}"', self.adapter)
         self.assertIn('CVAR_REGISTER(&cv_bot_brain_beside_cost);', self.adapter)
 

@@ -29,6 +29,7 @@ struct Destroyer {
 
 using WorldHandle = std::unique_ptr<bb_world, Destroyer<bb_world, bb_world_destroy>>;
 using ModelHandle = std::unique_ptr<bb_model, Destroyer<bb_model, bb_model_destroy>>;
+using LooksHandle = std::unique_ptr<bb_looks, Destroyer<bb_looks, bb_looks_destroy>>;
 using RecorderHandle = std::unique_ptr<bb_recorder, Destroyer<bb_recorder, bb_recorder_destroy>>;
 using BotHandle = std::unique_ptr<bb_bot, Destroyer<bb_bot, bb_bot_destroy>>;
 using CoordinatorHandle = std::unique_ptr<bb_coordinator, Destroyer<bb_coordinator, bb_coordinator_destroy>>;
@@ -95,9 +96,28 @@ bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &hea
     return true;
 }
 
-std::string CoordinatorPath(const std::string &modelPath) {
+// The path of a file in the policy's folder.
+std::string Beside(const std::string &modelPath, const char *name) {
     const std::size_t slash = modelPath.find_last_of("/\\");
-    return (slash == std::string::npos ? std::string() : modelPath.substr(0, slash + 1)) + "coordinator.bbteam";
+    return (slash == std::string::npos ? std::string() : modelPath.substr(0, slash + 1)) + name;
+}
+
+// The held looks of this file, or none without it.
+bool LoadLooks(const std::string &path, LooksHandle &looks, std::string &error) {
+    std::vector<std::uint8_t> bytes;
+    std::string noLooks;
+    if (!ReadWholeFile(path, bytes, noLooks)) {
+        return true;
+    }
+
+    bb_looks *created = nullptr;
+    if (bb_looks_create(bytes.data(), static_cast<std::uint32_t>(bytes.size()), &created) != BB_OK) {
+        error = path + ": not a file of looks for this version";
+        return false;
+    }
+
+    looks.reset(created);
+    return true;
 }
 
 // Everything a server keeps for a learned bot, but for the rules of the game.
@@ -125,6 +145,7 @@ private:
     // What uses others is declared, and so destroyed, after them.
     WorldHandle m_world;
     ModelHandle m_model;
+    LooksHandle m_looks;
     std::array<CoordinatorHandle, Teams.size()> m_coordinators;
     RecorderHandle m_recorder;
     BotHandle m_bot;
@@ -141,12 +162,15 @@ private:
 
 bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header, ReplayStats &stats,
     std::string &error) {
-    if (!LoadModel(input.modelPath, m_model, error) || !CreateWorld(input.mapsDirectory, header, m_world, error)) {
+    if (!LoadModel(input.modelPath, m_model, error) || !CreateWorld(input.mapsDirectory, header, m_world, error)
+        || !LoadLooks(Beside(input.modelPath, "looks.bbintent"), m_looks, error)) {
         return false;
     }
 
+    stats.hasLooks = m_looks != nullptr;
+
     stats.hasThreats = bb_world_has_threats(m_world.get()) != 0;
-    const std::string teamPath = CoordinatorPath(input.modelPath);
+    const std::string teamPath = Beside(input.modelPath, "coordinator.bbteam");
     std::vector<std::uint8_t> teamModel;
     std::string noTeamModel;
     stats.hasCoordinatorModel = ReadWholeFile(teamPath, teamModel, noTeamModel);
@@ -181,6 +205,9 @@ bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header
     desc.seed = input.seed;
     desc.temperature = ServerTemperature;
     desc.onset = ServerOnset;
+    desc.odds_off = ServerOddsOff;
+    desc.looks = m_looks.get();
+    desc.looks_mode = m_looks != nullptr ? ServerLooks : BB_LOOKS_OFF;
     desc.recorder = m_recorder.get();
     bb_bot *bot = nullptr;
     bb_route *route = nullptr;

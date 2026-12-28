@@ -14,7 +14,7 @@ namespace {
 // at that time of the round, by maps/<map>.bbpresence. cvar_t takes writable
 // strings.
 char g_presenceCVarName[] = "bot_brain_grenade_presence";
-char g_presenceCVarDefault[] = "0";
+char g_presenceCVarDefault[] = "1";
 cvar_t cv_bot_brain_grenade_presence = { g_presenceCVarName, g_presenceCVarDefault, 0, 0.0f, nullptr };
 // Whether bots first look for a throw people made from where they are, in
 // maps/<map>.bbnadeplaces.
@@ -24,7 +24,7 @@ cvar_t cv_bot_brain_grenade_places = { g_placesCVarName, g_placesCVarDefault, 0,
 // Whether bots plan a throw from where they will be with the pin out, not from
 // where they stand.
 char g_leadCVarName[] = "bot_brain_grenade_lead";
-char g_leadCVarDefault[] = "0";
+char g_leadCVarDefault[] = "1";
 cvar_t cv_bot_brain_grenade_lead = { g_leadCVarName, g_leadCVarDefault, 0, 0.0f, nullptr };
 
 // How a thrown grenade flies, as CGrenade and the engine move it.

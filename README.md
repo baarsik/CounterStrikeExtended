@@ -386,14 +386,21 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_any_weapon` | `0` | Learned bots buy only the weapons the policy learned to fight with: AK-47, M4A1, AWP, Galil, FAMAS and the Desert Eagle. `1` lets them buy whatever ZBot does. See [Weapons](docs/bot-brain.md#weapons). |
 | `bot_brain_senses` | `1` | Smoke and flashes hide enemies from learned bots, as from people and ZBot. With `0` they see through both. See [What a bot sees](docs/bot-brain.md#what-a-bot-sees). |
 | `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
-| `bot_brain_onset` | `0.6` | Scales how often a still bot starts to turn or move when no enemy is visible. |
-| `bot_brain_odds_off` | `0` | Rules on learned bots' odds to leave out, as a sum. See [ZBot or bbot](docs/bot-brain.md#zbot-or-bbot). |
+| `bot_brain_onset` | `1` | Scales how often a still bot starts to turn or move when no enemy is visible. Policies from before the shipped one need `0.6`. |
+| `bot_brain_odds_off` | `15` | Rules on learned bots' odds to leave out, as a sum. Policies from before the shipped one need `0`. See [what bbot is made of](docs/bot-brain.md#what-bbot-is-made-of). |
+| `bot_brain_looks` | `2` | Held looks: with `2` a direction that a bot keeps for a while turns its view when no enemy is about, with `1` it only makes turns away from it rarer, with `0` the policy turns the view. See [Looks](docs/bot-brain.md#looks). |
+| `bot_brain_looks_model` | `botbrain/looks.bbintent` | File of held looks, relative to the game directory. Without it bots play as with `bot_brain_looks 0`. |
+| `bot_brain_looks_rein` | `0.3` | With `bot_brain_looks 1`, the factor on the odds of turns that leave the look. |
+| `bot_brain_grenade_presence` | `1` | Learned bots throw ahead and smoke only where an enemy is likely at that time of the round (`maps/<map>.bbpresence`, shipped for de_dust2, de_inferno, de_nuke and de_train). `0` turns this off. |
+| `bot_brain_grenade_lead` | `1` | Learned bots plan a throw from where they will be when they let go. `0` plans it from where they stand. |
+| `bot_brain_grenade_places` | `0` | With `1` learned bots first try throws that people made from where they are (`maps/<map>.bbnadeplaces`, not shipped). |
+| `bot_brain_grenade_log` | `0` | Print what learned bots plan, throw and give up. See [Grenade log](docs/bot-brain.md#grenade-log). |
 | `bot_brain_hurry` | `0` | Run learned bots along their route in quiet parts of the map when their own keys do not. The rule takes and returns their keys so often that they seem to change their minds. |
 | `bot_brain_pace` | `1` | How far ahead along ZBot's path a bot's goal leads it. |
 | `bot_brain_rollout` | *(empty)* | Path prefix for recording learned-bot decisions for training. |
 | `bot_brain_place_costs` | `0` | While `bot_brain_rollout` records, also charge learned bots for being in a teammate's way (`1`), for going back to where they just were (`2`) or for both (`3`). See [Learning from play](docs/bot-brain.md#learning-from-play). |
 | `bot_brain_beside_cost` | `0.15` | What being in a teammate's way costs a second in a door or another narrow way, in kills; on open ground half. |
-| `bot_brain_sidestep` | `1` | Learned bots step around a teammate in their way by rule. `0` leaves that to the policy where it moves the bot, for runs that teach it to. |
+| `bot_brain_sidestep` | `0` | With `1` learned bots step around a teammate in their way by rule. `0` leaves that to the policy where it moves the bot, as the shipped one learned. |
 | `bot_brain_play` | *(empty)* | Path prefix for recording what learned bots do as a spectator would see it, to compare them with people. |
 | `sv_enttools_enable` | `0` | Enable the entity tools for the server console, rcon and the listen-server host. See [Entity tools](docs/entity-tools.md). |
 | `sv_enttools_players` | `0` | Also let connected players run the entity tools. |

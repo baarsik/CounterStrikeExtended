@@ -3,18 +3,22 @@
 #include <cstdint>
 #include <string>
 
+#include "botbrain/botbrain.h"
+
 namespace cse::botbrain::demo {
 
-// What servers give their learned bots, the defaults of bot_brain_temperature
-// and bot_brain_onset (src/cstrike/regamedll/bot_brain_adapter.cpp). The
-// library's own onset is 1, at which the rules that choose between the two do
-// nothing. Keep them alike.
+// What servers give their learned bots, the defaults of bot_brain_temperature,
+// bot_brain_onset, bot_brain_odds_off and bot_brain_looks
+// (src/cstrike/regamedll/bot_brain_adapter.cpp). Keep them alike.
 constexpr float ServerTemperature = 1.0f;
-constexpr float ServerOnset = 0.6f;
+constexpr float ServerOnset = 1.0f;
+constexpr std::uint32_t ServerOddsOff =
+    BB_ODDS_WALL | BB_ODDS_LOOSE_FIRE | BB_ODDS_TRAVEL | BB_ODDS_QUIET_PITCH;
+constexpr bb_looks_mode ServerLooks = BB_LOOKS_STEER;
 
 struct ReplayInput {
-    // A policy; the coordinator model "coordinator.bbteam" beside it is used
-    // when it is there, as servers use it.
+    // A policy; the coordinator model "coordinator.bbteam" and the held looks
+    // "looks.bbintent" beside it are used when they are there, as servers use them.
     std::string modelPath;
     std::string snapshotPath;
     // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat.
@@ -32,6 +36,7 @@ struct ReplayInput {
 struct ReplayStats {
     bool hasThreats = false;
     bool hasCoordinatorModel = false;
+    bool hasLooks = false;
     std::uint64_t frames = 0;
     std::uint64_t decisions = 0;
     // Decisions for which the bot had a threat place to watch, saw an enemy,

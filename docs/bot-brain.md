@@ -850,6 +850,61 @@ How to choose:
 `bot_difficulty` is 0, Easy, unless it is set. At 3, Expert, a bbot plays like the learned bot of
 `bot_brain 2`.
 
+##### What bbot is made of
+
+The game comes with one bbot, tested as a whole in 12 games at Expert:
+
+| Part | File or setting |
+| --- | --- |
+| The policy: movement, fire, and the view in fights | `botbrain/policy.bbmodel` |
+| [Held looks](#looks): where bots look while no enemy is about, and how they turn there | `botbrain/looks.bbintent`, `bot_brain_looks 2` |
+| Where a team goes | `botbrain/coordinator.bbteam`, `bot_brain_team 1` |
+| Where enemies [show up](#threats), and [likely are](#presence) at a time of the round, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbthreat`, `maps/<map>.bbpresence` |
+| Grenades only at places where enemies are likely, planned from where the bot will be | `bot_brain_grenade_presence 1`, `bot_brain_grenade_lead 1` |
+| How often a still bot starts to act: as the policy learned, in self-play that held it to people's chances | `bot_brain_onset 1` |
+| Rules that this policy learned to do without | `bot_brain_odds_off 15`, `bot_brain_sidestep 0` |
+
+Those games against 28 of the first bbot at the same level and on the same maps, with the game module, policy and
+settings of [the baseline](#the-baseline). The detector's rows leave out de_train, where it knows no people:
+
+| | This bbot | The first |
+| --- | --- | --- |
+| Told from people by turning (0.5: not at all) | 0.720 ± 0.010 | 0.771 ± 0.004 |
+| Told by movement | 0.687 ± 0.009 | 0.688 ± 0.008 |
+| Told by everything | 0.832 ± 0.007 | 0.828 ± 0.007 |
+| Seconds stuck a bot-minute | 2.85 ± 0.31 | 3.25 ± 0.18 |
+| Bombs planted a round | 0.339 ± 0.048 | 0.413 ± 0.046 |
+
+It turns more like people and is stuck less. It shoots later and plants fewer bombs, mostly on de_nuke,
+and the detector's other two rows have not changed.
+
+**The old behaviour.** These settings, in `server.cfg` or `listenserver.cfg`, are those that learned bots had before.
+They belong together with the policy that was shipped then, from an earlier version of the game or
+of `src/deploy/zbot/cstrike/botbrain/policy.bbmodel`, under another name. Other changes to the code stay, so bots do
+not play as then to the bit:
+
+```
+bot_brain_model botbrain/policy-before.bbmodel
+bot_brain_onset 0.6
+bot_brain_odds_off 0
+bot_brain_sidestep 1
+bot_brain_hurry 1
+bot_brain_lookout 1
+bot_brain_looks 0
+bot_brain_grenade_presence 0
+bot_brain_grenade_lead 0
+```
+
+A configuration that already names one of these settings keeps its value. The server cannot tell whether a policy
+wants the old settings or the new ones and says nothing about it: an older policy plays with the new ones too, but
+starts to turn and move far more often than people do. A file made for other inputs is refused, and the console says so.
+Without `looks.bbintent` bots play on and the policy turns their view; the console says that once a map. Without
+a map's `.bbpresence` grenades go by the other conditions alone.
+
+ZBot, `bot_type zbot`, is still the default and is not touched by any of this.
+
+##### Changing the type
+
 All bots in the game are of one type. While there are some, a new `bot_type` counts from
 the next round: they all leave, and bots of the other type fill `bot_quota` again. Where no
 round starts, as with bots on one team only or `round_infinite`, `sv_restart 1` starts one. In a
@@ -1020,7 +1075,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   hunted (`cse.patch` lets it keep one the adapter planned). ZBot takes a
   grenade out in the early part of the round; a learned bot puts it away.
 
-  Four settings, all 0 by default, change or watch this:
+  Four settings change or watch this. The first and the third are 1 by default, the others 0:
   - `bot_brain_grenade_presence 1` with `maps/<map>.bbpresence`
     ([presence](#presence)): the throws ahead and the smokes also need an enemy likely
     near. In half or more of people's games a living enemy was within 1000 units of the
@@ -1057,7 +1112,7 @@ The adapter keeps some of ZBot's judgement over the policy:
 
   | Settings | Throws a minute | Wasted | Throws given up |
   | --- | --- | --- | --- |
-  | both 0 | 0.87 ± 0.03 | 0.44 ± 0.04 | 54 % |
+  | all three 0 | 0.87 ± 0.03 | 0.44 ± 0.04 | 54 % |
   | the faults' repair alone | 1.32 ± 0.06 | 0.42 ± 0.03 | 47 % |
   | presence | 1.05 ± 0.05 | 0.27 ± 0.02 | 49 % |
   | people's places | 1.35 ± 0.08 | 0.43 ± 0.03 | 46 % |
@@ -1167,9 +1222,9 @@ The adapter keeps some of ZBot's judgement over the policy:
   them, the more the closer they are, at the same speed, as players step
   around a teammate before they reach them. That overrules 93 per cent of the keys
   the policy presses toward a teammate so near, and self-play learns nothing from
-  overruled keys: `bot_brain_sidestep 0` (default `1`) leaves the rule out where the
-  policy moves the bot, for
-  [teaching bots to keep out of each other's way](#learning-from-play). Where the route
+  overruled keys: `bot_brain_sidestep 0`, the default, leaves the rule out where the
+  policy moves the bot. The shipped policy learned without it, and
+  [teaching bots to keep out of each other's way](#learning-from-play) needs that; `1` is for older policies. Where the route
   walks the bot, the rule holds either way. With `bot_brain_nav_blocks 1` the
   adapter also tells the bot's route what each command pushes toward: where the
   bot hardly moves it traces its hull 16 units along its keys, and takes players
@@ -1391,9 +1446,11 @@ and at `0.5` bots stood still; with the intent, `0.7` cut short strafes and
 view jitter but made movement so regular that a classifier told bots from
 players more easily.
 
-`bot_brain_onset` (default `0.6`) scales how often a learned bot starts to
+`bot_brain_onset` (default `1`) scales how often a learned bot starts to
 turn its view or to press a movement key after a decision that held it still,
-while no enemy is in sight; `1` starts as the model learned. Live bots drift
+while no enemy is in sight; `1` starts as the model learned, which the shipped
+policy needs: its chances to start were [fitted to people's](#chances-to-start-and-stop)
+in self-play. Policies from before that need `0.6`. With them live bots drift
 into situations their players rarely met and start to act there far more
 often than players, though their turns and key presses then last as long as
 players'. The model is calibrated (on players' situations it predicts their
@@ -1404,8 +1461,8 @@ decision against players' 0.10, and a classifier told them from players
 least well. At `0.4` they stood still too long. Changing it restarts every
 bot's brain.
 
-`bot_brain_odds_off` (default `0`) leaves out rules on a learned bot's odds, to see
-what one does or for a policy that learned to do without it. It is the sum of:
+`bot_brain_odds_off` (default `15`, the first four) leaves out rules on a learned bot's odds, to see
+what one does or for a policy that learned to do without it, as the shipped one did. Older policies need `0`. It is the sum of:
 
 | Value | Rule left out |
 |---|---|
@@ -1422,7 +1479,7 @@ what one does or for a policy that learned to do without it. It is the sum of:
 
 Changing it restarts every bot's brain. The server's log notes it in its settings.
 
-`bot_brain_looks` (default `0`) is an experiment: held looks. The policy draws every turn anew, 32
+`bot_brain_looks` (default `2`) chooses held looks. The policy draws every turn anew, 32
 times a second; a look is a direction that lasts. Networks that learned from people and from bots'
 games (`tools/botbrain_intent.py`, a `.bbintent` file) say when a bot leaves its look, where it
 looks next and how long the turn takes. The first games, and what was changed after them, are
@@ -1430,7 +1487,7 @@ under [Looks](#looks); games with the changed looks are told of there too.
 
 | Value | What learned bots do |
 |---|---|
-| 0 | nothing: they play to the last bit as without the experiment |
+| 0 | no looks: the policy turns the view |
 | 1 | the policy turns the view, and turns that leave the look lose odds |
 | 2 | the look turns the view, and the policy keeps movement and buttons |
 
@@ -1464,7 +1521,8 @@ under [Looks](#looks); games with the changed looks are told of there too.
   `2`. It also holds how looks are drawn, so that there is nothing to set beside it; files of
   versions 1 to 3 give the looks and turns they always gave. For the maps that it knows it says
   [where enemies come into sight](#where-enemies-come-into-sight); on others looks go by the features alone. The
-  game does not come with one. If it is missing or broken, the server says so once a map and bots play as with `0`.
+  game comes with one. If it is missing or broken, the server says so once a map and bots play as with `0`.
+  With ZBots only the file is not read.
 
 Changing them restarts every bot's brain. While bots have looks, the server's log
 names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
@@ -1574,7 +1632,7 @@ the cost does not define. Bots turned back 0.87 times a minute and professionals
 of what cost `2` would charge is what people do too, and one charge in eight met a bot that
 turned back near a teammate.
 
-Nothing has been trained with either cost yet, so whether they help is unknown. `0.15` is a
+No shipped policy was trained with either cost, so whether they help is unknown. `0.15` is a
 judgement, not a measurement. A run that changes the cost and `bot_brain_sidestep` together
 cannot tell which of them did it, and self-play alone moves these counts: compare with a run of
 as many iterations without them.
@@ -2499,6 +2557,7 @@ ZBot whether the bot fights or when it last saw one. How much this matters was n
 | `dlls/mp.dylib` | `1df2511ce0f892973268ff7206be3359fff7b972d06cc74ed7c7e85b6eb3882b` |
 | `botbrain/policy.bbmodel` | `c98d9877e15a4d291cd3d88c36c6583e6bdbf92d10ede61ce4311013583010e3` |
 | `botbrain/coordinator.bbteam` | `d2ebfcab70a8c36a29c7920404b230c7a8437a1ac4bccabcfcef179f1354cd68` |
+| Learned bots | the defaults of then: `bot_brain_onset 0.6`, `bot_brain_odds_off 0`, `bot_brain_sidestep 1`; no looks, presence or lead |
 | `game_init.cfg` | `1bae5777593f0f3d540c184e6ed57b41ad5b39a0fc275ef461b832a0d504f98e` |
 | `BotProfile.db` | `b1ee270d717d7bef6b2cd53e851cf1b558cd2ecdde89a4e45267481183673fba` |
 | `maps/cs_italy.nav` | `fb0ef236abccb9440b57df0efe1fe3b334f4ebc7411d2304c4c3251f3c77ce83` |
@@ -3870,10 +3929,11 @@ last bit. Compare the [rollout](#rollout-file) too: the text shows only what the
 bot did, and a small change of the odds seldom changes that, while the rollout
 has what the bot saw at each decision and how its rules shifted the odds. It is
 about 40 MB for a match, and recording it changes nothing of what the bot does.
-The bot has the temperature and onset servers give it by default, and its route
-their default movement flags. The maps directory is the one `--train` takes. The coordinators use
-the model `coordinator.bbteam` in the policy's folder. The tool says whether it
-found that and the map's threats, and for how many decisions the bot had a
+The bot has the temperature, the onset, the rules left out and the mode of looks that servers give it by default,
+and its route their default movement flags. The maps directory is the one `--train` takes. The coordinators use
+the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` there. To replay an
+older policy without looks, keep it in a folder without that file. The tool says whether it
+found those and the map's threats, and for how many decisions the bot had a
 threat place to watch, an enemy in sight, one it had just lost, one it knew of,
 a lookout point, a way to where the coordinator sent it, a teammate to support
 and a bomb site to rotate to: files that are equal
@@ -4473,8 +4533,8 @@ the trainer yet, so further self-play may undo it.
 
 `tools/botbrain_intent.py` learns from demos what the policy cannot hold on to, as it
 draws every decision anew: a look that lasts. It needs `.bbtrain` files, and `.bbroll` files of
-bots' games to learn where bots meet enemies. It plays no game; bots use its looks only with the
-experiment `bot_brain_looks`.
+bots' games to learn where bots meet enemies. It plays no game; bots use its looks with
+`bot_brain_looks`.
 
 ```sh
 python3 tools/botbrain_intent.py train --output looks.bbintent --professionals train/ --public public/ --bots self-play/
@@ -4619,8 +4679,8 @@ standard error; the bots with looks also planned grenades ahead):
 
 **So the looks point better and are calmer, but the way the view turns gives bots away more.** The turns were
 smooth curves, all of one shape, and the rests stood still to the hundredth of a degree. The hand is the answer
-to that. Its [first games](#the-first-games-with-the-hand) showed bots that spin, so `bot_brain_looks` stays off by
-default.
+to that. Its [first games](#the-first-games-with-the-hand) showed bots that spin, which the one after it
+cured. The shipped file has that one, sights, the chance of an enemy and looks of any height.
 
 ##### Where enemies come into sight
 
@@ -5065,7 +5125,8 @@ and 0.2 s in the slowest:
 One run of 20 iterations has trained with looks so far; [its games](#results-in-games) stand with those of the keys. Such a
 run needs
 
-- `bot_brain_looks 2` in the configuration of the training servers and the file as `botbrain/looks.bbintent`. The view
+- `bot_brain_looks 2`, the default, on the training servers and the file as `botbrain/looks.bbintent`. A run without
+  looks has to set `0`. The view
   is marked there as not the policy's (`overruled`), so only keys, fire and buttons learn from the time that looks
   steer; the view goes on learning in fights;
 - a server module that charges and pays the policy for its own view alone. While looks steer there is no `LookCost`,
