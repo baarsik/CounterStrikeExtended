@@ -22,8 +22,12 @@ way is quicker, and a climb that goes on when its goal is taken away.
 `ladder_climber.h` moves a player on ladders by the game's rules. With it the
 checks lead a player up and down ladders whose landing is over the top, beside
 the ladder, in front of it, half way up, under a low ceiling or just off the
-face, at 10 and 50 ms a frame, and one that was caught on a ladder off it. From
-places around the takeoff, standing and running, nothing throws it up or lets it
+face, at 10 and 50 ms a frame, and one that was caught on a ladder off it. Ladders
+read its keys as bits, relative to its view, and whichever way it looked before,
+its view turns no faster than people's on ladders and its keys do not flicker. One
+that was caught gets off as fast when its route is updated twice at the same time, as
+the server does when the first update gives no way, and is slow for no more than a
+moment where it has to turn round. From places around the takeoff, standing and running, nothing throws it up or lets it
 fall on the way down, a corner does not hold it and a narrow ledge does, and of two
 places as near to a ladder every platform takes the same; it fails at
 once where it is cut off from the ladder, and leaves the exit with a level view. They
@@ -65,14 +69,17 @@ another with a wall moved, the events, the freeze period, new rounds, pushes and
 state of breakables through the C interface, with the map's CRC and the names of the
 moves, which clouds of smoke a world and which hostages a coordinator refuses, replaces and
 clears, and that a route
-rests a tired player before a jump and refuses stamina that is no number.
+rests a tired player before a jump and refuses stamina that is no number. A map is
+checked without its navigation mesh and without making a world: a whole one passes, and one cut
+short, an empty one and what is no map are refused.
 
 `ladder_turn_tests` checks who may climb a ladder when, as requests and replies,
 and leads several simulated players that block each other's way over ladders: from
 both ends at once, among people who camp on the ladder, climb against them or
 come and go at random, to another ladder where that is quicker, and in fights;
 off a ladder at a floor half way up, past its hole; and through a doorway and
-round a corner before one. Nobody waits on the lift beside a ladder. A bot in a
+round a corner before one. One that has to turn back goes on looking the same way, and
+one that jumps off turns its view no faster than people do. Nobody waits on the lift beside a ladder. A bot in a
 fight beside a free ladder must not count that as waiting, nor keep its turn while others wait, and four in line at one end
 must all come to a stand.
 Nobody may wait longer than 10 s or stay on a ladder longer than a climb and the
@@ -139,8 +146,27 @@ that malformed demos are rejected, and round-trips a snapshot file through a
 scratch directory. `demo_parser_tests` checks bit reading, delta descriptions
 and decoding, weapon model mapping, and parses synthetic server messages
 (serverinfo, delta descriptions, user messages, resources, full and delta
-packet entities) into snapshots, and pairs snapshots with the recorder's
-previous and response commands by client frame. `features_tests` checks the feature layout and names,
+packet entities) into snapshots, where a recorder who watches others is dead, and
+pairs snapshots with the recorder's
+previous and response commands by client frame. `intent_tests` checks held looks against `intent_table.h`,
+what `tools/botbrain_intent.py` makes of the same made-up networks, features and random numbers, over 40 decisions
+and three more sets of 24, within 0.0001; `make_intent_table.py` writes that table again. The table also holds what
+`tools/botbrain_hand.py` draws with a made-up hand. It also checks when a look is left, which
+moves of a place it goes along with, and that broken files are refused. A made-up map of sights in the synthetic room
+goes the same way: what is told of it from 12 places round the pillar, against `tools/botbrain_sights.py`, and 40
+decisions of looks that go by it. A step that is about to open a hidden place turns looks there, at its height; a look
+is drawn elsewhere once it has lasted a while, and less to what is far off; and a map that the file does not know
+gives the looks of the file without sights. A step into a wall must tell nothing of what is behind it, or only what half
+of the step opens, and over a low wall the same spot must tell a standing player more than one that ducks, whichever
+asks first. A map with a weight below 0 or with a point more than fits is refused, as is a file of more than 256 maps.
+Two more tables of the same kind have a file that tells how likely an enemy comes, one without sights and one with; the
+less likely, the fewer looks go where one is expected and the weaker its pull, with sights and without. A file of
+version 4 may hold either or both; one that leaves out the number of its maps, or of version 3 that calls itself 4, is
+refused. `features_tests` lets a bot on a map with sights look where its file says enemies come into sight, and
+elsewhere once it has walked to where they come from there. It also walks one toward a corner, with looks that turn the
+view and with looks that rein the policy in: its view must be on a place as that opens to its eye, over a wall that its
+middle does not see over.
+`features_tests` checks the feature layout and names,
 rate bins, action and command conversion, half rounding, the observer on the
 synthetic room (rays, routes, visibility, memory, gaps), and exports training
 samples from a synthetic snapshot file. It builds a threat map from that file,
@@ -150,15 +176,68 @@ which lines smoke blocks, at the lengths on both sides of the limit, and that a
 player behind smoke or before a blinded one is not visible, called out, looked at,
 found (the bomb) or fired at for longer than half a second, while where it was seen,
 where teammates are and heard gunfire stay known, and that a world without clouds
-gives the same features as one never told of any. It counts a bot's decisions. It checks
+gives the same features as one never told of any. It counts a bot's decisions. It checks which turns a held
+look reins in, 0 to 100 degrees off it; that a bot with looks off, or with none for the enemy it sees, plays
+and records to the last bit as one that knows of none; that a look that turns the view does so evenly, never
+back, and leaves the keys to the policy; and what ends a look and when the next begins. It checks that the
+policy is drawn to the look's end, left and down; that the rules on corners and on turning round and round rest
+only while a bot has a look; how far turns run past their end at 60, 43 and 15 commands a second; and that a
+view on a threat place keeps to it as the bot runs past, but does not jump along at the border of two areas.
+Made-up hands that turn by one thing they are told check what the bot tells a hand: the way left to the side and in
+height, also when decisions come late, the size of a turn and the time left for it, its own last turn and how long
+it rested, and that a look left while the view turns goes to the right place. Once an enemy is in sight or the
+host turned the view, nothing is left of the hand's speed within the decision.
+A recorded bot is neither charged nor paid for a view that looks turned, and is as before for its own.
+It checks
+that skills out of range are refused, which turns a bot's settle time and pre-aim cut make likelier
+or less likely and by how much, that a bot whose model prefers fast turns, as the shipped policy
+does, turns onto an enemy more slowly the longer it settles, turns away from it or back no more often
+and still arrives, and that a skill of zero, one that settles in 0.1 s and one told again
+at every decision play the same to the last bit. It checks that a bot with a reaction
+sees, remembers and fires at nothing new while an enemy is pending, and sees what one without
+sees from the first decision after, also at a server's 40 ms frames; how time in sight adds up
+over breaks; that an enemy behind the bot uses up none and that one that died or left is new
+again, as is everyone once the bot died; what its rules add to the odds of every decision, seeing
+or not; what a reaction changed while the bot plays does; and what the bot tells of the enemies
+it knows. It checks that a team hears of an enemy from a bot told to notice late only once it
+has noticed, and from everybody else at once, and that what is told of one bot changes
+nothing for another; that a callout about a pending enemy, and its place in a route's lookout,
+reach the bot only where the enemy was heard, and that its gunfire does not make the bot notice
+it sooner or later; that a route told of the same pending enemies before every lookout still
+moves on to its next place; and that such a bot playing with its team notices at the same
+decision as alone. It checks that a bot with a reaction turns to an enemy that hurts it from behind,
+silenced, out of hearing or right behind it, knows it in the middle of its area, or where it stands
+if that is near, and neither notices it nor fires sooner; that one that just lost sight of the enemy
+it fights goes on firing when hit; that no teammate learns of a hit, and that the call
+changes nothing for a bot without a reaction, a dead one or an entity that is no live
+enemy. It checks
 who fetches hostages, keeps the role, takes one more on the way or brings them home, when
 a person is left to, that such a bot neither backs others up nor rotates and counts as
 placed, how long it waits for those behind, and that a coordinator told of no hostages
 draws as before. It
 also loads a constant model,
 checks that malformed and mismatched models are refused, and runs a learned
-bot through the C interface. The synthetic map and navigation
+bot through the C interface. It replays a recording with that bot twice and with another
+seed, reads the lines of the file and the onset in the rollout back, counts what its
+rules had to go by, and checks that the coordinator is heard though the recording leaves
+an enemy out, and that recording the rollout changes nothing. The synthetic map and navigation
 builders live in `map_fixture.h`.
+
+`play_record_tests` walks a player through the synthetic room at 10 ms a command and checks the
+rows of its play record: how far apart they are, turns over the 180 degree seam and on a clock
+of their own while the server's jitters, and that a press of one command is in one row,
+wherever it falls and also when only its buttons are told. The movement keys of a row are those
+held, whatever the move values. No row may come from before the player has walked 16 units at
+one go, however long it creeps, hops and slides in the freeze period, or span a death, a
+teleport, a change of team, a clock that goes back or skips, or a new round that puts a
+survivor back near where it was, which only the round's timer shows; a timer that runs, has run
+out or is unknown starts no episode. While the server's clock stands still, as in a paused
+match, there are no rows after the first 0.25 s, though packets 0.2 s apart break nothing. An
+enemy that only a teammate sees must not show, while smoke and flashes must change nothing. The
+header and a row of the file are read back by hand. A `.bbsnap` recording of a walk must give
+the very file the same commands give live, with another player where the recorder saw it, a
+press known only as the reply to a message in the right row, turns timed by the recorder's
+clock, and frames that cannot be used passed over.
 
 `nav_tool_tests` compiles `tools/navtool`. It adds faces to the synthetic map
 and checks which are kept, that every wrong index, size or number is refused,
@@ -189,12 +268,52 @@ rules turn a bot within a second. It checks a half turn from rest, turns chained
 and back, that a second later and after a death or a new map nothing of it counts, and more
 commands than a server runs.
 
+`beside_tests` compiles `src/cstrike/regamedll/bot_brain_beside.cpp`, which tells what a bot
+in self-play pays for being in a teammate's way. It checks the price by distance at an opening,
+where it falls evenly from 60 to 130 units, and on open ground, the 100 units/s of each of the
+two from both sides, from when in a round on, that nobody pays with an enemy in sight, for each
+part of the adapter that can move a bot whether it pays, and what counts as an opening, turned
+16 ways.
+
+`command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for
+the part of a millisecond that the game drops from each command of a learned bot. It checks
+that 10,000 commands 5 to 30 ms apart, on maps that run for up to 60 hours, last as long as the
+time that passes, to within 1 ms, that none gets more than 1 ms more, and that a gap or a clock
+that goes back starts it again.
+
 `fire_line_tests` compiles `src/cstrike/regamedll/bot_brain_fire.cpp`, which tells whether
 an attack may hit a hostage. It checks shots at one, past one on each side, near and far,
 over one's head and with the back to one, one that stands before or behind the player hit
 first, and that it holds back whatever a slash with a knife would hit. For every weapon
 it checks a hostage right behind that player: in danger from the rounds that go through
 the player, up to the distance at which they no longer do, unless they hit a shield.
+
+`bot_type_tests` compiles `src/cstrike/regamedll/bbot_type.cpp`, which tells which bot plays
+and whether one may join, without GameDLL code. It checks how the setting is read, that a
+new type counts at once in a game without bots and at a round's start in one with bots, who
+are told to leave once, and that a type changed and changed back within a round changes
+nothing. It goes through every case of a missing model, map or `.nav`, with and without bots:
+only where the `.nav` alone is missing one bot may join, to learn the map, and not again after
+that. Every refusal that lasts must have a reason that names what is missing and fits into a
+chat line, and nothing else may have one. For a `.nav` that does not fit the map the reason
+says to delete it.
+
+`skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
+how good learned bots are at each difficulty, without GameDLL code. It checks the four
+built-in lines, that the settings' default texts say the same to the last bit, words in any
+order and left out, and that a wrong word or number refuses the
+whole line with a short, plain message that names it, whatever the line holds and also where the
+locale has a decimal comma. The factors that make single bots differ must be the same on
+every platform. Expert must give a reaction of 0, a settle time of 0.1 s and no pre-aim cut to
+the last bit for every bot, and the library must take the skill of every bot under every
+valid line. It also checks which level a team plays at and that a line is told of once until it
+changes.
+
+`sight_tests` compiles `src/cstrike/regamedll/bbot_sight.cpp`, which tells which enemies ZBot
+must overlook under a bot with a reaction, without GameDLL code. Only one the library lists as
+noticed, by a decision not older than 0.25 s, is not overlooked: neither one still pending nor
+one out of sight, also when ZBot saw it a moment ago. One that died in sight stays seen, any
+other dead one does not, and a teammate is never overlooked.
 
 `nav_viewer_tests.js` runs the script of the tool's page `viewer.html` with
 stand-ins for the browser and WebGL. It checks that the page refuses damaged

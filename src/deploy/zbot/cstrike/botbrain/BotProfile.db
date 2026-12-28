@@ -1,4 +1,4 @@
-// Bot profiles for bots run by the learned bot brain policy (bot_brain 2).
+// Bot profiles for bots run by the learned bot brain policy (bot_type bbot, or bot_brain 2 with ZBot).
 //
 // Optional: it only gives these bots names and favourite weapons, as they buy
 // nothing the policy did not learn to fight with whatever their profile

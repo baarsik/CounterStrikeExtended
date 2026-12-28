@@ -578,7 +578,8 @@ struct BackgroundBlur::Impl {
             }
         }
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glColor4ub(CoveredEdge.r, CoveredEdge.g, CoveredEdge.b, CoveredEdge.a);
+        glColor4ub(static_cast<GLubyte>(CoveredEdge.r), static_cast<GLubyte>(CoveredEdge.g),
+            static_cast<GLubyte>(CoveredEdge.b), static_cast<GLubyte>(CoveredEdge.a));
         for (std::size_t index = 0; index < count; ++index) {
             for (const BackdropRect& edge : EdgesInside(surfaces[index], screenWidth, screenHeight, width, height,
                 CoveredEdgeWidth)) {

@@ -142,8 +142,23 @@ constexpr int ConsistencyDeltaBits = 5;
 constexpr int ConsistencyIndexBits = 10;
 constexpr int BitsPerByte = 8;
 
-// Resource types; only models name packet entity weapon models.
+// Resource types: sounds name what grenades do, models name packet entity
+// weapon models.
+constexpr std::uint32_t ResourceSound = 0;
 constexpr std::uint32_t ResourceModel = 2;
+
+// Weapon ids of the grenades.
+constexpr int ExplosiveId = 4;
+constexpr int SmokeId = 9;
+constexpr int FlashId = 25;
+
+// An explosive goes off with two explosion sprites, the first of this scale
+// (CGrenade::Explode3); the bomb's four are larger. The first is shown 20 units
+// above the burst, which itself is lifted off a surface it lies on by 45.6: it is
+// given here as the game sent it, for the reader to match with the grenade.
+constexpr int TempEntityExplosion = 3;
+constexpr std::uint8_t ExplosiveSpriteScale = 25;
+constexpr double CoordScale = 8.0;
 
 // Netchan sequences older than this cannot be delta sources.
 constexpr std::uint8_t DeltaSequenceWindow = static_cast<std::uint8_t>(FrameHistory - 1);
@@ -201,7 +216,44 @@ std::string CommandError(const std::string &what, int command) {
     return what + " (server message " + std::to_string(command) + ")";
 }
 
+// What a grenade's sound says, as the game's CGrenade plays them.
+bool SignalForSound(const std::string &name, GrenadeSignal &signal) {
+    struct GrenadeSound {
+        const char *prefix;
+        GrenadeSignalKind kind;
+        int weaponId;
+    };
+    constexpr GrenadeSound Sounds[] = {
+        { "weapons/he_bounce-", GrenadeSignalKind::Bounced, ExplosiveId },
+        { "weapons/grenade_hit", GrenadeSignalKind::Bounced, 0 },
+        { "weapons/flashbang-", GrenadeSignalKind::Burst, FlashId },
+        { "weapons/sg_explode", GrenadeSignalKind::Burst, SmokeId },
+    };
+    for (const GrenadeSound &sound : Sounds) {
+        if (name.compare(0, std::strlen(sound.prefix), sound.prefix) == 0) {
+            signal.kind = sound.kind;
+            signal.weaponId = sound.weaponId;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
+
+int GrenadeSlotOf(int weaponId) {
+    switch (weaponId) {
+    case ExplosiveId:
+        return 0;
+    case FlashId:
+        return 1;
+    case SmokeId:
+        return 2;
+    default:
+        return -1;
+    }
+}
 
 MessageParser::MessageParser() {
     m_instancedBaselines.reserve(1u << InstancedCountBits);
@@ -274,6 +326,7 @@ bool MessageParser::ReadBitSection(ByteReader &reader, Body body) {
 bool MessageParser::Parse(const Frame &frame, std::string &error) {
     m_entitiesUpdated = false;
     m_clientDataUpdated = false;
+    m_grenadeSignals.clear();
     if (frame.message == nullptr || frame.messageSize == 0) {
         return true;
     }
@@ -617,6 +670,33 @@ void MessageParser::HandleUserMessage(const std::string &name, const std::uint8_
         }
     } else if (name == "ResetHUD") {
         m_game.bombPlanted = false;
+    } else if (name == "WeaponList") {
+        // Name, ammunition type and its limit, second type and limit, slot,
+        // position, weapon id, flags.
+        constexpr std::size_t BeforeId = 5;
+        reader.ReadString();
+        const int ammunition = reader.ReadS8();
+        reader.Skip(BeforeId);
+        const int slot = GrenadeSlotOf(reader.ReadU8());
+        if (!reader.Overflowed() && slot >= 0) {
+            m_grenadeAmmo[ammunition] = slot;
+        }
+    } else if (name == "AmmoX") {
+        const auto found = m_grenadeAmmo.find(reader.ReadU8());
+        const int count = reader.ReadU8();
+        if (!reader.Overflowed() && found != m_grenadeAmmo.end()) {
+            m_game.grenades[static_cast<std::size_t>(found->second)] = count;
+        }
+    } else if (name == "SendAudio") {
+        // The game plays it as the grenade leaves the hand; no radio menu
+        // offers it.
+        GrenadeSignal signal;
+        signal.kind = GrenadeSignalKind::Called;
+        signal.entity = reader.ReadU8();
+        const std::string audio = reader.ReadString();
+        if (!reader.Overflowed() && audio == "%!MRAD_FIREINHOLE") {
+            m_grenadeSignals.push_back(signal);
+        }
     }
 }
 
@@ -810,25 +890,31 @@ bool MessageParser::ParseSound(ByteReader &reader) {
         }
 
         bits.ReadBits(SoundChannelBits);
-        bits.ReadBits(SoundEntityBits);
-        bits.ReadBits((flags & SoundFlagLargeIndex) != 0 ? SoundLargeIndexBits : SoundSmallIndexBits);
+        GrenadeSignal signal;
+        signal.entity = static_cast<int>(bits.ReadBits(SoundEntityBits));
+        const std::size_t sound =
+            bits.ReadBits((flags & SoundFlagLargeIndex) != 0 ? SoundLargeIndexBits : SoundSmallIndexBits);
         const bool hasX = bits.ReadBit();
         const bool hasY = bits.ReadBit();
         const bool hasZ = bits.ReadBit();
         if (hasX) {
-            bits.ReadCoord();
+            signal.origin.x = static_cast<float>(bits.ReadCoord());
         }
 
         if (hasY) {
-            bits.ReadCoord();
+            signal.origin.y = static_cast<float>(bits.ReadCoord());
         }
 
         if (hasZ) {
-            bits.ReadCoord();
+            signal.origin.z = static_cast<float>(bits.ReadCoord());
         }
 
         if ((flags & SoundFlagPitch) != 0) {
             bits.ReadBits(SoundPitchBits);
+        }
+
+        if (!bits.Overflowed() && sound < m_sounds.size() && SignalForSound(m_sounds[sound], signal)) {
+            m_grenadeSignals.push_back(signal);
         }
 
         return true;
@@ -877,6 +963,24 @@ bool MessageParser::ParseSpawnBaseline(ByteReader &reader, std::string &error) {
 
 bool MessageParser::ParseTempEntity(ByteReader &reader, std::string &error) {
     const int type = reader.ReadU8();
+    if (type == TempEntityExplosion) {
+        // Position, sprite, scale, frame rate, flags.
+        constexpr std::size_t AfterScale = 2;
+        GrenadeSignal signal;
+        signal.kind = GrenadeSignalKind::Burst;
+        signal.weaponId = ExplosiveId;
+        signal.origin.x = static_cast<float>(reader.ReadS16() / CoordScale);
+        signal.origin.y = static_cast<float>(reader.ReadS16() / CoordScale);
+        signal.origin.z = static_cast<float>(reader.ReadS16() / CoordScale);
+        reader.ReadS16();
+        const std::uint8_t scale = reader.ReadU8();
+        if (reader.Skip(AfterScale) && scale == ExplosiveSpriteScale) {
+            m_grenadeSignals.push_back(signal);
+        }
+
+        return true;
+    }
+
     const int size = type < TempEntityTypes ? TempEntitySizes[type] : InvalidTempEntity;
     if (size >= 0) {
         return reader.Skip(static_cast<std::size_t>(size));
@@ -1151,6 +1255,7 @@ bool MessageParser::ParsePacketEntities(ByteReader &reader, bool delta, std::str
 
 bool MessageParser::ParseResourceList(ByteReader &reader, std::string &error) {
     std::vector<std::string> models = m_models;
+    std::vector<std::string> sounds = m_sounds;
     const bool ok = ReadBitSection(reader, [&](BitReader &bits) {
         const std::uint32_t count = bits.ReadBits(ResourceCountBits);
         for (std::uint32_t index = 0; index < count; index++) {
@@ -1171,12 +1276,13 @@ bool MessageParser::ParseResourceList(ByteReader &reader, std::string &error) {
                 return false;
             }
 
-            if (type == ResourceModel) {
-                if (models.size() <= resourceIndex) {
-                    models.resize(resourceIndex + 1);
+            if (type == ResourceModel || type == ResourceSound) {
+                std::vector<std::string> &names = type == ResourceModel ? models : sounds;
+                if (names.size() <= resourceIndex) {
+                    names.resize(resourceIndex + 1);
                 }
 
-                models[resourceIndex] = name;
+                names[resourceIndex] = name;
             }
         }
 
@@ -1202,6 +1308,7 @@ bool MessageParser::ParseResourceList(ByteReader &reader, std::string &error) {
     }
 
     m_models = std::move(models);
+    m_sounds = std::move(sounds);
     return true;
 }
 

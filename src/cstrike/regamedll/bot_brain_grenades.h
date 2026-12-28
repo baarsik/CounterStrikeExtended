@@ -9,16 +9,26 @@
 
 #include <botbrain/botbrain.h>
 
+class CBaseEntity;
 class CCSBot;
+
+void BotBrainGrenades_RegisterCVars();
 
 // Forgets every plan and the throws teams made, for a new map.
 void BotBrainGrenades_Reset();
 
 // For a learned bot that is alive, at each of its commands before it runs:
 // buys its grenades while it can, puts away a grenade ZBot took out on its
-// own, and plans throws and gives them up. world gives where enemies show up.
-// While it climbs a ladder it plans none, and gives up one whose pin is in.
-void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, bool climbs);
+// own, and plans throws and gives them up. world gives where enemies show up, how
+// often they are where, and where people threw; shared, which may be null, what
+// the bot's team saw. While it climbs a ladder it plans none, and gives up one
+// whose pin is in.
+void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordinator *shared, bool climbs);
+
+// For the log of bot_brain_grenade_log: the game's events, as ZBot's manager gets
+// them, and each server frame.
+void BotBrainGrenades_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other);
+void BotBrainGrenades_Frame();
 
 // How many planned throws bots have let go of since the last call, for the log.
 int BotBrainGrenades_TakeThrows();

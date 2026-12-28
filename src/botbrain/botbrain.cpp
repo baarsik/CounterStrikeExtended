@@ -1,6 +1,7 @@
 #include "botbrain/botbrain.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -9,11 +10,14 @@
 #include <new>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "bot.h"
+#include "intent.h"
 #include "lookout.h"
 #include "map/route.h"
 #include "model.h"
+#include "play_record.h"
 #include "rollout.h"
 #include "team.h"
 #include "world.h"
@@ -37,9 +41,24 @@ struct bb_model {
     mutable unsigned int liveBots = 0;
 };
 
+struct bb_looks {
+    cse::botbrain::IntentModel model;
+    mutable unsigned int liveBots = 0;
+};
+
 struct bb_recorder {
     Recorder recorder;
     unsigned int liveBots = 0;
+};
+
+struct bb_play_record {
+    explicit bb_play_record(bb_world &owner) : world(owner) {
+    }
+
+    bb_world &world;
+    cse::botbrain::PlayWriter writer;
+    // By entity index.
+    std::array<cse::botbrain::PlayTrack, cse::botbrain::TeamEntityCount> tracks;
 };
 
 struct bb_coordinator {
@@ -53,14 +72,18 @@ struct bb_coordinator {
 
 struct bb_bot {
     bb_bot(bb_world &owner, const bb_bot_desc &desc)
-        : world(owner), model(desc.model), recorder(desc.recorder),
+        : world(owner), model(desc.model), recorder(desc.recorder), looks(desc.looks),
           bot(owner.world, desc.policy, model != nullptr ? &model->model : nullptr, desc.seed, desc.temperature,
-              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr) {
+              desc.onset, recorder != nullptr ? &recorder->recorder : nullptr, desc.odds_off,
+              { looks != nullptr ? &looks->model : nullptr, static_cast<bb_looks_mode>(desc.looks_mode),
+                  desc.looks_rein }) {
+        bot.SetSkill(desc.skill);
     }
 
     bb_world &world;
     const bb_model *model;
     bb_recorder *recorder;
+    const bb_looks *looks;
     Bot bot;
     // What the team of the snapshot's coordinator knows, gathered for each
     // think.
@@ -74,6 +97,8 @@ struct bb_route {
     bb_world &world;
     cse::botbrain::Route route;
     cse::botbrain::Lookout lookout;
+    // The enemies its player has in sight and has not noticed, bit entity - 1.
+    std::uint32_t pending = 0;
     // How the player moved at the last update; no flags before the first.
     bb_movement movement {};
     // Who that was, for its turn on a ladder; nobody before the first.
@@ -183,8 +208,23 @@ void bb_world_destroy(bb_world *world) {
         return;
     }
 
-    assert(world->liveBots == 0 && "destroy every bot before its world");
+    assert(world->liveBots == 0 && "destroy every bot, play record, coordinator and route before its world");
     delete world;
+}
+
+bb_result bb_map_check(const uint8_t *bsp_data, uint32_t bsp_size) {
+    if (bsp_data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([bsp_data, bsp_size]() {
+        cse::botbrain::Bsp bsp;
+        std::uint32_t crc = 0;
+        std::string error;
+        const bool reads = bsp.Load(bsp_data, bsp_size, error)
+            && cse::botbrain::MapCrc(bsp_data, bsp_size, crc, error);
+        return reads ? BB_OK : BB_INVALID_MAP_DATA;
+    });
 }
 
 int bb_world_ways(const bb_world *world) {
@@ -248,6 +288,88 @@ int bb_world_threat_place(const bb_world *world, int team, bb_vec3 position, int
     *out_point = cse::botbrain::ToBbVec3(place.point);
     *out_share = place.share;
     return 1;
+}
+
+int bb_world_enemy_can_reach(const bb_world *world, int team, bb_vec3 position, float round_seconds) {
+    const cse::botbrain::Vec3 head = cse::botbrain::ToVec3(position);
+    if (world == nullptr || !std::isfinite(head.x) || !std::isfinite(head.y) || !std::isfinite(head.z)) {
+        return 1;
+    }
+
+    return cse::botbrain::EnemyCanHaveReached(world->world, team, head, round_seconds) ? 1 : 0;
+}
+
+bb_result bb_world_load_presence(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadPresence(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+int bb_world_enemy_share(const bb_world *world, int team, bb_vec3 point, float round_seconds, float *out_share) {
+    if (world == nullptr || !world->world.Presence().Loaded() || !Finite(point) || out_share == nullptr) {
+        return 0;
+    }
+
+    const float share =
+        world->world.Presence().ShareFor(team, world->world.AreaFor(cse::botbrain::ToVec3(point)), round_seconds);
+    if (share < 0.0f) {
+        return 0;
+    }
+
+    *out_share = share;
+    return 1;
+}
+
+bb_result bb_world_load_nade_places(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadNadePlaces(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float round_seconds, int planted,
+    bb_nade_place *out_places, int capacity) {
+    static_assert(BB_NADE_VIEWS == cse::botbrain::NadePlaceViews, "the header counts the views a place keeps");
+    if (world == nullptr || !world->world.PeoplesNades().Loaded() || out_places == nullptr || capacity <= 0) {
+        return 0;
+    }
+
+    int found = 0;
+    Guarded([&]() {
+        cse::botbrain::NadeQuery query;
+        query.team = team;
+        query.origin = cse::botbrain::ToVec3(origin);
+        query.roundSeconds = round_seconds;
+        query.planted = planted != 0;
+        std::vector<cse::botbrain::NadePlace> places;
+        world->world.PeoplesNades().Find(query, static_cast<std::size_t>(capacity), places);
+        for (const cse::botbrain::NadePlace &place : places) {
+            bb_nade_place &out = out_places[found];
+            out = {};
+            out.weapon_id = place.weaponId;
+            out.burst = cse::botbrain::ToBbVec3(place.burst);
+            out.throws = place.throws;
+            out.view_count = place.viewCount;
+            for (int index = 0; index < place.viewCount; index++) {
+                const cse::botbrain::NadeView &view = place.views[static_cast<std::size_t>(index)];
+                out.views[index] = { view.pitch, view.yaw, 0.0f };
+            }
+
+            found++;
+        }
+
+        return BB_OK;
+    });
+    return found;
 }
 
 const char *bb_world_map_name(const bb_world *world) {
@@ -368,6 +490,36 @@ void bb_model_destroy(bb_model *model) {
     delete model;
 }
 
+bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks) {
+    if (data == nullptr || out_looks == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([data, size, out_looks]() {
+        std::unique_ptr<bb_looks> looks(new (std::nothrow) bb_looks());
+        if (looks == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!looks->model.Load(data, size, error)) {
+            return BB_INVALID_MODEL;
+        }
+
+        *out_looks = looks.release();
+        return BB_OK;
+    });
+}
+
+void bb_looks_destroy(bb_looks *looks) {
+    if (looks == nullptr) {
+        return;
+    }
+
+    assert(looks->liveBots == 0 && "destroy every bot that uses looks before the looks");
+    delete looks;
+}
+
 bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_bot) {
     if (world == nullptr || desc == nullptr || out_bot == nullptr) {
         return BB_INVALID_ARGUMENT;
@@ -378,13 +530,17 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
     std::memcpy(&policy, &desc->policy, sizeof(policy));
     if (!cse::botbrain::IsSupportedPolicy(policy) || !std::isfinite(desc->temperature)
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
-        || desc->onset > cse::botbrain::ModelOnset) {
+        || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
+        || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0 || desc->looks_mode > BB_LOOKS_STEER
+        || !std::isfinite(desc->looks_rein) || desc->looks_rein < 0.0f
+        || desc->looks_rein > cse::botbrain::ModelOnset) {
         return BB_INVALID_ARGUMENT;
     }
 
     // A learned policy sees the map through the world and acts through its model.
     const bool learned = desc->policy == BB_POLICY_LEARNED;
-    if (learned && (desc->model == nullptr || !world->world.HasMapData())) {
+    const bool looks = desc->looks_mode != BB_LOOKS_OFF;
+    if (learned && (desc->model == nullptr || !world->world.HasMapData() || (looks && desc->looks == nullptr))) {
         return BB_INVALID_ARGUMENT;
     }
 
@@ -392,6 +548,14 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
     if (!learned) {
         used.model = nullptr;
         used.recorder = nullptr;
+    }
+
+    if (!learned || !looks) {
+        used.looks = nullptr;
+    }
+
+    if (used.looks_rein == 0.0f) {
+        used.looks_rein = cse::botbrain::LooksRein;
     }
 
     if (used.temperature == 0.0f) {
@@ -417,6 +581,10 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
             ++bot->recorder->liveBots;
         }
 
+        if (bot->looks != nullptr) {
+            ++bot->looks->liveBots;
+        }
+
         *out_bot = bot;
         return BB_OK;
     });
@@ -430,6 +598,10 @@ void bb_bot_destroy(bb_bot *bot) {
     --bot->world.liveBots;
     if (bot->model != nullptr) {
         --bot->model->liveBots;
+    }
+
+    if (bot->looks != nullptr) {
+        --bot->looks->liveBots;
     }
 
     bb_recorder *recorder = bot->recorder;
@@ -476,9 +648,21 @@ void bb_bot_forget(bb_bot *bot) {
     }
 }
 
+void bb_bot_hurt(bb_bot *bot, int entity_index) {
+    if (bot != nullptr) {
+        bot->bot.Hurt(entity_index);
+    }
+}
+
 void bb_bot_reward(bb_bot *bot, float reward) {
     if (bot != nullptr) {
         bot->bot.Reward(reward);
+    }
+}
+
+void bb_bot_reward_view(bb_bot *bot, float reward) {
+    if (bot != nullptr) {
+        bot->bot.RewardView(reward);
     }
 }
 
@@ -496,8 +680,25 @@ bb_policy bb_bot_policy(const bb_bot *bot) {
     return bot->bot.Policy();
 }
 
+bb_result bb_bot_set_skill(bb_bot *bot, const bb_skill *skill) {
+    if (bot == nullptr || skill == nullptr || !cse::botbrain::IsValidSkill(*skill)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    bot->bot.SetSkill(*skill);
+    return BB_OK;
+}
+
 uint32_t bb_bot_decisions(const bb_bot *bot) {
     return bot != nullptr ? bot->bot.Decisions() : 0;
+}
+
+uint32_t bb_bot_decision_basis(const bb_bot *bot) {
+    return bot != nullptr ? bot->bot.DecisionBasis() : 0;
+}
+
+uint32_t bb_bot_known_enemies(const bb_bot *bot, bb_known_enemy *out, uint32_t capacity) {
+    return bot != nullptr ? bot->bot.KnownEnemies(out, out != nullptr ? capacity : 0) : 0;
 }
 
 bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out_command) {
@@ -515,6 +716,65 @@ bb_result bb_bot_think(bb_bot *bot, const bb_snapshot *snapshot, bb_command *out
         memory.Callouts(bot->callouts);
         const float roundStart = memory.RoundLive() ? memory.RoundStart() : -1.0f;
         return bot->bot.Think(*snapshot, *out_command, &bot->callouts, roundStart);
+    });
+}
+
+bb_result bb_play_record_create(bb_world *world, const char *path, bb_play_record **out_record) {
+    if (world == nullptr || path == nullptr || out_record == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, path, out_record]() {
+        // Without the map every player would count as visible.
+        if (!world->world.HasMapData()) {
+            return BB_INVALID_MAP_DATA;
+        }
+
+        std::unique_ptr<bb_play_record> record(new (std::nothrow) bb_play_record(*world));
+        if (record == nullptr) {
+            return BB_OUT_OF_MEMORY;
+        }
+
+        std::string error;
+        if (!record->writer.Open(path, world->world.MapName(), error)) {
+            return BB_INVALID_ARGUMENT;
+        }
+
+        ++world->liveBots;
+        *out_record = record.release();
+        return BB_OK;
+    });
+}
+
+void bb_play_record_destroy(bb_play_record *record) {
+    if (record == nullptr) {
+        return;
+    }
+
+    --record->world.liveBots;
+    delete record;
+}
+
+bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot, const bb_command *command) {
+    if (record == nullptr || snapshot == nullptr || command == nullptr || !cse::botbrain::IsValidSnapshot(*snapshot)
+        || !cse::botbrain::IsValidCommand(*command)) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    const int32_t entity = snapshot->players[snapshot->self].entity_index;
+    if (entity < 1 || entity >= cse::botbrain::TeamEntityCount) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([record, snapshot, command, entity]() {
+        // A bot's commands run on the server's clock, one at a time.
+        cse::botbrain::PlayTrack &track = record->tracks[static_cast<std::size_t>(entity)];
+        cse::botbrain::PlayRow row;
+        if (track.Add(record->world.world, *snapshot, *command, snapshot->time, 0, row)) {
+            record->writer.Write(row);
+        }
+
+        return BB_OK;
     });
 }
 
@@ -564,6 +824,28 @@ void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *p
             time);
         return BB_OK;
     });
+}
+
+void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies) {
+    if (coordinator != nullptr) {
+        coordinator->coordinator.SetNoticed(spotter, enemies);
+    }
+}
+
+void bb_coordinator_clear_noticed(bb_coordinator *coordinator, int spotter) {
+    if (coordinator != nullptr) {
+        coordinator->coordinator.ClearNoticed(spotter);
+    }
+}
+
+int bb_coordinator_saw_enemy(const bb_coordinator *coordinator, bb_vec3 point, float reach, float seconds,
+    float time) {
+    if (coordinator == nullptr || !Finite(point)) {
+        return 0;
+    }
+
+    const cse::botbrain::Vec3 place = cse::botbrain::ToVec3(point);
+    return coordinator->coordinator.Memory().SawEnemyNear(place, reach, seconds, time) ? 1 : 0;
 }
 
 int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_point) {
@@ -872,6 +1154,7 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
         input.velocity = cse::botbrain::ToVec3(player.velocity);
         input.way = &route->route.Points();
         input.next = route->route.Next();
+        input.pending = route->pending;
         for (uint32_t index = 0; index < player_count; index++) {
             const bb_player_state &other = players[index];
             if (index != self && other.team == player.team && (other.flags & BB_PLAYER_ALIVE) != 0
@@ -893,6 +1176,19 @@ int bb_route_lookout(bb_route *route, const bb_player_state *players, uint32_t p
         return BB_OK;
     });
     return result == BB_OK ? found : 0;
+}
+
+void bb_route_set_pending(bb_route *route, uint32_t enemies) {
+    if (route == nullptr) {
+        return;
+    }
+
+    // The place it looks at may be where the team saw the enemy that is new here.
+    if ((enemies & ~route->pending) != 0) {
+        route->lookout.Stop();
+    }
+
+    route->pending = enemies;
 }
 
 void bb_route_rest_lookout(bb_route *route) {

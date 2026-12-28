@@ -11,7 +11,8 @@ They are bundled because Counter-Strike 1.6 does not ship with ZBot: a player's
 Steam copy lacks them, so the apps cannot import them like other game files.
 
 `resource/CseZBotServerPage.res` adapts Steam Counter-Strike's create-server page:
-its existing bot controls are visible and Steam Networking sits below them.
+its existing bot controls are visible, a CSE row chooses the bot type (ZBot or
+bbot), and Steam Networking sits below them.
 The bot-options layout uses the available page width for translated labels,
 with full-width behavior checkboxes and a wider caption column.
 GameUI selects the server layout only when ZBot is enabled for Counter-Strike.
@@ -32,13 +33,25 @@ from as well. `docs/bot-brain.md` describes its use.
 
 `cstrike/botbrain/policy.bbmodel` is the CSE-trained default policy that the
 `bot_brain_model` cvar loads (SHA-256
-`d7c48bd78883cfcbd4d20ee7d60106acfc5cd9d3aad3cb922f1c1470f3e5480a`). It was
+`faeb3f92d8a92fa7e81c2863b8a9263aed2437e7379aaea5dc2f5cb9cad7a27f`). It was
 learned from player-view demos of de_dust2, de_inferno, de_nuke and de_train,
-then fine-tuned in self-play with a reward for playing like those players and,
-last, costs for turning and looking up or down as players do not. It was chosen
-because it spins about as rarely as players, while a detector trained to tell
-bots from players tells it apart no better than the policy before it; no demo
-data is bundled.
+then fine-tuned in self-play with a reward for playing like those players, costs
+for turning and looking up or down as players do not, the chances with which
+players start and stop moving and turning and, last, a cost for losing a run and
+taking it up again. No demo data is bundled. It plays as it was tested only with
+the default `bot_brain_*` settings and `looks.bbintent`; `docs/bot-brain.md` says
+which these are and how to play an older policy. After training, the flags for a player whose weapon is not
+known were given the weights of a rifle's, since recordings hardly show such
+players and the policy had learned nothing useful for them.
+
+`cstrike/botbrain/looks.bbintent` holds the CSE-trained networks for where
+learned bots look while no enemy is about, how long they keep a look and how the
+view turns to it (SHA-256
+`436a661a25e40333ad59270db56e72bde83d6c142f92c2fd656293a7640597e8`). They were
+learned from player-view demos of professional and public players and from
+self-play. For de_cbble, de_cpl_mill, de_dust2, de_inferno, de_nuke, de_train and
+de_tuscan it also knows where enemies come into sight. It holds weights and
+counts only. Without it the policy turns the view.
 
 `cstrike/botbrain/coordinator.bbteam` is the CSE-trained team coordinator the
 server loads at map start, part of the learned bots as much as the policy: it
@@ -53,6 +66,12 @@ counted from 638 to 860 player-view demos per map. The policy reads it to
 hold its crosshair where enemies show up. Each file fits only the Steam map
 version and the navigation file shipped beside it; on other maps the policy
 plays without one.
+
+`cstrike/maps/<map>.bbpresence` holds, for the same four maps, how often a living
+enemy was within 1000 units of each navigation area in each 5 s of the round,
+counted from 172 to 679 recordings that show every player. Learned bots throw
+grenades ahead only where one is likely. It holds shares only, fits the same map
+and navigation files, and without it grenades go by the other conditions alone.
 
 `cstrike/maps/<map>.bbways` holds, for de_dust2 and de_nuke, 77 and 39 jumps and
 drops that players were seen to make in 851 and 706 of those demos and that the

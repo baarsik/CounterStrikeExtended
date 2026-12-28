@@ -133,6 +133,7 @@
         "Game_radio_location" "%s1 @ %s2 (FUNK): %s3"
         "CSE_Chat_Say" "Sagen:"
         "CSE_Chat_SayTeam" "Sagen (Team):"
+        "CSE_Bot_Type" "Bot-Typ"
         "CSEInterface_ChatWindow" "Chatfenster mit Verlauf"
         "CSEInterface_KillfeedRows" "Killfeed-Zeilen"
         "CSEInterface_KillfeedTime" "Killfeed-Dauer"
