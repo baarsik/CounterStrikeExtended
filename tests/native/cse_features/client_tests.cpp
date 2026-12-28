@@ -37,7 +37,17 @@ void StartMap() {
     Set("cl_cse_fog", 1.0f);
 }
 
-void StartMap(const char* info) {
+constexpr char kServerinfo[] = "\\*gamedir\\cstrike\\pmove\\1";
+
+// Joins a server with this policy.
+void StartMap(const char* policy) {
+    StartMap();
+    CL_SetCsePolicy(policy);
+    CL_SetCseServerinfo(kServerinfo);
+}
+
+// Joins through HLTV.
+void StartHltv(const char* info) {
     StartMap();
     CL_SetCseServerinfo(info);
 }
@@ -71,44 +81,56 @@ void TestRegistration() {
     RequireVersions(0, 0);
 }
 
-void TestFirstServerinfoDecides() {
-    StartMap("\\cse\\1,pbr:9,fog:1");
+void TestFirstPolicyDecides() {
+    StartMap("1,pbr:9,fog:1");
     RequireVersions(2, 1);
-    CL_SetCseServerinfo("\\cse\\1");
+    CL_SetCsePolicy("1");
     CL_AllowAllCseFeatures();
     RequireVersions(2, 1);
     CL_ResetCseFeatures();
     RequireVersions(0, 0);
 
-    StartMap("\\cse\\1");
-    CL_SetCseServerinfo("\\cse\\1,pbr:2,fog:1");
+    StartMap("1");
+    CL_SetCsePolicy("1,pbr:2,fog:1");
+    RequireVersions(0, 0);
+
+    // Too late: the server has none.
+    StartHltv(kServerinfo);
+    CL_SetCsePolicy("1,pbr:2,fog:1");
     RequireVersions(0, 0);
 }
 
 void TestPlayerTurnsFeatureOff() {
     StartMap();
     Set("cl_cse_pbr", 0.0f);
-    CL_SetCseServerinfo("\\cse\\1,pbr:2,fog:1");
+    CL_SetCsePolicy("1,pbr:2,fog:1");
     RequireVersions(0, 1);
     Set("cl_cse_pbr", 1.0f);
     Set("cl_cse_fog", 0.0f);
     RequireVersions(0, 1);
     CL_ResetCseFeatures();
-    CL_SetCseServerinfo("\\cse\\1,pbr:2,fog:1");
+    CL_SetCsePolicy("1,pbr:2,fog:1");
     RequireVersions(2, 0);
 }
 
 void TestHltv() {
-    StartMap("\\proxy\\10.0.0.1:27015\\cse\\1,pbr:2,fog:1");
+    StartHltv("\\proxy\\10.0.0.1:27015\\cse\\1,pbr:2,fog:1");
     RequireVersions(0, 1);
     // The next map without HLTV.
-    StartMap("\\cse\\1,pbr:2,fog:1");
+    StartMap("1,pbr:2,fog:1");
     RequireVersions(2, 1);
 }
 
 void TestNoPolicy() {
-    for (const char* info : {"", "\\pmove\\1", "\\cse\\pbr:2", "\\cse\\1,pbr:2,", "\\cse\\1,pbr:2,PBR:1"}) {
-        StartMap(info);
+    for (const char* policy : {"", "pbr:2", "1,pbr:2,", "1,pbr:2,PBR:1"}) {
+        StartMap(policy);
+        RequireVersions(0, 0);
+        StartHltv((std::string("\\proxy\\10.0.0.1:27015\\cse\\") + policy).c_str());
+        RequireVersions(0, 0);
+    }
+    // Only HLTV brings the policy in serverinfo.
+    for (const char* info : {"", kServerinfo, "\\cse\\1,pbr:2,fog:1"}) {
+        StartHltv(info);
         RequireVersions(0, 0);
     }
 }
@@ -118,7 +140,8 @@ void TestSinglePlayer() {
     CL_AllowAllCseFeatures();
     RequireVersions(2, 1);
     assert(CL_CseFeatureVersion("unknown") == 0 && CL_CseFeatureVersion("") == 0);
-    CL_SetCseServerinfo("\\cse\\1");
+    CL_SetCsePolicy("1");
+    CL_SetCseServerinfo(kServerinfo);
     RequireVersions(2, 1);
 
     StartMap();
@@ -134,15 +157,15 @@ void TestStatus() {
     CL_SetCseServerinfo("\\pmove\\1");
     assert(Status() == "The server has no feature policy, so no features are in use.\n");
 
-    StartMap("\\cse\\1,PBR:1");
+    StartMap("1,PBR:1");
     assert(Status() == "The server's feature policy is not valid, so no features are in use.\n");
 
-    StartMap("\\cse\\3");
+    StartMap("3");
     assert(Status() == "Server feature level: 3\nThe server allows no features.\n");
 
     StartMap();
     Set("cl_cse_fog", 0.0f);
-    CL_SetCseServerinfo("\\cse\\1,pbr:9,fog:1,sky:1,hdr:1");
+    CL_SetCsePolicy("1,pbr:9,fog:1,sky:1,hdr:1");
     // The decision counts, not the current value.
     Set("cl_cse_fog", 1.0f);
     assert(Status() == "Server feature level: 1\n"
@@ -151,14 +174,14 @@ void TestStatus() {
                        "  sky: not supported by this client\n"
                        "  hdr: not supported by this client\n");
 
-    StartMap("\\cse\\1,pbr:2,fog:1,hdr:1\\proxy\\10.0.0.1:27015");
+    StartHltv("\\cse\\1,pbr:2,fog:1,hdr:1\\proxy\\10.0.0.1:27015");
     assert(Status() == "Watching through HLTV.\n"
                        "Server feature level: 1\n"
                        "  pbr: not available through HLTV\n"
                        "  fog: version 1\n"
                        "  hdr: not supported by this client\n");
 
-    StartMap("\\proxy\\10.0.0.1:27015");
+    StartHltv("\\proxy\\10.0.0.1:27015");
     assert(Status() == "Watching through HLTV.\nThe server has no feature policy, so no features are in use.\n");
 
     StartMap();
@@ -200,7 +223,7 @@ void Con_Printf(const char* format, ...) {
 int main() {
     TestBeforeInit();
     TestRegistration();
-    TestFirstServerinfoDecides();
+    TestFirstPolicyDecides();
     TestPlayerTurnsFeatureOff();
     TestHltv();
     TestNoPolicy();

@@ -1,4 +1,4 @@
-// The policy a server publishes about extended features, and how a client is recognized.
+// The policy a server sends about extended features, and how a client is recognized.
 // Shared by the engine and the csextended module: standard library only.
 #pragma once
 
@@ -10,11 +10,19 @@
 namespace cse::features {
 
 inline constexpr int kLevel = 1;
+// The command that brings the policy to our clients while they join.
+inline constexpr char kPolicyCommand[] = "cse_features";
+// The serverinfo key that brings it to viewers through HLTV. Only the proxy's own copy of serverinfo has it.
 inline constexpr char kPolicyKey[] = "cse";
 inline constexpr char kClientKey[] = "*cse";
 inline constexpr char kClientValue[] = "1";
 inline constexpr std::size_t kMaxNameBytes = 15;
-inline constexpr std::size_t kMaxPolicyBytes = 126; // A stock server refuses longer values.
+// Together with the command it stays below 512 characters.
+inline constexpr std::size_t kMaxPolicyBytes = 480;
+// HLTV proxies store values of up to 127 characters and serverinfo of up to 255, and add their "proxy" key to it.
+inline constexpr std::size_t kMaxHltvPolicyBytes = 126;
+inline constexpr std::size_t kHltvProxyKeyBytes = 40;
+inline constexpr std::size_t kMaxHltvServerinfoBytes = 255 - kHltvProxyKeyBytes;
 inline constexpr int kMaxVersion = 255;
 
 struct Feature {
@@ -43,19 +51,21 @@ struct Policy {
     std::vector<Offer> offers;
 };
 
-// Reads a published value such as "1,pbr:2". Leaves the policy empty when the value is malformed.
+// Reads a policy such as "1,pbr:2". Leaves the policy empty when the value is malformed.
 bool ParsePolicy(std::string_view value, Policy& policy);
 
-enum class PolicyResult { Unset, Published, Invalid, NoRoom };
+enum class PolicyResult { Unset, Valid, Invalid, TooLong };
 
-// Turns an owner's setting such as "pbr:2, hdr:1" into the value to publish. usedBytes is the length of serverinfo
-// without the policy key, and limit the longest length allowed. The value is empty when nothing is to be written.
-// A name that the client's command filter blocks is malformed here, although ParsePolicy reads it.
-PolicyResult MakePolicy(std::string_view setting, std::size_t usedBytes, std::size_t limit, std::string& value);
+// Turns an owner's setting such as "pbr:2, hdr:1" into the policy to send. A setting that cannot be used gives a policy
+// that allows nothing, and an empty one gives an empty policy, which is not sent. A name that the client's command
+// filter blocks is malformed here, although ParsePolicy reads it.
+PolicyResult MakePolicy(std::string_view setting, std::string& policy);
 
-// Removes the policy from serverinfo, in place. The engine's Info_RemoveKey is not exact: it removes the first key that
-// starts with the name, such as "cse_other", and then stops.
-void RemovePolicyKey(char* info);
+// The command for one of our clients.
+std::string PolicyCommand(std::string_view policy);
+
+// The "fullserverinfo" command for an HLTV proxy, with the policy added. Empty when it does not fit.
+std::string HltvServerinfoCommand(std::string_view serverinfo, std::string_view policy);
 
 // The version the policy offers, or 0 when it does not name the feature.
 int OfferedVersion(const Policy& policy, std::string_view name);

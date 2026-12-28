@@ -41,7 +41,7 @@ servers and clients.
 | Component | Windows x64 | Windows x86 | macOS ARM64 | Linux x86-64 | Linux x86 |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Client, listen server, dedicated server and HLTV runtime | ✅ Default | — | ✅ macOS 14+ | Dedicated server only, glibc 2.38+ | — |
-| `csextended` AMX Mod X module | — | ✅ | — | — | ✅ |
+| `csextended` AMX Mod X module (requires ReHLDS) | — | ✅ | — | — | ✅ |
 
 The Windows x86 runtime has been removed; 32-bit builds produce only the AMX Mod X
 module. The software client renderer has been removed. `swds` is a dedicated-server
@@ -404,6 +404,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | Cvar | Default | Description |
 | --- | --- | --- |
 | `cse_extstats_auto` | `1` | Synchronize extended health and armor automatically. |
+| `cse_features` | `""` | [Extended features](docs/client-features.md) that the server allows. |
 | `cse_forms_require_client` | `0` | Reject connecting players whose client lacks server-forms support. This is a compatibility check, not authentication. |
 | `cse_hud_bomb` | `1` | Send clients that show server HUD elements the planted bomb's exact explosion time, and CTs and spectators the defuser. |
 
@@ -493,11 +494,16 @@ yourself.
 
 ## AMX Mod X module
 
+> [!IMPORTANT]
+> The module requires a [ReHLDS](https://github.com/rehlds/ReHLDS) server with Metamod
+> and AMX Mod X. It does not run on Valve's HLDS or on the CounterStrikeExtended server.
+
 The optional `csextended` module for Windows x86 and Linux x86 Counter-Strike
 servers exposes [extended health and armor](docs/extended-stats.md),
 [server-provided VGUI2 forms and images](docs/server-forms.md) and
 [server HUD elements](docs/server-hud.md) to Pawn plugins through
-`#include <csextended>`. Clients without CounterStrikeExtended keep the stock
+`#include <csextended>`. It also tells clients which
+[extended features](docs/client-features.md) the server allows. Clients without CounterStrikeExtended keep the stock
 messages.
 
 ![Server-provided VGUI2 forms](docs/images/server-forms-showcase.png)

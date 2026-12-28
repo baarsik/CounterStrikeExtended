@@ -68,6 +68,12 @@ void ChooseVersions() {
     }
 }
 
+void ReadPolicy(std::string_view text) {
+    decision.source =
+        cse::features::ParsePolicy(text, decision.policy) ? PolicySource::Server : PolicySource::Invalid;
+    ChooseVersions();
+}
+
 void PrintKnownFeature(const ClientFeature& feature) {
     const std::string name(feature.known->name);
     if (feature.version != 0) {
@@ -152,19 +158,27 @@ void CL_AllowAllCseFeatures() {
     ChooseVersions();
 }
 
+void CL_SetCsePolicy(const char* text) {
+    if (decision.source != PolicySource::Undecided) {
+        return;
+    }
+    ReadPolicy(text);
+}
+
 void CL_SetCseServerinfo(const char* info) {
     if (decision.source != PolicySource::Undecided) {
         return;
     }
     decision.throughHltv = *Info_ValueForKey(info, kHltvProxyKey) != '\0';
-    const std::string_view value = Info_ValueForKey(info, cse::features::kPolicyKey);
-    if (value.empty()) {
-        decision.source = PolicySource::Missing;
-    } else if (cse::features::ParsePolicy(value, decision.policy)) {
-        decision.source = PolicySource::Server;
-    } else {
-        decision.source = PolicySource::Invalid;
+    if (decision.throughHltv) {
+        const std::string_view policy = Info_ValueForKey(info, cse::features::kPolicyKey);
+        if (!policy.empty()) {
+            ReadPolicy(policy);
+            return;
+        }
     }
+    // A server that allows features has said so before it sends serverinfo.
+    decision.source = PolicySource::Missing;
     ChooseVersions();
 }
 

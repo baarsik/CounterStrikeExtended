@@ -310,7 +310,7 @@ package again.
 
 Debug builds use `build/<debug-preset>/runtime/Debug/`. The Windows x86 runtime
 has been removed; the 32-bit presets build only the
-[AMX Mod X module](../README.md#amx-mod-x-module).
+[AMX Mod X module](../README.md#amx-mod-x-module), which runs on ReHLDS servers.
 
 To choose another runtime root, add `-DCSE_OUTPUT_DIRECTORY=/absolute/game-root`
 when configuring. Keep separate roots for each architecture and configuration.

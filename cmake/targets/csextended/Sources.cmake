@@ -1,5 +1,7 @@
 target_sources(csextended PRIVATE
   "${CSE_ROOT}/src/amxx/csextended/module.cpp"
+  "${CSE_ROOT}/src/amxx/csextended/attach.cpp"
+  "${CSE_ROOT}/src/amxx/csextended/rehlds/rehlds.cpp"
   "${CSE_ROOT}/src/amxx/csextended/features/features.cpp"
   "${CSE_ROOT}/src/amxx/csextended/stats/stats.cpp"
   "${CSE_ROOT}/src/amxx/csextended/stats/stats_state.cpp"

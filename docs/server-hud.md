@@ -7,6 +7,9 @@ stays hidden until both teams have players or a team scores. A server running th
 can restyle the bar and add its own HUD elements: panels, text, images, bars, countdowns, Steam avatars and
 team rosters. Both work with the Original and Smoked Tactical Glass UI styles.
 
+> [!IMPORTANT]
+> The `csextended` module requires ReHLDS. See [installing the module](extended-stats.md#requirements).
+
 ## For players
 
 | Setting | Cvar | Default | What it does |

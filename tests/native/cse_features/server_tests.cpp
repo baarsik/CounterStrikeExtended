@@ -1,4 +1,5 @@
-// Checks how our server publishes sv_cse_features in serverinfo. Links the production info string functions.
+// Checks how our server turns sv_cse_features into the commands for players and HLTV. Links the production info string
+// functions.
 #include "cse_server_policy.h"
 
 #include "common.h"
@@ -36,18 +37,16 @@ std::size_t ConsoleLines() {
     return lines;
 }
 
-std::string PublishedPolicy() {
-    return Info_ValueForKey(serverInfo, "cse");
+constexpr char kOurClient[] = "\\name\\ours\\*cse\\1";
+
+// What a client of ours is sent when it joins.
+std::string Policy() {
+    return SV_CsePolicyCommand(kOurClient);
 }
 
-void SetInfo(const char* key, const std::string& value) {
-    Info_SetValueForKey(serverInfo, key, value.c_str(), SERVERINFO_BUFFER_SIZE);
-    assert(value == Info_ValueForKey(serverInfo, key));
-}
-
-// A new map with these other keys and this setting.
-void StartMap(const char* otherKeys, const char* value) {
-    std::strcpy(serverInfo, otherKeys);
+// A new map with this serverinfo and setting.
+void StartMap(const std::string& info, const char* value) {
+    std::strcpy(serverInfo, info.c_str());
     SV_ClearCsePolicy();
     Set(value);
     console.clear();
@@ -60,94 +59,81 @@ void TestRegistration() {
     assert(registeredHook != nullptr);
 }
 
-void TestPublish() {
+void TestPolicy() {
     StartMap("\\*gamedir\\cstrike", "pbr:2");
-    SV_PublishCsePolicy();
-    assert(std::string(serverInfo) == "\\*gamedir\\cstrike\\cse\\1,pbr:2" && console.empty());
+    assert(Policy().empty() && SV_CseHltvServerinfoCommand().empty()); // Not decided yet.
+    SV_DecideCsePolicy();
+    assert(Policy() == "cse_features \"1,pbr:2\"\n");
+    assert(SV_CseHltvServerinfoCommand() == "fullserverinfo \"\\*gamedir\\cstrike\\cse\\1,pbr:2\"\n");
+    // Other clients get nothing, and serverinfo is left alone.
+    for (const char* other : {"", "\\name\\stock", "\\*cse\\0", "\\*cseforms\\2", "\\name\\*cse"}) {
+        assert(SV_CsePolicyCommand(other).empty());
+    }
+    assert(std::string(serverInfo) == "\\*gamedir\\cstrike" && console.empty());
 
-    StartMap("\\*gamedir\\cstrike", "none");
-    SV_PublishCsePolicy();
-    assert(PublishedPolicy() == "1" && console.empty());
+    StartMap("", "none");
+    SV_DecideCsePolicy();
+    assert(Policy() == "cse_features \"1\"\n" && console.empty());
 }
 
 void TestEmptySetting() {
-    StartMap("\\*gamedir\\cstrike\\pmove\\1", "");
-    SV_PublishCsePolicy();
-    assert(std::string(serverInfo) == "\\*gamedir\\cstrike\\pmove\\1" && console.empty());
-}
-
-void TestModuleDecides() {
-    StartMap("", "pbr:2");
-    SetInfo("cse", "1,hdr:1");
-    SV_PublishCsePolicy();
-    assert(std::string(serverInfo) == "\\cse\\1,hdr:1" && console.empty());
+    StartMap("\\*gamedir\\cstrike", "");
+    SV_DecideCsePolicy();
+    assert(Policy().empty() && SV_CseHltvServerinfoCommand().empty() && console.empty());
 }
 
 void TestFixedUntilNextMap() {
     StartMap("", "");
-    SV_PublishCsePolicy();
+    SV_DecideCsePolicy();
     Set("pbr:2");
     assert(console == "sv_cse_features applies from the next map.\n");
     // server.cfg sets the same value again.
     Set("pbr:2");
     assert(ConsoleLines() == 1);
-    SV_PublishCsePolicy();
-    assert(PublishedPolicy().empty());
+    SV_DecideCsePolicy();
+    assert(Policy().empty());
 
     SV_ClearCsePolicy();
-    SV_PublishCsePolicy();
-    assert(PublishedPolicy() == "1,pbr:2");
+    SV_DecideCsePolicy();
+    assert(Policy() == "cse_features \"1,pbr:2\"\n");
 
     SV_ClearCsePolicy();
-    assert(PublishedPolicy().empty());
+    assert(Policy().empty());
     console.clear();
     Set("");
     assert(console.empty()); // Not decided yet, so it applies to this map.
-    SV_PublishCsePolicy();
-    assert(serverInfo[0] == '\0' && console.empty());
+    SV_DecideCsePolicy();
+    assert(Policy().empty() && console.empty());
 }
 
-void TestClearRemovesOnlyThePolicy() {
-    // Info_RemoveKey also matches longer keys, and "cse" can be a value.
-    const std::string before = "\\cse_other\\5\\name\\cse";
-    const std::string after = "\\csextended\\6";
-    std::strcpy(serverInfo, (before + "\\cse\\1,pbr:2" + after).c_str());
-    SV_ClearCsePolicy();
-    assert(serverInfo == before + after);
-    SV_ClearCsePolicy();
-    assert(serverInfo == before + after);
+void TestNoRoomForHltv() {
+    const std::string crowded = "\\a\\" + std::string(100, 'x') + "\\b\\" + std::string(100, 'x');
+    StartMap(crowded, "pbr:2");
+    SV_DecideCsePolicy();
+    assert(!Policy().empty() && console.empty());
+    assert(SV_CseHltvServerinfoCommand().empty() && ConsoleLines() == 1);
+    assert(SV_CseHltvServerinfoCommand().empty() && ConsoleLines() == 1); // Once a map.
+    // It works again when the owner removes a key.
+    std::strcpy(serverInfo, "\\a\\1");
+    assert(!SV_CseHltvServerinfoCommand().empty());
+
+    StartMap(crowded, "pbr:2");
+    SV_DecideCsePolicy();
+    assert(SV_CseHltvServerinfoCommand().empty() && ConsoleLines() == 1);
 }
 
-void TestCrowdedServerinfo() {
-    // Four keys of 115 characters, "\kN\" and the value.
-    constexpr std::size_t kUsedBytes = 460;
-    constexpr std::size_t kValueBytes = 111;
-    serverInfo[0] = '\0';
-    for (const char* key : {"k0", "k1", "k2", "k3"}) {
-        SetInfo(key, std::string(kValueBytes, 'x'));
+void TestWrongSetting() {
+    // A malformed name, one that clients block, and a list that is too long.
+    std::string tooLong = "f0:1";
+    for (int index = 1; index < 100; ++index) {
+        tooLong += ",f" + std::to_string(index) + ":1";
     }
-    const std::string others = serverInfo;
-    assert(others.size() == kUsedBytes);
-    StartMap(others.c_str(), "pbr:2");
-    SV_PublishCsePolicy();
-    assert(serverInfo == others + "\\cse\\1");
-    assert(ConsoleLines() == 1 && console.find("sv_cse_features") != std::string::npos);
-
-    // Not even "1" fits into the 471 characters.
-    const std::string more = others + "\\a\\234";
-    StartMap(more.c_str(), "pbr:2");
-    SV_PublishCsePolicy();
-    assert(serverInfo == more && ConsoleLines() == 1);
-}
-
-void TestInvalidSetting() {
-    // A malformed name, and one that clients block.
-    for (const char* bad : {"PBR:1", "tickrate:1"}) {
-        StartMap("", bad);
-        SV_PublishCsePolicy();
-        assert(PublishedPolicy() == "1");
+    for (const std::string& bad : {std::string("PBR:1"), std::string("tickrate:1"), tooLong}) {
+        StartMap("", bad.c_str());
+        SV_DecideCsePolicy();
+        assert(Policy() == "cse_features \"1\"\n");
         assert(ConsoleLines() == 1 && console.find("sv_cse_features") != std::string::npos);
-        assert(console.find("\"example_fog:1,example_sky:2\"") != std::string::npos);
+        assert((console.find("\"example_fog:1,example_sky:2\"") == std::string::npos) == (bad == tooLong));
     }
 }
 }
@@ -177,12 +163,10 @@ void Con_Printf(const char* format, ...) {
 
 int main() {
     TestRegistration();
-    TestPublish();
+    TestPolicy();
     TestEmptySetting();
-    TestModuleDecides();
     TestFixedUntilNextMap();
-    TestClearRemovesOnlyThePolicy();
-    TestCrowdedServerinfo();
-    TestInvalidSetting();
+    TestNoRoomForHltv();
+    TestWrongSetting();
     return 0;
 }

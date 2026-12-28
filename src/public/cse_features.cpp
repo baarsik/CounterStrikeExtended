@@ -1,7 +1,6 @@
 #include "cse_features.h"
 
 #include <algorithm>
-#include <cstring>
 #include <iterator>
 #include <utility>
 
@@ -116,8 +115,26 @@ bool ParseSetting(std::string_view setting, Policy& policy) {
     return true;
 }
 
-bool Fits(std::size_t valueBytes, std::size_t usedBytes, std::size_t limit) {
-    return usedBytes <= limit && InfoPairBytes(kPolicyKey, valueBytes) <= limit - usedBytes;
+std::string Command(std::string_view name, std::string_view argument) {
+    return std::string(name).append(" \"").append(argument).append("\"\n");
+}
+
+// Copies serverinfo without the policy key. Longer keys such as "cse_other" stay.
+std::string WithoutPolicy(std::string_view info) {
+    std::string others;
+    while (!info.empty()) {
+        // Only the first pair can stand without its separator.
+        const std::size_t keyStart = info.front() == kInfoSeparator ? 1 : 0;
+        const std::size_t keyEnd = info.find(kInfoSeparator, keyStart);
+        const std::size_t nextKey =
+            keyEnd == std::string_view::npos ? keyEnd : info.find(kInfoSeparator, keyEnd + 1);
+        const std::size_t pairEnd = std::min(nextKey, info.size());
+        if (info.substr(0, keyEnd).substr(keyStart) != kPolicyKey) {
+            others += info.substr(0, pairEnd);
+        }
+        info.remove_prefix(pairEnd);
+    }
+    return others;
 }
 } // namespace
 
@@ -140,53 +157,43 @@ bool ParsePolicy(std::string_view value, Policy& policy) {
     return true;
 }
 
-PolicyResult MakePolicy(std::string_view setting, std::size_t usedBytes, std::size_t limit, std::string& value) {
-    value.clear();
+PolicyResult MakePolicy(std::string_view setting, std::string& policy) {
+    policy.clear();
     setting = TrimSpaces(setting);
     if (setting.empty()) {
         return PolicyResult::Unset;
     }
 
-    Policy policy;
-    const bool valid = ParseSetting(setting, policy);
     const std::string nothing = std::to_string(kLevel);
-    std::string full = nothing;
-    if (valid) {
-        for (const Offer& offer : policy.offers) {
-            full += kEntrySeparator + offer.name + kVersionSeparator + std::to_string(offer.version);
-        }
-        if (full.size() <= kMaxPolicyBytes && Fits(full.size(), usedBytes, limit)) {
-            value = std::move(full);
-            return PolicyResult::Published;
-        }
+    Policy parsed;
+    if (!ParseSetting(setting, parsed)) {
+        policy = nothing;
+        return PolicyResult::Invalid;
     }
-
-    // Never part of a list: publish that the server is extended and allows nothing.
-    if (Fits(nothing.size(), usedBytes, limit)) {
-        value = nothing;
+    policy = nothing;
+    for (const Offer& offer : parsed.offers) {
+        policy += kEntrySeparator + offer.name + kVersionSeparator + std::to_string(offer.version);
     }
-    return valid ? PolicyResult::NoRoom : PolicyResult::Invalid;
+    if (policy.size() > kMaxPolicyBytes) {
+        // Never part of a list.
+        policy = nothing;
+        return PolicyResult::TooLong;
+    }
+    return PolicyResult::Valid;
 }
 
-void RemovePolicyKey(char* info) {
-    char* pair = info;
-    while (*pair != '\0') {
-        // Only the first pair can stand without its separator.
-        const char* key = *pair == kInfoSeparator ? pair + 1 : pair;
-        const char* keyEnd = std::strchr(key, kInfoSeparator);
-        if (keyEnd == nullptr) {
-            return;
-        }
-        const char* value = keyEnd + 1;
-        const std::size_t pairBytes = static_cast<std::size_t>(value - pair) + std::strcspn(value, "\\");
-        char* next = pair + pairBytes;
-        if (std::string_view(key, static_cast<std::size_t>(keyEnd - key)) == kPolicyKey) {
-            // The next pair moves here, and may be the same key again.
-            std::memmove(pair, next, std::strlen(next) + 1);
-        } else {
-            pair = next;
-        }
+std::string PolicyCommand(std::string_view policy) {
+    return Command(kPolicyCommand, policy);
+}
+
+std::string HltvServerinfoCommand(std::string_view serverinfo, std::string_view policy) {
+    std::string info = WithoutPolicy(serverinfo);
+    if (policy.size() > kMaxHltvPolicyBytes ||
+        info.size() + InfoPairBytes(kPolicyKey, policy.size()) > kMaxHltvServerinfoBytes) {
+        return {};
     }
+    info.append(1, kInfoSeparator).append(kPolicyKey).append(1, kInfoSeparator).append(policy);
+    return Command("fullserverinfo", info);
 }
 
 int OfferedVersion(const Policy& policy, std::string_view name) {

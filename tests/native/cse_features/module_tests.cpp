@@ -1,9 +1,10 @@
-// Checks who decides the policy in the csextended module, and its three plugin functions. Runs the production
-// features.cpp and info string functions.
+// Checks who decides the policy in the csextended module, what players and HLTV are sent, and the plugin functions.
+// Runs the production features.cpp and info string functions, with a stand-in for ReHLDS.
 #include "feature_hooks.h"
 
 #include "conprint.h"
 #include "info.h"
+#include "rehlds/rehlds.h"
 
 #include <cassert>
 #include <cstddef>
@@ -24,9 +25,11 @@ std::string text;    // The text argument of the current call.
 std::string logged;
 int pluginErrors;
 bool worldLoaded = true;
-bool engineAcceptsKeys = true;
+JoinCommand joinCommand;
+std::string sent[kMaxPlayers + 1]; // Commands that the module has queued for each player.
 
 char* const serverInfo = infos[0];
+constexpr char kServerinfo[] = "\\*gamedir\\cstrike";
 
 // As the engine does for the last player, whose entity has no game data before the player has entered.
 edict_t* EntityOfIndex(int index) {
@@ -42,10 +45,13 @@ char* KeyValue(char* info, const char* key) {
     return const_cast<char*>(Info_ValueForKey(info, key));
 }
 
-void SetKeyValue(char* info, const char* key, const char* value) {
-    if (engineAcceptsKeys) {
-        Info_SetValueForKey(info, key, value, kInfoBytes);
-    }
+void ClientCommand(edict_t* entity, char* format, const char* command) {
+    assert(std::string(format) == "%s");
+    sent[entity - entities] += command;
+}
+
+int IndexOfEntity(const edict_t* entity) {
+    return static_cast<int>(entity - entities);
 }
 
 void RegisterVariable(cvar_t* variable) {
@@ -82,8 +88,14 @@ int Level(int player) {
     return Call("cse_client_level", player);
 }
 
-std::string Published() {
-    return Info_ValueForKey(serverInfo, "cse");
+// What a client of ours is sent when it joins.
+std::string Policy() {
+    std::strcpy(infos[1], "\\name\\ours\\*cse\\1");
+    return joinCommand(1);
+}
+
+std::string PolicyCommandFor(const std::string& policy) {
+    return "cse_features \"" + policy + "\"\n";
 }
 
 // Ends the last map. Plugins can then set their list for the next one, as in plugin_precache.
@@ -96,36 +108,48 @@ void EndMap(const char* nextSetting) {
 
 void StartMap() {
     FeaturesServerActivate();
-    assert(Published().empty());
     FeaturesStartFrame();
 }
 
 void TestFirstMap() {
-    // A key from before the module was loaded.
-    std::strcpy(serverInfo, "\\cse_x\\5\\cse\\1,old:1\\hostname\\cse");
-    setting = "";
+    std::strcpy(serverInfo, kServerinfo);
     FeaturesAttach();
+    assert(joinCommand != nullptr);
     StartMap();
-    assert(std::string(serverInfo) == "\\cse_x\\5\\hostname\\cse" && logged.empty());
+    assert(Policy().empty() && !Allowed("fog") && logged.empty());
 }
 
 void TestPluginBeforeSetting() {
     EndMap("sky:3");
     assert(SetFeatures("fog:1, sky:2"));
     StartMap();
-    assert(Published() == "1,fog:1,sky:2" && Allowed("fog") && Allowed("sky") && !Allowed("fo"));
-    assert(std::string(Info_ValueForKey(serverInfo, "cse_x")) == "5");
+    assert(Policy() == PolicyCommandFor("1,fog:1,sky:2") && Allowed("fog") && Allowed("sky") && !Allowed("fo"));
 
     // The next map without a list from a plugin.
     EndMap("sky:3");
-    assert(Published().empty());
+    assert(!Allowed("fog"));
     StartMap();
-    assert(Published() == "1,sky:3" && !Allowed("fog"));
+    assert(Policy() == PolicyCommandFor("1,sky:3") && !Allowed("fog"));
 
     EndMap("sky:3");
     assert(SetFeatures("none"));
     StartMap();
-    assert(Published() == "1" && logged.empty());
+    assert(Policy() == PolicyCommandFor("1") && logged.empty());
+}
+
+void TestOnlyOurClients() {
+    EndMap("fog:1");
+    StartMap();
+    for (const char* other : {"", "\\name\\stock", "\\*cse\\0", "\\*cseforms\\2"}) {
+        std::strcpy(infos[2], other);
+        assert(joinCommand(2).empty());
+    }
+    // The last player, and a slot whose last player was a bot.
+    std::strcpy(infos[kMaxPlayers], "\\*cse\\1");
+    entities[kMaxPlayers].v.flags = FL_FAKECLIENT;
+    assert(joinCommand(kMaxPlayers) == PolicyCommandFor("1,fog:1"));
+    entities[kMaxPlayers].v.flags = 0;
+    assert(std::string(serverInfo) == kServerinfo);
 }
 
 void TestFixedUntilNextMap() {
@@ -134,19 +158,25 @@ void TestFixedUntilNextMap() {
     assert(!SetFeatures("fog:1") && pluginErrors == 0);
     setting = "fog:1";
     FeaturesStartFrame();
-    assert(Published() == "1,sky:3");
+    assert(Policy() == PolicyCommandFor("1,sky:3"));
 
     // The refused list is not kept for the next map.
     EndMap("");
     StartMap();
-    assert(Published().empty());
+    assert(Policy().empty());
+}
+
+void TestPlayerBeforeFirstFrame() {
+    EndMap("sky:3");
+    FeaturesServerActivate();
+    assert(Policy() == PolicyCommandFor("1,sky:3") && !SetFeatures("fog:1"));
 }
 
 void TestListTakenBack() {
     EndMap("sky:3");
     assert(SetFeatures("fog:1") && SetFeatures(""));
     StartMap();
-    assert(Published() == "1,sky:3");
+    assert(Policy() == PolicyCommandFor("1,sky:3"));
 }
 
 void TestWrongList() {
@@ -154,83 +184,91 @@ void TestWrongList() {
     assert(SetFeatures("fog:1"));
     assert(!SetFeatures("fog") && pluginErrors == 1);
     std::string tooLong = "f0:1";
-    for (int index = 1; index < 30; ++index) {
+    for (int index = 1; index < 100; ++index) {
         tooLong += ",f" + std::to_string(index) + ":1";
     }
     assert(!SetFeatures(tooLong.c_str()) && pluginErrors == 2);
     assert(!SetFeatures("tickrate:1") && pluginErrors == 3); // Clients block this name.
     StartMap();
-    assert(Published() == "1,fog:1" && logged.empty());
-}
+    assert(Policy() == PolicyCommandFor("1,fog:1") && logged.empty());
 
-void TestLongestList() {
-    // "\cse\1," and this list are 92 characters, the most that the module writes.
-    const std::string longest = "a23456789012341:1,a23456789012342:1,a23456789012343:1,a23456789012344:1,a2345678901:1";
-    const std::string before = serverInfo;
-    EndMap("");
-    serverInfo[0] = '\0';
-    assert(!SetFeatures((longest + "0").c_str()) && pluginErrors == 1);
-    assert(SetFeatures(longest.c_str()));
+    EndMap(tooLong.c_str());
     StartMap();
-    assert(serverInfo == "\\cse\\1," + longest && std::strlen(serverInfo) == 92 && logged.empty());
-    std::strcpy(serverInfo, before.c_str());
-}
-
-void TestNoChoice() {
-    EndMap("");
-    StartMap();
-    assert(Published().empty() && !Allowed("fog") && logged.empty());
-    // Our server decides later.
-    SetKeyValue(serverInfo, "cse", "1,fog:1");
-    FeaturesStartFrame();
-    assert(Allowed("fog"));
+    assert(Policy() == PolicyCommandFor("1") && logged.find("too long") != std::string::npos);
 }
 
 void TestWrongSetting() {
     EndMap("fog"); // What the console keeps of fog:1 without quotes.
     StartMap();
-    assert(Published() == "1" && logged.find("quotes") != std::string::npos);
+    assert(Policy() == PolicyCommandFor("1") && logged.find("quotes") != std::string::npos);
 }
 
-void TestCrowdedServerinfo() {
-    const std::string before = serverInfo;
-    // The module fills serverinfo up to 92 characters. "\cse\1,fog:1" is 12 of them, "\cse\1" is 6.
-    const struct {
-        std::size_t otherBytes;
-        const char* added;
-        bool complete;
-    } cases[] = {{80, "\\cse\\1,fog:1", true}, {81, "\\cse\\1", false}, {86, "\\cse\\1", false}, {87, "", false},
-                 {200, "", false}};
-    for (const auto& crowded : cases) {
-        const std::string firstKey = "\\a\\" + std::string(50, 'x') + "\\b\\";
-        const std::string others = firstKey + std::string(crowded.otherBytes - firstKey.size(), 'x');
-        EndMap("fog:1");
-        std::strcpy(serverInfo, others.c_str());
-        StartMap();
-        assert(serverInfo == others + crowded.added);
-        assert(crowded.complete ? logged.empty() : logged.find("does not fit") != std::string::npos);
-    }
-    std::strcpy(serverInfo, before.c_str());
+std::string HltvServerinfo(const char* policy) {
+    return std::string("fullserverinfo \"") + serverInfo + "\\cse\\" + policy + "\"\n";
 }
 
-void TestRefusedByEngine() {
+// Returns what the module has queued for a player since the last call.
+std::string TakeSent(int player) {
+    std::string commands;
+    commands.swap(sent[player]);
+    return commands;
+}
+
+void TestHltv() {
     EndMap("fog:1");
-    engineAcceptsKeys = false;
     StartMap();
-    assert(Published().empty() && !Allowed("fog") && logged.find("did not accept") != std::string::npos);
-    engineAcceptsKeys = true;
+    edict_t* proxy = &entities[2];
+    proxy->v.flags = FL_PROXY;
+    entities[1].v.flags = 0;
+    FeaturesClientEnter(&entities[1]);
+    FeaturesClientEnter(proxy);
+    assert(TakeSent(2).empty()); // The engine would drop it.
+    FeaturesStartFrame();
+    assert(TakeSent(2) == HltvServerinfo("1,fog:1"));
+    FeaturesStartFrame();
+    assert(TakeSent(2).empty());
+
+    // The engine has sent its own serverinfo again.
+    std::strcpy(serverInfo, "\\*gamedir\\cstrike\\a\\2");
+    FeaturesStartFrame();
+    assert(TakeSent(2) == HltvServerinfo("1,fog:1"));
+
+    // No room, reported once a map.
+    std::strcpy(serverInfo, ("\\a\\" + std::string(210, 'x')).c_str());
+    FeaturesStartFrame();
+    std::strcat(serverInfo, "x");
+    FeaturesStartFrame();
+    assert(TakeSent(2).empty() && logged.find("HLTV") == logged.rfind("HLTV") &&
+           logged.find("HLTV") != std::string::npos);
+
+    // After it has left, a player can take the slot.
+    FeaturesClientLeave(proxy);
+    std::strcpy(serverInfo, kServerinfo);
+    FeaturesStartFrame();
+    proxy->v.flags = 0;
+    FeaturesClientEnter(proxy);
+    FeaturesStartFrame();
+    assert(TakeSent(1).empty() && TakeSent(2).empty());
+
+    // The next map, on which the proxy has not entered yet, and one without a policy.
+    proxy->v.flags = FL_PROXY;
+    FeaturesClientEnter(proxy);
+    EndMap("");
+    StartMap();
+    FeaturesStartFrame();
+    FeaturesClientEnter(proxy);
+    FeaturesStartFrame();
+    assert(TakeSent(2).empty());
+    proxy->v.flags = 0;
 }
 
 void TestUnload() {
-    EndMap("fog:1");
-    StartMap();
-    assert(Published() == "1,fog:1");
-    FeaturesDetach();
-    assert(Published().empty() && std::string(Info_ValueForKey(serverInfo, "cse_x")) == "5");
-    // A server that is shutting down has no entities, and so no serverinfo for the module.
+    // A server that is shutting down has no entities.
     worldLoaded = false;
-    FeaturesDetach();
+    assert(joinCommand(1).empty() && Level(1) == 0);
     worldLoaded = true;
+    FeaturesDetach();
+    assert(joinCommand == nullptr);
 }
 
 void TestClientLevel() {
@@ -248,7 +286,8 @@ void TestClientLevel() {
 }
 }
 
-EngineFunctions g_engfuncs = {EntityOfIndex, InfoBuffer, KeyValue, SetKeyValue, RegisterVariable, VariableString};
+EngineFunctions g_engfuncs = {EntityOfIndex, IndexOfEntity,    InfoBuffer,    KeyValue,
+                              ClientCommand, RegisterVariable, VariableString};
 Globals* gpGlobals = &globals;
 
 int MF_AddNatives(const AMX_NATIVE_INFO* list) {
@@ -269,6 +308,14 @@ void MF_LogError(AMX*, int, const char*, ...) {
     ++pluginErrors;
 }
 
+void RehldsSendOnJoin(JoinCommand command) {
+    joinCommand = command;
+}
+
+void RehldsStopSending() {
+    joinCommand = nullptr;
+}
+
 void Con_Printf(const char*, ...) {
     assert(false); // The info strings report a pair that they refuse.
 }
@@ -276,15 +323,14 @@ void Con_Printf(const char*, ...) {
 int main() {
     TestFirstMap();
     TestPluginBeforeSetting();
+    TestOnlyOurClients();
     TestFixedUntilNextMap();
+    TestPlayerBeforeFirstFrame();
     TestListTakenBack();
     TestWrongList();
-    TestNoChoice();
     TestWrongSetting();
-    TestLongestList();
-    TestCrowdedServerinfo();
-    TestRefusedByEngine();
-    TestUnload();
+    TestHltv();
     TestClientLevel();
+    TestUnload();
     return 0;
 }

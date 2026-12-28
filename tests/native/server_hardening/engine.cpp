@@ -97,6 +97,7 @@ int connects;
 int disconnects;
 int customizations;
 int infoChanges;
+std::string hltvServerinfo;
 int newCommands;
 int leaf;
 int updates;
@@ -427,6 +428,10 @@ char* COM_FileExtension( const char* ) { return const_cast<char*>( "res" ); }
 unsigned int FS_FileSize( const char* ) { return 0; }
 int Draw_DecalSize( int ) { return 0; }
 void Cvar_DirectSet( cvar_t*, const char* ) {}
+std::string SV_CseHltvServerinfoCommand()
+{
+    return fixture::hltvServerinfo;
+}
 void Mem_Free( void* memory ) { std::free( memory ); }
 void Z_Free( void* memory ) { std::free( memory ); }
 void* Z_Malloc( int bytes ) { return std::calloc( 1, bytes ); }

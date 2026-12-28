@@ -56,6 +56,7 @@ extern int connects;
 extern int disconnects;
 extern int customizations;
 extern int infoChanges;
+extern std::string hltvServerinfo; // What the policy adds for proxies.
 extern int newCommands;
 extern int leaf;
 extern int updates;

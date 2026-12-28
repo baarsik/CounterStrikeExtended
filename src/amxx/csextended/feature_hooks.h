@@ -6,11 +6,16 @@
 // Feature handlers that module.cpp dispatches to. Handlers registered through moduleconfig.h set the Metamod
 // result themselves; the dispatchers keep the result of the last handler that sets one.
 
+// Registers everything the module offers. attach.cpp calls it once the server is known to be ReHLDS.
+void CseAttach();
+
 void FeaturesAttach();
 void FeaturesDetach();
 void FeaturesServerActivate();
 void FeaturesServerDeactivate();
 void FeaturesStartFrame();
+void FeaturesClientEnter(edict_t* entity);
+void FeaturesClientLeave(edict_t* entity);
 
 void StatsAttach();
 void StatsServerActivate();

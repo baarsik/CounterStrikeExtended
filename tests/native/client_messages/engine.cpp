@@ -66,6 +66,7 @@ int movePlayer;
 int moveHull;
 bool serverActive;
 std::vector<std::string> serverinfos;
+std::vector<std::string> policies;
 int allowAllCalls;
 std::vector<std::string> serverCommands;
 }
@@ -435,6 +436,10 @@ void COM_HexConvert( const char*, int, byte* ) {}
 void HPAK_AddLump( qboolean, const char*, resource_t*, void*, FileHandle_t ) {}
 qboolean Host_IsServerActive() {
     return fixture::serverActive;
+}
+
+void CL_SetCsePolicy( const char* text ) {
+    fixture::policies.emplace_back( text );
 }
 
 void CL_SetCseServerinfo( const char* info ) {

@@ -41,10 +41,10 @@ the bar shows, how server overrides resolve each side, clock formatting and the
 bomb clock's sources. `server_hud` checks the `CseHud` message encoding and the
 AMXX module's per-player HUD state, batching and bomb handling.
 
-`cse_features` checks the feature policy: the format of the `cse` serverinfo key and of an owner's setting, the
-room it may take, the version choice and the client marker. It also runs the parts of the engine and of the AMXX
-module that publish it; `amxx/amxxmodule.h` stands in for the AMXX SDK. `tests/fuzz/cse_policy` searches the two
-parsers and the removal of the key.
+`cse_features` checks the feature policy: the format of an owner's setting and of the commands that carry it to players
+and to HLTV, the version choice and the client marker. It also runs the parts of the engine and of the AMXX module that
+send it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. `tests/fuzz/cse_policy` searches
+the two parsers and the HLTV command.
 
 For a pure component, from the repository root:
 

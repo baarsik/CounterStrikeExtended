@@ -28,9 +28,11 @@ struct edict_t {
 
 struct EngineFunctions {
     edict_t* (*pfnPEntityOfEntIndex)(int index);
+    int (*pfnIndexOfEdict)(const edict_t* entity);
     char* (*pfnGetInfoKeyBuffer)(edict_t* entity);
     char* (*pfnInfoKeyValue)(char* info, const char* key);
-    void (*pfnSetKeyValue)(char* info, const char* key, const char* value);
+    // Variadic in the SDK; features.cpp uses this form only.
+    void (*pfnClientCommand)(edict_t* entity, char* format, const char* command);
     void (*pfnCVarRegister)(cvar_t* variable);
     const char* (*pfnCVarGetString)(const char* name);
 };
@@ -44,6 +46,10 @@ extern Globals* gpGlobals;
 
 inline edict_t* INDEXENT(int index) {
     return g_engfuncs.pfnPEntityOfEntIndex(index);
+}
+
+inline int ENTINDEX(edict_t* entity) {
+    return g_engfuncs.pfnIndexOfEdict(entity);
 }
 
 int MF_AddNatives(const AMX_NATIVE_INFO* natives);

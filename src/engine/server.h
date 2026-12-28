@@ -278,6 +278,8 @@ delta_s*		SV_LookupDelta( char* name );
 
 void			SV_Multicast( edict_t* entity, vec_t* origin, int destination, qboolean reliable );
 void			SV_BroadcastCommand( const char* format, ... );
+// Sends the current serverinfo to everyone.
+void			SV_BroadcastServerinfo();
 void			SV_BroadcastPrintf( const char* format, ... );
 void			SV_SendUserReg( sizebuf_t* buffer );
 void			SV_StartParticle( const float* origin, const float* direction, int color, int count );

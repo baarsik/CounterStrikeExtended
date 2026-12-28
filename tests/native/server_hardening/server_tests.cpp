@@ -14,6 +14,7 @@ void SV_CreateResourceList();
 void SV_CreateGenericResources();
 void SV_RequestMissingResourcesFromClients();
 void SV_BroadcastCommand( const char* format, ... );
+void SV_BroadcastServerinfo();
 void SV_Serverinfo_f();
 void SV_SendClientMessages();
 void SV_FullClientUpdate( client_t* client, sizebuf_t* sb );
@@ -742,6 +743,41 @@ void TestBroadcastCommand()
     SV_BroadcastCommand( "%s", std::string( 5000, 'c' ).c_str() );
 }
 
+// The commands in a client's reliable buffer.
+std::vector<std::string> QueuedCommands( const client_t& client )
+{
+    std::vector<std::string> commands;
+    const char* text = reinterpret_cast<const char*>( client.netchan.message_buf );
+    const char* const end = text + client.netchan.message.cursize;
+    while ( text < end ) {
+        Require( *text == svc_stufftext, "an unexpected message" );
+        commands.emplace_back( text + 1 );
+        text += commands.back().size() + 2;
+    }
+    return commands;
+}
+
+void TestBroadcastServerinfo()
+{
+    clients[1].proxy = 1;
+    Q_strncpy( serverinfo, "\\a\\1", SERVERINFO_BUFFER_SIZE );
+    SV_BroadcastServerinfo();
+    const std::string plain = "fullserverinfo \"\\a\\1\"\n";
+    Require( QueuedCommands( clients[0] ) == std::vector<std::string>{ plain }, "a player got something else" );
+    Require( QueuedCommands( clients[1] ) == std::vector<std::string>{ plain }, "a proxy without a policy" );
+
+    fixture::hltvServerinfo = "fullserverinfo \"\\a\\1\\cse\\1\"\n";
+    SV_BroadcastServerinfo();
+    Require( QueuedCommands( clients[0] ) == std::vector<std::string>{ plain, plain }, "a player got the policy" );
+    Require( QueuedCommands( clients[1] ) == std::vector<std::string>{ plain, fixture::hltvServerinfo },
+        "the proxy needs the policy, and only one serverinfo" );
+
+    clients[1].active = clients[1].spawned = clients[1].connected = 0;
+    const int bytes = clients[1].netchan.message.cursize;
+    SV_BroadcastServerinfo();
+    Require( clients[1].netchan.message.cursize == bytes, "an empty slot got a command" );
+}
+
 void TestFilter()
 {
     ipfilter_t filter = {};
@@ -1130,7 +1166,8 @@ int main( int argumentCount, char** arguments )
         { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "player-hash", TestPlayerHash },
         { "names", TestNames },
         { "resource-lists", TestResourceLists }, { "generic-resources", TestGenericResources },
-        { "broadcast-command", TestBroadcastCommand }, { "filter", TestFilter },
+        { "broadcast-command", TestBroadcastCommand },
+        { "broadcast-serverinfo", TestBroadcastServerinfo }, { "filter", TestFilter },
         { "reliable-datagram", TestReliableDatagram }, { "user-messages", TestUserMessages },
         { "light-styles", TestLightStyles }, { "bot-queries", TestBotQueries }, { "multicast", TestMulticast },
         { "pause", TestPause }, { "status", TestStatus }, { "server-say", TestServerSay }, { "empty-hull", TestEmptyHull },

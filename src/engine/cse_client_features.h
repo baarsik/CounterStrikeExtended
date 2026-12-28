@@ -10,10 +10,15 @@ void CL_InitCseFeatures();
 // For a new connection or map: nothing is decided, so no feature is in use.
 void CL_ResetCseFeatures();
 
-// Single-player has no server to ask. Decides like CL_SetCseServerinfo.
+// The first of the next three calls after a reset decides for the whole map. Later calls do nothing.
+
+// Single-player has no server to ask.
 void CL_AllowAllCseFeatures();
 
-// The first call after a reset decides for the whole map. Later calls do nothing.
+// The policy that a server sends to this client before serverinfo.
+void CL_SetCsePolicy(const char* text);
+
+// The complete serverinfo. It contains a policy only through HLTV. Otherwise the server has none.
 void CL_SetCseServerinfo(const char* info);
 
 // The version in use, or 0 when the feature is not allowed or nothing is decided yet.

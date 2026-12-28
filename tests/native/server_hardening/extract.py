@@ -29,7 +29,7 @@ GROUPS = [
         'SV_Rcon', 'SV_AddResource', 'SV_CreateResourceList', 'SV_CreateGenericResources', 'SV_RejectConnection',
         'SV_ReplaceUnsafeNameCharacters?', 'SV_FinishTruncatedName?', 'SV_CheckForDuplicateNames',
         'SV_CheckUserInfo', 'SV_ExtractFromUserinfo', 'SV_RandomChallenge?', 'SVC_GetChallenge',
-        'SV_BroadcastCommand', 'SV_Serverinfo_f', 'SV_ReleaseRefusedClient?', 'SV_ConnectClient', 'StringToFilter']),
+        'SV_BroadcastCommand', 'SV_BroadcastServerinfo?', 'SV_Serverinfo_f', 'SV_ReleaseRefusedClient?', 'SV_ConnectClient', 'StringToFilter']),
     ('sv_user.cpp', ['SV_ParseVoiceData', 'SV_ExecuteClientMessage', 'SV_EstablishTimeBase', 'SV_LimitDroppedCommands?',
                     'SV_ParseMove']),
     ('host_cmd.cpp', ['Host_BroadcastPauseState?', 'Host_TogglePause_f', 'Host_Status_Printf', 'Host_Status_f',
