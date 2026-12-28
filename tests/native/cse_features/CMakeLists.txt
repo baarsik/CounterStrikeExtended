@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.25)
+cmake_policy(SET CMP0091 NEW)
+project(CseFeatureTests LANGUAGES CXX)
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(CSE_SRC "${CSE_ROOT}/src")
+option(CSE_FEATURES_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)
+
+enable_testing()
+function(features_test name)
+    add_executable(${name} "${name}_tests.cpp" ${ARGN})
+    target_compile_features(${name} PRIVATE cxx_std_17)
+    target_include_directories(${name} PRIVATE "${CSE_SRC}/public")
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /W4 /WX /UNDEBUG)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        if(CSE_FEATURES_SANITIZERS)
+            target_compile_options(${name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${name} PRIVATE -fsanitize=address,undefined)
+        endif()
+    endif()
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+features_test(policy "${CSE_SRC}/public/cse_features.cpp" "${CSE_SRC}/public/cse_feature_table.cpp")
+
+# The engine sides, with the production info strings.
+function(engine_features_test name)
+    features_test(${name} info_strings.cpp "${CSE_SRC}/engine/info.cpp" "${CSE_SRC}/public/cse_features.cpp" ${ARGN})
+    target_include_directories(${name} SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/pm_shared"
+        "${CSE_SRC}/cl_dll" "${CSE_SRC}/utils/vgui/include" "${CSE_SRC}/external/SDL3/include")
+    if(MSVC)
+        target_compile_definitions(${name} PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_definitions(${name} PRIVATE POSIX $<$<PLATFORM_ID:Darwin>:OSX>)
+        target_compile_options(${name} PRIVATE -include "${CSE_SRC}/public/cse_posix_crt.h")
+    endif()
+endfunction()
+
+engine_features_test(server "${CSE_SRC}/engine/cse_server_policy.cpp")
+engine_features_test(client "${CSE_SRC}/engine/cse_client_features.cpp")
+
+# The AMXX module's side, with a stand-in for the AMXX SDK.
+engine_features_test(module "${CSE_SRC}/amxx/csextended/features/features.cpp")
+target_include_directories(module PRIVATE amxx "${CSE_SRC}/amxx/csextended")

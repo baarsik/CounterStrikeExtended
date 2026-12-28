@@ -41,6 +41,7 @@
 #include "modinfo.h"
 #include "enginecallbacks.h"
 #include "sv_enttools.h"
+#include "cse_server_policy.h"
 #include "vgui_intwrap2.h"
 #include "steam_api.h"
 #include "../common/in_buttons.h"
@@ -982,7 +983,7 @@ void SV_Serverinfo_f()
 		return;
 	}
 
-	Info_SetValueForKey( Info_Serverinfo(), Cmd_Argv( 1 ), Cmd_Argv( 2 ), MAX_SERVERINFO_STRING );
+	Info_SetValueForKey( Info_Serverinfo(), Cmd_Argv( 1 ), Cmd_Argv( 2 ), SERVERINFO_BUFFER_SIZE );
 
 	// if this is a cvar, change it too
 	var = Cvar_FindVar( Cmd_Argv( 1 ) );
@@ -1677,6 +1678,7 @@ void SV_Init()
 	Cvar_RegisterVariable( &ui_cmd_on_connect );
 	Cvar_RegisterVariable( &_sv_override_scientist_mdl );
 	SV_EntTools_Init();
+    SV_InitCsePolicy();
 
 	for ( i = 0; i < MAX_MODELS; i++ )
 		_snprintf( localmodels[i], sizeof( localmodels[i] ), "*%i", i );
@@ -2288,6 +2290,9 @@ void SV_New_f()
 	SZ_Clear( &host_client->netchan.message );
 	SZ_Clear( &host_client->datagram );
 	Netchan_Clear( &host_client->netchan );
+    if (svs.maxclients > 1) {
+        SV_PublishCsePolicy();
+    }
 	SV_SendServerinfo( &message, host_client );
 	if ( sv_gpUserMsgs )
 	{
@@ -5288,6 +5293,7 @@ int SV_SpawnServer( qboolean, char* mapName, char* startspot )
 	SV_UPDATE_MASK = SV_UPDATE_BACKUP - 1;
 	SV_AllocClientFrames();
 	Q_memset( &sv, 0, sizeof( sv ) );
+    SV_ClearCsePolicy();
 	Q_strncpy( sv.oldname, oldname, sizeof( sv.oldname ) - 1 );
 	sv.oldname[sizeof( sv.oldname ) - 1] = '\0';
 	Q_strncpy( sv.name, mapName, sizeof( sv.name ) - 1 );

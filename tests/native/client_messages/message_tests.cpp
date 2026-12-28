@@ -1,4 +1,5 @@
 #include "fixture.h"
+#include "cse_features.h"
 
 #include "messages.inc"
 #include "client.inc"
@@ -469,42 +470,110 @@ void LightStyle() {
     CL_Parse_LightStyle();
 }
 
-void ServerInfo() {
-    Connect();
-    const auto receive = []( int maxClients, int playerNumber ) {
-        Begin();
-        MSG_EndBitWriting( &outgoing );
-        outgoing.cursize = 0;
-        MSG_WriteLong( &outgoing, PROTOCOL_VERSION );
-        MSG_WriteLong( &outgoing, 1 );
-        MSG_WriteLong( &outgoing, 0 );
-        const byte digest[sizeof( cl.clientdllmd5 )] = {};
-        MSG_WriteBuf( &outgoing, sizeof( digest ), digest );
-        MSG_WriteByte( &outgoing, maxClients );
-        MSG_WriteByte( &outgoing, playerNumber );
-        MSG_WriteByte( &outgoing, 0 );
-        for ( const char* text : { "cstrike", "host", "maps/de_dust2.bsp", "" } ) {
-            MSG_WriteString( &outgoing, text );
-        }
-        MSG_WriteByte( &outgoing, 0 );
-        Receive( output, outgoing.cursize );
-        CL_ParseServerInfo();
-    };
+void ReceiveServerInfo( int maxClients, int playerNumber ) {
     static byte replies[256];
     cls.netchan.message.data = replies;
     cls.netchan.message.maxsize = sizeof( replies );
     cls.netchan.message.buffername = "replies";
-    receive( MAX_CLIENTS, MAX_CLIENTS - 1 );
+    Begin();
+    MSG_EndBitWriting( &outgoing );
+    outgoing.cursize = 0;
+    MSG_WriteLong( &outgoing, PROTOCOL_VERSION );
+    MSG_WriteLong( &outgoing, 1 );
+    MSG_WriteLong( &outgoing, 0 );
+    const byte digest[sizeof( cl.clientdllmd5 )] = {};
+    MSG_WriteBuf( &outgoing, sizeof( digest ), digest );
+    MSG_WriteByte( &outgoing, maxClients );
+    MSG_WriteByte( &outgoing, playerNumber );
+    MSG_WriteByte( &outgoing, 0 );
+    for ( const char* text : { "cstrike", "host", "maps/de_dust2.bsp", "" } ) {
+        MSG_WriteString( &outgoing, text );
+    }
+    MSG_WriteByte( &outgoing, 0 );
+    Receive( output, outgoing.cursize );
+    CL_ParseServerInfo();
+}
+
+void ServerInfo() {
+    Connect();
+    ReceiveServerInfo( MAX_CLIENTS, MAX_CLIENTS - 1 );
     Require( cl.maxclients == MAX_CLIENTS && cl.playernum == MAX_CLIENTS - 1, "largest valid values" );
-    receive( 1, 0 );
+    ReceiveServerInfo( 1, 0 );
     Require( cl.maxclients == 1 && cl.playernum == 0, "smallest valid values" );
     for ( const int maxClients : { 0, MAX_CLIENTS + 1, 255 } ) {
-        RequireThrows<fixture::HostEndGame>( [&] { receive( maxClients, 0 ); }, "client limit" );
+        RequireThrows<fixture::HostEndGame>( [&] { ReceiveServerInfo( maxClients, 0 ); }, "client limit" );
         Require( cl.maxclients == 1, "a refused client limit is not kept" );
     }
     for ( const int playerNumber : { MAX_CLIENTS, 255 } ) {
-        RequireThrows<fixture::HostEndGame>( [&] { receive( 1, playerNumber ); }, "player number" );
+        RequireThrows<fixture::HostEndGame>( [&] { ReceiveServerInfo( 1, playerNumber ); }, "player number" );
         Require( cl.playernum == 0, "a refused player number is not kept" );
+    }
+}
+
+// The policy counts from the message on. The queued command runs only after the whole buffer.
+void ServerFeatures() {
+    const std::string info = "\\hostname\\Dust 2, all day\\cse\\1,pbr:2,hdr:1";
+    const std::string command = "fullserverinfo \"" + info + "\"\n";
+    std::string message( 1, static_cast<char>( svc_stufftext ) );
+    message += command;
+    message.push_back( '\0' );
+    message.push_back( static_cast<char>( svc_lightstyle ) );
+    message += "\5abc";
+    message.push_back( '\0' );
+    Receive( message.data(), static_cast<int>( message.size() ) );
+    Require( MSG_ReadByte() == svc_stufftext, "first message" );
+    CL_Parse_StuffText();
+    Require( fixture::serverinfos == std::vector<std::string>{ info }, "the whole serverinfo before the next message" );
+    Require( fixture::serverCommands == std::vector<std::string>{ command }, "the command is still queued" );
+    Require( MSG_ReadByte() == svc_lightstyle, "second message" );
+    CL_Parse_LightStyle();
+    Require( !std::strcmp( cl_lightstyle[5].map, "abc" ), "the next message is read" );
+
+    for ( const char* other : { "fullserverinfo\n", "fullserverinfo \\cse\\1 more\n", "echo \\cse\\1\n" } ) {
+        Receive( other, static_cast<int>( std::strlen( other ) + 1 ) );
+        CL_Parse_StuffText();
+        Require( fixture::serverinfos.size() == 1 && fixture::serverCommands.back() == other, other );
+    }
+
+    // Only single-player has no server to ask.
+    Connect();
+    const struct {
+        int maxClients;
+        bool serverActive;
+        bool demo;
+        int calls;
+    } games[] = { { 1, true, false, 1 }, { 1, false, true, 1 }, { 1, false, false, 0 }, { 2, true, true, 0 } };
+    for ( const auto& game : games ) {
+        fixture::serverActive = game.serverActive;
+        cls.demoplayback = game.demo;
+        ReceiveServerInfo( game.maxClients, 0 );
+        Require( fixture::allowAllCalls == game.calls, "single-player allows everything" );
+    }
+}
+
+// The client drops a whole fullserverinfo with a word that its command filter blocks, and with it every other key.
+// So a server must not publish such a feature name.
+void FeatureNames() {
+    using cse::features::MakePolicy;
+    using cse::features::PolicyResult;
+    constexpr std::size_t ROOM = 255;
+    const auto command = []( const std::string& policy ) {
+        return "fullserverinfo \"\\*gamedir\\cstrike\\cse\\" + policy + "\"\n";
+    };
+    Connect();
+    std::string policy;
+    for ( const char* setting : { "none", "example_fog:1,example_sky:2", "color_fog:1,bloom_fog:255" } ) {
+        Require( MakePolicy( setting, 0, ROOM, policy ) == PolicyResult::Published, setting );
+        Require( ValidStuffText( command( policy ).c_str() ), setting );
+    }
+    Require( !ValidStuffText( command( "1,tickrate:1" ).c_str() ), "the filter finds words inside of names" );
+
+    // Taken from the filter, so a word that is new there must also be refused as a name.
+    const char* const filterWords[] = {
+#include "filter_words.inc"
+    };
+    for ( const char* word : filterWords ) {
+        Require( MakePolicy( std::string( word ) + ":1", 0, ROOM, policy ) == PolicyResult::Invalid, word );
     }
 }
 
@@ -942,7 +1011,8 @@ int main( int argc, char** argv ) {
         { "missing-descriptions", MissingDescriptions }, { "usercmd-description", UsercmdDescription },
         { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "kept-text", KeptText },
         { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
-        { "light-style", LightStyle }, { "server-info", ServerInfo }, { "extra-info", ExtraInfo },
+        { "light-style", LightStyle }, { "server-info", ServerInfo },
+        { "server-features", ServerFeatures }, { "feature-names", FeatureNames }, { "extra-info", ExtraInfo },
         { "events", Events }, { "resource-batch", ResourceBatch },
         { "reserved-download", ReservedDownload }, { "reserved-map", ReservedMap },
         { "startup-sequence", StartupSequence },

@@ -541,3 +541,63 @@ native bool:cse_hud_scorebar_reset(player);
  * @param player    Client index.
  */
 forward cse_hud_ready(player);
+
+// Extended features.
+
+/**
+ * Sets the extended features that this map allows. The list comes before the
+ * cse_features and sv_cse_features cvars, and is forgotten when the map ends.
+ *
+ * @note Call from plugin_precache, plugin_init or plugin_cfg. The choice is made
+ *       in the first server frame of the map and then stays until the next map.
+ * @note All of serverinfo may have 92 characters with the list. A stock server
+ *       stops when serverinfo is longer than 108 characters and changes, so the
+ *       module leaves room. On a Counter-Strike server with no other keys a list
+ *       may have about 65 characters.
+ * @note A list that does not fit into serverinfo is reported in the AMXX log at
+ *       that moment. The map then allows no features.
+ *
+ * @param features  Names with their highest version, 1 to 255, such as
+ *                  "example_fog:1,example_sky:2". Names use a-z, 0-9 and _, up
+ *                  to 15 characters. They may not contain words that the
+ *                  client blocks in commands, such as "rate" in "tickrate" or
+ *                  "exit" in "exit_signs", or start with cl_, gl_, hud_, m_ or
+ *                  r_. "none" allows nothing. An empty string takes the list
+ *                  back, so that the cvars decide.
+ *
+ * @return          True when the list was stored, false after the first server
+ *                  frame of the map.
+ * @error           If the list is malformed or too long. It is then not stored:
+ *                  an earlier list from a plugin or the cvars decide.
+ */
+native bool:cse_set_features(const features[]);
+
+/**
+ * Returns whether this map allows an extended feature.
+ *
+ * @note Before the first player connects this can still be false for a feature
+ *       that will be allowed, also while only bots play. The answer is final
+ *       from the client_connect of the first player who is not a bot.
+ * @note This is the server's choice. It does not tell whether a player's client
+ *       has the feature or uses it.
+ *
+ * @param name      Feature name, such as "example_fog".
+ *
+ * @return          True when the feature is allowed.
+ */
+native bool:cse_feature_allowed(const name[]);
+
+/**
+ * Returns the extension level that a player's client reports. It can be used
+ * from client_connect on.
+ *
+ * @note The client reports the level itself, so do not use it as a security check.
+ *
+ * @param index     Client index as an integer in the range 1 to MaxClients.
+ *
+ * @return          1 for a current CounterStrikeExtended client. 0 for other
+ *                  and older clients, bots, HLTV proxies and empty slots, and
+ *                  in games without server forms, such as Half-Life.
+ * @error           If index is out of range.
+ */
+native cse_client_level(index);

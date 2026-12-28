@@ -41,7 +41,13 @@ cvar_t cl_download_ingame = { "cl_download_ingame", "1", 0, 1.0f };
 cvar_t fs_startup_timings = { "fs_startup_timings", "0" };
 cvar_t mp_decals = { "mp_decals", "300", 0, 300.0f };
 cvar_t sp_decals = { "sp_decals", "4096", 0, 4096.0f };
+cvar_t cl_filterstuffcmd = { "cl_filterstuffcmd", "1", 0, 1.0f };
 cvar_t sv_cheats = { "sv_cheats", "0" };
+cvar_t sv_allow_autoaim = { "sv_allow_autoaim", "0" };
+cvar_t sv_allow_shaders = { "sv_allow_shaders", "0" };
+const char* command_argv_empty = "";
+
+int g_bIsTFC;
 
 namespace fixture {
 std::vector<std::string> sounds;
@@ -58,6 +64,10 @@ std::vector<std::string> unmarkedMaps;
 int packets;
 int movePlayer;
 int moveHull;
+bool serverActive;
+std::vector<std::string> serverinfos;
+int allowAllCalls;
+std::vector<std::string> serverCommands;
 }
 
 // Host and console.
@@ -154,6 +164,14 @@ char* Mem_Strdup( const char* text ) {
 
 void Mem_Free( void* memory ) {
     std::free( memory );
+}
+
+void* Z_Malloc( int size ) {
+    return Mem_ZeroMalloc( static_cast<size_t>( size ) );
+}
+
+void Z_Free( void* memory ) {
+    Mem_Free( memory );
 }
 
 static int KeepLong( int value ) {
@@ -297,9 +315,13 @@ double Sys_FloatTime() {
 
 // Client services around the extracted functions.
 static void ParseFileNotification( char**, char** ) {}
+static void ArgumentCountNotification() {}
+static void ArgumentNotification( int* ) {}
 cl_enginefunc_dst_t g_engdstAddrs = [] {
     cl_enginefunc_dst_t table{};
     table.COM_ParseFile = ParseFileNotification;
+    table.Cmd_Argc = ArgumentCountNotification;
+    table.Cmd_Argv = ArgumentNotification;
     return table;
 }();
 
@@ -412,8 +434,29 @@ void COM_ExplainDisconnection( qboolean, const char*, ... ) {}
 void COM_HexConvert( const char*, int, byte* ) {}
 void HPAK_AddLump( qboolean, const char*, resource_t*, void*, FileHandle_t ) {}
 qboolean Host_IsServerActive() {
+    return fixture::serverActive;
+}
+
+void CL_SetCseServerinfo( const char* info ) {
+    fixture::serverinfos.emplace_back( info );
+}
+
+void CL_AllowAllCseFeatures() {
+    ++fixture::allowAllCalls;
+}
+
+bool CL_ConsumeReGameDLLMovementReply( const char* ) {
     return false;
 }
+
+qboolean Host_IsSinglePlayerGame() {
+    return cl.maxclients == 1;
+}
+
+void Cbuf_AddTextToUntrustedBuffer( const char* text ) {
+    fixture::serverCommands.emplace_back( text );
+}
+
 void CL_RegisterCustomization( resource_t* ) {}
 void CL_MarkMapAsUsingHTTPDownload() {}
 void CL_HTTPStop_f() {}
@@ -424,7 +467,10 @@ void CL_ResetFrameStats( frame_t* ) {}
 void CL_HudMessage( const char* ) {}
 void CL_SignonReply() {}
 void CL_BeginDemoStartup() {}
-void CL_ClearState( qboolean ) {}
+void CL_ClearState( qboolean ) {
+    // The production function also resets what is allowed.
+    fixture::allowAllCalls = 0;
+}
 void CL_Disconnect() {}
 void Steam_UpdateRichPresence() {}
 

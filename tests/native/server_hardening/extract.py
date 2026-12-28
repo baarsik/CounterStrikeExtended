@@ -9,7 +9,8 @@ TOKENS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|
 
 # Definition order follows the calls. A name with "?" is a helper that older reference sources do not have.
 GROUPS = [
-    ('common.cpp', ['SZ_Clear', 'SZ_HasSpace?', 'SZ_GetSpace', 'SZ_Write', 'MSG_WriteByte', 'MSG_WriteChar', 'MSG_WriteShort',
+    ('common.cpp', ['Info_Serverinfo', 'SZ_Clear', 'SZ_HasSpace?', 'SZ_GetSpace', 'SZ_Write', 'MSG_WriteByte',
+                    'MSG_WriteChar', 'MSG_WriteShort',
                     'MSG_WriteLong', 'MSG_WriteFloat', 'MSG_WriteCoord', 'MSG_WriteHiresAngle', 'MSG_WriteString', 'MSG_WriteBuf', 'MSG_ReadByte', 'MSG_ReadChar',
                     'MSG_ReadShort', 'MSG_ReadLong', 'MSG_ReadBuf', 'MSG_ReadString', 'COM_Parse']),
     ('tmessage.cpp', ['TrimSpace']),
@@ -28,7 +29,7 @@ GROUPS = [
         'SV_Rcon', 'SV_AddResource', 'SV_CreateResourceList', 'SV_CreateGenericResources', 'SV_RejectConnection',
         'SV_ReplaceUnsafeNameCharacters?', 'SV_FinishTruncatedName?', 'SV_CheckForDuplicateNames',
         'SV_CheckUserInfo', 'SV_ExtractFromUserinfo', 'SV_RandomChallenge?', 'SVC_GetChallenge',
-        'SV_BroadcastCommand', 'SV_ReleaseRefusedClient?', 'SV_ConnectClient', 'StringToFilter']),
+        'SV_BroadcastCommand', 'SV_Serverinfo_f', 'SV_ReleaseRefusedClient?', 'SV_ConnectClient', 'StringToFilter']),
     ('sv_user.cpp', ['SV_ParseVoiceData', 'SV_ExecuteClientMessage', 'SV_EstablishTimeBase', 'SV_LimitDroppedCommands?',
                     'SV_ParseMove']),
     ('host_cmd.cpp', ['Host_BroadcastPauseState?', 'Host_TogglePause_f', 'Host_Status_Printf', 'Host_Status_f',
@@ -50,6 +51,7 @@ DECLARATIONS = {
         r'^char outputbuf\[\d+\];',
     ],
     'common.cpp': [
+        r'^char serverinfo\[[^\]]*\];',
         r'^static qboolean s_com_token_unget;',
         r'^static constexpr int MESSAGE_READ_ERROR[^;]*;',
         r'^static constexpr int MESSAGE_STRING_BUFFER_SIZE[^;]*;',

@@ -3,6 +3,7 @@
 #include "cmd.h"
 #include "common.h"
 #include "conprint.h"
+#include "cse_client_features.h"
 #include "cvar.h"
 #include "decals.h"
 #include "delta.h"
@@ -441,6 +442,11 @@ void CL_Parse_StuffText()
     }
 	Cmd_TokenizeString( text );
 	pchTokCmd = Cmd_Argv( 0 );
+
+    // The queued command runs too late: HLTV sends the resource list in the same message.
+    if (Cmd_Argc() == 2 && !_stricmp(pchTokCmd, "fullserverinfo")) {
+        CL_SetCseServerinfo(Cmd_Argv(1));
+    }
 
 	if ( pchTokCmd && !_stricmp( pchTokCmd, "allow_autoaim" ) )
 	{

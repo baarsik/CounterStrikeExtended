@@ -14,6 +14,7 @@ void SV_CreateResourceList();
 void SV_CreateGenericResources();
 void SV_RequestMissingResourcesFromClients();
 void SV_BroadcastCommand( const char* format, ... );
+void SV_Serverinfo_f();
 void SV_SendClientMessages();
 void SV_FullClientUpdate( client_t* client, sizebuf_t* sb );
 int SV_CheckForDuplicateNames( char* userinfo, qboolean reconnecting, int excluded );
@@ -1069,6 +1070,21 @@ void TestLogoDownload()
         "the client was not told that a logo is not coming" );
 }
 
+void TestServerinfoSize()
+{
+    constexpr int KEY_COUNT = 10;
+    constexpr std::size_t VALUE_LENGTH = 100;
+    // The client keeps what the server sends.
+    static_assert( sizeof( client_state_t::serverinfo ) == sizeof( serverinfo ) );
+    for ( int index = 0; index < KEY_COUNT; ++index ) {
+        fixture::SetArguments( { "serverinfo", "k" + std::to_string( index ), std::string( VALUE_LENGTH, 'x' ) } );
+        SV_Serverinfo_f();
+    }
+    Require( std::strlen( Info_Serverinfo() ) < sizeof( serverinfo ), "serverinfo overran its array" );
+    // Needs more than 256 bytes.
+    Require( std::strlen( Info_ValueForKey( Info_Serverinfo(), "k3" ) ) == VALUE_LENGTH, "serverinfo lost a key" );
+}
+
 void TestCommandFlags()
 {
     struct Registration {
@@ -1126,7 +1142,7 @@ int main( int argumentCount, char** arguments )
         { "update-rate", TestUpdateRate }, { "update-rate-stall", TestUpdateRateAfterStall },
         { "lost-moves", TestLostMoves }, { "skipped-moves", TestSkippedMoves },
         { "skipped-moves-with-backups", TestSkippedMovesWithBackups }, { "long-gap", TestLongGap },
-        { "single-player-moves", TestSinglePlayerMoves } };
+        { "single-player-moves", TestSinglePlayerMoves }, { "serverinfo-size", TestServerinfoSize } };
     if ( name.rfind( "connect", 0 ) == 0 ) {
         TestConnect( name );
         return EXIT_SUCCESS;

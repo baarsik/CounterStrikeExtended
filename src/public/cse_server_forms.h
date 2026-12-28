@@ -7,16 +7,19 @@
 #include <string_view>
 #include <vector>
 
+#include "cse_features.h"
+
 namespace cse::forms {
 
 inline constexpr char kUserMessage[] = "CseForm";
-inline constexpr char kCapabilityKey[] = "*cseforms";
-inline constexpr char kCapabilityVersion[] = "2";
+inline constexpr char kLegacyCapabilityKey[] = "*cseforms"; // clients before *cse
+inline constexpr int kFormsVersion = 2;
 
-constexpr bool CanAppendCapability(std::size_t userinfoBytes, std::size_t capacity) {
-    // The two array terminators account for the separators before the key and value.
-    constexpr auto addition = sizeof(kCapabilityKey) + sizeof(kCapabilityVersion);
-    return capacity > addition && userinfoBytes < capacity - addition;
+// Takes the client's userinfo values of features::kClientKey and kLegacyCapabilityKey.
+// Inline so that only its users need cse_features.cpp.
+inline bool SupportsForms(std::string_view clientMarker, std::string_view legacyMarker) {
+    return features::FormsVersion(features::ClientLevel(clientMarker)) == kFormsVersion ||
+           legacyMarker == std::to_string(kFormsVersion);
 }
 
 inline constexpr unsigned kMaxAssets = 32;

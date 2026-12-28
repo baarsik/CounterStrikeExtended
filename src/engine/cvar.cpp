@@ -416,7 +416,6 @@ void Cvar_SetValue(char* name, float value) {
 void Cvar_DirectSet( cvar_t* variable, const char* value )
 {
 	constexpr int CVAR_FILTER_BUFFER_SIZE = 1024;
-	constexpr int CVAR_SERVERINFO_SIZE = 512;
 
 	if ( !variable || !value )
 		return;
@@ -471,7 +470,7 @@ void Cvar_DirectSet( cvar_t* variable, const char* value )
 	{
 		if ( cls.state == ca_dedicated )
 		{
-			Info_SetValueForKey( Info_Serverinfo(), variable->name, newValue, CVAR_SERVERINFO_SIZE );
+			Info_SetValueForKey( Info_Serverinfo(), variable->name, newValue, SERVERINFO_BUFFER_SIZE );
 			SV_BroadcastCommand( "fullserverinfo \"%s\"\n", Info_Serverinfo() );
 		}
 		if ( cls.state != ca_dedicated )

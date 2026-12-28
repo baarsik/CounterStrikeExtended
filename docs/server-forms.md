@@ -120,7 +120,7 @@ The action callback receives a one-based index in rendered declaration order. La
 
 The module validates the layout at precache and the client validates it again after download. The parser accepts only the supported elements and attributes. It rejects DTDs, custom entities, processing instructions, CDATA, code-behind, event attributes, markup extensions, and external image paths or URLs. Use XML escapes such as `&amp;` in attribute text. Forms are limited to 8 KiB, 16 levels of nesting, 128 elements, and 48 rendered controls.
 
-Convert old `.form` layouts to `.xaml` and keep using the same bare name in Pawn. Use an updated CSE client with the updated module. The server-forms capability marker is now `*cseforms=2`. A client with a different forms version can use the stock or plugin fallback menus on a server that admits it.
+Convert old `.form` layouts to `.xaml` and keep using the same bare name in Pawn. Use an updated CSE client with the updated module. A client now sends the marker `*cse=1`, which includes forms version 2. It sends the marker only in games with server forms, so not in Half-Life. The module also accepts `*cseforms=2` from older clients. Servers must update the module, or new clients will not get forms. A client with a different forms version can use the stock or plugin fallback menus on a server that admits it.
 
 ### Images
 

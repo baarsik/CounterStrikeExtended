@@ -29,6 +29,7 @@
 #include "unicode_strtools.h"
 #include "usermsg.h"
 #include "vgui_intwrap2.h"
+#include "zone.h"
 #include "../common/hltv.h"
 #include "../common/legacy_float_to_int.h"
 #if defined(_WIN32)
@@ -65,6 +66,9 @@ void CL_ResetFrameStats( frame_t* frame );
 void CL_ProcessPacket( frame_t* frame );
 qboolean CL_CheckGameDirectory( char* gameDirectory );
 qboolean CL_IsPlayerIndex( int index );
+// Older reference sources do not have the header of these two.
+void CL_SetCseServerinfo( const char* info );
+void CL_AllowAllCseFeatures();
 void CL_RegisterCustomization( resource_t* resource );
 
 bool IsReservedFileUsable( const std::string& gamePath, const std::string& dataPath );
@@ -107,4 +111,8 @@ extern int packets;
 extern int movePlayer;
 extern int moveHull;
 extern model_t* model;
+extern bool serverActive;
+extern std::vector<std::string> serverinfos;
+extern int allowAllCalls;
+extern std::vector<std::string> serverCommands;
 }

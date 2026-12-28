@@ -8,6 +8,7 @@
 #include "common.h"
 #include "conprint.h"
 #include "crc.h"
+#include "cse_client_features.h"
 #include "decals.h"
 #include "delta.h"
 #include "download_name_folding.h"
@@ -1209,6 +1210,10 @@ void CL_ParseServerInfo()
 		return;
 	}
 	cl.maxclients = maxClients;
+    // A single-player map change sends no fullserverinfo.
+    if (cl.maxclients == 1 && (Host_IsServerActive() || cls.demoplayback)) {
+        CL_AllowAllCseFeatures();
+    }
 	Cvar_SetValue( const_cast<char*>( "r_decals" ), cl.maxclients > 1 ? mp_decals.value : sp_decals.value );
 	R_ForceCVars( cl.maxclients > 1 );
 	if ( cl_entities )

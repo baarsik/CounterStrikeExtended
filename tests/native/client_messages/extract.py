@@ -14,13 +14,17 @@ GROUPS = [
     ('cl_main.cpp', ['CL_ReallocateDynamicData', 'AddStartupTiming', 'CL_AddToResourceList',
                      'CL_RemoveFromResourceList', 'CL_MoveToOnHandList', 'CL_CleanFileName',
                      'CL_ProcessFile']),
+    ('cmd.cpp', ['Cmd_Argc', 'Cmd_Argv', 'Cmd_TokenizeString']),
     ('cl_parse.cpp', ['CL_EntityNum', 'CL_GetSentenceName?', 'CL_SoundMessageSentence?', 'CL_SoundMessagePrecache?',
                       'CL_ParseBaseline', 'CL_UpdateUserinfo', 'CL_ParseStaticSound', 'CL_Parse_Sound',
                       'CL_Parse_DeltaDescription', 'CL_IsStartupSequenceFile?', 'CL_CheckFile',
                       'CL_BatchResourceRequest', 'CL_CheckCRCs',
                       'CL_ParseServerInfo', 'CL_ParseConsistencyInfo', 'CL_SendConsistencyInfo']),
-    ('cl_parsefn.cpp', ['CL_Parse_Director', 'CL_Parse_LightStyle', 'CL_Parse_Pings', 'IsPlainDirectoryName?',
-                        'CL_Set_ServerExtraInfo', 'CL_FindEmptyEvent', 'CL_FindUnreliableEvent',
+    ('sv_main.cpp', ['Q_stristr']),
+    ('cl_parsefn.cpp', ['StuffTextIsSpace?', 'StuffTextStartsCommand?', 'StuffTextHasCommand',
+                        'StuffTextHasArgumentCommand?', 'ValidStuffText',
+                        'CL_Parse_StuffText', 'CL_Parse_Director', 'CL_Parse_LightStyle', 'CL_Parse_Pings',
+                        'IsPlainDirectoryName?', 'CL_Set_ServerExtraInfo', 'CL_FindEmptyEvent', 'CL_FindUnreliableEvent',
                         'CL_QueueEvent']),
     ('download.cpp', ['IsReservedFileUsable', 'CL_UseReservedHTTPDownload']),
     ('cl_ents.cpp', ['CL_IsPlayerIndex', 'CL_SetPacketFlag', 'CL_ClearPacket', 'CL_ParseDeltaHeader',
@@ -68,6 +72,7 @@ DECLARATIONS = {
                      r'^char gNetworkTextMessageBuffer.*?^client_textmessage_t gNetworkTextMessage\[.*?\} \};'],
     'cl_main.cpp': [r'^#define MAX_STARTUP_TIMINGS \d+',
                     r'^typedef struct\n\{\n\tconst char\* name;\n.*?^int g_iCurrentTiming[^;]*;'],
+    'cmd.cpp': [r'^int cmd_argc;.*?^char\* cmd_args;'],
     'cl_parse.cpp': [r'^constexpr [^;{]*;'],
     'cl_parsefn.cpp': [r'^constexpr [^;{]*;', r'^#define PING_\w+[^\n]*'],
     'cl_ents.cpp': [r'^#define MAX_PACKET_ENTITIES \d+',
@@ -84,6 +89,11 @@ for path, names in GROUPS:
         parts += re.findall(pattern, source, re.M | re.S)
     parts += [function(source, name, path) for name in names]
 (OUTPUT / 'client.inc').write_text('\n\n'.join(part for part in parts if part) + '\n')
+
+# Every word that the command filter looks for, as data.
+source = (ENGINE / 'cl_parsefn.cpp').read_text(encoding='cp1252')
+words = re.findall(r'"([^"]+)"', re.sub(r'//[^\n]*', '', function(source, 'ValidStuffText', 'cl_parsefn.cpp')))
+(OUTPUT / 'filter_words.inc').write_text(''.join(f'    "{word.strip()}",\n' for word in dict.fromkeys(words)))
 
 # The command registrations with their flags, as data.
 source = (ENGINE / 'cl_main.cpp').read_text(encoding='cp1252')

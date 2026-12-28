@@ -107,6 +107,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | HTTP downloads that resume after an interruption, with parallel requests, size checks, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
 | Even client clock: other players, animations and effects no longer step with the arrival of each packet. Demos and single player keep their timing | Client | On | `cl_smoothclock` |
+| Feature policy: a server chooses which extended features its players may use. No such feature exists yet | Client, server | Nothing allowed | `cse_features`, `sv_cse_features`, `cse_status` ([details](docs/client-features.md)) |
 | Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
@@ -515,6 +516,7 @@ messages.
 | Extended health and armor | [docs/extended-stats.md](docs/extended-stats.md) |
 | Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
 | Match bar and server HUD elements | [docs/server-hud.md](docs/server-hud.md) |
+| Extended features and the server's feature policy | [docs/client-features.md](docs/client-features.md) |
 | VGUI automation for test scripts | [docs/vgui-automation.md](docs/vgui-automation.md) |
 | Running the game without a window from scripts | [docs/playtest.md](docs/playtest.md) |
 | Entity tools for server operators | [docs/entity-tools.md](docs/entity-tools.md) |

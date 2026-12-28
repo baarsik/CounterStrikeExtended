@@ -6,6 +6,12 @@
 // Feature handlers that module.cpp dispatches to. Handlers registered through moduleconfig.h set the Metamod
 // result themselves; the dispatchers keep the result of the last handler that sets one.
 
+void FeaturesAttach();
+void FeaturesDetach();
+void FeaturesServerActivate();
+void FeaturesServerDeactivate();
+void FeaturesStartFrame();
+
 void StatsAttach();
 void StatsServerActivate();
 void StatsServerActivated();

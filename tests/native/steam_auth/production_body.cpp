@@ -1,5 +1,5 @@
 #include "production_boundary.h"
-#include "../../../src/public/cse_server_forms.h"
+#include "../../../src/public/cse_features.h"
 #if defined(CSE_REAL_AUTH_PROVIDER)
 #include "steam_service.h"
 #include "isteamuser.h"
@@ -75,11 +75,15 @@ static constexpr char com_empty_string[] = "";
 static constexpr int MAX_INFO_KEY = 128;
 static constexpr int MAX_INFO_VALUE = 128;
 static constexpr int INFO_VALUE_BUFFERS = 4;
+std::string fixtureConsole;
 static void Con_Printf(const char* format, ...) {
+    char line[1024];
     va_list arguments;
     va_start(arguments, format);
-    std::vfprintf(stderr, format, arguments);
+    std::vsnprintf(line, sizeof(line), format, arguments);
     va_end(arguments);
+    std::fputs(line, stderr);
+    fixtureConsole += line;
 }
 static char* va(const char* format, ...) {
     static char formatted[128];
@@ -172,17 +176,18 @@ static void NET_SendPacket(int, int length, const void* data, netadr_t) {
         fixturePacketSink(length, data);
     }
 }
-// The connect packet copies userinfo into a production-sized buffer. The fixture client offers no server forms, so
-// the packet carries no forms capability.
+// The connect packet copies userinfo into a production-sized buffer.
 constexpr std::size_t MAX_INFO_STRING = sizeof(ConnectionState::userinfo);
 // Same bounded copy as common.cpp's Q_strncpy_s.
 static void Q_strncpy_s(char* destination, const char* source, std::size_t count) {
     std::strncpy(destination, source, count);
     destination[count - 1] = '\0';
 }
-struct FixtureServerForms;
+bool fixtureServerForms = true;
+struct FixtureServerForms {};
 static FixtureServerForms* ClientDLL_ServerForms() {
-    return nullptr;
+    static FixtureServerForms forms;
+    return fixtureServerForms ? &forms : nullptr;
 }
 // This client did not start with -headless, so no server address is refused.
 static bool CL_RefuseHeadlessPublicServer(const netadr_t&) {
@@ -204,6 +209,8 @@ void ResetFixture() {
     std::strcpy(cls.userinfo,
         "\\name\\CSE Native Auth Fixture\\rate\\25000\\cl_updaterate\\20\\cl_lw\\1\\cl_lc\\1");
     fixtureDisconnected = false;
+    fixtureServerForms = true;
+    fixtureConsole.clear();
     capturedPacket.clear();
     fixturePacketSink = nullptr;
 #if !defined(CSE_REAL_AUTH_PROVIDER)

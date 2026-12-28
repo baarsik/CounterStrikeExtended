@@ -6,6 +6,8 @@
 #endif
 
 #include "client.h"
+#include "cse_client_features.h"
+#include "cse_features.h"
 #include "image_consistency.h"
 #include "regamedll_movement.h"
 #include "server_status_probe.h"
@@ -26,7 +28,6 @@
 #include "voice.h"
 #include "vgui_intwrap2.h"
 #include "../public/native_gameui_connection.h"
-#include "../public/cse_server_forms.h"
 #include "../public/cse_server_forms_client.h"
 #include "cdll_int.h"
 #include "interface.h"
@@ -406,6 +407,7 @@ void CL_ClearClientState()
 	CL_ClearCaches();
     CL_ResetInterpolationSmoothing();
     CL_ResetClock();
+    CL_ResetCseFeatures();
 
 	Q_memset( &cl, 0, sizeof( cl ) );
 
@@ -1347,10 +1349,15 @@ void CL_SendConnectPacket()
 
     char connectUserinfo[MAX_INFO_STRING];
     Q_strncpy_s(connectUserinfo, cls.userinfo, sizeof(connectUserinfo));
-    if (ClientDLL_ServerForms() && cse::forms::CanAppendCapability(std::strlen(connectUserinfo),
-        sizeof(connectUserinfo))) {
-        Info_SetValueForStarKey(connectUserinfo, cse::forms::kCapabilityKey, cse::forms::kCapabilityVersion,
-            sizeof(connectUserinfo));
+    // Every level of the marker promises server forms, which only some client libraries have.
+    if (ClientDLL_ServerForms()) {
+        if (cse::features::CanAddClientMarker(std::strlen(connectUserinfo), sizeof(connectUserinfo))) {
+            Info_SetValueForStarKey(connectUserinfo, cse::features::kClientKey, cse::features::kClientValue,
+                sizeof(connectUserinfo));
+        } else {
+            Con_Printf("No room in your player settings (setinfo) to report CounterStrikeExtended; "
+                       "joining as a standard client.\n");
+        }
     }
 	snprintf( data, sizeof( data ), "%c%c%c%cconnect %i %i \"%s\" \"%s\"\n", 255, 255, 255, 255, PROTOCOL_VERSION,
 		cls.challenge, protinfo, connectUserinfo ); // Send protocol and challenge value
@@ -2309,6 +2316,7 @@ void CL_Init()
 	Cmd_AddCommand( "upload", CL_BeginUpload_f );
 
 	CL_InitPrediction();
+    CL_InitCseFeatures();
 
 	Cmd_AddCommand( "httpstop", CL_HTTPCancel_f );
 	Cmd_AddCommand( "spec_pos", CL_SpecPos_f );
