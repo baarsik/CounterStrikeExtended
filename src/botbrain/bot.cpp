@@ -399,15 +399,17 @@ bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float 
     return m_cornerFound;
 }
 
-bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot,
-    const std::vector<Callout> *callouts) {
+bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot) {
     if ((snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) == 0) {
         Forget();
         return snapshot.fallback;
     }
 
     if (m_clock.Due(snapshot.time, network.Seconds())) {
-        if (!m_observer.Observe(m_world, snapshot, m_action, m_hasDecision, m_features, callouts)) {
+        // Recordings hold no callouts, so the trainers never showed the network an enemy known by
+        // hearsay, whose weapon is unknown: that input lies tens of deviations off all it learned
+        // from, and with callouts it was set in a third of the decisions.
+        if (!m_observer.Observe(m_world, snapshot, m_action, m_hasDecision, m_features, nullptr)) {
             Forget();
             return snapshot.fallback;
         }
@@ -437,7 +439,7 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
 
 bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
     if (const TurnNetwork *network = m_model->GetTurnNetwork()) {
-        return ThinkByTurns(*network, snapshot, callouts);
+        return ThinkByTurns(*network, snapshot);
     }
 
     const bb_player_state &self = snapshot.players[snapshot.self];

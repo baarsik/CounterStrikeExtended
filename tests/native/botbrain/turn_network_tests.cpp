@@ -681,6 +681,60 @@ void TestToldTurns(bb_world *world) {
     bb_model_destroy(model);
 }
 
+// An enemy that only its team knows of is not shown to the network, which learned from none.
+void TestNoHearsay(bb_world *world) {
+    bb_model *model = CreateModel(StillNetwork());
+    bb_bot_desc desc {};
+    desc.policy = BB_POLICY_LEARNED;
+    desc.model = model;
+    bb_bot *bot = nullptr;
+    CHECK(bb_bot_create(world, &desc, &bot) == BB_OK);
+    bb_coordinator *team = nullptr;
+    CHECK(bb_coordinator_create(world, nullptr, 0, BB_TEAM_TERRORIST, 1, &team) == BB_OK);
+    constexpr int EnemyEntity = 2;
+    constexpr int Ak47 = 28;
+    bb_player_state players[2] {};
+    for (bb_player_state &player : players) {
+        player.flags = Alive;
+        player.health = 100.0f;
+        player.weapon_id = Ak47;
+        player.weapon_clip = 15;
+    }
+
+    players[0].entity_index = SelfEntity;
+    players[0].team = BB_TEAM_TERRORIST;
+    players[0].origin = { -400.0f, 0.0f, 36.0f };
+    players[1].entity_index = EnemyEntity;
+    players[1].team = BB_TEAM_CT;
+    players[1].origin = { -200.0f, 0.0f, 36.0f };
+    players[1].flags |= BB_PLAYER_FIRING;
+    bb_round_state round {};
+    round.time_remaining = 100.0f;
+    constexpr float Start = 100.0f;
+    constexpr float UpdateSeconds = 0.1f;
+    constexpr int Updates = 20;
+    for (int update = 0; update < Updates; update++) {
+        const float time = Start + static_cast<float>(update) * UpdateSeconds;
+        // The first moment is of the freeze period, after which the round is live.
+        round.flags = update == 0 ? BB_ROUND_FREEZE_PERIOD : 0u;
+        bb_coordinator_update(team, players, 2, &round, time);
+        // The bot itself sees nobody.
+        bb_snapshot snapshot {};
+        snapshot.time = time;
+        snapshot.players = players;
+        snapshot.player_count = 1;
+        snapshot.round = round;
+        snapshot.team = team;
+        bb_command command {};
+        CHECK(bb_bot_think(bot, &snapshot, &command) == BB_OK);
+        CHECK(bb_bot_known_enemies(bot, nullptr, 0) == 0);
+    }
+
+    bb_coordinator_destroy(team);
+    bb_bot_destroy(bot);
+    bb_model_destroy(model);
+}
+
 } // namespace
 
 int main(int argumentCount, char **arguments) {
@@ -700,6 +754,7 @@ int main(int argumentCount, char **arguments) {
     TestBotPace(world);
     TestAsDrawn(world, arguments[1]);
     TestToldTurns(world);
+    TestNoHearsay(world);
     bb_world_destroy(world);
     return g_failures == 0 ? 0 : 1;
 }

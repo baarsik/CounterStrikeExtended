@@ -3702,6 +3702,11 @@ version 1, near the last one if that was in the same bin. So `temperature`,
 a [skill](#skill) only `reaction` counts. The bots write no [rollout](#rollout-file), whose
 format has no place for the new inputs.
 
+The network is not told of enemies that only its team saw or heard. Recordings hold no callouts, so
+it never learned from an enemy whose weapon is unknown, and that input lies tens of deviations off
+the rest. With callouts such an enemy filled a slot in a third of the decisions. The coordinator
+still sends the bots by what the team knows.
+
 What the adapter still does, since the network knows nothing of it or the game needs it:
 
 - buying, and which weapon is in the hand;

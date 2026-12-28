@@ -144,9 +144,9 @@ private:
     // held in between.
     bb_command ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart);
     // The same for a model of version 2, whose network's draws are the bot's action as they
-    // stand: no odds are shifted, no key is held back and no look turns the view.
-    bb_command ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot,
-        const std::vector<Callout> *callouts);
+    // stand: no odds are shifted, no key is held back and no look turns the view. Nor does it
+    // hear callouts, of which its network knows nothing.
+    bb_command ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot);
     // What the decision the bot holds makes of the time since its last command.
     bb_command CommandNow(const bb_snapshot &snapshot);
     // Where the known enemy standing at enemyFeet would come into sight,
