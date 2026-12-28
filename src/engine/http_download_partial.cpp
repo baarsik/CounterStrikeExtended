@@ -89,9 +89,9 @@ std::string_view TrimSpaces(std::string_view text) {
 }
 
 bool HasControlCharacter(std::string_view text) {
-    constexpr unsigned char kFirstPrintable = ' ';
-    constexpr unsigned char kDelete = 0x7F;
     return std::any_of(text.begin(), text.end(), [](char character) {
+        constexpr unsigned char kFirstPrintable = ' ';
+        constexpr unsigned char kDelete = 0x7F;
         const unsigned char value = static_cast<unsigned char>(character);
         return value < kFirstPrintable || value == kDelete;
     });

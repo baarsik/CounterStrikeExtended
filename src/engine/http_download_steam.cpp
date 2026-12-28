@@ -303,7 +303,10 @@ std::optional<Classification> HttpDownloadClient::Receive(ISteamHTTP& http, Open
         return Classification{Outcome::kFailed, *open.skipReason};
     }
     if (!open.writing) {
-        open.held.insert(open.held.end(), chunk.begin(), chunk.end());
+        // Windows builds the engine without exception unwinding, which rules out a range insert.
+        const std::size_t heldBytes = open.held.size();
+        open.held.resize(heldBytes + chunk.size());
+        std::copy(chunk.begin(), chunk.end(), open.held.begin() + static_cast<std::ptrdiff_t>(heldBytes));
         return open.held.size() > kMaxHeldBodyBytes ? BeginWriting(open) : std::nullopt;
     }
     if (OutgrowsAdvertisedSize(open)) {
