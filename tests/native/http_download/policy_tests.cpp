@@ -320,37 +320,43 @@ void TestStatsSizes() {
     stats.AddExpected(1000);
     stats.AddExpected(3000);
     CHECK_EQ(stats.Total(), 4000u);
+    stats.StartActive(1, 1000);
+    stats.StartActive(2, 3000);
     stats.UpdateActive(1, 500);
     stats.UpdateActive(2, 1000);
     CHECK_EQ(stats.Done(), 1500u);
     stats.UpdateActive(1, 400);
     CHECK_EQ(stats.Done(), 1500u);
-    stats.FinishActive(1, 1000, 1000);
+    stats.FinishActive(1, 1000);
     CHECK_EQ(stats.Done(), 2000u);
     CHECK_EQ(stats.CompletedBytes(), 1000u);
 
     // A failed request stops counting as done; the total keeps its size.
-    stats.FinishActive(2, 3000, std::nullopt);
+    stats.FinishActive(2, std::nullopt);
     CHECK_EQ(stats.Done(), 1000u);
     CHECK_EQ(stats.Total(), 4000u);
 
     // Understated: the 24-bit size of a large map.
     TransferStats large;
     large.AddExpected(100);
+    large.StartActive(7, 100);
     large.UpdateActive(7, 100);
-    large.FinishActive(7, 100, 5000);
+    large.FinishActive(7, 5000);
     CHECK_EQ(large.Done(), 5000u);
     CHECK_EQ(large.Total(), 5000u);
     large.AddExpected(10);
     CHECK_EQ(large.Total(), 5010u);
 
-    // Zero advertised size counts only on completion.
+    // An unknown size counts as it arrives, without raising the bar's expected size.
     TransferStats unknown;
     unknown.AddExpected(0);
     CHECK(!unknown.HasExpectedSize());
-    unknown.UpdateActive(3, 0);
-    CHECK_EQ(unknown.Done(), 0u);
-    unknown.FinishActive(3, 0, 250);
+    unknown.StartActive(3, 0);
+    unknown.UpdateActive(3, 100);
+    CHECK_EQ(unknown.Done(), 100u);
+    CHECK_EQ(unknown.Total(), 100u);
+    CHECK(!unknown.HasExpectedSize());
+    unknown.FinishActive(3, 250);
     CHECK_EQ(unknown.Done(), 250u);
     CHECK_EQ(unknown.Total(), 250u);
 
@@ -358,7 +364,8 @@ void TestStatsSizes() {
     TransferStats failed;
     failed.AddExpected(300);
     failed.AddExpected(700);
-    failed.FinishActive(1, 300, 300);
+    failed.StartActive(1, 300);
+    failed.FinishActive(1, 300);
     failed.RemoveExpected(700);
     CHECK_EQ(failed.Total(), 300u);
     CHECK(failed.HasExpectedSize());
@@ -369,7 +376,8 @@ void TestStatsSizes() {
     // Overstated sizes keep the total.
     TransferStats overstated;
     overstated.AddExpected(1000);
-    overstated.FinishActive(4, 1000, 10);
+    overstated.StartActive(4, 1000);
+    overstated.FinishActive(4, 10);
     CHECK_EQ(overstated.Total(), 1000u);
     CHECK_EQ(overstated.Done(), 10u);
 
@@ -386,6 +394,7 @@ void TestStatsSpeed() {
     CHECK(stats.Speed() == 0.0);
     CHECK(!stats.EtaSeconds().has_value());
 
+    stats.StartActive(1, 100 * kBytesPerKilobyte);
     stats.UpdateActive(1, 10 * kBytesPerKilobyte);
     stats.Sample(0.5);  // Too soon after the last sample.
     stats.Sample(1.0);
@@ -399,7 +408,8 @@ void TestStatsSpeed() {
     }
     CHECK(std::fabs(stats.Speed() - 10.0 * kBytesPerKilobyte) < 1e-6);
     // Request 1 fails with 50 KiB received; request 2 then runs at 50 KiB/s.
-    stats.FinishActive(1, 0, std::nullopt);
+    stats.FinishActive(1, std::nullopt);
+    stats.StartActive(2, 100 * kBytesPerKilobyte);
     for (int second = 6; second <= 10; ++second) {
         stats.UpdateActive(2, static_cast<std::uint64_t>(second - 5) * 50 * kBytesPerKilobyte);
         stats.Sample(second);
@@ -417,9 +427,121 @@ void TestStatsEtaFinished() {
     TransferStats stats;
     stats.AddExpected(10);
     stats.Sample(0.0);
+    stats.StartActive(1, 10);
     stats.UpdateActive(1, 10);
     stats.Sample(1.0);
     CHECK(stats.EtaSeconds().value() == 0.0);
+}
+
+void TestStatsResume() {
+    // Bytes on disk are done, but do not count as speed.
+    TransferStats stats;
+    stats.AddExpected(1000);
+    stats.Sample(0.0);
+    stats.StartActive(1, 1000, 600);
+    stats.Sample(1.0);
+    CHECK_EQ(stats.Done(), 600u);
+    CHECK(stats.Speed() == 0.0);
+    stats.UpdateActive(1, 700);
+    stats.Sample(2.0);
+    CHECK(stats.Speed() == 50.0);
+    CHECK(stats.EtaSeconds().value_or(0.0) == 6.0);
+
+    // They stay done between requests.
+    stats.FinishActive(1, std::nullopt, 700);
+    CHECK_EQ(stats.Done(), 700u);
+    CHECK_EQ(stats.Total(), 1000u);
+    stats.StartActive(2, 1000, 700, 700);
+    CHECK_EQ(stats.Done(), 700u);
+
+    // The whole file comes again.
+    stats.ResetActive(2);
+    CHECK_EQ(stats.Done(), 0u);
+    stats.UpdateActive(2, 1000);
+    stats.FinishActive(2, 1000);
+    CHECK_EQ(stats.Done(), 1000u);
+    CHECK_EQ(stats.Total(), 1000u);
+
+    // The real size replaces a lower bound.
+    TransferStats large;
+    large.AddExpected(100);
+    large.StartActive(1, 100);
+    large.RaiseExpected(1, 5000);
+    CHECK_EQ(large.Total(), 5000u);
+    large.RaiseExpected(1, 50);
+    large.FinishActive(1, 5000);
+    CHECK_EQ(large.Total(), 5000u);
+}
+
+void TestCheckSize() {
+    const auto reason = [](std::uint64_t bytes, std::optional<std::uint64_t> declared, std::uint32_t advertised) {
+        return static_cast<int>(CheckSize(bytes, declared, advertised).reason);
+    };
+    CHECK_EQ(reason(10, 10, 10), static_cast<int>(FailureReason::kNone));
+    CHECK_EQ(reason(10, std::nullopt, 0), static_cast<int>(FailureReason::kNone));
+    CHECK_EQ(reason(9, 10, 10), static_cast<int>(FailureReason::kTruncatedBody));
+    CHECK_EQ(reason(11, 10, 10), static_cast<int>(FailureReason::kOversizedBody));
+    CHECK_EQ(reason(10, 10, 11), static_cast<int>(FailureReason::kSizeMismatch));
+    CHECK_EQ(reason(10, std::nullopt, 9), static_cast<int>(FailureReason::kSizeMismatch));
+    // The wire field holds 24 bits.
+    CHECK_EQ(reason(20000000, 20000000, kSaturatedAdvertisedSize), static_cast<int>(FailureReason::kNone));
+    CHECK_EQ(reason(20000000, 20000000, kSaturatedAdvertisedSize - 1), static_cast<int>(FailureReason::kSizeMismatch));
+    CHECK(CheckSize(9, 10, 10).outcome == Outcome::kRetry);
+    CHECK(CheckSize(10, 10, 11).outcome == Outcome::kFailed);
+}
+
+void TestRangeClassification() {
+    const auto outcome = [](int status, bool ranged, bool resumed) {
+        ResponseInfo response;
+        response.transportOk = true;
+        response.status = status;
+        response.ranged = ranged;
+        response.resumed = resumed;
+        response.body = "data";
+        response.bodySize = 4;
+        return Classify(response, "maps/a.bsp").outcome;
+    };
+    CHECK(outcome(206, true, true) == Outcome::kSaved);
+    CHECK(outcome(200, true, false) == Outcome::kSaved);
+    CHECK(outcome(206, true, false) == Outcome::kRestart);
+    CHECK(outcome(200, true, true) == Outcome::kRestart);
+    CHECK(outcome(304, true, false) == Outcome::kRestart);
+    CHECK(outcome(416, true, false) == Outcome::kRestart);
+    CHECK(outcome(503, true, false) == Outcome::kRetry);
+    CHECK(outcome(404, true, false) == Outcome::kFailed);
+    CHECK(outcome(206, false, false) == Outcome::kFailed);
+    CHECK(outcome(416, false, false) == Outcome::kFailed);
+}
+
+void TestSchedulerRestart() {
+    Scheduler scheduler;
+    scheduler.Enqueue("a", 1);
+    scheduler.Enqueue("b", 1);
+    std::vector<ActiveRequest> started = scheduler.Start(1, 0.0);
+    // The first restart is free, goes first and does not wait.
+    CHECK(scheduler.Finish(started[0].id, Outcome::kRestart, 0, 5.0) == FinishResult::kRestarted);
+    started = scheduler.Start(1, 5.0);
+    CHECK_STR(started[0].file.gamePath, "a");
+    CHECK_EQ(started[0].file.retriesUsed, 0);
+    // The next one is a retry.
+    CHECK(scheduler.Finish(started[0].id, Outcome::kRestart, 0, 5.0) == FinishResult::kFailed);
+}
+
+void TestSameFile() {
+    CHECK(SameFile("maps/a.bsp", "maps\\A.BSP"));
+    CHECK(SameFile("maps//a.bsp", "maps/a.bsp"));
+    CHECK(!SameFile("maps/a.bsp", "maps/ab.bsp"));
+    CHECK(!SameFile("maps/a.bsp", "mapsa.bsp"));
+    CHECK(!SameFile("maps/a", "maps/a/"));
+    CHECK(SameFile("", ""));
+
+    Scheduler scheduler;
+    scheduler.Enqueue("maps/a.bsp", 1);
+    scheduler.Enqueue("maps/A.bsp", 1);
+    std::vector<ActiveRequest> started = scheduler.Start(5, 0.0);
+    CHECK_EQ(started.size(), 1u);
+    scheduler.Finish(started[0].id, Outcome::kSaved, 0, 0.0);
+    CHECK_EQ(scheduler.Start(5, 0.0).size(), 1u);
 }
 
 void TestStatus() {
@@ -434,7 +556,8 @@ void TestStatus() {
     CHECK_EQ(status.filesLeft, 4);
     CHECK_EQ(status.primaryPoint, 0);
     scheduler.Finish(started[0].id, Outcome::kSaved, 3, 0.0);
-    stats.FinishActive(started[0].id, 0, 100);
+    stats.StartActive(started[0].id, 0);
+    stats.FinishActive(started[0].id, 100);
     status = ComputeStatus(scheduler, stats);
     // No sizes known: file-count fallback.
     CHECK_EQ(status.filesLeft, 3);
@@ -450,6 +573,7 @@ void TestStatus() {
     sized.Enqueue("b", 700);
     sizedStats.AddExpected(700);
     sized.Start(2, kAnyTime);
+    sizedStats.StartActive(sized.Active()[1].id, 700);
     sizedStats.UpdateActive(sized.Active()[1].id, 350);
     status = ComputeStatus(sized, sizedStats);
     CHECK_EQ(status.primaryPoint, 350);
@@ -514,6 +638,11 @@ int main() {
     TestStatsSizes();
     TestStatsSpeed();
     TestStatsEtaFinished();
+    TestStatsResume();
+    TestCheckSize();
+    TestRangeClassification();
+    TestSchedulerRestart();
+    TestSameFile();
     TestStatus();
     TestFormatting();
     return FinishTests("policy");

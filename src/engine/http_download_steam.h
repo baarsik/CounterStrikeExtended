@@ -3,12 +3,20 @@
 // Steam HTTP client for resource downloads. It maps http_download policy decisions to ISteamHTTP requests and
 // reaches the engine only through HttpDownloadHost, so it can run against a fake ISteamHTTP in native tests.
 // See http_download_policy.h for provenance.
+//
+// Each file is one streamed GET. Steam hands the body over in chunks of up to 64 KiB, so a file of any size takes
+// little memory, and what arrived before an interruption is on disk. Steam tells the status code only when a request
+// ends. The start of a body is therefore held in memory: a small file or an error page is judged as a whole, and only
+// a larger body goes to the partial file while it arrives.
 
+#include "http_download_partial.h"
 #include "http_download_policy.h"
 #include "../external/steamworks/isteamhttp.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,17 +24,11 @@
 
 namespace http_download {
 
-class HttpDownloadHost {
+class HttpDownloadHost : public DownloadStorage {
 public:
-    virtual ~HttpDownloadHost() = default;
-
     // May return null when Steam HTTP is unavailable.
     virtual ISteamHTTP* Http() = 0;
 
-    virtual bool FileExists(const std::string& gamePath) = 0;
-    // Writes the whole file under GAMEDOWNLOAD, creating directories. A short write removes the partial file and
-    // returns false.
-    virtual bool SaveFile(const std::string& gamePath, const std::uint8_t* data, std::uint32_t size) = 0;
     virtual bool IsSafePath(const std::string& gamePath) = 0;
 
     // Lines without a trailing newline.
@@ -44,6 +46,7 @@ public:
     virtual double Now() = 0;
     // Wall-clock seconds since the Unix epoch, for Retry-After dates.
     virtual std::int64_t UnixTime() = 0;
+    // Delivers the call's result to OnCompleted, and the data of streamed responses to OnDataReceived.
     virtual void TrackCall(SteamAPICall_t call) = 0;
     // Stops delivery of a tracked call's result.
     virtual void UntrackCall(SteamAPICall_t call) = 0;
@@ -51,6 +54,9 @@ public:
 
 // The primary point and status line are refreshed at most this often.
 constexpr double kStatusRefreshSeconds = 0.25;
+
+// Bodies up to this size are held in memory until the request ends.
+constexpr std::size_t kMaxHeldBodyBytes = 64 * 1024;
 
 class HttpDownloadClient {
 public:
@@ -87,11 +93,14 @@ public:
     // Starts requests, samples progress and finishes the batch, issuing retry once, when nothing is left.
     void Update(int maxActive, int retryBudget);
 
+    // A chunk of a streamed body. Callbacks for requests of other code are ignored.
+    void OnDataReceived(const HTTPRequestDataReceived_t& data);
+
     // The call is the tracked SteamAPICall_t; the result payload is not used when ioFailure is set.
     void OnCompleted(const HTTPRequestCompleted_t& result, bool ioFailure, SteamAPICall_t call);
 
-    // Releases every request and drops the batch without issuing retry. Returns true when a running batch was
-    // interrupted.
+    // Releases every request and drops the batch without issuing retry. Partial files are kept for a later batch.
+    // Returns true when a running batch was interrupted.
     bool Stop();
 
     // Like Stop, without console or loading-dialog calls, for Steam shutdown.
@@ -99,16 +108,52 @@ public:
 
 private:
     struct OpenRequest {
-        RequestId id;
-        HTTPRequestHandle handle;
-        SteamAPICall_t call;
+        RequestId id = kInvalidRequestId;
+        HTTPRequestHandle handle = INVALID_HTTPREQUEST_HANDLE;
+        SteamAPICall_t call = 0;
+        std::string gamePath;
+        std::string url;
+        std::uint32_t advertisedSize = 0;
+        std::unique_ptr<PartialDownload> partial;
+        // The request asked for the bytes from this offset, unless it is 0.
+        std::uint64_t offset = 0;
+        // Known from the first chunk on.
+        bool headersRead = false;
+        VersionHeaders version;
+        std::optional<ContentRange> range;
+        bool hasRange = false;
+        // The size of the whole file by the response headers.
+        std::optional<std::uint64_t> declaredBytes;
+        // Bytes of this response.
+        std::uint64_t received = 0;
+        // The start of a body that is not on disk yet.
+        std::vector<std::uint8_t> held;
+        // The body goes to the partial file: from the start, or as a continuation when resumed is set.
+        bool writing = false;
+        bool resumed = false;
+
+        std::uint64_t FileBytes() const {
+            return (resumed ? offset : 0) + received;
+        }
     };
 
     void StartRequests(ISteamHTTP& http, int maxActive);
-    void FinishRequest(RequestId id, Outcome outcome, FailureReason reason, int status,
-                       std::optional<std::uint64_t> savedBytes, std::optional<double> retryAfter = std::nullopt);
+    bool SendRequest(ISteamHTTP& http, OpenRequest& open);
+    void ReadResponseHeaders(ISteamHTTP& http, OpenRequest& open);
+    // Each returns a failure to stop the request, or empty to go on.
+    std::optional<Classification> Receive(ISteamHTTP& http, OpenRequest& open, const HTTPRequestDataReceived_t& data);
+    std::optional<Classification> BeginBody(OpenRequest& open);
+    std::optional<Classification> BeginWriting(OpenRequest& open);
+    Classification SaveBody(OpenRequest& open);
+    // Settles the partial file and reports the result. The Steam request is released already.
+    void EndRequest(OpenRequest& open, Classification result, int status,
+                    std::optional<double> retryAfter = std::nullopt);
+    std::uint64_t SuspendPartial(OpenRequest& open);
+    // Removes partial files whose file has arrived from the game server since.
+    void RemoveObsoletePartials();
+    void RaiseExpectedBytes(const OpenRequest& open);
     void FailAllWithoutHttp();
-    void RefreshProgress(ISteamHTTP* http);
+    void RefreshProgress();
     void FinishBatch();
     void ResetBatch();
     void ReleaseOpen();
@@ -118,6 +163,8 @@ private:
     Scheduler m_scheduler;
     TransferStats m_stats;
     std::vector<OpenRequest> m_open;
+    // Game paths this session left partial files for.
+    std::set<std::string> m_suspended;
     std::string m_baseUrl;
     int m_retryBudget = kDefaultMaxRetries;
     int m_lastPoint = 0;

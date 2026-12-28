@@ -10,8 +10,10 @@ option(CSE_HTTP_DOWNLOAD_SANITIZE "Build the fixtures with AddressSanitizer and 
 
 set(policy_source "${CSE_ROOT}/src/engine/http_download_policy.cpp")
 set(client_source "${CSE_ROOT}/src/engine/http_download_steam.cpp")
+set(partial_source "${CSE_ROOT}/src/engine/http_download_partial.cpp")
 add_executable(http_download_policy_tests policy_tests.cpp "${policy_source}")
-add_executable(http_download_client_tests client_tests.cpp "${client_source}" "${policy_source}")
+add_executable(http_download_partial_tests partial_tests.cpp "${partial_source}" "${policy_source}")
+add_executable(http_download_client_tests client_tests.cpp "${client_source}" "${partial_source}" "${policy_source}")
 
 # The production download path filter lives in sv_main.cpp, which cannot be built on its own;
 # compile its exact body instead and reconfigure whenever that file changes.
@@ -37,7 +39,8 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/is_safe_file_to_dow
 add_executable(http_download_safe_path_tests safe_path_tests.cpp)
 target_include_directories(http_download_safe_path_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
-foreach(target http_download_policy_tests http_download_client_tests http_download_safe_path_tests)
+foreach(target http_download_policy_tests http_download_partial_tests http_download_client_tests
+    http_download_safe_path_tests)
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_include_directories(${target} PRIVATE "${CSE_ROOT}/src" "${CMAKE_CURRENT_LIST_DIR}")
   if(MSVC)
@@ -55,5 +58,6 @@ foreach(target http_download_policy_tests http_download_client_tests http_downlo
 endforeach()
 
 add_test(NAME native-http-download-policy COMMAND http_download_policy_tests)
+add_test(NAME native-http-download-partial COMMAND http_download_partial_tests)
 add_test(NAME native-http-download-client COMMAND http_download_client_tests)
 add_test(NAME native-http-download-safe-path COMMAND http_download_safe_path_tests)

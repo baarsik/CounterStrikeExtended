@@ -8,6 +8,8 @@
 // CS-NextClient/NextClient revision 27f2f6729c8c4c663c64b007e823f2df695d6281 (retrieved 2026-12-04),
 // nextclient/engine_mini/src/client/http_download/. Upstream supplied no repository-wide license file at this
 // revision; this note does not add or change its licensing terms.
+//
+// An interrupted download continues from "<file>.http.part" in the download directory; see http_download_partial.h.
 
 #include "client.h"
 #include "cmd.h"
@@ -24,9 +26,10 @@
 #include "../external/steamworks/steam_api_common.h"
 
 #include <chrono>
-#include <climits>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -57,6 +60,8 @@ constexpr char kStatusLineSeparator = '\n';
 constexpr std::size_t kStatusLineChars = 256;
 constexpr std::size_t kSpeedChars = 64;
 constexpr std::size_t kMaxUtf8SequenceBytes = 4;
+// The engine's file functions take an element size and a count, which must be 1.
+constexpr int kFileElements = 1;
 
 template <class T, class P> class CMultipleCallResults : public CCallbackBase {
 public:
@@ -108,6 +113,52 @@ private:
     std::set<SteamAPICall_t> m_calls;
     T* m_object;
     func_t m_function;
+};
+
+class EngineFileReader final : public http_download::DownloadReader {
+public:
+    explicit EngineFileReader(FileHandle_t file)
+        : m_file(file) {
+    }
+
+    ~EngineFileReader() override {
+        FS_Close(m_file);
+    }
+
+    std::uint64_t Size() const override {
+        return FS_Size(m_file);
+    }
+
+    std::size_t Read(std::uint8_t* buffer, std::size_t size) override {
+        const int read = FS_Read(buffer, static_cast<int>(size), kFileElements, m_file);
+        return read > 0 ? static_cast<std::size_t>(read) : 0;
+    }
+
+private:
+    FileHandle_t m_file;
+};
+
+class EngineFileWriter final : public http_download::DownloadWriter {
+public:
+    explicit EngineFileWriter(FileHandle_t file)
+        : m_file(file) {
+    }
+
+    ~EngineFileWriter() override {
+        FS_Close(m_file);
+    }
+
+    bool Write(const std::uint8_t* data, std::size_t size) override {
+        return FS_Write(data, static_cast<int>(size), kFileElements, m_file) == static_cast<int>(size);
+    }
+
+    bool Flush() override {
+        FS_Flush(m_file);
+        return FS_IsOk(m_file) != 0;
+    }
+
+private:
+    FileHandle_t m_file;
 };
 
 std::string WideToUtf8(const wchar_t* text) {
@@ -196,6 +247,18 @@ public:
         return m_client;
     }
 
+    void OnHTTPRequestDataReceived(HTTPRequestDataReceived_t* data) {
+        m_client.OnDataReceived(*data);
+    }
+
+    // The callback must be gone before the Steam API shuts down.
+    void UnregisterDataCallback() {
+        if (m_dataCallbackRegistered) {
+            m_dataCallback.Unregister();
+            m_dataCallbackRegistered = false;
+        }
+    }
+
     void OnHTTPRequestCompleted(HTTPRequestCompleted_t* result, bool ioFailure, SteamAPICall_t call) {
         const HTTPRequestCompleted_t empty{};
         m_client.OnCompleted(result != nullptr ? *result : empty, ioFailure || result == nullptr, call);
@@ -241,39 +304,55 @@ public:
         return FS_FileExists(gamePath.c_str()) != 0;
     }
 
-    bool SaveFile(const std::string& gamePath, const std::uint8_t* data, std::uint32_t size) override {
-        if (size > static_cast<std::uint32_t>(INT_MAX)) {
-            return false;
-        }
-
-        std::vector<char> directory(gamePath.begin(), gamePath.end());
-        directory.push_back(0);
-        COM_FixSlashes(directory.data());
-        char* slash = std::strrchr(directory.data(), '/');
-        char* backslash = std::strrchr(directory.data(), '\\');
-        if (backslash != nullptr && (slash == nullptr || backslash > slash)) {
-            slash = backslash;
-        }
-        if (slash != nullptr) {
-            *slash = 0;
-            FS_CreateDirHierarchy(directory.data(), kDownloadPathId);
-        } else {
-            FS_CreateDirHierarchy(com_empty_string, kDownloadPathId);
-        }
-
-        FileHandle_t file = FS_OpenPathID(gamePath.c_str(), "wb", kDownloadPathId);
+    std::unique_ptr<http_download::DownloadReader> OpenForReading(const std::string& path) override {
+        const FileHandle_t file = FS_OpenPathID(LocalName(path).c_str(), "rb", kDownloadPathId);
         if (file == nullptr) {
+            return nullptr;
+        }
+        return std::make_unique<EngineFileReader>(file);
+    }
+
+    std::unique_ptr<http_download::DownloadWriter> CreateForWriting(const std::string& path) override {
+        const std::string name = LocalName(path);
+        const std::size_t slash = name.find_last_of("/\\");
+        const std::string directory = slash != std::string::npos ? name.substr(0, slash) : std::string();
+        FS_CreateDirHierarchy(directory.c_str(), kDownloadPathId);
+        const FileHandle_t file = FS_OpenPathID(name.c_str(), "wb", kDownloadPathId);
+        if (file == nullptr) {
+            return nullptr;
+        }
+        return std::make_unique<EngineFileWriter>(file);
+    }
+
+    std::unique_ptr<http_download::DownloadWriter> OpenForWritingAt(const std::string& path,
+                                                                    std::uint64_t offset) override {
+        const FileHandle_t file = FS_OpenPathID(LocalName(path).c_str(), "r+b", kDownloadPathId);
+        if (file == nullptr) {
+            return nullptr;
+        }
+        auto writer = std::make_unique<EngineFileWriter>(file);
+        if (offset > http_download::kMaxFileBytes || FS_Size(file) < offset) {
+            return nullptr;
+        }
+        FS_Seek(file, static_cast<int>(offset), FILESYSTEM_SEEK_HEAD);
+        if (FS_Tell(file) != offset) {
+            return nullptr;
+        }
+        return writer;
+    }
+
+    void RemoveDownload(const std::string& path) override {
+        FS_RemoveFile(LocalName(path).c_str(), kDownloadPathId);
+    }
+
+    bool PlaceDownload(const std::string& partialPath, const std::string& gamePath, std::uint64_t size) override {
+        // The size on disk also shows buffered data that was lost when the file was closed.
+        if (DownloadSize(partialPath) != size) {
             return false;
         }
-        const int length = static_cast<int>(size);
-        const int written = FS_Write(data, length, 1, file);
-        FS_Close(file);
-        // The size check also catches buffered data that failed to reach the disk when the file was closed.
-        if (written != length || FS_FileSize(gamePath.c_str()) != size) {
-            FS_RemoveFile(gamePath.c_str(), kDownloadPathId);
-            return false;
-        }
-        return true;
+        // FS_Rename reports nothing. Both names are in the same directory, so the rename either happens or does not.
+        FS_Rename(LocalName(partialPath).c_str(), LocalName(gamePath).c_str());
+        return DownloadSize(gamePath) == size;
     }
 
     bool IsSafePath(const std::string& gamePath) override {
@@ -324,6 +403,11 @@ public:
     }
 
     void TrackCall(SteamAPICall_t call) override {
+        if (!m_dataCallbackRegistered) {
+            // Not in the constructor: this object is global, and the Steam API starts later.
+            m_dataCallback.Register(this, &DownloadManager::OnHTTPRequestDataReceived);
+            m_dataCallbackRegistered = true;
+        }
         m_callResults.Track(call);
     }
 
@@ -332,8 +416,28 @@ public:
     }
 
 private:
+    // FS_Rename compares separators, so every name uses the platform's.
+    static std::string LocalName(const std::string& path) {
+        std::vector<char> name(path.begin(), path.end());
+        name.push_back(0);
+        COM_FixSlashes(name.data());
+        return name.data();
+    }
+
+    static std::optional<std::uint64_t> DownloadSize(const std::string& path) {
+        const FileHandle_t file = FS_OpenPathID(LocalName(path).c_str(), "rb", kDownloadPathId);
+        if (file == nullptr) {
+            return std::nullopt;
+        }
+        const std::uint64_t size = FS_Size(file);
+        FS_Close(file);
+        return size;
+    }
+
     http_download::HttpDownloadClient m_client;
     CMultipleCallResults<DownloadManager, HTTPRequestCompleted_t> m_callResults;
+    CCallbackManual<DownloadManager, HTTPRequestDataReceived_t> m_dataCallback;
+    bool m_dataCallbackRegistered = false;
     std::vector<std::string> m_downloadedMaps;
     std::string m_batchMark;
 };
@@ -383,9 +487,11 @@ void CL_HTTPCancel_f() {
     TheDownloadManager.ClearDownloads();
 }
 
-// Releases requests and call results before the Steam API shuts down. The console and GameUI may already be gone.
+// Keeps partial files, and releases requests and callbacks before the Steam API shuts down. The console and GameUI may
+// already be gone.
 void CL_HTTPShutdown() {
     TheDownloadManager.Client().Abandon();
+    TheDownloadManager.UnregisterDataCallback();
 }
 
 int CL_GetDownloadQueueSize() {

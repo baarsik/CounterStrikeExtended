@@ -16,8 +16,10 @@ constexpr std::string_view kHtmlTag = "<html";
 constexpr std::string_view kUtf8ByteOrderMark = "\xEF\xBB\xBF";
 
 constexpr int kHttpStatusOk = 200;
+constexpr int kHttpStatusPartialContent = 206;
 constexpr int kHttpStatusNotModified = 304;
 constexpr int kHttpStatusRequestTimeout = 408;
+constexpr int kHttpStatusRangeNotSatisfiable = 416;
 constexpr int kHttpStatusTooManyRequests = 429;
 constexpr int kFirstServerErrorStatus = 500;
 constexpr int kLastServerErrorStatus = 599;
@@ -205,6 +207,13 @@ int ClampCvar(float value, int minimum, int maximum, int fallback) {
 
 } // namespace
 
+std::optional<std::uint64_t> ExactAdvertisedSize(std::uint32_t advertisedSize) {
+    if (advertisedSize == 0 || advertisedSize >= kSaturatedAdvertisedSize) {
+        return std::nullopt;
+    }
+    return advertisedSize;
+}
+
 int ClampMaxActiveRequests(float value) {
     return ClampCvar(value, kMinActiveRequests, kMaxActiveRequests, kDefaultMaxActiveRequests);
 }
@@ -272,6 +281,16 @@ const char* DescribeFailure(FailureReason reason) {
             return "could not write the file";
         case FailureReason::kRequestFailed:
             return "could not create the request";
+        case FailureReason::kRangeRejected:
+            return "the server's file changed or it cannot continue the download";
+        case FailureReason::kTruncatedBody:
+            return "the download ended early";
+        case FailureReason::kOversizedBody:
+            return "the server sent more than it declared";
+        case FailureReason::kSizeMismatch:
+            return "wrong file size";
+        case FailureReason::kTooLarge:
+            return "the file is too large";
     }
     return "unknown error";
 }
@@ -400,7 +419,18 @@ Classification Classify(const ResponseInfo& response, std::string_view gamePath)
     if (IsRetryableStatus(response.status)) {
         return {Outcome::kRetry, FailureReason::kHttpStatus};
     }
-    if (response.status != kHttpStatusOk && response.status != kHttpStatusNotModified) {
+    const bool whole = response.status == kHttpStatusOk || response.status == kHttpStatusNotModified;
+    if (response.ranged) {
+        // A range the client cannot use says nothing about the file itself. A 304 does not say which part it holds.
+        const bool rangeStatus = response.status == kHttpStatusPartialContent ||
+                                 response.status == kHttpStatusRangeNotSatisfiable ||
+                                 response.status == kHttpStatusNotModified;
+        const bool continues = response.resumed && response.status == kHttpStatusPartialContent;
+        if (!continues && (rangeStatus || (whole && response.resumed))) {
+            return {Outcome::kRestart, FailureReason::kRangeRejected};
+        }
+    }
+    if (!whole && !(response.ranged && response.status == kHttpStatusPartialContent)) {
         return {Outcome::kFailed, FailureReason::kHttpStatus};
     }
     if (response.bodySize == 0) {
@@ -412,10 +442,52 @@ Classification Classify(const ResponseInfo& response, std::string_view gamePath)
     return {Outcome::kSaved, FailureReason::kNone};
 }
 
+Classification CheckSize(std::uint64_t bytes, std::optional<std::uint64_t> declaredBytes,
+                         std::uint32_t advertisedSize) {
+    if (declaredBytes.has_value() && bytes < *declaredBytes) {
+        return {Outcome::kRetry, FailureReason::kTruncatedBody};
+    }
+    if (declaredBytes.has_value() && bytes > *declaredBytes) {
+        return {Outcome::kRetry, FailureReason::kOversizedBody};
+    }
+    if (bytes != ExactAdvertisedSize(advertisedSize).value_or(bytes)) {
+        return {Outcome::kFailed, FailureReason::kSizeMismatch};
+    }
+    return {Outcome::kSaved, FailureReason::kNone};
+}
+
+bool SameFile(std::string_view lhs, std::string_view rhs) {
+    const auto isSlash = [](char character) { return character == '/' || character == '\\'; };
+    std::size_t left = 0;
+    std::size_t right = 0;
+    while (left < lhs.size() && right < rhs.size()) {
+        const bool slash = isSlash(lhs[left]);
+        if (slash != isSlash(rhs[right])) {
+            return false;
+        }
+        if (!slash) {
+            if (LowerAscii(lhs[left]) != LowerAscii(rhs[right])) {
+                return false;
+            }
+            ++left;
+            ++right;
+            continue;
+        }
+        while (left < lhs.size() && isSlash(lhs[left])) {
+            ++left;
+        }
+        while (right < rhs.size() && isSlash(rhs[right])) {
+            ++right;
+        }
+    }
+    return left == lhs.size() && right == rhs.size();
+}
+
 void Scheduler::Enqueue(std::string gamePath, std::uint32_t advertisedSize) {
     QueuedFile file;
     file.gamePath = std::move(gamePath);
     file.advertisedSize = advertisedSize;
+    file.expectedBytes = advertisedSize;
     m_queue.push_back(std::move(file));
     ++m_totalFiles;
 }
@@ -424,7 +496,10 @@ std::vector<ActiveRequest> Scheduler::Start(int maxActive, double now) {
     std::vector<ActiveRequest> started;
     auto next = m_queue.begin();
     while (next != m_queue.end() && static_cast<int>(m_active.size()) < maxActive) {
-        if (next->readyAt > now) {
+        const bool busy = std::any_of(m_active.begin(), m_active.end(), [next](const ActiveRequest& active) {
+            return SameFile(active.file.gamePath, next->gamePath);
+        });
+        if (next->readyAt > now || busy) {
             ++next;
             continue;
         }
@@ -450,7 +525,7 @@ std::optional<double> Scheduler::NextReadyTime() const {
 }
 
 FinishResult Scheduler::Finish(RequestId id, Outcome outcome, int retryBudget, double now,
-                               std::optional<double> retryAfterSeconds) {
+                               std::optional<double> retryAfterSeconds, std::uint64_t keptBytes) {
     const auto found = std::find_if(m_active.begin(), m_active.end(),
                                     [id](const ActiveRequest& request) { return request.id == id; });
     if (id == kInvalidRequestId || found == m_active.end()) {
@@ -463,7 +538,14 @@ FinishResult Scheduler::Finish(RequestId id, Outcome outcome, int retryBudget, d
         ++m_savedFiles;
         return FinishResult::kSaved;
     }
-    if (outcome == Outcome::kRetry && file.retriesUsed < retryBudget) {
+    file.keptBytes = keptBytes;
+    if (outcome == Outcome::kRestart && !file.restarted) {
+        file.restarted = true;
+        file.readyAt = now;
+        m_queue.push_front(std::move(file));
+        return FinishResult::kRestarted;
+    }
+    if (outcome != Outcome::kFailed && file.retriesUsed < retryBudget) {
         ++file.retriesUsed;
         file.readyAt = now + RetryDelaySeconds(file.retriesUsed, retryAfterSeconds);
         m_queue.push_back(std::move(file));
@@ -472,6 +554,14 @@ FinishResult Scheduler::Finish(RequestId id, Outcome outcome, int retryBudget, d
     ++m_failedFiles;
     m_failedPaths.push_back(std::move(file.gamePath));
     return FinishResult::kFailed;
+}
+
+void Scheduler::SetExpectedBytes(RequestId id, std::uint64_t expectedBytes) {
+    for (ActiveRequest& request : m_active) {
+        if (request.id == id) {
+            request.file.expectedBytes = expectedBytes;
+        }
+    }
 }
 
 const ActiveRequest* Scheduler::FindActive(RequestId id) const {
@@ -504,37 +594,59 @@ void TransferStats::RemoveExpected(std::uint64_t advertisedSize) {
     m_expected -= std::min(m_expected, advertisedSize);
 }
 
-void TransferStats::UpdateActive(RequestId id, std::uint64_t bytes) {
-    for (Progress& progress : m_active) {
-        if (progress.id == id) {
-            if (bytes > progress.bytes) {
-                m_received += bytes - progress.bytes;
-                progress.bytes = bytes;
-            }
-            return;
-        }
-    }
-    m_active.push_back({id, bytes});
-    m_received += bytes;
-}
-
-void TransferStats::FinishActive(RequestId id, std::uint64_t advertisedSize, std::optional<std::uint64_t> savedBytes) {
-    std::uint64_t progressBytes = 0;
+TransferStats::Progress* TransferStats::FindProgress(RequestId id) {
     const auto found =
         std::find_if(m_active.begin(), m_active.end(), [id](const Progress& progress) { return progress.id == id; });
-    if (found != m_active.end()) {
-        progressBytes = found->bytes;
-        m_active.erase(found);
+    return found != m_active.end() ? &*found : nullptr;
+}
+
+void TransferStats::StartActive(RequestId id, std::uint64_t expectedBytes, std::uint64_t resumedBytes,
+                                std::uint64_t keptBytes) {
+    m_held -= std::min(m_held, keptBytes);
+    m_active.push_back({id, resumedBytes, expectedBytes});
+}
+
+void TransferStats::RaiseExpected(RequestId id, std::uint64_t expectedBytes) {
+    Progress* progress = FindProgress(id);
+    if (progress != nullptr && expectedBytes > progress->expected) {
+        m_expected += expectedBytes - progress->expected;
+        progress->expected = expectedBytes;
     }
+}
+
+void TransferStats::UpdateActive(RequestId id, std::uint64_t bytes) {
+    Progress* progress = FindProgress(id);
+    if (progress != nullptr && bytes > progress->bytes) {
+        m_received += bytes - progress->bytes;
+        progress->bytes = bytes;
+    }
+}
+
+void TransferStats::ResetActive(RequestId id) {
+    Progress* progress = FindProgress(id);
+    if (progress != nullptr) {
+        progress->bytes = 0;
+    }
+}
+
+void TransferStats::FinishActive(RequestId id, std::optional<std::uint64_t> savedBytes, std::uint64_t keptBytes) {
+    const auto found =
+        std::find_if(m_active.begin(), m_active.end(), [id](const Progress& progress) { return progress.id == id; });
+    if (found == m_active.end()) {
+        return;
+    }
+    const Progress progress = *found;
+    m_active.erase(found);
     if (!savedBytes.has_value()) {
+        m_held += keptBytes;
         return;
     }
     m_completed += *savedBytes;
-    if (*savedBytes > progressBytes) {
-        m_received += *savedBytes - progressBytes;
+    if (*savedBytes > progress.bytes) {
+        m_received += *savedBytes - progress.bytes;
     }
-    if (*savedBytes > advertisedSize) {
-        m_growth += *savedBytes - advertisedSize;
+    if (*savedBytes > progress.expected) {
+        m_growth += *savedBytes - progress.expected;
     }
 }
 
@@ -549,7 +661,7 @@ void TransferStats::Sample(double now) {
 }
 
 std::uint64_t TransferStats::Done() const {
-    std::uint64_t done = m_completed;
+    std::uint64_t done = m_completed + m_held;
     for (const Progress& progress : m_active) {
         done += progress.bytes;
     }
@@ -557,7 +669,12 @@ std::uint64_t TransferStats::Done() const {
 }
 
 std::uint64_t TransferStats::Total() const {
-    return std::max(m_expected + m_growth, Done());
+    std::uint64_t total = m_expected + m_growth;
+    // What a file of unknown or understated size has received so far raises both figures alike.
+    for (const Progress& progress : m_active) {
+        total += progress.bytes > progress.expected ? progress.bytes - progress.expected : 0;
+    }
+    return std::max(total, Done());
 }
 
 double TransferStats::Speed() const {

@@ -8,7 +8,7 @@
 // 27f2f6729c8c4c663c64b007e823f2df695d6281 (retrieved 2026-12-04),
 // nextclient/engine_mini/src/client/http_download/. Upstream supplied no repository-wide license file at
 // this revision; this note does not add or change its licensing terms. Status-aware retries, HTML
-// rejection, URL encoding and the windowed speed are local changes.
+// rejection, URL encoding, the windowed speed, size checks and resuming (http_download_partial.h) are local changes.
 
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +52,10 @@ constexpr std::size_t kMaxBaseUrlBytes = 1024;
 // Leading whitespace beyond this many bytes is not skipped when looking for an HTML document start.
 constexpr std::size_t kHtmlSniffBytes = 1024;
 
+// The resource list carries sizes in 24 bits, and the server writes the largest value for larger files and for files it
+// does not have. Zero means the server gave no size.
+constexpr std::uint32_t kSaturatedAdvertisedSize = 0xFFFFFF;
+
 constexpr std::uint64_t kBytesPerKilobyte = 1024;
 constexpr std::uint64_t kBytesPerMegabyte = kBytesPerKilobyte * kBytesPerKilobyte;
 
@@ -59,6 +63,9 @@ using RequestId = std::uint64_t;
 
 // Never assigned to a request, so a zero Steam context value is always unknown.
 constexpr RequestId kInvalidRequestId = 0;
+
+// The exact file size the game server advertised, or empty when its value is not one.
+std::optional<std::uint64_t> ExactAdvertisedSize(std::uint32_t advertisedSize);
 
 int ClampMaxActiveRequests(float value);
 int ClampMaxRetries(float value);
@@ -74,6 +81,9 @@ std::string BuildRequestUrl(std::string_view normalizedBase, std::string_view ga
 enum class Outcome {
     kSaved,
     kRetry,
+    // The partial file cannot be continued. The first time, the file is requested again from the start without using
+    // up a retry; after that this is a retry.
+    kRestart,
     kFailed,
 };
 
@@ -85,6 +95,11 @@ enum class FailureReason {
     kHtmlBody,
     kWriteFailed,
     kRequestFailed,
+    kRangeRejected,
+    kTruncatedBody,
+    kOversizedBody,
+    kSizeMismatch,
+    kTooLarge,
 };
 
 const char* DescribeFailure(FailureReason reason);
@@ -107,8 +122,14 @@ std::wstring WidenNumber(std::string_view ascii, std::wstring_view decimalSepara
 struct ResponseInfo {
     bool transportOk = false;
     int status = 0;
-    // The start of the body. Only the first kHtmlSniffBytes plus a document start are inspected.
+    // The request asked for the rest of a partial file.
+    bool ranged = false;
+    // The response is a range that continues the partial file.
+    bool resumed = false;
+    // The start of the body, unless it was inspected before. Only the first kHtmlSniffBytes plus a document start are
+    // inspected.
     std::string_view body;
+    // Bytes of the whole file so far, including those of the partial file that the response continues.
     std::uint64_t bodySize = 0;
 };
 
@@ -126,10 +147,23 @@ bool LooksLikeHtml(std::string_view body);
 // kSaved means the body may be written; the write itself can still fail.
 Classification Classify(const ResponseInfo& response, std::string_view gamePath);
 
+// Checks a file's size against the one its response declared and the one the game server advertised. kSaved means both
+// match or are unknown.
+Classification CheckSize(std::uint64_t bytes, std::optional<std::uint64_t> declaredBytes,
+                         std::uint32_t advertisedSize);
+
+// True when paths name the same file on a file system that ignores case, whichever slashes they use.
+bool SameFile(std::string_view lhs, std::string_view rhs);
+
 struct QueuedFile {
     std::string gamePath;
     std::uint32_t advertisedSize = 0;
+    // The size used for progress: the advertised one, or the real one when that did not fit.
+    std::uint64_t expectedBytes = 0;
+    // Bytes on disk that the next request can continue from.
+    std::uint64_t keptBytes = 0;
     int retriesUsed = 0;
+    bool restarted = false;
     // A retried file does not start before this time.
     double readyAt = 0.0;
 };
@@ -143,6 +177,7 @@ enum class FinishResult {
     kUnknown,
     kSaved,
     kRequeued,
+    kRestarted,
     kFailed,
 };
 
@@ -151,13 +186,17 @@ public:
     void Enqueue(std::string gamePath, std::uint32_t advertisedSize);
 
     // Moves queued files that are ready at now into the active set, oldest first, until maxActive requests are
-    // active. Files waiting for a retry keep their place.
+    // active. Files waiting for a retry keep their place, and so does a file listed twice until the first is done:
+    // both would write the same partial file.
     std::vector<ActiveRequest> Start(int maxActive, double now);
 
     // Ends an active request. kRetry re-queues the file at the tail while it has retries left in retryBudget, ready
-    // after RetryDelaySeconds from now.
+    // after RetryDelaySeconds from now. kRestart puts it at the head at once, the first time. keptBytes is the size of
+    // the partial file left for the next request.
     FinishResult Finish(RequestId id, Outcome outcome, int retryBudget, double now,
-                        std::optional<double> retryAfterSeconds = std::nullopt);
+                        std::optional<double> retryAfterSeconds = std::nullopt, std::uint64_t keptBytes = 0);
+
+    void SetExpectedBytes(RequestId id, std::uint64_t expectedBytes);
 
     // The earliest time a queued file may start, or empty when nothing is queued.
     std::optional<double> NextReadyTime() const;
@@ -223,12 +262,23 @@ public:
     // Drops a permanently failed file's advertised size so it no longer holds back the bar and time left.
     void RemoveExpected(std::uint64_t advertisedSize);
 
+    // Starts an active request. resumedBytes of the file are on disk already: they are done, but were not received.
+    // keptBytes is what FinishActive held for the file after its last request.
+    void StartActive(RequestId id, std::uint64_t expectedBytes, std::uint64_t resumedBytes = 0,
+                     std::uint64_t keptBytes = 0);
+
+    // Raises the expected size of an active request's file.
+    void RaiseExpected(RequestId id, std::uint64_t expectedBytes);
+
     // Records an active request's progress. Values below the last one for the request are ignored.
     void UpdateActive(RequestId id, std::uint64_t bytes);
 
-    // Ends an active request. A saved body counts as completed, and a body larger than advertised raises
-    // the expected total. Progress of an unsaved request stops counting as done.
-    void FinishActive(RequestId id, std::uint64_t advertisedSize, std::optional<std::uint64_t> savedBytes);
+    // The request turned out to send the whole file again, so nothing of it is done yet.
+    void ResetActive(RequestId id);
+
+    // Ends an active request. A saved body counts as completed, and a body larger than expected raises
+    // the expected total. Progress of an unsaved request stops counting as done, except for keptBytes.
+    void FinishActive(RequestId id, std::optional<std::uint64_t> savedBytes, std::uint64_t keptBytes = 0);
 
     // Records the received byte count at now, at most once per kSpeedSampleIntervalSeconds.
     void Sample(double now);
@@ -257,6 +307,7 @@ private:
     struct Progress {
         RequestId id;
         std::uint64_t bytes;
+        std::uint64_t expected;
     };
 
     struct SpeedSample {
@@ -264,12 +315,16 @@ private:
         std::uint64_t received;
     };
 
+    Progress* FindProgress(RequestId id);
+
     std::vector<Progress> m_active;
     std::deque<SpeedSample> m_samples;
-    // Sum of advertised sizes, and the bytes saved files exceeded them by.
+    // Sum of expected sizes, and the bytes saved files exceeded them by.
     std::uint64_t m_expected = 0;
     std::uint64_t m_growth = 0;
     std::uint64_t m_completed = 0;
+    // Partial files of requests that wait for a retry.
+    std::uint64_t m_held = 0;
     // Monotonic count of bytes transferred, including progress of requests that later failed.
     std::uint64_t m_received = 0;
 };

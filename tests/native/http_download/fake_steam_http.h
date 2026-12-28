@@ -1,13 +1,17 @@
 #pragma once
 
-// Scripted ISteamHTTP and HttpDownloadHost fakes. Nothing here opens a socket or loads Steam.
+// Scripted ISteamHTTP and HttpDownloadHost fakes. Nothing here opens a socket or loads Steam. The streaming behavior
+// is what Steam showed against a local server: chunks of up to 64 KiB in order, headers readable from the first chunk
+// on, a body size of zero on completion, and an unsuccessful completion with the status code after a lost connection.
 
 #include "engine/http_download_steam.h"
 
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct FakeRequest {
@@ -23,7 +27,9 @@ struct FakeRequest {
     // Scripted response.
     std::string body;
     std::map<std::string, std::string> responseHeaders;
-    float progress = 0.0f;
+    // Body bytes handed to the client so far, and the chunk of the current callback.
+    std::size_t delivered = 0;
+    std::size_t chunk = 0;
 };
 
 class FakeSteamHttp : public ISteamHTTP {
@@ -34,6 +40,8 @@ public:
     SteamAPICall_t nextCall = 5000;
     bool failCreate = false;
     bool failSend = false;
+    // Refuses to set this request header.
+    std::string refusedHeader;
 
     FakeRequest* Find(HTTPRequestHandle handle) {
         for (FakeRequest& request : requests) {
@@ -100,7 +108,7 @@ public:
 
     bool SetHTTPRequestHeaderValue(HTTPRequestHandle handle, const char* name, const char* value) override {
         FakeRequest* request = Find(handle);
-        if (request == nullptr) {
+        if (request == nullptr || name == refusedHeader) {
             return false;
         }
         request->headers[name] = value;
@@ -111,7 +119,12 @@ public:
         return false;
     }
 
-    bool SendHTTPRequest(HTTPRequestHandle handle, SteamAPICall_t* call) override {
+    // The client streams every response.
+    bool SendHTTPRequest(HTTPRequestHandle, SteamAPICall_t*) override {
+        return false;
+    }
+
+    bool SendHTTPRequestAndStreamResponse(HTTPRequestHandle handle, SteamAPICall_t* call) override {
         FakeRequest* request = Find(handle);
         if (failSend || request == nullptr || call == nullptr) {
             return false;
@@ -120,10 +133,6 @@ public:
         request->call = nextCall++;
         *call = request->call;
         return true;
-    }
-
-    bool SendHTTPRequestAndStreamResponse(HTTPRequestHandle, SteamAPICall_t*) override {
-        return false;
     }
 
     bool DeferHTTPRequest(HTTPRequestHandle) override {
@@ -154,26 +163,22 @@ public:
         return true;
     }
 
-    bool GetHTTPResponseBodySize(HTTPRequestHandle handle, uint32* size) override {
-        FakeRequest* request = Find(handle);
-        if (request == nullptr || size == nullptr) {
-            return false;
-        }
-        *size = static_cast<uint32>(request->body.size());
-        return true;
-    }
-
-    bool GetHTTPResponseBodyData(HTTPRequestHandle handle, uint8* buffer, uint32 size) override {
-        FakeRequest* request = Find(handle);
-        if (request == nullptr || size != request->body.size()) {
-            return false;
-        }
-        std::memcpy(buffer, request->body.data(), size);
-        return true;
-    }
-
-    bool GetHTTPStreamingResponseBodyData(HTTPRequestHandle, uint32, uint8*, uint32) override {
+    bool GetHTTPResponseBodySize(HTTPRequestHandle, uint32*) override {
         return false;
+    }
+
+    bool GetHTTPResponseBodyData(HTTPRequestHandle, uint8*, uint32) override {
+        return false;
+    }
+
+    bool GetHTTPStreamingResponseBodyData(HTTPRequestHandle handle, uint32 offset, uint8* buffer,
+                                          uint32 size) override {
+        FakeRequest* request = Find(handle);
+        if (request == nullptr || request->releases != 0 || offset != request->delivered || size != request->chunk) {
+            return false;
+        }
+        std::memcpy(buffer, request->body.data() + offset, size);
+        return true;
     }
 
     bool ReleaseHTTPRequest(HTTPRequestHandle handle) override {
@@ -186,13 +191,8 @@ public:
         return request->releases == 1;
     }
 
-    bool GetHTTPDownloadProgressPct(HTTPRequestHandle handle, float* percent) override {
-        FakeRequest* request = Find(handle);
-        if (request == nullptr || percent == nullptr) {
-            return false;
-        }
-        *percent = request->progress;
-        return true;
+    bool GetHTTPDownloadProgressPct(HTTPRequestHandle, float*) override {
+        return false;
     }
 
     bool SetHTTPRequestRawPostBody(HTTPRequestHandle, const char*, uint8*, uint32) override {
@@ -232,12 +232,79 @@ public:
     }
 };
 
+class FakeReader : public http_download::DownloadReader {
+public:
+    explicit FakeReader(std::string content)
+        : m_content(std::move(content)) {
+    }
+
+    std::uint64_t Size() const override {
+        return m_content.size();
+    }
+
+    std::size_t Read(std::uint8_t* buffer, std::size_t size) override {
+        const std::size_t count = std::min(size, m_content.size() - m_position);
+        std::memcpy(buffer, m_content.data() + m_position, count);
+        m_position += count;
+        return count;
+    }
+
+private:
+    std::string m_content;
+    std::size_t m_position = 0;
+};
+
+// The disk of FakeHost. It outlives a host, which stands for quitting and starting the game.
+struct FakeDisk {
+    std::map<std::string, std::string> files;
+    // Bytes that still fit.
+    std::size_t space = static_cast<std::size_t>(-1);
+    int openWriters = 0;
+};
+
+class FakeWriter : public http_download::DownloadWriter {
+public:
+    FakeWriter(FakeDisk& disk, std::string path, std::size_t offset)
+        : m_disk(disk), m_path(std::move(path)), m_position(offset) {
+        ++m_disk.openWriters;
+    }
+
+    ~FakeWriter() override {
+        --m_disk.openWriters;
+    }
+
+    // Like a full disk, writes what fits.
+    bool Write(const std::uint8_t* data, std::size_t size) override {
+        const std::size_t count = std::min(size, m_disk.space);
+        m_disk.space -= count;
+        std::string& content = m_disk.files[m_path];
+        if (content.size() < m_position + count) {
+            content.resize(m_position + count);
+        }
+        std::memcpy(content.data() + m_position, data, count);
+        m_position += count;
+        m_failed = m_failed || count != size;
+        return count == size;
+    }
+
+    bool Flush() override {
+        return !m_failed;
+    }
+
+private:
+    FakeDisk& m_disk;
+    std::string m_path;
+    std::size_t m_position;
+    bool m_failed = false;
+};
+
 class FakeHost : public http_download::HttpDownloadHost {
 public:
     FakeSteamHttp* http = nullptr;
-    std::map<std::string, std::string> files;
+    FakeDisk ownDisk;
+    FakeDisk* disk = &ownDisk;
     std::vector<std::string> existing;
-    std::vector<std::string> removed;
+    int created = 0;
     std::vector<std::string> printed;
     std::vector<std::string> devPrinted;
     std::vector<SteamAPICall_t> tracked;
@@ -254,22 +321,53 @@ public:
     double now = 0.0;
     std::int64_t unixTime = 0;
     bool failWrites = false;
+    bool failRename = false;
 
     ISteamHTTP* Http() override {
         return http;
     }
 
     bool FileExists(const std::string& gamePath) override {
-        return files.count(gamePath) != 0 ||
+        return disk->files.count(gamePath) != 0 ||
                std::find(existing.begin(), existing.end(), gamePath) != existing.end();
     }
 
-    bool SaveFile(const std::string& gamePath, const std::uint8_t* data, std::uint32_t size) override {
+    std::unique_ptr<http_download::DownloadReader> OpenForReading(const std::string& path) override {
+        if (disk->files.count(path) == 0) {
+            return nullptr;
+        }
+        return std::make_unique<FakeReader>(disk->files[path]);
+    }
+
+    std::unique_ptr<http_download::DownloadWriter> CreateForWriting(const std::string& path) override {
         if (failWrites) {
-            removed.push_back(gamePath);
+            return nullptr;
+        }
+        ++created;
+        disk->files[path].clear();
+        return std::make_unique<FakeWriter>(*disk, path, 0);
+    }
+
+    std::unique_ptr<http_download::DownloadWriter> OpenForWritingAt(const std::string& path,
+                                                                    std::uint64_t offset) override {
+        if (failWrites || disk->files.count(path) == 0 || disk->files[path].size() < offset) {
+            return nullptr;
+        }
+        return std::make_unique<FakeWriter>(*disk, path, static_cast<std::size_t>(offset));
+    }
+
+    void RemoveDownload(const std::string& path) override {
+        disk->files.erase(path);
+    }
+
+    bool PlaceDownload(const std::string& partialPath, const std::string& gamePath, std::uint64_t size) override {
+        // Windows cannot rename an open file.
+        if (failRename || disk->openWriters != 0 || disk->files.count(partialPath) == 0 ||
+            disk->files[partialPath].size() != size) {
             return false;
         }
-        files[gamePath] = std::string(reinterpret_cast<const char*>(data), size);
+        disk->files[gamePath] = std::move(disk->files[partialPath]);
+        disk->files.erase(partialPath);
         return true;
     }
 
@@ -326,6 +424,10 @@ public:
 
     void UntrackCall(SteamAPICall_t call) override {
         untracked.push_back(call);
+    }
+
+    bool Untracked(SteamAPICall_t call) const {
+        return std::find(untracked.begin(), untracked.end(), call) != untracked.end();
     }
 
     bool Printed(const std::string& fragment) const {
