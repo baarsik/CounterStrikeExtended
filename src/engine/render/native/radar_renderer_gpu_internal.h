@@ -12,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <new>
+#include <vector>
 namespace cse {
 namespace render {
 namespace radar_gpu {
@@ -25,6 +26,7 @@ constexpr float kUnboundedClipRadius = 1.0e9f;
 // Fragment effects (indices into Impl::fragments and kEffectShaders) that other code refers to.
 constexpr unsigned kMeshEffect = 2;
 constexpr unsigned kFilterEffect = 4;
+constexpr unsigned kBackdropEffect = 5;
 constexpr unsigned kNightVisionBrightEffect = 6;
 constexpr unsigned kNightVisionAdaptEffect = 7;
 constexpr unsigned kNightVisionCompositeEffect = 8;
@@ -168,6 +170,9 @@ struct RadarRendererGpu::Impl {
     std::map<std::uint64_t, Texture> textures;
     Texture white;
     struct Blur {
+        // Smoked only: the reduced scene before filtering, so that parts of it can be replaced and all of it filtered
+        // again. Never cycled, because a partial copy keeps the rest.
+        Texture base;
         Texture filtered;
         Texture scratch;
         // Smoked only: a second level GlassCoarseScale times smaller, filtered again, for the frosted glass face
@@ -191,7 +196,7 @@ struct RadarRendererGpu::Impl {
     void ClearPanels();
     // Whether smokedBlur holds the last requested capture.
     bool smokedCaptured = false;
-    // Whether a panel failed since that capture. Render thread only.
+    // Whether a panel or a repeated capture failed since this frame's first capture. Render thread only.
     bool panelFailed = false;
     // Night vision render targets, created on first use and again whenever the rectangle or scene size changes.
     struct NightVision {
@@ -233,9 +238,23 @@ struct RadarRendererGpu::Impl {
 
     bool CaptureBlur(Blur& blur, int x, int y, unsigned width, unsigned height, bool smoked);
 
+    // Replaces parts of the captured scene and filters it again.
+    bool CaptureSurfaces(Blur& blur, const std::vector<ui::BackdropRect>& surfaces, int width, int height);
+    bool ReduceCoveredSurface(Blur& blur, const GpuEffectAccess& scene, const ui::BackdropRect& from,
+        const ui::BackdropRect& to, unsigned width, unsigned height);
+    bool SmoothCoveredSurface(Blur& blur, const ui::BackdropRect& area, unsigned width, unsigned height);
+    bool DrawCoveredEdge(Blur& blur, const ui::BackdropRect& surface, int screenWidth, int screenHeight,
+        unsigned width, unsigned height);
+    bool DrawIntoBase(Blur& blur, const std::vector<CseRadarPrimitiveVertex>& vertices, Texture& texture,
+        unsigned width, unsigned height);
+
+    // Filters the base into both levels.
+    bool FilterSmoked(Blur& blur);
+
     bool CaptureCoarse(Blur& blur);
 
-    bool FilterLevel(Texture& level, Texture& scratch, unsigned width, unsigned height, bool smoked);
+    // The source may be the level itself.
+    bool FilterLevel(Texture& source, Texture& level, Texture& scratch, unsigned width, unsigned height, bool smoked);
 
     bool AllocateLevel(Texture& texture, unsigned width, unsigned height);
 
@@ -291,7 +310,12 @@ struct RadarRendererGpu::Front {
     PaletteProvider paletteSource = nullptr;
     std::map<std::uint64_t, Texture> textures;
     std::uint64_t nextTexture = 1;
+    // Whether a panel was drawn since the last frame's capture.
     bool smokedRequested = false;
+    // Whether panels requested this frame's capture. It outlasts that capture, so that the frame can be captured again.
+    bool smokedFrameRequested = false;
+    // Whether a capture of this frame has started the count of its panel failures.
+    bool smokedFrameStarted = false;
     // On a render thread this expects the capture to succeed; smokedCaptureFailed corrects it later.
     bool smokedCaptured = false;
     SceneExtent capturedScene;
@@ -302,7 +326,7 @@ struct RadarRendererGpu::Front {
 
     // Written by the render thread. The first failed draw that no call has reported yet.
     std::atomic<CseRadarResult> drawResult{CSE_RADAR_OK};
-    // Whether the last capture failed, and whether a panel failed since the capture before it.
+    // Whether the last capture failed, and whether a panel or a repeated capture failed since the frame before.
     std::atomic<bool> smokedCaptureFailed{false};
     std::atomic<bool> smokedDrawFailed{false};
     std::atomic<bool> nightVisionFailed{false};
@@ -320,6 +344,15 @@ struct RadarRendererGpu::Front {
     static TextureUse Use(std::uint64_t serial, const Texture* texture);
 
     void RetireBorrowedTextures();
+
+    // Captures the scene for the panels that follow, for the first time in this frame or again.
+    bool CaptureSmoked(int x, int y, int width, int height);
+
+    // Whether this frame has a capture that fits the scene.
+    bool SmokedCaptured() const;
+
+    // Records the result of a capture. Runs with the GPU work.
+    void FinishSmokedCapture(bool captured, bool first);
 
     // Releases GPU copies after the work that was recorded before.
     void Discard(std::vector<std::uint64_t> serials);

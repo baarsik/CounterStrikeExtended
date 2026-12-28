@@ -552,7 +552,7 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 #endif
 	}
 
-	// Windows keeps the previous frame, with every renderer: without a map, menu panels blur it as their backdrop.
+	// Windows keeps the previous frame, with every renderer.
 #if !defined( _WIN32 )
 	qglDisable( GL_SCISSOR_TEST );
 	qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../public/vgui_backdrop.h"
+#include <cstddef>
 #include <memory>
 
 namespace cse {
@@ -18,6 +19,13 @@ public:
 
     void BeginFrame();
     bool Capture(int x, int y, int width, int height);
+    // Replaces this frame's capture with what the framebuffer shows by now, for panels drawn later in the frame. It
+    // runs only if this frame's capture was requested, and otherwise changes nothing. Requests for the next frame stay.
+    bool Recapture(int x, int y, int width, int height);
+    // Puts what the framebuffer shows by now within these surfaces into this frame's capture, for panels drawn later in
+    // the frame. The rest of the capture stays as it was. The rectangles are screen pixels, as in Draw. Without a
+    // capture in this frame nothing happens.
+    bool CaptureSurfaces(const BackdropRect* surfaces, std::size_t count, int screenWidth, int screenHeight);
     // A positive ceiling clamps each channel of the darkened backdrop before compositing. A material selects the
     // shader composite (anti-aliased outline, and the liquid optics when it is liquid); contexts without GLSL keep
     // the fixed-function flat composite.
@@ -28,6 +36,9 @@ public:
 
 private:
     struct Impl;
+
+    bool CaptureScene(int x, int y, int width, int height);
+
     std::unique_ptr<Impl> impl_;
 };
 

@@ -5,12 +5,14 @@
 #include "radar_renderer_gpu.h"
 #include "render_thread.h"
 #include "test_support.h"
+#include "vgui_backdrop_regions.h"
 #include "vgui_glass_optics.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -55,6 +57,7 @@ struct GpuProbe {
     unsigned passesUntilFailure = 0;
     bool failEveryTexture = false;
     unsigned failures = 0;
+    unsigned passes = 0;
     std::thread::id failedThread;
 
     bool Fails(unsigned& untilFailure) {
@@ -1095,6 +1098,291 @@ void Smoked() {
     }
 }
 
+// The main menu paints its picture after the frame's capture of an empty scene. Its panels must show the picture.
+Recording RecordRecapture(Mode mode, unsigned samples) {
+    const auto label = Name(mode) + " recapture with " + std::to_string(samples) + " samples";
+    Renderer renderer(mode, kSide, kSide, samples);
+    auto& effects = renderer.Effects();
+    Recording recording;
+    std::vector<std::shared_ptr<const Image>> captures;
+    const auto expect = [&](bool actual, bool expected, const std::string& message) {
+        Check(actual == expected, label + ": " + message + (expected ? " succeeds" : " is refused"));
+        recording.results.push_back(actual);
+    };
+    const auto begin = [&]() {
+        renderer.Hold();
+        effects.BeginSmokedFrame();
+        renderer.Submit(ClearFrame(renderer, kBlack));
+    };
+    const auto end = [&]() {
+        captures.push_back(renderer.Capture());
+        renderer.EndFrame();
+    };
+    const auto capture = [&]() {
+        return effects.CaptureSmoked(0, 0, kSide, kSide);
+    };
+    const auto recapture = [&]() {
+        return effects.RecaptureSmoked(0, 0, kSide, kSide);
+    };
+    // Drawn over the scene, not cleared, as the menu's picture is.
+    const auto paint = [&](const Color& color) {
+        auto picture = EmptyFrame(renderer);
+        AddQuad(picture, kWhole, color, color);
+        renderer.Submit(std::move(picture));
+    };
+
+    begin();
+    expect(capture(), false, "a capture that no panel requested");
+    paint(kRed);
+    expect(effects.SmokedRecaptureRequested(), false, "a second request before any panel");
+    expect(recapture(), false, "a recapture that no panel requested");
+    expect(DrawPanel(renderer, kLeft, false), false, "a panel without a capture");
+    expect(recapture(), false, "a recapture in the frame of the first panel");
+    expect(effects.SmokedCaptureRequested(), true, "the request of that panel");
+    end();
+
+    begin();
+    expect(capture(), true, "the capture of the empty scene");
+    paint(kRed);
+    expect(effects.SmokedRecaptureRequested(), true, "the request after that capture");
+    expect(recapture(), true, "the recapture of the picture");
+    expect(effects.SmokedCaptureRequested(), false, "a request for the next frame before its panels");
+    paint(kBlue);
+    expect(DrawPanel(renderer, kLeft, false), true, "a panel after the recapture");
+    end();
+
+    // A panel between the captures shows the first one, and its request stays for the next frame.
+    begin();
+    expect(capture(), true, "the capture before the first panel");
+    expect(DrawPanel(renderer, kLeft, false), true, "a panel before the picture");
+    captures.push_back(renderer.Capture());
+    paint(kGreen);
+    expect(recapture(), true, "the recapture after the first panel");
+    expect(effects.SmokedCaptureRequested(), true, "the request of the first panel");
+    paint(kBlue);
+    expect(DrawPanel(renderer, kLeft, false), true, "a panel after the picture");
+    end();
+
+    // Without a capture before it, the recapture answers the request itself.
+    begin();
+    paint(kRed);
+    expect(recapture(), true, "a recapture alone");
+    expect(effects.SmokedCaptureRequested(), false, "a request after the recapture alone");
+    end();
+
+    begin();
+    expect(capture(), false, "a capture after a frame without panels");
+    expect(recapture(), false, "a recapture after a frame without panels");
+    end();
+    renderer.Drain();
+    for (const auto& image : captures) {
+        recording.frames.push_back(*image);
+    }
+    CheckHalves(recording.frames[0], kRed, kRed, label + ": no panel without a capture");
+    CheckHalves(recording.frames[1], kHalfRed, kBlue, label + ": the panel shows the picture");
+    CheckHalves(recording.frames[2], kBlack, kBlack, label + ": a panel before the picture shows the empty scene");
+    CheckHalves(recording.frames[3], kHalfGreen, kBlue, label + ": a panel after the picture shows it");
+    return recording;
+}
+
+void Recapture() {
+    for (const unsigned samples : {kSingleSample, kMultisample}) {
+        const auto expected = RecordRecapture(Mode::Inline, samples);
+        for (const Mode mode : {Mode::Threaded, Mode::Held}) {
+            const auto recording = RecordRecapture(mode, samples);
+            Check(recording.results == expected.results, Name(mode) + ": recaptures return what they return inline");
+            Check(recording.frames == expected.frames, Name(mode) + ": recaptures look as they do inline");
+        }
+    }
+}
+
+// Two windows as the engine paints them: each captures the surfaces beneath it before it draws its glass.
+class Windows {
+public:
+    explicit Windows(Renderer& renderer) : renderer_(renderer) {}
+
+    // Returns the number of surfaces that were captured for this one.
+    std::size_t Begin(const cse::ui::BackdropRect& bounds) {
+        const auto beneath = surfaces_.TakeBeneath(bounds);
+        if (beneath.count) {
+            Check(renderer_.Effects().CaptureSmokedSurfaces(beneath.rects.data(), beneath.count, renderer_.Width(),
+                renderer_.Height()), "windows: capture what lies beneath");
+        }
+        surfaces_.Add(bounds);
+        return beneath.count;
+    }
+
+private:
+    Renderer& renderer_;
+    cse::ui::UncapturedSurfaces surfaces_;
+};
+
+// A window over another one blurs that window, and everywhere else the scene from before the menu dimmed the screen.
+// The scene has hard edges, so that a second blur of it would show.
+std::vector<Image> RecordWindows(Mode mode, unsigned samples, int width, int height) {
+    constexpr cse::ui::BackdropRect kLower{40, 40, 120, 100};
+    constexpr cse::ui::BackdropRect kUpper{80, 30, 150, 130};
+    constexpr cse::ui::BackdropRect kEarly{44, 44, 30, 30};
+    constexpr cse::ui::BackdropRect kApart{2, 2, 30, 30};
+    // Farther from the lower window than the blur reaches.
+    constexpr int kOutsideX = 180;
+    constexpr int kOverlapX = 100;
+    constexpr int kOverlapY = 90;
+    const auto label = Name(mode) + " windows on " + std::to_string(width) + " with " + std::to_string(samples) +
+        " samples";
+    const cse::ui::BackdropRect screen{0, 0, width, height};
+    Renderer renderer(mode, width, height, samples);
+    auto& effects = renderer.Effects();
+    std::vector<std::shared_ptr<const Image>> captures;
+    const auto fill = [&](const cse::ui::BackdropRect& area, const Color& color) {
+        auto frame = EmptyFrame(renderer);
+        AddQuad(frame, area, color, color);
+        renderer.Submit(std::move(frame));
+    };
+    const auto begin = [&]() {
+        renderer.Hold();
+        effects.BeginSmokedFrame();
+        renderer.Submit(ClearFrame(renderer, kRed));
+        fill({20, 10, 41, 150}, kWhite);
+        fill({187, 0, 11, height}, kBlue);
+        fill({170, 77, 60, 9}, kYellow);
+        Check(effects.CaptureSmoked(0, 0, width, height), label + ": capture the scene");
+    };
+    const auto end = [&]() {
+        captures.push_back(renderer.Capture());
+        renderer.EndFrame();
+    };
+    const auto draw = [&](const cse::ui::BackdropRect& panel, bool liquid = false) {
+        Check(DrawPanel(renderer, panel, liquid), label + ": draw a window");
+    };
+    renderer.Submit(ClearFrame(renderer, kBlack));
+    Check(!DrawPanel(renderer, screen, false), label + ": request a capture");
+    Check(!effects.CaptureSmokedSurfaces(&kLower, 1, width, height), label + ": surfaces need a capture to add to");
+
+    begin();
+    draw(kEarly);
+    draw(kUpper);
+    end();
+
+    begin();
+    fill(screen, kBlack);
+    Windows windows(renderer);
+    Check(windows.Begin(kLower) == 0, label + ": nothing beneath the first window");
+    fill(kLower, kGreen);
+    draw(kEarly);
+    Check(windows.Begin(kUpper) == 1, label + ": the lower window is captured");
+    draw(kUpper);
+    end();
+
+    // Surfaces that nothing overlaps, or that lie off the screen, cost no GPU work.
+    begin();
+    fill(screen, kBlack);
+    Windows apart(renderer);
+    apart.Begin(kLower);
+    renderer.Drain();
+    const auto passes = probe.passes;
+    const cse::ui::BackdropRect outside{width, 0, kSide, kSide};
+    Check(apart.Begin(kApart) == 0, label + ": windows side by side capture nothing");
+    Check(effects.CaptureSmokedSurfaces(&outside, 1, width, height) &&
+        effects.CaptureSmokedSurfaces(&kLower, 0, width, height), label + ": nothing to capture is no failure");
+    renderer.Drain();
+    Check(probe.passes == passes, label + ": no overlap means no GPU work");
+    draw(kUpper);
+    end();
+
+    // A plain saturated color keeps its look when it is smoothed and gains contrast, so a surface that reaches past the
+    // screen, where its edge does not show, is the same as capturing the screen again, in both blur levels.
+    const cse::ui::BackdropRect beyond{-kSide, -kSide, width + 2 * kSide, height + 2 * kSide};
+    for (const bool surface : {false, true}) {
+        begin();
+        fill(screen, kGreen);
+        Check(surface ? effects.CaptureSmokedSurfaces(&beyond, 1, width, height) :
+            effects.RecaptureSmoked(0, 0, width, height), label + ": capture the painted screen");
+        draw(screen, true);
+        end();
+    }
+    constexpr std::array<float, 3> kGrays{{cse::ui::CoveredPivot, 0.4f, 0.15f}};
+    for (const float gray : kGrays) {
+        const auto level = static_cast<unsigned char>(std::lround(gray * 255.0f));
+        begin();
+        fill(kLower, {level, level, level});
+        Check(effects.CaptureSmokedSurfaces(&kLower, 1, width, height), label + ": capture a gray window");
+        draw(kUpper);
+        end();
+    }
+    // Lines of one pixel, wherever they fall in a blur texel, become an even gray.
+    constexpr int kLineDistance = 4;
+    for (int shift = 0; shift < kLineDistance; ++shift) {
+        begin();
+        fill(kLower, kBlack);
+        for (int x = kLower.x + shift; x < kLower.x + kLower.width; x += kLineDistance) {
+            fill({x, kLower.y, 1, kLower.height}, kWhite);
+        }
+        Check(effects.CaptureSmokedSurfaces(&kLower, 1, width, height), label + ": capture a window with lines");
+        draw(kUpper);
+        end();
+    }
+    renderer.Drain();
+    std::vector<Image> frames;
+    for (const auto& capture : captures) {
+        frames.push_back(*capture);
+    }
+    const auto& reference = frames[0];
+    const auto& overlapping = frames[1];
+    for (int y = kUpper.y; y < kUpper.y + kUpper.height; ++y) {
+        for (int x = kOutsideX; x < kUpper.x + kUpper.width; ++x) {
+            Check(overlapping.At(x, y) == reference.At(x, y),
+                label + ": beside the lower window the glass shows the undimmed scene, blurred once");
+        }
+    }
+    const int earlyX = kEarly.x + kEarly.width / 2;
+    const int earlyY = kEarly.y + kEarly.height / 2;
+    Check(overlapping.At(earlyX, earlyY) == reference.At(earlyX, earlyY) &&
+        reference.At(earlyX, earlyY) != kHalfGreen, label + ": a panel from before the capture keeps its look");
+    CheckColor(overlapping, kOverlapX, kOverlapY, kHalfGreen, label + ": the upper window shows the lower one");
+    constexpr int kEdgeX = 157;
+    constexpr int kVisibleEdge = 20;
+    Check(overlapping.At(kEdgeX, kOverlapY)[0] > overlapping.At(kOverlapX, kOverlapY)[0] + kVisibleEdge,
+        label + ": the lower window shows its edge");
+    for (std::size_t index = 0; index < kGrays.size(); ++index) {
+        const float raised = cse::ui::CoveredPivot +
+            (kGrays[index] - cse::ui::CoveredPivot) * cse::ui::CoveredContrast;
+        const int level = frames[5 + index].At(kOverlapX, kOverlapY)[0];
+        // The contrast multiplies the rounding of the filter passes.
+        constexpr int kTolerance = 3;
+        Check(std::abs(level - static_cast<int>(std::lround(raised * 255.0f / 2.0f))) <= kTolerance,
+            label + ": the contents of the lower window gain contrast, not " + std::to_string(level));
+    }
+    for (int shift = 0; shift < kLineDistance; ++shift) {
+        constexpr int kTolerance = 6;
+        constexpr int kLineLevel = static_cast<int>((cse::ui::CoveredPivot +
+            (1.0f / kLineDistance - cse::ui::CoveredPivot) * cse::ui::CoveredContrast) * 255.0f / 2.0f);
+        const auto& lines = frames[5 + kGrays.size() + static_cast<std::size_t>(shift)];
+        for (int x = kOverlapX; x < kOverlapX + 2 * kLineDistance; ++x) {
+            Check(std::abs(lines.At(x, kOverlapY)[0] - kLineLevel) <= kTolerance,
+                label + ": thin lines blur evenly, not " + std::to_string(lines.At(x, kOverlapY)[0]));
+        }
+    }
+    CheckColor(frames[2], kOverlapX, kOverlapY, reference.At(kOverlapX, kOverlapY),
+        label + ": the image without overlap stays the captured one");
+    Check(frames[3] == frames[4], label + ": a surface as large as the screen matches a capture of it");
+    return frames;
+}
+
+void OverlappingWindows() {
+    // Blur texels are 4 pixels wide. The second size is no multiple of that.
+    constexpr std::array<std::array<int, 2>, 2> kSizes{{{{256, 192}}, {{250, 190}}}};
+    for (const auto& size : kSizes) {
+        for (const unsigned samples : {kSingleSample, kMultisample}) {
+            const auto expected = RecordWindows(Mode::Inline, samples, size[0], size[1]);
+            for (const Mode mode : {Mode::Threaded, Mode::Held}) {
+                Check(RecordWindows(mode, samples, size[0], size[1]) == expected,
+                    Name(mode) + ": overlapping windows look as they do inline");
+            }
+        }
+    }
+}
+
 // Runs a call whose GPU work fails once, and then twice more. Inline the call itself reports the failure. On a render
 // thread the next call does, and the one after it succeeds. Each call starts from a blue scene.
 template<typename Result, typename Call>
@@ -1180,6 +1468,43 @@ void PanelFailures(Renderer& renderer) {
     Check(drawFrame(kHalf + 1, true, "the frame after one that works"), "panels: every panel recovers");
 }
 
+// A repeated capture must neither hide the panel failures of the frame before nor end their count early.
+void RecaptureFailures(Renderer& renderer) {
+    auto& effects = renderer.Effects();
+    int newWidth = kHalf + 1;
+    bool surfaces = false;
+    const auto drawFrame = [&](bool failPanel, bool failRecapture, bool expected, const std::string& step) {
+        effects.BeginSmokedFrame();
+        renderer.Submit(ClearFrame(renderer, kBlack));
+        Check(effects.CaptureSmoked(0, 0, kSide, kSide), "recapture: first capture for " + step);
+        renderer.Drain();
+        probe.passesUntilFailure = failRecapture ? 1 : 0;
+        Check(surfaces ? effects.CaptureSmokedSurfaces(&kLeft, 1, kSide, kSide) :
+            effects.RecaptureSmoked(0, 0, kSide, kSide), "recapture: second capture for " + step);
+        renderer.Drain();
+        if (failPanel) {
+            // A size that is not retained yet needs a vertex buffer.
+            ++newWidth;
+            probe.buffersUntilFailure = 1;
+        }
+        Check(DrawPanel(renderer, {0, 0, newWidth, kSide}, false) == expected, "recapture: the panel of " + step);
+        renderer.Drain();
+    };
+    const auto failures = probe.failures;
+    for (const bool parts : {false, true}) {
+        surfaces = parts;
+        const std::string kind = parts ? " with surfaces" : "";
+        drawFrame(false, false, true, "a frame that works" + kind);
+        drawFrame(true, false, true, "a frame whose panel fails" + kind);
+        drawFrame(false, false, false, "the frame that reports the panel" + kind);
+        drawFrame(false, false, true, "the frame after one that works" + kind);
+        drawFrame(false, true, false, "a frame whose second capture fails" + kind);
+        drawFrame(false, false, false, "the frame that reports the second capture" + kind);
+        drawFrame(false, false, true, "the frame after the recovery" + kind);
+    }
+    Check(probe.failures == failures + 4, "recapture: every injected failure was used");
+}
+
 void SmokedFailures(Renderer& renderer) {
     const std::string label = renderer.Threaded() ? "threaded smoked" : "inline smoked";
     auto& effects = renderer.Effects();
@@ -1219,6 +1544,7 @@ void SmokedFailures(Renderer& renderer) {
     CheckHalves(renderer.Read(), kHalfGreen, kBlue, label + ": the panel recovers again");
     if (renderer.Threaded()) {
         PanelFailures(renderer);
+        RecaptureFailures(renderer);
         return;
     }
     // A panel of a new size needs a vertex buffer.
@@ -1433,6 +1759,9 @@ void RunCase(const std::string& name) {
         }
     } else if (name == "smoked") {
         Smoked();
+        Recapture();
+    } else if (name == "windows") {
+        OverlappingWindows();
     } else if (name == "failures") {
         Failures();
     } else if (name == "teardown") {
@@ -1474,6 +1803,7 @@ extern "C" SDL_GPURenderPass* SDL_BeginGPURenderPass(SDL_GPUCommandBuffer* comma
     if (probe.Fails(probe.passesUntilFailure)) {
         return nullptr;
     }
+    ++probe.passes;
     return Original<decltype(&SDL_BeginGPURenderPass)>("SDL_BeginGPURenderPass")(command, colors, count, depth);
 }
 

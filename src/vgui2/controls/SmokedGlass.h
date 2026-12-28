@@ -828,8 +828,23 @@ inline void Decorations(std::initializer_list<Panel*> panels) {
     }
 }
 
-inline void Surface(Panel* panel, const cse::ui::BackdropRect& local,
-    cse::ui::MaterialRole role = cse::ui::MaterialRole::Window) {
+// Whether a surface that fills its panel floats above other panels as a window or a popup menu. Frames that only
+// display something during play, such as the scoreboard and the tutor's messages, belong to the HUD.
+inline bool Floating(Panel* panel, cse::ui::MaterialRole role) {
+    const VPANEL handle = panel->GetVPanel();
+    if (!ipanel()->IsPopup(handle)) {
+        return false;
+    }
+    if (role == cse::ui::MaterialRole::Menu) {
+        return true;
+    }
+    // The scoreboard takes the mouse while spectating, so its input state does not tell it from a window.
+    return role == cse::ui::MaterialRole::Window && ipanel()->IsMouseInputEnabled(handle) &&
+        std::strcmp(panel->GetName(), "ClientScoreBoard") != 0;
+}
+
+inline void PaintSurface(Panel* panel, const cse::ui::BackdropRect& local, cse::ui::MaterialRole role,
+    bool floating) {
     cse::ui::BackdropRect bounds{};
     ipanel()->GetAbsPos(panel->GetVPanel(), bounds.x, bounds.y);
     bounds.x += local.x;
@@ -846,6 +861,10 @@ inline void Surface(Panel* panel, const cse::ui::BackdropRect& local,
     // SmokedBackdrop is fully opaque, so popups cover the foreground controls behind them completely.
     static_assert(cse::ui::SmokedBackdrop.opacityTop == 1.0f && cse::ui::SmokedBackdrop.opacityBottom == 1.0f,
         "Smoked surfaces and popup menus rely on an opaque captured-world composite");
+    if (floating) {
+        // The glass is opaque whatever the panel's colour, so the shadow has one strength, too.
+        cse::ui::BeginStyleFloatingSurface(style, bounds, Radius(panel, role));
+    }
     const bool drawn = style && style->DrawSurface(&bounds, &clip, &cse::ui::SmokedBackdrop, Radius(panel, role));
     if (!drawn) {
         const Color fallback = ColorOf(cse::ui::SurfaceFallback);
@@ -853,11 +872,18 @@ inline void Surface(Panel* panel, const cse::ui::BackdropRect& local,
     }
     const Color glaze = ColorOf(cse::ui::GlazeFor(drawn && cse::ui::LiquidGlass(style)));
     Fill(local.x, local.y, bounds.width, bounds.height, Radius(panel, role), glaze);
-    Outline(bounds.width, bounds.height, Radius(panel, role), ColorOf(cse::ui::Edge), local.x, local.y);
+    Outline(bounds.width, bounds.height, Radius(panel, role),
+        ColorOf(floating ? cse::ui::FloatingEdge : cse::ui::Edge), local.x, local.y);
+}
+
+// A surface on part of a panel is embedded, as the chat box and the spectator bar are, and casts no shadow.
+inline void Surface(Panel* panel, const cse::ui::BackdropRect& local,
+    cse::ui::MaterialRole role = cse::ui::MaterialRole::Window) {
+    PaintSurface(panel, local, role, false);
 }
 
 inline void Surface(Panel* panel, cse::ui::MaterialRole role = cse::ui::MaterialRole::Window) {
-    Surface(panel, {0, 0, panel->GetWide(), panel->GetTall()}, role);
+    PaintSurface(panel, {0, 0, panel->GetWide(), panel->GetTall()}, role, Floating(panel, role));
 }
 
 inline bool Background(Panel* panel, PanelMessageMap* map) {

@@ -75,6 +75,15 @@ In both materials the outline is a signed distance field, so the corners of the 
 and follow the same circular arcs that VGUI paints the glaze and edge with. The bevel and rim widths scale
 with the screen height, and stay inside the 16-pixel window inset, so window text sits on the even face.
 
+The backdrop is the 3D scene. Without a map there is none, so the main menu and its loading screen capture their
+background picture after painting it, and the glass blurs that instead.
+
+Windows, menus and combo lists also blur the windows beneath them, so a covered window shows softly through
+the one above it. A covered window is smoothed more than the scene, because text would leave blocky remains,
+and has a wide bright edge and more contrast in the blur, so that it does not fade away. Windows and menus
+cast a soft shadow on whatever is behind them and have a brighter edge. The scoreboard, chat, radar, spectator
+bar and tutor messages belong to the HUD and cast none.
+
 Menus and combo lists draw their selection plate and accent bar once per menu and glide them between rows
 with a spring instead of jumping, at the same speed at any frame rate.
 

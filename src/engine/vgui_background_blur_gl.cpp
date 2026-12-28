@@ -2,6 +2,7 @@
 #include "../public/vgui_glass_optics.h"
 #include "../public/vgui_smoked_glass.h"
 #include "gl_effect_state.h"
+#include "vgui_backdrop_regions.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace cse {
 namespace ui {
@@ -252,6 +254,34 @@ enum GlassUniform {
 
 constexpr std::array<const char*, GlassUniformCount> GlassUniformNames{
     "glassRect", "glassShape", "glassOptics", "glassTone", "glassFade"};
+
+// Where the caller draws.
+struct CallerTarget {
+    GLint framebuffer = 0;
+    GLint buffer = 0;
+};
+
+CallerTarget CurrentTarget() {
+    CallerTarget target;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target.framebuffer);
+    glGetIntegerv(GL_DRAW_BUFFER, &target.buffer);
+    return target;
+}
+
+// The texture is multiplied by the current color, and its own alpha is ignored.
+void TakeAlphaFromColor() {
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_TEXTURE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_PRIMARY_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_RGB_SCALE, 1);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_PRIMARY_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+    glTexEnvi(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1);
+}
 } // namespace
 
 using render::gl_effect::Quad;
@@ -265,7 +295,12 @@ struct BackgroundBlur::Impl {
     int height = 0;
     int originX = 0;
     int originY = 0;
+    // Whether a panel was drawn since the last frame's capture.
     bool requested = false;
+    // Whether panels requested this frame's capture. It outlasts that capture, so that the frame can be captured again.
+    bool frameRequested = false;
+    // Whether a capture has taken this frame's request.
+    bool frameStarted = false;
     bool captured = false;
     bool attempted = false;
     bool supported = false;
@@ -443,6 +478,145 @@ struct BackgroundBlur::Impl {
         }
     }
 
+    // Copies parts of the caller's framebuffer into the scene target. The regions count from the top left corner of the
+    // captured rectangle, whose bottom left corner is x, y. Copies keep their size, because multisampled sources cannot
+    // be scaled during resolve.
+    void CopyScene(const CallerTarget& source, const BackdropRect* regions, std::size_t count, int x, int y) {
+        gl.bindFramebuffer(GL_READ_FRAMEBUFFER, source.framebuffer);
+        GLint sourceReadBuffer = 0;
+        glGetIntegerv(GL_READ_BUFFER, &sourceReadBuffer);
+        glReadBuffer(source.buffer);
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[SceneTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        for (std::size_t index = 0; index < count; ++index) {
+            const BackdropRect& region = regions[index];
+            const int right = region.x + region.width;
+            const int top = height - region.y;
+            const int bottom = top - region.height;
+            gl.blitFramebuffer(x + region.x, y + bottom, x + right, y + top, region.x, bottom, right, top,
+                GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
+        glReadBuffer(sourceReadBuffer);
+    }
+
+    // A solid rectangle in the scene target, counted from its top left corner.
+    void FillScene(const BackdropRect& area) {
+        const float left = 2.0f * area.x / width - 1.0f;
+        const float right = 2.0f * (area.x + area.width) / width - 1.0f;
+        const float top = 1.0f - 2.0f * area.y / height;
+        const float bottom = 1.0f - 2.0f * (area.y + area.height) / height;
+        Quad(left, bottom, right, top, 0, 0, 1, 1);
+    }
+
+    // Smooths the copied regions of the scene target, which reads what surrounds them too. The blur target holds the
+    // steps between, because FilterScene fills it again.
+    void SmoothRegions(const std::vector<BackdropRect>& regions) {
+        // About as wide as the Gaussian of the GPU renderers.
+        constexpr int Passes = 3;
+        // One sample reads two by two pixels, but a texel stands for about four by four. Samples one pixel apart weigh
+        // every pixel the same, wherever they fall between pixels, so that thin text does not break up.
+        constexpr int Samples = Downsample * Downsample;
+        constexpr float FirstSample = -0.5f * static_cast<float>(Downsample - 1);
+        const int smallWidth = SmallWidth();
+        const int smallHeight = SmallHeight();
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[BlurTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glViewport(0, 0, smallWidth, smallHeight);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, textures[SceneTarget]);
+        TakeAlphaFromColor();
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        for (int sample = 0; sample < Samples; ++sample) {
+            const float x = (FirstSample + static_cast<float>(sample % Downsample)) / width;
+            const float y = (FirstSample + static_cast<float>(sample / Downsample)) / height;
+            // Leaves the average of the samples so far.
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f / static_cast<float>(sample + 1));
+            Quad(-1, -1, 1, 1, x, y, 1 + x, 1 + y);
+        }
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        for (int pass = 0; pass < Passes; ++pass) {
+            Filter(BlurTarget, ScratchTarget, true, smallWidth, smallHeight);
+            Filter(ScratchTarget, BlurTarget, false, smallWidth, smallHeight);
+        }
+        gl.bindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[BlurTarget]);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[SceneTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glEnable(GL_SCISSOR_TEST);
+        for (const BackdropRect& region : regions) {
+            glScissor(region.x, height - region.y - region.height, region.width, region.height);
+            gl.blitFramebuffer(0, 0, smallWidth, smallHeight, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        }
+        glDisable(GL_SCISSOR_TEST);
+    }
+
+    // Raises the contrast of the copied regions about CoveredPivot, and draws the edge that covered surfaces get.
+    void EmphasizeSurfaces(const std::vector<BackdropRect>& regions, const BackdropRect* surfaces, std::size_t count,
+        int screenWidth, int screenHeight) {
+        constexpr float Offset = CoveredPivot * (CoveredContrast - 1.0f) / CoveredContrast;
+        constexpr float Double = 2.0f;
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[SceneTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glViewport(0, 0, width, height);
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        for (const BackdropRect& region : regions) {
+            gl.blendEquation(GL_FUNC_REVERSE_SUBTRACT);
+            glBlendFunc(GL_ONE, GL_ONE);
+            glColor4f(Offset, Offset, Offset, 0.0f);
+            FillScene(region);
+            // Adds a share of the target to itself, which at most doubles it at a time.
+            gl.blendEquation(GL_FUNC_ADD);
+            glBlendFunc(GL_DST_COLOR, GL_ONE);
+            for (float gain = CoveredContrast; gain > 1.0f; gain /= Double) {
+                const float share = (std::min)(gain, Double) - 1.0f;
+                glColor4f(share, share, share, 0.0f);
+                FillScene(region);
+            }
+        }
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4ub(CoveredEdge.r, CoveredEdge.g, CoveredEdge.b, CoveredEdge.a);
+        for (std::size_t index = 0; index < count; ++index) {
+            for (const BackdropRect& edge : EdgesInside(surfaces[index], screenWidth, screenHeight, width, height,
+                CoveredEdgeWidth)) {
+                if (edge.width > 0 && edge.height > 0) {
+                    FillScene(edge);
+                }
+            }
+        }
+        glEnable(GL_TEXTURE_2D);
+        glDisable(GL_BLEND);
+    }
+
+    // Reduces the scene target into the blur target and filters both levels.
+    void FilterScene() {
+        gl.bindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[SceneTarget]);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[BlurTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        const int smallWidth = SmallWidth();
+        const int smallHeight = SmallHeight();
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, smallWidth, smallHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        Filter(BlurTarget, ScratchTarget, true, smallWidth, smallHeight);
+        Filter(ScratchTarget, BlurTarget, false, smallWidth, smallHeight);
+        // The coarse level continues from the filtered sharp level, so it is blurred twice over a larger footprint.
+        const int coarseWidth = CoarseWidth();
+        const int coarseHeight = CoarseHeight();
+        gl.bindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[BlurTarget]);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[CoarseTarget]);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        gl.blitFramebuffer(0, 0, smallWidth, smallHeight, 0, 0, coarseWidth, coarseHeight, GL_COLOR_BUFFER_BIT,
+            GL_LINEAR);
+        Filter(CoarseTarget, CoarseScratchTarget, true, coarseWidth, coarseHeight);
+        Filter(CoarseScratchTarget, CoarseTarget, false, coarseWidth, coarseHeight);
+        // Filtering has overwritten the scratch target, and with it the clamped image.
+        clamped = false;
+    }
+
     // Fixed-function GL cannot clamp in the composite, so darken once into scratch and take a per-channel
     // minimum there. Every panel drawn with the same tint and ceiling in this frame reuses the result.
     void Clamp(float tint, float ceiling) {
@@ -475,15 +649,36 @@ BackgroundBlur::~BackgroundBlur() = default;
 void BackgroundBlur::BeginFrame() {
     impl_->captured = false;
     impl_->clamped = false;
+    impl_->frameRequested = impl_->requested;
+    impl_->frameStarted = false;
 }
 
 bool BackgroundBlur::Capture(int x, int y, int width, int height) {
     Impl& state = *impl_;
     state.captured = false;
-    state.clamped = false;
-    const bool requested = state.requested;
+    state.frameRequested = state.requested;
+    state.frameStarted = true;
     state.requested = false;
-    if (!requested || x < 0 || y < 0 || width <= 0 || height <= 0 || !SDL_GL_GetCurrentContext()) {
+    return state.frameRequested && CaptureScene(x, y, width, height);
+}
+
+bool BackgroundBlur::Recapture(int x, int y, int width, int height) {
+    Impl& state = *impl_;
+    if (!state.frameRequested) {
+        return false;
+    }
+    if (!state.frameStarted) {
+        // Nothing was captured before in this frame, so this capture answers the request.
+        state.frameStarted = true;
+        state.requested = false;
+    }
+    return CaptureScene(x, y, width, height);
+}
+
+bool BackgroundBlur::CaptureScene(int x, int y, int width, int height) {
+    Impl& state = *impl_;
+    state.captured = false;
+    if (x < 0 || y < 0 || width <= 0 || height <= 0 || !SDL_GL_GetCurrentContext()) {
         return false;
     }
     if (!state.attempted) {
@@ -493,46 +688,44 @@ bool BackgroundBlur::Capture(int x, int y, int width, int height) {
     if (!state.supported) {
         return false;
     }
-    GLint sourceFramebuffer = 0;
-    GLint sourceBuffer = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &sourceFramebuffer);
-    glGetIntegerv(GL_DRAW_BUFFER, &sourceBuffer);
+    const CallerTarget target = CurrentTarget();
     StateGuard saved(state.gl);
     if (!state.Allocate(width, height)) {
         return false;
     }
-    // Resolve at identical dimensions first: multisampled sources cannot be scaled during resolve.
-    state.gl.bindFramebuffer(GL_READ_FRAMEBUFFER, sourceFramebuffer);
-    GLint sourceReadBuffer = 0;
-    glGetIntegerv(GL_READ_BUFFER, &sourceReadBuffer);
-    glReadBuffer(sourceBuffer);
-    state.gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, state.framebuffers[SceneTarget]);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    state.gl.blitFramebuffer(x, y, x + width, y + height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glReadBuffer(sourceReadBuffer);
-    state.gl.bindFramebuffer(GL_READ_FRAMEBUFFER, state.framebuffers[SceneTarget]);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    state.gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, state.framebuffers[BlurTarget]);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    const int smallWidth = state.SmallWidth();
-    const int smallHeight = state.SmallHeight();
-    state.gl.blitFramebuffer(0, 0, width, height, 0, 0, smallWidth, smallHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    state.Filter(BlurTarget, ScratchTarget, true, smallWidth, smallHeight);
-    state.Filter(ScratchTarget, BlurTarget, false, smallWidth, smallHeight);
-    // The coarse level continues from the filtered sharp level, so it is blurred twice over a larger footprint.
-    const int coarseWidth = state.CoarseWidth();
-    const int coarseHeight = state.CoarseHeight();
-    state.gl.bindFramebuffer(GL_READ_FRAMEBUFFER, state.framebuffers[BlurTarget]);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    state.gl.bindFramebuffer(GL_DRAW_FRAMEBUFFER, state.framebuffers[CoarseTarget]);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    state.gl.blitFramebuffer(0, 0, smallWidth, smallHeight, 0, 0, coarseWidth, coarseHeight, GL_COLOR_BUFFER_BIT,
-        GL_LINEAR);
-    state.Filter(CoarseTarget, CoarseScratchTarget, true, coarseWidth, coarseHeight);
-    state.Filter(CoarseScratchTarget, CoarseTarget, false, coarseWidth, coarseHeight);
+    const BackdropRect whole{0, 0, width, height};
+    state.CopyScene(target, &whole, 1, x, y);
+    state.FilterScene();
     state.originX = x;
     state.originY = y;
     state.captured = true;
+    return true;
+}
+
+bool BackgroundBlur::CaptureSurfaces(const BackdropRect* surfaces, std::size_t count, int screenWidth,
+    int screenHeight) {
+    Impl& state = *impl_;
+    if (!state.captured || !SDL_GL_GetCurrentContext()) {
+        return false;
+    }
+    std::vector<BackdropRect> regions;
+    for (std::size_t index = 0; index < count; ++index) {
+        const BackdropRect& surface = surfaces[index];
+        const PixelSpan columns = CapturedSpan(surface.x, surface.width, screenWidth, state.width);
+        const PixelSpan rows = CapturedSpan(surface.y, surface.height, screenHeight, state.height);
+        if (columns.begin < columns.end && rows.begin < rows.end) {
+            regions.push_back({columns.begin, rows.begin, columns.end - columns.begin, rows.end - rows.begin});
+        }
+    }
+    if (regions.empty()) {
+        return true;
+    }
+    const CallerTarget target = CurrentTarget();
+    StateGuard saved(state.gl);
+    state.CopyScene(target, regions.data(), regions.size(), state.originX, state.originY);
+    state.SmoothRegions(regions);
+    state.EmphasizeSurfaces(regions, surfaces, count, screenWidth, screenHeight);
+    state.FilterScene();
     return true;
 }
 
@@ -611,17 +804,7 @@ bool BackgroundBlur::Draw(const BackdropRect& panel, const BackdropRect& clip, i
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, source);
     // Framebuffer alpha is not coverage. Only the panel gradient controls composite opacity.
-    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_TEXTURE);
-    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_PRIMARY_COLOR);
-    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
-    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
-    glTexEnvi(GL_TEXTURE_ENV, GL_RGB_SCALE, 1);
-    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
-    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_PRIMARY_COLOR);
-    glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
-    glTexEnvi(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1);
+    TakeAlphaFromColor();
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     const float s0 = static_cast<float>(left) / screenWidth;
