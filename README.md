@@ -104,7 +104,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | DNS SRV lookup (`_hlds._udp`) for `connect` and Add Server | Client | On | [Server addresses](docs/server-addresses.md) |
 | Favorites stored by host name, following server IP changes | Server browser | On | — |
 | Game Info with server rules and advertised ReHLDS/ReGameDLL versions | Server browser | On | — |
-| HTTP downloads with parallel requests, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
+| HTTP downloads that resume after an interruption, with parallel requests, size checks, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
 | Even client clock: other players, animations and effects no longer step with the arrival of each packet. Demos and single player keep their timing | Client | On | `cl_smoothclock` |
 | Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
@@ -231,6 +231,14 @@ description.
   ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 - A missing model that a server requires no longer crashes the client
   ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+- Joining a server no longer waits forever when part of the server's data is lost.
+  The client asks for it again, then reconnects, and gives up after about two minutes
+  ([#162](https://github.com/baarsik/CounterStrikeExtended/pull/162)).
+- Damaged HTTP downloads are no longer saved. A file whose size differs from the
+  server's own is used only if the server does not send its copy
+  ([#162](https://github.com/baarsik/CounterStrikeExtended/pull/162)).
+- Network API callbacks can cancel and send requests without corrupting memory
+  ([#162](https://github.com/baarsik/CounterStrikeExtended/pull/162)).
 - HTTP downloads no longer leave the loading dialog stuck, leak failed requests,
   keep partial files or save HTML error pages as resources. Paths with spaces and
   paths longer than 128 bytes download correctly
