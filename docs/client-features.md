@@ -46,7 +46,14 @@ line, where the quotes can get lost.
 Names use `a-z`, `0-9` and `_`, and have up to 15 characters. Versions are 1 to 255. Spaces around an entry are
 fine. Each name may appear once.
 
+A name may not contain a word that the client blocks in commands from a server. For example, `tickrate` contains
+`rate`, and `exit_signs` contains `exit`. It also may not start with `cl_`, `gl_`, `hud_`, `m_` or `r_`. A client
+can ignore all of `serverinfo` because of such a name, so the server treats it as a mistake.
+
 A change applies from the next map. During a map the choice stays as it is, so all players get the same answer.
+
+The CounterStrikeExtended server runs `server.cfg` only on its first map. After you change `sv_cse_features` in that
+file, restart the server or also enter the new value in its console.
 
 ### When something is wrong
 
@@ -54,12 +61,25 @@ The server publishes its choice in the `serverinfo` key `cse`, for example `1,ex
 first number is the extension level. `1` alone means that nothing is allowed.
 
 A list with a mistake is never used in part. The map then allows nothing, and a message says why: in the AMXX log
-for `cse_features`, in the server console for `sv_cse_features`. The same happens when the list is too long. The key
-has room for 127 characters. The module keeps all of `serverinfo` within the 255 characters of a stock server, so a
-server with many other keys there has less room.
+for `cse_features`, in the server console for `sv_cse_features`. The same happens when the list is too long.
 
 A wrong list from a plugin does not turn everything off. It is refused at once, as described
 [below](#for-plugin-authors).
+
+### How long a list may be
+
+| Set with | Limit |
+| --- | --- |
+| `cse_features` or `cse_set_features` | All of `serverinfo` has at most 92 characters. |
+| `sv_cse_features` | The `cse` key has at most 126 characters, and all of `serverinfo` at most 471. |
+
+The module leaves room on purpose. A stock server stops when `serverinfo` is longer than 108 characters and then
+changes, for example through a `serverinfo` line in `server.cfg`. The other 16 characters are for keys that you add
+after the module has written its list. If you add more than that, the server can still stop.
+
+On a Counter-Strike server with no other keys, a list for the module may have about 65 characters. That is enough for
+four names like `example_fog`. A server with many other `serverinfo` keys has less room. The `serverinfo` command
+without arguments shows them all.
 
 Do not change the `cse` key with the `serverinfo` command. Such a value is not checked, and clients ignore all of
 it if it has a mistake.
@@ -70,7 +90,7 @@ it if it has a mistake.
 | --- | --- |
 | `cse_set_features` | Sets the list for this map. An empty string takes it back. |
 | `cse_feature_allowed` | Tells whether this map allows a feature, whoever decided it. |
-| `cse_client_level` | Returns the extension level of a player's client, or 0 for other clients, bots and HLTV. |
+| `cse_client_level` | Returns the extension level of a player's client, or 0 for other clients, bots and HLTV. Also 0 in games without server forms. |
 
 ```pawn
 #include <amxmodx>
@@ -105,15 +125,17 @@ Call `cse_set_features` from `plugin_precache`, `plugin_init` or `plugin_cfg`. T
 server frame of the map. After that the native returns false and changes nothing. The list is forgotten when the map
 ends, so call the native on every map.
 
-A list with a mistake raises a plugin error and stores nothing. So does a list that is too long for the key. The
-plugin's earlier list then decides, or the cvars if there is none.
+A list with a mistake raises a plugin error and stores nothing. So does a list that is
+[too long](#how-long-a-list-may-be) even without other keys. The plugin's earlier list then decides, or the cvars if
+there is none.
 
 `cse_feature_allowed` can still be false before the first player connects, also while only bots play. From the
 `client_connect` of the first player who is not a bot, the answer is final for the map. It is the server's choice
 only: the player may have turned the feature off.
 
 `cse_client_level` also works from `client_connect` on. Level 1 is the current client. The client reports the level
-itself, so do not use it as a security check.
+itself, so do not use it as a security check. The level includes [server forms](server-forms.md), so it is also 0 for
+a CounterStrikeExtended client in a game without them, such as Half-Life.
 
 `csextended.inc` documents the natives in full.
 
@@ -126,5 +148,6 @@ connection.
 `cse_status` in the console shows what the current server allows and which version of each feature is in use. For a
 feature that is not in use it also shows why.
 
-In single-player every feature is allowed. A demo uses the choice of the server it was recorded on. Through HLTV
-only features that support HLTV are used.
+In single-player every feature is allowed. A demo uses the choice of the server it was recorded on. Only in a demo from
+a server with one player slot is everything allowed, as in single-player. Through HLTV only features that support HLTV
+are used.

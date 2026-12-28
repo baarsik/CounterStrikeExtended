@@ -550,13 +550,20 @@ forward cse_hud_ready(player);
  *
  * @note Call from plugin_precache, plugin_init or plugin_cfg. The choice is made
  *       in the first server frame of the map and then stays until the next map.
+ * @note All of serverinfo may have 92 characters with the list. A stock server
+ *       stops when serverinfo is longer than 108 characters and changes, so the
+ *       module leaves room. On a Counter-Strike server with no other keys a list
+ *       may have about 65 characters.
  * @note A list that does not fit into serverinfo is reported in the AMXX log at
  *       that moment. The map then allows no features.
  *
  * @param features  Names with their highest version, 1 to 255, such as
  *                  "example_fog:1,example_sky:2". Names use a-z, 0-9 and _, up
- *                  to 15 characters. "none" allows nothing. An empty string
- *                  takes the list back, so that the cvars decide.
+ *                  to 15 characters. They may not contain words that the
+ *                  client blocks in commands, such as "rate" in "tickrate" or
+ *                  "exit" in "exit_signs", or start with cl_, gl_, hud_, m_ or
+ *                  r_. "none" allows nothing. An empty string takes the list
+ *                  back, so that the cvars decide.
  *
  * @return          True when the list was stored, false after the first server
  *                  frame of the map.
@@ -589,7 +596,8 @@ native bool:cse_feature_allowed(const name[]);
  * @param index     Client index as an integer in the range 1 to MaxClients.
  *
  * @return          1 for a current CounterStrikeExtended client. 0 for other
- *                  and older clients, bots, HLTV proxies and empty slots.
+ *                  and older clients, bots, HLTV proxies and empty slots, and
+ *                  in games without server forms, such as Half-Life.
  * @error           If index is out of range.
  */
 native cse_client_level(index);
