@@ -113,10 +113,11 @@ private:
 };
 
 // Samples a snapshot file the way a live bot decides: an observation every
-// DecisionSeconds of the recorder's command clock, labelled with what the
-// recorder did until the next one. Episodes end when the recorder dies, leaves
-// the teams, is teleported or the recording has a gap; the observer starts
-// afresh in each.
+// DecisionSeconds of the recorder's command clock, on a clock that runs on,
+// labelled with the turn the recorder made until the next one and the keys it
+// pressed or let go nearer to this decision than to its neighbours. Episodes
+// end when the recorder dies, leaves the teams, is teleported or the recording
+// has a gap; the observer starts afresh in each.
 //
 // Other players are shown where the recorder saw them: the client draws them
 // interpolated interpSeconds behind the newest packet (ex_interp, by default

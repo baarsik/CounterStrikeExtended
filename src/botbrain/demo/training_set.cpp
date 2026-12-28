@@ -15,9 +15,14 @@ namespace {
 
 constexpr char TrainingMagic[8] = { 'B', 'B', 'T', 'R', 'A', 'I', 'N', '\0' };
 constexpr std::size_t FlushThresholdBytes = 1 << 20;
-// A decision window may stretch to this many decision intervals when frames
-// are sparse; longer windows are not labelled.
-constexpr float MaxWindowDecisions = 3.0f;
+// In a window longer than this a whole decision passed that no frame shows. What
+// was done in it would be told as one decision, so it gets no label.
+constexpr float MaxWindowSeconds = 2.0f * DecisionSeconds;
+// The shortest window that a frame ahead of its time may leave.
+constexpr float MinEarlyWindowSeconds = 0.5f * DecisionSeconds;
+// Command times are 32-bit seconds: an hour into a demo they are a quarter of a
+// millisecond apart.
+constexpr float ClockSlackSeconds = 0.0005f;
 // View rates beyond this are server-set view changes, not a player turning.
 constexpr float MaxLabelRate = 5000.0f;
 
@@ -74,6 +79,7 @@ bool Usable(const SnapshotFrame &frame) {
 struct Moment {
     int stretch = -1;   // usable frames without a break between them; -1 when unusable
     float time = 0.0f;  // server time
+    float commandTime = 0.0f;
     Vec3 feet;
 };
 
@@ -108,6 +114,7 @@ bool ReadMoments(SnapshotReader &reader, std::vector<Moment> &moments, std::stri
         lastOrigin = origin;
         moment.stretch = stretch;
         moment.time = serverTime;
+        moment.commandTime = commandTime;
         moment.feet = FeetPosition(self);
         moments.push_back(moment);
     }
@@ -136,6 +143,113 @@ bb_intent IntentAt(const std::vector<Moment> &moments, std::size_t index) {
     intent.goal = ToBbVec3(moments[last].feet);
     return intent;
 }
+
+// When the next command after moments[index] was made, or its own time when its
+// stretch has none.
+float NextCommandTime(const std::vector<Moment> &moments, std::size_t index) {
+    const Moment &now = moments[index];
+    for (std::size_t next = index + 1; next < moments.size() && moments[next].stretch == now.stretch; next++) {
+        if (moments[next].commandTime > now.commandTime) {
+            return moments[next].commandTime;
+        }
+    }
+
+    return now.commandTime;
+}
+
+// Says which frames of an episode are decisions: those nearest to the ticks of
+// a clock that runs on by DecisionSeconds, as a live bot's does. Waiting a whole
+// step from the last decision, with packets 10 ms apart, made each .04 s long,
+// and a bot that decides 32 times a second changed its keys 1.3 to 1.4 times as
+// often as the people it learned from.
+class DecisionClock {
+public:
+    void Start(float time) {
+        m_last = time;
+        m_due = time + DecisionSeconds;
+    }
+
+    // next is when the command after the one at time was made, or time if there
+    // is none.
+    bool Due(float time, float next) const {
+        const float early = m_due - time;
+        if (early <= ClockSlackSeconds) {
+            return true;
+        }
+
+        return early <= next - m_due + ClockSlackSeconds && time - m_last >= MinEarlyWindowSeconds;
+    }
+
+    void Decide(float time) {
+        // Decisions that no frame shows are not made up for: the clock starts
+        // again.
+        const float next = m_due + DecisionSeconds;
+        m_due = next <= time + ClockSlackSeconds ? time + DecisionSeconds : next;
+        m_last = time;
+    }
+
+private:
+    float m_last = 0.0f;
+    float m_due = 0.0f;   // the next tick
+};
+
+// Tells each decision the keys to hold. A key goes down or up somewhere between
+// two decisions; the change belongs to the nearer of them. Told by the decision
+// before, as it was once, shots came .0225 s before the turn that aimed them.
+class HeldKeys {
+public:
+    // The command an episode begins with.
+    void Start(const bb_command &command, float time) {
+        m_commands.clear();
+        m_held = command;
+        m_told = ActionButtonsOf(command);
+        m_lastTime = time;
+    }
+
+    // Every later command, in order; one passed again is left out.
+    void Add(const bb_command &command, float time) {
+        if (time <= m_lastTime) {
+            return;
+        }
+
+        // What changed since the command before changed halfway, for all we know.
+        m_commands.push_back({ 0.5f * (m_lastTime + time), command });
+        m_lastTime = time;
+    }
+
+    // Ends the window from start to end. Changes after its middle wait for the
+    // next one. A window that is a single command long shows a change at its
+    // very middle, and that goes to its start: told at the end, the decision to
+    // fire could follow the shot. moves takes the movement keys held at the
+    // middle; returns the buttons. A press or a pause that is over before the
+    // middle still counts, for a jump or a second shot may be one command long.
+    std::uint8_t EndWindow(float start, float end, bb_command &moves) {
+        const float middle = 0.5f * (start + end) + ClockSlackSeconds;
+        std::uint8_t changed = static_cast<std::uint8_t>(ActionButtonsOf(m_held) ^ m_told);
+        std::size_t passed = 0;
+        for (; passed < m_commands.size() && m_commands[passed].changed <= middle; passed++) {
+            m_held = m_commands[passed].command;
+            changed = static_cast<std::uint8_t>(changed | (ActionButtonsOf(m_held) ^ m_told));
+        }
+
+        m_commands.erase(m_commands.begin(), m_commands.begin() + static_cast<std::ptrdiff_t>(passed));
+        moves.forward_move = m_held.forward_move;
+        moves.side_move = m_held.side_move;
+        m_told = static_cast<std::uint8_t>(m_told ^ changed);
+        return m_told;
+    }
+
+private:
+    struct Command {
+        float changed = 0.0f;   // when it began to differ from the one before
+        bb_command command {};
+    };
+
+    std::vector<Command> m_commands;
+    bb_command m_held {};       // the last command before those waiting
+    std::uint8_t m_told = 0;    // buttons of the last decision
+    float m_lastTime = 0.0f;
+};
 
 } // namespace
 
@@ -416,8 +530,10 @@ bool TrainingExporter::Run(SnapshotReader &reader, TrainingWriter &writer, Expor
     TrainingSample sample;
     bb_command decisionCommand {};
     float decisionTime = 0.0f;
-    std::uint8_t windowButtons = 0;
-    bool responsePending = false;
+    DecisionClock clock;
+    HeldKeys keys;
+    // The reply to the last frame's message. The next frame may hold a later
+    // command only.
     RecordedCommand response;
 
     const auto endEpisode = [&]() {
@@ -453,31 +569,38 @@ bool TrainingExporter::Run(SnapshotReader &reader, TrainingWriter &writer, Expor
         lastCommandTime = commandTime;
         lastServerTime = serverTime;
         lastOrigin = origin;
+        const std::size_t moment = static_cast<std::size_t>(stats.frames - 1);
+        if (moment >= moments.size()) {
+            error = "the snapshot file changed while it was read";
+            return false;
+        }
+
         if (!inEpisode) {
             inEpisode = true;
             stats.episodes++;
+            clock.Start(commandTime);
+            keys.Start(previousCommand.command, commandTime);
+        } else {
+            if (response.known && response.demoTime <= commandTime) {
+                keys.Add(response.command, response.demoTime);
+            }
+
+            keys.Add(previousCommand.command, commandTime);
         }
 
+        response = frame.commands.response;
         if (open) {
-            // Commands made inside the window: the first reply to the decision
-            // and every later frame's newest command.
-            if (responsePending && response.demoTime <= commandTime) {
-                windowButtons = static_cast<std::uint8_t>(windowButtons | ActionButtonsOf(response.command));
-                responsePending = false;
-            }
-
-            if (commandTime > decisionTime) {
-                windowButtons =
-                    static_cast<std::uint8_t>(windowButtons | ActionButtonsOf(previousCommand.command));
-            }
-
-            const float seconds = commandTime - decisionTime;
-            if (seconds < DecisionSeconds) {
+            if (!clock.Due(commandTime, NextCommandTime(moments, moment))) {
                 continue;
             }
 
-            const Action label = ActionBetween(decisionCommand, previousCommand.command, seconds, windowButtons);
-            const bool labelled = !firstDecision && seconds <= MaxWindowDecisions * DecisionSeconds
+            clock.Decide(commandTime);
+            const float seconds = commandTime - decisionTime;
+            // The turn is the one made between the two decisions' own commands.
+            bb_command windowEnd = previousCommand.command;
+            const std::uint8_t windowButtons = keys.EndWindow(decisionTime, commandTime, windowEnd);
+            const Action label = ActionBetween(decisionCommand, windowEnd, seconds, windowButtons);
+            const bool labelled = !firstDecision && seconds <= MaxWindowSeconds + ClockSlackSeconds
                 && std::fabs(label.yawRate) <= MaxLabelRate && std::fabs(label.pitchRate) <= MaxLabelRate;
             open = false;
             if (labelled) {
@@ -496,12 +619,6 @@ bool TrainingExporter::Run(SnapshotReader &reader, TrainingWriter &writer, Expor
         }
 
         // This frame is a decision, made with what the recorder went on to do.
-        const std::size_t moment = static_cast<std::size_t>(stats.frames - 1);
-        if (moment >= moments.size()) {
-            error = "the snapshot file changed while it was read";
-            return false;
-        }
-
         frame.snapshot.intent = IntentAt(moments, moment);
         if (!observer.Observe(m_world, frame.snapshot, previous, hasPrevious, sample.features)) {
             endEpisode();
@@ -516,9 +633,6 @@ bool TrainingExporter::Run(SnapshotReader &reader, TrainingWriter &writer, Expor
         sample.time = serverTime;
         decisionCommand = previousCommand.command;
         decisionTime = commandTime;
-        windowButtons = 0;
-        response = frame.commands.response;
-        responsePending = response.known && response.demoTime > commandTime;
         open = true;
     }
 
