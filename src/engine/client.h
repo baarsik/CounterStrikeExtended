@@ -490,6 +490,7 @@ void		CL_ReallocateDynamicData( int maxClients );
 void		CL_DeallocateDynamicData();
 void		CL_Disconnect();
 void		CL_Disconnect_f();
+void		CL_RestartJoinWatchdog();
 void		CL_Restore( const char* filename );
 void		CL_ProcessFile( qboolean success, const char* filename );
 void		CL_HudMessage( const char* message );
