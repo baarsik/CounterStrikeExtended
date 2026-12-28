@@ -656,8 +656,7 @@ native bool:cse_feature_required(const name[]);
  * @param index     Client index as an integer in the range 1 to MaxClients.
  *
  * @return          1 for a current CounterStrikeExtended client. 0 for other
- *                  and older clients, bots, HLTV proxies and empty slots, and
- *                  in games without server forms, such as Half-Life.
+ *                  and older clients, bots, HLTV proxies and empty slots.
  * @error           If index is out of range.
  */
 native cse_client_level(index);
