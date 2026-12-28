@@ -1194,6 +1194,41 @@
   "native/network_headers": {
     "build_only": "Checks at compile time."
   },
+  "native/new_game": {
+    "commands": [
+      [
+        "{python}",
+        "{root}/tests/native/server_browser_ui/build_vgui_component.py",
+        "--repo",
+        "{root}",
+        "--profile",
+        "release",
+        "--recipe-cache",
+        "{build}",
+        "--sdl-library",
+        "{sdl_library}",
+        "--sanitizers",
+        "--packet",
+        "{work}/packet",
+        "--driver",
+        "new_game"
+      ],
+      [
+        "{work}/packet/vgui_tests",
+        "{runtime}/vgui2.dylib",
+        "{runtime}/filesystem_stdio.dylib",
+        "{work}/packet/resources",
+        "{root}/src/deploy/zbot/cstrike",
+        "{root}/tests/native/live_localization_vgui/platform",
+        "{root}/tests/native/options_voice/valve",
+        "{work}/output",
+        "english"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
   "native/options_voice": {
     "commands": [
       [

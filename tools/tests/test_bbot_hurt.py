@@ -78,6 +78,7 @@ void bb_bot_hurt(bb_bot *bot, int entity) { bot->hurtBy = entity; bot->hurts++; 
 void bb_bot_forget(bb_bot *bot) { bot->forgotten++; }
 void BotBrainNav_NewRound(void *) {}
 void BotBrainNav_Died(CBasePlayer *) {}
+void BotBrainGrenades_OnEvent(int, CBaseEntity *, CBaseEntity *) {}
 void KeepSkill(CBot *) {}
 void Reward(CBasePlayer *, float) {}
 CBasePlayer *UTIL_PlayerByIndex(int) { return nullptr; }
