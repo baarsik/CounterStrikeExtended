@@ -37,9 +37,9 @@ void StartMap() {
     Set("cl_cse_fog", 1.0f);
 }
 
-void StartMap(const char* serverinfo) {
+void StartMap(const char* info) {
     StartMap();
-    CL_SetCseServerinfo(serverinfo);
+    CL_SetCseServerinfo(info);
 }
 
 void RequireVersions(int pbr, int fog) {
@@ -64,7 +64,9 @@ void TestRegistration() {
     assert(variables.size() == 3 && commands.size() == 1);
     for (const char* name : {"cl_cse_pbr", "cl_cse_fog", "cl_cse_sky"}) {
         const cvar_t* variable = variables.at(name);
-        assert(std::string(variable->string) == "1" && variable->flags == FCVAR_ARCHIVE);
+        assert(std::string(variable->string) == "1");
+        // A server must not turn off what the player has turned on, or the other way round.
+        assert(variable->flags == (FCVAR_ARCHIVE | FCVAR_PRIVILEGED));
     }
     RequireVersions(0, 0);
 }
@@ -105,8 +107,8 @@ void TestHltv() {
 }
 
 void TestNoPolicy() {
-    for (const char* serverinfo : {"", "\\pmove\\1", "\\cse\\pbr:2", "\\cse\\1,pbr:2,", "\\cse\\1,pbr:2,PBR:1"}) {
-        StartMap(serverinfo);
+    for (const char* info : {"", "\\pmove\\1", "\\cse\\pbr:2", "\\cse\\1,pbr:2,", "\\cse\\1,pbr:2,PBR:1"}) {
+        StartMap(info);
         RequireVersions(0, 0);
     }
 }

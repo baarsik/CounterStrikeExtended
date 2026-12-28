@@ -14,6 +14,7 @@ constexpr int MAX_PATH = 260;
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 using byte = unsigned char;
@@ -53,6 +54,9 @@ struct ConnectionState {
 extern ConnectionState cls;
 extern std::vector<byte> capturedPacket;
 extern bool fixtureDisconnected;
+// Whether the client library can show server forms.
+extern bool fixtureServerForms;
+extern std::string fixtureConsole;
 extern void (*fixturePacketSink)(int, const void*);
 void ResetFixture();
 void SetFixtureEndpoint(std::uint32_t hostIP, unsigned short hostPort);

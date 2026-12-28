@@ -1349,12 +1349,15 @@ void CL_SendConnectPacket()
 
     char connectUserinfo[MAX_INFO_STRING];
     Q_strncpy_s(connectUserinfo, cls.userinfo, sizeof(connectUserinfo));
-    if (cse::features::CanAddClientMarker(std::strlen(connectUserinfo), sizeof(connectUserinfo))) {
-        Info_SetValueForStarKey(connectUserinfo, cse::features::kClientKey, cse::features::kClientValue,
-            sizeof(connectUserinfo));
-    } else {
-        Con_Printf("No room in your player settings (setinfo) to report CounterStrikeExtended; "
-                   "joining as a standard client.\n");
+    // Every level of the marker promises server forms, which only some client libraries have.
+    if (ClientDLL_ServerForms()) {
+        if (cse::features::CanAddClientMarker(std::strlen(connectUserinfo), sizeof(connectUserinfo))) {
+            Info_SetValueForStarKey(connectUserinfo, cse::features::kClientKey, cse::features::kClientValue,
+                sizeof(connectUserinfo));
+        } else {
+            Con_Printf("No room in your player settings (setinfo) to report CounterStrikeExtended; "
+                       "joining as a standard client.\n");
+        }
     }
 	snprintf( data, sizeof( data ), "%c%c%c%cconnect %i %i \"%s\" \"%s\"\n", 255, 255, 255, 255, PROTOCOL_VERSION,
 		cls.challenge, protinfo, connectUserinfo ); // Send protocol and challenge value

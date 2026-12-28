@@ -134,7 +134,7 @@ void CL_InitCseFeatures() {
         // cvar_t predates const strings; the engine never writes through the initial name or value pointers.
         feature.variable.name = const_cast<char*>(feature.variableName.c_str());
         feature.variable.string = const_cast<char*>("1");
-        feature.variable.flags = FCVAR_ARCHIVE;
+        feature.variable.flags = FCVAR_ARCHIVE | FCVAR_PRIVILEGED;
         Cvar_RegisterVariable(&feature.variable);
     }
     Cmd_AddCommand(const_cast<char*>("cse_status"), PrintStatus);

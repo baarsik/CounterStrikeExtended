@@ -4,10 +4,13 @@
 #include <string>
 
 namespace {
+constexpr std::size_t LongestWithMarker = 248;
+
 // Returns what the connection request adds to player settings of this length.
-std::string AddedUserinfo(std::size_t length) {
+std::string AddedUserinfo(std::size_t length, bool serverForms = true) {
     constexpr char Key[] = "\\name\\";
     ResetFixture();
+    fixtureServerForms = serverForms;
     cls.authprotocol = PROTOCOL_HASHEDCDKEY;
     const std::string userinfo = Key + std::string(length - (sizeof(Key) - 1), 'x');
     std::strcpy(cls.userinfo, userinfo.c_str());
@@ -22,9 +25,18 @@ std::string AddedUserinfo(std::size_t length) {
 }
 
 void TestClientMarkerRoom() {
-    constexpr std::size_t LongestWithMarker = 248;
     Require(AddedUserinfo(LongestWithMarker) == "\\*cse\\1", "the marker fills the last bytes");
+    Require(fixtureConsole.empty(), "no message when the marker fits");
     Require(AddedUserinfo(LongestWithMarker + 1).empty(), "without room the settings are sent as they are");
+    Require(fixtureConsole.find("No room in your player settings") == 0, "the player learns that there is no room");
+}
+
+// The marker promises server forms, which the client library of Half-Life does not have.
+void TestClientWithoutServerForms() {
+    for (const std::size_t length : {LongestWithMarker, LongestWithMarker + 1}) {
+        Require(AddedUserinfo(length, false).empty(), "a client without server forms sends no marker");
+        Require(fixtureConsole.empty(), "and has nothing to report");
+    }
 }
 }
 
@@ -97,5 +109,6 @@ int main() {
         "legacy hashed-host connection mode preserved");
     Require(capturedPacket[capturedPacket.size() - 2] == '\n', "non-Steam envelope has no ticket suffix");
     TestClientMarkerRoom();
+    TestClientWithoutServerForms();
     std::puts("actual_steam_connect_packet_passed=1");
 }
