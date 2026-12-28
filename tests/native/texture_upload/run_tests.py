@@ -20,8 +20,9 @@ source = (subprocess.check_output(['git', 'show', options.source_revision + ':' 
           if options.source_revision else (root / source_path).read_text())
 
 
-def function(name):
-    match = re.search(r'(?m)^(?:static )?(?:void|int|short|float|bool|unsigned int) ' + name + r'\([^)]*\)\s*\{', source)
+def function(name, source=source):
+    match = re.search(r'(?m)^(?:static )?(?:void\*?|int|short|float|bool|qboolean|unsigned int) ' + name +
+                      r'\([^)]*\)\s*\{', source)
     if not match:
         raise ValueError('Missing production function: ' + name)
     masked = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
@@ -54,6 +55,17 @@ palette_limits = re.findall(r'(?m)^#define (?:NORMAL_|MAX_)GLPALETTES \d+', sour
 (output / 'texture_palette.inc').write_text('\n'.join(palette_limits + [palette_type,
     'GL_PALETTE gGLPalette[MAX_GLPALETTES];', 'int g_currentpalette = -1;'] + [function(name) for name in palette_names]))
 (output / 'texture_bind.inc').write_text(function('GL_SelectTexture') + '\n' + function('GL_Bind'))
+# The advertisement picture is the one texture that stays in memory and is uploaded again from there.
+model = (root / 'src/engine/gl_model.cpp').read_text()
+decals = (root / 'src/engine/decals.cpp').read_text()
+decals = decals[decals.rindex('void Draw_AllocateCacheSpace('):]  # The first half is the dedicated server's.
+wad = (root / 'src/engine/wad.cpp').read_text()
+cached_names = ['Draw_AllocateCacheSpace', 'Draw_CacheWadHandler', 'Draw_CacheIndex', 'Draw_CacheWadInitFromFile',
+                'Draw_CacheWadInit', 'Draw_CacheReload', 'Draw_CacheGet']
+(output / 'cached_texture.inc').write_text('\n\n'.join(
+    [function('W_CleanupName', wad), function('GL_LoadTexture'), function('GL_UnloadTextures'),
+     function('Draw_MiptexTexture')] + [function(name, decals) for name in cached_names] +
+    [function(name, model) for name in ['Mod_AdInit', 'Mod_AdSwap']]))
 entries = json.loads((options.build / 'compile_commands.json').read_text())
 entry = next(e for e in entries if e['file'].endswith('/gl_draw.cpp'))
 command = shlex.split(entry['command'])
